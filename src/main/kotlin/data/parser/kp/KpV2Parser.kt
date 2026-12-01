@@ -75,7 +75,7 @@ internal object KpV2Parser {
             r.take(6)
             val storedCols = r.int(); val storedRows = r.int()
             r.take(63)
-            require(r.take(3).all { it == 1.toByte() }) { "Unsupported KP record trailer" }
+            repeat(3) { r.flag() } // trailing flags; 1, 1, 0 occurs in the ME7 551M KP
             require(name.isNotBlank() && imageSize > 0 && address > 0 && end > address && end <= imageSize)
             hints += KpMapHint(name, description, address)
 

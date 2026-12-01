@@ -13,6 +13,7 @@ import java.io.File
 data class BinPair(
     val platform: String,
     val label: String,
+    /** The definition file: an .xdf, or a WinOLS .kp loaded on its own. */
     val xdfPath: String,
     val binPath: String,
     val quick: Boolean = false,
@@ -20,6 +21,7 @@ data class BinPair(
     val mustEdit: List<String> = emptyList()
 ) {
     val xdf: File get() = ReplayFixtures.file(xdfPath)
+    val isKp: Boolean get() = xdfPath.endsWith(".kp", ignoreCase = true)
     val bin: File get() = ReplayFixtures.file(binPath)
     override fun toString() = "$platform $label"
 }
@@ -35,6 +37,7 @@ object BinSweepPairs {
 
     /** Kaleb's 551M definitions from the S4 Drive folder (private test data). */
     private const val S4 = "example/me7/s4"
+    private const val ME7_KP = "example/me7/kp/8D0907551M-20190711.kp"
 
     /** The OTS tunes in the private test data, by variant (404J's Stage 1 is a 404E file and is not included). */
     private val med17Tunes = mapOf(
@@ -79,6 +82,13 @@ object BinSweepPairs {
             )
         )
         add(BinPair("ME7", "551M nyet 5120, nyet XDF", "$S4/8D0907551M-002_5120-nyet.xdf", "example/me7/bin/8D0907551M-002_5120-stock_map-nyet.bin"))
+        // KP files loaded on their own. Their KFZW maps have plain names (no "(AR ...)" note).
+        val kfzwKp16 = listOf("KFZW 16", "KFZW2 16")
+        add(BinPair("ME7", "551M 0002, 2019 KP", ME7_KP, "example/me7/bin/8D0907551M-0002.bin", quick = true, mustEdit = kfzw8))
+        add(BinPair("ME7", "551M stock MAP 5120, 2019 KP", ME7_KP, "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin", mustEdit = kfzw8))
+        add(BinPair("ME7", "551M 16-bit KFZW, 2019 KP", ME7_KP, "example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin", mustEdit = kfzwKp16))
+        add(BinPair("ME7", "551M 16-bit KFZW, S4 16-bit KFZW KP", "$S4/8D0907551M-0002 (16Bit KFZW).kp", "example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin", mustEdit = kfzwKp16))
+        add(BinPair("ME7", "551M nyet 5120, nyet KP", "$S4/8D0907551M-002_5120-nyet.kp", "example/me7/bin/8D0907551M-002_5120-stock_map-nyet.bin"))
         add(
             BinPair(
                 "MED9", "1K0907115 stock", "example/med9/1K090711S.xdf", "example/med9/MED9_STOCK.bin", quick = true,
