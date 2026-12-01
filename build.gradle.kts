@@ -82,8 +82,23 @@ tasks.withType<Test> {
 
 tasks.named<Test>("test") {
     useJUnitPlatform {
-        excludeTags("internal-fixture", "contributed-fixture")
+        excludeTags("internal-fixture", "contributed-fixture", "replay")
     }
+}
+
+// Session-replay harness and bug zoo (src/test/kotlin/replay, src/test/kotlin/zoo).
+// They start the app's real background parsers, which stay live for the rest of
+// the JVM, so they run in their own task instead of beside tests that inject
+// parser state directly. Set MXT_REPLAY_STRICT=true to fail on missing fixtures.
+tasks.register<Test>("replayTest") {
+    group = "verification"
+    description = "Replays real XDF/BIN/log sessions through the app's real wiring"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform {
+        includeTags("replay")
+    }
+    shouldRunAfter(tasks.named("test"))
 }
 
 val internalFixtureRoot = providers.gradleProperty("mxtInternalFixtures")
