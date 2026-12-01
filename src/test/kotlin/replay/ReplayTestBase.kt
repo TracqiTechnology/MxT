@@ -1,4 +1,4 @@
-package e2e
+package replay
 
 import data.model.EcuPlatform
 import data.parser.a2l.A2lCalibrationParser
@@ -27,7 +27,7 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 
 /**
- * Base class for real-wiring end-to-end tests (`./gradlew e2eTest`, JUnit tag "e2e").
+ * Base class for real-wiring end-to-end tests (`./gradlew replayTest`, JUnit tag "replay").
  *
  * Unlike the injected-state screen test bases ([ui.screens.med17.Med17ScreenTestBase] and
  * friends, which call `setMapListForTesting` / `setTableDefinitionsForTesting`), this base
@@ -42,17 +42,17 @@ import kotlin.test.fail
  *    [BinParser.mapList], which the screens collect — so the full
  *    edit → write → re-parse → screen-refresh loop is observable.
  *
- * Isolation: the four definition parsers have no stop hook, so e2e tests run in their own
- * Gradle task/JVM (`e2eTest`, excluded from `test`). [BinParser]'s collectors DO have a stop
- * hook — [BinParser.stopCollectorsForTesting] — which is called in teardown; it joins any
- * in-flight re-parse so a slow parse cannot publish into the next test's state.
+ * Isolation: the A2L/KP/WinOls definition parsers have no stop hook, so replay tests run in
+ * their own Gradle task/JVM (`replayTest`, excluded from `test`). [XdfParser] and [BinParser]
+ * DO have stop hooks — their `stopCollectorsForTesting()` is called in teardown; each joins
+ * any in-flight parse so a slow parse cannot publish into the next test's state.
  *
  * State: each test establishes its own state through [loadTune]. `GlobalTestStateSnapshot`
  * is deliberately not used here — a second capture/restore in one JVM corrupts the shared
  * ME7/MED17 log-header preference keys (see BinParserCollectorShutdownTest's comment).
  */
-@Tag("e2e")
-abstract class E2eTestBase {
+@Tag("replay")
+abstract class ReplayTestBase {
 
     companion object {
         val PROJECT_ROOT: File = File(System.getProperty("user.dir"))
@@ -72,7 +72,6 @@ abstract class E2eTestBase {
 
         private fun startUnstoppableCollectorsOnce() {
             if (unstoppableCollectorsStarted) return
-            XdfParser.init()
             A2lCalibrationParser.init()
             KpHintParser.init()
             WinOlsCsvParser.init()
@@ -94,13 +93,18 @@ abstract class E2eTestBase {
     }
 
     private val tempFiles = mutableListOf<File>()
+    private var xdfParserRunning = false
     private var binParserRunning = false
 
     @BeforeTest
     fun startWiring() {
         startUnstoppableCollectorsOnce()
-        // stopCollectorsForTesting() clears the job list, so init() is restartable:
-        // start it fresh for each test.
+        // stopCollectorsForTesting() clears each parser's job list, so init() is
+        // restartable: start them fresh for each test.
+        if (!xdfParserRunning) {
+            XdfParser.init()
+            xdfParserRunning = true
+        }
         if (!binParserRunning) {
             BinParser.init()
             binParserRunning = true
@@ -109,9 +113,11 @@ abstract class E2eTestBase {
 
     @AfterTest
     fun stopWiring() {
-        // Joins in-flight re-parses so nothing publishes into the next test's state.
+        // Joins in-flight (re-)parses so nothing publishes into the next test's state.
         BinParser.stopCollectorsForTesting()
         binParserRunning = false
+        XdfParser.stopCollectorsForTesting()
+        xdfParserRunning = false
         tempFiles.forEach { it.delete() }
         tempFiles.clear()
     }
@@ -136,8 +142,8 @@ abstract class E2eTestBase {
         assertTrue(xdfSource.exists(), "XDF fixture missing: ${xdfSource.absolutePath}")
         assertTrue(binSource.exists(), "BIN fixture missing: ${binSource.absolutePath}")
 
-        val tempXdf = File.createTempFile("mxt-e2e-", ".xdf").also { tempFiles += it }
-        val tempBin = File.createTempFile("mxt-e2e-", ".bin").also { tempFiles += it }
+        val tempXdf = File.createTempFile("mxt-replay-", ".xdf").also { tempFiles += it }
+        val tempBin = File.createTempFile("mxt-replay-", ".bin").also { tempFiles += it }
         xdfSource.copyTo(tempXdf, overwrite = true)
         binSource.copyTo(tempBin, overwrite = true)
 

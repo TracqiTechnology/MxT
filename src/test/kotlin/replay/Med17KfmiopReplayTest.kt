@@ -1,4 +1,4 @@
-package e2e
+package replay
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
@@ -6,9 +6,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
-import e2e.ComposeInteractions.clickWriteAndConfirm
-import e2e.ComposeInteractions.editCell
+import replay.ComposeInteractions.clickWriteAndConfirm
+import replay.ComposeInteractions.editCell
 import java.io.File
+import support.PrivateTestData
+import support.RequiresPrivateTestData
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -39,7 +41,8 @@ import kotlin.test.assertNotNull
  *   5000 keeps the axis strictly increasing (4500 < 5000 < 6000) and encodes exactly.
  */
 @OptIn(ExperimentalTestApi::class)
-class Med17KfmiopE2eTest : E2eTestBase() {
+@RequiresPrivateTestData
+class Med17KfmiopReplayTest : ReplayTestBase() {
 
     companion object {
         private const val KFMIOP_TITLE = "Opt eng tq"
@@ -57,8 +60,10 @@ class Med17KfmiopE2eTest : E2eTestBase() {
     fun editWriteReparseShowsNewRpmOnKfmiopScreen() {
         val tune = loadTune(
             platform = EcuPlatform.MED17,
-            xdfSource = File(PROJECT_ROOT, "example/med17/404E/404E_normal.xdf"),
-            binSource = File(PROJECT_ROOT, "example/med17/404E/MED17_1_62_STOCK.bin"),
+            // Private MED17 fixtures: installPrivateTestData copies them here from
+            // me7-internal; PrivateTestData skips the test when they are not installed.
+            xdfSource = PrivateTestData.file("example/med17/404E/404E_normal.xdf"),
+            binSource = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin"),
             profileResource = "/profiles/MED17_162_RS3_TTRS_2_5T.mxtprofile.json",
             xdfReady = { defs -> defs.any { it.tableName == KFMIOP_TITLE } },
             mapsReady = { maps ->

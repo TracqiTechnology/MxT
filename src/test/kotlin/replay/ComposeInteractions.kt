@@ -1,4 +1,4 @@
-package e2e
+package replay
 
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
@@ -16,7 +16,7 @@ import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 
 /**
- * Compose interaction helpers for real-wiring e2e tests.
+ * Compose interaction helpers for real-wiring replay tests.
  *
  * Test-tag dialects used by the two table components:
  *  - [ui.components.MapTable]: cells `"$prefix-cell-$row-$col"`, root `"$prefix-root"`

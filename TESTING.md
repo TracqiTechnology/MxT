@@ -7,8 +7,8 @@ especially a bug-fix test — must satisfy.
 
 | Command | What runs | Notes |
 |---|---|---|
-| `./gradlew test` | Fast regression suite | Excludes tags `internal-fixture`, `contributed-fixture`, `e2e`. Runs on the 3-OS PR matrix. |
-| `./gradlew e2eTest` | Real-wiring end-to-end tests (`src/test/kotlin/e2e/`, tag `e2e`) | Own JVM with the app's `--add-opens` flags. On Linux needs a display: `xvfb-run -a ./gradlew e2eTest`. |
+| `./gradlew test` | Fast regression suite | Excludes tags `internal-fixture`, `contributed-fixture`, `replay`. Runs on the 3-OS PR matrix. |
+| `./gradlew replayTest` | Real-wiring end-to-end tests (`src/test/kotlin/replay/`, tag `replay`) | Own JVM with the app's `--add-opens` flags. On Linux needs a display: `xvfb-run -a ./gradlew replayTest`. |
 | `./gradlew internalFixtureTest` | Private, hash-pinned MED17 tuned-BIN corpus | Maintainers only; needs `-PmxtInternalFixtures=/path/to/me7-internal`. |
 | `./gradlew contributedFixtureTest` | Hash-pinned public contributor fixtures | Fetch first: `python3 tools/fixtures/fetch_contributed.py`. |
 
@@ -28,7 +28,7 @@ loop, not inject state around it:
    them by setting `XdfFilePreferences` / `BinFilePreferences` (for log-driven
    screens, load real logs through their file preferences the same way). Wait for
    the real parse to publish. Never call `setMapListForTesting` /
-   `setTableDefinitionsForTesting` in an E2E test.
+   `setTableDefinitionsForTesting` in a replay test.
 2. **Manipulate on screen** via test tags. The two table components use
    different tag dialects:
    - `ui.components.MapTable`: cells `"$prefix-cell-$row-$col"`, root `"$prefix-root"`
@@ -41,17 +41,17 @@ loop, not inject state around it:
    post-re-parse values**: wait for `BinParser.mapList` to publish the new value
    and assert the screen shows it.
 
-`src/test/kotlin/e2e/Med17KfmiopE2eTest.kt` is the template; `Me7KfmiopE2eTest.kt`
-is its ME7 mirror. `e2e/E2eTestBase.kt` provides the wiring (`loadTune`, awaits,
-`readBinBytes`) and `e2e/ComposeInteractions.kt` the interaction helpers
+`src/test/kotlin/replay/Med17KfmiopReplayTest.kt` is the template; `Me7KfmiopReplayTest.kt`
+is its ME7 mirror. `replay/ReplayTestBase.kt` provides the wiring (`loadTune`, awaits,
+`readBinBytes`) and `replay/ComposeInteractions.kt` the interaction helpers
 (`editCell`, `pasteBlock`, `clickWriteAndConfirm`). Base-class notes:
 
-- E2E tests live under `src/test/kotlin/e2e/` and are tagged `@Tag("e2e")`
-  (inherited from `E2eTestBase`). The verify script routes them to `e2eTest`.
-- The definition parsers (`XdfParser` etc.) have no stop hook — the separate
-  `e2eTest` JVM is the isolation mechanism. `BinParser`'s collectors are stopped
-  in teardown via `BinParser.stopCollectorsForTesting()`, which joins in-flight
-  re-parses.
+- replay tests live under `src/test/kotlin/replay/` and are tagged `@Tag("replay")`
+  (inherited from `ReplayTestBase`). The verify script routes them to `replayTest`.
+- The A2L/KP/WinOls definition parsers have no stop hook — the separate
+  `replayTest` JVM is the isolation mechanism. `XdfParser` and `BinParser` are
+  stopped in teardown via their `stopCollectorsForTesting()`, which joins
+  in-flight parses.
 - Await predicates must match content unique to the loaded file or edit (a named
   map with a known value), never mere non-emptiness — a stale emission from a
   previous test would satisfy a weak predicate.
@@ -71,7 +71,7 @@ scripts/verify-test-catches-bug --dry-run            # list what would run
 
 The script diffs BASE...HEAD, finds the added/edited `@Test` functions, reverses
 the `src/main/` diff in a throwaway worktree, runs only those tests (via
-`./gradlew test --tests …`, or `e2eTest` for tests under `src/test/kotlin/e2e/`),
+`./gradlew test --tests …`, or `replayTest` for tests under `src/test/kotlin/replay/`),
 then restores the fix and runs them again. Outcomes per changed test:
 
 | Outcome | Meaning |
@@ -115,14 +115,13 @@ the test would then agree with the code by construction and can never catch a
 bug in it. Write disk expectations as literal bytes/raw integers with the
 derivation in a comment.
 
-Worked example (the MED17 e2e test): in `404E_normal.xdf`, the KFMIOP
-("Opt eng tq") output RPM axis is linked to the z data of
-"Opt eng tq y nmot_w(1/min)": `mmedaddress=0x9CFCBE`, 16 × 16-bit LSB-first,
-equation `X*0.25`; header `BASEOFFSET offset=9961472`, so the file offset is
-`0x9CFCBE − 9961472 = 0x4FCBE`. `xxd -s 0x4fcbe -l 32 MED17_1_62_STOCK.bin`
-shows element 12 as `f0 55` → raw `0x55F0` = 22000 → 22000 × 0.25 = **5500 rpm**.
-Editing it to 5000 rpm must put `20 4e` (20000) at `0x4FCD6` — asserted as those
-literal bytes.
+Worked example (the public ME7 replay test, `Me7KfmiopReplayTest`): in
+`example/me7/xdf/8D0907551M-20190711.xdf`, the KFMIOP y (RPM) axis is
+`mmedaddress=0x12B04`, 16 × 16-bit, `mmedtypeflags=0x02` (LSB first), equation
+`0.250000 * X`; `baseoffset=0`, so that is the file offset.
+`xxd -s 0x12b04 -l 32 example/me7/bin/8D0907551M-0002.bin` shows element 12 as
+`20 4e` → raw `0x4E20` = 20000 → 20000 × 0.25 = **5000 rpm**. Editing it to
+5200 rpm must put `40 51` (20800) at `0x12B1C` — asserted as those literal bytes.
 
 ## Fixtures
 
@@ -130,23 +129,38 @@ Committed public example files (used by tests via `File(PROJECT_ROOT, …)`):
 
 | Path | What it is |
 |---|---|
-| `example/med17/404E/404E_normal.xdf` + `MED17_1_62_STOCK.bin` | MED17.1.62 404E definition + stock BIN |
 | `example/me7/xdf/8D0907551M-20190711.xdf` + `example/me7/bin/8D0907551M-0002.bin` | ME7 551M MBox definition + stock BIN |
 | `example/me7/xdf/…16bit-kfzw.xdf`, `example/me7/bin/…` variants | 16-bit KFZW / MAP 5120 variants |
 | `example/me7/logs/` | real ME7 logs |
 | `example/med9/*.ecu`, `example/med9/*.cfg`, `MED9_STOCK.bin` | MED9 definitions + stock BIN |
 | `example/motronic/` | Motronic fixtures |
 
+**Private MED17 test data** (XDFs, stock BINs, log CSVs) lives in a private
+repository and is not part of this public repo. Every test task runs
+`./gradlew installPrivateTestData`, which hash-checks and copies it into the
+git-ignored paths the tests read, from a checkout next to this repo or from
+`-PmxtInternalFixtures=/path/to/checkout`. Tests that need it are annotated
+`@RequiresPrivateTestData` / use `support.PrivateTestData.file(...)`:
+
+- **Without access** (outside contributors): those tests are *skipped with a
+  reason*, never silently passed — everything else, including the public ME7
+  replay test (`Me7KfmiopReplayTest`), runs normally. CI's fork-view job checks
+  exactly this configuration.
+- **With access** (maintainers, same-repo CI): `-PrequirePrivateTestData=true`
+  turns a missing file into a failure, so the private-data tests cannot be
+  skipped by accident.
+
 Rules:
 
 - **Temp-copy rule**: never point `BinFilePreferences` / `XdfFilePreferences` at
-  a committed fixture — a write would modify the repository. Copy to a temp file
-  first (the test bases and `E2eTestBase.loadTune` do this).
-- **Fixture-missing policy**: assert existence with a message
-  (`assertTrue(file.exists(), "XDF not found: …")`, as the bases do). Tests must
-  not skip silently; a platform-gated skip must name its reason in the skip
-  message.
-- A private fixture corpus exists for maintainers (`internalFixtureTest`);
+  a committed or installed fixture — a write would modify it. Copy to a temp file
+  first (the test bases and `ReplayTestBase.loadTune` do this).
+- **Fixture-missing policy**: public fixtures are asserted to exist with a message
+  (`assertTrue(file.exists(), "XDF not found: …")`, as the bases do); private
+  fixtures go through `PrivateTestData`, which skips with a named reason or fails
+  when required. Tests must not skip silently; a platform-gated skip must name
+  its reason in the skip message.
+- A private tuned-BIN corpus also exists for maintainers (`internalFixtureTest`);
   nothing in the public repo or tests may depend on its contents.
 
 ## State hygiene
@@ -159,6 +173,6 @@ The app uses process-wide singletons and `java.util.prefs`:
   singleton state. Known hazard: a second capture/restore in one JVM corrupts the
   shared ME7/MED17 log-header preference keys (see the comment in
   `BinParserCollectorShutdownTest`) — don't nest or double-apply it.
-- E2E tests do **not** use the snapshot; each test fully establishes its own
-  state through `E2eTestBase.loadTune` and tears down `BinParser`'s collectors
+- replay tests do **not** use the snapshot; each test fully establishes its own
+  state through `ReplayTestBase.loadTune` and tears down `BinParser`'s collectors
   with `stopCollectorsForTesting()`.

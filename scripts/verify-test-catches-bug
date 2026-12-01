@@ -8,8 +8,8 @@ checks that mechanically, in a throwaway worktree, without touching yours:
      and production files (src/main/).
   2. Find the test functions the branch added or edited.
   3. Reverse-apply the production diff, keep the tests, run only those tests
-     (`./gradlew test --tests ...`; tests under src/test/kotlin/e2e/ run via
-     `./gradlew e2eTest`). Every changed test must FAIL. A changed test that
+     (`./gradlew test --tests ...`; tests under src/test/kotlin/replay/ run via
+     `./gradlew replayTest`). Every changed test must FAIL. A changed test that
      passes here cannot see the bug it claims to cover.
   4. Re-apply the production diff and run them again. Every one must PASS.
 
@@ -53,7 +53,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 TEST_ROOT = "src/test/kotlin/"
-E2E_ROOT = "src/test/kotlin/e2e/"
+REPLAY_ROOT = "src/test/kotlin/replay/"
 PRODUCTION_ROOT = "src/main/"
 # Only src/main/ is ever reverse-applied. Reverting build.gradle.kts, scripts/ or
 # .github/ would delete the harness the worktree needs to run (the analog of the
@@ -76,7 +76,7 @@ ERROR_RE = re.compile(r"^e: (?:file://)?(/[^:\n]+\.kt)[:\s]", re.M)
 
 @dataclass
 class ChangedTest:
-    task: str            # "test" or "e2eTest"
+    task: str            # "test" or "replayTest"
     file: str            # repo-relative
     class_fqn: str       # package.Outer[$Nested]
     name: str            # function name (backticks stripped)
@@ -118,7 +118,7 @@ def is_production(path: str) -> bool:
 
 
 def task_for(path: str) -> str:
-    return "e2eTest" if path.startswith(E2E_ROOT) else "test"
+    return "replayTest" if path.startswith(REPLAY_ROOT) else "test"
 
 
 def added_lines(repo: Path, base: str, head: str, path: str) -> set[int]:
@@ -284,7 +284,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base", default="origin/master")
     parser.add_argument("--head", default="HEAD")
-    parser.add_argument("--skip-e2e", action="store_true", help="ignore changed e2e tests")
+    parser.add_argument("--skip-replay", action="store_true", help="ignore changed replay tests")
     parser.add_argument("--expect-unchanged", action="append", default=[], metavar="CLASS/TEST",
                         help="a new test that pins behaviour the fix must keep (passes either way); "
                              "fully qualified, e.g. pkg.SomeTest/someMethod")
@@ -300,8 +300,8 @@ def main() -> int:
     production = [p for p in changed if is_production(p)]
     test_files = [p for p in changed if is_test_file(p)
                   and git("cat-file", "-t", f"{head}:{p}", cwd=repo, check=False).strip() == "blob"]
-    if args.skip_e2e:
-        test_files = [p for p in test_files if task_for(p) != "e2eTest"]
+    if args.skip_replay:
+        test_files = [p for p in test_files if task_for(p) != "replayTest"]
     tests = [t for p in test_files for t in changed_tests_in(repo, base, head, p, added_lines(repo, base, head, p))]
 
     print(f"base {base[:9]}  head {head[:9]}")
@@ -353,7 +353,10 @@ def main() -> int:
     for t in tests:
         t.outcome_without = "Dropped" if t.file in without.dropped_files else without.results.get(t.key, "Missing")
         t.outcome_with = with_fix.results.get(t.key, "Missing")
-        if t.outcome_with != "Passed":
+        if t.outcome_with == "Skipped":
+            # Skipped either way proves nothing (e.g. private test data not installed).
+            verdicts["INCONCLUSIVE"].append(t)
+        elif t.outcome_with != "Passed":
             verdicts["BROKEN"].append(t)
         elif t.outcome_without == "Failed":
             verdicts["CAUGHT"].append(t)

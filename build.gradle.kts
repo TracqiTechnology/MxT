@@ -82,7 +82,7 @@ tasks.withType<Test> {
 
 tasks.named<Test>("test") {
     useJUnitPlatform {
-        excludeTags("internal-fixture", "contributed-fixture", "e2e")
+        excludeTags("internal-fixture", "contributed-fixture", "replay")
     }
 }
 
@@ -91,12 +91,12 @@ tasks.named<Test>("test") {
 // Compose UI interaction, and disk + re-parse verification after a write.
 // They run in their own JVM because XdfParser and the other definition parsers
 // have no stop hook — the task boundary is the isolation mechanism.
-tasks.register<Test>("e2eTest") {
+tasks.register<Test>("replayTest") {
     group = "verification"
     description = "Real-wiring end-to-end tests: production parser collectors, real files, Compose UI"
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
-    useJUnitPlatform { includeTags("e2e") }
+    useJUnitPlatform { includeTags("replay") }
     shouldRunAfter(tasks.named("test"))
     // Same module opens the packaged app and the cli task use (GraalVM Truffle).
     jvmArgs(

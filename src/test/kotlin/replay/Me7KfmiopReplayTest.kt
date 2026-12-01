@@ -1,4 +1,4 @@
-package e2e
+package replay
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
@@ -6,8 +6,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
-import e2e.ComposeInteractions.clickWriteAndConfirm
-import e2e.ComposeInteractions.editCell
+import replay.ComposeInteractions.clickWriteAndConfirm
+import replay.ComposeInteractions.editCell
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -15,7 +15,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
 /**
- * Real-wiring end-to-end example: ME7 551M, KFMIOP screen. Mirror of [Med17KfmiopE2eTest].
+ * Real-wiring end-to-end example: ME7 551M, KFMIOP screen. Mirror of [Med17KfmiopReplayTest].
  *
  * Expected values hand-derived from the XDF and stock BIN (never from MxT's own code):
  *
@@ -32,7 +32,7 @@ import kotlin.test.assertNotNull
  *   5200 keeps the axis strictly increasing (4520 < 5200 < 5520) and encodes exactly.
  */
 @OptIn(ExperimentalTestApi::class)
-class Me7KfmiopE2eTest : E2eTestBase() {
+class Me7KfmiopReplayTest : ReplayTestBase() {
 
     companion object {
         private const val KFMIOP_TITLE = "KFMIOP"
