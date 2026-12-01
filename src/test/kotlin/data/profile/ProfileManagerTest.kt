@@ -4,6 +4,7 @@ import data.contract.Med17LogFileContract
 import data.contract.Me7LogFileContract
 import kotlinx.serialization.json.Json
 import kotlin.test.*
+import support.PrivateTestData
 
 /**
  * Tests for [ProfileManager] covering MED17 profile loading, ME7 regression,
@@ -257,12 +258,7 @@ class ProfileManagerTest {
     @Test
     fun `MED17 profile resolves core maps against 404E Normal XDF`() {
         val profile = loadProfile("MED17_162_RS3_TTRS_2_5T.mxtprofile.json")
-        val projectRoot = java.io.File(System.getProperty("user.dir"))
-        val xdfFile = java.io.File(projectRoot, "example/med17/404E/404E_normal.xdf")
-        if (!xdfFile.exists()) {
-            println("SKIP: 404E XDF not available at ${xdfFile.absolutePath}")
-            return
-        }
+        val xdfFile = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
 
         val (_, tableDefs) = data.parser.xdf.XdfParser.parseToList(java.io.FileInputStream(xdfFile))
         assertTrue(tableDefs.isNotEmpty(), "XDF should produce table definitions")

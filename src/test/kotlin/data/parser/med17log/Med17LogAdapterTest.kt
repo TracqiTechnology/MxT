@@ -4,6 +4,7 @@ import data.contract.Me7LogFileContract
 import data.contract.Med17LogFileContract
 import java.io.File
 import kotlin.test.*
+import support.PrivateTestData
 
 /**
  * Tests for [Med17LogAdapter] — verifies signal mapping from MED17 to ME7 format.
@@ -14,7 +15,7 @@ class Med17LogAdapterTest {
 
     private fun logFile(name: String): File {
         val url = javaClass.classLoader.getResource("logs/$name")
-            ?: error("Test resource not found: logs/$name")
+            ?: PrivateTestData.missing("logs/$name")
         return File(url.toURI())
     }
 

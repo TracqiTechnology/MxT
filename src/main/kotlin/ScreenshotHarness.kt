@@ -396,7 +396,12 @@ fun main() {
     println("\n--- MED17 Screenshots ---")
     EcuPlatformPreference.platform = EcuPlatform.MED17
 
-    // Load MED17 XDF+BIN (404E has proper map descriptions for auto-select)
+    // Load MED17 XDF+BIN (404E has proper map descriptions for auto-select).
+    // These files are private; `./gradlew screenshots` installs them from me7-internal.
+    check(File("example/med17/404E/404E_normal.xdf").isFile) {
+        "MED17 screenshots need the private test data in example/med17. Clone " +
+            "TracqiTechnology/me7-internal next to mxt and run ./gradlew screenshots."
+    }
     XdfFilePreferences.setFile(File("example/med17/404E/404E_normal.xdf"))
     BinFilePreferences.setFile(File("example/med17/404E/MED17_1_62_STOCK.bin"))
 
