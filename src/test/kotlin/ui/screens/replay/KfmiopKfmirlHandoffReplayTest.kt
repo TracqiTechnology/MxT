@@ -25,7 +25,6 @@ import java.io.File
 import java.io.RandomAccessFile
 import kotlin.math.abs
 import kotlin.test.Test
-import org.junit.jupiter.api.Tag
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -48,10 +47,6 @@ import kotlin.test.fail
  * anchor is the stock KFMIOP cell hand-decoded from the BIN bytes at the
  * XDF-declared address — never computed by MxT code.
  */
-// The @Test methods live in the concrete @Tag("replay") classes below; the
-// scenario bodies stay here as shared check* helpers. #127's verify gate
-// reports a @Test declared in an abstract base as BROKEN (it cannot attribute
-// the subclasses' results to it). Moved for the KFZWOP/KFZWOP2 shared-axis fix.
 @OptIn(ExperimentalTestApi::class)
 abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
 
@@ -147,7 +142,8 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
 
     // ── (a) KFMIOP calculate → Write → KFMIRL shows and uses the result ────
 
-    protected fun checkCalculatedKfmiopSurvivesItsOwnWriteAndReachesKfmirl() {
+    @Test
+    fun calculatedKfmiopSurvivesItsOwnWriteAndReachesKfmirl() {
         ageBin()
         var capturedText = ""
 
@@ -201,7 +197,8 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
      * bytes) → the KFMIRL hand-off banner still offers the result and Use
      * applies it. Every write goes through a production screen by test tag.
      */
-    protected fun checkCalculatedKfmiopSurvivesAnUnrelatedWrite() {
+    @Test
+    fun calculatedKfmiopSurvivesAnUnrelatedWrite() {
         ageBin()
         var capturedText = ""
 
@@ -297,7 +294,8 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
 
     // ── (c) external modification → dropped with a visible reason ──────────
 
-    protected fun checkExternalBinModificationDropsTheResultWithAVisibleReason() {
+    @Test
+    fun externalBinModificationDropsTheResultWithAVisibleReason() {
         ageBin()
 
         // Visit 1: KFMIOP tab — publish a calculated result.
@@ -339,7 +337,8 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
      * calculated KFMIOP is waiting must not silently clear it — KFMIRL shows
      * the reason, with no Use button.
      */
-    protected fun checkSelectingADifferentBinDropsTheResultWithAVisibleReason() {
+    @Test
+    fun selectingADifferentBinDropsTheResultWithAVisibleReason() {
         // Visit 1: KFMIOP tab — publish a calculated result.
         runComposeUiTest {
             setContent { ui.screens.kfmiop.KfmiopScreen() }
@@ -382,7 +381,6 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
  * monotonically increasing torque row: 0, 2053, 3263, …, 41863, 44813).
  */
 @RequiresPrivateTestData
-@Tag("replay")
 class Med17KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     override val platform = EcuPlatform.MED17
     override val xdfFixture get() = ReplayFixtures.MED17_404E_XDF
@@ -394,18 +392,6 @@ class Med17KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     override val lastCol = 13
     override val stockAnchorLastCol = 68.37921142578125
     override val kfmiopAxesShared = false // 404E KFMIOP's axes are not shared
-
-    @Test
-    fun calculatedKfmiopSurvivesItsOwnWriteAndReachesKfmirl() { checkCalculatedKfmiopSurvivesItsOwnWriteAndReachesKfmirl() }
-
-    @Test
-    fun calculatedKfmiopSurvivesAnUnrelatedWrite() { checkCalculatedKfmiopSurvivesAnUnrelatedWrite() }
-
-    @Test
-    fun externalBinModificationDropsTheResultWithAVisibleReason() { checkExternalBinModificationDropsTheResultWithAVisibleReason() }
-
-    @Test
-    fun selectingADifferentBinDropsTheResultWithAVisibleReason() { checkSelectingADifferentBinDropsTheResultWithAVisibleReason() }
 }
 
 /**
@@ -413,7 +399,6 @@ class Med17KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
  * XDF 'KFMIOP' z at 0x16186 (baseoffset 0), 16-bit LE, equation 0.001526*X;
  * z[0][10] bytes b9 8e → raw 0x8EB9 = 36537 → 55.755462 %.
  */
-@Tag("replay")
 class Me7KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     override val platform = EcuPlatform.ME7
     override val xdfFixture get() = ReplayFixtures.file("example/me7/xdf/8D0907551M-20190711.xdf")
@@ -425,16 +410,4 @@ class Me7KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     override val lastCol = 10
     override val stockAnchorLastCol = 55.755462
     override val kfmiopAxesShared = true // KFZWOP/KFZWOP2 share 0x162E8 / 0x12B04
-
-    @Test
-    fun calculatedKfmiopSurvivesItsOwnWriteAndReachesKfmirl() { checkCalculatedKfmiopSurvivesItsOwnWriteAndReachesKfmirl() }
-
-    @Test
-    fun calculatedKfmiopSurvivesAnUnrelatedWrite() { checkCalculatedKfmiopSurvivesAnUnrelatedWrite() }
-
-    @Test
-    fun externalBinModificationDropsTheResultWithAVisibleReason() { checkExternalBinModificationDropsTheResultWithAVisibleReason() }
-
-    @Test
-    fun selectingADifferentBinDropsTheResultWithAVisibleReason() { checkSelectingADifferentBinDropsTheResultWithAVisibleReason() }
 }
