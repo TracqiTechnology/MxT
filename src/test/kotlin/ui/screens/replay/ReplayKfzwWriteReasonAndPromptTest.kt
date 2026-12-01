@@ -86,8 +86,8 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
             // The writer's real reason, not the bare legacy text.
             val text = nodeText("kfzw-write-status")
             assertTrue(
-                text.contains("outside 8-bit signed range"),
-                "status must carry the writer's refusal reason, got: $text"
+                text.contains("outside 8-bit signed range") && text.contains("'$KFZW_TITLE'"),
+                "status must carry the writer's refusal reason naming the table, got: $text"
             )
 
             // Persistence: the error must survive the old 3-second auto-reset.

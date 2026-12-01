@@ -61,9 +61,17 @@ object BinWriter {
         val original = file.readBytes()
         val regions = mutableListOf<WriteRegion>()
         for ((tableDefinition, map) in writes) {
-            regions += prepareWriteRegions(tableDefinition, map, original).map { prepared ->
-                WriteRegion(tableDefinition, prepared.axis, prepared.bytes)
+            val prepared = try {
+                prepareWriteRegions(tableDefinition, map, original)
+            } catch (e: IllegalArgumentException) {
+                // Bug #15: every refusal names the table it is about, so a
+                // batch failure on screen says which map could not be written.
+                if (e.message?.startsWith("Refusing to write") == true) throw e
+                throw IllegalArgumentException(
+                    "Refusing to write '${tableDefinition.tableName}': ${e.message ?: e.javaClass.simpleName}", e
+                )
             }
+            regions += prepared.map { WriteRegion(tableDefinition, it.axis, it.bytes) }
         }
 
         validatePartialOverlaps(writes, regions, original)

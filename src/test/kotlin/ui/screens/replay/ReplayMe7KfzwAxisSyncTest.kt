@@ -72,7 +72,8 @@ class ReplayMe7KfzwAxisSyncTest : Me7RealWiringTestBase() {
             waitForIdle()
             val status = nodeText("kfzw-write-status")
             assertTrue(
-                status.contains("outside 8-bit unsigned range") && status.contains("191.25"),
+                status.contains("Refusing to write 'KFZW'") &&
+                    status.contains("outside 8-bit unsigned range") && status.contains("191.25"),
                 "status must carry the writer's reason with the encodable maximum, got: $status"
             )
         }
