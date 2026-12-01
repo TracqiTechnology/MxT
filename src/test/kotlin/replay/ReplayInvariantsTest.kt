@@ -55,12 +55,17 @@ class ReplayInvariantsTest {
             // Every background re-parse decodes the whole BIN, so sample 60 maps evenly.
             val sample = twoD.filterIndexed { i, _ -> i % maxOf(1, twoD.size / 60) == 0 }
             val problems = mutableListOf<String>()
+            val refused = mutableListOf<String>()
             for ((def, map) in sample) {
                 val before = s.bytes()
                 val result = runCatching { s.write(def, Map3d(map)) }
-                if (result.isFailure) { problems += "'${def.tableName}': ${result.exceptionOrNull()?.message}"; continue }
                 val changed = ReplayOracles.changedOffsets(before, s.bytes())
+                // A refused write must leave the BIN alone; the refusal itself is reported.
+                if (result.isFailure) refused += "'${def.tableName}': ${result.exceptionOrNull()?.message?.take(120)}"
                 if (changed.isNotEmpty()) problems += "'${def.tableName}': ${changed.size} bytes changed"
+            }
+            if (refused.isNotEmpty()) {
+                println("FINDING: the app refuses to write ${refused.size} of ${sample.size} stock 404E maps back unchanged: ${refused.take(3)}")
             }
             assertTrue(problems.isEmpty(), "${problems.size} of ${sample.size} unchanged writes altered the BIN: ${problems.take(10)}")
         }

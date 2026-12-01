@@ -126,7 +126,9 @@ jobs:
               for line in ((out.text or "") if out is not None else "").splitlines():
                   if line.startswith("FINDING:"):
                       print(f"::warning title={r.get('name')}::{line[8:].strip()[:600]}")
-              print(f"::notice title={r.get('name')}::tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')} time={r.get('time')}")
+                      print(f"FINDING {r.get('name')}: {line[8:].strip()[:600]}")
+              # Plain line (readable in the job log) instead of a notice: notices cap at 10 per step.
+              print(f"RESULT {r.get('name')}: tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')} time={r.get('time')}")
           PY
       - name: Upload report
         if: always()

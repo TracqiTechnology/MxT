@@ -13,6 +13,10 @@ import kotlin.test.assertTrue
  * Bug 12 (fixed in 00c56cf, Jul 27): writing KFMIOP zeroed the last X value and
  * broke Z. Session: open 404E, edit the profile's KFMIOP (last load breakpoint
  * and the data) and write it, then check what the screen shows.
+ *
+ * Not in the zoo matrix: this edit already round-trips at 00c56cf^, so it is not
+ * the edit from the field report. It stays as a replay invariant; catching the
+ * original needs his KFMIOP session recorded.
  */
 @Tag("replay")
 class Bug12KfmiopWriteZeroesLastXTest {

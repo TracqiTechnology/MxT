@@ -6,7 +6,6 @@
 08	zoo.Bug08KfmiopProfileScalarTest	4c40146	KFLMIOP crash Index -1 (KFMIOP mapped to a scalar)
 10	zoo.Bug10LinkedAxesEmptyTest	bc14538	84% of maps had empty axes
 11	zoo.Bug11XdfWindows1252Test	2d59a9a	Windows-1252 XDF failed to load
-12	zoo.Bug12KfmiopWriteZeroesLastXTest	00c56cf	KFMIOP write zeroed the last X value
 18	zoo.Bug18KfzwRescaleAxisTest	00c56cf	KFZW comparison used a different X axis
 25	zoo.Bug25OptimizerNoWotTest	835ac8f	optimizer said 0 WOT data points
 28	zoo.Bug28Med9ColumnMajorWriteTest	757cc71	MED9 column-major maps corrupted on write

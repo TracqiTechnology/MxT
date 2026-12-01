@@ -1,6 +1,5 @@
 package zoo
 
-import domain.math.map.Map3d
 import replay.ReplayFixtures
 import replay.ReplayHarness
 import replay.ReplayOracles
@@ -28,7 +27,7 @@ class Bug28Med9ColumnMajorWriteTest {
             val otherChanges = mutableListOf<String>()
             for ((def, map) in twoD) {
                 val before = s.bytes()
-                val result = runCatching { s.write(def, Map3d(emptyArray(), emptyArray(), map.zAxis)) }
+                val result = runCatching { s.write(def, map) }
                 val after = s.bytes()
                 val changed = ReplayOracles.changedOffsets(before, after)
                 val z = def.zAxis
