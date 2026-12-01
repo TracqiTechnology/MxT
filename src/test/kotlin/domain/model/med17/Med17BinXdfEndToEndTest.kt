@@ -10,6 +10,7 @@ import domain.math.map.Map3d
 import java.io.File
 import java.io.FileInputStream
 import kotlin.test.*
+import support.RequiresPrivateTestData
 
 /**
  * End-to-end tests for MED17 BIN + XDF parsing and map extraction.
@@ -24,6 +25,7 @@ import kotlin.test.*
  *  - DS1-specific expectations: KFMIOP/KFMIRL are scalars (DS1 overrides torque model)
  *  - KFMIOP → KFMIRL inverse calculation handles all dimension scenarios
  */
+@RequiresPrivateTestData
 class Med17BinXdfEndToEndTest {
 
     companion object {

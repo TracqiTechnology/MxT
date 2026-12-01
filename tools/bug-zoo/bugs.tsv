@@ -1,0 +1,11 @@
+# id	test class	fix commit	field report
+01	zoo.Bug01RkwWriteZeroesLoadAxisTest	77a6e7e	rk_w write zeroed the load X axis
+02	zoo.Bug02BulkTrimWritesIntoAxesTest	c8c2e70	bulk fuel trim wrote into axis tables; not every rk_w landed
+04	zoo.Bug04FuelTrimDilutedTest	00c56cf	fuel trim showed 0 data or 1 cell at 2% despite +-20% trims
+05	zoo.Bug05LtftCountedTwiceTest	fca7463	LTFT counted twice
+08	zoo.Bug08KfmiopProfileScalarTest	4c40146	KFLMIOP crash Index -1 (KFMIOP mapped to a scalar)
+10	zoo.Bug10LinkedAxesEmptyTest	bc14538	84% of maps had empty axes
+11	zoo.Bug11XdfWindows1252Test	2d59a9a	Windows-1252 XDF failed to load
+18	zoo.Bug18KfzwRescaleAxisTest	00c56cf	KFZW comparison used a different X axis
+25	zoo.Bug25OptimizerNoWotTest	835ac8f	optimizer said 0 WOT data points
+28	zoo.Bug28Med9ColumnMajorWriteTest	757cc71	MED9 column-major maps corrupted on write

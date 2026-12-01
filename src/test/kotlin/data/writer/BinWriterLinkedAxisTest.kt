@@ -12,6 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import support.RequiresPrivateTestData
 
 /**
  * Reproduction of the rk_w write corruption reported against v2.1.2 (and the
@@ -33,6 +34,7 @@ import kotlin.test.assertTrue
  * the write is surgical: every region reads back exactly what it should, and
  * no byte outside the table's own regions changes.
  */
+@RequiresPrivateTestData
 class BinWriterLinkedAxisTest {
 
     companion object {

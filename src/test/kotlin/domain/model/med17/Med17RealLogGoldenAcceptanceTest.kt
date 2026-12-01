@@ -21,6 +21,7 @@ import java.security.MessageDigest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import support.PrivateTestData
 
 /**
  * Customer-behaviour acceptance tests backed by an independent Python oracle.
@@ -63,7 +64,7 @@ class Med17RealLogGoldenAcceptanceTest {
 
     private fun logFile(name: String): File {
         val resource = javaClass.classLoader.getResource("logs/$name")
-            ?: error("MED17 log fixture is missing: $name")
+            ?: PrivateTestData.missing("logs/$name")
         return File(resource.toURI())
     }
 

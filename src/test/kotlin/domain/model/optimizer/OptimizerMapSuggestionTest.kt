@@ -8,6 +8,7 @@ import domain.model.simulator.Me7Simulator
 import java.io.File
 import kotlin.math.abs
 import kotlin.test.*
+import support.PrivateTestData
 
 /**
  * Comprehensive tests for [OptimizerCalculator] map suggestion methods:
@@ -25,7 +26,7 @@ class OptimizerMapSuggestionTest {
 
     private fun logFile(name: String): File {
         val url = javaClass.classLoader.getResource("logs/$name")
-            ?: error("Test resource not found: logs/$name")
+            ?: PrivateTestData.missing("logs/$name")
         return File(url.toURI())
     }
 
