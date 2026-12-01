@@ -39,6 +39,14 @@ jobs:
         if: runner.os != 'Linux'
         run: ./gradlew test
 
+      - name: Run real-wiring replay suite (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a ./gradlew replayTest
+
+      - name: Run real-wiring replay suite
+        if: runner.os != 'Linux'
+        run: ./gradlew replayTest
+
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -47,6 +55,8 @@ jobs:
           path: |
             build/reports/tests/test/
             build/test-results/test/
+            build/reports/tests/replayTest/
+            build/test-results/replayTest/
 
   contributed-fixtures:
     name: Public contributor fixtures

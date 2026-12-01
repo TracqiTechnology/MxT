@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
@@ -561,7 +562,9 @@ private fun ConfigurationCard(
                     editable = true,
                     onMapPressureChange = onDesiredMaxMapPressureChange,
                     onBoostPressureChange = onDesiredMaxBoostPressureChange,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    mapFieldTestTag = "kfmiop-target-map",
+                    boostFieldTestTag = "kfmiop-target-boost"
                 )
             }
 
@@ -681,7 +684,9 @@ private fun PressureColumn(
     editable: Boolean,
     onMapPressureChange: (String) -> Unit,
     onBoostPressureChange: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    mapFieldTestTag: String? = null,
+    boostFieldTestTag: String? = null
 ) {
     Column(
         modifier = modifier,
@@ -705,6 +710,7 @@ private fun PressureColumn(
                 readOnly = !editable,
                 textStyle = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.width(130.dp).height(56.dp)
+                    .let { m -> mapFieldTestTag?.let { m.testTag(it) } ?: m }
             )
         }
         Row(
@@ -720,6 +726,7 @@ private fun PressureColumn(
                 readOnly = !editable,
                 textStyle = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.width(130.dp).height(56.dp)
+                    .let { m -> boostFieldTestTag?.let { m.testTag(it) } ?: m }
             )
         }
     }

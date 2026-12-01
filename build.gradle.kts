@@ -81,8 +81,20 @@ tasks.withType<Test> {
 
 tasks.named<Test>("test") {
     useJUnitPlatform {
-        excludeTags("internal-fixture", "contributed-fixture")
+        excludeTags("internal-fixture", "contributed-fixture", "replay")
     }
+}
+
+// Real-wiring E2E tests (XdfParser.init()/BinParser.init() running) are isolated
+// in their own JVM: init() starts collectors that cannot be fully undone
+// in-process, so they must never leak into the plain `test` task.
+tasks.register<Test>("replayTest") {
+    group = "verification"
+    description = "Runs real-wiring end-to-end workflow tests in an isolated JVM"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("replay") }
+    shouldRunAfter(tasks.named("test"))
 }
 
 val internalFixtureRoot = providers.gradleProperty("mxtInternalFixtures")

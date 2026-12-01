@@ -3,6 +3,7 @@ package data.writer
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.parser.bin.BinParser
+import data.preferences.SharedAxisPreferences
 import domain.math.map.Map3d
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -47,6 +48,9 @@ object BinWriter {
         require(writes.isNotEmpty()) { "At least one table is required for a BIN write" }
         require(file.exists() && file.isFile) { "BIN file does not exist: ${file.path}" }
 
+        // Bug #13: capture the pre-write stamp so a successful commit can advance
+        // workspace values derived from these exact BIN bytes.
+        val preStamp = SharedAxisPreferences.WorkspaceStamp(file.length(), file.lastModified())
         val original = file.readBytes()
         val regions = mutableListOf<WriteRegion>()
         for ((tableDefinition, map) in writes) {
@@ -88,6 +92,11 @@ object BinWriter {
         }
 
         replaceAtomically(file, staged)
+        // Bug #13: advance matching workspace stamps synchronously, before any
+        // write event can trigger UI reactions, so a calculated KFMIOP survives
+        // MxT's own committed writes.
+        val postStamp = SharedAxisPreferences.WorkspaceStamp(file.length(), file.lastModified())
+        SharedAxisPreferences.onBinWriteCommitted(file, preStamp, postStamp)
         writes.forEach { (tableDefinition, _) -> _writeEvents.tryEmit(tableDefinition) }
     }
 
