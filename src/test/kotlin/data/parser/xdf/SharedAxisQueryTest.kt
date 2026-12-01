@@ -101,17 +101,25 @@ class SharedAxisQueryTest {
         assertTrue(impacts.isEmpty(), "size mismatch must not count as sharing")
     }
 
+    // Same address as the shared x-axis (0x100) but a different storage
+    // layout: 5 breakpoints, or 3 breakpoints of 8 bits. Not sharers.
+    private val lookalikes = listOf(
+        TableDefinition("Different count", "", axis("x", 0x100, 5), axis("y", 0x1500, 2), zAxis(0xA00, 2, 5)),
+        TableDefinition("Different width", "", axis("x", 0x100, 3).copy(sizeBits = 8), axis("y", 0x1600, 2), zAxis(0xB00, 2, 3))
+    )
+
     @Test
     fun sharingTablesIsKeyedOnAddressAndSize() {
-        val sharers = SharedAxisQuery.sharingTables(defs, written.xAxis!!.let { it }, written.tableName)
+        val sharers = SharedAxisQuery.sharingTables(defs + lookalikes, written.xAxis!!, written.tableName)
         assertEquals(listOf("Other map A", "Other map B"), sharers.sorted())
     }
 
     @Test
     fun binWriterSharedAxisSiblingsIsThePublicContract() {
         // Admiral contract: BinWriter.sharedAxisSiblings(tableDefinition,
-        // definitions) returns the sibling TableDefinitions over both axes.
-        val siblings = data.writer.BinWriter.sharedAxisSiblings(written, defs)
+        // definitions) returns the sibling TableDefinitions over both axes,
+        // keyed on address AND size.
+        val siblings = data.writer.BinWriter.sharedAxisSiblings(written, defs + lookalikes)
         assertEquals(
             listOf("Other map A", "Other map B"),
             siblings.map { it.tableName }.sorted()

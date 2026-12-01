@@ -105,6 +105,12 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
     @Test
     fun sharedAxisEditPromptsListsSharersAndCancelLeavesBinUntouched() {
         val preWriteHash = sha256(tempBinFile)
+        val kfzwDef = parsedMap(KFZW_TITLE)!!.first
+        // A sibling on the same load-axis storage that is NOT being written.
+        val siblingTitle = "Ignition special valve lift"
+        val (siblingDef, siblingStock) = parsedMap(siblingTitle)!!
+        val siblingZLen = siblingDef.zAxis.rowCount * siblingDef.zAxis.columnCount * (siblingDef.zAxis.sizeBits / 8)
+        val stockSiblingZ = readBinBytes(stockBinCopy, siblingDef.zAxis.address.toLong(), siblingZLen)
 
         runComposeUiTest {
             setContent { ui.screens.kfzw.KfzwScreen() }
@@ -169,5 +175,24 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
             )
         }
         assertTrue(sha256(tempBinFile) != preWriteHash, "confirmed write must change the BIN")
+
+        // On disk: the shared load axis (16 x 16-bit LE, eq X*0.0234375) now
+        // ends at the typed 300 % -> raw 300 / 0.0234375 = 12800.
+        val axis = java.nio.ByteBuffer.wrap(readBinBytes(tempBinFile, kfzwDef.xAxis!!.address.toLong(), 16 * 2))
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        assertEquals(12800, (0 until 16).map { java.lang.Short.toUnsignedInt(axis.short) }.last())
+        // The listed sibling keeps its stored z bytes (not resampled) ...
+        assertEquals(
+            stockSiblingZ.toList(),
+            readBinBytes(tempBinFile, siblingDef.zAxis.address.toLong(), siblingZLen).toList(),
+            "a confirmed batch keeps every listed map's current z bytes"
+        )
+        // ... and after the app's own re-parse reads the new breakpoints.
+        val reparsed = awaitParsedMap(siblingTitle) { it.xAxis.isNotEmpty() && kotlin.math.abs(it.xAxis.last() - 300.0) < 1e-9 }
+        assertTrue(
+            reparsed.zAxis.indices.all { r -> reparsed.zAxis[r].contentEquals(siblingStock.zAxis[r]) },
+            "re-parsed sibling z must equal its stock values"
+        )
+        assertEquals(300.0, awaitParsedMap(KFZW_TITLE) { it.xAxis.isNotEmpty() && it.xAxis.last() == 300.0 }.xAxis.last())
     }
 }

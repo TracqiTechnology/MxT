@@ -34,7 +34,6 @@ class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
 
     @Test
     fun bulkApplyListsEveryFailedTableWithItsReason() {
-        assertTrue(logFile.exists(), "log fixture missing: ${logFile.absolutePath}")
         val rkwTables = FuelTrimBulkApply.enumerateRkwTables(
             data.parser.bin.BinParser.mapList.value
         )
@@ -87,7 +86,6 @@ class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
 
     @Test
     fun bulkApplySuccessControlStillReportsAllSuccessAndChangesDisk() {
-        assertTrue(logFile.exists(), "log fixture missing: ${logFile.absolutePath}")
         val rkwTables = FuelTrimBulkApply.enumerateRkwTables(
             data.parser.bin.BinParser.mapList.value
         )

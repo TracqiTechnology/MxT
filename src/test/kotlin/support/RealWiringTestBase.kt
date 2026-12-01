@@ -20,7 +20,6 @@ import java.io.File
 import java.security.MessageDigest
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
-import kotlin.test.assertTrue
 
 /**
  * Base for real-wiring end-to-end tests (bug #15 TESTS requirement): the XDF
@@ -99,10 +98,10 @@ abstract class RealWiringTestBase(
         // MED17 fixtures are private (#122): resolve through PrivateTestData so a
         // missing install skips (or fails when CI requires it) instead of
         // asserting on raw files. ME7 fixtures are still in-repo.
-        val resolvedXdf = if (xdfRelPath.startsWith("example/med17/")) PrivateTestData.file(xdfRelPath) else xdfFile
-        val resolvedBin = if (binRelPath.startsWith("example/med17/")) PrivateTestData.file(binRelPath) else stockBinFile
-        assertTrue(resolvedXdf.exists(), "XDF not found: ${resolvedXdf.absolutePath}")
-        assertTrue(resolvedBin.exists(), "BIN not found: ${resolvedBin.absolutePath}")
+        val resolvedXdf = if (xdfRelPath.startsWith("example/med17/")) PrivateTestData.file(xdfRelPath)
+            else xdfFile.also { replay.ReplayFixtures.require(it) }
+        val resolvedBin = if (binRelPath.startsWith("example/med17/")) PrivateTestData.file(binRelPath)
+            else stockBinFile.also { replay.ReplayFixtures.require(it) }
 
         tempBinFile = File.createTempFile("replay_test_", ".bin")
         resolvedBin.copyTo(tempBinFile, overwrite = true)
