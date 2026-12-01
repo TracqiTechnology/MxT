@@ -13,6 +13,7 @@ import org.junit.jupiter.api.MethodOrderer
 import org.junit.jupiter.api.Order
 import org.junit.jupiter.api.TestMethodOrder
 import support.GlobalTestStateSnapshot
+import support.RequiresPrivateTestData
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -46,6 +47,7 @@ import kotlin.test.assertTrue
  * starts BinParser's background collectors, which cannot be stopped again.
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation::class)
+@RequiresPrivateTestData
 class BulkApplyReadBackRaceTest {
 
     companion object {
