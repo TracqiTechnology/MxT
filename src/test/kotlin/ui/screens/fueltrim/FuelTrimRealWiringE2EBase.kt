@@ -41,10 +41,12 @@ import kotlin.test.assertTrue
  *
  * Deliberately carries NO JUnit tag: tags are inherited and add up, so each
  * concrete subclass picks its own task — [FuelTrimScreenReplayE2ETest]
- * (`@Tag("replay")`, `replayTest`) and [FuelTrimTunedBinE2ETest]
- * (`@Tag("internal-fixture")`, `internalFixtureTest`, which forwards the
- * private corpus root). No `@Test` lives here: the verify script does not
- * expand tests declared in an abstract class.
+ * (the replay tag, `replayTest`) and [FuelTrimTunedBinE2ETest] (the
+ * internal-fixture tag, `internalFixtureTest`, which forwards the private
+ * corpus root). No `@Test` lives here: the verify script does not expand
+ * tests declared in an abstract class. Keep JUnit tag annotations out of the
+ * comments above these classes too: scripts/verify-test-catches-bug reads
+ * the comment block above a declaration when it routes a test to its task.
  *
  * The app's real path, through #125's [ReplayHarness]: the harness starts
  * XdfParser.init() + BinParser.init() once per JVM (as Main.kt does) and opens a

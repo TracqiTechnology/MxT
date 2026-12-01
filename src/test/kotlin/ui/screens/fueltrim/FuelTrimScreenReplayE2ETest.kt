@@ -35,10 +35,10 @@ import kotlin.test.assertTrue
  * stock BIN (wiring, oracle and the core apply-to-all flow: see
  * [FuelTrimRealWiringE2EBase]).
  *
- * Containment: @Tag("replay") runs these in #125's `replayTest` JVM, never in
+ * Containment: the replay tag runs these in #125's `replayTest` JVM, never in
  * `./gradlew test`. The tuned-BIN run of the same flow (E2E-4) needs the
  * private corpus root, which only `internalFixtureTest` forwards, so it lives in
- * [FuelTrimTunedBinE2ETest] under @Tag("internal-fixture").
+ * [FuelTrimTunedBinE2ETest] under the internal-fixture tag.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
