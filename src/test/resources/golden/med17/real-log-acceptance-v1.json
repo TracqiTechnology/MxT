@@ -2428,7 +2428,7 @@
           {
             "channelPresent": false,
             "channelUsed": null,
-            "label": "Lambda control settle (2.0s)",
+            "label": "Lambda control settle 2.0 s (stands for TVLRA)",
             "samplesRemoved": 0
           },
           {
@@ -2446,7 +2446,7 @@
           {
             "channelPresent": false,
             "channelUsed": null,
-            "label": "Fuel cut settle (2.0s)",
+            "label": "Fuel cut settle 2.0 s (stands for IMLSALR)",
             "samplesRemoved": 0
           },
           {
@@ -6193,7 +6193,7 @@
           {
             "channelPresent": false,
             "channelUsed": null,
-            "label": "Lambda control settle (2.0s)",
+            "label": "Lambda control settle 2.0 s (stands for TVLRA)",
             "samplesRemoved": 0
           },
           {
@@ -6211,7 +6211,7 @@
           {
             "channelPresent": false,
             "channelUsed": null,
-            "label": "Fuel cut settle (2.0s)",
+            "label": "Fuel cut settle 2.0 s (stands for IMLSALR)",
             "samplesRemoved": 0
           },
           {
@@ -7785,7 +7785,7 @@
         "diagnostics": [
           [
             {
-              "additiveSuspect": false,
+              "additiveSuspect": true,
               "correction": 0.0,
               "effectiveWeight": 0.439,
               "mean": -100.0,
@@ -7796,7 +7796,7 @@
               "stdDev": 0.0
             },
             {
-              "additiveSuspect": false,
+              "additiveSuspect": true,
               "correction": 0.0,
               "effectiveWeight": 0.561,
               "mean": -100.0,
@@ -9978,7 +9978,7 @@
           {
             "channelPresent": false,
             "channelUsed": null,
-            "label": "Lambda control settle (2.0s)",
+            "label": "Lambda control settle 2.0 s (stands for TVLRA)",
             "samplesRemoved": 0
           },
           {
@@ -9996,7 +9996,7 @@
           {
             "channelPresent": false,
             "channelUsed": null,
-            "label": "Fuel cut settle (2.0s)",
+            "label": "Fuel cut settle 2.0 s (stands for IMLSALR)",
             "samplesRemoved": 0
           },
           {
@@ -13763,7 +13763,7 @@
           {
             "channelPresent": false,
             "channelUsed": null,
-            "label": "Lambda control settle (2.0s)",
+            "label": "Lambda control settle 2.0 s (stands for TVLRA)",
             "samplesRemoved": 0
           },
           {
@@ -13781,7 +13781,7 @@
           {
             "channelPresent": false,
             "channelUsed": null,
-            "label": "Fuel cut settle (2.0s)",
+            "label": "Fuel cut settle 2.0 s (stands for IMLSALR)",
             "samplesRemoved": 0
           },
           {
@@ -17550,7 +17550,7 @@
           {
             "channelPresent": false,
             "channelUsed": null,
-            "label": "Lambda control settle (2.0s)",
+            "label": "Lambda control settle 2.0 s (stands for TVLRA)",
             "samplesRemoved": 0
           },
           {
@@ -17568,7 +17568,7 @@
           {
             "channelPresent": false,
             "channelUsed": null,
-            "label": "Fuel cut settle (2.0s)",
+            "label": "Fuel cut settle 2.0 s (stands for IMLSALR)",
             "samplesRemoved": 0
           },
           {
@@ -21335,7 +21335,7 @@
           {
             "channelPresent": false,
             "channelUsed": null,
-            "label": "Lambda control settle (2.0s)",
+            "label": "Lambda control settle 2.0 s (stands for TVLRA)",
             "samplesRemoved": 0
           },
           {
@@ -21353,7 +21353,7 @@
           {
             "channelPresent": false,
             "channelUsed": null,
-            "label": "Fuel cut settle (2.0s)",
+            "label": "Fuel cut settle 2.0 s (stands for IMLSALR)",
             "samplesRemoved": 0
           },
           {

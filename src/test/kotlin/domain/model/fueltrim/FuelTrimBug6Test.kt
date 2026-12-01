@@ -589,4 +589,60 @@ class FuelTrimBug6Test {
         )
         assertTrue(FuelTrimBulkApply.selectByMapSwitchIndex(tables, -1).isEmpty())
     }
+
+    // ── sample-and-hold for sparse DS1 channels (Admiral ruling 4) ────
+
+    @Test
+    fun `DERIVED sparse rka is held between samples and pre-first-sample rows stay unknown`() {
+        // DERIVED hand-picked rka: rows 0-4 (900 rpm) precede the file's first
+        // rka sample → UNKNOWN; row 5 (1100 rpm) carries rka=1.5, rows 6-9 are
+        // empty and must HOLD 1.5 (not fall back to a term of 1).
+        // Held cell hand value: factor = ((18.6+1.5)/18.6)·1.002·0.99942
+        //                              = 1.0821784 → +8.21784% on all 5 rows.
+        // A skip/zero implementation would give (8.21784 + 4×0.141884)/5 ≈ +1.757%.
+        val n = 10
+        val rka = constant(Double.NaN, 5) + listOf(1.5) + constant(Double.NaN, 4)
+        val result = FuelTrimAnalyzer.analyzeMed17TrimsWithDiagnostics(
+            buildLogData(
+                rpm = constant(900.0, 5) + constant(1100.0, 5),
+                load = constant(20.0, n),
+                stft = constant(1.002, n), ltft = constant(0.99942, n),
+                extras = mapOf(
+                    H.FUEL_MASS_REL_HEADER to constant(18.6, n),
+                    H.ADDITIVE_ADAPTATION_HEADER to rka
+                )
+            ),
+            doubleArrayOf(900.0, 1100.0), doubleArrayOf(20.0),
+            settings = FuelTrimSettings(trimThresholdPercent = 1.0)
+        )
+        val heldCell = result.diagnostics[1][0]
+        assertEquals(8.21784, heldCell.meanTrimPercent, 0.0005, "held rows use the last rka sample")
+        assertFalse(heldCell.additiveAdaptationSuspect, "cell has known-rka contributions")
+        // Pre-first-sample rows are UNKNOWN: a cell built only from them is marked.
+        val unknownCell = result.diagnostics[0][0]
+        assertEquals(0.141884, unknownCell.meanTrimPercent, 0.0005, "unknown rka contributes no term")
+        assertTrue(unknownCell.additiveAdaptationSuspect, "only unknown-rka rows ⇒ marked")
+    }
+
+    @Test
+    fun `sparse filter bits are held between samples but never across merged files`() {
+        // File A: B_sa sampled 1.0 at t=0, then empty rows — held active, all
+        // 4 rows dropped by the fuel-cut filter. File B never samples B_sa:
+        // its rows stay unknown (no hold across the boundary) and are kept.
+        fun fileA(): Map<H, List<Double>> = buildLogData(
+            rpm = constant(2000.0, 4), load = constant(50.0, 4),
+            time = listOf(0.0, 1.0, 2.0, 3.0), stft = constant(1.20, 4),
+            extras = mapOf(H.FUEL_CUT_HEADER to listOf(1.0, Double.NaN, Double.NaN, Double.NaN))
+        )
+        fun fileB(): Map<H, List<Double>> = buildLogData(
+            rpm = constant(2000.0, 4), load = constant(50.0, 4),
+            time = listOf(0.0, 1.0, 2.0, 3.0), stft = constant(1.06, 4),
+            extras = mapOf(H.FUEL_CUT_HEADER to constant(Double.NaN, 4))
+        )
+        val merged = FuelTrimAnalyzer.mergeAlignedLogs(listOf(fileA(), fileB()))
+        val result = analyzeOneBin(merged, FuelTrimSettings(minimumSamples = 1))
+        assertEquals(4, result.filterStats.first { it.label == "Fuel cut" }.samplesRemoved)
+        assertEquals(4, result.diagnostics[0][0].sampleCount, "file B rows kept — no cross-file hold")
+        assertEquals(6.0, result.diagnostics[0][0].meanTrimPercent, 0.01)
+    }
 }

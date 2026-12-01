@@ -127,6 +127,14 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
                 onNodeWithTag("fuel-trim-status")
                     .assertTextEquals("✓ Loaded 1 file(s) — 1 bins with corrections")
 
+                // Admiral ruling 1c (bug #6): the filter summary shows the active
+                // operational-constant values and the FR symbol each stands in for.
+                onNodeWithTag("fuel-trim-filter-stats").performScrollTo()
+                onNodeWithText("Fuel cut settle 2.0 s (stands for IMLSALR)", substring = true)
+                    .assertExists()
+                onNodeWithText("Lambda control settle 2.0 s (stands for TVLRA)", substring = true)
+                    .assertExists()
+
                 onNodeWithText("Output: Corrected rk_w").performScrollTo()
                 val expected = DecimalFormat("#.##")
                     .format(input.zAxis[row][col] * 1.20)

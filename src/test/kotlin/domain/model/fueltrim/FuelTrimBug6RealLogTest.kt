@@ -127,6 +127,39 @@ class FuelTrimBug6RealLogTest {
         assertFalse(cell.additiveAdaptationSuspect, "rka logged ⇒ no mark")
     }
 
+    // ── DERIVED: sparse nonzero rka_w is sample-and-held (Admiral ruling 4) ──
+
+    @Test
+    fun `DERIVED sparse nonzero rka_w is held between samples at the real 11 percent density`() {
+        // The real 2023 log samples rka_w on 1347 of 12000 rows (~11%, roughly
+        // every 9th row; first sample at data row 9). Replacing exactly those
+        // sampled values with 1.5 (DERIVED, hand-picked) keeps the real density:
+        // rows between samples must HOLD 1.5 and pre-first-sample rows stay
+        // UNKNOWN. Oracle v2 (hold rule) on this copy: +17.250133% at
+        // 750 rpm / 20% load. A skip/zero implementation leaves most rows at
+        // the plain product and gives ≈ +9.4% instead; the dense-1.5 copy gives
+        // +17.249890 — the sparse value differs only through the few unknown
+        // leading rows.
+        val source = logFile("2023-05-19_21.08.33_log.csv")
+        val headerLine = source.useLines { lines -> lines.drop(1).first() }
+        val rkaIndex = rkaColumnIndex(headerLine)
+        assertTrue(rkaIndex >= 0)
+
+        val sparse15 = surgically(source, "mxt-bug6-sparse-rka15-") { index, line ->
+            if (index <= 1) line
+            else {
+                val cells = line.split(',').toMutableList()
+                if (rkaIndex < cells.size && cells[rkaIndex].isNotBlank()) cells[rkaIndex] = "1.5"
+                cells.joinToString(",")
+            }
+        }
+
+        val result = analyze(sparse15)
+        val cell = result.diagnostics[0][1]
+        assertEquals(17.250133, cell.correctionApplied, 1e-3, "held rows use the last rka sample")
+        assertFalse(cell.additiveAdaptationSuspect, "cell has known-rka contributions ⇒ no mark")
+    }
+
     // ── 17. real longft1_w-only log: no rka, no double count, no mark ─
 
     @Test

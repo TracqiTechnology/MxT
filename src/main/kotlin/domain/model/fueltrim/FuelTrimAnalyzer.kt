@@ -45,25 +45,54 @@ object FuelTrimAnalyzer {
     // range). None of those calibration values are logged or readable from
     // the BIN by MxT, so these are named MxT approximations.
 
-    /** Seconds after overrun fuel cut (B_sa falling edge) during which samples stay contaminated. */
+    /**
+     * Seconds after overrun fuel cut (B_sa falling edge) during which samples stay contaminated.
+     * MxT convention, not in FR — stands in for IMLSALR + plant dead time + time
+     * constant + DLAMXSA (FR 1429168-1429172), all unreadable calibration values.
+     */
     const val SA_SETTLE_SECONDS = 2.0
 
-    /** Seconds lambda control (B_lr/B_lrs) must have been active before samples are trusted. */
+    /**
+     * Seconds lambda control (B_lr/B_lrs) must have been active before samples are trusted.
+     * MxT convention, not in FR — stands in for TVLRA, the adaptation enable delay
+     * (FR 1124041, 1129317), an unreadable calibration value.
+     */
     const val LAMBDA_SETTLE_SECONDS = 2.0
 
-    /** Upper RPM bound of the ORA (idle additive adaptation) range approximation. */
+    /**
+     * Upper RPM bound of the ORA (idle additive adaptation) range approximation.
+     * MxT convention, not in FR — stands in for the KLORAMILL/KLORAMILH(F) learning
+     * window curves over nmot (FR 1120661-1120663, 1124010-1124036), unreadable calibration.
+     */
     const val ORA_MAX_RPM = 1200.0
 
-    /** Upper load bound (%) of the ORA range approximation. */
+    /**
+     * Upper load bound (%) of the ORA range approximation.
+     * MxT convention, not in FR — stands in for the milsol_w bound of the
+     * KLORAMILL/KLORAMILH(F) window (FR 1120681, 1124010-1124036), unreadable calibration.
+     */
     const val ORA_MAX_LOAD_PCT = 30.0
 
-    /** Minimum logged rk_w (%) for the additive rka term to be computed. */
+    /**
+     * Minimum logged rk_w (%) for the additive rka term to be computed.
+     * MxT convention, not in FR — a normalisation guard for the rka/rk division
+     * (the FR adds rka_w to fvst_w·rlp with no such guard, FR 1385811-1385813).
+     */
     const val RKA_MIN_RK = 1.0
 
-    /** |rkukg_w| (%) above which transient compensation is considered strong. */
+    /**
+     * |rkukg_w| (%) above which transient compensation is considered strong.
+     * MxT convention, not in FR — the FR adds rkukg_w with no "strong" threshold
+     * (FR 1385864-1385865); the LRAEB gate uses the unreadable B_ukg condition set
+     * (FR 1123924-1123990).
+     */
     const val RKUKG_MAX_ABS_PCT = 1.0
 
-    /** ftead_w fraction above which canister purge is considered active (fallback only). */
+    /**
+     * ftead_w fraction above which canister purge is considered active (fallback only).
+     * MxT convention, not in FR — stands in for the purge-disturbance gating of
+     * %LRA (FR 1190360-1190378); ftead_w gloss FR 245955-245957, 820919-820921.
+     */
     const val FTEAD_MAX = 0.02
 
     // Default RPM bins — coarse grid covering typical MED17 operating range
@@ -183,9 +212,19 @@ object FuelTrimAnalyzer {
         val ltftIsLongftGlobal = ltft != null && ltftFromLongftFlags == null &&
             ltft === logData[H.LONG_TERM_FT_HEADER]
 
+        val fileIndex = logData[H.SOURCE_FILE_INDEX_HEADER]?.takeIf { it.isNotEmpty() }
+
+        // Bug #6 (Admiral ruling): DS1 logs slow channels at a lower rate than the
+        // row rate — rows between samples carry no value. Slow channels are
+        // sample-and-held per source file: a row between samples uses the last
+        // known value; rows before a file's first sample stay NaN (UNKNOWN).
+        // Fast channels (nmot_w, rl_w, frm_w/fr_w, lamsoni_w, rk_w) are not held.
+        fun heldChannel(header: H): List<Double>? =
+            channel(header)?.let { sampleAndHold(it, fileIndex) }
+
         // ── Filter channels (no proxies — each filter needs its own channel) ──
-        val bLr = channel(H.LAMBDA_CONTROL_ACTIVE_HEADER)
-        val bLrs = channel(H.LAMBDA_CONTROL_CONTINUOUS_HEADER)
+        val bLr = heldChannel(H.LAMBDA_CONTROL_ACTIVE_HEADER)
+        val bLrs = heldChannel(H.LAMBDA_CONTROL_CONTINUOUS_HEADER)
         val closedLoopBit = bLr ?: bLrs
         val closedLoopName = when {
             bLr != null -> Med17LogFileContract.LAMBDA_CONTROL_ACTIVE_LABEL
@@ -193,26 +232,28 @@ object FuelTrimAnalyzer {
             else -> null
         }
         val lamsbgW = channel(H.REQUESTED_LAMBDA_HEADER)
-        val bSa = channel(H.FUEL_CUT_HEADER)
-        val bTe = channel(H.PURGE_ACTIVE_HEADER)
-        val tateout = channel(H.PURGE_RATE_HEADER)
-        val ftead = channel(H.PURGE_FUEL_SHARE_HEADER)
-        val bVl = channel(H.FULL_LOAD_ENRICHMENT_HEADER)
-        val bLamkh = channel(H.CATALYST_HEATING_HEADER)
-        val bUkg = channel(H.TRANSIENT_COMP_ACTIVE_HEADER)
-        val rkukg = channel(H.TRANSIENT_COMP_MASS_HEADER)
-        val bLamsmn = channel(H.CONTROLLER_HELD_MIN_HEADER)
-        val bLrmsbs = channel(H.CONTROLLER_HELD_STRATEGY_HEADER)
-        val rka = channel(H.ADDITIVE_ADAPTATION_HEADER)
+        val bSa = heldChannel(H.FUEL_CUT_HEADER)
+        val bTe = heldChannel(H.PURGE_ACTIVE_HEADER)
+        val tateout = heldChannel(H.PURGE_RATE_HEADER)
+        val ftead = heldChannel(H.PURGE_FUEL_SHARE_HEADER)
+        val bVl = heldChannel(H.FULL_LOAD_ENRICHMENT_HEADER)
+        val bLamkh = heldChannel(H.CATALYST_HEATING_HEADER)
+        val bUkg = heldChannel(H.TRANSIENT_COMP_ACTIVE_HEADER)
+        val rkukg = heldChannel(H.TRANSIENT_COMP_MASS_HEADER)
+        val bLamsmn = heldChannel(H.CONTROLLER_HELD_MIN_HEADER)
+        val bLrmsbs = heldChannel(H.CONTROLLER_HELD_STRATEGY_HEADER)
+        val rka = heldChannel(H.ADDITIVE_ADAPTATION_HEADER)
         val rk = channel(H.FUEL_MASS_REL_HEADER)
-        val fileIndex = logData[H.SOURCE_FILE_INDEX_HEADER]?.takeIf { it.isNotEmpty() }
+        // LTFT (fra_w / longft1_w) is a slow adaptation value — held as well.
+        val ltftHeld = ltft?.let { sampleAndHold(it, fileIndex) }
 
         if (closedLoopBit != null) warnings.add("Closed-loop filter active ($closedLoopName)")
         if (lamsbgW != null) warnings.add("Lambda request filter active (lamsbg_w ≈ 1.0)")
 
         val closedLoopStat = FilterCounter("Closed loop", closedLoopName, closedLoopBit != null)
         val lambdaSettleStat = FilterCounter(
-            "Lambda control settle (${LAMBDA_SETTLE_SECONDS}s)", closedLoopName, closedLoopBit != null
+            "Lambda control settle ${LAMBDA_SETTLE_SECONDS} s (stands for TVLRA)",
+            closedLoopName, closedLoopBit != null
         )
         val lambdaRequestStat = FilterCounter(
             "Lambda request", Med17LogFileContract.REQUESTED_LAMBDA_LABEL.takeIf { lamsbgW != null },
@@ -222,7 +263,7 @@ object FuelTrimAnalyzer {
             "Fuel cut", Med17LogFileContract.FUEL_CUT_LABEL.takeIf { bSa != null }, bSa != null
         )
         val fuelCutSettleStat = FilterCounter(
-            "Fuel cut settle (${SA_SETTLE_SECONDS}s)",
+            "Fuel cut settle ${SA_SETTLE_SECONDS} s (stands for IMLSALR)",
             Med17LogFileContract.FUEL_CUT_LABEL.takeIf { bSa != null }, bSa != null
         )
         val purgeChannelName = when {
@@ -314,6 +355,8 @@ object FuelTrimAnalyzer {
             Array(loadBins.size) { mutableListOf<Pair<Double, Double>>() }
         }
         val additiveSuspect = Array(rpmBins.size) { BooleanArray(loadBins.size) }
+        val additiveUnknown = Array(rpmBins.size) { BooleanArray(loadBins.size) }
+        val additiveKnown = Array(rpmBins.size) { BooleanArray(loadBins.size) }
         var filtered = 0
         var transientFiltered = 0
 
@@ -416,7 +459,7 @@ object FuelTrimAnalyzer {
             }
 
             val stftValue = stft?.getOrNull(i)?.takeIf { it.isFinite() }
-            val ltftValue = ltft?.getOrNull(i)?.takeIf { it.isFinite() }
+            val ltftValue = ltftHeld?.getOrNull(i)?.takeIf { it.isFinite() }
             if (stftValue == null && ltftValue == null) {
                 missingTrimStat.removed++
                 filtered++
@@ -426,27 +469,39 @@ object FuelTrimAnalyzer {
             // ── Bug #6: additive-then-multiplicative product ──
             val rowLtftFromLongft = ltftFromLongftFlags?.getOrNull(i)
                 ?.let { it.isFinite() && it != 0.0 } ?: ltftIsLongftGlobal
+            // rka is sample-and-held per source file; a NaN here means UNKNOWN
+            // (the row precedes the file's first rka sample, or the file never
+            // logged rka — rowRkaLogged distinguishes the two for merged logs).
             val rkaValue = rka?.getOrNull(i)?.takeIf { it.isFinite() }
             val rkValue = rk?.getOrNull(i)?.takeIf { it.isFinite() }
+            val rowRkaLogged = rkaLoggedFlags?.getOrNull(i)
+                ?.let { it.isFinite() && it != 0.0 } ?: (rka != null)
+            val rowRkaKnown = rowRkaLogged && rkaValue != null
             // longft1_w already contains rka (FR %LRA2SV) — never double count.
             // rka == 0 gives a term of exactly 1 whatever rk is.
-            val rkaTerm = if (rkaValue != null && rkaValue != 0.0 && !rowLtftFromLongft &&
+            // rk_w here approximates the FR's pre-control denominator fvst_w·rlp
+            // (FR 1385636-1385643: rka_w adds to fvst_w·rlp, FR 1385811-1385815):
+            // fvst_w·rlp is not logged, rk_w is, and the resulting error scales
+            // the rka term only — it is exactly zero whenever rka_w = 0.
+            val rkaTerm = if (rowRkaKnown && rkaValue != 0.0 && !rowLtftFromLongft &&
                 rkValue != null && rkValue >= RKA_MIN_RK
             ) {
-                (rkValue + rkaValue) / rkValue
+                (rkValue + rkaValue!!) / rkValue
             } else {
                 1.0
             }
-            // fra_w-sourced LTFT whose additive share is unknown: rka not logged
-            // in this row's source file (DS1 samples channels sparsely — a row
-            // without a value in a logged channel is NOT "not logged"), or a
-            // nonzero rka that cannot be normalised (rk missing/too small).
-            val rowRkaLogged = rkaLoggedFlags?.getOrNull(i)
-                ?.let { it.isFinite() && it != 0.0 } ?: (rka != null)
-            val rowAdditiveSuspect = !rowLtftFromLongft && ltftValue != null &&
-                (!rowRkaLogged ||
-                    (rkaValue != null && rkaValue != 0.0 &&
-                        (rkValue == null || rkValue < RKA_MIN_RK)))
+            // fra_w-sourced rows with unusable additive information:
+            // - UNKNOWN rka (channel absent in this row's file, or row precedes
+            //   the file's first rka sample) — marks a cell only when the cell
+            //   has no known-rka contribution at all (Admiral ruling 4);
+            // - a known nonzero rka that cannot be normalised (rk missing or
+            //   below RKA_MIN_RK) — always marks the cell.
+            val rowRkaUnknown = !rowLtftFromLongft && ltftValue != null && !rowRkaKnown
+            val rowRkaUncomputable = !rowLtftFromLongft && ltftValue != null &&
+                rowRkaKnown && rkaValue != 0.0 &&
+                (rkValue == null || rkValue < RKA_MIN_RK)
+            val rowRkaInformed = !rowLtftFromLongft && ltftValue != null &&
+                rowRkaKnown && !rowRkaUncomputable
 
             val factor = rkaTerm * (stftValue ?: 1.0) * (ltftValue ?: 1.0)
             val trimPct = (factor - 1.0) * 100.0
@@ -462,7 +517,9 @@ object FuelTrimAnalyzer {
                     weights[rpmIdx][loadIdx] += w
                     counts[rpmIdx][loadIdx]++
                     contributions[rpmIdx][loadIdx].add(trimPct to w)
-                    if (rowAdditiveSuspect) additiveSuspect[rpmIdx][loadIdx] = true
+                    if (rowRkaUncomputable) additiveSuspect[rpmIdx][loadIdx] = true
+                    if (rowRkaUnknown) additiveUnknown[rpmIdx][loadIdx] = true
+                    if (rowRkaInformed) additiveKnown[rpmIdx][loadIdx] = true
                 }
             }
         }
@@ -528,7 +585,11 @@ object FuelTrimAnalyzer {
                 val correction = if (!rejected && abs(mean) > settings.trimThresholdPercent) mean else 0.0
                 corrections[r][l] = correction
 
-                val suspect = additiveSuspect[r][l] &&
+                // Admiral ruling 4: unknown-rka rows mark a cell only when no
+                // contributing row carried known rka; uncomputable nonzero rka
+                // always marks.
+                val suspect = (additiveSuspect[r][l] ||
+                    (additiveUnknown[r][l] && !additiveKnown[r][l])) &&
                     rpmBins[r] <= ORA_MAX_RPM && loadBins[l] <= ORA_MAX_LOAD_PCT
                 if (suspect) suspectCells++
 
@@ -651,6 +712,29 @@ object FuelTrimAnalyzer {
             missing += Med17LogFileContract.ADDITIVE_ADAPTATION_LABEL
         }
         return missing
+    }
+
+    /**
+     * Sample-and-hold for sparsely sampled DS1 channels (bug #6, Admiral ruling 4):
+     * rows between samples take the last known value; rows before a source file's
+     * first sample stay NaN (UNKNOWN). The hold never crosses merged-file
+     * boundaries ([fileIndex] segments; a single file is one segment).
+     */
+    internal fun sampleAndHold(values: List<Double>, fileIndex: List<Double>?): List<Double> {
+        val out = ArrayList<Double>(values.size)
+        var segment = Double.NaN
+        var last = Double.NaN
+        for (i in values.indices) {
+            val seg = fileIndex?.getOrNull(i)?.takeIf { it.isFinite() } ?: 0.0
+            if (seg != segment) {
+                segment = seg
+                last = Double.NaN
+            }
+            val v = values[i]
+            if (v.isFinite()) last = v
+            out.add(last)
+        }
+        return out
     }
 
     /**

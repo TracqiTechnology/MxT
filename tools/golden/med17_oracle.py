@@ -299,6 +299,29 @@ FUEL_TRIM_ROW_KEYS = (
     "held_min", "held_strategy",
 )
 
+# Slow DS1 channels: sample-and-held (mirrors FuelTrimAnalyzer.sampleAndHold —
+# Admiral ruling 4). Fast channels (nmot_w, rl_w, frm_w/fr_w, lamsoni_w, rk_w,
+# lamsbg_w) stay unheld. The oracle sees one source file, so one hold segment.
+FUEL_TRIM_HELD_KEYS = (
+    "ltft", "ltft_alt", "rka",
+    "closed_loop", "closed_loop_continuous", "fuel_cut",
+    "purge_active", "purge_rate", "purge_fuel_share",
+    "full_load", "cat_heating", "transient_active", "transient_mass",
+    "held_min", "held_strategy",
+)
+
+
+def sample_and_hold(values: list[float]) -> list[float]:
+    """Rows between samples take the last known value; rows before the first
+    sample stay None (UNKNOWN)."""
+    held = []
+    last = None
+    for value in values:
+        if finite(value):
+            last = value
+        held.append(last)
+    return held
+
 
 def fuel_trim_rows(data: dict[str, list[float]]) -> list[dict[str, float | None]]:
     size = min(len(data.get("time", [])), len(data.get("rpm", [])),
@@ -356,7 +379,12 @@ def fuel_trim_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
     """Bug #6 rules: product of trims incl. the additive rka term, contamination
     filters (each only when its own channel is logged — no proxies), settle
     windows, and a weighted-median/Huber robust estimator instead of the
-    whole-cell std-dev reject."""
+    whole-cell std-dev reject. Slow channels are sample-and-held per file
+    (Admiral ruling 4) before any row is built."""
+    data = dict(data)
+    for key in FUEL_TRIM_HELD_KEYS:
+        if key in data:
+            data[key] = sample_and_hold(data[key])
     rows = fuel_trim_rows(data)
 
     # LTFT source for the whole file (single-file oracle): fra_w when logged,
@@ -390,14 +418,14 @@ def fuel_trim_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
 
     stats = {
         "closed_loop": stat("Closed loop", None, closed_loop_key is not None, closed_loop_channel),
-        "lambda_settle": stat(f"Lambda control settle ({LAMBDA_SETTLE_SECONDS}s)", None,
+        "lambda_settle": stat(f"Lambda control settle {LAMBDA_SETTLE_SECONDS} s (stands for TVLRA)", None,
                               closed_loop_key is not None, closed_loop_channel),
         "lambda_request": stat("Lambda request", None,
                                channel_present(data, "lambda_request"),
                                "lamsbg_w" if channel_present(data, "lambda_request") else None),
         "fuel_cut": stat("Fuel cut", None, channel_present(data, "fuel_cut"),
                          "B_sa" if channel_present(data, "fuel_cut") else None),
-        "fuel_cut_settle": stat(f"Fuel cut settle ({SA_SETTLE_SECONDS}s)", None,
+        "fuel_cut_settle": stat(f"Fuel cut settle {SA_SETTLE_SECONDS} s (stands for IMLSALR)", None,
                                 channel_present(data, "fuel_cut"),
                                 "B_sa" if channel_present(data, "fuel_cut") else None),
         "purge": stat("Canister purge", None, purge_key is not None,
@@ -446,6 +474,8 @@ def fuel_trim_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
     counts = [[0 for _ in FUEL_LOAD] for _ in FUEL_RPM]
     contributions = [[[] for _ in FUEL_LOAD] for _ in FUEL_RPM]
     additive_suspect = [[False for _ in FUEL_LOAD] for _ in FUEL_RPM]
+    additive_unknown = [[False for _ in FUEL_LOAD] for _ in FUEL_RPM]
+    additive_known = [[False for _ in FUEL_LOAD] for _ in FUEL_RPM]
     filtered = 0
     transient_filtered = 0
 
@@ -525,22 +555,26 @@ def fuel_trim_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
             filtered += 1
             continue
 
-        # Bug #6: additive-then-multiplicative product
+        # Bug #6: additive-then-multiplicative product. rka is sample-and-held;
+        # None here means UNKNOWN (channel absent, or row precedes its first sample).
         rka = row["rka"] if finite(row["rka"]) else None
         rk = row["rk"] if finite(row["rk"]) else None
+        rka_known = rka_present and rka is not None
         # rka == 0 gives a term of exactly 1 whatever rk is.
-        if (rka is not None and rka != 0.0 and not ltft_from_longft
+        if (rka_known and rka != 0.0 and not ltft_from_longft
                 and rk is not None and rk >= RKA_MIN_RK):
             rka_term = (rk + rka) / rk
         else:
             rka_term = 1.0
-        # additive share unknown: rka channel not logged (DS1 samples sparsely —
-        # a valueless row of a logged channel is NOT "not logged"), or a nonzero
-        # rka that cannot be normalised (rk missing / below RKA_MIN_RK)
-        row_suspect = (not ltft_from_longft and ltft is not None
-                       and ((not rka_present)
-                            or (rka is not None and rka != 0.0
-                                and (rk is None or rk < RKA_MIN_RK))))
+        # Admiral ruling 4: UNKNOWN-rka rows mark a cell only when the cell has
+        # no known-rka contribution; a known nonzero rka that cannot be
+        # normalised (rk missing / below RKA_MIN_RK) always marks.
+        row_unknown = not ltft_from_longft and ltft is not None and not rka_known
+        row_uncomputable = (not ltft_from_longft and ltft is not None
+                            and rka_known and rka != 0.0
+                            and (rk is None or rk < RKA_MIN_RK))
+        row_informed = (not ltft_from_longft and ltft is not None
+                        and rka_known and not row_uncomputable)
         factor = rka_term * (stft if stft is not None else 1.0) * (
             ltft if ltft is not None else 1.0)
         trim = (factor - 1.0) * 100.0
@@ -553,8 +587,12 @@ def fuel_trim_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
                 weights[rpm_index][load_index] += weight
                 counts[rpm_index][load_index] += 1
                 contributions[rpm_index][load_index].append((trim, weight))
-                if row_suspect:
+                if row_uncomputable:
                     additive_suspect[rpm_index][load_index] = True
+                if row_unknown:
+                    additive_unknown[rpm_index][load_index] = True
+                if row_informed:
+                    additive_known[rpm_index][load_index] = True
 
     corrections = [[0.0 for _ in FUEL_LOAD] for _ in FUEL_RPM]
     diagnostics = []
@@ -601,7 +639,9 @@ def fuel_trim_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
                 rejected, reason = False, None
             correction = mean if not rejected and abs(mean) > 3.0 else 0.0
             corrections[row][column] = correction
-            suspect = (additive_suspect[row][column]
+            suspect = ((additive_suspect[row][column]
+                        or (additive_unknown[row][column]
+                            and not additive_known[row][column]))
                        and FUEL_RPM[row] <= ORA_MAX_RPM
                        and FUEL_LOAD[column] <= ORA_MAX_LOAD_PCT)
             diagnostic_row.append({
