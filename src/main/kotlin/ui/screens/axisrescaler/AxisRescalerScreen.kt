@@ -18,6 +18,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import domain.math.AxisRescaler
+import domain.math.EdgeMode
 import domain.math.ResamplingMethod
 import domain.math.map.Map3d
 import ui.components.MapAxis
@@ -56,8 +57,12 @@ fun AxisRescalerScreen(preloadedMap: Map3d? = null) {
         mutableStateOf(deriveAxis(inputMap.yAxis, outputRows))
     }
     var resamplingMethod by remember { mutableStateOf(ResamplingMethod.BILINEAR) }
+    var extrapolateLinearly by remember { mutableStateOf(false) }
 
     var rescaleResult by remember { mutableStateOf<AxisRescaler.RescaleResult?>(null) }
+    // Explanation for the out-of-range cells of the CURRENT result. Computed at
+    // rescale time from the inputs actually used, never from live switch state.
+    var edgeMessage by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
@@ -103,19 +108,27 @@ fun AxisRescalerScreen(preloadedMap: Map3d? = null) {
     fun handleRescale() {
         errorMessage = null
         try {
+            val edgeMode = if (extrapolateLinearly) EdgeMode.LINEAR_BOUNDED else EdgeMode.CLAMP
             val result = AxisRescaler.rescaleMap(
                 original = inputMap,
                 newXAxis = outputXAxis,
                 newYAxis = outputYAxis,
-                method = resamplingMethod
+                method = resamplingMethod,
+                edgeMode = edgeMode
             )
             rescaleResult = result
+            edgeMessage = if (result.extrapolatedCount > 0) {
+                buildEdgeMessage(result, inputMap.xAxis, inputMap.yAxis, inputMap.zAxis)
+            } else {
+                null
+            }
             statusMessage = "Rescaled: ${result.exactMatchCount} exact, " +
-                "${result.extrapolatedCount} extrapolated, " +
+                "${result.extrapolatedCount} ${result.edgeMode.cellWord()}, " +
                 "${result.totalCells} total cells using ${result.method.displayName()}"
         } catch (e: IllegalArgumentException) {
             errorMessage = e.message
             rescaleResult = null
+            edgeMessage = null
         }
     }
 
@@ -341,8 +354,24 @@ fun AxisRescalerScreen(preloadedMap: Map3d? = null) {
                     label = { Text("Monotone cubic") }
                 )
             }
+            Spacer(Modifier.height(4.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Switch(
+                    checked = extrapolateLinearly,
+                    onCheckedChange = { extrapolateLinearly = it },
+                    modifier = Modifier.testTag("axis-extrapolate-switch")
+                )
+                Text("Extrapolate linearly", style = MaterialTheme.typography.labelMedium)
+            }
             Text(
-                "Exact source intersections are copied unchanged; values outside the source range clamp to the nearest edge.",
+                "Exact source intersections are copied unchanged. Values outside the source range " +
+                    "hold the nearest edge value by default (what the ECU itself used there); with " +
+                    "\"Extrapolate linearly\" they are extended linearly from the two outermost source " +
+                    "breakpoints and bounded to the source map's value range.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -371,9 +400,43 @@ fun AxisRescalerScreen(preloadedMap: Map3d? = null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     DiagnosticChip("Total", result.totalCells.toString())
                     DiagnosticChip("Exact", result.exactMatchCount.toString())
+                    // Label from result.edgeMode, never from the live switch
+                    // state: toggling without re-rescaling must not relabel a
+                    // grid computed under the other mode (bug #20).
                     DiagnosticChip(
-                        "Extrapolated", result.extrapolatedCount.toString(),
-                        highlight = result.extrapolatedCount > 0
+                        if (result.edgeMode == EdgeMode.CLAMP) "Clamped" else "Extrapolated",
+                        result.extrapolatedCount.toString(),
+                        highlight = result.extrapolatedCount > 0,
+                        modifier = Modifier.testTag("axis-edge-chip")
+                    )
+                }
+
+                if (result.extrapolatedCount > 0) {
+                    edgeMessage?.let { message ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = message,
+                            modifier = Modifier.testTag(
+                                if (result.edgeMode == EdgeMode.CLAMP) "axis-clamp-message"
+                                else "axis-extrapolate-message"
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (result.droppedEdges.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = result.droppedEdges.joinToString("\n") { dropped ->
+                            "The new ${dropped.axis} axis drops the source edge breakpoint " +
+                                "${formatter.format(dropped.value)} — values inside the old range " +
+                                "will shift when the ECU interpolates across it."
+                        },
+                        modifier = Modifier.testTag("axis-dropped-edge-warning"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
                     )
                 }
 
@@ -396,7 +459,10 @@ fun AxisRescalerScreen(preloadedMap: Map3d? = null) {
 
                 Spacer(Modifier.height(8.dp))
 
-                Button(onClick = { handleCopyOutput() }) {
+                Button(
+                    modifier = Modifier.testTag("axis-copy-output"),
+                    onClick = { handleCopyOutput() }
+                ) {
                     Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Copy to Clipboard")
@@ -470,6 +536,55 @@ private fun ResamplingMethod.displayName(): String = when (this) {
     ResamplingMethod.MONOTONE_CUBIC -> "monotone cubic interpolation"
 }
 
+private fun EdgeMode.cellWord(): String = when (this) {
+    EdgeMode.CLAMP -> "clamped"
+    EdgeMode.LINEAR_BOUNDED -> "extrapolated"
+}
+
+/** "X > 287.98, Y > 7000" — only the sides of each source axis actually exceeded. */
+private fun exceededBounds(
+    sourceX: Array<Double>,
+    sourceY: Array<Double>,
+    newX: Array<Double>,
+    newY: Array<Double>
+): String {
+    val clauses = mutableListOf<String>()
+    if (newX.first() < sourceX.first()) clauses += "X < ${formatter.format(sourceX.first())}"
+    if (newX.last() > sourceX.last()) clauses += "X > ${formatter.format(sourceX.last())}"
+    if (newY.first() < sourceY.first()) clauses += "Y < ${formatter.format(sourceY.first())}"
+    if (newY.last() > sourceY.last()) clauses += "Y > ${formatter.format(sourceY.last())}"
+    return clauses.joinToString(", ")
+}
+
+/**
+ * Explanation for the out-of-range cells, from the inputs the result was
+ * actually computed with. CLAMP wording is operator-approved verbatim with the
+ * real exceeded bounds substituted (bug #20).
+ */
+private fun buildEdgeMessage(
+    result: AxisRescaler.RescaleResult,
+    sourceX: Array<Double>,
+    sourceY: Array<Double>,
+    sourceZ: Array<Array<Double>>
+): String {
+    val bounds = exceededBounds(sourceX, sourceY, result.rescaledMap.xAxis, result.rescaledMap.yAxis)
+    val count = result.extrapolatedCount
+    return when (result.edgeMode) {
+        EdgeMode.CLAMP ->
+            "$count cells lie beyond the source axis range ($bounds). They were filled with " +
+                "the edge values, which is what the ECU already used there. They are not " +
+                "calibrated values: review them before raising load or rpm."
+        EdgeMode.LINEAR_BOUNDED -> {
+            val min = sourceZ.minOf { row -> row.min() }
+            val max = sourceZ.maxOf { row -> row.max() }
+            "$count cells beyond the source axis range ($bounds) were extrapolated linearly " +
+                "from the two outermost source breakpoints and bounded to the source map's " +
+                "value range (${formatter.format(min)} to ${formatter.format(max)}). They are " +
+                "starting guesses, not calibrated values."
+        }
+    }
+}
+
 @Composable
 private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
     OutlinedCard(modifier = Modifier.fillMaxWidth()) {
@@ -486,7 +601,12 @@ private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Un
 }
 
 @Composable
-private fun DiagnosticChip(label: String, value: String, highlight: Boolean = false) {
+private fun DiagnosticChip(
+    label: String,
+    value: String,
+    highlight: Boolean = false,
+    modifier: Modifier = Modifier
+) {
     val containerColor = if (highlight) {
         MaterialTheme.colorScheme.tertiaryContainer
     } else {
@@ -499,6 +619,7 @@ private fun DiagnosticChip(label: String, value: String, highlight: Boolean = fa
     }
 
     Surface(
+        modifier = modifier,
         shape = MaterialTheme.shapes.small,
         color = containerColor
     ) {
