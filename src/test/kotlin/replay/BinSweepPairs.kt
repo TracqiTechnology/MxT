@@ -33,6 +33,9 @@ object BinSweepPairs {
     private const val ME7_XDF = "example/me7/xdf/8D0907551M-20190711.xdf"
     private const val ME7_XDF_16BIT = "example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf"
 
+    /** Kaleb's 551M definitions from the S4 Drive folder (private test data). */
+    private const val S4 = "example/me7/s4"
+
     /** The OTS tunes in the private test data, by variant (404J's Stage 1 is a 404E file and is not included). */
     private val med17Tunes = mapOf(
         "404A" to listOf("stage-2-850cc", "stage-2-980cc", "stage-2x-980cc"),
@@ -61,6 +64,18 @@ object BinSweepPairs {
         add(BinPair("ME7", "551M nyet 5120", ME7_XDF, "example/me7/bin/8D0907551M-002_5120-stock_map-nyet.bin", mustEdit = kfzw8))
         add(BinPair("ME7", "551M 16-bit KFZW", ME7_XDF_16BIT, "example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin", mustEdit = kfzw16))
         add(BinPair("ME7", "551M 16-bit KFZW MAP 5120", ME7_XDF_16BIT, "example/me7/xdf/8D0907551M-0002 (stock MAP 5120 16Bit KFZW).bin", mustEdit = kfzw16))
+        // The 2017 S4 XDF names no "16bit" but its KFZW entries are the 16-bit load ones too:
+        // on an unpatched BIN they stay refused (nothing loaded says where the load axis is).
+        add(BinPair("ME7", "551M 0002, S4 2017 XDF", "$S4/8D0907551M-20170411.xdf", "example/me7/bin/8D0907551M-0002.bin"))
+        add(BinPair("ME7", "551M 16-bit KFZW, S4 2017 XDF", "$S4/8D0907551M-20170411.xdf", "example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin", mustEdit = kfzw16))
+        add(BinPair("ME7", "551M 0002, newest 2019 XDF", "$S4/8D0907551M-20190711-kfldhbn16.xdf", "example/me7/bin/8D0907551M-0002.bin", mustEdit = kfzw8))
+        add(
+            BinPair(
+                "ME7", "551M 16-bit KFZW and KFLDHBN, newest 2019 XDF", "$S4/8D0907551M-20190711-kfldhbn16.xdf",
+                "$S4/8D0907551M-0002 (16Bit KFZW-KFLDHBN).bin", mustEdit = kfzw8 + "KFLDHBN (16bit)"
+            )
+        )
+        add(BinPair("ME7", "551M nyet 5120, nyet XDF", "$S4/8D0907551M-002_5120-nyet.xdf", "example/me7/bin/8D0907551M-002_5120-stock_map-nyet.bin"))
         add(
             BinPair(
                 "MED9", "1K0907115 stock", "example/med9/1K090711S.xdf", "example/med9/MED9_STOCK.bin", quick = true,

@@ -3,6 +3,36 @@
   "source": "mxt-fixtures/med17-test-data",
   "files": [
     {
+      "path": "example/me7/s4/8D0907551M-0002 (16Bit KFZW).kp",
+      "sha256": "db24160b6510534d4eaba65465abc603eee6f7fd1de7eb422438328c69aa4cc2",
+      "size": 10588
+    },
+    {
+      "path": "example/me7/s4/8D0907551M-0002 (16Bit KFZW-KFLDHBN).bin",
+      "sha256": "c947d37f53b46fdefee1a5f915a20bd3806a7e7aaef7d805f94f9f379dccbc3f",
+      "size": 1048576
+    },
+    {
+      "path": "example/me7/s4/8D0907551M-002_5120-nyet.kp",
+      "sha256": "1bb3c4ff2b93e466013656418626316ec3731f897643ca81dda685bf86d13da1",
+      "size": 13829
+    },
+    {
+      "path": "example/me7/s4/8D0907551M-002_5120-nyet.xdf",
+      "sha256": "a9a44aefb302963ed0bf33f82d87113e0858aa285b4d1d81304fce4b8f87b02c",
+      "size": 48513
+    },
+    {
+      "path": "example/me7/s4/8D0907551M-20170411.xdf",
+      "sha256": "f971fc37abda7d00e09cc3db20d9380345cca3ff32903dc728d1b508d713740c",
+      "size": 520056
+    },
+    {
+      "path": "example/me7/s4/8D0907551M-20190711-kfldhbn16.xdf",
+      "sha256": "f83519fc5636bb7d128e10536e0ecda3d1ee87806476fd99cde3378780711ef2",
+      "size": 562478
+    },
+    {
       "path": "example/med17/404A/404A_normal.xdf",
       "sha256": "4cdb39b7030a0a3f1d676aba8c22f375a6a653831694a4dea13ef4809228fd15",
       "size": 3510009
