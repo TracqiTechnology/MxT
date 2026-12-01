@@ -39,6 +39,13 @@ class Me7LogParser {
     private var requestedPressureIndex = -1
     private var requestedLoadIndex = -1
     private var actualLoadIndex = -1
+    private var relativeFuelMassIndex = -1
+    private var additiveAdaptationIndex = -1
+    private var canisterPurgeIndex = -1
+    private var fullLoadEnrichmentIndex = -1
+    private var catalystHeatingIndex = -1
+    private var transientCompensationIndex = -1
+    private var fuelCutIndex = -1
 
     fun parseLogDirectory(logType: LogType, directory: File, callback: ProgressCallback): Map<Me7LogFileContract.Header, List<Double>> {
         val map = generateMap(logType)
@@ -105,6 +112,13 @@ class Me7LogParser {
                             Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER.header == trimmed -> requestedPressureIndex = i
                             Me7LogFileContract.Header.REQUESTED_LOAD_HEADER.header == trimmed -> requestedLoadIndex = i
                             Me7LogFileContract.Header.ACTUAL_LOAD_HEADER.header == trimmed -> actualLoadIndex = i
+                            Me7LogFileContract.Header.RELATIVE_FUEL_MASS_HEADER.header == trimmed -> relativeFuelMassIndex = i
+                            Me7LogFileContract.Header.ADDITIVE_ADAPTATION_HEADER.header == trimmed -> additiveAdaptationIndex = i
+                            Me7LogFileContract.Header.CANISTER_PURGE_ACTIVE_HEADER.header == trimmed -> canisterPurgeIndex = i
+                            Me7LogFileContract.Header.FULL_LOAD_ENRICHMENT_HEADER.header == trimmed -> fullLoadEnrichmentIndex = i
+                            Me7LogFileContract.Header.CATALYST_HEATING_HEADER.header == trimmed -> catalystHeatingIndex = i
+                            Me7LogFileContract.Header.TRANSIENT_COMPENSATION_HEADER.header == trimmed -> transientCompensationIndex = i
+                            Me7LogFileContract.Header.FUEL_CUT_ACTIVE_HEADER.header == trimmed -> fuelCutIndex = i
                         }
 
                         headersFound = headersFound(logType)
@@ -128,6 +142,19 @@ class Me7LogParser {
                                     val throttlePlateAngle = record.get(throttlePlateAngleIndex).toDouble()
                                     val lambdaControlActive = record.get(lambdaControlActiveIndex).toDouble()
                                     val engineLoad = record.get(engineLoadIndex).toDouble()
+                                    // Optional channels: if the column exists, a row whose value
+                                    // does not parse is skipped whole (the throw lands in the
+                                    // catch below) so these stay aligned with the required columns.
+                                    val relFuelMass = if (relativeFuelMassIndex != -1) record.get(relativeFuelMassIndex).toDouble() else null
+                                    val additiveAdaptation = if (additiveAdaptationIndex != -1) record.get(additiveAdaptationIndex).toDouble() else null
+                                    val canisterPurge = if (canisterPurgeIndex != -1) record.get(canisterPurgeIndex).toDouble() else null
+                                    val fullLoadEnrichment = if (fullLoadEnrichmentIndex != -1) record.get(fullLoadEnrichmentIndex).toDouble() else null
+                                    val catalystHeating = if (catalystHeatingIndex != -1) record.get(catalystHeatingIndex).toDouble() else null
+                                    val transientCompensation = if (transientCompensationIndex != -1) record.get(transientCompensationIndex).toDouble() else null
+                                    val fuelCut = if (fuelCutIndex != -1) record.get(fuelCutIndex).toDouble() else null
+                                    // lamsbg_w is required for open loop (below) and optional for
+                                    // closed loop, where it feeds the rk_w fuel-chain inversion.
+                                    val closedLoopLambdaTarget = if (logType == LogType.CLOSED_LOOP && requestedLambdaIndex != -1) record.get(requestedLambdaIndex).toDouble() else null
 
                                     if (logType == LogType.OPEN_LOOP) {
                                         val mafGsec = record.get(mafGramsPerSecondIndex).toDouble()
@@ -152,6 +179,14 @@ class Me7LogParser {
                                     map[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER]!!.add(throttlePlateAngle)
                                     map[Me7LogFileContract.Header.LAMBDA_CONTROL_ACTIVE_HEADER]!!.add(lambdaControlActive)
                                     map[Me7LogFileContract.Header.ENGINE_LOAD_HEADER]!!.add(engineLoad)
+                                    relFuelMass?.let { map[Me7LogFileContract.Header.RELATIVE_FUEL_MASS_HEADER]!!.add(it) }
+                                    additiveAdaptation?.let { map[Me7LogFileContract.Header.ADDITIVE_ADAPTATION_HEADER]!!.add(it) }
+                                    canisterPurge?.let { map[Me7LogFileContract.Header.CANISTER_PURGE_ACTIVE_HEADER]!!.add(it) }
+                                    fullLoadEnrichment?.let { map[Me7LogFileContract.Header.FULL_LOAD_ENRICHMENT_HEADER]!!.add(it) }
+                                    catalystHeating?.let { map[Me7LogFileContract.Header.CATALYST_HEATING_HEADER]!!.add(it) }
+                                    transientCompensation?.let { map[Me7LogFileContract.Header.TRANSIENT_COMPENSATION_HEADER]!!.add(it) }
+                                    fuelCut?.let { map[Me7LogFileContract.Header.FUEL_CUT_ACTIVE_HEADER]!!.add(it) }
+                                    closedLoopLambdaTarget?.let { map[Me7LogFileContract.Header.REQUESTED_LAMBDA_HEADER]!!.add(it) }
                                 }
                                 LogType.LDRPID -> {
                                     // Parse all values first to ensure atomicity
@@ -272,7 +307,15 @@ class Me7LogParser {
                     key != Me7LogFileContract.Header.ACTUAL_LOAD_HEADER &&
                     key != Me7LogFileContract.Header.MAF_GRAMS_PER_SECOND_HEADER &&
                     key != Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER &&
-                    key != Me7LogFileContract.Header.MAF_VOLTAGE_HEADER) {
+                    key != Me7LogFileContract.Header.MAF_VOLTAGE_HEADER &&
+                    key != Me7LogFileContract.Header.RELATIVE_FUEL_MASS_HEADER &&
+                    key != Me7LogFileContract.Header.ADDITIVE_ADAPTATION_HEADER &&
+                    key != Me7LogFileContract.Header.CANISTER_PURGE_ACTIVE_HEADER &&
+                    key != Me7LogFileContract.Header.FULL_LOAD_ENRICHMENT_HEADER &&
+                    key != Me7LogFileContract.Header.CATALYST_HEATING_HEADER &&
+                    key != Me7LogFileContract.Header.TRANSIENT_COMPENSATION_HEADER &&
+                    key != Me7LogFileContract.Header.FUEL_CUT_ACTIVE_HEADER &&
+                    !(logType == LogType.CLOSED_LOOP && key == Me7LogFileContract.Header.REQUESTED_LAMBDA_HEADER)) {
                     throw RuntimeException("Data is not square! Got: ${value.size} Expected: $size")
                 }
             }
@@ -299,6 +342,13 @@ class Me7LogParser {
         requestedPressureIndex = -1
         requestedLoadIndex = -1
         actualLoadIndex = -1
+        relativeFuelMassIndex = -1
+        additiveAdaptationIndex = -1
+        canisterPurgeIndex = -1
+        fullLoadEnrichmentIndex = -1
+        catalystHeatingIndex = -1
+        transientCompensationIndex = -1
+        fuelCutIndex = -1
     }
 
     private fun headersFound(logType: LogType): Boolean = when (logType) {
@@ -324,10 +374,18 @@ class Me7LogParser {
                 map[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER] = mutableListOf()
                 map[Me7LogFileContract.Header.LAMBDA_CONTROL_ACTIVE_HEADER] = mutableListOf()
                 map[Me7LogFileContract.Header.ENGINE_LOAD_HEADER] = mutableListOf()
+                map[Me7LogFileContract.Header.RELATIVE_FUEL_MASS_HEADER] = mutableListOf()
+                map[Me7LogFileContract.Header.ADDITIVE_ADAPTATION_HEADER] = mutableListOf()
+                map[Me7LogFileContract.Header.CANISTER_PURGE_ACTIVE_HEADER] = mutableListOf()
+                map[Me7LogFileContract.Header.FULL_LOAD_ENRICHMENT_HEADER] = mutableListOf()
+                map[Me7LogFileContract.Header.CATALYST_HEATING_HEADER] = mutableListOf()
+                map[Me7LogFileContract.Header.TRANSIENT_COMPENSATION_HEADER] = mutableListOf()
+                map[Me7LogFileContract.Header.FUEL_CUT_ACTIVE_HEADER] = mutableListOf()
+
+                map[Me7LogFileContract.Header.REQUESTED_LAMBDA_HEADER] = mutableListOf()
 
                 if (logType == LogType.OPEN_LOOP) {
                     map[Me7LogFileContract.Header.MAF_GRAMS_PER_SECOND_HEADER] = mutableListOf()
-                    map[Me7LogFileContract.Header.REQUESTED_LAMBDA_HEADER] = mutableListOf()
                     map[Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER] = mutableListOf()
                     map[Me7LogFileContract.Header.WIDE_BAND_O2_HEADER] = mutableListOf()
                 }
