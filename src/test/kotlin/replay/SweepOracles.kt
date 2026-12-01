@@ -50,4 +50,55 @@ object SweepOracles {
         }
         return true
     }
+
+    /**
+     * Splits the bytes an unchanged write changed into one-raw-count rounding in the
+     * map's own z cells or axis breakpoints (the open round-trip bug class: the
+     * writer truncates an inverse that lands a hair under the integer) and anything
+     * else. Returns (cells off by one count, other changed byte offsets).
+     */
+    fun splitOneCountDrift(def: TableDefinition, before: ByteArray, after: ByteArray): Pair<Int, List<Int>> {
+        val changed = ReplayOracles.changedOffsets(before, after).toMutableSet()
+        var drift = 0
+        val axes = listOfNotNull(
+            def.zAxis to max(def.zAxis.rowCount, 1) * max(def.zAxis.columnCount, 1),
+            def.xAxis?.let { it to max(it.indexCount, 1) },
+            def.yAxis?.let { it to max(it.indexCount, 1) }
+        )
+        for ((axis, count) in axes) {
+            if (axis.address <= 0 || axis.isFloat) continue
+            val size = max(1, axis.sizeBits / 8)
+            val step = size + axis.minorStrideBits / 8
+            val modulus = 1L shl (8 * size)
+            for (i in 0 until count) {
+                val at = axis.address + i * step
+                if (at + size > before.size) break
+                val cell = at until at + size
+                if (cell.none { it in changed }) continue
+                val diff = abs(raw(axis, before, at, size) - raw(axis, after, at, size)).let { minOf(it, modulus - it) }
+                if (diff <= 1) {
+                    drift++
+                    cell.forEach(changed::remove)
+                }
+            }
+        }
+        return drift to changed.sorted()
+    }
+
+    private fun raw(axis: AxisDefinition, b: ByteArray, offset: Int, size: Int): Long =
+        (0 until size).fold(0L) { acc, k ->
+            val i = if (axis.lsbFirst) offset + size - 1 - k else offset + k
+            (acc shl 8) or (b[i].toLong() and 0xff)
+        }
+
+    /**
+     * True when an edit that rotated the z values reads back within one raw count:
+     * every z cell holds the raw value the rotation moved into it, give or take one,
+     * and each axis breakpoint is unchanged or one count off.
+     */
+    fun editWithinOneCount(def: TableDefinition, before: ByteArray, after: ByteArray): Boolean {
+        if (rotatedWithinOneCount(def, before, after) != true) return false
+        val z = ownedRanges(def).firstOrNull() ?: return false
+        return splitOneCountDrift(def, before, after).second.all { it in z }
+    }
 }

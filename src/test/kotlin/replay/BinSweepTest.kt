@@ -20,8 +20,8 @@ import kotlin.test.assertTrue
  *
  *  1. **No-change write.** Writing the map back exactly as it was read must leave
  *     the file byte-identical. A one-raw-count rounding change in the map's own
- *     cells and a refused write are reported as findings (both are known open
- *     bugs on master); any other changed byte fails.
+ *     cells or axis breakpoints and a refused write are reported as findings (both
+ *     are known open bugs on master); any other changed byte fails.
  *  2. **Edit, write and reopen.** Writing the map with its values rotated (every
  *     value is one the BIN already holds) must change only that map's own bytes,
  *     and reopening the file must show exactly the values that were typed.
@@ -100,10 +100,10 @@ class BinSweepTest {
             if (!after.contentEquals(original)) t.failures += "'${def.tableName}': a refused no-change write still changed the file"
             return
         }
-        val (drift, other) = ReplayOracles.splitDrift(def, original, after)
+        val (drift, other) = SweepOracles.splitOneCountDrift(def, original, after)
         if (drift > 0) t.drifted += "'${def.tableName}' ($drift cells)"
         if (other.isNotEmpty()) {
-            t.failures += "'${def.tableName}': no-change write changed ${other.size} bytes, first at 0x${other.first().toString(16)}"
+            t.failures += "'${def.tableName}': no-change write changed ${other.size} bytes: ${hexDiff(other, original, after)}"
         }
     }
 
@@ -122,7 +122,7 @@ class BinSweepTest {
         val owned = SweepOracles.ownedRanges(def)
         val spilled = ReplayOracles.changedOffsets(original, after).filter { o -> owned.none { o in it } }
         if (spilled.isNotEmpty()) {
-            t.failures += "'${def.tableName}': edit changed ${spilled.size} bytes outside the map, first at 0x${spilled.first().toString(16)}"
+            t.failures += "'${def.tableName}': edit changed ${spilled.size} bytes outside the map: ${hexDiff(spilled, original, after)}"
         }
 
         val reopened = BinParser.parseToList(ByteArrayInputStream(after), listOf(def)).single().second
@@ -132,7 +132,12 @@ class BinSweepTest {
         )
         if (mismatch.isEmpty()) return
         // One raw count of rounding is the same open bug class as the no-change drift.
-        if (SweepOracles.rotatedWithinOneCount(def, original, after) == true) t.editDrift += "'${def.tableName}'"
+        if (SweepOracles.editWithinOneCount(def, original, after)) t.editDrift += "'${def.tableName}'"
         else t.failures += mismatch.first()
     }
+
+    private fun hexDiff(offsets: List<Int>, before: ByteArray, after: ByteArray): String =
+        offsets.take(8).joinToString(", ") { o ->
+            "0x${o.toString(16)} %02x->%02x".format(before[o].toInt() and 0xff, after[o].toInt() and 0xff)
+        } + if (offsets.size > 8) ", ..." else ""
 }

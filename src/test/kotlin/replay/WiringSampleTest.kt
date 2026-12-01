@@ -50,7 +50,7 @@ class WiringSampleTest {
                 val shownProblems = ReplayOracles.typedEqualsShown("'${def.tableName}' shown", edited, s.shown(def))
                 // One raw count off what was typed is the open rounding bug; anything else fails.
                 if (shownProblems.isNotEmpty()) {
-                    if (SweepOracles.rotatedWithinOneCount(def, before, s.bytes()) == true) drifted += "'${def.tableName}' (edit)"
+                    if (SweepOracles.editWithinOneCount(def, before, s.bytes())) drifted += "'${def.tableName}' (edit)"
                     else problems += shownProblems.take(3)
                 }
 
@@ -58,7 +58,7 @@ class WiringSampleTest {
             }
 
             val (drift, other) = sample.fold(0 to emptyList<Int>()) { acc, (def, _) ->
-                val (d, o) = ReplayOracles.splitDrift(def, start, s.bytes())
+                val (d, o) = SweepOracles.splitOneCountDrift(def, start, s.bytes())
                 acc.first + d to acc.second + o
             }
             if (drift > 0) drifted += "$drift cells still one count off after restoring"

@@ -56,7 +56,7 @@ jobs:
         run: ./gradlew binSweepTest "-PsweepScope=$SWEEP_SCOPE" "-PmxtInternalFixtures=$MXT_PRIVATE_TEST_DATA_ROOT" -PrequirePrivateTestData=true
       - name: Summarize
         if: always()
-        run: python3 tools/real-files/summarize.py build/test-results/binSweepTest >> "$GITHUB_STEP_SUMMARY"
+        run: python3 tools/real-files/summarize.py build/test-results/binSweepTest | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -87,7 +87,7 @@ jobs:
         run: xvfb-run -a ./gradlew replayTest --tests replay.WiringSampleTest "-PsweepScope=$SWEEP_SCOPE" "-PmxtInternalFixtures=$MXT_PRIVATE_TEST_DATA_ROOT" -PrequirePrivateTestData=true
       - name: Summarize
         if: always()
-        run: python3 tools/real-files/summarize.py build/test-results/replayTest >> "$GITHUB_STEP_SUMMARY"
+        run: python3 tools/real-files/summarize.py build/test-results/replayTest | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
