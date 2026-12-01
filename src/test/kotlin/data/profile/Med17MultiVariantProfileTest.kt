@@ -6,11 +6,13 @@ import java.io.File
 import java.io.FileInputStream
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import support.RequiresPrivateTestData
 
 /**
  * Verifies that the MED17 profile resolves all 13 map definitions against
  * every available XDF+BIN pair.  Each variant is tested independently.
  */
+@RequiresPrivateTestData
 class Med17MultiVariantProfileTest {
 
     data class Variant(val code: String, val xdfPath: String, val binPath: String)

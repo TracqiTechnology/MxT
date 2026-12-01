@@ -25,6 +25,7 @@ import java.io.File
 import java.io.FileInputStream
 import kotlin.test.*
 import support.GlobalTestStateSnapshot
+import support.RequiresPrivateTestData
 
 /**
  * MED17 screen-level calculation pipeline tests.
@@ -34,6 +35,7 @@ import support.GlobalTestStateSnapshot
  * 404E XDF/BIN pair, and BinWriter identity writes produce
  * valid binary output with no stray byte mutations.
  */
+@RequiresPrivateTestData
 class Med17ScreenWorkflowTest {
 
     companion object {

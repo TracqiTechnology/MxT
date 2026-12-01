@@ -31,9 +31,10 @@ object BinParser {
     val mapList: StateFlow<List<Pair<TableDefinition, Map3d>>> = _mapList.asStateFlow()
 
     private var binaryFile = File("")
+    private val collectorJobs = mutableListOf<Job>()
 
     fun init() {
-        scope.launch {
+        collectorJobs += scope.launch {
             combine(
                 BinFilePreferences.file,
                 XdfParser.tableDefinitions,
@@ -57,7 +58,7 @@ object BinParser {
                 }
             }
         }
-        scope.launch {
+        collectorJobs += scope.launch {
             BinWriter.writeEvents.collect {
                 if (binaryFile.exists() && binaryFile.isFile) {
                     val merged = mergeDefinitions(
@@ -109,6 +110,17 @@ object BinParser {
 
     private fun parse(inputStream: InputStream, tableDefinitions: List<TableDefinition>) {
         _mapList.value = parseToList(inputStream, tableDefinitions)
+    }
+
+    /**
+     * Stops the collectors started by [init] and waits for them to finish — for tests that
+     * exercise the production wiring. A re-parse already running cannot be interrupted, so
+     * returning before it ends would let it publish to [mapList] after the caller restored
+     * its state and replace what the next test installed.
+     */
+    internal fun stopCollectorsForTesting() {
+        runBlocking { collectorJobs.forEach { it.cancelAndJoin() } }
+        collectorJobs.clear()
     }
 
     /** Sets the singleton mapList directly — for UI tests that need to populate state without file I/O. */
@@ -187,17 +199,21 @@ object BinParser {
 
     private fun applyEquation(rawValues: DoubleArray, axis: AxisDefinition): DoubleArray {
         if (axis.equation.isBlank() || axis.equation == axis.varId) return rawValues
-        return try {
-            val compiled = (engine as Compilable)
-                .compile("function func(${axis.varId}) { return ${axis.equation} }")
-            compiled.eval(compiled.engine.getBindings(ScriptContext.ENGINE_SCOPE))
-            val inv = compiled.engine as Invocable
-            DoubleArray(rawValues.size) { i ->
-                (inv.invokeFunction("func", rawValues[i]) as Number).toDouble()
+        // GraalJS allows only one thread in the engine at a time, and the shared
+        // "func" binding is redefined per call — all evaluation must be serialized.
+        return synchronized(engine) {
+            try {
+                val compiled = (engine as Compilable)
+                    .compile("function func(${axis.varId}) { return ${axis.equation} }")
+                compiled.eval(compiled.engine.getBindings(ScriptContext.ENGINE_SCOPE))
+                val inv = compiled.engine as Invocable
+                DoubleArray(rawValues.size) { i ->
+                    (inv.invokeFunction("func", rawValues[i]) as Number).toDouble()
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+                rawValues
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
-            rawValues
         }
     }
 
