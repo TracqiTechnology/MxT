@@ -163,6 +163,59 @@ class KfmirlInverseOracleTest {
     }
 
     @Test
+    fun `tuned KFMIOP - preserved past-top cells are floored to the computed running max`() {
+        // Tuned case: the user raises KFMIOP so the in-range inverse exceeds the
+        // stock past-top cells. Those cells must not drop below the last in-range
+        // value — each row stays monotonic non-decreasing in torque, and KFMIRL
+        // never caps requested load below the tuned KFMIOP top (KFMIRL feeds
+        // MDRLMX max filling, FR 1847936/1846455).
+        val kfmiop = Map3d(
+            arrayOf(50.0, 150.0, 250.0),           // load
+            arrayOf(2000.0),                        // rpm
+            arrayOf(arrayOf(10.0, 20.0, 30.0))      // torque (tuned up)
+        )
+        val base = Map3d(
+            arrayOf(0.0, 15.0, 25.0, 40.0, 50.0),   // torque breakpoints
+            arrayOf(2000.0),
+            // Past-top cells (40, 50) hold stale stock loads BELOW the tuned inverse.
+            arrayOf(arrayOf(5.0, 60.0, 100.0, 90.0, 80.0))
+        )
+        val result = KfmirlInverse.calculate(kfmiop, base)
+
+        // Hand-derived: f(15) = 50 + (15-10)/10*100 = 100; f(25) = 150 + (25-20)/10*100 = 200.
+        assertEquals(5.0, result.zAxis[0][0], 1e-9, "column 0 preserved")
+        assertEquals(100.0, result.zAxis[0][1], 1e-9)
+        assertEquals(200.0, result.zAxis[0][2], 1e-9)
+        assertEquals(200.0, result.zAxis[0][3], 1e-9, "past-top floored to running max 200")
+        assertEquals(200.0, result.zAxis[0][4], 1e-9, "past-top floored to running max 200")
+        for (c in 1 until result.zAxis[0].size) {
+            assertTrue(
+                result.zAxis[0][c] >= result.zAxis[0][c - 1] || c == 1,
+                "row must be monotonic non-decreasing at col $c"
+            )
+        }
+    }
+
+    @Test
+    fun `tuned KFMIOP - past-top cells above the computed max stay preserved`() {
+        // The floor is a floor, not a replacement: stock-style past-top cells that
+        // already exceed every computed value (551M 190.99, 404E 409.4) are untouched.
+        val kfmiop = Map3d(
+            arrayOf(50.0, 150.0, 250.0),
+            arrayOf(2000.0),
+            arrayOf(arrayOf(10.0, 20.0, 30.0))
+        )
+        val base = Map3d(
+            arrayOf(0.0, 15.0, 25.0, 40.0, 50.0),
+            arrayOf(2000.0),
+            arrayOf(arrayOf(5.0, 60.0, 100.0, 300.0, 400.0))
+        )
+        val result = KfmirlInverse.calculate(kfmiop, base)
+        assertEquals(300.0, result.zAxis[0][3], 1e-9, "past-top above computed max preserved")
+        assertEquals(400.0, result.zAxis[0][4], 1e-9, "past-top above computed max preserved")
+    }
+
+    @Test
     fun `computed loads are bounded to the encodable range 1535,98`() {
         // Inverse of torque 15 on segment (10 -> load 100, 20 -> load 10000)
         // would be 5050... use values that exceed 1535.98: here f(19) = 9010.

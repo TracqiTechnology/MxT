@@ -20,9 +20,15 @@ import domain.math.map.Map3d
  *    max KFMIOP torque, and KFMIRL rpm rows outside KFMIOP's rpm span — the base
  *    KFMIRL cell is preserved. Stock data contradicts both flat-hold and
  *    extrapolation: 551M holds 190.99 (not the 191.25 load-axis top) with
- *    hand-shaped ramp cells, and 404E rises to 409.4 % load at (750 rpm, 100 %)
- *    past KFMIOP's 260 % top. These cells feed MDRLMX (max filling) and must not
- *    be clobbered.
+ *    hand-shaped ramp cells (190.99 is NOT the load-axis top: raw 8149 vs the
+ *    axis-top raw 8160 = 191.25), and 404E rises to 409.4 % load at
+ *    (750 rpm, 100 %) past KFMIOP's 260 % top. These cells feed MDRLMX (max
+ *    filling) and must not be clobbered.
+ * 5. Tuned-KFMIOP guard: a preserved cell is floored at the row's running max of
+ *    the computed cells, so each row stays monotonic non-decreasing in torque
+ *    and KFMIRL never caps requested load below the tuned KFMIOP's top load
+ *    (MDRLMX, FR 1847936/1846455). On stock data every preserved cell already
+ *    exceeds the in-range values, so this is a no-op there.
  *
  * [domain.math.Inverse] remains in use by the optimizer only.
  */
@@ -51,13 +57,22 @@ object KfmirlInverse {
             val rowMaxTorque = torqueRow.max()
 
             // Column 0 (0 % torque) keeps the base value; start at 1.
+            var computedMax = Double.NEGATIVE_INFINITY
             for (j in 1 until result.zAxis[r].size) {
                 if (j >= kfmirlBase.xAxis.size) break
                 val t = kfmirlBase.xAxis[j]
-                // Rule: torque above the row's KFMIOP max keeps the base cell.
-                if (t > rowMaxTorque) continue
+                if (t > rowMaxTorque) {
+                    // Rule: torque above the row's KFMIOP max keeps the base cell,
+                    // floored at the computed running max (tuned-KFMIOP guard).
+                    if (computedMax > result.zAxis[r][j]) {
+                        result.zAxis[r][j] = computedMax
+                    }
+                    continue
+                }
                 val load = invertLinear(torqueRow, kfmiop.xAxis, t) ?: continue
-                result.zAxis[r][j] = load.coerceIn(0.0, MAX_LOAD)
+                val bounded = load.coerceIn(0.0, MAX_LOAD)
+                result.zAxis[r][j] = bounded
+                if (bounded > computedMax) computedMax = bounded
             }
         }
         return result
