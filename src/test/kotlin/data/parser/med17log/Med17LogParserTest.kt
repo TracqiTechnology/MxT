@@ -3,6 +3,7 @@ package data.parser.med17log
 import data.contract.Med17LogFileContract.Header as H
 import java.io.File
 import kotlin.test.*
+import support.PrivateTestData
 
 /**
  * Integration tests for [Med17LogParser] using real MED17 Dyno Spectrum (DS1) CSV log files.
@@ -18,7 +19,7 @@ class Med17LogParserTest {
 
     private fun logFile(name: String): File {
         val url = javaClass.classLoader.getResource("logs/$name")
-            ?: error("Test resource not found: logs/$name")
+            ?: PrivateTestData.missing("logs/$name")
         return File(url.toURI())
     }
 

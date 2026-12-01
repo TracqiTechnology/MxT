@@ -31,13 +31,33 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
 
+      # Secrets never reach pull requests from forks, so only same-repo PRs and the
+      # merge queue get the private MED17 test data; fork PRs skip those tests.
+      - name: Private MED17 test data (same-repo pull requests)
+        if: github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/private-test-data
+        with:
+          ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
+
+      - name: Note skipped private tests (fork pull requests)
+        if: env.MXT_REQUIRE_PRIVATE_TEST_DATA != 'true'
+        shell: bash
+        run: echo "::notice title=Private MED17 tests skipped::This pull request comes from a fork, so tests that read the private MED17 XDFs, BINs and logs are skipped. They run once a maintainer's branch or the merge queue picks the change up."
+
       - name: Run complete regression suite (Linux)
         if: runner.os == 'Linux'
-        run: xvfb-run -a ./gradlew test
+        run: |
+          xvfb-run -a ./gradlew test \
+            "-PmxtInternalFixtures=${MXT_PRIVATE_TEST_DATA_ROOT:-$GITHUB_WORKSPACE/no-private-test-data}" \
+            "-PrequirePrivateTestData=${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}"
 
       - name: Run complete regression suite
         if: runner.os != 'Linux'
-        run: ./gradlew test
+        shell: bash
+        run: |
+          ./gradlew test \
+            "-PmxtInternalFixtures=${MXT_PRIVATE_TEST_DATA_ROOT:-$GITHUB_WORKSPACE/no-private-test-data}" \
+            "-PrequirePrivateTestData=${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}"
 
       - name: Upload test report
         if: always()
@@ -70,16 +90,45 @@ jobs:
           name: contributed-fixture-report
           path: build/reports/tests/contributedFixtureTest/
 
+  fork-view:
+    name: Fork view (no private test data)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
+      # Runs the suite exactly as an outside contributor sees it: every test that
+      # needs the private data must skip cleanly, and everything else must pass.
+      - name: Run the suite without the private data
+        run: xvfb-run -a ./gradlew test "-PmxtInternalFixtures=$GITHUB_WORKSPACE/no-private-test-data"
+      - name: Count skipped tests
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          tests = skipped = 0
+          for f in glob.glob("build/test-results/test/TEST-*.xml"):
+              r = ET.parse(f).getroot()
+              tests += int(r.get("tests", 0)); skipped += int(r.get("skipped", 0))
+          print(f"::notice title=Fork view::{tests} tests, {skipped} skipped for lack of private test data")
+          PY
+
   required-gate:
     name: Required PR Gate
     if: always()
-    needs: [test, contributed-fixtures]
+    needs: [test, contributed-fixtures, fork-view]
     runs-on: ubuntu-latest
     steps:
       - name: Require every platform suite to pass
         env:
           TEST_RESULT: ${{ needs.test.result }}
           FIXTURE_RESULT: ${{ needs.contributed-fixtures.result }}
+          FORK_VIEW_RESULT: ${{ needs.fork-view.result }}
         run: |
           test "$TEST_RESULT" = "success"
           test "$FIXTURE_RESULT" = "success"
+          test "$FORK_VIEW_RESULT" = "success"

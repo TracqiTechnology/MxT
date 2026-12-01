@@ -9,11 +9,13 @@ import domain.math.map.Map3d
 import java.io.File
 import java.io.FileInputStream
 import kotlin.test.*
+import support.RequiresPrivateTestData
 
 /**
  * Tests for [Kfmiop.calculateKfmiop] — verifies correct rescaling output,
  * especially when the x-axis starts at 0 (MED17 load axes).
  */
+@RequiresPrivateTestData
 class KfmiopTest {
 
     companion object {

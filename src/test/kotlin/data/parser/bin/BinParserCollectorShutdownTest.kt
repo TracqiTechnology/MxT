@@ -6,6 +6,7 @@ import data.preferences.bin.BinFilePreferences
 import data.writer.BinWriter
 import domain.math.map.Map3d
 import domain.model.fueltrim.FuelTrimBulkApply
+import support.RequiresPrivateTestData
 import java.io.File
 import java.io.FileInputStream
 import kotlin.test.AfterTest
@@ -25,6 +26,7 @@ import kotlin.test.assertTrue
  * Both tests catch a re-parse in flight on BinParser's IO scope, stop the
  * collectors and require that nothing is left running or able to publish.
  */
+@RequiresPrivateTestData
 class BinParserCollectorShutdownTest {
 
     companion object {

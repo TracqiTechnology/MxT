@@ -1,0 +1,29 @@
+name: Private MED17 test data
+description: >
+  Checks out only mxt-fixtures/med17-test-data from TracqiTechnology/me7-internal
+  at a pinned commit and points Gradle at it. The tests then require the data, so a
+  missing or changed file fails the run instead of skipping tests.
+inputs:
+  ssh-key:
+    description: Deploy key for TracqiTechnology/me7-internal
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Check out the private MED17 test data
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      with:
+        repository: TracqiTechnology/me7-internal
+        # Bump together with tools/private-test-data/med17-test-data-v1.json.
+        ref: c0b3caa5e121652439402e9eb550776bf847be23
+        ssh-key: ${{ inputs.ssh-key }}
+        persist-credentials: false
+        lfs: false
+        sparse-checkout: mxt-fixtures/med17-test-data
+        path: me7-internal
+
+    - name: Require the private test data in Gradle runs
+      shell: bash
+      run: |
+        echo "MXT_PRIVATE_TEST_DATA_ROOT=$GITHUB_WORKSPACE/me7-internal" >> "$GITHUB_ENV"
+        echo "MXT_REQUIRE_PRIVATE_TEST_DATA=true" >> "$GITHUB_ENV"
