@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
  * This test replicates the exact production pipeline of the KFMIOP screen's 2D
  * (ME7) mode:
  *  - KfmiopScreen.kt:131-132 converts the entered pressures to loads with
- *    `Rlsol.rlsol(1030.0, p, 0.0, 96.0, 0.106, p)`.
+ *    `Rlsol.rlsol(Kfmiop.AMBIENT_PRESSURE_MBAR, p, 0.0, 96.0, 0.106, p)`.
  *  - `Kfmiop.calculateKfmiop` converts loads back to pressure with
  *    `Plsol.plsol(1013.0, 1013.0, 0.0, 96.0, 0.106, load)` when building
  *    `outputBoost` (Kfmiop.kt:48).
@@ -55,9 +55,9 @@ class KfmiopPressureRoundTripTest {
     fun `entered 5200 mbar round-trips to 5200 mbar displayed target boost`() {
         val enteredMbar = 5200.0
 
-        // Exactly what KfmiopScreen.kt:131-132 computes from the entered values.
-        val maxMapSensorLoad = Rlsol.rlsol(1030.0, enteredMbar, 0.0, 96.0, 0.106, enteredMbar)
-        val maxBoostPressureLoad = Rlsol.rlsol(1030.0, enteredMbar, 0.0, 96.0, 0.106, enteredMbar)
+        // Exactly what KfmiopScreen computes from the entered values.
+        val maxMapSensorLoad = Rlsol.rlsol(Kfmiop.AMBIENT_PRESSURE_MBAR, enteredMbar, 0.0, 96.0, 0.106, enteredMbar)
+        val maxBoostPressureLoad = Rlsol.rlsol(Kfmiop.AMBIENT_PRESSURE_MBAR, enteredMbar, 0.0, 96.0, 0.106, enteredMbar)
 
         val result = Kfmiop.calculateKfmiop(me7KfmiopMap(), maxMapSensorLoad, maxBoostPressureLoad)
         assertNotNull(result, "calculateKfmiop returned null for a valid map")
@@ -71,7 +71,7 @@ class KfmiopPressureRoundTripTest {
             abs(displayedMbarAbs - enteredMbar) <= 1.0,
             "Entered $enteredMbar mbar but derived/displayed max boost is " +
                 "${displayedMbarAbs} mbar — pressure does not round-trip through " +
-                "rlsol(1030, ps=entered) → plsol(1013, ps=1013)"
+                "the screen's rlsol and Kfmiop's reverse conversion"
         )
     }
 }
