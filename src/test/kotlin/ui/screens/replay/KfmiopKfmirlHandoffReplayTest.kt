@@ -16,13 +16,12 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
-import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
-import data.preferences.bin.BinFilePreferences
 import data.preferences.kfzw.KfzwPreferences
-import data.writer.BinWriter
 import domain.math.map.Map3d
+import replay.ReplayFixtures
 import support.RealWiringTestBase
+import support.RequiresPrivateTestData
 import ui.screens.med17.BinaryDiffHelper
 import java.io.RandomAccessFile
 import kotlin.math.abs
@@ -107,7 +106,6 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
     fun calculatedKfmiopSurvivesItsOwnWriteAndReachesKfmirl() {
         ageBin()
         var capturedText = ""
-        val mapListBefore = BinParser.mapList.value
 
         // Visit 1: KFMIOP tab — type raised targets, write to the BIN.
         runComposeUiTest {
@@ -125,12 +123,10 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
         }
 
         // Bytes on disk: only the KFMIOP table's regions changed.
-        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinCopy, tempBinFile, kfmiopDef())
+        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinFile, tempBinFile, kfmiopDef())
 
         // Let the app's own re-parse of the written BIN finish.
-        awaitMapList("the app's own re-parse after the $kfmiopLabel write") {
-            it !== mapListBefore && it.isNotEmpty()
-        }
+        session.awaitShownMatchesDisk(listOf(kfmiopDef()))
 
         // Visit 2: KFMIRL tab — the result survived MxT's own write.
         runComposeUiTest {
@@ -182,8 +178,8 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
 
         val kfmiopBytesBefore = readKfmiopZBytes()
         val modifiedBefore = tempBinFile.lastModified()
-        val mapListBefore = BinParser.mapList.value
-        BinWriter.write(BinFilePreferences.file.value, unrelated.first, modified)
+        // Writes through the production BinWriter and waits for the app's own re-parse.
+        session.write(unrelated.first, modified)
 
         assertTrue(
             tempBinFile.lastModified() != modifiedBefore,
@@ -194,10 +190,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
             "the unrelated write must leave the KFMIOP bytes untouched"
         )
         // Bytes on disk changed, and only inside the unrelated table's regions.
-        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinCopy, tempBinFile, unrelated.first)
-        awaitMapList("the app's own re-parse after the unrelated ${unrelated.first.tableName} write") {
-            it !== mapListBefore
-        }
+        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinFile, tempBinFile, unrelated.first)
 
         // Visit 2: KFMIRL tab — the result and the axis sync both survived.
         runComposeUiTest {
@@ -271,14 +264,17 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
 }
 
 /**
- * MED17 404E variant. Stock anchor: XDF 'Opt eng tq' z at 0x9CFCFA − baseoffset
- * 0x980000 = file offset 0x4FCFA, 16-bit LE, equation X*0.00152587890625;
- * z[0][13] bytes af 0d → raw 0x0DAF = 3503 → 5.34515380859375 %.
+ * MED17 404E variant (private fixtures from me7-internal, installed by Gradle;
+ * skipped when absent, required in same-repo CI). Stock anchor: XDF 'Opt eng tq'
+ * z at 0x9CFCFA − baseoffset 0x980000 = file offset 0x4FCFA, 16-bit LE,
+ * equation X*0.00152587890625; z[0][13] bytes af 0d → raw 0x0DAF = 3503 →
+ * 5.34515380859375 %.
  */
+@RequiresPrivateTestData
 class Med17KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     override val platform = EcuPlatform.MED17
-    override val xdfRelPath = "example/med17/404E/404E_normal.xdf"
-    override val binRelPath = "example/med17/404E/MED17_1_62_STOCK.bin"
+    override val xdfFixture get() = ReplayFixtures.MED17_404E_XDF
+    override val binFixture get() = ReplayFixtures.MED17_404E_BIN
     override val profileResource = "/profiles/MED17_162_RS3_TTRS_2_5T.mxtprofile.json"
     override val kfmiopTitle = "Opt eng tq"
     override val kfmiopLabel = "KFLMIOP"
@@ -287,14 +283,14 @@ class Med17KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
 }
 
 /**
- * ME7 551M variant. Stock anchor: XDF 'KFMIOP' z at 0x16186 (baseoffset 0),
- * 16-bit LE, equation 0.001526*X; z[0][10] bytes b9 8e → raw 0x8EB9 = 36537
- * → 55.755462 %.
+ * ME7 551M variant (public fixtures, still in this repository). Stock anchor:
+ * XDF 'KFMIOP' z at 0x16186 (baseoffset 0), 16-bit LE, equation 0.001526*X;
+ * z[0][10] bytes b9 8e → raw 0x8EB9 = 36537 → 55.755462 %.
  */
 class Me7KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     override val platform = EcuPlatform.ME7
-    override val xdfRelPath = "example/me7/xdf/8D0907551M-20190711.xdf"
-    override val binRelPath = "example/me7/bin/8D0907551M-0002.bin"
+    override val xdfFixture get() = ReplayFixtures.file("example/me7/xdf/8D0907551M-20190711.xdf")
+    override val binFixture get() = ReplayFixtures.file("example/me7/bin/8D0907551M-0002.bin")
     override val profileResource = "/profiles/MBox.mxtprofile.json"
     override val kfmiopTitle = "KFMIOP"
     override val kfmiopLabel = "KFMIOP"
