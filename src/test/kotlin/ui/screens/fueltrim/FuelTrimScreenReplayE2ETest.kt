@@ -3,6 +3,7 @@ package ui.screens.fueltrim
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.assertTextEquals
@@ -13,9 +14,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import data.model.EcuPlatform
@@ -589,11 +587,25 @@ class FuelTrimScreenReplayE2ETest {
 
             // The screen's own "Write rk_w"; the app re-parses the BIN and
             // publishes a new rk_w table list.
+            val inputCellsBefore = inputCellTexts()
+            assertTrue(inputCellsBefore.isNotEmpty(), "the Input rk_w table must be shown")
             onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
             onNodeWithText("Yes").performClick()
             waitUntil(timeoutMillis = 60_000) {
                 val reparsed = BinParser.mapList.value.firstOrNull { it.first.tableName == writtenName }?.second
                 reparsed != null && !reparsed.zAxis.contentDeepEquals(inputZ)
+            }
+            // The screen has taken the new table list once its Input table shows
+            // the written values (both come from the same map list).
+            waitUntil(timeoutMillis = 60_000) { inputCellTexts() != inputCellsBefore }
+            // The new rk_w input also restarts the screen's log reload
+            // (LaunchedEffect(preloadedLogFiles, inputRkw): output hidden,
+            // progress bar, parse on Dispatchers.IO, which waitForIdle does not
+            // track). Read the selection once that reload has finished.
+            waitUntil(timeoutMillis = 120_000) {
+                onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
+                    .fetchSemanticsNodes().isEmpty() &&
+                    onAllNodesWithText("Output: Corrected rk_w").fetchSemanticsNodes().isNotEmpty()
             }
             waitForIdle()
 
@@ -632,9 +644,14 @@ class FuelTrimScreenReplayE2ETest {
         return File(dir, source.name).apply { writeText(out.joinToString("\n") + "\n") }
     }
 
-    /** Bounds in the root before clipping (rows scrolled out of view keep their place). */
-    private fun SemanticsNode.unclippedBounds(): Rect =
-        Rect(positionInRoot, Size(size.width.toFloat(), size.height.toFloat()))
+    /** Displayed text of every Input rk_w cell, keyed by its test tag (one semantics snapshot). */
+    private fun SemanticsNodeInteractionsProvider.inputCellTexts(): Map<String, String> =
+        onAllNodes(SemanticsMatcher("Input rk_w cell") {
+            it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("fuel-trim-input-cell-") == true
+        }).fetchSemanticsNodes().associate { node ->
+            node.config[SemanticsProperties.TestTag] to
+                (node.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text } ?: "")
+        }
 
     private fun List<RkwTableWithData>.names(): Set<String> = map { it.metadata.tableName }.toSet()
 
@@ -658,23 +675,21 @@ class FuelTrimScreenReplayE2ETest {
 
     /**
      * Names of the rk_w tables ticked in the bulk-apply list. Each row is a
-     * checkbox followed by the table's display label; the checkbox is matched
-     * to its label by position (same row, left of the label).
+     * checkbox immediately followed by the table's display label; in the
+     * unmerged semantics tree they are consecutive siblings. One snapshot, no
+     * layout positions, so a layout change during the read cannot mis-pair them.
      */
     private fun SemanticsNodeInteractionsProvider.tickedTables(): Set<String> {
-        val boxes = onAllNodes(isToggleable(), useUnmergedTree = true).fetchSemanticsNodes()
+        val rows = onAllNodes(isToggleable(), useUnmergedTree = true).fetchSemanticsNodes().mapNotNull { box ->
+            val siblings = box.parent?.children ?: return@mapNotNull null
+            val next = siblings.getOrNull(siblings.indexOfFirst { it.id == box.id } + 1) ?: return@mapNotNull null
+            val label = next.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
+                ?: return@mapNotNull null
+            label to (box.config.getOrNull(SemanticsProperties.ToggleableState) == ToggleableState.On)
+        }
         val ticked = mutableSetOf<String>()
         for ((label, tables) in rkwTables.groupBy { it.metadata.displayLabel }) {
-            // The label can also appear outside the list; a list row has its
-            // checkbox on the same line, left of the label.
-            val on = onAllNodesWithText(label, useUnmergedTree = true).fetchSemanticsNodes().mapNotNull { text ->
-                val row = text.unclippedBounds()
-                boxes.filter { b ->
-                    val r = b.unclippedBounds()
-                    r.right <= row.left + 1f && abs(r.center.y - row.center.y) < row.height
-                }.maxByOrNull { it.unclippedBounds().right }
-                    ?.let { box -> box.config.getOrNull(SemanticsProperties.ToggleableState) == ToggleableState.On }
-            }
+            val on = rows.filter { it.first == label }.map { it.second }
             assertEquals(tables.size, on.size, "bulk-apply rows labelled '$label'")
             when {
                 on.all { it } -> ticked += tables.map { it.metadata.tableName }
