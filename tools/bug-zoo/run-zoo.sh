@@ -37,9 +37,18 @@ done
 cd "$work"
 export MXT_REPLAY_STRICT=true
 if ! ./gradlew --no-daemon -q compileTestKotlin > "$out/compile.log" 2>&1; then
-  echo broken > "$out/status"
-  tail -40 "$out/compile.log"
-  exit 0
+  # Some historical trees carry their own test files that never compiled on their
+  # own. Keep only test support code and the overlay, and try once more.
+  echo "Old tree's tests did not compile; retrying with only test support + overlay" | tee -a "$out/compile.log"
+  find src/test/kotlin -name '*.kt' \
+    ! -path 'src/test/kotlin/support/*' ! -path 'src/test/kotlin/replay/*' \
+    ! -path 'src/test/kotlin/zoo/ZooSupport.kt' ! -path "$test_file" -delete
+  if ! ./gradlew --no-daemon -q compileTestKotlin >> "$out/compile.log" 2>&1; then
+    echo broken > "$out/status"
+    echo "overlay did not compile at $commit" > "$out/reason"
+    tail -40 "$out/compile.log"
+    exit 0
+  fi
 fi
 ./gradlew --no-daemon test --tests "$test_class" > "$out/test.log" 2>&1
 xml="build/test-results/test/TEST-$test_class.xml"

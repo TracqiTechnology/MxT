@@ -12,6 +12,10 @@ import kotlin.test.assertTrue
  * Bug 26 (fixed in 9c19430, May 3): the optimizer reported "+Infinity mbar"
  * deviation. Session: each of his logs through the optimizer. Oracle: nothing
  * the optimizer reports is infinite.
+ *
+ * Not in the zoo matrix: it stays green before the fix too, because the trigger
+ * (idle samples flagged WOT with 0 mbar manifold pressure) is in none of the logs
+ * in the repo. It still runs on every branch as a replay invariant.
  */
 @Tag("replay")
 class Bug26OptimizerInfinityTest {

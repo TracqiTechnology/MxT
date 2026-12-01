@@ -9,5 +9,4 @@
 12	zoo.Bug12KfmiopWriteZeroesLastXTest	00c56cf	KFMIOP write zeroed the last X value
 18	zoo.Bug18KfzwRescaleAxisTest	00c56cf	KFZW comparison used a different X axis
 25	zoo.Bug25OptimizerNoWotTest	835ac8f	optimizer said 0 WOT data points
-26	zoo.Bug26OptimizerInfinityTest	9c19430	optimizer showed +Infinity mbar
 28	zoo.Bug28Med9ColumnMajorWriteTest	757cc71	MED9 column-major maps corrupted on write

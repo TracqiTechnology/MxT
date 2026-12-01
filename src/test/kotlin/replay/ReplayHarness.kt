@@ -172,6 +172,12 @@ class ReplaySession internal constructor(
 
     fun bytes(): ByteArray = binFile.readBytes()
 
+    /**
+     * Puts earlier bytes back on disk (under the parse lock), so one bad write does
+     * not leak into the next check. The app is not told; its next write re-reads all.
+     */
+    fun restore(bytes: ByteArray) = withParseLock { binFile.writeBytes(bytes) }
+
     internal fun load() {
         XdfFilePreferences.setFile(xdfFile)
         xdfLoaded = waitUntil(timeoutMs) { definitions.map { it.tableName } == expectedNames }
@@ -193,23 +199,45 @@ class ReplaySession internal constructor(
     fun awaitShownMatchesDisk(only: List<TableDefinition>? = null) {
         val deadline = System.currentTimeMillis() + timeoutMs
         var lastChecked: Any? = null
+        var lastProblem = "the map list stayed empty"
         while (System.currentTimeMillis() < deadline) {
             val current = shown
             if (current !== lastChecked && current.isNotEmpty()) {
                 lastChecked = current
                 val names = current.mapTo(HashSet()) { it.first.tableName }
-                if (expectedNames.all { it in names }) {
-                    val subset = if (only == null) current else current.filter { p -> only.any { it == p.first } }
-                    val disk = decodeFromDisk(subset.map { it.first })
-                    if (subset.map { it.second } == disk) return
+                val missing = expectedNames.filter { it !in names }
+                if (missing.isEmpty()) {
+                    // Decode the same full list the app decoded: a table can borrow an axis
+                    // from another table, so decoding a subset alone can differ.
+                    val disk = decodeFromDisk(current.map { it.first })
+                    val differing = current.indices.filter { i ->
+                        (only == null || only.any { it == current[i].first }) && current[i].second != disk[i]
+                    }
+                    if (differing.isEmpty()) return
+                    lastProblem = "${differing.size} shown maps differ from disk, first: " +
+                        differing.take(3).joinToString("; ") { describeDifference(current[it].first.tableName, current[it].second, disk[it]) }
+                } else {
+                    lastProblem = "${missing.size} XDF tables missing from the map list (${current.size} shown), " +
+                        "first: ${missing.take(3)}"
                 }
             }
             Thread.sleep(50)
         }
         throw AssertionError(
-            "Shown maps never matched the BIN on disk within ${timeoutMs}ms " +
-                "(background re-parse missing or stale)"
+            "Shown maps never matched the BIN on disk within ${timeoutMs}ms: $lastProblem"
         )
+    }
+
+    private fun describeDifference(name: String, shown: Map3d, disk: Map3d): String {
+        fun first(label: String, a: Array<Double>, b: Array<Double>): String? {
+            if (a.size != b.size) return "$label size ${a.size} vs ${b.size}"
+            val i = a.indices.firstOrNull { a[it] != b[it] } ?: return null
+            return "$label[$i] ${a[i]} vs ${b[i]}"
+        }
+        val where = first("x", shown.xAxis, disk.xAxis) ?: first("y", shown.yAxis, disk.yAxis)
+            ?: if (shown.zAxis.size != disk.zAxis.size) "z rows ${shown.zAxis.size} vs ${disk.zAxis.size}"
+            else shown.zAxis.indices.firstNotNullOfOrNull { r -> first("z[$r]", shown.zAxis[r], disk.zAxis[r]) }
+        return "'$name' ${where ?: "equal content, unequal objects"} (shown vs disk)"
     }
 
     /** Writes through the app's BinWriter and waits for the background re-parse to show it. */
