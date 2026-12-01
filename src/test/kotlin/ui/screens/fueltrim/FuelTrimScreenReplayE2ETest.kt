@@ -386,10 +386,10 @@ class FuelTrimScreenReplayE2ETest {
         assertTrue(changedSwitch2 > 0, "switch-2 tables must actually change")
     }
 
-    // ── E2E-3: longft1_w fallback (no rka, no double count, no marks) ─
+    // ── E2E-3: longft1_w fallback (no rka, no double count) ──────────
 
     @Test
-    fun `E2E-3 2026 longft1-only log - frm times longft1 corrections, no ORA marks, missing channels listed`() {
+    fun `E2E-3 2026 longft1-only log - frm times longft1 corrections, missing channels listed`() {
         wireApp(PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin"))
         val input = rkwTables.first {
             it.metadata.tableName == "Rel fuel mass fac inj type corr HO1 Gasoline 0"
@@ -412,8 +412,11 @@ class FuelTrimScreenReplayE2ETest {
                 onNodeWithTag("fuel-trim-output-cell-$r-$c").performScrollTo().assertTextEquals(expected)
             }
 
-            // longft1_w already contains rka ⇒ no ORA marks, even without rka_w.
-            assertTrue(onAllNodesWithTag("fuel-trim-ora-marks").fetchSemanticsNodes().isEmpty())
+            // No ORA-mark assertion here: this log never reaches the ORA range
+            // (lowest logged nmot_w 1537.5 rpm > ORA_MAX_RPM 1200), so it could
+            // not fail. The longft1_w no-mark rule is covered by
+            // FuelTrimBug6Test#`rka channel absent with longft1 LTFT makes no
+            // mark` (the oralongft mutant fails it).
             // The missing-channel list is still shown and now includes rka_w.
             onNodeWithTag("fuel-trim-missing-channels").performScrollTo().assertTextEquals(
                 "Add to DS1 log config for full filtering: B_lr, B_sa, B_te, B_vl, B_lamkh, B_ukg, B_lamsmn, rka_w"
