@@ -1,5 +1,6 @@
 package ui.screens.fueltrim
 
+import data.contract.Med17LogFileContract
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
@@ -292,23 +293,29 @@ class FuelTrimBulkApplyTest {
     fun `FuelTrimCellDiagnostic shows rejection reason for insufficient effective samples`() {
         // bug #6: cells are no longer rejected for scatter (std_dev); the only
         // data-driven rejection is insufficient effective evidence after
-        // outlier down-weighting.
-        val cell = FuelTrimCellDiagnostic(
-            rpmBin = 3000.0,
-            loadBin = 50.0,
-            sampleCount = 3,
-            meanTrimPercent = 4.5,
-            stdDevPercent = 6.2,
-            correctionApplied = 0.0,
-            rejected = true,
-            rejectReason = "insufficient effective samples (2.08 < 3)",
-            effectiveSampleWeight = 2.08,
-            outlierDownweightedCount = 1
+        // outlier down-weighting. The cell comes from the analyzer. Hand values
+        // (defaults: δ = 5 %, minimum 3): trims +30/−30/+30 % → weighted median
+        // +30; the −30 sample gets robust weight 5/60 = 1/12; effective weight
+        // 2 + 1/12 = 2.083 < 3 → rejected (the old σ rule rejected it for σ).
+        val result = FuelTrimAnalyzer.analyzeMed17TrimsWithDiagnostics(
+            mapOf(
+                Med17LogFileContract.Header.RPM_COLUMN_HEADER to listOf(3000.0, 3000.0, 3000.0),
+                Med17LogFileContract.Header.ENGINE_LOAD_HEADER to listOf(50.0, 50.0, 50.0),
+                Med17LogFileContract.Header.STFT_MIXED_COLUMN_HEADER to listOf(1.30, 0.70, 1.30)
+            ),
+            doubleArrayOf(3000.0), doubleArrayOf(50.0),
+            settings = FuelTrimSettings()
         )
+        val cell = result.diagnostics[0][0]
 
         assertTrue(cell.rejected)
         assertNotNull(cell.rejectReason)
-        assertTrue(cell.rejectReason!!.contains("insufficient effective samples"))
+        assertTrue(
+            cell.rejectReason!!.contains("insufficient effective samples"),
+            "reason: ${cell.rejectReason}"
+        )
+        assertEquals(2.0 + 1.0 / 12.0, cell.effectiveSampleWeight, 1e-9)
+        assertEquals(1, cell.outlierDownweightedCount)
         assertEquals(0.0, cell.correctionApplied)
     }
 
