@@ -69,6 +69,10 @@ scripts/verify-test-catches-bug --base <sha>~1 --head <sha>
 scripts/verify-test-catches-bug --dry-run            # list what would run
 ```
 
+For a local run, set `ORG_GRADLE_PROJECT_mxtInternalFixtures=/path/to/me7-internal`
+first (the script's Gradle calls inherit it). Without it the private-data tests
+(MED17/404E) read Skipped both ways and show up as undeclared INCONCLUSIVE.
+
 The script diffs BASE...HEAD, finds the added/edited `@Test` functions, reverses
 the `src/main/` diff in a throwaway worktree, runs only those tests (via
 `./gradlew test --tests …`, or `replayTest` for tests tagged `replay`),
@@ -158,7 +162,9 @@ enclosing class, or any superclass/interface of those under `src/test` carries
 needs no tag of its own), wherever the file lives; everything else runs via
 `./gradlew test`. A changed `@Test` declared in an abstract class or interface
 is not expanded to its subclasses: the script reports it `BROKEN` without
-running it. Put the `@Test` in a concrete `@Tag("replay")` class.
+running it. Put the `@Test` in a concrete `@Tag("replay")` class. Known limit:
+a `sealed` class is not detected as abstract, so a `@Test` declared in one is
+not flagged.
 
 ## Where expected values come from
 

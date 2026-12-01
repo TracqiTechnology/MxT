@@ -100,8 +100,13 @@ PRODUCTION_ROOT = "src/main/"
 # .github/ would delete the harness the worktree needs to run (the analog of the
 # iOS original's .xcodeproj exclusion).
 
+# One annotation, with arguments that may hold strings and one level of nested
+# parentheses: @Test, @Tag("replay"), @DisplayName("a (b)"), @ValueSource(ints = [1, 2]).
+ANNOTATION = r'@[\w.:]+(?:\((?:[^()"]|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))?'
+# Annotations may share the line with the declaration: `@Test fun x()`.
 FUNC_RE = re.compile(
-    r"^\s*(?:(?:private|internal|public|protected|open|final|override|suspend|inline)\s+)*"
+    rf"^\s*(?:{ANNOTATION}\s+)*"
+    r"(?:(?:private|internal|public|protected|open|final|override|suspend|inline)\s+)*"
     r"fun\s+(`[^`]+`|\w+)\s*\("
 )
 TYPE_RE = re.compile(
@@ -178,10 +183,19 @@ def added_lines(repo: Path, base: str, head: str, path: str) -> set[int]:
     return lines
 
 
+def _decorates_next(line: str) -> bool:
+    """An annotation or comment line that belongs to the declaration below it, as opposed
+    to a one-line declaration such as `@Test fun x()` that only starts with '@'."""
+    stripped = line.strip()
+    if stripped.startswith(("//", "/*", "*")):
+        return True
+    return stripped.startswith("@") and not FUNC_RE.match(line) and not TYPE_RE.match(line)
+
+
 def _annotation_block(source: list[str], decl_line: int) -> str:
     """The declaration line plus the annotation/comment block directly above it."""
     start = decl_line
-    while start > 1 and source[start - 2].strip().startswith(("@", "//", "/*", "*")):
+    while start > 1 and _decorates_next(source[start - 2]):
         start -= 1
     return "\n".join(source[start - 1:decl_line])
 
@@ -215,7 +229,7 @@ def test_functions(source: list[str]) -> tuple[str, list[tuple[int, int, str, st
             replay = bool(REPLAY_TAG_RE.search(block)) or any(r for _, _, r in type_stack)
             class_path = "$".join(name for _, name, _ in type_stack)
             start = number
-            while start > 1 and source[start - 2].strip().startswith(("@", "//", "/*", "*")):
+            while start > 1 and _decorates_next(source[start - 2]):
                 start -= 1
             functions.append((start, number, class_path, name, is_test, "replayTest" if replay else "test"))
 

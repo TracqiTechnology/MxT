@@ -68,6 +68,30 @@ class MixedTest {
         by_name = {t.name: t.task for t in tests}
         self.assertEqual({"realWiring": "replayTest", "plainUnit": "test"}, by_name)
 
+    def test_one_line_test_annotation_is_a_changed_test(self):
+        tests = tests_in("src/test/kotlin/x/OneLineTest.kt", """\
+package x
+class OneLineTest {
+    @Test fun oneLine() {}
+    @DisplayName("writes (and re-reads)") @Test internal fun `named one-liner`() = Unit
+    @ParameterizedTest @ValueSource(ints = [1, 2]) fun parameterized(x: Int) {}
+}
+""")
+        self.assertEqual([("x.OneLineTest#oneLine", "test"),
+                          ("x.OneLineTest#named one-liner", "test"),
+                          ("x.OneLineTest#parameterized", "test")],
+                         [(t.key, t.task) for t in tests])
+
+    def test_one_line_test_with_replay_tag_routes_to_replay(self):
+        tests = tests_in("src/test/kotlin/x/OneLineReplayTest.kt", """\
+package x
+class OneLineReplayTest {
+    @Test @Tag("replay") fun realWiring() {}
+    @Test fun plainUnit() {}
+}
+""")
+        self.assertEqual({"realWiring": "replayTest", "plainUnit": "test"}, {t.name: t.task for t in tests})
+
     def test_untagged_test_under_replay_dir_routes_to_test(self):
         tests = tests_in("src/test/kotlin/replay/HelperTest.kt", """\
 package replay
