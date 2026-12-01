@@ -86,6 +86,67 @@ class ProfileResolverMatrixTest {
         assertEquals("KFZW", def.tableName)
     }
 
+    /**
+     * Review finding (profile-before-bin): the profile can be applied while the BIN's
+     * parse is still running (Quick Setup is gated on a BIN file being selected, not
+     * parsed; "Load Profile..." is not gated at all), or before the user switches BIN.
+     * Whatever BIN is parsed afterwards decides which same-named KFZW variant the slot
+     * shows: the 8-bit one on the stock BIN (its 16-bit axis @0x10032 is 12 x 0xFFFF),
+     * the 16-bit one on the (16Bit KFZW) BIN.
+     */
+    private fun applyMBoxKfzwBeforeParse(xdf: File) {
+        ReplayFixtures.require(xdf)
+        val (_, defs) = XdfParser.parseToList(FileInputStream(xdf))
+        XdfParser.setTableDefinitionsForTesting(BinParser.mergeDefinitions(defs, emptyList()))
+        BinParser.setMapListForTesting(emptyList()) // BIN selected, parse not landed yet
+        ProfileManager.applyProfile(
+            ConfigurationProfile(name = "before-parse", mapDefinitions = mapOf("KFZW" to kfzwRef))
+        )
+    }
+
+    private fun parseLoadedBin(bin: File) {
+        ReplayFixtures.require(bin)
+        BinParser.setMapListForTesting(
+            BinParser.parseToList(FileInputStream(bin), XdfParser.tableDefinitions.value)
+        )
+    }
+
+    @Test
+    fun `MBox applied before the stock BIN is parsed - KFZW slot shows the 8-bit KFZW`() {
+        applyMBoxKfzwBeforeParse(xdf2019)
+        parseLoadedBin(binStock)
+        val def = assertNotNull(data.preferences.kfzw.KfzwPreferences.getSelectedMap()?.first)
+        assertEquals("Ignition angle map", def.tableDescription, "KFZW selected for the stock BIN")
+        assertEquals(0x100FF, def.xAxis?.address)
+    }
+
+    @Test
+    fun `MBox applied before the 16Bit BIN is parsed - KFZW slot shows the 16-bit KFZW`() {
+        applyMBoxKfzwBeforeParse(xdf2019)
+        parseLoadedBin(bin16)
+        val def = assertNotNull(data.preferences.kfzw.KfzwPreferences.getSelectedMap()?.first)
+        assertEquals("Ignition angle map, 16 bit load", def.tableDescription, "KFZW selected for the 16Bit BIN")
+        assertEquals(0x10032, def.xAxis?.address)
+    }
+
+    @Test
+    fun `BIN switch from the 16Bit BIN to the stock BIN - KFZW slot follows to the 8-bit KFZW`() {
+        assertEquals(0x10032, resolve(xdf2019, bin16)?.xAxis?.address, "precondition: 16-bit on the 16Bit BIN")
+        parseLoadedBin(binStock)
+        val def = assertNotNull(data.preferences.kfzw.KfzwPreferences.getSelectedMap()?.first)
+        assertEquals("Ignition angle map", def.tableDescription, "KFZW selected after switching to the stock BIN")
+        assertEquals(0x100FF, def.xAxis?.address)
+    }
+
+    @Test
+    fun `BIN switch from the stock BIN to the 16Bit BIN - KFZW slot follows to the 16-bit KFZW`() {
+        assertEquals(0x100FF, resolve(xdf2019, binStock)?.xAxis?.address, "precondition: 8-bit on the stock BIN")
+        parseLoadedBin(bin16)
+        val def = assertNotNull(data.preferences.kfzw.KfzwPreferences.getSelectedMap()?.first)
+        assertEquals("Ignition angle map, 16 bit load", def.tableDescription, "KFZW selected after switching to the 16Bit BIN")
+        assertEquals(0x10032, def.xAxis?.address)
+    }
+
     @Test
     fun `2017 XDF with 16Bit BIN resolves KFZW (16-bit load)`() {
         val def = assertNotNull(resolve(xdf2017, bin16))

@@ -188,11 +188,12 @@ object ProfileManager {
     /**
      * Resolves a profile map reference against the loaded XDF definitions.
      *
-     * Tiered matching (XDF order preserved within a tier), then the first candidate
-     * whose breakpoint axes actually parse as usable from the loaded BIN wins. This
-     * lets one profile reference resolve to the variant that is live in this BIN
-     * (e.g. the 2019 551M XDF defines an 8-bit and a 16-bit "KFZW" over different
-     * axis storage; only one of them holds a real axis in a given BIN).
+     * Tiered matching (XDF order preserved within a tier); the best match is the
+     * reference's own table. It does not depend on the BIN: a profile can be applied
+     * before the BIN's parse lands, and the user can switch BIN afterwards. Which of
+     * several same-titled variants is live in the loaded BIN (e.g. the 2019 551M XDF's
+     * 8-bit and 16-bit "KFZW") is decided when the slot is read, by
+     * [data.preferences.liveVariant] in [MapPreference.getSelectedMap].
      */
     internal fun resolveMapRef(ref: MapDefinitionRef, tableDefs: List<data.parser.xdf.TableDefinition>): data.parser.xdf.TableDefinition? {
         // Tier 1: exact tableName + tableDescription + unit (original behaviour)
@@ -229,43 +230,15 @@ object ProfileManager {
             def.tableName.startsWith(ref.tableName, ignoreCase = true) ||
                 ref.tableName.startsWith(def.tableName, ignoreCase = true)
         }
-        val candidates = (t1 + t2 + t3 + t4 + t5).distinct()
-        if (candidates.isEmpty()) return null
-        // BIN-validity may only tie-break between same-named variants of the best
-        // match (e.g. the 8-bit vs 16-bit "KFZW"); it must never fall through to a
-        // loose-tier candidate with a different name (KFZWOP, KFZW_UM, ...), which
-        // would silently select the wrong map when the best match doesn't fit the BIN.
-        val best = candidates.first()
-        return candidates.filter { it.tableName == best.tableName }
-            .firstOrNull { isBinValid(it) } ?: best
-    }
-
-    /**
-     * True when every stored breakpoint axis of [def] parses from the loaded BIN as
-     * non-empty and non-decreasing with a usable range (mirrors BinWriter's
-     * repeated-native-breakpoint acceptance). With no BIN loaded, everything is valid.
-     */
-    private fun isBinValid(def: data.parser.xdf.TableDefinition): Boolean {
-        val mapList = data.parser.bin.BinParser.mapList.value
-        if (mapList.isEmpty()) return true
-        val parsed = mapList.firstOrNull { (candidate, _) ->
-            candidate === def || (
-                candidate.tableName == def.tableName &&
-                    candidate.tableDescription == def.tableDescription &&
-                    candidate.zAxis.unit == def.zAxis.unit
-                )
-        }?.second ?: return true
-        fun axisOk(axisDef: data.parser.xdf.AxisDefinition?, values: Array<Double>): Boolean {
-            if (axisDef == null || axisDef.address == 0 || axisDef.indexCount <= 1) return true
-            if (values.isEmpty()) return false
-            return (1 until values.size).all { values[it].isFinite() && values[it] >= values[it - 1] } &&
-                values.any { it > values[0] }
-        }
-        return axisOk(def.xAxis, parsed.xAxis) && axisOk(def.yAxis, parsed.yAxis)
+        // The variant choice at read time only moves between same-titled tables, so a
+        // reference never falls through to a loose-tier map with another name
+        // (KFZWOP, KFZW_UM, ...) when its own table does not fit the BIN.
+        return (t1 + t2 + t3 + t4 + t5).firstOrNull()
     }
 
     fun applyProfile(profile: ConfigurationProfile) {
-        // Apply map definitions — tiered matching plus BIN-validity tie-break.
+        // Apply map definitions — tiered matching; the slot shows the variant live in
+        // whichever BIN is parsed (MapPreference.getSelectedMap).
         // Fuzzy fallback enables profiles to work across XDF variants that use slightly different
         // descriptions or units for the same map (e.g. MBox vs ABox XDFs, vlmspec vs Normal).
         val tableDefs = XdfParser.tableDefinitions.value

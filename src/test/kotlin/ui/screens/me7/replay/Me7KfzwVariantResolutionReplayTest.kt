@@ -1,13 +1,32 @@
 package ui.screens.me7.replay
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onChild
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.runComposeUiTest
 import data.parser.bin.BinParser
+import data.parser.xdf.XdfParser
+import data.preferences.bin.BinFilePreferences
 import data.preferences.kfzw.KfzwPreferences
+import data.preferences.xdf.XdfFilePreferences
+import java.io.File
+import java.io.FileInputStream
+import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
 import kotlin.math.abs
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import org.junit.jupiter.api.Tag
+import replay.ReplayFixtures
+import replay.ReplayHarness
+import ui.screens.kfzw.KfzwScreen
 
 /**
  * Reproduction (bug: the MBox profile's KFZW reference named "KFZW (16-bit load)",
@@ -20,14 +39,105 @@ import org.junit.jupiter.api.Tag
  *  - 16Bit BIN @0x10032: u16 LE 0x01A0..0x1FDF → ×0.023438 = 9.750208..191.230642 %
  *  - stock BIN @0x10032: 12×0xFFFF (unused flash — not a usable axis)
  */
+@OptIn(ExperimentalTestApi::class)
 @Tag("replay")
 class Me7KfzwVariantResolutionReplayTest : Me7ReplayTestBase() {
+
+    private companion object {
+        /**
+         * KFZW load axis as the KFZW screen's input table shows it ("#.##"), decoded by
+         * hand from the BIN bytes (see the class comment for the raw values).
+         *  - 8-bit axis @0x100FF (same bytes in both BINs): 0D 18 24 34 43 53 63 82 A1 C1 E0 FF × 0.75
+         *  - 16-bit axis @0x10032 in the (16Bit KFZW) BIN: u16 LE 416, 768, 1152, 1664, 2144,
+         *    2656, 3167, 4159, 5151, 6175, 7168, 8159 × 0.023438
+         *  The stock BIN's 0x10032 is 12 × 0xFFFF → 65535 × 0.023438 = 1536.009 → "1536.01"
+         *  in every header.
+         */
+        val AXIS_8BIT = listOf("9.75", "18", "27", "39", "50.25", "62.25", "74.25", "97.5", "120.75", "144.75", "168", "191.25")
+        val AXIS_16BIT = listOf("9.75", "18", "27", "39", "50.25", "62.25", "74.23", "97.48", "120.73", "144.73", "168", "191.23")
+    }
+
+    private val scratchDirs = mutableListOf<File>()
+
+    @AfterTest
+    override fun tearDown() {
+        super.tearDown()
+        scratchDirs.forEach { it.deleteRecursively() }
+        scratchDirs.clear()
+    }
+
+    /** A private working copy of a fixture (originals are never written). */
+    private fun privateCopy(relative: String): File {
+        val source = ReplayFixtures.file(relative).also(ReplayFixtures::require)
+        val dir = Files.createTempDirectory("mxt-kfzw-variant").toFile().also { scratchDirs += it }
+        return File(dir, source.name).also { source.copyTo(it) }
+    }
+
+    /** Opens the KFZW screen and checks the load axis its input table shows. */
+    private fun assertKfzwScreenShowsLoadAxis(expected: List<String>, what: String) = runComposeUiTest {
+        setContent { KfzwScreen() }
+        waitForIdle()
+        val shown: List<String?> = expected.indices.map { c ->
+            onNodeWithTag("kfzw-input-x-$c").onChild().fetchSemanticsNode()
+                .config.getOrNull(SemanticsProperties.Text)
+                ?.joinToString("") { it.text }
+        }
+        assertEquals(expected, shown, "KFZW screen load axis ($what)")
+        onNodeWithTag("kfzw-input-x-${expected.lastIndex}").onChild().assertTextEquals(expected.last())
+    }
+
+    private fun assertKfzwSelection(description: String, xAddress: Int, what: String) {
+        val selected = assertNotNull(KfzwPreferences.getSelectedMap(), "KFZW selection ($what)")
+        assertEquals("KFZW", selected.first.tableName, what)
+        assertEquals(description, selected.first.tableDescription, "KFZW selected ($what)")
+        assertEquals(xAddress, selected.first.xAxis?.address, "KFZW x-axis address ($what)")
+    }
+
+    /**
+     * The user picks the 2019 XDF and [binRelative] and applies the MBox profile before
+     * BinParser's parse of them has landed (Quick Setup is gated on a BIN *file* being
+     * selected, not parsed; "Load Profile..." is not gated at all). The app's map list
+     * at that moment holds no 2019 KFZW variant — here the 2017 XDF's parse, as from a
+     * previous workspace; at start-up it is empty. That workspace's files are closed
+     * first, so the 2019 XDF alone triggers no parse; BinParser's own parse lock then
+     * holds the parse of [binRelative] back until the profile is applied, so the order
+     * is deterministic and exactly one parse lands afterwards.
+     */
+    private fun applyMBoxBeforeParseOf(binRelative: String) {
+        loadWorkspace(XDF_16BIT, BIN_16BIT)
+        awaitMapList(what = "2017 XDF parse (no 2019 KFZW variant in the map list)") { maps ->
+            maps.any { it.first.tableName == "KFZW (16-bit load)" } &&
+                maps.none { it.first.tableDescription == "Ignition angle map, 16 bit load" }
+        }
+        closeWorkspace()
+        val xdf = privateCopy(STOCK_XDF)
+        val bin = privateCopy(binRelative)
+        val expectedNames = XdfParser.parseToList(FileInputStream(xdf)).second.map { it.tableName }
+        val parseLock = ReplayHarness.parseMutex() ?: fail("BinParser.parseMutex not found")
+        runBlocking { parseLock.lock() }
+        try {
+            XdfFilePreferences.setFile(xdf)
+            val deadline = System.currentTimeMillis() + 60_000
+            while (XdfParser.tableDefinitions.value.map { it.tableName } != expectedNames) {
+                if (System.currentTimeMillis() > deadline) fail("the app never parsed the 2019 XDF")
+                Thread.sleep(50)
+            }
+            BinFilePreferences.setFile(bin)
+            assertTrue(
+                BinParser.mapList.value.none { it.first.tableDescription == "Ignition angle map, 16 bit load" },
+                "the BIN's parse must not have landed before the profile is applied"
+            )
+            applyMBoxProfile()
+        } finally {
+            parseLock.unlock()
+        }
+    }
 
     /**
      * Waits for the app's parse of THIS BIN, gated on a signal that does not depend
      * on the fix: the axis-view table "Axis: Load (KFZW, 16bit)" (z @0x10032, title
      * unique up to its two equation variants) shows this BIN's bytes — 0x01A0 → 9.75 %
-     * on the 16Bit BIN, 0xFFFF → 1535.99 on the stock BIN. The KFZW variants are then
+     * on the 16Bit BIN, 0xFFFF → 1536.009 on the stock BIN. The KFZW variants are then
      * asserted, so the pre-fix code fails on an assertion, not a timeout.
      */
     private fun awaitParseOfLoadedBin(sixteenBitAxisPopulated: Boolean) {
@@ -101,5 +211,53 @@ class Me7KfzwVariantResolutionReplayTest : Me7ReplayTestBase() {
         applyMBoxProfile()
         val selected = assertNotNull(KfzwPreferences.getSelectedMap(), "KFZW selection")
         assertEquals("KFZW (16-bit load)", selected.first.tableName)
+    }
+
+    // ── Review finding profile-before-bin: the KFZW variant must follow the BIN that is
+    //    actually parsed, whatever order the profile and the parse happen in. ──────────
+
+    @Test
+    fun `MBox applied before the stock BIN is parsed - KFZW screen shows the 8-bit KFZW`() {
+        applyMBoxBeforeParseOf(STOCK_BIN)
+        awaitParseOfLoadedBin(sixteenBitAxisPopulated = false)
+        assertKfzwScreenShowsLoadAxis(AXIS_8BIT, "stock BIN parsed after the profile")
+        assertKfzwSelection("Ignition angle map", 0x100FF, "stock BIN parsed after the profile")
+    }
+
+    @Test
+    fun `MBox applied before the 16Bit BIN is parsed - KFZW screen shows the 16-bit KFZW`() {
+        applyMBoxBeforeParseOf(BIN_16BIT)
+        awaitParseOfLoadedBin(sixteenBitAxisPopulated = true)
+        assertKfzwScreenShowsLoadAxis(AXIS_16BIT, "16Bit BIN parsed after the profile")
+        assertKfzwSelection("Ignition angle map, 16 bit load", 0x10032, "16Bit BIN parsed after the profile")
+    }
+
+    @Test
+    fun `BIN switch from the 16Bit BIN to the stock BIN - KFZW screen follows to the 8-bit KFZW`() {
+        loadWorkspace(STOCK_XDF, BIN_16BIT)
+        awaitParseOfLoadedBin(sixteenBitAxisPopulated = true)
+        applyMBoxProfile()
+        assertKfzwSelection("Ignition angle map, 16 bit load", 0x10032, "16Bit BIN, before the switch")
+        assertKfzwScreenShowsLoadAxis(AXIS_16BIT, "16Bit BIN, before the switch")
+
+        // The user opens the stock BIN (Configuration screen → BinFilePreferences).
+        BinFilePreferences.setFile(privateCopy(STOCK_BIN))
+        awaitParseOfLoadedBin(sixteenBitAxisPopulated = false)
+        assertKfzwScreenShowsLoadAxis(AXIS_8BIT, "after switching to the stock BIN")
+        assertKfzwSelection("Ignition angle map", 0x100FF, "after switching to the stock BIN")
+    }
+
+    @Test
+    fun `BIN switch from the stock BIN to the 16Bit BIN - KFZW screen follows to the 16-bit KFZW`() {
+        loadWorkspace(STOCK_XDF, STOCK_BIN)
+        awaitParseOfLoadedBin(sixteenBitAxisPopulated = false)
+        applyMBoxProfile()
+        assertKfzwSelection("Ignition angle map", 0x100FF, "stock BIN, before the switch")
+        assertKfzwScreenShowsLoadAxis(AXIS_8BIT, "stock BIN, before the switch")
+
+        BinFilePreferences.setFile(privateCopy(BIN_16BIT))
+        awaitParseOfLoadedBin(sixteenBitAxisPopulated = true)
+        assertKfzwScreenShowsLoadAxis(AXIS_16BIT, "after switching to the 16Bit BIN")
+        assertKfzwSelection("Ignition angle map, 16 bit load", 0x10032, "after switching to the 16Bit BIN")
     }
 }

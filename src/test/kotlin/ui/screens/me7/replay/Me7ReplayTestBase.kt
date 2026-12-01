@@ -80,6 +80,16 @@ abstract class Me7ReplayTestBase {
         assertTrue(opened.xdfLoaded, "the app never parsed ${xdf.name}")
     }
 
+    /**
+     * Deletes the open workspace's private copies. The app's file preferences still name
+     * them, so a later XDF change re-runs BinParser's collector on a missing BIN file,
+     * which parses nothing.
+     */
+    protected fun closeWorkspace() {
+        session?.close()
+        session = null
+    }
+
     protected fun applyMBoxProfile() = applyBundledProfile("/profiles/MBox.mxtprofile.json")
 
     protected fun applyBundledProfile(resource: String) {

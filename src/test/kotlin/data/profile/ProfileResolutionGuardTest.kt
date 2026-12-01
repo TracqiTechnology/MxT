@@ -22,8 +22,8 @@ import replay.ReplayFixtures
  *
  * "Master" resolution is re-implemented verbatim below (exact triple → loose
  * bidirectional name prefix → description prefix token) and compared entry by
- * entry against the new tiered resolver, with no BIN loaded (the BIN-validity
- * tie-break is exercised by ProfileResolverMatrixTest). The full diff table is
+ * entry against the new tiered resolver, with no BIN loaded (the per-BIN variant
+ * choice is exercised by ProfileResolverMatrixTest). The full diff table is
  * printed for the PR body.
  */
 class ProfileResolutionGuardTest {
@@ -114,8 +114,11 @@ class ProfileResolutionGuardTest {
                         .mapIndexed { i, r -> "KFZW_SWITCH[$i]" to r }
                 for ((key, ref) in refs) {
                     // Intended difference #1: the MBox KFZW reference now names the 551M
-                    // 2019 XDF's real 16-bit table (resolved per BIN by the validity
-                    // tie-break — ProfileResolverMatrixTest). Only on the 551M XDFs.
+                    // 2019 XDF's real 16-bit table. Which same-titled KFZW the slot shows
+                    // is decided against the parsed BIN when it is read (8-bit on the
+                    // stock BIN, whatever the order of profile and parse —
+                    // ProfileResolverMatrixTest, MapPreferenceLiveVariantTest). Only on
+                    // the 551M XDFs.
                     val isMBoxKfzw = profile.name.contains("MBox") && key == "KFZW" &&
                         xdfRel.contains("8D0907551M")
                     val isIntendedChange = isMBoxKfzw ||
