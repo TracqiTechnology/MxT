@@ -7,6 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import org.junit.jupiter.api.Tag
 
 /**
  * Reproduction (bug: the MBox profile's KFZW reference named "KFZW (16-bit load)",
@@ -19,6 +20,7 @@ import kotlin.test.assertTrue
  *  - 16Bit BIN @0x10032: u16 LE 0x01A0..0x1FDF → ×0.023438 = 9.750208..191.230642 %
  *  - stock BIN @0x10032: 12×0xFFFF (unused flash — not a usable axis)
  */
+@Tag("replay")
 class Me7KfzwVariantResolutionReplayTest : Me7ReplayTestBase() {
 
     /**

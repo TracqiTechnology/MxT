@@ -31,6 +31,7 @@ import support.RequiresPrivateTestData
 import support.SharedAxisResampleOracle
 import ui.screens.kfzwop.KfzwopScreen
 import ui.screens.me7.replay.Me7ReplayTestBase
+import org.junit.jupiter.api.Tag
 
 /**
  * MED17 404E counterpart of the ME7 shared-axis reproduction. The 404E XDF stores
@@ -47,6 +48,7 @@ import ui.screens.me7.replay.Me7ReplayTestBase
  */
 @OptIn(ExperimentalTestApi::class)
 @RequiresPrivateTestData
+@Tag("replay")
 class Med17KfzwopSharedAxisReplayTest : Me7ReplayTestBase() {
 
     override val platform = EcuPlatform.MED17

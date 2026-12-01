@@ -17,6 +17,7 @@ import kotlin.test.assertTrue
 import support.SharedAxisResampleOracle
 import ui.screens.kfmiop.KfmiopScreen
 import ui.screens.kfzwop.KfzwopScreen
+import org.junit.jupiter.api.Tag
 
 /**
  * Reproduction (bug: KFZWOP/KFZWOP2 never resampled when KFMIOP's shared load axis
@@ -31,6 +32,7 @@ import ui.screens.kfzwop.KfzwopScreen
  * (see SharedAxisResampleOracle and the PR body) — never from MxT's own math.
  */
 @OptIn(ExperimentalTestApi::class)
+@Tag("replay")
 class Me7SharedAxisReplayTest : Me7ReplayTestBase() {
 
     companion object {
