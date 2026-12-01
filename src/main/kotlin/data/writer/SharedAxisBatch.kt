@@ -1,9 +1,13 @@
 package data.writer
 
+import data.parser.bin.BinParser
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import domain.math.SharedAxisResample
 import domain.math.map.Map3d
+import java.io.ByteArrayInputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * Thrown by [BinWriter.writeBatch] when a batch changes breakpoint bytes that other
@@ -96,7 +100,7 @@ object SharedAxisBatch {
             // z equation can encode (e.g. KFMIOP torque % beyond 100 when the load
             // axis is stretched past its old end). Saturate at the encodable range —
             // the physically meaningful limit — instead of refusing the whole batch.
-            val bounds = BinWriter.encodableEngineeringRange(def.zAxis)
+            val bounds = encodableEngineeringRange(def.zAxis)
             val clampedZ = if (bounds == null) resampled.zAxis else {
                 Array(resampled.zAxis.size) { r ->
                     Array(resampled.zAxis[r].size) { c ->
@@ -107,5 +111,41 @@ object SharedAxisBatch {
             result += def to Map3d(newX ?: current.xAxis, newY ?: current.yAxis, clampedZ)
         }
         return result
+    }
+
+    /**
+     * The engineering-value interval an integer z axis can represent: its own
+     * equation at the raw minimum and maximum, decoded by the app's parser
+     * (BinParser.parseToList) from a two-cell scratch buffer, so the equation
+     * semantics are exactly the ones every map is read with. Null for float axes
+     * or when the equation does not decode to finite values.
+     */
+    private fun encodableEngineeringRange(axis: AxisDefinition): Pair<Double, Double>? {
+        if (axis.isFloat) return null
+        val stride = axis.sizeBits / 8
+        if (stride !in setOf(1, 2, 4)) return null
+        val rawMin = if (axis.isSigned) -(1L shl (axis.sizeBits - 1)) else 0L
+        val rawMax = if (axis.isSigned) (1L shl (axis.sizeBits - 1)) - 1 else (1L shl axis.sizeBits) - 1
+        val offset = 16
+        val buffer = ByteBuffer.allocate(offset + 2 * stride)
+            .order(if (axis.lsbFirst) ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN)
+        listOf(rawMin, rawMax).forEachIndexed { i, raw ->
+            val at = offset + i * stride
+            when (stride) {
+                1 -> buffer.put(at, raw.toByte())
+                2 -> buffer.putShort(at, raw.toShort())
+                else -> buffer.putInt(at, raw.toInt())
+            }
+        }
+        val probe = axis.copy(
+            address = offset, indexCount = 2, rowCount = 1, columnCount = 2,
+            majorStrideBits = 0, minorStrideBits = 0, isColumnMajor = false
+        )
+        val decoded = BinParser.parseToList(
+            ByteArrayInputStream(buffer.array()),
+            listOf(TableDefinition("encodable-range-probe", "", null, null, probe))
+        ).singleOrNull()?.second?.zAxis?.flatMap { it.toList() } ?: return null
+        if (decoded.size != 2 || decoded.any { !it.isFinite() }) return null
+        return minOf(decoded[0], decoded[1]) to maxOf(decoded[0], decoded[1])
     }
 }
