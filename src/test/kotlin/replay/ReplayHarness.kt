@@ -337,6 +337,28 @@ object ReplayOracles {
     }
 
     /** Upper bound on how many bytes a write of [def] may change. */
+    /**
+     * Splits the changed bytes of an unchanged write into one-raw-count rounding drift
+     * inside the table's own z cells (the open round-trip bug class) and anything else.
+     * Returns (drifted cells, other changed bytes).
+     */
+    fun splitDrift(def: TableDefinition, before: ByteArray, after: ByteArray): Pair<Int, List<Int>> {
+        val z = def.zAxis
+        val size = max(1, z.sizeBits / 8)
+        val end = z.address + max(z.rowCount, 1) * max(z.columnCount, 1) * size
+        val changed = changedOffsets(before, after)
+        val (inZ, outside) = changed.partition { it >= z.address && it < end }
+        fun raw(b: ByteArray, at: Int): Long = (0 until size).fold(0L) { acc, k ->
+            val i = if (z.lsbFirst) at + size - 1 - k else at + k
+            (acc shl 8) or (b[i].toLong() and 0xff)
+        }
+        val cells = inZ.map { it - Math.floorMod(it - z.address, size) }.distinct()
+        val modulus = 1L shl (8 * size)
+        fun countDiff(at: Int): Long = abs(raw(before, at) - raw(after, at)).let { minOf(it, modulus - it) } // signed wrap
+        val (drift, big) = cells.partition { !z.isFloat && countDiff(it) <= 1 }
+        return drift.size to (outside + inZ.filter { o -> big.any { o >= it && o < it + size } })
+    }
+
     fun maxBytesFor(def: TableDefinition, withAxes: Boolean): Int {
         fun bytes(count: Int, bits: Int) = count * max(1, bits / 8)
         val z = def.zAxis
