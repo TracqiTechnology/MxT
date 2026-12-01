@@ -342,6 +342,26 @@ object BinWriter {
         }
     }
 
+    /**
+     * The engineering-unit range an integer axis can encode, derived by
+     * forward-evaluating the axis equation at the raw min/max. Returns null
+     * for float axes (effectively unbounded). Read-only validation support:
+     * screens use it to clamp or refuse values before a write (bug #15).
+     */
+    fun encodableRange(axis: AxisDefinition): ClosedFloatingPointRange<Double>? {
+        if (axis.isFloat) return null
+        val eq = axis.equation.trim().replace(axis.varId, "X").ifBlank { "X" }
+        val rawMin = if (axis.isSigned) -(1L shl (axis.sizeBits - 1)).toDouble() else 0.0
+        val rawMax = if (axis.isSigned) {
+            ((1L shl (axis.sizeBits - 1)) - 1).toDouble()
+        } else {
+            if (axis.sizeBits == 32) 4_294_967_295.0 else ((1L shl axis.sizeBits) - 1).toDouble()
+        }
+        val atMin = evaluateForwardEquation(eq, rawMin)
+        val atMax = evaluateForwardEquation(eq, rawMax)
+        return minOf(atMin, atMax)..maxOf(atMin, atMax)
+    }
+
     // ─────────────────────────────────────────────────────────────────────
     // Low-level write: invert equation, encode, and write bytes
     // ─────────────────────────────────────────────────────────────────────
@@ -390,8 +410,13 @@ object BinWriter {
                     if (axis.sizeBits == 32) 4_294_967_295.0 else ((1L shl axis.sizeBits) - 1).toDouble()
                 }
                 require(raw in min..max) {
+                    val range = runCatching { encodableRange(axis) }.getOrNull()
                     "Value $value encodes to $raw, outside ${axis.sizeBits}-bit " +
-                        "${if (axis.isSigned) "signed" else "unsigned"} range for '${axis.id}'"
+                        "${if (axis.isSigned) "signed" else "unsigned"} range for '${axis.id}'" +
+                        (range?.let {
+                            "; the maximum encodable value is ${it.endInclusive} " +
+                                "(minimum ${it.start})"
+                        } ?: "")
                 }
             }
 

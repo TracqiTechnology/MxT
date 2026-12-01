@@ -10,6 +10,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import data.parser.xdf.SharedAxisQuery
 import androidx.compose.ui.unit.dp
 import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
@@ -32,11 +34,13 @@ import ui.components.MapAxis
 import ui.components.MapPickerDialog
 import ui.components.MapTable
 import ui.components.ParameterField
+import ui.components.BinWriteStatus
+import ui.components.SharedAxisConfirmationText
+import ui.components.WriteStatusLine
+import ui.components.binWriteStatusOf
 import ui.navigation.CalibrationTab
 import ui.theme.ChartRed
 import ui.theme.Primary
-
-private enum class WriteStatus { Idle, Success, Error }
 
 private enum class BoostUnit(val label: String) {
     PSI("PSI"),
@@ -156,7 +160,34 @@ fun KfmiopScreen() {
         }
     }
 
-    val finalOutputKfmiop = yAxisRescaleResult?.rescaledMap ?: kfmiopResult?.outputKfmiop
+    val unclampedOutputKfmiop = yAxisRescaleResult?.rescaledMap ?: kfmiopResult?.outputKfmiop
+
+    // Torque values are stored as 16-bit integers on most ECUs; anything above
+    // the encodable maximum (99.998 % on 404E) would make the writer refuse the
+    // whole table. Clamp the calculated output to the selected table's z-axis
+    // encodable range instead (bug #15).
+    val zEncodableMax = remember(kfmiopPair) {
+        kfmiopPair?.first?.zAxis?.let { z ->
+            runCatching { BinWriter.encodableRange(z) }.getOrNull()?.endInclusive
+        }
+    }
+    val torqueClamp = remember(unclampedOutputKfmiop, zEncodableMax) {
+        val map = unclampedOutputKfmiop ?: return@remember null
+        val max = zEncodableMax ?: return@remember null
+        var clampedCount = 0
+        val newZ = Array(map.zAxis.size) { r ->
+            Array(map.zAxis[r].size) { c ->
+                val v = map.zAxis[r][c]
+                if (v > max) {
+                    clampedCount++
+                    max
+                } else v
+            }
+        }
+        if (clampedCount == 0) null
+        else Pair(Map3d(map.xAxis, map.yAxis, newZ), clampedCount)
+    }
+    val finalOutputKfmiop = torqueClamp?.first ?: unclampedOutputKfmiop
 
     LaunchedEffect(finalOutputKfmiop) {
         SharedAxisPreferences.setKfmiopCalculatedMap(finalOutputKfmiop)
@@ -211,13 +242,15 @@ fun KfmiopScreen() {
     )
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
-    var writeStatus by remember { mutableStateOf(WriteStatus.Idle) }
+    var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
     var selectedTab by remember { mutableStateOf(0) }
 
+    // Success auto-hides; an error stays visible until the next write attempt
+    // so the reason can actually be read (bug #15).
     LaunchedEffect(writeStatus) {
-        if (writeStatus != WriteStatus.Idle) {
+        if (writeStatus == BinWriteStatus.Success) {
             delay(3000)
-            writeStatus = WriteStatus.Idle
+            writeStatus = BinWriteStatus.Idle
         }
     }
 
@@ -240,30 +273,39 @@ fun KfmiopScreen() {
         } else {
             "Are you sure you want to write $mapLabel to the binary?"
         }
+        val outputMap = if (isScalar) scalarOutputMap else finalOutputKfmiop
+        val tableDef = kfmiopPair?.first
+        // Restore the binary's stored axis convention (RPM on x for MED9)
+        // before writing; scalar maps are never swapped.
+        val writeMap = if (outputMap != null && !isScalar) {
+            KfmiopAxisConvention.denormalize(outputMap, storedRpmOnX)
+        } else outputMap
+        val sharedAxisImpacts = remember(writeMap, tableDef, tableDefinitions) {
+            if (writeMap != null && tableDef != null) {
+                SharedAxisQuery.affectedTables(tableDefinitions, tableDef, writeMap, kfmiopPair?.second)
+            } else emptyList()
+        }
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
             title = { Text(writeDialogTitle) },
-            text = { Text(writeDialogText) },
+            text = {
+                SharedAxisConfirmationText(
+                    baseText = writeDialogText,
+                    impacts = sharedAxisImpacts
+                )
+            },
             confirmButton = {
-                TextButton(onClick = {
-                    showWriteConfirmation = false
-                    val outputMap = if (isScalar) scalarOutputMap else finalOutputKfmiop
-                    val tableDef = kfmiopPair?.first
-                    // Restore the binary's stored axis convention (RPM on x for MED9)
-                    // before writing; scalar maps are never swapped.
-                    val writeMap = if (outputMap != null && !isScalar) {
-                        KfmiopAxisConvention.denormalize(outputMap, storedRpmOnX)
-                    } else outputMap
-                    if (writeMap != null && tableDef != null) {
-                        try {
-                            BinWriter.write(BinFilePreferences.file.value, tableDef, writeMap)
-                            writeStatus = WriteStatus.Success
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                            writeStatus = WriteStatus.Error
+                TextButton(
+                    modifier = Modifier.testTag("write-confirm-yes"),
+                    onClick = {
+                        showWriteConfirmation = false
+                        if (writeMap != null && tableDef != null) {
+                            writeStatus = binWriteStatusOf {
+                                BinWriter.write(BinFilePreferences.file.value, tableDef, writeMap)
+                            }
                         }
                     }
-                }) { Text("Yes") }
+                ) { Text(if (sharedAxisImpacts.isEmpty()) "Yes" else "Write anyway") }
             },
             dismissButton = {
                 TextButton(onClick = { showWriteConfirmation = false }) { Text("No") }
@@ -352,6 +394,24 @@ fun KfmiopScreen() {
                 currentPeakBoost = boostChartData.first,
                 targetPeakBoost = boostChartData.second
             )
+        }
+
+        // Torque cap note (bug #15)
+        if (torqueClamp != null && zEncodableMax != null) {
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                tonalElevation = 1.dp,
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    "${torqueClamp.second} torque cell(s) exceeded the maximum encodable " +
+                        "value and were capped at ${"%.3f".format(zEncodableMax)} %.",
+                    modifier = Modifier.padding(12.dp).testTag("kfmiop-torque-cap-note"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                )
+            }
         }
 
         WriteToBinarySection(
@@ -561,7 +621,8 @@ private fun ConfigurationCard(
                     editable = true,
                     onMapPressureChange = onDesiredMaxMapPressureChange,
                     onBoostPressureChange = onDesiredMaxBoostPressureChange,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    testTagPrefix = "kfmiop-target"
                 )
             }
 
@@ -681,7 +742,8 @@ private fun PressureColumn(
     editable: Boolean,
     onMapPressureChange: (String) -> Unit,
     onBoostPressureChange: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    testTagPrefix: String? = null
 ) {
     Column(
         modifier = modifier,
@@ -705,6 +767,7 @@ private fun PressureColumn(
                 readOnly = !editable,
                 textStyle = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.width(130.dp).height(56.dp)
+                    .let { m -> testTagPrefix?.let { m.testTag("$it-map-pressure") } ?: m }
             )
         }
         Row(
@@ -720,6 +783,7 @@ private fun PressureColumn(
                 readOnly = !editable,
                 textStyle = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.width(130.dp).height(56.dp)
+                    .let { m -> testTagPrefix?.let { m.testTag("$it-boost-pressure") } ?: m }
             )
         }
     }
@@ -942,7 +1006,7 @@ private fun WriteToBinarySection(
     kfmiopMapConfigured: Boolean,
     kfmiopMapName: String?,
     canWrite: Boolean,
-    writeStatus: WriteStatus,
+    writeStatus: BinWriteStatus,
     onWriteClick: () -> Unit,
     mapLabel: String = "KFMIOP",
     isScalar: Boolean = false
@@ -978,31 +1042,18 @@ private fun WriteToBinarySection(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = onWriteClick,
-                    enabled = canWrite
+                    enabled = canWrite,
+                    modifier = Modifier.testTag("kfmiop-write-button")
                 ) {
                     Text(writeButtonText)
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                AnimatedVisibility(visible = writeStatus != WriteStatus.Idle) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = if (writeStatus == WriteStatus.Success) Icons.Default.Check else Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                            else MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (writeStatus == WriteStatus.Success) "Written successfully" else "Write failed",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                            else MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
+                WriteStatusLine(
+                    status = writeStatus,
+                    modifier = Modifier.testTag("kfmiop-write-status")
+                )
             }
 
             if (!canWrite) {

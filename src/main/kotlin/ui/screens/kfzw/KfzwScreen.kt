@@ -10,7 +10,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import data.parser.xdf.SharedAxisQuery
 import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
@@ -31,10 +33,12 @@ import kotlinx.coroutines.delay
 import ui.components.MapAxis
 import ui.components.MapPickerDialog
 import ui.components.MapTable
+import ui.components.BinWriteStatus
 import ui.components.ParameterField
+import ui.components.SharedAxisConfirmationText
 import ui.components.TimingCharts
-
-private enum class WriteStatus { Idle, Success, Error }
+import ui.components.WriteStatusLine
+import ui.components.binWriteStatusOf
 
 private fun findMap(
     mapList: List<Pair<TableDefinition, Map3d>>,
@@ -175,13 +179,13 @@ private fun KfzwMultiSwitchScreen(
     val canWrite = binLoaded && hasAnyMaps && hasAnyOutputs
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
-    var writeStatus by remember { mutableStateOf(WriteStatus.Idle) }
+    var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
     var selectedTab by remember { mutableStateOf(0) }
 
     LaunchedEffect(writeStatus) {
-        if (writeStatus != WriteStatus.Idle) {
+        if (writeStatus == BinWriteStatus.Success) {
             delay(3000)
-            writeStatus = WriteStatus.Idle
+            writeStatus = BinWriteStatus.Idle
         }
     }
 
@@ -205,7 +209,7 @@ private fun KfzwMultiSwitchScreen(
             confirmButton = {
                 TextButton(onClick = {
                     showWriteConfirmation = false
-                    try {
+                    writeStatus = binWriteStatusOf {
                         val writes = buildList {
                             for ((idx, pair) in switchMaps) {
                                 val (tableDef, _) = pair ?: continue
@@ -214,10 +218,6 @@ private fun KfzwMultiSwitchScreen(
                             }
                         }
                         BinWriter.writeBatch(BinFilePreferences.file.value, writes)
-                        writeStatus = WriteStatus.Success
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                        writeStatus = WriteStatus.Error
                     }
                 }) { Text("Yes") }
             },
@@ -455,7 +455,7 @@ private fun SwitchMapWriteSection(
     binFileName: String?,
     switchMapCount: Int,
     canWrite: Boolean,
-    writeStatus: WriteStatus,
+    writeStatus: BinWriteStatus,
     onWriteClick: () -> Unit
 ) {
     Surface(
@@ -494,24 +494,10 @@ private fun SwitchMapWriteSection(
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                AnimatedVisibility(visible = writeStatus != WriteStatus.Idle) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = if (writeStatus == WriteStatus.Success) Icons.Default.Check else Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                            else MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (writeStatus == WriteStatus.Success) "Written successfully" else "Write failed",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                            else MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
+                WriteStatusLine(
+                    status = writeStatus,
+                    modifier = Modifier.testTag("kfzw-switch-write-status")
+                )
             }
 
             if (!canWrite) {
@@ -630,13 +616,13 @@ private fun KfzwSingleMapScreen(
         (kfmiopIsScalar || kfmiopMapConfigured)
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
-    var writeStatus by remember { mutableStateOf(WriteStatus.Idle) }
+    var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
     var selectedTab by remember { mutableStateOf(0) }
 
     LaunchedEffect(writeStatus) {
-        if (writeStatus != WriteStatus.Idle) {
+        if (writeStatus == BinWriteStatus.Success) {
             delay(3000)
-            writeStatus = WriteStatus.Idle
+            writeStatus = BinWriteStatus.Idle
         }
     }
 
@@ -662,24 +648,33 @@ private fun KfzwSingleMapScreen(
     }
 
     if (showWriteConfirmation) {
+        val tableDef = kfzwPair?.first
+        val sharedAxisImpacts = remember(outputKfzw, tableDef, tableDefinitions) {
+            if (outputKfzw != null && tableDef != null) {
+                SharedAxisQuery.affectedTables(tableDefinitions, tableDef, outputKfzw, kfzwPair?.second)
+            } else emptyList()
+        }
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
             title = { Text("Write KFZW") },
-            text = { Text("Are you sure you want to write KFZW to the binary?") },
+            text = {
+                SharedAxisConfirmationText(
+                    baseText = "Are you sure you want to write KFZW to the binary?",
+                    impacts = sharedAxisImpacts
+                )
+            },
             confirmButton = {
-                TextButton(onClick = {
-                    showWriteConfirmation = false
-                    val tableDef = kfzwPair?.first
-                    if (outputKfzw != null && tableDef != null) {
-                        try {
-                            BinWriter.write(BinFilePreferences.file.value, tableDef, outputKfzw)
-                            writeStatus = WriteStatus.Success
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                            writeStatus = WriteStatus.Error
+                TextButton(
+                    modifier = Modifier.testTag("write-confirm-yes"),
+                    onClick = {
+                        showWriteConfirmation = false
+                        if (outputKfzw != null && tableDef != null) {
+                            writeStatus = binWriteStatusOf {
+                                BinWriter.write(BinFilePreferences.file.value, tableDef, outputKfzw)
+                            }
                         }
                     }
-                }) { Text("Yes") }
+                ) { Text(if (sharedAxisImpacts.isEmpty()) "Yes" else "Write anyway") }
             },
             dismissButton = {
                 TextButton(onClick = { showWriteConfirmation = false }) { Text("No") }
@@ -738,15 +733,15 @@ private fun KfzwSingleMapScreen(
                 syncYAxis = kfmiopSyncYAxis,
                 onApplySyncYAxis = { syncAxis -> editedYAxis = arrayOf(syncAxis) },
                 syncXAxis = kfmiopSyncXAxis,
+                // Bug #15: apply KFMIOP's load axis only when the breakpoint
+                // counts match (direct copy — correct on ME7 where the storage
+                // is shared). Stretching KFZW's native axis to KFMIOP's max
+                // rewrote an axis dozens of other maps read on MED17; a size
+                // mismatch now shows the KFMIOP axis as a read-only reference.
                 onApplySyncXAxis = { syncAxis ->
-                    val native = inputKfzw?.xAxis
-                    editedXAxis = arrayOf(
-                        if (native != null && syncAxis.size != native.size) {
-                            RescaleAxis.rescaleAxis(native, syncAxis.last())
-                        } else {
-                            syncAxis.copyOf()
-                        }
-                    )
+                    if (syncAxis.size == (inputKfzw?.xAxis?.size ?: syncAxis.size)) {
+                        editedXAxis = arrayOf(syncAxis.copyOf())
+                    }
                 }
             )
         }
@@ -1037,58 +1032,85 @@ private fun ConfigurationCard(
                     }
                 }
             }
-            // Sync banner from KFMIOP — RPM axis
-            if (syncYAxis != null && syncYAxis.isNotEmpty() &&
-                editedYAxis.isNotEmpty() && editedYAxis[0].isNotEmpty() &&
-                !syncYAxis.contentEquals(editedYAxis[0])) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Surface(
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(12.dp)
+            // Sync banner from KFMIOP — RPM axis. Apply is a direct copy, so it
+            // is only offered when the breakpoint counts match (bug #15).
+            AxisSyncBanner(
+                label = "KFMIOP RPM axis was edited.",
+                mapLabel = "KFZW",
+                syncAxis = syncYAxis,
+                editedAxis = editedYAxis,
+                onApply = onApplySyncYAxis,
+                testTagPrefix = "kfzw-sync-y"
+            )
+
+            // Sync banner from KFMIOP — Load axis. On MED17 the counts differ
+            // (KFMIOP 14 vs KFZW 16) and KFZW's axis is shared by dozens of
+            // other maps, so the banner is reference-only there (bug #15).
+            AxisSyncBanner(
+                label = "KFMIOP load axis was recalculated.",
+                mapLabel = "KFZW",
+                syncAxis = syncXAxis,
+                editedAxis = editedXAxis,
+                onApply = onApplySyncXAxis,
+                testTagPrefix = "kfzw-sync-x"
+            )
+        }
+    }
+}
+
+/**
+ * Banner shown when KFMIOP emitted an axis edit. When the breakpoint counts
+ * match the consumer's native axis, Apply copies it directly (ME7 shared
+ * storage keeps working). When they differ, the KFMIOP axis is shown as a
+ * read-only reference instead of stretching the native axis (bug #15).
+ */
+@Composable
+internal fun AxisSyncBanner(
+    label: String,
+    mapLabel: String,
+    syncAxis: Array<Double>?,
+    editedAxis: Array<Array<Double>>,
+    onApply: (Array<Double>) -> Unit,
+    testTagPrefix: String
+) {
+    if (syncAxis == null || syncAxis.isEmpty() ||
+        editedAxis.isEmpty() || editedAxis[0].isEmpty() ||
+        syncAxis.contentEquals(editedAxis[0])
+    ) return
+
+    val applicable = syncAxis.size == editedAxis[0].size
+    Spacer(modifier = Modifier.height(8.dp))
+    Surface(
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        shape = MaterialTheme.shapes.small,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.weight(1f)
+                )
+                if (applicable) {
+                    TextButton(
+                        onClick = { onApply(syncAxis) },
+                        modifier = Modifier.testTag("$testTagPrefix-apply")
                     ) {
-                        Text(
-                            text = "KFMIOP RPM axis was edited.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = { onApplySyncYAxis(syncYAxis) }) {
-                            Text("Apply to KFZW")
-                        }
+                        Text("Apply to $mapLabel")
                     }
                 }
             }
-
-            // Sync banner from KFMIOP — Load axis
-            if (syncXAxis != null && syncXAxis.isNotEmpty() &&
-                editedXAxis.isNotEmpty() && editedXAxis[0].isNotEmpty() &&
-                !syncXAxis.contentEquals(editedXAxis[0])) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Surface(
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(12.dp)
-                    ) {
-                        Text(
-                            text = "KFMIOP load axis was recalculated.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = { onApplySyncXAxis(syncXAxis) }) {
-                            Text("Apply to KFZW")
-                        }
-                    }
-                }
+            if (!applicable) {
+                Text(
+                    text = "Reference only — KFMIOP has ${syncAxis.size} breakpoints but this " +
+                        "ECU's $mapLabel keeps its own ${editedAxis[0].size}-point axis: " +
+                        syncAxis.joinToString(", ") { "%.2f".format(it) },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.testTag("$testTagPrefix-reference")
+                )
             }
         }
     }
@@ -1269,7 +1291,7 @@ private fun WriteToBinarySection(
     kfmiopMapConfigured: Boolean,
     kfmiopMapName: String?,
     canWrite: Boolean,
-    writeStatus: WriteStatus,
+    writeStatus: BinWriteStatus,
     onWriteClick: () -> Unit
 ) {
     Surface(
@@ -1307,31 +1329,18 @@ private fun WriteToBinarySection(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = onWriteClick,
-                    enabled = canWrite
+                    enabled = canWrite,
+                    modifier = Modifier.testTag("kfzw-write-button")
                 ) {
                     Text("Write KFZW")
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                AnimatedVisibility(visible = writeStatus != WriteStatus.Idle) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = if (writeStatus == WriteStatus.Success) Icons.Default.Check else Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                            else MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (writeStatus == WriteStatus.Success) "Written successfully" else "Write failed",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                            else MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
+                WriteStatusLine(
+                    status = writeStatus,
+                    modifier = Modifier.testTag("kfzw-write-status")
+                )
             }
 
             if (!canWrite) {

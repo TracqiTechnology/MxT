@@ -81,8 +81,22 @@ tasks.withType<Test> {
 
 tasks.named<Test>("test") {
     useJUnitPlatform {
-        excludeTags("internal-fixture", "contributed-fixture")
+        // "replay" tests drive the real XdfParser/BinParser init() wiring and
+        // must run in their own JVM (see replayTest) so singleton collectors
+        // never leak into the default suite.
+        excludeTags("internal-fixture", "contributed-fixture", "replay")
     }
+}
+
+// Real-wiring end-to-end tests (XdfParser.init()/BinParser.init() + Compose UI).
+// Named to match PR #125's replay harness so the two merge cleanly.
+tasks.register<Test>("replayTest") {
+    group = "verification"
+    description = "Runs real-wiring replay E2E tests in their own JVM"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("replay") }
+    shouldRunAfter(tasks.named("test"))
 }
 
 val internalFixtureRoot = providers.gradleProperty("mxtInternalFixtures")

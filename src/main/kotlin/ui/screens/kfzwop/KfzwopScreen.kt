@@ -9,8 +9,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import data.parser.bin.BinParser
+import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import data.preferences.MapPreference
@@ -26,10 +28,13 @@ import data.preferences.platform.EcuPlatformPreference
 import kotlinx.coroutines.delay
 import ui.components.MapAxis
 import ui.components.MapPickerDialog
+import ui.components.BinWriteStatus
 import ui.components.MapTable
+import ui.components.SharedAxisConfirmationText
 import ui.components.TimingCharts
-
-private enum class WriteStatus { Idle, Success, Error }
+import ui.components.WriteStatusLine
+import ui.components.binWriteStatusOf
+import ui.screens.kfzw.AxisSyncBanner
 
 private fun findMap(
     mapList: List<Pair<TableDefinition, Map3d>>,
@@ -117,13 +122,13 @@ fun KfzwopScreen() {
     val canWrite = binLoaded && kfzwopMapConfigured && outputKfzwop != null
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
-    var writeStatus by remember { mutableStateOf(WriteStatus.Idle) }
+    var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
     var selectedTab by remember { mutableStateOf(0) }
 
     LaunchedEffect(writeStatus) {
-        if (writeStatus != WriteStatus.Idle) {
+        if (writeStatus == BinWriteStatus.Success) {
             delay(3000)
-            writeStatus = WriteStatus.Idle
+            writeStatus = BinWriteStatus.Idle
         }
     }
 
@@ -139,24 +144,33 @@ fun KfzwopScreen() {
     }
 
     if (showWriteConfirmation) {
+        val tableDef = kfzwopPair?.first
+        val sharedAxisImpacts = remember(outputKfzwop, tableDef, tableDefinitions) {
+            if (outputKfzwop != null && tableDef != null) {
+                SharedAxisQuery.affectedTables(tableDefinitions, tableDef, outputKfzwop, kfzwopPair?.second)
+            } else emptyList()
+        }
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
             title = { Text("Write KFZWOP") },
-            text = { Text("Are you sure you want to write KFZWOP to the binary?") },
+            text = {
+                SharedAxisConfirmationText(
+                    baseText = "Are you sure you want to write KFZWOP to the binary?",
+                    impacts = sharedAxisImpacts
+                )
+            },
             confirmButton = {
-                TextButton(onClick = {
-                    showWriteConfirmation = false
-                    val tableDef = kfzwopPair?.first
-                    if (outputKfzwop != null && tableDef != null) {
-                        try {
-                            BinWriter.write(BinFilePreferences.file.value, tableDef, outputKfzwop)
-                            writeStatus = WriteStatus.Success
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                            writeStatus = WriteStatus.Error
+                TextButton(
+                    modifier = Modifier.testTag("write-confirm-yes"),
+                    onClick = {
+                        showWriteConfirmation = false
+                        if (outputKfzwop != null && tableDef != null) {
+                            writeStatus = binWriteStatusOf {
+                                BinWriter.write(BinFilePreferences.file.value, tableDef, outputKfzwop)
+                            }
                         }
                     }
-                }) { Text("Yes") }
+                ) { Text(if (sharedAxisImpacts.isEmpty()) "Yes" else "Write anyway") }
             },
             dismissButton = {
                 TextButton(onClick = { showWriteConfirmation = false }) { Text("No") }
@@ -200,15 +214,14 @@ fun KfzwopScreen() {
             syncYAxis = kfmiopSyncYAxis,
             onApplySyncYAxis = { syncAxis -> editedYAxis = arrayOf(syncAxis) },
             syncXAxis = kfmiopSyncXAxis,
+            // Bug #15: a direct copy is only valid when breakpoint counts match
+            // (ME7 shared storage). On MED17, KFZWOP sits on the 12-point
+            // SRLOPUW axis ~18 maps share — stretching it broke those maps, so
+            // a size mismatch now shows KFMIOP's axis as a read-only reference.
             onApplySyncXAxis = { syncAxis ->
-                val native = inputKfzwop?.xAxis
-                editedXAxis = arrayOf(
-                    if (native != null && syncAxis.size != native.size) {
-                        domain.math.RescaleAxis.rescaleAxis(native, syncAxis.last())
-                    } else {
-                        syncAxis.copyOf()
-                    }
-                )
+                if (syncAxis.size == (inputKfzwop?.xAxis?.size ?: syncAxis.size)) {
+                    editedXAxis = arrayOf(syncAxis.copyOf())
+                }
             }
         )
 
@@ -351,59 +364,25 @@ private fun ConfigurationCard(
                     }
                 }
             }
-            // Sync banner from KFMIOP — RPM axis
-            if (syncYAxis != null && syncYAxis.isNotEmpty() &&
-                editedYAxis.isNotEmpty() && editedYAxis[0].isNotEmpty() &&
-                !syncYAxis.contentEquals(editedYAxis[0])) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Surface(
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(12.dp)
-                    ) {
-                        Text(
-                            text = "KFMIOP RPM axis was edited.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = { onApplySyncYAxis(syncYAxis) }) {
-                            Text("Apply to KFZWOP")
-                        }
-                    }
-                }
-            }
+            // Sync banners from KFMIOP (Apply only when breakpoint counts
+            // match — bug #15; see AxisSyncBanner).
+            AxisSyncBanner(
+                label = "KFMIOP RPM axis was edited.",
+                mapLabel = "KFZWOP",
+                syncAxis = syncYAxis,
+                editedAxis = editedYAxis,
+                onApply = onApplySyncYAxis,
+                testTagPrefix = "kfzwop-sync-y"
+            )
 
-            // Sync banner from KFMIOP — Load axis
-            if (syncXAxis != null && syncXAxis.isNotEmpty() &&
-                editedXAxis.isNotEmpty() && editedXAxis[0].isNotEmpty() &&
-                !syncXAxis.contentEquals(editedXAxis[0])) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Surface(
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(12.dp)
-                    ) {
-                        Text(
-                            text = "KFMIOP load axis was recalculated.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = { onApplySyncXAxis(syncXAxis) }) {
-                            Text("Apply to KFZWOP")
-                        }
-                    }
-                }
-            }
+            AxisSyncBanner(
+                label = "KFMIOP load axis was recalculated.",
+                mapLabel = "KFZWOP",
+                syncAxis = syncXAxis,
+                editedAxis = editedXAxis,
+                onApply = onApplySyncXAxis,
+                testTagPrefix = "kfzwop-sync-x"
+            )
         }
     }
 }
@@ -581,7 +560,7 @@ private fun WriteToBinarySection(
     kfzwopMapConfigured: Boolean,
     kfzwopMapName: String?,
     canWrite: Boolean,
-    writeStatus: WriteStatus,
+    writeStatus: BinWriteStatus,
     onWriteClick: () -> Unit
 ) {
     Surface(
@@ -613,31 +592,18 @@ private fun WriteToBinarySection(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = onWriteClick,
-                    enabled = canWrite
+                    enabled = canWrite,
+                    modifier = Modifier.testTag("kfzwop-write-button")
                 ) {
                     Text("Write KFZWOP")
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                AnimatedVisibility(visible = writeStatus != WriteStatus.Idle) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = if (writeStatus == WriteStatus.Success) Icons.Default.Check else Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                            else MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (writeStatus == WriteStatus.Success) "Written successfully" else "Write failed",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                            else MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
+                WriteStatusLine(
+                    status = writeStatus,
+                    modifier = Modifier.testTag("kfzwop-write-status")
+                )
             }
 
             if (!canWrite) {
