@@ -82,8 +82,21 @@ tasks.withType<Test> {
 
 tasks.named<Test>("test") {
     useJUnitPlatform {
-        excludeTags("internal-fixture", "contributed-fixture")
+        excludeTags("internal-fixture", "contributed-fixture", "replay")
     }
+}
+
+// Real-wiring E2E tests (XdfParser.init()/BinParser.init() singletons) run in
+// their own forked JVM so leaked collectors never touch the default `test` task.
+tasks.register<Test>("replayTest") {
+    group = "verification"
+    description = "Runs real-wiring replay E2E tests (@Tag(\"replay\")) in an isolated JVM"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform {
+        includeTags("replay")
+    }
+    shouldRunAfter(tasks.named("test"))
 }
 
 val internalFixtureRoot = providers.gradleProperty("mxtInternalFixtures")

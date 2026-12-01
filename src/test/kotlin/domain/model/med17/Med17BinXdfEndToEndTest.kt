@@ -257,6 +257,8 @@ class Med17BinXdfEndToEndTest {
         return Map3d(xAxis, yAxis, zAxis)
     }
 
+    // Note: domain.math.Inverse is now optimizer-only; the KFMIRL screen uses
+    // domain.model.kfmirl.KfmirlInverse. These synthetic tests cover the optimizer engine.
     @Test
     fun `Inverse works with synthetic KFMIOP-like map`() {
         val input = buildSyntheticKfmiop()

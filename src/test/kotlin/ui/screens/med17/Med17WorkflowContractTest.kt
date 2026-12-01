@@ -9,7 +9,7 @@ import data.preferences.kfzwop.KfzwopPreferences
 import data.preferences.krkte.KrkteGdiPreferences
 import data.preferences.krkte.KrktePfiPreferences
 import data.preferences.rkw.RkwPreferences
-import domain.math.Inverse
+import domain.model.kfmirl.KfmirlInverse
 import domain.math.RescaleAxis
 import domain.model.kfmiop.Kfmiop
 import domain.model.kfzw.Kfzw
@@ -218,7 +218,7 @@ class Med17WorkflowContractTest : Med17ScreenTestBase() {
         val kfmiopPair = KfmiopPreferences.getSelectedMap()!!
         val kfmirlPair = KfmirlPreferences.getSelectedMap()!!
 
-        val inverse = Inverse.calculateInverse(kfmiopPair.second, kfmirlPair.second)
+        val inverse = KfmirlInverse.calculate(kfmiopPair.second, kfmirlPair.second)
         for (row in inverse.zAxis) {
             for (value in row) {
                 assertFalse(value.isNaN(), "KFMIRL inverse output contains NaN")
@@ -232,13 +232,9 @@ class Med17WorkflowContractTest : Med17ScreenTestBase() {
         val kfmiopPair = KfmiopPreferences.getSelectedMap()!!
         val kfmirlPair = KfmirlPreferences.getSelectedMap()!!
 
-        val inverse = Inverse.calculateInverse(kfmiopPair.second, kfmirlPair.second)
-        // Preserve first column from original KFMIRL (standard practice)
-        for (i in inverse.zAxis.indices) {
-            if (inverse.zAxis[i].isNotEmpty() && kfmirlPair.second.zAxis[i].isNotEmpty()) {
-                inverse.zAxis[i][0] = kfmirlPair.second.zAxis[i][0]
-            }
-        }
+        // Bug: KFMIRL used the cubic, index-paired Inverse plus a manual col-0 copy;
+        // KfmirlInverse preserves column 0 (empirical 0 % torque column) internally.
+        val inverse = KfmirlInverse.calculate(kfmiopPair.second, kfmirlPair.second)
         // Verify preserved column matches original
         for (i in inverse.zAxis.indices) {
             if (inverse.zAxis[i].isNotEmpty() && kfmirlPair.second.zAxis[i].isNotEmpty()) {

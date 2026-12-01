@@ -8,7 +8,7 @@ import data.preferences.kfvpdksd.KfvpdksdPreferences
 import data.preferences.kfzw.KfzwPreferences
 import data.preferences.kfzwop.KfzwopPreferences
 import data.preferences.mlhfm.MlhfmPreferences
-import domain.math.Inverse
+import domain.model.kfmirl.KfmirlInverse
 import domain.math.RescaleAxis
 import domain.model.kfmiop.Kfmiop
 import domain.model.kfzw.Kfzw
@@ -144,7 +144,9 @@ class Me7WorkflowContractTest : Me7TestBase() {
         val kfmiopPair = KfmiopPreferences.getSelectedMap()!!
         val kfmirlPair = KfmirlPreferences.getSelectedMap()!!
 
-        val inverse = Inverse.calculateInverse(kfmiopPair.second, kfmirlPair.second)
+        // Bug: KFMIRL used the cubic, index-paired Inverse; the screen now uses the
+        // ECU-style KfmirlInverse (linear, rpm-paired, base-preserving).
+        val inverse = KfmirlInverse.calculate(kfmiopPair.second, kfmirlPair.second)
         for (row in inverse.zAxis) {
             for (value in row) {
                 assertFalse(value.isNaN(), "KFMIRL inverse contains NaN")

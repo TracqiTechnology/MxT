@@ -17,7 +17,7 @@ import data.preferences.platform.EcuPlatformPreference
 import data.profile.ConfigurationProfile
 import data.profile.ProfileManager
 import data.writer.BinWriter
-import domain.math.Inverse
+import domain.model.kfmirl.KfmirlInverse
 import domain.math.RescaleAxis
 import domain.math.map.Map3d
 import domain.model.kfmiop.Kfmiop
@@ -243,13 +243,9 @@ class Med17MultiVariantTest {
         val kfmirlPair = KfmirlPreferences.getSelectedMap() ?: fail("${variant.name}: KFMIRL not resolved")
         val tableDef = kfmirlPair.first
 
-        val inverse = Inverse.calculateInverse(kfmiopPair.second, kfmirlPair.second)
-        // Preserve first column from original KFMIRL
-        for (i in inverse.zAxis.indices) {
-            if (inverse.zAxis[i].isNotEmpty() && kfmirlPair.second.zAxis[i].isNotEmpty()) {
-                inverse.zAxis[i][0] = kfmirlPair.second.zAxis[i][0]
-            }
-        }
+        // Bug: KFMIRL used the cubic, index-paired Inverse plus a manual col-0 copy;
+        // the screen now uses the ECU-style KfmirlInverse (col 0 preserved inside).
+        val inverse = KfmirlInverse.calculate(kfmiopPair.second, kfmirlPair.second)
 
         BinWriter.write(tempBinFile, tableDef, inverse)
         BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinCopy, tempBinFile, tableDef)
