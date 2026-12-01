@@ -8,8 +8,9 @@ checks that mechanically, in a throwaway worktree, without touching yours:
      and production files (src/main/).
   2. Find the test functions the branch added or edited.
   3. Reverse-apply the production diff, keep the tests, run only those tests.
-     A changed test runs via `./gradlew replayTest` iff its class or the method
-     itself carries @Tag("replay") (also inside @Tags(...)); everything else runs
+     A changed test runs via `./gradlew replayTest` iff the method, its class, an
+     enclosing class, or any superclass/interface of those declared under src/test
+     carries @Tag("replay") (also inside @Tags(...)); everything else runs
      via `./gradlew test --tests ...`; both tasks go in one Gradle call with
      --continue, so a failing unit test cannot stop the replay tests from running.
      Every changed test must FAIL. A changed test that passes here cannot see the
@@ -28,7 +29,8 @@ Outcomes per changed test:
                 with a hand-made mutant of the fix's behaviour instead, and declare
                 each with a `Verify-Inconclusive:` line.
   BROKEN        failed even with the fix, or its Gradle task (test/replayTest)
-                never ran in one of the two runs
+                never ran in one of the two runs, or it is declared in an abstract
+                class/interface (not run: move the @Test into a concrete class)
 
 Declarations, one line per test, in commit messages or the PR body:
   Verify-Guard: <fully.qualified.TestClass>#<method> - <reason>
@@ -109,6 +111,8 @@ TYPE_RE = re.compile(
 )
 TEST_ANNOTATION_RE = re.compile(r"@(Test|ParameterizedTest|RepeatedTest|TestFactory)\b")
 PACKAGE_RE = re.compile(r"^\s*package\s+([\w.]+)")
+IMPORT_RE = re.compile(r"^\s*import\s+([\w.]+?)(\.\*)?(?:\s+as\s+(\w+))?\s*$")
+ABSTRACT_RE = re.compile(r"\b(?:abstract|interface)\b")
 # Matches @Tag("replay") and Tag("replay") inside @Tags(Tag("replay"), ...).
 REPLAY_TAG_RE = re.compile(r'Tag\(\s*"replay"\s*\)')
 # Kotlin compiler error formats: `e: file:///path/F.kt:12:5 ...` and `e: /path/F.kt: (12, 5): ...`
@@ -127,6 +131,9 @@ class ChangedTest:
     is_new: bool = True
     outcome_without: str = "MISSING"
     outcome_with: str = "MISSING"
+    # Declared in an abstract class or interface: a Gradle filter on the declaring
+    # class matches nothing that runs, so the script reports it BROKEN, unrun.
+    abstract_owner: str | None = None
 
     @property
     def key(self) -> str:
@@ -219,9 +226,147 @@ def test_functions(source: list[str]) -> tuple[str, list[tuple[int, int, str, st
     return package, spans
 
 
+@dataclass
+class ClassInfo:
+    fqn: str                 # package.Outer[$Nested]
+    package: str
+    replay_tag: bool         # @Tag("replay") on the class itself
+    abstract: bool           # abstract class or interface: JUnit never runs it directly
+    supertypes: list[str]    # as written in the header: Name or qualified.Name
+    imports: dict[str, str]  # simple name -> fqn, from the file's imports
+    star_imports: list[str]  # packages imported with .*
+
+
+def _header_tail(source: list[str], decl_line: int, start: int) -> str:
+    """The class header after its name, up to the body's '{' (at most 10 lines)."""
+    parts = [source[decl_line - 1][start:]]
+    for extra in source[decl_line:decl_line + 9]:
+        if "{" in parts[-1] or not extra.strip() or TYPE_RE.match(extra) or FUNC_RE.match(extra):
+            break
+        parts.append(extra)
+    return " ".join(parts)
+
+
+def _supertypes(tail: str) -> list[str]:
+    """Supertype names from a header tail like '<T>(val x: Int) : Base(x), Iface {'."""
+    parens = angles = 0
+    colon = None
+    for i, ch in enumerate(tail):
+        if ch in "([":
+            parens += 1
+        elif ch in ")]":
+            parens -= 1
+        elif parens == 0 and ch == "<":
+            angles += 1
+        elif parens == 0 and ch == ">" and tail[i - 1:i] != "-":
+            angles -= 1
+        elif parens == 0 and angles == 0 and ch == "{":
+            tail = tail[:i]
+            break
+        elif parens == 0 and angles == 0 and ch == ":" and colon is None:
+            colon = i
+    if colon is None:
+        return []
+    names, depth, entry = [], 0, ""
+    for ch in re.split(r"\bwhere\b", tail[colon + 1:])[0] + ",":
+        if ch in "(<[":
+            depth += 1
+        elif ch in ")>]":
+            depth -= 1
+        if ch == "," and depth == 0:
+            entry = re.sub(r"^(?:\s*@\w+(?:\([^)]*\))?)*", "", entry).strip()
+            if m := re.match(r"[\w.]+", entry):
+                names.append(m.group(0))
+            entry = ""
+        else:
+            entry += ch
+    return names
+
+
+def class_headers(source: list[str]) -> list[ClassInfo]:
+    """Every class/object/interface declared in one Kotlin file."""
+    package = ""
+    imports: dict[str, str] = {}
+    star_imports: list[str] = []
+    stack: list[tuple[int, str]] = []
+    out: list[ClassInfo] = []
+    for number, line in enumerate(source, start=1):
+        if not package and (pkg := PACKAGE_RE.match(line)):
+            package = pkg.group(1)
+            continue
+        if imp := IMPORT_RE.match(line):
+            if imp.group(2):
+                star_imports.append(imp.group(1))
+            else:
+                imports[imp.group(3) or imp.group(1).rsplit(".", 1)[-1]] = imp.group(1)
+            continue
+        if m := TYPE_RE.match(line):
+            indent = len(m.group(1))
+            while stack and stack[-1][0] >= indent:
+                stack.pop()
+            stack.append((indent, m.group(2)))
+            path = "$".join(name for _, name in stack)
+            out.append(ClassInfo(
+                fqn=f"{package}.{path}" if package else path, package=package,
+                replay_tag=bool(REPLAY_TAG_RE.search(_annotation_block(source, number))),
+                abstract=bool(ABSTRACT_RE.search(m.group(0)[:-len(m.group(2))])),
+                supertypes=_supertypes(_header_tail(source, number, m.end())),
+                imports=imports, star_imports=star_imports))
+    return out
+
+
+def build_class_index(sources: dict[str, list[str]]) -> dict[str, ClassInfo]:
+    """fqn -> ClassInfo for every class in the given src/test Kotlin sources."""
+    return {info.fqn: info for lines in sources.values() for info in class_headers(lines)}
+
+
+def _resolve_supertype(name: str, user: ClassInfo, index: dict[str, ClassInfo],
+                       by_simple: dict[str, list[str]]) -> str | None:
+    """The fqn of a supertype written as `name` in `user`'s header, if it is in src/test."""
+    if "." in name:
+        for candidate in (name, *(name[:i] + "$" + name[i + 1:].replace(".", "$")
+                                  for i in range(len(name)) if name[i] == ".")):
+            if candidate in index:
+                return candidate
+        return None
+    if name in user.imports:
+        return user.imports[name] if user.imports[name] in index else None
+    for pkg in (user.package, *user.star_imports):
+        fqn = f"{pkg}.{name}" if pkg else name
+        if fqn in index:
+            return fqn
+    nested = f"{user.fqn}${name}"
+    if nested in index:
+        return nested
+    candidates = by_simple.get(name, [])
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def inherits_replay_tag(fqn: str, index: dict[str, ClassInfo]) -> bool:
+    """True when the class or any supertype declared in src/test carries @Tag("replay")
+    (JUnit's @Tag is @Inherited, so a subclass of ReplayTestBase is a replay test)."""
+    by_simple: dict[str, list[str]] = {}
+    for key in index:
+        by_simple.setdefault(re.split(r"[.$]", key)[-1], []).append(key)
+    seen: set[str] = set()
+    pending = [fqn]
+    while pending:
+        current = pending.pop()
+        if current in seen or current not in index:
+            continue
+        seen.add(current)
+        info = index[current]
+        if info.replay_tag:
+            return True
+        pending += [r for n in info.supertypes if (r := _resolve_supertype(n, info, index, by_simple))]
+    return False
+
+
 def collect_tests(path: str, head_source: list[str], base_source: list[str],
-                  touched: set[int]) -> list[ChangedTest]:
-    """Pure core of changed-test discovery, independent of git (unit-testable)."""
+                  touched: set[int], index: dict[str, ClassInfo] | None = None) -> list[ChangedTest]:
+    """Pure core of changed-test discovery, independent of git (unit-testable). `index`
+    holds the other src/test classes, for tags inherited through superclasses."""
+    index = {**(index or {}), **build_class_index({path: head_source})}
     package, at_head = test_functions(head_source)
     _, base_funcs = test_functions(base_source)
     existing = {f"{cls}/{name}" for _, _, cls, name, _, _ in base_funcs}
@@ -230,15 +375,50 @@ def collect_tests(path: str, head_source: list[str], base_source: list[str],
         if not (is_test and cls and touched & set(range(start, end + 1))):
             continue
         fqn = f"{package}.{cls}" if package else cls
+        if task == "test":
+            # The tag may come from a superclass (or an enclosing class's superclass).
+            parts = cls.split("$")
+            enclosing = ["$".join(parts[:i]) for i in range(len(parts), 0, -1)]
+            if any(inherits_replay_tag(f"{package}.{c}" if package else c, index) for c in enclosing):
+                task = "replayTest"
+        owner = index.get(fqn)
         out.append(ChangedTest(task=task, file=path, class_fqn=fqn, name=name,
-                               is_new=f"{cls}/{name}" not in existing))
+                               is_new=f"{cls}/{name}" not in existing,
+                               abstract_owner=fqn if owner and owner.abstract else None))
     return out
 
 
-def changed_tests_in(repo: Path, base: str, head: str, path: str, touched: set[int]) -> list[ChangedTest]:
+def abstract_owner_message(t: ChangedTest) -> str:
+    return (f"{t.key} is declared in abstract class/interface {t.abstract_owner}; Gradle cannot "
+            f"select it by its declaring class, so it was not run. Move the @Test into a "
+            f'concrete @Tag("replay") class (a concrete class for a plain unit test).')
+
+
+def changed_tests_in(repo: Path, base: str, head: str, path: str, touched: set[int],
+                     index: dict[str, ClassInfo] | None = None) -> list[ChangedTest]:
     head_source = git("show", f"{head}:{path}", cwd=repo).splitlines()
     base_source = git("show", f"{base}:{path}", cwd=repo, check=False).splitlines()
-    return collect_tests(path, head_source, base_source, touched)
+    return collect_tests(path, head_source, base_source, touched, index)
+
+
+def test_sources_at(repo: Path, rev: str) -> dict[str, list[str]]:
+    """Every Kotlin file under src/test/kotlin at `rev`, read in one `git cat-file --batch`."""
+    paths = [p for p in git("ls-tree", "-r", "--name-only", rev, "--", TEST_ROOT, cwd=repo).splitlines()
+             if p.endswith(".kt")]
+    if not paths:
+        return {}
+    proc = subprocess.run(["git", "cat-file", "--batch"], cwd=repo, capture_output=True,
+                          input="".join(f"{rev}:{p}\n" for p in paths).encode())
+    out, pos, sources = proc.stdout, 0, {}
+    for path in paths:
+        newline = out.index(b"\n", pos)
+        header = out[pos:newline].split()
+        pos = newline + 1
+        if len(header) == 3 and header[1] == b"blob":
+            size = int(header[2])
+            sources[path] = out[pos:pos + size].decode("utf-8", "replace").splitlines()
+            pos += size + 1
+    return sources
 
 
 @dataclass
@@ -499,6 +679,10 @@ def classify(tests: list[ChangedTest], without: Run, with_fix: Run,
     """Sort each changed test into its outcome from the two runs' results."""
     verdicts: dict[str, list[ChangedTest]] = {k: [] for k in EMPTY_VERDICTS}
     for t in tests:
+        if t.abstract_owner:
+            t.outcome_without = t.outcome_with = f"not run: declared in abstract {t.abstract_owner}"
+            verdicts["BROKEN"].append(t)
+            continue
         dropped = t.file in without.dropped_files
         not_run_without = not dropped and t.task in without.tasks_not_run
         not_run_with = t.task in with_fix.tasks_not_run
@@ -553,7 +737,9 @@ def main() -> int:
     production = [p for p in changed if is_production(p)]
     test_files = [p for p in changed if is_test_file(p)
                   and git("cat-file", "-t", f"{head}:{p}", cwd=repo, check=False).strip() == "blob"]
-    tests = [t for p in test_files for t in changed_tests_in(repo, base, head, p, added_lines(repo, base, head, p))]
+    index = build_class_index(test_sources_at(repo, head))
+    tests = [t for p in test_files
+             for t in changed_tests_in(repo, base, head, p, added_lines(repo, base, head, p), index)]
 
     # Oldest first: commits, then declaration files (the PR body), so newer wins.
     sources: list[tuple[str, list[str]]] = []
@@ -575,6 +761,8 @@ def main() -> int:
     for t in tests:
         declared = (" (declared Verify-Guard)" if t.key in guards else
                     " (declared Verify-Inconclusive)" if t.key in declared_inconclusive else "")
+        if t.abstract_owner:
+            declared += " (in an abstract class: BROKEN, not run)"
         print(f"  {'new   ' if t.is_new else 'edited'} [{t.task}] {t.key}{declared}")
     if not production:
         print("No production change to revert.")
@@ -595,7 +783,8 @@ def main() -> int:
 
         print("Reverting the production change…", flush=True)
         git("apply", "-R", "--whitespace=nowarn", cwd=worktree, input_text=patch)
-        without = run_tests(worktree, tests, "without-fix", scratch, allow_dropping=True)
+        runnable = [t for t in tests if not t.abstract_owner]
+        without = run_tests(worktree, runnable, "without-fix", scratch, allow_dropping=True)
         if without.infra_error:
             print(f"INFRA without the fix: {without.infra_error}")
             print(summary_line(EMPTY_VERDICTS, len(production), len(tests), 0, 0, stale))
@@ -605,7 +794,7 @@ def main() -> int:
         git("apply", "--whitespace=nowarn", cwd=worktree, input_text=patch)
         for path in sorted(without.dropped_files):
             git("checkout", head, "--", path, cwd=worktree)
-        with_fix = run_tests(worktree, tests, "with-fix", scratch, allow_dropping=False)
+        with_fix = run_tests(worktree, runnable, "with-fix", scratch, allow_dropping=False)
         if with_fix.infra_error:
             print(f"INFRA with the fix: {with_fix.infra_error}")
             print(summary_line(EMPTY_VERDICTS, len(production), len(tests), 0, 0, stale))
@@ -627,6 +816,10 @@ def main() -> int:
             if verdict == "CAUGHT":
                 for message in without.failure_text.get(t.key, [])[:2]:
                     print(f"              ↳ {(message or '')[:200]}")
+    if abstract := [t for t in tests if t.abstract_owner]:
+        print("\nChanged tests declared in an abstract class or interface (BROKEN):")
+        for t in abstract:
+            print(f"  {abstract_owner_message(t)}")
     if undeclared:
         print("\nINCONCLUSIVE without a Verify-Inconclusive: declaration "
               "(prove each with a hand-made mutant and declare it):")

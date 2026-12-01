@@ -79,6 +79,105 @@ class HelperTest {
         self.assertEqual("test", tests[0].task)
 
 
+REPLAY_TEST_BASE = """\
+package replay
+import org.junit.jupiter.api.Tag
+@Tag("replay")
+abstract class ReplayTestBase {
+    fun setUpHarness() {}
+}
+"""
+
+
+class RoutingThroughSuperclasses(unittest.TestCase):
+    """@Tag is @Inherited: a concrete subclass of a tagged base is a replay test even
+    when it does not repeat the tag, and wherever its file lives."""
+
+    def index(self, **files):
+        return vtcb.build_class_index({p: src.splitlines() for p, src in files.items()})
+
+    def changed(self, path, source, index):
+        lines = source.splitlines()
+        return vtcb.collect_tests(path, lines, [], set(range(1, len(lines) + 1)), index)
+
+    def test_subclass_of_tagged_base_routes_to_replay_without_repeating_the_tag(self):
+        index = self.index(**{"src/test/kotlin/replay/ReplayTestBase.kt": REPLAY_TEST_BASE})
+        tests = self.changed("src/test/kotlin/ui/screens/RescalerE2ETest.kt", """\
+package ui.screens
+import replay.ReplayTestBase
+import kotlin.test.Test
+class RescalerE2ETest : ReplayTestBase() {
+    @Test
+    fun `rescale survives a write`() {}
+}
+""", index)
+        self.assertEqual([("ui.screens.RescalerE2ETest#rescale survives a write", "replayTest", None)],
+                         [(t.key, t.task, t.abstract_owner) for t in tests])
+
+    def test_tag_resolves_through_a_two_level_chain_and_interfaces(self):
+        index = self.index(**{
+            "src/test/kotlin/replay/ReplayTestBase.kt": REPLAY_TEST_BASE,
+            "src/test/kotlin/replay/KfmiopBase.kt": """\
+package replay
+abstract class KfmiopBase(
+    val fixture: String,
+) : ReplayTestBase(), AutoCloseable {
+    override fun close() {}
+}
+""",
+        })
+        tests = self.changed("src/test/kotlin/replay/Me7KfmiopE2ETest.kt", """\
+package replay
+class Me7KfmiopE2ETest : KfmiopBase("me7") {
+    @Test
+    fun writesKfmiop() {}
+}
+""", index)
+        self.assertEqual("replayTest", tests[0].task)
+
+    def test_untagged_superclass_chain_routes_to_test(self):
+        index = self.index(**{"src/test/kotlin/support/FixtureBase.kt": """\
+package support
+abstract class FixtureBase {
+}
+"""})
+        tests = self.changed("src/test/kotlin/x/ParserTest.kt", """\
+package x
+import support.FixtureBase
+class ParserTest : FixtureBase() {
+    @Test
+    fun parses() {}
+}
+""", index)
+        self.assertEqual("test", tests[0].task)
+
+    def test_test_declared_in_an_abstract_class_is_flagged_and_broken(self):
+        index = self.index(**{"src/test/kotlin/replay/ReplayTestBase.kt": REPLAY_TEST_BASE})
+        tests = self.changed("src/test/kotlin/replay/SharedWriteChecks.kt", """\
+package replay
+abstract class SharedWriteChecks : ReplayTestBase() {
+    @Test
+    fun `write lands on disk`() {}
+}
+""", index)
+        self.assertEqual([("replay.SharedWriteChecks#write lands on disk", "replayTest", "replay.SharedWriteChecks")],
+                         [(t.key, t.task, t.abstract_owner) for t in tests])
+        verdicts = vtcb.classify(tests, vtcb.Run(), vtcb.Run(), set())
+        self.assertEqual(tests, verdicts["BROKEN"])
+        self.assertIn("abstract", tests[0].outcome_without)
+        self.assertIn('concrete @Tag("replay") class', vtcb.abstract_owner_message(tests[0]))
+
+    def test_test_declared_in_an_interface_is_flagged(self):
+        tests = self.changed("src/test/kotlin/x/Contract.kt", """\
+package x
+interface WriterContract {
+    @Test
+    fun roundTrips() {}
+}
+""", {})
+        self.assertEqual("x.WriterContract", tests[0].abstract_owner)
+
+
 class Declarations(unittest.TestCase):
     def _tests(self):
         mk = lambda cls, name, task="test": vtcb.ChangedTest(task=task, file="f.kt", class_fqn=cls, name=name)

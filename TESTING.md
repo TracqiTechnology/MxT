@@ -81,7 +81,7 @@ then restores the fix and runs them again. Outcomes per changed test:
 | `GUARD` | passes either way, declared with a `Verify-Guard:` line (or `--expect-unchanged 'pkg.Class#method'`): pins behaviour the fix had to keep |
 | `UNAFFECTED` | an edited test that passes either way (usually adapted to new API) |
 | `INCONCLUSIVE` | could not run without the fix (usually it calls API the fix added, so it does not compile) |
-| `BROKEN` | failed even with the fix, or its Gradle task (`test`/`replayTest`) never ran in one of the two runs (both tasks run in one call with `--continue`) |
+| `BROKEN` | failed even with the fix; or its Gradle task (`test`/`replayTest`) never ran in one of the two runs (both tasks run in one call with `--continue`); or it is declared in an abstract class/interface (not run) |
 
 Exit codes: `0` at least one CAUGHT and nothing bad; `1` any NOT CAUGHT or
 BROKEN; `2` nothing conclusive. The last output line is a machine-readable
@@ -152,9 +152,13 @@ the PR body.
 (renamed, removed, or a typo) is listed and counted as `stale_declarations` in
 the SUMMARY. It is a warning, never a failure.
 
-A changed test runs via `./gradlew replayTest` iff its class or the method
-itself carries `@Tag("replay")` (also inside `@Tags(...)`), wherever the file
-lives; everything else runs via `./gradlew test`.
+A changed test runs via `./gradlew replayTest` iff the method, its class, an
+enclosing class, or any superclass/interface of those under `src/test` carries
+`@Tag("replay")` (also inside `@Tags(...)`; so a subclass of `ReplayTestBase`
+needs no tag of its own), wherever the file lives; everything else runs via
+`./gradlew test`. A changed `@Test` declared in an abstract class or interface
+is not expanded to its subclasses: the script reports it `BROKEN` without
+running it. Put the `@Test` in a concrete `@Tag("replay")` class.
 
 ## Where expected values come from
 
