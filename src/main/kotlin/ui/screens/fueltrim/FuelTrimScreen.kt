@@ -248,7 +248,7 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
         loadedLogData?.let { FuelTrimAnalyzer.detectActiveMapSwitchDetailed(it) }
     }
     LaunchedEffect(availableRkwTables) {
-        if (!selectActiveSwitchOnly && selectedTables.isEmpty() && availableRkwTables.size > 1) {
+        if (selectedTables.isEmpty() && availableRkwTables.size > 1) {
             selectedTables = FuelTrimBulkApply.selectAll(availableRkwTables)
         }
     }
@@ -266,6 +266,8 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
     }
     // "Active map switch only" follows the loaded log: re-run the selection when
     // another log brings another detected switch, or the table list changes.
+    // Declared after the default select-all effect: on a table-list change both
+    // run in declaration order, so the mode's selection (possibly empty) wins.
     LaunchedEffect(mapSwitchDetection?.index, availableRkwTables) {
         if (selectActiveSwitchOnly) applySelectionMode()
     }
