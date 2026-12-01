@@ -154,7 +154,7 @@ class EcuLayoutRealFilesTest {
         assertTrue(sixteen.isNotEmpty())
         for ((def, map) in sixteen) {
             assertEquals(0x10032, def.xAxis!!.address)
-            assertTrue(map.xAxis.zipWithNext().all { (a, b) -> b > a }, "16-bit load axis in order: ${map.xAxis.toList()}")
+            assertTrue(map.xAxis.toList().zipWithNext().all { (a, b) -> b > a }, "16-bit load axis in order: ${map.xAxis.toList()}")
         }
     }
 
