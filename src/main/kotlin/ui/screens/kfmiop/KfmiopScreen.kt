@@ -37,6 +37,7 @@ import ui.components.ParameterField
 import data.writer.SharedAxisBatch
 import ui.components.BinWriteStatus
 import ui.components.SharedAxisConfirmationText
+import ui.components.sharedAxisSiblingPairs
 import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
 import ui.navigation.CalibrationTab
@@ -304,7 +305,7 @@ fun KfmiopScreen() {
                             writeStatus = binWriteStatusOf {
                                 BinWriter.writeBatch(
                                     BinFilePreferences.file.value,
-                                    SharedAxisBatch.build(tableDef, writeMap, sharedAxisImpacts)
+                                    SharedAxisBatch.build(tableDef to writeMap, sharedAxisSiblingPairs(sharedAxisImpacts))
                                 )
                             }
                         }

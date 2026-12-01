@@ -14,7 +14,7 @@ import kotlin.math.abs
  * address are pure axis-definition views (the storage itself) and are never
  * listed.
  */
-object SharedAxisQuery {
+internal object SharedAxisQuery {
 
     data class SharedAxisImpact(
         /** "x" or "y" of the table being written. */
@@ -27,8 +27,8 @@ object SharedAxisQuery {
     /**
      * Names of the OTHER tables whose x/y axis reads the same storage as
      * [axis] (same address, element size and breakpoint count), excluding
-     * [excludeTable] and axis-definition views. Public: BinWriter's batch
-     * validation and the ME7 KFZWOP work both call it.
+     * [excludeTable] and axis-definition views. The public entry point is
+     * [data.writer.BinWriter.sharedAxisSiblings].
      */
     fun sharingTables(
         tableDefinitions: List<TableDefinition>,

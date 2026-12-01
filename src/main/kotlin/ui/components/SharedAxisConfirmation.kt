@@ -12,7 +12,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import data.parser.bin.BinParser
 import data.parser.xdf.SharedAxisQuery
+import data.parser.xdf.TableDefinition
+import domain.math.map.Map3d
+
+/**
+ * Resolves the prompt's affected-table names to their currently parsed
+ * (definition, map) pairs — the siblings handed to SharedAxisBatch.build on
+ * Confirm.
+ */
+internal fun sharedAxisSiblingPairs(
+    impacts: List<SharedAxisQuery.SharedAxisImpact>,
+    mapList: List<Pair<TableDefinition, Map3d>> = BinParser.mapList.value
+): List<Pair<TableDefinition, Map3d>> =
+    impacts.flatMap { it.affectedTables }.distinct().mapNotNull { name ->
+        mapList.find { it.first.tableName == name }
+    }
 
 /**
  * Write-confirmation dialog body. When the write would change an axis other
@@ -20,7 +36,7 @@ import data.parser.xdf.SharedAxisQuery
  * whether to proceed (bug #15).
  */
 @Composable
-fun SharedAxisConfirmationText(
+internal fun SharedAxisConfirmationText(
     baseText: String,
     impacts: List<SharedAxisQuery.SharedAxisImpact>
 ) {

@@ -1,7 +1,5 @@
 package data.writer
 
-import data.parser.bin.BinParser
-import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 
@@ -12,31 +10,25 @@ import domain.math.map.Map3d
  * the batch includes every table on that axis
  * ([SharedAxisWriteRefusedException]). Confirm (Admiral-decided): resubmit
  * the batch with every listed sibling included at its currently parsed Z
- * values — no resampling; the ME7 KFZWOP task will replace [build] when it
- * adds resampling. Each sibling's shared axes are substituted with the newly
- * written values so the batch encodes one consistent set of axis bytes.
+ * values — no resampling; the ME7 KFZWOP task replaces [build] when it adds
+ * resampling. Each sibling's shared axes are substituted with the primary's
+ * newly written values so the batch encodes one consistent set of axis bytes.
  */
 object SharedAxisBatch {
 
     /**
-     * Builds the full write batch: the written table plus every affected
-     * sibling at its current Z (shared axes substituted). With no impacts,
-     * the batch is just the written table.
+     * Builds the full write batch: [primary] plus every [siblings] entry at
+     * its current Z, with axes on shared storage substituted for the
+     * primary's new values.
      */
     fun build(
-        written: TableDefinition,
-        map: Map3d,
-        impacts: List<SharedAxisQuery.SharedAxisImpact>,
-        mapList: List<Pair<TableDefinition, Map3d>> = BinParser.mapList.value
+        primary: Pair<TableDefinition, Map3d>,
+        siblings: List<Pair<TableDefinition, Map3d>>
     ): List<Pair<TableDefinition, Map3d>> {
-        if (impacts.isEmpty()) return listOf(written to map)
-        val siblingNames = impacts.flatMap { it.affectedTables }.distinct()
-        val siblings = siblingNames.mapNotNull { name ->
-            mapList.find { it.first.tableName == name }
-        }.map { (def, parsed) ->
+        val (written, map) = primary
+        return listOf(primary) + siblings.map { (def, parsed) ->
             def to substituteSharedAxes(def, parsed, written, map)
         }
-        return listOf(written to map) + siblings
     }
 
     /** The sibling keeps its current Z; axes on shared storage take the new values. */

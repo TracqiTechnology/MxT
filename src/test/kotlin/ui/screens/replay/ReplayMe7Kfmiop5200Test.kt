@@ -46,9 +46,10 @@ class ReplayMe7Kfmiop5200Test : Me7RealWiringTestBase() {
             message.contains("'KFMIOP'") && message.contains("'KFZWOP2'"),
             "refusal must name KFMIOP and KFZWOP2; got: $message"
         )
+        val missingNames = e.missing.map { it.tableName }
         assertTrue(
-            e.missing.containsAll(listOf("KFMIOP", "KFZWOP2")),
-            "SharedAxisWriteRefusedException.missing must list the absent tables; got: ${e.missing}"
+            missingNames.containsAll(listOf("KFMIOP", "KFZWOP2")),
+            "SharedAxisWriteRefusedException.missing must list the absent tables; got: $missingNames"
         )
     }
 

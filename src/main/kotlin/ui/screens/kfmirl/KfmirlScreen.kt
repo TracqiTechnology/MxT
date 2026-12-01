@@ -34,6 +34,7 @@ import ui.components.BinWriteStatus
 import ui.components.ParameterField
 import data.writer.SharedAxisBatch
 import ui.components.SharedAxisConfirmationText
+import ui.components.sharedAxisSiblingPairs
 import ui.components.TimingCharts
 import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
@@ -240,7 +241,7 @@ fun KfmirlScreen() {
                             writeStatus = binWriteStatusOf {
                                 BinWriter.writeBatch(
                                     BinFilePreferences.file.value,
-                                    SharedAxisBatch.build(tableDef, finalOutputKfmirl, sharedAxisImpacts)
+                                    SharedAxisBatch.build(tableDef to finalOutputKfmirl, sharedAxisSiblingPairs(sharedAxisImpacts))
                                 )
                             }
                         }

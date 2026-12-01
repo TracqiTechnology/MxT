@@ -102,9 +102,22 @@ class SharedAxisQueryTest {
     }
 
     @Test
-    fun sharingTablesIsPublicAndKeyedOnAddressAndSize() {
+    fun sharingTablesIsKeyedOnAddressAndSize() {
         val sharers = SharedAxisQuery.sharingTables(defs, written.xAxis!!.let { it }, written.tableName)
         assertEquals(listOf("Other map A", "Other map B"), sharers.sorted())
+    }
+
+    @Test
+    fun binWriterSharedAxisSiblingsIsThePublicContract() {
+        // Admiral contract: BinWriter.sharedAxisSiblings(tableDefinition,
+        // definitions) returns the sibling TableDefinitions over both axes.
+        val siblings = data.writer.BinWriter.sharedAxisSiblings(written, defs)
+        assertEquals(
+            listOf("Other map A", "Other map B"),
+            siblings.map { it.tableName }.sorted()
+        )
+        assertTrue(siblings.none { it.tableName == written.tableName })
+        assertTrue(siblings.none { it.tableName == "Axis: Load" })
     }
 
     @Test

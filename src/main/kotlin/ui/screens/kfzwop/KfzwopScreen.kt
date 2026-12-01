@@ -32,6 +32,7 @@ import ui.components.BinWriteStatus
 import ui.components.MapTable
 import data.writer.SharedAxisBatch
 import ui.components.SharedAxisConfirmationText
+import ui.components.sharedAxisSiblingPairs
 import ui.components.TimingCharts
 import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
@@ -169,7 +170,7 @@ fun KfzwopScreen() {
                             writeStatus = binWriteStatusOf {
                                 BinWriter.writeBatch(
                                     BinFilePreferences.file.value,
-                                    SharedAxisBatch.build(tableDef, outputKfzwop, sharedAxisImpacts)
+                                    SharedAxisBatch.build(tableDef to outputKfzwop, sharedAxisSiblingPairs(sharedAxisImpacts))
                                 )
                             }
                         }
