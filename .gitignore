@@ -3,7 +3,6 @@
 /.gradle
 /.idea
 /.claude
-CLAUDE.md
 .claudeignore
 
 # Private documentation (only calibration-guide.md and images/ are public)
@@ -26,3 +25,4 @@ example/C22mb31g.*
 /example/med17/404*/
 /example/med17/logs/
 /src/test/resources/logs/
+__pycache__/

@@ -82,8 +82,32 @@ tasks.withType<Test> {
 
 tasks.named<Test>("test") {
     useJUnitPlatform {
-        excludeTags("internal-fixture", "contributed-fixture")
+        excludeTags("internal-fixture", "contributed-fixture", "replay")
     }
+}
+
+// Real-wiring end-to-end tests: session-replay harness and bug zoo
+// (src/test/kotlin/replay, src/test/kotlin/zoo) plus the guardrails E2E tests.
+// They start the app's real background parsers (XdfParser.init(), BinParser.init(),
+// ...), load real XDF/BIN files through the file preferences, drive the Compose UI,
+// and verify bytes on disk and re-parsed values after a write. The parsers stay
+// live for the rest of the JVM, so they run in their own task instead of beside
+// tests that inject parser state directly. Set MXT_REPLAY_STRICT=true to fail on
+// missing fixtures.
+tasks.register<Test>("replayTest") {
+    group = "verification"
+    description = "Replays real XDF/BIN/log sessions through the app's real wiring"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("replay") }
+    shouldRunAfter(tasks.named("test"))
+    // Same module opens the packaged app and the cli task use (GraalVM Truffle).
+    jvmArgs(
+        "--add-opens", "java.base/java.lang=ALL-UNNAMED",
+        "--add-opens", "java.base/java.nio=ALL-UNNAMED",
+        "--add-opens", "java.base/java.io=ALL-UNNAMED",
+        "--add-opens", "java.base/java.util=ALL-UNNAMED"
+    )
 }
 
 val internalFixtureRoot = providers.gradleProperty("mxtInternalFixtures")
