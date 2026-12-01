@@ -1,4 +1,5 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import java.security.MessageDigest
 
 plugins {
     kotlin("jvm")
@@ -111,7 +112,7 @@ val installPrivateTestData = tasks.register("installPrivateTestData") {
     outputs.upToDateWhen { false }
     doLast {
         fun sha256(f: File): String {
-            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            val digest = MessageDigest.getInstance("SHA-256")
             f.inputStream().use { input ->
                 val buffer = ByteArray(1 shl 16)
                 while (true) {
