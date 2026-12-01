@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
@@ -19,6 +20,8 @@ import data.preferences.bin.BinFilePreferences
 import data.preferences.kfmiop.KfmiopPreferences
 import data.preferences.SharedAxisPreferences
 import data.writer.BinWriter
+import data.writer.SharedAxisBatch
+import data.writer.SharedAxisWriteRefusedException
 import domain.math.AxisRescaler
 import domain.math.map.Map3d
 import domain.model.kfmiop.Kfmiop
@@ -217,6 +220,10 @@ fun KfmiopScreen() {
     var showWriteConfirmation by remember { mutableStateOf(false) }
     var writeStatus by remember { mutableStateOf(WriteStatus.Idle) }
     var selectedTab by remember { mutableStateOf(0) }
+    // Pending (write, shared tables) after BinWriter refused a shared-axis write.
+    var sharedAxisPrompt by remember {
+        mutableStateOf<Pair<Pair<TableDefinition, Map3d>, List<TableDefinition>>?>(null)
+    }
 
     LaunchedEffect(writeStatus) {
         if (writeStatus != WriteStatus.Idle) {
@@ -262,15 +269,55 @@ fun KfmiopScreen() {
                         try {
                             BinWriter.write(BinFilePreferences.file.value, tableDef, writeMap)
                             writeStatus = WriteStatus.Success
+                        } catch (e: SharedAxisWriteRefusedException) {
+                            // The new breakpoints live in shared storage: confirm the
+                            // full resampled batch with the user before writing.
+                            sharedAxisPrompt = (tableDef to writeMap) to e.missing
                         } catch (e: Exception) {
                             e.printStackTrace()
                             writeStatus = WriteStatus.Error
                         }
                     }
-                }) { Text("Yes") }
+                }, modifier = Modifier.testTag("kfmiop-write-confirm")) { Text("Yes") }
             },
             dismissButton = {
                 TextButton(onClick = { showWriteConfirmation = false }) { Text("No") }
+            }
+        )
+    }
+
+    sharedAxisPrompt?.let { (pendingWrite, missing) ->
+        AlertDialog(
+            onDismissRequest = { sharedAxisPrompt = null },
+            title = { Text("Shared breakpoints") },
+            text = {
+                Text(
+                    "The new breakpoints are also used by: " +
+                        missing.joinToString { it.tableName } +
+                        ". Their values will be resampled onto the new breakpoints and " +
+                        "written in the same batch.",
+                    modifier = Modifier.testTag("kfmiop-shared-list")
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    sharedAxisPrompt = null
+                    try {
+                        val file = BinFilePreferences.file.value
+                        // Siblings carry their current values from the app's own parsed
+                        // map list (the refusal happened before any byte changed).
+                        val currentByDef = BinParser.mapList.value.toMap()
+                        val siblings = missing.mapNotNull { def -> currentByDef[def]?.let { def to it } }
+                        BinWriter.writeBatch(file, SharedAxisBatch.build(pendingWrite, siblings))
+                        writeStatus = WriteStatus.Success
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                        writeStatus = WriteStatus.Error
+                    }
+                }, modifier = Modifier.testTag("kfmiop-shared-confirm")) { Text("Write All") }
+            },
+            dismissButton = {
+                TextButton(onClick = { sharedAxisPrompt = null }) { Text("Cancel") }
             }
         )
     }
@@ -565,7 +612,8 @@ private fun ConfigurationCard(
                     editable = true,
                     onMapPressureChange = onDesiredMaxMapPressureChange,
                     onBoostPressureChange = onDesiredMaxBoostPressureChange,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    testTagPrefix = "kfmiop-target"
                 )
             }
 
@@ -685,7 +733,8 @@ private fun PressureColumn(
     editable: Boolean,
     onMapPressureChange: (String) -> Unit,
     onBoostPressureChange: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    testTagPrefix: String? = null
 ) {
     Column(
         modifier = modifier,
@@ -709,6 +758,7 @@ private fun PressureColumn(
                 readOnly = !editable,
                 textStyle = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.width(130.dp).height(56.dp)
+                    .let { m -> testTagPrefix?.let { m.testTag("$it-max-map-pressure") } ?: m }
             )
         }
         Row(
@@ -724,6 +774,7 @@ private fun PressureColumn(
                 readOnly = !editable,
                 textStyle = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.width(130.dp).height(56.dp)
+                    .let { m -> testTagPrefix?.let { m.testTag("$it-max-boost-pressure") } ?: m }
             )
         }
     }
@@ -982,7 +1033,8 @@ private fun WriteToBinarySection(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = onWriteClick,
-                    enabled = canWrite
+                    enabled = canWrite,
+                    modifier = Modifier.testTag("kfmiop-write")
                 ) {
                     Text(writeButtonText)
                 }

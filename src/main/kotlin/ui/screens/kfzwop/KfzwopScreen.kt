@@ -9,6 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
@@ -18,9 +19,11 @@ import data.preferences.SharedAxisPreferences
 import data.preferences.bin.BinFilePreferences
 import data.preferences.kfzwop.KfzwopPreferences
 import data.writer.BinWriter
-import domain.math.AxisRescaler
+import data.writer.SharedAxisBatch
+import data.writer.SharedAxisWriteRefusedException
+import data.preferences.kfmiop.KfmiopPreferences
+import domain.math.SharedAxisResample
 import domain.math.map.Map3d
-import domain.model.kfzw.Kfzw
 import data.model.EcuPlatform
 import data.preferences.platform.EcuPlatformPreference
 import kotlinx.coroutines.delay
@@ -94,22 +97,9 @@ fun KfzwopScreen() {
         val hasYAxisEdit = editedYAxis.isNotEmpty() && editedYAxis[0].isNotEmpty()
         val newYAxis = if (hasYAxisEdit) editedYAxis[0] else null
 
-        // X-axis: recompute Z via Kfzw.generateKfzw (row-wise linear interpolation)
-        val xRescaledZ = Kfzw.generateKfzw(input.xAxis, input.zAxis, newXAxis)
-        val xRescaledMap = Map3d(newXAxis, input.yAxis, xRescaledZ)
-
-        // Y-axis: if edited, use AxisRescaler for bilinear interpolation on the Y dimension
-        if (newYAxis != null) {
-            AxisRescaler.rescaleMap(xRescaledMap, newYAxis = newYAxis)
-        } else {
-            AxisRescaler.RescaleResult(
-                rescaledMap = xRescaledMap,
-                extrapolatedCells = Array(input.yAxis.size) { BooleanArray(newXAxis.size) },
-                extrapolatedCount = 0,
-                exactMatchCount = newXAxis.size * input.yAxis.size,
-                totalCells = newXAxis.size * input.yAxis.size
-            )
-        }
+        // Same composition SharedAxisBatch uses for shared-axis siblings —
+        // both orders of the KFMIOP/KFZWOP write flow must produce identical bytes.
+        SharedAxisResample.resample(input, newXAxis, newYAxis)
     }
 
     val outputKfzwop = rescaleResult?.rescaledMap
@@ -123,6 +113,13 @@ fun KfzwopScreen() {
     var showWriteConfirmation by remember { mutableStateOf(false) }
     var writeStatus by remember { mutableStateOf(WriteStatus.Idle) }
     var selectedTab by remember { mutableStateOf(0) }
+    // Shared-axis refusal handling: KFMIOP must be written first when it shares this
+    // axis (its torque calculation must run from the original BIN); otherwise the
+    // user confirms the full resampled batch.
+    var showKfmiopFirstRefusal by remember { mutableStateOf(false) }
+    var sharedAxisPrompt by remember {
+        mutableStateOf<Pair<Pair<TableDefinition, Map3d>, List<TableDefinition>>?>(null)
+    }
 
     LaunchedEffect(writeStatus) {
         if (writeStatus != WriteStatus.Idle) {
@@ -155,15 +152,76 @@ fun KfzwopScreen() {
                         try {
                             BinWriter.write(BinFilePreferences.file.value, tableDef, outputKfzwop)
                             writeStatus = WriteStatus.Success
+                        } catch (e: SharedAxisWriteRefusedException) {
+                            val kfmiopDef = KfmiopPreferences.getSelectedMap()?.first
+                            if (kfmiopDef != null &&
+                                e.missing.any { it.zAxis.address == kfmiopDef.zAxis.address }
+                            ) {
+                                showKfmiopFirstRefusal = true
+                            } else {
+                                sharedAxisPrompt = (tableDef to outputKfzwop) to e.missing
+                            }
                         } catch (e: Exception) {
                             e.printStackTrace()
                             writeStatus = WriteStatus.Error
                         }
                     }
-                }) { Text("Yes") }
+                }, modifier = Modifier.testTag("kfzwop-write-confirm")) { Text("Yes") }
             },
             dismissButton = {
                 TextButton(onClick = { showWriteConfirmation = false }) { Text("No") }
+            }
+        )
+    }
+
+    if (showKfmiopFirstRefusal) {
+        AlertDialog(
+            onDismissRequest = { showKfmiopFirstRefusal = false },
+            title = { Text("Shared breakpoints") },
+            text = {
+                Text(
+                    "Write KFMIOP first: KFZWOP and KFZWOP2 share its axis",
+                    modifier = Modifier.testTag("kfzwop-order-refusal")
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showKfmiopFirstRefusal = false }) { Text("OK") }
+            }
+        )
+    }
+
+    sharedAxisPrompt?.let { (pendingWrite, missing) ->
+        AlertDialog(
+            onDismissRequest = { sharedAxisPrompt = null },
+            title = { Text("Shared breakpoints") },
+            text = {
+                Text(
+                    "The new breakpoints are also used by: " +
+                        missing.joinToString { it.tableName } +
+                        ". Their values will be resampled onto the new breakpoints and " +
+                        "written in the same batch.",
+                    modifier = Modifier.testTag("kfzwop-shared-list")
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    sharedAxisPrompt = null
+                    try {
+                        val file = BinFilePreferences.file.value
+                        // Siblings carry their current values from the app's own parsed
+                        // map list (the refusal happened before any byte changed).
+                        val currentByDef = BinParser.mapList.value.toMap()
+                        val siblings = missing.mapNotNull { def -> currentByDef[def]?.let { def to it } }
+                        BinWriter.writeBatch(file, SharedAxisBatch.build(pendingWrite, siblings))
+                        writeStatus = WriteStatus.Success
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                        writeStatus = WriteStatus.Error
+                    }
+                }, modifier = Modifier.testTag("kfzwop-shared-confirm")) { Text("Write All") }
+            },
+            dismissButton = {
+                TextButton(onClick = { sharedAxisPrompt = null }) { Text("Cancel") }
             }
         )
     }
@@ -375,7 +433,10 @@ private fun ConfigurationCard(
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(onClick = { onApplySyncYAxis(syncYAxis) }) {
+                        TextButton(
+                            onClick = { onApplySyncYAxis(syncYAxis) },
+                            modifier = Modifier.testTag("kfzwop-apply-sync-y")
+                        ) {
                             Text("Apply to KFZWOP")
                         }
                     }
@@ -402,7 +463,10 @@ private fun ConfigurationCard(
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(onClick = { onApplySyncXAxis(syncXAxis) }) {
+                        TextButton(
+                            onClick = { onApplySyncXAxis(syncXAxis) },
+                            modifier = Modifier.testTag("kfzwop-apply-sync-x")
+                        ) {
                             Text("Apply to KFZWOP")
                         }
                     }
@@ -617,7 +681,8 @@ private fun WriteToBinarySection(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = onWriteClick,
-                    enabled = canWrite
+                    enabled = canWrite,
+                    modifier = Modifier.testTag("kfzwop-write")
                 ) {
                     Text("Write KFZWOP")
                 }
