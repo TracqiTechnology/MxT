@@ -1,0 +1,457 @@
+package ui.screens.fueltrim
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import data.model.EcuPlatform
+import data.parser.bin.BinParser
+import data.parser.xdf.TableDefinition
+import data.parser.xdf.XdfParser
+import data.preferences.bin.BinFilePreferences
+import data.preferences.fueltrim.FuelTrimPreferences
+import data.preferences.platform.EcuPlatformPreference
+import data.preferences.xdf.XdfFilePreferences
+import data.profile.ConfigurationProfile
+import data.profile.ProfileManager
+import domain.math.map.Map3d
+import domain.model.fueltrim.FuelTrimBulkApply
+import domain.model.fueltrim.FuelTrimSettings
+import domain.model.fueltrim.RkwTableWithData
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.jupiter.api.Tag
+import java.io.File
+import java.io.FileInputStream
+import java.security.MessageDigest
+import java.text.DecimalFormat
+import kotlin.math.abs
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import support.GlobalTestStateSnapshot
+import support.PrivateTestData
+import support.RequiresPrivateTestData
+
+/**
+ * Bug #6 real-wiring end-to-end tests for the Fuel Trim screen.
+ *
+ * The app's real path: XdfFilePreferences/BinFilePreferences + XdfParser.init()
+ * + BinParser.init() (no setMapListForTesting / setTableDefinitionsForTesting),
+ * the bundled MED17 profile, real 404E XDF + BIN and Balazs's real DS1 logs.
+ * Logs enter through the production `preloadedLogFiles` parameter because the
+ * AWT FileDialog cannot be driven headlessly.
+ *
+ * Expected corrections are hard-coded from the independent Python oracle
+ * (tools/golden/med17_oracle.py:v2) run offline with the real 404E rk_w axes
+ * (--fuel-rpm-axis/--fuel-load-axis) — never from running MxT's own Kotlin.
+ * Stock/tuned BIN cell values are input data read from the BIN itself.
+ *
+ * Self-cleaning (pre-guardrails containment): GlobalTestStateSnapshot capture/
+ * restore (preferences included) and BinParser.stopCollectorsForTesting() in a
+ * teardown that also runs on failure. Residual limitation: XdfParser.init()'s
+ * collector has no stop API; restoring the snapshot points it back at the
+ * previous XDF so it goes dormant. JVM-level containment arrives with the test
+ * guardrails task's `replayTest` Gradle task, which excludes @Tag("replay")
+ * from `./gradlew test`.
+ */
+@OptIn(ExperimentalTestApi::class)
+@Tag("replay")
+@RequiresPrivateTestData
+class FuelTrimScreenReplayE2ETest {
+
+    private companion object {
+        // The 404E rk_w analysis axes (input data; dumped from the stock map)
+        val RKW_RPM = doubleArrayOf(
+            750.0, 1000.0, 1250.0, 1500.0, 1750.0, 2000.0, 2400.0, 2800.0,
+            3200.0, 3500.0, 4000.0, 4500.0, 5000.0, 5500.0, 6000.0, 6500.0
+        )
+        val RKW_LOAD = doubleArrayOf(
+            13.0078125, 16.0078125, 18.0, 19.9921875, 25.0078125, 30.0,
+            40.0078125, 49.9921875, 60.0, 75.0, 90.0, 105.0, 120.0,
+            139.9921875, 160.0078125, 189.0
+        )
+
+        // Oracle v2 corrections (%) for 2023-05-19_21.08.33 on the rk_w axes —
+        // sparse (row, col) -> correction; all other cells 0.0.
+        val CORR_2023: Map<Pair<Int, Int>, Double> = mapOf(
+            (0 to 0) to 10.785703, (0 to 1) to 7.711327, (0 to 2) to 8.980801,
+            (0 to 3) to 21.367213,
+            (1 to 0) to 10.482822, (1 to 1) to 8.671387, (1 to 2) to 9.666638,
+            (1 to 3) to 22.114692,
+            (2 to 1) to 12.92846, (2 to 2) to 13.658469
+        )
+
+        // Oracle v2 corrections (%) for 2026-03-22_18.13.11 on the rk_w axes.
+        val CORR_2026: Map<Pair<Int, Int>, Double> = mapOf(
+            (3 to 0) to -7.952419, (4 to 0) to -7.952419, (4 to 11) to -8.273778,
+            (5 to 11) to -3.567947, (7 to 12) to -4.175585,
+            (12 to 1) to -7.952419, (12 to 2) to -7.952419,
+            (13 to 1) to -7.947981, (13 to 2) to -7.818413,
+            (14 to 1) to -7.882839, (14 to 2) to -7.226248
+        )
+
+        val cellFormat = DecimalFormat("#.##")
+    }
+
+    private lateinit var globalState: GlobalTestStateSnapshot
+    private lateinit var tempBin: File
+    private lateinit var stockBin: File
+    private lateinit var tableDefs: List<TableDefinition>
+    private lateinit var rkwTables: List<RkwTableWithData>
+
+    @BeforeTest
+    fun setUp() {
+        globalState = GlobalTestStateSnapshot.capture()
+    }
+
+    @AfterTest
+    fun tearDown() {
+        BinParser.stopCollectorsForTesting()
+        globalState.restore()
+        if (::tempBin.isInitialized) tempBin.delete()
+    }
+
+    /** Wire the app exactly like Main.kt, against a temp copy of [binSource]. */
+    private fun wireApp(binSource: File) {
+        EcuPlatformPreference.platform = EcuPlatform.MED17
+        stockBin = binSource
+        tempBin = File.createTempFile("mxt-bug6-e2e-", ".bin")
+        binSource.copyTo(tempBin, overwrite = true)
+
+        XdfFilePreferences.setFile(PrivateTestData.file("example/med17/404E/404E_normal.xdf"))
+        BinFilePreferences.setFile(tempBin)
+        XdfParser.init()
+        BinParser.init()
+        runBlocking {
+            withTimeout(120_000) {
+                tableDefs = XdfParser.tableDefinitions.first { it.isNotEmpty() }
+                BinParser.mapList.first { it.isNotEmpty() }
+            }
+        }
+        rkwTables = FuelTrimBulkApply.enumerateRkwTables(BinParser.mapList.value)
+        assertTrue(rkwTables.size > 1, "404E must expose multiple rk_w tables")
+
+        val stream = ProfileManager::class.java.getResourceAsStream(
+            "/profiles/MED17_162_RS3_TTRS_2_5T.mxtprofile.json"
+        ) ?: error("MED17 profile not found on classpath")
+        val profile = Json { ignoreUnknownKeys = true }.decodeFromString(
+            ConfigurationProfile.serializer(), stream.bufferedReader().readText()
+        )
+        ProfileManager.applyProfile(profile)
+        FuelTrimPreferences.save(FuelTrimSettings())
+    }
+
+    private fun logFile(name: String): File = PrivateTestData.resource("logs/$name")
+
+    private fun nearestIndex(value: Double, bins: DoubleArray): Int {
+        var best = 0
+        for (i in bins.indices) if (abs(value - bins[i]) < abs(value - bins[best])) best = i
+        return best
+    }
+
+    private fun expectedCorrection(
+        corrections: Map<Pair<Int, Int>, Double>,
+        rpm: Double,
+        load: Double
+    ): Double = corrections[nearestIndex(rpm, RKW_RPM) to nearestIndex(load, RKW_LOAD)] ?: 0.0
+
+    /** Byte-level verification: every table in [tables] must equal its pre-apply
+     * values × (1 + oracle correction/100) within write quantization; all other
+     * rk_w tables must be unchanged; axis regions must be byte-identical. */
+    private fun verifyBinAgainstOracle(
+        corrections: Map<Pair<Int, Int>, Double>,
+        appliedTables: List<RkwTableWithData>,
+        untouchedTables: List<RkwTableWithData>
+    ) {
+        val defs = rkwTables.map { it.tableDefinition }
+        val after = BinParser.parseToList(FileInputStream(tempBin), defs)
+            .associateBy { it.first.tableName }
+
+        for (table in appliedTables) {
+            val readBack = after.getValue(table.metadata.tableName).second
+            for (r in table.map.zAxis.indices) {
+                val rpm = table.map.yAxis.getOrNull(r) ?: continue
+                for (c in table.map.zAxis[r].indices) {
+                    val load = table.map.xAxis.getOrNull(c) ?: continue
+                    val corr = expectedCorrection(corrections, rpm, load)
+                    val expected = table.map.zAxis[r][c] * (1.0 + corr / 100.0)
+                    assertEquals(
+                        expected, readBack.zAxis[r][c], 0.02,
+                        "${table.metadata.tableName} z[$r][$c] (corr $corr%)"
+                    )
+                }
+            }
+        }
+        for (table in untouchedTables) {
+            val readBack = after.getValue(table.metadata.tableName).second
+            for (r in table.map.zAxis.indices) {
+                for (c in table.map.zAxis[r].indices) {
+                    assertEquals(
+                        table.map.zAxis[r][c], readBack.zAxis[r][c], 0.0,
+                        "${table.metadata.tableName} z[$r][$c] must be untouched"
+                    )
+                }
+            }
+        }
+
+        // Axis regions byte-identical to the source BIN (z-only writes).
+        val before = stockBin.readBytes()
+        val afterBytes = tempBin.readBytes()
+        for (table in rkwTables) {
+            for (axis in listOfNotNull(table.tableDefinition.xAxis, table.tableDefinition.yAxis)) {
+                if (axis.address == 0) continue
+                for (i in axis.address until axis.address + axis.indexCount * (axis.sizeBits / 8)) {
+                    assertEquals(
+                        before[i], afterBytes[i],
+                        "${table.metadata.tableName}: axis byte 0x${i.toString(16)}"
+                    )
+                }
+            }
+        }
+    }
+
+    // ── E2E-1: product + filters + outliers, apply to all (red on master) ──
+
+    @Test
+    fun `E2E-1 2023 log - filters reported, outlier-kept idle cells corrected, apply to all rkw tables`() {
+        wireApp(PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin"))
+        runCoreApplyToAllFlow()
+    }
+
+    private fun runCoreApplyToAllFlow() {
+        val input = rkwTables.first {
+            it.metadata.tableName == "Rel fuel mass fac inj type corr HO1 Gasoline 0"
+        }.map
+
+        runComposeUiTest {
+            setContent { FuelTrimScreen(preloadedLogFiles = listOf(logFile("2023-05-19_21.08.33_log.csv"))) }
+
+            waitUntil(timeoutMillis = 120_000) {
+                onAllNodesWithTag("fuel-trim-status").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            // Per-filter breakdown: every contamination filter channel is absent
+            // from this log — that exact wording is the assertion.
+            onNodeWithTag("fuel-trim-filter-stats").performScrollTo()
+            assertTrue(
+                onAllNodesWithText("channel not logged — filter not applied", substring = true)
+                    .fetchSemanticsNodes().size >= 7,
+                "all contamination filters must report their channel as not logged"
+            )
+            // Missing-channel list: exactly the absent DS1 variables (rka_w IS
+            // logged in this log, so it must not be listed).
+            onNodeWithTag("fuel-trim-missing-channels").performScrollTo().assertTextEquals(
+                "Add to DS1 log config for full filtering: B_lr, B_sa, B_te, B_vl, B_lamkh, B_ukg, B_lamsmn"
+            )
+            // No ORA marks: rka_w is logged (all-zero).
+            assertTrue(
+                onAllNodesWithTag("fuel-trim-ora-marks").fetchSemanticsNodes().isEmpty(),
+                "no additive-adaptation marks when rka_w is logged"
+            )
+
+            // Output cells = stock × (1 + oracle corr/100). Cells (0,3) and (0,1)
+            // were REJECTED by the old σ rule (σ 9.8 / 6.0 > 5) — on master they
+            // show the stock value (the red carrier); (2,2) corrects either way.
+            onNodeWithText("Output: Corrected rk_w").performScrollTo()
+            for ((cell, corr) in listOf(
+                (0 to 3) to CORR_2023.getValue(0 to 3),
+                (0 to 1) to CORR_2023.getValue(0 to 1),
+                (2 to 2) to CORR_2023.getValue(2 to 2)
+            )) {
+                val (r, c) = cell
+                val expected = cellFormat.format(input.zAxis[r][c] * (1.0 + corr / 100.0))
+                onNodeWithTag("fuel-trim-output-cell-$r-$c").assertTextEquals(expected)
+            }
+
+            // Bulk apply: default selection is every rk_w table.
+            onNodeWithText("Show (", substring = true).performScrollTo().performClick()
+            onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
+                .assertTextEquals("Apply to Selected (${rkwTables.size})")
+            onNodeWithTag("fuel-trim-bulk-apply").performClick()
+            waitUntil(timeoutMillis = 300_000) {
+                onAllNodesWithTag("fuel-trim-bulk-status").fetchSemanticsNodes().any { node ->
+                    node.config.getOrNull(SemanticsProperties.Text)
+                        ?.any { it.text.startsWith("✓ Applied corrections to") } == true
+                }
+            }
+            onNodeWithTag("fuel-trim-bulk-status")
+                .assertTextEquals("✓ Applied corrections to ${rkwTables.size} table(s)")
+
+            // Bytes on disk: every rk_w table corrected per the oracle grid.
+            verifyBinAgainstOracle(CORR_2023, appliedTables = rkwTables, untouchedTables = emptyList())
+
+            // The app's own re-parse (BinParser.init()'s write-event collector)
+            // must refresh the Input table with the corrected value.
+            val correctedInput = cellFormat.format(
+                input.zAxis[0][3] * (1.0 + CORR_2023.getValue(0 to 3) / 100.0)
+            )
+            onNodeWithText("Input: Current rk_w", substring = true).performScrollTo()
+            waitUntil(timeoutMillis = 120_000) {
+                onAllNodesWithTag("fuel-trim-input-cell-0-3").fetchSemanticsNodes().any { node ->
+                    node.config.getOrNull(SemanticsProperties.Text)
+                        ?.any { it.text == correctedInput } == true
+                }
+            }
+        }
+    }
+
+    // ── E2E-2: active map switch only ────────────────────────────────
+
+    @Test
+    fun `E2E-2 2024 log - active map switch only writes exactly that switch's tables`() {
+        wireApp(PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin"))
+
+        runComposeUiTest {
+            setContent { FuelTrimScreen(preloadedLogFiles = listOf(logFile("2024-10-25_17.50.39_log.csv"))) }
+            waitUntil(timeoutMillis = 120_000) {
+                onAllNodesWithTag("fuel-trim-status").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            onNodeWithText("Show (", substring = true).performScrollTo().performClick()
+            onNodeWithTag("fuel-trim-select-mode-active-switch").performScrollTo().performClick()
+            // The log's mapswitch channel reads 2 — the UI names the source.
+            onNodeWithTag("fuel-trim-active-switch-source").performScrollTo()
+                .assertTextEquals("Active map switch: switch 2 (from log)")
+
+            val switch2 = rkwTables.filter { it.metadata.mapSwitchIndex == 2 }
+            val others = rkwTables.filter { it.metadata.mapSwitchIndex != 2 }
+            assertTrue(switch2.isNotEmpty(), "404E must have switch-2 rk_w tables")
+            assertTrue(others.isNotEmpty())
+
+            onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
+                .assertTextEquals("Apply to Selected (${switch2.size})")
+            onNodeWithTag("fuel-trim-bulk-apply").performClick()
+            waitUntil(timeoutMillis = 300_000) {
+                onAllNodesWithTag("fuel-trim-bulk-status").fetchSemanticsNodes().any { node ->
+                    node.config.getOrNull(SemanticsProperties.Text)
+                        ?.any { it.text.startsWith("✓ Applied corrections to") } == true
+                }
+            }
+            onNodeWithTag("fuel-trim-bulk-status")
+                .assertTextEquals("✓ Applied corrections to ${switch2.size} table(s)")
+        }
+
+        // On disk: exactly the mapSwitchIndex == 2 tables changed; every other
+        // rk_w table byte-identical (delta 0.0 on re-decoded values).
+        val defs = rkwTables.map { it.tableDefinition }
+        val after = BinParser.parseToList(FileInputStream(tempBin), defs)
+            .associateBy { it.first.tableName }
+        var changedSwitch2 = 0
+        for (table in rkwTables) {
+            val readBack = after.getValue(table.metadata.tableName).second
+            var changed = false
+            for (r in table.map.zAxis.indices) for (c in table.map.zAxis[r].indices) {
+                if (abs(table.map.zAxis[r][c] - readBack.zAxis[r][c]) > 1e-12) changed = true
+            }
+            if (table.metadata.mapSwitchIndex == 2) {
+                if (changed) changedSwitch2++
+            } else {
+                assertTrue(!changed, "${table.metadata.tableName} (switch ${table.metadata.mapSwitchIndex}) must be untouched")
+            }
+        }
+        assertTrue(changedSwitch2 > 0, "switch-2 tables must actually change")
+    }
+
+    // ── E2E-3: longft1_w fallback (no rka, no double count, no marks) ─
+
+    @Test
+    fun `E2E-3 2026 longft1-only log - frm times longft1 corrections, no ORA marks, missing channels listed`() {
+        wireApp(PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin"))
+        val input = rkwTables.first {
+            it.metadata.tableName == "Rel fuel mass fac inj type corr HO1 Gasoline 0"
+        }.map
+
+        runComposeUiTest {
+            setContent { FuelTrimScreen(preloadedLogFiles = listOf(logFile("2026-03-22_18.13.11_log.csv"))) }
+            waitUntil(timeoutMillis = 120_000) {
+                onAllNodesWithTag("fuel-trim-status").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            // Corrections = frm·longft1 − 1 from the oracle; no rka applied.
+            onNodeWithText("Output: Corrected rk_w").performScrollTo()
+            for ((cell, corr) in listOf(
+                (3 to 0) to CORR_2026.getValue(3 to 0),
+                (12 to 1) to CORR_2026.getValue(12 to 1)
+            )) {
+                val (r, c) = cell
+                val expected = cellFormat.format(input.zAxis[r][c] * (1.0 + corr / 100.0))
+                onNodeWithTag("fuel-trim-output-cell-$r-$c").performScrollTo().assertTextEquals(expected)
+            }
+
+            // longft1_w already contains rka ⇒ no ORA marks, even without rka_w.
+            assertTrue(onAllNodesWithTag("fuel-trim-ora-marks").fetchSemanticsNodes().isEmpty())
+            // The missing-channel list is still shown and now includes rka_w.
+            onNodeWithTag("fuel-trim-missing-channels").performScrollTo().assertTextEquals(
+                "Add to DS1 log config for full filtering: B_lr, B_sa, B_te, B_vl, B_lamkh, B_ukg, B_lamsmn, rka_w"
+            )
+        }
+    }
+
+    // ── E2E-4: tuned 404E BIN from the hash-checked private corpus ────
+
+    @Test
+    fun `E2E-4 tuned 404E Stage 1 BIN - apply to all through the same flow`() {
+        wireApp(resolveTunedStage1Bin())
+        runCoreApplyToAllFlow()
+    }
+
+    /**
+     * Resolves the tuned Stage 1 404E BIN through the same hash-checked path as
+     * internalFixtureTest: system property `mxt.internal.fixtures` when set,
+     * else the MXT_INTERNAL_FIXTURES environment variable. Aborts loudly
+     * (honoring requirePrivateTestData) when the corpus is unavailable.
+     */
+    private fun resolveTunedStage1Bin(): File {
+        val rootPath = System.getProperty("mxt.internal.fixtures")
+            ?.takeIf { it.isNotBlank() }
+            ?: System.getenv("MXT_INTERNAL_FIXTURES")?.takeIf { it.isNotBlank() }
+            ?: PrivateTestData.missing("MED17 OTS corpus root (mxt.internal.fixtures / MXT_INTERNAL_FIXTURES)")
+        val root = File(rootPath)
+        val manifest = File(root, "mxt-fixtures/med17-corpus-v1.json")
+        if (!manifest.isFile) PrivateTestData.missing("mxt-fixtures/med17-corpus-v1.json under $rootPath")
+
+        val json = Json.parseToJsonElement(manifest.readText()).jsonObject
+        assertEquals(1, json.getValue("schemaVersion").jsonPrimitive.content.toInt())
+        val entry = json.getValue("tunedBinaries").jsonArray
+            .map { it.jsonObject }
+            .firstOrNull { item ->
+                item.getValue("path").jsonPrimitive.content ==
+                    "med17/OTS tunes/404E/MED17_1_62_OTS Stage 1 91 93 100 104 octane.bin"
+            } ?: error("Stage 1 404E BIN missing from the corpus manifest")
+        assertEquals("404E", entry.getValue("xdfVariant").jsonPrimitive.content)
+
+        val file = File(root, entry.getValue("path").jsonPrimitive.content)
+        if (!file.isFile) PrivateTestData.missing(entry.getValue("path").jsonPrimitive.content)
+        val expectedSha = entry.getValue("sha256").jsonPrimitive.content
+        assertEquals(expectedSha, sha256(file), "tuned BIN hash must match the reviewed manifest")
+        return file
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { stream ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                val count = stream.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+}

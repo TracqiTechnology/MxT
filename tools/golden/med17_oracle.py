@@ -968,7 +968,17 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--logs", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    # Bug #6: optional fuel-trim axis overrides for deriving E2E expectations on
+    # the real rk_w map axes. NEVER pass these when regenerating the golden.
+    parser.add_argument("--fuel-rpm-axis", type=str, default=None,
+                        help="comma-separated RPM axis override for the fuel-trim oracle")
+    parser.add_argument("--fuel-load-axis", type=str, default=None,
+                        help="comma-separated load axis override for the fuel-trim oracle")
     args = parser.parse_args()
+    if args.fuel_rpm_axis:
+        FUEL_RPM[:] = [float(v) for v in args.fuel_rpm_axis.split(",")]
+    if args.fuel_load_axis:
+        FUEL_LOAD[:] = [float(v) for v in args.fuel_load_axis.split(",")]
     paths = sorted(args.logs.glob("*.csv"))
     if not paths:
         raise SystemExit(f"No CSV files found under {args.logs}")
