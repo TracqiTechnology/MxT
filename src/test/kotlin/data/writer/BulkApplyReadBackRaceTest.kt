@@ -86,6 +86,7 @@ class BulkApplyReadBackRaceTest {
 
     @AfterTest
     fun tearDown() {
+        BinParser.stopCollectorsForTesting()
         globalState.restore()
         tmpBin.delete()
     }
