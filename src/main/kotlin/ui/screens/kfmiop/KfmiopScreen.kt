@@ -613,7 +613,8 @@ private fun ConfigurationCard(
                     onMapPressureChange = onDesiredMaxMapPressureChange,
                     onBoostPressureChange = onDesiredMaxBoostPressureChange,
                     modifier = Modifier.weight(1f),
-                    testTagPrefix = "kfmiop-target"
+                    mapFieldTestTag = "kfmiop-target-map",
+                    boostFieldTestTag = "kfmiop-target-boost"
                 )
             }
 
@@ -734,7 +735,8 @@ private fun PressureColumn(
     onMapPressureChange: (String) -> Unit,
     onBoostPressureChange: (String) -> Unit,
     modifier: Modifier = Modifier,
-    testTagPrefix: String? = null
+    mapFieldTestTag: String? = null,
+    boostFieldTestTag: String? = null
 ) {
     Column(
         modifier = modifier,
@@ -758,7 +760,7 @@ private fun PressureColumn(
                 readOnly = !editable,
                 textStyle = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.width(130.dp).height(56.dp)
-                    .let { m -> testTagPrefix?.let { m.testTag("$it-max-map-pressure") } ?: m }
+                    .let { m -> mapFieldTestTag?.let { m.testTag(it) } ?: m }
             )
         }
         Row(
@@ -774,7 +776,7 @@ private fun PressureColumn(
                 readOnly = !editable,
                 textStyle = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.width(130.dp).height(56.dp)
-                    .let { m -> testTagPrefix?.let { m.testTag("$it-max-boost-pressure") } ?: m }
+                    .let { m -> boostFieldTestTag?.let { m.testTag(it) } ?: m }
             )
         }
     }
@@ -1034,7 +1036,7 @@ private fun WriteToBinarySection(
                 Button(
                     onClick = onWriteClick,
                     enabled = canWrite,
-                    modifier = Modifier.testTag("kfmiop-write")
+                    modifier = Modifier.testTag("kfmiop-write-button")
                 ) {
                     Text(writeButtonText)
                 }

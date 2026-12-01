@@ -143,8 +143,8 @@ class Me7SharedAxisReplayTest : Me7ReplayTestBase() {
     /** Drives the KFMIOP screen: type pressures, optionally verify the shown axis, write. */
     private fun driveKfmiopScreen(write: Boolean, verifyDisplayedAxis: Boolean = false) = runComposeUiTest {
         setContent { KfmiopScreen() }
-        onNodeWithTag("kfmiop-target-max-map-pressure").performTextReplacement(MAX_MAP_PRESSURE)
-        onNodeWithTag("kfmiop-target-max-boost-pressure").performTextReplacement(MAX_BOOST_PRESSURE)
+        onNodeWithTag("kfmiop-target-map").performTextReplacement(MAX_MAP_PRESSURE)
+        onNodeWithTag("kfmiop-target-boost").performTextReplacement(MAX_BOOST_PRESSURE)
         waitForIdle()
         if (verifyDisplayedAxis) {
             for (i in listOf(0, 1, 5, 10)) {
@@ -152,7 +152,7 @@ class Me7SharedAxisReplayTest : Me7ReplayTestBase() {
             }
         }
         if (write) {
-            onNodeWithTag("kfmiop-write").performClick()
+            onNodeWithTag("kfmiop-write-button").performClick()
             waitForIdle()
             onNodeWithTag("kfmiop-write-confirm").performClick()
             waitForIdle()
