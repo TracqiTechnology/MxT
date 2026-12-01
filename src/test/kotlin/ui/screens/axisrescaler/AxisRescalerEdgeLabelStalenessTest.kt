@@ -1,8 +1,8 @@
 package ui.screens.axisrescaler
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.test.*
 import androidx.compose.ui.text.AnnotatedString
@@ -22,10 +22,9 @@ class AxisRescalerEdgeLabelStalenessTest {
     fun togglingSwitchWithoutRescaleDoesNotRelabelClampedResult() = runSkikoComposeUiTest(
         size = Size(1600f, 3000f)
     ) {
-        lateinit var clipboard: ClipboardManager
+        val clipboard = InMemoryClipboard()
         setContent {
-            clipboard = LocalClipboardManager.current
-            AxisRescalerScreen()
+            CompositionLocalProvider(LocalClipboardManager provides clipboard) { AxisRescalerScreen() }
         }
 
         // 3×3 source map, X=[10,20,30], Y=[1000,2000,3000].

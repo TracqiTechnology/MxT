@@ -1,8 +1,10 @@
 package ui.screens.axisrescaler
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.test.*
 import androidx.compose.ui.text.AnnotatedString
 import data.parser.bin.BinParser
@@ -152,10 +154,9 @@ class AxisRescalerBug20E2ETest {
     @Test
     @RequiresPrivateTestData
     fun med17DefaultClampShowsEdgeValuesAndHonestLabels() = runSkikoComposeUiTest(size = Size(1600f, 6000f)) {
-        lateinit var clipboard: ClipboardManager
+        val clipboard = InMemoryClipboard()
         setContent {
-            clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-            AxisRescalerScreen()
+            CompositionLocalProvider(LocalClipboardManager provides clipboard) { AxisRescalerScreen() }
         }
         val map = med17Map
         assertEquals(20, map.yAxis.size, "404E MAIN ignition map rows (rpm)")
@@ -223,10 +224,9 @@ class AxisRescalerBug20E2ETest {
     @Test
     @RequiresPrivateTestData
     fun med17ExtrapolateSwitchProducesBoundedLinearExtrapolation() = runSkikoComposeUiTest(size = Size(1600f, 6000f)) {
-        lateinit var clipboard: ClipboardManager
+        val clipboard = InMemoryClipboard()
         setContent {
-            clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-            AxisRescalerScreen()
+            CompositionLocalProvider(LocalClipboardManager provides clipboard) { AxisRescalerScreen() }
         }
         val map = med17Map
         val targetX = map.xAxis.copyOf().also { it[15] = 475.0 }
@@ -274,10 +274,9 @@ class AxisRescalerBug20E2ETest {
      */
     @Test
     fun me7KfzwClampThenBoundedExtrapolation() = runSkikoComposeUiTest(size = Size(1600f, 6000f)) {
-        lateinit var clipboard: ClipboardManager
+        val clipboard = InMemoryClipboard()
         setContent {
-            clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-            AxisRescalerScreen()
+            CompositionLocalProvider(LocalClipboardManager provides clipboard) { AxisRescalerScreen() }
         }
         val map = me7Map
         assertEquals(16, map.yAxis.size, "551M KFZW rows (rpm)")
@@ -318,10 +317,9 @@ class AxisRescalerBug20E2ETest {
      */
     @Test
     fun me7AppendedBreakpointKeepingEdgeHasNoDroppedEdgeWarning() = runSkikoComposeUiTest(size = Size(1600f, 6000f)) {
-        lateinit var clipboard: ClipboardManager
+        val clipboard = InMemoryClipboard()
         setContent {
-            clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-            AxisRescalerScreen()
+            CompositionLocalProvider(LocalClipboardManager provides clipboard) { AxisRescalerScreen() }
         }
         val map = me7Map
         val targetX = map.xAxis.copyOf() + 300.0
