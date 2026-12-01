@@ -46,6 +46,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import support.GlobalTestStateSnapshot
 import support.PrivateTestData
@@ -123,6 +124,9 @@ class FuelTrimScreenReplayE2ETest {
         )
 
         val cellFormat = DecimalFormat("#.##")
+
+        // rk_w z conversion in 404E_normal.xdf: value = raw × 0.000030517578125 (2^-15).
+        const val RKW_LSB = 0.000030517578125
     }
 
     private lateinit var globalState: GlobalTestStateSnapshot
@@ -269,6 +273,35 @@ class FuelTrimScreenReplayE2ETest {
                 onAllNodesWithTag("fuel-trim-status").fetchSemanticsNodes().isNotEmpty()
             }
 
+            // Bug #6: the shown corrections come FIRST and use only tags and texts
+            // that exist on master (fuel-trim-status, "Output: Corrected rk_w",
+            // fuel-trim-output-cell-r-c), so without the fix the first failure is
+            // the wrong value, not a missing new control.
+            // Output cells = input × (1 + oracle corr/100). Cells (0,3) and (0,1)
+            // were REJECTED by the old σ rule (σ 9.8 / 6.0 > 5): master shows the
+            // uncorrected input there — "0.99" / "1.04" for HO1 Gasoline 0 of the
+            // stock BIN (same values in the Stage 1 BIN) instead of "1.2" / "1.12"
+            // (the red carrier). (2,2) corrects either way.
+            onNodeWithText("Output: Corrected rk_w").performScrollTo()
+            for ((cell, corr) in listOf(
+                (0 to 3) to CORR_2023.getValue(0 to 3),
+                (0 to 1) to CORR_2023.getValue(0 to 1),
+                (2 to 2) to CORR_2023.getValue(2 to 2)
+            )) {
+                val (r, c) = cell
+                val expected = cellFormat.format(input.zAxis[r][c] * (1.0 + corr / 100.0))
+                onNodeWithTag("fuel-trim-output-cell-$r-$c").assertTextEquals(expected)
+            }
+            for ((r, c) in listOf(0 to 3, 0 to 1)) {
+                // The carrier cells must be visibly corrected (a rejected cell
+                // shows the input value).
+                assertNotEquals(
+                    cellFormat.format(input.zAxis[r][c]),
+                    cellFormat.format(input.zAxis[r][c] * (1.0 + CORR_2023.getValue(r to c) / 100.0)),
+                    "cell ($r,$c) must differ from its uncorrected display"
+                )
+            }
+
             // Per-filter breakdown: every contamination filter channel is absent
             // from this log — that exact wording is the assertion.
             onNodeWithTag("fuel-trim-filter-stats").performScrollTo()
@@ -287,20 +320,6 @@ class FuelTrimScreenReplayE2ETest {
                 onAllNodesWithTag("fuel-trim-ora-marks").fetchSemanticsNodes().isEmpty(),
                 "no additive-adaptation marks when rka_w is logged"
             )
-
-            // Output cells = stock × (1 + oracle corr/100). Cells (0,3) and (0,1)
-            // were REJECTED by the old σ rule (σ 9.8 / 6.0 > 5) — on master they
-            // show the stock value (the red carrier); (2,2) corrects either way.
-            onNodeWithText("Output: Corrected rk_w").performScrollTo()
-            for ((cell, corr) in listOf(
-                (0 to 3) to CORR_2023.getValue(0 to 3),
-                (0 to 1) to CORR_2023.getValue(0 to 1),
-                (2 to 2) to CORR_2023.getValue(2 to 2)
-            )) {
-                val (r, c) = cell
-                val expected = cellFormat.format(input.zAxis[r][c] * (1.0 + corr / 100.0))
-                onNodeWithTag("fuel-trim-output-cell-$r-$c").assertTextEquals(expected)
-            }
 
             // Bulk apply: default selection is every rk_w table.
             onNodeWithText("Show (", substring = true).performScrollTo().performClick()
@@ -394,9 +413,16 @@ class FuelTrimScreenReplayE2ETest {
     @Test
     fun `E2E-3 2026 longft1-only log - frm times longft1 corrections, missing channels listed`() {
         wireApp(PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin"))
-        val input = rkwTables.first {
+        val rkw = rkwTables.first {
             it.metadata.tableName == "Rel fuel mass fac inj type corr HO1 Gasoline 0"
-        }.map
+        }
+        val input = rkw.map
+        // Stock raw words (input data from the BIN; the XDF conversion is
+        // value = raw × 2^-15, 16-bit unsigned, little-endian).
+        assertEquals(31857, rawWord(tempBin.readBytes(), rkw.tableDefinition, 7, 12), "stock raw (7,12)")
+        assertEquals(31154, rawWord(tempBin.readBytes(), rkw.tableDefinition, 14, 2), "stock raw (14,2)")
+        assertEquals(31857 * RKW_LSB, input.zAxis[7][12], 0.0, "decoded stock (7,12)")
+        assertEquals(31154 * RKW_LSB, input.zAxis[14][2], 0.0, "decoded stock (14,2)")
 
         runComposeUiTest {
             setContent { FuelTrimScreen(preloadedLogFiles = listOf(logFile("2026-03-22_18.13.11_log.csv"))) }
@@ -405,6 +431,9 @@ class FuelTrimScreenReplayE2ETest {
             }
 
             // Corrections = frm·longft1 − 1 from the oracle; no rka applied.
+            // On this log no shown cell tells the product from master's sum at
+            // "#.##" (largest gap: (5,11) 0.9798 vs 0.9826, both "0.98"), so the
+            // written bytes below carry the bug (review ruling R3 (ii)).
             onNodeWithText("Output: Corrected rk_w").performScrollTo()
             for ((cell, corr) in listOf(
                 (3 to 0) to CORR_2026.getValue(3 to 0),
@@ -414,6 +443,25 @@ class FuelTrimScreenReplayE2ETest {
                 val expected = cellFormat.format(input.zAxis[r][c] * (1.0 + corr / 100.0))
                 onNodeWithTag("fuel-trim-output-cell-$r-$c").performScrollTo().assertTextEquals(expected)
             }
+
+            // Write through the screen's own "Write rk_w" (tag and dialog exist on
+            // master too) and read the bytes back. In (7,12) and (14,2) the product
+            // and the sum of frm_w and longft1_w encode to different raw words
+            // (BinWriter truncates a fractional raw value, BinWriter.kt:376-401):
+            //   (7,12) product −4.175585 %: 31857 × 0.95824415 = 30526.78 → 30526
+            //          sum     −4.063828 %: 31857 × 0.95936172 = 30562.38 → 30562
+            //   (14,2) product −7.226248 %: 31154 × 0.92773752 = 28902.73 → 28902
+            //          sum     −7.190407 %: 31154 × 0.92809593 = 28913.90 → 28913
+            // (sum = the oracle's rules with (frm−1)+(longft1−1); master's own
+            // rules give the same two sums in these cells.)
+            onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
+            onNodeWithText("Yes").performClick()
+            waitUntil(timeoutMillis = 60_000) {
+                rawWord(tempBin.readBytes(), rkw.tableDefinition, 7, 12) != 31857
+            }
+            val written = tempBin.readBytes()
+            assertEquals(30526, rawWord(written, rkw.tableDefinition, 7, 12), "written raw (7,12): frm × longft1")
+            assertEquals(28902, rawWord(written, rkw.tableDefinition, 14, 2), "written raw (14,2): frm × longft1")
 
             // No ORA-mark assertion here: this log never reaches the ORA range
             // (lowest logged nmot_w 1537.5 rpm > ORA_MAX_RPM 1200), so it could
@@ -589,6 +637,17 @@ class FuelTrimScreenReplayE2ETest {
         Rect(positionInRoot, Size(size.width.toFloat(), size.height.toFloat()))
 
     private fun List<RkwTableWithData>.names(): Set<String> = map { it.metadata.tableName }.toSet()
+
+    /** Raw 16-bit z word of cell (r, c) of a packed table, as stored in [bin]. */
+    private fun rawWord(bin: ByteArray, def: TableDefinition, r: Int, c: Int): Int {
+        val z = def.zAxis
+        assertEquals(16, z.sizeBits, "${def.tableName}: 16-bit z words expected")
+        assertTrue(!z.isColumnMajor, "${def.tableName}: row-major z expected")
+        val at = zRegion(def).first + 2 * (r * max(z.columnCount, 1) + c)
+        val lo = bin[at].toInt() and 0xFF
+        val hi = bin[at + 1].toInt() and 0xFF
+        return if (z.lsbFirst) (hi shl 8) or lo else (lo shl 8) or hi
+    }
 
     /** Byte range of a table's packed z data in the BIN. */
     private fun zRegion(def: TableDefinition): IntRange {
