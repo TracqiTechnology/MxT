@@ -37,6 +37,7 @@ import org.junit.jupiter.api.Tag
 import replay.ReplayHarness
 import replay.ReplaySession
 import java.io.File
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.text.DecimalFormat
 import kotlin.math.abs
@@ -129,6 +130,7 @@ class FuelTrimScreenReplayE2ETest {
     private lateinit var tempBin: File
     private lateinit var stockBin: File
     private lateinit var rkwTables: List<RkwTableWithData>
+    private val tempDirs = mutableListOf<File>()
 
     @BeforeTest
     fun setUp() {
@@ -140,6 +142,7 @@ class FuelTrimScreenReplayE2ETest {
         try {
             if (::session.isInitialized) session.close()
         } finally {
+            tempDirs.forEach { it.deleteRecursively() }
             globalState.restore()
         }
     }
@@ -495,6 +498,90 @@ class FuelTrimScreenReplayE2ETest {
                 "${table.metadata.tableName} (switch 2) must be byte-identical to the input BIN"
             )
         }
+    }
+
+    // ── E2E-6: active map switch only, nothing to target, table list changes ──
+
+    /**
+     * Bug #6 review: with "Active map switch only" on and nothing to target (the
+     * log has no `mapswitch` channel and no index is typed) the selection is
+     * empty. When the app re-parses the BIN after a write and publishes a new
+     * rk_w table list, the selection must stay empty — ticking every rk_w table
+     * would make "Apply to Selected" write every map switch.
+     *
+     * DERIVED input: a temp copy of Balazs's real 2025-01-21_16.24.32 log with
+     * its `mapswitch` column removed (header and every row); every other column
+     * is his data unchanged. The table list changes through the screen's own
+     * "Write rk_w" (the corrected HO1 Gasoline 0 table; this log corrects 16
+     * cells per the oracle), followed by the app's own re-parse.
+     */
+    @Test
+    fun `E2E-6 DERIVED 2025-01-21 log without mapswitch - active map switch only stays empty after the app re-parses a written rk_w table`() {
+        wireApp(PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin"))
+        val inputBin = tempBin.readBytes()
+        val writtenName = "Rel fuel mass fac inj type corr HO1 Gasoline 0"
+        val inputZ = rkwTables.first { it.metadata.tableName == writtenName }.map.zAxis
+        val log = withoutMapSwitchColumn(logFile("2025-01-21_16.24.32_log(1).csv"))
+
+        runComposeUiTest {
+            setContent { FuelTrimScreen(preloadedLogFiles = listOf(log)) }
+            waitUntil(timeoutMillis = 120_000) {
+                onAllNodesWithTag("fuel-trim-status").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            onNodeWithText("Show (", substring = true).performScrollTo().performClick()
+            onNodeWithTag("fuel-trim-select-mode-active-switch").performScrollTo().performClick()
+            waitForIdle()
+            assertTrue(
+                onAllNodesWithTag("fuel-trim-active-switch-source").fetchSemanticsNodes().isEmpty(),
+                "the DERIVED log has no mapswitch channel"
+            )
+            assertEquals(emptySet(), tickedTables(), "no switch detected, no index typed")
+            onNodeWithTag("fuel-trim-bulk-apply").performScrollTo().assertTextEquals("Apply to Selected (0)")
+
+            // The screen's own "Write rk_w"; the app re-parses the BIN and
+            // publishes a new rk_w table list.
+            onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
+            onNodeWithText("Yes").performClick()
+            waitUntil(timeoutMillis = 60_000) {
+                val reparsed = BinParser.mapList.value.firstOrNull { it.first.tableName == writtenName }?.second
+                reparsed != null && !reparsed.zAxis.contentDeepEquals(inputZ)
+            }
+            waitForIdle()
+
+            assertEquals(emptySet(), tickedTables(), "selection after the table list changed")
+            onNodeWithTag("fuel-trim-bulk-apply").performScrollTo().assertTextEquals("Apply to Selected (0)")
+            onNodeWithTag("fuel-trim-bulk-apply").performClick()
+            waitForIdle()
+        }
+
+        // Only "Write rk_w" wrote: every other rk_w table is byte-identical.
+        val written = tempBin.readBytes()
+        for (table in rkwTables.filter { it.metadata.tableName != writtenName }) {
+            val region = zRegion(table.tableDefinition)
+            assertTrue(
+                inputBin.copyOfRange(region.first, region.last + 1)
+                    .contentEquals(written.copyOfRange(region.first, region.last + 1)),
+                "${table.metadata.tableName} (switch ${table.metadata.mapSwitchIndex}) must not be written"
+            )
+        }
+    }
+
+    /** DERIVED temp copy of a real log with the `mapswitch` column removed (header and every row). */
+    private fun withoutMapSwitchColumn(source: File): File {
+        val lines = source.readLines()
+        val headerIndex = lines.indexOfFirst { it.contains("(mapswitch)") }
+        assertTrue(headerIndex >= 0, "${source.name} must carry a mapswitch column")
+        val column = lines[headerIndex].split(',').indexOfFirst { it.contains("(mapswitch)") }
+        val out = lines.mapIndexed { i, line ->
+            if (i < headerIndex) line else {
+                val cells = line.split(',')
+                if (cells.size > column) (cells.take(column) + cells.drop(column + 1)).joinToString(",") else line
+            }
+        }
+        assertTrue(out.none { it.contains("(mapswitch)") }, "the DERIVED copy must not carry mapswitch")
+        val dir = Files.createTempDirectory("bug6-derived-log").toFile().also { tempDirs += it }
+        return File(dir, source.name).apply { writeText(out.joinToString("\n") + "\n") }
     }
 
     /** Bounds in the root before clipping (rows scrolled out of view keep their place). */
