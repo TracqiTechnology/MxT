@@ -130,10 +130,27 @@ object BinWriter {
 
     private data class Storage(val owner: String, val label: String, val address: Int, val byteSize: Int)
 
-    private fun storagesOf(def: TableDefinition): List<Storage> {
+    private fun axisBytes(axis: AxisDefinition): Int =
+        axis.indexCount * ((axis.sizeBits + axis.minorStrideBits) / 8)
+
+    /**
+     * Byte size of every breakpoint axis the parsed tables read, by storage
+     * address. A table whose z-data sits at one of these addresses is an
+     * axis-definition view of that axis.
+     */
+    private fun axisBytesByAddress(definitions: List<TableDefinition>): Map<Int, Int> {
+        val sizes = HashMap<Int, Int>()
+        for (def in definitions) {
+            for (axis in listOfNotNull(def.xAxis, def.yAxis)) {
+                if (axis.address == INVALID_ADDRESS || axis.indexCount <= 0) continue
+                sizes.merge(axis.address, axisBytes(axis), ::maxOf)
+            }
+        }
+        return sizes
+    }
+
+    private fun storagesOf(def: TableDefinition, axisBytesByAddress: Map<Int, Int>): List<Storage> {
         val storages = mutableListOf<Storage>()
-        fun axisBytes(axis: AxisDefinition): Int =
-            axis.indexCount * ((axis.sizeBits + axis.minorStrideBits) / 8)
         def.xAxis?.takeIf { it.address != INVALID_ADDRESS && it.indexCount > 0 }?.let {
             storages += Storage(def.tableName, "x-axis", it.address, axisBytes(it))
         }
@@ -141,10 +158,19 @@ object BinWriter {
             storages += Storage(def.tableName, "y-axis", it.address, axisBytes(it))
         }
         def.zAxis.takeIf { it.address != INVALID_ADDRESS }?.let { z ->
-            val rows = maxOf(z.rowCount, 1)
-            val cols = maxOf(z.columnCount, 1)
-            val rowBytes = if (z.majorStrideBits > 0) z.majorStrideBits / 8 else cols * (z.sizeBits / 8)
-            storages += Storage(def.tableName, "z-data", z.address, rows * rowBytes)
+            val viewOfAxisBytes = axisBytesByAddress[z.address]
+            if (viewOfAxisBytes != null) {
+                // Axis-definition view: its z-data IS an axis other tables
+                // read. TunerPro declares such views N x N (e.g. the 404E lde
+                // views at raw 0x9CEBB4: 6 x 6 = 36 bytes for a 6-point 8-bit
+                // axis), so size it by the axis it shows, not its rows x cols.
+                storages += Storage(def.tableName, "axis view", z.address, viewOfAxisBytes)
+            } else {
+                val rows = maxOf(z.rowCount, 1)
+                val cols = maxOf(z.columnCount, 1)
+                val rowBytes = if (z.majorStrideBits > 0) z.majorStrideBits / 8 else cols * (z.sizeBits / 8)
+                storages += Storage(def.tableName, "z-data", z.address, rows * rowBytes)
+            }
         }
         return storages
     }
@@ -167,6 +193,7 @@ object BinWriter {
         if (knownDefinitions.isEmpty()) return
         val knownNames = knownDefinitions.map { it.tableName }.toSet()
         val batchNames = writes.map { it.first.tableName }.toSet()
+        val axisSizes = axisBytesByAddress(knownDefinitions)
         for (region in regions) {
             // Z-only writes are exempt by rule; the hazard is axis regions.
             if (region.axis.id == "z") continue
@@ -182,15 +209,16 @@ object BinWriter {
             if (changed.none { it }) continue
             for (def in knownDefinitions) {
                 if (def.tableName == region.tableDefinition.tableName) continue
-                for (storage in storagesOf(def)) {
+                for (storage in storagesOf(def, axisSizes)) {
                     if (storage.byteSize <= 0) continue
                     // Exact alias: same address and same size — allowed.
                     if (storage.address == start && storage.byteSize == region.bytes.size) continue
-                    // Axis-definition view: a table whose z-data IS this axis's
-                    // storage (same start). TunerPro views often declare bogus
-                    // z dimensions, so size is not comparable; the view is the
-                    // axis, not an overlapping map.
-                    if (storage.label == "z-data" && storage.address == start) continue
+                    // Axis-definition view anchored at this axis: the view is
+                    // the axis itself (its size is the largest axis read
+                    // there, which may exceed this one); real conflicts with
+                    // other axes at this address are caught by their own
+                    // axis storages.
+                    if (storage.label == "axis view" && storage.address == start) continue
                     val lo = max(storage.address, start)
                     val hi = minOf(storage.address + storage.byteSize, end.toInt())
                     if (lo >= hi) continue

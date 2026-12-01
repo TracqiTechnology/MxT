@@ -31,6 +31,59 @@ internal fun sharedAxisSiblingPairs(
     }
 
 /**
+ * Shared-axis impacts of a multi-table batch (e.g. the KFZW switch maps): for
+ * each changed shared storage, the sharers NOT already in the batch, merged
+ * across the batch's tables so a storage several written tables sit on is
+ * listed once.
+ */
+internal fun batchSharedAxisImpacts(
+    tableDefinitions: List<TableDefinition>,
+    writes: List<Pair<TableDefinition, Map3d>>,
+    mapList: List<Pair<TableDefinition, Map3d>> = BinParser.mapList.value
+): List<SharedAxisQuery.SharedAxisImpact> {
+    val inBatch = writes.map { it.first.tableName }.toSet()
+    val merged = LinkedHashMap<Int, Pair<String, LinkedHashSet<String>>>()
+    for ((def, map) in writes) {
+        val current = mapList.find { it.first == def }?.second
+        for (impact in SharedAxisQuery.affectedTables(tableDefinitions, def, map, current)) {
+            val outside = impact.affectedTables.filterNot { it in inBatch }
+            if (outside.isEmpty()) continue
+            merged.getOrPut(impact.address) { impact.axisLabel to LinkedHashSet() }.second += outside
+        }
+    }
+    return merged.map { (address, entry) ->
+        SharedAxisQuery.SharedAxisImpact(entry.first, address, entry.second.toList())
+    }
+}
+
+/**
+ * The batch Confirm submits for a multi-table write: [writes] plus every
+ * listed sibling at its current Z, built through the single
+ * [data.writer.SharedAxisBatch.build] seam with the batch table that owns
+ * each changed storage as the primary.
+ */
+internal fun batchWithSharedAxisSiblings(
+    writes: List<Pair<TableDefinition, Map3d>>,
+    impacts: List<SharedAxisQuery.SharedAxisImpact>,
+    mapList: List<Pair<TableDefinition, Map3d>> = BinParser.mapList.value
+): List<Pair<TableDefinition, Map3d>> {
+    if (impacts.isEmpty()) return writes
+    val result = writes.toMutableList()
+    val names = writes.mapTo(HashSet()) { it.first.tableName }
+    for (impact in impacts) {
+        val owner = writes.firstOrNull { (def, _) ->
+            def.xAxis?.address == impact.address || def.yAxis?.address == impact.address
+        } ?: continue
+        val siblings = sharedAxisSiblingPairs(listOf(impact), mapList)
+            .filter { it.first.tableName !in names }
+        data.writer.SharedAxisBatch.build(owner, siblings).drop(1).forEach { entry ->
+            if (names.add(entry.first.tableName)) result += entry
+        }
+    }
+    return result
+}
+
+/**
  * Write-confirmation dialog body. When the write would change an axis other
  * maps share, the affected map names are listed so the user can decide
  * whether to proceed (bug #15).
@@ -47,7 +100,7 @@ internal fun SharedAxisConfirmationText(
     Column {
         Text(baseText)
         Spacer(Modifier.height(8.dp))
-        val totalAffected = impacts.sumOf { it.affectedTables.size }
+        val totalAffected = impacts.flatMap { it.affectedTables }.distinct().size
         Text(
             text = "Warning: this write changes " +
                 impacts.joinToString(" and ") { "the ${it.axisLabel}-axis" } +
@@ -65,14 +118,12 @@ internal fun SharedAxisConfirmationText(
                 .verticalScroll(rememberScrollState())
                 .testTag("shared-axis-affected-list")
         ) {
-            impacts.forEach { impact ->
-                impact.affectedTables.forEach { name ->
-                    Text(
-                        text = "• $name",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            impacts.flatMap { it.affectedTables }.distinct().forEach { name ->
+                Text(
+                    text = "• $name",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

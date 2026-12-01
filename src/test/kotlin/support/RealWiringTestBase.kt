@@ -58,6 +58,17 @@ abstract class RealWiringTestBase(
         private val profileJson = Json { ignoreUnknownKeys = true }
 
         const val DEFAULT_TIMEOUT_MS = 120_000L
+
+        // Table names each XDF parses to, computed once per JVM (a 6 MB XDF
+        // takes seconds to parse) and used to recognise when the app's own
+        // collector has published THIS file's definitions.
+        private val expectedNamesByXdf = mutableMapOf<String, List<String>>()
+
+        private fun expectedTableNames(xdf: File): List<String> = synchronized(expectedNamesByXdf) {
+            expectedNamesByXdf.getOrPut(xdf.canonicalPath) {
+                XdfParser.parseToList(java.io.ByteArrayInputStream(xdf.readBytes())).second.map { it.tableName }
+            }
+        }
     }
 
     private lateinit var globalState: GlobalTestStateSnapshot
@@ -101,14 +112,17 @@ abstract class RealWiringTestBase(
         // Drive the app's own wiring: file preferences + init() collectors.
         // ReplayHarness (#125) owns the once-per-JVM init so the bug-zoo and
         // these tests never start duplicate collectors.
-        val mapListBefore = BinParser.mapList.value
         XdfFilePreferences.setFile(resolvedXdf)
         BinFilePreferences.setFile(tempBinFile)
         replay.ReplayHarness.ensureStarted()
 
-        // Await the XDF parse, then apply the profile so map preferences
-        // resolve against the parsed definitions.
-        awaitTableDefinitions { defs -> defs.isNotEmpty() }
+        // Await THIS XDF's parse, then apply the profile so map preferences
+        // resolve against it. The parser's StateFlow does not re-emit a list
+        // equal to the current one, and the previous test (a #125 replay/zoo
+        // session, or another platform) may have left other definitions, so
+        // wait for exactly this XDF's table names rather than "non-empty".
+        val expectedNames = expectedTableNames(resolvedXdf)
+        awaitTableDefinitions { defs -> defs.map { it.tableName } == expectedNames }
         val stream = ProfileManager::class.java.getResourceAsStream(profileResource)
             ?: error("Profile not found on classpath: $profileResource")
         profile = profileJson.decodeFromString(
@@ -116,14 +130,45 @@ abstract class RealWiringTestBase(
         )
         ProfileManager.applyProfile(profile)
 
-        // Await the async BIN parse before any screen is composed. The new
-        // BIN file preference always triggers a fresh parse, so a list left
-        // behind by the previous test (same object identity) never counts.
-        awaitMapList { maps ->
-            maps !== mapListBefore && maps.any {
-                it.first.tableName == probeTable && it.second.zAxis.isNotEmpty()
-            }
+        // Await the app adopting this test's BIN before any screen is
+        // composed. A map list left by the previous session can be EQUAL to
+        // this one (same stock BIN), and an equal list is never re-emitted, so
+        // identity cannot prove the parse landed: wait until the parser's
+        // collector has switched to this file, let its parse finish, then
+        // require the shown probe table to match the bytes on disk.
+        awaitCondition("BinParser to adopt ${tempBinFile.path}") {
+            currentParserBinFile()?.canonicalPath == tempBinFile.canonicalPath
         }
+        awaitParseQuiescence()
+        val probeDef = XdfParser.tableDefinitions.value.first { it.tableName == probeTable }
+        val probeOnDisk = decodeFromDisk(tempBinFile, probeDef)
+        awaitMapList { maps ->
+            maps.any { it.first == probeDef && it.second == probeOnDisk && it.second.zAxis.isNotEmpty() }
+        }
+    }
+
+    /** The BIN file BinParser's collector currently parses (private state, read like ReplayHarness reads parseMutex). */
+    private fun currentParserBinFile(): File? = runCatching {
+        val field = BinParser::class.java.getDeclaredField("binaryFile")
+        field.isAccessible = true
+        field.get(BinParser) as File
+    }.getOrNull()
+
+    /** Decodes [def] from [file] with the app's own parser, under its parse lock. */
+    private fun decodeFromDisk(file: File, def: TableDefinition): Map3d {
+        val bytes = file.readBytes()
+        val decode = { BinParser.parseToList(java.io.ByteArrayInputStream(bytes), listOf(def)).single().second }
+        val mutex = replay.ReplayHarness.parseMutex() ?: return decode()
+        return runBlocking { mutex.withLock { decode() } }
+    }
+
+    private fun awaitCondition(what: String, timeoutMs: Long = DEFAULT_TIMEOUT_MS, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (condition()) return
+            Thread.sleep(25)
+        }
+        if (!condition()) throw AssertionError("Timed out after ${timeoutMs}ms waiting for $what")
     }
 
     @AfterTest

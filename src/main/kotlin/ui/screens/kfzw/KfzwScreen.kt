@@ -37,6 +37,8 @@ import ui.components.BinWriteStatus
 import ui.components.ParameterField
 import data.writer.SharedAxisBatch
 import ui.components.SharedAxisConfirmationText
+import ui.components.batchSharedAxisImpacts
+import ui.components.batchWithSharedAxisSiblings
 import ui.components.sharedAxisSiblingPairs
 import ui.components.TimingCharts
 import ui.components.WriteStatusLine
@@ -203,25 +205,43 @@ private fun KfzwMultiSwitchScreen(
     }
 
     if (showWriteConfirmation) {
-        val writeCount = switchMaps.count { (idx, pair) -> pair != null && computedOutputs[idx] != null }
+        val switchWrites = remember(switchMaps, computedOutputs) {
+            buildList {
+                for ((idx, pair) in switchMaps) {
+                    val (tableDef, _) = pair ?: continue
+                    val output = computedOutputs[idx] ?: continue
+                    add(tableDef to output)
+                }
+            }
+        }
+        // Bug #15: the switch maps' rescaled load axis is shared storage on
+        // MED17 (0x9D98D6 on 404E) that dozens of other maps read; list them
+        // and require confirmation, like the single-map write.
+        val sharedAxisImpacts = remember(switchWrites, tableDefinitions, mapList) {
+            batchSharedAxisImpacts(tableDefinitions, switchWrites, mapList)
+        }
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
             title = { Text("Write KFZW Switch Maps") },
-            text = { Text("Write $writeCount switch map(s) to the binary?") },
+            text = {
+                SharedAxisConfirmationText(
+                    baseText = "Write ${switchWrites.size} switch map(s) to the binary?",
+                    impacts = sharedAxisImpacts
+                )
+            },
             confirmButton = {
-                TextButton(onClick = {
-                    showWriteConfirmation = false
-                    writeStatus = binWriteStatusOf {
-                        val writes = buildList {
-                            for ((idx, pair) in switchMaps) {
-                                val (tableDef, _) = pair ?: continue
-                                val output = computedOutputs[idx] ?: continue
-                                add(tableDef to output)
-                            }
+                TextButton(
+                    modifier = Modifier.testTag("write-confirm-yes"),
+                    onClick = {
+                        showWriteConfirmation = false
+                        writeStatus = binWriteStatusOf {
+                            BinWriter.writeBatch(
+                                BinFilePreferences.file.value,
+                                batchWithSharedAxisSiblings(switchWrites, sharedAxisImpacts, mapList)
+                            )
                         }
-                        BinWriter.writeBatch(BinFilePreferences.file.value, writes)
                     }
-                }) { Text("Yes") }
+                ) { Text(if (sharedAxisImpacts.isEmpty()) "Yes" else "Write anyway") }
             },
             dismissButton = {
                 TextButton(onClick = { showWriteConfirmation = false }) { Text("No") }
@@ -440,7 +460,7 @@ private fun SwitchMapConfigCard(
                         "Defaults to the KFMIOP scalar. Increase for higher-power builds.",
                     readOnly = false,
                     textStyle = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.width(130.dp).height(56.dp)
+                    modifier = Modifier.width(130.dp).height(56.dp).testTag("kfzw-switch-target-max-load")
                 )
 
                 OutlinedButton(onClick = onApplyToAll) {
@@ -489,7 +509,8 @@ private fun SwitchMapWriteSection(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = onWriteClick,
-                    enabled = canWrite
+                    enabled = canWrite,
+                    modifier = Modifier.testTag("kfzw-switch-write-button")
                 ) {
                     Text("Write All Switch Maps")
                 }
