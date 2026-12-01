@@ -6,6 +6,8 @@ import data.parser.xdf.XdfParser
 import domain.math.map.Map3d
 import java.io.File
 import java.io.FileInputStream
+import support.PrivateTestData
+import support.RequiresPrivateTestData
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -28,16 +30,14 @@ import kotlin.test.assertTrue
  */
 class KfmirlInverseOracleTest {
 
-    private fun parse(xdf: String, bin: String): Pair<List<TableDefinition>, List<Pair<TableDefinition, Map3d>>> {
-        val root = File(System.getProperty("user.dir"))
-        val xdfFile = File(root, xdf)
-        val binFile = File(root, bin)
+    private fun parse(xdfFile: File, binFile: File): List<Pair<TableDefinition, Map3d>> {
         assertTrue(xdfFile.exists(), "XDF not found: ${xdfFile.absolutePath}")
         assertTrue(binFile.exists(), "BIN not found: ${binFile.absolutePath}")
         val (_, defs) = XdfParser.parseToList(FileInputStream(xdfFile))
-        val maps = BinParser.parseToList(FileInputStream(binFile), defs)
-        return defs to maps
+        return BinParser.parseToList(FileInputStream(binFile), defs)
     }
+
+    private fun repoFile(path: String): File = File(System.getProperty("user.dir"), path)
 
     private fun map(maps: List<Pair<TableDefinition, Map3d>>, title: String): Map3d {
         val m = maps.find { it.first.tableName == title }?.second
@@ -47,7 +47,10 @@ class KfmirlInverseOracleTest {
 
     @Test
     fun `551M - inverting stock KFMIOP reproduces stock KFMIRL within 0,05 load everywhere`() {
-        val (_, maps) = parse("example/me7/xdf/8D0907551M-20190711.xdf", "example/me7/bin/8D0907551M-0002.bin")
+        val maps = parse(
+            repoFile("example/me7/xdf/8D0907551M-20190711.xdf"),
+            repoFile("example/me7/bin/8D0907551M-0002.bin")
+        )
         val kfmiop = map(maps, "KFMIOP")
         val kfmirl = map(maps, "KFMIRL")
 
@@ -80,8 +83,12 @@ class KfmirlInverseOracleTest {
     }
 
     @Test
+    @RequiresPrivateTestData
     fun `404E - inverting stock KFMIOP reproduces stock KFMIRL`() {
-        val (_, maps) = parse("example/med17/404E/404E_normal.xdf", "example/med17/404E/MED17_1_62_STOCK.bin")
+        val maps = parse(
+            PrivateTestData.file("example/med17/404E/404E_normal.xdf"),
+            PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
+        )
         val kfmiop = map(maps, "Opt eng tq")
         val kfmirl = map(maps, "Tgt filling")
 
