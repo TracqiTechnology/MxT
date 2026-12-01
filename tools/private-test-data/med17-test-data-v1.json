@@ -1,0 +1,146 @@
+{
+  "description": "MED17 test data kept in TracqiTechnology/me7-internal under mxt-fixtures/med17-test-data. installPrivateTestData copies each file to its path here after checking its hash.",
+  "source": "mxt-fixtures/med17-test-data",
+  "files": [
+    {
+      "path": "example/med17/404A/404A_normal.xdf",
+      "sha256": "4cdb39b7030a0a3f1d676aba8c22f375a6a653831694a4dea13ef4809228fd15",
+      "size": 3510009
+    },
+    {
+      "path": "example/med17/404A/MED17_1_62_STOCK.bin",
+      "sha256": "1d6bbfc2776d00d9a6461d335bed414f76752008433843d2e91d431529efc722",
+      "size": 507904
+    },
+    {
+      "path": "example/med17/404E/404E_normal.xdf",
+      "sha256": "04158029375c4ba75b0e6bde9705cbd4e699311c8033ab96f36120bf943d56c8",
+      "size": 6628912
+    },
+    {
+      "path": "example/med17/404E/MED17_1_62_STOCK.bin",
+      "sha256": "2feead641349324078bd58cc37b1c24ab00aa205ffe4ffa1138e4a90bb8c9246",
+      "size": 507904
+    },
+    {
+      "path": "example/med17/404G/404G_normal.xdf",
+      "sha256": "4cdb39b7030a0a3f1d676aba8c22f375a6a653831694a4dea13ef4809228fd15",
+      "size": 3510009
+    },
+    {
+      "path": "example/med17/404G/MED17_1_62_STOCK.bin",
+      "sha256": "6a5e370f212307db3431a43f3123e65b138d92b233056cf01a58aa2b5512e145",
+      "size": 507904
+    },
+    {
+      "path": "example/med17/404H/404H_normal.xdf",
+      "sha256": "a77649e2ae4d025e34efa4aae966066c1deb2d7c6adfe816dbd1e88684fd3c78",
+      "size": 5726779
+    },
+    {
+      "path": "example/med17/404H/MED17_1_62_STOCK.bin",
+      "sha256": "40666f41bb5fe1e0fb8ecca5cd60bbf897a8ae40b5ba30b631285f3970ab4fdc",
+      "size": 507904
+    },
+    {
+      "path": "example/med17/404J/404J_normal.xdf",
+      "sha256": "29c4c03ddc53cdd871d6cce89e4dde8095b5ebac48bc8f10c0f34189f443df9e",
+      "size": 3476205
+    },
+    {
+      "path": "example/med17/404J/MED17_1_62_STOCK.bin",
+      "sha256": "4f6810aaf113d75dadc9578a2c1418d9ad1aa44d39013775884c706c29951d46",
+      "size": 507904
+    },
+    {
+      "path": "example/med17/404L/404L_normal.xdf",
+      "sha256": "3e553466c81cfedd6f8b5ac5f4bdbdec0294b909a079362f8fa6c28c60f02e58",
+      "size": 2908176
+    },
+    {
+      "path": "example/med17/404L/MED17_1_62_8S0907404L__0001_STOCK.bin",
+      "sha256": "6fabd06644451e149f124d9d4b915e408f2de63e2e32ac7f12afc93b9cbf7b8f",
+      "size": 507904
+    },
+    {
+      "path": "example/med17/logs/2023-05-19_21.08.33_log.csv",
+      "sha256": "98ad5eed865b264f0126bc37a7ea3c0b8c7fe00a1bf3b7d243361bb3872fddd0",
+      "size": 6814804
+    },
+    {
+      "path": "example/med17/logs/2023-05-19_21.31.12_log.csv",
+      "sha256": "1433c69ab2ec1f02fc3ca2e1d38c12ddf39265a0d5db655b0524cd11628c07db",
+      "size": 2827471
+    },
+    {
+      "path": "example/med17/logs/2024-05-19_00.38.06_log.csv",
+      "sha256": "c5107ece8a50dcbb51640c447f163e3a79157c84fd213746c7cdf7a87d65121d",
+      "size": 2748911
+    },
+    {
+      "path": "example/med17/logs/2024-10-25_17.50.39_log.csv",
+      "sha256": "516dc0d8939f7fb36f5002a24509fb5ab5957637d779ba1bc85e2f83f996e609",
+      "size": 7136170
+    },
+    {
+      "path": "example/med17/logs/2025-01-21_16.24.32_log(1).csv",
+      "sha256": "fd84f953a82bb3dc96f6d2ac2c1257e229a66c99a622c4b8c7b03d9374a3704c",
+      "size": 1062640
+    },
+    {
+      "path": "example/med17/logs/2026-03-22_18.13.11_log.csv",
+      "sha256": "ad6f7ee3c8c41877aa2180fa8d28d076f82b282568c05984b2bf3f15eab53f84",
+      "size": 1171159
+    },
+    {
+      "path": "example/med17/logs/aggressive-tune/2024-05-19_00.38.06_log.csv",
+      "sha256": "c5107ece8a50dcbb51640c447f163e3a79157c84fd213746c7cdf7a87d65121d",
+      "size": 2748911
+    },
+    {
+      "path": "example/med17/logs/aggressive-tune/2025-01-21_16.24.32_log(1).csv",
+      "sha256": "fd84f953a82bb3dc96f6d2ac2c1257e229a66c99a622c4b8c7b03d9374a3704c",
+      "size": 1062640
+    },
+    {
+      "path": "example/med17/logs/stock-moderate/2023-05-19_21.31.12_log.csv",
+      "sha256": "1433c69ab2ec1f02fc3ca2e1d38c12ddf39265a0d5db655b0524cd11628c07db",
+      "size": 2827471
+    },
+    {
+      "path": "example/med17/logs/stock-moderate/2024-10-25_17.50.39_log.csv",
+      "sha256": "516dc0d8939f7fb36f5002a24509fb5ab5957637d779ba1bc85e2f83f996e609",
+      "size": 7136170
+    },
+    {
+      "path": "src/test/resources/logs/2023-05-19_21.08.33_log.csv",
+      "sha256": "98ad5eed865b264f0126bc37a7ea3c0b8c7fe00a1bf3b7d243361bb3872fddd0",
+      "size": 6814804
+    },
+    {
+      "path": "src/test/resources/logs/2023-05-19_21.31.12_log.csv",
+      "sha256": "1433c69ab2ec1f02fc3ca2e1d38c12ddf39265a0d5db655b0524cd11628c07db",
+      "size": 2827471
+    },
+    {
+      "path": "src/test/resources/logs/2024-05-19_00.38.06_log.csv",
+      "sha256": "c5107ece8a50dcbb51640c447f163e3a79157c84fd213746c7cdf7a87d65121d",
+      "size": 2748911
+    },
+    {
+      "path": "src/test/resources/logs/2024-10-25_17.50.39_log.csv",
+      "sha256": "516dc0d8939f7fb36f5002a24509fb5ab5957637d779ba1bc85e2f83f996e609",
+      "size": 7136170
+    },
+    {
+      "path": "src/test/resources/logs/2025-01-21_16.24.32_log(1).csv",
+      "sha256": "fd84f953a82bb3dc96f6d2ac2c1257e229a66c99a622c4b8c7b03d9374a3704c",
+      "size": 1062640
+    },
+    {
+      "path": "src/test/resources/logs/2026-03-22_18.13.11_log.csv",
+      "sha256": "ad6f7ee3c8c41877aa2180fa8d28d076f82b282568c05984b2bf3f15eab53f84",
+      "size": 1171159
+    }
+  ]
+}

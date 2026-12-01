@@ -7,6 +7,7 @@ import domain.model.fueltrim.FuelTrimAnalyzer
 import java.io.File
 import kotlin.math.abs
 import kotlin.test.*
+import support.PrivateTestData
 
 /**
  * End-to-end tests for MED17 fuel trim analysis with real log data.
@@ -23,7 +24,7 @@ class FuelTrimMed17E2ETest {
 
     private fun logFile(name: String): File {
         val url = javaClass.classLoader.getResource("logs/$name")
-            ?: error("Test resource not found: logs/$name")
+            ?: PrivateTestData.missing("logs/$name")
         return File(url.toURI())
     }
 

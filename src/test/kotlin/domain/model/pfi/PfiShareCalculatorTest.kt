@@ -5,6 +5,7 @@ import org.apache.commons.csv.CSVFormat
 import org.apache.commons.csv.CSVParser
 import java.io.InputStreamReader
 import kotlin.test.*
+import support.PrivateTestData
 
 /**
  * Tests for [PfiShareCalculator] — RPM-dependent PFI share curve generation
@@ -346,10 +347,7 @@ class PfiShareCalculatorTest {
     fun `refineFromLog with real log file extracts PFI data`() {
         val logPath = "/logs/2025-01-21_16.24.32_log(1).csv"
         val stream = javaClass.getResourceAsStream(logPath)
-            ?: run {
-                println("SKIP: real log not found at $logPath")
-                return
-            }
+            ?: PrivateTestData.missing(logPath)
 
         val logData = parseScorpionLogForTest(stream)
 

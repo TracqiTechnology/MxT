@@ -28,6 +28,8 @@ import java.io.FileInputStream
 import kotlin.math.abs
 import kotlin.test.*
 import support.GlobalTestStateSnapshot
+import support.PrivateTestData
+import support.RequiresPrivateTestData
 
 /**
  * End-to-end log-driven workflow tests for MED17.
@@ -38,6 +40,7 @@ import support.GlobalTestStateSnapshot
  *
  * Uses 404E as the primary XDF/BIN pair.
  */
+@RequiresPrivateTestData
 class Med17LogWorkflowTest {
 
     companion object {
@@ -98,7 +101,7 @@ class Med17LogWorkflowTest {
 
     private fun loadLog(name: String): File {
         val url = javaClass.classLoader.getResource("logs/$name")
-            ?: fail("Log file not found on classpath: logs/$name")
+            ?: PrivateTestData.missing("logs/$name")
         return File(url.toURI())
     }
 

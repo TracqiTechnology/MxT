@@ -51,8 +51,13 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
 
+      - name: Private MED17 test data
+        uses: ./.github/actions/private-test-data
+        with:
+          ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
+
       - name: Run tests
-        run: xvfb-run -a ./gradlew test
+        run: xvfb-run -a ./gradlew test "-PmxtInternalFixtures=$MXT_PRIVATE_TEST_DATA_ROOT" "-PrequirePrivateTestData=$MXT_REQUIRE_PRIVATE_TEST_DATA"
 
       - name: Upload test results
         if: always()

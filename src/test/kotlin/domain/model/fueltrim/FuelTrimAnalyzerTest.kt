@@ -6,6 +6,7 @@ import data.parser.med17log.Med17LogParser
 import java.io.File
 import kotlin.math.abs
 import kotlin.test.*
+import support.PrivateTestData
 
 /**
  * Tests for [FuelTrimAnalyzer].
@@ -315,15 +316,11 @@ class FuelTrimAnalyzerTest {
 
     // ── 5. Integration with real MED17 log ──────────────────────────
 
-    private fun logFile(name: String): File? {
-        val url = javaClass.classLoader.getResource("logs/$name") ?: return null
-        return File(url.toURI())
-    }
+    private fun logFile(name: String): File = PrivateTestData.resource("logs/$name")
 
     @Test
     fun `real log produces non-empty fuel trim analysis`() {
         val file = logFile("2025-01-21_16.24.32_log(1).csv")
-            ?: run { println("Skipping: test log not found"); return }
 
         val parser = Med17LogParser()
         val logData = parser.parseLogFile(Med17LogParser.LogType.FUEL_TRIM, file)
@@ -343,7 +340,6 @@ class FuelTrimAnalyzerTest {
     @Test
     fun `real log average trims are in sane range`() {
         val file = logFile("2025-01-21_16.24.32_log(1).csv")
-            ?: run { println("Skipping: test log not found"); return }
 
         val parser = Med17LogParser()
         val logData = parser.parseLogFile(Med17LogParser.LogType.FUEL_TRIM, file)
