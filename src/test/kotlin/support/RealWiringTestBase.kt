@@ -147,8 +147,22 @@ abstract class RealWiringTestBase(
     protected fun awaitMapList(
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
         predicate: (List<Pair<TableDefinition, Map3d>>) -> Boolean
-    ): List<Pair<TableDefinition, Map3d>> = runBlocking {
-        withTimeout(timeoutMs) { BinParser.mapList.first { predicate(it) } }
+    ): List<Pair<TableDefinition, Map3d>> = try {
+        runBlocking {
+            withTimeout(timeoutMs) { BinParser.mapList.first { predicate(it) } }
+        }
+    } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+        val current = BinParser.mapList.value
+        val bin = BinFilePreferences.file.value
+        val xdf = XdfFilePreferences.file.value
+        throw AssertionError(
+            "awaitMapList timed out after ${timeoutMs}ms. mapList=${current.size} tables " +
+                "(first: ${current.take(2).map { it.first.tableName }}), " +
+                "bin=${bin.path} exists=${bin.exists()}, xdf=${xdf.path} exists=${xdf.exists()}, " +
+                "xdfDefs=${XdfParser.tableDefinitions.value.size}, " +
+                "xdfParseError=${XdfParser.parseError.value}",
+            e
+        )
     }
 
     /** The currently parsed map for an exact table title, or null. */
