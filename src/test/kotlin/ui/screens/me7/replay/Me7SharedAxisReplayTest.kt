@@ -217,10 +217,14 @@ class Me7SharedAxisReplayTest : Me7ReplayTestBase() {
         // 2. KFZWOP screen: apply the recalculated load axis from the banner, try to
         //    write. KFMIOP shares this axis and its torque calculation must run from
         //    the original BIN, so the KFZWOP-first order is refused on screen.
+        //    Everything up to the refusal is driven through texts and tags that are
+        //    already on master (sync banner, Comparison tab, Write/Yes), so without the
+        //    fix this test fails at the missing refusal, not at a test tag this fix added.
         runComposeUiTest {
             setContent { KfzwopScreen() }
             waitForIdle()
-            onNodeWithTag("kfzwop-apply-sync-x").performClick()
+            onNodeWithText("KFMIOP load axis was recalculated.").assertExists()
+            onNodeWithText("Apply to KFZWOP").performClick()
             waitForIdle()
             onNodeWithText("KFZWOP (Comparison)").performClick()
             waitForIdle()
@@ -228,10 +232,12 @@ class Me7SharedAxisReplayTest : Me7ReplayTestBase() {
             onNodeWithTag("kfzwop-calculated-cell-0-0").assertTextEquals("25.5")
             onNodeWithTag("kfzwop-calculated-cell-0-1").assertTextEquals("24.44")
             onNodeWithTag("kfzwop-calculated-cell-15-10").assertTextEquals("21")
-            onNodeWithTag("kfzwop-write").performClick()
+            onNodeWithText("Write KFZWOP").performClick()
             waitForIdle()
-            onNodeWithTag("kfzwop-write-confirm").performClick()
+            onNodeWithText("Yes").performClick()
             waitForIdle()
+            // New control (the fix): the KFZWOP-first order is refused, and the BIN
+            // must stay untouched (asserted below).
             onNodeWithTag("kfzwop-order-refusal")
                 .assertTextEquals("Write KFMIOP first: KFZWOP and KFZWOP2 share its axis")
         }
