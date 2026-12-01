@@ -1,0 +1,134 @@
+name: Bug Zoo
+
+# Proves the replay tests catch real past regressions: each zoo test must FAIL
+# on the commit before its fix and PASS on the fix commit.
+on:
+  push:
+    branches: [testing/bug-zoo-phase1]
+  pull_request:
+    branches: [develop, master]
+    paths:
+      - "tools/bug-zoo/**"
+      - "src/test/kotlin/replay/**"
+      - "src/test/kotlin/zoo/**"
+      - ".github/workflows/bug-zoo.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    name: Read the zoo
+    runs-on: ubuntu-latest
+    outputs:
+      bugs: ${{ steps.read.outputs.bugs }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - id: read
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          rows = []
+          for line in open("tools/bug-zoo/bugs.tsv"):
+              if line.startswith("#") or not line.strip():
+                  continue
+              bug, cls, fix, title = line.rstrip("\n").split("\t")
+              rows.append({"bug": bug, "class": cls, "fix": fix, "title": title})
+          print("bugs=" + json.dumps(rows))
+          PY
+
+  replay:
+    name: Bug ${{ matrix.bug }} (${{ matrix.fix }})
+    needs: matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.matrix.outputs.bugs) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
+
+      - name: Before the fix (${{ matrix.fix }}^) must fail
+        run: xvfb-run -a tools/bug-zoo/run-zoo.sh "${{ matrix.fix }}^" "${{ matrix.class }}" zoo-out/parent
+
+      - name: At the fix (${{ matrix.fix }}) must pass
+        run: xvfb-run -a tools/bug-zoo/run-zoo.sh "${{ matrix.fix }}" "${{ matrix.class }}" zoo-out/fix
+
+      - name: Score
+        env:
+          BUG: ${{ matrix.bug }}
+          FIX: ${{ matrix.fix }}
+          TITLE: ${{ matrix.title }}
+        run: |
+          parent=$(cat zoo-out/parent/status); fix=$(cat zoo-out/fix/status)
+          preason=$(cat zoo-out/parent/reason 2>/dev/null | head -1 | tr -d '\r' | cut -c1-200)
+          freason=$(cat zoo-out/fix/reason 2>/dev/null | head -1 | tr -d '\r' | cut -c1-200)
+          echo "| $BUG | $TITLE | $FIX | $parent | $fix |" >> "$GITHUB_STEP_SUMMARY"
+          printf '{"bug":"%s","fix":"%s","parent":"%s","fix_status":"%s"}\n' "$BUG" "$FIX" "$parent" "$fix" > zoo-out/result.json
+          if [[ "$parent" == red && "$fix" == green ]]; then
+            echo "::notice title=Bug $BUG caught::parent=red fix=green | $preason"
+          else
+            echo "::error title=Bug $BUG not proven::parent=$parent fix=$fix | parent: $preason | fix: $freason"
+            exit 1
+          fi
+
+      - name: Upload zoo results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bug-zoo-${{ matrix.bug }}
+          path: zoo-out/
+
+  head:
+    name: Zoo and replay invariants on this branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
+      - name: Run zoo + replay tests
+        env:
+          MXT_REPLAY_STRICT: "true"
+        run: xvfb-run -a ./gradlew replayTest
+      - name: Annotate failures
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          for f in glob.glob("build/test-results/replayTest/TEST-*.xml"):
+              r = ET.parse(f).getroot()
+              for tc in r.iter("testcase"):
+                  for tag in ("failure", "error"):
+                      e = tc.find(tag)
+                      if e is not None:
+                          msg = (e.get("message") or tag).replace("\n", " ")[:400]
+                          print(f"::error title={tc.get('classname')}::{tc.get('name')}: {msg}")
+              print(f"::notice title={r.get('name')}::tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')} time={r.get('time')}")
+          PY
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bug-zoo-head-report
+          path: |
+            build/reports/tests/replayTest/
+            build/test-results/replayTest/

@@ -1,0 +1,341 @@
+package replay
+
+import data.parser.bin.BinParser
+import data.parser.xdf.TableDefinition
+import data.parser.xdf.XdfParser
+import data.preferences.bin.BinFilePreferences
+import data.preferences.xdf.XdfFilePreferences
+import data.writer.BinWriter
+import domain.math.map.Map3d
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.junit.jupiter.api.Assumptions
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.prefs.Preferences
+import kotlin.math.abs
+import kotlin.math.max
+
+/**
+ * Session replay harness: drives the app's REAL data wiring, the way a user
+ * session does, with no test-only state shortcuts.
+ *
+ *  - The XDF and BIN are loaded by setting the file preferences, exactly like the
+ *    Configuration screen does. [XdfParser.init] and [BinParser.init] run their
+ *    background collectors; nothing is injected with setMapListForTesting or
+ *    setTableDefinitionsForTesting.
+ *  - Writes go through [BinWriter.write], whose write event triggers the
+ *    background re-parse. The harness waits until what the screens would show
+ *    ([BinParser.mapList]) matches what is actually on disk.
+ *  - Checks are the three replay oracles: the after-BIN bytes, typed value ==
+ *    shown value, and no spill outside the written table.
+ *
+ * The harness deliberately uses only APIs that have existed since March 2026 so
+ * the bug zoo can overlay it onto old commits (see tools/bug-zoo).
+ *
+ * The harness holds BinParser's parse lock while it writes or decodes for its own
+ * oracle, so its own GraalJS use never overlaps the app's background re-parse.
+ * The app's concurrency is still exercised; the harness just does not add races
+ * of its own.
+ */
+object ReplayHarness {
+    private val initialized = AtomicBoolean(false)
+    private val prefNodes = listOf(BinFilePreferences::class.java.name, XdfFilePreferences::class.java.name)
+    private val savedPrefs = mutableMapOf<String, Map<String, String>>()
+
+    const val DEFAULT_TIMEOUT_MS = 180_000L
+
+    /** Starts the app's background parsers once per JVM, as Main.kt does. */
+    fun ensureStarted() {
+        if (!initialized.compareAndSet(false, true)) return
+        snapshotPrefs()
+        Runtime.getRuntime().addShutdownHook(Thread { restorePrefs() })
+        XdfParser.init()
+        BinParser.init()
+    }
+
+    /**
+     * Opens a session on private copies of [xdf] and [bin] (the originals are
+     * never written). [xdfTransform] lets a test replay a file as the user had it
+     * (e.g. re-encoded). [expectNamesFrom] is the XDF whose table names prove the
+     * load finished; it defaults to [xdf].
+     */
+    fun open(
+        xdf: File,
+        bin: File,
+        xdfTransform: ((ByteArray) -> ByteArray)? = null,
+        expectNamesFrom: File = xdf,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS
+    ): ReplaySession {
+        ReplayFixtures.require(xdf)
+        ReplayFixtures.require(bin)
+        ensureStarted()
+        val dir = Files.createTempDirectory("mxt-replay").toFile()
+        val xdfCopy = File(dir, xdf.name)
+        val binCopy = File(dir, bin.name)
+        val xdfBytes = xdf.readBytes()
+        xdfCopy.writeBytes(xdfTransform?.invoke(xdfBytes) ?: xdfBytes)
+        bin.copyTo(binCopy)
+        val expectedNames = XdfParser.parseToList(ByteArrayInputStream(expectNamesFrom.readBytes()))
+            .second.map { it.tableName }
+        return ReplaySession(dir, xdfCopy, binCopy, expectedNames, timeoutMs).also { it.load() }
+    }
+
+    internal fun parseMutex(): Mutex? = runCatching {
+        val field = BinParser::class.java.getDeclaredField("parseMutex")
+        field.isAccessible = true
+        field.get(BinParser) as Mutex
+    }.getOrNull()
+
+    private fun snapshotPrefs() {
+        for (node in prefNodes) {
+            val p = Preferences.userRoot().node(node)
+            savedPrefs[node] = p.keys().associateWith { p.get(it, "") }
+        }
+    }
+
+    private fun restorePrefs() {
+        for ((node, values) in savedPrefs) {
+            runCatching {
+                val p = Preferences.userRoot().node(node)
+                p.clear()
+                values.forEach { (k, v) -> p.put(k, v) }
+                p.flush()
+            }
+        }
+    }
+}
+
+/** Where the replay fixtures live. Default: the repository root (Gradle's test working dir). */
+object ReplayFixtures {
+    private val root: File = File(
+        System.getProperty("mxt.replay.fixtures") ?: System.getenv("MXT_REPLAY_FIXTURES") ?: "."
+    )
+
+    /** When true (CI), a missing fixture fails the test instead of skipping it. */
+    val strict: Boolean = (System.getProperty("mxt.replay.strict") ?: System.getenv("MXT_REPLAY_STRICT")) == "true"
+
+    fun file(relative: String): File = File(root, relative)
+
+    fun require(file: File) {
+        if (file.exists()) return
+        if (strict) throw AssertionError("Replay fixture missing: ${file.path}")
+        Assumptions.assumeTrue(false, "Replay fixture not available: ${file.path}")
+    }
+
+    val MED17_404E_XDF get() = file("example/med17/404E/404E_normal.xdf")
+    val MED17_404E_BIN get() = file("example/med17/404E/MED17_1_62_STOCK.bin")
+    val MED9_XDF get() = file("example/med9/1K090711S.xdf")
+    val MED9_BIN get() = file("example/med9/MED9_STOCK.bin")
+
+    fun med17Log(name: String): File = file("example/med17/logs/$name")
+
+    /** Balazs's DS1 logs (MED17.1.62, 404E). */
+    val MED17_LOGS = listOf(
+        "2023-05-19_21.08.33_log.csv",
+        "2023-05-19_21.31.12_log.csv",
+        "2024-05-19_00.38.06_log.csv",
+        "2024-10-25_17.50.39_log.csv",
+        "2025-01-21_16.24.32_log(1).csv",
+        "2026-03-22_18.13.11_log.csv"
+    )
+}
+
+class ReplaySession internal constructor(
+    private val dir: File,
+    val xdfFile: File,
+    val binFile: File,
+    private val expectedNames: List<String>,
+    private val timeoutMs: Long
+) : AutoCloseable {
+
+    /** False when the app never produced the XDF's table definitions (load failed). */
+    var xdfLoaded: Boolean = false
+        private set
+
+    /** The table definitions the app parsed from the XDF, as the screens see them. */
+    val definitions: List<TableDefinition> get() = XdfParser.tableDefinitions.value
+
+    /** What the screens show right now. */
+    val shown: List<Pair<TableDefinition, Map3d>> get() = BinParser.mapList.value
+
+    fun shown(def: TableDefinition): Map3d =
+        shown.firstOrNull { it.first == def }?.second
+            ?: throw AssertionError("'${def.tableName}' is not in the app's map list")
+
+    fun shown(name: String): Pair<TableDefinition, Map3d> =
+        shown.firstOrNull { it.first.tableName == name }
+            ?: throw AssertionError("No table named '$name' in the app's map list")
+
+    fun bytes(): ByteArray = binFile.readBytes()
+
+    internal fun load() {
+        XdfFilePreferences.setFile(xdfFile)
+        xdfLoaded = waitUntil(timeoutMs) { definitions.map { it.tableName } == expectedNames }
+        if (!xdfLoaded) return
+        BinFilePreferences.setFile(binFile)
+        awaitShownMatchesDisk()
+    }
+
+    /** Decodes [defs] from the bytes on disk with the app's own parser (under its parse lock). */
+    fun decodeFromDisk(defs: List<TableDefinition>): List<Map3d> {
+        val bytes = bytes()
+        return withParseLock { BinParser.parseToList(ByteArrayInputStream(bytes), defs).map { it.second } }
+    }
+
+    /**
+     * Waits until the app's map list contains every XDF table and, for [only]
+     * (default: everything shown), equals what is on disk now.
+     */
+    fun awaitShownMatchesDisk(only: List<TableDefinition>? = null) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var lastChecked: Any? = null
+        while (System.currentTimeMillis() < deadline) {
+            val current = shown
+            if (current !== lastChecked && current.isNotEmpty()) {
+                lastChecked = current
+                val names = current.mapTo(HashSet()) { it.first.tableName }
+                if (expectedNames.all { it in names }) {
+                    val subset = if (only == null) current else current.filter { p -> only.any { it == p.first } }
+                    val disk = decodeFromDisk(subset.map { it.first })
+                    if (subset.map { it.second } == disk) return
+                }
+            }
+            Thread.sleep(50)
+        }
+        throw AssertionError(
+            "Shown maps never matched the BIN on disk within ${timeoutMs}ms " +
+                "(background re-parse missing or stale)"
+        )
+    }
+
+    /** Writes through the app's BinWriter and waits for the background re-parse to show it. */
+    fun write(def: TableDefinition, map: Map3d) {
+        withParseLock { BinWriter.write(binFile, def, map) }
+        awaitShownMatchesDisk(listOf(def))
+    }
+
+    /** Writes several tables back to back, as bulk apply does, then waits for the re-parse. */
+    fun writeAll(writes: List<Pair<TableDefinition, Map3d>>) {
+        for ((def, map) in writes) withParseLock { BinWriter.write(binFile, def, map) }
+        awaitShownMatchesDisk(writes.map { it.first })
+    }
+
+    private fun <T> withParseLock(block: () -> T): T {
+        val mutex = ReplayHarness.parseMutex() ?: return block()
+        return runBlocking { mutex.withLock { block() } }
+    }
+
+    override fun close() {
+        dir.deleteRecursively()
+    }
+
+    private fun waitUntil(timeout: Long, condition: () -> Boolean): Boolean {
+        val deadline = System.currentTimeMillis() + timeout
+        while (System.currentTimeMillis() < deadline) {
+            if (condition()) return true
+            Thread.sleep(50)
+        }
+        return condition()
+    }
+}
+
+/** The replay oracles. Each returns a list of human-readable problems (empty = pass). */
+object ReplayOracles {
+
+    /** Offsets of bytes that differ between two BIN images. */
+    fun changedOffsets(before: ByteArray, after: ByteArray): List<Int> {
+        require(before.size == after.size) { "BIN size changed: ${before.size} -> ${after.size}" }
+        return before.indices.filter { before[it] != after[it] }
+    }
+
+    /** Typed == shown, value by value. [tolerance] defaults to exact (for values taken from the BIN). */
+    fun typedEqualsShown(label: String, typed: Map3d, shown: Map3d, tolerance: (Double) -> Double = { 1e-9 * max(1.0, abs(it)) }): List<String> {
+        val problems = mutableListOf<String>()
+        fun axis(name: String, t: Array<Double>, s: Array<Double>) {
+            if (t.isEmpty()) return
+            if (t.size != s.size) { problems += "$label $name: typed ${t.size} points, shown ${s.size}"; return }
+            for (i in t.indices) if (!(abs(t[i] - s[i]) <= tolerance(t[i]))) {
+                problems += "$label $name[$i]: typed ${t[i]}, shown ${s[i]}"
+                if (problems.size > 10) return
+            }
+        }
+        axis("x", typed.xAxis, shown.xAxis)
+        axis("y", typed.yAxis, shown.yAxis)
+        if (typed.zAxis.size != shown.zAxis.size) problems += "$label z: typed ${typed.zAxis.size} rows, shown ${shown.zAxis.size}"
+        else for (r in typed.zAxis.indices) {
+            if (typed.zAxis[r].size != shown.zAxis[r].size) { problems += "$label z[$r]: typed ${typed.zAxis[r].size} cols, shown ${shown.zAxis[r].size}"; continue }
+            for (c in typed.zAxis[r].indices) {
+                val t = typed.zAxis[r][c]; val s = shown.zAxis[r][c]
+                if (!(abs(t - s) <= tolerance(t))) {
+                    problems += "$label z[$r][$c]: typed $t, shown $s"
+                    if (problems.size > 10) return problems
+                }
+            }
+        }
+        return problems
+    }
+
+    /**
+     * No spill: every table except [written] (and tables that share its bytes)
+     * decodes to the same values before and after.
+     */
+    fun noSpill(
+        session: ReplaySession,
+        written: List<TableDefinition>,
+        before: List<Map3d>,
+        all: List<TableDefinition>
+    ): List<String> {
+        val after = session.decodeFromDisk(all)
+        val problems = mutableListOf<String>()
+        for (i in all.indices) {
+            val def = all[i]
+            if (written.any { it == def || sharesBytes(def, it) }) continue
+            if (before[i] != after[i]) {
+                problems += "'${def.tableName}' changed although only ${written.size} other table(s) were written"
+                if (problems.size > 20) break
+            }
+        }
+        return problems
+    }
+
+    /** Upper bound on how many bytes a write of [def] may change. */
+    fun maxBytesFor(def: TableDefinition, withAxes: Boolean): Int {
+        fun bytes(count: Int, bits: Int) = count * max(1, bits / 8)
+        val z = def.zAxis
+        var total = bytes(max(z.rowCount, 1) * max(z.columnCount, 1), z.sizeBits)
+        if (withAxes) {
+            def.xAxis?.let { total += bytes(max(it.indexCount, 1), it.sizeBits) }
+            def.yAxis?.let { total += bytes(max(it.indexCount, 1), it.sizeBits) }
+        }
+        return total
+    }
+
+    private fun span(def: TableDefinition): IntRange {
+        val z = def.zAxis
+        val start = listOfNotNull(z.address, def.xAxis?.address, def.yAxis?.address).filter { it > 0 }.minOrNull() ?: z.address
+        val end = z.address + max(z.rowCount, 1) * max(z.columnCount, 1) * max(1, z.sizeBits / 8)
+        return start until max(end, start + 1)
+    }
+
+    /** True when [a] reads any address inside [b]'s data span (aliases, axis helper tables). */
+    fun sharesBytes(a: TableDefinition, b: TableDefinition): Boolean {
+        val s = span(b)
+        return listOfNotNull(a.zAxis.address, a.xAxis?.address, a.yAxis?.address).any { it in s } ||
+            listOfNotNull(b.zAxis.address, b.xAxis?.address, b.yAxis?.address).any { it in span(a) }
+    }
+
+    /** z rotated one column (or one row for single-column maps): every value is one the BIN already holds. */
+    fun rotateZ(map: Map3d): Map3d {
+        val z = map.zAxis
+        val rotated = if (z.isNotEmpty() && z[0].size > 1) {
+            Array(z.size) { r -> Array(z[r].size) { c -> z[r][(c + 1) % z[r].size] } }
+        } else {
+            Array(z.size) { r -> z[(r + 1) % z.size].copyOf() }
+        }
+        return Map3d(map.xAxis, map.yAxis, rotated)
+    }
+}
