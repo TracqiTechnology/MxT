@@ -1,0 +1,10 @@
+{
+  "outcome": "passed",
+  "findings": [
+    "Reproduced bug #7 on master e80501a: src/test/kotlin/data/writer/BulkApplyReadBackRaceTest.kt, 2 tests, both fail for the reported reason (./gradlew test --tests 'data.writer.BulkApplyReadBackRaceTest').",
+    "End-to-end test matches the report's shape: bulk apply of all 63 404E rk_w tables with BinParser.init() active -> 13 succeeded, 50 failed 'Round-trip validation failed ... requested 0.96879638671875, decoded 31745.0' (decoded value is the RAW integer, equation not applied); 0 bytes outside rk_w z regions changed.",
+    "Concurrency test pins the mechanism: 8 threads x 10 BinParser.parseToList decodes of the rk_w defs disagree with the serial baseline (e.g. x[0]: 555.0 raw vs 13.0078125 engineering).",
+    "Known cause confirmed: BinWriter.writeBatch's read-back (BinWriter.kt:78, added in 00c56cf) calls BinParser.parseToList unlocked on the shared GraalJS engine while BinParser.init()'s write-event collector re-parses on a background coroutine; parseMutex only guards parse(), and applyEquation (BinParser.kt:198-201) swallows the concurrent-access exception and returns raw values. Shared binding name 'func' is a second corruption channel.",
+    "Report with fix scope and regression constraints: .crew/workflow-resources/reproduction.md."
+  ]
+}
