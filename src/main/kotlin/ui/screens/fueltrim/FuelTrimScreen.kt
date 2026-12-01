@@ -114,14 +114,14 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
     var showFilterSettings by remember { mutableStateOf(false) }
     var trimThresholdText by remember { mutableStateOf(fuelTrimSettings.trimThresholdPercent.toString()) }
     var minimumSamplesText by remember { mutableStateOf(fuelTrimSettings.minimumSamples.toString()) }
-    var stdDevLimitText by remember { mutableStateOf(fuelTrimSettings.standardDeviationLimitPercent.toString()) }
+    var outlierToleranceText by remember { mutableStateOf(fuelTrimSettings.outlierTolerancePercent.toString()) }
     var maximumRpmChangeText by remember { mutableStateOf(fuelTrimSettings.maximumRpmChangePerSecond.toString()) }
     var lambdaDeviationText by remember { mutableStateOf(fuelTrimSettings.maximumLambdaDeviation.toString()) }
 
     fun settingsFromInputs(): FuelTrimSettings = FuelTrimSettings(
         trimThresholdPercent = trimThresholdText.toDouble(),
         minimumSamples = minimumSamplesText.toInt(),
-        standardDeviationLimitPercent = stdDevLimitText.toDouble(),
+        outlierTolerancePercent = outlierToleranceText.toDouble(),
         maximumRpmChangePerSecond = maximumRpmChangeText.toDouble(),
         requireClosedLoopWhenAvailable = fuelTrimSettings.requireClosedLoopWhenAvailable,
         maximumLambdaDeviation = lambdaDeviationText.toDouble()
@@ -154,7 +154,7 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
             result.binsWithData == 0 ->
                 "$prefix — no usable steady-state trim samples; review the analysis settings"
             result.binsRejected >= result.binsWithData ->
-                "$prefix — all ${result.binsWithData} populated bins were rejected; review sample and variance limits"
+                "$prefix — all ${result.binsWithData} populated bins were rejected; review the minimum sample limit"
             else ->
                 "$prefix — no accepted bins exceeded ±${settings.trimThresholdPercent}%"
         }
@@ -239,6 +239,38 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
     var selectedTables by remember { mutableStateOf<Set<String>>(emptySet()) }
     var bulkApplyProgress by remember { mutableStateOf<String?>(null) }
     var bulkApplyRunning by remember { mutableStateOf(false) }
+
+    // Bug #6: Balazs runs the same values on both fuels, all map switches and
+    // HO1-3 — "apply to every rk_w table" is the default selection.
+    var selectActiveSwitchOnly by remember { mutableStateOf(false) }
+    var activeSwitchIndexText by remember { mutableStateOf("") }
+    val mapSwitchDetection = remember(loadedLogData) {
+        loadedLogData?.let { FuelTrimAnalyzer.detectActiveMapSwitchDetailed(it) }
+    }
+    LaunchedEffect(availableRkwTables) {
+        if (selectedTables.isEmpty() && availableRkwTables.size > 1) {
+            selectedTables = FuelTrimBulkApply.selectAll(availableRkwTables)
+        }
+    }
+    fun applySelectionMode() {
+        selectedTables = if (!selectActiveSwitchOnly) {
+            FuelTrimBulkApply.selectAll(availableRkwTables)
+        } else {
+            val index = mapSwitchDetection?.index ?: activeSwitchIndexText.toIntOrNull()
+            if (index != null) {
+                FuelTrimBulkApply.selectByMapSwitchIndex(availableRkwTables, index)
+            } else {
+                emptySet()
+            }
+        }
+    }
+    // "Active map switch only" follows the loaded log: re-run the selection when
+    // another log brings another detected switch, or the table list changes.
+    // Declared after the default select-all effect: on a table-list change both
+    // run in declaration order, so the mode's selection (possibly empty) wins.
+    LaunchedEffect(mapSwitchDetection?.index, availableRkwTables) {
+        if (selectActiveSwitchOnly) applySelectionMode()
+    }
 
     LaunchedEffect(writeStatus) {
         if (writeStatus != WriteStatus.Idle) {
@@ -388,7 +420,7 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                     Text(
                         "Reaction: ±${fuelTrimSettings.trimThresholdPercent}% · " +
                             "min ${fuelTrimSettings.minimumSamples} samples · " +
-                            "max σ ${fuelTrimSettings.standardDeviationLimitPercent}%",
+                            "outlier tolerance ±${fuelTrimSettings.outlierTolerancePercent}%",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
@@ -415,9 +447,9 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                 singleLine = true
                             )
                             OutlinedTextField(
-                                stdDevLimitText,
-                                { stdDevLimitText = it },
-                                label = { Text("Max std deviation (%)") },
+                                outlierToleranceText,
+                                { outlierToleranceText = it },
+                                label = { Text("Outlier tolerance (±%)") },
                                 modifier = Modifier.weight(1f).testTag("fuel-trim-max-stddev"),
                                 singleLine = true
                             )
@@ -569,13 +601,56 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        "Processed %,d samples (%,d filtered: closed-loop only) | %d bins with data, %d rejected (high variance)"
-                            .format(diag.totalSamplesProcessed, diag.samplesFilteredOut, diag.binsWithData, diag.binsRejected),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(12.dp)
-                    )
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            "Processed %,d samples (%,d filtered) | %d bins with data, %d rejected (insufficient effective samples)"
+                                .format(diag.totalSamplesProcessed, diag.samplesFilteredOut, diag.binsWithData, diag.binsRejected),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        // Bug #6: per-filter breakdown — a filter whose channel is
+                        // absent from the log is explicitly reported as not applied.
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Column(modifier = Modifier.testTag("fuel-trim-filter-stats")) {
+                            for (stat in diag.filterStats) {
+                                val line = if (stat.channelPresent) {
+                                    "${stat.label}: removed ${stat.samplesRemoved} samples" +
+                                        (stat.channelUsed?.let { " ($it)" } ?: "")
+                                } else {
+                                    "${stat.label}: channel not logged — filter not applied"
+                                }
+                                Text(
+                                    line,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                        if (diag.missingChannels.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                "Add to DS1 log config for full filtering: " +
+                                    diag.missingChannels.joinToString(", "),
+                                modifier = Modifier.testTag("fuel-trim-missing-channels"),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                        val suspectCells = diag.diagnostics.sumOf { row ->
+                            row.count { it.additiveAdaptationSuspect }
+                        }
+                        if (suspectCells > 0) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                "⚠ $suspectCells idle/low-load cell(s): additive adaptation not " +
+                                    "logged — idle correction suspect",
+                                modifier = Modifier.testTag("fuel-trim-ora-marks"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
                 }
             }
 
@@ -670,6 +745,19 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                         "Std deviation: \u00b1${diagFormatter.format(cell.stdDevPercent)}%",
                                         style = MaterialTheme.typography.bodySmall
                                     )
+                                    if (cell.additiveAdaptationSuspect) {
+                                        Text(
+                                            "⚠ additive adaptation not logged — idle correction suspect",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                    if (cell.outlierDownweightedCount > 0) {
+                                        Text(
+                                            "Outliers down-weighted: ${cell.outlierDownweightedCount}",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
                                     if (cell.rejected) {
                                         Text(
                                             "\u26a0 ${cell.rejectReason ?: "Rejected"}",
@@ -794,6 +882,72 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+
+                            // Bug #6: selection modes — all rk_w tables (default) or
+                            // the active map switch only (from the log's mapswitch
+                            // channel, else a user-picked index).
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text("Selection Mode:", style = MaterialTheme.typography.labelMedium)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                FilterChip(
+                                    selected = !selectActiveSwitchOnly,
+                                    onClick = {
+                                        selectActiveSwitchOnly = false
+                                        applySelectionMode()
+                                    },
+                                    label = { Text("All rk_w tables", style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.testTag("fuel-trim-select-mode-all")
+                                )
+                                FilterChip(
+                                    selected = selectActiveSwitchOnly,
+                                    onClick = {
+                                        selectActiveSwitchOnly = true
+                                        applySelectionMode()
+                                    },
+                                    label = { Text("Active map switch only", style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.testTag("fuel-trim-select-mode-active-switch")
+                                )
+                            }
+                            if (selectActiveSwitchOnly) {
+                                if (mapSwitchDetection != null) {
+                                    Text(
+                                        "Active map switch: switch ${mapSwitchDetection.index} (from log)" +
+                                            if (mapSwitchDetection.distinctIndices.size > 1) {
+                                                " — ⚠ log contains switches " +
+                                                    mapSwitchDetection.distinctIndices.sorted().joinToString(", ")
+                                            } else "",
+                                        modifier = Modifier.testTag("fuel-trim-active-switch-source"),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedTextField(
+                                            activeSwitchIndexText,
+                                            {
+                                                activeSwitchIndexText = it
+                                                applySelectionMode()
+                                            },
+                                            label = { Text("Map switch index") },
+                                            modifier = Modifier.width(180.dp)
+                                                .testTag("fuel-trim-active-switch-index"),
+                                            singleLine = true
+                                        )
+                                        Text(
+                                            "mapswitch not logged — enter the index manually",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
 
                             Spacer(modifier = Modifier.height(4.dp))
                             Text("Quick Select:", style = MaterialTheme.typography.labelMedium)
@@ -923,7 +1077,8 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                             }
                                         }
                                     },
-                                    enabled = selectedTables.isNotEmpty() && binLoaded && !bulkApplyRunning
+                                    enabled = selectedTables.isNotEmpty() && binLoaded && !bulkApplyRunning,
+                                    modifier = Modifier.testTag("fuel-trim-bulk-apply")
                                 ) {
                                     Text("Apply to Selected (${selectedTables.size})")
                                 }
@@ -937,6 +1092,7 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                             bulkApplyProgress?.let {
                                 Text(
                                     it,
+                                    modifier = Modifier.testTag("fuel-trim-bulk-status"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (it.startsWith("✓")) MaterialTheme.colorScheme.primary
                                             else MaterialTheme.colorScheme.onSurfaceVariant

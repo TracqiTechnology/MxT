@@ -107,6 +107,20 @@ object FuelTrimBulkApply {
     }
 
     /**
+     * Bug #6: select every rk_w table of one map-switch index — both fuels and
+     * all HO variants. Native tables (mapSwitchIndex == -1) are excluded.
+     */
+    fun selectByMapSwitchIndex(
+        tables: List<RkwTableWithData>,
+        index: Int
+    ): Set<String> {
+        if (index < 0) return emptySet()
+        return tables.filter { it.metadata.mapSwitchIndex == index }
+            .map { it.metadata.tableName }
+            .toSet()
+    }
+
+    /**
      * Select all table names.
      */
     fun selectAll(tables: List<RkwTableWithData>): Set<String> {
