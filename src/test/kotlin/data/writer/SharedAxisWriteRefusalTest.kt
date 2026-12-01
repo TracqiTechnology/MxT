@@ -6,6 +6,7 @@ import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import domain.math.map.Map3d
 import java.io.ByteArrayInputStream
+import kotlin.math.abs
 import java.io.File
 import java.io.FileInputStream
 import kotlin.test.AfterTest
@@ -180,6 +181,47 @@ class SharedAxisWriteRefusalTest {
             stock.copyOfRange(RPM_AXIS_ADDR, RPM_AXIS_ADDR + 32),
             after.copyOfRange(RPM_AXIS_ADDR, RPM_AXIS_ADDR + 32),
             "shared rpm axis must be unchanged"
+        )
+    }
+
+    @Test
+    fun `SharedAxisBatch build saturates a sibling at its encodable z range`() {
+        // KFZWOP z is unsigned 8-bit, 0.75 * X: encodable 0 .. 191.25 grad KW.
+        // Stretching only the last shared load breakpoint (191.25 -> 300 %) makes
+        // the linear edge extrapolation of KFZWOP row 0 go below 0:
+        //   2.25 + (300 - 191.254080)/(191.254080 - 168.003584) * (2.25 - 3.0)
+        //   = -1.2578581 (stock row 0 ends ..., 3.0 @ raw 7168, 2.25 @ raw 8160,
+        //   x 0.023438), which cannot be
+        // written; the batch saturates it at 0. Row 15 (..., 24.75, 23.25)
+        // extrapolates to 16.2342839 (raw 21.65 -> 21) and is written as computed.
+        val (def, map) = kfmiop
+        val stockAxis = stockU16Axis(LOAD_AXIS_ADDR, 11)
+        val newAxis = stockAxis.copyOf().also { it[10] = 300.0 }
+        val primary = def to Map3d(newAxis.toTypedArray(), map.yAxis, map.zAxis)
+        val missing = assertFailsWith<SharedAxisWriteRefusedException> {
+            BinWriter.writeBatch(tmpBin, listOf(primary))
+        }.missing
+        val siblings = BinParser.parseToList(FileInputStream(tmpBin), missing)
+        val row0 = DoubleArray(11) { c -> stockZRaw(KFZWOP_Z, 16, 11)[0][c] * Z_SCALE }
+        val row15 = DoubleArray(11) { c -> stockZRaw(KFZWOP_Z, 16, 11)[15][c] * Z_SCALE }
+        val unsaturated0 = SharedAxisResampleOracle.interpolateRow(stockAxis, row0, 300.0)
+        val unsaturated15 = SharedAxisResampleOracle.interpolateRow(stockAxis, row15, 300.0)
+        assertTrue(unsaturated0 < 0.0, "precondition: row 0 extrapolates below the encodable minimum ($unsaturated0)")
+        assertTrue(abs(unsaturated0 - (-1.2578581)) < 1e-6, "hand-derived row 0 extrapolation: $unsaturated0")
+
+        val batch = SharedAxisBatch.build(primary, siblings)
+        val kfzwop = batch.single { it.first.zAxis.address == KFZWOP_Z }.second
+        assertEquals(0.0, kfzwop.zAxis[0][10], "row 0 saturates at the encodable minimum")
+        assertEquals(unsaturated15, kfzwop.zAxis[15][10], 1e-9, "row 15 stays as computed")
+
+        // And the saturated batch is writable as one atomic commit.
+        BinWriter.writeBatch(tmpBin, batch)
+        val after = tmpBin.readBytes()
+        assertEquals(0, after[KFZWOP_Z + 10].toInt() and 0xFF, "KFZWOP z[0][10] byte")
+        assertEquals(
+            SharedAxisResampleOracle.quantize(unsaturated15, Z_SCALE).toInt(),
+            after[KFZWOP_Z + 15 * 11 + 10].toInt() and 0xFF,
+            "KFZWOP z[15][10] byte"
         )
     }
 
