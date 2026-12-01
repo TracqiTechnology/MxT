@@ -53,6 +53,7 @@ class AxisRescalerEdgeLabelStalenessTest {
         // Rescale with the switch OFF: the grid is computed under CLAMP.
         onNodeWithTag("axis-rescale").performScrollTo().performClick()
         waitForIdle()
+        onNodeWithTag("axis-rescaler-status").assert(hasText("3 clamped", substring = true))
         val clampedChip = hasTestTag("axis-edge-chip")
             .and(hasAnyDescendant(hasText("Clamped:")))
         onNode(clampedChip).assertExists()

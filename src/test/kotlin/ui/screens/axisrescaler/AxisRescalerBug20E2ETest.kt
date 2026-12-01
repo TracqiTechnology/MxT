@@ -167,8 +167,8 @@ class AxisRescalerBug20E2ETest {
         rescale()
 
         // Honest labeling: "Clamped", never "Extrapolated", for edge-held cells.
-        onNode(edgeChip("Clamped", 35)).assertExists()
         onNodeWithTag("axis-rescaler-status").assert(hasText("35 clamped", substring = true))
+        onNode(edgeChip("Clamped", 35)).assertExists()
 
         // Operator-approved message with the real exceeded bounds substituted.
         onNodeWithTag("axis-clamp-message")
@@ -288,6 +288,7 @@ class AxisRescalerBug20E2ETest {
         setUpRescale(clipboard, map, targetX, targetY)
         rescale()
 
+        onNodeWithTag("axis-rescaler-status").assert(hasText("27 clamped", substring = true))
         onNode(edgeChip("Clamped", 27)).assertExists()
         onNodeWithTag("axis-clamp-message")
             .assert(hasText("X > 191.25", substring = true))
@@ -328,6 +329,7 @@ class AxisRescalerBug20E2ETest {
         setUpRescale(clipboard, map, targetX, targetY)
         rescale()
 
+        onNodeWithTag("axis-rescaler-status").assert(hasText("16 clamped", substring = true))
         onNode(edgeChip("Clamped", 16)).assertExists()
         onNodeWithTag("axis-dropped-edge-warning").assertDoesNotExist()
         // Kept edge column is an exact copy; appended column clamps to it.
