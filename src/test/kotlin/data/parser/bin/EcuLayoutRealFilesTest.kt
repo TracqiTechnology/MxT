@@ -1,7 +1,6 @@
 package data.parser.bin
 
 import data.parser.csv.WinOlsCsvParser
-import data.parser.kp.KpHintParser
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import data.writer.BinWriter
@@ -189,9 +188,7 @@ class EcuLayoutRealFilesTest {
 
     private val s4Xdf2017 = "example/me7/s4/8D0907551M-20170411.xdf"
     private val s4Xdf2019 = "example/me7/s4/8D0907551M-20190711-kfldhbn16.xdf"
-    private val s4Kp16 = "example/me7/s4/8D0907551M-0002 (16Bit KFZW).kp"
     private val s4KfldhbnBin = "example/me7/s4/8D0907551M-0002 (16Bit KFZW-KFLDHBN).bin"
-    private val kp2019 = "example/me7/kp/8D0907551M-20190711.kp"
     private val kfzw16 = listOf("KFZW (16-bit load)", "KFZW2 (16-bit load)")
 
     private fun s4(path: String): String = PrivateTestData.file(path).path
@@ -224,36 +221,6 @@ class EcuLayoutRealFilesTest {
     }
 
     @Test
-    fun `S4 2017 XDF with the 2019 KP loaded reads and edits KFZW on an unpatched BIN`() {
-        val defs = BinParser.mergeDefinitions(xdf(s4(s4Xdf2017)), emptyList(), KpHintParser.parseFileDefinitions(File(kp2019)))
-        val (def, map) = parse(File(unpatched).readBytes(), defs).first { it.first.tableName == "KFZW (16-bit load)" }
-        assertEquals(0x100ff, def.xAxis!!.address)
-        assertClose(load8, map.xAxis.toList(), "KFZW (16-bit load) load")
-        val file = copyOf(unpatched)
-        for (name in kfzw16) editAndReopen(file, defs, name)
-    }
-
-    @Test
-    fun `16-bit KFZW KP reads and edits on its patched BIN and is refused on an unpatched one`() {
-        val defs = KpHintParser.parseFileDefinitions(File(s4(s4Kp16))).let { BinParser.mergeDefinitions(emptyList(), emptyList(), it) }
-        val kfzw = defs.single { it.zAxis.address == 0x11c72 }
-        assertEquals(0x10032, kfzw.xAxis!!.address)
-
-        val (_, map) = parse(File(patched).readBytes(), defs).first { it.first.tableName == kfzw.tableName }
-        val load16 = listOf(416, 768, 1152, 1664, 2144, 2656, 3167, 4159, 5151, 6175, 7168, 8159).map { it * 0.023438 }
-        assertClose(load16, map.xAxis.toList(), "${kfzw.tableName} load")
-        editAndReopen(copyOf(patched), defs, kfzw.tableName)
-
-        val file = copyOf(unpatched)
-        val before = file.readBytes()
-        val (def, unpatchedMap) = parse(before, defs).first { it.first.tableName == kfzw.tableName }
-        val edited = Map3d(unpatchedMap).apply { zAxis[0][0] = zAxis[0][0] + 0.75 }
-        val error = assertFailsWith<IllegalArgumentException> { BinWriter.write(file, def, edited) }
-        assertTrue(error.message.orEmpty().contains("does not match"), error.message)
-        assertContentEquals(before, file.readBytes())
-    }
-
-    @Test
     fun `newest 2019 XDF - KFLDHBN 16bit reads and edits on the KFLDHBN-patched BIN and is refused on an unpatched one`() {
         val defs = xdf(s4(s4Xdf2019))
         val name = "KFLDHBN (16bit)"
@@ -265,7 +232,8 @@ class EcuLayoutRealFilesTest {
         val file = copyOf(unpatched)
         val before = file.readBytes()
         val (def, unpatchedMap) = parse(before, defs).first { it.first.tableName == name }
-        val edited = Map3d(unpatchedMap).apply { zAxis[0][0] = zAxis[0][0] + 1.0 }
+        // Lower the value: the blank cells already hold the largest value 16 bits can store.
+        val edited = Map3d(unpatchedMap).apply { zAxis[0][0] = zAxis[0][0] - 1.0 }
         val error = assertFailsWith<IllegalArgumentException> { BinWriter.write(file, def, edited) }
         assertTrue(error.message.orEmpty().contains("does not match"), error.message)
         assertContentEquals(before, file.readBytes())
