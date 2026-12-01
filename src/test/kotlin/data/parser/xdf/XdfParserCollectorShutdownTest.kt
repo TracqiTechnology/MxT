@@ -28,12 +28,15 @@ class XdfParserCollectorShutdownTest {
         private const val WAIT_LIMIT_MS = 60_000L
         /** How long a stopped collector gets to (wrongly) start a parse before we believe it is gone. */
         private const val QUIET_MS = 500L
+        /** Fresh copies to try before giving up on catching a parse in flight. */
+        private const val IN_FLIGHT_ATTEMPTS = 20
     }
 
     private lateinit var savedXdfFile: File
     private lateinit var savedDefs: List<TableDefinition>
 
     private lateinit var tmpXdf: File
+    private val extraCopies = mutableListOf<File>()
 
     @BeforeTest
     fun setUp() {
@@ -52,14 +55,14 @@ class XdfParserCollectorShutdownTest {
             XdfParser.setTableDefinitionsForTesting(savedDefs)
         }
         if (::tmpXdf.isInitialized) tmpXdf.delete()
+        extraCopies.forEach { it.delete() }
     }
 
     @Test
     fun `stop waits for the parse started by an XDF file change`() {
         XdfParser.init()
         // The collector parses as soon as the file preference emits.
-        XdfFilePreferences.setFile(tmpXdf)
-        awaitBackgroundParse(inFlight = true)
+        setFileAndCatchItsParseInFlight()
 
         XdfParser.stopCollectorsForTesting()
         val runningAtReturn = backgroundParseInFlight()
@@ -80,9 +83,15 @@ class XdfParserCollectorShutdownTest {
 
     @Test
     fun `a file set after stop does not re-parse, and init() restarts the collector`() {
+        // Start from no file, so the only parse is the one of tmpXdf; then wait for its
+        // publication rather than sampling for it in flight (an ME7 parse can start and
+        // finish between two samples on a fast runner).
+        XdfFilePreferences.clear()
+        val beforeParse = emptyList<TableDefinition>()
+        XdfParser.setTableDefinitionsForTesting(beforeParse)
         XdfParser.init()
         XdfFilePreferences.setFile(tmpXdf)
-        awaitBackgroundParse(inFlight = true)
+        awaitDefinitionsReplacing(beforeParse)
         awaitBackgroundParse(inFlight = false)
         assertTrue(XdfParser.tableDefinitions.value.isNotEmpty(), "initial parse published no definitions")
 
@@ -128,6 +137,40 @@ class XdfParserCollectorShutdownTest {
                 it.className == XdfParser::class.java.name && it.methodName.startsWith("parseToList")
             }
         }
+
+    /**
+     * Sets a fresh copy of the fixture as the XDF file and returns while its parse is in
+     * flight. A parse that starts and finishes between two samples is retried with a new
+     * copy, so a fast runner cannot make the test miss the window.
+     */
+    private fun setFileAndCatchItsParseInFlight() {
+        repeat(IN_FLIGHT_ATTEMPTS) { attempt ->
+            val marker = emptyList<TableDefinition>()
+            XdfParser.setTableDefinitionsForTesting(marker)
+            val copy = if (attempt == 0) tmpXdf else
+                File.createTempFile("mxt-xdf-shutdown", ".xdf").also {
+                    XDF_FILE.copyTo(it, overwrite = true)
+                    extraCopies += it
+                }
+            XdfFilePreferences.setFile(copy)
+            val deadline = System.nanoTime() + WAIT_LIMIT_MS * 1_000_000
+            while (!backgroundParseInFlight()) {
+                if (XdfParser.tableDefinitions.value !== marker) return@repeat  // missed it: retry
+                check(System.nanoTime() < deadline) { "No background parse started within $WAIT_LIMIT_MS ms" }
+                Thread.onSpinWait()
+            }
+            return
+        }
+        error("Never caught an XDF parse in flight in $IN_FLIGHT_ATTEMPTS attempts")
+    }
+
+    private fun awaitDefinitionsReplacing(previous: List<TableDefinition>) {
+        val deadline = System.nanoTime() + WAIT_LIMIT_MS * 1_000_000
+        while (XdfParser.tableDefinitions.value === previous) {
+            check(System.nanoTime() < deadline) { "No XDF parse published within $WAIT_LIMIT_MS ms" }
+            Thread.sleep(1)
+        }
+    }
 
     private fun awaitBackgroundParse(inFlight: Boolean) {
         val deadline = System.nanoTime() + WAIT_LIMIT_MS * 1_000_000
