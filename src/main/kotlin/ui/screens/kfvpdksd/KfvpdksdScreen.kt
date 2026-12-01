@@ -41,7 +41,11 @@ private fun findMap(
 ): Pair<TableDefinition, Map3d>? {
     val selected = pref.getSelectedMap()
     return if (selected != null) {
-        mapList.find { it.first.tableName == selected.first.tableName }
+        mapList.find {
+            it.first.tableName == selected.first.tableName &&
+                it.first.tableDescription == selected.first.tableDescription &&
+                it.first.zAxis.unit == selected.first.zAxis.unit
+        }
     } else null
 }
 
