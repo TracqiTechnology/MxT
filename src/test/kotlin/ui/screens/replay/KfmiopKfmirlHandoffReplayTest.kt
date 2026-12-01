@@ -107,19 +107,29 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
         ageBin()
         var capturedText = ""
 
-        // Visit 1: KFMIOP tab — type raised targets, write to the BIN.
-        runComposeUiTest {
-            setContent { ui.screens.kfmiop.KfmiopScreen() }
-            typeRaisedTargets()
-            capturedText = textOf("kfmiop-output-cell-0-$lastCol")
-            assertTrue(
-                abs(capturedText.toDouble() - stockAnchorLastCol) > 0.05,
-                "anti-vacuity: calculated $capturedText must differ from hand-decoded stock $stockAnchorLastCol"
-            )
-            onNodeWithText(writeKfmiopButton).performClick()
-            waitForIdle()
-            onNodeWithText("Yes").performClick()
-            waitForIdle()
+        // Visit 1: KFMIOP tab — type raised targets, write to the BIN. The
+        // app's background re-parse is held back (parse lock) until the screen
+        // is closed, pinning the user flow where navigation happens before the
+        // re-parse — the exact window Balazs's reports describe.
+        val parseLock = replay.ReplayHarness.parseMutex()
+            ?: fail("BinParser parse lock not reachable")
+        kotlinx.coroutines.runBlocking { parseLock.lock() }
+        try {
+            runComposeUiTest {
+                setContent { ui.screens.kfmiop.KfmiopScreen() }
+                typeRaisedTargets()
+                capturedText = textOf("kfmiop-output-cell-0-$lastCol")
+                assertTrue(
+                    abs(capturedText.toDouble() - stockAnchorLastCol) > 0.05,
+                    "anti-vacuity: calculated $capturedText must differ from hand-decoded stock $stockAnchorLastCol"
+                )
+                onNodeWithText(writeKfmiopButton).performClick()
+                waitForIdle()
+                onNodeWithText("Yes").performClick()
+                waitForIdle()
+            }
+        } finally {
+            parseLock.unlock()
         }
 
         // Bytes on disk: only the KFMIOP table's regions changed.
