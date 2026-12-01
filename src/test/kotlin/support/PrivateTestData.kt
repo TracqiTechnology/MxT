@@ -1,12 +1,12 @@
 package support
 
-import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.extension.ConditionEvaluationResult
 import org.junit.jupiter.api.extension.ExecutionCondition
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.api.extension.ExtensionContext
 import java.io.File
 import java.lang.annotation.Inherited
+import org.opentest4j.TestAbortedException
 
 /**
  * The MED17 XDFs, stock BINs and Dyno Spectrum logs are private: they live in
@@ -36,7 +36,7 @@ object PrivateTestData {
     fun missing(what: String): Nothing {
         val message = "Private MED17 test data is not installed: $what. $HOW_TO_INSTALL"
         if (required) throw AssertionError(message)
-        Assumptions.abort<Nothing>(message)
+        throw TestAbortedException(message)
     }
 
     /** A test-classpath log, e.g. `logs/2025-01-21_16.24.32_log(1).csv`. */
