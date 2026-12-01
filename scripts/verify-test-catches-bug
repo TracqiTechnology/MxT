@@ -10,7 +10,10 @@ checks that mechanically, in a throwaway worktree, without touching yours:
   3. Reverse-apply the production diff, keep the tests, run only those tests.
      A changed test runs via `./gradlew replayTest` iff the method, its class, an
      enclosing class, or any superclass/interface of those declared under src/test
-     carries @Tag("replay") (also inside @Tags(...)); everything else runs
+     carries @Tag("replay") (also inside @Tags(...)), and via `internalFixtureTest`
+     (with -PmxtInternalFixtures) when they carry @Tag("internal-fixture"); without a
+     corpus root those are INCONCLUSIVE ("internal-fixture test: no corpus root
+     here"). Everything else runs
      via `./gradlew test --tests ...`; both tasks go in one Gradle call with
      --continue, so a failing unit test cannot stop the replay tests from running.
      Every changed test must FAIL. A changed test that passes here cannot see the
@@ -120,6 +123,10 @@ IMPORT_RE = re.compile(r"^\s*import\s+([\w.]+?)(\.\*)?(?:\s+as\s+(\w+))?\s*$")
 ABSTRACT_RE = re.compile(r"\b(?:abstract|interface)\b")
 # Matches @Tag("replay") and Tag("replay") inside @Tags(Tag("replay"), ...).
 REPLAY_TAG_RE = re.compile(r'Tag\(\s*"replay"\s*\)')
+# Tags that route a test to its own Gradle task (also inside @Tags(...)).
+ROUTING_TAG_RE = re.compile(r'Tag\(\s*"(replay|internal-fixture)"\s*\)')
+CORPUS_MANIFEST = "mxt-fixtures/med17-corpus-v1.json"
+NO_CORPUS_REASON = "internal-fixture test: no corpus root here"
 # Kotlin compiler error formats: `e: file:///path/F.kt:12:5 ...` and `e: /path/F.kt: (12, 5): ...`
 ERROR_RE = re.compile(r"^e: (?:file://)?(/[^:\n]+\.kt)[:\s]", re.M)
 
@@ -139,6 +146,8 @@ class ChangedTest:
     # Declared in an abstract class or interface: a Gradle filter on the declaring
     # class matches nothing that runs, so the script reports it BROKEN, unrun.
     abstract_owner: str | None = None
+    # Set when the test cannot run on this machine (e.g. no private corpus): INCONCLUSIVE.
+    skip_reason: str | None = None
 
     @property
     def key(self) -> str:
@@ -200,13 +209,20 @@ def _annotation_block(source: list[str], decl_line: int) -> str:
     return "\n".join(source[start - 1:decl_line])
 
 
+def task_for_tags(tags: set[str]) -> str:
+    """The Gradle task that runs a test carrying these routing tags."""
+    if "internal-fixture" in tags:
+        return "internalFixtureTest"
+    return "replayTest" if "replay" in tags else "test"
+
+
 def test_functions(source: list[str]) -> tuple[str, list[tuple[int, int, str, str, bool, str]]]:
     """(package, [(first line, last line, class path, name, is_test, task)]) for every
     function. A function's span starts at the annotations and doc comments directly
     above it. The task is "replayTest" when the function or any enclosing class
     carries the class/method-level @Tag("replay") (also inside @Tags(...))."""
     package = ""
-    type_stack: list[tuple[int, str, bool]] = []      # (indent, name, replay-tagged)
+    type_stack: list[tuple[int, str, set[str]]] = []  # (indent, name, routing tags)
     functions: list[tuple[int, int, str, str, bool, str]] = []
     for number, line in enumerate(source, start=1):
         if not package and (pkg := PACKAGE_RE.match(line)):
@@ -216,8 +232,8 @@ def test_functions(source: list[str]) -> tuple[str, list[tuple[int, int, str, st
             indent = len(type_match.group(1))
             while type_stack and type_stack[-1][0] >= indent:
                 type_stack.pop()
-            replay = bool(REPLAY_TAG_RE.search(_annotation_block(source, number)))
-            type_stack.append((indent, type_match.group(2), replay))
+            tags = set(ROUTING_TAG_RE.findall(_annotation_block(source, number)))
+            type_stack.append((indent, type_match.group(2), tags))
             continue
         if func_match := FUNC_RE.match(line):
             indent = len(line) - len(line.lstrip())
@@ -226,12 +242,12 @@ def test_functions(source: list[str]) -> tuple[str, list[tuple[int, int, str, st
             name = func_match.group(1).strip("`")
             block = _annotation_block(source, number)
             is_test = bool(TEST_ANNOTATION_RE.search(block))
-            replay = bool(REPLAY_TAG_RE.search(block)) or any(r for _, _, r in type_stack)
+            tags = set(ROUTING_TAG_RE.findall(block)).union(*(t for _, _, t in type_stack))
             class_path = "$".join(name for _, name, _ in type_stack)
             start = number
             while start > 1 and _decorates_next(source[start - 2]):
                 start -= 1
-            functions.append((start, number, class_path, name, is_test, "replayTest" if replay else "test"))
+            functions.append((start, number, class_path, name, is_test, task_for_tags(tags)))
 
     spans = []
     for index, (start, _decl, cls, name, is_test, task) in enumerate(functions):
@@ -244,7 +260,7 @@ def test_functions(source: list[str]) -> tuple[str, list[tuple[int, int, str, st
 class ClassInfo:
     fqn: str                 # package.Outer[$Nested]
     package: str
-    replay_tag: bool         # @Tag("replay") on the class itself
+    tags: frozenset[str]     # routing tags (@Tag("replay"/"internal-fixture")) on the class itself
     abstract: bool           # abstract class or interface: JUnit never runs it directly
     supertypes: list[str]    # as written in the header: Name or qualified.Name
     imports: dict[str, str]  # simple name -> fqn, from the file's imports
@@ -322,7 +338,7 @@ def class_headers(source: list[str]) -> list[ClassInfo]:
             path = "$".join(name for _, name in stack)
             out.append(ClassInfo(
                 fqn=f"{package}.{path}" if package else path, package=package,
-                replay_tag=bool(REPLAY_TAG_RE.search(_annotation_block(source, number))),
+                tags=frozenset(ROUTING_TAG_RE.findall(_annotation_block(source, number))),
                 abstract=bool(ABSTRACT_RE.search(m.group(0)[:-len(m.group(2))])),
                 supertypes=_supertypes(_header_tail(source, number, m.end())),
                 imports=imports, star_imports=star_imports))
@@ -356,8 +372,8 @@ def _resolve_supertype(name: str, user: ClassInfo, index: dict[str, ClassInfo],
     return candidates[0] if len(candidates) == 1 else None
 
 
-def inherits_replay_tag(fqn: str, index: dict[str, ClassInfo]) -> bool:
-    """True when the class or any supertype declared in src/test carries @Tag("replay")
+def inherits_tag(fqn: str, index: dict[str, ClassInfo], tag: str) -> bool:
+    """True when the class or any supertype declared in src/test carries @Tag(tag)
     (JUnit's @Tag is @Inherited, so a subclass of ReplayTestBase is a replay test)."""
     by_simple: dict[str, list[str]] = {}
     for key in index:
@@ -370,7 +386,7 @@ def inherits_replay_tag(fqn: str, index: dict[str, ClassInfo]) -> bool:
             continue
         seen.add(current)
         info = index[current]
-        if info.replay_tag:
+        if tag in info.tags:
             return True
         pending += [r for n in info.supertypes if (r := _resolve_supertype(n, info, index, by_simple))]
     return False
@@ -389,17 +405,46 @@ def collect_tests(path: str, head_source: list[str], base_source: list[str],
         if not (is_test and cls and touched & set(range(start, end + 1))):
             continue
         fqn = f"{package}.{cls}" if package else cls
-        if task == "test":
-            # The tag may come from a superclass (or an enclosing class's superclass).
-            parts = cls.split("$")
-            enclosing = ["$".join(parts[:i]) for i in range(len(parts), 0, -1)]
-            if any(inherits_replay_tag(f"{package}.{c}" if package else c, index) for c in enclosing):
-                task = "replayTest"
+        # A routing tag may come from a superclass (or an enclosing class's superclass).
+        parts = cls.split("$")
+        enclosing = [f"{package}.{c}" if package else c
+                     for c in ("$".join(parts[:i]) for i in range(len(parts), 0, -1))]
+        if task != "internalFixtureTest" and any(inherits_tag(c, index, "internal-fixture") for c in enclosing):
+            task = "internalFixtureTest"
+        elif task == "test" and any(inherits_tag(c, index, "replay") for c in enclosing):
+            task = "replayTest"
         owner = index.get(fqn)
         out.append(ChangedTest(task=task, file=path, class_fqn=fqn, name=name,
                                is_new=f"{cls}/{name}" not in existing,
                                abstract_owner=fqn if owner and owner.abstract else None))
     return out
+
+
+def find_corpus_root(repo: Path, explicit: str | None = None) -> Path | None:
+    """The private corpus root, as internalFixtureTest resolves it: --internal-fixtures,
+    else ORG_GRADLE_PROJECT_mxtInternalFixtures, else ../me7-internal next to the repo.
+    Only a root holding the corpus manifest counts."""
+    raw = explicit or os.environ.get("ORG_GRADLE_PROJECT_mxtInternalFixtures")
+    root = Path(raw).expanduser() if raw else repo.parent / "me7-internal"
+    return root.resolve() if (root / CORPUS_MANIFEST).is_file() else None
+
+
+def plan_runs(tests: list[ChangedTest], corpus_root: Path | None) -> tuple[list[ChangedTest], list[str]]:
+    """The tests Gradle should run here, and the extra Gradle arguments they need.
+    Without a corpus root an internal-fixture test cannot run: it is marked with
+    NO_CORPUS_REASON (INCONCLUSIVE, so a Verify-Inconclusive line covers it)."""
+    runnable: list[ChangedTest] = []
+    for t in tests:
+        if t.abstract_owner:
+            continue
+        if t.task == "internalFixtureTest" and corpus_root is None:
+            t.skip_reason = NO_CORPUS_REASON
+            continue
+        runnable.append(t)
+    gradle_args = []
+    if corpus_root is not None and any(t.task == "internalFixtureTest" for t in runnable):
+        gradle_args.append(f"-PmxtInternalFixtures={corpus_root}")
+    return runnable, gradle_args
 
 
 def abstract_owner_message(t: ChangedTest) -> str:
@@ -583,7 +628,7 @@ def tasks_with_results(worktree: Path, tasks: set[str]) -> set[str]:
 
 
 def run_tests(worktree: Path, tests: list[ChangedTest], label: str, log_dir: Path,
-              allow_dropping: bool, max_attempts: int = 15) -> Run:
+              allow_dropping: bool, max_attempts: int = 15, gradle_args: list[str] = ()) -> Run:
     """Build and run the classes holding `tests`. When allowed, test files that do not
     compile are removed (in the throwaway worktree only) and the build retried."""
     run = Run()
@@ -595,7 +640,7 @@ def run_tests(worktree: Path, tests: list[ChangedTest], label: str, log_dir: Pat
         tasks = sorted({t.task for t in live})
         # --continue: replayTest shouldRunAfter test, so without it a unit test that
         # (correctly) fails here would stop Gradle before any replay test ran.
-        command = [gradlew, "--console=plain", "--continue"]
+        command = [gradlew, "--console=plain", "--continue", *gradle_args]
         for task in tasks:
             filters = sorted({t.gradle_filter for t in live if t.task == task})
             command += [task, *[arg for f in filters for arg in ("--tests", f)]]
@@ -697,6 +742,10 @@ def classify(tests: list[ChangedTest], without: Run, with_fix: Run,
             t.outcome_without = t.outcome_with = f"not run: declared in abstract {t.abstract_owner}"
             verdicts["BROKEN"].append(t)
             continue
+        if t.skip_reason:
+            t.outcome_without = t.outcome_with = t.skip_reason
+            verdicts["INCONCLUSIVE"].append(t)
+            continue
         dropped = t.file in without.dropped_files
         not_run_without = not dropped and t.task in without.tasks_not_run
         not_run_with = t.task in with_fix.tasks_not_run
@@ -739,6 +788,9 @@ def main() -> int:
     parser.add_argument("--declarations-file", action="append", default=[], metavar="PATH",
                         help="read Verify-Guard:/Verify-Inconclusive: lines from this file "
                              "(e.g. the PR body); repeatable")
+    parser.add_argument("--internal-fixtures", metavar="PATH",
+                        help="private corpus root for @Tag(\"internal-fixture\") tests (default: "
+                             "$ORG_GRADLE_PROJECT_mxtInternalFixtures, else ../me7-internal)")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--keep", action="store_true", help="keep the throwaway worktree")
     args = parser.parse_args()
@@ -770,6 +822,8 @@ def main() -> int:
     if args.skip_replay:
         tests = [t for t in tests if t.task != "replayTest"]
 
+    runnable, gradle_args = plan_runs(tests, find_corpus_root(repo, args.internal_fixtures))
+
     print(f"base {base[:9]}  head {head[:9]}")
     print(f"production files: {len(production)}   changed tests: {len(tests)}")
     for t in tests:
@@ -777,6 +831,8 @@ def main() -> int:
                     " (declared Verify-Inconclusive)" if t.key in declared_inconclusive else "")
         if t.abstract_owner:
             declared += " (in an abstract class: BROKEN, not run)"
+        elif t.skip_reason:
+            declared += f" ({t.skip_reason}: INCONCLUSIVE, not run)"
         print(f"  {'new   ' if t.is_new else 'edited'} [{t.task}] {t.key}{declared}")
     if not production:
         print("No production change to revert.")
@@ -797,8 +853,8 @@ def main() -> int:
 
         print("Reverting the production change…", flush=True)
         git("apply", "-R", "--whitespace=nowarn", cwd=worktree, input_text=patch)
-        runnable = [t for t in tests if not t.abstract_owner]
-        without = run_tests(worktree, runnable, "without-fix", scratch, allow_dropping=True)
+        without = run_tests(worktree, runnable, "without-fix", scratch, allow_dropping=True,
+                            gradle_args=gradle_args)
         if without.infra_error:
             print(f"INFRA without the fix: {without.infra_error}")
             print(summary_line(EMPTY_VERDICTS, len(production), len(tests), 0, 0, stale))
@@ -808,7 +864,8 @@ def main() -> int:
         git("apply", "--whitespace=nowarn", cwd=worktree, input_text=patch)
         for path in sorted(without.dropped_files):
             git("checkout", head, "--", path, cwd=worktree)
-        with_fix = run_tests(worktree, runnable, "with-fix", scratch, allow_dropping=False)
+        with_fix = run_tests(worktree, runnable, "with-fix", scratch, allow_dropping=False,
+                             gradle_args=gradle_args)
         if with_fix.infra_error:
             print(f"INFRA with the fix: {with_fix.infra_error}")
             print(summary_line(EMPTY_VERDICTS, len(production), len(tests), 0, 0, stale))

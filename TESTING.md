@@ -160,7 +160,12 @@ A changed test runs via `./gradlew replayTest` iff the method, its class, an
 enclosing class, or any superclass/interface of those under `src/test` carries
 `@Tag("replay")` (also inside `@Tags(...)`; so a subclass of `ReplayTestBase`
 needs no tag of its own), wherever the file lives; everything else runs via
-`./gradlew test`. A changed `@Test` declared in an abstract class or interface
+`./gradlew test`. A test tagged `@Tag("internal-fixture")` (directly or through a
+superclass) runs via `internalFixtureTest` when a corpus root with
+`mxt-fixtures/med17-corpus-v1.json` is configured (`--internal-fixtures`,
+`ORG_GRADLE_PROJECT_mxtInternalFixtures`, or `../me7-internal`); without one it
+is `INCONCLUSIVE` ("internal-fixture test: no corpus root here"), so declare it
+with `Verify-Inconclusive:`. A changed `@Test` declared in an abstract class or interface
 is not expanded to its subclasses: the script reports it `BROKEN` without
 running it. Put the `@Test` in a concrete `@Tag("replay")` class. Known limit:
 a `sealed` class is not detected as abstract, so a `@Test` declared in one is

@@ -392,10 +392,11 @@ class DeclarationMismatches(unittest.TestCase):
         self.assertEqual([], self.mismatches("INCONCLUSIVE", inconclusive={self.KEY}))
 
 
-# Stand-in for ./gradlew. Like the real build it runs `test` before `replayTest`
-# (build.gradle.kts: replayTest shouldRunAfter test) and stops at the first failing
-# task unless --continue is given. Each task writes JUnit XML for the outcomes in
-# outcomes.json; a task listed under "never_runs" writes nothing.
+# Stand-in for ./gradlew. Like the real build it runs `test` before `replayTest` and
+# `internalFixtureTest` (both shouldRunAfter test) and stops at the first failing task
+# unless --continue is given. Each task writes JUnit XML for the outcomes in
+# outcomes.json; a task listed under "never_runs" writes nothing, and so does
+# internalFixtureTest without -PmxtInternalFixtures (its doFirst check fails).
 FAKE_GRADLEW = r'''#!/usr/bin/env python3
 import json, sys
 from pathlib import Path
@@ -412,7 +413,14 @@ while i < len(args):
         requested.append(args[i])
     i += 1
 failed = False
-for task in [t for t in ("test", "replayTest") if t in requested]:
+Path("gradle-args.json").write_text(json.dumps(args))
+for task in [t for t in ("test", "replayTest", "internalFixtureTest") if t in requested]:
+    if task == "internalFixtureTest" and not any(a.startswith("-PmxtInternalFixtures=") for a in args):
+        print("> Task :internalFixtureTest FAILED (Private fixture root does not exist)")
+        failed = True
+        if "--continue" not in args:
+            sys.exit(1)
+        continue
     if task in plan.get("never_runs", []):
         print(f"> Task :{task} SKIPPED (a dependency failed)")
         failed = True
@@ -495,6 +503,104 @@ class EveryGradleTaskRuns(unittest.TestCase):
         self.assertEqual({self.key(self.UNIT)}, set(verdicts["BROKEN"]))
         self.assertIn("test never ran", verdicts["BROKEN"][self.key(self.UNIT)].outcome_with)
 
+
+
+@unittest.skipIf(os.name == "nt", "the fake gradlew is a POSIX script")
+class InternalFixtureRouting(unittest.TestCase):
+    """@Tag("internal-fixture") tests run in internalFixtureTest when a corpus root is
+    configured, and are INCONCLUSIVE (never BROKEN) when it is not."""
+    UNIT = vtcb.ChangedTest(task="test", file="src/test/kotlin/pkg/UnitTest.kt",
+                            class_fqn="pkg.UnitTest", name="unit fails without the fix")
+    CORPUS = vtcb.ChangedTest(task="internalFixtureTest", file="src/test/kotlin/data/TunedBinE2ETest.kt",
+                              class_fqn="data.TunedBinE2ETest", name="tuned bin round-trips")
+
+    def fresh(self):
+        return [vtcb.ChangedTest(**{k: getattr(t, k) for k in ("task", "file", "class_fqn", "name")})
+                for t in (self.UNIT, self.CORPUS)]
+
+    def run_both(self, corpus_root):
+        plan = lambda outcome: {"test": [[self.UNIT.class_fqn, self.UNIT.name, outcome]],
+                                "internalFixtureTest": [[self.CORPUS.class_fqn, self.CORPUS.name, outcome]]}
+        tests = self.fresh()
+        runnable, gradle_args = vtcb.plan_runs(tests, corpus_root)
+        with tempfile.TemporaryDirectory() as tmp:
+            worktree, logs = Path(tmp) / "repo", Path(tmp) / "logs"
+            worktree.mkdir()
+            logs.mkdir()
+            gradlew = worktree / "gradlew"
+            gradlew.write_text(FAKE_GRADLEW)
+            gradlew.chmod(0o755)
+            runs = []
+            for label, outcome in (("without-fix", "Failed"), ("with-fix", "Passed")):
+                (worktree / "outcomes.json").write_text(json.dumps(plan(outcome)))
+                runs.append(vtcb.run_tests(worktree, runnable, label, logs,
+                                           allow_dropping=label == "without-fix", gradle_args=gradle_args))
+            sent = json.loads((worktree / "gradle-args.json").read_text())
+        verdicts = vtcb.classify(tests, runs[0], runs[1], set())
+        return {v: {t.key: t for t in items} for v, items in verdicts.items()}, sent
+
+    def test_class_tag_routes_to_internal_fixture_task(self):
+        tests = tests_in("src/test/kotlin/data/writer/TunedBinCorpusTest.kt", """\
+package data.writer
+@Tag("internal-fixture")
+class TunedBinCorpusTest {
+    @Test fun `every tuned BIN round-trips`() {}
+}
+""")
+        self.assertEqual("internalFixtureTest", tests[0].task)
+
+    def test_tag_inherited_through_superclass_routes_to_internal_fixture_task(self):
+        index = vtcb.build_class_index({"src/test/kotlin/support/CorpusTestBase.kt": """\
+package support
+@Tag("internal-fixture")
+abstract class CorpusTestBase {
+}
+""".splitlines()})
+        lines = """\
+package data
+import support.CorpusTestBase
+class TunedBinE2ETest : CorpusTestBase() {
+    @Test
+    fun `tuned bin round-trips`() {}
+}
+""".splitlines()
+        tests = vtcb.collect_tests("src/test/kotlin/data/TunedBinE2ETest.kt", lines, [],
+                                   set(range(1, len(lines) + 1)), index)
+        self.assertEqual("internalFixtureTest", tests[0].task)
+
+    def test_without_a_corpus_root_it_is_inconclusive_not_broken(self):
+        verdicts, sent = self.run_both(None)
+        self.assertEqual({self.UNIT.key}, set(verdicts["CAUGHT"]))
+        self.assertEqual({self.CORPUS.key}, set(verdicts["INCONCLUSIVE"]))
+        self.assertEqual(set(), set(verdicts["BROKEN"]))
+        self.assertEqual(vtcb.NO_CORPUS_REASON, verdicts["INCONCLUSIVE"][self.CORPUS.key].outcome_without)
+        self.assertNotIn("internalFixtureTest", sent)
+
+    def test_with_a_corpus_root_it_runs_in_internal_fixture_task(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "mxt-fixtures").mkdir()
+            (Path(tmp) / vtcb.CORPUS_MANIFEST).write_text("{}")
+            root = vtcb.find_corpus_root(Path("/nonexistent/repo"), tmp)
+            self.assertEqual(Path(tmp).resolve(), root)
+            verdicts, sent = self.run_both(root)
+        self.assertEqual({self.UNIT.key, self.CORPUS.key}, set(verdicts["CAUGHT"]))
+        self.assertIn(f"-PmxtInternalFixtures={root}", sent)
+        self.assertIn("internalFixtureTest", sent)
+
+    def test_corpus_root_needs_the_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(vtcb.find_corpus_root(Path("/nonexistent/repo"), tmp))
+            (Path(tmp) / "mxt-fixtures").mkdir()
+            (Path(tmp) / vtcb.CORPUS_MANIFEST).write_text("{}")
+            old = os.environ.get("ORG_GRADLE_PROJECT_mxtInternalFixtures")
+            os.environ["ORG_GRADLE_PROJECT_mxtInternalFixtures"] = tmp
+            try:
+                self.assertEqual(Path(tmp).resolve(), vtcb.find_corpus_root(Path("/nonexistent/repo")))
+            finally:
+                if old is None:
+                    del os.environ["ORG_GRADLE_PROJECT_mxtInternalFixtures"]
+                else:
+                    os.environ["ORG_GRADLE_PROJECT_mxtInternalFixtures"] = old
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
