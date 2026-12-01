@@ -50,7 +50,14 @@ object SharedAxisPreferences {
     private data class ScopedValue<T>(
         val identity: WorkspaceIdentity,
         val stamp: WorkspaceStamp,
-        val value: T
+        val value: T,
+        /**
+         * Bug #13: [clear] marks a waiting value as tombstoned instead of
+         * discarding it, so the consuming screen can still show why it was
+         * dropped (a different BIN was loaded / the platform changed). A
+         * tombstone is never served as Available and is never rebased.
+         */
+        val tombstoned: Boolean = false
     )
 
     private fun currentIdentity(): WorkspaceIdentity {
@@ -80,6 +87,10 @@ object SharedAxisPreferences {
                 WorkspaceResult.Dropped("a different ECU platform is selected")
             stored.identity.kfmiopMapName != identity.kfmiopMapName ->
                 WorkspaceResult.Dropped("a different KFMIOP map is selected")
+            // A tombstone whose identity still matches (e.g. the same BIN was
+            // re-selected) stays dropped: the value predates the reload.
+            stored.tombstoned ->
+                WorkspaceResult.Dropped("the BIN or platform selection changed")
             stored.stamp != currentStamp() ->
                 WorkspaceResult.Dropped("the BIN was modified outside MxT")
             else -> WorkspaceResult.Available(stored.value)
@@ -154,7 +165,7 @@ object SharedAxisPreferences {
         val path = file.absoluteFile.path
         fun <T> rebase(flow: MutableSharedFlow<ScopedValue<T>?>) {
             val stored = flow.replayCache.firstOrNull() ?: return
-            if (stored.identity.binPath == path && stored.stamp == preStamp) {
+            if (!stored.tombstoned && stored.identity.binPath == path && stored.stamp == preStamp) {
                 flow.tryEmit(stored.copy(stamp = postStamp))
             }
         }
@@ -164,8 +175,28 @@ object SharedAxisPreferences {
         rebase(_kfmiopCalculatedMap)
     }
 
-    /** Invalidate replayed workspace data when the BIN or ECU platform changes. */
+    /**
+     * Invalidate replayed workspace data when the BIN or ECU platform changes.
+     *
+     * Bug #13 (expected behaviour 2): a value that was waiting when the change
+     * happened is not silently discarded — it becomes a tombstone that keeps
+     * its capture identity, so the consuming screen can show the reason (a
+     * different BIN file is loaded / a different ECU platform is selected). A
+     * new `set…` emission or [reset] replaces the tombstone.
+     */
     fun clear() {
+        fun <T> tombstone(flow: MutableSharedFlow<ScopedValue<T>?>) {
+            val stored = flow.replayCache.firstOrNull()
+            if (stored != null && !stored.tombstoned) flow.tryEmit(stored.copy(tombstoned = true))
+        }
+        tombstone(_kfmiopEditedYAxis)
+        tombstone(_kfmirlEditedYAxis)
+        tombstone(_kfmiopEditedXAxis)
+        tombstone(_kfmiopCalculatedMap)
+    }
+
+    /** Discard all workspace data, tombstones included (explicit reset). */
+    fun reset() {
         _kfmiopEditedYAxis.tryEmit(null)
         _kfmirlEditedYAxis.tryEmit(null)
         _kfmiopEditedXAxis.tryEmit(null)

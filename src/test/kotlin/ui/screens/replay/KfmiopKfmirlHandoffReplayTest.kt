@@ -17,12 +17,11 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
-import data.preferences.kfzw.KfzwPreferences
-import domain.math.map.Map3d
 import replay.ReplayFixtures
 import support.RealWiringTestBase
 import support.RequiresPrivateTestData
 import ui.screens.med17.BinaryDiffHelper
+import java.io.File
 import java.io.RandomAccessFile
 import kotlin.math.abs
 import kotlin.test.Test
@@ -53,12 +52,12 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
 
     /** Platform display label of the KFMIOP tab ("KFLMIOP" on MED17). */
     protected abstract val kfmiopLabel: String
+    /** XDF title of the KFMIRL table (for byte-level write verification). */
+    protected abstract val kfmirlTitle: String
     /** Last (highest-load) column index of the KFMIOP table. */
     protected abstract val lastCol: Int
     /** Stock KFMIOP z[0][lastCol], hand-decoded from BIN bytes + XDF equation. */
     protected abstract val stockAnchorLastCol: Double
-
-    private val writeKfmiopButton get() = "Write $kfmiopLabel"
 
     // ── helpers ────────────────────────────────────────────────────────────
 
@@ -81,11 +80,23 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
     }
 
     private fun kfmiopDef(): TableDefinition = mapListEntry(kfmiopTitle).first
+    private fun kfmirlDef(): TableDefinition = mapListEntry(kfmirlTitle).first
 
-    private fun readKfmiopZBytes(): ByteArray {
-        val z = kfmiopDef().zAxis
+    private fun readZBytes(def: TableDefinition): ByteArray {
+        val z = def.zAxis
         val length = maxOf(z.rowCount, 1) * maxOf(z.columnCount, 1) * (z.sizeBits / 8)
         return BinaryDiffHelper.readBytes(tempBinFile, z.address.toLong(), length)
+    }
+
+    private fun readKfmiopZBytes(): ByteArray = readZBytes(kfmiopDef())
+
+    /** KFMIOP screen: types raised targets, writes through the screen's own
+     *  Write button and its Yes confirmation — by test tag. */
+    private fun ComposeUiTest.writeKfmiopThroughScreen() {
+        onNodeWithTag("kfmiop-write-button").performClick()
+        waitForIdle()
+        onNodeWithTag("kfmiop-write-confirm").performClick()
+        waitForIdle()
     }
 
     /** Opens the KFMIRL screen, asserts the hand-off banner, applies it. */
@@ -123,10 +134,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
                     abs(capturedText.toDouble() - stockAnchorLastCol) > 0.05,
                     "anti-vacuity: calculated $capturedText must differ from hand-decoded stock $stockAnchorLastCol"
                 )
-                onNodeWithText(writeKfmiopButton).performClick()
-                waitForIdle()
-                onNodeWithText("Yes").performClick()
-                waitForIdle()
+                writeKfmiopThroughScreen()
             }
         } finally {
             parseLock.unlock()
@@ -150,62 +158,73 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
         }
     }
 
-    // ── (b) unrelated MxT write in between — deterministic red on master ───
+    // ── (b) KFMIOP Write/Yes, then a screen-driven unrelated write ──────────
 
+    /**
+     * The Admiral's binding sequence: KFMIOP calculate → KFMIOP Write → Yes →
+     * an unrelated write driven through another screen's Write → Yes (here the
+     * KFMIRL table write on the KFMIRL tab, which never touches the KFMIOP
+     * bytes) → the KFMIRL hand-off banner still offers the result and Use
+     * applies it. Every write goes through a production screen by test tag.
+     */
     @Test
     fun calculatedKfmiopSurvivesAnUnrelatedWrite() {
         ageBin()
         var capturedText = ""
 
-        // Visit 1: KFMIOP tab — type targets and edit the RPM (Y) axis through
-        // the screen so the axis-sync flow (also consumed by KFZW/KFZWOP) is
-        // pinned across the write. No write from this screen.
-        runComposeUiTest {
-            setContent { ui.screens.kfmiop.KfmiopScreen() }
-            typeRaisedTargets()
+        // Visit 1: KFMIOP tab — type targets, edit the RPM (Y) axis through
+        // the screen (pins the axis-sync flow KFZW/KFZWOP also rely on), then
+        // write KFMIOP through the screen's Write → Yes. The parse lock is
+        // held through the visit so the app's re-parse cannot re-publish the
+        // workspace before the screen is closed (navigation-before-re-parse,
+        // the user flow Balazs reported).
+        val parseLock = replay.ReplayHarness.parseMutex()
+            ?: fail("BinParser parse lock not reachable")
+        kotlinx.coroutines.runBlocking { parseLock.lock() }
+        try {
+            runComposeUiTest {
+                setContent { ui.screens.kfmiop.KfmiopScreen() }
+                typeRaisedTargets()
 
-            val yCellTag = "kfmiop-output-y_cell_0_0"
-            val originalY0 = textOf(yCellTag).toDouble()
-            onNodeWithTag(yCellTag).performClick(); waitForIdle()
-            onNodeWithTag(yCellTag).performClick(); waitForIdle()
-            val editor = onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(yCellTag)))
-            editor.performTextReplacement("%.2f".format(originalY0 + 24.0))
-            editor.performKeyInput { pressKey(Key.Enter) }
-            waitForIdle()
-            mainClock.advanceTimeBy(300)
-            waitForIdle()
+                val yCellTag = "kfmiop-output-y_cell_0_0"
+                val originalY0 = textOf(yCellTag).toDouble()
+                onNodeWithTag(yCellTag).performClick(); waitForIdle()
+                onNodeWithTag(yCellTag).performClick(); waitForIdle()
+                val editor = onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(yCellTag)))
+                editor.performTextReplacement("%.2f".format(originalY0 + 24.0))
+                editor.performKeyInput { pressKey(Key.Enter) }
+                waitForIdle()
+                mainClock.advanceTimeBy(300)
+                waitForIdle()
 
-            capturedText = textOf("kfmiop-output-cell-0-$lastCol")
+                capturedText = textOf("kfmiop-output-cell-0-$lastCol")
+                writeKfmiopThroughScreen()
+            }
+        } finally {
+            parseLock.unlock()
         }
 
-        // Between visits: an unrelated write through the production path —
-        // change one KFZW cell to another cell's (encodable) value and commit.
-        val unrelated = KfzwPreferences.getSelectedMap()
-            ?: fail("KFZW map not resolved by the profile")
-        val modified = Map3d(unrelated.second)
-        val cell = findDifferingNeighborCell(modified)
-        modified.zAxis[cell.first][cell.second] = modified.zAxis[cell.third][cell.second]
+        // Bytes on disk: only the KFMIOP table's regions changed so far.
+        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinFile, tempBinFile, kfmiopDef())
+        // Let the app's own re-parse of the written BIN finish.
+        session.awaitShownMatchesDisk(listOf(kfmiopDef()))
 
-        val kfmiopBytesBefore = readKfmiopZBytes()
+        val kfmiopBytesAfterOwnWrite = readKfmiopZBytes()
+        val kfmirlBytesBefore = readZBytes(kfmirlDef())
         val modifiedBefore = tempBinFile.lastModified()
-        // Writes through the production BinWriter and waits for the app's own re-parse.
-        session.write(unrelated.first, modified)
 
-        assertTrue(
-            tempBinFile.lastModified() != modifiedBefore,
-            "the unrelated write must change the BIN's lastModified"
-        )
-        assertTrue(
-            kfmiopBytesBefore.contentEquals(readKfmiopZBytes()),
-            "the unrelated write must leave the KFMIOP bytes untouched"
-        )
-        // Bytes on disk changed, and only inside the unrelated table's regions.
-        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinFile, tempBinFile, unrelated.first)
-
-        // Visit 2: KFMIRL tab — the result and the axis sync both survived.
+        // Visit 2: KFMIRL tab — the unrelated write, driven through this
+        // screen's own Write → Yes (writes the KFMIRL table; KFMIOP bytes
+        // untouched), then the surviving banner is used.
         runComposeUiTest {
             setContent { ui.screens.kfmirl.KfmirlScreen() }
             waitForIdle()
+
+            onNodeWithTag("kfmirl-write-button").performClick()
+            waitForIdle()
+            onNodeWithTag("kfmirl-write-confirm").performClick()
+            waitForIdle()
+
             assertTrue(
                 onAllNodesWithTag("kfmirl-use-kfmiop").fetchSemanticsNodes().isNotEmpty(),
                 "the calculated $kfmiopLabel hand-off banner must survive an unrelated MxT write"
@@ -215,23 +234,31 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
 
             onNodeWithTag("kfmirl-use-kfmiop").performClick()
             waitForIdle()
-            // No re-publish was possible (KFMIOP bytes untouched, screen closed),
-            // so the transfer must be text-exact.
+            // No re-publish was possible (KFMIOP screen closed before its
+            // re-parse, KFMIOP bytes untouched by the KFMIRL write), so the
+            // transfer must be text-exact.
             assertEquals(
                 capturedText, textOf("kfmirl-input-cell-0-$lastCol"),
                 "KFMIRL must consume exactly the value the $kfmiopLabel screen displayed"
             )
         }
-    }
 
-    /** Finds (row, col, otherRow) where z[row][col] != z[otherRow][col]. */
-    private fun findDifferingNeighborCell(map: Map3d): Triple<Int, Int, Int> {
-        for (r in 0 until map.zAxis.size - 1) {
-            for (c in map.zAxis[r].indices) {
-                if (map.zAxis[r][c] != map.zAxis[r + 1][c]) return Triple(r, c, r + 1)
-            }
-        }
-        fail("unrelated table has no two differing cells to swap")
+        // The unrelated write committed: lastModified moved, the KFMIRL region
+        // changed on disk, and the KFMIOP bytes are untouched.
+        assertTrue(
+            tempBinFile.lastModified() != modifiedBefore,
+            "the unrelated write must change the BIN's lastModified"
+        )
+        assertTrue(
+            !kfmirlBytesBefore.contentEquals(readZBytes(kfmirlDef())),
+            "the unrelated write must change the KFMIRL bytes on disk"
+        )
+        assertTrue(
+            kfmiopBytesAfterOwnWrite.contentEquals(readKfmiopZBytes()),
+            "the unrelated write must leave the KFMIOP bytes untouched"
+        )
+        // And the screen state after the app's own re-parse matches the disk.
+        session.awaitShownMatchesDisk(listOf(kfmirlDef()))
     }
 
     // ── (c) external modification → dropped with a visible reason ──────────
@@ -271,14 +298,56 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
             )
         }
     }
+
+    // ── (d) different BIN selected → dropped with a visible reason ──────────
+
+    /**
+     * Bug #13, expected behaviour 2: selecting a different BIN while a
+     * calculated KFMIOP is waiting must not silently clear it — KFMIRL shows
+     * the reason, with no Use button.
+     */
+    @Test
+    fun selectingADifferentBinDropsTheResultWithAVisibleReason() {
+        // Visit 1: KFMIOP tab — publish a calculated result.
+        runComposeUiTest {
+            setContent { ui.screens.kfmiop.KfmiopScreen() }
+            typeRaisedTargets()
+        }
+
+        // Between visits: the user loads a different BIN file (a byte-identical
+        // copy at another path — only the path/identity changes).
+        val otherBin = File.createTempFile("handoff_other_", ".bin")
+        try {
+            otherBin.writeBytes(tempBinFile.readBytes())
+            data.preferences.bin.BinFilePreferences.setFile(otherBin)
+
+            // Visit 2: KFMIRL tab — dropped with the reason, no Use button.
+            runComposeUiTest {
+                setContent { ui.screens.kfmirl.KfmirlScreen() }
+                waitForIdle()
+                onNodeWithTag("kfmirl-workspace-status").assertExists()
+                assertEquals(
+                    "The calculated $kfmiopLabel result was discarded: a different BIN file is loaded.",
+                    textOf("kfmirl-workspace-status")
+                )
+                assertEquals(
+                    0, onAllNodesWithTag("kfmirl-use-kfmiop").fetchSemanticsNodes().size,
+                    "a dropped result must not offer the Use button"
+                )
+            }
+        } finally {
+            otherBin.delete()
+        }
+    }
 }
 
 /**
  * MED17 404E variant (private fixtures from me7-internal, installed by Gradle;
  * skipped when absent, required in same-repo CI). Stock anchor: XDF 'Opt eng tq'
- * z at 0x9CFCFA − baseoffset 0x980000 = file offset 0x4FCFA, 16-bit LE,
- * equation X*0.00152587890625; z[0][13] bytes af 0d → raw 0x0DAF = 3503 →
- * 5.34515380859375 %.
+ * z at 0x9CFCFA − baseoffset 0x980000 = file offset 0x4FCFA, 16-bit LSB-first,
+ * equation X*0.00152587890625; z[0][13] at file 0x4FD14 holds bytes 0d af →
+ * raw 0xAF0D = 44813 → 68.37921142578125 % (row 0 decodes LE as a
+ * monotonically increasing torque row: 0, 2053, 3263, …, 41863, 44813).
  */
 @RequiresPrivateTestData
 class Med17KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
@@ -287,9 +356,10 @@ class Med17KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     override val binFixture get() = ReplayFixtures.MED17_404E_BIN
     override val profileResource = "/profiles/MED17_162_RS3_TTRS_2_5T.mxtprofile.json"
     override val kfmiopTitle = "Opt eng tq"
+    override val kfmirlTitle = "Tgt filling"
     override val kfmiopLabel = "KFLMIOP"
     override val lastCol = 13
-    override val stockAnchorLastCol = 5.34515380859375
+    override val stockAnchorLastCol = 68.37921142578125
 }
 
 /**
@@ -303,6 +373,7 @@ class Me7KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     override val binFixture get() = ReplayFixtures.file("example/me7/bin/8D0907551M-0002.bin")
     override val profileResource = "/profiles/MBox.mxtprofile.json"
     override val kfmiopTitle = "KFMIOP"
+    override val kfmirlTitle = "KFMIRL"
     override val kfmiopLabel = "KFMIOP"
     override val lastCol = 10
     override val stockAnchorLastCol = 55.755462

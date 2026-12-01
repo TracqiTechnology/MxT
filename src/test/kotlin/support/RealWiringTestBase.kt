@@ -57,7 +57,11 @@ abstract class RealWiringTestBase {
     @BeforeTest
     open fun setUp() {
         globalState = GlobalTestStateSnapshot.capture()
-        SharedAxisPreferences.clear()
+        // Bug #13: clear() keeps tombstones; start each test Empty.
+        SharedAxisPreferences.setKfmiopEditedYAxis(null)
+        SharedAxisPreferences.setKfmirlEditedYAxis(null)
+        SharedAxisPreferences.setKfmiopEditedXAxis(null)
+        SharedAxisPreferences.setKfmiopCalculatedMap(null)
         EcuPlatformPreference.platform = platform
 
         // Loads private copies through the production wiring and waits until

@@ -149,10 +149,51 @@ class SharedAxisPreferencesStampTest {
         assertEquals("a different KFMIOP map is selected", result.reason)
     }
 
+    // Bug #13 (expected behaviour 2): clear() used to emit null (Empty), which
+    // made a BIN/platform change drop the workspace with no visible reason.
+    // It now leaves a Dropped tombstone carrying the capture identity.
     @Test
-    fun `clear results in Empty`() {
+    fun `loading a different BIN leaves a Dropped tombstone with the reason`() {
+        SharedAxisPreferences.setKfmiopCalculatedMap(map())
+        val other = File.createTempFile("stamp_other_bin_", ".bin").also { tmpFiles.add(it) }
+        other.writeBytes(ByteArray(0x200))
+        BinFilePreferences.setFile(other)         // production path: calls clear()
+
+        val result = calculated()
+        assertIs<WorkspaceResult.Dropped>(result)
+        assertEquals("a different BIN file is loaded", result.reason)
+        assertNull(yAxis(), "axis flows must not serve a tombstoned value")
+
+        // A new emission against the new BIN replaces the tombstone.
+        SharedAxisPreferences.setKfmiopCalculatedMap(map())
+        assertIs<WorkspaceResult.Available<Map3d>>(calculated())
+    }
+
+    @Test
+    fun `changing the ECU platform leaves a Dropped tombstone with the reason`() {
+        SharedAxisPreferences.setKfmiopCalculatedMap(map())
+        EcuPlatformPreference.platform = EcuPlatform.MED17   // production path: calls clear()
+
+        val result = calculated()
+        assertIs<WorkspaceResult.Dropped>(result)
+        assertEquals("a different ECU platform is selected", result.reason)
+    }
+
+    @Test
+    fun `a tombstone is never rebased by a committed write`() {
         SharedAxisPreferences.setKfmiopCalculatedMap(map())
         SharedAxisPreferences.clear()
+        val pre = stampOf(bin)
+        modifyExternally(bin)
+        SharedAxisPreferences.onBinWriteCommitted(bin, pre, stampOf(bin))
+        assertIs<WorkspaceResult.Dropped>(calculated())
+    }
+
+    @Test
+    fun `reset results in Empty`() {
+        SharedAxisPreferences.setKfmiopCalculatedMap(map())
+        SharedAxisPreferences.clear()             // tombstone first…
+        SharedAxisPreferences.reset()             // …explicit reset discards it
         assertEquals(WorkspaceResult.Empty, calculated())
     }
 
@@ -177,7 +218,7 @@ class SharedAxisPreferencesStampTest {
 
     @Test
     fun `rebase with an empty workspace is a no-op`() {
-        SharedAxisPreferences.clear()
+        SharedAxisPreferences.reset()
         val pre = stampOf(bin)
         modifyExternally(bin)
         SharedAxisPreferences.onBinWriteCommitted(bin, pre, stampOf(bin))

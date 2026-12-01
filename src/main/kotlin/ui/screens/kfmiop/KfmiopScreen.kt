@@ -264,7 +264,7 @@ fun KfmiopScreen() {
                             writeStatus = WriteStatus.Error
                         }
                     }
-                }) { Text("Yes") }
+                }, modifier = Modifier.testTag("kfmiop-write-confirm")) { Text("Yes") }
             },
             dismissButton = {
                 TextButton(onClick = { showWriteConfirmation = false }) { Text("No") }
@@ -985,7 +985,8 @@ private fun WriteToBinarySection(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = onWriteClick,
-                    enabled = canWrite
+                    enabled = canWrite,
+                    modifier = Modifier.testTag("kfmiop-write-button")
                 ) {
                     Text(writeButtonText)
                 }

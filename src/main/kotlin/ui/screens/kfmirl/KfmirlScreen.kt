@@ -214,7 +214,7 @@ fun KfmirlScreen() {
                             writeStatus = WriteStatus.Error
                         }
                     }
-                }) { Text("Yes") }
+                }, modifier = Modifier.testTag("kfmirl-write-confirm")) { Text("Yes") }
             },
             dismissButton = {
                 TextButton(onClick = { showWriteConfirmation = false }) { Text("No") }
@@ -804,7 +804,8 @@ private fun WriteToBinarySection(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = onWriteClick,
-                    enabled = canWrite
+                    enabled = canWrite,
+                    modifier = Modifier.testTag("kfmirl-write-button")
                 ) {
                     Text("Write $kfmirlLabel")
                 }
