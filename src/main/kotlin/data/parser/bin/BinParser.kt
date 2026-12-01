@@ -112,9 +112,14 @@ object BinParser {
         _mapList.value = parseToList(inputStream, tableDefinitions)
     }
 
-    /** Cancels the collectors started by [init] — for tests that exercise the production wiring. */
+    /**
+     * Stops the collectors started by [init] and waits for them to finish — for tests that
+     * exercise the production wiring. A re-parse already running cannot be interrupted, so
+     * returning before it ends would let it publish to [mapList] after the caller restored
+     * its state and replace what the next test installed.
+     */
     internal fun stopCollectorsForTesting() {
-        collectorJobs.forEach { it.cancel() }
+        runBlocking { collectorJobs.forEach { it.cancelAndJoin() } }
         collectorJobs.clear()
     }
 
