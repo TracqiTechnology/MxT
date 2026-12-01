@@ -45,6 +45,8 @@ jobs:
   replay:
     name: Bug ${{ matrix.bug }} (${{ matrix.fix }})
     needs: matrix
+    # The MED17 XDFs, BINs and logs are private (me7-internal); fork PRs can't read them.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -62,6 +64,14 @@ jobs:
           java-version: 17
 
       - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
+
+      - uses: ./.github/actions/private-test-data
+        with:
+          ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
+
+      # run-zoo.sh copies example/med17 from this checkout into each historical tree.
+      - name: Install the private MED17 test data
+        run: ./gradlew installPrivateTestData "-PmxtInternalFixtures=$MXT_PRIVATE_TEST_DATA_ROOT" -PrequirePrivateTestData=true
 
       - name: Before the fix (${{ matrix.fix }}^) must fail
         run: xvfb-run -a tools/bug-zoo/run-zoo.sh "${{ matrix.fix }}^" "${{ matrix.class }}" zoo-out/parent
@@ -96,6 +106,8 @@ jobs:
 
   head:
     name: Zoo and replay invariants on this branch
+    # The MED17 XDFs, BINs and logs are private (me7-internal); fork PRs can't read them.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -105,10 +117,13 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
+      - uses: ./.github/actions/private-test-data
+        with:
+          ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
       - name: Run zoo + replay tests
         env:
           MXT_REPLAY_STRICT: "true"
-        run: xvfb-run -a ./gradlew replayTest
+        run: xvfb-run -a ./gradlew replayTest "-PmxtInternalFixtures=$MXT_PRIVATE_TEST_DATA_ROOT" -PrequirePrivateTestData=true
       - name: Annotate failures
         if: always()
         run: |
