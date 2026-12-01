@@ -225,6 +225,11 @@ jobs:
             exit 1
           fi
 
+          # Declarations naming no changed test are stale: a warning, never a failure.
+          if [ "$(get stale_declarations)" != "0" ] && [ -n "$(get stale_declarations)" ]; then
+            echo "::warning::$(get stale_declarations) Verify-Guard:/Verify-Inconclusive: declaration(s) name no changed test (see the stale list above)."
+          fi
+
           case "$CODE" in
             0) echo "All changed tests catch the reverted fix."; exit 0 ;;
             1) echo "::error::A changed test is NOT CAUGHT or BROKEN — it does not prove the fix. See the log above."; exit 1 ;;

@@ -6,7 +6,9 @@ The verify CI job runs this before the real verification.
 """
 import importlib.machinery
 import importlib.util
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -149,6 +151,87 @@ class Declarations(unittest.TestCase):
                 self.assertEqual(set(), inconclusive, reason)
                 self.assertEqual(1, len(warnings), reason)
                 self.assertIn("treated as undeclared", warnings[0])
+
+
+class Precedence(unittest.TestCase):
+    """Each test keeps its newest declaration: later commit > earlier commit; PR body > all commits."""
+    KEY = "replay.Med17KfmiopReplayTest#editWriteReparseShowsNewRpmOnKfmiopScreen"
+    GUARD = f"Verify-Guard: {KEY} - pins the write path"
+    INCONCLUSIVE = f"Verify-Inconclusive: {KEY} - reproduction: mutant suppressing BinParser.init() fails"
+    UNPREFIXED = f"Verify-Inconclusive: {KEY} - needs the new hook to compile"
+
+    def resolve(self, sources):
+        tests = [vtcb.ChangedTest(task="replayTest", file="f.kt", class_fqn="replay.Med17KfmiopReplayTest",
+                                  name="editWriteReparseShowsNewRpmOnKfmiopScreen")]
+        warnings = []
+        return vtcb.resolve_declarations(sources, tests, warn=warnings.append), warnings
+
+    def test_newest_commit_wins_over_older_commits(self):
+        out, _ = self.resolve([("commit old", [self.GUARD]), ("commit new", [self.INCONCLUSIVE])])
+        self.assertEqual(set(), out.guards)
+        self.assertEqual({self.KEY}, out.inconclusive)
+        out, _ = self.resolve([("commit old", [self.INCONCLUSIVE]), ("commit new", [self.GUARD])])
+        self.assertEqual({self.KEY}, out.guards)
+        self.assertEqual(set(), out.inconclusive)
+
+    def test_body_overrides_all_commits(self):
+        out, _ = self.resolve([("commit a", [self.INCONCLUSIVE]), ("commit b", [self.INCONCLUSIVE]),
+                               ("pr-body.txt", [self.GUARD])])
+        self.assertEqual({self.KEY}, out.guards)
+        self.assertEqual(set(), out.inconclusive)
+
+    def test_newest_invalid_line_leaves_test_undeclared(self):
+        out, warnings = self.resolve([("commit a", [self.INCONCLUSIVE]), ("pr-body.txt", [self.UNPREFIXED])])
+        self.assertEqual(set(), out.guards | out.inconclusive)
+        self.assertTrue(any("treated as undeclared" in w for w in warnings), warnings)
+
+    def test_last_line_wins_within_one_source(self):
+        out, _ = self.resolve([("pr-body.txt", [self.GUARD, self.INCONCLUSIVE])])
+        self.assertEqual({self.KEY}, out.inconclusive)
+        self.assertEqual(set(), out.guards)
+
+    def test_commit_messages_are_read_oldest_first(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            run = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True, text=True)
+            run("init", "-q")
+            run("config", "user.email", "t@example.invalid")
+            run("config", "user.name", "t")
+            run("commit", "-q", "--allow-empty", "-m", "base")
+            run("commit", "-q", "--allow-empty", "-m", f"older\n\n{self.GUARD}")
+            run("commit", "-q", "--allow-empty", "-m", f"newer\n\n{self.INCONCLUSIVE}")
+            sources = vtcb.commit_messages(repo, "HEAD~2..HEAD")
+        self.assertEqual(["older", "newer"], [lines[0] for _, lines in sources])
+        out, _ = self.resolve(sources)
+        self.assertEqual({self.KEY}, out.inconclusive)
+        self.assertEqual(set(), out.guards)
+
+
+class StaleDeclarations(unittest.TestCase):
+    def test_stale_declaration_is_a_warning_not_a_failure(self):
+        tests = [vtcb.ChangedTest(task="test", file="f.kt", class_fqn="pkg.T", name="m")]
+        stale_line = "Verify-Guard: pkg.Removed#gone - pinned something once"
+        warnings = []
+        out = vtcb.resolve_declarations([("commit a", [stale_line]), ("pr-body.txt", [stale_line])],
+                                        tests, warn=warnings.append)
+        self.assertEqual([("commit a", stale_line)], out.stale)       # listed once
+        self.assertEqual(set(), out.guards | out.inconclusive)
+        self.assertTrue(any("stale declaration" in w for w in warnings), warnings)
+
+        verdicts = {k: [] for k in vtcb.EMPTY_VERDICTS}
+        verdicts["CAUGHT"].append(tests[0])
+        self.assertEqual([], vtcb.declaration_mismatches(verdicts, out.guards, out.inconclusive))
+        self.assertEqual(0, vtcb.exit_code(verdicts))
+        summary = vtcb.summary_line(verdicts, 1, 1, 0, 0, len(out.stale))
+        self.assertIn(" stale_declarations=1 ", summary)
+        self.assertIn(" declaration_mismatch=0 ", summary)
+
+    def test_ci_does_not_fail_on_stale_declarations(self):
+        workflow = (Path(__file__).resolve().parent.parent / ".github/workflows/pull-request.yml").read_text()
+        step = workflow[workflow.index("get stale_declarations"):]
+        step = step[:step.index("fi\n")]
+        self.assertIn("::warning::", step)
+        self.assertNotIn("exit 1", step)
 
 
 class DeclarationMismatches(unittest.TestCase):

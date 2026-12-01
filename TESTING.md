@@ -71,14 +71,14 @@ scripts/verify-test-catches-bug --dry-run            # list what would run
 
 The script diffs BASE...HEAD, finds the added/edited `@Test` functions, reverses
 the `src/main/` diff in a throwaway worktree, runs only those tests (via
-`./gradlew test --tests …`, or `replayTest` for tests under `src/test/kotlin/replay/`),
+`./gradlew test --tests …`, or `replayTest` for tests tagged `replay`),
 then restores the fix and runs them again. Outcomes per changed test:
 
 | Outcome | Meaning |
 |---|---|
 | `CAUGHT` | failed without the fix, passed with it — what a bug-fix test must be |
 | `NOT CAUGHT` | a new test that passes without the fix: it does not exercise the bug |
-| `GUARD` | passes either way, declared with `--expect-unchanged CLASS/method`: pins behaviour the fix had to keep |
+| `GUARD` | passes either way, declared with a `Verify-Guard:` line (or `--expect-unchanged 'pkg.Class#method'`): pins behaviour the fix had to keep |
 | `UNAFFECTED` | an edited test that passes either way (usually adapted to new API) |
 | `INCONCLUSIVE` | could not run without the fix (usually it calls API the fix added, so it does not compile) |
 | `BROKEN` | failed even with the fix |
@@ -99,44 +99,58 @@ Verify-Guard: <fully.qualified.TestClass>#<method> - <reason>
 Verify-Inconclusive: <fully.qualified.TestClass>#<method> - <reason>
 ```
 
-For example:
-
-```
-Verify-Guard: ui.bulk.BulkApplyOnDiskValuesTest#x axis survives an rk_w write (user report - X axis reset to 0) - pins the round-trip behaviour the fix must keep
-```
-
-CI collects declarations from two sources and merges them: **commit-message
-trailers** on the PR's commits — the route when automation opened the PR and
-owns its body — and the **live PR body** fetched from the API, so editing the
-body and re-running the job works. A line with no ` - <reason>`, or naming no
-changed test, is warned about and ignored.
+**The rule.**
 
 - `Verify-Guard:` declares a behaviour-pinning test that passes with and
-  without the fix on purpose. It is only valid for a test that actually ran
-  both ways: a test that cannot compile or run without the fix is INCONCLUSIVE
-  and must be declared `Verify-Inconclusive`, even when in substance it is a
-  guard.
+  without the fix on purpose. It is only valid for a test observed GUARD, i.e.
+  one that actually ran and passed both ways: a test that cannot compile or run
+  without the fix is INCONCLUSIVE and must be declared `Verify-Inconclusive`,
+  even when in substance it is a guard.
 - `Verify-Inconclusive:` is required, per test, when a test is INCONCLUSIVE
   because it needs the fix's API to compile; an undeclared INCONCLUSIVE test
   fails the job even when other tests are CAUGHT. Prove such a test with a
   hand-made mutant instead: re-introduce the broken behaviour by hand on top of
-  the fix (keeping the new API), run the test against the mutant, revert the
-  mutant, and record the result in the reason. The reason must start with
-  `reproduction:` (the mutant makes the test fail) or `guard:` (the test pins
-  behaviour the mutant keeps, so it passes); any other reason counts as
-  undeclared. A test that cannot be shown to fail for the bug's reason does
-  not cover the bug.
+  the fix (keeping the new API) in a scratch worktree, run the test against the
+  mutant, and record the result in the reason. The reason must start with one of
+
+  ```
+  reproduction: mutant <what> fails
+  guard: pins kept behaviour; mutant <what> passes (expected)
+  ```
+
+  Any other reason counts as undeclared. A test that cannot be shown to fail
+  for the bug's reason does not cover the bug.
 
 One example of each form:
 
 ```
+Verify-Guard: ui.bulk.BulkApplyOnDiskValuesTest#x axis survives an rk_w write (user report - X axis reset to 0) - pins the round-trip behaviour the fix must keep
 Verify-Inconclusive: data.parser.xdf.XdfParserCollectorShutdownTest#stop waits for the parse started by an XDF file change - reproduction: mutant no-op XdfParser.stopCollectorsForTesting() fails
 Verify-Inconclusive: ui.bulk.SomePinnedBehaviourTest#bulk apply keeps axis bytes - guard: pins kept behaviour; mutant reordering the write loop passes (expected)
 ```
 
-Declarations are checked against what the script observes: `Verify-Guard` on a
-test observed INCONCLUSIVE / CAUGHT / NOT CAUGHT, or `Verify-Inconclusive` on a
-test that actually ran, is a `declaration_mismatch` and fails the job.
+**Mismatches.** Declarations are checked against what the script observes:
+`Verify-Guard` on a test observed INCONCLUSIVE / CAUGHT / NOT CAUGHT, or
+`Verify-Inconclusive` on a test that actually ran, is a `declaration_mismatch`;
+the SUMMARY counts them, the log lists them, and the job fails when the count is
+not 0. The script's own exit codes (0/1/2) do not change.
+
+**Sources.** CI collects declarations from **commit-message trailers** on the
+PR's commits — the route when automation opened the PR and owns its body — and
+the **live PR body** fetched from the API, so editing the body and re-running
+the job works.
+
+**Precedence.** Each test has at most one declaration: the newest. A later
+commit in `base..HEAD` overrides an earlier one, and the PR body overrides every
+commit (within one source, the last line wins). The winning line decides on its
+own: if it has no ` - <reason>`, or is a `Verify-Inconclusive` line without one
+of the prefixes above, the test is undeclared even when an older line was
+valid. To change a declaration, add the corrected line to a newer commit or to
+the PR body.
+
+**Stale declarations.** A line naming a test that is not in the changed set
+(renamed, removed, or a typo) is listed and counted as `stale_declarations` in
+the SUMMARY. It is a warning, never a failure.
 
 A changed test runs via `./gradlew replayTest` iff its class or the method
 itself carries `@Tag("replay")` (also inside `@Tags(...)`), wherever the file

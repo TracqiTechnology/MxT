@@ -32,10 +32,19 @@ Declarations, one line per test, in commit messages or the PR body:
   Verify-Inconclusive: <fully.qualified.TestClass>#<method> - <reason>
 The method part may be a backticked Kotlin name containing ' - ' or parentheses;
 it is resolved against the changed tests' real names (longest exact name followed
-by ' - <reason>' or end of line). A line with no reason, or naming no changed
-test, is warned about and ignored. Sources are passed with --declarations-from-git
+by ' - <reason>' or end of line). Sources are passed with --declarations-from-git
 BASE..HEAD (commit-message trailers) and --declarations-file <path> (e.g. the PR
-body fetched from the API); duplicates collapse.
+body fetched from the API).
+
+Precedence: each test has at most one declaration, the newest. A later commit in
+the range overrides an earlier one, and a --declarations-file (the live PR body)
+overrides every commit; within one source the last line wins. --expect-unchanged
+overrides everything. The winning line decides: if it has no reason, or is a
+Verify-Inconclusive line without one of the prefixes below, the test counts as
+undeclared even when an older line was valid.
+
+A well-formed line naming a test outside the changed set is stale: it is listed
+and counted in `stale_declarations` as a warning, never a failure.
 
 A declaration must match what the script observes. Verify-Guard is only for a
 test that ran and passed both with and without the fix; a test that cannot run
@@ -56,8 +65,8 @@ An INCONCLUSIVE test without its own Verify-Inconclusive line is counted in
 
 The final line is machine-readable for CI:
   SUMMARY caught=N notcaught=N guard=N unaffected=N inconclusive=N \
-          inconclusive_undeclared=N declaration_mismatch=N broken=N \
-          production_files=N changed_tests=N
+          inconclusive_undeclared=N declaration_mismatch=N stale_declarations=N \
+          broken=N production_files=N changed_tests=N
 
 Usage:
   scripts/verify-test-catches-bug                      # origin/master...HEAD
@@ -228,62 +237,111 @@ def changed_tests_in(repo: Path, base: str, head: str, path: str, touched: set[i
     return collect_tests(path, head_source, base_source, touched)
 
 
-def parse_declarations(lines: list[str], tests: list[ChangedTest],
-                       warn=lambda msg: print(f"  WARNING: {msg}")) -> tuple[set[str], set[str]]:
+@dataclass
+class Declaration:
+    kind: str            # "Verify-Guard" or "Verify-Inconclusive"
+    key: str             # Class#method of a changed test
+    reason: str
+    source: str          # "commit <sha>" or the declarations file
+    problem: str | None = None   # set when the line does not count as a declaration
+
+
+@dataclass
+class Declarations:
+    guards: set[str] = field(default_factory=set)
+    inconclusive: set[str] = field(default_factory=set)
+    # Well-formed lines naming no changed test: (source, line). A warning, never a failure.
+    stale: list[tuple[str, str]] = field(default_factory=list)
+
+
+def resolve_declarations(sources: list[tuple[str, list[str]]], tests: list[ChangedTest],
+                         warn=lambda msg: print(f"  WARNING: {msg}")) -> Declarations:
     """Resolve Verify-Guard:/Verify-Inconclusive: lines against the changed tests.
 
-    Returns (guard keys, inconclusive keys), each key `Class#method`. The method
-    part may itself contain ' - ' or parentheses (backticked Kotlin names), so it
-    is resolved as the longest changed-test name of that class followed by
-    ' - <reason>' or end of line. A line with no reason, or naming no changed
-    test, is warned about and ignored, and a Verify-Inconclusive reason must
-    start with 'guard:' or 'reproduction:' or the test counts as undeclared.
-    Duplicates collapse.
+    `sources` is ordered oldest first: the range's commits, then the declaration
+    files (the PR body). Each test keeps only its newest declaration, so a later
+    commit overrides an earlier one and the PR body overrides every commit; within
+    a source the last line wins. The winning line then decides: no reason, or a
+    Verify-Inconclusive reason without a 'guard:'/'reproduction:' prefix, leaves
+    the test undeclared.
+
+    The method part may itself contain ' - ' or parentheses (backticked Kotlin
+    names), so it is resolved as the longest changed-test name of that class
+    followed by ' - <reason>' or end of line. A line without '#' is warned about
+    and ignored; a line naming no changed test is stale.
     """
     by_class: dict[str, list[str]] = {}
     for t in tests:
         by_class.setdefault(t.class_fqn, []).append(t.name)
-    guards: set[str] = set()
-    inconclusive: set[str] = set()
-    for raw in lines:
-        m = DECLARATION_RE.match(raw.strip())
-        if not m:
-            continue
-        kind, rest = m.group(1), m.group(2)
-        if "#" not in rest:
-            warn(f"{kind}: line has no '#': {rest!r} — ignored")
-            continue
-        cls, after = rest.split("#", 1)
-        cls = cls.strip()
-        names = sorted(set(by_class.get(cls, [])), key=len, reverse=True)
-        if not names:
-            warn(f"{kind}: '{cls}' names no changed test class — ignored")
-            continue
-        resolved = None
-        for name in names:
-            if after == name:
-                warn(f"{kind}: '{cls}#{name}' has no ' - <reason>' — ignored")
-                resolved = ""
-                break
-            if after.startswith(name + " - "):
-                reason = after[len(name) + 3:].strip()
-                if not reason:
-                    warn(f"{kind}: '{cls}#{name}' has an empty reason — ignored")
-                    resolved = ""
-                elif kind == "Verify-Inconclusive" and not reason.startswith(INCONCLUSIVE_REASON_PREFIXES):
-                    warn(f"{kind}: '{cls}#{name}' reason must start with 'guard:' or "
-                         f"'reproduction:' — treated as undeclared")
-                    resolved = ""
+    newest: dict[str, Declaration] = {}
+    result = Declarations()
+    stale_seen: set[str] = set()
+    for source, lines in sources:
+        for raw in lines:
+            line = raw.strip()
+            m = DECLARATION_RE.match(line)
+            if not m:
+                continue
+            kind, rest = m.group(1), m.group(2)
+            if "#" not in rest:
+                warn(f"{kind}: line has no '#': {rest!r} ({source}) — ignored")
+                continue
+            cls, after = rest.split("#", 1)
+            cls = cls.strip()
+            declaration = None
+            for name in sorted(set(by_class.get(cls, [])), key=len, reverse=True):
+                key = f"{cls}#{name}"
+                if after == name:
+                    declaration = Declaration(kind, key, "", source, "has no ' - <reason>'")
+                elif after.startswith(name + " - "):
+                    reason = after[len(name) + 3:].strip()
+                    problem = None
+                    if not reason:
+                        problem = "has an empty reason"
+                    elif kind == "Verify-Inconclusive" and not reason.startswith(INCONCLUSIVE_REASON_PREFIXES):
+                        problem = "reason must start with 'guard:' or 'reproduction:'"
+                    declaration = Declaration(kind, key, reason, source, problem)
                 else:
-                    resolved = name
+                    continue
                 break
-        if resolved is None:
-            warn(f"{kind}: '{cls}#{after}' matches no changed test — ignored")
+            if declaration is None:
+                if line not in stale_seen:
+                    stale_seen.add(line)
+                    result.stale.append((source, line))
+                    warn(f"stale declaration ({source}): '{cls}#{after}' names no changed test")
+                continue
+            previous = newest.get(declaration.key)
+            if previous and (previous.kind, previous.reason) != (declaration.kind, declaration.reason):
+                print(f"  {declaration.key}: {declaration.kind} ({declaration.source}) overrides "
+                      f"{previous.kind} ({previous.source})")
+            newest[declaration.key] = declaration
+    for key, declaration in newest.items():
+        if declaration.problem:
+            warn(f"{declaration.kind}: '{key}' {declaration.problem} ({declaration.source}) — "
+                 f"treated as undeclared")
             continue
-        if not resolved:
+        (result.guards if declaration.kind == "Verify-Guard" else result.inconclusive).add(key)
+    return result
+
+
+def parse_declarations(lines: list[str], tests: list[ChangedTest],
+                       warn=lambda msg: print(f"  WARNING: {msg}")) -> tuple[set[str], set[str]]:
+    """Single-source form of [resolve_declarations]: (guard keys, inconclusive keys)."""
+    resolved = resolve_declarations([("declarations", lines)], tests, warn)
+    return resolved.guards, resolved.inconclusive
+
+
+def commit_messages(repo: Path, revision_range: str) -> list[tuple[str, list[str]]]:
+    """(source, message lines) for each commit in the range, oldest first."""
+    log = git("log", "--reverse", "--topo-order", "--format=%H%x00%B%x1e", revision_range, cwd=repo)
+    out = []
+    for record in log.split("\x1e"):
+        record = record.strip("\n")
+        if not record:
             continue
-        (guards if kind == "Verify-Guard" else inconclusive).add(f"{cls}#{resolved}")
-    return guards, inconclusive
+        sha, _, message = record.partition("\x00")
+        out.append((f"commit {sha[:9]}", message.splitlines()))
+    return out
 
 
 def read_results(worktree: Path, tasks: set[str]) -> tuple[dict[str, str], dict[str, list[str]]]:
@@ -394,7 +452,7 @@ def declaration_mismatches(verdicts: dict[str, list[ChangedTest]], guards: set[s
 
 
 def summary_line(verdicts: dict[str, list[ChangedTest]], production: int, tests: int,
-                 undeclared: int, mismatches: int) -> str:
+                 undeclared: int, mismatches: int, stale: int = 0) -> str:
     return ("SUMMARY"
             f" caught={len(verdicts['CAUGHT'])}"
             f" notcaught={len(verdicts['NOT CAUGHT'])}"
@@ -403,9 +461,18 @@ def summary_line(verdicts: dict[str, list[ChangedTest]], production: int, tests:
             f" inconclusive={len(verdicts['INCONCLUSIVE'])}"
             f" inconclusive_undeclared={undeclared}"
             f" declaration_mismatch={mismatches}"
+            f" stale_declarations={stale}"
             f" broken={len(verdicts['BROKEN'])}"
             f" production_files={production}"
             f" changed_tests={tests}")
+
+
+def exit_code(verdicts: dict[str, list[ChangedTest]]) -> int:
+    """0 every changed test proves the fix; 1 any NOT CAUGHT or BROKEN; 2 nothing conclusive.
+    Declarations (stale or not) never change it; CI gates on the SUMMARY counts."""
+    if verdicts["NOT CAUGHT"] or verdicts["BROKEN"]:
+        return 1
+    return 0 if verdicts["CAUGHT"] else 2
 
 
 EMPTY_VERDICTS: dict[str, list] = {
@@ -439,17 +506,21 @@ def main() -> int:
     test_files = [p for p in changed if is_test_file(p)
                   and git("cat-file", "-t", f"{head}:{p}", cwd=repo, check=False).strip() == "blob"]
     tests = [t for p in test_files for t in changed_tests_in(repo, base, head, p, added_lines(repo, base, head, p))]
-    if args.skip_replay:
-        tests = [t for t in tests if t.task != "replayTest"]
 
-    declaration_lines: list[str] = []
+    # Oldest first: commits, then declaration files (the PR body), so newer wins.
+    sources: list[tuple[str, list[str]]] = []
     if args.declarations_from_git:
-        declaration_lines += git("log", "--format=%B", args.declarations_from_git, cwd=repo).splitlines()
+        sources += commit_messages(repo, args.declarations_from_git)
     for path in args.declarations_file:
-        declaration_lines += Path(path).read_text(errors="replace").splitlines()
-    guards, declared_inconclusive = parse_declarations(declaration_lines, tests)
+        sources.append((path, Path(path).read_text(errors="replace").splitlines()))
+    declarations = resolve_declarations(sources, tests)
+    guards, declared_inconclusive = declarations.guards, declarations.inconclusive
+    stale = len(declarations.stale)
     for spec in args.expect_unchanged:
         guards.add(spec)
+        declared_inconclusive.discard(spec)
+    if args.skip_replay:
+        tests = [t for t in tests if t.task != "replayTest"]
 
     print(f"base {base[:9]}  head {head[:9]}")
     print(f"production files: {len(production)}   changed tests: {len(tests)}")
@@ -459,11 +530,11 @@ def main() -> int:
         print(f"  {'new   ' if t.is_new else 'edited'} [{t.task}] {t.key}{declared}")
     if not production:
         print("No production change to revert.")
-        print(summary_line(EMPTY_VERDICTS, 0, len(tests), 0, 0))
+        print(summary_line(EMPTY_VERDICTS, 0, len(tests), 0, 0, stale))
         return 2
     if not tests:
         print("No changed test functions: nothing proves this change.")
-        print(summary_line(EMPTY_VERDICTS, len(production), 0, 0, 0))
+        print(summary_line(EMPTY_VERDICTS, len(production), 0, 0, 0, stale))
         return 2
     if args.dry_run:
         return 0
@@ -479,7 +550,7 @@ def main() -> int:
         without = run_tests(worktree, tests, "without-fix", scratch, allow_dropping=True)
         if without.infra_error:
             print(f"INFRA without the fix: {without.infra_error}")
-            print(summary_line(EMPTY_VERDICTS, len(production), len(tests), 0, 0))
+            print(summary_line(EMPTY_VERDICTS, len(production), len(tests), 0, 0, stale))
             return 2
 
         print("Restoring the production change…", flush=True)
@@ -489,7 +560,7 @@ def main() -> int:
         with_fix = run_tests(worktree, tests, "with-fix", scratch, allow_dropping=False)
         if with_fix.infra_error:
             print(f"INFRA with the fix: {with_fix.infra_error}")
-            print(summary_line(EMPTY_VERDICTS, len(production), len(tests), 0, 0))
+            print(summary_line(EMPTY_VERDICTS, len(production), len(tests), 0, 0, stale))
             return 2
     finally:
         if not args.keep:
@@ -536,12 +607,13 @@ def main() -> int:
         print("\nDeclarations that contradict the observed outcomes:")
         for key, message in mismatches:
             print(f"  {key}: {message}")
+    if declarations.stale:
+        print("\nStale declarations (name no changed test; warning only):")
+        for source, line in declarations.stale:
+            print(f"  [{source}] {line}")
     print(f"\nlogs: {scratch}")
-    print(summary_line(verdicts, len(production), len(tests), len(undeclared), len(mismatches)))
-
-    if verdicts["NOT CAUGHT"] or verdicts["BROKEN"]:
-        return 1
-    return 0 if verdicts["CAUGHT"] else 2
+    print(summary_line(verdicts, len(production), len(tests), len(undeclared), len(mismatches), stale))
+    return exit_code(verdicts)
 
 
 if __name__ == "__main__":
