@@ -58,6 +58,14 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
     protected abstract val lastCol: Int
     /** Stock KFMIOP z[0][lastCol], hand-decoded from BIN bytes + XDF equation. */
     protected abstract val stockAnchorLastCol: Double
+    /**
+     * Changed for the KFZWOP/KFZWOP2 shared-axis resample fix: true when this
+     * XDF stores KFMIOP's breakpoints in storage other maps share (ME7 551M:
+     * KFZWOP/KFZWOP2 on load 0x162E8 and rpm 0x12B04). Raising the targets moves
+     * those breakpoints, so the KFMIOP write now goes through the shared-axis
+     * confirmation and the same atomic batch rewrites the sharers' z data.
+     */
+    protected abstract val kfmiopAxesShared: Boolean
 
     // ── helpers ────────────────────────────────────────────────────────────
 
@@ -97,7 +105,28 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
         waitForIdle()
         onNodeWithTag("kfmiop-write-confirm").performClick()
         waitForIdle()
+        // Shared-axis resample fix: where KFMIOP's breakpoints are shared, the
+        // screen lists the sharers and writes only after Write All.
+        if (kfmiopAxesShared) {
+            onNodeWithTag("kfmiop-shared-list").assertExists()
+            onNodeWithTag("kfmiop-shared-confirm").performClick()
+            waitForIdle()
+        } else {
+            onNodeWithTag("kfmiop-shared-list").assertDoesNotExist()
+        }
     }
+
+    /**
+     * The tables the KFMIOP write may change: KFMIOP itself plus, where its axes
+     * are shared (shared-axis resample fix), the sharers the confirmed batch
+     * rewrites — as BinWriter.sharedAxisSiblings returns them.
+     */
+    private fun kfmiopWriteTables(): List<TableDefinition> =
+        listOf(kfmiopDef()) + if (kfmiopAxesShared) {
+            data.writer.BinWriter.sharedAxisSiblings(
+                kfmiopDef(), data.parser.bin.BinParser.mapList.value.map { it.first }
+            )
+        } else emptyList()
 
     /** Opens the KFMIRL screen, asserts the hand-off banner, applies it. */
     private fun ComposeUiTest.openKfmirlAndUseResult() {
@@ -140,8 +169,9 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
             parseLock.unlock()
         }
 
-        // Bytes on disk: only the KFMIOP table's regions changed.
-        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinFile, tempBinFile, kfmiopDef())
+        // Bytes on disk: only the KFMIOP table's regions changed (plus the
+        // shared-axis sharers' regions where KFMIOP's axes are shared).
+        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinFile, tempBinFile, kfmiopWriteTables())
 
         // Let the app's own re-parse of the written BIN finish.
         session.awaitShownMatchesDisk(listOf(kfmiopDef()))
@@ -204,8 +234,9 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
             parseLock.unlock()
         }
 
-        // Bytes on disk: only the KFMIOP table's regions changed so far.
-        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinFile, tempBinFile, kfmiopDef())
+        // Bytes on disk: only the KFMIOP table's regions changed so far (plus
+        // the shared-axis sharers' regions where KFMIOP's axes are shared).
+        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinFile, tempBinFile, kfmiopWriteTables())
         // Let the app's own re-parse of the written BIN finish.
         session.awaitShownMatchesDisk(listOf(kfmiopDef()))
 
@@ -360,6 +391,7 @@ class Med17KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     override val kfmiopLabel = "KFLMIOP"
     override val lastCol = 13
     override val stockAnchorLastCol = 68.37921142578125
+    override val kfmiopAxesShared = false // 404E KFMIOP's axes are not shared
 }
 
 /**
@@ -377,4 +409,5 @@ class Me7KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     override val kfmiopLabel = "KFMIOP"
     override val lastCol = 10
     override val stockAnchorLastCol = 55.755462
+    override val kfmiopAxesShared = true // KFZWOP/KFZWOP2 share 0x162E8 / 0x12B04
 }
