@@ -275,9 +275,25 @@ class Med17MultiVariantTest {
         val newZAxis = Kfzw.generateKfzw(input.xAxis, input.zAxis, rescaledXAxis)
         val output = Map3d(rescaledXAxis, input.yAxis, newZAxis)
 
-        BinWriter.write(tempBinFile, tableDef, output)
-        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinCopy, tempBinFile, tableDef)
+        // Shared-axis resample bug (ME7 KFZWOP/KFZWOP2 vs KFMIOP; MED17 linked-axis
+        // families): an axis change on shared breakpoint storage is refused unless
+        // the batch covers every table on that storage; the caller confirms and
+        // passes the full resampled batch (the screens do the same).
+        val written = writeWithSharedAxisBatch(tableDef, output)
+        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinCopy, tempBinFile, written)
     }
+
+    /** Mirrors the screens' refusal → confirm → full-batch flow. */
+    private fun writeWithSharedAxisBatch(tableDef: TableDefinition, output: Map3d): List<TableDefinition> =
+        try {
+            BinWriter.write(tempBinFile, tableDef, output)
+            listOf(tableDef)
+        } catch (e: data.writer.SharedAxisWriteRefusedException) {
+            val siblings = BinParser.parseToList(FileInputStream(tempBinFile), e.missing)
+            val batch = data.writer.SharedAxisBatch.build(tableDef to output, siblings)
+            BinWriter.writeBatch(tempBinFile, batch)
+            batch.map { it.first }
+        }
 
     // ── KFZW Write + Diff ────────────────────────────────────────────
 
@@ -304,8 +320,9 @@ class Med17MultiVariantTest {
         val newZAxis = Kfzw.generateKfzw(input.xAxis, input.zAxis, rescaledXAxis)
         val output = Map3d(rescaledXAxis, input.yAxis, newZAxis)
 
-        BinWriter.write(tempBinFile, tableDef, output)
-        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinCopy, tempBinFile, tableDef)
+        // See verifyKfzwopWrite: refusal → full resampled batch.
+        val written = writeWithSharedAxisBatch(tableDef, output)
+        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinCopy, tempBinFile, written)
     }
 
     // ── KFLDRL Write + Diff ──────────────────────────────────────────

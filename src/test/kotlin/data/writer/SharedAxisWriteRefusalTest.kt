@@ -1,0 +1,372 @@
+package data.writer
+
+import data.parser.bin.BinParser
+import data.parser.xdf.AxisDefinition
+import data.parser.xdf.TableDefinition
+import data.parser.xdf.XdfParser
+import domain.math.map.Map3d
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileInputStream
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+import support.GlobalTestStateSnapshot
+import support.PrivateTestData
+import support.RequiresPrivateTestData
+import support.SharedAxisResampleOracle
+import replay.ReplayFixtures
+
+/**
+ * Bug: on ME7 551M, KFMIOP, KFZWOP and KFZWOP2 store their breakpoints in the same
+ * bytes (load 0x162E8, rpm 0x12B04). Writing KFMIOP with a rescaled load axis moved
+ * the breakpoints under KFZWOP/KFZWOP2 without resampling their values — and KFZWOP2,
+ * absent from the MBox profile, was never resampled at all. The same applies to the
+ * MED17 linked-axis families (404E: KFZWOP's load axis 0x35260 is stored once for the
+ * 18-table 'Opt model ref ignition' family).
+ *
+ * Mechanism (Admiral decision): BinWriter never writes tables the user didn't ask
+ * for. It refuses an axis change on shared storage unless the batch includes every
+ * table on that storage (SharedAxisWriteRefusedException.missing lists them); the
+ * caller builds the full resampled batch with SharedAxisBatch.build and retries.
+ */
+class SharedAxisWriteRefusalTest {
+
+    companion object {
+        private val XDF_2019 = ReplayFixtures.file("example/me7/xdf/8D0907551M-20190711.xdf")
+        private val BIN_STOCK = ReplayFixtures.file("example/me7/bin/8D0907551M-0002.bin")
+
+        private const val LOAD_AXIS_ADDR = 0x162E8
+        private const val RPM_AXIS_ADDR = 0x12B04
+        private const val KFMIOP_Z = 0x16186
+        private const val KFZWOP_Z = 0x1140E
+        private const val KFZWOP2_Z = 0x114BE
+        private const val LOAD_SCALE = 0.023438
+        private const val Z_SCALE = 0.75
+
+        // Hand-derived target: max boost 2500 mbar abs → rlsol load 226.19935864270857 %
+        // (BGSRM VE model reverse path, FR me7-raw.txt 54297–54327 — same derivation
+        // as PR #123; arithmetic shown in the PR body). The new load axis is the
+        // RescaleAxis proportional stretch keeping the first breakpoint:
+        //   new[i] = a0 + (stock[i] − a0)/(stock[10] − a0) × (226.19935864270857 − a0)
+        val NEW_LOAD_AXIS = arrayOf(
+            9.750208, 19.588805756486753, 30.321821490835937, 58.048778804571334,
+            72.35946645037023, 86.67015409616917, 114.39711140990457, 142.12406872363994,
+            170.7454440152378, 198.47240132897315, 226.19935864270855
+        )
+        // round(new[i] / 0.023438), snap-or-truncate (writer encode rule)
+        val NEW_LOAD_AXIS_RAW = intArrayOf(416, 835, 1293, 2476, 3087, 3697, 4880, 6063, 7284, 8467, 9650)
+    }
+
+    private lateinit var state: GlobalTestStateSnapshot
+    private lateinit var merged: List<TableDefinition>
+    private lateinit var kfmiop: Pair<TableDefinition, Map3d>
+    private lateinit var tmpBin: File
+    private lateinit var stock: ByteArray
+
+    @BeforeTest
+    fun setUp() {
+        state = GlobalTestStateSnapshot.capture()
+        ReplayFixtures.require(XDF_2019)
+        ReplayFixtures.require(BIN_STOCK)
+        val (_, defs) = XdfParser.parseToList(FileInputStream(XDF_2019))
+        merged = BinParser.mergeDefinitions(defs, emptyList())
+        val kfmiopDef = merged.first { it.tableName == "KFMIOP" }
+        kfmiop = kfmiopDef to BinParser.parseToList(FileInputStream(BIN_STOCK), listOf(kfmiopDef)).single().second
+        tmpBin = File.createTempFile("mxt-sharedaxis", ".bin")
+        BIN_STOCK.copyTo(tmpBin, overwrite = true)
+        stock = BIN_STOCK.readBytes()
+        // The provisional detection takes its known definitions from the production
+        // map list (exactly as the app runs); unit tests install it directly.
+        installKnownDefinitions(merged)
+    }
+
+    private fun installKnownDefinitions(defs: List<TableDefinition>) {
+        BinParser.setMapListForTesting(defs.map { it to Map3d(emptyArray(), emptyArray(), emptyArray()) })
+    }
+
+    @AfterTest
+    fun tearDown() {
+        tmpBin.delete()
+        state.restore()
+    }
+
+    private fun stockU16Axis(addr: Int, count: Int): DoubleArray =
+        DoubleArray(count) { i ->
+            val lo = stock[addr + 2 * i].toInt() and 0xFF
+            val hi = stock[addr + 2 * i + 1].toInt() and 0xFF
+            ((hi shl 8) or lo) * LOAD_SCALE
+        }
+
+    private fun stockZRaw(addr: Int, rows: Int, cols: Int): Array<IntArray> =
+        Array(rows) { r -> IntArray(cols) { c -> stock[addr + r * cols + c].toInt() and 0xFF } }
+
+    private fun expectedResampled(zAddr: Int): Array<IntArray> =
+        SharedAxisResampleOracle.expectedResampledBytes(
+            stockU16Axis(LOAD_AXIS_ADDR, 11),
+            stockZRaw(zAddr, 16, 11),
+            NEW_LOAD_AXIS.toDoubleArray(),
+            Z_SCALE
+        )
+
+    private fun writtenZ(bytes: ByteArray, addr: Int): Array<IntArray> =
+        Array(16) { r -> IntArray(11) { c -> bytes[addr + r * 11 + c].toInt() and 0xFF } }
+
+    private fun kfmiopPrimary(): Pair<TableDefinition, Map3d> {
+        val (def, map) = kfmiop
+        return def to Map3d(NEW_LOAD_AXIS, map.yAxis, map.zAxis)
+    }
+
+    @Test
+    fun `changing the shared load axis without the siblings refuses and names them`() {
+        val error = assertFailsWith<SharedAxisWriteRefusedException> {
+            BinWriter.writeBatch(tmpBin, listOf(kfmiopPrimary()))
+        }
+        assertEquals(setOf("KFZWOP", "KFZWOP2"), error.missing.map { it.tableName }.toSet())
+        // The refusal lists exactly the contracted detection's load-axis sharers.
+        val kfmiopDef = kfmiop.first
+        val loadAxis = kfmiopDef.xAxis!!
+        assertEquals(
+            BinWriter.sharedAxisSiblings(kfmiopDef, merged)
+                .filter { d -> listOfNotNull(d.xAxis, d.yAxis).any { it.address == loadAxis.address } }
+                .map { it.tableName to it.zAxis.address }.toSet(),
+            error.missing.map { it.tableName to it.zAxis.address }.toSet()
+        )
+        // Default message names the missing tables and says they share the changed axis storage.
+        val message = error.message.orEmpty()
+        for (d in error.missing) assertTrue(d.tableName in message, "message must name ${d.tableName}: $message")
+        assertTrue("share the changed axis storage" in message, message)
+        assertContentEquals(stock, tmpBin.readBytes(), "refused write must leave the BIN byte-identical")
+    }
+
+    @Test
+    fun `the full SharedAxisBatch passes and holds the hand-derived resampled bytes`() {
+        val primary = kfmiopPrimary()
+        val missing = assertFailsWith<SharedAxisWriteRefusedException> {
+            BinWriter.writeBatch(tmpBin, listOf(primary))
+        }.missing
+        val siblings = BinParser.parseToList(FileInputStream(tmpBin), missing)
+        BinWriter.writeBatch(tmpBin, SharedAxisBatch.build(primary, siblings))
+        val after = tmpBin.readBytes()
+
+        // The shared axis itself holds the hand-derived encoding.
+        for (i in 0 until 11) {
+            val lo = after[LOAD_AXIS_ADDR + 2 * i].toInt() and 0xFF
+            val hi = after[LOAD_AXIS_ADDR + 2 * i + 1].toInt() and 0xFF
+            assertEquals(NEW_LOAD_AXIS_RAW[i], (hi shl 8) or lo, "axis[$i]")
+        }
+        // KFZWOP and KFZWOP2 hold their stock values resampled onto the new breakpoints.
+        val expectedKfzwop = expectedResampled(KFZWOP_Z)
+        val expectedKfzwop2 = expectedResampled(KFZWOP2_Z)
+        for (r in 0 until 16) {
+            assertContentEquals(expectedKfzwop[r], writtenZ(after, KFZWOP_Z)[r], "KFZWOP z row $r")
+            assertContentEquals(expectedKfzwop2[r], writtenZ(after, KFZWOP2_Z)[r], "KFZWOP2 z row $r")
+        }
+        // Nothing outside {shared load axis, KFMIOP z, KFZWOP z, KFZWOP2 z} changed.
+        val allowed = listOf(
+            LOAD_AXIS_ADDR until LOAD_AXIS_ADDR + 22,
+            KFMIOP_Z until KFMIOP_Z + 352,
+            KFZWOP_Z until KFZWOP_Z + 176,
+            KFZWOP2_Z until KFZWOP2_Z + 176
+        )
+        val illegal = stock.indices.filter { i -> stock[i] != after[i] && allowed.none { i in it } }
+        assertTrue(illegal.isEmpty(), "unexpected bytes changed: " +
+            illegal.take(8).joinToString { "0x${it.toString(16)}" })
+        assertContentEquals(
+            stock.copyOfRange(RPM_AXIS_ADDR, RPM_AXIS_ADDR + 32),
+            after.copyOfRange(RPM_AXIS_ADDR, RPM_AXIS_ADDR + 32),
+            "shared rpm axis must be unchanged"
+        )
+    }
+
+    @Test
+    fun `identity KFMIOP write is not refused and expands nothing`() {
+        val (def, map) = kfmiop
+        BinWriter.writeBatch(tmpBin, listOf(def to map))
+        val after = tmpBin.readBytes()
+        assertContentEquals(
+            stock.copyOfRange(KFZWOP_Z, KFZWOP2_Z + 176),
+            after.copyOfRange(KFZWOP_Z, KFZWOP2_Z + 176),
+            "identity write must not touch siblings"
+        )
+        assertContentEquals(
+            stock.copyOfRange(LOAD_AXIS_ADDR, LOAD_AXIS_ADDR + 22),
+            after.copyOfRange(LOAD_AXIS_ADDR, LOAD_AXIS_ADDR + 22),
+            "identity write must leave the shared axis unchanged"
+        )
+    }
+
+    @Test
+    fun `SharedAxisBatch build fails closed on mismatched overlap geometry`() {
+        val misaligned = TableDefinition(
+            "MISALIGNED", "mis-authored overlap",
+            AxisDefinition(
+                id = "x", type = 0, address = LOAD_AXIS_ADDR + 2, indexCount = 10, sizeBits = 16,
+                rowCount = 1, columnCount = 10, unit = "%", equation = "0.023438 * X", varId = "X",
+                axisValues = emptyList()
+            ),
+            null,
+            AxisDefinition(
+                id = "z", type = 0, address = 0x20000, indexCount = 10, sizeBits = 8,
+                rowCount = 1, columnCount = 10, unit = "-", equation = "X", varId = "X",
+                axisValues = emptyList()
+            )
+        )
+        val current = BinParser.parseToList(ByteArrayInputStream(stock), listOf(misaligned)).single().second
+        val error = assertFailsWith<SharedAxisWriteRefusedException> {
+            SharedAxisBatch.build(kfmiopPrimary(), listOf(misaligned to current))
+        }
+        assertEquals(listOf("MISALIGNED"), error.missing.map { it.tableName })
+        assertTrue("mismatched geometry" in error.message.orEmpty(), error.message)
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `MED17 404E - KFZWOP axis change needs the full consumer-map family batch`() {
+        val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
+        val bin = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
+        val (_, defs) = XdfParser.parseToList(FileInputStream(xdf))
+        installKnownDefinitions(defs)
+        // 404E 'Opt model ref ignition' (the MED17 profile's KFZWOP): its load axis
+        // 0x35260 is stored once for the whole consumer-map family.
+        val def = defs.first { it.tableName == "Opt model ref ignition" }
+        assertEquals(0x35260, def.xAxis?.address)
+        val med17Tmp = File.createTempFile("mxt-med17-kfzwop", ".bin")
+        try {
+            bin.copyTo(med17Tmp, overwrite = true)
+            val cur = BinParser.parseToList(FileInputStream(bin), listOf(def)).single().second
+            val newX = cur.xAxis.copyOf().also { it[it.size - 1] = it[it.size - 1] + 15.0 }
+            val primary = def to Map3d(newX, cur.yAxis, cur.zAxis)
+
+            val error = assertFailsWith<SharedAxisWriteRefusedException> {
+                BinWriter.writeBatch(med17Tmp, listOf(primary))
+            }
+            // Admiral: assert what the contracted detection returns, never a hand count —
+            // the definitions whose breakpoint storage is this (changed) load axis.
+            val axis = def.xAxis!!
+            val expectedFamily = BinWriter.sharedAxisSiblings(def, defs)
+                .filter { d -> listOfNotNull(d.xAxis, d.yAxis).any { it.address == axis.address } }
+                .filter { it.zAxis.address != def.zAxis.address }
+                .distinctBy { it.zAxis.address }
+                .map { it.tableName to it.zAxis.address }
+                .toSet()
+            assertTrue(expectedFamily.isNotEmpty(), "the 404E KFZWOP family must be non-trivial")
+            assertEquals(
+                expectedFamily,
+                error.missing.map { it.tableName to it.zAxis.address }.toSet(),
+                "the refusal must list exactly sharedAxisSiblings' sharers of 0x${axis.address.toString(16)}"
+            )
+            assertContentEquals(bin.readBytes(), med17Tmp.readBytes(), "refused write leaves BIN untouched")
+
+            val siblings = BinParser.parseToList(FileInputStream(med17Tmp), error.missing)
+            BinWriter.writeBatch(med17Tmp, SharedAxisBatch.build(primary, siblings))
+            // Only the shared axis and the 18 family z regions may change.
+            val before = bin.readBytes()
+            val after = med17Tmp.readBytes()
+            val stride = def.xAxis!!.sizeBits / 8
+            val allowed = buildList {
+                add(def.xAxis!!.address until def.xAxis!!.address + def.xAxis!!.indexCount * stride)
+                for (d in listOf(def) + error.missing) {
+                    val cells = maxOf(d.zAxis.rowCount, 1) * maxOf(d.zAxis.columnCount, 1)
+                    add(d.zAxis.address until d.zAxis.address + cells * d.zAxis.sizeBits / 8)
+                }
+            }
+            val illegal = before.indices.filter { i -> before[i] != after[i] && allowed.none { i in it } }
+            assertTrue(illegal.isEmpty(), "unexpected bytes changed: " +
+                illegal.take(8).joinToString { "0x${it.toString(16)}" })
+        } finally {
+            med17Tmp.delete()
+        }
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `MED17 404E - the case-duplicate closed-charge-flap maps are ordinary siblings in the KFZW batch`() {
+        // Master's name-only mergeDefinitions dropped one map of each same-title pair
+        // ('Ignition closed charge flap/exh cam control' and its '…/special valve
+        // lift' sibling), making them hidden sharers of KFZW's load axis 0x598D6.
+        // The (name, description, unit) dedupe keeps both, so the refusal lists them
+        // and SharedAxisBatch.build resamples them like any other sibling.
+        val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
+        val bin = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
+        val (_, defs) = XdfParser.parseToList(FileInputStream(xdf))
+        val merged = BinParser.mergeDefinitions(defs, emptyList())
+        installKnownDefinitions(merged)
+        val kfzw = merged.first { it.tableName == "Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 0" }
+        assertEquals(0x598d6, kfzw.xAxis?.address)
+        val med17Tmp = File.createTempFile("mxt-med17-kfzw-dups", ".bin")
+        try {
+            bin.copyTo(med17Tmp, overwrite = true)
+            val cur = BinParser.parseToList(FileInputStream(bin), listOf(kfzw)).single().second
+            val newX = cur.xAxis.copyOf().also { it[it.size - 1] = it[it.size - 1] + 15.0 }
+            val primary = kfzw to Map3d(newX, cur.yAxis, cur.zAxis)
+            val missing = assertFailsWith<SharedAxisWriteRefusedException> {
+                BinWriter.writeBatch(med17Tmp, listOf(primary))
+            }.missing
+            // Both maps of each duplicated title are listed (z addresses from the XDF).
+            val dupZ = listOf(0x54a77, 0x590ee, 0x54937, 0x5922e)
+            for (z in dupZ) {
+                assertTrue(
+                    missing.any { it.zAxis.address == z },
+                    "duplicate-title sibling z@0x${z.toString(16)} must be in the refusal: " +
+                        missing.filter { it.tableName.startsWith("Ignition closed charge flap") }
+                            .map { "${it.tableName}|z=0x${it.zAxis.address.toString(16)}" }
+                )
+            }
+            // Each duplicated title is listed with every z storage the contracted
+            // detection finds for it (no hand counts).
+            val detected = BinWriter.sharedAxisSiblings(kfzw, merged)
+            for (title in listOf(
+                "Ignition closed charge flap/exh cam control",
+                "Ignition closed charge flap/exh cam control/special valve lift"
+            )) {
+                assertEquals(
+                    detected.filter { it.tableName == title }.map { it.zAxis.address }.toSet(),
+                    missing.filter { it.tableName == title }.map { it.zAxis.address }.toSet(),
+                    "'$title' variants in the refusal"
+                )
+            }
+            // And both appear in the resampled batch SharedAxisBatch.build produces.
+            val siblings = BinParser.parseToList(FileInputStream(med17Tmp), missing)
+            val batch = SharedAxisBatch.build(primary, siblings)
+            for (z in dupZ) {
+                assertTrue(batch.any { it.first.zAxis.address == z }, "batch must include z@0x${z.toString(16)}")
+            }
+        } finally {
+            med17Tmp.delete()
+        }
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `MED17 404E - unshared-axis change is not refused`() {
+        val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
+        val bin = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
+        val (_, defs) = XdfParser.parseToList(FileInputStream(xdf))
+        installKnownDefinitions(defs)
+        val def = defs.first { it.tableName == "ATL surge limit" && it.xAxis?.address == 0x2b1c2 }
+        val cur = BinParser.parseToList(FileInputStream(bin), listOf(def)).single().second
+        val med17Tmp = File.createTempFile("mxt-med17-unshared", ".bin")
+        try {
+            bin.copyTo(med17Tmp, overwrite = true)
+            val newX = cur.xAxis.copyOf().also { it[it.size - 1] = it[it.size - 1] + 1.0 }
+            BinWriter.writeBatch(med17Tmp, listOf(def to Map3d(newX, cur.yAxis, cur.zAxis)))
+            val before = bin.readBytes()
+            val after = med17Tmp.readBytes()
+            val stride = def.xAxis!!.sizeBits / 8
+            val cells = maxOf(def.zAxis.rowCount, 1) * maxOf(def.zAxis.columnCount, 1)
+            val allowed = listOf(
+                def.xAxis!!.address until def.xAxis!!.address + def.xAxis!!.indexCount * stride,
+                def.zAxis.address until def.zAxis.address + cells * def.zAxis.sizeBits / 8
+            )
+            val illegal = before.indices.filter { i -> before[i] != after[i] && allowed.none { i in it } }
+            assertTrue(illegal.isEmpty())
+        } finally {
+            med17Tmp.delete()
+        }
+    }
+}
