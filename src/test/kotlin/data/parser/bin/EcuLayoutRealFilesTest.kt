@@ -206,15 +206,21 @@ class EcuLayoutRealFilesTest {
     }
 
     @Test
-    fun `S4 2017 XDF alone refuses KFZW edits on an unpatched BIN, and edits them on a patched one`() {
-        val file = copyOf(unpatched)
-        val before = file.readBytes()
+    fun `S4 2017 XDF alone edits KFZW on an unpatched BIN through the ECU's own 8-bit load axis, and on a patched one`() {
         val defs = xdf(s4(s4Xdf2017))
-        val (def, map) = parse(before, defs).first { it.first.tableName == "KFZW (16-bit load)" }
-        val edited = Map3d(map).apply { zAxis[0][0] = zAxis[0][0] + 0.75 }
-        val error = assertFailsWith<IllegalArgumentException> { BinWriter.write(file, def, edited) }
-        assertTrue(error.message.orEmpty().contains("blank bytes at 0x10032"), error.message)
-        assertContentEquals(before, file.readBytes())
+        // The unpatched BIN has no 16-bit load axis; its rpm axis (count at 0x100C1)
+        // runs straight on to the 8-bit load axis (count at 0x100FE), which the XDF
+        // also defines on its own as "Axis: Load (timing)".
+        val load8 = listOf(13, 24, 36, 52, 67, 83, 99, 130, 161, 193, 224, 255).map { it * 0.75 }
+        val parsed = parse(File(unpatched).readBytes(), defs)
+        for (name in kfzw16) {
+            val (def, map) = parsed.first { it.first.tableName == name }
+            assertEquals(0x100FF, def.xAxis!!.address, "$name load axis address")
+            assertEquals(8, def.xAxis!!.sizeBits, "$name load axis size")
+            assertClose(load8, map.xAxis.toList(), "$name load axis")
+        }
+        val unpatchedCopy = copyOf(unpatched)
+        for (name in kfzw16) editAndReopen(unpatchedCopy, defs, name)
 
         val patchedCopy = copyOf(patched)
         for (name in kfzw16) editAndReopen(patchedCopy, defs, name)

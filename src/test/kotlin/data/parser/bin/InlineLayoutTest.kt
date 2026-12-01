@@ -142,4 +142,81 @@ class InlineLayoutTest {
         val result = InlineLayout.resolve(me7Bytes(patched = false), listOf(kfzw16))
         assertSame(kfzw16, result.definitions.single())
     }
+
+    // ── An axis table in the same ECU axis block ─────────────────────────
+
+    // One run of 8-bit axes at 0x40: rpm [2][11,18], then a 4-point load axis
+    // [4][13,24,36,52] (values at 0x44). A second 4-point load axis sits alone at
+    // 0x81. The 16-bit load slot at 0x10 is blank, as in an unpatched BIN.
+    private fun blockBytes(secondInBlock: Boolean = false): ByteArray = ByteBuffer.allocate(0x400).order(ByteOrder.LITTLE_ENDIAN).apply {
+        position(0x010); repeat(10) { put(0xFF.toByte()) }
+        position(0x040); put(2.toByte()); put(11.toByte()); put(18.toByte())
+        put(4.toByte()); listOf(13, 24, 36, 52).forEach { put(it.toByte()) }
+        if (secondInBlock) { put(4.toByte()); listOf(20, 40, 60, 80).forEach { put(it.toByte()) } }
+        position(0x080); put(4.toByte()); listOf(5, 10, 15, 20).forEach { put(it.toByte()) }
+        position(0x300); repeat(8) { put((it * 3).toByte()) }
+    }.array()
+
+    private val kfzw16Alone = TableDefinition(
+        "KFZW (16-bit load)", "Ignition angle map",
+        axis("x", 0x010, 4, 16, lsb = true).copy(equation = "0.023438 * X", unit = "%"),
+        axis("y", 0x041, 2, 8, lsb = true),
+        axis("z", 0x300, 8, 8, lsb = true, rows = 2, cols = 4)
+    )
+
+    private fun axisTable(name: String, address: Int, unit: String = "%") = TableDefinition(
+        name, "", axis("x", 0, 4, 16, lsb = true), null,
+        axis("z", address, 4, 8, lsb = true, rows = 1, cols = 4).copy(equation = "0.75 * X", unit = unit)
+    )
+
+    @Test
+    fun `a missing axis is taken from the axis table the ECU keeps in the same run of axes`() {
+        val timing = axisTable("Axis: Load (timing)", 0x044)
+        val egt = axisTable("Axis: Load (EGT enrich)", 0x081)
+        val result = InlineLayout.resolve(blockBytes(), listOf(egt, kfzw16Alone, timing))
+        val fixed = result.definitions[1]
+        assertEquals(0x044, fixed.xAxis!!.address)
+        assertEquals(8, fixed.xAxis!!.sizeBits)
+        assertEquals(4, fixed.xAxis!!.indexCount)
+        assertEquals("0.75 * X", fixed.xAxis!!.equation)
+        assertEquals("x", fixed.xAxis!!.id)
+        assertSame(kfzw16Alone.yAxis, fixed.yAxis)
+        assertSame(kfzw16Alone.zAxis, fixed.zAxis)
+        val adjustment = result.adjustments.single()
+        assertEquals(InlineLayout.Kind.AXIS_FROM_BLOCK, adjustment.kind)
+        assertTrue("Axis: Load (timing)" in adjustment.detail)
+    }
+
+    @Test
+    fun `an axis table outside the map's run of axes is not taken`() {
+        val egt = axisTable("Axis: Load (EGT enrich)", 0x081)
+        val result = InlineLayout.resolve(blockBytes(), listOf(kfzw16Alone, egt))
+        assertSame(kfzw16Alone, result.definitions[0])
+        assertTrue(result.adjustments.isEmpty())
+    }
+
+    @Test
+    fun `two fitting axis tables in the run leave the map as defined`() {
+        val first = axisTable("Axis: Load A", 0x044)
+        val second = axisTable("Axis: Load B", 0x049)
+        val result = InlineLayout.resolve(blockBytes(secondInBlock = true), listOf(kfzw16Alone, first, second))
+        assertSame(kfzw16Alone, result.definitions[0])
+    }
+
+    @Test
+    fun `an axis table with another unit is not taken`() {
+        val rpm = axisTable("Axis: Something", 0x044, unit = "U/min")
+        val result = InlineLayout.resolve(blockBytes(), listOf(kfzw16Alone, rpm))
+        assertSame(kfzw16Alone, result.definitions[0])
+    }
+
+    @Test
+    fun `the run of axes is walked count by count`() {
+        val bytes = blockBytes()
+        val rpm = axis("y", 0x041, 2, 8, lsb = true)
+        assertTrue(InlineLayout.sameAxisBlock(bytes, rpm, axis("x", 0x044, 4, 8, lsb = true)))
+        assertTrue(!InlineLayout.sameAxisBlock(bytes, rpm, axis("x", 0x081, 4, 8, lsb = true)))
+        // Landing between two axes is not a match.
+        assertTrue(!InlineLayout.sameAxisBlock(bytes, rpm, axis("x", 0x045, 4, 8, lsb = true)))
+    }
 }

@@ -29,13 +29,23 @@ import java.nio.ByteOrder
  *   address and size) has an axis that does match the BIN's headers, that axis is
  *   used. Example: the 2019 551M XDF's 16-bit KFZW entries on an unpatched BIN
  *   take the 8-bit load axis from its 8-bit KFZW entry.
+ * - [Kind.AXIS_FROM_BLOCK]: the same missing axis when no other definition of
+ *   the map is loaded, but the definition file does carry the axis on its own,
+ *   as a one-row table. Bosch stores a function's breakpoint distributions one
+ *   after another, each behind its count, so MxT walks that run from the map's
+ *   other (good) axis. The one axis table with the right count and unit that
+ *   the walk reaches is the map's axis. Example: the 2017 551M XDF's
+ *   "KFZW (16-bit load)" on an unpatched BIN. The walk from its rpm axis
+ *   (count at 0x100C1) reaches the count at 0x100FE in front of the 12-point
+ *   load axis that the XDF's own "Axis: Load (timing)" table points at. The XDF's other 12-point load axis
+ *   (EGT enrichment, 0x182B7) sits in another block and is not taken.
  *
  * Anything else is left exactly as defined, and [data.writer.BinWriter] keeps
  * refusing edits to it.
  */
 object InlineLayout {
 
-    enum class Kind { SHIFTED, AXIS_FROM_ALTERNATE }
+    enum class Kind { SHIFTED, AXIS_FROM_ALTERNATE, AXIS_FROM_BLOCK }
 
     data class Adjustment(val tableName: String, val kind: Kind, val detail: String)
 
@@ -43,6 +53,10 @@ object InlineLayout {
 
     /** How far (in bytes, either way) a shifted table is searched for. */
     private const val MAX_SHIFT = 8
+
+    /** How many axes of a block are walked, at most, and the largest count an axis may have. */
+    private const val MAX_BLOCK_STEPS = 64
+    private const val MAX_AXIS_POINTS = 64
 
     fun resolve(bytes: ByteArray, definitions: List<TableDefinition>): Result {
         val adjustments = mutableListOf<Adjustment>()
@@ -62,6 +76,15 @@ object InlineLayout {
                     "this BIN has no axis where the definition puts it; using the axis of " +
                         "'${source.tableName}'${if (source.tableDescription.isNotEmpty()) " (${source.tableDescription})" else ""}, " +
                         "which matches the ECU's own count header"
+                )
+                return@map fixed
+            }
+            fromAxisBlock(bytes, def, definitions)?.let { (fixed, source) ->
+                adjustments += Adjustment(
+                    def.tableName, Kind.AXIS_FROM_BLOCK,
+                    "this BIN has no axis where the definition puts it; using the axis table " +
+                        "'${source.tableName}', which the ECU stores in the same run of axes as " +
+                        "this map's other axis, behind a matching count"
                 )
                 return@map fixed
             }
@@ -202,6 +225,80 @@ object InlineLayout {
             yAxis = if ("y" in bad) source.yAxis else def.yAxis
         )
         // The axes this definition kept must still read correctly.
+        return if (axesUsable(bytes, fixed)) fixed to source else null
+    }
+
+    // ── Axis from an axis table in the same ECU axis block ──────────────
+
+    /** A table that is just a list of breakpoints: one row (or column), no axes of its own. */
+    private fun asAxisTable(def: TableDefinition): AxisDefinition? {
+        val z = def.zAxis
+        if (z.address == 0 || z.majorStrideBits < 0 || !simple(z) || storedAxes(def).isNotEmpty()) return null
+        val rows = maxOf(z.rowCount, 1)
+        val cols = maxOf(z.columnCount, 1)
+        if (minOf(rows, cols) != 1 || rows * cols < 2) return null
+        return z.copy(indexCount = rows * cols)
+    }
+
+    /**
+     * True when the ECU keeps [a] and [b] in one run of axes: from the earlier
+     * one, each step over a count and its breakpoints lands on the next count,
+     * every axis on the way reads in order, and the walk reaches the later one.
+     */
+    internal fun sameAxisBlock(bytes: ByteArray, a: AxisDefinition, b: AxisDefinition): Boolean {
+        if (!simple(a) || !simple(b) || a.sizeBits != b.sizeBits || a.lsbFirst != b.lsbFirst) return false
+        if (a.isSigned != b.isSigned) return false
+        val (first, second) = if (a.address <= b.address) a to b else b to a
+        val w = width(first)
+        var at = first.address
+        repeat(MAX_BLOCK_STEPS) {
+            if (at == second.address) return true
+            if (at > second.address) return false
+            val count = countBefore(bytes, first, at) ?: return false
+            if (count < 2 || count > MAX_AXIS_POINTS) return false
+            if (!usable(readRaw(bytes, first.copy(indexCount = count.toInt()), at))) return false
+            at += count.toInt() * w + w
+        }
+        return false
+    }
+
+    private fun unitsAgree(a: String, b: String) =
+        a.isBlank() || b.isBlank() || a.trim().equals(b.trim(), ignoreCase = true)
+
+    private fun fromAxisBlock(
+        bytes: ByteArray,
+        def: TableDefinition,
+        all: List<TableDefinition>
+    ): Pair<TableDefinition, TableDefinition>? {
+        if (def.zAxis.address == 0) return null
+        val stored = storedAxes(def)
+        val (badId, bad) = stored.filter { (_, axis) ->
+            !usable(readRaw(bytes, axis, axis.address)) && !ownCountMatches(bytes, axis, axis.address)
+        }.singleOrNull() ?: return null
+        // The map's other axis anchors the walk; it has to be a real, readable ECU axis.
+        val anchor = stored.map { it.second }.singleOrNull { it !== bad }
+            ?.takeIf { simple(it) && ownCountMatches(bytes, it, it.address) && usable(readRaw(bytes, it, it.address)) }
+            ?: return null
+
+        val candidates = all.filter { other ->
+            if (other === def) return@filter false
+            val table = asAxisTable(other) ?: return@filter false
+            table.indexCount == bad.indexCount && unitsAgree(table.unit, bad.unit) &&
+                ownCountMatches(bytes, table, table.address) &&
+                usable(readRaw(bytes, table, table.address)) &&
+                sameAxisBlock(bytes, anchor, table)
+        }
+        // The same axis table may come from more than one loaded file; they agree.
+        val source = candidates.distinctBy { it.zAxis.address }.singleOrNull() ?: return null
+        val table = asAxisTable(source)!!
+        val replacement = table.copy(
+            id = bad.id,
+            unit = bad.unit.ifBlank { table.unit },
+            decimalPl = bad.decimalPl,
+            axisValues = emptyList(),
+            categories = bad.categories
+        )
+        val fixed = if (badId == "x") def.copy(xAxis = replacement) else def.copy(yAxis = replacement)
         return if (axesUsable(bytes, fixed)) fixed to source else null
     }
 

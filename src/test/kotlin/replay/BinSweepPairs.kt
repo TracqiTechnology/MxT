@@ -64,9 +64,12 @@ object BinSweepPairs {
         add(BinPair("ME7", "551M nyet 5120", ME7_XDF, "example/me7/bin/8D0907551M-002_5120-stock_map-nyet.bin", mustEdit = kfzw8))
         add(BinPair("ME7", "551M 16-bit KFZW", ME7_XDF_16BIT, "example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin", mustEdit = kfzw16))
         add(BinPair("ME7", "551M 16-bit KFZW MAP 5120", ME7_XDF_16BIT, "example/me7/xdf/8D0907551M-0002 (stock MAP 5120 16Bit KFZW).bin", mustEdit = kfzw16))
-        // The 2017 S4 XDF names no "16bit" but its KFZW entries are the 16-bit load ones too:
-        // on an unpatched BIN they stay refused (nothing loaded says where the load axis is).
-        add(BinPair("ME7", "551M 0002, S4 2017 XDF", "$S4/8D0907551M-20170411.xdf", "example/me7/bin/8D0907551M-0002.bin"))
+        // The 2017 S4 XDF names no "16bit" but its KFZW entries are the 16-bit load ones too.
+        // On an unpatched BIN MxT finds the ECU's 8-bit load axis through the XDF's own
+        // "Axis: Load (timing)" table, which sits in the same run of axes as KFZW's rpm axis.
+        add(BinPair("ME7", "551M 0002, S4 2017 XDF", "$S4/8D0907551M-20170411.xdf", "example/me7/bin/8D0907551M-0002.bin", mustEdit = kfzw16))
+        add(BinPair("ME7", "551M stock MAP 5120, S4 2017 XDF", "$S4/8D0907551M-20170411.xdf", "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin", mustEdit = kfzw16))
+        add(BinPair("ME7", "551M nyet 5120, S4 2017 XDF", "$S4/8D0907551M-20170411.xdf", "example/me7/bin/8D0907551M-002_5120-stock_map-nyet.bin", mustEdit = kfzw16))
         add(BinPair("ME7", "551M 16-bit KFZW, S4 2017 XDF", "$S4/8D0907551M-20170411.xdf", "example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin", mustEdit = kfzw16))
         add(BinPair("ME7", "551M 0002, newest 2019 XDF", "$S4/8D0907551M-20190711-kfldhbn16.xdf", "example/me7/bin/8D0907551M-0002.bin", mustEdit = kfzw8))
         add(
