@@ -15,6 +15,11 @@ import kotlin.test.assertTrue
  * the definitions the next test class installed. And a collector that survives the stop
  * would keep re-parsing every XDF file a later test loads.
  *
+ * "A parse published" is detected by content, not identity: [XdfParser.tableDefinitions]
+ * is a StateFlow, which keeps the old reference when it is set to an equal list, so an
+ * installed marker list may never be the stored object. Every step below first installs
+ * an empty list, and only a real parse of the fixture publishes a non-empty one.
+ *
  * Only the two singletons these tests touch are saved and restored by hand;
  * GlobalTestStateSnapshot is deliberately not used (see the Bin test's comment on the
  * shared log-header preference keys).
@@ -67,12 +72,11 @@ class XdfParserCollectorShutdownTest {
         XdfParser.stopCollectorsForTesting()
         val runningAtReturn = backgroundParseInFlight()
 
-        // Behave like the next test: install definitions and expect them to stay.
-        val nextTestDefs = emptyList<TableDefinition>()
-        XdfParser.setTableDefinitionsForTesting(nextTestDefs)
+        // Behave like the next test: install (empty) definitions and expect them to stay.
+        XdfParser.setTableDefinitionsForTesting(emptyList())
         awaitBackgroundParse(inFlight = false)  // a parse that outlived the stop publishes when it ends
 
-        val replaced = XdfParser.tableDefinitions.value !== nextTestDefs
+        val replaced = XdfParser.tableDefinitions.value.isNotEmpty()
         assertTrue(
             !runningAtReturn && !replaced,
             "stopCollectorsForTesting() returned with a parse still running " +
@@ -87,19 +91,17 @@ class XdfParserCollectorShutdownTest {
         // publication rather than sampling for it in flight (an ME7 parse can start and
         // finish between two samples on a fast runner).
         XdfFilePreferences.clear()
-        val beforeParse = emptyList<TableDefinition>()
-        XdfParser.setTableDefinitionsForTesting(beforeParse)
+        XdfParser.setTableDefinitionsForTesting(emptyList())
         XdfParser.init()
         XdfFilePreferences.setFile(tmpXdf)
-        awaitDefinitionsReplacing(beforeParse)
+        awaitDefinitionsPublished()
         awaitBackgroundParse(inFlight = false)
         assertTrue(XdfParser.tableDefinitions.value.isNotEmpty(), "initial parse published no definitions")
 
         XdfParser.stopCollectorsForTesting()
 
         // A new file after the stop must not be parsed by a surviving collector.
-        val sentinel = emptyList<TableDefinition>()
-        XdfParser.setTableDefinitionsForTesting(sentinel)
+        XdfParser.setTableDefinitionsForTesting(emptyList())
         val secondXdf = File.createTempFile("mxt-xdf-shutdown-2", ".xdf")
         try {
             XDF_FILE.copyTo(secondXdf, overwrite = true)
@@ -107,7 +109,7 @@ class XdfParserCollectorShutdownTest {
             Thread.sleep(QUIET_MS)
             awaitBackgroundParse(inFlight = false)
             assertTrue(
-                XdfParser.tableDefinitions.value === sentinel,
+                XdfParser.tableDefinitions.value.isEmpty(),
                 "a stopped collector re-parsed the XDF set after the stop"
             )
 
@@ -115,7 +117,7 @@ class XdfParserCollectorShutdownTest {
             // preference value and parses it.
             XdfParser.init()
             val deadline = System.nanoTime() + WAIT_LIMIT_MS * 1_000_000
-            while (XdfParser.tableDefinitions.value === sentinel) {
+            while (XdfParser.tableDefinitions.value.isEmpty()) {
                 check(System.nanoTime() < deadline) {
                     "init() after stopCollectorsForTesting() never re-parsed ${secondXdf.name}"
                 }
@@ -145,8 +147,7 @@ class XdfParserCollectorShutdownTest {
      */
     private fun setFileAndCatchItsParseInFlight() {
         repeat(IN_FLIGHT_ATTEMPTS) { attempt ->
-            val marker = emptyList<TableDefinition>()
-            XdfParser.setTableDefinitionsForTesting(marker)
+            XdfParser.setTableDefinitionsForTesting(emptyList())
             val copy = if (attempt == 0) tmpXdf else
                 File.createTempFile("mxt-xdf-shutdown", ".xdf").also {
                     XDF_FILE.copyTo(it, overwrite = true)
@@ -155,7 +156,7 @@ class XdfParserCollectorShutdownTest {
             XdfFilePreferences.setFile(copy)
             val deadline = System.nanoTime() + WAIT_LIMIT_MS * 1_000_000
             while (!backgroundParseInFlight()) {
-                if (XdfParser.tableDefinitions.value !== marker) return@repeat  // missed it: retry
+                if (XdfParser.tableDefinitions.value.isNotEmpty()) return@repeat  // missed it: retry
                 check(System.nanoTime() < deadline) { "No background parse started within $WAIT_LIMIT_MS ms" }
                 Thread.onSpinWait()
             }
@@ -164,9 +165,9 @@ class XdfParserCollectorShutdownTest {
         error("Never caught an XDF parse in flight in $IN_FLIGHT_ATTEMPTS attempts")
     }
 
-    private fun awaitDefinitionsReplacing(previous: List<TableDefinition>) {
+    private fun awaitDefinitionsPublished() {
         val deadline = System.nanoTime() + WAIT_LIMIT_MS * 1_000_000
-        while (XdfParser.tableDefinitions.value === previous) {
+        while (XdfParser.tableDefinitions.value.isEmpty()) {
             check(System.nanoTime() < deadline) { "No XDF parse published within $WAIT_LIMIT_MS ms" }
             Thread.sleep(1)
         }
