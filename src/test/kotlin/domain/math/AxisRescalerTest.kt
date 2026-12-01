@@ -178,10 +178,13 @@ class AxisRescalerTest {
         assertEquals(9.0, map.zAxis[2][4], 1e-9, "Original (30,3000)")
     }
 
-    // ── Extrapolation clamping ────────────────────────────────────────
+    // ── Edge handling: clamp is the default by design (bug #20) ───────
+    // Bosch ECUs hold the edge value outside a map's axis range (the FR never
+    // extrapolates a map along an axis), so CLAMP reproduces exactly what the
+    // ECU already used beyond the old axis and stays the default.
 
     @Test
-    fun `extrapolation beyond X range clamps to edge`() {
+    fun `beyond X range the default edge mode clamps to the edge by design`() {
         val original = buildTestMap()
         val result = AxisRescaler.rescaleXAxis(original, arrayOf(5.0, 10.0, 30.0, 35.0))
 
@@ -195,7 +198,7 @@ class AxisRescalerTest {
     }
 
     @Test
-    fun `extrapolation beyond Y range clamps to edge`() {
+    fun `beyond Y range the default edge mode clamps to the edge by design`() {
         val original = buildTestMap()
         val result = AxisRescaler.rescaleYAxis(original, arrayOf(500.0, 1000.0, 3000.0, 3500.0))
 
@@ -231,6 +234,178 @@ class AxisRescalerTest {
 
         // Center is within bounds
         assertFalse(result.extrapolatedCells[1][1], "Center: within bounds")
+    }
+
+    // ── EdgeMode (bug #20) ────────────────────────────────────────────
+    // Standard map surface is the plane z = 1 + (x−10)/10 + 3(y−1000)/1000;
+    // source z min/max = 1/9. All expectations below are hand-derived from
+    // the linear edge rule: v = v_edge + (p − x_edge)·slope of the two
+    // outermost source breakpoints, bounded to [1, 9].
+
+    @Test
+    fun `rescaleMap without edgeMode argument equals explicit CLAMP`() {
+        val original = buildTestMap()
+        val newX = arrayOf(5.0, 10.0, 30.0, 35.0)
+        val newY = arrayOf(500.0, 1000.0, 3000.0, 3500.0)
+
+        val implicit = AxisRescaler.rescaleMap(original, newX, newY)
+        val explicit = AxisRescaler.rescaleMap(original, newX, newY, edgeMode = EdgeMode.CLAMP)
+
+        assertEquals(EdgeMode.CLAMP, implicit.edgeMode)
+        assertZAxisEquals(explicit.rescaledMap.zAxis, implicit.rescaledMap.zAxis)
+    }
+
+    @Test
+    fun `LINEAR_BOUNDED extends X linearly and bounds to source min and max`() {
+        val original = buildTestMap()
+        val result = AxisRescaler.rescaleXAxis(
+            original, arrayOf(5.0, 10.0, 30.0, 35.0), edgeMode = EdgeMode.LINEAR_BOUNDED
+        )
+
+        val map = result.rescaledMap
+        // Row 0, x=35: 3 + 5·(3−2)/10 = 3.5 (unbounded)
+        assertEquals(3.5, map.zAxis[0][3], 1e-9, "Row 0, x=35 linear extension")
+        // Row 2, x=35: 9 + 5·(9−8)/10 = 9.5 → bounded to source max 9.0
+        assertEquals(9.0, map.zAxis[2][3], 1e-9, "Row 2, x=35 bounded at source max")
+        // Row 0, x=5: 1 − 5·(2−1)/10 = 0.5 → bounded to source min 1.0
+        assertEquals(1.0, map.zAxis[0][0], 1e-9, "Row 0, x=5 bounded at source min")
+        // Row 1, x=5: 4 − 5·(5−4)/10 = 3.5 (unbounded)
+        assertEquals(3.5, map.zAxis[1][0], 1e-9, "Row 1, x=5 linear extension")
+    }
+
+    @Test
+    fun `LINEAR_BOUNDED extends Y linearly and bounds to source min and max`() {
+        val original = buildTestMap()
+        val result = AxisRescaler.rescaleYAxis(
+            original, arrayOf(500.0, 1000.0, 3000.0, 3500.0), edgeMode = EdgeMode.LINEAR_BOUNDED
+        )
+
+        val map = result.rescaledMap
+        // Col 0, y=3500: 7 + 500·(7−4)/1000 = 8.5 (unbounded)
+        assertEquals(8.5, map.zAxis[3][0], 1e-9, "Col 0, y=3500 linear extension")
+        // Col 0, y=500: 1 − 500·(4−1)/1000 = −0.5 → bounded to source min 1.0
+        assertEquals(1.0, map.zAxis[0][0], 1e-9, "Col 0, y=500 bounded at source min")
+        // Col 2, y=3500: 9 + 500·(9−6)/1000 = 10.5 → bounded to source max 9.0
+        assertEquals(9.0, map.zAxis[3][2], 1e-9, "Col 2, y=3500 bounded at source max")
+    }
+
+    @Test
+    fun `LINEAR_BOUNDED corner uses X-then-Y linear extension`() {
+        val original = buildTestMap()
+        val result = AxisRescaler.rescaleMap(
+            original,
+            newXAxis = arrayOf(5.0, 10.0, 30.0, 35.0),
+            newYAxis = arrayOf(1000.0, 3000.0, 3500.0),
+            edgeMode = EdgeMode.LINEAR_BOUNDED
+        )
+
+        val map = result.rescaledMap
+        // Linear-surface invariant: X-then-Y extension of the plane reproduces
+        // the plane z = 1 + (x−10)/10 + 3(y−1000)/1000 until bounding.
+        // (x=5, y=3500) → 1 − 0.5 + 7.5 = 8.0 (unbounded corner)
+        assertEquals(8.0, map.zAxis[2][0], 1e-9, "Corner (5, 3500) via X-then-Y")
+        // (x=35, y=3500) → 1 + 2.5 + 7.5 = 11.0 → bounded to 9.0
+        assertEquals(9.0, map.zAxis[2][3], 1e-9, "Corner (35, 3500) bounded at source max")
+    }
+
+    @Test
+    fun `monotone cubic with LINEAR_BOUNDED uses the linear edge rule outside and cubic inside`() {
+        // Non-linear row: clamp (3.0), linear edge (3.0 − 1·0.5 = 2.5) and a
+        // cubic-tangent extension would all differ at x=4; 2.5 lies inside the
+        // source value range [0, 3.5], so bounding does not mask the rule.
+        val original = Map3d(
+            arrayOf(0.0, 1.0, 2.0, 3.0),
+            arrayOf(0.0),
+            arrayOf(arrayOf(0.0, 2.0, 3.5, 3.0))
+        )
+
+        val bounded = AxisRescaler.rescaleXAxis(
+            original, arrayOf(0.0, 1.5, 3.0, 4.0),
+            method = ResamplingMethod.MONOTONE_CUBIC,
+            edgeMode = EdgeMode.LINEAR_BOUNDED
+        )
+        val clamped = AxisRescaler.rescaleXAxis(
+            original, arrayOf(0.0, 1.5, 3.0, 4.0),
+            method = ResamplingMethod.MONOTONE_CUBIC,
+            edgeMode = EdgeMode.CLAMP
+        )
+
+        // Outside: linear from the two outermost breakpoints (2,3.5)-(3,3.0),
+        // NOT the edge value and NOT a cubic tangent.
+        assertEquals(2.5, bounded.rescaledMap.zAxis[0][3], 1e-9, "x=4 linear edge extension")
+        assertEquals(3.0, clamped.rescaledMap.zAxis[0][3], 1e-9, "x=4 clamped edge value")
+        // Inside: identical to CLAMP mode (cubic untouched in range).
+        assertEquals(clamped.rescaledMap.zAxis[0][1], bounded.rescaledMap.zAxis[0][1], 1e-12,
+            "In-range cubic value identical across edge modes")
+    }
+
+    @Test
+    fun `LINEAR_BOUNDED copies exact source intersections unchanged`() {
+        val original = buildTestMap()
+        val result = AxisRescaler.rescaleMap(
+            original,
+            newXAxis = arrayOf(10.0, 20.0, 30.0, 40.0),
+            newYAxis = arrayOf(1000.0, 2000.0, 3000.0, 4000.0),
+            edgeMode = EdgeMode.LINEAR_BOUNDED
+        )
+
+        val map = result.rescaledMap
+        assertEquals(1.0, map.zAxis[0][0], 0.0, "Original (10,1000) byte-identical")
+        assertEquals(5.0, map.zAxis[1][1], 0.0, "Original (20,2000) byte-identical")
+        assertEquals(9.0, map.zAxis[2][2], 0.0, "Original (30,3000) byte-identical")
+    }
+
+    @Test
+    fun `extrapolated flags and count are identical across edge modes`() {
+        val original = buildTestMap()
+        val newX = arrayOf(5.0, 20.0, 35.0)
+        val newY = arrayOf(500.0, 2000.0, 3500.0)
+
+        val clamp = AxisRescaler.rescaleMap(original, newX, newY, edgeMode = EdgeMode.CLAMP)
+        val bounded = AxisRescaler.rescaleMap(original, newX, newY, edgeMode = EdgeMode.LINEAR_BOUNDED)
+
+        assertEquals(clamp.extrapolatedCount, bounded.extrapolatedCount)
+        assertEquals(8, bounded.extrapolatedCount)
+        for (r in clamp.extrapolatedCells.indices) {
+            for (c in clamp.extrapolatedCells[r].indices) {
+                assertEquals(clamp.extrapolatedCells[r][c], bounded.extrapolatedCells[r][c],
+                    "Flag mismatch at [$r][$c]")
+            }
+        }
+    }
+
+    @Test
+    fun `droppedEdges flags an extended axis that drops the source edge breakpoint`() {
+        val original = buildTestMap()
+
+        // Extends past 30 and drops it → X/MAX flagged with the dropped value.
+        val droppedMax = AxisRescaler.rescaleXAxis(original, arrayOf(10.0, 20.0, 25.0, 40.0))
+        assertEquals(
+            listOf(AxisRescaler.DroppedEdge(AxisRescaler.Axis.X, AxisRescaler.AxisEnd.MAX, 30.0)),
+            droppedMax.droppedEdges
+        )
+
+        // Extends below 10 and drops it → X/MIN flagged.
+        val droppedMin = AxisRescaler.rescaleXAxis(original, arrayOf(5.0, 12.0, 20.0, 30.0))
+        assertEquals(
+            listOf(AxisRescaler.DroppedEdge(AxisRescaler.Axis.X, AxisRescaler.AxisEnd.MIN, 10.0)),
+            droppedMin.droppedEdges
+        )
+
+        // Keeps the edge while extending → no warning.
+        val keptEdge = AxisRescaler.rescaleXAxis(original, arrayOf(10.0, 20.0, 30.0, 40.0))
+        assertEquals(emptyList(), keptEdge.droppedEdges)
+
+        // Stays inside the old range (deliberate range reduction) → no warning.
+        val inside = AxisRescaler.rescaleXAxis(original, arrayOf(12.0, 20.0, 28.0))
+        assertEquals(emptyList(), inside.droppedEdges)
+
+        // Y-axis analog.
+        val droppedY = AxisRescaler.rescaleYAxis(original, arrayOf(1000.0, 2000.0, 2500.0, 4000.0))
+        assertEquals(
+            listOf(AxisRescaler.DroppedEdge(AxisRescaler.Axis.Y, AxisRescaler.AxisEnd.MAX, 3000.0)),
+            droppedY.droppedEdges
+        )
     }
 
     // ── Monotonicity validation ───────────────────────────────────────
