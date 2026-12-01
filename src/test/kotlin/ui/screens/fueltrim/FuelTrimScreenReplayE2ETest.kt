@@ -1,6 +1,10 @@
 package ui.screens.fueltrim
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -9,10 +13,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
+import data.parser.xdf.TableDefinition
 import data.preferences.fueltrim.FuelTrimPreferences
 import data.preferences.platform.EcuPlatformPreference
 import data.profile.ConfigurationProfile
@@ -32,6 +40,7 @@ import java.io.File
 import java.security.MessageDigest
 import java.text.DecimalFormat
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -92,6 +101,15 @@ class FuelTrimScreenReplayE2ETest {
             (1 to 0) to 10.482822, (1 to 1) to 8.671387, (1 to 2) to 9.666638,
             (1 to 3) to 22.114692,
             (2 to 1) to 12.92846, (2 to 2) to 13.658469
+        )
+
+        // Oracle v2 corrections (%) for 2023-05-19_21.31.12 on the rk_w axes
+        // (the oracle also detects activeMapSwitch = 1 for this log).
+        val CORR_2023_2131: Map<Pair<Int, Int>, Double> = mapOf(
+            (4 to 7) to -3.134219, (5 to 7) to -3.558451, (5 to 8) to -6.418767,
+            (5 to 9) to -4.74937, (6 to 7) to -3.27375, (6 to 8) to -3.425805,
+            (7 to 11) to -3.157852, (13 to 15) to -4.377591, (14 to 15) to -6.74008,
+            (15 to 15) to -8.394939
         )
 
         // Oracle v2 corrections (%) for 2026-03-22_18.13.11 on the rk_w axes.
@@ -401,6 +419,120 @@ class FuelTrimScreenReplayE2ETest {
                 "Add to DS1 log config for full filtering: B_lr, B_sa, B_te, B_vl, B_lamkh, B_ukg, B_lamsmn, rka_w"
             )
         }
+    }
+
+    // ── E2E-5: active map switch only follows a newly loaded log ─────
+
+    /**
+     * Bug #6 review: "Active map switch only" must re-target the selection when
+     * a log with another switch is loaded, and Apply must write that switch.
+     *
+     * Two of Balazs's six real 404E logs, picked by their detected switch (the
+     * `mapswitch` channel, counted over every logged row):
+     *  - 2024-10-25_17.50.39_log.csv — mapswitch = 2 on all 1378 rows;
+     *  - 2023-05-19_21.31.12_log.csv — mapswitch = 1 on all 543 rows.
+     * Expected corrections for the second log come from the independent oracle
+     * on the 404E rk_w axes ([CORR_2023_2131]).
+     */
+    @Test
+    fun `E2E-5 active map switch only re-targets the selection when a log with another switch is loaded`() {
+        wireApp(PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin"))
+        val switch1 = rkwTables.filter { it.metadata.mapSwitchIndex == 1 }
+        val switch2 = rkwTables.filter { it.metadata.mapSwitchIndex == 2 }
+        assertTrue(switch1.isNotEmpty() && switch2.isNotEmpty(), "404E must have switch-1 and switch-2 rk_w tables")
+        val inputBin = tempBin.readBytes()
+        val logs = mutableStateOf(listOf(logFile("2024-10-25_17.50.39_log.csv")))
+
+        runComposeUiTest {
+            setContent { FuelTrimScreen(preloadedLogFiles = logs.value) }
+            waitUntil(timeoutMillis = 120_000) {
+                onAllNodesWithTag("fuel-trim-status").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            onNodeWithText("Show (", substring = true).performScrollTo().performClick()
+            onNodeWithTag("fuel-trim-select-mode-active-switch").performScrollTo().performClick()
+            onNodeWithTag("fuel-trim-active-switch-source").performScrollTo()
+                .assertTextEquals("Active map switch: switch 2 (from log)")
+            assertEquals(switch2.names(), tickedTables(), "ticked tables for the switch-2 log")
+
+            // Load the switch-1 log into the same screen session.
+            logs.value = listOf(logFile("2023-05-19_21.31.12_log.csv"))
+            waitUntil(timeoutMillis = 120_000) {
+                onAllNodesWithTag("fuel-trim-active-switch-source").fetchSemanticsNodes().any { node ->
+                    node.config.getOrNull(SemanticsProperties.Text)
+                        ?.any { it.text == "Active map switch: switch 1 (from log)" } == true
+                }
+            }
+            waitForIdle()
+            assertEquals(switch1.names(), tickedTables(), "ticked tables after loading the switch-1 log")
+
+            onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
+                .assertTextEquals("Apply to Selected (${switch1.size})")
+            onNodeWithTag("fuel-trim-bulk-apply").performClick()
+            waitUntil(timeoutMillis = 300_000) {
+                onAllNodesWithTag("fuel-trim-bulk-status").fetchSemanticsNodes().any { node ->
+                    node.config.getOrNull(SemanticsProperties.Text)
+                        ?.any { it.text.startsWith("✓ Applied corrections to") } == true
+                }
+            }
+            onNodeWithTag("fuel-trim-bulk-status")
+                .assertTextEquals("✓ Applied corrections to ${switch1.size} table(s)")
+        }
+
+        // The written BIN read back from disk: every switch-1 rk_w table holds
+        // the corrected values, every other rk_w table is unchanged ...
+        verifyBinAgainstOracle(CORR_2023_2131, appliedTables = switch1, untouchedTables = rkwTables - switch1.toSet())
+        // ... and every switch-2 table's bytes are identical to the input BIN.
+        val written = tempBin.readBytes()
+        for (table in switch2) {
+            val region = zRegion(table.tableDefinition)
+            assertTrue(
+                inputBin.copyOfRange(region.first, region.last + 1)
+                    .contentEquals(written.copyOfRange(region.first, region.last + 1)),
+                "${table.metadata.tableName} (switch 2) must be byte-identical to the input BIN"
+            )
+        }
+    }
+
+    /** Bounds in the root before clipping (rows scrolled out of view keep their place). */
+    private fun SemanticsNode.unclippedBounds(): Rect =
+        Rect(positionInRoot, Size(size.width.toFloat(), size.height.toFloat()))
+
+    private fun List<RkwTableWithData>.names(): Set<String> = map { it.metadata.tableName }.toSet()
+
+    /** Byte range of a table's packed z data in the BIN. */
+    private fun zRegion(def: TableDefinition): IntRange {
+        val z = def.zAxis
+        assertTrue(z.majorStrideBits == 0 && z.minorStrideBits == 0, "${def.tableName}: packed z data expected")
+        return z.address until z.address + max(z.rowCount, 1) * max(z.columnCount, 1) * (z.sizeBits / 8)
+    }
+
+    /**
+     * Names of the rk_w tables ticked in the bulk-apply list. Each row is a
+     * checkbox followed by the table's display label; the checkbox is matched
+     * to its label by position (same row, left of the label).
+     */
+    private fun SemanticsNodeInteractionsProvider.tickedTables(): Set<String> {
+        val boxes = onAllNodes(isToggleable(), useUnmergedTree = true).fetchSemanticsNodes()
+        val ticked = mutableSetOf<String>()
+        for ((label, tables) in rkwTables.groupBy { it.metadata.displayLabel }) {
+            // The label can also appear outside the list; a list row has its
+            // checkbox on the same line, left of the label.
+            val on = onAllNodesWithText(label, useUnmergedTree = true).fetchSemanticsNodes().mapNotNull { text ->
+                val row = text.unclippedBounds()
+                boxes.filter { b ->
+                    val r = b.unclippedBounds()
+                    r.right <= row.left + 1f && abs(r.center.y - row.center.y) < row.height
+                }.maxByOrNull { it.unclippedBounds().right }
+                    ?.let { box -> box.config.getOrNull(SemanticsProperties.ToggleableState) == ToggleableState.On }
+            }
+            assertEquals(tables.size, on.size, "bulk-apply rows labelled '$label'")
+            when {
+                on.all { it } -> ticked += tables.map { it.metadata.tableName }
+                on.any { it } -> ticked += "'$label': ${on.count { it }} of ${tables.size} rows ticked"
+            }
+        }
+        return ticked
     }
 
     // ── E2E-4: tuned 404E BIN from the hash-checked private corpus ────
