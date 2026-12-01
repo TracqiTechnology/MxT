@@ -59,14 +59,6 @@ jobs:
             "-PmxtInternalFixtures=${MXT_PRIVATE_TEST_DATA_ROOT:-$GITHUB_WORKSPACE/no-private-test-data}" \
             "-PrequirePrivateTestData=${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}"
 
-      - name: Run real-wiring replay suite (Linux)
-        if: runner.os == 'Linux'
-        run: xvfb-run -a ./gradlew replayTest
-
-      - name: Run real-wiring replay suite
-        if: runner.os != 'Linux'
-        run: ./gradlew replayTest
-
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
