@@ -18,6 +18,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.AfterTest
 import kotlin.test.assertTrue
 import support.GlobalTestStateSnapshot
+import support.RequiresPrivateTestData
 
 /**
  * Shared base for MED17 Compose UI screen tests.
@@ -26,6 +27,7 @@ import support.GlobalTestStateSnapshot
  * populates BinParser / XdfParser singletons, applies the MED17 profile,
  * and sets up a temp BIN copy for write verification.
  */
+@RequiresPrivateTestData
 abstract class Med17ScreenTestBase {
 
     companion object {

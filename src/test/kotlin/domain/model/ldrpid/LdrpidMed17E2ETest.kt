@@ -9,6 +9,7 @@ import domain.math.Index
 import domain.math.map.Map3d
 import java.io.File
 import kotlin.test.*
+import support.PrivateTestData
 
 /**
  * End-to-end tests for the full MED17 LDRPID flow:
@@ -51,7 +52,7 @@ class LdrpidMed17E2ETest {
 
     private fun logFile(name: String): File {
         val url = javaClass.classLoader.getResource("logs/$name")
-            ?: error("Test resource not found: logs/$name")
+            ?: PrivateTestData.missing("logs/$name")
         return File(url.toURI())
     }
 

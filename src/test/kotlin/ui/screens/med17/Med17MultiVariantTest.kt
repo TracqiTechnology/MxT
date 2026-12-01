@@ -28,6 +28,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.FileInputStream
 import kotlin.test.*
+import support.RequiresPrivateTestData
 
 /**
  * Multi-variant end-to-end write tests for all MED17 XDF/BIN pairs.
@@ -40,6 +41,7 @@ import kotlin.test.*
  *
  * Binary diff asserts that ONLY the expected address range was modified.
  */
+@RequiresPrivateTestData
 class Med17MultiVariantTest {
 
     data class Variant(

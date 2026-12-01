@@ -4,6 +4,7 @@ import data.contract.Med17LogFileContract.Header
 import domain.model.pfi.PfiShareCalculator
 import java.io.File
 import kotlin.test.*
+import support.PrivateTestData
 
 /**
  * End-to-end tests for PFI share calculation with real MED17 log data.
@@ -17,7 +18,7 @@ class PfiShareMed17E2ETest {
 
     private fun logFile(name: String): File {
         val url = javaClass.classLoader.getResource("logs/$name")
-            ?: error("Test resource not found: logs/$name")
+            ?: PrivateTestData.missing("logs/$name")
         return File(url.toURI())
     }
 

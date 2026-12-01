@@ -1,4 +1,5 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import java.security.MessageDigest
 
 plugins {
     kotlin("jvm")
@@ -88,6 +89,86 @@ tasks.named<Test>("test") {
 val internalFixtureRoot = providers.gradleProperty("mxtInternalFixtures")
     .orElse(layout.projectDirectory.dir("../me7-internal").asFile.absolutePath)
 
+// The MED17 XDFs, stock BINs and Dyno Spectrum logs the regular suite reads are
+// private (TracqiTechnology/me7-internal, mxt-fixtures/med17-test-data). This task
+// checks each file against tools/private-test-data/med17-test-data-v1.json and
+// copies it to the path the tests read (all of them are git-ignored). Without the
+// private checkout, tests that need the data are skipped; with
+// -PrequirePrivateTestData=true (same-repo CI) a missing file fails the build.
+val requirePrivateTestData = providers.gradleProperty("requirePrivateTestData")
+    .map { it.toBoolean() }
+    .orElse(false)
+
+val installPrivateTestData = tasks.register("installPrivateTestData") {
+    group = "verification"
+    description = "Copies the private MED17 test data from me7-internal into this checkout (hash-checked)"
+    val rootPath = internalFixtureRoot
+    val required = requirePrivateTestData
+    val manifestFile = layout.projectDirectory.file("tools/private-test-data/med17-test-data-v1.json").asFile
+    val projectRoot = layout.projectDirectory.asFile
+    inputs.file(manifestFile)
+    inputs.property("root", rootPath)
+    inputs.property("required", required)
+    outputs.upToDateWhen { false }
+    doLast {
+        fun sha256(f: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            f.inputStream().use { input ->
+                val buffer = ByteArray(1 shl 16)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    digest.update(buffer, 0, n)
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        val manifest = groovy.json.JsonSlurper().parse(manifestFile) as Map<String, Any>
+        val source = File(rootPath.get(), manifest["source"] as String)
+        if (!source.isDirectory) {
+            val message = "Private MED17 test data not found at ${source.absolutePath}. " +
+                "Tests that need it will be skipped. Clone TracqiTechnology/me7-internal next to mxt, " +
+                "or pass -PmxtInternalFixtures=/path/to/me7-internal."
+            if (required.get()) throw GradleException(message)
+            logger.warn("WARNING: $message")
+            return@doLast
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        val files = manifest["files"] as List<Map<String, Any>>
+        var copied = 0
+        for (entry in files) {
+            val path = entry["path"] as String
+            val expected = entry["sha256"] as String
+            val from = File(source, path)
+            if (!from.isFile) throw GradleException("Private test data file is missing: ${from.absolutePath}")
+            val actual = sha256(from)
+            if (actual != expected) {
+                throw GradleException(
+                    "Private test data hash mismatch for $path: expected $expected, found $actual " +
+                        "(${from.absolutePath}). Update me7-internal, or review the manifest change."
+                )
+            }
+            val to = File(projectRoot, path)
+            if (!to.isFile || sha256(to) != expected) {
+                to.parentFile.mkdirs()
+                from.copyTo(to, overwrite = true)
+                copied++
+            }
+        }
+        logger.lifecycle("Private MED17 test data: ${files.size} files verified, $copied copied into the checkout.")
+    }
+}
+
+tasks.named("processTestResources") { dependsOn(installPrivateTestData) }
+
+tasks.withType<Test>().configureEach {
+    dependsOn(installPrivateTestData)
+    systemProperty("mxt.requirePrivateTestData", requirePrivateTestData.get().toString())
+}
+
 tasks.register<Test>("internalFixtureTest") {
     group = "verification"
     description = "Runs the private, hash-pinned MED17 tuned-BIN corpus"
@@ -111,6 +192,7 @@ tasks.register<Test>("internalFixtureTest") {
 }
 
 tasks.register<JavaExec>("screenshots") {
+    dependsOn(installPrivateTestData)
     mainClass.set("ScreenshotHarnessKt")
     classpath = sourceSets["main"].runtimeClasspath
     workingDir = projectDir
