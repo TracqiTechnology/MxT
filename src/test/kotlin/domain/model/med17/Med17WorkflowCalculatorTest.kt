@@ -12,6 +12,8 @@ import domain.model.ldrpid.LdrpidCalculator
 import java.io.File
 import java.io.FileInputStream
 import kotlin.test.*
+import support.PrivateTestData
+import support.RequiresPrivateTestData
 
 /**
  * End-to-end workflow tests for MED17 calibration calculators.
@@ -25,6 +27,7 @@ import kotlin.test.*
  *
  * BinWriter is NOT tested here — MED17 BIN writing is blocked (CRC32 not implemented).
  */
+@RequiresPrivateTestData
 class Med17WorkflowCalculatorTest {
 
     companion object {
@@ -383,9 +386,8 @@ class Med17WorkflowCalculatorTest {
     )
 
     private fun loadVariant(variant: Variant): List<Pair<TableDefinition, Map3d>>? {
-        val xdf = File(PROJECT_ROOT, variant.xdfPath)
-        val bin = File(PROJECT_ROOT, variant.binPath)
-        if (!xdf.exists() || !bin.exists()) return null
+        val xdf = PrivateTestData.file(variant.xdfPath)
+        val bin = PrivateTestData.file(variant.binPath)
         val (_, defs) = XdfParser.parseToList(FileInputStream(xdf))
         return BinParser.parseToList(FileInputStream(bin), defs)
     }

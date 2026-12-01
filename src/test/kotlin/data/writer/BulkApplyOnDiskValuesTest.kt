@@ -8,6 +8,7 @@ import domain.math.map.Map3d
 import domain.model.fueltrim.FuelTrimBulkApply
 import domain.model.fueltrim.RkwTableWithData
 import support.GlobalTestStateSnapshot
+import support.RequiresPrivateTestData
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -23,6 +24,7 @@ import kotlin.test.assertTrue
  * on disk straight after its write. No background collectors are started, so
  * the check is deterministic and leaves no parse running behind it.
  */
+@RequiresPrivateTestData
 class BulkApplyOnDiskValuesTest {
 
     companion object {

@@ -15,6 +15,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import support.RequiresPrivateTestData
 
 /**
  * Regression tests for the z-only fuel-trim write path (Balazs follow-up #2).
@@ -28,6 +29,7 @@ import kotlin.test.assertTrue
  *
  * Driven by the real 404E XDF + stock bin fixtures.
  */
+@RequiresPrivateTestData
 class FuelTrimZOnlyWriteTest {
 
     companion object {

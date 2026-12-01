@@ -7,6 +7,7 @@ import data.parser.med17log.Med17LogParser
 import domain.model.simulator.Me7Simulator
 import java.io.File
 import kotlin.test.*
+import support.PrivateTestData
 
 /**
  * Integration tests for [OptimizerCalculator] with real MED17 log data.
@@ -19,7 +20,7 @@ class OptimizerCalculatorMed17Test {
 
     private fun logFile(name: String): File {
         val url = javaClass.classLoader.getResource("logs/$name")
-            ?: error("Test resource not found: logs/$name")
+            ?: PrivateTestData.missing("logs/$name")
         return File(url.toURI())
     }
 

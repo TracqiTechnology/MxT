@@ -31,13 +31,33 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
 
+      # Secrets never reach pull requests from forks, so only same-repo PRs and the
+      # merge queue get the private MED17 test data; fork PRs skip those tests.
+      - name: Private MED17 test data (same-repo pull requests)
+        if: github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/private-test-data
+        with:
+          ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
+
+      - name: Note skipped private tests (fork pull requests)
+        if: env.MXT_REQUIRE_PRIVATE_TEST_DATA != 'true'
+        shell: bash
+        run: echo "::notice title=Private MED17 tests skipped::This pull request comes from a fork, so tests that read the private MED17 XDFs, BINs and logs are skipped. They run once a maintainer's branch or the merge queue picks the change up."
+
       - name: Run complete regression suite (Linux)
         if: runner.os == 'Linux'
-        run: xvfb-run -a ./gradlew test
+        run: |
+          xvfb-run -a ./gradlew test \
+            "-PmxtInternalFixtures=${MXT_PRIVATE_TEST_DATA_ROOT:-$GITHUB_WORKSPACE/no-private-test-data}" \
+            "-PrequirePrivateTestData=${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}"
 
       - name: Run complete regression suite
         if: runner.os != 'Linux'
-        run: ./gradlew test
+        shell: bash
+        run: |
+          ./gradlew test \
+            "-PmxtInternalFixtures=${MXT_PRIVATE_TEST_DATA_ROOT:-$GITHUB_WORKSPACE/no-private-test-data}" \
+            "-PrequirePrivateTestData=${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}"
 
       - name: Upload test report
         if: always()
@@ -70,8 +90,35 @@ jobs:
           name: contributed-fixture-report
           path: build/reports/tests/contributedFixtureTest/
 
-  e2e:
-    name: Real-wiring end-to-end tests
+  fork-view:
+    name: Fork view (no private test data)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
+      # Runs the suite exactly as an outside contributor sees it: every test that
+      # needs the private data must skip cleanly, and everything else must pass.
+      - name: Run the suite without the private data
+        run: xvfb-run -a ./gradlew test "-PmxtInternalFixtures=$GITHUB_WORKSPACE/no-private-test-data"
+      - name: Count skipped tests
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          tests = skipped = 0
+          for f in glob.glob("build/test-results/test/TEST-*.xml"):
+              r = ET.parse(f).getroot()
+              tests += int(r.get("tests", 0)); skipped += int(r.get("skipped", 0))
+          print(f"::notice title=Fork view::{tests} tests, {skipped} skipped for lack of private test data")
+          PY
+
+  replay:
+    name: Real-wiring replay tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -81,16 +128,26 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d
-      - name: Run real-wiring e2e suite
-        run: xvfb-run -a ./gradlew e2eTest
-      - name: Upload e2e test report
+      # The MED17 replay test reads the private MED17 fixtures; fork PRs skip it
+      # (the ME7 replay test is fully public) exactly like the regression suite.
+      - name: Private MED17 test data (same-repo pull requests)
+        if: github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/private-test-data
+        with:
+          ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
+      - name: Run real-wiring replay suite
+        run: |
+          xvfb-run -a ./gradlew replayTest \
+            "-PmxtInternalFixtures=${MXT_PRIVATE_TEST_DATA_ROOT:-$GITHUB_WORKSPACE/no-private-test-data}" \
+            "-PrequirePrivateTestData=${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}"
+      - name: Upload replay test report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: e2e-test-report-${{ github.run_attempt }}
+          name: replay-test-report-${{ github.run_attempt }}
           path: |
-            build/reports/tests/e2eTest/
-            build/test-results/e2eTest/
+            build/reports/tests/replayTest/
+            build/test-results/replayTest/
 
   verify-test-catches-bug:
     name: Bug-fix tests fail without the fix
@@ -107,6 +164,13 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d
+      # Changed tests that read the private MED17 data can only be verified with it;
+      # without it they are skipped and the script reports them INCONCLUSIVE.
+      - name: Private MED17 test data (same-repo pull requests)
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/private-test-data
+        with:
+          ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
       - name: Verify changed tests catch the reverted fix
         env:
           BASE_REF: ${{ github.base_ref }}
@@ -114,6 +178,9 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           set +e
+          # The script's Gradle runs pick the fixture root up from the environment.
+          export ORG_GRADLE_PROJECT_mxtInternalFixtures="${MXT_PRIVATE_TEST_DATA_ROOT:-$GITHUB_WORKSPACE/no-private-test-data}"
+
           # Behaviour-pinning guards are declared in the PR body, one per line:
           #   Verify-Guard: pkg.SomeTest/someMethod
           GUARD_FLAGS=()
@@ -141,7 +208,7 @@ jobs:
                   echo "INCONCLUSIVE tests are explained by a Verify-Inconclusive: line in the PR body — passing."
                   exit 0
                 fi
-                echo "::error::Tests were INCONCLUSIVE (they do not compile without the fix). Prove them with a hand-made mutant and add a 'Verify-Inconclusive: <explanation>' line to the PR body."
+                echo "::error::Tests were INCONCLUSIVE (they do not compile or run without the fix). Prove them with a hand-made mutant and add a 'Verify-Inconclusive: <explanation>' line to the PR body."
                 exit 1
               fi
               if [ "$(get guard)" != "0" ]; then
@@ -156,18 +223,20 @@ jobs:
   required-gate:
     name: Required PR Gate
     if: always()
-    needs: [test, contributed-fixtures, e2e, verify-test-catches-bug]
+    needs: [test, contributed-fixtures, fork-view, replay, verify-test-catches-bug]
     runs-on: ubuntu-latest
     steps:
       - name: Require every platform suite to pass
         env:
           TEST_RESULT: ${{ needs.test.result }}
           FIXTURE_RESULT: ${{ needs.contributed-fixtures.result }}
-          E2E_RESULT: ${{ needs.e2e.result }}
+          FORK_VIEW_RESULT: ${{ needs.fork-view.result }}
+          REPLAY_RESULT: ${{ needs.replay.result }}
           VERIFY_RESULT: ${{ needs.verify-test-catches-bug.result }}
         run: |
           test "$TEST_RESULT" = "success"
           test "$FIXTURE_RESULT" = "success"
-          test "$E2E_RESULT" = "success"
+          test "$FORK_VIEW_RESULT" = "success"
+          test "$REPLAY_RESULT" = "success"
           # The verify job only runs on pull_request events; merge_group skips it.
           test "$VERIFY_RESULT" = "success" || test "$VERIFY_RESULT" = "skipped"

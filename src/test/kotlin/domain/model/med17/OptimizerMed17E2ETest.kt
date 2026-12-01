@@ -12,6 +12,8 @@ import domain.model.optimizer.OptimizerCalculator
 import java.io.File
 import java.io.FileInputStream
 import kotlin.test.*
+import support.PrivateTestData
+import support.RequiresPrivateTestData
 
 /**
  * End-to-end tests for the MED17 Optimizer pipeline:
@@ -22,6 +24,7 @@ import kotlin.test.*
  *  - Key maps from 404E XDF are loadable
  *  - No crashes with real MED17 table dimensions
  */
+@RequiresPrivateTestData
 class OptimizerMed17E2ETest {
 
     companion object {
@@ -34,7 +37,7 @@ class OptimizerMed17E2ETest {
 
     private fun logFile(name: String): File {
         val url = javaClass.classLoader.getResource("logs/$name")
-            ?: error("Test resource not found: logs/$name")
+            ?: PrivateTestData.missing("logs/$name")
         return File(url.toURI())
     }
 

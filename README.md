@@ -643,6 +643,25 @@ For technical details on the A2L parsing pipeline and conversion formulas, see [
 
 *Built with mass quantities of coffee by [TracQi Technology](https://github.com/TracqiTechnology).*
 
+## Private MED17 test data
+
+The MED17 XDFs, stock BINs and Dyno Spectrum logs that the regular suite reads
+are private. They live in `TracqiTechnology/me7-internal` under
+`mxt-fixtures/med17-test-data`, and every Gradle test run copies them into
+`example/med17/` and `src/test/resources/logs/` after checking each file against
+`tools/private-test-data/med17-test-data-v1.json`. Those paths are git-ignored.
+
+With access, clone me7-internal next to mxt (or pass its path):
+
+```sh
+./gradlew test -PmxtInternalFixtures=/path/to/me7-internal
+```
+
+Without it, tests that need the data are skipped, and everything else still runs.
+Pull requests from this repository run with the data required; pull requests
+from forks run without it, and a separate "Fork view" job checks that the suite
+passes that way.
+
 ## Contributor fixture checks
 
 Public attachments from [Volvo ME7 #89](https://github.com/TracqiTechnology/MxT/issues/89) and [MED9 #93](https://github.com/TracqiTechnology/MxT/issues/93) have a separate, SHA-256-pinned regression suite:
