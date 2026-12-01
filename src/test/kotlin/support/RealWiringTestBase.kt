@@ -100,8 +100,15 @@ abstract class RealWiringTestBase(
         // asserting on raw files. ME7 fixtures are still in-repo.
         val resolvedXdf = if (xdfRelPath.startsWith("example/med17/")) PrivateTestData.file(xdfRelPath)
             else xdfFile.also { replay.ReplayFixtures.require(it) }
-        val resolvedBin = if (binRelPath.startsWith("example/med17/")) PrivateTestData.file(binRelPath)
-            else stockBinFile.also { replay.ReplayFixtures.require(it) }
+        // MXT_REPLAY_MED17_BIN=/abs/path.bin replays the MED17 suite on another
+        // 404E BIN (e.g. a tuned file from the private me7-internal corpus).
+        val med17BinOverride = System.getenv("MXT_REPLAY_MED17_BIN")?.takeIf { it.isNotBlank() }
+        val resolvedBin = when {
+            binRelPath.startsWith("example/med17/") && med17BinOverride != null ->
+                File(med17BinOverride).also { replay.ReplayFixtures.require(it) }
+            binRelPath.startsWith("example/med17/") -> PrivateTestData.file(binRelPath)
+            else -> stockBinFile.also { replay.ReplayFixtures.require(it) }
+        }
 
         tempBinFile = File.createTempFile("replay_test_", ".bin")
         resolvedBin.copyTo(tempBinFile, overwrite = true)
