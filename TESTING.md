@@ -112,14 +112,31 @@ body and re-running the job works. A line with no ` - <reason>`, or naming no
 changed test, is warned about and ignored.
 
 - `Verify-Guard:` declares a behaviour-pinning test that passes with and
-  without the fix on purpose.
+  without the fix on purpose. It is only valid for a test that actually ran
+  both ways: a test that cannot compile or run without the fix is INCONCLUSIVE
+  and must be declared `Verify-Inconclusive`, even when in substance it is a
+  guard.
 - `Verify-Inconclusive:` is required, per test, when a test is INCONCLUSIVE
   because it needs the fix's API to compile; an undeclared INCONCLUSIVE test
   fails the job even when other tests are CAUGHT. Prove such a test with a
   hand-made mutant instead: re-introduce the broken behaviour by hand on top of
-  the fix (keeping the new API), confirm the test fails, revert the mutant, and
-  describe that in the reason. A test that cannot be shown to fail for the
-  bug's reason does not cover the bug.
+  the fix (keeping the new API), run the test against the mutant, revert the
+  mutant, and record the result in the reason. The reason must start with
+  `reproduction:` (the mutant makes the test fail) or `guard:` (the test pins
+  behaviour the mutant keeps, so it passes); any other reason counts as
+  undeclared. A test that cannot be shown to fail for the bug's reason does
+  not cover the bug.
+
+One example of each form:
+
+```
+Verify-Inconclusive: data.parser.xdf.XdfParserCollectorShutdownTest#stop waits for the parse started by an XDF file change - reproduction: mutant no-op XdfParser.stopCollectorsForTesting() fails
+Verify-Inconclusive: ui.bulk.SomePinnedBehaviourTest#bulk apply keeps axis bytes - guard: pins kept behaviour; mutant reordering the write loop passes (expected)
+```
+
+Declarations are checked against what the script observes: `Verify-Guard` on a
+test observed INCONCLUSIVE / CAUGHT / NOT CAUGHT, or `Verify-Inconclusive` on a
+test that actually ran, is a `declaration_mismatch` and fails the job.
 
 A changed test runs via `./gradlew replayTest` iff its class or the method
 itself carries `@Tag("replay")` (also inside `@Tags(...)`), wherever the file

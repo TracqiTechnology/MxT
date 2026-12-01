@@ -94,7 +94,7 @@ class Declarations(unittest.TestCase):
         git_log = [
             "fix: the thing",
             "",
-            "Verify-Inconclusive: replay.Med17KfmiopReplayTest#editWriteReparseShowsNewRpmOnKfmiopScreen - needs the new hook to compile; mutant proven",
+            "Verify-Inconclusive: replay.Med17KfmiopReplayTest#editWriteReparseShowsNewRpmOnKfmiopScreen - reproduction: mutant suppressing BinParser.init() fails",
         ]
         body = ["Some PR text", "Verify-Guard: pkg.BulkApplyOnDiskValuesTest#x axis survives an rk_w write - pins round-trip"]
         guards, inconclusive, warnings = self.parse(git_log + body)
@@ -132,6 +132,56 @@ class Declarations(unittest.TestCase):
         line = "Verify-Guard: pkg.BulkApplyOnDiskValuesTest#x axis survives an rk_w write - reason"
         guards, _, _ = self.parse([line, line, line])
         self.assertEqual(1, len(guards))
+
+    def test_inconclusive_reason_requires_prefix(self):
+        prefix = "Verify-Inconclusive: replay.Med17KfmiopReplayTest#editWriteReparseShowsNewRpmOnKfmiopScreen - "
+        for reason, accepted in [
+            ("reproduction: mutant suppressing BinParser.init() fails", True),
+            ("guard: pins kept behaviour; mutant reordering the loop passes (expected)", True),
+            ("needs the new hook to compile; mutant proven", False),
+            ("mutant fails (reproduction)", False),
+        ]:
+            _, inconclusive, warnings = self.parse([prefix + reason])
+            if accepted:
+                self.assertEqual(1, len(inconclusive), reason)
+                self.assertEqual([], warnings, reason)
+            else:
+                self.assertEqual(set(), inconclusive, reason)
+                self.assertEqual(1, len(warnings), reason)
+                self.assertIn("treated as undeclared", warnings[0])
+
+
+class DeclarationMismatches(unittest.TestCase):
+    KEY = "pkg.T#m"
+
+    def mismatches(self, verdict, guards=frozenset(), inconclusive=frozenset()):
+        t = vtcb.ChangedTest(task="test", file="f.kt", class_fqn="pkg.T", name="m")
+        verdicts = {k: [] for k in vtcb.EMPTY_VERDICTS}
+        verdicts[verdict].append(t)
+        return vtcb.declaration_mismatches(verdicts, set(guards), set(inconclusive))
+
+    def test_guard_on_inconclusive_mismatches(self):
+        out = self.mismatches("INCONCLUSIVE", guards={self.KEY})
+        self.assertEqual(1, len(out))
+        self.assertIn("observed INCONCLUSIVE", out[0][1])
+
+    def test_guard_on_caught_and_notcaught_mismatches(self):
+        for verdict in ("CAUGHT", "NOT CAUGHT"):
+            out = self.mismatches(verdict, guards={self.KEY})
+            self.assertEqual(1, len(out), verdict)
+            self.assertIn(f"observed {verdict}", out[0][1])
+
+    def test_guard_on_guard_is_fine(self):
+        self.assertEqual([], self.mismatches("GUARD", guards={self.KEY}))
+
+    def test_inconclusive_declaration_on_test_that_ran_mismatches(self):
+        for verdict in ("CAUGHT", "NOT CAUGHT", "GUARD", "UNAFFECTED", "BROKEN"):
+            out = self.mismatches(verdict, inconclusive={self.KEY})
+            self.assertEqual(1, len(out), verdict)
+            self.assertIn("actually ran", out[0][1])
+
+    def test_inconclusive_declaration_on_inconclusive_is_fine(self):
+        self.assertEqual([], self.mismatches("INCONCLUSIVE", inconclusive={self.KEY}))
 
 
 if __name__ == "__main__":

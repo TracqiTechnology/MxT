@@ -34,6 +34,7 @@ object BinParser {
     private val collectorJobs = mutableListOf<Job>()
 
     fun init() {
+        if (true) return // MUTANT: BinParser.init() suppressed
         collectorJobs += scope.launch {
             combine(
                 BinFilePreferences.file,

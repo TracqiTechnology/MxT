@@ -213,7 +213,15 @@ jobs:
           # Every INCONCLUSIVE test needs its own Verify-Inconclusive: line,
           # whatever the exit code (CAUGHT + undeclared INCONCLUSIVE fails too).
           if [ "$(get inconclusive_undeclared)" != "0" ] && [ -n "$(get inconclusive_undeclared)" ]; then
-            echo "::error::INCONCLUSIVE tests without a Verify-Inconclusive: declaration (see the list above). Prove each with a hand-made mutant and declare it as a commit trailer or in the PR body: 'Verify-Inconclusive: pkg.TestClass#method - <reason>'."
+            echo "::error::INCONCLUSIVE tests without a Verify-Inconclusive: declaration (see the list above). Prove each with a hand-made mutant and declare it as a commit trailer or in the PR body: 'Verify-Inconclusive: pkg.TestClass#method - reproduction: mutant <what> fails' (or 'guard: pins kept behaviour; mutant <what> passes (expected)')."
+            exit 1
+          fi
+
+          # Declarations must match what the script observed: Verify-Guard only on
+          # a test that ran and passed both ways, Verify-Inconclusive only on a
+          # test that could not run without the fix.
+          if [ "$(get declaration_mismatch)" != "0" ] && [ -n "$(get declaration_mismatch)" ]; then
+            echo "::error::Declarations contradict the observed outcomes (see the list above)."
             exit 1
           fi
 

@@ -37,6 +37,18 @@ test, is warned about and ignored. Sources are passed with --declarations-from-g
 BASE..HEAD (commit-message trailers) and --declarations-file <path> (e.g. the PR
 body fetched from the API); duplicates collapse.
 
+A declaration must match what the script observes. Verify-Guard is only for a
+test that ran and passed both with and without the fix; a test that cannot run
+without the fix is INCONCLUSIVE and must be declared Verify-Inconclusive even
+when in substance it is a guard. A Verify-Inconclusive reason must start with
+  guard: pins kept behaviour; mutant <what> passes (expected)
+or
+  reproduction: mutant <what> fails
+A reason without one of those prefixes is treated as undeclared. Declarations
+that contradict the observed outcome (Verify-Guard on an INCONCLUSIVE, CAUGHT
+or NOT CAUGHT test; Verify-Inconclusive on a test that actually ran) are
+counted in `declaration_mismatch` and listed; CI fails when it is nonzero.
+
 Exit: 0 every changed test CAUGHT; 1 any NOT CAUGHT or BROKEN; 2 nothing
 conclusive (no changed tests, all INCONCLUSIVE, or infrastructure failure).
 An INCONCLUSIVE test without its own Verify-Inconclusive line is counted in
@@ -44,7 +56,8 @@ An INCONCLUSIVE test without its own Verify-Inconclusive line is counted in
 
 The final line is machine-readable for CI:
   SUMMARY caught=N notcaught=N guard=N unaffected=N inconclusive=N \
-          inconclusive_undeclared=N broken=N production_files=N changed_tests=N
+          inconclusive_undeclared=N declaration_mismatch=N broken=N \
+          production_files=N changed_tests=N
 
 Usage:
   scripts/verify-test-catches-bug                      # origin/master...HEAD
@@ -90,6 +103,7 @@ REPLAY_TAG_RE = re.compile(r'Tag\(\s*"replay"\s*\)')
 ERROR_RE = re.compile(r"^e: (?:file://)?(/[^:\n]+\.kt)[:\s]", re.M)
 
 DECLARATION_RE = re.compile(r"^(Verify-Guard|Verify-Inconclusive):\s*(\S.*)$")
+INCONCLUSIVE_REASON_PREFIXES = ("guard:", "reproduction:")
 
 
 @dataclass
@@ -222,7 +236,9 @@ def parse_declarations(lines: list[str], tests: list[ChangedTest],
     part may itself contain ' - ' or parentheses (backticked Kotlin names), so it
     is resolved as the longest changed-test name of that class followed by
     ' - <reason>' or end of line. A line with no reason, or naming no changed
-    test, is warned about and ignored. Duplicates collapse.
+    test, is warned about and ignored, and a Verify-Inconclusive reason must
+    start with 'guard:' or 'reproduction:' or the test counts as undeclared.
+    Duplicates collapse.
     """
     by_class: dict[str, list[str]] = {}
     for t in tests:
@@ -250,11 +266,16 @@ def parse_declarations(lines: list[str], tests: list[ChangedTest],
                 resolved = ""
                 break
             if after.startswith(name + " - "):
-                if after[len(name) + 3:].strip():
-                    resolved = name
-                else:
+                reason = after[len(name) + 3:].strip()
+                if not reason:
                     warn(f"{kind}: '{cls}#{name}' has an empty reason — ignored")
                     resolved = ""
+                elif kind == "Verify-Inconclusive" and not reason.startswith(INCONCLUSIVE_REASON_PREFIXES):
+                    warn(f"{kind}: '{cls}#{name}' reason must start with 'guard:' or "
+                         f"'reproduction:' — treated as undeclared")
+                    resolved = ""
+                else:
+                    resolved = name
                 break
         if resolved is None:
             warn(f"{kind}: '{cls}#{after}' matches no changed test — ignored")
@@ -348,8 +369,32 @@ def run_tests(worktree: Path, tests: list[ChangedTest], label: str, log_dir: Pat
     return run
 
 
+def declaration_mismatches(verdicts: dict[str, list[ChangedTest]], guards: set[str],
+                           declared_inconclusive: set[str]) -> list[tuple[str, str]]:
+    """Declarations that contradict the observed outcomes, as (key, message).
+
+    Verify-Guard is only for a test that ran and passed both with and without the
+    fix (GUARD). Verify-Inconclusive is only for a test that could not run without
+    the fix (INCONCLUSIVE)."""
+    verdict_by_key = {t.key: verdict for verdict, items in verdicts.items() for t in items}
+    out: list[tuple[str, str]] = []
+    for key in sorted(guards):
+        observed = verdict_by_key.get(key)
+        if observed == "INCONCLUSIVE":
+            out.append((key, "declared Verify-Guard but observed INCONCLUSIVE — it cannot run "
+                             "without the fix; declare it Verify-Inconclusive with a 'guard: …' reason"))
+        elif observed in ("CAUGHT", "NOT CAUGHT"):
+            out.append((key, f"declared Verify-Guard but observed {observed} — a guard must pass "
+                             "both with and without the fix"))
+    for key in sorted(declared_inconclusive):
+        observed = verdict_by_key.get(key)
+        if observed is not None and observed != "INCONCLUSIVE":
+            out.append((key, f"declared Verify-Inconclusive but the test actually ran: observed {observed}"))
+    return out
+
+
 def summary_line(verdicts: dict[str, list[ChangedTest]], production: int, tests: int,
-                 undeclared: int) -> str:
+                 undeclared: int, mismatches: int) -> str:
     return ("SUMMARY"
             f" caught={len(verdicts['CAUGHT'])}"
             f" notcaught={len(verdicts['NOT CAUGHT'])}"
@@ -357,6 +402,7 @@ def summary_line(verdicts: dict[str, list[ChangedTest]], production: int, tests:
             f" unaffected={len(verdicts['UNAFFECTED'])}"
             f" inconclusive={len(verdicts['INCONCLUSIVE'])}"
             f" inconclusive_undeclared={undeclared}"
+            f" declaration_mismatch={mismatches}"
             f" broken={len(verdicts['BROKEN'])}"
             f" production_files={production}"
             f" changed_tests={tests}")
@@ -413,11 +459,11 @@ def main() -> int:
         print(f"  {'new   ' if t.is_new else 'edited'} [{t.task}] {t.key}{declared}")
     if not production:
         print("No production change to revert.")
-        print(summary_line(EMPTY_VERDICTS, 0, len(tests), 0))
+        print(summary_line(EMPTY_VERDICTS, 0, len(tests), 0, 0))
         return 2
     if not tests:
         print("No changed test functions: nothing proves this change.")
-        print(summary_line(EMPTY_VERDICTS, len(production), 0, 0))
+        print(summary_line(EMPTY_VERDICTS, len(production), 0, 0, 0))
         return 2
     if args.dry_run:
         return 0
@@ -433,7 +479,7 @@ def main() -> int:
         without = run_tests(worktree, tests, "without-fix", scratch, allow_dropping=True)
         if without.infra_error:
             print(f"INFRA without the fix: {without.infra_error}")
-            print(summary_line(EMPTY_VERDICTS, len(production), len(tests), 0))
+            print(summary_line(EMPTY_VERDICTS, len(production), len(tests), 0, 0))
             return 2
 
         print("Restoring the production change…", flush=True)
@@ -443,7 +489,7 @@ def main() -> int:
         with_fix = run_tests(worktree, tests, "with-fix", scratch, allow_dropping=False)
         if with_fix.infra_error:
             print(f"INFRA with the fix: {with_fix.infra_error}")
-            print(summary_line(EMPTY_VERDICTS, len(production), len(tests), 0))
+            print(summary_line(EMPTY_VERDICTS, len(production), len(tests), 0, 0))
             return 2
     finally:
         if not args.keep:
@@ -472,6 +518,7 @@ def main() -> int:
             verdicts["INCONCLUSIVE"].append(t)
 
     undeclared = [t for t in verdicts["INCONCLUSIVE"] if t.key not in declared_inconclusive]
+    mismatches = declaration_mismatches(verdicts, guards, declared_inconclusive)
 
     print()
     for verdict, items in verdicts.items():
@@ -485,8 +532,12 @@ def main() -> int:
               "(prove each with a hand-made mutant and declare it):")
         for t in undeclared:
             print(f"  Verify-Inconclusive: {t.key} - <how the mutant proved it>")
+    if mismatches:
+        print("\nDeclarations that contradict the observed outcomes:")
+        for key, message in mismatches:
+            print(f"  {key}: {message}")
     print(f"\nlogs: {scratch}")
-    print(summary_line(verdicts, len(production), len(tests), len(undeclared)))
+    print(summary_line(verdicts, len(production), len(tests), len(undeclared), len(mismatches)))
 
     if verdicts["NOT CAUGHT"] or verdicts["BROKEN"]:
         return 1
