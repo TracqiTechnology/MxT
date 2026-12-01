@@ -49,7 +49,22 @@ SIGNALS = {
     "ltft": "fra_w",
     "ltft_alt": "longft1_w",
     "closed_loop": "B_lr",
+    "closed_loop_continuous": "B_lrs",
     "lambda_request": "lamsbg_w",
+    # Bug #6: additive adaptation, logged fuel mass, map switch, contamination
+    "rka": "rka_w",
+    "rk": "rk_w",
+    "mapswitch": "mapswitch",
+    "fuel_cut": "B_sa",
+    "purge_active": "B_te",
+    "purge_rate": "tateout_w",
+    "purge_fuel_share": "ftead_w",
+    "full_load": "B_vl",
+    "cat_heating": "B_lamkh",
+    "transient_active": "B_ukg",
+    "transient_mass": "rkukg_w",
+    "held_min": "B_lamsmn",
+    "held_strategy": "B_lrmsbs",
     "throttle": "wdkba",
     "baro": "pu_w",
     "wgdc": "tvldste_w",
@@ -268,6 +283,23 @@ def pfi_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
     }
 
 
+# ── Bug #6 operational constants (mirror FuelTrimAnalyzer) ──────────
+SA_SETTLE_SECONDS = 2.0
+LAMBDA_SETTLE_SECONDS = 2.0
+ORA_MAX_RPM = 1200.0
+ORA_MAX_LOAD_PCT = 30.0
+RKA_MIN_RK = 1.0
+RKUKG_MAX_ABS_PCT = 1.0
+FTEAD_MAX = 0.02
+
+FUEL_TRIM_ROW_KEYS = (
+    "closed_loop", "closed_loop_continuous", "lambda_request",
+    "rka", "rk", "fuel_cut", "purge_active", "purge_rate", "purge_fuel_share",
+    "full_load", "cat_heating", "transient_active", "transient_mass",
+    "held_min", "held_strategy",
+)
+
+
 def fuel_trim_rows(data: dict[str, list[float]]) -> list[dict[str, float | None]]:
     size = min(len(data.get("time", [])), len(data.get("rpm", [])),
                len(data.get("load", [])))
@@ -291,28 +323,190 @@ def fuel_trim_rows(data: dict[str, list[float]]) -> list[dict[str, float | None]
         row: dict[str, float | None] = {
             "time": time, "rpm": rpm, "load": load, "stft": stft, "ltft": ltft
         }
-        for key in ("closed_loop", "lambda_request"):
+        for key in FUEL_TRIM_ROW_KEYS:
             values = data.get(key, [])
             row[key] = values[index] if index < len(values) else None
         rows.append(row)
     return rows
 
 
+def channel_present(data: dict[str, list[float]], key: str) -> bool:
+    return any(finite(value) for value in data.get(key, []))
+
+
+def weighted_median(contributions: list[tuple[float, float]], total_weight: float) -> float:
+    """Mirror FuelTrimAnalyzer.weightedMedian (midpoint on an exact tie)."""
+    if not contributions:
+        return 0.0
+    if len(contributions) == 1:
+        return contributions[0][0]
+    ordered = sorted(contributions, key=lambda item: item[0])
+    half = total_weight / 2.0
+    cumulative = 0.0
+    for k, (value, weight) in enumerate(ordered):
+        cumulative += weight
+        if cumulative >= half - 1e-12:
+            if abs(cumulative - half) <= 1e-12 and k + 1 < len(ordered):
+                return (value + ordered[k + 1][0]) / 2.0
+            return value
+    return ordered[-1][0]
+
+
 def fuel_trim_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
+    """Bug #6 rules: product of trims incl. the additive rka term, contamination
+    filters (each only when its own channel is logged — no proxies), settle
+    windows, and a weighted-median/Huber robust estimator instead of the
+    whole-cell std-dev reject."""
     rows = fuel_trim_rows(data)
+
+    # LTFT source for the whole file (single-file oracle): fra_w when logged,
+    # else the longft1_w fallback, which already contains rka — never double count.
+    ltft_from_longft = (not channel_present(data, "ltft")
+                        and channel_present(data, "ltft_alt"))
+
+    closed_loop_key = ("closed_loop" if channel_present(data, "closed_loop")
+                       else "closed_loop_continuous"
+                       if channel_present(data, "closed_loop_continuous") else None)
+    purge_key = next((key for key in ("purge_active", "purge_rate", "purge_fuel_share")
+                      if channel_present(data, key)), None)
+    transient_key = next((key for key in ("transient_active", "transient_mass")
+                          if channel_present(data, key)), None)
+    held_present = (channel_present(data, "held_min")
+                    or channel_present(data, "held_strategy"))
+    rka_present = channel_present(data, "rka")
+
+    def stat(label, key_names, present, channel=None):
+        return {"label": label, "channelUsed": channel, "channelPresent": present,
+                "samplesRemoved": 0, "_keys": key_names}
+
+    closed_loop_channel = SIGNALS[closed_loop_key] if closed_loop_key else None
+    held_channel = None
+    if channel_present(data, "held_min") and channel_present(data, "held_strategy"):
+        held_channel = "B_lamsmn/B_lrmsbs"
+    elif channel_present(data, "held_min"):
+        held_channel = "B_lamsmn"
+    elif channel_present(data, "held_strategy"):
+        held_channel = "B_lrmsbs"
+
+    stats = {
+        "closed_loop": stat("Closed loop", None, closed_loop_key is not None, closed_loop_channel),
+        "lambda_settle": stat(f"Lambda control settle ({LAMBDA_SETTLE_SECONDS}s)", None,
+                              closed_loop_key is not None, closed_loop_channel),
+        "lambda_request": stat("Lambda request", None,
+                               channel_present(data, "lambda_request"),
+                               "lamsbg_w" if channel_present(data, "lambda_request") else None),
+        "fuel_cut": stat("Fuel cut", None, channel_present(data, "fuel_cut"),
+                         "B_sa" if channel_present(data, "fuel_cut") else None),
+        "fuel_cut_settle": stat(f"Fuel cut settle ({SA_SETTLE_SECONDS}s)", None,
+                                channel_present(data, "fuel_cut"),
+                                "B_sa" if channel_present(data, "fuel_cut") else None),
+        "purge": stat("Canister purge", None, purge_key is not None,
+                      SIGNALS[purge_key] if purge_key else None),
+        "full_load": stat("Full-load enrichment", None, channel_present(data, "full_load"),
+                          "B_vl" if channel_present(data, "full_load") else None),
+        "cat_heating": stat("Catalyst heating", None, channel_present(data, "cat_heating"),
+                            "B_lamkh" if channel_present(data, "cat_heating") else None),
+        "transient_comp": stat("Transient compensation", None, transient_key is not None,
+                               SIGNALS[transient_key] if transient_key else None),
+        "controller_held": stat("Controller held", None, held_present, held_channel),
+        "rpm_transient": stat("RPM transient", None, True, "nmot_w"),
+        "missing_trim": stat("Missing trim value", None, True, None),
+    }
+
+    # Settle windows (single source file — one segment)
+    sa_settle_excluded = [False] * len(rows)
+    lambda_settle_excluded = [False] * len(rows)
+    previous_sa = None
+    last_sa_fall = None
+    previous_cl = None
+    cl_rise = None
+    for index, row in enumerate(rows):
+        t = row["time"] if finite(row["time"]) else None
+        if t is None:
+            continue
+        sa = row["fuel_cut"] if finite(row["fuel_cut"]) else None
+        if sa is not None:
+            if previous_sa is not None and previous_sa != 0.0 and sa == 0.0:
+                last_sa_fall = t
+            if sa == 0.0 and last_sa_fall is not None and t - last_sa_fall < SA_SETTLE_SECONDS:
+                sa_settle_excluded[index] = True
+            previous_sa = sa
+        cl = (row[closed_loop_key] if closed_loop_key and finite(row[closed_loop_key])
+              else None)
+        if cl is not None:
+            if cl == 1.0 and previous_cl is not None and previous_cl != 1.0:
+                cl_rise = t
+            if cl == 1.0 and cl_rise is not None and t - cl_rise < LAMBDA_SETTLE_SECONDS:
+                lambda_settle_excluded[index] = True
+            previous_cl = cl
+
     sums = [[0.0 for _ in FUEL_LOAD] for _ in FUEL_RPM]
     sum_squares = [[0.0 for _ in FUEL_LOAD] for _ in FUEL_RPM]
     weights = [[0.0 for _ in FUEL_LOAD] for _ in FUEL_RPM]
     counts = [[0 for _ in FUEL_LOAD] for _ in FUEL_RPM]
+    contributions = [[[] for _ in FUEL_LOAD] for _ in FUEL_RPM]
+    additive_suspect = [[False for _ in FUEL_LOAD] for _ in FUEL_RPM]
     filtered = 0
     transient_filtered = 0
+
     for index, row in enumerate(rows):
-        closed_loop = row["closed_loop"]
-        requested_lambda = row["lambda_request"]
+        closed_loop = row[closed_loop_key] if closed_loop_key else None
         if finite(closed_loop) and closed_loop != 1.0:
+            stats["closed_loop"]["samplesRemoved"] += 1
             filtered += 1
             continue
+        if lambda_settle_excluded[index]:
+            stats["lambda_settle"]["samplesRemoved"] += 1
+            filtered += 1
+            continue
+        requested_lambda = row["lambda_request"]
         if finite(requested_lambda) and abs(requested_lambda - 1.0) >= 0.05:
+            stats["lambda_request"]["samplesRemoved"] += 1
+            filtered += 1
+            continue
+        if finite(row["fuel_cut"]) and row["fuel_cut"] != 0.0:
+            stats["fuel_cut"]["samplesRemoved"] += 1
+            filtered += 1
+            continue
+        if sa_settle_excluded[index]:
+            stats["fuel_cut_settle"]["samplesRemoved"] += 1
+            filtered += 1
+            continue
+        purge_active = False
+        if purge_key == "purge_active":
+            purge_active = finite(row["purge_active"]) and row["purge_active"] != 0.0
+        elif purge_key == "purge_rate":
+            purge_active = finite(row["purge_rate"]) and row["purge_rate"] > 0.0
+        elif purge_key == "purge_fuel_share":
+            purge_active = (finite(row["purge_fuel_share"])
+                            and row["purge_fuel_share"] > FTEAD_MAX)
+        if purge_active:
+            stats["purge"]["samplesRemoved"] += 1
+            filtered += 1
+            continue
+        if finite(row["full_load"]) and row["full_load"] != 0.0:
+            stats["full_load"]["samplesRemoved"] += 1
+            filtered += 1
+            continue
+        if finite(row["cat_heating"]) and row["cat_heating"] != 0.0:
+            stats["cat_heating"]["samplesRemoved"] += 1
+            filtered += 1
+            continue
+        transient_active = False
+        if transient_key == "transient_active":
+            transient_active = (finite(row["transient_active"])
+                                and row["transient_active"] != 0.0)
+        elif transient_key == "transient_mass":
+            transient_active = (finite(row["transient_mass"])
+                                and abs(row["transient_mass"]) > RKUKG_MAX_ABS_PCT)
+        if transient_active:
+            stats["transient_comp"]["samplesRemoved"] += 1
+            filtered += 1
+            continue
+        held = ((finite(row["held_min"]) and row["held_min"] != 0.0)
+                or (finite(row["held_strategy"]) and row["held_strategy"] != 0.0))
+        if held:
+            stats["controller_held"]["samplesRemoved"] += 1
             filtered += 1
             continue
         if index > 0:
@@ -321,15 +515,36 @@ def fuel_trim_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
                     and row["time"] > previous["time"]):
                 rate = abs(row["rpm"] - previous["rpm"]) / (row["time"] - previous["time"])
                 if rate > 1000.0:
+                    stats["rpm_transient"]["samplesRemoved"] += 1
                     transient_filtered += 1
                     continue
         stft = row["stft"] if finite(row["stft"]) else None
         ltft = row["ltft"] if finite(row["ltft"]) else None
         if stft is None and ltft is None:
+            stats["missing_trim"]["samplesRemoved"] += 1
             filtered += 1
             continue
-        trim = ((stft - 1.0) * 100.0 if stft is not None else 0.0)
-        trim += ((ltft - 1.0) * 100.0 if ltft is not None else 0.0)
+
+        # Bug #6: additive-then-multiplicative product
+        rka = row["rka"] if finite(row["rka"]) else None
+        rk = row["rk"] if finite(row["rk"]) else None
+        # rka == 0 gives a term of exactly 1 whatever rk is.
+        if (rka is not None and rka != 0.0 and not ltft_from_longft
+                and rk is not None and rk >= RKA_MIN_RK):
+            rka_term = (rk + rka) / rk
+        else:
+            rka_term = 1.0
+        # additive share unknown: rka channel not logged (DS1 samples sparsely —
+        # a valueless row of a logged channel is NOT "not logged"), or a nonzero
+        # rka that cannot be normalised (rk missing / below RKA_MIN_RK)
+        row_suspect = (not ltft_from_longft and ltft is not None
+                       and ((not rka_present)
+                            or (rka is not None and rka != 0.0
+                                and (rk is None or rk < RKA_MIN_RK))))
+        factor = rka_term * (stft if stft is not None else 1.0) * (
+            ltft if ltft is not None else 1.0)
+        trim = (factor - 1.0) * 100.0
+
         for rpm_index, rpm_weight in interpolated_weights(row["rpm"], FUEL_RPM):
             for load_index, load_weight in interpolated_weights(row["load"], FUEL_LOAD):
                 weight = rpm_weight * load_weight
@@ -337,6 +552,9 @@ def fuel_trim_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
                 sum_squares[rpm_index][load_index] += trim * trim * weight
                 weights[rpm_index][load_index] += weight
                 counts[rpm_index][load_index] += 1
+                contributions[rpm_index][load_index].append((trim, weight))
+                if row_suspect:
+                    additive_suspect[rpm_index][load_index] = True
 
     corrections = [[0.0 for _ in FUEL_LOAD] for _ in FUEL_RPM]
     diagnostics = []
@@ -353,16 +571,29 @@ def fuel_trim_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
                     "sampleCount": 0, "mean": 0.0, "stdDev": 0.0,
                     "correction": 0.0, "effectiveWeight": 0.0,
                     "rejected": True, "reason": "no samples",
+                    "outlierDownweighted": 0, "additiveSuspect": False,
                 })
                 continue
-            mean = sums[row][column] / weight
-            variance = sum_squares[row][column] / weight - mean * mean
+            raw_mean = sums[row][column] / weight
+            variance = sum_squares[row][column] / weight - raw_mean * raw_mean
             std_dev = math.sqrt(max(0.0, variance))
-            if weight + 1e-9 < 3.0:
+
+            median = weighted_median(contributions[row][column], weight)
+            delta = 5.0
+            effective_weight = 0.0
+            robust_sum = 0.0
+            downweighted = 0
+            for value, w in contributions[row][column]:
+                deviation = abs(value - median)
+                robust = 1.0 if deviation <= 1e-12 else min(1.0, delta / deviation)
+                if robust < 1.0 - 1e-12:
+                    downweighted += 1
+                effective_weight += w * robust
+                robust_sum += w * robust * value
+            mean = robust_sum / effective_weight if effective_weight > 0.0 else 0.0
+
+            if effective_weight + 1e-9 < 3.0:
                 rejected, reason = True, "insufficient effective samples"
-                bins_rejected += 1
-            elif std_dev > 5.0:
-                rejected, reason = True, "standard deviation"
                 bins_rejected += 1
             elif abs(mean) <= 3.0:
                 rejected, reason = False, "within threshold"
@@ -370,12 +601,45 @@ def fuel_trim_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
                 rejected, reason = False, None
             correction = mean if not rejected and abs(mean) > 3.0 else 0.0
             corrections[row][column] = correction
+            suspect = (additive_suspect[row][column]
+                       and FUEL_RPM[row] <= ORA_MAX_RPM
+                       and FUEL_LOAD[column] <= ORA_MAX_LOAD_PCT)
             diagnostic_row.append({
                 "sampleCount": count, "mean": mean, "stdDev": std_dev,
-                "correction": correction, "effectiveWeight": weight,
+                "correction": correction, "effectiveWeight": effective_weight,
                 "rejected": rejected, "reason": reason,
+                "outlierDownweighted": downweighted, "additiveSuspect": suspect,
             })
         diagnostics.append(diagnostic_row)
+
+    missing_channels = []
+    if closed_loop_key is None:
+        missing_channels.append("B_lr")
+    if not channel_present(data, "fuel_cut"):
+        missing_channels.append("B_sa")
+    if purge_key is None:
+        missing_channels.append("B_te")
+    if not channel_present(data, "full_load"):
+        missing_channels.append("B_vl")
+    if not channel_present(data, "cat_heating"):
+        missing_channels.append("B_lamkh")
+    if transient_key is None:
+        missing_channels.append("B_ukg")
+    if not held_present:
+        missing_channels.append("B_lamsmn")
+    if not rka_present:
+        missing_channels.append("rka_w")
+
+    switch_values = [round(value) for value in data.get("mapswitch", []) if finite(value)]
+    active_map_switch = None
+    if switch_values:
+        histogram: dict[int, int] = {}
+        for value in switch_values:
+            histogram[value] = histogram.get(value, 0) + 1
+        active_map_switch = max(histogram.items(), key=lambda item: item[1])[0]
+
+    for entry in stats.values():
+        entry.pop("_keys", None)
 
     return {
         "rpmAxis": FUEL_RPM,
@@ -387,6 +651,9 @@ def fuel_trim_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
         "binsRejected": bins_rejected,
         "corrections": corrections,
         "diagnostics": diagnostics,
+        "filterStats": list(stats.values()),
+        "missingChannels": missing_channels,
+        "activeMapSwitch": active_map_switch,
     }
 
 
@@ -706,8 +973,8 @@ def main() -> None:
     if not paths:
         raise SystemExit(f"No CSV files found under {args.logs}")
     document = {
-        "schemaVersion": 1,
-        "oracle": "tools/golden/med17_oracle.py:v1",
+        "schemaVersion": 2,
+        "oracle": "tools/golden/med17_oracle.py:v2",
         "fixtures": [build_fixture(path) for path in paths],
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
