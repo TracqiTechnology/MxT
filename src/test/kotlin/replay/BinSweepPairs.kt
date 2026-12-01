@@ -15,7 +15,9 @@ data class BinPair(
     val label: String,
     val xdfPath: String,
     val binPath: String,
-    val quick: Boolean = false
+    val quick: Boolean = false,
+    /** Maps that must read and edit correctly in this pair, whatever the definition says (see InlineLayout). */
+    val mustEdit: List<String> = emptyList()
 ) {
     val xdf: File get() = ReplayFixtures.file(xdfPath)
     val bin: File get() = ReplayFixtures.file(binPath)
@@ -52,12 +54,19 @@ object BinSweepPairs {
                 add(BinPair("MED17", "$variant OTS $tune", "$dir/${variant}_normal.xdf", "$dir/ots/ots-$tune.bin"))
             }
         }
-        add(BinPair("ME7", "551M 0002", ME7_XDF, "example/me7/bin/8D0907551M-0002.bin", quick = true))
-        add(BinPair("ME7", "551M stock MAP 5120", ME7_XDF, "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin"))
-        add(BinPair("ME7", "551M nyet 5120", ME7_XDF, "example/me7/bin/8D0907551M-002_5120-stock_map-nyet.bin"))
-        add(BinPair("ME7", "551M 16-bit KFZW", ME7_XDF_16BIT, "example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin"))
-        add(BinPair("ME7", "551M 16-bit KFZW MAP 5120", ME7_XDF_16BIT, "example/me7/xdf/8D0907551M-0002 (stock MAP 5120 16Bit KFZW).bin"))
-        add(BinPair("MED9", "1K0907115 stock", "example/med9/1K090711S.xdf", "example/med9/MED9_STOCK.bin", quick = true))
+        val kfzw8 = listOf("KFZW", "KFZW2")
+        val kfzw16 = listOf("KFZW (16-bit load)", "KFZW2 (16-bit load)")
+        add(BinPair("ME7", "551M 0002", ME7_XDF, "example/me7/bin/8D0907551M-0002.bin", quick = true, mustEdit = kfzw8))
+        add(BinPair("ME7", "551M stock MAP 5120", ME7_XDF, "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin", mustEdit = kfzw8))
+        add(BinPair("ME7", "551M nyet 5120", ME7_XDF, "example/me7/bin/8D0907551M-002_5120-stock_map-nyet.bin", mustEdit = kfzw8))
+        add(BinPair("ME7", "551M 16-bit KFZW", ME7_XDF_16BIT, "example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin", mustEdit = kfzw16))
+        add(BinPair("ME7", "551M 16-bit KFZW MAP 5120", ME7_XDF_16BIT, "example/me7/xdf/8D0907551M-0002 (stock MAP 5120 16Bit KFZW).bin", mustEdit = kfzw16))
+        add(
+            BinPair(
+                "MED9", "1K0907115 stock", "example/med9/1K090711S.xdf", "example/med9/MED9_STOCK.bin", quick = true,
+                mustEdit = listOf("Optimal Engine Torque Stratified (KFMIOPS)", "Throttle Angle No-Restriction (WDKUGDN)")
+            )
+        )
         add(BinPair("Motronic", "06A906018CG", "example/motronic/06A906018CG.xdf", "example/motronic/06A906018CG.bin", quick = true))
     }
 
