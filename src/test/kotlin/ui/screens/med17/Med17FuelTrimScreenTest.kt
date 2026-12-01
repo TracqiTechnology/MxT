@@ -84,7 +84,7 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
             FuelTrimSettings(
                 trimThresholdPercent = 3.0,
                 minimumSamples = 3,
-                standardDeviationLimitPercent = 5.0,
+                outlierTolerancePercent = 5.0, // bug #6: was standardDeviationLimitPercent
                 maximumRpmChangePerSecond = 1000.0,
                 requireClosedLoopWhenAvailable = true,
                 maximumLambdaDeviation = 0.05

@@ -289,21 +289,26 @@ class FuelTrimBulkApplyTest {
     // ── 5. diagnostics panel data flow ──────────────────────────────
 
     @Test
-    fun `FuelTrimCellDiagnostic shows rejection reason for high std_dev`() {
+    fun `FuelTrimCellDiagnostic shows rejection reason for insufficient effective samples`() {
+        // bug #6: cells are no longer rejected for scatter (std_dev); the only
+        // data-driven rejection is insufficient effective evidence after
+        // outlier down-weighting.
         val cell = FuelTrimCellDiagnostic(
             rpmBin = 3000.0,
             loadBin = 50.0,
-            sampleCount = 10,
+            sampleCount = 3,
             meanTrimPercent = 4.5,
             stdDevPercent = 6.2,
             correctionApplied = 0.0,
             rejected = true,
-            rejectReason = "std_dev 6.2% > 5.0%"
+            rejectReason = "insufficient effective samples (2.08 < 3)",
+            effectiveSampleWeight = 2.08,
+            outlierDownweightedCount = 1
         )
 
         assertTrue(cell.rejected)
         assertNotNull(cell.rejectReason)
-        assertTrue(cell.rejectReason!!.contains("std_dev"))
+        assertTrue(cell.rejectReason!!.contains("insufficient effective samples"))
         assertEquals(0.0, cell.correctionApplied)
     }
 
