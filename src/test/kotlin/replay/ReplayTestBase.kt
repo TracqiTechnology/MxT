@@ -93,31 +93,23 @@ abstract class ReplayTestBase {
     }
 
     private val tempFiles = mutableListOf<File>()
-    private var xdfParserRunning = false
-    private var binParserRunning = false
 
     @BeforeTest
     fun startWiring() {
         startUnstoppableCollectorsOnce()
+        // Start XdfParser/BinParser through the shared harness so its started flag
+        // stays truthful for ReplayHarness/zoo tests running in the same JVM.
         // stopCollectorsForTesting() clears each parser's job list, so init() is
-        // restartable: start them fresh for each test.
-        if (!xdfParserRunning) {
-            XdfParser.init()
-            xdfParserRunning = true
-        }
-        if (!binParserRunning) {
-            BinParser.init()
-            binParserRunning = true
-        }
+        // restartable; teardown tells the harness so its next ensureStarted() restarts.
+        ReplayHarness.ensureStarted()
     }
 
     @AfterTest
     fun stopWiring() {
         // Joins in-flight (re-)parses so nothing publishes into the next test's state.
         BinParser.stopCollectorsForTesting()
-        binParserRunning = false
         XdfParser.stopCollectorsForTesting()
-        xdfParserRunning = false
+        ReplayHarness.notifyCollectorsStopped()
         tempFiles.forEach { it.delete() }
         tempFiles.clear()
     }

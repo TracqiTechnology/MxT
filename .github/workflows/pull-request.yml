@@ -137,6 +137,12 @@ jobs:
           ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
       - name: Run real-wiring replay suite
         run: |
+          # With the private data installed (same-repo PRs, merge queue) the replay
+          # suite is strict: a missing fixture fails instead of skipping. Fork PRs
+          # have no deploy key and keep the non-strict skip path.
+          if [ "${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}" = "true" ]; then
+            export MXT_REPLAY_STRICT=true
+          fi
           xvfb-run -a ./gradlew replayTest \
             "-PmxtInternalFixtures=${MXT_PRIVATE_TEST_DATA_ROOT:-$GITHUB_WORKSPACE/no-private-test-data}" \
             "-PrequirePrivateTestData=${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}"

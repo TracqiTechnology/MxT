@@ -117,8 +117,19 @@ def is_production(path: str) -> bool:
     return path.startswith(PRODUCTION_ROOT)
 
 
-def task_for(path: str) -> str:
-    return "replayTest" if path.startswith(REPLAY_ROOT) else "test"
+REPLAY_TAG_RE = re.compile(r'@Tag\(\s*"replay"\s*\)')
+REPLAY_BASE_RE = re.compile(r":\s*ReplayTestBase\b")
+
+
+def task_for(path: str, head_source: str) -> str:
+    """Tests run via `replayTest` when they carry the class-level @Tag("replay")
+    (directly, e.g. the zoo tests, or by extending the tagged ReplayTestBase),
+    wherever they live; src/test/kotlin/replay/ is tagged via its base classes."""
+    if path.startswith(REPLAY_ROOT):
+        return "replayTest"
+    if REPLAY_TAG_RE.search(head_source) or REPLAY_BASE_RE.search(head_source):
+        return "replayTest"
+    return "test"
 
 
 def added_lines(repo: Path, base: str, head: str, path: str) -> set[int]:
@@ -168,15 +179,17 @@ def test_functions(source: list[str]) -> tuple[str, list[tuple[int, int, str, st
 
 
 def changed_tests_in(repo: Path, base: str, head: str, path: str, touched: set[int]) -> list[ChangedTest]:
-    package, at_head = test_functions(git("show", f"{head}:{path}", cwd=repo).splitlines())
+    head_source = git("show", f"{head}:{path}", cwd=repo)
+    package, at_head = test_functions(head_source.splitlines())
     base_pkg, base_funcs = test_functions(git("show", f"{base}:{path}", cwd=repo, check=False).splitlines())
     existing = {f"{cls}/{name}" for _, _, cls, name, _ in base_funcs}
+    task = task_for(path, head_source)
     out = []
     for start, end, cls, name, is_test in at_head:
         if not (is_test and cls and touched & set(range(start, end + 1))):
             continue
         fqn = f"{package}.{cls}" if package else cls
-        out.append(ChangedTest(task=task_for(path), file=path, class_fqn=fqn, name=name,
+        out.append(ChangedTest(task=task, file=path, class_fqn=fqn, name=name,
                                is_new=f"{cls}/{name}" not in existing))
     return out
 
@@ -300,9 +313,9 @@ def main() -> int:
     production = [p for p in changed if is_production(p)]
     test_files = [p for p in changed if is_test_file(p)
                   and git("cat-file", "-t", f"{head}:{p}", cwd=repo, check=False).strip() == "blob"]
-    if args.skip_replay:
-        test_files = [p for p in test_files if task_for(p) != "replayTest"]
     tests = [t for p in test_files for t in changed_tests_in(repo, base, head, p, added_lines(repo, base, head, p))]
+    if args.skip_replay:
+        tests = [t for t in tests if t.task != "replayTest"]
 
     print(f"base {base[:9]}  head {head[:9]}")
     print(f"production files: {len(production)}   changed tests: {len(tests)}")
