@@ -31,7 +31,7 @@ permissions:
   contents: read
 
 env:
-  SWEEP_SCOPE: full # TEMPORARY: one full run on this PR; reverted before review
+  SWEEP_SCOPE: ${{ github.event_name == 'push' && 'full' || inputs.scope || 'quick' }}
 
 jobs:
   sweep:
