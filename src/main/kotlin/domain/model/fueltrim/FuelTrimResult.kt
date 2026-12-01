@@ -73,8 +73,33 @@ data class FuelTrimCellDiagnostic(
     val correctionApplied: Double,
     val rejected: Boolean,
     val rejectReason: String?,
-    /** Sum of interpolation weights contributed to this cell. */
-    val effectiveSampleWeight: Double = sampleCount.toDouble()
+    /**
+     * Robust evidence weight: Σ(interpolation weight × outlier down-weight).
+     * Bug #6: outliers no longer reject a whole cell — they lose weight instead.
+     */
+    val effectiveSampleWeight: Double = sampleCount.toDouble(),
+    /** Bug #6: contributions whose outlier down-weight fell below 1.0. */
+    val outlierDownweightedCount: Int = 0,
+    /**
+     * Bug #6: true when this cell sits in the ORA (idle/low-load) learning range
+     * and received fra_w-sourced LTFT samples whose additive adaptation (rka_w)
+     * was not logged — the shown correction may carry un-modelled additive error.
+     */
+    val additiveAdaptationSuspect: Boolean = false
+)
+
+/**
+ * Bug #6: per-filter sample removal statistics.
+ *
+ * Every filter the analyzer knows about gets an entry. A filter whose own
+ * channel is absent from the log is reported as not applied (no proxies).
+ */
+data class FuelTrimFilterStat(
+    val label: String,
+    /** The DS1 channel the filter evaluated, or null when none was logged. */
+    val channelUsed: String?,
+    val channelPresent: Boolean,
+    val samplesRemoved: Int
 )
 
 /**
@@ -86,7 +111,14 @@ data class FuelTrimCellDiagnostic(
 data class FuelTrimSettings(
     val trimThresholdPercent: Double = 3.0,
     val minimumSamples: Int = 3,
-    val standardDeviationLimitPercent: Double = 5.0,
+    /**
+     * Bug #6: formerly "Max std deviation" (a whole-cell reject). Now the
+     * outlier tolerance δ of the robust estimator: a sample further than δ
+     * from the cell's weighted median is down-weighted by δ/|x − median|.
+     * Stored under the historical prefs key `std_dev_limit_percent` so
+     * existing user values carry over.
+     */
+    val outlierTolerancePercent: Double = 5.0,
     val maximumRpmChangePerSecond: Double = 1000.0,
     val requireClosedLoopWhenAvailable: Boolean = true,
     val maximumLambdaDeviation: Double = 0.05
@@ -96,8 +128,8 @@ data class FuelTrimSettings(
             "Trim threshold must be finite and non-negative"
         }
         require(minimumSamples >= 1) { "Minimum samples must be at least 1" }
-        require(standardDeviationLimitPercent.isFinite() && standardDeviationLimitPercent >= 0.0) {
-            "Standard deviation limit must be finite and non-negative"
+        require(outlierTolerancePercent.isFinite() && outlierTolerancePercent >= 0.0) {
+            "Outlier tolerance must be finite and non-negative"
         }
         require(maximumRpmChangePerSecond.isFinite() && maximumRpmChangePerSecond >= 0.0) {
             "Maximum RPM change per second must be finite and non-negative"
@@ -131,7 +163,14 @@ data class FuelTrimDiagnosticResult(
     val samplesFilteredOut: Int,
     val binsWithData: Int,
     val binsRejected: Int,
-    val warnings: List<String>
+    val warnings: List<String>,
+    /** Bug #6: per-filter removal stats, covering every known filter. */
+    val filterStats: List<FuelTrimFilterStat> = emptyList(),
+    /**
+     * Bug #6: DS1 variable names of filter/adaptation channels absent from the
+     * loaded log — the names to add to the DS1 log configuration.
+     */
+    val missingChannels: List<String> = emptyList()
 ) {
     /** True when every correction bin is zero. */
     val isEmpty: Boolean

@@ -4,6 +4,7 @@ import data.contract.Med17LogFileContract
 import data.contract.Med17LogFileContract.Header as H
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
@@ -13,11 +14,18 @@ import kotlin.math.sqrt
  * MED17 fuel trim signals are multiplicative factors centred on 1.0:
  *   frm_w  = short-term fuel trim (STFT)
  *   fra_w  = long-term fuel trim  (LTFT)
- *   longft1_w = alternative long-term FT
+ *   longft1_w = total mixture-adaptation intervention (rka_w ⊕ fra_w)
  *
- * A combined trim of 1.05 means the ECU is adding 5 % fuel to compensate for
- * a lean condition.  The suggested correction is the negation: −5 % adjustment
- * to rk_w so the base map delivers the right amount and trims return to 1.0.
+ * Bug #6: the combined trim is the PRODUCT of the multiplicative factors,
+ * optionally preceded by the additive idle adaptation rka_w normalised by the
+ * logged relative fuel mass rk_w:
+ *
+ *   factor = ((rk + rka) / rk) × stft × ltft        (FR %GK fuel chain)
+ *
+ * A combined factor of 1.05 means the ECU is adding 5 % fuel to compensate for
+ * a lean condition.  The suggested correction is the signed deviation: +5 %
+ * adjustment to rk_w so the base map delivers the right amount and trims
+ * return to 1.0.
  */
 object FuelTrimAnalyzer {
 
@@ -27,8 +35,36 @@ object FuelTrimAnalyzer {
     /** Bins with fewer samples than this are treated as having no data. */
     private const val MIN_SAMPLES = 3
 
-    /** Default std-dev threshold (%) — bins with higher variance are rejected. */
-    private const val STD_DEV_THRESHOLD_PCT = 5.0
+    /** Default outlier tolerance δ (%) for the robust per-cell estimator. */
+    private const val OUTLIER_TOLERANCE_PCT = 5.0
+
+    // ── Bug #6 operational constants ─────────────────────────────────
+    // The FR mechanisms behind these are calibration-valued (IMLSALR + plant
+    // dead time + DLAMXSA for the post-fuel-cut window; TVLRA for the
+    // adaptation enable delay; KLORAMILL/KLORAMILH for the ORA learning
+    // range). None of those calibration values are logged or readable from
+    // the BIN by MxT, so these are named MxT approximations.
+
+    /** Seconds after overrun fuel cut (B_sa falling edge) during which samples stay contaminated. */
+    const val SA_SETTLE_SECONDS = 2.0
+
+    /** Seconds lambda control (B_lr/B_lrs) must have been active before samples are trusted. */
+    const val LAMBDA_SETTLE_SECONDS = 2.0
+
+    /** Upper RPM bound of the ORA (idle additive adaptation) range approximation. */
+    const val ORA_MAX_RPM = 1200.0
+
+    /** Upper load bound (%) of the ORA range approximation. */
+    const val ORA_MAX_LOAD_PCT = 30.0
+
+    /** Minimum logged rk_w (%) for the additive rka term to be computed. */
+    const val RKA_MIN_RK = 1.0
+
+    /** |rkukg_w| (%) above which transient compensation is considered strong. */
+    const val RKUKG_MAX_ABS_PCT = 1.0
+
+    /** ftead_w fraction above which canister purge is considered active (fallback only). */
+    const val FTEAD_MAX = 0.02
 
     // Default RPM bins — coarse grid covering typical MED17 operating range
     val DEFAULT_RPM_BINS = doubleArrayOf(
@@ -44,14 +80,6 @@ object FuelTrimAnalyzer {
 
     /**
      * Analyse parsed MED17 fuel trim data and return per-bin corrections.
-     *
-     * @param logData   Parsed log keyed by [Med17LogFileContract.Header].
-     * @param rpmBins   RPM axis for the output grid (default [DEFAULT_RPM_BINS]).
-     * @param loadBins  Load axis for the output grid (default [DEFAULT_LOAD_BINS]).
-     * @param trimThreshold  Combined trim threshold (%) beyond which a correction
-     *                       is generated (default [TRIM_THRESHOLD_PCT]).
-     * @param minSamples Minimum sample count per bin to produce a valid average
-     *                   (default [MIN_SAMPLES]).
      */
     fun analyzeMed17Trims(
         logData: Map<Med17LogFileContract.Header, List<Double>>,
@@ -70,19 +98,24 @@ object FuelTrimAnalyzer {
     ).toFuelTrimResult()
 
     /**
-     * Analyse parsed MED17 fuel trim data with closed-loop stability filtering
-     * and per-cell diagnostics.
+     * Analyse parsed MED17 fuel trim data with contamination filtering and
+     * per-cell diagnostics.
      *
-     * Filters applied (both optional — skipped if the signal is absent):
-     * - **B_lr == 1**: only closed-loop samples (lambda feedback active)
-     * - **|lamsbg_w − 1.0| < 0.05**: only stoichiometric-request samples
+     * Sample filters (each applied ONLY when its own channel is in the log):
+     * - closed loop (B_lr, else B_lrs) incl. a [LAMBDA_SETTLE_SECONDS] settle
+     *   window after each rising edge (FR: TVLRA adaptation enable delay)
+     * - lambda request near stoichiometric (lamsbg_w)
+     * - overrun fuel cut (B_sa) incl. a [SA_SETTLE_SECONDS] settle window
+     *   after the falling edge
+     * - canister purge (B_te, else tateout_w, else ftead_w)
+     * - full-load enrichment (B_vl), catalyst heating (B_lamkh)
+     * - strong transient compensation (B_ukg, else rkukg_w)
+     * - controller held (B_lamsmn / B_lrmsbs)
+     * - RPM-rate transient (TIME + nmot_w)
      *
-     * Per-bin validation:
-     * - Bins with fewer than [minSamples] are rejected
-     * - Bins where std_dev > [stdDevThreshold] are rejected (noisy data)
-     * - Bins where |mean| ≤ [trimThreshold] produce no correction (within tolerance)
-     *
-     * @return [FuelTrimDiagnosticResult] with per-cell diagnostics and summary stats.
+     * Per-bin estimation (bug #6): weighted median + Huber-style down-weighting
+     * replaces the whole-cell std-dev reject. Cells are rejected only for
+     * insufficient effective evidence.
      */
     fun analyzeMed17TrimsWithDiagnostics(
         logData: Map<Med17LogFileContract.Header, List<Double>>,
@@ -90,7 +123,7 @@ object FuelTrimAnalyzer {
         loadBins: DoubleArray = DEFAULT_LOAD_BINS,
         minSamples: Int = MIN_SAMPLES,
         trimThreshold: Double = TRIM_THRESHOLD_PCT,
-        stdDevThreshold: Double = STD_DEV_THRESHOLD_PCT
+        stdDevThreshold: Double = OUTLIER_TOLERANCE_PCT
     ): FuelTrimDiagnosticResult = analyzeMed17TrimsWithDiagnostics(
         logData = logData,
         rpmBins = rpmBins,
@@ -98,9 +131,15 @@ object FuelTrimAnalyzer {
         settings = FuelTrimSettings(
             trimThresholdPercent = trimThreshold,
             minimumSamples = minSamples,
-            standardDeviationLimitPercent = stdDevThreshold
+            outlierTolerancePercent = stdDevThreshold
         )
     )
+
+    /** One contamination filter's bookkeeping during the sample loop. */
+    private class FilterCounter(val label: String, val channelUsed: String?, val channelPresent: Boolean) {
+        var removed = 0
+        fun toStat() = FuelTrimFilterStat(label, channelUsed, channelPresent, removed)
+    }
 
     fun analyzeMed17TrimsWithDiagnostics(
         logData: Map<Med17LogFileContract.Header, List<Double>>,
@@ -132,31 +171,164 @@ object FuelTrimAnalyzer {
             return emptyDiagnosticResult(rpmBins, loadBins, warnings)
         }
 
-        // Optional closed-loop filter signals
-        val bLr = logData[H.LAMBDA_CONTROL_ACTIVE_HEADER]?.takeIf { it.isNotEmpty() }
-        val lamsbgW = logData[H.REQUESTED_LAMBDA_HEADER]?.takeIf { it.isNotEmpty() }
+        // Channel presence: a channel counts as logged when it has at least one
+        // finite value (merged logs NaN-pad channels a source file lacked).
+        fun channel(header: H): List<Double>? =
+            logData[header]?.takeIf { list -> list.any { it.isFinite() } }
 
-        if (bLr != null) warnings.add("Closed-loop filter active (B_lr)")
+        // Per-row LTFT source: merged logs carry an explicit flag channel;
+        // single parsed logs resolve one source globally.
+        val ltftFromLongftFlags = logData[H.LTFT_FROM_LONGFT_HEADER]?.takeIf { it.isNotEmpty() }
+        val rkaLoggedFlags = logData[H.RKA_LOGGED_HEADER]?.takeIf { it.isNotEmpty() }
+        val ltftIsLongftGlobal = ltft != null && ltftFromLongftFlags == null &&
+            ltft === logData[H.LONG_TERM_FT_HEADER]
+
+        // ── Filter channels (no proxies — each filter needs its own channel) ──
+        val bLr = channel(H.LAMBDA_CONTROL_ACTIVE_HEADER)
+        val bLrs = channel(H.LAMBDA_CONTROL_CONTINUOUS_HEADER)
+        val closedLoopBit = bLr ?: bLrs
+        val closedLoopName = when {
+            bLr != null -> Med17LogFileContract.LAMBDA_CONTROL_ACTIVE_LABEL
+            bLrs != null -> Med17LogFileContract.LAMBDA_CONTROL_CONTINUOUS_LABEL
+            else -> null
+        }
+        val lamsbgW = channel(H.REQUESTED_LAMBDA_HEADER)
+        val bSa = channel(H.FUEL_CUT_HEADER)
+        val bTe = channel(H.PURGE_ACTIVE_HEADER)
+        val tateout = channel(H.PURGE_RATE_HEADER)
+        val ftead = channel(H.PURGE_FUEL_SHARE_HEADER)
+        val bVl = channel(H.FULL_LOAD_ENRICHMENT_HEADER)
+        val bLamkh = channel(H.CATALYST_HEATING_HEADER)
+        val bUkg = channel(H.TRANSIENT_COMP_ACTIVE_HEADER)
+        val rkukg = channel(H.TRANSIENT_COMP_MASS_HEADER)
+        val bLamsmn = channel(H.CONTROLLER_HELD_MIN_HEADER)
+        val bLrmsbs = channel(H.CONTROLLER_HELD_STRATEGY_HEADER)
+        val rka = channel(H.ADDITIVE_ADAPTATION_HEADER)
+        val rk = channel(H.FUEL_MASS_REL_HEADER)
+        val fileIndex = logData[H.SOURCE_FILE_INDEX_HEADER]?.takeIf { it.isNotEmpty() }
+
+        if (closedLoopBit != null) warnings.add("Closed-loop filter active ($closedLoopName)")
         if (lamsbgW != null) warnings.add("Lambda request filter active (lamsbg_w ≈ 1.0)")
 
-        // Optional channels must not shorten the usable RPM/load rows. A missing
-        // optional value disables that filter for the row instead of truncating
-        // the entire analysis.
+        val closedLoopStat = FilterCounter("Closed loop", closedLoopName, closedLoopBit != null)
+        val lambdaSettleStat = FilterCounter(
+            "Lambda control settle (${LAMBDA_SETTLE_SECONDS}s)", closedLoopName, closedLoopBit != null
+        )
+        val lambdaRequestStat = FilterCounter(
+            "Lambda request", Med17LogFileContract.REQUESTED_LAMBDA_LABEL.takeIf { lamsbgW != null },
+            lamsbgW != null
+        )
+        val fuelCutStat = FilterCounter(
+            "Fuel cut", Med17LogFileContract.FUEL_CUT_LABEL.takeIf { bSa != null }, bSa != null
+        )
+        val fuelCutSettleStat = FilterCounter(
+            "Fuel cut settle (${SA_SETTLE_SECONDS}s)",
+            Med17LogFileContract.FUEL_CUT_LABEL.takeIf { bSa != null }, bSa != null
+        )
+        val purgeChannelName = when {
+            bTe != null -> Med17LogFileContract.PURGE_ACTIVE_LABEL
+            tateout != null -> Med17LogFileContract.PURGE_RATE_LABEL
+            ftead != null -> Med17LogFileContract.PURGE_FUEL_SHARE_LABEL
+            else -> null
+        }
+        val purgeStat = FilterCounter("Canister purge", purgeChannelName, purgeChannelName != null)
+        val fullLoadStat = FilterCounter(
+            "Full-load enrichment",
+            Med17LogFileContract.FULL_LOAD_ENRICHMENT_LABEL.takeIf { bVl != null }, bVl != null
+        )
+        val catHeatStat = FilterCounter(
+            "Catalyst heating",
+            Med17LogFileContract.CATALYST_HEATING_LABEL.takeIf { bLamkh != null }, bLamkh != null
+        )
+        val transientCompChannelName = when {
+            bUkg != null -> Med17LogFileContract.TRANSIENT_COMP_ACTIVE_LABEL
+            rkukg != null -> Med17LogFileContract.TRANSIENT_COMP_MASS_LABEL
+            else -> null
+        }
+        val transientCompStat = FilterCounter(
+            "Transient compensation", transientCompChannelName, transientCompChannelName != null
+        )
+        val heldChannelName = when {
+            bLamsmn != null && bLrmsbs != null ->
+                "${Med17LogFileContract.CONTROLLER_HELD_MIN_LABEL}/${Med17LogFileContract.CONTROLLER_HELD_STRATEGY_LABEL}"
+            bLamsmn != null -> Med17LogFileContract.CONTROLLER_HELD_MIN_LABEL
+            bLrmsbs != null -> Med17LogFileContract.CONTROLLER_HELD_STRATEGY_LABEL
+            else -> null
+        }
+        val controllerHeldStat = FilterCounter("Controller held", heldChannelName, heldChannelName != null)
+        val rpmTransientStat = FilterCounter(
+            "RPM transient", Med17LogFileContract.RPM_COLUMN_LABEL, true
+        )
+        val missingTrimStat = FilterCounter("Missing trim value", null, true)
+
+        // Optional channels must not shorten the usable RPM/load rows.
         val sampleCount = minOf(rpm.size, load.size)
+
+        // ── Settle windows (per source file — TIME restarts between files) ──
+        val saSettleExcluded = BooleanArray(sampleCount)
+        val lambdaSettleExcluded = BooleanArray(sampleCount)
+        if (bSa != null || closedLoopBit != null) {
+            var segment = Double.NaN
+            var previousSa: Double? = null
+            var lastSaFall: Double? = null
+            var previousCl: Double? = null
+            var clRise: Double? = null
+            for (i in 0 until sampleCount) {
+                val seg = fileIndex?.getOrNull(i)?.takeIf { it.isFinite() } ?: 0.0
+                if (seg != segment) {
+                    segment = seg
+                    previousSa = null
+                    lastSaFall = null
+                    previousCl = null
+                    clRise = null
+                }
+                val t = time.getOrNull(i)?.takeIf { it.isFinite() } ?: continue
+                val sa = bSa?.getOrNull(i)?.takeIf { it.isFinite() }
+                if (sa != null) {
+                    if (previousSa != null && previousSa != 0.0 && sa == 0.0) lastSaFall = t
+                    if (sa == 0.0 && lastSaFall != null && t - lastSaFall!! < SA_SETTLE_SECONDS) {
+                        saSettleExcluded[i] = true
+                    }
+                    previousSa = sa
+                }
+                val cl = closedLoopBit?.getOrNull(i)?.takeIf { it.isFinite() }
+                if (cl != null) {
+                    // Only a true observed inactive→active transition starts the
+                    // TVLRA window — a file that begins in closed loop is trusted.
+                    if (cl == 1.0 && previousCl != null && previousCl != 1.0) clRise = t
+                    if (cl == 1.0 && clRise != null && t - clRise!! < LAMBDA_SETTLE_SECONDS) {
+                        lambdaSettleExcluded[i] = true
+                    }
+                    previousCl = cl
+                }
+            }
+        }
 
         // Stats accumulators
         val sums = Array(rpmBins.size) { DoubleArray(loadBins.size) }
         val sumSq = Array(rpmBins.size) { DoubleArray(loadBins.size) }
         val weights = Array(rpmBins.size) { DoubleArray(loadBins.size) }
         val counts = Array(rpmBins.size) { IntArray(loadBins.size) }
+        // (trim %, interpolation weight) contributions per cell for the robust estimator
+        val contributions = Array(rpmBins.size) {
+            Array(loadBins.size) { mutableListOf<Pair<Double, Double>>() }
+        }
+        val additiveSuspect = Array(rpmBins.size) { BooleanArray(loadBins.size) }
         var filtered = 0
         var transientFiltered = 0
 
         for (i in 0 until sampleCount) {
-            // Closed-loop filter: B_lr must be 1.0 (active)
+            // Closed-loop filter: bit must be 1.0 (active)
             if (settings.requireClosedLoopWhenAvailable &&
-                bLr?.getOrNull(i)?.takeIf { it.isFinite() }?.let { it != 1.0 } == true
+                closedLoopBit?.getOrNull(i)?.takeIf { it.isFinite() }?.let { it != 1.0 } == true
             ) {
+                closedLoopStat.removed++
+                filtered++
+                continue
+            }
+            // TVLRA qualifier: closed loop active for < LAMBDA_SETTLE_SECONDS
+            if (settings.requireClosedLoopWhenAvailable && lambdaSettleExcluded[i]) {
+                lambdaSettleStat.removed++
                 filtered++
                 continue
             }
@@ -164,20 +336,79 @@ object FuelTrimAnalyzer {
             if (lamsbgW?.getOrNull(i)?.takeIf { it.isFinite() }
                     ?.let { abs(it - 1.0) >= settings.maximumLambdaDeviation } == true
             ) {
+                lambdaRequestStat.removed++
                 filtered++
                 continue
             }
-            // Transient filter: compare a physical RPM/second rate. Missing or
-            // non-monotonic timestamps disable this filter for the affected row.
+            // Overrun fuel cut
+            if (bSa?.getOrNull(i)?.takeIf { it.isFinite() }?.let { it != 0.0 } == true) {
+                fuelCutStat.removed++
+                filtered++
+                continue
+            }
+            // Fuel-cut settle window after the B_sa falling edge
+            if (saSettleExcluded[i]) {
+                fuelCutSettleStat.removed++
+                filtered++
+                continue
+            }
+            // Canister purge (B_te preferred, tateout_w, then ftead_w)
+            val purgeActive = when {
+                bTe != null -> bTe.getOrNull(i)?.takeIf { it.isFinite() }?.let { it != 0.0 } == true
+                tateout != null -> tateout.getOrNull(i)?.takeIf { it.isFinite() }?.let { it > 0.0 } == true
+                ftead != null -> ftead.getOrNull(i)?.takeIf { it.isFinite() }?.let { it > FTEAD_MAX } == true
+                else -> false
+            }
+            if (purgeActive) {
+                purgeStat.removed++
+                filtered++
+                continue
+            }
+            // Full-load enrichment
+            if (bVl?.getOrNull(i)?.takeIf { it.isFinite() }?.let { it != 0.0 } == true) {
+                fullLoadStat.removed++
+                filtered++
+                continue
+            }
+            // Catalyst heating
+            if (bLamkh?.getOrNull(i)?.takeIf { it.isFinite() }?.let { it != 0.0 } == true) {
+                catHeatStat.removed++
+                filtered++
+                continue
+            }
+            // Strong transient compensation
+            val transientCompActive = when {
+                bUkg != null -> bUkg.getOrNull(i)?.takeIf { it.isFinite() }?.let { it != 0.0 } == true
+                rkukg != null -> rkukg.getOrNull(i)?.takeIf { it.isFinite() }
+                    ?.let { abs(it) > RKUKG_MAX_ABS_PCT } == true
+                else -> false
+            }
+            if (transientCompActive) {
+                transientCompStat.removed++
+                filtered++
+                continue
+            }
+            // Controller held (component protection / strategy)
+            val held = bLamsmn?.getOrNull(i)?.takeIf { it.isFinite() }?.let { it != 0.0 } == true ||
+                bLrmsbs?.getOrNull(i)?.takeIf { it.isFinite() }?.let { it != 0.0 } == true
+            if (held) {
+                controllerHeldStat.removed++
+                filtered++
+                continue
+            }
+            // Transient filter: compare a physical RPM/second rate.
             if (i > 0) {
                 val previousTime = time.getOrNull(i - 1)
                 val currentTime = time.getOrNull(i)
-                if (previousTime != null && currentTime != null &&
+                val sameFile = fileIndex == null ||
+                    fileIndex.getOrNull(i - 1) == fileIndex.getOrNull(i)
+                if (sameFile && previousTime != null && currentTime != null &&
                     previousTime.isFinite() && currentTime.isFinite() &&
                     currentTime > previousTime
                 ) {
                     val rpmPerSecond = abs(rpm[i] - rpm[i - 1]) / (currentTime - previousTime)
                     if (rpmPerSecond > settings.maximumRpmChangePerSecond) {
+                        rpmTransientStat.removed++
                         transientFiltered++
                         continue
                     }
@@ -187,16 +418,41 @@ object FuelTrimAnalyzer {
             val stftValue = stft?.getOrNull(i)?.takeIf { it.isFinite() }
             val ltftValue = ltft?.getOrNull(i)?.takeIf { it.isFinite() }
             if (stftValue == null && ltftValue == null) {
+                missingTrimStat.removed++
                 filtered++
                 continue
             }
 
+            // ── Bug #6: additive-then-multiplicative product ──
+            val rowLtftFromLongft = ltftFromLongftFlags?.getOrNull(i)
+                ?.let { it.isFinite() && it != 0.0 } ?: ltftIsLongftGlobal
+            val rkaValue = rka?.getOrNull(i)?.takeIf { it.isFinite() }
+            val rkValue = rk?.getOrNull(i)?.takeIf { it.isFinite() }
+            // longft1_w already contains rka (FR %LRA2SV) — never double count.
+            // rka == 0 gives a term of exactly 1 whatever rk is.
+            val rkaTerm = if (rkaValue != null && rkaValue != 0.0 && !rowLtftFromLongft &&
+                rkValue != null && rkValue >= RKA_MIN_RK
+            ) {
+                (rkValue + rkaValue) / rkValue
+            } else {
+                1.0
+            }
+            // fra_w-sourced LTFT whose additive share is unknown: rka not logged
+            // in this row's source file (DS1 samples channels sparsely — a row
+            // without a value in a logged channel is NOT "not logged"), or a
+            // nonzero rka that cannot be normalised (rk missing/too small).
+            val rowRkaLogged = rkaLoggedFlags?.getOrNull(i)
+                ?.let { it.isFinite() && it != 0.0 } ?: (rka != null)
+            val rowAdditiveSuspect = !rowLtftFromLongft && ltftValue != null &&
+                (!rowRkaLogged ||
+                    (rkaValue != null && rkaValue != 0.0 &&
+                        (rkValue == null || rkValue < RKA_MIN_RK)))
+
+            val factor = rkaTerm * (stftValue ?: 1.0) * (ltftValue ?: 1.0)
+            val trimPct = (factor - 1.0) * 100.0
+
             val rpmWeights = interpolatedBinWeights(rpm[i], rpmBins)
             val loadWeights = interpolatedBinWeights(load[i], loadBins)
-
-            val stftPct = stftValue?.let { (it - 1.0) * 100.0 } ?: 0.0
-            val ltftPct = ltftValue?.let { (it - 1.0) * 100.0 } ?: 0.0
-            val trimPct = stftPct + ltftPct
 
             for ((rpmIdx, rpmW) in rpmWeights) {
                 for ((loadIdx, loadW) in loadWeights) {
@@ -205,6 +461,8 @@ object FuelTrimAnalyzer {
                     sumSq[rpmIdx][loadIdx] += trimPct * trimPct * w
                     weights[rpmIdx][loadIdx] += w
                     counts[rpmIdx][loadIdx]++
+                    contributions[rpmIdx][loadIdx].add(trimPct to w)
+                    if (rowAdditiveSuspect) additiveSuspect[rpmIdx][loadIdx] = true
                 }
             }
         }
@@ -212,6 +470,7 @@ object FuelTrimAnalyzer {
         // Build per-cell diagnostics
         var binsWithData = 0
         var binsRejected = 0
+        var suspectCells = 0
         val corrections = Array(rpmBins.size) { DoubleArray(loadBins.size) }
 
         val diagnostics = Array(rpmBins.size) { r ->
@@ -226,26 +485,34 @@ object FuelTrimAnalyzer {
                     )
                 }
 
-                val mean = sums[r][l] / weight
-                val variance = (sumSq[r][l] / weight) - (mean * mean)
+                // Raw weighted σ — display/diagnostic only (no longer a reject rule)
+                val rawMean = sums[r][l] / weight
+                val variance = (sumSq[r][l] / weight) - (rawMean * rawMean)
                 val stdDev = sqrt(max(0.0, variance))
+
+                // Bug #6: robust estimate — weighted median + Huber-style weights
+                val cell = contributions[r][l]
+                val median = weightedMedian(cell, weight)
+                val delta = settings.outlierTolerancePercent
+                var effectiveWeight = 0.0
+                var robustSum = 0.0
+                var downweighted = 0
+                for ((x, w) in cell) {
+                    val deviation = abs(x - median)
+                    val robust = if (deviation <= 1e-12) 1.0 else min(1.0, delta / deviation)
+                    if (robust < 1.0 - 1e-12) downweighted++
+                    effectiveWeight += w * robust
+                    robustSum += w * robust * x
+                }
+                val mean = if (effectiveWeight > 0.0) robustSum / effectiveWeight else 0.0
 
                 val rejected: Boolean
                 val reason: String?
-
                 when {
-                    weight + 1e-9 < settings.minimumSamples.toDouble() -> {
+                    effectiveWeight + 1e-9 < settings.minimumSamples.toDouble() -> {
                         rejected = true
                         reason = "insufficient effective samples (" +
-                            "%.2f < %d)".format(weight, settings.minimumSamples)
-                        binsRejected++
-                    }
-                    stdDev > settings.standardDeviationLimitPercent -> {
-                        rejected = true
-                        reason = "std_dev %.1f%% > %.1f%%".format(
-                            stdDev,
-                            settings.standardDeviationLimitPercent
-                        )
+                            "%.2f < %d)".format(effectiveWeight, settings.minimumSamples)
                         binsRejected++
                     }
                     abs(mean) <= settings.trimThresholdPercent -> {
@@ -261,6 +528,10 @@ object FuelTrimAnalyzer {
                 val correction = if (!rejected && abs(mean) > settings.trimThresholdPercent) mean else 0.0
                 corrections[r][l] = correction
 
+                val suspect = additiveSuspect[r][l] &&
+                    rpmBins[r] <= ORA_MAX_RPM && loadBins[l] <= ORA_MAX_LOAD_PCT
+                if (suspect) suspectCells++
+
                 if (correction != 0.0) {
                     warnings.add(
                         (
@@ -273,7 +544,7 @@ object FuelTrimAnalyzer {
                                 settings.trimThresholdPercent,
                                 stdDev,
                                 n,
-                                weight
+                                effectiveWeight
                             )
                     )
                 }
@@ -282,7 +553,9 @@ object FuelTrimAnalyzer {
                     rpmBins[r], loadBins[l], n, mean, stdDev, correction,
                     rejected,
                     reason,
-                    effectiveSampleWeight = weight
+                    effectiveSampleWeight = effectiveWeight,
+                    outlierDownweightedCount = downweighted,
+                    additiveAdaptationSuspect = suspect
                 )
             }
         }
@@ -293,15 +566,22 @@ object FuelTrimAnalyzer {
                     "(rate > ${settings.maximumRpmChangePerSecond.toInt()} RPM/s)"
             )
         }
+        if (suspectCells > 0) {
+            warnings.add(
+                "⚠ $suspectCells idle/low-load cell(s): additive adaptation (rka_w) not " +
+                    "logged — idle correction suspect (ORA range ≤ ${ORA_MAX_RPM.toInt()} RPM, " +
+                    "≤ ${ORA_MAX_LOAD_PCT.toInt()}% load)"
+            )
+        }
 
         // ── Bank imbalance detection ────────────────────────────────────
-        detectBankImbalance(logData, sampleCount, rpm, bLr, lamsbgW, settings, warnings)
+        detectBankImbalance(logData, sampleCount, rpm, closedLoopBit, lamsbgW, settings, warnings)
 
         // Summary warning at position 0
         warnings.add(0,
             (
-                "Processed %,d samples (%,d filtered: closed-loop/lambda/missing trim, %,d transient) | " +
-                    "%d bins with data, %d rejected | threshold ±%.1f%%, min n=%d, max σ=%.1f%%"
+                "Processed %,d samples (%,d filtered: contamination/closed-loop/lambda/missing trim, %,d transient) | " +
+                    "%d bins with data, %d rejected | threshold ±%.1f%%, min n=%d, outlier tol ±%.1f%%"
                 ).format(
                     sampleCount,
                     filtered,
@@ -310,9 +590,16 @@ object FuelTrimAnalyzer {
                     binsRejected,
                     settings.trimThresholdPercent,
                     settings.minimumSamples,
-                    settings.standardDeviationLimitPercent
+                    settings.outlierTolerancePercent
                 )
         )
+
+        val filterStats = listOf(
+            closedLoopStat, lambdaSettleStat, lambdaRequestStat,
+            fuelCutStat, fuelCutSettleStat, purgeStat, fullLoadStat,
+            catHeatStat, transientCompStat, controllerHeldStat,
+            rpmTransientStat, missingTrimStat
+        ).map { it.toStat() }
 
         return FuelTrimDiagnosticResult(
             corrections = corrections,
@@ -323,11 +610,107 @@ object FuelTrimAnalyzer {
             samplesFilteredOut = filtered,
             binsWithData = binsWithData,
             binsRejected = binsRejected,
-            warnings = warnings
+            warnings = warnings,
+            filterStats = filterStats,
+            missingChannels = missingChannels(logData)
         )
     }
 
+    /**
+     * DS1 variable names of the recommended filter/adaptation channels absent
+     * from [logData] (bug #6). For channel groups the primary DS1 name is
+     * reported.
+     */
+    fun missingChannels(
+        logData: Map<Med17LogFileContract.Header, List<Double>>
+    ): List<String> {
+        fun present(vararg headers: H): Boolean =
+            headers.any { h -> logData[h]?.any { it.isFinite() } == true }
+
+        val missing = mutableListOf<String>()
+        if (!present(H.LAMBDA_CONTROL_ACTIVE_HEADER, H.LAMBDA_CONTROL_CONTINUOUS_HEADER)) {
+            missing += Med17LogFileContract.LAMBDA_CONTROL_ACTIVE_LABEL
+        }
+        if (!present(H.FUEL_CUT_HEADER)) missing += Med17LogFileContract.FUEL_CUT_LABEL
+        if (!present(H.PURGE_ACTIVE_HEADER, H.PURGE_RATE_HEADER, H.PURGE_FUEL_SHARE_HEADER)) {
+            missing += Med17LogFileContract.PURGE_ACTIVE_LABEL
+        }
+        if (!present(H.FULL_LOAD_ENRICHMENT_HEADER)) {
+            missing += Med17LogFileContract.FULL_LOAD_ENRICHMENT_LABEL
+        }
+        if (!present(H.CATALYST_HEATING_HEADER)) {
+            missing += Med17LogFileContract.CATALYST_HEATING_LABEL
+        }
+        if (!present(H.TRANSIENT_COMP_ACTIVE_HEADER, H.TRANSIENT_COMP_MASS_HEADER)) {
+            missing += Med17LogFileContract.TRANSIENT_COMP_ACTIVE_LABEL
+        }
+        if (!present(H.CONTROLLER_HELD_MIN_HEADER, H.CONTROLLER_HELD_STRATEGY_HEADER)) {
+            missing += Med17LogFileContract.CONTROLLER_HELD_MIN_LABEL
+        }
+        if (!present(H.ADDITIVE_ADAPTATION_HEADER)) {
+            missing += Med17LogFileContract.ADDITIVE_ADAPTATION_LABEL
+        }
+        return missing
+    }
+
+    /**
+     * Weighted median of (value, weight) contributions: the smallest value at
+     * which the cumulative weight reaches half the total; the midpoint of the
+     * adjacent values on an exact tie.
+     */
+    internal fun weightedMedian(
+        contributions: List<Pair<Double, Double>>,
+        totalWeight: Double
+    ): Double {
+        if (contributions.isEmpty()) return 0.0
+        if (contributions.size == 1) return contributions[0].first
+        val sorted = contributions.sortedBy { it.first }
+        val half = totalWeight / 2.0
+        var cumulative = 0.0
+        for (k in sorted.indices) {
+            cumulative += sorted[k].second
+            if (cumulative >= half - 1e-12) {
+                return if (abs(cumulative - half) <= 1e-12 && k + 1 < sorted.size) {
+                    (sorted[k].first + sorted[k + 1].first) / 2.0
+                } else {
+                    sorted[k].first
+                }
+            }
+        }
+        return sorted.last().first
+    }
+
     // ── map-switch detection ────────────────────────────────────────
+
+    /** Result of detecting the active DS1 map switch from a log (bug #6). */
+    data class MapSwitchDetection(
+        /** The most frequent logged switch index. */
+        val index: Int,
+        /** Every distinct finite index seen — more than one means the switch changed mid-log. */
+        val distinctIndices: Set<Int>
+    )
+
+    /**
+     * Detect the active map switch from the log's `mapswitch` channel (bug #6):
+     * the most frequent finite value. Returns null when the channel is absent
+     * or carries no finite value.
+     */
+    fun detectActiveMapSwitch(
+        logData: Map<Med17LogFileContract.Header, List<Double>>
+    ): Int? = detectActiveMapSwitchDetailed(logData)?.index
+
+    fun detectActiveMapSwitchDetailed(
+        logData: Map<Med17LogFileContract.Header, List<Double>>
+    ): MapSwitchDetection? {
+        val values = logData[H.MAP_SWITCH_HEADER]
+            ?.filter { it.isFinite() }
+            ?.map { Math.round(it).toInt() }
+            ?.takeIf { it.isNotEmpty() }
+            ?: return null
+        val histogram = values.groupingBy { it }.eachCount()
+        val mode = histogram.maxByOrNull { it.value }!!.key
+        return MapSwitchDetection(mode, histogram.keys.toSet())
+    }
 
     /**
      * Returns `true` when [tableDescription] contains markers that identify
@@ -438,9 +821,42 @@ object FuelTrimAnalyzer {
 
     // ── helpers ──────────────────────────────────────────────────────
 
+    // Channels copied verbatim per row by mergeAlignedLogs (bug #6: all
+    // contamination/adaptation channels must survive the merge or they never
+    // reach the analyzer).
+    private val MERGE_CARRIED_CHANNELS = listOf(
+        H.LAMBDA_CONTROL_ACTIVE_HEADER,
+        H.REQUESTED_LAMBDA_HEADER,
+        H.STFT_BANK1_HEADER,
+        H.STFT_BANK2_HEADER,
+        H.FUEL_MASS_REL_HEADER,
+        H.ADDITIVE_ADAPTATION_HEADER,
+        H.MAP_SWITCH_HEADER,
+        H.LAMBDA_CONTROL_CONTINUOUS_HEADER,
+        H.FUEL_CUT_HEADER,
+        H.PURGE_ACTIVE_HEADER,
+        H.PURGE_RATE_HEADER,
+        H.PURGE_FUEL_SHARE_HEADER,
+        H.FULL_LOAD_ENRICHMENT_HEADER,
+        H.CATALYST_HEATING_HEADER,
+        H.TRANSIENT_COMP_ACTIVE_HEADER,
+        H.TRANSIENT_COMP_MASS_HEADER,
+        H.CONTROLLER_HELD_MIN_HEADER,
+        H.CONTROLLER_HELD_STRATEGY_HEADER
+    )
+
     /**
      * Merge separately parsed fuel-trim files without losing row identity when
      * optional channels differ between files.
+     *
+     * Bug #6 additions:
+     * - every contamination/adaptation channel is carried (NaN-padded when a
+     *   source file lacks it);
+     * - [H.SOURCE_FILE_INDEX_HEADER] records which file each row came from so
+     *   time-window filters never bleed across the file boundary;
+     * - [H.LTFT_FROM_LONGFT_HEADER] records per row whether the file's LTFT
+     *   was the longft1_w fallback (longft1_w already contains rka_w — the
+     *   analyzer must never apply an rka term on top of it).
      */
     fun mergeAlignedLogs(
         logs: List<Map<Med17LogFileContract.Header, List<Double>>>
@@ -450,14 +866,14 @@ object FuelTrimAnalyzer {
             H.RPM_COLUMN_HEADER to mutableListOf(),
             H.ENGINE_LOAD_HEADER to mutableListOf(),
             H.STFT_MIXED_COLUMN_HEADER to mutableListOf(),
-            H.LTFT_COLUMN_HEADER to mutableListOf(),
-            H.LAMBDA_CONTROL_ACTIVE_HEADER to mutableListOf(),
-            H.REQUESTED_LAMBDA_HEADER to mutableListOf(),
-            H.STFT_BANK1_HEADER to mutableListOf(),
-            H.STFT_BANK2_HEADER to mutableListOf()
+            H.LTFT_COLUMN_HEADER to mutableListOf()
         )
+        for (header in MERGE_CARRIED_CHANNELS) output[header] = mutableListOf()
+        output[H.SOURCE_FILE_INDEX_HEADER] = mutableListOf()
+        output[H.LTFT_FROM_LONGFT_HEADER] = mutableListOf()
+        output[H.RKA_LOGGED_HEADER] = mutableListOf()
 
-        for (log in logs) {
+        for ((fileIndex, log) in logs.withIndex()) {
             val rpm = log[H.RPM_COLUMN_HEADER].orEmpty()
             val load = log[H.ENGINE_LOAD_HEADER].orEmpty()
             val rowCount = minOf(rpm.size, load.size)
@@ -466,10 +882,10 @@ object FuelTrimAnalyzer {
             val time = log[H.TIME_STAMP_COLUMN_HEADER].orEmpty()
             val stft = resolveSignal(log, H.STFT_MIXED_COLUMN_HEADER, H.STFT_COLUMN_HEADER)
             val ltft = resolveSignal(log, H.LTFT_COLUMN_HEADER, H.LONG_TERM_FT_HEADER)
-            val closedLoop = log[H.LAMBDA_CONTROL_ACTIVE_HEADER].orEmpty()
-            val requestedLambda = log[H.REQUESTED_LAMBDA_HEADER].orEmpty()
-            val bank1 = log[H.STFT_BANK1_HEADER].orEmpty()
-            val bank2 = log[H.STFT_BANK2_HEADER].orEmpty()
+            val ltftFromLongft = ltft != null && ltft === log[H.LONG_TERM_FT_HEADER] &&
+                log[H.LTFT_COLUMN_HEADER].isNullOrEmpty()
+            val rkaLogged =
+                log[H.ADDITIVE_ADAPTATION_HEADER]?.any { it.isFinite() } == true
 
             for (index in 0 until rowCount) {
                 output.getValue(H.TIME_STAMP_COLUMN_HEADER)
@@ -480,14 +896,14 @@ object FuelTrimAnalyzer {
                     .add(stft?.getOrNull(index) ?: Double.NaN)
                 output.getValue(H.LTFT_COLUMN_HEADER)
                     .add(ltft?.getOrNull(index) ?: Double.NaN)
-                output.getValue(H.LAMBDA_CONTROL_ACTIVE_HEADER)
-                    .add(closedLoop.getOrNull(index) ?: Double.NaN)
-                output.getValue(H.REQUESTED_LAMBDA_HEADER)
-                    .add(requestedLambda.getOrNull(index) ?: Double.NaN)
-                output.getValue(H.STFT_BANK1_HEADER)
-                    .add(bank1.getOrNull(index) ?: Double.NaN)
-                output.getValue(H.STFT_BANK2_HEADER)
-                    .add(bank2.getOrNull(index) ?: Double.NaN)
+                for (header in MERGE_CARRIED_CHANNELS) {
+                    output.getValue(header)
+                        .add(log[header]?.getOrNull(index) ?: Double.NaN)
+                }
+                output.getValue(H.SOURCE_FILE_INDEX_HEADER).add(fileIndex.toDouble())
+                output.getValue(H.LTFT_FROM_LONGFT_HEADER)
+                    .add(if (ltftFromLongft) 1.0 else 0.0)
+                output.getValue(H.RKA_LOGGED_HEADER).add(if (rkaLogged) 1.0 else 0.0)
             }
         }
         return output
