@@ -17,3 +17,6 @@ example/*.rar
 example/C22mb31g.*
 
 .kotlin/
+
+# Skeleton Crew workflow runtime files
+.crew/
