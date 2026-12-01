@@ -13,28 +13,22 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
-import data.parser.xdf.TableDefinition
-import data.parser.xdf.XdfParser
-import data.preferences.bin.BinFilePreferences
 import data.preferences.fueltrim.FuelTrimPreferences
 import data.preferences.platform.EcuPlatformPreference
-import data.preferences.xdf.XdfFilePreferences
 import data.profile.ConfigurationProfile
 import data.profile.ProfileManager
 import domain.math.map.Map3d
 import domain.model.fueltrim.FuelTrimBulkApply
 import domain.model.fueltrim.FuelTrimSettings
 import domain.model.fueltrim.RkwTableWithData
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Tag
+import replay.ReplayHarness
+import replay.ReplaySession
 import java.io.File
-import java.io.FileInputStream
 import java.security.MessageDigest
 import java.text.DecimalFormat
 import kotlin.math.abs
@@ -50,9 +44,12 @@ import support.RequiresPrivateTestData
 /**
  * Bug #6 real-wiring end-to-end tests for the Fuel Trim screen.
  *
- * The app's real path: XdfFilePreferences/BinFilePreferences + XdfParser.init()
- * + BinParser.init() (no setMapListForTesting / setTableDefinitionsForTesting),
- * the bundled MED17 profile, real 404E XDF + BIN and Balazs's real DS1 logs.
+ * The app's real path, through #125's [ReplayHarness]: the harness starts
+ * XdfParser.init() + BinParser.init() once per JVM (as Main.kt does) and opens a
+ * session by setting XdfFilePreferences/BinFilePreferences on private temp
+ * copies, waiting until the app's own background parse shows what is on disk
+ * (no setMapListForTesting / setTableDefinitionsForTesting). On top of it: the
+ * bundled MED17 profile, real 404E XDF + BIN and Balazs's real DS1 logs.
  * Logs enter through the production `preloadedLogFiles` parameter because the
  * AWT FileDialog cannot be driven headlessly.
  *
@@ -61,13 +58,14 @@ import support.RequiresPrivateTestData
  * (--fuel-rpm-axis/--fuel-load-axis) — never from running MxT's own Kotlin.
  * Stock/tuned BIN cell values are input data read from the BIN itself.
  *
- * Self-cleaning (pre-guardrails containment): GlobalTestStateSnapshot capture/
- * restore (preferences included) and BinParser.stopCollectorsForTesting() in a
- * teardown that also runs on failure. Residual limitation: XdfParser.init()'s
- * collector has no stop API; restoring the snapshot points it back at the
- * previous XDF so it goes dormant. JVM-level containment arrives with the test
- * guardrails task's `replayTest` Gradle task, which excludes @Tag("replay")
- * from `./gradlew test`.
+ * Containment: @Tag("replay") runs these in #125's `replayTest` JVM, never in
+ * `./gradlew test`. The background parsers stay live for that JVM, shared with
+ * the other replay tests, so teardown never stops them (stopping BinParser's
+ * collectors would leave every later replay session with a stale map list); it
+ * deletes the session's temp copies and restores GlobalTestStateSnapshot
+ * (profile, fuel-trim settings, preferences) in a teardown that also runs on
+ * failure. Own decodes go through [ReplaySession.decodeFromDisk], under the
+ * app's parse lock, so they never overlap the app's background re-parse.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
@@ -109,9 +107,9 @@ class FuelTrimScreenReplayE2ETest {
     }
 
     private lateinit var globalState: GlobalTestStateSnapshot
+    private lateinit var session: ReplaySession
     private lateinit var tempBin: File
     private lateinit var stockBin: File
-    private lateinit var tableDefs: List<TableDefinition>
     private lateinit var rkwTables: List<RkwTableWithData>
 
     @BeforeTest
@@ -121,28 +119,24 @@ class FuelTrimScreenReplayE2ETest {
 
     @AfterTest
     fun tearDown() {
-        BinParser.stopCollectorsForTesting()
-        globalState.restore()
-        if (::tempBin.isInitialized) tempBin.delete()
+        try {
+            if (::session.isInitialized) session.close()
+        } finally {
+            globalState.restore()
+        }
     }
 
-    /** Wire the app exactly like Main.kt, against a temp copy of [binSource]. */
+    /**
+     * Wire the app exactly like Main.kt, against a temp copy of [binSource]:
+     * the replay harness sets the file preferences and waits until the app's
+     * own background parse shows every 404E table with what is on disk.
+     */
     private fun wireApp(binSource: File) {
         EcuPlatformPreference.platform = EcuPlatform.MED17
         stockBin = binSource
-        tempBin = File.createTempFile("mxt-bug6-e2e-", ".bin")
-        binSource.copyTo(tempBin, overwrite = true)
-
-        XdfFilePreferences.setFile(PrivateTestData.file("example/med17/404E/404E_normal.xdf"))
-        BinFilePreferences.setFile(tempBin)
-        XdfParser.init()
-        BinParser.init()
-        runBlocking {
-            withTimeout(120_000) {
-                tableDefs = XdfParser.tableDefinitions.first { it.isNotEmpty() }
-                BinParser.mapList.first { it.isNotEmpty() }
-            }
-        }
+        session = ReplayHarness.open(PrivateTestData.file("example/med17/404E/404E_normal.xdf"), binSource)
+        assertTrue(session.xdfLoaded, "the app must load the 404E XDF")
+        tempBin = session.binFile
         rkwTables = FuelTrimBulkApply.enumerateRkwTables(BinParser.mapList.value)
         assertTrue(rkwTables.size > 1, "404E must expose multiple rk_w tables")
 
@@ -157,6 +151,17 @@ class FuelTrimScreenReplayE2ETest {
     }
 
     private fun logFile(name: String): File = PrivateTestData.resource("logs/$name")
+
+    /**
+     * Decodes every rk_w table from the bytes on disk with the app's own parser,
+     * under the app's parse lock. All shown tables are decoded together (a table
+     * can borrow an axis from another), then the rk_w tables are picked out.
+     */
+    private fun decodeRkwTablesFromDisk(): Map<String, Map3d> {
+        val defs = BinParser.mapList.value.map { it.first }
+        val decoded = defs.zip(session.decodeFromDisk(defs)).associate { (def, map) -> def.tableName to map }
+        return rkwTables.associate { it.metadata.tableName to decoded.getValue(it.metadata.tableName) }
+    }
 
     private fun nearestIndex(value: Double, bins: DoubleArray): Int {
         var best = 0
@@ -178,12 +183,10 @@ class FuelTrimScreenReplayE2ETest {
         appliedTables: List<RkwTableWithData>,
         untouchedTables: List<RkwTableWithData>
     ) {
-        val defs = rkwTables.map { it.tableDefinition }
-        val after = BinParser.parseToList(FileInputStream(tempBin), defs)
-            .associateBy { it.first.tableName }
+        val after = decodeRkwTablesFromDisk()
 
         for (table in appliedTables) {
-            val readBack = after.getValue(table.metadata.tableName).second
+            val readBack = after.getValue(table.metadata.tableName)
             for (r in table.map.zAxis.indices) {
                 val rpm = table.map.yAxis.getOrNull(r) ?: continue
                 for (c in table.map.zAxis[r].indices) {
@@ -198,7 +201,7 @@ class FuelTrimScreenReplayE2ETest {
             }
         }
         for (table in untouchedTables) {
-            val readBack = after.getValue(table.metadata.tableName).second
+            val readBack = after.getValue(table.metadata.tableName)
             for (r in table.map.zAxis.indices) {
                 for (c in table.map.zAxis[r].indices) {
                     assertEquals(
@@ -348,12 +351,10 @@ class FuelTrimScreenReplayE2ETest {
 
         // On disk: exactly the mapSwitchIndex == 2 tables changed; every other
         // rk_w table byte-identical (delta 0.0 on re-decoded values).
-        val defs = rkwTables.map { it.tableDefinition }
-        val after = BinParser.parseToList(FileInputStream(tempBin), defs)
-            .associateBy { it.first.tableName }
+        val after = decodeRkwTablesFromDisk()
         var changedSwitch2 = 0
         for (table in rkwTables) {
-            val readBack = after.getValue(table.metadata.tableName).second
+            val readBack = after.getValue(table.metadata.tableName)
             var changed = false
             for (r in table.map.zAxis.indices) for (c in table.map.zAxis[r].indices) {
                 if (abs(table.map.zAxis[r][c] - readBack.zAxis[r][c]) > 1e-12) changed = true
