@@ -50,6 +50,7 @@ private fun findMap(
 
 @Composable
 fun KfzwopScreen() {
+    val isMed17 = EcuPlatformPreference.platform == EcuPlatform.MED17
     val mapList by BinParser.mapList.collectAsState()
     val tableDefinitions by XdfParser.tableDefinitions.collectAsState()
 
@@ -219,13 +220,18 @@ fun KfzwopScreen() {
             syncYAxis = kfmiopSyncYAxis,
             onApplySyncYAxis = { syncAxis -> editedYAxis = arrayOf(syncAxis) },
             syncXAxis = kfmiopSyncXAxis,
-            // Bug #15: a direct copy is only valid when breakpoint counts match
-            // (ME7 shared storage). On MED17, KFZWOP sits on the 12-point
-            // SRLOPUW axis ~18 maps share — stretching it broke those maps, so
-            // a size mismatch now shows KFMIOP's axis as a read-only reference.
+            // Bug #15: on MED17, KFZWOP sits on the 12-point SRLOPUW axis ~18
+            // maps share — stretching it to KFMIOP's 14-point max broke those
+            // maps, so a size mismatch shows KFMIOP's axis as a read-only
+            // reference there. Same-size axes are copied directly (ME7 551M
+            // shared storage); other platforms keep the stretch unchanged.
+            stretchLoadAxis = !isMed17,
             onApplySyncXAxis = { syncAxis ->
-                if (syncAxis.size == (inputKfzwop?.xAxis?.size ?: syncAxis.size)) {
+                val native = inputKfzwop?.xAxis
+                if (native == null || syncAxis.size == native.size) {
                     editedXAxis = arrayOf(syncAxis.copyOf())
+                } else if (!isMed17) {
+                    editedXAxis = arrayOf(domain.math.RescaleAxis.rescaleAxis(native, syncAxis.last()))
                 }
             }
         )
@@ -265,7 +271,8 @@ private fun ConfigurationCard(
     syncYAxis: Array<Double>? = null,
     onApplySyncYAxis: (Array<Double>) -> Unit = {},
     syncXAxis: Array<Double>? = null,
-    onApplySyncXAxis: (Array<Double>) -> Unit = {}
+    onApplySyncXAxis: (Array<Double>) -> Unit = {},
+    stretchLoadAxis: Boolean = false
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -386,7 +393,8 @@ private fun ConfigurationCard(
                 syncAxis = syncXAxis,
                 editedAxis = editedXAxis,
                 onApply = onApplySyncXAxis,
-                testTagPrefix = "kfzwop-sync-x"
+                testTagPrefix = "kfzwop-sync-x",
+                stretchWhenSizesDiffer = stretchLoadAxis
             )
         }
     }

@@ -759,14 +759,18 @@ private fun KfzwSingleMapScreen(
                 syncYAxis = kfmiopSyncYAxis,
                 onApplySyncYAxis = { syncAxis -> editedYAxis = arrayOf(syncAxis) },
                 syncXAxis = kfmiopSyncXAxis,
-                // Bug #15: apply KFMIOP's load axis only when the breakpoint
-                // counts match (direct copy — correct on ME7 where the storage
-                // is shared). Stretching KFZW's native axis to KFMIOP's max
-                // rewrote an axis dozens of other maps read on MED17; a size
-                // mismatch now shows the KFMIOP axis as a read-only reference.
+                // Bug #15: on MED17 apply KFMIOP's load axis only when the
+                // breakpoint counts match. Stretching KFZW's native axis to
+                // KFMIOP's max rewrote an axis dozens of other maps read; a
+                // size mismatch shows the KFMIOP axis as a read-only reference
+                // there. Other platforms keep the stretch (ME7 unchanged).
+                stretchLoadAxis = !isMed17,
                 onApplySyncXAxis = { syncAxis ->
-                    if (syncAxis.size == (inputKfzw?.xAxis?.size ?: syncAxis.size)) {
+                    val native = inputKfzw?.xAxis
+                    if (native == null || syncAxis.size == native.size) {
                         editedXAxis = arrayOf(syncAxis.copyOf())
+                    } else if (!isMed17) {
+                        editedXAxis = arrayOf(RescaleAxis.rescaleAxis(native, syncAxis.last()))
                     }
                 }
             )
@@ -946,7 +950,8 @@ private fun ConfigurationCard(
     syncYAxis: Array<Double>? = null,
     onApplySyncYAxis: (Array<Double>) -> Unit = {},
     syncXAxis: Array<Double>? = null,
-    onApplySyncXAxis: (Array<Double>) -> Unit = {}
+    onApplySyncXAxis: (Array<Double>) -> Unit = {},
+    stretchLoadAxis: Boolean = false
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -1072,13 +1077,15 @@ private fun ConfigurationCard(
             // Sync banner from KFMIOP — Load axis. On MED17 the counts differ
             // (KFMIOP 14 vs KFZW 16) and KFZW's axis is shared by dozens of
             // other maps, so the banner is reference-only there (bug #15).
+            // Other platforms keep the stretch (ME7 551M: KFMIOP 11 vs KFZW 12).
             AxisSyncBanner(
                 label = "KFMIOP load axis was recalculated.",
                 mapLabel = "KFZW",
                 syncAxis = syncXAxis,
                 editedAxis = editedXAxis,
                 onApply = onApplySyncXAxis,
-                testTagPrefix = "kfzw-sync-x"
+                testTagPrefix = "kfzw-sync-x",
+                stretchWhenSizesDiffer = stretchLoadAxis
             )
         }
     }
@@ -1087,8 +1094,11 @@ private fun ConfigurationCard(
 /**
  * Banner shown when KFMIOP emitted an axis edit. When the breakpoint counts
  * match the consumer's native axis, Apply copies it directly (ME7 shared
- * storage keeps working). When they differ, the KFMIOP axis is shown as a
- * read-only reference instead of stretching the native axis (bug #15).
+ * storage keeps working). When they differ, Apply is offered only where the
+ * caller can stretch the native axis instead ([stretchWhenSizesDiffer]: the
+ * load axis off MED17, unchanged from before bug #15); otherwise the KFMIOP
+ * axis is shown as a read-only reference (MED17 load axis, and any RPM
+ * mismatch, which the writer always refused).
  */
 @Composable
 internal fun AxisSyncBanner(
@@ -1097,14 +1107,15 @@ internal fun AxisSyncBanner(
     syncAxis: Array<Double>?,
     editedAxis: Array<Array<Double>>,
     onApply: (Array<Double>) -> Unit,
-    testTagPrefix: String
+    testTagPrefix: String,
+    stretchWhenSizesDiffer: Boolean = false
 ) {
     if (syncAxis == null || syncAxis.isEmpty() ||
         editedAxis.isEmpty() || editedAxis[0].isEmpty() ||
         syncAxis.contentEquals(editedAxis[0])
     ) return
 
-    val applicable = syncAxis.size == editedAxis[0].size
+    val applicable = stretchWhenSizesDiffer || syncAxis.size == editedAxis[0].size
     Spacer(modifier = Modifier.height(8.dp))
     Surface(
         color = MaterialTheme.colorScheme.tertiaryContainer,
