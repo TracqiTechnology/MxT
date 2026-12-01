@@ -1,0 +1,84 @@
+package e2e
+
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
+import java.awt.Toolkit
+import java.awt.datatransfer.StringSelection
+
+/**
+ * Compose interaction helpers for real-wiring e2e tests.
+ *
+ * Test-tag dialects used by the two table components:
+ *  - [ui.components.MapTable]: cells `"$prefix-cell-$row-$col"`, root `"$prefix-root"`
+ *  - [ui.components.MapAxis]:  cells `"${prefix}_cell_${row}_${col}"`, root `"${prefix}_root"`
+ *
+ * Pass the full cell/root tag to these helpers.
+ */
+@OptIn(ExperimentalTestApi::class)
+object ComposeInteractions {
+
+    /**
+     * Edits one cell by test tag: click to select, click to enter edit mode, replace the
+     * text, commit with Enter. Works for both MapTable and MapAxis cells.
+     */
+    fun ComposeUiTest.editCell(cellTag: String, text: String) {
+        val cell = onNodeWithTag(cellTag)
+        cell.performClick()          // select
+        waitForIdle()
+        cell.performClick()          // enter edit mode
+        waitForIdle()
+        // The editor is a BasicTextField child of the tagged cell Box.
+        val field = onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(cellTag)))
+        field.performTextReplacement(text)
+        // Enter bubbles to the table root's onPreviewKeyEvent, which commits the edit.
+        field.performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        // Some change notifications are debounced by ~100 ms.
+        mainClock.advanceTimeBy(200)
+        waitForIdle()
+    }
+
+    /**
+     * Pastes [text] into the table whose root has [rootTag]: selects the cell at [cellTag]
+     * first, puts [text] on the AWT system clipboard and sends Ctrl+V to the root node.
+     *
+     * NOTE: this depends on a real system clipboard (works locally and under `xvfb-run`),
+     * which makes it the least deterministic helper here. Prefer [editCell] for assertions;
+     * paste is provided for multi-cell setup convenience.
+     */
+    fun ComposeUiTest.pasteBlock(rootTag: String, cellTag: String, text: String) {
+        onNodeWithTag(cellTag).performClick()   // select the anchor cell
+        waitForIdle()
+        Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+        onNodeWithTag(rootTag).performKeyInput {
+            keyDown(Key.CtrlLeft)
+            pressKey(Key.V)
+            keyUp(Key.CtrlLeft)
+        }
+        waitForIdle()
+        mainClock.advanceTimeBy(200)            // paste notifications are debounced
+        waitForIdle()
+    }
+
+    /**
+     * Clicks the write button with [buttonText], asserts the confirmation dialog shows
+     * [dialogText], confirms with "Yes" and waits for the (synchronous) write to finish.
+     */
+    fun ComposeUiTest.clickWriteAndConfirm(buttonText: String, dialogText: String) {
+        onNodeWithText(buttonText).performClick()
+        waitForIdle()
+        onNodeWithText(dialogText).assertExists()
+        onNodeWithText("Yes").performClick()
+        waitForIdle()
+    }
+}

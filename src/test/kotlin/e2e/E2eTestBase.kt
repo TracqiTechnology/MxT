@@ -1,0 +1,208 @@
+package e2e
+
+import data.model.EcuPlatform
+import data.parser.a2l.A2lCalibrationParser
+import data.parser.bin.BinParser
+import data.parser.kp.KpHintParser
+import data.parser.csv.WinOlsCsvParser
+import data.parser.xdf.TableDefinition
+import data.parser.xdf.XdfParser
+import data.preferences.bin.BinFilePreferences
+import data.preferences.platform.EcuPlatformPreference
+import data.preferences.xdf.XdfFilePreferences
+import data.profile.ConfigurationProfile
+import data.profile.ProfileManager
+import domain.math.map.Map3d
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
+import org.junit.jupiter.api.Tag
+import java.io.File
+import java.io.RandomAccessFile
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.assertTrue
+import kotlin.test.fail
+
+/**
+ * Base class for real-wiring end-to-end tests (`./gradlew e2eTest`, JUnit tag "e2e").
+ *
+ * Unlike the injected-state screen test bases ([ui.screens.med17.Med17ScreenTestBase] and
+ * friends, which call `setMapListForTesting` / `setTableDefinitionsForTesting`), this base
+ * runs the app's own wiring from `Main.main()`:
+ *
+ *  - the five parser collectors are started (`XdfParser.init()`, `A2lCalibrationParser.init()`,
+ *    `BinParser.init()`, `KpHintParser.init()`, `WinOlsCsvParser.init()`);
+ *  - files are loaded by setting [XdfFilePreferences] / [BinFilePreferences], exactly as the
+ *    file pickers do, and the test waits for the real background parse to publish;
+ *  - a committed write ([data.writer.BinWriter]) emits a write event that makes
+ *    `BinParser.init()`'s collector re-parse the file from disk and publish to
+ *    [BinParser.mapList], which the screens collect — so the full
+ *    edit → write → re-parse → screen-refresh loop is observable.
+ *
+ * Isolation: the four definition parsers have no stop hook, so e2e tests run in their own
+ * Gradle task/JVM (`e2eTest`, excluded from `test`). [BinParser]'s collectors DO have a stop
+ * hook — [BinParser.stopCollectorsForTesting] — which is called in teardown; it joins any
+ * in-flight re-parse so a slow parse cannot publish into the next test's state.
+ *
+ * State: each test establishes its own state through [loadTune]. `GlobalTestStateSnapshot`
+ * is deliberately not used here — a second capture/restore in one JVM corrupts the shared
+ * ME7/MED17 log-header preference keys (see BinParserCollectorShutdownTest's comment).
+ */
+@Tag("e2e")
+abstract class E2eTestBase {
+
+    companion object {
+        val PROJECT_ROOT: File = File(System.getProperty("user.dir"))
+        const val AWAIT_TIMEOUT_MS = 60_000L
+
+        /**
+         * Timeout for waiting on the post-write re-parse inside a `runComposeUiTest` body.
+         * Kept below the compose test body's own 60 s limit so a missing re-parse fails as
+         * a ComposeTimeoutException at the wait, not as an opaque body timeout.
+         */
+        const val REPARSE_TIMEOUT_MS = 30_000L
+
+        private val profileJson = Json { ignoreUnknownKeys = true }
+
+        /** The collectors without a stop hook are started once per JVM and never stopped. */
+        private var unstoppableCollectorsStarted = false
+
+        private fun startUnstoppableCollectorsOnce() {
+            if (unstoppableCollectorsStarted) return
+            XdfParser.init()
+            A2lCalibrationParser.init()
+            KpHintParser.init()
+            WinOlsCsvParser.init()
+            unstoppableCollectorsStarted = true
+        }
+    }
+
+    /** Handle to a tune loaded through the app wiring. */
+    class LoadedTune(
+        /** Temp copy of the BIN that the app wiring points at; writes land here. */
+        val binFile: File,
+        /** Temp copy of the XDF. */
+        val xdfFile: File,
+        /** The map list published by the real parse that satisfied the load predicate. */
+        val mapList: List<Pair<TableDefinition, Map3d>>
+    ) {
+        fun findMap(title: String): Pair<TableDefinition, Map3d>? =
+            mapList.find { it.first.tableName == title }
+    }
+
+    private val tempFiles = mutableListOf<File>()
+    private var binParserRunning = false
+
+    @BeforeTest
+    fun startWiring() {
+        startUnstoppableCollectorsOnce()
+        // stopCollectorsForTesting() clears the job list, so init() is restartable:
+        // start it fresh for each test.
+        if (!binParserRunning) {
+            BinParser.init()
+            binParserRunning = true
+        }
+    }
+
+    @AfterTest
+    fun stopWiring() {
+        // Joins in-flight re-parses so nothing publishes into the next test's state.
+        BinParser.stopCollectorsForTesting()
+        binParserRunning = false
+        tempFiles.forEach { it.delete() }
+        tempFiles.clear()
+    }
+
+    /**
+     * Loads an XDF+BIN pair through the app wiring, exactly as a user would:
+     * temp copies of both files (never the committed fixtures), platform preference,
+     * [XdfFilePreferences] / [BinFilePreferences], then waits for the real parses.
+     *
+     * [xdfReady] / [mapsReady] must assert content unique to this file (a known map with a
+     * known value), never mere non-emptiness, so a stale emission from a previous test
+     * cannot satisfy them.
+     */
+    protected fun loadTune(
+        platform: EcuPlatform,
+        xdfSource: File,
+        binSource: File,
+        profileResource: String,
+        xdfReady: (List<TableDefinition>) -> Boolean,
+        mapsReady: (List<Pair<TableDefinition, Map3d>>) -> Boolean
+    ): LoadedTune {
+        assertTrue(xdfSource.exists(), "XDF fixture missing: ${xdfSource.absolutePath}")
+        assertTrue(binSource.exists(), "BIN fixture missing: ${binSource.absolutePath}")
+
+        val tempXdf = File.createTempFile("mxt-e2e-", ".xdf").also { tempFiles += it }
+        val tempBin = File.createTempFile("mxt-e2e-", ".bin").also { tempFiles += it }
+        xdfSource.copyTo(tempXdf, overwrite = true)
+        binSource.copyTo(tempBin, overwrite = true)
+
+        EcuPlatformPreference.platform = platform
+
+        XdfFilePreferences.setFile(tempXdf)
+        awaitFlow(
+            XdfParser.tableDefinitions,
+            "XdfParser.tableDefinitions for ${xdfSource.name}",
+            xdfReady
+        )
+
+        BinFilePreferences.setFile(tempBin)
+        val maps = awaitFlow(
+            BinParser.mapList,
+            "BinParser.mapList for ${binSource.name}",
+            mapsReady
+        )
+
+        // Apply the profile the same way the app's profile picker does; it resolves map
+        // preferences against the table definitions the real parse just published.
+        val stream = ProfileManager::class.java.getResourceAsStream(profileResource)
+            ?: error("Profile not found on classpath: $profileResource")
+        val profile = profileJson.decodeFromString(
+            ConfigurationProfile.serializer(), stream.bufferedReader().readText()
+        )
+        ProfileManager.applyProfile(profile)
+
+        return LoadedTune(tempBin, tempXdf, maps)
+    }
+
+    /** Waits (up to [timeoutMs]) for [flow] to emit a value satisfying [predicate]. */
+    protected fun <T> awaitFlow(
+        flow: StateFlow<T>,
+        description: String,
+        timeoutMs: Long = AWAIT_TIMEOUT_MS,
+        predicate: (T) -> Boolean
+    ): T = runBlocking {
+        withTimeoutOrNull(timeoutMs) { flow.first { predicate(it) } }
+            ?: fail("Timed out after ${timeoutMs}ms waiting for $description to satisfy its predicate")
+    }
+
+    private fun <T> awaitFlow(
+        flow: StateFlow<T>,
+        description: String,
+        predicate: (T) -> Boolean
+    ): T = awaitFlow(flow, description, AWAIT_TIMEOUT_MS, predicate)
+
+    /**
+     * Waits for the background re-parse that a committed write triggers
+     * (BinWriter.writeEvents → BinParser.init() collector → [BinParser.mapList]).
+     */
+    protected fun awaitReparse(
+        description: String,
+        predicate: (List<Pair<TableDefinition, Map3d>>) -> Boolean
+    ): List<Pair<TableDefinition, Map3d>> =
+        awaitFlow(BinParser.mapList, "post-write re-parse: $description", predicate)
+
+    /** Reads raw bytes from [file] at [address]. */
+    protected fun readBinBytes(file: File, address: Long, length: Int): ByteArray {
+        val bytes = ByteArray(length)
+        RandomAccessFile(file, "r").use { raf ->
+            raf.seek(address)
+            raf.readFully(bytes)
+        }
+        return bytes
+    }
+}

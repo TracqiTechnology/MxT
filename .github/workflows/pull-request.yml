@@ -70,16 +70,104 @@ jobs:
           name: contributed-fixture-report
           path: build/reports/tests/contributedFixtureTest/
 
+  e2e:
+    name: Real-wiring end-to-end tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d
+      - name: Run real-wiring e2e suite
+        run: xvfb-run -a ./gradlew e2eTest
+      - name: Upload e2e test report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: e2e-test-report-${{ github.run_attempt }}
+          path: |
+            build/reports/tests/e2eTest/
+            build/test-results/e2eTest/
+
+  verify-test-catches-bug:
+    name: Bug-fix tests fail without the fix
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          # The script resolves merge-base against the PR base branch.
+          fetch-depth: 0
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d
+      - name: Verify changed tests catch the reverted fix
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          # Passed through the environment, never interpolated into the script text.
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set +e
+          # Behaviour-pinning guards are declared in the PR body, one per line:
+          #   Verify-Guard: pkg.SomeTest/someMethod
+          GUARD_FLAGS=()
+          while IFS= read -r guard; do
+            [ -n "$guard" ] && GUARD_FLAGS+=(--expect-unchanged "$guard")
+          done < <(printf '%s\n' "$PR_BODY" | sed -n 's/^Verify-Guard:[[:space:]]*//p')
+
+          xvfb-run -a scripts/verify-test-catches-bug --base "origin/$BASE_REF" \
+            "${GUARD_FLAGS[@]}" | tee verify-output.txt
+          CODE=${PIPESTATUS[0]}
+          SUMMARY=$(grep '^SUMMARY ' verify-output.txt | tail -1)
+
+          get() { printf '%s\n' "$SUMMARY" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
+
+          case "$CODE" in
+            0) echo "All changed tests catch the reverted fix."; exit 0 ;;
+            1) echo "::error::A changed test is NOT CAUGHT or BROKEN — it does not prove the fix. See the log above."; exit 1 ;;
+            2)
+              if [ "$(get production_files)" = "0" ] || [ "$(get changed_tests)" = "0" ]; then
+                echo "No production change with changed tests to verify — passing."
+                exit 0
+              fi
+              if [ "$(get inconclusive)" != "0" ]; then
+                if printf '%s\n' "$PR_BODY" | grep -q '^Verify-Inconclusive:'; then
+                  echo "INCONCLUSIVE tests are explained by a Verify-Inconclusive: line in the PR body — passing."
+                  exit 0
+                fi
+                echo "::error::Tests were INCONCLUSIVE (they do not compile without the fix). Prove them with a hand-made mutant and add a 'Verify-Inconclusive: <explanation>' line to the PR body."
+                exit 1
+              fi
+              if [ "$(get guard)" != "0" ]; then
+                echo "Only GUARD tests (declared behaviour pins) — passing."
+                exit 0
+              fi
+              echo "::error::Verification was inconclusive. See the log above."
+              exit 1 ;;
+            *) echo "::error::verify-test-catches-bug failed with unexpected exit code $CODE"; exit 1 ;;
+          esac
+
   required-gate:
     name: Required PR Gate
     if: always()
-    needs: [test, contributed-fixtures]
+    needs: [test, contributed-fixtures, e2e, verify-test-catches-bug]
     runs-on: ubuntu-latest
     steps:
       - name: Require every platform suite to pass
         env:
           TEST_RESULT: ${{ needs.test.result }}
           FIXTURE_RESULT: ${{ needs.contributed-fixtures.result }}
+          E2E_RESULT: ${{ needs.e2e.result }}
+          VERIFY_RESULT: ${{ needs.verify-test-catches-bug.result }}
         run: |
           test "$TEST_RESULT" = "success"
           test "$FIXTURE_RESULT" = "success"
+          test "$E2E_RESULT" = "success"
+          # The verify job only runs on pull_request events; merge_group skips it.
+          test "$VERIFY_RESULT" = "success" || test "$VERIFY_RESULT" = "skipped"

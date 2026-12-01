@@ -81,8 +81,29 @@ tasks.withType<Test> {
 
 tasks.named<Test>("test") {
     useJUnitPlatform {
-        excludeTags("internal-fixture", "contributed-fixture")
+        excludeTags("internal-fixture", "contributed-fixture", "e2e")
     }
+}
+
+// Real-wiring end-to-end tests: production parser collectors (XdfParser.init(),
+// BinParser.init(), ...), real XDF/BIN files loaded through the file preferences,
+// Compose UI interaction, and disk + re-parse verification after a write.
+// They run in their own JVM because XdfParser and the other definition parsers
+// have no stop hook — the task boundary is the isolation mechanism.
+tasks.register<Test>("e2eTest") {
+    group = "verification"
+    description = "Real-wiring end-to-end tests: production parser collectors, real files, Compose UI"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("e2e") }
+    shouldRunAfter(tasks.named("test"))
+    // Same module opens the packaged app and the cli task use (GraalVM Truffle).
+    jvmArgs(
+        "--add-opens", "java.base/java.lang=ALL-UNNAMED",
+        "--add-opens", "java.base/java.nio=ALL-UNNAMED",
+        "--add-opens", "java.base/java.io=ALL-UNNAMED",
+        "--add-opens", "java.base/java.util=ALL-UNNAMED"
+    )
 }
 
 val internalFixtureRoot = providers.gradleProperty("mxtInternalFixtures")
