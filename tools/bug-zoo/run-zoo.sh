@@ -12,12 +12,12 @@
 #   skipped every test was skipped
 set -uo pipefail
 
-commit="$1"; test_class="$2"; out="$3"
+commit="$1"; test_class="$2"
+mkdir -p "$3"; out="$(cd "$3" && pwd)"   # absolute: we cd into the worktree below
 repo="$(git rev-parse --show-toplevel)"
 fixtures="${ZOO_FIXTURES:-$repo}"
 sha="$(git -C "$repo" rev-parse "$commit")"
 work="${RUNNER_TEMP:-/tmp}/zoo-$sha"
-mkdir -p "$out"
 
 rm -rf "$work"
 git -C "$repo" worktree add --force --detach "$work" "$sha" >/dev/null
