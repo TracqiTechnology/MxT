@@ -58,8 +58,10 @@ object XdfParser {
     private val _parseError = MutableStateFlow<String?>(null)
     val parseError: StateFlow<String?> = _parseError.asStateFlow()
 
+    private val collectorJobs = mutableListOf<Job>()
+
     fun init() {
-        scope.launch {
+        collectorJobs += scope.launch {
             XdfFilePreferences.file.collect { file ->
                 if (file.exists() && file.isFile) {
                     try {
@@ -90,6 +92,18 @@ object XdfParser {
                 }
             }
         }
+    }
+
+    /**
+     * Stops the collector started by [init] and waits for it to finish — for tests that
+     * exercise the production wiring. The parse inside the collect block is blocking, so
+     * `cancelAndJoin` waits for an in-flight parse; returning before it ends would let it
+     * publish to [tableDefinitions] after the caller restored its state and replace what
+     * the next test installed. [init] may be called again afterwards.
+     */
+    internal fun stopCollectorsForTesting() {
+        runBlocking { collectorJobs.forEach { it.cancelAndJoin() } }
+        collectorJobs.clear()
     }
 
     // ─────────────────────────────────────────────────────────────────────
