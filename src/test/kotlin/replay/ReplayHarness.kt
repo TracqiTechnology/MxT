@@ -81,6 +81,10 @@ object ReplayHarness {
         bin.copyTo(binCopy)
         val expectedNames = XdfParser.parseToList(ByteArrayInputStream(expectNamesFrom.readBytes()))
             .second.map { it.tableName }
+        val hidden = expectedNames.groupBy { it.lowercase() }.values.filter { it.size > 1 }
+        if (hidden.isNotEmpty()) {
+            println("FINDING: ${xdf.name} repeats ${hidden.size} table names (ignoring case); the app shows one of each: ${hidden.take(3)}")
+        }
         return ReplaySession(dir, xdfCopy, binCopy, expectedNames, timeoutMs).also { it.load() }
     }
 
@@ -204,8 +208,10 @@ class ReplaySession internal constructor(
             val current = shown
             if (current !== lastChecked && current.isNotEmpty()) {
                 lastChecked = current
-                val names = current.mapTo(HashSet()) { it.first.tableName }
-                val missing = expectedNames.filter { it !in names }
+                // The app keeps one table per name, ignoring case (BinParser.mergeDefinitions),
+                // so an XDF that repeats a name in another case shows it once.
+                val names = current.mapTo(HashSet()) { it.first.tableName.lowercase() }
+                val missing = expectedNames.filter { it.lowercase() !in names }
                 if (missing.isEmpty()) {
                     // Decode the same full list the app decoded: a table can borrow an axis
                     // from another table, so decoding a subset alone can differ.

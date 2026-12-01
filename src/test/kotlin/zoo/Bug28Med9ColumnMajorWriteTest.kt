@@ -20,26 +20,38 @@ class Bug28Med9ColumnMajorWriteTest {
         ReplayHarness.open(ReplayFixtures.MED9_XDF, ReplayFixtures.MED9_BIN).use { s ->
             val twoD = s.shown.filter { (_, m) -> m.zAxis.size > 1 && (m.zAxis.firstOrNull()?.size ?: 0) > 1 }
             assertTrue(twoD.isNotEmpty(), "No 2D MED9 maps loaded")
-            // The regression is about column-major maps. Row-major maps that move are
-            // reported (stdout of the test result) but are not this bug.
+            // The regression is about column-major maps landing in the wrong cells. A
+            // value that moves by one raw count is the separate rounding drift (see the
+            // open round-trip bug); it is counted and printed, not failed here.
             val corrupted = mutableListOf<String>()
+            val drifted = mutableListOf<String>()
             val otherChanges = mutableListOf<String>()
             for ((def, map) in twoD) {
                 val before = s.bytes()
                 val result = runCatching { s.write(def, Map3d(emptyArray(), emptyArray(), map.zAxis)) }
                 val after = s.bytes()
                 val changed = ReplayOracles.changedOffsets(before, after)
-                val problem = when {
-                    result.isFailure -> "write failed (${result.exceptionOrNull()?.message})"
-                    changed.isNotEmpty() -> "${changed.size} bytes changed, first at 0x${changed.first().toString(16)} " +
-                        "%02x->%02x".format(before[changed.first()], after[changed.first()])
-                    else -> null
-                } ?: continue
-                val line = "'${def.tableName}' (${def.zAxis.sizeBits}-bit, ${if (def.zAxis.isColumnMajor) "column" else "row"}-major): $problem"
-                if (def.zAxis.isColumnMajor) corrupted += line else otherChanges += line
-                s.restore(before)
+                val z = def.zAxis
+                val size = maxOf(1, z.sizeBits / 8)
+                val elements = changed.map { it - Math.floorMod(it - z.address, size) }.distinct()
+                fun raw(b: ByteArray, at: Int): Long = (0 until size).fold(0L) { acc, k ->
+                    val i = if (z.lsbFirst) at + size - 1 - k else at + k
+                    (acc shl 8) or (b[i].toLong() and 0xff)
+                }
+                val big = elements.filter { kotlin.math.abs(raw(before, it) - raw(after, it)) > 1 }
+                val label = "'${def.tableName}' (${z.sizeBits}-bit, ${if (z.isColumnMajor) "column" else "row"}-major)"
+                when {
+                    result.isFailure -> (if (z.isColumnMajor) corrupted else otherChanges) +=
+                        "$label: write failed (${result.exceptionOrNull()?.message})"
+                    big.isNotEmpty() -> (if (z.isColumnMajor) corrupted else otherChanges) +=
+                        "$label: ${big.size} cells rewritten, first at 0x${big.first().toString(16)} " +
+                            "${raw(before, big.first())}->${raw(after, big.first())}"
+                    elements.isNotEmpty() -> drifted += "$label: ${elements.size} cells off by one count"
+                }
+                if (changed.isNotEmpty()) s.restore(before)
             }
-            println("Row-major maps that also moved (${otherChanges.size}): $otherChanges")
+            println("FINDING: MED9 identity write moved ${drifted.size} maps by one raw count: ${drifted.take(5)}")
+            println("FINDING: MED9 row-major maps rewritten by an identity write (${otherChanges.size}): ${otherChanges.take(5)}")
             val columnMajor = twoD.count { it.first.zAxis.isColumnMajor }
             assertTrue(columnMajor > 0, "No column-major 2D maps in the MED9 XDF")
             assertTrue(corrupted.isEmpty(), "${corrupted.size} of $columnMajor column-major maps changed the BIN: ${corrupted.take(6)}")

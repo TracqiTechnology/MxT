@@ -36,6 +36,7 @@ done
 
 cd "$work"
 export MXT_REPLAY_STRICT=true
+gradle_args=()
 if ! ./gradlew --no-daemon -q compileTestKotlin > "$out/compile.log" 2>&1; then
   # Some historical trees carry their own test files that never compiled on their
   # own. Keep only test support code and the overlay, and try once more.
@@ -44,13 +45,18 @@ if ! ./gradlew --no-daemon -q compileTestKotlin > "$out/compile.log" 2>&1; then
     ! -path 'src/test/kotlin/support/*' ! -path 'src/test/kotlin/replay/*' \
     ! -path 'src/test/kotlin/zoo/ZooSupport.kt' ! -path "$test_file" -delete
   if ! ./gradlew --no-daemon -q compileTestKotlin >> "$out/compile.log" 2>&1; then
+    # Older still: the build had no JUnit on the test classpath at all.
+    echo "Still no compile; retrying with JUnit added by an init script" | tee -a "$out/compile.log"
+    gradle_args+=(--init-script "$repo/tools/bug-zoo/test-deps.init.gradle")
+  fi
+  if ! ./gradlew --no-daemon -q "${gradle_args[@]}" compileTestKotlin >> "$out/compile.log" 2>&1; then
     echo broken > "$out/status"
     echo "overlay did not compile at $commit" > "$out/reason"
     tail -40 "$out/compile.log"
     exit 0
   fi
 fi
-./gradlew --no-daemon test --tests "$test_class" > "$out/test.log" 2>&1
+./gradlew --no-daemon "${gradle_args[@]}" test --tests "$test_class" > "$out/test.log" 2>&1
 xml="build/test-results/test/TEST-$test_class.xml"
 if [[ ! -f "$xml" ]]; then
   echo broken > "$out/status"

@@ -122,6 +122,10 @@ jobs:
                       if e is not None:
                           msg = (e.get("message") or tag).replace("\n", " ")[:400]
                           print(f"::error title={tc.get('classname')}::{tc.get('name')}: {msg}")
+              out = r.find("system-out")
+              for line in ((out.text or "") if out is not None else "").splitlines():
+                  if line.startswith("FINDING:"):
+                      print(f"::warning title={r.get('name')}::{line[8:].strip()[:600]}")
               print(f"::notice title={r.get('name')}::tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')} time={r.get('time')}")
           PY
       - name: Upload report
