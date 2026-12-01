@@ -91,6 +91,25 @@ object BinWriter {
         writes.forEach { (tableDefinition, _) -> _writeEvents.tryEmit(tableDefinition) }
     }
 
+    /**
+     * The engineering-value interval an integer axis can represent, from the forward
+     * equation evaluated at the raw min/max. Null for float axes (unbounded enough).
+     */
+    internal fun encodableEngineeringRange(axis: AxisDefinition): Pair<Double, Double>? {
+        if (axis.isFloat) return null
+        val rawMin = if (axis.isSigned) -(1L shl (axis.sizeBits - 1)).toDouble() else 0.0
+        val rawMax = if (axis.isSigned) {
+            ((1L shl (axis.sizeBits - 1)) - 1).toDouble()
+        } else {
+            if (axis.sizeBits == 32) 4_294_967_295.0 else ((1L shl axis.sizeBits) - 1).toDouble()
+        }
+        val eq = axis.equation.trim().replace(axis.varId, "X")
+        if (eq.isBlank() || eq == "X") return rawMin to rawMax
+        val a = evaluateForwardEquation(eq, rawMin)
+        val b = evaluateForwardEquation(eq, rawMax)
+        return minOf(a, b) to maxOf(a, b)
+    }
+
     private data class PreparedRegion(
         val axis: AxisDefinition,
         val bytes: ByteArray
