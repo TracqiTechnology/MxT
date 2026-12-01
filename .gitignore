@@ -25,3 +25,4 @@ example/C22mb31g.*
 /example/med17/404*/
 /example/med17/logs/
 /src/test/resources/logs/
+__pycache__/
