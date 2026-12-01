@@ -101,4 +101,35 @@ object SweepOracles {
         val z = ownedRanges(def).firstOrNull() ?: return false
         return splitOneCountDrift(def, before, after).second.all { it in z }
     }
+
+    /**
+     * Names the axes of [def] whose breakpoints, as stored in [bin], are not in an
+     * order an ECU can interpolate on: strictly ascending or descending raw values,
+     * or ascending with a repeated breakpoint. Such an axis (constant placeholder
+     * slots, a shifted address, linked bytes that belong to something else) means the
+     * definition does not match this BIN, and the writer may refuse to edit the map.
+     * Returns an empty list when every axis the map carries is usable.
+     */
+    fun axesOutOfOrder(def: TableDefinition, map: domain.math.map.Map3d, bin: ByteArray): List<String> {
+        val result = mutableListOf<String>()
+        listOf(Triple("x", def.xAxis, map.xAxis), Triple("y", def.yAxis, map.yAxis)).forEach { (label, axis, shown) ->
+            if (axis == null || axis.address <= 0 || shown.isEmpty() || axis.indexCount < 2) return@forEach
+            val size = max(1, axis.sizeBits / 8)
+            if (axis.address + size * axis.indexCount > bin.size) return@forEach
+            val values = (0 until axis.indexCount).map { i -> storedValue(axis, bin, axis.address + i * size, size) }
+            val pairs = values.zipWithNext()
+            val usable = pairs.all { (a, b) -> b > a } || pairs.all { (a, b) -> b < a } ||
+                (pairs.all { (a, b) -> b >= a } && values.distinct().size > 1)
+            if (!usable) result += "$label ${values.take(8)}"
+        }
+        return result
+    }
+
+    private fun storedValue(axis: AxisDefinition, b: ByteArray, offset: Int, size: Int): Double {
+        val unsigned = raw(axis, b, offset, size)
+        if (axis.isFloat && size == 4) return java.lang.Float.intBitsToFloat(unsigned.toInt()).toDouble()
+        if (!axis.isSigned) return unsigned.toDouble()
+        val bits = 8 * size
+        return (if (unsigned >= (1L shl (bits - 1))) unsigned - (1L shl bits) else unsigned).toDouble()
+    }
 }

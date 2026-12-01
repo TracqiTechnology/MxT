@@ -18,13 +18,15 @@ import kotlin.test.assertTrue
  * Whole-BIN sweep: for every real XDF and BIN pair ([BinSweepPairs]) and every map
  * in the XDF, through the app's own writer and parser:
  *
- *  1. **No-change write.** Writing the map back exactly as it was read must leave
- *     the file byte-identical. A one-raw-count rounding change in the map's own
- *     cells or axis breakpoints and a refused write are reported as findings (both
- *     are known open bugs on master); any other changed byte fails.
+ *  1. **No-change write.** Writing the map back exactly as it was read must be
+ *     accepted and leave the file byte-identical. A refusal or any changed byte,
+ *     including one raw count of rounding, fails.
  *  2. **Edit, write and reopen.** Writing the map with its values rotated (every
  *     value is one the BIN already holds) must change only that map's own bytes,
  *     and reopening the file must show exactly the values that were typed.
+ *     The writer may refuse the edit only when the BIN's own axis breakpoints are
+ *     out of order ([SweepOracles.axesOutOfOrder]), which means the definition does
+ *     not match the file; those refusals are listed. Any other refusal fails.
  *
  * This runs without the app's background parsers (its own Gradle task, its own
  * JVM), so it can cover every map quickly. The real-wiring sessions in
@@ -41,10 +43,7 @@ class BinSweepTest {
         var maps = 0
         var noData = 0
         var constant = 0
-        val drifted = mutableListOf<String>()
-        val refused = mutableListOf<String>()
-        val editRefused = mutableListOf<String>()
-        val editDrift = mutableListOf<String>()
+        val mismatched = mutableListOf<String>()
         val failures = mutableListOf<String>()
     }
 
@@ -73,17 +72,11 @@ class BinSweepTest {
             "SWEEP: $pair: ${t.maps} maps in ${"%.1f".format(seconds)}s " +
                 "(${t.noData} with no data in this BIN, ${t.constant} constant maps not edited)"
         )
-        if (t.drifted.isNotEmpty()) {
-            println("FINDING: $pair: no-change writes of ${t.drifted.size} maps round one raw count off: ${t.drifted.take(5)}")
-        }
-        if (t.refused.isNotEmpty()) {
-            println("FINDING: $pair: the app refuses to write ${t.refused.size} maps back unchanged: ${t.refused.take(5)}")
-        }
-        if (t.editRefused.isNotEmpty()) {
-            println("FINDING: $pair: the app refuses ${t.editRefused.size} edits that only reorder existing values: ${t.editRefused.take(5)}")
-        }
-        if (t.editDrift.isNotEmpty()) {
-            println("FINDING: $pair: ${t.editDrift.size} edits read back one raw count off what was typed: ${t.editDrift.take(5)}")
+        if (t.mismatched.isNotEmpty()) {
+            println(
+                "SWEEP: $pair: ${t.mismatched.size} maps refuse edits because their definition does not " +
+                    "match this BIN (axis breakpoints out of order): ${t.mismatched.take(8)}"
+            )
         }
         assertTrue(
             t.failures.isEmpty(),
@@ -96,15 +89,16 @@ class BinSweepTest {
         val result = runCatching { BinWriter.write(work, def, Map3d(map)) }
         val after = work.readBytes()
         if (result.isFailure) {
-            t.refused += "'${def.tableName}': ${result.exceptionOrNull()?.message?.take(100)}"
-            if (!after.contentEquals(original)) t.failures += "'${def.tableName}': a refused no-change write still changed the file"
+            t.failures += "'${def.tableName}': refused to write the map back unchanged: " +
+                result.exceptionOrNull()?.message?.take(200)
             return
         }
-        val (drift, other) = SweepOracles.splitOneCountDrift(def, original, after)
-        if (drift > 0) t.drifted += "'${def.tableName}' ($drift cells)"
-        if (other.isNotEmpty()) {
-            t.failures += "'${def.tableName}': no-change write changed ${other.size} bytes: ${hexDiff(other, original, after)}"
-        }
+        val changed = ReplayOracles.changedOffsets(original, after)
+        if (changed.isEmpty()) return
+        val (drift, _) = SweepOracles.splitOneCountDrift(def, original, after)
+        t.failures += "'${def.tableName}': no-change write changed ${changed.size} bytes" +
+            (if (drift > 0) " ($drift values rounded one raw count off)" else "") +
+            ": ${hexDiff(changed, original, after)}"
     }
 
     private fun editWriteReopen(def: TableDefinition, map: Map3d, original: ByteArray, work: File, t: Tally) {
@@ -114,8 +108,14 @@ class BinSweepTest {
         val result = runCatching { BinWriter.write(work, def, edited) }
         val after = work.readBytes()
         if (result.isFailure) {
-            t.editRefused += "'${def.tableName}': ${result.exceptionOrNull()?.message?.take(100)}"
-            if (!after.contentEquals(original)) t.failures += "'${def.tableName}': a refused edit still changed the file"
+            val message = result.exceptionOrNull()?.message.orEmpty()
+            val outOfOrder = SweepOracles.axesOutOfOrder(def, map, original)
+            when {
+                !after.contentEquals(original) -> t.failures += "'${def.tableName}': a refused edit still changed the file"
+                outOfOrder.isNotEmpty() && "does not match" in message ->
+                    t.mismatched += "'${def.tableName}' ${outOfOrder.joinToString("; ")}"
+                else -> t.failures += "'${def.tableName}': refused an edit that only reorders its own values: ${message.take(200)}"
+            }
             return
         }
 
@@ -131,9 +131,8 @@ class BinSweepTest {
             tolerance = { v -> max(1e-6, 1e-6 * abs(v)) }
         )
         if (mismatch.isEmpty()) return
-        // One raw count of rounding is the same open bug class as the no-change drift.
-        if (SweepOracles.editWithinOneCount(def, original, after)) t.editDrift += "'${def.tableName}'"
-        else t.failures += mismatch.first()
+        val oneCount = SweepOracles.editWithinOneCount(def, original, after)
+        t.failures += mismatch.first() + if (oneCount) " (one raw count off what was typed)" else ""
     }
 
     private fun hexDiff(offsets: List<Int>, before: ByteArray, after: ByteArray): String =
