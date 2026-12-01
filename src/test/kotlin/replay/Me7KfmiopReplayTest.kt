@@ -8,6 +8,7 @@ import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import replay.ComposeInteractions.clickWriteAndConfirm
 import replay.ComposeInteractions.editCell
+import org.junit.jupiter.api.Tag
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -32,6 +33,7 @@ import kotlin.test.assertNotNull
  *   5200 keeps the axis strictly increasing (4520 < 5200 < 5520) and encodes exactly.
  */
 @OptIn(ExperimentalTestApi::class)
+@Tag("replay")
 class Me7KfmiopReplayTest : ReplayTestBase() {
 
     companion object {

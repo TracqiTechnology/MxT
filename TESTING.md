@@ -88,20 +88,42 @@ BROKEN; `2` nothing conclusive. The last output line is a machine-readable
 `SUMMARY caught=… notcaught=… …` for CI.
 
 The PR CI job (`verify-test-catches-bug` in `pull-request.yml`) fails on
-NOT CAUGHT / BROKEN and passes doc/test-only PRs automatically. Two markers
-plumb through the cases the script cannot decide alone. CI collects them from
-two places and merges them: **commit-message trailers** on the PR's commits
-(the route when automation opened the PR and owns its body) and the **live PR
-body** fetched from the API, so editing the body and re-running the job works.
+NOT CAUGHT / BROKEN and passes doc/test-only PRs automatically. Two
+declarations plumb through the cases the script cannot decide alone, one line
+per test, in this exact format (the method may be a backticked Kotlin name
+containing `' - '` or parentheses; it is matched against the changed tests'
+real names, longest first):
 
-- `Verify-Guard: pkg.SomeTest/someMethod` — one line per behaviour-pinning test;
-  CI turns each into an `--expect-unchanged` flag.
-- `Verify-Inconclusive: <explanation>` — required when a test is INCONCLUSIVE
-  because it needs the fix's API to compile. Prove such a test with a hand-made
-  mutant instead: re-introduce the broken behaviour by hand on top of the fix
-  (keeping the new API), confirm the test fails, revert the mutant, and describe
-  that in the marker line. A test that cannot be shown to fail for the bug's
-  reason does not cover the bug.
+```
+Verify-Guard: <fully.qualified.TestClass>#<method> - <reason>
+Verify-Inconclusive: <fully.qualified.TestClass>#<method> - <reason>
+```
+
+For example:
+
+```
+Verify-Guard: ui.bulk.BulkApplyOnDiskValuesTest#x axis survives an rk_w write (user report - X axis reset to 0) - pins the round-trip behaviour the fix must keep
+```
+
+CI collects declarations from two sources and merges them: **commit-message
+trailers** on the PR's commits — the route when automation opened the PR and
+owns its body — and the **live PR body** fetched from the API, so editing the
+body and re-running the job works. A line with no ` - <reason>`, or naming no
+changed test, is warned about and ignored.
+
+- `Verify-Guard:` declares a behaviour-pinning test that passes with and
+  without the fix on purpose.
+- `Verify-Inconclusive:` is required, per test, when a test is INCONCLUSIVE
+  because it needs the fix's API to compile; an undeclared INCONCLUSIVE test
+  fails the job even when other tests are CAUGHT. Prove such a test with a
+  hand-made mutant instead: re-introduce the broken behaviour by hand on top of
+  the fix (keeping the new API), confirm the test fails, revert the mutant, and
+  describe that in the reason. A test that cannot be shown to fail for the
+  bug's reason does not cover the bug.
+
+A changed test runs via `./gradlew replayTest` iff its class or the method
+itself carries `@Tag("replay")` (also inside `@Tags(...)`), wherever the file
+lives; everything else runs via `./gradlew test`.
 
 ## Where expected values come from
 

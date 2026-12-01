@@ -8,6 +8,7 @@ import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import replay.ComposeInteractions.clickWriteAndConfirm
 import replay.ComposeInteractions.editCell
+import org.junit.jupiter.api.Tag
 import java.io.File
 import support.PrivateTestData
 import support.RequiresPrivateTestData
@@ -42,6 +43,7 @@ import kotlin.test.assertNotNull
  */
 @OptIn(ExperimentalTestApi::class)
 @RequiresPrivateTestData
+@Tag("replay")
 class Med17KfmiopReplayTest : ReplayTestBase() {
 
     companion object {
