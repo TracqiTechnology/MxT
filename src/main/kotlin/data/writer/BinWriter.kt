@@ -48,6 +48,13 @@ object BinWriter {
         require(file.exists() && file.isFile) { "BIN file does not exist: ${file.path}" }
 
         val original = file.readBytes()
+
+        // PROVISIONAL (drop this commit on rebase onto write-failure-reasons, which
+        // owns the real detection): refuse an axis change on shared breakpoint
+        // storage unless the batch includes every table stored there, and list them.
+        val missing = missingSharedAxisSiblings(original, writes, BinParser.mapList.value.map { it.first })
+        if (missing.isNotEmpty()) throw SharedAxisWriteRefusedException(missing)
+
         val regions = mutableListOf<WriteRegion>()
         for ((tableDefinition, map) in writes) {
             regions += prepareWriteRegions(tableDefinition, map, original).map { prepared ->
@@ -89,6 +96,90 @@ object BinWriter {
 
         replaceAtomically(file, staged)
         writes.forEach { (tableDefinition, _) -> _writeEvents.tryEmit(tableDefinition) }
+    }
+
+    /**
+     * PROVISIONAL stand-in for write-failure-reasons' contracted detection (drop with
+     * this commit on rebase onto it).
+     *
+     * The OTHER definitions in [definitions] whose x or y breakpoint axis storage has
+     * the same address and byte size as one of [tableDefinition]'s axes (links are
+     * already resolved by the parsers). Pure: no bytes are read.
+     */
+    fun sharedAxisSiblings(
+        tableDefinition: TableDefinition,
+        definitions: List<TableDefinition>
+    ): List<TableDefinition> {
+        val own = storedBreakpointAxes(tableDefinition)
+        if (own.isEmpty()) return emptyList()
+        return definitions.filter { def ->
+            def != tableDefinition &&
+                storedBreakpointAxes(def).any { axis -> own.any { sameAxisStorage(it, axis) } }
+        }
+    }
+
+    private fun storedBreakpointAxes(def: TableDefinition): List<AxisDefinition> =
+        listOfNotNull(def.xAxis, def.yAxis).filter { it.address != INVALID_ADDRESS && it.indexCount > 0 }
+
+    private fun sameAxisStorage(a: AxisDefinition, b: AxisDefinition): Boolean =
+        a.address == b.address && a.indexCount * (a.sizeBits / 8) == b.indexCount * (b.sizeBits / 8)
+
+    /**
+     * PROVISIONAL (same commit): the [sharedAxisSiblings] of each write that share an
+     * axis whose bytes the batch genuinely changes, and whose z data is not part of
+     * the batch. Re-encode rounding noise within one raw LSB is not an axis change, so
+     * identity and z-only writes never find any.
+     */
+    private fun missingSharedAxisSiblings(
+        original: ByteArray,
+        writes: List<Pair<TableDefinition, Map3d>>,
+        definitions: List<TableDefinition>
+    ): List<TableDefinition> {
+        val batchZ = writes.map { it.first.zAxis.address }.toSet()
+        val missing = LinkedHashMap<Int, TableDefinition>()
+        for ((tableDefinition, map) in writes) {
+            val changed = prepareWriteRegions(tableDefinition, map, original)
+                .filter { it.axis === tableDefinition.xAxis || it.axis === tableDefinition.yAxis }
+                .filter { prepared ->
+                    val start = prepared.axis.address
+                    val end = start + prepared.bytes.size
+                    end <= original.size && // staging fails closed on this anyway
+                        !prepared.bytes.contentEquals(original.copyOfRange(start, end)) &&
+                        !isWithinOneRawLsb(prepared.axis, prepared.bytes, original)
+                }
+                .map { it.axis }
+            if (changed.isEmpty()) continue
+            for (sibling in sharedAxisSiblings(tableDefinition, definitions)) {
+                val z = sibling.zAxis.address
+                if (z == INVALID_ADDRESS || z in batchZ || z in missing) continue
+                if (storedBreakpointAxes(sibling).none { axis -> changed.any { sameAxisStorage(it, axis) } }) continue
+                missing[z] = sibling
+            }
+        }
+        return missing.values.toList()
+    }
+
+    /**
+     * True when every re-encoded axis element is within one raw LSB of the native
+     * bytes. Identity writes of some MED17 equations re-encode with ±1 count of
+     * rounding noise; that is not a breakpoint move and must not trigger sibling
+     * resampling (which would churn sibling z data on every identity write).
+     */
+    private fun isWithinOneRawLsb(axis: AxisDefinition, encoded: ByteArray, original: ByteArray): Boolean {
+        if (axis.isFloat) return false
+        val stride = axis.sizeBits / 8
+        val order = if (axis.lsbFirst) ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN
+        val newBuf = ByteBuffer.wrap(encoded).order(order)
+        val oldBuf = ByteBuffer.wrap(original, axis.address, encoded.size).order(order)
+        fun next(buf: ByteBuffer): Long = when {
+            stride == 4 -> if (axis.isSigned) buf.int.toLong() else Integer.toUnsignedLong(buf.int)
+            stride == 2 -> if (axis.isSigned) buf.short.toLong() else java.lang.Short.toUnsignedInt(buf.short).toLong()
+            else -> if (axis.isSigned) buf.get().toLong() else java.lang.Byte.toUnsignedInt(buf.get()).toLong()
+        }
+        repeat(encoded.size / stride) {
+            if (abs(next(newBuf) - next(oldBuf)) > 1L) return false
+        }
+        return true
     }
 
     /**
