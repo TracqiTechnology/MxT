@@ -85,6 +85,29 @@ class SharedAxisQueryTest {
     }
 
     @Test
+    fun sameAddressDifferentSizeIsNotShared() {
+        // Admiral rule: sharing is keyed on address AND size. A table whose
+        // axis sits at the same address with a different breakpoint count is
+        // different storage layout, not a sharer.
+        val differentCount = TableDefinition(
+            "Different count", "", axis("x", 0x100, 5), axis("y", 0x1500, 2), zAxis(0xA00, 2, 5)
+        )
+        val requested = Map3d(
+            arrayOf(10.0, 20.0, 40.0), currentMap.yAxis, currentMap.zAxis
+        )
+        val impacts = SharedAxisQuery.affectedTables(
+            listOf(written, differentCount), written, requested, currentMap
+        )
+        assertTrue(impacts.isEmpty(), "size mismatch must not count as sharing")
+    }
+
+    @Test
+    fun sharingTablesIsPublicAndKeyedOnAddressAndSize() {
+        val sharers = SharedAxisQuery.sharingTables(defs, written.xAxis!!.let { it }, written.tableName)
+        assertEquals(listOf("Other map A", "Other map B"), sharers.sorted())
+    }
+
+    @Test
     fun missingCurrentMapTreatsAxisAsChanged() {
         val requested = Map3d(
             arrayOf(10.0, 20.0, 40.0), currentMap.yAxis, currentMap.zAxis

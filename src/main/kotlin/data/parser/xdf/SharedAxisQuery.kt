@@ -5,10 +5,14 @@ import kotlin.math.abs
 
 /**
  * Pure lookup answering: "if this write changes an x/y axis, which OTHER maps
- * read their breakpoints from the same binary address?" (bug #15).
+ * read their breakpoints from the same binary storage?" (bug #15).
  *
- * Linked (type-3) XDF axes resolve to the shared storage address during
- * parsing, so [AxisDefinition.address] is the sharing key.
+ * A table axis is shared when another parsed table uses storage with the SAME
+ * address AND size (element size and breakpoint count). Linked (type-3) XDF
+ * axes resolve to the shared storage address during parsing, so the resolved
+ * [AxisDefinition] carries the sharing key. Tables whose z-data lives at the
+ * address are pure axis-definition views (the storage itself) and are never
+ * listed.
  */
 object SharedAxisQuery {
 
@@ -16,19 +20,42 @@ object SharedAxisQuery {
         /** "x" or "y" of the table being written. */
         val axisLabel: String,
         val address: Int,
-        /** Names of other tables whose x or y axis reads the same address. */
+        /** Names of other tables whose x or y axis reads the same storage. */
         val affectedTables: List<String>
     )
 
     /**
+     * Names of the OTHER tables whose x/y axis reads the same storage as
+     * [axis] (same address, element size and breakpoint count), excluding
+     * [excludeTable] and axis-definition views. Public: BinWriter's batch
+     * validation and the ME7 KFZWOP work both call it.
+     */
+    fun sharingTables(
+        tableDefinitions: List<TableDefinition>,
+        axis: AxisDefinition,
+        excludeTable: String
+    ): List<String> {
+        if (axis.address == 0) return emptyList()
+        return tableDefinitions.asSequence()
+            .filter { it.tableName != excludeTable }
+            .filter { it.zAxis.address != axis.address }
+            .filter { sameStorage(it.xAxis, axis) || sameStorage(it.yAxis, axis) }
+            .map { it.tableName }
+            .distinct()
+            .toList()
+    }
+
+    private fun sameStorage(candidate: AxisDefinition?, axis: AxisDefinition): Boolean =
+        candidate != null &&
+            candidate.address == axis.address &&
+            candidate.sizeBits == axis.sizeBits &&
+            candidate.indexCount == axis.indexCount
+
+    /**
      * Returns one [SharedAxisImpact] per written axis whose requested values
-     * differ from the currently parsed values and whose storage address is
-     * shared by at least one other table. Identity axis writes (unchanged
-     * breakpoints — the common case) produce no impact.
-     *
-     * Tables whose z-data lives at the address are pure axis-definition
-     * tables (the storage itself) and are not listed; the table being
-     * written is excluded as well.
+     * differ from the currently parsed values and whose storage is shared by
+     * at least one other table. Identity axis writes (unchanged breakpoints —
+     * the common case) produce no impact.
      */
     fun affectedTables(
         tableDefinitions: List<TableDefinition>,
@@ -41,13 +68,7 @@ object SharedAxisQuery {
         fun check(label: String, axis: AxisDefinition?, requestedAxis: Array<Double>, currentAxis: Array<Double>?) {
             if (axis == null || axis.address == 0 || requestedAxis.isEmpty()) return
             if (currentAxis != null && axesEqual(requestedAxis, currentAxis)) return
-            val sharers = tableDefinitions.asSequence()
-                .filter { it.tableName != written.tableName }
-                .filter { it.zAxis.address != axis.address }
-                .filter { it.xAxis?.address == axis.address || it.yAxis?.address == axis.address }
-                .map { it.tableName }
-                .distinct()
-                .toList()
+            val sharers = sharingTables(tableDefinitions, axis, written.tableName)
             if (sharers.isNotEmpty()) {
                 impacts += SharedAxisImpact(label, axis.address, sharers)
             }

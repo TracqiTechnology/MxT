@@ -13,6 +13,7 @@ import data.profile.ProfileManager
 import domain.math.map.Map3d
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -20,24 +21,6 @@ import java.security.MessageDigest
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.assertTrue
-
-/**
- * Starts the app's real parser wiring exactly once per JVM. Replay tests run
- * in their own Gradle test task (`replayTest`), so these collectors never
- * leak into the default `./gradlew test` JVM.
- */
-object RealWiringInit {
-    @Volatile
-    private var initialized = false
-
-    fun ensureInitialized() = synchronized(this) {
-        if (!initialized) {
-            XdfParser.init()
-            BinParser.init()
-            initialized = true
-        }
-    }
-}
 
 /**
  * Base for real-wiring end-to-end tests (bug #15 TESTS requirement): the XDF
@@ -51,7 +34,9 @@ abstract class RealWiringTestBase(
     private val platform: EcuPlatform,
     private val xdfRelPath: String,
     private val binRelPath: String,
-    private val profileResource: String
+    private val profileResource: String,
+    /** A table title that must be present once THIS platform's parse lands. */
+    private val probeTable: String
 ) {
     companion object {
         val PROJECT_ROOT: File = File(System.getProperty("user.dir"))
@@ -83,24 +68,43 @@ abstract class RealWiringTestBase(
     protected val xdfFile get() = File(PROJECT_ROOT, xdfRelPath)
     protected val stockBinFile get() = File(PROJECT_ROOT, binRelPath)
 
+    /**
+     * Waits for any in-flight background re-parse: a parse already running
+     * when the previous test ended would otherwise publish a stale mapList
+     * into this test (see BinParser.stopCollectorsForTesting's rationale).
+     */
+    private fun awaitParseQuiescence() {
+        val mutex = replay.ReplayHarness.parseMutex() ?: return
+        runBlocking { mutex.withLock { } }
+    }
+
     @BeforeTest
     open fun setUp() {
+        awaitParseQuiescence()
         globalState = GlobalTestStateSnapshot.capture()
         SharedAxisPreferences.clear()
         EcuPlatformPreference.platform = platform
 
-        assertTrue(xdfFile.exists(), "XDF not found: ${xdfFile.absolutePath}")
-        assertTrue(stockBinFile.exists(), "BIN not found: ${stockBinFile.absolutePath}")
+        // MED17 fixtures are private (#122): resolve through PrivateTestData so a
+        // missing install skips (or fails when CI requires it) instead of
+        // asserting on raw files. ME7 fixtures are still in-repo.
+        val resolvedXdf = if (xdfRelPath.startsWith("example/med17/")) PrivateTestData.file(xdfRelPath) else xdfFile
+        val resolvedBin = if (binRelPath.startsWith("example/med17/")) PrivateTestData.file(binRelPath) else stockBinFile
+        assertTrue(resolvedXdf.exists(), "XDF not found: ${resolvedXdf.absolutePath}")
+        assertTrue(resolvedBin.exists(), "BIN not found: ${resolvedBin.absolutePath}")
 
         tempBinFile = File.createTempFile("replay_test_", ".bin")
-        stockBinFile.copyTo(tempBinFile, overwrite = true)
+        resolvedBin.copyTo(tempBinFile, overwrite = true)
         stockBinCopy = File.createTempFile("replay_stock_", ".bin")
-        stockBinFile.copyTo(stockBinCopy, overwrite = true)
+        resolvedBin.copyTo(stockBinCopy, overwrite = true)
 
         // Drive the app's own wiring: file preferences + init() collectors.
-        XdfFilePreferences.setFile(xdfFile)
+        // ReplayHarness (#125) owns the once-per-JVM init so the bug-zoo and
+        // these tests never start duplicate collectors.
+        val mapListBefore = BinParser.mapList.value
+        XdfFilePreferences.setFile(resolvedXdf)
         BinFilePreferences.setFile(tempBinFile)
-        RealWiringInit.ensureInitialized()
+        replay.ReplayHarness.ensureStarted()
 
         // Await the XDF parse, then apply the profile so map preferences
         // resolve against the parsed definitions.
@@ -112,15 +116,25 @@ abstract class RealWiringTestBase(
         )
         ProfileManager.applyProfile(profile)
 
-        // Await the async BIN parse before any screen is composed.
-        awaitMapList { maps -> maps.isNotEmpty() && maps.any { it.second.zAxis.isNotEmpty() } }
+        // Await the async BIN parse before any screen is composed. The new
+        // BIN file preference always triggers a fresh parse, so a list left
+        // behind by the previous test (same object identity) never counts.
+        awaitMapList { maps ->
+            maps !== mapListBefore && maps.any {
+                it.first.tableName == probeTable && it.second.zAxis.isNotEmpty()
+            }
+        }
     }
 
     @AfterTest
     open fun tearDown() {
+        // Let any re-parse started by this test's writes finish before the
+        // global state is restored, so it cannot publish into the next test.
+        awaitParseQuiescence()
         if (::tempBinFile.isInitialized && tempBinFile.exists()) tempBinFile.delete()
         if (::stockBinCopy.isInitialized && stockBinCopy.exists()) stockBinCopy.delete()
         if (::globalState.isInitialized) globalState.restore()
+        awaitParseQuiescence()
     }
 
     protected fun awaitTableDefinitions(
@@ -168,12 +182,14 @@ abstract class RealWiringTestBase(
             .joinToString("") { "%02x".format(it) }
 }
 
-/** MED17 404E stock-BIN real-wiring base. */
+/** MED17 404E stock-BIN real-wiring base (private fixtures, #122). */
+@RequiresPrivateTestData
 abstract class Med17RealWiringTestBase : RealWiringTestBase(
     EcuPlatform.MED17,
     RealWiringTestBase.MED17_XDF,
     RealWiringTestBase.MED17_BIN,
-    RealWiringTestBase.MED17_PROFILE
+    RealWiringTestBase.MED17_PROFILE,
+    probeTable = RealWiringTestBase.KFZW_TITLE
 )
 
 /** ME7 551M stock-BIN real-wiring base. */
@@ -181,5 +197,6 @@ abstract class Me7RealWiringTestBase : RealWiringTestBase(
     EcuPlatform.ME7,
     RealWiringTestBase.ME7_XDF,
     RealWiringTestBase.ME7_BIN,
-    RealWiringTestBase.ME7_PROFILE
+    RealWiringTestBase.ME7_PROFILE,
+    probeTable = "KFZWOP"
 )

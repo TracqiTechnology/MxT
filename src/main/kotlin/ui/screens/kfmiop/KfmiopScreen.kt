@@ -34,6 +34,7 @@ import ui.components.MapAxis
 import ui.components.MapPickerDialog
 import ui.components.MapTable
 import ui.components.ParameterField
+import data.writer.SharedAxisBatch
 import ui.components.BinWriteStatus
 import ui.components.SharedAxisConfirmationText
 import ui.components.WriteStatusLine
@@ -301,7 +302,10 @@ fun KfmiopScreen() {
                         showWriteConfirmation = false
                         if (writeMap != null && tableDef != null) {
                             writeStatus = binWriteStatusOf {
-                                BinWriter.write(BinFilePreferences.file.value, tableDef, writeMap)
+                                BinWriter.writeBatch(
+                                    BinFilePreferences.file.value,
+                                    SharedAxisBatch.build(tableDef, writeMap, sharedAxisImpacts)
+                                )
                             }
                         }
                     }

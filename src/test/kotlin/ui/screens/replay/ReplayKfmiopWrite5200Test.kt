@@ -8,6 +8,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Tag
 import support.Med17RealWiringTestBase
+import support.nodeText
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.test.Test
@@ -46,8 +47,8 @@ class ReplayKfmiopWrite5200Test : Med17RealWiringTestBase() {
             onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
 
-            onNodeWithTag("kfmiop-write-status", useUnmergedTree = true)
-                .assertTextContains("Written successfully", substring = true)
+            val status = nodeText("kfmiop-write-status")
+            assertTrue(status.contains("Written successfully"), "KFMIOP write status: $status")
         }
 
         assertTrue(sha256(tempBinFile) != preWriteHash, "write must change the BIN")

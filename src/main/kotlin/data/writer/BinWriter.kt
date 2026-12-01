@@ -1,6 +1,7 @@
 package data.writer
 
 import data.parser.xdf.AxisDefinition
+import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
 import data.parser.bin.BinParser
 import domain.math.map.Map3d
@@ -18,6 +19,16 @@ import java.nio.file.StandardOpenOption
 import javax.script.*
 import kotlin.math.abs
 import kotlin.math.max
+
+/**
+ * Thrown when a write changes a shared axis but the batch does not include
+ * every table on that axis (bug #15). [missing] names the absent tables so
+ * callers can build the full batch (see SharedAxisBatch.build).
+ */
+class SharedAxisWriteRefusedException(
+    message: String,
+    val missing: List<String>
+) : IllegalArgumentException(message)
 
 object BinWriter {
     private const val INVALID_ADDRESS = 0
@@ -55,6 +66,8 @@ object BinWriter {
             }
         }
 
+        validateSharedAxes(writes, regions, original)
+
         val staged = original.copyOf()
         val appliedRegions = mutableListOf<WriteRegion>()
         for (region in regions) {
@@ -89,6 +102,45 @@ object BinWriter {
 
         replaceAtomically(file, staged)
         writes.forEach { (tableDefinition, _) -> _writeEvents.tryEmit(tableDefinition) }
+    }
+
+    /**
+     * Bug #15: refuse a write that CHANGES an axis other maps share (same
+     * storage address and size) unless the batch includes every table on that
+     * axis. Z-only writes and identity axis writes are unaffected. The sharer
+     * set comes from the currently parsed table definitions, the same list the
+     * screens show.
+     */
+    private fun validateSharedAxes(
+        writes: List<Pair<TableDefinition, Map3d>>,
+        regions: List<WriteRegion>,
+        original: ByteArray
+    ) {
+        val batchNames = writes.map { it.first.tableName }.toSet()
+        val knownDefinitions = BinParser.mapList.value.map { it.first }
+        if (knownDefinitions.isEmpty()) return
+        for (region in regions) {
+            if (region.axis.id == "z") continue
+            val start = region.axis.address
+            val end = start.toLong() + region.bytes.size
+            if (start >= 0 && end <= original.size.toLong() &&
+                region.bytes.contentEquals(original.copyOfRange(start, end.toInt()))
+            ) continue // identity axis write — storage unchanged
+            val sharers = SharedAxisQuery.sharingTables(
+                knownDefinitions, region.axis, region.tableDefinition.tableName
+            )
+            if (sharers.isEmpty()) continue
+            val missing = sharers.filterNot { it in batchNames }
+            if (missing.isNotEmpty()) {
+                throw SharedAxisWriteRefusedException(
+                    "Refusing to write '${region.tableDefinition.tableName}': its " +
+                        "${region.axis.id}-axis at 0x${start.toString(16)} is shared by " +
+                        "${sharers.size} other map(s); the batch is missing: " +
+                        missing.joinToString(", ") { "'$it'" },
+                    missing
+                )
+            }
+        }
     }
 
     private data class PreparedRegion(

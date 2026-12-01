@@ -29,6 +29,30 @@ import kotlin.test.assertTrue
 class ReplayMe7Kfmiop5200Test : Me7RealWiringTestBase() {
 
     @Test
+    fun writerRefusesKfzwopAxisEditWithoutKfmiopAndKfzwop2InBatch() {
+        // Admiral rule: a 551M KFZWOP load-axis edit alone must be refused,
+        // naming KFMIOP and KFZWOP2 (the other tables on 0x162E8/0x12B04).
+        val (kfzwopDef, kfzwopMap) = parsedMap("KFZWOP") ?: error("KFZWOP not parsed")
+        val edited = domain.math.map.Map3d(
+            kfzwopMap.xAxis.copyOf().also { it[it.lastIndex] = it.last() + 15.0 },
+            kfzwopMap.yAxis.copyOf(),
+            kfzwopMap.zAxis
+        )
+        val e = kotlin.test.assertFailsWith<data.writer.SharedAxisWriteRefusedException> {
+            data.writer.BinWriter.write(tempBinFile, kfzwopDef, edited)
+        }
+        val message = e.message ?: ""
+        assertTrue(
+            message.contains("'KFMIOP'") && message.contains("'KFZWOP2'"),
+            "refusal must name KFMIOP and KFZWOP2; got: $message"
+        )
+        assertTrue(
+            e.missing.containsAll(listOf("KFMIOP", "KFZWOP2")),
+            "SharedAxisWriteRefusedException.missing must list the absent tables; got: ${e.missing}"
+        )
+    }
+
+    @Test
     fun me7Kfmiop5200PromptsWithSharersAndWrites() {
         val preWriteHash = sha256(tempBinFile)
 

@@ -34,6 +34,30 @@ import kotlin.test.assertTrue
 class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
 
     @Test
+    fun writerRefusesSharedAxisChangeOutsideFullBatchListingAllSiblings() {
+        // Admiral rule: BinWriter itself refuses an axis change on shared
+        // storage when the batch does not include every table on that axis.
+        val (kfzwDef, kfzwMap) = parsedMap(KFZW_TITLE)!!
+        val edited = domain.math.map.Map3d(
+            kfzwMap.xAxis.copyOf().also { it[it.lastIndex] = it.last() + 40.0 },
+            kfzwMap.yAxis.copyOf(),
+            kfzwMap.zAxis
+        )
+        val preWriteHash = sha256(tempBinFile)
+        val e = kotlin.test.assertFailsWith<IllegalArgumentException> {
+            data.writer.BinWriter.write(tempBinFile, kfzwDef, edited)
+        }
+        val message = e.message ?: ""
+        assertTrue(message.contains("shared by 65 other map(s)"), "got: $message")
+        assertTrue(
+            message.contains("Ignition special valve lift") &&
+                message.contains("Ignition closed charge flap"),
+            "refusal must name the missing sibling tables; got: ${message.take(400)}"
+        )
+        assertEquals(preWriteHash, sha256(tempBinFile), "refused write must leave the BIN byte-identical")
+    }
+
+    @Test
     fun refusedWriteShowsRealReasonPersistsAndLeavesBinUntouched() {
         val preWriteHash = sha256(tempBinFile)
 
@@ -43,7 +67,7 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
 
             // Edit one KFZW ignition cell to a value the 8-bit signed storage
             // (eq X*0.75, hand max = 127 * 0.75 = 95.25) cannot encode.
-            val cell = onNodeWithTag("kfzw-input_cell_0_0")
+            val cell = onNodeWithTag("kfzw-input-cell-0-0")
             cell.performClick()
             waitForIdle()
             cell.performClick()
@@ -104,11 +128,16 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
             onNodeWithTag("shared-axis-warning").assertExists()
             val warning = nodeText("shared-axis-warning")
             val count = Regex("by (\\d+) other").find(warning)?.groupValues?.get(1)?.toInt() ?: 0
-            assertTrue(count >= 60, "expected >= 60 affected maps, prompt said: $warning")
+            // 68 XDF consumer maps link their load axis to storage 0x9D98D6
+            // (the 68 "x rlzwgru_w(%)" tables are axis-definition views and
+            // excluded). Two consumer titles are case-insensitive duplicates
+            // the app merges away, so the parsed list holds 66 consumers:
+            // KFZW itself plus 65 siblings.
+            assertEquals(65, count, "expected exactly 65 affected maps, prompt said: $warning")
             val list = nodeText("shared-axis-affected-list")
             assertTrue(
-                list.contains("Ignition special valve lift x rlzwgru_w(%)") &&
-                    list.contains("Ignition closed charge flap x rlzwgru_w(%)"),
+                list.contains("Ignition special valve lift") &&
+                    list.contains("Ignition closed charge flap"),
                 "affected list must name known sharers of 0x9D98D6; got: ${list.take(300)}"
             )
 

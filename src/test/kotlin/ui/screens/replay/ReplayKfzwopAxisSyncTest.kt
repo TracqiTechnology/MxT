@@ -99,12 +99,14 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
 
     @Test
     fun rpmAxisSyncStillAppliesWhereLengthsMatch() {
+        // 404E: KFMIOP and KFZWOP both have 16 RPM breakpoints (KFZW has 20,
+        // so its RPM banner is reference-only by design).
         runComposeUiTest {
             var screen by mutableStateOf(0)
             setContent {
                 when (screen) {
                     0 -> ui.screens.kfmiop.KfmiopScreen()
-                    else -> ui.screens.kfzw.KfzwScreen()
+                    else -> ui.screens.kfzwop.KfzwopScreen()
                 }
             }
             waitForIdle()
@@ -113,26 +115,29 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
             val cell = onNodeWithTag("kfmiop-output-y_cell_0_15")
             cell.performClick(); waitForIdle()
             cell.performClick(); waitForIdle()
-            onNode(hasSetTextAction()).performTextReplacement("7200")
-            onNode(hasSetTextAction()).performKeyInput { pressKey(Key.Enter) }
+            // The KFMIOP screen also has the two pressure text fields; the
+            // axis editor is the focused one.
+            val editor = hasSetTextAction() and androidx.compose.ui.test.isFocused()
+            onNode(editor).performTextReplacement("7200")
+            onNode(editor).performKeyInput { pressKey(Key.Enter) }
             waitForIdle()
             mainClock.advanceTimeBy(300)
             waitForIdle()
 
-            // KFZW: the RPM banner still offers Apply (16 == 16).
+            // KFZWOP: the RPM banner still offers Apply (16 == 16).
             screen = 1
             waitForIdle()
-            onNodeWithTag("kfzw-sync-y-apply", useUnmergedTree = true).assertExists()
-            onNodeWithTag("kfzw-sync-y-apply", useUnmergedTree = true).performClick()
+            onNodeWithTag("kfzwop-sync-y-apply", useUnmergedTree = true).assertExists()
+            onNodeWithTag("kfzwop-sync-y-apply", useUnmergedTree = true).performClick()
             waitForIdle()
 
-            onNodeWithTag("kfzw-write-button").performClick()
+            onNodeWithTag("kfzwop-write-button").performClick()
             waitForIdle()
             onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
             assertTrue(
-                nodeText("kfzw-write-status").contains("Written successfully"),
-                "KFZW write after RPM sync must succeed, got: ${nodeText("kfzw-write-status")}"
+                nodeText("kfzwop-write-status").contains("Written successfully"),
+                "KFZWOP write after RPM sync must succeed, got: ${nodeText("kfzwop-write-status")}"
             )
         }
     }

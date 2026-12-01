@@ -36,7 +36,8 @@ fun SharedAxisConfirmationText(
             text = "Warning: this write changes " +
                 impacts.joinToString(" and ") { "the ${it.axisLabel}-axis" } +
                 " stored at an address shared by $totalAffected other map(s). " +
-                "Writing will change the breakpoints those maps read:",
+                "Confirming writes the listed maps in the same batch with their " +
+                "CURRENT values kept unchanged (not resampled) on the new breakpoints:",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
             modifier = Modifier.testTag("shared-axis-warning")

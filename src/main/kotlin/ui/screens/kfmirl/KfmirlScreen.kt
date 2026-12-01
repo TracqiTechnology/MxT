@@ -32,6 +32,7 @@ import ui.components.MapPickerDialog
 import ui.components.MapTable
 import ui.components.BinWriteStatus
 import ui.components.ParameterField
+import data.writer.SharedAxisBatch
 import ui.components.SharedAxisConfirmationText
 import ui.components.TimingCharts
 import ui.components.WriteStatusLine
@@ -237,7 +238,10 @@ fun KfmirlScreen() {
                         showWriteConfirmation = false
                         if (finalOutputKfmirl != null && tableDef != null) {
                             writeStatus = binWriteStatusOf {
-                                BinWriter.write(BinFilePreferences.file.value, tableDef, finalOutputKfmirl)
+                                BinWriter.writeBatch(
+                                    BinFilePreferences.file.value,
+                                    SharedAxisBatch.build(tableDef, finalOutputKfmirl, sharedAxisImpacts)
+                                )
                             }
                         }
                     }

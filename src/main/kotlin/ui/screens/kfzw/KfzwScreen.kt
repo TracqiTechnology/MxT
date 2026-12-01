@@ -35,6 +35,7 @@ import ui.components.MapPickerDialog
 import ui.components.MapTable
 import ui.components.BinWriteStatus
 import ui.components.ParameterField
+import data.writer.SharedAxisBatch
 import ui.components.SharedAxisConfirmationText
 import ui.components.TimingCharts
 import ui.components.WriteStatusLine
@@ -670,7 +671,10 @@ private fun KfzwSingleMapScreen(
                         showWriteConfirmation = false
                         if (outputKfzw != null && tableDef != null) {
                             writeStatus = binWriteStatusOf {
-                                BinWriter.write(BinFilePreferences.file.value, tableDef, outputKfzw)
+                                BinWriter.writeBatch(
+                                    BinFilePreferences.file.value,
+                                    SharedAxisBatch.build(tableDef, outputKfzw, sharedAxisImpacts)
+                                )
                             }
                         }
                     }

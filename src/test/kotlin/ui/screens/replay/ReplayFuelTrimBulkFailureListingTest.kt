@@ -1,9 +1,11 @@
 package ui.screens.replay
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import domain.model.fueltrim.FuelTrimBulkApply
 import org.junit.jupiter.api.Tag
@@ -28,7 +30,7 @@ import kotlin.test.assertTrue
 class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
 
     private val logFile: File
-        get() = File(PROJECT_ROOT, "example/med17/logs/2024-10-25_17.50.39_log.csv")
+        get() = support.PrivateTestData.file("example/med17/logs/2024-10-25_17.50.39_log.csv")
 
     @Test
     fun bulkApplyListsEveryFailedTableWithItsReason() {
@@ -41,13 +43,18 @@ class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
 
         runComposeUiTest {
             setContent { ui.screens.fueltrim.FuelTrimScreen(preloadedLogFiles = listOf(logFile)) }
-            // Log parsing + diagnostics run on Dispatchers.IO.
-            waitUntil(timeoutMillis = 120_000) {
+            // Log parsing + diagnostics run on Dispatchers.IO; the bulk list
+            // is behind the "Show (N tables)" toggle.
+            waitUntil(timeoutMillis = 45_000) {
+                onAllNodesWithText("Show (", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            onAllNodesWithText("Show (", substring = true)[0].performScrollTo().performClick()
+            waitUntil(timeoutMillis = 45_000) {
                 onAllNodesWithTagExists("fuel-trim-bulk-select-${selected[0].metadata.tableName}")
             }
 
             selected.forEach {
-                onNodeWithTag("fuel-trim-bulk-select-${it.metadata.tableName}").performClick()
+                onNodeWithTag("fuel-trim-bulk-select-${it.metadata.tableName}").performScrollTo().performClick()
             }
             waitForIdle()
 
@@ -55,8 +62,8 @@ class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
             // so the rk_w z regions fall outside the file.
             RandomAccessFile(tempBinFile, "rw").use { it.setLength(4096) }
 
-            onNodeWithText("Apply to Selected (4)").performClick()
-            waitUntil(timeoutMillis = 120_000) {
+            onNodeWithText("Apply to Selected (4)").performScrollTo().performClick()
+            waitUntil(timeoutMillis = 45_000) {
                 runCatching { nodeText("fuel-trim-bulk-status").contains("failed") }.getOrDefault(false)
             }
 
@@ -89,15 +96,19 @@ class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
 
         runComposeUiTest {
             setContent { ui.screens.fueltrim.FuelTrimScreen(preloadedLogFiles = listOf(logFile)) }
-            waitUntil(timeoutMillis = 120_000) {
+            waitUntil(timeoutMillis = 45_000) {
+                onAllNodesWithText("Show (", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            onAllNodesWithText("Show (", substring = true)[0].performScrollTo().performClick()
+            waitUntil(timeoutMillis = 45_000) {
                 onAllNodesWithTagExists("fuel-trim-bulk-select-${selected[0].metadata.tableName}")
             }
             selected.forEach {
-                onNodeWithTag("fuel-trim-bulk-select-${it.metadata.tableName}").performClick()
+                onNodeWithTag("fuel-trim-bulk-select-${it.metadata.tableName}").performScrollTo().performClick()
             }
             waitForIdle()
-            onNodeWithText("Apply to Selected (4)").performClick()
-            waitUntil(timeoutMillis = 120_000) {
+            onNodeWithText("Apply to Selected (4)").performScrollTo().performClick()
+            waitUntil(timeoutMillis = 45_000) {
                 runCatching { nodeText("fuel-trim-bulk-status").contains("Applied corrections") }
                     .getOrDefault(false)
             }
