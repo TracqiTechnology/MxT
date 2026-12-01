@@ -602,7 +602,7 @@ def main() -> int:
         print("\nINCONCLUSIVE without a Verify-Inconclusive: declaration "
               "(prove each with a hand-made mutant and declare it):")
         for t in undeclared:
-            print(f"  Verify-Inconclusive: {t.key} - <how the mutant proved it>")
+            print(f"  Verify-Inconclusive: {t.key} - reproduction: mutant <what> fails")
     if mismatches:
         print("\nDeclarations that contradict the observed outcomes:")
         for key, message in mismatches:
