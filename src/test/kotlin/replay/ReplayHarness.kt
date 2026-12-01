@@ -43,18 +43,36 @@ import kotlin.math.max
  */
 object ReplayHarness {
     private val initialized = AtomicBoolean(false)
+    private val prefsSnapshotted = AtomicBoolean(false)
     private val prefNodes = listOf(BinFilePreferences::class.java.name, XdfFilePreferences::class.java.name)
     private val savedPrefs = mutableMapOf<String, Map<String, String>>()
 
     const val DEFAULT_TIMEOUT_MS = 180_000L
 
-    /** Starts the app's background parsers once per JVM, as Main.kt does. */
+    /**
+     * Starts the app's background parsers, as Main.kt does. Normally once per JVM;
+     * a test base that stops the collectors in teardown (ReplayTestBase) reports
+     * that through [notifyCollectorsStopped], after which the next call restarts
+     * them — so harness/zoo tests and stop-in-teardown tests can share one JVM in
+     * either order. The preferences snapshot and its restoring shutdown hook are
+     * still installed exactly once.
+     */
     fun ensureStarted() {
+        if (prefsSnapshotted.compareAndSet(false, true)) {
+            snapshotPrefs()
+            Runtime.getRuntime().addShutdownHook(Thread { restorePrefs() })
+        }
         if (!initialized.compareAndSet(false, true)) return
-        snapshotPrefs()
-        Runtime.getRuntime().addShutdownHook(Thread { restorePrefs() })
         XdfParser.init()
         BinParser.init()
+    }
+
+    /**
+     * Called by a test base whose teardown stopped XdfParser/BinParser collectors
+     * (stopCollectorsForTesting()), so the next [ensureStarted] starts them again.
+     */
+    internal fun notifyCollectorsStopped() {
+        initialized.set(false)
     }
 
     /**
