@@ -86,14 +86,17 @@ tasks.named<Test>("test") {
     }
 }
 
-// Real-wiring end-to-end tests: production parser collectors (XdfParser.init(),
-// BinParser.init(), ...), real XDF/BIN files loaded through the file preferences,
-// Compose UI interaction, and disk + re-parse verification after a write.
-// They run in their own JVM because XdfParser and the other definition parsers
-// have no stop hook — the task boundary is the isolation mechanism.
+// Real-wiring end-to-end tests: session-replay harness and bug zoo
+// (src/test/kotlin/replay, src/test/kotlin/zoo) plus the guardrails E2E tests.
+// They start the app's real background parsers (XdfParser.init(), BinParser.init(),
+// ...), load real XDF/BIN files through the file preferences, drive the Compose UI,
+// and verify bytes on disk and re-parsed values after a write. The parsers stay
+// live for the rest of the JVM, so they run in their own task instead of beside
+// tests that inject parser state directly. Set MXT_REPLAY_STRICT=true to fail on
+// missing fixtures.
 tasks.register<Test>("replayTest") {
     group = "verification"
-    description = "Real-wiring end-to-end tests: production parser collectors, real files, Compose UI"
+    description = "Replays real XDF/BIN/log sessions through the app's real wiring"
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
     useJUnitPlatform { includeTags("replay") }
