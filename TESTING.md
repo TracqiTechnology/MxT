@@ -81,7 +81,7 @@ then restores the fix and runs them again. Outcomes per changed test:
 | `GUARD` | passes either way, declared with a `Verify-Guard:` line (or `--expect-unchanged 'pkg.Class#method'`): pins behaviour the fix had to keep |
 | `UNAFFECTED` | an edited test that passes either way (usually adapted to new API) |
 | `INCONCLUSIVE` | could not run without the fix (usually it calls API the fix added, so it does not compile) |
-| `BROKEN` | failed even with the fix |
+| `BROKEN` | failed even with the fix, or its Gradle task (`test`/`replayTest`) never ran in one of the two runs (both tasks run in one call with `--continue`) |
 
 Exit codes: `0` at least one CAUGHT and nothing bad; `1` any NOT CAUGHT or
 BROKEN; `2` nothing conclusive. The last output line is a machine-readable

@@ -10,8 +10,10 @@ checks that mechanically, in a throwaway worktree, without touching yours:
   3. Reverse-apply the production diff, keep the tests, run only those tests.
      A changed test runs via `./gradlew replayTest` iff its class or the method
      itself carries @Tag("replay") (also inside @Tags(...)); everything else runs
-     via `./gradlew test --tests ...`. Every changed test must FAIL. A changed
-     test that passes here cannot see the bug it claims to cover.
+     via `./gradlew test --tests ...`; both tasks go in one Gradle call with
+     --continue, so a failing unit test cannot stop the replay tests from running.
+     Every changed test must FAIL. A changed test that passes here cannot see the
+     bug it claims to cover.
   4. Re-apply the production diff and run them again. Every one must PASS.
 
 Outcomes per changed test:
@@ -25,7 +27,8 @@ Outcomes per changed test:
                 added, so it does not compile against the old code). Prove those
                 with a hand-made mutant of the fix's behaviour instead, and declare
                 each with a `Verify-Inconclusive:` line.
-  BROKEN        failed even with the fix
+  BROKEN        failed even with the fix, or its Gradle task (test/replayTest)
+                never ran in one of the two runs
 
 Declarations, one line per test, in commit messages or the PR body:
   Verify-Guard: <fully.qualified.TestClass>#<method> - <reason>
@@ -140,6 +143,7 @@ class Run:
     results: dict[str, str] = field(default_factory=dict)   # key -> Passed/Failed/Skipped
     failure_text: dict[str, list[str]] = field(default_factory=dict)
     dropped_files: set[str] = field(default_factory=set)
+    tasks_not_run: dict[str, str] = field(default_factory=dict)  # task -> log path
     infra_error: str | None = None
 
 
@@ -379,6 +383,11 @@ def read_results(worktree: Path, tasks: set[str]) -> tuple[dict[str, str], dict[
     return results, failures
 
 
+def tasks_with_results(worktree: Path, tasks: set[str]) -> set[str]:
+    """The Gradle test tasks that wrote at least one JUnit report, i.e. actually ran."""
+    return {task for task in tasks if any((worktree / "build/test-results" / task).glob("TEST-*.xml"))}
+
+
 def run_tests(worktree: Path, tests: list[ChangedTest], label: str, log_dir: Path,
               allow_dropping: bool, max_attempts: int = 15) -> Run:
     """Build and run the classes holding `tests`. When allowed, test files that do not
@@ -390,7 +399,9 @@ def run_tests(worktree: Path, tests: list[ChangedTest], label: str, log_dir: Pat
         if not live:
             return run
         tasks = sorted({t.task for t in live})
-        command = [gradlew, "--console=plain"]
+        # --continue: replayTest shouldRunAfter test, so without it a unit test that
+        # (correctly) fails here would stop Gradle before any replay test ran.
+        command = [gradlew, "--console=plain", "--continue"]
         for task in tasks:
             filters = sorted({t.gradle_filter for t in live if t.task == task})
             command += [task, *[arg for f in filters for arg in ("--tests", f)]]
@@ -404,6 +415,10 @@ def run_tests(worktree: Path, tests: list[ChangedTest], label: str, log_dir: Pat
         results, failure_text = read_results(worktree, set(tasks))
         if any(t.key in results for t in live):
             run.results, run.failure_text = results, failure_text
+            for task in sorted(set(tasks) - tasks_with_results(worktree, set(tasks))):
+                run.tasks_not_run[task] = str(log_path)
+                print(f"  [{label}] Gradle task {task} wrote no test results: it never ran "
+                      f"(see {log_path}); its changed tests count as BROKEN", flush=True)
             return run
 
         broken: set[str] = set()
@@ -477,6 +492,39 @@ def exit_code(verdicts: dict[str, list[ChangedTest]]) -> int:
 
 EMPTY_VERDICTS: dict[str, list] = {
     "CAUGHT": [], "NOT CAUGHT": [], "GUARD": [], "UNAFFECTED": [], "INCONCLUSIVE": [], "BROKEN": []}
+
+
+def classify(tests: list[ChangedTest], without: Run, with_fix: Run,
+             guards: set[str]) -> dict[str, list[ChangedTest]]:
+    """Sort each changed test into its outcome from the two runs' results."""
+    verdicts: dict[str, list[ChangedTest]] = {k: [] for k in EMPTY_VERDICTS}
+    for t in tests:
+        dropped = t.file in without.dropped_files
+        not_run_without = not dropped and t.task in without.tasks_not_run
+        not_run_with = t.task in with_fix.tasks_not_run
+        t.outcome_without = ("Dropped" if dropped else
+                             f"task {t.task} never ran" if not_run_without else
+                             without.results.get(t.key, "Missing"))
+        t.outcome_with = f"task {t.task} never ran" if not_run_with else with_fix.results.get(t.key, "Missing")
+        if not_run_without or not_run_with:
+            # The task never ran, so the test proves nothing either way: never read as Missing.
+            verdicts["BROKEN"].append(t)
+        elif t.outcome_with == "Skipped":
+            # Skipped either way proves nothing (e.g. private test data not installed).
+            verdicts["INCONCLUSIVE"].append(t)
+        elif t.outcome_with != "Passed":
+            verdicts["BROKEN"].append(t)
+        elif t.outcome_without == "Failed":
+            verdicts["CAUGHT"].append(t)
+        elif t.outcome_without == "Passed":
+            # An edited test that still passes was probably only adapted to new API.
+            if t.key in guards:
+                verdicts["GUARD"].append(t)
+            else:
+                verdicts["NOT CAUGHT" if t.is_new else "UNAFFECTED"].append(t)
+        else:
+            verdicts["INCONCLUSIVE"].append(t)
+    return verdicts
 
 
 def main() -> int:
@@ -568,26 +616,7 @@ def main() -> int:
                 git("worktree", "remove", "--force", str(worktree), cwd=repo, check=False)
             shutil.rmtree(worktree.parent, ignore_errors=True)
 
-    verdicts: dict[str, list[ChangedTest]] = {k: [] for k in EMPTY_VERDICTS}
-    for t in tests:
-        t.outcome_without = "Dropped" if t.file in without.dropped_files else without.results.get(t.key, "Missing")
-        t.outcome_with = with_fix.results.get(t.key, "Missing")
-        if t.outcome_with == "Skipped":
-            # Skipped either way proves nothing (e.g. private test data not installed).
-            verdicts["INCONCLUSIVE"].append(t)
-        elif t.outcome_with != "Passed":
-            verdicts["BROKEN"].append(t)
-        elif t.outcome_without == "Failed":
-            verdicts["CAUGHT"].append(t)
-        elif t.outcome_without == "Passed":
-            # An edited test that still passes was probably only adapted to new API.
-            if t.key in guards:
-                verdicts["GUARD"].append(t)
-            else:
-                verdicts["NOT CAUGHT" if t.is_new else "UNAFFECTED"].append(t)
-        else:
-            verdicts["INCONCLUSIVE"].append(t)
-
+    verdicts = classify(tests, without, with_fix, guards)
     undeclared = [t for t in verdicts["INCONCLUSIVE"] if t.key not in declared_inconclusive]
     mismatches = declaration_mismatches(verdicts, guards, declared_inconclusive)
 

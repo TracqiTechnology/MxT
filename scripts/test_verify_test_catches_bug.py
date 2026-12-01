@@ -6,6 +6,8 @@ The verify CI job runs this before the real verification.
 """
 import importlib.machinery
 import importlib.util
+import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -265,6 +267,110 @@ class DeclarationMismatches(unittest.TestCase):
 
     def test_inconclusive_declaration_on_inconclusive_is_fine(self):
         self.assertEqual([], self.mismatches("INCONCLUSIVE", inconclusive={self.KEY}))
+
+
+# Stand-in for ./gradlew. Like the real build it runs `test` before `replayTest`
+# (build.gradle.kts: replayTest shouldRunAfter test) and stops at the first failing
+# task unless --continue is given. Each task writes JUnit XML for the outcomes in
+# outcomes.json; a task listed under "never_runs" writes nothing.
+FAKE_GRADLEW = r'''#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+from xml.sax.saxutils import quoteattr
+
+args = sys.argv[1:]
+plan = json.loads(Path("outcomes.json").read_text())
+requested, i = [], 0
+while i < len(args):
+    if args[i] == "--tests":
+        i += 2
+        continue
+    if not args[i].startswith("-"):
+        requested.append(args[i])
+    i += 1
+failed = False
+for task in [t for t in ("test", "replayTest") if t in requested]:
+    if task in plan.get("never_runs", []):
+        print(f"> Task :{task} SKIPPED (a dependency failed)")
+        failed = True
+        continue
+    out = Path("build/test-results") / task
+    out.mkdir(parents=True, exist_ok=True)
+    by_class = {}
+    for cls, name, outcome in plan.get(task, []):
+        by_class.setdefault(cls, []).append((name, outcome))
+    task_failed = False
+    for cls, cases in by_class.items():
+        body = ""
+        for name, outcome in cases:
+            inner = '<failure message="assertion failed"/>' if outcome == "Failed" else ""
+            task_failed |= outcome == "Failed"
+            body += f"<testcase classname={quoteattr(cls)} name={quoteattr(name + '()')}>{inner}</testcase>"
+        (out / f"TEST-{cls}.xml").write_text(f"<testsuite name={quoteattr(cls)}>{body}</testsuite>")
+    if task_failed:
+        print(f"> Task :{task} FAILED")
+        failed = True
+        if "--continue" not in args:
+            sys.exit(1)
+sys.exit(1 if failed else 0)
+'''
+
+
+@unittest.skipIf(os.name == "nt", "the fake gradlew is a POSIX script")
+class EveryGradleTaskRuns(unittest.TestCase):
+    """A failing unit test must not stop the replay tests from running (and vice versa)."""
+    UNIT = ("pkg.UnitTest", "unit test fails without the fix")
+    REPLAY = ("replay.E2eTest", "e2e fails without the fix")
+
+    def changed(self):
+        return [vtcb.ChangedTest(task="test", file="src/test/kotlin/pkg/UnitTest.kt",
+                                 class_fqn=self.UNIT[0], name=self.UNIT[1]),
+                vtcb.ChangedTest(task="replayTest", file="src/test/kotlin/replay/E2eTest.kt",
+                                 class_fqn=self.REPLAY[0], name=self.REPLAY[1])]
+
+    def verdicts(self, without_plan, with_plan):
+        with tempfile.TemporaryDirectory() as tmp:
+            worktree, logs = Path(tmp) / "repo", Path(tmp) / "logs"
+            worktree.mkdir()
+            logs.mkdir()
+            gradlew = worktree / "gradlew"
+            gradlew.write_text(FAKE_GRADLEW)
+            gradlew.chmod(0o755)
+            runs = []
+            for label, plan in (("without-fix", without_plan), ("with-fix", with_plan)):
+                (worktree / "outcomes.json").write_text(json.dumps(plan))
+                runs.append(vtcb.run_tests(worktree, self.changed(), label, logs,
+                                           allow_dropping=label == "without-fix"))
+        tests = self.changed()
+        verdicts = vtcb.classify(tests, runs[0], runs[1], set())
+        return {v: {t.key: t for t in items} for v, items in verdicts.items()}
+
+    def plan(self, unit, replay, never_runs=()):
+        return {"test": [[*self.UNIT, unit]], "replayTest": [[*self.REPLAY, replay]],
+                "never_runs": list(never_runs)}
+
+    def key(self, test):
+        return f"{test[0]}#{test[1]}"
+
+    def test_unit_and_replay_test_both_failing_without_the_fix_are_both_caught(self):
+        verdicts = self.verdicts(self.plan("Failed", "Failed"), self.plan("Passed", "Passed"))
+        self.assertEqual({self.key(self.UNIT), self.key(self.REPLAY)}, set(verdicts["CAUGHT"]),
+                         {v: sorted(k) for v, k in verdicts.items() if k})
+
+    def test_a_task_that_never_ran_without_the_fix_is_broken_not_missing(self):
+        verdicts = self.verdicts(self.plan("Failed", "Failed", never_runs=["replayTest"]),
+                                 self.plan("Passed", "Passed"))
+        self.assertEqual({self.key(self.UNIT)}, set(verdicts["CAUGHT"]))
+        self.assertEqual({self.key(self.REPLAY)}, set(verdicts["BROKEN"]))
+        self.assertEqual(set(), set(verdicts["INCONCLUSIVE"]))
+        self.assertIn("replayTest never ran", verdicts["BROKEN"][self.key(self.REPLAY)].outcome_without)
+
+    def test_a_task_that_never_ran_with_the_fix_is_broken(self):
+        verdicts = self.verdicts(self.plan("Failed", "Failed"),
+                                 self.plan("Passed", "Passed", never_runs=["test"]))
+        self.assertEqual({self.key(self.REPLAY)}, set(verdicts["CAUGHT"]))
+        self.assertEqual({self.key(self.UNIT)}, set(verdicts["BROKEN"]))
+        self.assertIn("test never ran", verdicts["BROKEN"][self.key(self.UNIT)].outcome_with)
 
 
 if __name__ == "__main__":
