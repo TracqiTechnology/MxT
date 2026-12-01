@@ -154,6 +154,9 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -174,6 +177,9 @@ jobs:
       - name: Verify changed tests catch the reverted fix
         env:
           BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
           # Passed through the environment, never interpolated into the script text.
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
@@ -181,12 +187,27 @@ jobs:
           # The script's Gradle runs pick the fixture root up from the environment.
           export ORG_GRADLE_PROJECT_mxtInternalFixtures="${MXT_PRIVATE_TEST_DATA_ROOT:-$GITHUB_WORKSPACE/no-private-test-data}"
 
-          # Behaviour-pinning guards are declared in the PR body, one per line:
+          # Verify-Guard:/Verify-Inconclusive: markers come from two places:
+          #  (a) commit-message trailers on the PR's commits — the route for PRs
+          #      whose body is fixed by automation;
+          #  (b) the live PR body, fetched from the API so an edit works with a
+          #      plain re-run (github.event.pull_request.body is frozen at the
+          #      event). If the API call fails, fall back to the event body —
+          #      never fail the job over it.
+          MARKERS=$(git log --format=%B "origin/$BASE_REF..$HEAD_SHA")
+          if LIVE_BODY=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .body 2>/dev/null); then
+            :
+          else
+            LIVE_BODY="$PR_BODY"
+          fi
+          MARKERS=$(printf '%s\n%s\n' "$MARKERS" "$LIVE_BODY")
+
+          # Behaviour-pinning guards, one per line, merged and deduped:
           #   Verify-Guard: pkg.SomeTest/someMethod
           GUARD_FLAGS=()
           while IFS= read -r guard; do
             [ -n "$guard" ] && GUARD_FLAGS+=(--expect-unchanged "$guard")
-          done < <(printf '%s\n' "$PR_BODY" | sed -n 's/^Verify-Guard:[[:space:]]*//p')
+          done < <(printf '%s\n' "$MARKERS" | sed -n 's/^Verify-Guard:[[:space:]]*//p' | sort -u)
 
           xvfb-run -a scripts/verify-test-catches-bug --base "origin/$BASE_REF" \
             "${GUARD_FLAGS[@]}" | tee verify-output.txt
@@ -204,18 +225,18 @@ jobs:
                 exit 0
               fi
               if [ "$(get inconclusive)" != "0" ]; then
-                if printf '%s\n' "$PR_BODY" | grep -q '^Verify-Inconclusive:'; then
-                  echo "INCONCLUSIVE tests are explained by a Verify-Inconclusive: line in the PR body — passing."
+                if printf '%s\n' "$MARKERS" | grep -q '^Verify-Inconclusive:'; then
+                  echo "INCONCLUSIVE tests are explained by a Verify-Inconclusive: line (commit trailer or PR body) — passing."
                   exit 0
                 fi
-                echo "::error::Tests were INCONCLUSIVE (they do not compile or run without the fix). Prove them with a hand-made mutant and add a 'Verify-Inconclusive: <explanation>' line to the PR body."
+                echo "::error::Tests were INCONCLUSIVE (they do not compile or run without the fix). Prove them with a hand-made mutant and add a 'Verify-Inconclusive: <explanation>' line as a commit-message trailer or in the PR body."
                 exit 1
               fi
               if [ "$(get guard)" != "0" ]; then
                 echo "Only GUARD tests (declared behaviour pins) — passing."
                 exit 0
               fi
-              echo "::error::Verification was inconclusive. See the log above."
+              echo "::error::Verification was inconclusive. See the log above. If the changed tests pin behaviour the fix had to keep, declare each with a 'Verify-Guard: pkg.SomeTest/someMethod' line (commit trailer or PR body)."
               exit 1 ;;
             *) echo "::error::verify-test-catches-bug failed with unexpected exit code $CODE"; exit 1 ;;
           esac

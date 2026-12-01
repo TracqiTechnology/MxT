@@ -88,8 +88,11 @@ BROKEN; `2` nothing conclusive. The last output line is a machine-readable
 `SUMMARY caught=… notcaught=… …` for CI.
 
 The PR CI job (`verify-test-catches-bug` in `pull-request.yml`) fails on
-NOT CAUGHT / BROKEN and passes doc/test-only PRs automatically. Two PR-body
-markers plumb through the cases the script cannot decide alone:
+NOT CAUGHT / BROKEN and passes doc/test-only PRs automatically. Two markers
+plumb through the cases the script cannot decide alone. CI collects them from
+two places and merges them: **commit-message trailers** on the PR's commits
+(the route when automation opened the PR and owns its body) and the **live PR
+body** fetched from the API, so editing the body and re-running the job works.
 
 - `Verify-Guard: pkg.SomeTest/someMethod` — one line per behaviour-pinning test;
   CI turns each into an `--expect-unchanged` flag.
