@@ -5,8 +5,8 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import org.junit.jupiter.api.Tag
@@ -44,7 +44,7 @@ class KfmirlRealWiringE2ETest : KfmirlRealWiringTestBase(
     }
 
     @Test
-    fun `calculated table preserves the stock past-top and 7000 rpm values`() = runComposeUiTest {
+    fun `calculated table preserves the stock past-top and 7000 rpm values`() = runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
         setContent { KfmirlScreen() }
 
         onNodeWithText("KFMIRL (Comparison)").performClick()
@@ -52,19 +52,17 @@ class KfmirlRealWiringE2ETest : KfmirlRealWiringTestBase(
         // (440 rpm, 60.01 % torque) is past the row's KFMIOP max torque 55.76:
         // stock raw 8149 * 0.023438 = 190.99.. -> rendered "191".
         // Old code clamped to the load-axis top 191.25 -> rendered "191.25".
-        onNodeWithTag("kfmirl-calculated-cell-0-7").performScrollTo()
-            .assertTextEquals("191")
+        onNodeWithTag("kfmirl-calculated-cell-0-7").assertTextEquals("191")
         // 7000 rpm row (no KFMIOP row): stock (7000, 20 %) raw 1296 * 0.023438
         // = 30.38. Old index pairing used the 6520 row's inverse instead.
-        onNodeWithTag("kfmirl-calculated-cell-15-3").performScrollTo()
-            .assertTextEquals("30.38")
+        onNodeWithTag("kfmirl-calculated-cell-15-3").assertTextEquals("30.38")
     }
 
     @Test
-    fun `write persists the ECU-style inverse to disk and the re-parse shows it`() = runComposeUiTest {
+    fun `write persists the ECU-style inverse to disk and the re-parse shows it`() = runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
         setContent { KfmirlScreen() }
 
-        onNodeWithText("Write KFMIRL").performScrollTo().performClick()
+        onNodeWithText("Write KFMIRL").performClick()
         onNodeWithText("Are you sure you want to write KFMIRL to the binary?").assertExists()
         onNodeWithText("Yes").performClick()
         waitForIdle()
@@ -98,9 +96,7 @@ class KfmirlRealWiringE2ETest : KfmirlRealWiringTestBase(
         waitForIdle()
         onNodeWithText("KFMIRL (Comparison)").performClick()
         waitForIdle()
-        onNodeWithTag("kfmirl-original-cell-0-7").performScrollTo()
-            .assertTextEquals("191") // not 191.25 — the clamp never reached the disk
-        onNodeWithTag("kfmirl-original-cell-15-3").performScrollTo()
-            .assertTextEquals("30.38") // 7000 rpm row untouched after the round trip
+        onNodeWithTag("kfmirl-original-cell-0-7").assertTextEquals("191") // not 191.25 — the clamp never reached the disk
+        onNodeWithTag("kfmirl-original-cell-15-3").assertTextEquals("30.38") // 7000 rpm row untouched after the round trip
     }
 }

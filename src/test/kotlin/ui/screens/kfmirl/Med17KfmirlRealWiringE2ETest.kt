@@ -9,10 +9,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import org.junit.jupiter.api.Tag
@@ -50,24 +50,22 @@ class Med17KfmirlRealWiringE2ETest : KfmirlRealWiringTestBase(
     }
 
     @Test
-    fun `calculated table shows stock past-top values and recomputes from a screen edit`() = runComposeUiTest {
+    fun `calculated table shows stock past-top values and recomputes from a screen edit`() = runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
         setContent { KfmirlScreen() }
 
         // Comparison tab: the calculated inverse must preserve the stock
         // past-top cells, not clamp them to KFMIOP's 259.99 load top.
         onNodeWithText("KFLMIRL (Comparison)").performClick()
         waitForIdle()
-        onNodeWithTag("kfmirl-calculated-cell-0-13").performScrollTo()
-            .assertTextEquals("409.41") // raw 17468 * 0.0234375; old code: 259.99
-        onNodeWithTag("kfmirl-calculated-cell-0-10").performScrollTo()
-            .assertTextEquals("351.3") // raw 14989 * 0.0234375
+        onNodeWithTag("kfmirl-calculated-cell-0-13").assertTextEquals("409.41") // raw 17468 * 0.0234375; old code: 259.99
+        onNodeWithTag("kfmirl-calculated-cell-0-10").assertTextEquals("351.3") // raw 14989 * 0.0234375
 
         // Edit KFMIOP through the screen: top torque of the 750 rpm row
         // 68.379211 -> 80. Hand arithmetic from stock bytes: f(70) =
         // 240.0 + (70 − 63.877869) / (80 − 63.877869) * (259.992188 − 240.0) = 247.59.
         onNodeWithText("KFLMIOP (Input)").performClick()
         waitForIdle()
-        val cell = onNodeWithTag("kfmirl-input-cell-0-13").performScrollTo()
+        val cell = onNodeWithTag("kfmirl-input-cell-0-13")
         cell.performClick()
         cell.performClick()
         val editor = onNode(hasSetTextAction() and isFocused())
@@ -77,19 +75,17 @@ class Med17KfmirlRealWiringE2ETest : KfmirlRealWiringTestBase(
 
         onNodeWithText("KFLMIRL (Comparison)").performClick()
         waitForIdle()
-        onNodeWithTag("kfmirl-calculated-cell-0-8").performScrollTo()
-            .assertTextEquals("247.59")
+        onNodeWithTag("kfmirl-calculated-cell-0-8").assertTextEquals("247.59")
         // 90 % torque still exceeds the row's max (80) -> base cell preserved.
-        onNodeWithTag("kfmirl-calculated-cell-0-10").performScrollTo()
-            .assertTextEquals("351.3")
+        onNodeWithTag("kfmirl-calculated-cell-0-10").assertTextEquals("351.3")
     }
 
     @Test
-    fun `write persists the ECU-style inverse to disk and the re-parse shows it`() = runComposeUiTest {
+    fun `write persists the ECU-style inverse to disk and the re-parse shows it`() = runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
         setContent { KfmirlScreen() }
 
         // Unedited screen: write the calculated map.
-        onNodeWithText("Write KFLMIRL").performScrollTo().performClick()
+        onNodeWithText("Write KFLMIRL").performClick()
         onNodeWithText("Are you sure you want to write KFLMIRL to the binary?").assertExists()
         onNodeWithText("Yes").performClick()
         waitForIdle()
@@ -112,17 +108,19 @@ class Med17KfmirlRealWiringE2ETest : KfmirlRealWiringTestBase(
         // The app's own re-parse (BinParser.init collector on writeEvents) must
         // refresh what the screens show to match the bytes on disk.
         session.awaitShownMatchesDisk()
+        // The written raw was hand-bounded to 9485 ±1 above; the UI must show
+        // exactly what landed on disk (stock showed 222.61 here).
+        val writtenLoad = writtenRow0[7] * 0.0234375
         waitUntil(timeoutMillis = 30_000) {
             BinParser.mapList.value.find { it.first.tableName == "Tgt filling" }
                 ?.second?.zAxis?.getOrNull(0)?.getOrNull(7)
-                ?.let { abs(it - 9485 * 0.0234375) < 0.02 } == true
+                ?.let { abs(it - writtenLoad) < 1e-6 } == true
         }
         waitForIdle()
         onNodeWithText("KFLMIRL (Comparison)").performClick()
         waitForIdle()
-        onNodeWithTag("kfmirl-original-cell-0-13").performScrollTo()
-            .assertTextEquals("409.41") // preserved past-top survives the round trip
-        onNodeWithTag("kfmirl-original-cell-0-7").performScrollTo()
-            .assertTextEquals("222.3") // 9485 * 0.0234375 = 222.3047 (stock was 222.61)
+        onNodeWithTag("kfmirl-original-cell-0-13").assertTextEquals("409.41") // preserved past-top survives the round trip
+        onNodeWithTag("kfmirl-original-cell-0-7")
+            .assertTextEquals(java.text.DecimalFormat("#.##").format(writtenLoad))
     }
 }
