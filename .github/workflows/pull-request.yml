@@ -125,10 +125,144 @@ jobs:
           print(f"::notice title=Fork view::{tests} tests, {skipped} skipped for lack of private test data")
           PY
 
+  replay:
+    name: Real-wiring replay tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d
+      # The MED17 replay test reads the private MED17 fixtures; fork PRs skip it
+      # (the ME7 replay test is fully public) exactly like the regression suite.
+      - name: Private MED17 test data (same-repo pull requests)
+        if: github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/private-test-data
+        with:
+          ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
+      - name: Run real-wiring replay suite
+        run: |
+          # With the private data installed (same-repo PRs, merge queue) the replay
+          # suite is strict: a missing fixture fails instead of skipping. Fork PRs
+          # have no deploy key and keep the non-strict skip path.
+          if [ "${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}" = "true" ]; then
+            export MXT_REPLAY_STRICT=true
+          fi
+          xvfb-run -a ./gradlew replayTest \
+            "-PmxtInternalFixtures=${MXT_PRIVATE_TEST_DATA_ROOT:-$GITHUB_WORKSPACE/no-private-test-data}" \
+            "-PrequirePrivateTestData=${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}"
+      - name: Upload replay test report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: replay-test-report-${{ github.run_attempt }}
+          path: |
+            build/reports/tests/replayTest/
+            build/test-results/replayTest/
+
+  verify-test-catches-bug:
+    name: Bug-fix tests fail without the fix
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          # The script resolves merge-base against the PR base branch.
+          fetch-depth: 0
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d
+      # Changed tests that read the private MED17 data can only be verified with it;
+      # without it they are skipped and the script reports them INCONCLUSIVE.
+      - name: Private MED17 test data (same-repo pull requests)
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/private-test-data
+        with:
+          ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
+      - name: Verify-script self-test
+        run: python3 scripts/test_verify_test_catches_bug.py
+      - name: Verify changed tests catch the reverted fix
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          # The script's Gradle runs pick the fixture root up from the environment.
+          export ORG_GRADLE_PROJECT_mxtInternalFixtures="${MXT_PRIVATE_TEST_DATA_ROOT:-$GITHUB_WORKSPACE/no-private-test-data}"
+
+          # Verify-Guard:/Verify-Inconclusive: declarations come from the PR's
+          # commit-message trailers (the route for automation-opened PRs) and the
+          # live PR body, fetched from the API so a body edit works with a plain
+          # re-run (github.event.pull_request.body is frozen at the event). A
+          # failed API call leaves the file empty — never fail the job over it.
+          if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .body > pr-body.txt 2>/dev/null; then
+            : > pr-body.txt
+          fi
+
+          xvfb-run -a scripts/verify-test-catches-bug --base "origin/$BASE_REF" \
+            --declarations-from-git "origin/$BASE_REF..$HEAD_SHA" \
+            --declarations-file pr-body.txt | tee verify-output.txt
+          CODE=${PIPESTATUS[0]}
+          SUMMARY=$(grep '^SUMMARY ' verify-output.txt | tail -1)
+
+          get() { printf '%s\n' "$SUMMARY" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
+
+          # Every INCONCLUSIVE test needs its own Verify-Inconclusive: line,
+          # whatever the exit code (CAUGHT + undeclared INCONCLUSIVE fails too).
+          if [ "$(get inconclusive_undeclared)" != "0" ] && [ -n "$(get inconclusive_undeclared)" ]; then
+            echo "::error::INCONCLUSIVE tests without a Verify-Inconclusive: declaration (see the list above). Prove each with a hand-made mutant and declare it as a commit trailer or in the PR body: 'Verify-Inconclusive: pkg.TestClass#method - reproduction: mutant <what> fails' (or 'guard: pins kept behaviour; mutant <what> passes (expected)')."
+            exit 1
+          fi
+
+          # Declarations must match what the script observed: Verify-Guard only on
+          # a test that ran and passed both ways, Verify-Inconclusive only on a
+          # test that could not run without the fix.
+          if [ "$(get declaration_mismatch)" != "0" ] && [ -n "$(get declaration_mismatch)" ]; then
+            echo "::error::Declarations contradict the observed outcomes (see the list above)."
+            exit 1
+          fi
+
+          # Declarations naming no changed test are stale: a warning, never a failure.
+          if [ "$(get stale_declarations)" != "0" ] && [ -n "$(get stale_declarations)" ]; then
+            echo "::warning::$(get stale_declarations) Verify-Guard:/Verify-Inconclusive: declaration(s) name no changed test (see the stale list above)."
+          fi
+
+          case "$CODE" in
+            0) echo "All changed tests catch the reverted fix."; exit 0 ;;
+            1) echo "::error::A changed test is NOT CAUGHT or BROKEN — it does not prove the fix. See the log above."; exit 1 ;;
+            2)
+              if [ "$(get production_files)" = "0" ] || [ "$(get changed_tests)" = "0" ]; then
+                echo "No production change with changed tests to verify — passing."
+                exit 0
+              fi
+              if [ "$(get inconclusive)" != "0" ]; then
+                echo "All INCONCLUSIVE tests carry a Verify-Inconclusive: declaration — passing."
+                exit 0
+              fi
+              if [ "$(get guard)" != "0" ]; then
+                echo "Only GUARD tests (declared behaviour pins) — passing."
+                exit 0
+              fi
+              echo "::error::Verification was inconclusive. See the log above. If the changed tests pin behaviour the fix had to keep, declare each with a 'Verify-Guard: pkg.TestClass#method - <reason>' line (commit trailer or PR body)."
+              exit 1 ;;
+            *) echo "::error::verify-test-catches-bug failed with unexpected exit code $CODE"; exit 1 ;;
+          esac
+
   required-gate:
     name: Required PR Gate
     if: always()
-    needs: [test, contributed-fixtures, fork-view]
+    needs: [test, contributed-fixtures, fork-view, replay, verify-test-catches-bug]
     runs-on: ubuntu-latest
     steps:
       - name: Require every platform suite to pass
@@ -136,7 +270,12 @@ jobs:
           TEST_RESULT: ${{ needs.test.result }}
           FIXTURE_RESULT: ${{ needs.contributed-fixtures.result }}
           FORK_VIEW_RESULT: ${{ needs.fork-view.result }}
+          REPLAY_RESULT: ${{ needs.replay.result }}
+          VERIFY_RESULT: ${{ needs.verify-test-catches-bug.result }}
         run: |
           test "$TEST_RESULT" = "success"
           test "$FIXTURE_RESULT" = "success"
           test "$FORK_VIEW_RESULT" = "success"
+          test "$REPLAY_RESULT" = "success"
+          # The verify job only runs on pull_request events; merge_group skips it.
+          test "$VERIFY_RESULT" = "success" || test "$VERIFY_RESULT" = "skipped"

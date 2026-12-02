@@ -128,8 +128,9 @@ fun KfmiopScreen() {
             val maxMapPressureVal = desiredMaxMapPressure.toDoubleOrNull() ?: KfmiopPreferences.maxMapPressure
             val maxBoostPressureVal = desiredMaxBoostPressure.toDoubleOrNull() ?: KfmiopPreferences.maxBoostPressure
 
-            val maxMapSensorLoad = Rlsol.rlsol(1030.0, maxMapPressureVal, 0.0, 96.0, 0.106, maxMapPressureVal)
-            val maxBoostPressureLoad = Rlsol.rlsol(1030.0, maxBoostPressureVal, 0.0, 96.0, 0.106, maxBoostPressureVal)
+            // Must stay the inverse of Kfmiop.loadToPressure (same pu and ps conditions)
+            val maxMapSensorLoad = Rlsol.rlsol(Kfmiop.AMBIENT_PRESSURE_MBAR, maxMapPressureVal, 0.0, 96.0, 0.106, maxMapPressureVal)
+            val maxBoostPressureLoad = Rlsol.rlsol(Kfmiop.AMBIENT_PRESSURE_MBAR, maxBoostPressureVal, 0.0, 96.0, 0.106, maxBoostPressureVal)
             Kfmiop.calculateKfmiop(normalizedKfmiop, maxMapSensorLoad, maxBoostPressureLoad)
         } else null
     }

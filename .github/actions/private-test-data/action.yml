@@ -15,7 +15,7 @@ runs:
       with:
         repository: TracqiTechnology/me7-internal
         # Bump together with tools/private-test-data/med17-test-data-v1.json.
-        ref: c0b3caa5e121652439402e9eb550776bf847be23
+        ref: 5fbc760422b10024691ead49b1089f16cb21d1ca
         ssh-key: ${{ inputs.ssh-key }}
         persist-credentials: false
         lfs: false

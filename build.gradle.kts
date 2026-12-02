@@ -82,23 +82,56 @@ tasks.withType<Test> {
 
 tasks.named<Test>("test") {
     useJUnitPlatform {
-        excludeTags("internal-fixture", "contributed-fixture", "replay")
+        excludeTags("internal-fixture", "contributed-fixture", "replay", "bin-sweep")
     }
 }
 
-// Session-replay harness and bug zoo (src/test/kotlin/replay, src/test/kotlin/zoo).
-// They start the app's real background parsers, which stay live for the rest of
-// the JVM, so they run in their own task instead of beside tests that inject
-// parser state directly. Set MXT_REPLAY_STRICT=true to fail on missing fixtures.
+// Real-wiring end-to-end tests: session-replay harness and bug zoo
+// (src/test/kotlin/replay, src/test/kotlin/zoo) plus the guardrails E2E tests.
+// They start the app's real background parsers (XdfParser.init(), BinParser.init(),
+// ...), load real XDF/BIN files through the file preferences, drive the Compose UI,
+// and verify bytes on disk and re-parsed values after a write. The parsers stay
+// live for the rest of the JVM, so they run in their own task instead of beside
+// tests that inject parser state directly. Set MXT_REPLAY_STRICT=true to fail on
+// missing fixtures.
 tasks.register<Test>("replayTest") {
     group = "verification"
     description = "Replays real XDF/BIN/log sessions through the app's real wiring"
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
-    useJUnitPlatform {
-        includeTags("replay")
-    }
+    useJUnitPlatform { includeTags("replay") }
     shouldRunAfter(tasks.named("test"))
+    // Same module opens the packaged app and the cli task use (GraalVM Truffle).
+    jvmArgs(
+        "--add-opens", "java.base/java.lang=ALL-UNNAMED",
+        "--add-opens", "java.base/java.nio=ALL-UNNAMED",
+        "--add-opens", "java.base/java.io=ALL-UNNAMED",
+        "--add-opens", "java.base/java.util=ALL-UNNAMED"
+    )
+}
+
+// Whole-BIN sweep (src/test/kotlin/replay/BinSweepTest.kt): every map of every real
+// XDF/BIN pair gets a no-change write and an edit-write-reopen through BinWriter.
+// -PsweepScope=quick (default, pull requests) runs one pair per platform;
+// -PsweepScope=full (pushes to master) runs every pair, tuned BINs included.
+// The real-wiring samples (WiringSampleTest, tag "replay") read the same scope.
+val sweepScope = providers.gradleProperty("sweepScope").orElse("quick")
+
+tasks.register<Test>("binSweepTest") {
+    group = "verification"
+    description = "Writes every map of every real BIN back unchanged and edited, then reopens it"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform {
+        includeTags("bin-sweep")
+    }
+    systemProperty("mxt.sweep.scope", sweepScope.get())
+    testLogging { showStandardStreams = true }
+    shouldRunAfter(tasks.named("test"))
+}
+
+tasks.named<Test>("replayTest") {
+    systemProperty("mxt.sweep.scope", sweepScope.get())
 }
 
 val internalFixtureRoot = providers.gradleProperty("mxtInternalFixtures")

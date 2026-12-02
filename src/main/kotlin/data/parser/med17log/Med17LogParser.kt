@@ -50,6 +50,29 @@ class Med17LogParser {
         fun onProgress(value: Int, max: Int)
     }
 
+    companion object {
+        /**
+         * Bug #6: optional fuel-trim channels — additive idle adaptation
+         * (rka_w), the DS1 map-switch index, and every contamination filter
+         * bit/value the analyzer may apply.
+         */
+        val FUEL_TRIM_OPTIONAL_HEADERS: List<Med17LogFileContract.Header> = listOf(
+            H.ADDITIVE_ADAPTATION_HEADER,
+            H.MAP_SWITCH_HEADER,
+            H.LAMBDA_CONTROL_CONTINUOUS_HEADER,
+            H.FUEL_CUT_HEADER,
+            H.PURGE_ACTIVE_HEADER,
+            H.PURGE_RATE_HEADER,
+            H.PURGE_FUEL_SHARE_HEADER,
+            H.FULL_LOAD_ENRICHMENT_HEADER,
+            H.CATALYST_HEATING_HEADER,
+            H.TRANSIENT_COMP_ACTIVE_HEADER,
+            H.TRANSIENT_COMP_MASS_HEADER,
+            H.CONTROLLER_HELD_MIN_HEADER,
+            H.CONTROLLER_HELD_STRATEGY_HEADER
+        )
+    }
+
     // Column indices resolved from header line
     private var columnIndices = mutableMapOf<Med17LogFileContract.Header, Int>()
 
@@ -356,6 +379,13 @@ class Med17LogParser {
                 getDouble(record, H.STFT_BANK2_HEADER) ?: Double.NaN
             )
         }
+        // Bug #6: additive adaptation, map switch, and contamination filter
+        // channels. All NaN-aligned optional — a missing value never drops a row.
+        for (header in FUEL_TRIM_OPTIONAL_HEADERS) {
+            if (header in columnIndices) {
+                map[header]?.add(getDouble(record, header) ?: Double.NaN)
+            }
+        }
     }
 
     private fun parsePlsolRow(
@@ -583,6 +613,9 @@ class Med17LogParser {
                 map[H.REQUESTED_LAMBDA_HEADER] = mutableListOf()
                 map[H.STFT_BANK1_HEADER] = mutableListOf()
                 map[H.STFT_BANK2_HEADER] = mutableListOf()
+                for (header in FUEL_TRIM_OPTIONAL_HEADERS) {
+                    map[header] = mutableListOf()
+                }
             }
             LogType.PFI_SPLIT -> {
                 map[H.TIME_STAMP_COLUMN_HEADER] = mutableListOf()

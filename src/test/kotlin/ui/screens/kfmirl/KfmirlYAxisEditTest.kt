@@ -2,7 +2,7 @@ package ui.screens.kfmirl
 
 import data.preferences.SharedAxisPreferences
 import domain.math.AxisRescaler
-import domain.math.Inverse
+import domain.model.kfmirl.KfmirlInverse
 import domain.math.map.Map3d
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -14,6 +14,10 @@ import kotlin.test.assertTrue
  *
  * Verifies that the inverse calculation followed by Y-axis rescaling
  * correctly recomputes KFMIRL Z values with new RPM breakpoints.
+ *
+ * Bug: this pipeline used the cubic, index-paired domain.math.Inverse; the
+ * screen now uses the ECU-style KfmirlInverse (linear, rpm-value-paired,
+ * preserving base KFMIRL where KFMIOP has no data), mirrored here.
  */
 class KfmirlYAxisEditTest {
 
@@ -61,7 +65,7 @@ class KfmirlYAxisEditTest {
         val kfmirl = buildKfmirlMap()
 
         // Step 1: Compute inverse (standard KFMIRL calculation)
-        val inverse = Inverse.calculateInverse(kfmiop, kfmirl)
+        val inverse = KfmirlInverse.calculate(kfmiop, kfmirl)
         assertNotNull(inverse)
 
         // Step 2: Rescale the inverse to new RPM axis
@@ -104,7 +108,7 @@ class KfmirlYAxisEditTest {
         val kfmiopWithNewXAxis = Map3d(editedXAxis, kfmiop.yAxis, kfmiop.zAxis)
 
         // Step 2: Compute inverse with edited X-axis
-        val inverse = Inverse.calculateInverse(kfmiopWithNewXAxis, kfmirl)
+        val inverse = KfmirlInverse.calculate(kfmiopWithNewXAxis, kfmirl)
         assertNotNull(inverse)
 
         // Step 3: Rescale to new Y-axis (RPM)
@@ -153,7 +157,7 @@ class KfmirlYAxisEditTest {
         )
 
         // Step 1: Compute inverse (as the screen does)
-        val inverse = Inverse.calculateInverse(kfmiop, kfmirl)
+        val inverse = KfmirlInverse.calculate(kfmiop, kfmirl)
         assertNotNull(inverse, "Inverse calculation should succeed")
         assertEquals(16, inverse.yAxis.size, "Inverse should have 16 RPM rows")
 
@@ -199,7 +203,7 @@ class KfmirlYAxisEditTest {
         val kfmirl = buildKfmirlMap()
 
         // Compute inverse
-        val inverse = Inverse.calculateInverse(kfmiop, kfmirl)
+        val inverse = KfmirlInverse.calculate(kfmiop, kfmirl)
 
         // Extend RPM range beyond original [1000, 5000]
         val newYAxis = arrayOf(500.0, 1000.0, 3000.0, 5000.0, 6000.0)
@@ -261,7 +265,7 @@ class KfmirlYAxisEditTest {
         val kfmirl = buildKfmirlMap()
 
         // Compute inverse
-        val inverse = Inverse.calculateInverse(kfmiop, kfmirl)
+        val inverse = KfmirlInverse.calculate(kfmiop, kfmirl)
 
         // Rescale with the same Y-axis (identity)
         val result = AxisRescaler.rescaleYAxis(inverse, inverse.yAxis.copyOf())

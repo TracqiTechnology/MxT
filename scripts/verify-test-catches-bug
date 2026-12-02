@@ -1,0 +1,926 @@
+#!/usr/bin/env python3
+"""Prove that a branch's tests catch the bug its production change fixes.
+
+A bug-fix test is only worth having if it fails without the fix. This script
+checks that mechanically, in a throwaway worktree, without touching yours:
+
+  1. Diff BASE...HEAD. Split the changed files into test files (src/test/kotlin/)
+     and production files (src/main/).
+  2. Find the test functions the branch added or edited.
+  3. Reverse-apply the production diff, keep the tests, run only those tests.
+     A changed test runs via `./gradlew replayTest` iff the method, its class, an
+     enclosing class, or any superclass/interface of those declared under src/test
+     carries @Tag("replay") (also inside @Tags(...)), and via `internalFixtureTest`
+     (with -PmxtInternalFixtures) when they carry @Tag("internal-fixture"); without a
+     corpus root those are INCONCLUSIVE ("internal-fixture test: no corpus root
+     here"). Everything else runs
+     via `./gradlew test --tests ...`; both tasks go in one Gradle call with
+     --continue, so a failing unit test cannot stop the replay tests from running.
+     Every changed test must FAIL. A changed test that passes here cannot see the
+     bug it claims to cover.
+  4. Re-apply the production diff and run them again. Every one must PASS.
+
+Outcomes per changed test:
+  CAUGHT        failed without the fix, passed with it
+  NOT CAUGHT    a new test that passed without the fix: it does not exercise the bug
+  GUARD         passes either way and is declared with a `Verify-Guard:` line (or
+                --expect-unchanged): it pins behaviour the fix had to keep
+  UNAFFECTED    an edited test that passes either way (usually adapted to new API;
+                informational, does not fail the run)
+  INCONCLUSIVE  could not run without the fix (usually the test calls API the fix
+                added, so it does not compile against the old code). Prove those
+                with a hand-made mutant of the fix's behaviour instead, and declare
+                each with a `Verify-Inconclusive:` line.
+  BROKEN        failed even with the fix, or its Gradle task (test/replayTest)
+                never ran in one of the two runs, or it is declared in an abstract
+                class/interface (not run: move the @Test into a concrete class)
+
+Declarations, one line per test, in commit messages or the PR body:
+  Verify-Guard: <fully.qualified.TestClass>#<method> - <reason>
+  Verify-Inconclusive: <fully.qualified.TestClass>#<method> - <reason>
+The method part may be a backticked Kotlin name containing ' - ' or parentheses;
+it is resolved against the changed tests' real names (longest exact name followed
+by ' - <reason>' or end of line). Sources are passed with --declarations-from-git
+BASE..HEAD (commit-message trailers) and --declarations-file <path> (e.g. the PR
+body fetched from the API).
+
+Precedence: each test has at most one declaration, the newest. A later commit in
+the range overrides an earlier one, and a --declarations-file (the live PR body)
+overrides every commit; within one source the last line wins. --expect-unchanged
+overrides everything. The winning line decides: if it has no reason, or is a
+Verify-Inconclusive line without one of the prefixes below, the test counts as
+undeclared even when an older line was valid.
+
+A well-formed line naming a test outside the changed set is stale: it is listed
+and counted in `stale_declarations` as a warning, never a failure.
+
+A declaration must match what the script observes. Verify-Guard is only for a
+test that ran and passed both with and without the fix; a test that cannot run
+without the fix is INCONCLUSIVE and must be declared Verify-Inconclusive even
+when in substance it is a guard. A Verify-Inconclusive reason must start with
+  guard: pins kept behaviour; mutant <what> passes (expected)
+or
+  reproduction: mutant <what> fails
+A reason without one of those prefixes is treated as undeclared. Declarations
+that contradict the observed outcome (Verify-Guard on an INCONCLUSIVE, CAUGHT
+or NOT CAUGHT test; Verify-Inconclusive on a test that actually ran) are
+counted in `declaration_mismatch` and listed; CI fails when it is nonzero.
+
+Exit: 0 every changed test CAUGHT; 1 any NOT CAUGHT or BROKEN; 2 nothing
+conclusive (no changed tests, all INCONCLUSIVE, or infrastructure failure).
+An INCONCLUSIVE test without its own Verify-Inconclusive line is counted in
+`inconclusive_undeclared` whatever the exit code; CI fails when it is nonzero.
+
+The final line is machine-readable for CI:
+  SUMMARY caught=N notcaught=N guard=N unaffected=N inconclusive=N \
+          inconclusive_undeclared=N declaration_mismatch=N stale_declarations=N \
+          broken=N production_files=N changed_tests=N
+
+Usage:
+  scripts/verify-test-catches-bug                      # origin/master...HEAD
+  scripts/verify-test-catches-bug --base c8c2e70~1 --head c8c2e70
+  scripts/verify-test-catches-bug --dry-run            # list what would run
+  scripts/verify-test-catches-bug --expect-unchanged 'pkg.Class#method'
+  scripts/verify-test-catches-bug --declarations-from-git origin/master..HEAD \
+      --declarations-file pr-body.txt
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
+from pathlib import Path
+
+TEST_ROOT = "src/test/kotlin/"
+PRODUCTION_ROOT = "src/main/"
+# Only src/main/ is ever reverse-applied. Reverting build.gradle.kts, scripts/ or
+# .github/ would delete the harness the worktree needs to run (the analog of the
+# iOS original's .xcodeproj exclusion).
+
+# One annotation, with arguments that may hold strings and one level of nested
+# parentheses: @Test, @Tag("replay"), @DisplayName("a (b)"), @ValueSource(ints = [1, 2]).
+ANNOTATION = r'@[\w.:]+(?:\((?:[^()"]|"(?:[^"\\]|\\.)*"|\([^()]*\))*\))?'
+# Annotations may share the line with the declaration: `@Test fun x()`.
+FUNC_RE = re.compile(
+    rf"^\s*(?:{ANNOTATION}\s+)*"
+    r"(?:(?:private|internal|public|protected|open|final|override|suspend|inline)\s+)*"
+    r"fun\s+(`[^`]+`|\w+)\s*\("
+)
+TYPE_RE = re.compile(
+    r"^(\s*)(?:@\w+(?:\([^)]*\))?\s+)*"
+    r"(?:(?:private|internal|public|protected|open|final|abstract|sealed|inner|data|enum|annotation)\s+)*"
+    r"(?:class|object|interface)\s+(\w+)"
+)
+TEST_ANNOTATION_RE = re.compile(r"@(Test|ParameterizedTest|RepeatedTest|TestFactory)\b")
+PACKAGE_RE = re.compile(r"^\s*package\s+([\w.]+)")
+IMPORT_RE = re.compile(r"^\s*import\s+([\w.]+?)(\.\*)?(?:\s+as\s+(\w+))?\s*$")
+ABSTRACT_RE = re.compile(r"\b(?:abstract|interface)\b")
+# Matches @Tag("replay") and Tag("replay") inside @Tags(Tag("replay"), ...).
+REPLAY_TAG_RE = re.compile(r'Tag\(\s*"replay"\s*\)')
+# Tags that route a test to its own Gradle task (also inside @Tags(...)).
+ROUTING_TAG_RE = re.compile(r'Tag\(\s*"(replay|internal-fixture)"\s*\)')
+CORPUS_MANIFEST = "mxt-fixtures/med17-corpus-v1.json"
+NO_CORPUS_REASON = "internal-fixture test: no corpus root here"
+# Kotlin compiler error formats: `e: file:///path/F.kt:12:5 ...` and `e: /path/F.kt: (12, 5): ...`
+ERROR_RE = re.compile(r"^e: (?:file://)?(/[^:\n]+\.kt)[:\s]", re.M)
+
+DECLARATION_RE = re.compile(r"^(Verify-Guard|Verify-Inconclusive):\s*(\S.*)$")
+INCONCLUSIVE_REASON_PREFIXES = ("guard:", "reproduction:")
+
+
+@dataclass
+class ChangedTest:
+    task: str            # "test" or "replayTest"
+    file: str            # repo-relative
+    class_fqn: str       # package.Outer[$Nested]
+    name: str            # function name (backticks stripped)
+    is_new: bool = True
+    outcome_without: str = "MISSING"
+    outcome_with: str = "MISSING"
+    # Declared in an abstract class or interface: a Gradle filter on the declaring
+    # class matches nothing that runs, so the script reports it BROKEN, unrun.
+    abstract_owner: str | None = None
+    # Set when the test cannot run on this machine (e.g. no private corpus): INCONCLUSIVE.
+    skip_reason: str | None = None
+
+    @property
+    def key(self) -> str:
+        return f"{self.class_fqn}#{self.name}"
+
+    @property
+    def gradle_filter(self) -> str:
+        # Class-level filter: per-method quoting of backticked names is fragile.
+        return self.class_fqn.split("$")[0]
+
+
+@dataclass
+class Run:
+    results: dict[str, str] = field(default_factory=dict)   # key -> Passed/Failed/Skipped
+    failure_text: dict[str, list[str]] = field(default_factory=dict)
+    dropped_files: set[str] = field(default_factory=set)
+    tasks_not_run: dict[str, str] = field(default_factory=dict)  # task -> log path
+    infra_error: str | None = None
+
+
+def git(*args: str, cwd: Path, check: bool = True, input_text: str | None = None) -> str:
+    proc = subprocess.run(["git", *args], cwd=cwd, text=True, capture_output=True, input=input_text)
+    if check and proc.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} failed:\n{proc.stderr}")
+    return proc.stdout
+
+
+def is_test_file(path: str) -> bool:
+    return path.startswith(TEST_ROOT) and path.endswith(".kt")
+
+
+def is_production(path: str) -> bool:
+    return path.startswith(PRODUCTION_ROOT)
+
+
+def added_lines(repo: Path, base: str, head: str, path: str) -> set[int]:
+    diff = git("diff", "-U0", base, head, "--", path, cwd=repo)
+    lines: set[int] = set()
+    for match in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", diff, re.M):
+        start, count = int(match.group(1)), int(match.group(2) or "1")
+        lines.update(range(start, start + count))
+    return lines
+
+
+def _decorates_next(line: str) -> bool:
+    """An annotation or comment line that belongs to the declaration below it, as opposed
+    to a one-line declaration such as `@Test fun x()` that only starts with '@'."""
+    stripped = line.strip()
+    if stripped.startswith(("//", "/*", "*")):
+        return True
+    return stripped.startswith("@") and not FUNC_RE.match(line) and not TYPE_RE.match(line)
+
+
+def _annotation_block(source: list[str], decl_line: int) -> str:
+    """The declaration line plus the annotation/comment block directly above it."""
+    start = decl_line
+    while start > 1 and _decorates_next(source[start - 2]):
+        start -= 1
+    return "\n".join(source[start - 1:decl_line])
+
+
+def task_for_tags(tags: set[str]) -> str:
+    """The Gradle task that runs a test carrying these routing tags."""
+    if "internal-fixture" in tags:
+        return "internalFixtureTest"
+    return "replayTest" if "replay" in tags else "test"
+
+
+def test_functions(source: list[str]) -> tuple[str, list[tuple[int, int, str, str, bool, str]]]:
+    """(package, [(first line, last line, class path, name, is_test, task)]) for every
+    function. A function's span starts at the annotations and doc comments directly
+    above it. The task is "replayTest" when the function or any enclosing class
+    carries the class/method-level @Tag("replay") (also inside @Tags(...))."""
+    package = ""
+    type_stack: list[tuple[int, str, set[str]]] = []  # (indent, name, routing tags)
+    functions: list[tuple[int, int, str, str, bool, str]] = []
+    for number, line in enumerate(source, start=1):
+        if not package and (pkg := PACKAGE_RE.match(line)):
+            package = pkg.group(1)
+            continue
+        if type_match := TYPE_RE.match(line):
+            indent = len(type_match.group(1))
+            while type_stack and type_stack[-1][0] >= indent:
+                type_stack.pop()
+            tags = set(ROUTING_TAG_RE.findall(_annotation_block(source, number)))
+            type_stack.append((indent, type_match.group(2), tags))
+            continue
+        if func_match := FUNC_RE.match(line):
+            indent = len(line) - len(line.lstrip())
+            while type_stack and type_stack[-1][0] >= indent:
+                type_stack.pop()
+            name = func_match.group(1).strip("`")
+            block = _annotation_block(source, number)
+            is_test = bool(TEST_ANNOTATION_RE.search(block))
+            tags = set(ROUTING_TAG_RE.findall(block)).union(*(t for _, _, t in type_stack))
+            class_path = "$".join(name for _, name, _ in type_stack)
+            start = number
+            while start > 1 and _decorates_next(source[start - 2]):
+                start -= 1
+            functions.append((start, number, class_path, name, is_test, task_for_tags(tags)))
+
+    spans = []
+    for index, (start, _decl, cls, name, is_test, task) in enumerate(functions):
+        end = functions[index + 1][0] - 1 if index + 1 < len(functions) else len(source)
+        spans.append((start, end, cls, name, is_test, task))
+    return package, spans
+
+
+@dataclass
+class ClassInfo:
+    fqn: str                 # package.Outer[$Nested]
+    package: str
+    tags: frozenset[str]     # routing tags (@Tag("replay"/"internal-fixture")) on the class itself
+    abstract: bool           # abstract class or interface: JUnit never runs it directly
+    supertypes: list[str]    # as written in the header: Name or qualified.Name
+    imports: dict[str, str]  # simple name -> fqn, from the file's imports
+    star_imports: list[str]  # packages imported with .*
+
+
+def _header_tail(source: list[str], decl_line: int, start: int) -> str:
+    """The class header after its name, up to the body's '{' (at most 10 lines)."""
+    parts = [source[decl_line - 1][start:]]
+    for extra in source[decl_line:decl_line + 9]:
+        if "{" in parts[-1] or not extra.strip() or TYPE_RE.match(extra) or FUNC_RE.match(extra):
+            break
+        parts.append(extra)
+    return " ".join(parts)
+
+
+def _supertypes(tail: str) -> list[str]:
+    """Supertype names from a header tail like '<T>(val x: Int) : Base(x), Iface {'."""
+    parens = angles = 0
+    colon = None
+    for i, ch in enumerate(tail):
+        if ch in "([":
+            parens += 1
+        elif ch in ")]":
+            parens -= 1
+        elif parens == 0 and ch == "<":
+            angles += 1
+        elif parens == 0 and ch == ">" and tail[i - 1:i] != "-":
+            angles -= 1
+        elif parens == 0 and angles == 0 and ch == "{":
+            tail = tail[:i]
+            break
+        elif parens == 0 and angles == 0 and ch == ":" and colon is None:
+            colon = i
+    if colon is None:
+        return []
+    names, depth, entry = [], 0, ""
+    for ch in re.split(r"\bwhere\b", tail[colon + 1:])[0] + ",":
+        if ch in "(<[":
+            depth += 1
+        elif ch in ")>]":
+            depth -= 1
+        if ch == "," and depth == 0:
+            entry = re.sub(r"^(?:\s*@\w+(?:\([^)]*\))?)*", "", entry).strip()
+            if m := re.match(r"[\w.]+", entry):
+                names.append(m.group(0))
+            entry = ""
+        else:
+            entry += ch
+    return names
+
+
+def class_headers(source: list[str]) -> list[ClassInfo]:
+    """Every class/object/interface declared in one Kotlin file."""
+    package = ""
+    imports: dict[str, str] = {}
+    star_imports: list[str] = []
+    stack: list[tuple[int, str]] = []
+    out: list[ClassInfo] = []
+    for number, line in enumerate(source, start=1):
+        if not package and (pkg := PACKAGE_RE.match(line)):
+            package = pkg.group(1)
+            continue
+        if imp := IMPORT_RE.match(line):
+            if imp.group(2):
+                star_imports.append(imp.group(1))
+            else:
+                imports[imp.group(3) or imp.group(1).rsplit(".", 1)[-1]] = imp.group(1)
+            continue
+        if m := TYPE_RE.match(line):
+            indent = len(m.group(1))
+            while stack and stack[-1][0] >= indent:
+                stack.pop()
+            stack.append((indent, m.group(2)))
+            path = "$".join(name for _, name in stack)
+            out.append(ClassInfo(
+                fqn=f"{package}.{path}" if package else path, package=package,
+                tags=frozenset(ROUTING_TAG_RE.findall(_annotation_block(source, number))),
+                abstract=bool(ABSTRACT_RE.search(m.group(0)[:-len(m.group(2))])),
+                supertypes=_supertypes(_header_tail(source, number, m.end())),
+                imports=imports, star_imports=star_imports))
+    return out
+
+
+def build_class_index(sources: dict[str, list[str]]) -> dict[str, ClassInfo]:
+    """fqn -> ClassInfo for every class in the given src/test Kotlin sources."""
+    return {info.fqn: info for lines in sources.values() for info in class_headers(lines)}
+
+
+def _resolve_supertype(name: str, user: ClassInfo, index: dict[str, ClassInfo],
+                       by_simple: dict[str, list[str]]) -> str | None:
+    """The fqn of a supertype written as `name` in `user`'s header, if it is in src/test."""
+    if "." in name:
+        for candidate in (name, *(name[:i] + "$" + name[i + 1:].replace(".", "$")
+                                  for i in range(len(name)) if name[i] == ".")):
+            if candidate in index:
+                return candidate
+        return None
+    if name in user.imports:
+        return user.imports[name] if user.imports[name] in index else None
+    for pkg in (user.package, *user.star_imports):
+        fqn = f"{pkg}.{name}" if pkg else name
+        if fqn in index:
+            return fqn
+    nested = f"{user.fqn}${name}"
+    if nested in index:
+        return nested
+    candidates = by_simple.get(name, [])
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def inherits_tag(fqn: str, index: dict[str, ClassInfo], tag: str) -> bool:
+    """True when the class or any supertype declared in src/test carries @Tag(tag)
+    (JUnit's @Tag is @Inherited, so a subclass of ReplayTestBase is a replay test)."""
+    by_simple: dict[str, list[str]] = {}
+    for key in index:
+        by_simple.setdefault(re.split(r"[.$]", key)[-1], []).append(key)
+    seen: set[str] = set()
+    pending = [fqn]
+    while pending:
+        current = pending.pop()
+        if current in seen or current not in index:
+            continue
+        seen.add(current)
+        info = index[current]
+        if tag in info.tags:
+            return True
+        pending += [r for n in info.supertypes if (r := _resolve_supertype(n, info, index, by_simple))]
+    return False
+
+
+def collect_tests(path: str, head_source: list[str], base_source: list[str],
+                  touched: set[int], index: dict[str, ClassInfo] | None = None) -> list[ChangedTest]:
+    """Pure core of changed-test discovery, independent of git (unit-testable). `index`
+    holds the other src/test classes, for tags inherited through superclasses."""
+    index = {**(index or {}), **build_class_index({path: head_source})}
+    package, at_head = test_functions(head_source)
+    _, base_funcs = test_functions(base_source)
+    existing = {f"{cls}/{name}" for _, _, cls, name, _, _ in base_funcs}
+    out = []
+    for start, end, cls, name, is_test, task in at_head:
+        if not (is_test and cls and touched & set(range(start, end + 1))):
+            continue
+        fqn = f"{package}.{cls}" if package else cls
+        # A routing tag may come from a superclass (or an enclosing class's superclass).
+        parts = cls.split("$")
+        enclosing = [f"{package}.{c}" if package else c
+                     for c in ("$".join(parts[:i]) for i in range(len(parts), 0, -1))]
+        if task != "internalFixtureTest" and any(inherits_tag(c, index, "internal-fixture") for c in enclosing):
+            task = "internalFixtureTest"
+        elif task == "test" and any(inherits_tag(c, index, "replay") for c in enclosing):
+            task = "replayTest"
+        owner = index.get(fqn)
+        out.append(ChangedTest(task=task, file=path, class_fqn=fqn, name=name,
+                               is_new=f"{cls}/{name}" not in existing,
+                               abstract_owner=fqn if owner and owner.abstract else None))
+    return out
+
+
+def find_corpus_root(repo: Path, explicit: str | None = None) -> Path | None:
+    """The private corpus root, as internalFixtureTest resolves it: --internal-fixtures,
+    else ORG_GRADLE_PROJECT_mxtInternalFixtures, else ../me7-internal next to the repo.
+    Only a root holding the corpus manifest and every file it lists counts: PR CI's
+    sparse med17-test-data checkout carries the manifest but none of the BINs."""
+    raw = explicit or os.environ.get("ORG_GRADLE_PROJECT_mxtInternalFixtures")
+    root = Path(raw).expanduser() if raw else repo.parent / "me7-internal"
+    manifest = root / CORPUS_MANIFEST
+    if not manifest.is_file():
+        return None
+    try:
+        entries = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(entries, dict):
+        return None
+    listed = [item["path"] for value in entries.values() if isinstance(value, list)
+              for item in value if isinstance(item, dict) and isinstance(item.get("path"), str)]
+    return root.resolve() if all((root / rel).is_file() for rel in listed) else None
+
+
+def plan_runs(tests: list[ChangedTest], corpus_root: Path | None) -> tuple[list[ChangedTest], list[str]]:
+    """The tests Gradle should run here, and the extra Gradle arguments they need.
+    Without a corpus root an internal-fixture test cannot run: it is marked with
+    NO_CORPUS_REASON (INCONCLUSIVE, so a Verify-Inconclusive line covers it)."""
+    runnable: list[ChangedTest] = []
+    for t in tests:
+        if t.abstract_owner:
+            continue
+        if t.task == "internalFixtureTest" and corpus_root is None:
+            t.skip_reason = NO_CORPUS_REASON
+            continue
+        runnable.append(t)
+    gradle_args = []
+    if corpus_root is not None and any(t.task == "internalFixtureTest" for t in runnable):
+        gradle_args.append(f"-PmxtInternalFixtures={corpus_root}")
+    return runnable, gradle_args
+
+
+def abstract_owner_message(t: ChangedTest) -> str:
+    return (f"{t.key} is declared in abstract class/interface {t.abstract_owner}; Gradle cannot "
+            f"select it by its declaring class, so it was not run. Move the @Test into a "
+            f'concrete @Tag("replay") class (a concrete class for a plain unit test).')
+
+
+def changed_tests_in(repo: Path, base: str, head: str, path: str, touched: set[int],
+                     index: dict[str, ClassInfo] | None = None) -> list[ChangedTest]:
+    head_source = git("show", f"{head}:{path}", cwd=repo).splitlines()
+    base_source = git("show", f"{base}:{path}", cwd=repo, check=False).splitlines()
+    return collect_tests(path, head_source, base_source, touched, index)
+
+
+def test_sources_at(repo: Path, rev: str) -> dict[str, list[str]]:
+    """Every Kotlin file under src/test/kotlin at `rev`, read in one `git cat-file --batch`."""
+    paths = [p for p in git("ls-tree", "-r", "--name-only", rev, "--", TEST_ROOT, cwd=repo).splitlines()
+             if p.endswith(".kt")]
+    if not paths:
+        return {}
+    proc = subprocess.run(["git", "cat-file", "--batch"], cwd=repo, capture_output=True,
+                          input="".join(f"{rev}:{p}\n" for p in paths).encode())
+    out, pos, sources = proc.stdout, 0, {}
+    for path in paths:
+        newline = out.index(b"\n", pos)
+        header = out[pos:newline].split()
+        pos = newline + 1
+        if len(header) == 3 and header[1] == b"blob":
+            size = int(header[2])
+            sources[path] = out[pos:pos + size].decode("utf-8", "replace").splitlines()
+            pos += size + 1
+    return sources
+
+
+@dataclass
+class Declaration:
+    kind: str            # "Verify-Guard" or "Verify-Inconclusive"
+    key: str             # Class#method of a changed test
+    reason: str
+    source: str          # "commit <sha>" or the declarations file
+    problem: str | None = None   # set when the line does not count as a declaration
+
+
+@dataclass
+class Declarations:
+    guards: set[str] = field(default_factory=set)
+    inconclusive: set[str] = field(default_factory=set)
+    # Well-formed lines naming no changed test: (source, line). A warning, never a failure.
+    stale: list[tuple[str, str]] = field(default_factory=list)
+
+
+def resolve_declarations(sources: list[tuple[str, list[str]]], tests: list[ChangedTest],
+                         warn=lambda msg: print(f"  WARNING: {msg}")) -> Declarations:
+    """Resolve Verify-Guard:/Verify-Inconclusive: lines against the changed tests.
+
+    `sources` is ordered oldest first: the range's commits, then the declaration
+    files (the PR body). Each test keeps only its newest declaration, so a later
+    commit overrides an earlier one and the PR body overrides every commit; within
+    a source the last line wins. The winning line then decides: no reason, or a
+    Verify-Inconclusive reason without a 'guard:'/'reproduction:' prefix, leaves
+    the test undeclared.
+
+    The method part may itself contain ' - ' or parentheses (backticked Kotlin
+    names), so it is resolved as the longest changed-test name of that class
+    followed by ' - <reason>' or end of line. A line without '#' is warned about
+    and ignored; a line naming no changed test is stale.
+    """
+    by_class: dict[str, list[str]] = {}
+    for t in tests:
+        by_class.setdefault(t.class_fqn, []).append(t.name)
+    newest: dict[str, Declaration] = {}
+    result = Declarations()
+    stale_seen: set[str] = set()
+    for source, lines in sources:
+        for raw in lines:
+            line = raw.strip()
+            m = DECLARATION_RE.match(line)
+            if not m:
+                continue
+            kind, rest = m.group(1), m.group(2)
+            if "#" not in rest:
+                warn(f"{kind}: line has no '#': {rest!r} ({source}) — ignored")
+                continue
+            cls, after = rest.split("#", 1)
+            cls = cls.strip()
+            declaration = None
+            for name in sorted(set(by_class.get(cls, [])), key=len, reverse=True):
+                key = f"{cls}#{name}"
+                if after == name:
+                    declaration = Declaration(kind, key, "", source, "has no ' - <reason>'")
+                elif after.startswith(name + " - "):
+                    reason = after[len(name) + 3:].strip()
+                    problem = None
+                    if not reason:
+                        problem = "has an empty reason"
+                    elif kind == "Verify-Inconclusive" and not reason.startswith(INCONCLUSIVE_REASON_PREFIXES):
+                        problem = "reason must start with 'guard:' or 'reproduction:'"
+                    declaration = Declaration(kind, key, reason, source, problem)
+                else:
+                    continue
+                break
+            if declaration is None:
+                if line not in stale_seen:
+                    stale_seen.add(line)
+                    result.stale.append((source, line))
+                    warn(f"stale declaration ({source}): '{cls}#{after}' names no changed test")
+                continue
+            previous = newest.get(declaration.key)
+            if previous and (previous.kind, previous.reason) != (declaration.kind, declaration.reason):
+                print(f"  {declaration.key}: {declaration.kind} ({declaration.source}) overrides "
+                      f"{previous.kind} ({previous.source})")
+            newest[declaration.key] = declaration
+    for key, declaration in newest.items():
+        if declaration.problem:
+            warn(f"{declaration.kind}: '{key}' {declaration.problem} ({declaration.source}) — "
+                 f"treated as undeclared")
+            continue
+        (result.guards if declaration.kind == "Verify-Guard" else result.inconclusive).add(key)
+    return result
+
+
+def parse_declarations(lines: list[str], tests: list[ChangedTest],
+                       warn=lambda msg: print(f"  WARNING: {msg}")) -> tuple[set[str], set[str]]:
+    """Single-source form of [resolve_declarations]: (guard keys, inconclusive keys)."""
+    resolved = resolve_declarations([("declarations", lines)], tests, warn)
+    return resolved.guards, resolved.inconclusive
+
+
+def commit_messages(repo: Path, revision_range: str) -> list[tuple[str, list[str]]]:
+    """(source, message lines) for each commit in the range, oldest first."""
+    log = git("log", "--reverse", "--topo-order", "--format=%H%x00%B%x1e", revision_range, cwd=repo)
+    out = []
+    for record in log.split("\x1e"):
+        record = record.strip("\n")
+        if not record:
+            continue
+        sha, _, message = record.partition("\x00")
+        out.append((f"commit {sha[:9]}", message.splitlines()))
+    return out
+
+
+def read_results(worktree: Path, tasks: set[str]) -> tuple[dict[str, str], dict[str, list[str]]]:
+    results: dict[str, str] = {}
+    failures: dict[str, list[str]] = {}
+    for task in tasks:
+        for report in (worktree / "build/test-results" / task).glob("TEST-*.xml"):
+            try:
+                root = ET.parse(report).getroot()
+            except ET.ParseError:
+                continue
+            for case in root.iter("testcase"):
+                cls = case.get("classname", "")
+                raw_name = (case.get("name", "") or "").strip()
+                # Gradle writes Jupiter names as "method()"; backticked Kotlin names may
+                # themselves contain parentheses, so only strip the trailing empty pair —
+                # or a parameterized suffix like "(String)[1]".
+                method = re.sub(r"\(\)$", "", raw_name)
+                if method == raw_name:
+                    method = re.sub(r"\([^()]*\)(\[\d+\])?$", "", raw_name)
+                method = method.strip()
+                key = f"{cls}#{method}"
+                failure_nodes = case.findall("failure") + case.findall("error")
+                if failure_nodes:
+                    outcome = "Failed"
+                    for node in failure_nodes:
+                        failures.setdefault(key, []).append(node.get("message") or (node.text or "").strip())
+                elif case.find("skipped") is not None:
+                    outcome = "Skipped"
+                else:
+                    outcome = "Passed"
+                # A parameterized test reports once per argument; any failure fails it.
+                if results.get(key) != "Failed":
+                    results[key] = outcome
+    return results, failures
+
+
+def tasks_with_results(worktree: Path, tasks: set[str]) -> set[str]:
+    """The Gradle test tasks that wrote at least one JUnit report, i.e. actually ran."""
+    return {task for task in tasks if any((worktree / "build/test-results" / task).glob("TEST-*.xml"))}
+
+
+def run_tests(worktree: Path, tests: list[ChangedTest], label: str, log_dir: Path,
+              allow_dropping: bool, max_attempts: int = 15, gradle_args: list[str] = ()) -> Run:
+    """Build and run the classes holding `tests`. When allowed, test files that do not
+    compile are removed (in the throwaway worktree only) and the build retried."""
+    run = Run()
+    gradlew = "gradlew.bat" if os.name == "nt" else "./gradlew"
+    for attempt in range(1, max_attempts + 1):
+        live = [t for t in tests if t.file not in run.dropped_files]
+        if not live:
+            return run
+        tasks = sorted({t.task for t in live})
+        # --continue: replayTest shouldRunAfter test, so without it a unit test that
+        # (correctly) fails here would stop Gradle before any replay test ran.
+        command = [gradlew, "--console=plain", "--continue", *gradle_args]
+        for task in tasks:
+            filters = sorted({t.gradle_filter for t in live if t.task == task})
+            command += [task, *[arg for f in filters for arg in ("--tests", f)]]
+            shutil.rmtree(worktree / "build/test-results" / task, ignore_errors=True)
+        log_path = log_dir / f"{label}-{attempt}.log"
+        print(f"  [{label}] attempt {attempt}: {' '.join(command)} → {log_path}", flush=True)
+        with log_path.open("w") as log:
+            subprocess.run(command, cwd=worktree, stdout=log, stderr=subprocess.STDOUT, text=True)
+        output = log_path.read_text(errors="replace")
+
+        results, failure_text = read_results(worktree, set(tasks))
+        if any(t.key in results for t in live):
+            run.results, run.failure_text = results, failure_text
+            for task in sorted(set(tasks) - tasks_with_results(worktree, set(tasks))):
+                run.tasks_not_run[task] = str(log_path)
+                print(f"  [{label}] Gradle task {task} wrote no test results: it never ran "
+                      f"(see {log_path}); its changed tests count as BROKEN", flush=True)
+            return run
+
+        broken: set[str] = set()
+        for raw in ERROR_RE.findall(output):
+            p = Path(raw)
+            try:
+                broken.add(str(p.resolve().relative_to(worktree.resolve())))
+            except ValueError:
+                pass
+        test_files = {p for p in broken if is_test_file(p)}
+        if broken and broken == test_files and allow_dropping:
+            print(f"  [{label}] {len(test_files)} test file(s) do not compile here; dropping and retrying", flush=True)
+            for path in test_files:
+                (worktree / path).unlink(missing_ok=True)
+            run.dropped_files |= test_files
+            continue
+        run.infra_error = (f"build/test produced no results; see {log_path}"
+                           + (f" (errors in production files: {sorted(broken - test_files)})" if broken - test_files else ""))
+        return run
+    run.infra_error = "gave up after repeated compile failures"
+    return run
+
+
+def declaration_mismatches(verdicts: dict[str, list[ChangedTest]], guards: set[str],
+                           declared_inconclusive: set[str]) -> list[tuple[str, str]]:
+    """Declarations that contradict the observed outcomes, as (key, message).
+
+    Verify-Guard is only for a test that ran and passed both with and without the
+    fix (GUARD). Verify-Inconclusive is only for a test that could not run without
+    the fix (INCONCLUSIVE)."""
+    verdict_by_key = {t.key: verdict for verdict, items in verdicts.items() for t in items}
+    out: list[tuple[str, str]] = []
+    for key in sorted(guards):
+        observed = verdict_by_key.get(key)
+        if observed == "INCONCLUSIVE":
+            out.append((key, "declared Verify-Guard but observed INCONCLUSIVE — it cannot run "
+                             "without the fix; declare it Verify-Inconclusive with a 'guard: …' reason"))
+        elif observed in ("CAUGHT", "NOT CAUGHT"):
+            out.append((key, f"declared Verify-Guard but observed {observed} — a guard must pass "
+                             "both with and without the fix"))
+    for key in sorted(declared_inconclusive):
+        observed = verdict_by_key.get(key)
+        if observed is not None and observed != "INCONCLUSIVE":
+            out.append((key, f"declared Verify-Inconclusive but the test actually ran: observed {observed}"))
+    return out
+
+
+def summary_line(verdicts: dict[str, list[ChangedTest]], production: int, tests: int,
+                 undeclared: int, mismatches: int, stale: int = 0) -> str:
+    return ("SUMMARY"
+            f" caught={len(verdicts['CAUGHT'])}"
+            f" notcaught={len(verdicts['NOT CAUGHT'])}"
+            f" guard={len(verdicts['GUARD'])}"
+            f" unaffected={len(verdicts['UNAFFECTED'])}"
+            f" inconclusive={len(verdicts['INCONCLUSIVE'])}"
+            f" inconclusive_undeclared={undeclared}"
+            f" declaration_mismatch={mismatches}"
+            f" stale_declarations={stale}"
+            f" broken={len(verdicts['BROKEN'])}"
+            f" production_files={production}"
+            f" changed_tests={tests}")
+
+
+def exit_code(verdicts: dict[str, list[ChangedTest]]) -> int:
+    """0 every changed test proves the fix; 1 any NOT CAUGHT or BROKEN; 2 nothing conclusive.
+    Declarations (stale or not) never change it; CI gates on the SUMMARY counts."""
+    if verdicts["NOT CAUGHT"] or verdicts["BROKEN"]:
+        return 1
+    return 0 if verdicts["CAUGHT"] else 2
+
+
+EMPTY_VERDICTS: dict[str, list] = {
+    "CAUGHT": [], "NOT CAUGHT": [], "GUARD": [], "UNAFFECTED": [], "INCONCLUSIVE": [], "BROKEN": []}
+
+
+def classify(tests: list[ChangedTest], without: Run, with_fix: Run,
+             guards: set[str]) -> dict[str, list[ChangedTest]]:
+    """Sort each changed test into its outcome from the two runs' results."""
+    verdicts: dict[str, list[ChangedTest]] = {k: [] for k in EMPTY_VERDICTS}
+    for t in tests:
+        if t.abstract_owner:
+            t.outcome_without = t.outcome_with = f"not run: declared in abstract {t.abstract_owner}"
+            verdicts["BROKEN"].append(t)
+            continue
+        if t.skip_reason:
+            t.outcome_without = t.outcome_with = t.skip_reason
+            verdicts["INCONCLUSIVE"].append(t)
+            continue
+        dropped = t.file in without.dropped_files
+        not_run_without = not dropped and t.task in without.tasks_not_run
+        not_run_with = t.task in with_fix.tasks_not_run
+        t.outcome_without = ("Dropped" if dropped else
+                             f"task {t.task} never ran" if not_run_without else
+                             without.results.get(t.key, "Missing"))
+        t.outcome_with = f"task {t.task} never ran" if not_run_with else with_fix.results.get(t.key, "Missing")
+        if not_run_without or not_run_with:
+            # The task never ran, so the test proves nothing either way: never read as Missing.
+            verdicts["BROKEN"].append(t)
+        elif t.outcome_with == "Skipped":
+            # Skipped either way proves nothing (e.g. private test data not installed).
+            verdicts["INCONCLUSIVE"].append(t)
+        elif t.outcome_with != "Passed":
+            verdicts["BROKEN"].append(t)
+        elif t.outcome_without == "Failed":
+            verdicts["CAUGHT"].append(t)
+        elif t.outcome_without == "Passed":
+            # An edited test that still passes was probably only adapted to new API.
+            if t.key in guards:
+                verdicts["GUARD"].append(t)
+            else:
+                verdicts["NOT CAUGHT" if t.is_new else "UNAFFECTED"].append(t)
+        else:
+            verdicts["INCONCLUSIVE"].append(t)
+    return verdicts
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--base", default="origin/master")
+    parser.add_argument("--head", default="HEAD")
+    parser.add_argument("--skip-replay", action="store_true", help="ignore changed replay tests")
+    parser.add_argument("--expect-unchanged", action="append", default=[], metavar="CLASS#TEST",
+                        help="a new test that pins behaviour the fix must keep (passes either way); "
+                             "fully qualified, e.g. 'pkg.SomeTest#someMethod'")
+    parser.add_argument("--declarations-from-git", metavar="RANGE",
+                        help="read Verify-Guard:/Verify-Inconclusive: lines from the commit "
+                             "messages in this range, e.g. origin/master..HEAD")
+    parser.add_argument("--declarations-file", action="append", default=[], metavar="PATH",
+                        help="read Verify-Guard:/Verify-Inconclusive: lines from this file "
+                             "(e.g. the PR body); repeatable")
+    parser.add_argument("--internal-fixtures", metavar="PATH",
+                        help="private corpus root for @Tag(\"internal-fixture\") tests (default: "
+                             "$ORG_GRADLE_PROJECT_mxtInternalFixtures, else ../me7-internal)")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--keep", action="store_true", help="keep the throwaway worktree")
+    args = parser.parse_args()
+
+    repo = Path(git("rev-parse", "--show-toplevel", cwd=Path.cwd()).strip())
+    head = git("rev-parse", args.head, cwd=repo).strip()
+    base = git("merge-base", args.base, head, cwd=repo).strip()
+    changed = [p for p in git("diff", "--name-only", base, head, cwd=repo).splitlines() if p]
+
+    production = [p for p in changed if is_production(p)]
+    test_files = [p for p in changed if is_test_file(p)
+                  and git("cat-file", "-t", f"{head}:{p}", cwd=repo, check=False).strip() == "blob"]
+    index = build_class_index(test_sources_at(repo, head))
+    tests = [t for p in test_files
+             for t in changed_tests_in(repo, base, head, p, added_lines(repo, base, head, p), index)]
+
+    # Oldest first: commits, then declaration files (the PR body), so newer wins.
+    sources: list[tuple[str, list[str]]] = []
+    if args.declarations_from_git:
+        sources += commit_messages(repo, args.declarations_from_git)
+    for path in args.declarations_file:
+        sources.append((path, Path(path).read_text(errors="replace").splitlines()))
+    declarations = resolve_declarations(sources, tests)
+    guards, declared_inconclusive = declarations.guards, declarations.inconclusive
+    stale = len(declarations.stale)
+    for spec in args.expect_unchanged:
+        guards.add(spec)
+        declared_inconclusive.discard(spec)
+    if args.skip_replay:
+        tests = [t for t in tests if t.task != "replayTest"]
+
+    runnable, gradle_args = plan_runs(tests, find_corpus_root(repo, args.internal_fixtures))
+
+    print(f"base {base[:9]}  head {head[:9]}")
+    print(f"production files: {len(production)}   changed tests: {len(tests)}")
+    for t in tests:
+        declared = (" (declared Verify-Guard)" if t.key in guards else
+                    " (declared Verify-Inconclusive)" if t.key in declared_inconclusive else "")
+        if t.abstract_owner:
+            declared += " (in an abstract class: BROKEN, not run)"
+        elif t.skip_reason:
+            declared += f" ({t.skip_reason}: INCONCLUSIVE, not run)"
+        print(f"  {'new   ' if t.is_new else 'edited'} [{t.task}] {t.key}{declared}")
+    if not production:
+        print("No production change to revert.")
+        print(summary_line(EMPTY_VERDICTS, 0, len(tests), 0, 0, stale))
+        return 2
+    if not tests:
+        print("No changed test functions: nothing proves this change.")
+        print(summary_line(EMPTY_VERDICTS, len(production), 0, 0, 0, stale))
+        return 2
+    if args.dry_run:
+        return 0
+
+    scratch = Path(tempfile.mkdtemp(prefix="verify-catch-logs-"))
+    worktree = Path(tempfile.mkdtemp(prefix="verify-catch-wt-")) / "repo"
+    patch = git("diff", "--binary", base, head, "--", *production, cwd=repo)
+    try:
+        git("worktree", "add", "--detach", str(worktree), head, cwd=repo)
+
+        print("Reverting the production change…", flush=True)
+        git("apply", "-R", "--whitespace=nowarn", cwd=worktree, input_text=patch)
+        without = run_tests(worktree, runnable, "without-fix", scratch, allow_dropping=True,
+                            gradle_args=gradle_args)
+        if without.infra_error:
+            print(f"INFRA without the fix: {without.infra_error}")
+            print(summary_line(EMPTY_VERDICTS, len(production), len(tests), 0, 0, stale))
+            return 2
+
+        print("Restoring the production change…", flush=True)
+        git("apply", "--whitespace=nowarn", cwd=worktree, input_text=patch)
+        for path in sorted(without.dropped_files):
+            git("checkout", head, "--", path, cwd=worktree)
+        with_fix = run_tests(worktree, runnable, "with-fix", scratch, allow_dropping=False,
+                             gradle_args=gradle_args)
+        if with_fix.infra_error:
+            print(f"INFRA with the fix: {with_fix.infra_error}")
+            print(summary_line(EMPTY_VERDICTS, len(production), len(tests), 0, 0, stale))
+            return 2
+    finally:
+        if not args.keep:
+            if worktree.exists():
+                git("worktree", "remove", "--force", str(worktree), cwd=repo, check=False)
+            shutil.rmtree(worktree.parent, ignore_errors=True)
+
+    verdicts = classify(tests, without, with_fix, guards)
+    undeclared = [t for t in verdicts["INCONCLUSIVE"] if t.key not in declared_inconclusive]
+    mismatches = declaration_mismatches(verdicts, guards, declared_inconclusive)
+
+    print()
+    for verdict, items in verdicts.items():
+        for t in items:
+            print(f"{verdict:13} {t.key}   (without fix: {t.outcome_without}, with fix: {t.outcome_with})")
+            if verdict == "CAUGHT":
+                for message in without.failure_text.get(t.key, [])[:2]:
+                    print(f"              ↳ {(message or '')[:200]}")
+    if abstract := [t for t in tests if t.abstract_owner]:
+        print("\nChanged tests declared in an abstract class or interface (BROKEN):")
+        for t in abstract:
+            print(f"  {abstract_owner_message(t)}")
+    if undeclared:
+        print("\nINCONCLUSIVE without a Verify-Inconclusive: declaration "
+              "(prove each with a hand-made mutant and declare it):")
+        for t in undeclared:
+            print(f"  Verify-Inconclusive: {t.key} - reproduction: mutant <what> fails")
+    if mismatches:
+        print("\nDeclarations that contradict the observed outcomes:")
+        for key, message in mismatches:
+            print(f"  {key}: {message}")
+    if declarations.stale:
+        print("\nStale declarations (name no changed test; warning only):")
+        for source, line in declarations.stale:
+            print(f"  [{source}] {line}")
+    print(f"\nlogs: {scratch}")
+    print(summary_line(verdicts, len(production), len(tests), len(undeclared), len(mismatches), stale))
+    return exit_code(verdicts)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

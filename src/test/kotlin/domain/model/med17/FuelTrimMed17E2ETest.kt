@@ -87,10 +87,15 @@ class FuelTrimMed17E2ETest {
                 if (result.corrections[r][c] != 0.0) nonZeroCount++
             }
         }
+        // bug #6: the product rule + robust outlier estimator retain the idle
+        // cells the old std-dev rule rejected. Expected count from the
+        // regenerated golden (tools/golden/med17_oracle.py:v2,
+        // real-log-acceptance-v1.json fixture 2023-05-19_21.08.33: 5 non-zero
+        // correction bins on the default axes).
         assertEquals(
-            1,
+            5,
             nonZeroCount,
-            "The real cruise log must retain its independently verified corrective bin"
+            "The real cruise log must retain its independently verified corrective bins"
         )
         println("  Non-zero corrections: $nonZeroCount / ${result.corrections.size * result.corrections[0].size}")
     }

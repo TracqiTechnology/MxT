@@ -22,18 +22,20 @@ class KpV2ParserTest {
             value(0.5, -10.0); int(source); int(64); int(2); int(2); int(10); int(if (mirrored) 1 else 0)
             bytes(9); flag(); int(2); flag(true); int(0); int(0); int(-1)
         }
-        fun map(address: Int, cols: Int, source: Int, mirrored: Boolean = false) {
+        fun map(address: Int, cols: Int, source: Int, mirrored: Boolean = false, trailer: List<Int> = listOf(1, 1, 1),
+                name: String = "TEST") {
             flag(); int(-1); string(""); flag(); string("Synthetic signed offset")
-            int(if (cols > 1) 3 else 2); int(0); int(2); int(2); int(10); int(0); string("TEST")
+            int(if (cols > 1) 3 else 2); int(0); int(2); int(2); int(10); int(0); string(name)
             bytes(57); flag(); flag(true); flag(); flag(); int(cols); int(1); bytes(12)
             value(0.25, -48.0); int(address); int(address + cols * 2); int(1024); bytes(28)
             axis(source, mirrored); axis(0); bytes(6); int(cols); int(1); bytes(63)
-            repeat(3) { flag(true) }
+            trailer.forEach { out.write(it) }
         }
     }
-    private fun fixture(count: Int = 1, cols: Int = 1, source: Int = 1, mirrored: Boolean = false): ByteArray = Wire().apply {
+    private fun fixture(count: Int = 1, cols: Int = 1, source: Int = 1, mirrored: Boolean = false,
+                        trailer: List<Int> = listOf(1, 1, 1), names: List<String> = List(count) { "TEST" }): ByteArray = Wire().apply {
         flag(); int(count)
-        repeat(count) { map(128 + it * 32, cols, source, mirrored) }
+        repeat(count) { map(128 + it * 32, cols, source, mirrored, trailer, names[it]) }
     }.out.toByteArray()
 
     @Test
@@ -74,5 +76,19 @@ class KpV2ParserTest {
         assertFailsWith<IllegalArgumentException> { KpV2Parser.parse(full + byteArrayOf(0)) }
         val count = full.copyOf().apply { repeat(4) { this[it + 1] = 0x7f } }
         assertFailsWith<IllegalArgumentException> { KpV2Parser.parse(count) }
+    }
+
+    @Test
+    fun `record trailer flags may be clear, but must be flags`() {
+        // The ME7 551M KP has records ending 1, 1, 0.
+        assertEquals(1, KpV2Parser.parse(fixture(cols = 3, trailer = listOf(1, 1, 0))).second.size)
+        assertFails { KpV2Parser.parse(fixture(cols = 3, trailer = listOf(1, 1, 2))) }
+    }
+
+    @Test
+    fun `unnamed entries are read past and left out`() {
+        val (hints, definitions) = KpV2Parser.parse(fixture(count = 2, cols = 3, names = listOf("", "TEST")))
+        assertEquals(listOf("TEST"), hints.map { it.name })
+        assertEquals(listOf("TEST"), definitions.map { it.name })
     }
 }
