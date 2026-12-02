@@ -26,8 +26,7 @@ object SharedAxisBatch {
         siblings: List<Pair<TableDefinition, Map3d>>
     ): List<Pair<TableDefinition, Map3d>> {
         // ME7 KFZWOP/KFZWOP2 shared-axis fix: every sibling's current values are
-        // resampled onto the new breakpoints (below), so write order does not change
-        // the bytes.
+        // resampled onto the new breakpoints (below).
         val (primaryDef, primaryMap) = primary
 
         data class WrittenAxis(val axis: data.parser.xdf.AxisDefinition, val values: Array<Double>)
@@ -84,36 +83,38 @@ object SharedAxisBatch {
                 continue
             }
 
-            // The sibling's own values on the moved breakpoints, and nothing else: no
-            // ignition floor (Kfzw.generateKfzw's -13.5 grad KW minimum is the KFZWOP
-            // calculator's rule, not a property of every map on the axis; 551M KFZWMS
-            // stores -95.25), and an axis whose breakpoints did not move is not
-            // resampled at all. X: the arithmetic of Kfzw.generateKfzw (row-wise linear,
-            // edge extrapolation), so KFZWOP resampled here equals the KFZWOP screen's
-            // SharedAxisResample wherever that floor does not bind; Y: AxisRescaler,
-            // edge-clamped, as SharedAxisResample.
-            fun resampleRow(oldX: Array<Double>, row: Array<Double>, x: Double): Double {
-                var k = domain.math.Index.getInsertIndex(oldX.toList(), x)
-                if (k > 0 && k < row.size - 1 && x < oldX[k]) k--
-                val i = if (k < row.size - 1) k else k - 1
-                return domain.math.LinearExtrapolation.extrapolate(
-                    arrayOf(oldX[i], oldX[i + 1]), arrayOf(row[i], row[i + 1]), x
-                )
+            // #136: the sibling's own values on the moved breakpoints,
+            // and nothing else. Linear interpolation inside the old axis range, the
+            // edge value held outside it (no extrapolation: #20's validated default,
+            // Bosch never extrapolates a map along an axis), no ignition floor
+            // (Kfzw.generateKfzw's -13.5 grad KW minimum is the KFZWOP calculator's
+            // rule, not a property of every map on the axis; 551M KFZWMS stores
+            // -95.25), and an axis whose breakpoints did not move is not resampled.
+            fun lookup(oldAxis: Array<Double>, values: List<Double>, point: Double): Double {
+                if (point <= oldAxis.first()) return values.first()
+                if (point >= oldAxis.last()) return values.last()
+                val upper = oldAxis.indexOfFirst { it >= point }
+                if (oldAxis[upper] == point) return values[upper]
+                val lower = upper - 1
+                val t = (point - oldAxis[lower]) / (oldAxis[upper] - oldAxis[lower])
+                return values[lower] + t * (values[upper] - values[lower])
             }
             val xResampled = if (newX == null) current.zAxis else {
                 Array(current.zAxis.size) { r ->
-                    Array(newX.size) { c -> resampleRow(current.xAxis, current.zAxis[r], newX[c]) }
+                    val row = current.zAxis[r].toList()
+                    Array(newX.size) { c -> lookup(current.xAxis, row, newX[c]) }
                 }
             }
             val resampledZ = if (newY == null) xResampled else {
-                domain.math.AxisRescaler.rescaleMap(
-                    Map3d(newX ?: current.xAxis, current.yAxis, xResampled), newYAxis = newY
-                ).rescaledMap.zAxis
+                Array(newY.size) { r ->
+                    Array(xResampled[0].size) { c -> lookup(current.yAxis, xResampled.map { it[c] }, newY[r]) }
+                }
             }
-            // Linear edge extrapolation can leave a sibling's values outside what its
-            // z equation can encode (e.g. KFMIOP torque % beyond 100 when the load
-            // axis is stretched past its old end). Saturate at the encodable range
-            // (BinWriter.encodableRange) instead of refusing the whole batch.
+            // A sibling's parsed values are encodable and the resample stays between
+            // them, so this only guards against values a caller hands in outside what
+            // the z equation can encode (and floating-point noise at the range ends):
+            // saturate at the encodable range (BinWriter.encodableRange) instead of
+            // refusing the whole batch.
             val bounds = BinWriter.encodableRange(def.zAxis)
             val clampedZ = if (bounds == null) resampledZ else {
                 Array(resampledZ.size) { r ->

@@ -76,13 +76,18 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
 
         // Hand-pinned resampled KFZWOP rows (engineering, after write quantization):
         // stock row 0 [25.5, 25.5, 19.5, 15.75, 14.25, 12.75, 9.75, 6.75, 5.25, 3.0, 2.25]
-        // resampled onto the new breakpoints (interp/extrap + truncate to 0.75 LSB):
-        private val KFZWOP_ROW0 = doubleArrayOf(25.5, 24.0, 18.75, 14.25, 12.75, 10.5, 7.5, 5.25, 2.25, 1.5, 0.75)
-        private val KFZWOP_ROW15 = doubleArrayOf(46.5, 40.5, 36.0, 31.5, 29.25, 27.75, 27.0, 26.25, 24.0, 22.5, 20.25)
+        // resampled onto the new breakpoints (linear inside the old 9.75..191.25 %,
+        // truncated to the 0.75 LSB). Changed for #136 (Admiral ruling, edge hold): the
+        // new 198.47 and 226.20 % lie past the old end, so columns 9 and 10 hold the
+        // old column 10 (row 0: 2.25, not the extrapolated 1.5 and 0.75; row 15: 23.25,
+        // not 22.5 and 20.25; KFZWOP2 row 0: 4.5, not 3.75 and 0.75).
+        private val KFZWOP_ROW0 = doubleArrayOf(25.5, 24.0, 18.75, 14.25, 12.75, 10.5, 7.5, 5.25, 2.25, 2.25, 2.25)
+        private val KFZWOP_ROW15 = doubleArrayOf(46.5, 40.5, 36.0, 31.5, 29.25, 27.75, 27.0, 26.25, 24.0, 23.25, 23.25)
         /** The dialog's wording on a path that resamples the listed maps. */
         private const val RESAMPLED_WORDING = "resampled onto the new breakpoints"
 
-        private val KFZWOP2_ROW0 = doubleArrayOf(33.75, 33.0, 28.5, 18.0, 12.75, 11.25, 9.75, 8.25, 6.0, 3.75, 0.75)
+        // Stock KFZWOP2 row 0 (`xxd -s 0x114be -l 11`): 33.75 33.75 30 20.25 17.25 12.75 10.5 9.75 8.25 6.75 4.5.
+        private val KFZWOP2_ROW0 = doubleArrayOf(33.75, 33.0, 28.5, 18.0, 12.75, 11.25, 9.75, 8.25, 6.0, 4.5, 4.5)
     }
 
     private lateinit var stock: ByteArray
@@ -122,7 +127,11 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
     }
 
     private fun expectedResampledBytes(zAddr: Int): Array<IntArray> =
-        SharedAxisResampleOracle.expectedResampledBytes(stockAxis(), stockZRaw(zAddr), newAxisEngineering(), Z_SCALE)
+        // A shared-axis sibling (SharedAxisBatch.build): no ignition floor, edges held (#136).
+        SharedAxisResampleOracle.expectedResampledBytes(
+            stockAxis(), stockZRaw(zAddr), newAxisEngineering(), Z_SCALE,
+            floor = Double.NEGATIVE_INFINITY, holdEdges = true
+        )
 
     private fun assertSharedRegionsHoldExpectedBytes(after: ByteArray) {
         for (i in 0 until 11) {
@@ -216,7 +225,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
             setContent { KfzwopScreen() }
             onNodeWithTag("kfzwop-input-cell-0-1").assertTextEquals("24")
             onNodeWithTag("kfzwop-input-cell-0-2").assertTextEquals("18.75")
-            onNodeWithTag("kfzwop-input-cell-15-10").assertTextEquals("20.25")
+            onNodeWithTag("kfzwop-input-cell-15-10").assertTextEquals("23.25")
             onNodeWithTag("kfzwop-write-button").performClick()
             waitForIdle()
             onNodeWithTag("write-confirm-yes").performClick()
@@ -230,7 +239,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
         runComposeUiTest {
             setContent { KfzwopScreen() }
             onNodeWithTag("kfzwop-input-cell-0-1").assertTextEquals("24")
-            onNodeWithTag("kfzwop-input-cell-15-10").assertTextEquals("20.25")
+            onNodeWithTag("kfzwop-input-cell-15-10").assertTextEquals("23.25")
         }
     }
 
@@ -331,7 +340,9 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
         assertEquals(9386, u16(after, LOAD_AXIS_ADDR + 20), "load axis[10]")
         for (zAddr in listOf(KFZWOP_Z, KFZWOP2_Z)) {
             val forwardZ = Array(16) { r -> IntArray(11) { c -> forward[zAddr + r * 11 + c].toInt() and 0xFF } }
-            val expected = SharedAxisResampleOracle.expectedResampledBytes(forwardAxis, forwardZ, editedAxis, Z_SCALE)
+            val expected = SharedAxisResampleOracle.expectedResampledBytes(
+                forwardAxis, forwardZ, editedAxis, Z_SCALE, floor = Double.NEGATIVE_INFINITY, holdEdges = true
+            )
             for (r in 0 until 16) for (c in 0 until 11) {
                 assertEquals(expected[r][c], after[zAddr + r * 11 + c].toInt() and 0xFF, "z@0x${zAddr.toString(16)}[$r][$c]")
             }

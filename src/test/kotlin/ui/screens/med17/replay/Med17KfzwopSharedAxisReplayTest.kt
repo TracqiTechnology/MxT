@@ -199,8 +199,14 @@ class Med17KfzwopSharedAxisReplayTest : ReplayTestBase() {
             for (r in before.zAxis.indices) {
                 val row = DoubleArray(before.zAxis[r].size) { before.zAxis[r][it] }
                 for (c in row.indices) {
+                    // Changed for #136 (Admiral ruling): a family member is a shared-axis
+                    // sibling (SharedAxisBatch.build): no ignition floor, and past the old
+                    // end (240 > 220.0078125) it holds its old last column.
                     val expectedRaw = SharedAxisResampleOracle.quantize(
-                        SharedAxisResampleOracle.interpolateRow(stockAxis, row, newAxis[c]), scale
+                        SharedAxisResampleOracle.interpolateRow(
+                            stockAxis, row, newAxis[c], floor = Double.NEGATIVE_INFINITY, holdEdges = true
+                        ),
+                        scale
                     )
                     assertEquals(expectedRaw, (now.zAxis[r][c] / scale).roundToLong(), "'${d.tableName}' z[$r][$c]")
                 }

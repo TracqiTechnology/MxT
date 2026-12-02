@@ -107,12 +107,18 @@ class SharedAxisWriteRefusalTest {
     private fun stockZRaw(addr: Int, rows: Int, cols: Int): Array<IntArray> =
         Array(rows) { r -> IntArray(cols) { c -> stock[addr + r * cols + c].toInt() and 0xFF } }
 
+    // Changed for #136 (Admiral ruling, edge hold): a sibling resampled by
+    // SharedAxisBatch.build interpolates inside the old range and holds its edge
+    // values past it (new breakpoints 198.47 and 226.20 % lie past the old 191.25 %,
+    // so columns 9 and 10 take stock column 10), with no ignition floor.
     private fun expectedResampled(zAddr: Int): Array<IntArray> =
         SharedAxisResampleOracle.expectedResampledBytes(
             stockU16Axis(LOAD_AXIS_ADDR, 11),
             stockZRaw(zAddr, 16, 11),
             NEW_LOAD_AXIS.toDoubleArray(),
-            Z_SCALE
+            Z_SCALE,
+            floor = Double.NEGATIVE_INFINITY,
+            holdEdges = true
         )
 
     private fun writtenZ(bytes: ByteArray, addr: Int): Array<IntArray> =
@@ -187,16 +193,18 @@ class SharedAxisWriteRefusalTest {
         )
     }
 
+    /**
+     * Changed for #136 (Admiral ruling, edge hold): build no longer extrapolates, so
+     * stretching the last load breakpoint (191.25 -> 300 %) holds KFZWOP's old edge
+     * values (row 0: 2.25, see the edge-hold test) instead of extrapolating row 0 to
+     * -1.2578581. A sibling's parsed values are encodable and the resample stays
+     * between them, so a parsed BIN can no longer reach the saturation; it remains
+     * for a sibling handed to build with a value its z storage cannot encode. Here
+     * KFZWOP's current z[0][10] is -1.5 (unsigned 8-bit 0.75 * X encodes 0 .. 191.25):
+     * held at 300 % it saturates at 0; row 15 holds its stock 23.25 (raw 31).
+     */
     @Test
     fun `SharedAxisBatch build saturates a sibling at its encodable z range`() {
-        // KFZWOP z is unsigned 8-bit, 0.75 * X: encodable 0 .. 191.25 grad KW.
-        // Stretching only the last shared load breakpoint (191.25 -> 300 %) makes
-        // the linear edge extrapolation of KFZWOP row 0 go below 0:
-        //   2.25 + (300 - 191.254080)/(191.254080 - 168.003584) * (2.25 - 3.0)
-        //   = -1.2578581 (stock row 0 ends ..., 3.0 @ raw 7168, 2.25 @ raw 8160,
-        //   x 0.023438), which cannot be
-        // written; the batch saturates it at 0. Row 15 (..., 24.75, 23.25)
-        // extrapolates to 16.2342839 (raw 21.65 -> 21) and is written as computed.
         val (def, map) = kfmiop
         val stockAxis = stockU16Axis(LOAD_AXIS_ADDR, 11)
         val newAxis = stockAxis.copyOf().also { it[10] = 300.0 }
@@ -204,28 +212,114 @@ class SharedAxisWriteRefusalTest {
         val missing = assertFailsWith<SharedAxisWriteRefusedException> {
             BinWriter.writeBatch(tmpBin, listOf(primary))
         }.missing
-        val siblings = BinParser.parseToList(FileInputStream(tmpBin), missing)
-        val row0 = DoubleArray(11) { c -> stockZRaw(KFZWOP_Z, 16, 11)[0][c] * Z_SCALE }
-        val row15 = DoubleArray(11) { c -> stockZRaw(KFZWOP_Z, 16, 11)[15][c] * Z_SCALE }
-        val unsaturated0 = SharedAxisResampleOracle.interpolateRow(stockAxis, row0, 300.0)
-        val unsaturated15 = SharedAxisResampleOracle.interpolateRow(stockAxis, row15, 300.0)
-        assertTrue(unsaturated0 < 0.0, "precondition: row 0 extrapolates below the encodable minimum ($unsaturated0)")
-        assertTrue(abs(unsaturated0 - (-1.2578581)) < 1e-6, "hand-derived row 0 extrapolation: $unsaturated0")
+        val siblings = BinParser.parseToList(FileInputStream(tmpBin), missing).map { (d, m) ->
+            if (d.zAxis.address != KFZWOP_Z) d to m
+            else d to Map3d(m.xAxis, m.yAxis, Array(m.zAxis.size) { r ->
+                Array(m.zAxis[r].size) { c -> if (r == 0 && c == 10) -1.5 else m.zAxis[r][c] }
+            })
+        }
+        val range = BinWriter.encodableRange(siblings.single { it.first.zAxis.address == KFZWOP_Z }.first.zAxis)!!
+        assertEquals(0.0, range.start, 1e-12, "precondition: KFZWOP z encodes from 0")
 
         val batch = SharedAxisBatch.build(primary, siblings)
         val kfzwop = batch.single { it.first.zAxis.address == KFZWOP_Z }.second
-        assertEquals(0.0, kfzwop.zAxis[0][10], "row 0 saturates at the encodable minimum")
-        assertEquals(unsaturated15, kfzwop.zAxis[15][10], 1e-9, "row 15 stays as computed")
+        assertEquals(0.0, kfzwop.zAxis[0][10], "row 0 holds -1.5 past the old end and saturates at the encodable minimum")
+        assertEquals(23.25, kfzwop.zAxis[15][10], 1e-9, "row 15 holds its old edge value")
 
         // And the saturated batch is writable as one atomic commit.
         BinWriter.writeBatch(tmpBin, batch)
         val after = tmpBin.readBytes()
         assertEquals(0, after[KFZWOP_Z + 10].toInt() and 0xFF, "KFZWOP z[0][10] byte")
-        assertEquals(
-            SharedAxisResampleOracle.quantize(unsaturated15, Z_SCALE).toInt(),
-            after[KFZWOP_Z + 15 * 11 + 10].toInt() and 0xFF,
-            "KFZWOP z[15][10] byte"
+        assertEquals(31, after[KFZWOP_Z + 15 * 11 + 10].toInt() and 0xFF, "KFZWOP z[15][10] byte (23.25 / 0.75)")
+    }
+
+    /**
+     * Admiral ruling (#136, edge hold): a sibling cell past the old axis end holds the
+     * old edge value; build never extrapolates (#20's validated default: Bosch never
+     * extrapolates a map along an axis).
+     *
+     * Only the last shared load breakpoint moves outward: 191.25 % (raw 8160 at 0x162FC,
+     * x 0.023438 = 191.254080) -> 300 %. Breakpoints 0..9 are the old ones, so every
+     * KFZWOP/KFZWOP2 cell there is copied, and column 10 (300 %, past the old end) holds
+     * each row's old column 10. Stock KFZWOP row 0 (`xxd -s 0x1140e -l 11`:
+     * 22 22 1a 15 13 11 0d 09 07 04 03, x 0.75) ends 3.0, 2.25, so z[0][10] = 2.25;
+     * row 15 (`xxd -s 0x114b3 -l 11`: ... 21 1f) ends 24.75, 23.25, so z[15][10] = 23.25.
+     * Both are encodable (0 .. 191.25), so both z storages stay byte-identical to stock.
+     * 0699b7d extrapolated instead: row 0 -> -1.2578581, saturated to 0; row 15 -> 16.2342839.
+     */
+    @Test
+    fun `SharedAxisBatch build holds a sibling's old edge value past the old axis end`() {
+        val (def, map) = kfmiop
+        val newAxis = stockU16Axis(LOAD_AXIS_ADDR, 11).also { it[10] = 300.0 }
+        val primary = def to Map3d(newAxis.toTypedArray(), map.yAxis, map.zAxis)
+        val missing = assertFailsWith<SharedAxisWriteRefusedException> {
+            BinWriter.writeBatch(tmpBin, listOf(primary))
+        }.missing
+        val siblings = BinParser.parseToList(FileInputStream(tmpBin), missing)
+
+        val batch = SharedAxisBatch.build(primary, siblings)
+        val kfzwop = batch.single { it.first.zAxis.address == KFZWOP_Z }.second
+        assertEquals(2.25, kfzwop.zAxis[0][10], 1e-9, "KFZWOP z[0][10] holds the old edge value 2.25")
+        assertEquals(23.25, kfzwop.zAxis[15][10], 1e-9, "KFZWOP z[15][10] holds the old edge value 23.25")
+
+        BinWriter.writeBatch(tmpBin, batch)
+        val after = tmpBin.readBytes()
+        assertEquals(3, after[KFZWOP_Z + 10].toInt() and 0xFF, "KFZWOP z[0][10] byte (2.25 / 0.75)")
+        assertEquals(31, after[KFZWOP_Z + 15 * 11 + 10].toInt() and 0xFF, "KFZWOP z[15][10] byte (23.25 / 0.75)")
+        for (z in listOf(KFZWOP_Z, KFZWOP2_Z)) {
+            assertContentEquals(
+                stock.copyOfRange(z, z + 176), after.copyOfRange(z, z + 176),
+                "z@0x${z.toString(16)}: only the last breakpoint moved outward, so every cell keeps its stock byte"
+            )
+        }
+        // 300 / 0.023438 = 12799.73, between two steps: the writer keeps the count below.
+        assertEquals(12799, (after[LOAD_AXIS_ADDR + 20].toInt() and 0xFF) or ((after[LOAD_AXIS_ADDR + 21].toInt() and 0xFF) shl 8))
+    }
+
+    /**
+     * Admiral ruling (#136, no ignition floor in build): 551M KFZW's rpm axis (16 x u8 at
+     * 0x100C2, 40 * X; stock `0b 12 19 1f 26 2c 32 3f 4b 58 64 71 7d 8a 96 a3` = 440 ...
+     * 6000, 6520) is KFZWMS's and KFZW2's y axis too (XDF: KFZWMS z 0x11BB0, KFZW2 z
+     * 0x11D32, both 16 x 12 signed 8-bit, 0.75 * X). Only rpm[15] moves, 6520 -> 9000
+     * (raw 225 = 0xE1 at 0x100D1), outward: rows 0..14 sit on their old breakpoints and
+     * row 15 (9000, past the old end) holds the old row 15, so both z storages stay
+     * byte-identical to stock. KFZWMS stores -95.25 (0x81) in columns 0..2 of every row
+     * (`xxd -s 0x11bb0 -l 192 -c 12`); Kfzw.generateKfzw's -13.5 grad KW minimum is the
+     * KFZWOP calculator's rule, not a property of every map on the axis.
+     */
+    @Test
+    fun `SharedAxisBatch build keeps KFZWMS and KFZW2 bytes when only the last KFZW rpm breakpoint moves outward`() {
+        val kfzwDef = merged.first { it.tableName == "KFZW" && it.xAxis?.address == 0x100FF }
+        assertEquals(0x100C2, kfzwDef.yAxis?.address, "KFZW rpm axis storage")
+        val kfzw = BinParser.parseToList(FileInputStream(BIN_STOCK), listOf(kfzwDef)).single().second
+        assertEquals(6520.0, kfzw.yAxis[15], 1e-9, "stock rpm[15] = 0xA3 * 40")
+        val newRpm = kfzw.yAxis.copyOf().also { it[15] = 9000.0 }
+        val primary = kfzwDef to Map3d(kfzw.xAxis, newRpm, kfzw.zAxis)
+        val missing = assertFailsWith<SharedAxisWriteRefusedException> {
+            BinWriter.writeBatch(tmpBin, listOf(primary))
+        }.missing
+        val siblings = BinParser.parseToList(FileInputStream(tmpBin), missing)
+        val kfzwmsZ = 0x11BB0
+        val kfzw2Z = 0x11D32
+        assertTrue(
+            siblings.any { it.first.tableName == "KFZWMS" && it.first.zAxis.address == kfzwmsZ } &&
+                siblings.any { it.first.tableName == "KFZW2" && it.first.zAxis.address == kfzw2Z },
+            "KFZWMS and KFZW2 must be in the batch: ${siblings.map { it.first.tableName }}"
         )
+
+        BinWriter.writeBatch(tmpBin, SharedAxisBatch.build(primary, siblings))
+        val after = tmpBin.readBytes()
+        assertEquals(0xE1, after[0x100D1].toInt() and 0xFF, "rpm[15] = 9000 / 40 = 225")
+        for ((title, z) in listOf("KFZWMS" to kfzwmsZ, "KFZW2" to kfzw2Z)) {
+            val changed = (0 until 192).filter { stock[z + it] != after[z + it] }
+            assertTrue(
+                changed.isEmpty(),
+                "$title z@0x${z.toString(16)} must keep its stock bytes; ${changed.size} differ, first " +
+                    changed.take(3).joinToString { i ->
+                        "[${i / 12}][${i % 12}] ${stock[z + i] * 0.75} -> ${after[z + i] * 0.75}"
+                    }
+            )
+        }
     }
 
     @Test
@@ -436,7 +530,11 @@ class SharedAxisWriteRefusalTest {
             parsed.filter { it.first.tableName == "KFZW2" }.mapNotNull { it.first.xAxis?.address }.toSet(),
             "premise: both KFZW2 variants are parsed"
         )
-        val newX = cur.xAxis.copyOf().also { it[it.lastIndex] = it.last() + 15.0 }
+        // Changed for #136 (Admiral ruling, edge hold): moving the last breakpoint
+        // outward would leave KFZW2's bytes as they are (each row holds its edge), so
+        // the last breakpoint moves inward to the midpoint of the last two, where every
+        // KFZW2 row's last cell must be the mean of its old last two cells.
+        val newX = cur.xAxis.copyOf().also { it[it.lastIndex] = (it[it.lastIndex - 1] + it.last()) / 2 }
         val primary = kfzwDef to Map3d(newX, cur.yAxis, cur.zAxis)
 
         val impacts = data.parser.xdf.SharedAxisQuery.affectedTables(merged, kfzwDef, primary.second, cur)
@@ -466,5 +564,12 @@ class SharedAxisWriteRefusalTest {
             kfzw2.single().second.zAxis.indices.any { r -> !kfzw2.single().second.zAxis[r].contentEquals(stockKfzw2.zAxis[r]) },
             "the 16-bit KFZW2's z must be resampled onto the moved breakpoint"
         )
+        val last = newX.lastIndex
+        for (r in stockKfzw2.zAxis.indices) {
+            val old = stockKfzw2.zAxis[r]
+            val now = kfzw2.single().second.zAxis[r]
+            for (c in 0 until last) assertEquals(old[c], now[c], 1e-9, "KFZW2 z[$r][$c] sits on an old breakpoint")
+            assertEquals((old[last - 1] + old[last]) / 2, now[last], 1e-9, "KFZW2 z[$r][$last] at the midpoint")
+        }
     }
 }

@@ -133,8 +133,10 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
             siblingStock.xAxis.toDoubleArray(),
             Array(siblingStock.zAxis.size) { r -> siblingStock.zAxis[r].toDoubleArray() },
             reparsed.xAxis.toDoubleArray(),
-            // A shared-axis sibling gets no -13.5 ignition floor (#136: SharedAxisBatch.build).
-            floor = Double.NEGATIVE_INFINITY
+            // A shared-axis sibling gets no -13.5 ignition floor and holds its edge
+            // values past the old range (#136: SharedAxisBatch.build).
+            floor = Double.NEGATIVE_INFINITY,
+            holdEdges = true
         )
         fun rawStep(axis: data.parser.xdf.AxisDefinition): Double {
             val range = data.writer.BinWriter.encodableRange(axis)!!

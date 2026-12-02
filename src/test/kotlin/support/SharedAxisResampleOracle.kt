@@ -10,17 +10,27 @@ import kotlin.math.max
  * BinWriter — it re-derives the expected bytes from first principles so a defect in
  * the production code cannot leak into the expectation:
  *
- *  - textbook row-wise linear interpolation between the bracketing stock breakpoints,
- *    linear extrapolation from the edge pair outside the stock range;
+ *  - textbook row-wise linear interpolation between the bracketing stock breakpoints;
+ *    outside the stock range, linear extrapolation from the edge pair (the KFZWOP
+ *    calculator) or the edge value held (`holdEdges`: a shared-axis sibling resampled
+ *    by SharedAxisBatch.build, #136; Bosch never extrapolates a map along an axis);
  *  - the ME7 minimum ignition angle floor of −13.5 grad KW (FR: zwmn; mirrored by
- *    the KFZWOP calculator);
+ *    the KFZWOP calculator; a sibling has none: pass Double.NEGATIVE_INFINITY);
  *  - quantization to the byte the writer must produce for a `A * X` XDF equation:
  *    raw = value / A, snapped to the nearest integer when within 8 ulp
  *    (floating-point noise), otherwise truncated toward zero.
  */
 object SharedAxisResampleOracle {
 
-    fun interpolateRow(xs: DoubleArray, zs: DoubleArray, x: Double, floor: Double = -13.5): Double {
+    fun interpolateRow(
+        xs: DoubleArray,
+        zs: DoubleArray,
+        x: Double,
+        floor: Double = -13.5,
+        holdEdges: Boolean = false
+    ): Double {
+        if (holdEdges && x <= xs[0]) return max(zs[0], floor)
+        if (holdEdges && x >= xs[xs.size - 1]) return max(zs[zs.size - 1], floor)
         val i = when {
             x <= xs[0] -> 0
             x >= xs[xs.size - 2] -> xs.size - 2
@@ -46,15 +56,17 @@ object SharedAxisResampleOracle {
      * Expected z values (engineering units) after resampling every row of [stockZ]
      * from [stockAxis] onto [newAxis] (x dimension only). [floor] is the KFZWOP
      * calculator's −13.5 grad KW minimum; a map resampled as a shared-axis sibling
-     * (SharedAxisBatch.build) has none: pass Double.NEGATIVE_INFINITY.
+     * (SharedAxisBatch.build) has none and holds its edge values: pass
+     * Double.NEGATIVE_INFINITY and holdEdges = true.
      */
     fun expectedResampledValues(
         stockAxis: DoubleArray,
         stockZ: Array<DoubleArray>,
         newAxis: DoubleArray,
-        floor: Double = -13.5
+        floor: Double = -13.5,
+        holdEdges: Boolean = false
     ): Array<DoubleArray> = Array(stockZ.size) { r ->
-        DoubleArray(newAxis.size) { c -> interpolateRow(stockAxis, stockZ[r], newAxis[c], floor) }
+        DoubleArray(newAxis.size) { c -> interpolateRow(stockAxis, stockZ[r], newAxis[c], floor, holdEdges) }
     }
 
     /**
@@ -72,17 +84,20 @@ object SharedAxisResampleOracle {
 
     /**
      * Expected z bytes (one byte per cell, scale `zScale`) after resampling every row
-     * of [stockZRaw] (raw bytes) from [stockAxis] onto [newAxis].
+     * of [stockZRaw] (raw bytes) from [stockAxis] onto [newAxis] ([floor] and
+     * [holdEdges] as for [expectedResampledValues]).
      */
     fun expectedResampledBytes(
         stockAxis: DoubleArray,
         stockZRaw: Array<IntArray>,
         newAxis: DoubleArray,
-        zScale: Double
+        zScale: Double,
+        floor: Double = -13.5,
+        holdEdges: Boolean = false
     ): Array<IntArray> = Array(stockZRaw.size) { r ->
         val engRow = DoubleArray(stockZRaw[r].size) { c -> stockZRaw[r][c] * zScale }
         IntArray(newAxis.size) { c ->
-            (quantize(interpolateRow(stockAxis, engRow, newAxis[c]), zScale).toInt() and 0xFF)
+            (quantize(interpolateRow(stockAxis, engRow, newAxis[c], floor, holdEdges), zScale).toInt() and 0xFF)
         }
     }
 }
