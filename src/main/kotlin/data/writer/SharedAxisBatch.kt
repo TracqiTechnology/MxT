@@ -126,34 +126,4 @@ object SharedAxisBatch {
         }
         return result
     }
-
-    /** The sibling keeps its current Z; axes on shared storage take the new values. */
-    private fun substituteSharedAxes(
-        siblingDef: TableDefinition,
-        sibling: Map3d,
-        written: TableDefinition,
-        writtenMap: Map3d
-    ): Map3d {
-        fun newValuesFor(address: Int, sizeBits: Int, count: Int): Array<Double>? {
-            written.xAxis?.let {
-                if (it.address == address && it.sizeBits == sizeBits && it.indexCount == count &&
-                    writtenMap.xAxis.isNotEmpty()
-                ) return writtenMap.xAxis
-            }
-            written.yAxis?.let {
-                if (it.address == address && it.sizeBits == sizeBits && it.indexCount == count &&
-                    writtenMap.yAxis.isNotEmpty()
-                ) return writtenMap.yAxis
-            }
-            return null
-        }
-
-        val newX = siblingDef.xAxis?.let { newValuesFor(it.address, it.sizeBits, it.indexCount) }
-        val newY = siblingDef.yAxis?.let { newValuesFor(it.address, it.sizeBits, it.indexCount) }
-        return Map3d(
-            (newX ?: sibling.xAxis).copyOf(),
-            (newY ?: sibling.yAxis).copyOf(),
-            sibling.zAxis
-        )
-    }
 }
