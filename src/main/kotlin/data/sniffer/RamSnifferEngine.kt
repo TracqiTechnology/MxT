@@ -65,7 +65,7 @@ class RamSnifferEngine {
                 unit = reg?.unit ?: "",
                 factor = if (reg != null && reg.divisor != 0.0) reg.factor / reg.divisor else 1.0,
                 offset = reg?.offset ?: 0.0,
-                signed = src.signed < 0 || src.signed == 1,
+                signed = src.signed < 0,
                 description = src.description
             )
         }

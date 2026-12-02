@@ -73,16 +73,16 @@ class RamSnifferReplayTest : ReplayTestBase() {
             .associate { it.groupValues[1] to it.groupValues[2].toLong(16) }
     }
 
-    private data class EcuLine(val address: Long, val size: Int, val unit: String, val factor: Double)
+    private data class EcuLine(val address: Long, val size: Int, val unit: String, val factor: Double, val signed: Int)
 
     /** The fields of one entry line of a written `.ecu`: `name, {alias}, 0xADDR, size, 0xMASK, {unit}, signed, inverse, factor, offset, {comment}`. */
     private fun ecuLine(ecu: File, name: String): EcuLine {
         val line = Regex(
-            """^\Q$name\E\s*,\s*\{[^}]*\}\s*,\s*0x([0-9A-Fa-f]+),\s*(\d+),\s*0x[0-9A-Fa-f]+,\s*\{([^}]*)\}\s*,\s*\d+,\s*\d+,\s*(\S+),"""
+            """^\Q$name\E\s*,\s*\{[^}]*\}\s*,\s*0x([0-9A-Fa-f]+),\s*(\d+),\s*0x[0-9A-Fa-f]+,\s*\{([^}]*)\}\s*,\s*(\d+),\s*\d+,\s*(\S+),"""
         )
         val m = ecu.readLines(Charsets.ISO_8859_1).firstNotNullOfOrNull { line.find(it) }
             ?: error("No entry for $name in ${ecu.name}")
-        return EcuLine(m.groupValues[1].toLong(16), m.groupValues[2].toInt(), m.groupValues[3], m.groupValues[4].toDouble())
+        return EcuLine(m.groupValues[1].toLong(16), m.groupValues[2].toInt(), m.groupValues[3], m.groupValues[5].toDouble(), m.groupValues[4].toInt())
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.loadReferenceAndBuild(chooser: FakeFileChooser) {
@@ -156,13 +156,19 @@ class RamSnifferReplayTest : ReplayTestBase() {
                 "${wrong.size} of ${written.size} exported addresses differ from the DAMOS, e.g. " +
                     wrong.entries.take(8).joinToString { (n, a) -> "$n=0x%06X (DAMOS 0x%06X)".format(a, expected[n] ?: -1) }
             )
-            // Size and conversion come from the DAMOS REG records the SRC lines point at (type id = 4th-from-last field):
-            //   13, /SRC, nmot_w, …, $F87A, 2, 169, 2, 2   REG 169 nmot_uw_q0p25 {U/min}  REP 1,0,0,0.25   → 2 bytes, factor 0.25 / 1
-            //   39, /SRC, ub,     …, $380AF3, 1, 296, 2, 3 REG 296 spg_ubatt {V}          REP 1,0,0,0.0704 → 1 byte,  factor 0.0704
-            //   86, /SRC, rl_w,   …, $F990, 2, 270, 2, 2   REG 270 rel_uw_q0p0234 {%}     REP 32,0,0,0.75  → 2 bytes, factor 0.75 / 32 = 0.0234375
-            assertEquals(EcuLine(0x00F87AL, 2, "U/min", 0.25), ecuLine(ecuOut, "nmot_w"))
-            assertEquals(EcuLine(0x380AF3L, 1, "V", 0.0704), ecuLine(ecuOut, "ub"))
-            assertEquals(EcuLine(0x00F990L, 2, "%", 0.0234375), ecuLine(ecuOut, "rl_w"))
+            // Width and sign come from the 5th field of the SRC line (1/2 = unsigned byte/word, -1/-2 = signed),
+            // the conversion from the REG record the 7th field names. 8-bit vs 16-bit is confirmed by the REG
+            // full-scale value: 17.952 V / 255 = 0.0704 (ub), 16383.75 / 65535 = 0.25 (nmot_w); DAMOS names the
+            // types too (nmot_ub_q40, nmot_uw_q0p25, nmotd_sb_q10):
+            //   13, /SRC, nmot_w, …, $F87A,   2, 169, 2, 2  REG 169 nmot_uw_q0p25 {U/min}  1,0,0,0.25   → 2 bytes unsigned, 0.25
+            //   39, /SRC, ub,     …, $380AF3, 1, 296, 2, 3  REG 296 spg_ubatt {V}          1,0,0,0.0704 → 1 byte unsigned, 0.0704
+            //   86, /SRC, rl_w,   …, $F990,   2, 270, 2, 2  REG 270 rel_uw_q0p0234 {%}     32,0,0,0.75  → 2 bytes unsigned, 0.75/32
+            //   38, /SRC, dns,    …, $380C83, -1, 151, 2, 3 REG 151 nmotd_sb_q10 {U/min}                → 1 byte signed
+            assertEquals(EcuLine(0x00F87AL, 2, "U/min", 0.25, 0), ecuLine(ecuOut, "nmot_w"))
+            assertEquals(EcuLine(0x380AF3L, 1, "V", 0.0704, 0), ecuLine(ecuOut, "ub"))
+            assertEquals(EcuLine(0x00F990L, 2, "%", 0.0234375, 0), ecuLine(ecuOut, "rl_w"))
+            val dns = ecuLine(ecuOut, "dns")
+            assertEquals(listOf(0x380C83L, 1, "U/min", 1), listOf(dns.address, dns.size, dns.unit, dns.signed))
         }
 
         // Generate, then open it in the app: the Logger's Variables tab lists the sniffed address.

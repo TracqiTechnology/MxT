@@ -2,7 +2,9 @@ package replay
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runComposeUiTest
+import data.fixtures.ContributedFixtures
 import data.model.EcuPlatform
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import ui.screens.a2lecu.A2lToEcuScreen
@@ -159,6 +161,34 @@ class A2lToEcuReplayTest : ReplayTestBase() {
             click("Load A2L")
             awaitText("ERROR: This is a WinOLS KP file, not an A2L. Import it through the KP map-pack workflow.")
             assertNotShown("OK: Parsed")
+        }
+    }
+
+    /**
+     * Full scope: the other MED9 DAMOS A2Ls (contributed fixtures). Counts and the nmot_w / tmot / ub
+     * rows come from the A2L text with the same hand rules as the class KDoc (script over the file:
+     * COMPU_METHODs, MEASUREMENT blocks incl. the 4 array expansions, 1-2 byte types with a COMPU_METHOD).
+     */
+    @Test
+    fun otherMed9A2lsLoadWithTheirOwnAddresses() {
+        assumeTrue(BinSweepPairs.full, "full scope only (-PsweepScope=full)")
+        class Case(val file: String, val compu: Int, val meas: Int, val entries: Int, val nmot: String, val tmot: String, val ub: String)
+        val cases = listOf(
+            Case("med9/D915A_41W200.a2l", 614, 14726, 14409, "0x8035DC", "0x802600", "0x80258A"),
+            Case("med9/D9156_1K0907115_0070.a2l", 616, 14821, 14495, "0x803628", "0x802640", "0x8025CA"),
+            Case("med9/D915E_1K8907115F_0040.A2L", 688, 16716, 16395, "0x7FD9A6", "0x7FC7F0", "0x7FC76C"),
+        )
+        for (c in cases) {
+            val a2l = tempCopy(ContributedFixtures.file(c.file), ".a2l")
+            runComposeUiTest(testTimeout = 5.minutes) {
+                setContentWithChooser(FakeFileChooser(openAnswers = listOf(a2l))) { A2lToEcuScreen() }
+                click("Load A2L")
+                awaitText("OK: Parsed ${c.compu} COMPU_METHODs, ${c.meas} MEASUREMENTs", timeoutMs = 120_000)
+                assertShows("OK: Generated ${c.entries} .ecu entries (filtered to 1-2 byte variables)")
+                assertEquals(listOf(c.nmot, "2", "1/min", "0.25"), signalRow("nmot_w").slice(2..5), "${c.file} nmot_w")
+                assertEquals(listOf(c.tmot, "1", "Grad C", "0.75"), signalRow("tmot").slice(2..5), "${c.file} tmot")
+                assertEquals(listOf(c.ub, "1", "V"), signalRow("ub").slice(2..4), "${c.file} ub")
+            }
         }
     }
 }

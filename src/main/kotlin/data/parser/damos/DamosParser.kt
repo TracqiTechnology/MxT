@@ -198,7 +198,7 @@ object DamosParser {
                 address = match.groupValues[4].toLong(16),
                 signed = match.groupValues[5].toInt(),
                 typeId = match.groupValues[6].toInt(),
-                byteWidth = match.groupValues[7].toInt(),
+                byteWidth = kotlin.math.abs(match.groupValues[5].toInt()),   // 5th field: ±1 byte, ±2 word; negative = signed
                 channelGroup = match.groupValues[8].toInt()
             )
             records[record.name] = record
@@ -265,12 +265,7 @@ object DamosParser {
                 unit = ""
             }
 
-            val signed = when {
-                src.signed == 1 -> 1   // signed
-                src.signed == 2 -> 0   // unsigned
-                src.signed < 0 -> 1    // negative = signed
-                else -> 0
-            }
+            val signed = if (src.signed < 0) 1 else 0   // negative width = signed
 
             entries[src.name] = EcuEntry(
                 name = src.name,
