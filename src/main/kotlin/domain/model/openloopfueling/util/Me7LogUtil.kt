@@ -40,6 +40,23 @@ object Me7LogUtil {
         if (afr.isNotEmpty()) {
             log[Me7LogFileContract.Header.WIDE_BAND_O2_HEADER] = afr.subList(start, end)
         }
+        // Optional additive-adaptation channels: carry them through only when they
+        // are aligned with the required columns.
+        val expected = me7Log[Me7LogFileContract.Header.MAF_VOLTAGE_HEADER]!!.size
+        val rk = me7Log[Me7LogFileContract.Header.RELATIVE_FUEL_MASS_HEADER].orEmpty()
+        val rka = me7Log[Me7LogFileContract.Header.ADDITIVE_ADAPTATION_HEADER].orEmpty()
+        if (rk.size == expected && rka.size == expected) {
+            log[Me7LogFileContract.Header.RELATIVE_FUEL_MASS_HEADER] = rk.subList(start, end)
+            log[Me7LogFileContract.Header.ADDITIVE_ADAPTATION_HEADER] = rka.subList(start, end)
+        }
+        val purge = me7Log[Me7LogFileContract.Header.CANISTER_PURGE_ACTIVE_HEADER].orEmpty()
+        if (purge.size == expected) {
+            log[Me7LogFileContract.Header.CANISTER_PURGE_ACTIVE_HEADER] = purge.subList(start, end)
+        }
+        val transient = me7Log[Me7LogFileContract.Header.TRANSIENT_COMPENSATION_HEADER].orEmpty()
+        if (transient.size == expected) {
+            log[Me7LogFileContract.Header.TRANSIENT_COMPENSATION_HEADER] = transient.subList(start, end)
+        }
         return log
     }
 }

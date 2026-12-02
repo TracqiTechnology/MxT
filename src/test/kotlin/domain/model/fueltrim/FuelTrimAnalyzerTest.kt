@@ -65,12 +65,14 @@ class FuelTrimAnalyzerTest {
     }
 
     @Test
-    fun `combined STFT and LTFT are summed correctly`() {
+    fun `combined STFT and LTFT are multiplied correctly`() {
+        // bug #6: fr_w and fra_w both multiply the fuel mass (FR 1385811-1385871),
+        // so the combined trim is the product, not the sum.
         val n = 20
         val rpmBins = doubleArrayOf(3000.0)
         val loadBins = doubleArrayOf(70.0)
 
-        // STFT = 1.03 (+3%), LTFT = 1.04 (+4%) → combined +7%
+        // STFT = 1.03 (+3%), LTFT = 1.04 (+4%) → 1.03 × 1.04 = 1.0712 → +7.12%
         val data = buildLogData(
             rpm = constant(3000.0, n),
             load = constant(70.0, n),
@@ -80,8 +82,8 @@ class FuelTrimAnalyzerTest {
 
         val result = FuelTrimAnalyzer.analyzeMed17Trims(data, rpmBins, loadBins)
 
-        assertEquals(7.0, result.avgTrims[0][0], 0.01)
-        assertEquals(7.0, result.corrections[0][0], 0.01)
+        assertEquals(7.12, result.avgTrims[0][0], 0.01)
+        assertEquals(7.12, result.corrections[0][0], 0.01)
     }
 
     @Test

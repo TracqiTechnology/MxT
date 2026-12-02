@@ -94,7 +94,7 @@ class FeedbackWorkflowPropertyTest {
                 settings = FuelTrimSettings(
                     trimThresholdPercent = 0.0,
                     minimumSamples = 1,
-                    standardDeviationLimitPercent = 100.0,
+                    outlierTolerancePercent = 100.0, // bug #6: was standardDeviationLimitPercent
                     maximumRpmChangePerSecond = 10_000.0,
                     requireClosedLoopWhenAvailable = false,
                     maximumLambdaDeviation = 1.0

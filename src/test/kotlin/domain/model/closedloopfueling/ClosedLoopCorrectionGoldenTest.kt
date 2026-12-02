@@ -135,8 +135,12 @@ class ClosedLoopCorrectionGoldenTest {
         val (manager, originalMlhfm) = runClosedLoopCorrection(LOG_ALL)
         val corrected = manager.closedLoopMlhfmCorrection!!.correctedMlhfm
 
-        // STFT range is typically ±25%, LTFT ±25%, combined ±30% in practice.
+        // STFT range is typically ±25%, LTFT ±25%, combined (as the product
+        // STFT × LTFT − 1, the trims being multiplicative factors) ±30% in practice.
         // If corrections are larger, something is wrong with data or filtering.
+        // NB: these loose bounds are why this suite missed the sum-vs-product bug —
+        // the exact-value regressions live in ClosedLoopCorrectionUnitTest and
+        // ClosedLoopReplayE2ETest.
         for (i in corrected.zAxis.indices) {
             val orig = originalMlhfm.zAxis[i][0]
             val corr = corrected.zAxis[i][0]
@@ -148,7 +152,7 @@ class ClosedLoopCorrectionGoldenTest {
                 val ratio = corr / orig
                 assertTrue(ratio in 0.70..1.30,
                     "MLHFM[$i] correction ratio = $ratio exceeds ±30% — " +
-                    "STFT+LTFT should not produce corrections this large")
+                    "STFT×LTFT should not produce corrections this large")
             }
         }
     }
@@ -211,7 +215,8 @@ class ClosedLoopCorrectionGoldenTest {
 
         for ((voltage, factor) in correction.correctedAfrMap) {
             assertTrue(voltage >= 0.0, "Voltage must be non-negative: $voltage")
-            // Correction factors represent STFT+LTFT error, typically small
+            // Correction factors represent the combined STFT×LTFT−1 error, typically small
+            // (was documented as STFT+LTFT before the sum-vs-product bug fix)
             assertTrue(abs(factor) < 0.5,
                 "Correction at ${voltage}V = $factor exceeds 50% — suspiciously large for fuel trims")
         }

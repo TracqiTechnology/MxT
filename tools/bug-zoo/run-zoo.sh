@@ -49,14 +49,15 @@ if ! ./gradlew --no-daemon -q compileTestKotlin > "$out/compile.log" 2>&1; then
     echo "Still no compile; retrying with JUnit added by an init script" | tee -a "$out/compile.log"
     gradle_args+=(--init-script "$repo/tools/bug-zoo/test-deps.init.gradle")
   fi
-  if ! ./gradlew --no-daemon -q "${gradle_args[@]}" compileTestKotlin >> "$out/compile.log" 2>&1; then
+  if ! ./gradlew --no-daemon -q ${gradle_args[@]+"${gradle_args[@]}"} compileTestKotlin >> "$out/compile.log" 2>&1; then
     echo broken > "$out/status"
     echo "overlay did not compile at $commit" > "$out/reason"
     tail -40 "$out/compile.log"
     exit 0
   fi
 fi
-./gradlew --no-daemon "${gradle_args[@]}" test --tests "$test_class" > "$out/test.log" 2>&1
+# bash 3.2 (macOS /bin/bash) treats an empty array as unbound under `set -u`
+./gradlew --no-daemon ${gradle_args[@]+"${gradle_args[@]}"} test --tests "$test_class" > "$out/test.log" 2>&1
 xml="build/test-results/test/TEST-$test_class.xml"
 if [[ ! -f "$xml" ]]; then
   echo broken > "$out/status"

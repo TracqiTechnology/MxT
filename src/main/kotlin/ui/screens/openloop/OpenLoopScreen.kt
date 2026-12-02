@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import data.contract.AfrLogFileContract
 import data.contract.Me7LogFileContract
@@ -108,6 +109,7 @@ fun OpenLoopScreen(
                         selected = selectedTab == index,
                         onClick = { if (enabled) selectedTab = index },
                         enabled = enabled,
+                        modifier = Modifier.testTag("ol-tab-$index"),
                         text = {
                             Text(
                                 title,
@@ -148,6 +150,7 @@ fun OpenLoopScreen(
                 me7LogMap = me7LogMap,
                 afrLogMap = afrLogMap,
                 airflowEstimation = airflowEstimation,
+                correction = correction,
                 initialLogSubTab = initialLogSubTab
             )
             1 -> OpenLoopMlhfmTab(correction = correction)
@@ -168,6 +171,7 @@ private fun OpenLoopLogsTab(
     me7LogMap: Map<Me7LogFileContract.Header, List<Double>>?,
     afrLogMap: Map<String, List<Double>>?,
     airflowEstimation: AirflowEstimation?,
+    correction: OpenLoopMlhfmCorrection?,
     initialLogSubTab: Int = 0
 ) {
     var me7FileName by remember { mutableStateOf<String?>(null) }
@@ -223,7 +227,7 @@ private fun OpenLoopLogsTab(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedButton(onClick = { showFilterDialog = true }) {
+                    OutlinedButton(onClick = { showFilterDialog = true }, modifier = Modifier.testTag("ol-configure-filter")) {
                         Text("Configure Filter")
                     }
 
@@ -259,6 +263,29 @@ private fun OpenLoopLogsTab(
                         }
                     }) {
                         Text("Load Zeitronix Logs")
+                    }
+                }
+
+                if (correction != null) {
+                    val report = correction.transientFilterReport
+                    Text(
+                        text = if (report.applied)
+                            "${report.name} (${report.channel}): removed ${report.removed} samples"
+                        else
+                            "${report.name} (${report.channel}): not applied: channel missing",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp).testTag("ol-filter-report-${report.channel}")
+                    )
+                    if (correction.additiveAdaptationLogged) {
+                        Text(
+                            text = "Additive adaptation (rka_w): excluded ${correction.additiveNotCorrectedSamples} samples " +
+                                "(purge active or no lamsbg_w)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (correction.additiveNotCorrectedSamples > 0) MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("ol-additive-not-corrected")
+                        )
                     }
                 }
             }
@@ -387,23 +414,23 @@ private fun OpenLoopFilterDialog(
                 ParameterField(value = minTps, onValueChange = { minTps = it },
                     label = "Minimum Throttle Angle",
                     tooltip = "Minimum throttle plate opening angle (%) to include a sample. Use your WOT threshold (e.g. 80%) to isolate full-load data.",
-                    modifier = Modifier.fillMaxWidth())
+                    modifier = Modifier.fillMaxWidth().testTag("ol-filter-tps"))
                 ParameterField(value = minRpm, onValueChange = { minRpm = it },
                     label = "Minimum RPM",
                     tooltip = "Minimum engine speed (RPM) to include a sample. Excludes idle and low-speed data that would skew the MLHFM correction.",
-                    modifier = Modifier.fillMaxWidth())
+                    modifier = Modifier.fillMaxWidth().testTag("ol-filter-rpm"))
                 ParameterField(value = minMe7Pts, onValueChange = { minMe7Pts = it },
                     label = "Minimum ME7 Points",
                     tooltip = "Minimum number of ME7 log samples required per MLHFM voltage bin before a correction is computed. Increase to reduce noise from sparse bins.",
-                    modifier = Modifier.fillMaxWidth())
+                    modifier = Modifier.fillMaxWidth().testTag("ol-filter-me7pts"))
                 ParameterField(value = minAfrPts, onValueChange = { minAfrPts = it },
                     label = "Minimum AFR Points",
                     tooltip = "Minimum number of wideband AFR samples required per bin. Bins with fewer points are excluded to avoid corrections based on sparse data.",
-                    modifier = Modifier.fillMaxWidth())
+                    modifier = Modifier.fillMaxWidth().testTag("ol-filter-afrpts"))
                 ParameterField(value = maxAfr, onValueChange = { maxAfr = it },
                     label = "Maximum AFR",
                     tooltip = "AFR readings above this value are excluded as lean spikes or wideband errors. Typical WOT target is 11–13 AFR so values above ~15 are usually invalid.",
-                    modifier = Modifier.fillMaxWidth())
+                    modifier = Modifier.fillMaxWidth().testTag("ol-filter-maxafr"))
                 ParameterField(value = fuelInjSize, onValueChange = { fuelInjSize = it },
                     label = "Fuel Injector Size (cc/m)",
                     tooltip = "Static injector flow rate (cc/min) at rated pressure. Used together with fuel density to convert injector pulse width into a fuel mass estimate.",
@@ -419,7 +446,7 @@ private fun OpenLoopFilterDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            TextButton(modifier = Modifier.testTag("ol-filter-apply"), onClick = {
                 prefs.minThrottleAngle = minTps.toDoubleOrNull() ?: return@TextButton
                 prefs.minRpm = minRpm.toDoubleOrNull() ?: return@TextButton
                 prefs.minMe7Points = minMe7Pts.toIntOrNull() ?: return@TextButton
@@ -674,7 +701,7 @@ private fun OpenLoopMlhfmTab(correction: OpenLoopMlhfmCorrection?) {
                 .padding(8.dp),
             horizontalArrangement = Arrangement.Center
         ) {
-            Button(onClick = {
+            Button(modifier = Modifier.testTag("ol-mlhfm-write"), onClick = {
                 val pair = MlhfmPreferences.getSelectedMap()
                 if (pair != null) {
                     val binFile = BinFilePreferences.getStoredFile()

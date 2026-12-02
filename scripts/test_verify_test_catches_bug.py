@@ -602,5 +602,43 @@ class TunedBinE2ETest : CorpusTestBase() {
                 else:
                     os.environ["ORG_GRADLE_PROJECT_mxtInternalFixtures"] = old
 
+    # PR CI's private-test-data action sparse-checks-out mxt-fixtures/med17-test-data
+    # in cone mode, which also brings mxt-fixtures/med17-corpus-v1.json but none of
+    # the BINs it lists. Such a root must not count: the internal-fixture test would
+    # fail both ways (BROKEN) instead of reading INCONCLUSIVE.
+    CORPUS_BIN = "med17/OTS tunes/404E/MED17_1_62_OTS Stage 1 91 93 100 104 octane.bin"
+    CORPUS_XDF = "med17/Normal XDF/404E_normal.xdf"
+
+    def write_manifest(self, root: Path):
+        (root / "mxt-fixtures" / "med17-test-data").mkdir(parents=True)
+        (root / vtcb.CORPUS_MANIFEST).write_text(json.dumps({
+            "schemaVersion": 1,
+            "normalXdfs": [{"path": self.CORPUS_XDF, "sha256": "0" * 64, "variant": "404E"}],
+            "tunedBinaries": [{"path": self.CORPUS_BIN, "sha256": "0" * 64,
+                               "variant": "Stage 1", "xdfVariant": "404E"}],
+        }))
+
+    def test_manifest_without_the_files_it_lists_is_no_corpus_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.write_manifest(root)
+            (root / self.CORPUS_XDF).parent.mkdir(parents=True)
+            (root / self.CORPUS_XDF).write_text("<XDFFORMAT/>")
+            self.assertIsNone(vtcb.find_corpus_root(Path("/nonexistent/repo"), tmp))
+            verdicts, sent = self.run_both(vtcb.find_corpus_root(Path("/nonexistent/repo"), tmp))
+        self.assertEqual({self.CORPUS.key}, set(verdicts["INCONCLUSIVE"]))
+        self.assertEqual(set(), set(verdicts["BROKEN"]))
+        self.assertEqual(vtcb.NO_CORPUS_REASON, verdicts["INCONCLUSIVE"][self.CORPUS.key].outcome_without)
+        self.assertNotIn("internalFixtureTest", sent)
+
+    def test_manifest_with_every_file_it_lists_is_the_corpus_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.write_manifest(root)
+            for rel in (self.CORPUS_XDF, self.CORPUS_BIN):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_bytes(b"\x00")
+            self.assertEqual(root.resolve(), vtcb.find_corpus_root(Path("/nonexistent/repo"), tmp))
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

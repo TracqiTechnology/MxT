@@ -21,8 +21,8 @@ import data.preferences.kfmirl.KfmirlPreferences
 import data.writer.BinWriter
 import data.preferences.SharedAxisPreferences
 import domain.math.AxisRescaler
-import domain.math.Inverse
 import domain.math.RescaleMap
+import domain.model.kfmirl.KfmirlInverse
 import domain.math.map.Map3d
 import data.model.EcuPlatform
 import data.preferences.platform.EcuPlatformPreference
@@ -119,14 +119,7 @@ fun KfmirlScreen() {
             val kfmiop = editedInputMap
             if (kfmiop != null && kfmirlBase != null && editedXAxis.isNotEmpty() && editedXAxis[0].isNotEmpty()) {
                 val kfmiopWithNewXAxis = Map3d(editedXAxis[0], kfmiop.yAxis, kfmiop.zAxis)
-                val inverse = Inverse.calculateInverse(kfmiopWithNewXAxis, kfmirlBase)
-                // Preserve the first column from the original KFMIRL
-                for (i in inverse.zAxis.indices) {
-                    if (inverse.zAxis[i].isNotEmpty() && kfmirlBase.zAxis[i].isNotEmpty()) {
-                        inverse.zAxis[i][0] = kfmirlBase.zAxis[i][0]
-                    }
-                }
-                inverse
+                KfmirlInverse.calculate(kfmiopWithNewXAxis, kfmirlBase)
             } else null
         }
     }

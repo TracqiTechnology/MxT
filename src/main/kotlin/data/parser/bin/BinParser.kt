@@ -141,8 +141,15 @@ object BinParser {
         val bytes: ByteArray
         BufferedInputStream(inputStream).use { bytes = it.readAllBytes() }
 
+        // The ECU's own layout (the count headers stored in front of each axis)
+        // wins over a definition that disagrees with it. See InlineLayout.
+        val layout = InlineLayout.resolve(bytes, tableDefinitions)
+        for (adjustment in layout.adjustments) {
+            System.err.println("NOTE: '${adjustment.tableName}': ${adjustment.detail}")
+        }
+
         var skippedCount = 0
-        for (tableDefinition in tableDefinitions) {
+        for (tableDefinition in layout.definitions) {
             val xAxis = tableDefinition.xAxis?.let { parseAxis(bytes, it) } ?: emptyArray()
             val yAxis = tableDefinition.yAxis?.let { parseAxis(bytes, it) } ?: emptyArray()
             val zAxis = parseData(bytes, tableDefinition.zAxis)
