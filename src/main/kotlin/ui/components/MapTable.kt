@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import domain.math.map.Map3d
 import kotlinx.coroutines.*
+import ui.screens.axisrescaler.MapClipboardParser
 import java.text.DecimalFormat
 
 private val CELL_WIDTH = 58.dp
@@ -60,6 +61,12 @@ fun MapTable(
     onMapChanged: ((Map3d) -> Unit)? = null,
     cellColorProvider: ((rowIdx: Int, colIdx: Int) -> Color?)? = null,
     onCellSelected: ((rowIdx: Int, colIdx: Int) -> Unit)? = null,
+    /**
+     * Receives a map pasted together with its axes (leading tab + x row, then `y<TAB>z...` rows, as the
+     * Axis Rescaler and TunerPro copy it). Returns why the map cannot be used, or null once it is applied.
+     * Without a handler such a paste is refused: its x row would otherwise land in the first row of values.
+     */
+    onMapPasted: ((Map3d) -> String?)? = null,
     testTagPrefix: String = "map"
 ) {
     val zAxis = map.zAxis
@@ -159,6 +166,22 @@ fun MapTable(
     fun handlePaste() {
         if (selectedRow < 0 || selectedCol < 0) return
         val text = clipboardManager.getText()?.text ?: return
+        // A first cell that is empty or not a number is the corner of a map with axes.
+        if (text.lineSequence().first().substringBefore('\t').trim().toDoubleOrNull() == null) {
+            val pasted = try {
+                MapClipboardParser.parseTsvOrThrow(text)
+            } catch (e: IllegalArgumentException) {
+                validationError = e.message ?: "Clipboard does not contain a map"
+                return
+            }
+            val handler = onMapPasted
+            validationError = if (handler == null) {
+                "This table takes values only; copy the values without the axis row and column"
+            } else {
+                handler(pasted)
+            }
+            return
+        }
         val newZAxis = Array(rowCount) { r -> Array(colCount) { c -> zAxis[r][c] } }
         val lines = text.trim().split("\n")
         for ((i, line) in lines.withIndex()) {
