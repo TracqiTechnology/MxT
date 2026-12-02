@@ -7,9 +7,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.runSkikoComposeUiTest
-import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Tag
-import org.junit.jupiter.api.TestFactory
+import kotlin.test.Test
 import replay.AxisRescalerKfzwSession.ME7
 import replay.AxisRescalerKfzwSession.MED17
 import replay.AxisRescalerKfzwSession.Layout
@@ -254,11 +253,29 @@ class AxisRescalerIntoKfzwSessionTest {
             test()
         }
 
+    /**
+     * Runs [session] on every pair and reports all pairs that failed, each with its own message. A skipped
+     * fixture (a missing file outside strict mode) skips the test, as for any other replay test.
+     */
+    private fun eachPair(pairs: List<BinPair>, session: (BinPair) -> Unit) {
+        assertTrue(pairs.isNotEmpty(), "no BIN pair in scope")
+        val failures = mutableListOf<String>()
+        for (pair in pairs) {
+            try {
+                session(pair)
+            } catch (e: org.opentest4j.TestAbortedException) {
+                throw e
+            } catch (e: Throwable) {
+                failures += "$pair: ${e.message ?: e.toString()}"
+            }
+        }
+        if (failures.isNotEmpty()) fail("${failures.size} of ${pairs.size} BIN pairs failed:\n" + failures.joinToString("\n"))
+    }
+
     // ── the session ───────────────────────────────────────────────────────
 
-    @TestFactory
-    fun `rescaled KFZW goes through paste, write, edit, write and reopen`(): List<DynamicTest> =
-        pairs().map { pair -> DynamicTest.dynamicTest(pair.toString()) { session(pair) } }
+    @Test
+    fun `rescaled KFZW goes through paste, write, edit, write and reopen`() = eachPair(pairs()) { session(it) }
 
     private fun session(pair: BinPair) {
         val layout = layoutOf(pair)
@@ -341,11 +358,9 @@ class AxisRescalerIntoKfzwSessionTest {
      * A map rescaled to one breakpoint more than the BIN's KFZW has cannot be written over it.
      * The screen says so (both sizes), keeps the BIN's values, and the BIN stays as it was.
      */
-    @TestFactory
-    fun `a pasted map with another breakpoint count is refused with both sizes`(): List<DynamicTest> =
-        pairs(BinSweepPairs.all).filter { it.quick }.map { pair ->
-            DynamicTest.dynamicTest(pair.toString()) { sizeMismatch(pair) }
-        }
+    @Test
+    fun `a pasted map with another breakpoint count is refused with both sizes`() =
+        eachPair(pairs(BinSweepPairs.all).filter { it.quick }) { sizeMismatch(it) }
 
     private fun sizeMismatch(pair: BinPair) {
         val layout = layoutOf(pair)
@@ -386,11 +401,9 @@ class AxisRescalerIntoKfzwSessionTest {
      * Confirming the write must show the writer's reason and leave the BIN untouched.
      * 300 / 0.75 = 400 counts > 255.
      */
-    @TestFactory
-    fun `a load axis beyond the 8 bit storage shows the writer reason`(): List<DynamicTest> =
-        pairs(BinSweepPairs.all).filter { it.platform == "ME7" && it.quick }.map { pair ->
-            DynamicTest.dynamicTest(pair.toString()) { loadAxisBeyondRange(pair) }
-        }
+    @Test
+    fun `a load axis beyond the 8 bit storage shows the writer reason`() =
+        eachPair(pairs(BinSweepPairs.all).filter { it.platform == "ME7" && it.quick }) { loadAxisBeyondRange(it) }
 
     private fun loadAxisBeyondRange(pair: BinPair) {
         val layout = ME7
