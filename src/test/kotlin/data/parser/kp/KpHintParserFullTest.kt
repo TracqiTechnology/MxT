@@ -206,4 +206,36 @@ class KpHintParserFullTest {
             assertTrue(kfpbrk.scale != 0.0, "KFPBRK should have a non-zero scale")
         }
     }
+
+    // ── Plain-named maps (no "(AR ...)" note) ───────────────────────────
+
+    @Test
+    fun `plain-named maps get full definitions that match the CSV`() {
+        val defs = KpHintParser.parseFileDefinitions(kpFile).associateBy { it.name }
+        val csv = WinOlsCsvParser.parseFile(csvFile).associateBy { it.id }
+        for (name in listOf("KFZW", "KFZW2", "KFZW 16", "KFZW2 16")) {
+            val kp = assertNotNull(defs[name], "$name should have a full definition")
+            val expected = assertNotNull(csv[name], "$name should be in the CSV")
+            assertEquals(expected.address, kp.zAddress, "$name address")
+            assertEquals(expected.columns, kp.columns, "$name columns")
+            assertEquals(expected.rows, kp.rows, "$name rows")
+            assertEquals(8, kp.sizeBits, "$name size")
+            assertEquals(0.75, kp.scale, "$name scale")
+            assertEquals(0x100c2, kp.yAddress, "$name rpm axis")
+        }
+        assertEquals(0x100ff, defs.getValue("KFZW").xAddress)
+        assertEquals(0x100ff, defs.getValue("KFZW2").xAddress)
+        assertEquals(0x10032, defs.getValue("KFZW 16").xAddress)
+        assertEquals(0x10032, defs.getValue("KFZW2 16").xAddress)
+        assertNotNull(defs.getValue("KFZW").tableDefinition, "KFZW should carry its full layout")
+    }
+
+    @Test
+    fun `plain-named maps keep legacy definitions and hints for annotated names`() {
+        val (hints, defs) = KpHintParser.parseFileFull(kpFile)
+        assertEquals(0x11c72, hints.single { it.name == "KFZW" }.arAddress)
+        assertEquals(0x1E3B0, hints.single { it.name == "KFPBRK" }.arAddress)
+        assertTrue(defs.none { it.name.contains("(AR") }, "annotated names stay with the legacy reading")
+        assertEquals(defs.size, defs.map { it.name }.distinct().size, "one definition per name")
+    }
 }

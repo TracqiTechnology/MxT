@@ -42,6 +42,9 @@ object KpHintParser {
     private val NAME_WITH_ADDR_RE = Regex("""([A-Z][A-Z0-9_]{1,24}) \(AR ([0-9A-F]{4,6})""")
     // Regex: plain name without address — at least 2 uppercase chars, ends at null
     private val PLAIN_NAME_RE = Regex("""^([A-Z][A-Z0-9_]{1,24})$""")
+    // A plain name as the counted v2 reading gives it: may carry a space, as in "KFZW 16",
+    // but never an "(AR …)" note, which the legacy scan already handles.
+    private val PLAIN_COUNTED_NAME_RE = Regex("""^[A-Z][A-Z0-9_]{1,24}( [A-Z0-9_]{1,8})*$""")
 
     // ZIP magic embedded somewhere inside the KP file
     private val ZIP_MAGIC = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
@@ -81,11 +84,42 @@ object KpHintParser {
         val raw = file.readBytes()
         val internBytes = extractInternBlob(raw) ?: return emptyList<KpMapHint>() to emptyList()
         val legacy = parseInternBlob(internBytes)
-        if (legacy.first.isNotEmpty()) return legacy
-        if (raw.size >= 24 && readU32(raw, 16) in setOf(0x124, 0x149)) {
-            return KpV2Parser.parse(internBytes)
+        val isV2 = raw.size >= 24 && readU32(raw, 16) in setOf(0x124, 0x149)
+        if (legacy.first.isNotEmpty()) {
+            if (!isV2) return legacy
+            val counted = runCatching { KpV2Parser.parse(internBytes) }.getOrNull() ?: return legacy
+            return withPlainNamedMaps(legacy, counted)
         }
+        if (isV2) return KpV2Parser.parse(internBytes)
         return legacy
+    }
+
+    /**
+     * The legacy scan reads a full layout only for maps named like `KFPBRK (AR 1E3B0)`.
+     * Maps with a plain name, such as `KFZW` or `KFZW 16`, come out of it as hints with
+     * no address and no layout, so a KP file loaded on its own could not open them.
+     * When the same file is also a counted v2 container that reads cleanly from end to
+     * end, the counted reading supplies those maps: every map the legacy scan already
+     * defines keeps its legacy definition, and only plain-named maps (no `(AR …)` note)
+     * that the legacy scan left without one are taken from the counted reading. Hints
+     * for those maps get the address the counted reading found.
+     */
+    private fun withPlainNamedMaps(
+        legacy: Pair<List<KpMapHint>, List<KpMapDefinition>>,
+        counted: Pair<List<KpMapHint>, List<KpMapDefinition>>,
+    ): Pair<List<KpMapHint>, List<KpMapDefinition>> {
+        val (legacyHints, legacyDefs) = legacy
+        val defined = legacyDefs.mapTo(mutableSetOf()) { it.name }
+        val added = counted.second.filter { it.name !in defined && PLAIN_COUNTED_NAME_RE.matches(it.name) }
+        if (added.isEmpty()) return legacy
+        val addressOf = added.associate { it.name to it.zAddress }
+        val hints = legacyHints.map { hint ->
+            val address = addressOf[hint.name]
+            if (hint.arAddress < 0 && address != null) hint.copy(arAddress = address) else hint
+        }
+        val hinted = hints.mapTo(mutableSetOf()) { it.name }
+        val newHints = added.filter { it.name !in hinted }.map { KpMapHint(it.name, it.description, it.zAddress) }
+        return (hints + newHints).sortedBy { it.name } to (legacyDefs + added).sortedBy { it.name }
     }
 
     // ── Internal helpers ──────────────────────────────────────────────────
