@@ -20,6 +20,7 @@ import data.preferences.kfmiop.KfmiopPreferences
 import data.preferences.kfmirl.KfmirlPreferences
 import data.writer.BinWriter
 import data.preferences.SharedAxisPreferences
+import data.preferences.WorkspaceResult
 import domain.math.AxisRescaler
 import domain.math.RescaleMap
 import domain.model.kfmirl.KfmirlInverse
@@ -164,7 +165,8 @@ fun KfmirlScreen() {
 
     // Collect Y-axis edits from KFMIOP for sync
     val kfmiopSyncYAxis by SharedAxisPreferences.kfmiopEditedYAxis.collectAsState(initial = null)
-    val calculatedKfmiopFromWorkspace by SharedAxisPreferences.kfmiopCalculatedMap.collectAsState(initial = null)
+    val calculatedKfmiopResult by SharedAxisPreferences.kfmiopCalculatedMap
+        .collectAsState(initial = WorkspaceResult.Empty)
     var workspaceStatus by remember { mutableStateOf<String?>(null) }
 
     // Write prerequisites — scalar mode only needs KFMIRL configured
@@ -252,7 +254,11 @@ fun KfmirlScreen() {
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (!kfmiopIsScalar && calculatedKfmiopFromWorkspace != null) {
+        // Bug #13: a calculated KFMIOP survives MxT's own writes; a value dropped
+        // for another reason (external modification, different KFMIOP map) shows
+        // that reason instead of silently disappearing.
+        if (!kfmiopIsScalar && calculatedKfmiopResult != WorkspaceResult.Empty) {
+            val calculatedResult = calculatedKfmiopResult
             Surface(
                 shape = MaterialTheme.shapes.small,
                 color = MaterialTheme.colorScheme.secondaryContainer,
@@ -263,24 +269,31 @@ fun KfmirlScreen() {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        workspaceStatus ?: "A calculated $kfmiopLabel result is available from the $kfmiopLabel tab.",
+                        when (calculatedResult) {
+                            is WorkspaceResult.Dropped ->
+                                "The calculated $kfmiopLabel result was discarded: ${calculatedResult.reason}."
+                            else ->
+                                workspaceStatus
+                                    ?: "A calculated $kfmiopLabel result is available from the $kfmiopLabel tab."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("kfmirl-workspace-status")
                     )
-                    TextButton(
-                        modifier = Modifier.testTag("kfmirl-use-kfmiop"),
-                        onClick = {
-                            calculatedKfmiopFromWorkspace?.let { calculated ->
+                    if (calculatedResult is WorkspaceResult.Available) {
+                        TextButton(
+                            modifier = Modifier.testTag("kfmirl-use-kfmiop"),
+                            onClick = {
+                                val calculated = calculatedResult.value
                                 editedInputMap = Map3d(calculated)
                                 editedXAxis = arrayOf(calculated.xAxis.copyOf())
                                 workspaceStatus = "Using calculated $kfmiopLabel output"
                             }
+                        ) {
+                            Text("Use in $kfmirlLabel")
                         }
-                    ) {
-                        Text("Use in $kfmirlLabel")
                     }
                 }
             }
