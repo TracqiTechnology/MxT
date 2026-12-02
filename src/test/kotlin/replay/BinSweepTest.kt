@@ -1,6 +1,7 @@
 package replay
 
 import data.parser.bin.BinParser
+import data.parser.kp.KpHintParser
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import data.writer.BinWriter
@@ -53,7 +54,11 @@ class BinSweepTest {
         ReplayFixtures.require(pair.xdf)
         ReplayFixtures.require(pair.bin)
         val started = System.currentTimeMillis()
-        val definitions = pair.xdf.inputStream().use { XdfParser.parseToList(it).second }
+        val definitions = if (pair.isKp) {
+            BinParser.mergeDefinitions(emptyList(), emptyList(), KpHintParser.parseFileDefinitions(pair.xdf))
+        } else {
+            pair.xdf.inputStream().use { XdfParser.parseToList(it).second }
+        }
         val original = pair.bin.readBytes()
         val maps = BinParser.parseToList(ByteArrayInputStream(original), definitions)
         val work = File.createTempFile("mxt-sweep-", ".bin")

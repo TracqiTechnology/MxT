@@ -27,7 +27,8 @@ class WiringSampleTest {
 
     @TestFactory
     fun `sampled maps of every BIN edit, show and restore through the real wiring`(): List<DynamicTest> =
-        BinSweepPairs.inScope.map { pair -> DynamicTest.dynamicTest(pair.toString()) { session(pair) } }
+        // The harness loads definitions through the XDF preference; KP pairs are swept by BinSweepTest only.
+        BinSweepPairs.inScope.filterNot { it.isKp }.map { pair -> DynamicTest.dynamicTest(pair.toString()) { session(pair) } }
 
     private fun session(pair: BinPair) {
         ReplayHarness.open(pair.xdf, pair.bin).use { s ->
