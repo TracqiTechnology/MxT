@@ -28,6 +28,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import support.nodeText
 
 /**
  * Bug #13 reproduction (Balazs, Apr/Jul/Dec: "KFLMIOP calculated doesn't
@@ -62,8 +63,9 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplaySessionTestBase() {
      * Changed for the KFZWOP/KFZWOP2 shared-axis resample fix: true when this
      * XDF stores KFMIOP's breakpoints in storage other maps share (ME7 551M:
      * KFZWOP/KFZWOP2 on load 0x162E8 and rpm 0x12B04). Raising the targets moves
-     * those breakpoints, so the KFMIOP write now goes through the shared-axis
-     * confirmation and the same atomic batch rewrites the sharers' z data.
+     * those breakpoints, so the KFMIOP write confirmation (#133's single dialog)
+     * lists the sharers and the same atomic batch rewrites their z data,
+     * resampled onto the new breakpoints.
      */
     protected abstract val kfmiopAxesShared: Boolean
 
@@ -74,8 +76,9 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplaySessionTestBase() {
             .config[SemanticsProperties.Text].joinToString("") { it.text }
 
     private fun ComposeUiTest.typeRaisedTargets() {
-        onNodeWithTag("kfmiop-target-map").performTextReplacement("4000")
-        onNodeWithTag("kfmiop-target-boost").performTextReplacement("3300")
+        // Field tags as #133 (bug #15) names them.
+        onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("4000")
+        onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("3300")
         waitForIdle()
     }
 
@@ -99,21 +102,22 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplaySessionTestBase() {
     private fun readKfmiopZBytes(): ByteArray = readZBytes(kfmiopDef())
 
     /** KFMIOP screen: types raised targets, writes through the screen's own
-     *  Write button and its Yes confirmation — by test tag. */
+     *  Write button and its confirmation — by test tag. */
     private fun ComposeUiTest.writeKfmiopThroughScreen() {
         onNodeWithTag("kfmiop-write-button").performClick()
         waitForIdle()
-        onNodeWithTag("kfmiop-write-confirm").performClick()
-        waitForIdle()
-        // Shared-axis resample fix: where KFMIOP's breakpoints are shared, the
-        // screen lists the sharers and writes only after Write All.
+        // Shared-axis resample fix: where KFMIOP's breakpoints are shared, #133's
+        // single write confirmation lists exactly the sharers (KFZWOP, KFZWOP2 on
+        // 551M); confirming writes them in the same batch, resampled. Where they
+        // are not shared (404E), the dialog lists none.
         if (kfmiopAxesShared) {
-            onNodeWithTag("kfmiop-shared-list").assertExists()
-            onNodeWithTag("kfmiop-shared-confirm").performClick()
-            waitForIdle()
+            val listed = nodeText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+            assertEquals(setOf("KFZWOP", "KFZWOP2"), listed, "sharers listed by the KFMIOP write dialog")
         } else {
-            onNodeWithTag("kfmiop-shared-list").assertDoesNotExist()
+            onNodeWithTag("shared-axis-affected-list").assertDoesNotExist()
         }
+        onNodeWithTag("write-confirm-yes").performClick()
+        waitForIdle()
     }
 
     /**
@@ -172,6 +176,19 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplaySessionTestBase() {
         // Bytes on disk: only the KFMIOP table's regions changed (plus the
         // shared-axis sharers' regions where KFMIOP's axes are shared).
         BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinFile, tempBinFile, kfmiopWriteTables())
+        // Shared-axis resample fix: on ME7 the confirmed batch rewrote the
+        // sharers' z data (resampled onto the moved breakpoints).
+        if (kfmiopAxesShared) {
+            for (sharer in kfmiopWriteTables().drop(1)) {
+                val z = sharer.zAxis
+                val length = maxOf(z.rowCount, 1) * maxOf(z.columnCount, 1) * (z.sizeBits / 8)
+                assertTrue(
+                    !BinaryDiffHelper.readBytes(stockBinFile, z.address.toLong(), length)
+                        .contentEquals(readZBytes(sharer)),
+                    "${sharer.tableName} z must be resampled by the KFMIOP batch"
+                )
+            }
+        }
 
         // Let the app's own re-parse of the written BIN finish.
         session.awaitShownMatchesDisk(listOf(kfmiopDef()))
@@ -253,7 +270,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplaySessionTestBase() {
 
             onNodeWithTag("kfmirl-write-button").performClick()
             waitForIdle()
-            onNodeWithTag("kfmirl-write-confirm").performClick()
+            onNodeWithTag("write-confirm-yes").performClick() // #133's confirm tag
             waitForIdle()
 
             assertTrue(
