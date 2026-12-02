@@ -1,5 +1,6 @@
 package ui.screens.replay
 
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -52,6 +53,7 @@ class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
                 onAllNodesWithTagExists("fuel-trim-bulk-select-${selected[0].metadata.tableName}")
             }
 
+            clearDefaultSelection(rkwTables.size)
             selected.forEach {
                 onNodeWithTag("fuel-trim-bulk-select-${it.metadata.tableName}").performScrollTo().performClick()
             }
@@ -101,6 +103,7 @@ class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
             waitUntil(timeoutMillis = 45_000) {
                 onAllNodesWithTagExists("fuel-trim-bulk-select-${selected[0].metadata.tableName}")
             }
+            clearDefaultSelection(rkwTables.size)
             selected.forEach {
                 onNodeWithTag("fuel-trim-bulk-select-${it.metadata.tableName}").performScrollTo().performClick()
             }
@@ -114,5 +117,19 @@ class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
         }
 
         assertTrue(sha256(tempBinFile) != preHash, "successful bulk apply must change the BIN on disk")
+    }
+
+    /**
+     * Bug #6 made every rk_w table the default bulk selection, so ticking the
+     * four tables would deselect them. Clear the default with the "Select All"
+     * chip first so exactly the four ticked tables are applied.
+     */
+    private fun ComposeUiTest.clearDefaultSelection(total: Int) {
+        waitUntil(timeoutMillis = 45_000) {
+            onAllNodesWithText("Apply to Selected ($total)").fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithText("Select All").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithText("Apply to Selected (0)").assertExists()
     }
 }
