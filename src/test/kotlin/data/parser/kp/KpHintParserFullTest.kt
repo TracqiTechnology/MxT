@@ -238,4 +238,25 @@ class KpHintParserFullTest {
         assertTrue(defs.none { it.name.contains("(AR") }, "annotated names stay with the legacy reading")
         assertEquals(defs.size, defs.map { it.name }.distinct().size, "one definition per name")
     }
+
+    // ── Maps named with an "(AR ...)" note ──────────────────────────────
+
+    @Test
+    fun `annotated maps take their layout from the counted reading`() {
+        val (hints, defs) = KpHintParser.parseFileFull(kpFile)
+        val byName = defs.associateBy { it.name }
+        val kfmiop = assertNotNull(byName["KFMIOP"])
+        assertEquals(0x16186, kfmiop.zAddress)
+        assertEquals(0x162e8, kfmiop.xAddress)
+        assertEquals(0x12b04, kfmiop.yAddress)
+        assertEquals(0x167FE, kfmiop.arAddress, "the AR number from the name stays")
+        assertEquals("KFMIOP", kfmiop.tableDefinition?.tableName)
+        val kfldrq2 = assertNotNull(byName["KFLDRQ2"]?.tableDefinition)
+        assertEquals(8, kfldrq2.yAxis!!.sizeBits, "KFLDRQ2's rpm axis is 8-bit")
+        assertEquals(16, kfldrq2.zAxis.sizeBits)
+        // MLHFM has no stored axis (WinOLS numbers its points), so it stays a hint.
+        assertNull(byName["MLHFM"])
+        assertNotNull(hints.singleOrNull { it.name == "MLHFM" })
+        assertEquals(0x1E3B0, hints.single { it.name == "KFPBRK" }.arAddress)
+    }
 }

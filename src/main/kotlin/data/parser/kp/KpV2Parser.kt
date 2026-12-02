@@ -51,12 +51,27 @@ internal object KpV2Parser {
         }
     }
 
-    fun parse(blob: ByteArray): Pair<List<KpMapHint>, List<KpMapDefinition>> {
+    /** One named entry of the stream, in file order; [definition] is null where the layout is not supported. */
+    internal data class Entry(val hint: KpMapHint, val definition: KpMapDefinition?)
+
+    fun parse(blob: ByteArray): Pair<List<KpMapHint>, List<KpMapDefinition>> = summarize(entries(blob))
+
+    internal fun summarize(all: List<Entry>): Pair<List<KpMapHint>, List<KpMapDefinition>> {
+        val hints = all.map { it.hint }
+        val definitions = all.mapNotNull { it.definition }
+        // Several folders contain duplicate copies of the same map. Conflicting
+        // definitions for a name are withheld, since downstream merging is by name.
+        val distinct = definitions.distinct()
+        val safe = distinct.groupBy { it.name }.values.filter { it.size == 1 }.flatten().sortedBy { it.name }
+        return hints.distinct().sortedBy { it.name } to safe
+    }
+
+    /** Every named entry, in file order, duplicates included. Throws on a malformed stream. */
+    internal fun entries(blob: ByteArray): List<Entry> {
         val r = Reader(blob)
         require(!r.flag()) { "Unsupported KP intern flag" }
         val count = r.int(); require(count in 0..100000)
-        val hints = mutableListOf<KpMapHint>()
-        val definitions = mutableListOf<KpMapDefinition>()
+        val entries = mutableListOf<Entry>()
         repeat(count) {
             r.flag(); r.int(); r.string(); r.flag() // marker, link, comment, comment flag
             val description = r.string()
@@ -80,7 +95,8 @@ internal object KpV2Parser {
             // offer or merge them by, so they are read past and left out.
             if (name.isBlank()) return@repeat
             require(name.isNotBlank() && imageSize > 0 && address > 0 && end > address && end <= imageSize)
-            hints += KpMapHint(name, description, address)
+            val hint = KpMapHint(name, description, address)
+            entries += Entry(hint, null)
 
             // Keep unsupported encodings as hints, never fabricate writable definitions.
             if (organization !in 2..5 || reciprocal || !encoding(type, width) || !valid(value)) return@repeat
@@ -90,18 +106,14 @@ internal object KpV2Parser {
             val xa = if (cols > 1) axisDefinition("x", x, cols, imageSize) ?: return@repeat else null
             val ya = if (rows > 1) axisDefinition("y", y, rows, imageSize) ?: return@repeat else null
             val z = definition("z", value, address, type, width, signed, rows, cols, columnMajor)
-            definitions += KpMapDefinition(
+            entries[entries.lastIndex] = Entry(hint, KpMapDefinition(
                 name, description, address, cols, rows, width * 8, value.factor, value.unit, address,
                 xa?.address ?: -1, ya?.address ?: -1, x.value.factor, y.value.factor, x.value.unit, y.value.unit,
                 TableDefinition(name, description, xa, ya, z)
-            )
+            ))
         }
         require(r.position == blob.size) { "Trailing or unparsed KP records" }
-        // Several folders contain duplicate copies of the same map. Conflicting
-        // definitions for a name are withheld, since downstream merging is by name.
-        val distinct = definitions.distinct()
-        val safe = distinct.groupBy { it.name }.values.filter { it.size == 1 }.flatten().sortedBy { it.name }
-        return hints.distinct().sortedBy { it.name } to safe
+        return entries
     }
 
     private fun encoding(type: Int, width: Int): Boolean = when (type) {
