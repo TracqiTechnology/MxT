@@ -49,8 +49,7 @@ import java.text.DecimalFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.awt.FileDialog
-import java.awt.Frame
+import ui.components.LocalFileChooser
 import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -554,6 +553,7 @@ private fun ConnectionTab(
     onLoadLogFile: (File) -> Unit,
     onExportCsv: (File) -> Unit
 ) {
+    val fileChooser = LocalFileChooser.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -971,10 +971,9 @@ private fun ConnectionTab(
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = {
-                val dialog = FileDialog(Frame(), "Open Log File", FileDialog.LOAD)
-                dialog.isVisible = true
-                if (dialog.directory != null && dialog.file != null) {
-                    onLoadLogFile(File(dialog.directory, dialog.file))
+                val picked = fileChooser.open("Open Log File")
+                if (picked != null) {
+                    onLoadLogFile(picked)
                 }
             }) {
                 Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -984,11 +983,9 @@ private fun ConnectionTab(
 
             OutlinedButton(
                 onClick = {
-                    val dialog = FileDialog(Frame(), "Export CSV", FileDialog.SAVE)
-                    dialog.file = "mxt_log.csv"
-                    dialog.isVisible = true
-                    if (dialog.directory != null && dialog.file != null) {
-                        onExportCsv(File(dialog.directory, dialog.file))
+                    val picked = fileChooser.save("Export CSV", "mxt_log.csv")
+                    if (picked != null) {
+                        onExportCsv(picked)
                     }
                 },
                 enabled = loggerStatus == LoggerStatus.CONNECTED || loggerStatus == LoggerStatus.DISCONNECTED
@@ -1008,6 +1005,7 @@ private fun FilePickerRow(
     onValueChange: (String) -> Unit,
     filterDescription: String
 ) {
+    val fileChooser = LocalFileChooser.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth()
@@ -1022,10 +1020,9 @@ private fun FilePickerRow(
         )
         Spacer(modifier = Modifier.width(8.dp))
         IconButton(onClick = {
-            val dialog = FileDialog(Frame(), "Select $filterDescription", FileDialog.LOAD)
-            dialog.isVisible = true
-            if (dialog.directory != null && dialog.file != null) {
-                onValueChange(File(dialog.directory, dialog.file).absolutePath)
+            val picked = fileChooser.open("Select $filterDescription")
+            if (picked != null) {
+                onValueChange(picked.absolutePath)
             }
         }) {
             Icon(Icons.Default.FolderOpen, contentDescription = "Browse")
@@ -1041,6 +1038,7 @@ private fun VariablesTab(
     ecuFilePath: String,
     onSaveAsCfg: (File, List<String>) -> Unit
 ) {
+    val fileChooser = LocalFileChooser.current
     if (ecuFile == null) {
         Box(
             contentAlignment = Alignment.Center,
@@ -1155,11 +1153,9 @@ private fun VariablesTab(
                     // Save as .cfg
                     OutlinedButton(
                         onClick = {
-                            val dialog = FileDialog(Frame(), "Save .cfg File", FileDialog.SAVE)
-                            dialog.file = File(ecuFilePath).nameWithoutExtension + "_custom.cfg"
-                            dialog.isVisible = true
-                            if (dialog.directory != null && dialog.file != null) {
-                                onSaveAsCfg(File(dialog.directory, dialog.file), selectedNames.toList())
+                            val picked = fileChooser.save("Save .cfg File", File(ecuFilePath).nameWithoutExtension + "_custom.cfg")
+                            if (picked != null) {
+                                onSaveAsCfg(picked, selectedNames.toList())
                             }
                         },
                         enabled = selectedNames.isNotEmpty()

@@ -25,13 +25,13 @@ import data.writer.EcuWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.awt.FileDialog
-import java.awt.Frame
+import ui.components.LocalFileChooser
 import java.io.File
 
 @Composable
 fun A2lToEcuScreen() {
     val scope = rememberCoroutineScope()
+    val fileChooser = LocalFileChooser.current
 
     // State
     var a2lFile by remember { mutableStateOf<File?>(null) }
@@ -69,12 +69,10 @@ fun A2lToEcuScreen() {
             // Load A2L button
             Button(
                 onClick = {
-                    val dialog = FileDialog(Frame(), "Select A2L File", FileDialog.LOAD)
-                    dialog.setFilenameFilter { _, name -> name.endsWith(".A2L", ignoreCase = true) || name.endsWith(".a2l") }
-                    dialog.isVisible = true
+                    val picked = fileChooser.open("Select A2L File") { name -> name.endsWith(".A2L", ignoreCase = true) || name.endsWith(".a2l") }
 
-                    if (dialog.directory != null && dialog.file != null) {
-                        val selectedFile = File(dialog.directory, dialog.file)
+                    if (picked != null) {
+                        val selectedFile = picked
                         a2lFile = selectedFile
                         isLoading = true
                         statusMessages = listOf(StatusMessage("Parsing ${selectedFile.name}...", StatusLevel.INFO))
@@ -121,12 +119,10 @@ fun A2lToEcuScreen() {
             // Save .ecu + .cfg button
             Button(
                 onClick = {
-                    val dialog = FileDialog(Frame(), "Save .ecu File", FileDialog.SAVE)
-                    dialog.file = "MED9_${swNumber}.ecu"
-                    dialog.isVisible = true
+                    val picked = fileChooser.save("Save .ecu File", "MED9_${swNumber}.ecu")
 
-                    if (dialog.directory != null && dialog.file != null) {
-                        val ecuFile = File(dialog.directory, dialog.file)
+                    if (picked != null) {
+                        val ecuFile = picked
                         val baseName = ecuFile.nameWithoutExtension
 
                         scope.launch {
