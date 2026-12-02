@@ -28,6 +28,7 @@ import kotlinx.coroutines.delay
 import org.apache.commons.math3.stat.descriptive.moment.Mean
 import ui.screens.fueling.rememberMlhfmMap
 import ui.screens.fueling.rememberFuelingCalculation
+import androidx.compose.ui.platform.testTag
 import ui.components.*
 import ui.components.ParameterField
 import ui.theme.ChartBlue
@@ -40,8 +41,6 @@ import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
 import java.net.URI
-
-private enum class WriteStatus { Idle, Success, Error }
 
 @Composable
 fun ClosedLoopScreen(
@@ -434,12 +433,12 @@ private fun ClosedLoopCorrectionTab(
     val correctionSubTabs = listOf("AFR Correction %", "dMAFv/dt", "MLHFM")
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
-    var writeStatus by remember { mutableStateOf(WriteStatus.Idle) }
+    var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
 
     LaunchedEffect(writeStatus) {
-        if (writeStatus != WriteStatus.Idle) {
+        if (writeStatus == BinWriteStatus.Success) {
             delay(3000)
-            writeStatus = WriteStatus.Idle
+            writeStatus = BinWriteStatus.Idle
         }
     }
 
@@ -546,24 +545,10 @@ private fun ClosedLoopCorrectionTab(
 
                     Spacer(modifier = Modifier.width(12.dp))
 
-                    AnimatedVisibility(visible = writeStatus != WriteStatus.Idle) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = if (writeStatus == WriteStatus.Success) Icons.Default.Check else Icons.Default.Warning,
-                                contentDescription = null,
-                                tint = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                                else MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = if (writeStatus == WriteStatus.Success) "Written successfully" else "Write failed",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                                else MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
+                    WriteStatusLine(
+                        status = writeStatus,
+                        modifier = Modifier.testTag("mlhfm-write-status")
+                    )
                 }
 
                 if (!canWrite) {
@@ -595,14 +580,11 @@ private fun ClosedLoopCorrectionTab(
                         showWriteConfirmation = false
                         val pair = MlhfmPreferences.getSelectedMap()
                         if (pair != null) {
-                            try {
+                            writeStatus = binWriteStatusOf {
                                 val mlhfmToWrite = correction.fitMlhfm.let {
                                     if (it.yAxis.isNotEmpty()) it else correction.correctedMlhfm
                                 }
                                 BinWriter.write(BinFilePreferences.file.value, pair.first, MlhfmCurve.forWrite(mlhfmToWrite, pair.second))
-                                writeStatus = WriteStatus.Success
-                            } catch (e: Exception) {
-                                writeStatus = WriteStatus.Error
                             }
                         }
                     }
@@ -743,12 +725,12 @@ private fun ClosedLoopMlhfmTab(
     }
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
-    var writeStatus by remember { mutableStateOf(WriteStatus.Idle) }
+    var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
 
     LaunchedEffect(writeStatus) {
-        if (writeStatus != WriteStatus.Idle) {
+        if (writeStatus == BinWriteStatus.Success) {
             delay(3000)
-            writeStatus = WriteStatus.Idle
+            writeStatus = BinWriteStatus.Idle
         }
     }
 
@@ -843,24 +825,10 @@ private fun ClosedLoopMlhfmTab(
 
                     Spacer(modifier = Modifier.width(12.dp))
 
-                    AnimatedVisibility(visible = writeStatus != WriteStatus.Idle) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = if (writeStatus == WriteStatus.Success) Icons.Default.Check else Icons.Default.Warning,
-                                contentDescription = null,
-                                tint = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                                else MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = if (writeStatus == WriteStatus.Success) "Written successfully" else "Write failed",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                                else MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
+                    WriteStatusLine(
+                        status = writeStatus,
+                        modifier = Modifier.testTag("mlhfm-write-status")
+                    )
                 }
 
                 if (!canWrite) {
@@ -892,14 +860,11 @@ private fun ClosedLoopMlhfmTab(
                         showWriteConfirmation = false
                         val pair = MlhfmPreferences.getSelectedMap()
                         if (pair != null) {
-                            try {
+                            writeStatus = binWriteStatusOf {
                                 val mlhfmToWrite = correction.fitMlhfm.let {
                                     if (it.yAxis.isNotEmpty()) it else correction.correctedMlhfm
                                 }
                                 BinWriter.write(BinFilePreferences.file.value, pair.first, MlhfmCurve.forWrite(mlhfmToWrite, pair.second))
-                                writeStatus = WriteStatus.Success
-                            } catch (e: Exception) {
-                                writeStatus = WriteStatus.Error
                             }
                         }
                     }

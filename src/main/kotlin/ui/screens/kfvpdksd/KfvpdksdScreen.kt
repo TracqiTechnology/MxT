@@ -24,16 +24,18 @@ import domain.model.kfvpdksd.Kfvpdksd
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.ui.platform.testTag
+import ui.components.BinWriteStatus
 import ui.components.ChartSeries
 import ui.components.LineChart
 import ui.components.MapPickerDialog
 import ui.components.MapTable
+import ui.components.WriteStatusLine
+import ui.components.binWriteStatusOf
 import ui.theme.Primary
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
-
-private enum class WriteStatus { Idle, Success, Error }
 
 private fun findMap(
     mapList: List<Pair<TableDefinition, Map3d>>,
@@ -127,13 +129,13 @@ fun KfvpdksdScreen() {
     val kfvpdksdMapName = kfvpdksdPair?.first?.tableName
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
-    var writeStatus by remember { mutableStateOf(WriteStatus.Idle) }
+    var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
     var selectedTab by remember { mutableStateOf(0) }
 
     LaunchedEffect(writeStatus) {
-        if (writeStatus != WriteStatus.Idle) {
+        if (writeStatus == BinWriteStatus.Success) {
             delay(3000)
-            writeStatus = WriteStatus.Idle
+            writeStatus = BinWriteStatus.Idle
         }
     }
 
@@ -159,12 +161,8 @@ fun KfvpdksdScreen() {
                     showWriteConfirmation = false
                     val tableDef = kfvpdksdPair?.first
                     if (outputMap != null && tableDef != null) {
-                        try {
+                        writeStatus = binWriteStatusOf {
                             BinWriter.write(BinFilePreferences.getStoredFile(), tableDef, outputMap)
-                            writeStatus = WriteStatus.Success
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                            writeStatus = WriteStatus.Error
                         }
                     }
                 }) { Text("Yes") }
@@ -382,7 +380,7 @@ private fun KfvpdksdActionBar(
     loadProgress: Float,
     logFilePath: String,
     canWrite: Boolean,
-    writeStatus: WriteStatus,
+    writeStatus: BinWriteStatus,
     onSelectMap: () -> Unit,
     onLoadLogs: () -> Unit,
     onWrite: () -> Unit
@@ -440,24 +438,10 @@ private fun KfvpdksdActionBar(
 
                 Spacer(Modifier.width(12.dp))
 
-                AnimatedVisibility(visible = writeStatus != WriteStatus.Idle) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = if (writeStatus == WriteStatus.Success) Icons.Default.Check else Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                            else MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (writeStatus == WriteStatus.Success) "Written successfully" else "Write failed",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                            else MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
+                WriteStatusLine(
+                    status = writeStatus,
+                    modifier = Modifier.testTag("kfvpdksd-write-status")
+                )
             }
 
             // Loading progress

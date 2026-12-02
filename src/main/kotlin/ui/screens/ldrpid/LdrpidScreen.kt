@@ -32,13 +32,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ui.components.BinWriteStatus
 import ui.components.MapAxis
 import ui.components.MapTable
+import ui.components.WriteStatusLine
+import ui.components.binWriteStatusOf
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
-
-private enum class WriteStatus { Idle, Success, Error }
 
 private fun findMap(
     mapList: List<Pair<TableDefinition, Map3d>>,
@@ -196,17 +197,17 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
     val kfldrlShapeMatches = kfldrlPair?.first?.let { matchesBinaryShape(it, kfldrlMap) } == true
     val kfldimxShapeMatches = kfldimxPair?.first?.let { matchesBinaryShape(it, kfldimxMap) } == true
 
-    var writeKfldrlStatus by remember { mutableStateOf(WriteStatus.Idle) }
-    var writeKfldimxStatus by remember { mutableStateOf(WriteStatus.Idle) }
+    var writeKfldrlStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
+    var writeKfldimxStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
     var showWriteKfldrlConfirm by remember { mutableStateOf(false) }
     var showWriteKfldimxConfirm by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableStateOf(0) }
 
     LaunchedEffect(writeKfldrlStatus) {
-        if (writeKfldrlStatus != WriteStatus.Idle) { delay(3000); writeKfldrlStatus = WriteStatus.Idle }
+        if (writeKfldrlStatus == BinWriteStatus.Success) { delay(3000); writeKfldrlStatus = BinWriteStatus.Idle }
     }
     LaunchedEffect(writeKfldimxStatus) {
-        if (writeKfldimxStatus != WriteStatus.Idle) { delay(3000); writeKfldimxStatus = WriteStatus.Idle }
+        if (writeKfldimxStatus == BinWriteStatus.Success) { delay(3000); writeKfldimxStatus = BinWriteStatus.Idle }
     }
 
     // Write confirmation dialogs
@@ -220,12 +221,8 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
                     showWriteKfldrlConfirm = false
                     val tableDef = kfldrlPair?.first
                     if (tableDef != null && kfldrlMap != null) {
-                        try {
+                        writeKfldrlStatus = binWriteStatusOf {
                             BinWriter.write(BinFilePreferences.file.value, tableDef, kfldrlMap!!)
-                            writeKfldrlStatus = WriteStatus.Success
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                            writeKfldrlStatus = WriteStatus.Error
                         }
                     }
                 }) { Text("Yes") }
@@ -244,12 +241,8 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
                     showWriteKfldimxConfirm = false
                     val tableDef = kfldimxPair?.first
                     if (tableDef != null && kfldimxMap != null) {
-                        try {
+                        writeKfldimxStatus = binWriteStatusOf {
                             BinWriter.write(BinFilePreferences.file.value, tableDef, kfldimxMap!!)
-                            writeKfldimxStatus = WriteStatus.Success
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                            writeKfldimxStatus = WriteStatus.Error
                         }
                     }
                 }) { Text("Yes") }
@@ -841,8 +834,8 @@ private fun LdrpidWriteSection(
     kfldimxName: String?,
     canWriteKfldrl: Boolean,
     canWriteKfldimx: Boolean,
-    writeKfldrlStatus: WriteStatus,
-    writeKfldimxStatus: WriteStatus,
+    writeKfldrlStatus: BinWriteStatus,
+    writeKfldimxStatus: BinWriteStatus,
     onWriteKfldrl: () -> Unit,
     onWriteKfldimx: () -> Unit
 ) {
@@ -873,13 +866,21 @@ private fun LdrpidWriteSection(
                     enabled = canWriteKfldrl,
                     modifier = Modifier.testTag("ldrpid-write-kfldrl")
                 ) { Text("Write KFLDRL") }
-                WriteStatusIndicator(writeKfldrlStatus)
+                WriteStatusLine(
+                    status = writeKfldrlStatus,
+                    modifier = Modifier.testTag("ldrpid-kfldrl-write-status"),
+                    successText = "Written"
+                )
                 Button(
                     onClick = onWriteKfldimx,
                     enabled = canWriteKfldimx,
                     modifier = Modifier.testTag("ldrpid-write-kfldimx")
                 ) { Text("Write KFLDIMX") }
-                WriteStatusIndicator(writeKfldimxStatus)
+                WriteStatusLine(
+                    status = writeKfldimxStatus,
+                    modifier = Modifier.testTag("ldrpid-kfldimx-write-status"),
+                    successText = "Written"
+                )
             }
 
             if (!canWriteKfldrl || !canWriteKfldimx) {
@@ -897,28 +898,6 @@ private fun LdrpidWriteSection(
                     modifier = Modifier.padding(top = 8.dp)
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun WriteStatusIndicator(status: WriteStatus) {
-    AnimatedVisibility(visible = status != WriteStatus.Idle) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = if (status == WriteStatus.Success) Icons.Default.Check else Icons.Default.Warning,
-                contentDescription = null,
-                tint = if (status == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                else MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = if (status == WriteStatus.Success) "Written" else "Failed",
-                style = MaterialTheme.typography.bodySmall,
-                color = if (status == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                else MaterialTheme.colorScheme.error
-            )
         }
     }
 }

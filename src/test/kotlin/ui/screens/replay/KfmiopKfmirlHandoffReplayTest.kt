@@ -18,7 +18,7 @@ import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import replay.ReplayFixtures
-import support.RealWiringTestBase
+import support.ReplaySessionTestBase
 import support.RequiresPrivateTestData
 import ui.screens.med17.BinaryDiffHelper
 import java.io.File
@@ -48,7 +48,7 @@ import kotlin.test.fail
  * XDF-declared address — never computed by MxT code.
  */
 @OptIn(ExperimentalTestApi::class)
-abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
+abstract class KfmiopKfmirlHandoffReplayTest : ReplaySessionTestBase() {
 
     /** Platform display label of the KFMIOP tab ("KFLMIOP" on MED17). */
     protected abstract val kfmiopLabel: String
