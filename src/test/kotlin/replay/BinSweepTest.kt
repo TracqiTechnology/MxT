@@ -44,6 +44,8 @@ class BinSweepTest {
         var noData = 0
         var constant = 0
         val mismatched = mutableListOf<String>()
+        val mismatchedNames = mutableSetOf<String>()
+        val edited = mutableSetOf<String>()
         val failures = mutableListOf<String>()
     }
 
@@ -65,6 +67,14 @@ class BinSweepTest {
             }
         } finally {
             work.delete()
+        }
+
+        for (name in pair.mustEdit) {
+            when {
+                name in t.mismatchedNames ->
+                    t.failures += "'$name': must edit from the ECU's own layout, but its definition was refused as not matching this BIN"
+                name !in t.edited -> t.failures += "'$name': must be edited and reopened in this pair, but was not"
+            }
         }
 
         val seconds = (System.currentTimeMillis() - started) / 1000.0
@@ -112,8 +122,10 @@ class BinSweepTest {
             val outOfOrder = SweepOracles.axesOutOfOrder(def, map, original)
             when {
                 !after.contentEquals(original) -> t.failures += "'${def.tableName}': a refused edit still changed the file"
-                outOfOrder.isNotEmpty() && "does not match" in message ->
+                outOfOrder.isNotEmpty() && "does not match" in message -> {
                     t.mismatched += "'${def.tableName}' ${outOfOrder.joinToString("; ")}"
+                    t.mismatchedNames += def.tableName
+                }
                 else -> t.failures += "'${def.tableName}': refused an edit that only reorders its own values: ${message.take(200)}"
             }
             return
@@ -130,7 +142,10 @@ class BinSweepTest {
             "'${def.tableName}' reopened", edited, reopened,
             tolerance = { v -> max(1e-6, 1e-6 * abs(v)) }
         )
-        if (mismatch.isEmpty()) return
+        if (mismatch.isEmpty()) {
+            if (spilled.isEmpty()) t.edited += def.tableName
+            return
+        }
         val oneCount = SweepOracles.editWithinOneCount(def, original, after)
         t.failures += mismatch.first() + if (oneCount) " (one raw count off what was typed)" else ""
     }

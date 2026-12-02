@@ -232,10 +232,15 @@ object BinWriter {
 
         if (encoded.contentEquals(originalBytes)) {
             val usable = nativeDirection != 0 || (nativeHasRepeat && isNonDecreasing(nativeRaw))
-            return if (usable) {
-                AxisPlan(null, null)
-            } else {
-                AxisPlan(
+            return when {
+                usable -> AxisPlan(null, null)
+                originalBytes.all { it == 0xFF.toByte() } -> AxisPlan(
+                    null,
+                    "this BIN has nothing stored where the definition puts its $label-axis " +
+                        "(blank bytes at 0x${start.toString(16)}), so this definition does not match the file; " +
+                        "it is probably for a different software layout, such as a code patch this BIN does not have"
+                )
+                else -> AxisPlan(
                     null,
                     "the BIN's own $label-axis is not in ascending or descending order " +
                         "(${values.contentToString()}), so this definition does not match the file"
