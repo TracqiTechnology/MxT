@@ -38,6 +38,12 @@ import ui.screens.kfzw.KfzwScreen
  * Expected axis values are hand-decoded from the BIN bytes:
  *  - 16Bit BIN @0x10032: u16 LE 0x01A0..0x1FDF → ×0.023438 = 9.750208..191.230642 %
  *  - stock BIN @0x10032: 12×0xFFFF (unused flash — not a usable axis)
+ *
+ * Changed for #132 (InlineLayout, AXIS_FROM_ALTERNATE): on the stock BIN the parse gives
+ * the 16-bit entry the 8-bit load axis @0x100FF (count byte 0x0C at 0x100FE; 0x10032 has
+ * no count word), so the stock-BIN cases assert the storage the KFZW slot reads (the
+ * 8-bit KFZW's z storage and load axis) and the axis the screen shows, not which of the
+ * two same-titled entries carries it.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
@@ -84,6 +90,16 @@ class Me7KfzwVariantResolutionReplayTest : Me7ReplayTestBase() {
         }
         assertEquals(expected, shown, "KFZW screen load axis ($what)")
         onNodeWithTag("kfzw-input-x-${expected.lastIndex}").onChild().assertTextEquals(expected.last())
+    }
+
+    /** The KFZW slot reads the 2019 XDF's 8-bit KFZW storage: its z and its load axis @0x100FF. */
+    private fun assertKfzwReadsEightBitStorage(what: String) {
+        val selected = assertNotNull(KfzwPreferences.getSelectedMap(), "KFZW selection ($what)")
+        val eightBit = XdfParser.tableDefinitions.value
+            .first { it.tableName == "KFZW" && it.tableDescription == "Ignition angle map" }
+        assertEquals("KFZW", selected.first.tableName, what)
+        assertEquals(eightBit.zAxis.address, selected.first.zAxis.address, "KFZW z storage ($what)")
+        assertEquals(0x100FF, selected.first.xAxis?.address, "KFZW x-axis address ($what)")
     }
 
     private fun assertKfzwSelection(description: String, xAddress: Int, what: String) {
@@ -184,18 +200,15 @@ class Me7KfzwVariantResolutionReplayTest : Me7ReplayTestBase() {
         loadWorkspace(STOCK_XDF, STOCK_BIN)
         awaitParseOfLoadedBin(sixteenBitAxisPopulated = false)
         assertBothKfzwVariantsParsed()
-        val sixteen = BinParser.mapList.value.first {
-            it.first.tableName == "KFZW" && it.first.tableDescription == "Ignition angle map, 16 bit load"
-        }
+        val stockBytes = BinFilePreferences.file.value.readBytes()
         assertTrue(
-            sixteen.second.xAxis.all { abs(it - 65535 * 0.023438) < 1e-6 },
+            (0 until 24).all { stockBytes[0x10032 + it] == 0xFF.toByte() },
             "stock BIN's 16-bit axis is unused flash (12 x 0xFFFF)"
         )
         applyMBoxProfile()
-        val selected = assertNotNull(KfzwPreferences.getSelectedMap(), "KFZW selection")
-        assertEquals("KFZW", selected.first.tableName)
-        assertEquals("Ignition angle map", selected.first.tableDescription)
-        assertEquals(0x100FF, selected.first.xAxis?.address)
+        assertKfzwReadsEightBitStorage("stock BIN")
+        val x = assertNotNull(KfzwPreferences.getSelectedMap()).second.xAxis
+        assertEquals(AXIS_8BIT.map(String::toDouble), x.toList(), "KFZW load axis (stock BIN)")
     }
 
     @Test
@@ -221,7 +234,7 @@ class Me7KfzwVariantResolutionReplayTest : Me7ReplayTestBase() {
         applyMBoxBeforeParseOf(STOCK_BIN)
         awaitParseOfLoadedBin(sixteenBitAxisPopulated = false)
         assertKfzwScreenShowsLoadAxis(AXIS_8BIT, "stock BIN parsed after the profile")
-        assertKfzwSelection("Ignition angle map", 0x100FF, "stock BIN parsed after the profile")
+        assertKfzwReadsEightBitStorage("stock BIN parsed after the profile")
     }
 
     @Test
@@ -244,7 +257,7 @@ class Me7KfzwVariantResolutionReplayTest : Me7ReplayTestBase() {
         BinFilePreferences.setFile(privateCopy(STOCK_BIN))
         awaitParseOfLoadedBin(sixteenBitAxisPopulated = false)
         assertKfzwScreenShowsLoadAxis(AXIS_8BIT, "after switching to the stock BIN")
-        assertKfzwSelection("Ignition angle map", 0x100FF, "after switching to the stock BIN")
+        assertKfzwReadsEightBitStorage("after switching to the stock BIN")
     }
 
     @Test
@@ -252,7 +265,7 @@ class Me7KfzwVariantResolutionReplayTest : Me7ReplayTestBase() {
         loadWorkspace(STOCK_XDF, STOCK_BIN)
         awaitParseOfLoadedBin(sixteenBitAxisPopulated = false)
         applyMBoxProfile()
-        assertKfzwSelection("Ignition angle map", 0x100FF, "stock BIN, before the switch")
+        assertKfzwReadsEightBitStorage("stock BIN, before the switch")
         assertKfzwScreenShowsLoadAxis(AXIS_8BIT, "stock BIN, before the switch")
 
         BinFilePreferences.setFile(privateCopy(BIN_16BIT))

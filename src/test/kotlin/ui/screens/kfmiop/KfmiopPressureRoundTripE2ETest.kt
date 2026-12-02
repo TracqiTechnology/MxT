@@ -1,5 +1,6 @@
 package ui.screens.kfmiop
 
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.preferences.kfmiop.KfmiopPreferences
 import kotlin.math.abs
 import kotlin.test.AfterTest
@@ -123,7 +125,11 @@ class Med17KfmiopPressureRoundTripE2ETest : Med17ScreenTestBase() {
 
     @Test
     fun `typing 5200 mbar on 404E shows 5200 mbar in Boost Rescaled`() = with(KfmiopScreenRoundTrip) {
-        runComposeUiTest {
+        // 5200 mbar on 404E caps one torque cell, so the bug #15 torque-cap note
+        // renders above the tabs; on the default 1024x768 surface that leaves the
+        // Boost tab 0 px tall and the "mbar abs" click lands nowhere. A sized
+        // surface keeps the tab on screen, as in the KFMIRL real-wiring E2Es.
+        runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
             setContent { KfmiopScreen() }
             waitForIdle()
             typeTargetPressures("5200")

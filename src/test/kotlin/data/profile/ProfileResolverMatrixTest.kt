@@ -19,6 +19,11 @@ import support.GlobalTestStateSnapshot
  *
  * The resolver must pick the variant whose breakpoint axes actually parse as usable
  * from the loaded BIN, and never fall through to a different map name.
+ *
+ * Changed for #132 (InlineLayout, AXIS_FROM_ALTERNATE): on the stock BIN the parse gives
+ * the 16-bit entry the 8-bit load axis @0x100FF, so the stock-BIN cases assert the
+ * storage the KFZW slot reads (the 8-bit KFZW's z storage and load axis), not which of
+ * the two same-titled entries carries it.
  */
 class ProfileResolverMatrixTest {
 
@@ -32,6 +37,15 @@ class ProfileResolverMatrixTest {
     private val kfzwRef = MapDefinitionRef("KFZW", "Ignition angle map, 16 bit load", "grad KW")
 
     private lateinit var state: GlobalTestStateSnapshot
+
+    /** The KFZW slot reads the 2019 XDF's 8-bit KFZW storage: its z and its load axis @0x100FF. */
+    private fun assertReadsEightBitKfzw(def: data.parser.xdf.TableDefinition, what: String) {
+        val eightBit = XdfParser.tableDefinitions.value
+            .first { it.tableName == "KFZW" && it.tableDescription == "Ignition angle map" }
+        assertEquals("KFZW", def.tableName, what)
+        assertEquals(eightBit.zAxis.address, def.zAxis.address, "$what: z storage")
+        assertEquals(0x100FF, def.xAxis?.address, "$what: load axis")
+    }
 
     @BeforeTest fun setUp() { state = GlobalTestStateSnapshot.capture() }
     @AfterTest fun tearDown() { state.restore() }
@@ -54,9 +68,7 @@ class ProfileResolverMatrixTest {
     @Test
     fun `2019 XDF with stock BIN resolves the 8-bit KFZW`() {
         val def = assertNotNull(resolve(xdf2019, binStock))
-        assertEquals("KFZW", def.tableName)
-        assertEquals("Ignition angle map", def.tableDescription)
-        assertEquals(0x100FF, def.xAxis?.address)
+        assertReadsEightBitKfzw(def, "KFZW selected for the stock BIN")
     }
 
     @Test
@@ -116,8 +128,7 @@ class ProfileResolverMatrixTest {
         applyMBoxKfzwBeforeParse(xdf2019)
         parseLoadedBin(binStock)
         val def = assertNotNull(data.preferences.kfzw.KfzwPreferences.getSelectedMap()?.first)
-        assertEquals("Ignition angle map", def.tableDescription, "KFZW selected for the stock BIN")
-        assertEquals(0x100FF, def.xAxis?.address)
+        assertReadsEightBitKfzw(def, "KFZW selected for the stock BIN")
     }
 
     @Test
@@ -134,8 +145,7 @@ class ProfileResolverMatrixTest {
         assertEquals(0x10032, resolve(xdf2019, bin16)?.xAxis?.address, "precondition: 16-bit on the 16Bit BIN")
         parseLoadedBin(binStock)
         val def = assertNotNull(data.preferences.kfzw.KfzwPreferences.getSelectedMap()?.first)
-        assertEquals("Ignition angle map", def.tableDescription, "KFZW selected after switching to the stock BIN")
-        assertEquals(0x100FF, def.xAxis?.address)
+        assertReadsEightBitKfzw(def, "KFZW selected after switching to the stock BIN")
     }
 
     @Test
