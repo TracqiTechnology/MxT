@@ -41,7 +41,8 @@ class Bug04FuelTrimDilutedTest {
             val stft = row.getOrNull(iStft)?.toDoubleOrNull() ?: continue
             val ltft = iLtft?.let { row.getOrNull(it)?.toDoubleOrNull() } ?: 1.0
             val key = nearest(rpm, rpmBins) to nearest(load, loadBins)
-            sums[key] = (sums[key] ?: 0.0) + (stft - 1.0) * 100 + (ltft - 1.0) * 100
+            // bug #6: trims combine as a product (FR 1385811-1385871), not a sum
+            sums[key] = (sums[key] ?: 0.0) + (stft * ltft - 1.0) * 100
             counts[key] = (counts[key] ?: 0) + 1
         }
         val strong = sums.keys.filter { counts[it]!! >= 20 && abs(sums[it]!! / counts[it]!!) >= 5.0 }

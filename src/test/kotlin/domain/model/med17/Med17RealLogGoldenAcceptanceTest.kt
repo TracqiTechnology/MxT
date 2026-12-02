@@ -45,9 +45,11 @@ class Med17RealLogGoldenAcceptanceTest {
             "golden/med17/real-log-acceptance-v1.json"
         ) ?: error("MED17 real-log golden resource is missing")
         val root = Json.parseToJsonElement(resource.readText()).jsonObject
-        assertEquals(1, root.getValue("schemaVersion").jsonPrimitive.int)
+        // bug #6: schema v2 — product-of-trims + rka term, contamination filter
+        // stats, robust outlier estimator, map-switch detection.
+        assertEquals(2, root.getValue("schemaVersion").jsonPrimitive.int)
         assertEquals(
-            "tools/golden/med17_oracle.py:v1",
+            "tools/golden/med17_oracle.py:v2",
             root.getValue("oracle").jsonPrimitive.content
         )
         root.getValue("fixtures").jsonArray.map { element ->
@@ -221,8 +223,49 @@ class Med17RealLogGoldenAcceptanceTest {
                         normalizeRejectReason(actualCell.rejectReason),
                         "$context reason"
                     )
+                    // bug #6: robust-estimator and ORA-marking diagnostics
+                    assertEquals(
+                        cell.int("outlierDownweighted"),
+                        actualCell.outlierDownweightedCount,
+                        "$context outlier downweighted"
+                    )
+                    assertEquals(
+                        cell.getValue("additiveSuspect").jsonPrimitive.content.toBooleanStrict(),
+                        actualCell.additiveAdaptationSuspect,
+                        "$context additive suspect"
+                    )
                 }
             }
+
+            // bug #6: per-filter stats, missing-channel list and map-switch detection
+            val expectedStats = expected.getValue("filterStats").jsonArray
+            assertEquals(expectedStats.size, actual.filterStats.size, "${fixture.file}: filter stat count")
+            expectedStats.forEachIndexed { index, element ->
+                val stat = element.jsonObject
+                val actualStat = actual.filterStats[index]
+                val context = "${fixture.file}: filter '${actualStat.label}'"
+                assertEquals(stat.getValue("label").jsonPrimitive.content, actualStat.label, context)
+                assertEquals(stat["channelUsed"].nullableContent(), actualStat.channelUsed, "$context channel")
+                assertEquals(
+                    stat.getValue("channelPresent").jsonPrimitive.content.toBooleanStrict(),
+                    actualStat.channelPresent,
+                    "$context present"
+                )
+                assertEquals(stat.int("samplesRemoved"), actualStat.samplesRemoved, "$context removed")
+            }
+            assertEquals(
+                expected.getValue("missingChannels").jsonArray.map { it.jsonPrimitive.content },
+                actual.missingChannels,
+                "${fixture.file}: missing channels"
+            )
+            val expectedSwitch = expected["activeMapSwitch"].let {
+                if (it == null || it is JsonNull) null else it.jsonPrimitive.int
+            }
+            assertEquals(
+                expectedSwitch,
+                FuelTrimAnalyzer.detectActiveMapSwitch(parsed),
+                "${fixture.file}: active map switch"
+            )
         }
     }
 

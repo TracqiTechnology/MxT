@@ -146,10 +146,16 @@ class Me7LogParserTest {
         assertTrue(result[H.LAMBDA_CONTROL_ACTIVE_HEADER]!!.isNotEmpty())
         assertTrue(result[H.ENGINE_LOAD_HEADER]!!.isNotEmpty())
 
-        // CLOSED_LOOP should NOT have MAF g/s, requested lambda, or injector on-time
+        // CLOSED_LOOP should NOT have MAF g/s or injector on-time
         assertFalse(result.containsKey(H.MAF_GRAMS_PER_SECOND_HEADER))
-        assertFalse(result.containsKey(H.REQUESTED_LAMBDA_HEADER))
         assertFalse(result.containsKey(H.FUEL_INJECTOR_ON_TIME_HEADER))
+        // Changed with the rka_w fuel-chain fix: CLOSED_LOOP now carries lamsbg_w as an
+        // optional channel (it used to be absent). The closed-loop correction needs it
+        // to separate rka_w from the logged rk_w (ME7 FR me7-raw.txt 158182-158184);
+        // this log has the column, so it is aligned with the required channels.
+        val lamsbg = result[H.REQUESTED_LAMBDA_HEADER]
+        assertNotNull(lamsbg, "CLOSED_LOOP must carry the optional lamsbg_w channel")
+        assertEquals(result[H.RPM_COLUMN_HEADER]!!.size, lamsbg.size)
     }
 
     // ── T4: LDRPID type ─────────────────────────────────────────────
