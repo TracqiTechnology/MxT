@@ -165,7 +165,10 @@ superclass) runs via `internalFixtureTest` when a corpus root with
 `mxt-fixtures/med17-corpus-v1.json` is configured (`--internal-fixtures`,
 `ORG_GRADLE_PROJECT_mxtInternalFixtures`, or `../me7-internal`); without one it
 is `INCONCLUSIVE` ("internal-fixture test: no corpus root here"), so declare it
-with `Verify-Inconclusive:`. A changed `@Test` declared in an abstract class or interface
+with `Verify-Inconclusive:`. A test tagged `@Tag("contributed-fixture")` runs via
+`contributedFixtureTest` when the public fixtures are fetched
+(`python3 tools/fixtures/fetch_contributed.py`, or `MXT_CONTRIBUTED_FIXTURES`);
+without them it is `INCONCLUSIVE`. A changed `@Test` declared in an abstract class or interface
 is not expanded to its subclasses: the script reports it `BROKEN` without
 running it. Put the `@Test` in a concrete `@Tag("replay")` class. Known limit:
 a `sealed` class is not detected as abstract, so a `@Test` declared in one is
@@ -202,7 +205,7 @@ Committed public example files (used by tests via `File(PROJECT_ROOT, …)`):
 |---|---|
 | `example/me7/xdf/8D0907551M-20190711.xdf` + `example/me7/bin/8D0907551M-0002.bin` | ME7 551M MBox definition + stock BIN |
 | `example/me7/xdf/…16bit-kfzw.xdf`, `example/me7/bin/…` variants | 16-bit KFZW / MAP 5120 variants |
-| `example/me7/logs/` | real ME7 logs |
+| `example/me7/logs/` | the 12 real ME7 logs the tests name; the rest of the corpus is private, see `example/me7/logs/README.md` |
 | `example/med9/*.ecu`, `example/med9/*.cfg`, `MED9_STOCK.bin` | MED9 definitions + stock BIN |
 | `example/motronic/` | Motronic fixtures |
 

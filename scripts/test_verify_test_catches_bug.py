@@ -640,5 +640,115 @@ class TunedBinE2ETest : CorpusTestBase() {
                 (root / rel).write_bytes(b"\x00")
             self.assertEqual(root.resolve(), vtcb.find_corpus_root(Path("/nonexistent/repo"), tmp))
 
+@unittest.skipIf(os.name == "nt", "the fake gradlew is a POSIX script")
+class ContributedFixtureRouting(unittest.TestCase):
+    """@Tag("contributed-fixture") tests run in contributedFixtureTest (`test` excludes the
+    tag) when the fetched public fixtures are present, and are INCONCLUSIVE when not."""
+    SOURCE = """\
+package data.fixtures
+@Tag("contributed-fixture")
+class ContributedA2lTest {
+    @Test
+    fun `issue 93 A2Ls parse and round trip definitions`() {}
+}
+"""
+    A2L = "med9/D915A_41W200.a2l"
+
+    def collect(self):
+        return tests_in("src/test/kotlin/data/fixtures/ContributedA2lTest.kt", self.SOURCE)
+
+    def write_manifest(self, repo: Path):
+        (repo / "tools" / "fixtures").mkdir(parents=True)
+        (repo / vtcb.CONTRIBUTED_MANIFEST).write_text(json.dumps([{"path": self.A2L, "sha256": "0" * 64}]))
+
+    def test_class_tag_routes_to_contributed_fixture_task(self):
+        self.assertEqual(["contributedFixtureTest"], [t.task for t in self.collect()])
+
+    def test_tag_inherited_through_superclass_routes_to_contributed_fixture_task(self):
+        index = vtcb.build_class_index({"src/test/kotlin/support/PublicBase.kt": """\
+package support
+@Tag("contributed-fixture")
+abstract class PublicBase {
+}
+""".splitlines()})
+        lines = """\
+package data
+import support.PublicBase
+class A2lTest : PublicBase() {
+    @Test
+    fun parses() {}
+}
+""".splitlines()
+        tests = vtcb.collect_tests("src/test/kotlin/data/A2lTest.kt", lines, [],
+                                   set(range(1, len(lines) + 1)), index)
+        self.assertEqual("contributedFixtureTest", tests[0].task)
+
+    def test_other_routing_tags_keep_their_task(self):
+        # Only tests that would otherwise land in `test` (which excludes the tag) move.
+        for tag, task in (("replay", "replayTest"), ("internal-fixture", "internalFixtureTest")):
+            both = tests_in("src/test/kotlin/x/BothTest.kt", f"""\
+package x
+@Tag("contributed-fixture")
+class BothTest {{
+    @Test
+    @Tag("{tag}")
+    fun a() {{}}
+}}
+""")
+            self.assertEqual([task], [t.task for t in both], tag)
+        index = vtcb.build_class_index({"src/test/kotlin/support/ReplayBase.kt": """\
+package support
+@Tag("replay")
+abstract class ReplayBase {
+}
+""".splitlines()})
+        lines = """\
+package x
+import support.ReplayBase
+@Tag("contributed-fixture")
+class InheritedReplayTest : ReplayBase() {
+    @Test
+    fun a() {}
+}
+""".splitlines()
+        tests = vtcb.collect_tests("src/test/kotlin/x/InheritedReplayTest.kt", lines, [],
+                                   set(range(1, len(lines) + 1)), index)
+        self.assertEqual("replayTest", tests[0].task)
+
+    def test_without_the_fetched_fixtures_it_is_inconclusive_not_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.write_manifest(Path(tmp))
+            root = vtcb.find_contributed_root(Path(tmp), env={})
+        self.assertIsNone(root)
+        tests = self.collect()
+        runnable, _ = vtcb.plan_runs(tests, None, root)
+        self.assertEqual([], runnable)
+        self.assertEqual(vtcb.NO_CONTRIBUTED_REASON, tests[0].skip_reason)
+
+    def test_fetched_fixtures_are_found_and_handed_to_the_worktree_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self.write_manifest(repo)
+            fetched = repo / "build" / "contributed-fixtures"
+            (fetched / self.A2L).parent.mkdir(parents=True)
+            (fetched / self.A2L).write_bytes(b"\x00")
+            root = vtcb.find_contributed_root(repo, env={})
+            self.assertEqual(fetched.resolve(), root)
+            tests = self.collect()
+            runnable, _ = vtcb.plan_runs(tests, None, root)
+            self.assertEqual(tests, runnable)
+            # The throwaway worktree has no build/ directory, so the root travels by env.
+            self.assertEqual({"MXT_CONTRIBUTED_FIXTURES": str(root)}, vtcb.run_env(runnable, root))
+            self.assertEqual({}, vtcb.run_env([], root))
+
+    def test_explicit_environment_root_wins(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
+            self.write_manifest(Path(tmp))
+            (Path(other) / self.A2L).parent.mkdir(parents=True)
+            (Path(other) / self.A2L).write_bytes(b"\x00")
+            root = vtcb.find_contributed_root(Path(tmp), env={"MXT_CONTRIBUTED_FIXTURES": other})
+            self.assertEqual(Path(other).resolve(), root)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

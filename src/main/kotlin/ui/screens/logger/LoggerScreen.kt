@@ -49,8 +49,7 @@ import java.text.DecimalFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.awt.FileDialog
-import java.awt.Frame
+import ui.components.LocalFileChooser
 import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -104,7 +103,10 @@ fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: Logg
     // Collect logger state
     val loggerStatus by logger.status.collectAsState()
     val statusMessage by logger.statusMessage.collectAsState()
-    val variables by logger.variables.collectAsState()
+    val loggerVariables by logger.variables.collectAsState()
+    // Signals of a log opened with "Open Log File"; they replace the live logger's until it logs again.
+    var openedLogVariables by remember { mutableStateOf<List<LogVariable>?>(null) }
+    val variables = openedLogVariables ?: loggerVariables
     val currentSession by logger.session.collectAsState()
 
     // Config state
@@ -193,6 +195,7 @@ fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: Logg
     // Collect samples
     LaunchedEffect(loggerStatus) {
         if (loggerStatus == LoggerStatus.LOGGING) {
+            openedLogVariables = null
             logger.samples.collect { sample ->
                 latestSample = sample
                 recentSamples.add(sample)
@@ -444,6 +447,7 @@ fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: Logg
                             recentSamples.clear()
                             recentSamples.addAll(session.samples.takeLast(maxRecentSamples))
                             latestSample = session.samples.lastOrNull()
+                            openedLogVariables = session.variables
                             selectedTab = 2  // Live Data tab
                         }
                     },
@@ -554,6 +558,7 @@ private fun ConnectionTab(
     onLoadLogFile: (File) -> Unit,
     onExportCsv: (File) -> Unit
 ) {
+    val fileChooser = LocalFileChooser.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -971,10 +976,9 @@ private fun ConnectionTab(
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = {
-                val dialog = FileDialog(Frame(), "Open Log File", FileDialog.LOAD)
-                dialog.isVisible = true
-                if (dialog.directory != null && dialog.file != null) {
-                    onLoadLogFile(File(dialog.directory, dialog.file))
+                val picked = fileChooser.open("Open Log File")
+                if (picked != null) {
+                    onLoadLogFile(picked)
                 }
             }) {
                 Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -984,11 +988,9 @@ private fun ConnectionTab(
 
             OutlinedButton(
                 onClick = {
-                    val dialog = FileDialog(Frame(), "Export CSV", FileDialog.SAVE)
-                    dialog.file = "mxt_log.csv"
-                    dialog.isVisible = true
-                    if (dialog.directory != null && dialog.file != null) {
-                        onExportCsv(File(dialog.directory, dialog.file))
+                    val picked = fileChooser.save("Export CSV", "mxt_log.csv")
+                    if (picked != null) {
+                        onExportCsv(picked)
                     }
                 },
                 enabled = loggerStatus == LoggerStatus.CONNECTED || loggerStatus == LoggerStatus.DISCONNECTED
@@ -1008,6 +1010,7 @@ private fun FilePickerRow(
     onValueChange: (String) -> Unit,
     filterDescription: String
 ) {
+    val fileChooser = LocalFileChooser.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth()
@@ -1022,10 +1025,9 @@ private fun FilePickerRow(
         )
         Spacer(modifier = Modifier.width(8.dp))
         IconButton(onClick = {
-            val dialog = FileDialog(Frame(), "Select $filterDescription", FileDialog.LOAD)
-            dialog.isVisible = true
-            if (dialog.directory != null && dialog.file != null) {
-                onValueChange(File(dialog.directory, dialog.file).absolutePath)
+            val picked = fileChooser.open("Select $filterDescription")
+            if (picked != null) {
+                onValueChange(picked.absolutePath)
             }
         }) {
             Icon(Icons.Default.FolderOpen, contentDescription = "Browse")
@@ -1041,6 +1043,7 @@ private fun VariablesTab(
     ecuFilePath: String,
     onSaveAsCfg: (File, List<String>) -> Unit
 ) {
+    val fileChooser = LocalFileChooser.current
     if (ecuFile == null) {
         Box(
             contentAlignment = Alignment.Center,
@@ -1155,11 +1158,9 @@ private fun VariablesTab(
                     // Save as .cfg
                     OutlinedButton(
                         onClick = {
-                            val dialog = FileDialog(Frame(), "Save .cfg File", FileDialog.SAVE)
-                            dialog.file = File(ecuFilePath).nameWithoutExtension + "_custom.cfg"
-                            dialog.isVisible = true
-                            if (dialog.directory != null && dialog.file != null) {
-                                onSaveAsCfg(File(dialog.directory, dialog.file), selectedNames.toList())
+                            val picked = fileChooser.save("Save .cfg File", File(ecuFilePath).nameWithoutExtension + "_custom.cfg")
+                            if (picked != null) {
+                                onSaveAsCfg(picked, selectedNames.toList())
                             }
                         },
                         enabled = selectedNames.isNotEmpty()

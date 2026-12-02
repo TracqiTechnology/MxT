@@ -30,12 +30,12 @@ import data.writer.EcuWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.awt.FileDialog
-import java.awt.Frame
+import ui.components.LocalFileChooser
 import java.io.File
 
 @Composable
 fun RamSnifferScreen() {
+    val fileChooser = LocalFileChooser.current
     val scope = rememberCoroutineScope()
     val engine = remember { RamSnifferEngine() }
     val snifferState by engine.state.collectAsState()
@@ -98,11 +98,10 @@ fun RamSnifferScreen() {
             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
         ) {
             Button(onClick = {
-                val dialog = FileDialog(Frame(), "Select Reference (DAMOS .dam / .ecu / .A2L)", FileDialog.LOAD)
-                dialog.isVisible = true
-                if (dialog.directory != null && dialog.file != null) {
-                    referenceFile = File(dialog.directory, dialog.file)
-                    statusMessages = statusMessages + StatusMessage("Loaded reference: ${dialog.file}", StatusLevel.INFO)
+                val picked = fileChooser.open("Select Reference (DAMOS .dam / .ecu / .A2L)")
+                if (picked != null) {
+                    referenceFile = picked
+                    statusMessages = statusMessages + StatusMessage("Loaded reference: ${picked.name}", StatusLevel.INFO)
                 }
             }) {
                 Icon(Icons.Default.FolderOpen, null, Modifier.size(18.dp))
@@ -111,11 +110,10 @@ fun RamSnifferScreen() {
             }
 
             Button(onClick = {
-                val dialog = FileDialog(Frame(), "Select Reference BIN/HEX", FileDialog.LOAD)
-                dialog.isVisible = true
-                if (dialog.directory != null && dialog.file != null) {
-                    referenceBinFile = File(dialog.directory, dialog.file)
-                    statusMessages = statusMessages + StatusMessage("Loaded reference binary: ${dialog.file}", StatusLevel.INFO)
+                val picked = fileChooser.open("Select Reference BIN/HEX")
+                if (picked != null) {
+                    referenceBinFile = picked
+                    statusMessages = statusMessages + StatusMessage("Loaded reference binary: ${picked.name}", StatusLevel.INFO)
                 }
             }) {
                 Icon(Icons.Default.FolderOpen, null, Modifier.size(18.dp))
@@ -168,11 +166,10 @@ fun RamSnifferScreen() {
             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
         ) {
             Button(onClick = {
-                val dialog = FileDialog(Frame(), "Select Target BIN", FileDialog.LOAD)
-                dialog.isVisible = true
-                if (dialog.directory != null && dialog.file != null) {
-                    targetBinFile = File(dialog.directory, dialog.file)
-                    statusMessages = statusMessages + StatusMessage("Loaded target: ${dialog.file}", StatusLevel.INFO)
+                val picked = fileChooser.open("Select Target BIN")
+                if (picked != null) {
+                    targetBinFile = picked
+                    statusMessages = statusMessages + StatusMessage("Loaded target: ${picked.name}", StatusLevel.INFO)
                 }
             }) {
                 Icon(Icons.Default.FolderOpen, null, Modifier.size(18.dp))
@@ -437,12 +434,10 @@ fun RamSnifferScreen() {
                 Button(
                     onClick = {
                         val db = database ?: return@Button
-                        val dialog = FileDialog(Frame(), "Save .ecu File", FileDialog.SAVE)
-                        dialog.file = if (swNumber.isNotBlank()) "SNIFF_${swNumber}.ecu" else "sniffed.ecu"
-                        dialog.isVisible = true
+                        val picked = fileChooser.save("Save .ecu File", if (swNumber.isNotBlank()) "SNIFF_${swNumber}.ecu" else "sniffed.ecu")
 
-                        if (dialog.directory != null && dialog.file != null) {
-                            val ecuFile = File(dialog.directory, dialog.file)
+                        if (picked != null) {
+                            val ecuFile = picked
                             scope.launch {
                                 withContext(Dispatchers.IO) {
                                     try {

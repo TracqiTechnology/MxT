@@ -16,13 +16,13 @@ import data.preferences.a2l.A2lFilePreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.awt.FileDialog
-import java.awt.Frame
+import ui.components.LocalFileChooser
 import java.io.File
 
 @Composable
 fun A2lToXdfScreen() {
     val scope = rememberCoroutineScope()
+    val fileChooser = LocalFileChooser.current
 
     val a2lFile        by A2lFilePreferences.file.collectAsState()
     val tableDefs      by A2lCalibrationParser.tableDefinitions.collectAsState()
@@ -147,13 +147,10 @@ fun A2lToXdfScreen() {
                             )
                         }
                         // File save dialog on AWT thread
-                        val dialog = FileDialog(Frame(), "Save XDF File", FileDialog.SAVE)
-                        dialog.file = "${a2lFile.nameWithoutExtension}.xdf"
-                        dialog.isVisible = true
-                        val dir  = dialog.directory
-                        val name = dialog.file
-                        if (dir != null && name != null) {
-                            val outFile = File(dir, if (name.endsWith(".xdf", ignoreCase = true)) name else "$name.xdf")
+                        val picked = fileChooser.save("Save XDF File", "${a2lFile.nameWithoutExtension}.xdf")
+                        if (picked != null) {
+                            val name = picked.name
+                            val outFile = if (name.endsWith(".xdf", ignoreCase = true)) picked else File(picked.parentFile, "$name.xdf")
                             withContext(Dispatchers.IO) { outFile.writeText(xdfContent, Charsets.UTF_8) }
                             statusMessage = StatusMessage(
                                 "Saved ${outFile.name} — ${tableDefs.size} maps written.",

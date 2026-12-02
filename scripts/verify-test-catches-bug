@@ -13,7 +13,9 @@ checks that mechanically, in a throwaway worktree, without touching yours:
      carries @Tag("replay") (also inside @Tags(...)), and via `internalFixtureTest`
      (with -PmxtInternalFixtures) when they carry @Tag("internal-fixture"); without a
      corpus root those are INCONCLUSIVE ("internal-fixture test: no corpus root
-     here"). Everything else runs
+     here"). @Tag("contributed-fixture") tests run via `contributedFixtureTest` when
+     the public fixtures are fetched (tools/fixtures/fetch_contributed.py; else
+     INCONCLUSIVE). Everything else runs
      via `./gradlew test --tests ...`; both tasks go in one Gradle call with
      --continue, so a failing unit test cannot stop the replay tests from running.
      Every changed test must FAIL. A changed test that passes here cannot see the
@@ -125,9 +127,12 @@ ABSTRACT_RE = re.compile(r"\b(?:abstract|interface)\b")
 # Matches @Tag("replay") and Tag("replay") inside @Tags(Tag("replay"), ...).
 REPLAY_TAG_RE = re.compile(r'Tag\(\s*"replay"\s*\)')
 # Tags that route a test to its own Gradle task (also inside @Tags(...)).
-ROUTING_TAG_RE = re.compile(r'Tag\(\s*"(replay|internal-fixture)"\s*\)')
+ROUTING_TAG_RE = re.compile(r'Tag\(\s*"(replay|internal-fixture|contributed-fixture)"\s*\)')
 CORPUS_MANIFEST = "mxt-fixtures/med17-corpus-v1.json"
 NO_CORPUS_REASON = "internal-fixture test: no corpus root here"
+CONTRIBUTED_MANIFEST = "tools/fixtures/contributed.json"
+CONTRIBUTED_ENV = "MXT_CONTRIBUTED_FIXTURES"
+NO_CONTRIBUTED_REASON = "contributed-fixture test: public fixtures not fetched here"
 # Kotlin compiler error formats: `e: file:///path/F.kt:12:5 ...` and `e: /path/F.kt: (12, 5): ...`
 ERROR_RE = re.compile(r"^e: (?:file://)?(/[^:\n]+\.kt)[:\s]", re.M)
 
@@ -137,7 +142,7 @@ INCONCLUSIVE_REASON_PREFIXES = ("guard:", "reproduction:")
 
 @dataclass
 class ChangedTest:
-    task: str            # "test" or "replayTest"
+    task: str            # the Gradle test task, see task_for_tags
     file: str            # repo-relative
     class_fqn: str       # package.Outer[$Nested]
     name: str            # function name (backticks stripped)
@@ -214,7 +219,9 @@ def task_for_tags(tags: set[str]) -> str:
     """The Gradle task that runs a test carrying these routing tags."""
     if "internal-fixture" in tags:
         return "internalFixtureTest"
-    return "replayTest" if "replay" in tags else "test"
+    if "replay" in tags:
+        return "replayTest"
+    return "contributedFixtureTest" if "contributed-fixture" in tags else "test"
 
 
 def test_functions(source: list[str]) -> tuple[str, list[tuple[int, int, str, str, bool, str]]]:
@@ -412,8 +419,11 @@ def collect_tests(path: str, head_source: list[str], base_source: list[str],
                      for c in ("$".join(parts[:i]) for i in range(len(parts), 0, -1))]
         if task != "internalFixtureTest" and any(inherits_tag(c, index, "internal-fixture") for c in enclosing):
             task = "internalFixtureTest"
-        elif task == "test" and any(inherits_tag(c, index, "replay") for c in enclosing):
+        elif task in ("test", "contributedFixtureTest") and any(
+                inherits_tag(c, index, "replay") for c in enclosing):
             task = "replayTest"
+        elif task == "test" and any(inherits_tag(c, index, "contributed-fixture") for c in enclosing):
+            task = "contributedFixtureTest"
         owner = index.get(fqn)
         out.append(ChangedTest(task=task, file=path, class_fqn=fqn, name=name,
                                is_new=f"{cls}/{name}" not in existing,
@@ -442,7 +452,30 @@ def find_corpus_root(repo: Path, explicit: str | None = None) -> Path | None:
     return root.resolve() if all((root / rel).is_file() for rel in listed) else None
 
 
-def plan_runs(tests: list[ChangedTest], corpus_root: Path | None) -> tuple[list[ChangedTest], list[str]]:
+def find_contributed_root(repo: Path, env: dict[str, str] | None = None) -> Path | None:
+    """The fetched public fixtures, as contributedFixtureTest reads them:
+    $MXT_CONTRIBUTED_FIXTURES, else build/contributed-fixtures. Only a directory holding
+    every file in the manifest counts."""
+    env = os.environ if env is None else env
+    root = Path(env[CONTRIBUTED_ENV]).expanduser() if env.get(CONTRIBUTED_ENV) \
+        else repo / "build" / "contributed-fixtures"
+    try:
+        entries = json.loads((repo / CONTRIBUTED_MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return root.resolve() if all((root / item["path"]).is_file() for item in entries) else None
+
+
+def run_env(runnable: list[ChangedTest], contributed_root: Path | None) -> dict[str, str]:
+    """Extra environment for the Gradle runs. The throwaway worktree has no build/
+    directory, so contributedFixtureTest must be pointed at the fetched fixtures."""
+    if contributed_root is None or not any(t.task == "contributedFixtureTest" for t in runnable):
+        return {}
+    return {CONTRIBUTED_ENV: str(contributed_root)}
+
+
+def plan_runs(tests: list[ChangedTest], corpus_root: Path | None,
+              contributed_root: Path | None = None) -> tuple[list[ChangedTest], list[str]]:
     """The tests Gradle should run here, and the extra Gradle arguments they need.
     Without a corpus root an internal-fixture test cannot run: it is marked with
     NO_CORPUS_REASON (INCONCLUSIVE, so a Verify-Inconclusive line covers it)."""
@@ -452,6 +485,9 @@ def plan_runs(tests: list[ChangedTest], corpus_root: Path | None) -> tuple[list[
             continue
         if t.task == "internalFixtureTest" and corpus_root is None:
             t.skip_reason = NO_CORPUS_REASON
+            continue
+        if t.task == "contributedFixtureTest" and contributed_root is None:
+            t.skip_reason = NO_CONTRIBUTED_REASON
             continue
         runnable.append(t)
     gradle_args = []
@@ -835,7 +871,9 @@ def main() -> int:
     if args.skip_replay:
         tests = [t for t in tests if t.task != "replayTest"]
 
-    runnable, gradle_args = plan_runs(tests, find_corpus_root(repo, args.internal_fixtures))
+    contributed_root = find_contributed_root(repo)
+    runnable, gradle_args = plan_runs(tests, find_corpus_root(repo, args.internal_fixtures), contributed_root)
+    os.environ.update(run_env(runnable, contributed_root))
 
     print(f"base {base[:9]}  head {head[:9]}")
     print(f"production files: {len(production)}   changed tests: {len(tests)}")

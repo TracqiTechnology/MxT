@@ -243,8 +243,9 @@ class Me7LoggerProcess : LoggerManager {
      * Parse a CSV log file (offline mode — for replaying saved logs).
      */
     fun parseLogFile(file: File): LogSession {
-        val reader = file.bufferedReader()
-        val lines = reader.readLines()
+        val allLines = file.readLogLines()
+        // ME7-Logger writes an uncommented info block above the names row.
+        val lines = allLines.drop(allLines.indexOfLogNamesRow().coerceAtLeast(0))
 
         var headerRowCount = 0
         var namesRow = emptyList<String>()

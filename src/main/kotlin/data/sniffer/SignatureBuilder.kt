@@ -122,14 +122,28 @@ object SignatureBuilder {
         }
     }
 
+    /** First 16-bit C167 offset that DPP3 maps to the on-chip RAM/SFR segment (0x00C000..0x00FFFF). */
+    private const val C167_ON_CHIP_BASE = 0xC000L
+
+    /**
+     * True when [address] is somewhere the platform's variables live: its RAM window, or, on the
+     * C167, the on-chip RAM at 0x00C000..0x00FFFF (e.g. `nmot_w` at 0x00F87A).
+     */
+    internal fun isRamAddress(address: Long, platform: EcuPlatform): Boolean =
+        address in platform.ramRangeStart..platform.ramRangeEnd ||
+            (platform.addressWidth == 2 && address in C167_ON_CHIP_BASE..0xFFFFL)
+
     /**
      * Decode address bytes from a pattern match back to a full RAM address.
+     *
+     * C167: offsets 0xC000..0xFFFF go through DPP3 to the on-chip RAM at the same physical
+     * address (DAMOS lists them as `$F87A`); every lower offset is in the 0x38xxxx RAM window.
      */
     internal fun decodeAddress(bytes: ByteArray, platform: EcuPlatform): Long {
         return when (platform.addressWidth) {
             2 -> {
                 val offset = (bytes[0].toInt() and 0xFF) or ((bytes[1].toInt() and 0xFF) shl 8)
-                platform.ramRangeStart + offset.toLong()
+                if (offset >= C167_ON_CHIP_BASE) offset.toLong() else platform.ramRangeStart + offset.toLong()
             }
             4 -> {
                 (bytes[0].toLong() and 0xFF) or
