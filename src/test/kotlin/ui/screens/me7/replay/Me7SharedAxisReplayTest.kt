@@ -3,6 +3,12 @@ package ui.screens.me7.replay
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
@@ -256,5 +262,72 @@ class Me7SharedAxisReplayTest : Me7ReplayTestBase() {
         val after = tempBin.readBytes()
         assertSharedRegionsHoldExpectedBytes(after)
         assertOnlyExpectedRegionsChanged(after)
+    }
+
+    /**
+     * Review finding kfzwop-axis-edit-dead-end: once KFMIOP's recalculated axis is
+     * written, KFMIOP has no axis change pending, so a later KFZWOP load-axis edit
+     * must not be refused with "Write KFMIOP first" (it was refused on every edit,
+     * forever). The edit goes through the shared-axis confirmation, which lists
+     * KFMIOP and KFZWOP2, and the batch resamples both onto the moved breakpoint.
+     *
+     * Hand derivation: after the forward write the load axis is NEW_AXIS_RAW
+     * (… 8467, 9650). The last breakpoint is edited to 220 % (inside the old
+     * range, so every cell interpolates): 220 / 0.023438 = 9386.47 → truncated
+     * raw 9386 (= 219.989 %). KFZWOP/KFZWOP2 rows are the oracle's linear
+     * interpolation of the forward-written bytes between 198.47 % and 226.20 %.
+     */
+    @Test
+    fun `after KFMIOP is written a KFZWOP load-axis edit is not refused and resamples its sharers`() {
+        driveKfmiopScreen(write = true)
+        awaitReparsedNewAxis()
+        val forward = tempBin.readBytes()
+        val forwardAxis = DoubleArray(11) { i -> u16(forward, LOAD_AXIS_ADDR + 2 * i) * LOAD_SCALE }
+        val editedAxis = forwardAxis.copyOf().also { it[10] = 220.0 }
+
+        runComposeUiTest {
+            setContent { KfzwopScreen() }
+            waitForIdle()
+            val last = onNodeWithTag("kfzwop-output-x_cell_0_10")
+            last.performScrollTo()
+            last.performClick()
+            last.performClick()
+            val editor = onNode(hasSetTextAction() and isFocused())
+            editor.performTextReplacement("220")
+            editor.performKeyInput { pressKey(Key.Enter) }
+            waitForIdle()
+
+            onNodeWithTag("kfzwop-write-button").performClick()
+            waitForIdle()
+            assertEquals(setOf("KFMIOP", "KFZWOP2"), sharedAxisListed(), "sharers listed by the KFZWOP write dialog")
+            onNodeWithTag("write-confirm-yes").performClick()
+            waitForIdle()
+            onNodeWithTag("kfzwop-order-refusal").assertDoesNotExist()
+        }
+
+        val after = tempBin.readBytes()
+        for (i in 0 until 10) {
+            assertEquals(u16(forward, LOAD_AXIS_ADDR + 2 * i), u16(after, LOAD_AXIS_ADDR + 2 * i), "load axis[$i]")
+        }
+        assertEquals(9386, u16(after, LOAD_AXIS_ADDR + 20), "load axis[10]")
+        for (zAddr in listOf(KFZWOP_Z, KFZWOP2_Z)) {
+            val forwardZ = Array(16) { r -> IntArray(11) { c -> forward[zAddr + r * 11 + c].toInt() and 0xFF } }
+            val expected = SharedAxisResampleOracle.expectedResampledBytes(forwardAxis, forwardZ, editedAxis, Z_SCALE)
+            for (r in 0 until 16) for (c in 0 until 11) {
+                assertEquals(expected[r][c], after[zAddr + r * 11 + c].toInt() and 0xFF, "z@0x${zAddr.toString(16)}[$r][$c]")
+            }
+        }
+        assertFalse(
+            forward.copyOfRange(KFMIOP_Z, KFMIOP_Z + 352).contentEquals(after.copyOfRange(KFMIOP_Z, KFMIOP_Z + 352)),
+            "KFMIOP z must be resampled by the KFZWOP batch"
+        )
+        val allowed = listOf(
+            LOAD_AXIS_ADDR until LOAD_AXIS_ADDR + 22,
+            KFZWOP_Z until KFZWOP_Z + 176,
+            KFZWOP2_Z until KFZWOP2_Z + 176,
+            KFMIOP_Z until KFMIOP_Z + 352
+        )
+        val illegal = forward.indices.filter { i -> forward[i] != after[i] && allowed.none { i in it } }
+        assertTrue(illegal.isEmpty(), "unexpected bytes changed: " + illegal.take(8).joinToString { "0x${it.toString(16)}" })
     }
 }

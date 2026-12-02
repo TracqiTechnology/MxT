@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import data.parser.bin.BinParser
 import data.parser.xdf.SharedAxisQuery
+import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import data.preferences.MapPreference
@@ -37,6 +38,8 @@ import ui.components.TimingCharts
 import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
 import ui.screens.kfzw.AxisSyncBanner
+import ui.screens.kfmiop.KfmiopAxisConvention
+import kotlin.math.abs
 
 private fun findMap(
     mapList: List<Pair<TableDefinition, Map3d>>,
@@ -50,6 +53,39 @@ private fun findMap(
                 it.first.zAxis.unit == selected.first.zAxis.unit
         }
     } else null
+}
+
+/**
+ * True when the KFMIOP screen holds a recalculated load or RPM axis that the BIN
+ * does not have yet: some breakpoint differs from the parsed KFMIOP by at least
+ * one raw encode step. Only then must KFMIOP be written before a KFZWOP edit of
+ * their shared axis. Once KFMIOP is written, its stored result matches the parsed
+ * axes to within the encode step and KFZWOP edits are no longer refused (review
+ * finding kfzwop-axis-edit-dead-end).
+ */
+private fun kfmiopAxisChangePending(
+    kfmiop: Pair<TableDefinition, Map3d>,
+    calculatedLoadAxis: Array<Double>?,
+    calculatedRpmAxis: Array<Double>?
+): Boolean {
+    val (def, parsed) = kfmiop
+    // The KFMIOP screen publishes its axes with load on x and RPM on y.
+    val rpmOnX = KfmiopAxisConvention.storedRpmOnX(def, EcuPlatformPreference.platform)
+    fun differs(axisDef: AxisDefinition?, calculated: Array<Double>?, current: Array<Double>): Boolean {
+        if (calculated == null || calculated.isEmpty()) return false
+        if (calculated.size != current.size) return true
+        val step = axisDef?.let { encodeStep(it) } ?: 0.0
+        return calculated.indices.any { abs(calculated[it] - current[it]) >= maxOf(step, 1e-9) }
+    }
+    return differs(if (rpmOnX) def.yAxis else def.xAxis, calculatedLoadAxis, if (rpmOnX) parsed.yAxis else parsed.xAxis) ||
+        differs(if (rpmOnX) def.xAxis else def.yAxis, calculatedRpmAxis, if (rpmOnX) parsed.xAxis else parsed.yAxis)
+}
+
+/** One raw count in engineering units (linear axis equations), from BinWriter.encodableRange. */
+private fun encodeStep(axis: AxisDefinition): Double {
+    val range = BinWriter.encodableRange(axis) ?: return 0.0
+    val counts = if (axis.sizeBits >= 32) 4_294_967_295.0 else ((1L shl axis.sizeBits) - 1).toDouble()
+    return (range.endInclusive - range.start) / counts
 }
 
 @Composable
@@ -118,8 +154,9 @@ fun KfzwopScreen() {
     var showWriteConfirmation by remember { mutableStateOf(false) }
     var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
     var selectedTab by remember { mutableStateOf(0) }
-    // KFMIOP must be written first when it shares this axis (its torque calculation
-    // must run from the original BIN); otherwise the shared-axis dialog applies.
+    // KFMIOP must be written first when it shares this axis and has a recalculated
+    // axis pending (its torque calculation must run from the original BIN);
+    // otherwise the shared-axis dialog applies.
     var showKfmiopFirstRefusal by remember { mutableStateOf(false) }
 
     LaunchedEffect(writeStatus) {
@@ -161,10 +198,15 @@ fun KfzwopScreen() {
                     modifier = Modifier.testTag("write-confirm-yes"),
                     onClick = {
                         showWriteConfirmation = false
-                        // KFMIOP shares this axis: its torque calculation must run from
-                        // the original BIN, so the KFZWOP-first order is refused.
-                        val kfmiopName = KfmiopPreferences.getSelectedMap()?.first?.tableName
-                        if (kfmiopName != null && sharedAxisImpacts.any { kfmiopName in it.affectedTables }) {
+                        // KFMIOP shares this axis and its recalculated axis is not
+                        // written yet: its torque calculation must run from the
+                        // original BIN, so the KFZWOP-first order is refused. Once
+                        // KFMIOP is written, the edit takes the shared-axis batch.
+                        val kfmiop = KfmiopPreferences.getSelectedMap()
+                        if (kfmiop != null &&
+                            sharedAxisImpacts.any { kfmiop.first.tableName in it.affectedTables } &&
+                            kfmiopAxisChangePending(kfmiop, kfmiopSyncXAxis, kfmiopSyncYAxis)
+                        ) {
                             showKfmiopFirstRefusal = true
                         } else if (outputKfzwop != null && tableDef != null) {
                             writeStatus = binWriteStatusOf {
