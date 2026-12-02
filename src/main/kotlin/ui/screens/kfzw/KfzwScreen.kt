@@ -38,6 +38,7 @@ import ui.components.BinWriteStatus
 import ui.components.ParameterField
 import data.writer.SharedAxisBatch
 import ui.components.SharedAxisConfirmationText
+import ui.components.confirmResamplesListedMaps
 import ui.components.batchSharedAxisImpacts
 import ui.components.batchWithSharedAxisSiblings
 import ui.components.sharedAxisSiblingPairs
@@ -51,7 +52,11 @@ private fun findMap(
 ): Pair<TableDefinition, Map3d>? {
     val selected = pref.getSelectedMap()
     return if (selected != null) {
-        mapList.find { it.first.tableName == selected.first.tableName }
+        mapList.find {
+            it.first.tableName == selected.first.tableName &&
+                it.first.tableDescription == selected.first.tableDescription &&
+                it.first.zAxis.unit == selected.first.zAxis.unit
+        }
     } else null
 }
 
@@ -221,13 +226,19 @@ private fun KfzwMultiSwitchScreen(
         val sharedAxisImpacts = remember(switchWrites, tableDefinitions, mapList) {
             batchSharedAxisImpacts(tableDefinitions, switchWrites, mapList)
         }
+        val listedMapsResampled = remember(switchWrites, sharedAxisImpacts, mapList) {
+            confirmResamplesListedMaps(sharedAxisImpacts) {
+                batchWithSharedAxisSiblings(switchWrites, sharedAxisImpacts, mapList)
+            }
+        }
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
             title = { Text("Write KFZW Switch Maps") },
             text = {
                 SharedAxisConfirmationText(
                     baseText = "Write ${switchWrites.size} switch map(s) to the binary?",
-                    impacts = sharedAxisImpacts
+                    impacts = sharedAxisImpacts,
+                    listedMapsResampled = listedMapsResampled
                 )
             },
             confirmButton = {
@@ -678,13 +689,22 @@ private fun KfzwSingleMapScreen(
                 SharedAxisQuery.affectedTables(tableDefinitions, tableDef, outputKfzw, kfzwPair?.second)
             } else emptyList()
         }
+        // The batch Yes submits; the dialog's wording is derived from it.
+        val confirmBatch: (() -> List<Pair<TableDefinition, Map3d>>)? =
+            if (outputKfzw != null && tableDef != null) {
+                { SharedAxisBatch.build(tableDef to outputKfzw, sharedAxisSiblingPairs(sharedAxisImpacts)) }
+            } else null
+        val listedMapsResampled = remember(sharedAxisImpacts, outputKfzw, tableDef) {
+            confirmResamplesListedMaps(sharedAxisImpacts, confirmBatch)
+        }
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
             title = { Text("Write KFZW") },
             text = {
                 SharedAxisConfirmationText(
                     baseText = "Are you sure you want to write KFZW to the binary?",
-                    impacts = sharedAxisImpacts
+                    impacts = sharedAxisImpacts,
+                    listedMapsResampled = listedMapsResampled
                 )
             },
             confirmButton = {
@@ -692,12 +712,9 @@ private fun KfzwSingleMapScreen(
                     modifier = Modifier.testTag("write-confirm-yes"),
                     onClick = {
                         showWriteConfirmation = false
-                        if (outputKfzw != null && tableDef != null) {
+                        if (confirmBatch != null) {
                             writeStatus = binWriteStatusOf {
-                                BinWriter.writeBatch(
-                                    BinFilePreferences.file.value,
-                                    SharedAxisBatch.build(tableDef to outputKfzw, sharedAxisSiblingPairs(sharedAxisImpacts))
-                                )
+                                BinWriter.writeBatch(BinFilePreferences.file.value, confirmBatch())
                             }
                         }
                     }

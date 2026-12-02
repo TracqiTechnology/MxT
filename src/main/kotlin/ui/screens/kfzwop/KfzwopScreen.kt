@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import data.parser.bin.BinParser
 import data.parser.xdf.SharedAxisQuery
+import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import data.preferences.MapPreference
@@ -20,9 +21,9 @@ import data.preferences.SharedAxisPreferences
 import data.preferences.bin.BinFilePreferences
 import data.preferences.kfzwop.KfzwopPreferences
 import data.writer.BinWriter
-import domain.math.AxisRescaler
+import data.preferences.kfmiop.KfmiopPreferences
+import domain.math.SharedAxisResample
 import domain.math.map.Map3d
-import domain.model.kfzw.Kfzw
 import data.model.EcuPlatform
 import data.preferences.platform.EcuPlatformPreference
 import kotlinx.coroutines.delay
@@ -32,11 +33,14 @@ import ui.components.BinWriteStatus
 import ui.components.MapTable
 import data.writer.SharedAxisBatch
 import ui.components.SharedAxisConfirmationText
+import ui.components.confirmResamplesListedMaps
 import ui.components.sharedAxisSiblingPairs
 import ui.components.TimingCharts
 import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
 import ui.screens.kfzw.AxisSyncBanner
+import ui.screens.kfmiop.KfmiopAxisConvention
+import kotlin.math.abs
 
 private fun findMap(
     mapList: List<Pair<TableDefinition, Map3d>>,
@@ -44,8 +48,45 @@ private fun findMap(
 ): Pair<TableDefinition, Map3d>? {
     val selected = pref.getSelectedMap()
     return if (selected != null) {
-        mapList.find { it.first.tableName == selected.first.tableName }
+        mapList.find {
+            it.first.tableName == selected.first.tableName &&
+                it.first.tableDescription == selected.first.tableDescription &&
+                it.first.zAxis.unit == selected.first.zAxis.unit
+        }
     } else null
+}
+
+/**
+ * True when the KFMIOP screen holds a recalculated load or RPM axis that the BIN
+ * does not have yet: some breakpoint differs from the parsed KFMIOP by at least
+ * one raw encode step. Only then must KFMIOP be written before a KFZWOP edit of
+ * their shared axis. Once KFMIOP is written, its stored result matches the parsed
+ * axes to within the encode step and KFZWOP edits are no longer refused (review
+ * finding kfzwop-axis-edit-dead-end).
+ */
+private fun kfmiopAxisChangePending(
+    kfmiop: Pair<TableDefinition, Map3d>,
+    calculatedLoadAxis: Array<Double>?,
+    calculatedRpmAxis: Array<Double>?
+): Boolean {
+    val (def, parsed) = kfmiop
+    // The KFMIOP screen publishes its axes with load on x and RPM on y.
+    val rpmOnX = KfmiopAxisConvention.storedRpmOnX(def, EcuPlatformPreference.platform)
+    fun differs(axisDef: AxisDefinition?, calculated: Array<Double>?, current: Array<Double>): Boolean {
+        if (calculated == null || calculated.isEmpty()) return false
+        if (calculated.size != current.size) return true
+        val step = axisDef?.let { encodeStep(it) } ?: 0.0
+        return calculated.indices.any { abs(calculated[it] - current[it]) >= maxOf(step, 1e-9) }
+    }
+    return differs(if (rpmOnX) def.yAxis else def.xAxis, calculatedLoadAxis, if (rpmOnX) parsed.yAxis else parsed.xAxis) ||
+        differs(if (rpmOnX) def.xAxis else def.yAxis, calculatedRpmAxis, if (rpmOnX) parsed.xAxis else parsed.yAxis)
+}
+
+/** One raw count in engineering units (linear axis equations), from BinWriter.encodableRange. */
+private fun encodeStep(axis: AxisDefinition): Double {
+    val range = BinWriter.encodableRange(axis) ?: return 0.0
+    val counts = if (axis.sizeBits >= 32) 4_294_967_295.0 else ((1L shl axis.sizeBits) - 1).toDouble()
+    return (range.endInclusive - range.start) / counts
 }
 
 @Composable
@@ -98,22 +139,9 @@ fun KfzwopScreen() {
         val hasYAxisEdit = editedYAxis.isNotEmpty() && editedYAxis[0].isNotEmpty()
         val newYAxis = if (hasYAxisEdit) editedYAxis[0] else null
 
-        // X-axis: recompute Z via Kfzw.generateKfzw (row-wise linear interpolation)
-        val xRescaledZ = Kfzw.generateKfzw(input.xAxis, input.zAxis, newXAxis)
-        val xRescaledMap = Map3d(newXAxis, input.yAxis, xRescaledZ)
-
-        // Y-axis: if edited, use AxisRescaler for bilinear interpolation on the Y dimension
-        if (newYAxis != null) {
-            AxisRescaler.rescaleMap(xRescaledMap, newYAxis = newYAxis)
-        } else {
-            AxisRescaler.RescaleResult(
-                rescaledMap = xRescaledMap,
-                extrapolatedCells = Array(input.yAxis.size) { BooleanArray(newXAxis.size) },
-                extrapolatedCount = 0,
-                exactMatchCount = newXAxis.size * input.yAxis.size,
-                totalCells = newXAxis.size * input.yAxis.size
-            )
-        }
+        // Same composition SharedAxisBatch uses for shared-axis siblings —
+        // both orders of the KFMIOP/KFZWOP write flow must produce identical bytes.
+        SharedAxisResample.resample(input, newXAxis, newYAxis)
     }
 
     val outputKfzwop = rescaleResult?.rescaledMap
@@ -127,6 +155,10 @@ fun KfzwopScreen() {
     var showWriteConfirmation by remember { mutableStateOf(false) }
     var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
     var selectedTab by remember { mutableStateOf(0) }
+    // KFMIOP must be written first when it shares this axis and has a recalculated
+    // axis pending (its torque calculation must run from the original BIN);
+    // otherwise the shared-axis dialog applies.
+    var showKfmiopFirstRefusal by remember { mutableStateOf(false) }
 
     LaunchedEffect(writeStatus) {
         if (writeStatus == BinWriteStatus.Success) {
@@ -153,13 +185,31 @@ fun KfzwopScreen() {
                 SharedAxisQuery.affectedTables(tableDefinitions, tableDef, outputKfzwop, kfzwopPair?.second)
             } else emptyList()
         }
+        // KFMIOP shares this axis and its recalculated axis is not written yet:
+        // its torque calculation must run from the original BIN, so the
+        // KFZWOP-first order is refused. Once KFMIOP is written, the edit takes
+        // the shared-axis batch.
+        val kfmiop = KfmiopPreferences.getSelectedMap()
+        val kfmiopFirstRefused = kfmiop != null &&
+            sharedAxisImpacts.any { kfmiop.first.tableName in it.affectedTables } &&
+            kfmiopAxisChangePending(kfmiop, kfmiopSyncXAxis, kfmiopSyncYAxis)
+        // The batch Yes submits; the dialog's wording is derived from it.
+        val confirmBatch: (() -> List<Pair<TableDefinition, Map3d>>)? =
+            if (outputKfzwop != null && tableDef != null) {
+                { SharedAxisBatch.build(tableDef to outputKfzwop, sharedAxisSiblingPairs(sharedAxisImpacts)) }
+            } else null
+        val batchResamples = remember(sharedAxisImpacts, outputKfzwop, tableDef) {
+            confirmResamplesListedMaps(sharedAxisImpacts, confirmBatch)
+        }
+        val listedMapsResampled = batchResamples && !kfmiopFirstRefused
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
             title = { Text("Write KFZWOP") },
             text = {
                 SharedAxisConfirmationText(
                     baseText = "Are you sure you want to write KFZWOP to the binary?",
-                    impacts = sharedAxisImpacts
+                    impacts = sharedAxisImpacts,
+                    listedMapsResampled = listedMapsResampled
                 )
             },
             confirmButton = {
@@ -167,12 +217,11 @@ fun KfzwopScreen() {
                     modifier = Modifier.testTag("write-confirm-yes"),
                     onClick = {
                         showWriteConfirmation = false
-                        if (outputKfzwop != null && tableDef != null) {
+                        if (kfmiopFirstRefused) {
+                            showKfmiopFirstRefusal = true
+                        } else if (confirmBatch != null) {
                             writeStatus = binWriteStatusOf {
-                                BinWriter.writeBatch(
-                                    BinFilePreferences.file.value,
-                                    SharedAxisBatch.build(tableDef to outputKfzwop, sharedAxisSiblingPairs(sharedAxisImpacts))
-                                )
+                                BinWriter.writeBatch(BinFilePreferences.file.value, confirmBatch())
                             }
                         }
                     }
@@ -180,6 +229,22 @@ fun KfzwopScreen() {
             },
             dismissButton = {
                 TextButton(onClick = { showWriteConfirmation = false }) { Text("No") }
+            }
+        )
+    }
+
+    if (showKfmiopFirstRefusal) {
+        AlertDialog(
+            onDismissRequest = { showKfmiopFirstRefusal = false },
+            title = { Text("Shared breakpoints") },
+            text = {
+                Text(
+                    "Write KFMIOP first: KFZWOP and KFZWOP2 share its axis",
+                    modifier = Modifier.testTag("kfzwop-order-refusal")
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showKfmiopFirstRefusal = false }) { Text("OK") }
             }
         )
     }

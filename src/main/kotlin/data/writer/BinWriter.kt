@@ -134,15 +134,9 @@ object BinWriter {
         tableDefinition: TableDefinition,
         definitions: List<TableDefinition>
     ): List<TableDefinition> {
-        val names = mutableListOf<String>()
-        tableDefinition.xAxis?.let {
-            names += SharedAxisQuery.sharingTables(definitions, it, tableDefinition.tableName)
-        }
-        tableDefinition.yAxis?.let {
-            names += SharedAxisQuery.sharingTables(definitions, it, tableDefinition.tableName)
-        }
-        val wanted = names.distinct().toSet()
-        return definitions.filter { it.tableName in wanted }.distinctBy { it.tableName }
+        return listOfNotNull(tableDefinition.xAxis, tableDefinition.yAxis)
+            .flatMap { SharedAxisQuery.sharingDefinitions(definitions, it, tableDefinition) }
+            .distinctBy { it.tableName to it.zAxis.address }
     }
 
     private data class Storage(val owner: String, val label: String, val address: Int, val byteSize: Int)
@@ -269,7 +263,6 @@ object BinWriter {
         regions: List<WriteRegion>,
         original: ByteArray
     ) {
-        val batchNames = writes.map { it.first.tableName }.toSet()
         val knownDefinitions = BinParser.mapList.value.map { it.first }
         if (knownDefinitions.isEmpty()) return
         for (region in regions) {
@@ -279,22 +272,25 @@ object BinWriter {
             if (start >= 0 && end <= original.size.toLong() &&
                 region.bytes.contentEquals(original.copyOfRange(start, end.toInt()))
             ) continue // identity axis write — storage unchanged
-            val sharerNames = SharedAxisQuery.sharingTables(
-                knownDefinitions, region.axis, region.tableDefinition.tableName
+            val sharers = SharedAxisQuery.sharingDefinitions(
+                knownDefinitions, region.axis, region.tableDefinition
             )
-            if (sharerNames.isEmpty()) continue
-            val missingNames = sharerNames.filterNot { it in batchNames }
-            if (missingNames.isNotEmpty()) {
-                val wanted = missingNames.toSet()
-                val missing = knownDefinitions
-                    .filter { it.tableName in wanted }
-                    .distinctBy { it.tableName }
+            if (sharers.isEmpty()) continue
+            // A sharer is in the batch when the batch writes that same map (title
+            // and z storage) through a definition that reads this axis storage.
+            val missing = sharers.filterNot { sharer ->
+                writes.any { (def, _) ->
+                    def.tableName == sharer.tableName && def.zAxis.address == sharer.zAxis.address &&
+                        SharedAxisQuery.readsStorage(def, region.axis)
+                }
+            }
+            if (missing.isNotEmpty()) {
                 throw SharedAxisWriteRefusedException(
                     missing,
                     "Refusing to write '${region.tableDefinition.tableName}': its " +
                         "${region.axis.id}-axis at 0x${start.toString(16)} is shared by " +
-                        "${sharerNames.size} other map(s); the batch is missing: " +
-                        missingNames.joinToString(", ") { "'$it'" }
+                        "${sharers.size} other map(s); the batch is missing: " +
+                        missing.joinToString(", ") { "'${it.tableName}'" }
                 )
             }
         }

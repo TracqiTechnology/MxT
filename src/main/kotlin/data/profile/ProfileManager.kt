@@ -185,39 +185,66 @@ object ProfileManager {
         )
     }
 
+    /**
+     * Resolves a profile map reference against the loaded XDF definitions.
+     *
+     * Tiered matching (XDF order preserved within a tier); the best match is the
+     * reference's own table. It does not depend on the BIN: a profile can be applied
+     * before the BIN's parse lands, and the user can switch BIN afterwards. Which of
+     * several same-titled variants is live in the loaded BIN (e.g. the 2019 551M XDF's
+     * 8-bit and 16-bit "KFZW") is decided when the slot is read, by
+     * [data.preferences.liveVariant] in [MapPreference.getSelectedMap].
+     */
+    internal fun resolveMapRef(ref: MapDefinitionRef, tableDefs: List<data.parser.xdf.TableDefinition>): data.parser.xdf.TableDefinition? {
+        // Tier 1: exact tableName + tableDescription + unit (original behaviour)
+        val t1 = tableDefs.filter { def ->
+            ref.tableName == def.tableName &&
+                ref.tableDescription == def.tableDescription &&
+                ref.unit == def.zAxis.unit
+        }
+        // Tier 2: exact tableName
+        val t2 = tableDefs.filter { def -> ref.tableName == def.tableName }
+        // Tier 3: boundary-aware bidirectional prefix — "KFZW (16-bit load)" ↔ "KFZW"
+        // match, but "KFZW" never matches "KFZWOP" or "KFZW2".
+        // '_' counts as an identifier character in Bosch map names (KFZW_UM ≠ KFZW).
+        fun boundaryPrefix(longer: String, shorter: String): Boolean =
+            longer.startsWith(shorter, ignoreCase = true) &&
+                (longer.length == shorter.length ||
+                    (!longer[shorter.length].isLetterOrDigit() && longer[shorter.length] != '_'))
+        val t3 = tableDefs.filter { def ->
+            boundaryPrefix(def.tableName, ref.tableName) || boundaryPrefix(ref.tableName, def.tableName)
+        }
+        // Tier 4: description prefix token — XDF descriptions start with Bosch
+        // identifiers (e.g., "KFLDRL ldtvr_w(%) vs ...")
+        val refDescPrefix = ref.tableDescription.split(" ").firstOrNull()?.trim() ?: ""
+        val t4 = if (refDescPrefix.length >= 3) {
+            tableDefs.filter { def ->
+                val defDescPrefix = def.tableDescription.split(" ").firstOrNull()?.trim() ?: ""
+                refDescPrefix.equals(defDescPrefix, ignoreCase = true) &&
+                    (ref.unit.isEmpty() || def.zAxis.unit.isEmpty() || ref.unit.equals(def.zAxis.unit, ignoreCase = true))
+            }
+        } else emptyList()
+        // Tier 5: legacy loose bidirectional startsWith — keeps every profile that
+        // resolved before this resolver existed resolving.
+        val t5 = tableDefs.filter { def ->
+            def.tableName.startsWith(ref.tableName, ignoreCase = true) ||
+                ref.tableName.startsWith(def.tableName, ignoreCase = true)
+        }
+        // The variant choice at read time only moves between same-titled tables, so a
+        // reference never falls through to a loose-tier map with another name
+        // (KFZWOP, KFZW_UM, ...) when its own table does not fit the BIN.
+        return (t1 + t2 + t3 + t4 + t5).firstOrNull()
+    }
+
     fun applyProfile(profile: ConfigurationProfile) {
-        // Apply map definitions — try exact 3-way match first, then fuzzy fallbacks.
+        // Apply map definitions — tiered matching; the slot shows the variant live in
+        // whichever BIN is parsed (MapPreference.getSelectedMap).
         // Fuzzy fallback enables profiles to work across XDF variants that use slightly different
         // descriptions or units for the same map (e.g. MBox vs ABox XDFs, vlmspec vs Normal).
         val tableDefs = XdfParser.tableDefinitions.value
         for ((key, ref) in profile.mapDefinitions) {
             val pref = mapPreferencesByKey[key] ?: continue
-            // 1. Exact match: tableName + tableDescription + unit (original behaviour)
-            val exact = tableDefs.firstOrNull { def ->
-                ref.tableName == def.tableName &&
-                    ref.tableDescription == def.tableDescription &&
-                    ref.unit == def.zAxis.unit
-            }
-            // 2. Fuzzy: tableName-only (case-insensitive prefix match)
-            val fuzzyName = if (exact == null) {
-                tableDefs.firstOrNull { def ->
-                    def.tableName.startsWith(ref.tableName, ignoreCase = true) ||
-                        ref.tableName.startsWith(def.tableName, ignoreCase = true)
-                }
-            } else null
-            // 3. Description prefix: XDF descriptions start with Bosch identifiers
-            //    (e.g., "KFLDRL ldtvr_w(%) vs ..."), match the description prefix token
-            val fuzzyDesc = if (exact == null && fuzzyName == null) {
-                val refDescPrefix = ref.tableDescription.split(" ").firstOrNull()?.trim() ?: ""
-                if (refDescPrefix.length >= 3) {
-                    tableDefs.firstOrNull { def ->
-                        val defDescPrefix = def.tableDescription.split(" ").firstOrNull()?.trim() ?: ""
-                        refDescPrefix.equals(defDescPrefix, ignoreCase = true) &&
-                            (ref.unit.isEmpty() || def.zAxis.unit.isEmpty() || ref.unit.equals(def.zAxis.unit, ignoreCase = true))
-                    }
-                } else null
-            } else null
-            pref.setSelectedMap(exact ?: fuzzyName ?: fuzzyDesc)
+            pref.setSelectedMap(resolveMapRef(ref, tableDefs))
         }
 
         // Apply primary fueling
@@ -298,19 +325,8 @@ object ProfileManager {
         if (switchRefs != null) {
             KfzwSwitchMapPreferences.clear()
             for (ref in switchRefs) {
-                // Same fuzzy matching logic as single maps
-                val exact = tableDefs.firstOrNull { def ->
-                    ref.tableName == def.tableName &&
-                        ref.tableDescription == def.tableDescription &&
-                        ref.unit == def.zAxis.unit
-                }
-                val fuzzyName = if (exact == null) {
-                    tableDefs.firstOrNull { def ->
-                        def.tableName.startsWith(ref.tableName, ignoreCase = true) ||
-                            ref.tableName.startsWith(def.tableName, ignoreCase = true)
-                    }
-                } else null
-                val matched = exact ?: fuzzyName
+                // Same tiered matching logic as single maps
+                val matched = resolveMapRef(ref, tableDefs)
                 if (matched != null) {
                     KfzwSwitchMapPreferences.addMap(matched)
                 }

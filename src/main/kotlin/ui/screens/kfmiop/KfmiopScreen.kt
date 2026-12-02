@@ -37,6 +37,7 @@ import ui.components.ParameterField
 import data.writer.SharedAxisBatch
 import ui.components.BinWriteStatus
 import ui.components.SharedAxisConfirmationText
+import ui.components.confirmResamplesListedMaps
 import ui.components.sharedAxisSiblingPairs
 import ui.components.BoundedWriteStatusLine
 import ui.components.binWriteStatusOf
@@ -74,7 +75,11 @@ private fun findMap(
 ): Pair<TableDefinition, Map3d>? {
     val selected = pref.getSelectedMap()
     return if (selected != null) {
-        mapList.find { it.first.tableName == selected.first.tableName }
+        mapList.find {
+            it.first.tableName == selected.first.tableName &&
+                it.first.tableDescription == selected.first.tableDescription &&
+                it.first.zAxis.unit == selected.first.zAxis.unit
+        }
     } else null
 }
 
@@ -278,13 +283,22 @@ fun KfmiopScreen() {
                 SharedAxisQuery.affectedTables(tableDefinitions, tableDef, writeMap, kfmiopPair?.second)
             } else emptyList()
         }
+        // The batch Yes submits; the dialog's wording is derived from it.
+        val confirmBatch: (() -> List<Pair<TableDefinition, Map3d>>)? =
+            if (writeMap != null && tableDef != null) {
+                { SharedAxisBatch.build(tableDef to writeMap, sharedAxisSiblingPairs(sharedAxisImpacts)) }
+            } else null
+        val listedMapsResampled = remember(sharedAxisImpacts, writeMap, tableDef) {
+            confirmResamplesListedMaps(sharedAxisImpacts, confirmBatch)
+        }
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
             title = { Text(writeDialogTitle) },
             text = {
                 SharedAxisConfirmationText(
                     baseText = writeDialogText,
-                    impacts = sharedAxisImpacts
+                    impacts = sharedAxisImpacts,
+                    listedMapsResampled = listedMapsResampled
                 )
             },
             confirmButton = {
@@ -292,12 +306,9 @@ fun KfmiopScreen() {
                     modifier = Modifier.testTag("write-confirm-yes"),
                     onClick = {
                         showWriteConfirmation = false
-                        if (writeMap != null && tableDef != null && torqueRefusal == null) {
+                        if (confirmBatch != null && torqueRefusal == null) {
                             writeStatus = binWriteStatusOf {
-                                BinWriter.writeBatch(
-                                    BinFilePreferences.file.value,
-                                    SharedAxisBatch.build(tableDef to writeMap, sharedAxisSiblingPairs(sharedAxisImpacts))
-                                )
+                                BinWriter.writeBatch(BinFilePreferences.file.value, confirmBatch())
                             }
                         }
                     }
