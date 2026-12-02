@@ -12,6 +12,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.Tag
 import ui.screens.mlhfm.MlhfmScreen
+import replay.ReplayTestBase
+import ui.screens.me7.replay.Me7ReplayWorkspace.Companion.STOCK_XDF
+import ui.screens.me7.replay.Me7ReplayWorkspace.Companion.STOCK_BIN
 
 /**
  * Reproduction (MBox MLHFM, found with the KFZW variant fix): the 551M 2019 XDF
@@ -29,14 +32,19 @@ import ui.screens.mlhfm.MlhfmScreen
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
-class Me7MboxMlhfmReplayTest : Me7ReplayTestBase() {
+class Me7MboxMlhfmReplayTest : ReplayTestBase() {
+
+    private val workspace = Me7ReplayWorkspace()
+
+    @kotlin.test.AfterTest
+    fun closeWorkspace() = workspace.close()
 
     @Test
     fun `2019 XDF + stock BIN - MBox MLHFM screen shows the kg-h table`() {
-        loadWorkspace(STOCK_XDF, STOCK_BIN)
+        workspace.load(STOCK_XDF, STOCK_BIN)
         // Independent of the fix: some MLHFM is parsed either way.
-        awaitMapList(what = "2019 XDF parse with an MLHFM") { maps -> maps.any { it.first.tableName == "MLHFM" } }
-        applyMBoxProfile()
+        workspace.awaitMapList(what = "2019 XDF parse with an MLHFM") { maps -> maps.any { it.first.tableName == "MLHFM" } }
+        workspace.applyMBoxProfile()
 
         runComposeUiTest {
             setContent { MlhfmScreen() }

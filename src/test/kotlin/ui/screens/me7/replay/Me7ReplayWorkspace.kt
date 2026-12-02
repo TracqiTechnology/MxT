@@ -9,31 +9,25 @@ import data.profile.ProfileManager
 import domain.math.map.Map3d
 import kotlinx.serialization.json.Json
 import java.io.File
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
 import kotlin.test.assertTrue
 import kotlin.test.fail
-import org.junit.jupiter.api.Tag
 import replay.ReplayFixtures
 import replay.ReplayHarness
 import replay.ReplaySession
 import support.GlobalTestStateSnapshot
 
 /**
- * Base for real-wiring screen replay tests: the XDF and BIN are loaded exactly the way
- * the app loads them — XdfParser/BinParser collectors running, files set through
- * XdfFilePreferences/BinFilePreferences, background re-parse after every BinWriter
- * write. No setMapListForTesting / setTableDefinitionsForTesting.
+ * ME7 551M (and 404E) fixture and profile helpers for real-wiring tests that extend
+ * [replay.ReplayTestBase]. Not a base class: ReplayTestBase owns the wiring lifecycle
+ * (parser collectors started before and stopped after every test); a test loads a
+ * workspace here and calls [close] from its own @AfterTest.
  *
- * The wiring is #125's: [ReplayHarness] starts the collectors once per JVM and never
- * stops them, and [ReplayHarness.open] loads a private copy of the files and waits
- * until the app's map list equals a decode of that copy. These tests share the
- * replayTest JVM with the bug zoo, so they must never stop the collectors
- * (BinParser.stopCollectorsForTesting cancels the harness's too, and every later
- * zoo session then waits forever for a re-parse).
+ * The XDF and BIN are loaded the way the app loads them: [ReplayHarness.open] sets
+ * XdfFilePreferences/BinFilePreferences to private copies and waits until the app's
+ * map list equals a decode of the copy. No setMapListForTesting /
+ * setTableDefinitionsForTesting.
  */
-@Tag("replay")
-abstract class Me7ReplayTestBase {
+class Me7ReplayWorkspace(private val platform: EcuPlatform = EcuPlatform.ME7) {
 
     companion object {
         const val STOCK_XDF = "example/me7/xdf/8D0907551M-20190711.xdf"
@@ -41,39 +35,28 @@ abstract class Me7ReplayTestBase {
         const val STOCK_BIN = "example/me7/bin/8D0907551M-0002.bin"
         const val BIN_16BIT = "example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin"
 
-        val profileJson = Json { ignoreUnknownKeys = true }
+        private val profileJson = Json { ignoreUnknownKeys = true }
     }
 
-    private lateinit var state: GlobalTestStateSnapshot
+    private var state: GlobalTestStateSnapshot? = null
     private var session: ReplaySession? = null
 
     /** The BIN the app has open: the harness's private copy (originals are never written). */
-    protected val tempBin: File
+    val tempBin: File
         get() = session?.binFile ?: fail("no workspace loaded")
 
-    /** The ECU platform the app is switched to before the workspace loads. */
-    protected open val platform: EcuPlatform = EcuPlatform.ME7
-
-    @BeforeTest
-    open fun setUp() {
-        ReplayHarness.ensureStarted()
-        state = GlobalTestStateSnapshot.capture()
-        EcuPlatformPreference.platform = platform
-    }
-
-    @AfterTest
-    open fun tearDown() {
-        session?.close()
-        session = null
-        state.restore()
-    }
-
     /** Loads [xdfRel] + a private copy of [binRel] through the app's preferences. */
-    protected fun loadWorkspace(xdfRel: String, binRel: String) =
-        loadWorkspace(ReplayFixtures.file(xdfRel), ReplayFixtures.file(binRel))
+    fun load(xdfRel: String, binRel: String) =
+        load(ReplayFixtures.file(xdfRel), ReplayFixtures.file(binRel))
 
-    /** Loads [xdf] + a private copy of [bin] (already-resolved fixture files). */
-    protected fun loadWorkspace(xdf: File, bin: File) {
+    /**
+     * Loads [xdf] + a private copy of [bin] (already-resolved fixture files) with the
+     * app switched to this workspace's platform. The first load snapshots the global
+     * state the screens touch; [close] restores it.
+     */
+    fun load(xdf: File, bin: File) {
+        if (state == null) state = GlobalTestStateSnapshot.capture()
+        EcuPlatformPreference.platform = platform
         session?.close()
         val opened = ReplayHarness.open(xdf.absoluteFile, bin.absoluteFile)
         session = opened
@@ -85,14 +68,21 @@ abstract class Me7ReplayTestBase {
      * them, so a later XDF change re-runs BinParser's collector on a missing BIN file,
      * which parses nothing.
      */
-    protected fun closeWorkspace() {
+    fun closeFiles() {
         session?.close()
         session = null
     }
 
-    protected fun applyMBoxProfile() = applyBundledProfile("/profiles/MBox.mxtprofile.json")
+    /** Deletes the private copies and restores the global state the first [load] captured. */
+    fun close() {
+        closeFiles()
+        state?.restore()
+        state = null
+    }
 
-    protected fun applyBundledProfile(resource: String) {
+    fun applyMBoxProfile() = applyBundledProfile("/profiles/MBox.mxtprofile.json")
+
+    fun applyBundledProfile(resource: String) {
         val stream = ProfileManager::class.java.getResourceAsStream(resource)
             ?: fail("bundled profile resource missing: $resource")
         val profile = profileJson.decodeFromString(
@@ -102,7 +92,7 @@ abstract class Me7ReplayTestBase {
     }
 
     /** Polls the production mapList until [predicate] holds (background parse). */
-    protected fun awaitMapList(
+    fun awaitMapList(
         timeoutMs: Long = 60_000,
         what: String = "mapList condition",
         predicate: (List<Pair<TableDefinition, Map3d>>) -> Boolean

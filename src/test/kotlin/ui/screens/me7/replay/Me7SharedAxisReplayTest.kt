@@ -27,6 +27,9 @@ import ui.screens.kfmiop.KfmiopScreen
 import ui.screens.kfzwop.KfzwopScreen
 import org.junit.jupiter.api.Tag
 import support.nodeText
+import replay.ReplayTestBase
+import ui.screens.me7.replay.Me7ReplayWorkspace.Companion.STOCK_XDF
+import ui.screens.me7.replay.Me7ReplayWorkspace.Companion.STOCK_BIN
 
 /**
  * Reproduction (bug: KFZWOP/KFZWOP2 never resampled when KFMIOP's shared load axis
@@ -42,7 +45,9 @@ import support.nodeText
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
-class Me7SharedAxisReplayTest : Me7ReplayTestBase() {
+class Me7SharedAxisReplayTest : ReplayTestBase() {
+
+    private val workspace = Me7ReplayWorkspace()
 
     companion object {
         private const val LOAD_AXIS_ADDR = 0x162E8
@@ -82,19 +87,21 @@ class Me7SharedAxisReplayTest : Me7ReplayTestBase() {
 
     private lateinit var stock: ByteArray
 
+    @kotlin.test.AfterTest
+    fun closeWorkspace() = workspace.close()
+
     @kotlin.test.BeforeTest
-    override fun setUp() {
-        super.setUp()
-        loadWorkspace(STOCK_XDF, STOCK_BIN)
+    fun openWorkspace() {
+        workspace.load(STOCK_XDF, STOCK_BIN)
         stock = replay.ReplayFixtures.file(STOCK_BIN).readBytes()
         // Await the production parse of this XDF+BIN (deliberately independent of the
         // mergeDefinitions fix, so the red/green proof fails at the byte assertions).
-        awaitMapList(what = "stock 551M parse") { maps ->
+        workspace.awaitMapList(what = "stock 551M parse") { maps ->
             maps.firstOrNull { it.first.tableName == "KFMIOP" }?.second
                 ?.xAxis?.firstOrNull()?.let { abs(it - 9.750208) < 1e-6 } == true &&
                 maps.any { it.first.tableName == "KFZWOP2" }
         }
-        applyMBoxProfile()
+        workspace.applyMBoxProfile()
     }
 
     private fun u16(bytes: ByteArray, addr: Int): Int =
@@ -184,7 +191,7 @@ class Me7SharedAxisReplayTest : Me7ReplayTestBase() {
     }
 
     private fun awaitReparsedNewAxis() {
-        awaitMapList(what = "re-parse with the new load axis") { maps ->
+        workspace.awaitMapList(what = "re-parse with the new load axis") { maps ->
             maps.firstOrNull { it.first.tableName == "KFZWOP" }?.second?.xAxis
                 ?.lastOrNull()?.let { abs(it - 9650 * LOAD_SCALE) < 1e-6 } == true
         }
@@ -195,7 +202,7 @@ class Me7SharedAxisReplayTest : Me7ReplayTestBase() {
         driveKfmiopScreen(write = true, verifyDisplayedAxis = true)
 
         awaitReparsedNewAxis()
-        val after = tempBin.readBytes()
+        val after = workspace.tempBin.readBytes()
         assertSharedRegionsHoldExpectedBytes(after)
         assertFalse(
             stock.copyOfRange(KFMIOP_Z, KFMIOP_Z + 352).contentEquals(after.copyOfRange(KFMIOP_Z, KFMIOP_Z + 352)),
@@ -215,7 +222,7 @@ class Me7SharedAxisReplayTest : Me7ReplayTestBase() {
             onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
         }
-        val afterIdentity = tempBin.readBytes()
+        val afterIdentity = workspace.tempBin.readBytes()
         assertContentEquals(after, afterIdentity, "KFZWOP rewrite after the re-parse must be an identity write")
 
         // And the screen still shows the same values after the app re-parses again.
@@ -265,13 +272,13 @@ class Me7SharedAxisReplayTest : Me7ReplayTestBase() {
                 .assertTextEquals("Write KFMIOP first: KFZWOP and KFZWOP2 share its axis")
         }
         // Nothing was written.
-        assertContentEquals(stock, tempBin.readBytes(), "refused order must leave the BIN untouched")
+        assertContentEquals(stock, workspace.tempBin.readBytes(), "refused order must leave the BIN untouched")
 
         // 3. The accepted order still works afterwards and gives the forward bytes —
         //    KFMIOP z is computed from the ORIGINAL BIN by construction.
         driveKfmiopScreen(write = true)
         awaitReparsedNewAxis()
-        val after = tempBin.readBytes()
+        val after = workspace.tempBin.readBytes()
         assertSharedRegionsHoldExpectedBytes(after)
         assertOnlyExpectedRegionsChanged(after)
     }
@@ -293,7 +300,7 @@ class Me7SharedAxisReplayTest : Me7ReplayTestBase() {
     fun `after KFMIOP is written a KFZWOP load-axis edit is not refused and resamples its sharers`() {
         driveKfmiopScreen(write = true)
         awaitReparsedNewAxis()
-        val forward = tempBin.readBytes()
+        val forward = workspace.tempBin.readBytes()
         val forwardAxis = DoubleArray(11) { i -> u16(forward, LOAD_AXIS_ADDR + 2 * i) * LOAD_SCALE }
         val editedAxis = forwardAxis.copyOf().also { it[10] = 220.0 }
 
@@ -317,7 +324,7 @@ class Me7SharedAxisReplayTest : Me7ReplayTestBase() {
             onNodeWithTag("kfzwop-order-refusal").assertDoesNotExist()
         }
 
-        val after = tempBin.readBytes()
+        val after = workspace.tempBin.readBytes()
         for (i in 0 until 10) {
             assertEquals(u16(forward, LOAD_AXIS_ADDR + 2 * i), u16(after, LOAD_AXIS_ADDR + 2 * i), "load axis[$i]")
         }

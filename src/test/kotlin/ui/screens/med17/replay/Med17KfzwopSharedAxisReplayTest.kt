@@ -31,9 +31,10 @@ import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.SharedAxisResampleOracle
 import ui.screens.kfzwop.KfzwopScreen
-import ui.screens.me7.replay.Me7ReplayTestBase
+import ui.screens.me7.replay.Me7ReplayWorkspace
 import org.junit.jupiter.api.Tag
 import support.nodeText
+import replay.ReplayTestBase
 
 /**
  * MED17 404E counterpart of the ME7 shared-axis reproduction. The 404E XDF stores
@@ -51,9 +52,9 @@ import support.nodeText
 @OptIn(ExperimentalTestApi::class)
 @RequiresPrivateTestData
 @Tag("replay")
-class Med17KfzwopSharedAxisReplayTest : Me7ReplayTestBase() {
+class Med17KfzwopSharedAxisReplayTest : ReplayTestBase() {
 
-    override val platform = EcuPlatform.MED17
+    private val workspace = Me7ReplayWorkspace(EcuPlatform.MED17)
 
     companion object {
         private const val XDF_404E = "example/med17/404E/404E_normal.xdf"
@@ -86,19 +87,21 @@ class Med17KfzwopSharedAxisReplayTest : Me7ReplayTestBase() {
     private lateinit var stock: ByteArray
     private lateinit var stockParsed: Map<TableDefinition, Map3d>
 
+    @kotlin.test.AfterTest
+    fun closeWorkspace() = workspace.close()
+
     @kotlin.test.BeforeTest
-    override fun setUp() {
-        super.setUp()
+    fun openWorkspace() {
         val xdf = PrivateTestData.file(XDF_404E)
         val bin = PrivateTestData.file(BIN_404E)
-        loadWorkspace(xdf, bin)
+        workspace.load(xdf, bin)
         stock = bin.readBytes()
-        awaitMapList(what = "404E stock parse") { maps ->
+        workspace.awaitMapList(what = "404E stock parse") { maps ->
             maps.firstOrNull { it.first.tableName == KFZWOP_NAME }?.second?.xAxis
                 ?.lastOrNull()?.let { abs(it - 9387 * LOAD_SCALE) < 1e-9 } == true
         }
         stockParsed = BinParser.mapList.value.toMap()
-        applyBundledProfile(PROFILE)
+        workspace.applyBundledProfile(PROFILE)
     }
 
     private fun u16(bytes: ByteArray, addr: Int): Int =
@@ -161,11 +164,11 @@ class Med17KfzwopSharedAxisReplayTest : Me7ReplayTestBase() {
             waitForIdle()
         }
 
-        awaitMapList(what = "re-parse with the new 404E load axis") { maps ->
+        workspace.awaitMapList(what = "re-parse with the new 404E load axis") { maps ->
             maps.firstOrNull { it.first.tableName == KFZWOP_NAME }?.second?.xAxis
                 ?.lastOrNull()?.let { abs(it - NEW_LAST) < 1e-9 } == true
         }
-        val after = tempBin.readBytes()
+        val after = workspace.tempBin.readBytes()
 
         // Shared load axis: only the last breakpoint moved; rpm axis untouched.
         for (i in 0 until LOAD_COUNT - 1) assertEquals(u16(stock, LOAD_AXIS + 2 * i), u16(after, LOAD_AXIS + 2 * i), "load axis[$i]")
