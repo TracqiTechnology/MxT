@@ -31,7 +31,7 @@ object SignatureScanner {
                     val address = SignatureBuilder.decodeAddress(addressBytes, platform)
 
                     // Validate: address must be in platform's RAM range
-                    if (address in platform.ramRangeStart..platform.ramRangeEnd) {
+                    if (SignatureBuilder.isRamAddress(address, platform)) {
                         candidateVotes[address] = (candidateVotes[address] ?: 0) + 1
                         totalMatches++
                     }

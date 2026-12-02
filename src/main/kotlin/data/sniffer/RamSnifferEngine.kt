@@ -34,55 +34,82 @@ class RamSnifferEngine {
         platform: EcuPlatform
     ): SignatureDatabase = withContext(Dispatchers.IO) {
         _state.value = _state.value.copy(phase = SnifferPhase.BUILDING, progress = 0f)
+        try {
+            val damos = DamosParser.parse(damosFile)
+            _state.value = _state.value.copy(progress = 0.2f, statusMessage = "Parsed ${damos.umpRecords.size} UMP + ${damos.srcRecords.size} SRC records from DAMOS")
 
-        val damos = DamosParser.parse(damosFile)
-        _state.value = _state.value.copy(progress = 0.2f, statusMessage = "Parsed ${damos.umpRecords.size} UMP + ${damos.srcRecords.size} SRC records from DAMOS")
+            val (baseAddress, hexData) = loadReferenceImage(hexFile, platform)
+            _state.value = _state.value.copy(progress = 0.4f, statusMessage = "Loaded ${hexData.size / 1024}KB reference image at base 0x${baseAddress.toString(16)}")
 
-        val (baseAddress, hexData) = IntelHexParser.parseWithBaseAddress(hexFile)
-        _state.value = _state.value.copy(progress = 0.4f, statusMessage = "Loaded ${hexData.size / 1024}KB HEX image at base 0x${baseAddress.toString(16)}")
+            // Build variables from both UMP and SRC records (SRC has the well-known signals)
+            val variableMap = mutableMapOf<String, RamVariable>()
+            for (ump in damos.umpRecords.values) {
+                val reg = damos.regRecords[ump.regId]
+                variableMap[ump.name] = RamVariable(
+                    name = ump.name,
+                    address = ump.address,
+                    size = ump.sizeBytes,
+                    unit = reg?.unit ?: "",
+                    factor = if (reg != null && reg.divisor != 0.0) reg.factor / reg.divisor else 1.0,
+                    offset = reg?.offset ?: 0.0,
+                    signed = ump.isSigned,
+                    description = ump.description
+                )
+            }
+            for (src in damos.srcRecords.values) {
+                val reg = damos.regRecords[src.typeId]
+                variableMap[src.name] = RamVariable(
+                    name = src.name,
+                    address = src.address,
+                    size = src.byteWidth,
+                    unit = reg?.unit ?: "",
+                    factor = if (reg != null && reg.divisor != 0.0) reg.factor / reg.divisor else 1.0,
+                    offset = reg?.offset ?: 0.0,
+                    signed = src.signed < 0,
+                    description = src.description
+                )
+            }
+            val variables = variableMap.values.toList()
 
-        // Build variables from both UMP and SRC records (SRC has the well-known signals)
-        val variableMap = mutableMapOf<String, RamVariable>()
-        for (ump in damos.umpRecords.values) {
-            val reg = damos.regRecords[ump.regId]
-            variableMap[ump.name] = RamVariable(
-                name = ump.name,
-                address = ump.address,
-                size = ump.sizeBytes,
-                unit = reg?.unit ?: "",
-                factor = if (reg != null && reg.divisor != 0.0) reg.factor / reg.divisor else 1.0,
-                offset = reg?.offset ?: 0.0,
-                signed = ump.isSigned,
-                description = ump.description
+            _state.value = _state.value.copy(progress = 0.5f, statusMessage = "Building signatures for ${variables.size} variables...")
+
+            val database = SignatureBuilder.build(hexData, baseAddress, variables, platform, damos.programNumber)
+
+            _state.value = _state.value.copy(
+                phase = SnifferPhase.READY,
+                progress = 1f,
+                statusMessage = "Built ${database.signatures.size} signature sets from ${variables.size} variables",
+                database = database
             )
+
+            database
+        } catch (e: Exception) {
+            failBuild()
+            throw e
         }
-        for (src in damos.srcRecords.values) {
-            val reg = damos.regRecords[src.typeId]
-            variableMap[src.name] = RamVariable(
-                name = src.name,
-                address = src.address,
-                size = src.byteWidth,
-                unit = reg?.unit ?: "",
-                factor = if (reg != null && reg.divisor != 0.0) reg.factor / reg.divisor else 1.0,
-                offset = reg?.offset ?: 0.0,
-                signed = src.signed < 0 || src.signed == 1,
-                description = src.description
-            )
+    }
+
+    /**
+     * The reference image and the address its first byte sits at. An Intel HEX file carries its
+     * own base address; a raw BIN has none, so it is placed at the platform's first code range
+     * (as [buildFromEcu] does). A reference that yields no bytes is an error, never an empty
+     * signature set.
+     */
+    internal fun loadReferenceImage(file: File, platform: EcuPlatform): Pair<Long, ByteArray> {
+        val bytes = file.readBytes()
+        val image = if (looksLikeIntelHex(bytes)) {
+            IntelHexParser.parseWithBaseAddress(file)
+        } else {
+            Pair(platform.codeRanges.firstOrNull()?.first ?: 0L, bytes)
         }
-        val variables = variableMap.values.toList()
+        check(image.second.isNotEmpty()) { "Reference ${file.name} contains no image data" }
+        return image
+    }
 
-        _state.value = _state.value.copy(progress = 0.5f, statusMessage = "Building signatures for ${variables.size} variables...")
-
-        val database = SignatureBuilder.build(hexData, baseAddress, variables, platform, damos.programNumber)
-
-        _state.value = _state.value.copy(
-            phase = SnifferPhase.READY,
-            progress = 1f,
-            statusMessage = "Built ${database.signatures.size} signature sets from ${variables.size} variables",
-            database = database
-        )
-
-        database
+    /** Intel HEX is text whose first non-blank character is the record mark ':' followed by hex digits. */
+    private fun looksLikeIntelHex(bytes: ByteArray): Boolean {
+        val head = bytes.take(64).toByteArray().toString(Charsets.ISO_8859_1).trimStart()
+        return Regex("^:[0-9A-Fa-f]{10}").containsMatchIn(head)
     }
 
     /**
@@ -94,42 +121,51 @@ class RamSnifferEngine {
         platform: EcuPlatform
     ): SignatureDatabase = withContext(Dispatchers.IO) {
         _state.value = _state.value.copy(phase = SnifferPhase.BUILDING, progress = 0f)
+        try {
+            val ecu = EcuFileParser.parse(ecuFile)
+            _state.value = _state.value.copy(progress = 0.2f, statusMessage = "Parsed ${ecu.entries.size} entries from .ecu file")
 
-        val ecu = EcuFileParser.parse(ecuFile)
-        _state.value = _state.value.copy(progress = 0.2f, statusMessage = "Parsed ${ecu.entries.size} entries from .ecu file")
+            val binData = binFile.readBytes()
+            _state.value = _state.value.copy(progress = 0.4f, statusMessage = "Loaded ${binData.size / 1024}KB BIN image")
 
-        val binData = binFile.readBytes()
-        _state.value = _state.value.copy(progress = 0.4f, statusMessage = "Loaded ${binData.size / 1024}KB BIN image")
+            val baseAddress = platform.codeRanges.firstOrNull()?.first ?: 0L
 
-        val baseAddress = platform.codeRanges.firstOrNull()?.first ?: 0L
+            val variables = ecu.entries.values.map { entry ->
+                RamVariable(
+                    name = entry.name,
+                    alias = entry.alias,
+                    address = entry.address,
+                    size = entry.size,
+                    unit = entry.unit,
+                    factor = entry.factor,
+                    offset = entry.offset,
+                    signed = entry.signed == 1,
+                    inverse = entry.inverse == 1,
+                    description = entry.comment
+                )
+            }
 
-        val variables = ecu.entries.values.map { entry ->
-            RamVariable(
-                name = entry.name,
-                alias = entry.alias,
-                address = entry.address,
-                size = entry.size,
-                unit = entry.unit,
-                factor = entry.factor,
-                offset = entry.offset,
-                signed = entry.signed == 1,
-                inverse = entry.inverse == 1,
-                description = entry.comment
+            _state.value = _state.value.copy(progress = 0.5f, statusMessage = "Building signatures for ${variables.size} variables...")
+
+            val database = SignatureBuilder.build(binData, baseAddress, variables, platform, ecu.swNumber)
+
+            _state.value = _state.value.copy(
+                phase = SnifferPhase.READY,
+                progress = 1f,
+                statusMessage = "Built ${database.signatures.size} signature sets from ${variables.size} variables",
+                database = database
             )
+
+            database
+        } catch (e: Exception) {
+            failBuild()
+            throw e
         }
+    }
 
-        _state.value = _state.value.copy(progress = 0.5f, statusMessage = "Building signatures for ${variables.size} variables...")
-
-        val database = SignatureBuilder.build(binData, baseAddress, variables, platform, ecu.swNumber)
-
-        _state.value = _state.value.copy(
-            phase = SnifferPhase.READY,
-            progress = 1f,
-            statusMessage = "Built ${database.signatures.size} signature sets from ${variables.size} variables",
-            database = database
-        )
-
-        database
+    /** A refused or failed build leaves the engine where it was before: the user can pick other files and build again. */
+    private fun failBuild() {
+        _state.value = _state.value.copy(phase = SnifferPhase.IDLE, progress = 0f)
     }
 
     /**

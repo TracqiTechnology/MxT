@@ -21,7 +21,7 @@ object A2lParser {
 
     // COMPU_METHOD block: /begin COMPU_METHOD name "desc" ... /end COMPU_METHOD
     private val COMPU_METHOD_PATTERN = Regex(
-        """/begin COMPU_METHOD\s+(\S+)\s+"([^"]*)".*?/end COMPU_METHOD""",
+        """/begin COMPU_METHOD\s+(\S+)\s+"((?:[^"]|"")*+)".*?/end COMPU_METHOD""",
         RegexOption.DOT_MATCHES_ALL
     )
 
@@ -35,7 +35,7 @@ object A2lParser {
 
     // MEASUREMENT block
     private val MEASUREMENT_PATTERN = Regex(
-        """/begin MEASUREMENT\s+(\S+)\s+"([^"]*)"\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+([\d.eE+\-]+)\s+([\d.eE+\-]+)(.*?)/end MEASUREMENT""",
+        """/begin MEASUREMENT\s+(\S+)\s+"((?:[^"]|"")*+)"\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+([\d.eE+\-]+)\s+([\d.eE+\-]+)(.*?)/end MEASUREMENT""",
         RegexOption.DOT_MATCHES_ALL
     )
 
@@ -45,7 +45,7 @@ object A2lParser {
     // ── CHARACTERISTIC parsing ───────────────────────────────────────────────
     // /begin CHARACTERISTIC name "desc" type address recordLayout maxDiff compuMethod lo hi ... /end CHARACTERISTIC
     private val CHARACTERISTIC_PATTERN = Regex(
-        """/begin CHARACTERISTIC\s+(\S+)\s+"([^"]*)"\s+(\S+)\s+(0x[0-9A-Fa-f]+|\d+)\s+(\S+)\s+([\d.eE+\-]+)\s+(\S+)\s+([\d.eE+\-]+)\s+([\d.eE+\-]+)(.*?)/end CHARACTERISTIC""",
+        """/begin CHARACTERISTIC\s+(\S+)\s+"((?:[^"]|"")*+)"\s+(\S+)\s+(0x[0-9A-Fa-f]+|\d+)\s+(\S+)\s+([\d.eE+\-]+)\s+(\S+)\s+([\d.eE+\-]+)\s+([\d.eE+\-]+)(.*?)/end CHARACTERISTIC""",
         RegexOption.DOT_MATCHES_ALL
     )
     // /begin AXIS_DESCR axisType input compuMethod count lo hi ... /end AXIS_DESCR
@@ -58,7 +58,7 @@ object A2lParser {
     // ── AXIS_PTS parsing ─────────────────────────────────────────────────────
     // /begin AXIS_PTS name "desc" address inputQty recordLayout maxDiff compuMethod count lo hi ... /end AXIS_PTS
     private val AXIS_PTS_BLOCK_PATTERN = Regex(
-        """/begin AXIS_PTS\s+(\S+)\s+"([^"]*)"\s+(0x[0-9A-Fa-f]+|\d+)\s+(\S+)\s+(\S+)\s+([\d.eE+\-]+)\s+(\S+)\s+(\d+)\s+([\d.eE+\-]+)\s+([\d.eE+\-]+)(.*?)/end AXIS_PTS""",
+        """/begin AXIS_PTS\s+(\S+)\s+"((?:[^"]|"")*+)"\s+(0x[0-9A-Fa-f]+|\d+)\s+(\S+)\s+(\S+)\s+([\d.eE+\-]+)\s+(\S+)\s+(\d+)\s+([\d.eE+\-]+)\s+([\d.eE+\-]+)(.*?)/end AXIS_PTS""",
         RegexOption.DOT_MATCHES_ALL
     )
 
@@ -68,8 +68,8 @@ object A2lParser {
         RegexOption.DOT_MATCHES_ALL
     )
     private val FNC_VALUES_ENTRY  = Regex("""FNC_VALUES\s+(\d+)\s+(\S+)\s+(\S+)""")
-    private val AXIS_PTS_X_ENTRY  = Regex("""AXIS_PTS_X\s+(\d+)\s+(\S+)""")
-    private val AXIS_PTS_Y_ENTRY  = Regex("""AXIS_PTS_Y\s+(\d+)\s+(\S+)""")
+    private val AXIS_PTS_X_ENTRY  = Regex("""(?<![A-Z_])AXIS_PTS_X\s+(\d+)\s+(\S+)""")
+    private val AXIS_PTS_Y_ENTRY  = Regex("""(?<![A-Z_])AXIS_PTS_Y\s+(\d+)\s+(\S+)""")
     private val NO_AXIS_PTS_X_ENTRY = Regex("""NO_AXIS_PTS_X\s+(\d+)\s+(\S+)""")
     private val NO_AXIS_PTS_Y_ENTRY = Regex("""NO_AXIS_PTS_Y\s+(\d+)\s+(\S+)""")
 
@@ -217,7 +217,7 @@ object A2lParser {
 
         for (m in COMPU_METHOD_PATTERN.findAll(content)) {
             val name = m.groupValues[1]
-            val desc = m.groupValues[2]
+            val desc = m.groupValues[2].replace("\"\"", "\"")
             val block = m.value
 
             // Unit is the 3rd quoted string (index 2); format is 2nd (index 1)
@@ -257,7 +257,7 @@ object A2lParser {
 
         for (m in MEASUREMENT_PATTERN.findAll(content)) {
             val name = m.groupValues[1]
-            val desc = m.groupValues[2]
+            val desc = m.groupValues[2].replace("\"\"", "\"")
             val dtype = m.groupValues[3]
             val cmName = m.groupValues[4]
             val resolution = m.groupValues[5].toDoubleOrNull() ?: 0.0
@@ -418,7 +418,7 @@ object A2lParser {
         val result = mutableMapOf<String, A2lAxisPts>()
         for (m in AXIS_PTS_BLOCK_PATTERN.findAll(content)) {
             val name        = m.groupValues[1]
-            val desc        = m.groupValues[2]
+            val desc        = m.groupValues[2].replace("\"\"", "\"")
             val addrStr     = m.groupValues[3]
             val inputQty    = m.groupValues[4]
             val recLayout   = m.groupValues[5]
@@ -449,7 +449,7 @@ object A2lParser {
         val result = mutableListOf<A2lCharacteristic>()
         for (m in CHARACTERISTIC_PATTERN.findAll(content)) {
             val name        = m.groupValues[1]
-            val desc        = m.groupValues[2]
+            val desc        = m.groupValues[2].replace("\"\"", "\"")
             val type        = m.groupValues[3]
             val addrStr     = m.groupValues[4]
             val recLayout   = m.groupValues[5]
@@ -745,6 +745,7 @@ object A2lParser {
         "SWORD" -> 2 to 1
         "ULONG" -> 4 to 0
         "SLONG" -> 4 to 1
+        "FLOAT32_IEEE" -> 4 to 1
         else -> 2 to 0
     }
 }

@@ -122,8 +122,7 @@ class MockLoggerProcess(
      * The names row is detected by starting with "TIME" (case-insensitive).
      */
     private suspend fun replayFile(file: File) {
-        val reader = file.bufferedReader()
-        val lines = reader.readLines()
+        val lines = file.readLogLines()
 
         var headerRowCount = 0
         var namesRow = emptyList<String>()

@@ -251,6 +251,16 @@
       "path": "src/test/resources/logs/2026-03-22_18.13.11_log.csv",
       "sha256": "ad6f7ee3c8c41877aa2180fa8d28d076f82b282568c05984b2bf3f15eab53f84",
       "size": 1171159
+    },
+    {
+      "path": "example/med9/a2l/D915A_N43J050.A2L",
+      "sha256": "92193d42e080506fe22df9ff32982eea70a6b07f3d9bc8b2115fd5fa37d37dbe",
+      "size": 13467853
+    },
+    {
+      "path": "example/me7/damos/C22mb31g.dam",
+      "sha256": "24bf3d7dc3762bfdc59cb3fc0088c4a723f8fcc3edd36486b129ac4cd47648c0",
+      "size": 1986338
     }
   ]
 }
