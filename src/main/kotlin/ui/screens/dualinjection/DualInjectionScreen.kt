@@ -25,7 +25,10 @@ import data.preferences.krkte.KrkteGdiPreferences
 import data.preferences.krkte.KrktePfiPreferences
 import data.writer.BinWriter
 import domain.math.map.Map3d
+import ui.components.BinWriteStatus
 import ui.components.MapTable
+import ui.components.WriteStatusLine
+import ui.components.binWriteStatusOf
 import domain.model.injector.InjectorScalingSolver
 import domain.model.injector.InjectorSpec
 import domain.model.injector.KrkteScalingResult
@@ -41,7 +44,6 @@ import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
 
-private enum class WriteStatus { Idle, Success, Error }
 private enum class PfiShareSource { MANUAL, DEFAULT_CURVE, LOGGED_CURVE, LOGGED_SURFACE }
 
 /**
@@ -109,9 +111,9 @@ private fun PortInjectorTab() {
     val canWrite = binLoaded && pfiMapConfigured && scalingResult != null && currentKrktePfi != null
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
-    var writeStatus by remember { mutableStateOf(WriteStatus.Idle) }
+    var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
     LaunchedEffect(writeStatus) {
-        if (writeStatus != WriteStatus.Idle) { delay(3000); writeStatus = WriteStatus.Idle }
+        if (writeStatus == BinWriteStatus.Success) { delay(3000); writeStatus = BinWriteStatus.Idle }
     }
 
     Column(
@@ -289,22 +291,10 @@ private fun PortInjectorTab() {
                         Text("Write KRKTE_PFI")
                     }
                     Spacer(modifier = Modifier.width(12.dp))
-                    AnimatedVisibility(visible = writeStatus != WriteStatus.Idle) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = if (writeStatus == WriteStatus.Success) Icons.Default.Check else Icons.Default.Warning,
-                                contentDescription = null,
-                                tint = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                if (writeStatus == WriteStatus.Success) "Written successfully" else "Write failed",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
+                    WriteStatusLine(
+                        status = writeStatus,
+                        modifier = Modifier.testTag("dual-injection-write-status")
+                    )
                 }
 
                 if (!canWrite) {
@@ -333,13 +323,10 @@ private fun PortInjectorTab() {
                     showWriteConfirmation = false
                     val pfiTable = KrktePfiPreferences.getSelectedMap()
                     if (pfiTable != null) {
-                        try {
+                        writeStatus = binWriteStatusOf {
                             val map = Map3d()
                             map.zAxis = arrayOf(arrayOf(newValue))
                             BinWriter.write(BinFilePreferences.file.value, pfiTable.first, map)
-                            writeStatus = WriteStatus.Success
-                        } catch (e: Exception) {
-                            writeStatus = WriteStatus.Error
                         }
                     }
                 }) { Text("Yes") }
@@ -397,9 +384,9 @@ private fun DirectInjectorTab() {
     val canWrite = binLoaded && gdiMapConfigured && scalingResult != null && currentKrkteGdi != null
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
-    var writeStatus by remember { mutableStateOf(WriteStatus.Idle) }
+    var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
     LaunchedEffect(writeStatus) {
-        if (writeStatus != WriteStatus.Idle) { delay(3000); writeStatus = WriteStatus.Idle }
+        if (writeStatus == BinWriteStatus.Success) { delay(3000); writeStatus = BinWriteStatus.Idle }
     }
 
     Column(
@@ -583,22 +570,10 @@ private fun DirectInjectorTab() {
                         Text("Write KRKTE_GDI")
                     }
                     Spacer(modifier = Modifier.width(12.dp))
-                    AnimatedVisibility(visible = writeStatus != WriteStatus.Idle) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = if (writeStatus == WriteStatus.Success) Icons.Default.Check else Icons.Default.Warning,
-                                contentDescription = null,
-                                tint = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                if (writeStatus == WriteStatus.Success) "Written successfully" else "Write failed",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
+                    WriteStatusLine(
+                        status = writeStatus,
+                        modifier = Modifier.testTag("dual-injection-write-status")
+                    )
                 }
 
                 if (!canWrite) {
@@ -627,13 +602,10 @@ private fun DirectInjectorTab() {
                     showWriteConfirmation = false
                     val gdiTable = KrkteGdiPreferences.getSelectedMap()
                     if (gdiTable != null) {
-                        try {
+                        writeStatus = binWriteStatusOf {
                             val map = Map3d()
                             map.zAxis = arrayOf(arrayOf(newValue))
                             BinWriter.write(BinFilePreferences.file.value, gdiTable.first, map)
-                            writeStatus = WriteStatus.Success
-                        } catch (e: Exception) {
-                            writeStatus = WriteStatus.Error
                         }
                     }
                 }) { Text("Yes") }

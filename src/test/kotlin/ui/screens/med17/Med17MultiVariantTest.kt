@@ -271,8 +271,32 @@ class Med17MultiVariantTest {
         val newZAxis = Kfzw.generateKfzw(input.xAxis, input.zAxis, rescaledXAxis)
         val output = Map3d(rescaledXAxis, input.yAxis, newZAxis)
 
-        BinWriter.write(tempBinFile, tableDef, output)
+        writeWithSharedAxisBatch(tableDef, output)
         BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinCopy, tempBinFile, tableDef)
+    }
+
+    /**
+     * Bug #15: KFZWOP/KFZW sit on load axes shared by many other maps, so a
+     * single-table write that changes the axis is now refused; the supported
+     * path writes the full sibling batch (siblings keep their current Z on the
+     * new breakpoints). Sibling Z values are unchanged, so the on-disk diff
+     * stays within the written table's own regions.
+     */
+    private fun writeWithSharedAxisBatch(tableDef: data.parser.xdf.TableDefinition, output: Map3d) {
+        try {
+            BinWriter.write(tempBinFile, tableDef, output)
+        } catch (e: data.writer.SharedAxisWriteRefusedException) {
+            assertTrue(e.missing.isNotEmpty(), "refusal must name the missing sibling tables")
+            val mapList = data.parser.bin.BinParser.mapList.value
+            val siblings = e.missing.mapNotNull { def ->
+                mapList.find { it.first.tableName == def.tableName }
+            }
+            assertEquals(e.missing.size, siblings.size, "every missing sibling must be parsed")
+            BinWriter.writeBatch(
+                tempBinFile,
+                data.writer.SharedAxisBatch.build(tableDef to output, siblings)
+            )
+        }
     }
 
     // ── KFZW Write + Diff ────────────────────────────────────────────
@@ -300,7 +324,9 @@ class Med17MultiVariantTest {
         val newZAxis = Kfzw.generateKfzw(input.xAxis, input.zAxis, rescaledXAxis)
         val output = Map3d(rescaledXAxis, input.yAxis, newZAxis)
 
-        BinWriter.write(tempBinFile, tableDef, output)
+        // Bug #15: shared-axis change requires the sibling batch (see
+        // writeWithSharedAxisBatch).
+        writeWithSharedAxisBatch(tableDef, output)
         BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinCopy, tempBinFile, tableDef)
     }
 

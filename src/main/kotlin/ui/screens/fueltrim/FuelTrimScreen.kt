@@ -30,13 +30,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ui.components.BinWriteStatus
 import ui.components.MapTable
+import ui.components.WriteStatusLine
+import ui.components.binWriteStatusOf
+import androidx.compose.foundation.text.selection.SelectionContainer
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
 import java.text.DecimalFormat
-
-private enum class WriteStatus { Idle, Success, Error }
 
 private val diagFormatter = DecimalFormat("#.#")
 
@@ -184,7 +186,7 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
     val binLoaded = binFile.exists() && binFile.isFile
     val canWrite = binLoaded && rkwPair != null && outputRkw != null
     var showWriteConfirmation by remember { mutableStateOf(false) }
-    var writeStatus by remember { mutableStateOf(WriteStatus.Idle) }
+    var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
 
     // ── Per-cell diagnostics state ──
     var selectedDiagCell by remember { mutableStateOf<FuelTrimCellDiagnostic?>(null) }
@@ -273,9 +275,9 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
     }
 
     LaunchedEffect(writeStatus) {
-        if (writeStatus != WriteStatus.Idle) {
+        if (writeStatus == BinWriteStatus.Success) {
             delay(3000)
-            writeStatus = WriteStatus.Idle
+            writeStatus = BinWriteStatus.Idle
         }
     }
 
@@ -290,17 +292,13 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                     showWriteConfirmation = false
                     val tableDef = rkwPair?.first
                     if (outputRkw != null && tableDef != null) {
-                        try {
+                        writeStatus = binWriteStatusOf {
                             // Trims only change z — write z ONLY. Never re-write the
                             // x/y axes read from the bin: it's pointless for a trim,
                             // and it would faithfully re-persist axis damage from bins
                             // written by pre-2.1.3 versions (zeroed load axes).
                             val zOnly = Map3d(emptyArray(), emptyArray(), outputRkw.zAxis)
                             BinWriter.write(BinFilePreferences.file.value, tableDef, zOnly)
-                            writeStatus = WriteStatus.Success
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                            writeStatus = WriteStatus.Error
                         }
                     }
                 }) { Text("Yes") }
@@ -837,19 +835,10 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
             ) {
                 Text("Write rk_w")
             }
-            when (writeStatus) {
-                WriteStatus.Success -> Text(
-                    "✓ Written successfully",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                WriteStatus.Error -> Text(
-                    "✗ Write failed",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-                WriteStatus.Idle -> {}
-            }
+            WriteStatusLine(
+                status = writeStatus,
+                modifier = Modifier.testTag("fuel-trim-write-status")
+            )
         }
 
         // ── Bulk Apply section ──
@@ -1017,7 +1006,10 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                                 } else {
                                                     selectedTables - table.metadata.tableName
                                                 }
-                                            }
+                                            },
+                                            modifier = Modifier.testTag(
+                                                "fuel-trim-bulk-select-${table.metadata.tableName}"
+                                            )
                                         )
                                         Text(
                                             table.metadata.displayLabel,
@@ -1065,12 +1057,13 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                                     }
                                                 }
                                                 withContext(Dispatchers.Main) {
+                                                    // Bug #15: list EVERY failed table with its
+                                                    // reason — never truncate to the first three.
                                                     bulkApplyProgress = if (failures.isEmpty()) {
                                                         "✓ Applied corrections to $successCount table(s)"
                                                     } else {
-                                                        "⚠ $successCount succeeded, ${failures.size} failed — " +
-                                                            failures.take(3).joinToString("; ") +
-                                                            (if (failures.size > 3) " (+${failures.size - 3} more)" else "")
+                                                        "⚠ $successCount succeeded, ${failures.size} failed:\n" +
+                                                            failures.joinToString("\n") { "• $it" }
                                                     }
                                                     bulkApplyRunning = false
                                                 }
@@ -1090,13 +1083,15 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                 }
                             }
                             bulkApplyProgress?.let {
-                                Text(
-                                    it,
-                                    modifier = Modifier.testTag("fuel-trim-bulk-status"),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (it.startsWith("✓")) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                SelectionContainer {
+                                    Text(
+                                        it,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (it.startsWith("✓")) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.testTag("fuel-trim-bulk-status")
+                                    )
+                                }
                             }
                         }
                     }

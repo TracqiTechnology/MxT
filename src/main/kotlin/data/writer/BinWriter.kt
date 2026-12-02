@@ -1,6 +1,7 @@
 package data.writer
 
 import data.parser.xdf.AxisDefinition
+import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
 import data.parser.bin.BinParser
 import domain.math.map.Map3d
@@ -18,6 +19,16 @@ import java.nio.file.StandardOpenOption
 import javax.script.*
 import kotlin.math.abs
 import kotlin.math.max
+
+/**
+ * Thrown when a write changes a shared axis but the batch does not include
+ * every table on that axis (bug #15). [missing] holds the absent tables so
+ * callers can build the full batch (see SharedAxisBatch.build).
+ */
+class SharedAxisWriteRefusedException(
+    val missing: List<TableDefinition>,
+    message: String
+) : IllegalArgumentException(message)
 
 object BinWriter {
     private const val INVALID_ADDRESS = 0
@@ -50,10 +61,21 @@ object BinWriter {
         val original = file.readBytes()
         val regions = mutableListOf<WriteRegion>()
         for ((tableDefinition, map) in writes) {
-            regions += prepareWriteRegions(tableDefinition, map, original).map { prepared ->
-                WriteRegion(tableDefinition, prepared.axis, prepared.bytes)
+            val prepared = try {
+                prepareWriteRegions(tableDefinition, map, original)
+            } catch (e: IllegalArgumentException) {
+                // Bug #15: every refusal names the table it is about, so a
+                // batch failure on screen says which map could not be written.
+                if (e.message?.startsWith("Refusing to write") == true) throw e
+                throw IllegalArgumentException(
+                    "Refusing to write '${tableDefinition.tableName}': ${e.message ?: e.javaClass.simpleName}", e
+                )
             }
+            regions += prepared.map { WriteRegion(tableDefinition, it.axis, it.bytes) }
         }
+
+        validatePartialOverlaps(writes, regions, original)
+        validateSharedAxes(writes, regions, original)
 
         val staged = original.copyOf()
         val appliedRegions = mutableListOf<WriteRegion>()
@@ -89,6 +111,187 @@ object BinWriter {
 
         replaceAtomically(file, staged)
         writes.forEach { (tableDefinition, _) -> _writeEvents.tryEmit(tableDefinition) }
+    }
+
+    /**
+     * The OTHER tables that read a breakpoint axis from the same storage as
+     * [tableDefinition]'s x or y axis — same address AND size (element size +
+     * breakpoint count); linked XDF axes resolve to that storage during
+     * parsing. Tables whose z-data IS the storage (axis-definition views) and
+     * the table itself are excluded. Public contract for the shared-axis
+     * work (bug #15); the ME7 KFZWOP task builds on it.
+     */
+    fun sharedAxisSiblings(
+        tableDefinition: TableDefinition,
+        definitions: List<TableDefinition>
+    ): List<TableDefinition> {
+        val names = mutableListOf<String>()
+        tableDefinition.xAxis?.let {
+            names += SharedAxisQuery.sharingTables(definitions, it, tableDefinition.tableName)
+        }
+        tableDefinition.yAxis?.let {
+            names += SharedAxisQuery.sharingTables(definitions, it, tableDefinition.tableName)
+        }
+        val wanted = names.distinct().toSet()
+        return definitions.filter { it.tableName in wanted }.distinctBy { it.tableName }
+    }
+
+    private data class Storage(val owner: String, val label: String, val address: Int, val byteSize: Int)
+
+    private fun axisBytes(axis: AxisDefinition): Int =
+        axis.indexCount * ((axis.sizeBits + axis.minorStrideBits) / 8)
+
+    /**
+     * Byte size of every breakpoint axis the parsed tables read, by storage
+     * address. A table whose z-data sits at one of these addresses is an
+     * axis-definition view of that axis.
+     */
+    private fun axisBytesByAddress(definitions: List<TableDefinition>): Map<Int, Int> {
+        val sizes = HashMap<Int, Int>()
+        for (def in definitions) {
+            for (axis in listOfNotNull(def.xAxis, def.yAxis)) {
+                if (axis.address == INVALID_ADDRESS || axis.indexCount <= 0) continue
+                sizes.merge(axis.address, axisBytes(axis), ::maxOf)
+            }
+        }
+        return sizes
+    }
+
+    private fun storagesOf(def: TableDefinition, axisBytesByAddress: Map<Int, Int>): List<Storage> {
+        val storages = mutableListOf<Storage>()
+        def.xAxis?.takeIf { it.address != INVALID_ADDRESS && it.indexCount > 0 }?.let {
+            storages += Storage(def.tableName, "x-axis", it.address, axisBytes(it))
+        }
+        def.yAxis?.takeIf { it.address != INVALID_ADDRESS && it.indexCount > 0 }?.let {
+            storages += Storage(def.tableName, "y-axis", it.address, axisBytes(it))
+        }
+        def.zAxis.takeIf { it.address != INVALID_ADDRESS }?.let { z ->
+            val viewOfAxisBytes = axisBytesByAddress[z.address]
+            if (viewOfAxisBytes != null) {
+                // Axis-definition view: its z-data IS an axis other tables
+                // read. TunerPro declares such views N x N (e.g. the 404E lde
+                // views at raw 0x9CEBB4: 6 x 6 = 36 bytes for a 6-point 8-bit
+                // axis), so size it by the axis it shows, not its rows x cols.
+                storages += Storage(def.tableName, "axis view", z.address, viewOfAxisBytes)
+            } else {
+                val rows = maxOf(z.rowCount, 1)
+                val cols = maxOf(z.columnCount, 1)
+                val rowBytes = if (z.majorStrideBits > 0) z.majorStrideBits / 8 else cols * (z.sizeBits / 8)
+                storages += Storage(def.tableName, "z-data", z.address, rows * rowBytes)
+            }
+        }
+        return storages
+    }
+
+    /**
+     * Bug #15 (Admiral rule): if the bytes a write actually CHANGES overlap
+     * another parsed table's storage (axis or z) at a DIFFERENT address or
+     * size, refuse outright — there is no safe confirm for a partial overlap
+     * (e.g. 551M KFLDIMX's 16-point y-axis vs KFWPLGTA's 8-point y-axis at
+     * the same address). Exact aliases (same address AND size) stay allowed;
+     * exact shared axes follow [validateSharedAxes]. Keyed on changed bytes:
+     * z-only writes and identity axis writes are unaffected.
+     */
+    private fun validatePartialOverlaps(
+        writes: List<Pair<TableDefinition, Map3d>>,
+        regions: List<WriteRegion>,
+        original: ByteArray
+    ) {
+        val knownDefinitions = BinParser.mapList.value.map { it.first }
+        if (knownDefinitions.isEmpty()) return
+        val knownNames = knownDefinitions.map { it.tableName }.toSet()
+        val batchNames = writes.map { it.first.tableName }.toSet()
+        val axisSizes = axisBytesByAddress(knownDefinitions)
+        for (region in regions) {
+            // Z-only writes are exempt by rule; the hazard is axis regions.
+            if (region.axis.id == "z") continue
+            // Only validate writes of tables the app has actually parsed —
+            // the parsed definition list is the storage map being checked.
+            if (region.tableDefinition.tableName !in knownNames) continue
+            val start = region.axis.address
+            val end = start.toLong() + region.bytes.size
+            if (start < 0 || end > original.size.toLong()) continue
+            val changed = BooleanArray(region.bytes.size) {
+                region.bytes[it] != original[start + it]
+            }
+            if (changed.none { it }) continue
+            for (def in knownDefinitions) {
+                if (def.tableName == region.tableDefinition.tableName) continue
+                for (storage in storagesOf(def, axisSizes)) {
+                    if (storage.byteSize <= 0) continue
+                    // Exact alias: same address and same size — allowed.
+                    if (storage.address == start && storage.byteSize == region.bytes.size) continue
+                    // Axis-definition view anchored at this axis: the view is
+                    // the axis itself (its size is the largest axis read
+                    // there, which may exceed this one); real conflicts with
+                    // other axes at this address are caught by their own
+                    // axis storages.
+                    if (storage.label == "axis view" && storage.address == start) continue
+                    val lo = max(storage.address, start)
+                    val hi = minOf(storage.address + storage.byteSize, end.toInt())
+                    if (lo >= hi) continue
+                    val changedInOverlap = (lo until hi).filter { changed[it - start] }
+                    if (changedInOverlap.isEmpty()) continue
+                    // A batch that writes the other table too still cannot make
+                    // a partial overlap consistent in general; refuse outright
+                    // unless the overlapping bytes are also exactly what the
+                    // other table's own region encodes (caught by the existing
+                    // conflicting-bytes overlap check later).
+                    if (def.tableName in batchNames) continue
+                    throw IllegalArgumentException(
+                        "Refusing to write '${region.tableDefinition.tableName}': changed " +
+                            "${region.axis.id}-axis bytes 0x${changedInOverlap.first().toString(16)}.." +
+                            "0x${changedInOverlap.last().toString(16)} overlap '${def.tableName}' " +
+                            "${storage.label} storage at 0x${storage.address.toString(16)}.." +
+                            "0x${(storage.address + storage.byteSize).toString(16)} with a different " +
+                            "address or size; partial overlaps cannot be written safely"
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Bug #15: refuse a write that CHANGES an axis other maps share (same
+     * storage address and size) unless the batch includes every table on that
+     * axis. Z-only writes and identity axis writes are unaffected. The sharer
+     * set comes from the currently parsed table definitions, the same list the
+     * screens show.
+     */
+    private fun validateSharedAxes(
+        writes: List<Pair<TableDefinition, Map3d>>,
+        regions: List<WriteRegion>,
+        original: ByteArray
+    ) {
+        val batchNames = writes.map { it.first.tableName }.toSet()
+        val knownDefinitions = BinParser.mapList.value.map { it.first }
+        if (knownDefinitions.isEmpty()) return
+        for (region in regions) {
+            if (region.axis.id == "z") continue
+            val start = region.axis.address
+            val end = start.toLong() + region.bytes.size
+            if (start >= 0 && end <= original.size.toLong() &&
+                region.bytes.contentEquals(original.copyOfRange(start, end.toInt()))
+            ) continue // identity axis write — storage unchanged
+            val sharerNames = SharedAxisQuery.sharingTables(
+                knownDefinitions, region.axis, region.tableDefinition.tableName
+            )
+            if (sharerNames.isEmpty()) continue
+            val missingNames = sharerNames.filterNot { it in batchNames }
+            if (missingNames.isNotEmpty()) {
+                val wanted = missingNames.toSet()
+                val missing = knownDefinitions
+                    .filter { it.tableName in wanted }
+                    .distinctBy { it.tableName }
+                throw SharedAxisWriteRefusedException(
+                    missing,
+                    "Refusing to write '${region.tableDefinition.tableName}': its " +
+                        "${region.axis.id}-axis at 0x${start.toString(16)} is shared by " +
+                        "${sharerNames.size} other map(s); the batch is missing: " +
+                        missingNames.joinToString(", ") { "'$it'" }
+                )
+            }
+        }
     }
 
     private data class PreparedRegion(
@@ -435,6 +638,26 @@ object BinWriter {
         }
     }
 
+    /**
+     * The engineering-unit range an integer axis can encode, derived by
+     * forward-evaluating the axis equation at the raw min/max. Returns null
+     * for float axes (effectively unbounded). Read-only validation support:
+     * screens use it to clamp or refuse values before a write (bug #15).
+     */
+    fun encodableRange(axis: AxisDefinition): ClosedFloatingPointRange<Double>? {
+        if (axis.isFloat) return null
+        val eq = axis.equation.trim().replace(axis.varId, "X").ifBlank { "X" }
+        val rawMin = if (axis.isSigned) -(1L shl (axis.sizeBits - 1)).toDouble() else 0.0
+        val rawMax = if (axis.isSigned) {
+            ((1L shl (axis.sizeBits - 1)) - 1).toDouble()
+        } else {
+            if (axis.sizeBits == 32) 4_294_967_295.0 else ((1L shl axis.sizeBits) - 1).toDouble()
+        }
+        val atMin = evaluateForwardEquation(eq, rawMin)
+        val atMax = evaluateForwardEquation(eq, rawMax)
+        return minOf(atMin, atMax)..maxOf(atMin, atMax)
+    }
+
     // ─────────────────────────────────────────────────────────────────────
     // Low-level write: invert equation, encode, and write bytes
     // ─────────────────────────────────────────────────────────────────────
@@ -506,8 +729,13 @@ object BinWriter {
                     if (axis.sizeBits == 32) 4_294_967_295.0 else ((1L shl axis.sizeBits) - 1).toDouble()
                 }
                 require(raw in min..max) {
+                    val range = runCatching { encodableRange(axis) }.getOrNull()
                     "Value $value encodes to $raw, outside ${axis.sizeBits}-bit " +
-                        "${if (axis.isSigned) "signed" else "unsigned"} range for '${axis.id}'"
+                        "${if (axis.isSigned) "signed" else "unsigned"} range for '${axis.id}'" +
+                        (range?.let {
+                            "; the maximum encodable value is ${it.endInclusive} " +
+                                "(minimum ${it.start})"
+                        } ?: "")
                 }
             }
 
