@@ -175,11 +175,21 @@ fun MapTable(
                 return
             }
             val handler = onMapPasted
-            validationError = if (handler == null) {
+            val refusal = if (handler == null) {
                 "This table takes values only; copy the values without the axis row and column"
             } else {
                 handler(pasted)
             }
+            if (handler != null && refusal == null) {
+                // The pasted map replaces the whole table: an open cell editor would otherwise
+                // write its stale text back over it on commit, and a pending debounced
+                // value paste would land on top of it.
+                debounceJob?.cancel()
+                editingRow = -1
+                editingCol = -1
+                editText = ""
+            }
+            validationError = refusal
             return
         }
         val newZAxis = Array(rowCount) { r -> Array(colCount) { c -> zAxis[r][c] } }

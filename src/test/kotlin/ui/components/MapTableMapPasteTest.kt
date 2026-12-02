@@ -11,6 +11,8 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -104,5 +106,41 @@ class MapTableMapPasteTest {
         assertTrue(received.isEmpty(), "unparseable text must not reach the handler")
         onNodeWithTag("t-cell-0-0").assertTextEquals("1")
         onNodeWithTag("t-error").assertTextContains("Invalid X-axis value", substring = true)
+    }
+
+    @Test
+    fun acceptedMapReplacesACellThatIsBeingEdited() = runComposeUiTest {
+        val clipboard = InMemoryClipboard()
+        var shown by mutableStateOf(stock())
+        setContent {
+            CompositionLocalProvider(LocalClipboardManager provides clipboard) {
+                MapTable(
+                    map = shown,
+                    onMapChanged = { shown = it },
+                    onMapPasted = { shown = it; null },
+                    testTagPrefix = "t"
+                )
+            }
+        }
+        // Select cell 0,0, click again to open its editor, type a value that is not committed yet.
+        onNodeWithTag("t-cell-0-0").performClick()
+        onNodeWithTag("t-cell-0-0").performClick()
+        onNode(hasSetTextAction()).performTextReplacement("99")
+        runOnIdle { clipboard.setText(AnnotatedString("\t11\t22\t33\n1100\t7\t8\t9\n2200\t10\t11\t12")) }
+        onNodeWithTag("t-root").performKeyInput {
+            keyDown(Key.CtrlLeft)
+            pressKey(Key.V)
+            keyUp(Key.CtrlLeft)
+        }
+        waitForIdle()
+        runOnIdle { assertEquals(7.0, shown.zAxis[0][0], "the handler took the pasted map") }
+
+        // Leaving the old editor must not bring its text back over the pasted map.
+        onNodeWithTag("t-root").performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        mainClock.advanceTimeBy(300)
+        waitForIdle()
+        runOnIdle { assertEquals(7.0, shown.zAxis[0][0], "an open editor overwrote the pasted map") }
+        onNodeWithTag("t-cell-0-0").assertTextEquals("7")
     }
 }
