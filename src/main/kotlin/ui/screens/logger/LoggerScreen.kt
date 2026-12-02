@@ -103,7 +103,10 @@ fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: Logg
     // Collect logger state
     val loggerStatus by logger.status.collectAsState()
     val statusMessage by logger.statusMessage.collectAsState()
-    val variables by logger.variables.collectAsState()
+    val loggerVariables by logger.variables.collectAsState()
+    // Signals of a log opened with "Open Log File"; they replace the live logger's until it logs again.
+    var openedLogVariables by remember { mutableStateOf<List<LogVariable>?>(null) }
+    val variables = openedLogVariables ?: loggerVariables
     val currentSession by logger.session.collectAsState()
 
     // Config state
@@ -192,6 +195,7 @@ fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: Logg
     // Collect samples
     LaunchedEffect(loggerStatus) {
         if (loggerStatus == LoggerStatus.LOGGING) {
+            openedLogVariables = null
             logger.samples.collect { sample ->
                 latestSample = sample
                 recentSamples.add(sample)
@@ -443,6 +447,7 @@ fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: Logg
                             recentSamples.clear()
                             recentSamples.addAll(session.samples.takeLast(maxRecentSamples))
                             latestSample = session.samples.lastOrNull()
+                            openedLogVariables = session.variables
                             selectedTab = 2  // Live Data tab
                         }
                     },
