@@ -38,8 +38,8 @@ class RamSnifferEngine {
         val damos = DamosParser.parse(damosFile)
         _state.value = _state.value.copy(progress = 0.2f, statusMessage = "Parsed ${damos.umpRecords.size} UMP + ${damos.srcRecords.size} SRC records from DAMOS")
 
-        val (baseAddress, hexData) = IntelHexParser.parseWithBaseAddress(hexFile)
-        _state.value = _state.value.copy(progress = 0.4f, statusMessage = "Loaded ${hexData.size / 1024}KB HEX image at base 0x${baseAddress.toString(16)}")
+        val (baseAddress, hexData) = loadReferenceImage(hexFile, platform)
+        _state.value = _state.value.copy(progress = 0.4f, statusMessage = "Loaded ${hexData.size / 1024}KB reference image at base 0x${baseAddress.toString(16)}")
 
         // Build variables from both UMP and SRC records (SRC has the well-known signals)
         val variableMap = mutableMapOf<String, RamVariable>()
@@ -83,6 +83,29 @@ class RamSnifferEngine {
         )
 
         database
+    }
+
+    /**
+     * The reference image and the address its first byte sits at. An Intel HEX file carries its
+     * own base address; a raw BIN has none, so it is placed at the platform's first code range
+     * (as [buildFromEcu] does). A reference that yields no bytes is an error, never an empty
+     * signature set.
+     */
+    internal fun loadReferenceImage(file: File, platform: EcuPlatform): Pair<Long, ByteArray> {
+        val bytes = file.readBytes()
+        val image = if (looksLikeIntelHex(bytes)) {
+            IntelHexParser.parseWithBaseAddress(file)
+        } else {
+            Pair(platform.codeRanges.firstOrNull()?.first ?: 0L, bytes)
+        }
+        check(image.second.isNotEmpty()) { "Reference ${file.name} contains no image data" }
+        return image
+    }
+
+    /** Intel HEX is text whose first non-blank character is the record mark ':' followed by hex digits. */
+    private fun looksLikeIntelHex(bytes: ByteArray): Boolean {
+        val head = bytes.take(64).toByteArray().toString(Charsets.ISO_8859_1).trimStart()
+        return Regex("^:[0-9A-Fa-f]{10}").containsMatchIn(head)
     }
 
     /**
