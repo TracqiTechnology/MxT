@@ -422,6 +422,9 @@ class AxisRescalerIntoKfzwSessionTest {
             val targetX = x.copyOf().also { it[11] = 300.0 }
             val clipboard = InMemoryClipboard()
             appUnder(NavigationState(), clipboard) {
+                openRail("Calibration")
+                openTab("KFZW")
+                assertScreenShows("$pair stock", layout, pre)
                 openRail("Tools")
                 openTab("Axis Rescaler")
                 val copied = rescaleAndCopy(clipboard, tsv(x, y, z), layout.rows, layout.cols, targetX, y, extrapolate = false)
