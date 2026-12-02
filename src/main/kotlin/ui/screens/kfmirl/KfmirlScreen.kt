@@ -22,8 +22,8 @@ import data.writer.BinWriter
 import data.preferences.SharedAxisPreferences
 import data.preferences.WorkspaceResult
 import domain.math.AxisRescaler
-import domain.math.Inverse
 import domain.math.RescaleMap
+import domain.model.kfmirl.KfmirlInverse
 import domain.math.map.Map3d
 import data.model.EcuPlatform
 import data.preferences.platform.EcuPlatformPreference
@@ -31,11 +31,16 @@ import kotlinx.coroutines.delay
 import ui.components.MapAxis
 import ui.components.MapPickerDialog
 import ui.components.MapTable
+import ui.components.BinWriteStatus
 import ui.components.ParameterField
+import data.writer.SharedAxisBatch
+import ui.components.SharedAxisConfirmationText
+import ui.components.sharedAxisSiblingPairs
 import ui.components.TimingCharts
+import ui.components.WriteStatusLine
+import ui.components.binWriteStatusOf
 import ui.navigation.CalibrationTab
-
-private enum class WriteStatus { Idle, Success, Error }
+import data.parser.xdf.SharedAxisQuery
 
 private fun findMap(
     mapList: List<Pair<TableDefinition, Map3d>>,
@@ -115,14 +120,7 @@ fun KfmirlScreen() {
             val kfmiop = editedInputMap
             if (kfmiop != null && kfmirlBase != null && editedXAxis.isNotEmpty() && editedXAxis[0].isNotEmpty()) {
                 val kfmiopWithNewXAxis = Map3d(editedXAxis[0], kfmiop.yAxis, kfmiop.zAxis)
-                val inverse = Inverse.calculateInverse(kfmiopWithNewXAxis, kfmirlBase)
-                // Preserve the first column from the original KFMIRL
-                for (i in inverse.zAxis.indices) {
-                    if (inverse.zAxis[i].isNotEmpty() && kfmirlBase.zAxis[i].isNotEmpty()) {
-                        inverse.zAxis[i][0] = kfmirlBase.zAxis[i][0]
-                    }
-                }
-                inverse
+                KfmirlInverse.calculate(kfmiopWithNewXAxis, kfmirlBase)
             } else null
         }
     }
@@ -140,6 +138,23 @@ fun KfmirlScreen() {
     }
 
     val finalOutputKfmirl = yAxisRescaleResult?.rescaledMap ?: outputKfmirl
+
+    // DS1 scalar path rescales KFMIRL's torque x-axis; refuse (rather than
+    // clamp, which would create duplicate breakpoints) when the rescaled axis
+    // exceeds what the binary can encode (bug #15).
+    val kfmirlXEncodableMax = remember(kfmirlPair) {
+        kfmirlPair?.first?.xAxis?.let { axis ->
+            runCatching { BinWriter.encodableRange(axis) }.getOrNull()?.endInclusive
+        }
+    }
+    val scalarAxisRefusal: String? = remember(finalOutputKfmirl, kfmiopIsScalar, kfmirlXEncodableMax) {
+        if (kfmiopIsScalar && finalOutputKfmirl != null && kfmirlXEncodableMax != null &&
+            finalOutputKfmirl.xAxis.any { it > kfmirlXEncodableMax }
+        ) {
+            "$kfmirlLabel torque axis exceeds the maximum encodable " +
+                "${"%.3f".format(kfmirlXEncodableMax)} % — lower the target max load"
+        } else null
+    }
 
     // Emit Y-axis edits for cross-screen sync
     LaunchedEffect(editedYAxis) {
@@ -160,16 +175,16 @@ fun KfmirlScreen() {
     val kfmiopMapConfigured = kfmiopPair != null
     val kfmirlMapConfigured = kfmirlPair != null
     val canWrite = binLoaded && kfmirlMapConfigured && finalOutputKfmirl != null &&
-        (kfmiopIsScalar || kfmiopMapConfigured)
+        (kfmiopIsScalar || kfmiopMapConfigured) && scalarAxisRefusal == null
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
-    var writeStatus by remember { mutableStateOf(WriteStatus.Idle) }
+    var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
     var selectedTab by remember { mutableStateOf(0) }
 
     LaunchedEffect(writeStatus) {
-        if (writeStatus != WriteStatus.Idle) {
+        if (writeStatus == BinWriteStatus.Success) {
             delay(3000)
-            writeStatus = WriteStatus.Idle
+            writeStatus = BinWriteStatus.Idle
         }
     }
 
@@ -197,24 +212,36 @@ fun KfmirlScreen() {
     }
 
     if (showWriteConfirmation) {
+        val tableDef = kfmirlPair?.first
+        val sharedAxisImpacts = remember(finalOutputKfmirl, tableDef, tableDefinitions) {
+            if (finalOutputKfmirl != null && tableDef != null) {
+                SharedAxisQuery.affectedTables(tableDefinitions, tableDef, finalOutputKfmirl, kfmirlPair?.second)
+            } else emptyList()
+        }
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
             title = { Text("Write $kfmirlLabel") },
-            text = { Text("Are you sure you want to write $kfmirlLabel to the binary?") },
+            text = {
+                SharedAxisConfirmationText(
+                    baseText = "Are you sure you want to write $kfmirlLabel to the binary?",
+                    impacts = sharedAxisImpacts
+                )
+            },
             confirmButton = {
-                TextButton(onClick = {
-                    showWriteConfirmation = false
-                    val tableDef = kfmirlPair?.first
-                    if (finalOutputKfmirl != null && tableDef != null) {
-                        try {
-                            BinWriter.write(BinFilePreferences.file.value, tableDef, finalOutputKfmirl)
-                            writeStatus = WriteStatus.Success
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                            writeStatus = WriteStatus.Error
+                TextButton(
+                    modifier = Modifier.testTag("write-confirm-yes"),
+                    onClick = {
+                        showWriteConfirmation = false
+                        if (finalOutputKfmirl != null && tableDef != null) {
+                            writeStatus = binWriteStatusOf {
+                                BinWriter.writeBatch(
+                                    BinFilePreferences.file.value,
+                                    SharedAxisBatch.build(tableDef to finalOutputKfmirl, sharedAxisSiblingPairs(sharedAxisImpacts))
+                                )
+                            }
                         }
                     }
-                }, modifier = Modifier.testTag("kfmirl-write-confirm")) { Text("Yes") }
+                ) { Text(if (sharedAxisImpacts.isEmpty()) "Yes" else "Write anyway") }
             },
             dismissButton = {
                 TextButton(onClick = { showWriteConfirmation = false }) { Text("No") }
@@ -351,7 +378,7 @@ fun KfmirlScreen() {
             kfmirlMapConfigured = kfmirlMapConfigured,
             kfmirlMapName = kfmirlPair?.first?.tableName,
             canWrite = canWrite,
-            writeStatus = writeStatus,
+            writeStatus = if (scalarAxisRefusal != null) BinWriteStatus.Error(scalarAxisRefusal) else writeStatus,
             onWriteClick = { showWriteConfirmation = true }
         )
     }
@@ -766,7 +793,7 @@ private fun WriteToBinarySection(
     kfmirlMapConfigured: Boolean,
     kfmirlMapName: String?,
     canWrite: Boolean,
-    writeStatus: WriteStatus,
+    writeStatus: BinWriteStatus,
     onWriteClick: () -> Unit
 ) {
     Surface(
@@ -812,24 +839,10 @@ private fun WriteToBinarySection(
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                AnimatedVisibility(visible = writeStatus != WriteStatus.Idle) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = if (writeStatus == WriteStatus.Success) Icons.Default.Check else Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                            else MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (writeStatus == WriteStatus.Success) "Written successfully" else "Write failed",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                            else MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
+                WriteStatusLine(
+                    status = writeStatus,
+                    modifier = Modifier.testTag("kfmirl-write-status")
+                )
             }
 
             if (!canWrite) {

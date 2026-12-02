@@ -1,0 +1,92 @@
+package ui.screens.kfmirl
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.runComposeUiTest
+import data.model.EcuPlatform
+import data.parser.bin.BinParser
+import data.parser.xdf.AxisDefinition
+import data.parser.xdf.TableDefinition
+import data.parser.xdf.XdfParser
+import data.preferences.kfmiop.KfmiopPreferences
+import data.preferences.kfmirl.KfmirlPreferences
+import data.preferences.platform.EcuPlatformPreference
+import domain.math.map.Map3d
+import support.GlobalTestStateSnapshot
+import support.nodeText
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertTrue
+
+/**
+ * Bug #15: the DS1 scalar path rescales KFMIRL's torque x-axis; a target max
+ * load whose rescaled axis exceeds the encodable maximum must be REFUSED with
+ * that exact reason (clamping breakpoints would create duplicates the writer
+ * rejects anyway).
+ *
+ * Constructed definitions (this is not a reproduction test): torque axis is
+ * 16-bit unsigned, eq X*0.00152587890625 → hand-derived max
+ * 65535 * 100 / 65536 = 99.99847412109375 %.
+ */
+@OptIn(ExperimentalTestApi::class)
+class KfmirlScalarAxisRefusalTest {
+
+    private lateinit var globalState: GlobalTestStateSnapshot
+
+    private fun axis(id: String, address: Int, count: Int, equation: String, sizeBits: Int = 16) =
+        AxisDefinition(
+            id = id, type = 0, address = address, indexCount = count,
+            sizeBits = sizeBits, rowCount = 0, columnCount = 0, unit = "%",
+            equation = equation, varId = "X", axisValues = emptyList()
+        )
+
+    private val kfmiopDef = TableDefinition(
+        "KFMIOP scalar", "", null, null,
+        axis("z", 0x100, 0, "X*0.0234375").copy(rowCount = 1, columnCount = 1)
+    )
+    private val kfmirlDef = TableDefinition(
+        "KFMIRL", "",
+        axis("x", 0x200, 3, "X*0.00152587890625"),
+        axis("y", 0x300, 2, "X*0.25"),
+        axis("z", 0x400, 0, "X*0.0234375").copy(rowCount = 2, columnCount = 3)
+    )
+
+    private val kfmiopMap = Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(400.0)))
+    private val kfmirlMap = Map3d(
+        arrayOf(10.0, 50.0, 99.0),
+        arrayOf(1000.0, 2000.0),
+        arrayOf(arrayOf(50.0, 100.0, 150.0), arrayOf(60.0, 110.0, 160.0))
+    )
+
+    @BeforeTest
+    fun setUp() {
+        globalState = GlobalTestStateSnapshot.capture()
+        EcuPlatformPreference.platform = EcuPlatform.MED17
+        XdfParser.setTableDefinitionsForTesting(listOf(kfmiopDef, kfmirlDef))
+        BinParser.setMapListForTesting(listOf(kfmiopDef to kfmiopMap, kfmirlDef to kfmirlMap))
+        KfmiopPreferences.setSelectedMap(kfmiopDef)
+        KfmirlPreferences.setSelectedMap(kfmirlDef)
+    }
+
+    @AfterTest
+    fun tearDown() {
+        globalState.restore()
+    }
+
+    @Test
+    fun scalarPathRefusesUnencodableTorqueAxisWithReason() = runComposeUiTest {
+        setContent { ui.screens.kfmirl.KfmirlScreen() }
+        waitForIdle()
+
+        // Default target = the KFMIOP scalar (400 %): rescaling the torque
+        // axis to 400 exceeds the hand-derived encodable max 99.998474 %.
+        val status = nodeText("kfmirl-write-status")
+        assertTrue(
+            status.contains("exceeds the maximum encodable"),
+            "scalar path must refuse with the encodable-max reason, got: $status"
+        )
+        onNodeWithTag("kfmirl-write-button").assertIsNotEnabled()
+    }
+}

@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import data.contract.Me7LogFileContract
 import data.parser.me7log.ClosedLoopLogParser
@@ -27,6 +28,7 @@ import kotlinx.coroutines.delay
 import org.apache.commons.math3.stat.descriptive.moment.Mean
 import ui.screens.fueling.rememberMlhfmMap
 import ui.screens.fueling.rememberFuelingCalculation
+import androidx.compose.ui.platform.testTag
 import ui.components.*
 import ui.components.ParameterField
 import ui.theme.ChartBlue
@@ -39,8 +41,6 @@ import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
 import java.net.URI
-
-private enum class WriteStatus { Idle, Success, Error }
 
 @Composable
 fun ClosedLoopScreen(
@@ -94,6 +94,7 @@ fun ClosedLoopScreen(
                         selected = selectedTab == index,
                         onClick = { if (enabled) selectedTab = index },
                         enabled = enabled,
+                        modifier = Modifier.testTag("cl-tab-$index"),
                         text = {
                             Text(
                                 title,
@@ -135,6 +136,7 @@ fun ClosedLoopScreen(
                 mlhfm = mlhfmPair?.second,
                 mlhfmMapConfigured = mlhfmMapConfigured,
                 mlhfmMapName = mlhfmMapName,
+                correction = correction,
                 onLogsLoaded = { selectedTab = if (correction != null) 1 else 0 }
             )
             1 -> ClosedLoopMlhfmTab(
@@ -166,6 +168,7 @@ private fun ClosedLoopLogsTab(
     mlhfm: Map3d?,
     mlhfmMapConfigured: Boolean,
     mlhfmMapName: String?,
+    correction: ClosedLoopFuelingCorrection?,
     onLogsLoaded: () -> Unit
 ) {
     var showFilterDialog by remember { mutableStateOf(false) }
@@ -227,7 +230,7 @@ private fun ClosedLoopLogsTab(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedButton(onClick = { showFilterDialog = true }) {
+                    OutlinedButton(onClick = { showFilterDialog = true }, modifier = Modifier.testTag("cl-configure-filter")) {
                         Text("Configure Filter")
                     }
 
@@ -250,7 +253,8 @@ private fun ClosedLoopLogsTab(
                                 onLogsLoaded()
                             }
                         },
-                        enabled = loadProgress == null && mlhfmMapConfigured
+                        enabled = loadProgress == null && mlhfmMapConfigured,
+                        modifier = Modifier.testTag("cl-load-logs")
                     ) {
                         Text("Load Logs")
                     }
@@ -289,6 +293,42 @@ private fun ClosedLoopLogsTab(
                         modifier = Modifier.padding(top = 8.dp)
                     )
                 }
+
+                if (correction != null && correction.sampleFilterReports.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "Sample-quality filters",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    for (report in correction.sampleFilterReports) {
+                        Text(
+                            text = if (report.applied)
+                                "${report.name} (${report.channel}): removed ${report.removed} samples"
+                            else
+                                "${report.name} (${report.channel}): not applied: channel missing",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("cl-filter-report-${report.channel}")
+                        )
+                    }
+                    if (!correction.additiveAdaptationCorrected) {
+                        Text(
+                            text = "${correction.additiveAdaptationUncorrectedBins.size} low-load bins " +
+                                "uncorrected for additive adaptation (rka_w not logged)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("cl-additive-adaptation-flag")
+                        )
+                    } else if (correction.additiveNotSeparatedSamples > 0) {
+                        Text(
+                            text = "${correction.additiveNotSeparatedSamples} samples excluded: " +
+                                "rka_w could not be separated from rk_w",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("cl-additive-not-separated")
+                        )
+                    }
+                }
             }
         }
     }
@@ -325,31 +365,34 @@ private fun ClosedLoopFilterDialog(
                     onValueChange = { minTps = it },
                     label = "Minimum Throttle Angle",
                     tooltip = "Minimum throttle plate opening angle (%) to include a log sample. Filters out idle and light-load data — set to your WOT or part-throttle threshold.",
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("cl-filter-tps")
                 )
                 ParameterField(
                     value = minRpm,
                     onValueChange = { minRpm = it },
                     label = "Minimum RPM",
                     tooltip = "Minimum engine speed (RPM) to include a sample. Excludes cranking, idle, and low-speed data that would skew the MLHFM correction.",
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("cl-filter-rpm")
                 )
                 ParameterField(
                     value = maxDt,
                     onValueChange = { maxDt = it },
                     label = "Max dMAFv/dt",
                     tooltip = "Maximum rate of change of MAF sensor voltage per sample interval. Filters out transient spikes during rapid throttle movements that produce unreliable AFR readings.",
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("cl-filter-maxdt")
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                val tps = minTps.toDoubleOrNull() ?: return@TextButton
-                val rpm = minRpm.toDoubleOrNull() ?: return@TextButton
-                val dt = maxDt.toDoubleOrNull() ?: return@TextButton
-                onApply(tps, rpm, dt)
-            }) { Text("OK") }
+            TextButton(
+                onClick = {
+                    val tps = minTps.toDoubleOrNull() ?: return@TextButton
+                    val rpm = minRpm.toDoubleOrNull() ?: return@TextButton
+                    val dt = maxDt.toDoubleOrNull() ?: return@TextButton
+                    onApply(tps, rpm, dt)
+                },
+                modifier = Modifier.testTag("cl-filter-apply")
+            ) { Text("OK") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
@@ -390,12 +433,12 @@ private fun ClosedLoopCorrectionTab(
     val correctionSubTabs = listOf("AFR Correction %", "dMAFv/dt", "MLHFM")
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
-    var writeStatus by remember { mutableStateOf(WriteStatus.Idle) }
+    var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
 
     LaunchedEffect(writeStatus) {
-        if (writeStatus != WriteStatus.Idle) {
+        if (writeStatus == BinWriteStatus.Success) {
             delay(3000)
-            writeStatus = WriteStatus.Idle
+            writeStatus = BinWriteStatus.Idle
         }
     }
 
@@ -455,12 +498,15 @@ private fun ClosedLoopCorrectionTab(
                             modifier = Modifier.width(100.dp).height(56.dp)
                         )
                         Spacer(Modifier.width(8.dp))
-                        Button(onClick = {
-                            val fitMlhfm = MlhfmFitter.fitMlhfm(correction.correctedMlhfm, polynomialDegree)
-                            onCorrectionUpdated(
-                                correction.copy(fitMlhfm = fitMlhfm)
-                            )
-                        }) {
+                        Button(
+                            onClick = {
+                                val fitMlhfm = MlhfmFitter.fitMlhfm(correction.correctedMlhfm, polynomialDegree)
+                                onCorrectionUpdated(
+                                    correction.copy(fitMlhfm = fitMlhfm)
+                                )
+                            },
+                            modifier = Modifier.testTag("cl-fit-mlhfm")
+                        ) {
                             Text("Fit MLHFM")
                         }
                     }
@@ -491,31 +537,18 @@ private fun ClosedLoopCorrectionTab(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Button(
                         onClick = { showWriteConfirmation = true },
-                        enabled = canWrite
+                        enabled = canWrite,
+                        modifier = Modifier.testTag("cl-correction-write")
                     ) {
                         Text("Write MLHFM")
                     }
 
                     Spacer(modifier = Modifier.width(12.dp))
 
-                    AnimatedVisibility(visible = writeStatus != WriteStatus.Idle) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = if (writeStatus == WriteStatus.Success) Icons.Default.Check else Icons.Default.Warning,
-                                contentDescription = null,
-                                tint = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                                else MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = if (writeStatus == WriteStatus.Success) "Written successfully" else "Write failed",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                                else MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
+                    WriteStatusLine(
+                        status = writeStatus,
+                        modifier = Modifier.testTag("mlhfm-write-status")
+                    )
                 }
 
                 if (!canWrite) {
@@ -542,18 +575,16 @@ private fun ClosedLoopCorrectionTab(
             text = { Text("Are you sure you want to write the corrected MLHFM to the binary?") },
             confirmButton = {
                 TextButton(
+                    modifier = Modifier.testTag("cl-write-confirm-yes"),
                     onClick = {
                         showWriteConfirmation = false
                         val pair = MlhfmPreferences.getSelectedMap()
                         if (pair != null) {
-                            try {
+                            writeStatus = binWriteStatusOf {
                                 val mlhfmToWrite = correction.fitMlhfm.let {
                                     if (it.yAxis.isNotEmpty()) it else correction.correctedMlhfm
                                 }
                                 BinWriter.write(BinFilePreferences.file.value, pair.first, MlhfmCurve.forWrite(mlhfmToWrite, pair.second))
-                                writeStatus = WriteStatus.Success
-                            } catch (e: Exception) {
-                                writeStatus = WriteStatus.Error
                             }
                         }
                     }
@@ -694,12 +725,12 @@ private fun ClosedLoopMlhfmTab(
     }
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
-    var writeStatus by remember { mutableStateOf(WriteStatus.Idle) }
+    var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
 
     LaunchedEffect(writeStatus) {
-        if (writeStatus != WriteStatus.Idle) {
+        if (writeStatus == BinWriteStatus.Success) {
             delay(3000)
-            writeStatus = WriteStatus.Idle
+            writeStatus = BinWriteStatus.Idle
         }
     }
 
@@ -786,31 +817,18 @@ private fun ClosedLoopMlhfmTab(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Button(
                         onClick = { showWriteConfirmation = true },
-                        enabled = canWrite
+                        enabled = canWrite,
+                        modifier = Modifier.testTag("cl-mlhfm-write")
                     ) {
                         Text("Write MLHFM")
                     }
 
                     Spacer(modifier = Modifier.width(12.dp))
 
-                    AnimatedVisibility(visible = writeStatus != WriteStatus.Idle) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = if (writeStatus == WriteStatus.Success) Icons.Default.Check else Icons.Default.Warning,
-                                contentDescription = null,
-                                tint = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                                else MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = if (writeStatus == WriteStatus.Success) "Written successfully" else "Write failed",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                                else MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
+                    WriteStatusLine(
+                        status = writeStatus,
+                        modifier = Modifier.testTag("mlhfm-write-status")
+                    )
                 }
 
                 if (!canWrite) {
@@ -837,18 +855,16 @@ private fun ClosedLoopMlhfmTab(
             text = { Text("Are you sure you want to write MLHFM to the binary?") },
             confirmButton = {
                 TextButton(
+                    modifier = Modifier.testTag("cl-write-confirm-yes"),
                     onClick = {
                         showWriteConfirmation = false
                         val pair = MlhfmPreferences.getSelectedMap()
                         if (pair != null) {
-                            try {
+                            writeStatus = binWriteStatusOf {
                                 val mlhfmToWrite = correction.fitMlhfm.let {
                                     if (it.yAxis.isNotEmpty()) it else correction.correctedMlhfm
                                 }
                                 BinWriter.write(BinFilePreferences.file.value, pair.first, MlhfmCurve.forWrite(mlhfmToWrite, pair.second))
-                                writeStatus = WriteStatus.Success
-                            } catch (e: Exception) {
-                                writeStatus = WriteStatus.Error
                             }
                         }
                     }

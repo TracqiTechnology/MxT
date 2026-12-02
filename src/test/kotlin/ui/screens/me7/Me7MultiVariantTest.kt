@@ -150,11 +150,20 @@ class Me7MultiVariantTest {
         val (definition, map) = getter() ?: fail("$mapKey preference not resolved")
         val before = tempBinFile.readBytes()
 
+        // Writing the map back exactly as read changes nothing, so it is allowed.
+        BinWriter.write(tempBinFile, definition, map)
+        assertContentEquals(before, tempBinFile.readBytes(), "Unchanged write must leave BIN byte-identical")
+
+        // Any real edit (what the KFZW calculator does) is refused: the 16-bit
+        // definition's breakpoints read as one repeated value in this 8-bit BIN.
+        val cells = map.zAxis.flatten()
+        val other = cells.firstOrNull { it != cells.first() } ?: fail("$mapKey has no distinct cell to edit")
+        val edited = Map3d(map).apply { zAxis[0][0] = other }
         val error = assertFailsWith<IllegalArgumentException> {
-            BinWriter.write(tempBinFile, definition, map)
+            BinWriter.write(tempBinFile, definition, edited)
         }
 
-        assertTrue(error.message.orEmpty().contains("strictly increasing"))
+        assertTrue(error.message.orEmpty().contains("does not match"), error.message)
         assertContentEquals(before, tempBinFile.readBytes(), "Rejected write must leave BIN byte-identical")
     }
 

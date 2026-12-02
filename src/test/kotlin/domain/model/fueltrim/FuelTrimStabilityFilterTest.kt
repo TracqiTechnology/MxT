@@ -171,14 +171,16 @@ class FuelTrimStabilityFilterTest {
         }
     }
 
-    // ── 4. High std_dev bins are rejected ───────────────────────────
+    // ── 4. Scattered bins are down-weighted, not rejected (bug #6) ──
 
     @Test
-    fun `high std_dev bins are rejected`() {
+    fun `symmetric scatter is down-weighted to zero correction instead of rejecting the cell`() {
+        // bug #6: the whole-cell std-dev reject is gone. Half +20%, half −20%:
+        // weighted median = 0 (exact tie midpoint), every sample is an outlier
+        // with robust weight δ/20 = 0.25, mean = 0, effective weight = 5.0.
         val rpmBins = doubleArrayOf(2000.0)
         val loadBins = doubleArrayOf(50.0)
 
-        // Wild variance: half at +20%, half at -20% → mean≈0, stdDev≈20%
         val stft = constant(1.20, 10) + constant(0.80, 10)
 
         val result = FuelTrimAnalyzer.analyzeMed17TrimsWithDiagnostics(
@@ -192,10 +194,12 @@ class FuelTrimStabilityFilterTest {
         )
 
         val cell = result.diagnostics[0][0]
-        assertTrue(cell.rejected, "Bin with high std_dev should be rejected")
-        assertTrue(cell.rejectReason!!.contains("std_dev"), "Reason should mention std_dev")
-        assertEquals(0.0, cell.correctionApplied, 0.001, "Rejected bin should have 0 correction")
-        assertEquals(1, result.binsRejected)
+        assertFalse(cell.rejected, "Noisy cell must be down-weighted, not rejected")
+        assertEquals(0.0, cell.meanTrimPercent, 0.001, "Symmetric scatter cancels out")
+        assertEquals(0.0, cell.correctionApplied, 0.001)
+        assertEquals(5.0, cell.effectiveSampleWeight, 0.001, "20 samples × robust weight 0.25")
+        assertEquals(20, cell.outlierDownweightedCount)
+        assertEquals(0, result.binsRejected)
     }
 
     // ── 5. Diagnostics include correct mean and std_dev ─────────────
@@ -276,7 +280,14 @@ class FuelTrimStabilityFilterTest {
         assertEquals(23, result.totalSamplesProcessed, "Total samples")
         assertEquals(5, result.samplesFilteredOut, "Filtered out (OL)")
         assertEquals(2, result.binsWithData, "Bins with data: [0][0] and [1][1]")
-        assertEquals(1, result.binsRejected, "Bins rejected: [1][1] high variance")
+        // bug #6: [1][1] (+30/−30/+30, δ=5) is still rejected, but now because the
+        // robust estimator leaves too little effective evidence (2.08 < 3), not
+        // because of the deleted whole-cell std-dev rule.
+        assertEquals(1, result.binsRejected, "Bins rejected: [1][1] insufficient effective samples")
+        assertTrue(
+            result.diagnostics[1][1].rejectReason!!.contains("insufficient effective samples"),
+            "reason: ${result.diagnostics[1][1].rejectReason}"
+        )
     }
 
     // ── 8. Backward compatibility — analyzeMed17Trims still works ───

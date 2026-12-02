@@ -25,6 +25,20 @@ object Me7LogFileContract {
     const val INTAKE_TEMPERATURE_LABEL = "tans"
     const val REQUESTED_PRESSURE_MAX_LABEL = "pvdxs_w"
 
+    // Optional channels for the additive-adaptation-aware fuel-trim corrections and
+    // the closed-loop sample-quality filters. Names are the exact ME7 channel names
+    // from the ME7 Funktionsrahmen (private me7-internal/me7/me7-raw.txt — GKRA rk_w
+    // chain at lines 158173-158191, rka_w 158180, rkukg_w 158187; LRAEB 4.110
+    // adaptation enable conditions at 172275) and the repo's ME7Logger ECU
+    // definitions (example/me7/ME7_06A906032TE.ecu).
+    const val RELATIVE_FUEL_MASS_LABEL = "rk_w"          // relative fuel mass (%)
+    const val ADDITIVE_ADAPTATION_LABEL = "rka_w"        // additive adaptive fuel-mass correction (%)
+    const val CANISTER_PURGE_ACTIVE_LABEL = "B_te"       // canister purge active
+    const val FULL_LOAD_ENRICHMENT_LABEL = "B_vl"        // full-load enrichment
+    const val CATALYST_HEATING_LABEL = "B_kh"            // catalyst heating
+    const val TRANSIENT_COMPENSATION_LABEL = "rkukg_w"   // additive transient-compensation fuel mass (ME7 FR 158187)
+    const val FUEL_CUT_ACTIVE_LABEL = "B_sa"             // fuel cut active
+
     enum class Header(var header: String, val title: String) {
         START_TIME_HEADER(START_TIME_LABEL, "Start Time"),
         TIME_STAMP_COLUMN_HEADER(TIME_COLUMN_LABEL, "Timestamp"),
@@ -48,6 +62,13 @@ object Me7LogFileContract {
         ACTUAL_LOAD_HEADER(ACTUAL_LOAD_LABEL, "Actual Load"),
         THROTTLE_MODEL_AIRFLOW_HEADER(THROTTLE_MODEL_AIRFLOW_LABEL, "Throttle Model Airflow"),
         INTAKE_TEMPERATURE_HEADER(INTAKE_TEMPERATURE_LABEL, "Intake Air Temperature"),
-        REQUESTED_PRESSURE_MAX_HEADER(REQUESTED_PRESSURE_MAX_LABEL, "Max Requested Pressure")
+        REQUESTED_PRESSURE_MAX_HEADER(REQUESTED_PRESSURE_MAX_LABEL, "Max Requested Pressure"),
+        RELATIVE_FUEL_MASS_HEADER(RELATIVE_FUEL_MASS_LABEL, "Relative Fuel Mass"),
+        ADDITIVE_ADAPTATION_HEADER(ADDITIVE_ADAPTATION_LABEL, "Additive Adaptation"),
+        CANISTER_PURGE_ACTIVE_HEADER(CANISTER_PURGE_ACTIVE_LABEL, "Canister Purge Active"),
+        FULL_LOAD_ENRICHMENT_HEADER(FULL_LOAD_ENRICHMENT_LABEL, "Full Load Enrichment"),
+        CATALYST_HEATING_HEADER(CATALYST_HEATING_LABEL, "Catalyst Heating"),
+        TRANSIENT_COMPENSATION_HEADER(TRANSIENT_COMPENSATION_LABEL, "Transient Compensation"),
+        FUEL_CUT_ACTIVE_HEADER(FUEL_CUT_ACTIVE_LABEL, "Fuel Cut Active")
     }
 }

@@ -2,11 +2,14 @@ package ui.screens.replay
 
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -14,16 +17,31 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
+import data.preferences.SharedAxisPreferences
+import data.preferences.bin.BinFilePreferences
+import data.preferences.platform.EcuPlatformPreference
+import data.profile.ConfigurationProfile
+import data.profile.ProfileManager
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+import org.junit.jupiter.api.Tag
 import replay.ReplayFixtures
-import support.RealWiringTestBase
+import replay.ReplayHarness
+import replay.ReplaySession
+import replay.ReplayTestBase
+import support.PrivateTestData
 import support.RequiresPrivateTestData
 import ui.screens.med17.BinaryDiffHelper
 import java.io.File
 import java.io.RandomAccessFile
 import kotlin.math.abs
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -33,13 +51,20 @@ import kotlin.test.fail
  * Bug #13 reproduction (Balazs, Apr/Jul/Dec: "KFLMIOP calculated doesn't
  * transfer over to KFMIRL"): the calculated KFMIOP published by the KFMIOP
  * screen must still reach KFMIRL after MxT's own writes to the same BIN, and
- * must be dropped with a visible reason when the BIN changes outside MxT.
+ * must be dropped with a visible reason when the BIN changes outside MxT or a
+ * different BIN is loaded.
  *
- * Real wiring end to end: real XDF + BIN loaded via the preference flows with
- * the parser collectors running, screens driven by test tag / visible text.
+ * Real wiring end to end on [ReplayTestBase] (#127): the parser collectors run
+ * as in Main.kt, and [ReplayHarness.open] loads private copies of the real XDF
+ * + BIN through the file preferences and waits until what the screens show
+ * matches the bytes on disk. Screens are driven by test tag / visible text.
  * Each flow uses one compose block per app "screen visit"; the write and the
  * app's own asynchronous re-parse complete between the visits, exactly like a
  * user writing on the KFMIOP tab and then opening the KFMIRL tab.
+ *
+ * The flows live here as plain functions; the @Test methods are declared in
+ * the concrete @Tag("replay") classes below so Gradle (and
+ * scripts/verify-test-catches-bug) can select them by their declaring class.
  *
  * Expected transfer values are screen-to-screen displayed values (FR
  * MED17.1.62 ~1847119-1847120 / 1847415: KFMIRL is populated as the inverse of
@@ -48,8 +73,14 @@ import kotlin.test.fail
  * XDF-declared address — never computed by MxT code.
  */
 @OptIn(ExperimentalTestApi::class)
-abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
+abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
 
+    protected abstract val platform: EcuPlatform
+    protected abstract val xdfFixture: File
+    protected abstract val binFixture: File
+    protected abstract val profileResource: String
+    /** XDF title of the KFMIOP table. */
+    protected abstract val kfmiopTitle: String
     /** Platform display label of the KFMIOP tab ("KFLMIOP" on MED17). */
     protected abstract val kfmiopLabel: String
     /** XDF title of the KFMIRL table (for byte-level write verification). */
@@ -59,15 +90,109 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
     /** Stock KFMIOP z[0][lastCol], hand-decoded from BIN bytes + XDF equation. */
     protected abstract val stockAnchorLastCol: Double
 
+    private companion object {
+        val profileJson = Json { ignoreUnknownKeys = true }
+
+        /**
+         * Upper bound for a UI precondition (a write button becoming enabled, a
+         * confirm dialog opening). Below runComposeUiTest's own body timeout so
+         * a missing precondition fails here, naming what was awaited.
+         */
+        const val UI_TIMEOUT_MS = 30_000L
+
+        const val NO_STATUS = "<no hand-off status shown on KFMIRL>"
+
+        /**
+         * Test window for every screen visit. The default 1024x768 is too short
+         * for the MED17 KFMIRL screen: its Write button is squeezed to 10 px on
+         * macOS and to 0x0 with the larger font metrics of the Linux CI runner
+         * (reproduced locally with fontScale 1.15), so the click misses and the
+         * confirm dialog never opens. The screens have no scroll container, so
+         * performScrollTo cannot reach it; a taller window lays it out in full.
+         */
+        const val WINDOW_WIDTH = 1280
+        const val WINDOW_HEIGHT = 1600
+    }
+
+    private lateinit var session: ReplaySession
+
+    /** The private working copy of the BIN the app is editing. */
+    private val tempBinFile: File get() = session.binFile
+
+    /** The untouched source BIN (never written by the harness or the tests). */
+    private val stockBinFile: File get() = binFixture
+
+    @BeforeTest
+    fun openSession() {
+        // Bug #13: clear() leaves Dropped tombstones; every flow starts Empty.
+        SharedAxisPreferences.reset()
+        EcuPlatformPreference.platform = platform
+        session = ReplayHarness.open(xdfFixture, binFixture)
+        assertTrue(session.xdfLoaded, "the app never parsed ${xdfFixture.name}")
+
+        val stream = ProfileManager::class.java.getResourceAsStream(profileResource)
+            ?: error("Profile not found on classpath: $profileResource")
+        ProfileManager.applyProfile(
+            profileJson.decodeFromString(ConfigurationProfile.serializer(), stream.bufferedReader().readText())
+        )
+    }
+
+    @AfterTest
+    fun closeSession() {
+        // Let any re-parse a flow's write started finish before its files go.
+        ReplayHarness.parseMutex()?.let { mutex -> runBlocking { mutex.withLock { } } }
+        SharedAxisPreferences.reset()
+        if (::session.isInitialized) session.close()
+    }
+
     // ── helpers ────────────────────────────────────────────────────────────
+
+    /** One app "screen visit" in a test window large enough for every screen. */
+    private fun screenVisit(block: suspend ComposeUiTest.() -> Unit) =
+        runDesktopComposeUiTest(width = WINDOW_WIDTH, height = WINDOW_HEIGHT) { block() }
 
     private fun ComposeUiTest.textOf(tag: String): String =
         onNodeWithTag(tag).fetchSemanticsNode()
             .config[SemanticsProperties.Text].joinToString("") { it.text }
 
+    /** The KFMIRL hand-off status line, or [NO_STATUS] when the screen shows none. */
+    private fun ComposeUiTest.kfmirlStatusText(): String =
+        onAllNodesWithTag("kfmirl-workspace-status").fetchSemanticsNodes().singleOrNull()
+            ?.config?.get(SemanticsProperties.Text)?.joinToString("") { it.text }
+            ?: NO_STATUS
+
+    private fun ComposeUiTest.awaitNode(matcher: SemanticsMatcher, what: String) {
+        try {
+            waitUntil(timeoutMillis = UI_TIMEOUT_MS) { onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("Timed out after ${UI_TIMEOUT_MS}ms waiting for $what", e)
+        }
+    }
+
     private fun ComposeUiTest.typeRaisedTargets() {
-        onNodeWithTag("kfmiop-target-map").performTextReplacement("4000")
-        onNodeWithTag("kfmiop-target-boost").performTextReplacement("3300")
+        onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("4000")
+        onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("3300")
+        waitForIdle()
+    }
+
+    /**
+     * Clicks a screen's Write button and its Yes confirmation by test tag.
+     * Waits for the real preconditions first: the button is enabled (canWrite)
+     * and laid out inside the window (a 0x0 button swallows the click), and
+     * the dialog exists before Yes is clicked. No sleeps.
+     */
+    private fun ComposeUiTest.writeThroughScreen(writeButtonTag: String) {
+        awaitNode(hasTestTag(writeButtonTag) and isEnabled(), "'$writeButtonTag' to be enabled")
+        val button = onNodeWithTag(writeButtonTag).fetchSemanticsNode().boundsInRoot
+        val window = onRoot().fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            !button.isEmpty && window.contains(button.center),
+            "'$writeButtonTag' is not laid out inside the ${WINDOW_WIDTH}x$WINDOW_HEIGHT test window " +
+                "($button in $window): a click would miss it"
+        )
+        onNodeWithTag(writeButtonTag).performClick()
+        awaitNode(hasTestTag("write-confirm-yes"), "the write confirmation after clicking '$writeButtonTag'")
+        onNodeWithTag("write-confirm-yes").performClick()
         waitForIdle()
     }
 
@@ -79,8 +204,8 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
         )
     }
 
-    private fun kfmiopDef(): TableDefinition = mapListEntry(kfmiopTitle).first
-    private fun kfmirlDef(): TableDefinition = mapListEntry(kfmirlTitle).first
+    private fun kfmiopDef(): TableDefinition = session.shown(kfmiopTitle).first
+    private fun kfmirlDef(): TableDefinition = session.shown(kfmirlTitle).first
 
     private fun readZBytes(def: TableDefinition): ByteArray {
         val z = def.zAxis
@@ -89,15 +214,6 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
     }
 
     private fun readKfmiopZBytes(): ByteArray = readZBytes(kfmiopDef())
-
-    /** KFMIOP screen: types raised targets, writes through the screen's own
-     *  Write button and its Yes confirmation — by test tag. */
-    private fun ComposeUiTest.writeKfmiopThroughScreen() {
-        onNodeWithTag("kfmiop-write-button").performClick()
-        waitForIdle()
-        onNodeWithTag("kfmiop-write-confirm").performClick()
-        waitForIdle()
-    }
 
     /** Opens the KFMIRL screen, asserts the hand-off banner, applies it. */
     private fun ComposeUiTest.openKfmirlAndUseResult() {
@@ -113,8 +229,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
 
     // ── (a) KFMIOP calculate → Write → KFMIRL shows and uses the result ────
 
-    @Test
-    fun calculatedKfmiopSurvivesItsOwnWriteAndReachesKfmirl() {
+    protected fun calculatedKfmiopSurvivesItsOwnWriteAndReachesKfmirlFlow() {
         ageBin()
         var capturedText = ""
 
@@ -122,11 +237,11 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
         // app's background re-parse is held back (parse lock) until the screen
         // is closed, pinning the user flow where navigation happens before the
         // re-parse — the exact window Balazs's reports describe.
-        val parseLock = replay.ReplayHarness.parseMutex()
+        val parseLock = ReplayHarness.parseMutex()
             ?: fail("BinParser parse lock not reachable")
-        kotlinx.coroutines.runBlocking { parseLock.lock() }
+        runBlocking { parseLock.lock() }
         try {
-            runComposeUiTest {
+            screenVisit {
                 setContent { ui.screens.kfmiop.KfmiopScreen() }
                 typeRaisedTargets()
                 capturedText = textOf("kfmiop-output-cell-0-$lastCol")
@@ -134,7 +249,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
                     abs(capturedText.toDouble() - stockAnchorLastCol) > 0.05,
                     "anti-vacuity: calculated $capturedText must differ from hand-decoded stock $stockAnchorLastCol"
                 )
-                writeKfmiopThroughScreen()
+                writeThroughScreen("kfmiop-write-button")
             }
         } finally {
             parseLock.unlock()
@@ -147,7 +262,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
         session.awaitShownMatchesDisk(listOf(kfmiopDef()))
 
         // Visit 2: KFMIRL tab — the result survived MxT's own write.
-        runComposeUiTest {
+        screenVisit {
             openKfmirlAndUseResult()
             val applied = textOf("kfmirl-input-cell-0-$lastCol").toDouble()
             assertTrue(
@@ -167,8 +282,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
      * bytes) → the KFMIRL hand-off banner still offers the result and Use
      * applies it. Every write goes through a production screen by test tag.
      */
-    @Test
-    fun calculatedKfmiopSurvivesAnUnrelatedWrite() {
+    protected fun calculatedKfmiopSurvivesAnUnrelatedWriteFlow() {
         ageBin()
         var capturedText = ""
 
@@ -178,11 +292,11 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
         // held through the visit so the app's re-parse cannot re-publish the
         // workspace before the screen is closed (navigation-before-re-parse,
         // the user flow Balazs reported).
-        val parseLock = replay.ReplayHarness.parseMutex()
+        val parseLock = ReplayHarness.parseMutex()
             ?: fail("BinParser parse lock not reachable")
-        kotlinx.coroutines.runBlocking { parseLock.lock() }
+        runBlocking { parseLock.lock() }
         try {
-            runComposeUiTest {
+            screenVisit {
                 setContent { ui.screens.kfmiop.KfmiopScreen() }
                 typeRaisedTargets()
 
@@ -198,7 +312,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
                 waitForIdle()
 
                 capturedText = textOf("kfmiop-output-cell-0-$lastCol")
-                writeKfmiopThroughScreen()
+                writeThroughScreen("kfmiop-write-button")
             }
         } finally {
             parseLock.unlock()
@@ -216,14 +330,11 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
         // Visit 2: KFMIRL tab — the unrelated write, driven through this
         // screen's own Write → Yes (writes the KFMIRL table; KFMIOP bytes
         // untouched), then the surviving banner is used.
-        runComposeUiTest {
+        screenVisit {
             setContent { ui.screens.kfmirl.KfmirlScreen() }
             waitForIdle()
 
-            onNodeWithTag("kfmirl-write-button").performClick()
-            waitForIdle()
-            onNodeWithTag("kfmirl-write-confirm").performClick()
-            waitForIdle()
+            writeThroughScreen("kfmirl-write-button")
 
             assertTrue(
                 onAllNodesWithTag("kfmirl-use-kfmiop").fetchSemanticsNodes().isNotEmpty(),
@@ -263,12 +374,11 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
 
     // ── (c) external modification → dropped with a visible reason ──────────
 
-    @Test
-    fun externalBinModificationDropsTheResultWithAVisibleReason() {
+    protected fun externalBinModificationDropsTheResultWithAVisibleReasonFlow() {
         ageBin()
 
         // Visit 1: KFMIOP tab — publish a calculated result.
-        runComposeUiTest {
+        screenVisit {
             setContent { ui.screens.kfmiop.KfmiopScreen() }
             typeRaisedTargets()
         }
@@ -284,13 +394,13 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
         assertTrue(tempBinFile.setLastModified(tempBinFile.lastModified() + 5_000))
 
         // Visit 2: KFMIRL tab — dropped, with the reason visible, no Use button.
-        runComposeUiTest {
+        screenVisit {
             setContent { ui.screens.kfmirl.KfmirlScreen() }
             waitForIdle()
-            onNodeWithTag("kfmirl-workspace-status").assertExists()
             assertEquals(
                 "The calculated $kfmiopLabel result was discarded: the BIN was modified outside MxT.",
-                textOf("kfmirl-workspace-status")
+                kfmirlStatusText(),
+                "KFMIRL must say why the calculated $kfmiopLabel result was dropped"
             )
             assertEquals(
                 0, onAllNodesWithTag("kfmirl-use-kfmiop").fetchSemanticsNodes().size,
@@ -306,10 +416,9 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
      * calculated KFMIOP is waiting must not silently clear it — KFMIRL shows
      * the reason, with no Use button.
      */
-    @Test
-    fun selectingADifferentBinDropsTheResultWithAVisibleReason() {
+    protected fun selectingADifferentBinDropsTheResultWithAVisibleReasonFlow() {
         // Visit 1: KFMIOP tab — publish a calculated result.
-        runComposeUiTest {
+        screenVisit {
             setContent { ui.screens.kfmiop.KfmiopScreen() }
             typeRaisedTargets()
         }
@@ -319,16 +428,16 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
         val otherBin = File.createTempFile("handoff_other_", ".bin")
         try {
             otherBin.writeBytes(tempBinFile.readBytes())
-            data.preferences.bin.BinFilePreferences.setFile(otherBin)
+            BinFilePreferences.setFile(otherBin)
 
             // Visit 2: KFMIRL tab — dropped with the reason, no Use button.
-            runComposeUiTest {
+            screenVisit {
                 setContent { ui.screens.kfmirl.KfmirlScreen() }
                 waitForIdle()
-                onNodeWithTag("kfmirl-workspace-status").assertExists()
                 assertEquals(
                     "The calculated $kfmiopLabel result was discarded: a different BIN file is loaded.",
-                    textOf("kfmirl-workspace-status")
+                    kfmirlStatusText(),
+                    "KFMIRL must say why the calculated $kfmiopLabel result was dropped"
                 )
                 assertEquals(
                     0, onAllNodesWithTag("kfmirl-use-kfmiop").fetchSemanticsNodes().size,
@@ -336,6 +445,8 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
                 )
             }
         } finally {
+            // The app re-parses the selected file: let it finish before the file goes.
+            ReplayHarness.parseMutex()?.let { mutex -> runBlocking { mutex.withLock { } } }
             otherBin.delete()
         }
     }
@@ -350,16 +461,33 @@ abstract class KfmiopKfmirlHandoffReplayTest : RealWiringTestBase() {
  * monotonically increasing torque row: 0, 2053, 3263, …, 41863, 44813).
  */
 @RequiresPrivateTestData
+@Tag("replay")
 class Med17KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     override val platform = EcuPlatform.MED17
-    override val xdfFixture get() = ReplayFixtures.MED17_404E_XDF
-    override val binFixture get() = ReplayFixtures.MED17_404E_BIN
+    override val xdfFixture get() = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
+    override val binFixture get() = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
     override val profileResource = "/profiles/MED17_162_RS3_TTRS_2_5T.mxtprofile.json"
     override val kfmiopTitle = "Opt eng tq"
     override val kfmirlTitle = "Tgt filling"
     override val kfmiopLabel = "KFLMIOP"
     override val lastCol = 13
     override val stockAnchorLastCol = 68.37921142578125
+
+    @Test
+    fun calculatedKfmiopSurvivesItsOwnWriteAndReachesKfmirl() =
+        calculatedKfmiopSurvivesItsOwnWriteAndReachesKfmirlFlow()
+
+    @Test
+    fun calculatedKfmiopSurvivesAnUnrelatedWrite() =
+        calculatedKfmiopSurvivesAnUnrelatedWriteFlow()
+
+    @Test
+    fun externalBinModificationDropsTheResultWithAVisibleReason() =
+        externalBinModificationDropsTheResultWithAVisibleReasonFlow()
+
+    @Test
+    fun selectingADifferentBinDropsTheResultWithAVisibleReason() =
+        selectingADifferentBinDropsTheResultWithAVisibleReasonFlow()
 }
 
 /**
@@ -367,6 +495,7 @@ class Med17KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
  * XDF 'KFMIOP' z at 0x16186 (baseoffset 0), 16-bit LE, equation 0.001526*X;
  * z[0][10] bytes b9 8e → raw 0x8EB9 = 36537 → 55.755462 %.
  */
+@Tag("replay")
 class Me7KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     override val platform = EcuPlatform.ME7
     override val xdfFixture get() = ReplayFixtures.file("example/me7/xdf/8D0907551M-20190711.xdf")
@@ -377,4 +506,20 @@ class Me7KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     override val kfmiopLabel = "KFMIOP"
     override val lastCol = 10
     override val stockAnchorLastCol = 55.755462
+
+    @Test
+    fun calculatedKfmiopSurvivesItsOwnWriteAndReachesKfmirl() =
+        calculatedKfmiopSurvivesItsOwnWriteAndReachesKfmirlFlow()
+
+    @Test
+    fun calculatedKfmiopSurvivesAnUnrelatedWrite() =
+        calculatedKfmiopSurvivesAnUnrelatedWriteFlow()
+
+    @Test
+    fun externalBinModificationDropsTheResultWithAVisibleReason() =
+        externalBinModificationDropsTheResultWithAVisibleReasonFlow()
+
+    @Test
+    fun selectingADifferentBinDropsTheResultWithAVisibleReason() =
+        selectingADifferentBinDropsTheResultWithAVisibleReasonFlow()
 }

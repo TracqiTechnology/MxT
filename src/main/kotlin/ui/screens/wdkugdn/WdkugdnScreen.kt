@@ -27,12 +27,14 @@ import domain.model.wdkugdn.Wdkugdn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.ui.platform.testTag
+import ui.components.BinWriteStatus
 import ui.components.MapTable
+import ui.components.WriteStatusLine
+import ui.components.binWriteStatusOf
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
-
-private enum class WriteStatus { Idle, Success, Error }
 
 @Composable
 fun WdkugdnScreen() {
@@ -82,12 +84,12 @@ fun WdkugdnScreen() {
     val kfwdkmsnConfigured = KfwdkmsnPreferences.getSelectedMap() != null
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
-    var writeStatus by remember { mutableStateOf(WriteStatus.Idle) }
+    var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
 
     LaunchedEffect(writeStatus) {
-        if (writeStatus != WriteStatus.Idle) {
+        if (writeStatus == BinWriteStatus.Success) {
             delay(3000)
-            writeStatus = WriteStatus.Idle
+            writeStatus = BinWriteStatus.Idle
         }
     }
 
@@ -103,16 +105,12 @@ fun WdkugdnScreen() {
                         showWriteConfirmation = false
                         val wdkugdnPair = WdkugdnPreferences.getSelectedMap()
                         if (wdkugdnPair != null && outputMap != null) {
-                            try {
+                            writeStatus = binWriteStatusOf {
                                 BinWriter.write(
                                     BinFilePreferences.file.value,
                                     wdkugdnPair.first,
                                     outputMap
                                 )
-                                writeStatus = WriteStatus.Success
-                            } catch (e: Exception) {
-                                e.printStackTrace()
-                                writeStatus = WriteStatus.Error
                             }
                         }
                     }
@@ -170,7 +168,7 @@ private fun WdkugdnTab(
     binLoaded: Boolean,
     binFileName: String,
     onWriteClick: () -> Unit,
-    writeStatus: WriteStatus
+    writeStatus: BinWriteStatus
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         // ── WDKUGDN table fills available space ───────────────────────
@@ -288,24 +286,10 @@ private fun WdkugdnTab(
 
                     Spacer(modifier = Modifier.width(12.dp))
 
-                    AnimatedVisibility(visible = writeStatus != WriteStatus.Idle) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = if (writeStatus == WriteStatus.Success) Icons.Default.Check else Icons.Default.Warning,
-                                contentDescription = null,
-                                tint = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                                else MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = if (writeStatus == WriteStatus.Success) "Written successfully" else "Write failed",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                                else MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
+                    WriteStatusLine(
+                        status = writeStatus,
+                        modifier = Modifier.testTag("wdkugdn-write-status")
+                    )
                 }
 
                 if (!wdkugdnConfigured || !kfwdkmsnConfigured) {
@@ -359,17 +343,17 @@ private fun AlphaNDiagnosticTab() {
 
     // Write state for KFURL
     var showWriteKfurlConfirmation by remember { mutableStateOf(false) }
-    var writeKfurlStatus by remember { mutableStateOf(WriteStatus.Idle) }
+    var writeKfurlStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
 
     // Write state for KFPBRK
     var showWriteKfpbrkConfirmation by remember { mutableStateOf(false) }
-    var writeKfpbrkStatus by remember { mutableStateOf(WriteStatus.Idle) }
+    var writeKfpbrkStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
 
     LaunchedEffect(writeKfurlStatus) {
-        if (writeKfurlStatus != WriteStatus.Idle) { delay(3000); writeKfurlStatus = WriteStatus.Idle }
+        if (writeKfurlStatus == BinWriteStatus.Success) { delay(3000); writeKfurlStatus = BinWriteStatus.Idle }
     }
     LaunchedEffect(writeKfpbrkStatus) {
-        if (writeKfpbrkStatus != WriteStatus.Idle) { delay(3000); writeKfpbrkStatus = WriteStatus.Idle }
+        if (writeKfpbrkStatus == BinWriteStatus.Success) { delay(3000); writeKfpbrkStatus = BinWriteStatus.Idle }
     }
 
     // Write confirmation dialogs
@@ -383,12 +367,8 @@ private fun AlphaNDiagnosticTab() {
                     showWriteKfurlConfirmation = false
                     val suggestedMap = alphaNResult?.suggestedKfurlMap
                     if (suggestedMap != null && kfurlTableDef != null) {
-                        try {
+                        writeKfurlStatus = binWriteStatusOf {
                             BinWriter.write(BinFilePreferences.file.value, kfurlTableDef, suggestedMap)
-                            writeKfurlStatus = WriteStatus.Success
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                            writeKfurlStatus = WriteStatus.Error
                         }
                     }
                 }) { Text("Yes") }
@@ -409,12 +389,8 @@ private fun AlphaNDiagnosticTab() {
                     showWriteKfpbrkConfirmation = false
                     val suggestedMap = alphaNResult?.suggestedKfpbrkMap
                     if (suggestedMap != null && kfpbrkTableDef != null) {
-                        try {
+                        writeKfpbrkStatus = binWriteStatusOf {
                             BinWriter.write(BinFilePreferences.file.value, kfpbrkTableDef, suggestedMap)
-                            writeKfpbrkStatus = WriteStatus.Success
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                            writeKfpbrkStatus = WriteStatus.Error
                         }
                     }
                 }) { Text("Yes") }
@@ -753,24 +729,10 @@ private fun AlphaNDiagnosticTab() {
 
                                 Spacer(modifier = Modifier.width(12.dp))
 
-                                AnimatedVisibility(visible = writeKfurlStatus != WriteStatus.Idle) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = if (writeKfurlStatus == WriteStatus.Success) Icons.Default.Check else Icons.Default.Warning,
-                                            contentDescription = null,
-                                            tint = if (writeKfurlStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                                            else MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = if (writeKfurlStatus == WriteStatus.Success) "Written successfully" else "Write failed",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = if (writeKfurlStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                                            else MaterialTheme.colorScheme.error
-                                        )
-                                    }
-                                }
+                                WriteStatusLine(
+                                    status = writeKfurlStatus,
+                                    modifier = Modifier.testTag("kfurl-write-status")
+                                )
                             }
 
                             if (kfurlTableDef == null) {
@@ -892,24 +854,10 @@ private fun AlphaNDiagnosticTab() {
 
                                     Spacer(modifier = Modifier.width(12.dp))
 
-                                    AnimatedVisibility(visible = writeKfpbrkStatus != WriteStatus.Idle) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                imageVector = if (writeKfpbrkStatus == WriteStatus.Success) Icons.Default.Check else Icons.Default.Warning,
-                                                contentDescription = null,
-                                                tint = if (writeKfpbrkStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                                                else MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(
-                                                text = if (writeKfpbrkStatus == WriteStatus.Success) "Written successfully" else "Write failed",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = if (writeKfpbrkStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                                                else MaterialTheme.colorScheme.error
-                                            )
-                                        }
-                                    }
+                                    WriteStatusLine(
+                                        status = writeKfpbrkStatus,
+                                        modifier = Modifier.testTag("kfpbrk-write-status")
+                                    )
                                 }
 
                                 if (kfpbrkTableDef == null) {

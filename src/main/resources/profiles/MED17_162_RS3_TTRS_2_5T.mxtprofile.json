@@ -232,7 +232,23 @@
         "PORT_FUEL_SHARE_HEADER": "tqfuel_pfi_w",
         "INTAKE_TEMPERATURE_HEADER": "tans",
         "STFT_BANK1_HEADER": "fr_w_b1",
-        "STFT_BANK2_HEADER": "fr_w_b2"
+        "STFT_BANK2_HEADER": "fr_w_b2",
+        "ADDITIVE_ADAPTATION_HEADER": "rka_w",
+        "MAP_SWITCH_HEADER": "mapswitch",
+        "LAMBDA_CONTROL_CONTINUOUS_HEADER": "B_lrs",
+        "FUEL_CUT_HEADER": "B_sa",
+        "PURGE_ACTIVE_HEADER": "B_te",
+        "PURGE_RATE_HEADER": "tateout_w",
+        "PURGE_FUEL_SHARE_HEADER": "ftead_w",
+        "FULL_LOAD_ENRICHMENT_HEADER": "B_vl",
+        "CATALYST_HEATING_HEADER": "B_lamkh",
+        "TRANSIENT_COMP_ACTIVE_HEADER": "B_ukg",
+        "TRANSIENT_COMP_MASS_HEADER": "rkukg_w",
+        "CONTROLLER_HELD_MIN_HEADER": "B_lamsmn",
+        "CONTROLLER_HELD_STRATEGY_HEADER": "B_lrmsbs",
+        "SOURCE_FILE_INDEX_HEADER": "mxt_source_file",
+        "LTFT_FROM_LONGFT_HEADER": "mxt_ltft_longft1",
+        "RKA_LOGGED_HEADER": "mxt_rka_logged"
     },
     "multiMapDefinitions": {
         "KFZW_SWITCH": [

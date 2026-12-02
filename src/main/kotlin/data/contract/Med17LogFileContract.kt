@@ -54,6 +54,28 @@ object Med17LogFileContract {
     const val STFT_BANK1_LABEL = "fr_w_b1"
     const val STFT_BANK2_LABEL = "fr_w_b2"
 
+    // Bug #6: additive idle adaptation, map-switch index, and contamination
+    // filter channels (DS1 signal names).
+    const val ADDITIVE_ADAPTATION_LABEL = "rka_w"
+    const val MAP_SWITCH_LABEL = "mapswitch"
+    const val LAMBDA_CONTROL_CONTINUOUS_LABEL = "B_lrs"
+    const val FUEL_CUT_LABEL = "B_sa"
+    const val PURGE_ACTIVE_LABEL = "B_te"
+    const val PURGE_RATE_LABEL = "tateout_w"
+    const val PURGE_FUEL_SHARE_LABEL = "ftead_w"
+    const val FULL_LOAD_ENRICHMENT_LABEL = "B_vl"
+    const val CATALYST_HEATING_LABEL = "B_lamkh"
+    const val TRANSIENT_COMP_ACTIVE_LABEL = "B_ukg"
+    const val TRANSIENT_COMP_MASS_LABEL = "rkukg_w"
+    const val CONTROLLER_HELD_MIN_LABEL = "B_lamsmn"
+    const val CONTROLLER_HELD_STRATEGY_LABEL = "B_lrmsbs"
+
+    // Derived channels produced by FuelTrimAnalyzer.mergeAlignedLogs — never
+    // present in a DS1 log file (the "mxt_" prefix cannot match a DS1 signal).
+    const val SOURCE_FILE_INDEX_LABEL = "mxt_source_file"
+    const val LTFT_FROM_LONGFT_LABEL = "mxt_ltft_longft1"
+    const val RKA_LOGGED_LABEL = "mxt_rka_logged"
+
     enum class Header(var header: String, val title: String) {
         START_TIME_HEADER(START_TIME_LABEL, "Start Time"),
         TIME_STAMP_COLUMN_HEADER(TIME_COLUMN_LABEL, "Timestamp"),
@@ -96,6 +118,26 @@ object Med17LogFileContract {
         REQUESTED_PRESSURE_MAX_HEADER(REQUESTED_PRESSURE_MAX_LABEL, "Max Requested Pressure"),
         INTAKE_TEMPERATURE_HEADER(INTAKE_TEMPERATURE_LABEL, "Charge Air Temperature"),
         STFT_BANK1_HEADER(STFT_BANK1_LABEL, "Short Term Fuel Trim Bank 1"),
-        STFT_BANK2_HEADER(STFT_BANK2_LABEL, "Short Term Fuel Trim Bank 2")
+        STFT_BANK2_HEADER(STFT_BANK2_LABEL, "Short Term Fuel Trim Bank 2"),
+
+        // Bug #6: additive idle adaptation + map switch + contamination filters
+        ADDITIVE_ADAPTATION_HEADER(ADDITIVE_ADAPTATION_LABEL, "Additive Mixture Adaptation"),
+        MAP_SWITCH_HEADER(MAP_SWITCH_LABEL, "Map Switch"),
+        LAMBDA_CONTROL_CONTINUOUS_HEADER(LAMBDA_CONTROL_CONTINUOUS_LABEL, "Lambda Control (Continuous)"),
+        FUEL_CUT_HEADER(FUEL_CUT_LABEL, "Overrun Fuel Cut"),
+        PURGE_ACTIVE_HEADER(PURGE_ACTIVE_LABEL, "Canister Purge Active"),
+        PURGE_RATE_HEADER(PURGE_RATE_LABEL, "Canister Purge Rate"),
+        PURGE_FUEL_SHARE_HEADER(PURGE_FUEL_SHARE_LABEL, "Purge Fuel Share"),
+        FULL_LOAD_ENRICHMENT_HEADER(FULL_LOAD_ENRICHMENT_LABEL, "Full-Load Enrichment"),
+        CATALYST_HEATING_HEADER(CATALYST_HEATING_LABEL, "Catalyst Heating"),
+        TRANSIENT_COMP_ACTIVE_HEADER(TRANSIENT_COMP_ACTIVE_LABEL, "Transient Compensation Active"),
+        TRANSIENT_COMP_MASS_HEADER(TRANSIENT_COMP_MASS_LABEL, "Transient Compensation Fuel"),
+        CONTROLLER_HELD_MIN_HEADER(CONTROLLER_HELD_MIN_LABEL, "Controller Held (Component Protection)"),
+        CONTROLLER_HELD_STRATEGY_HEADER(CONTROLLER_HELD_STRATEGY_LABEL, "Controller Held (Strategy)"),
+
+        // Derived channels (see labels above) — produced by merging, never parsed
+        SOURCE_FILE_INDEX_HEADER(SOURCE_FILE_INDEX_LABEL, "Source File Index"),
+        LTFT_FROM_LONGFT_HEADER(LTFT_FROM_LONGFT_LABEL, "LTFT From longft1_w"),
+        RKA_LOGGED_HEADER(RKA_LOGGED_LABEL, "rka_w Logged In Source File")
     }
 }

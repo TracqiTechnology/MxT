@@ -87,6 +87,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -423,10 +424,22 @@ def collect_tests(path: str, head_source: list[str], base_source: list[str],
 def find_corpus_root(repo: Path, explicit: str | None = None) -> Path | None:
     """The private corpus root, as internalFixtureTest resolves it: --internal-fixtures,
     else ORG_GRADLE_PROJECT_mxtInternalFixtures, else ../me7-internal next to the repo.
-    Only a root holding the corpus manifest counts."""
+    Only a root holding the corpus manifest and every file it lists counts: PR CI's
+    sparse med17-test-data checkout carries the manifest but none of the BINs."""
     raw = explicit or os.environ.get("ORG_GRADLE_PROJECT_mxtInternalFixtures")
     root = Path(raw).expanduser() if raw else repo.parent / "me7-internal"
-    return root.resolve() if (root / CORPUS_MANIFEST).is_file() else None
+    manifest = root / CORPUS_MANIFEST
+    if not manifest.is_file():
+        return None
+    try:
+        entries = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(entries, dict):
+        return None
+    listed = [item["path"] for value in entries.values() if isinstance(value, list)
+              for item in value if isinstance(item, dict) and isinstance(item.get("path"), str)]
+    return root.resolve() if all((root / rel).is_file() for rel in listed) else None
 
 
 def plan_runs(tests: list[ChangedTest], corpus_root: Path | None) -> tuple[list[ChangedTest], list[str]]:

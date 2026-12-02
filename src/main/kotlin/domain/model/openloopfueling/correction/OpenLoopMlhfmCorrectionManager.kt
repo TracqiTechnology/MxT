@@ -4,6 +4,7 @@ import data.contract.AfrLogFileContract
 import data.contract.Me7LogFileContract
 import domain.math.Index
 import domain.math.map.Map3d
+import domain.model.closedloopfueling.Me7FuelChain
 import domain.model.mlhfm.MlhfmCurve
 import domain.model.openloopfueling.util.AfrLogUtil
 import domain.model.openloopfueling.util.Me7LogUtil
@@ -26,12 +27,26 @@ class OpenLoopMlhfmCorrectionManager(
     var openLoopCorrection: OpenLoopMlhfmCorrection? = null
         private set
 
+    private var transientFilterApplied = false
+    private var transientFilterRemoved = 0
+    private var additiveAdaptationLogged = false
+    private var additiveNotCorrectedSamples = 0
+
     fun correct(me7Log: Map<Me7LogFileContract.Header, List<Double>>, afrLog: Map<String, List<Double>>, nativeMlhfm: Map3d) {
         val mlhfm = MlhfmCurve.toColumn(nativeMlhfm)
         val me7LogList = Me7LogUtil.findMe7Logs(me7Log, minThrottleAngle, LAMBDA_CONTROL_ENABLED, minRpm, minPointsMe7)
         val afrLogList = AfrLogUtil.findAfrLogs(afrLog, minThrottleAngle, minRpm, maxAfr, minPointsAfr)
         generateMlhfm(mlhfm, me7LogList, afrLogList)
-        openLoopCorrection = OpenLoopMlhfmCorrection(mlhfm, correctedMlhfm, correctedMlhfm, correctionsAfrMap, meanAfrMap, modeAfrMap, correctedAfrMap)
+        openLoopCorrection = OpenLoopMlhfmCorrection(
+            mlhfm, correctedMlhfm, correctedMlhfm, correctionsAfrMap, meanAfrMap,
+            modeAfrMap, correctedAfrMap,
+            domain.model.closedloopfueling.SampleFilterReport(
+                "No transient fuelling compensation",
+                Me7LogFileContract.TRANSIENT_COMPENSATION_LABEL,
+                transientFilterApplied, transientFilterRemoved
+            ),
+            additiveAdaptationLogged, additiveNotCorrectedSamples
+        )
     }
 
     private fun generateMlhfm(mlhfm: Map3d, me7LogList: List<Map<Me7LogFileContract.Header, List<Double>>>, afrLogList: List<Map<String, List<Double>>>) {
@@ -110,9 +125,56 @@ class OpenLoopMlhfmCorrectionManager(
             correctionsAfrMap[mlhfmVoltage] = mutableListOf()
         }
 
+        transientFilterApplied = false
+        transientFilterRemoved = 0
+        additiveAdaptationLogged = false
+        additiveNotCorrectedSamples = 0
+
         for (i in 0 until size) {
             val me7Log = me7LogList[i]
             val afrLog = afrLogList[i]
+            // Tip-in transient compensation (rkukg_w != 0, typically at the start of a
+            // pull) biases the measured AFR: drop those samples when the channel is
+            // logged (ME7 FR me7-raw.txt 158187, 163437). Counted once per sample.
+            val transientInPull = me7Log[Me7LogFileContract.Header.TRANSIENT_COMPENSATION_HEADER].orEmpty()
+            val pullSize = me7Log[Me7LogFileContract.Header.MAF_VOLTAGE_HEADER]!!.size
+            val transientActive = transientInPull.size == pullSize
+            if (transientActive) {
+                transientFilterApplied = true
+                transientFilterRemoved += (1 until pullSize - 1).count { transientInPull[it] != 0.0 }
+            }
+
+            // ME7 GK fuel chain (ME7 FR, me7-raw.txt 158173-158191; see Me7FuelChain):
+            // the injected fuel is the pre-additive pilot fuel mass times the chain
+            // factor, so the lambda the base calibration alone would have produced is
+            // the measured lambda times that factor. With rk_w and rka_w logged, rka_w
+            // is separated from rk_w using the pull's own lamsbg_w (never an assumed
+            // 1.0). The inversion holds only without transient compensation (dropped
+            // above) and with the purge share at zero: a sample with rka_w ≠ 0 while
+            // B_te is active cannot be inverted. Samples that cannot be inverted are
+            // excluded from the correction and counted: keeping fr_w · fra_w would bias
+            // the bin by the missing rka share.
+            val stftInPull = me7Log[Me7LogFileContract.Header.STFT_COLUMN_HEADER]!!
+            val ltftInPull = me7Log[Me7LogFileContract.Header.LTFT_COLUMN_HEADER]!!
+            val rkInPull = me7Log[Me7LogFileContract.Header.RELATIVE_FUEL_MASS_HEADER].orEmpty()
+            val rkaInPull = me7Log[Me7LogFileContract.Header.ADDITIVE_ADAPTATION_HEADER].orEmpty()
+            val hasAdditive = rkInPull.size == pullSize && rkaInPull.size == pullSize
+            val purgeInPull = me7Log[Me7LogFileContract.Header.CANISTER_PURGE_ACTIVE_HEADER].orEmpty()
+            val purgeLogged = purgeInPull.size == pullSize
+            val lamsbgInPull = me7Log[Me7LogFileContract.Header.REQUESTED_LAMBDA_HEADER].orEmpty()
+            fun chainFactor(k: Int): Double? {
+                if (!hasAdditive) return Me7FuelChain.trims(stftInPull[k], ltftInPull[k])
+                val rka = rkaInPull[k]
+                if (rka != 0.0 && purgeLogged && purgeInPull[k] != 0.0) return null
+                val lamsbg = if (lamsbgInPull.size == pullSize) lamsbgInPull[k] else null
+                return Me7FuelChain.withAdditive(stftInPull[k], ltftInPull[k], rkInPull[k], rka, lamsbg)
+            }
+            if (hasAdditive) {
+                additiveAdaptationLogged = true
+                additiveNotCorrectedSamples += (1 until pullSize - 1).count { k ->
+                    !(transientActive && transientInPull[k] != 0.0) && chainFactor(k) == null
+                }
+            }
 
             for (j in mlhfmVoltageList.indices) {
                 val mlhfmVoltage = mlhfmVoltageList[j]
@@ -120,16 +182,19 @@ class OpenLoopMlhfmCorrectionManager(
                 val me7VoltageIndices = getVoltageToMatchIndices(j, mlhfmVoltageList, me7VoltageList)
 
                 for (me7Index in me7VoltageIndices) {
+                    if (transientActive && transientInPull[me7Index] != 0.0) continue
                     if (me7Index != 0 && me7Index != me7VoltageList.size - 1) {
-                        val stft = me7Log[Me7LogFileContract.Header.STFT_COLUMN_HEADER]!![me7Index] - 1
-                        val ltft = me7Log[Me7LogFileContract.Header.LTFT_COLUMN_HEADER]!![me7Index] - 1
                         val rpm = me7Log[Me7LogFileContract.Header.RPM_COLUMN_HEADER]!![me7Index]
                         val targetAfr = me7Log[Me7LogFileContract.Header.REQUESTED_LAMBDA_HEADER]!![me7Index]
 
                         val afrIndex = Index.getInsertIndex(afrLog[AfrLogFileContract.RPM_HEADER]!!, rpm)
                         val afrList = afrLog[AfrLogFileContract.AFR_HEADER]!!
                         val afr = afrList[minOf(afrIndex, afrList.size - 1)] / 14.7
-                        val rawAfr = afr / (1 - (stft + ltft))
+                        // rawAfr = afr · chain factor (see above). The old code computed
+                        // afr / (1 − ((fr−1) + (ltft−1))) — a sum of the trim deviations,
+                        // wrong beyond first order.
+                        val totalFactor = chainFactor(me7Index) ?: continue
+                        val rawAfr = afr * totalFactor
                         val afrCorrection = (rawAfr / targetAfr) - 1
 
                         correctionsAfrMap[mlhfmVoltage]!!.add(afrCorrection)

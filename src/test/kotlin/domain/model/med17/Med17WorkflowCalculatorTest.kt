@@ -6,6 +6,7 @@ import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import data.preferences.platform.EcuPlatformPreference
 import domain.math.Inverse
+import domain.model.kfmirl.KfmirlInverse
 import domain.math.map.Map3d
 import domain.model.kfzw.Kfzw
 import domain.model.ldrpid.LdrpidCalculator
@@ -112,7 +113,10 @@ class Med17WorkflowCalculatorTest {
             return
         }
 
-        val inverse = Inverse.calculateInverse(inputMap, outputTemplate)
+        // Bug: the KFMIRL screen used the cubic, index-paired Inverse; it now uses
+        // the ECU-style KfmirlInverse. This test documents the screen path.
+        // domain.math.Inverse remains in use by the optimizer only.
+        val inverse = KfmirlInverse.calculate(inputMap, outputTemplate)
 
         // Output should preserve the template's dimensions
         assertEquals(outputTemplate.zAxis.size, inverse.zAxis.size,

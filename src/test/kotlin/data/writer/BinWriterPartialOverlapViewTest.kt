@@ -1,0 +1,104 @@
+package data.writer
+
+import data.parser.bin.BinParser
+import data.parser.xdf.AxisDefinition
+import data.parser.xdf.TableDefinition
+import domain.math.map.Map3d
+import java.io.ByteArrayInputStream
+import java.io.File
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+/**
+ * Bug #15 partial-overlap rule vs TunerPro axis-definition views.
+ *
+ * Layout mirrors 404E_normal.xdf around raw 0x9CEBB4: the 'Q2 Launch Control
+ * x lde(hPa)' view declares its z as 6 x 6 8-bit (36 bytes) although the lde
+ * axis it shows is 6 points x 8-bit (6 bytes); KFLDIMX's 8 x 16-bit x-axis
+ * starts 8 bytes after the view. Only the view's declared N x N size reaches
+ * over KFLDIMX, so a KFLDIMX axis write must be allowed — while a REAL
+ * overlap with another table's axis storage is still refused.
+ *
+ * Constructed definitions (not a reproduction test; the 404E workflow is
+ * covered by Med17LogWorkflowTest's LDRPID KFLDIMX writes).
+ */
+class BinWriterPartialOverlapViewTest {
+
+    private val tmpFiles = mutableListOf<File>()
+    private lateinit var savedMapList: List<Pair<TableDefinition, Map3d>>
+
+    private fun axis(id: String, address: Int, count: Int, sizeBits: Int, rows: Int = 1, cols: Int = count) =
+        AxisDefinition(
+            id = id, type = 0, address = address, indexCount = count, sizeBits = sizeBits,
+            rowCount = rows, columnCount = cols, unit = "", equation = "X", varId = "X",
+            axisValues = emptyList(), lsbFirst = true
+        )
+
+    // View of the 6-point 8-bit lde axis at 0x40, declared 6 x 6 like TunerPro does.
+    private val ldeView = TableDefinition("Q2 Launch Control x lde(hPa)", "", null, null, axis("z", 0x40, 0, 8, rows = 6, cols = 6))
+    private val q2 = TableDefinition("Q2 Launch Control", "", axis("x", 0x40, 6, 8), axis("y", 0xC0, 2, 8), axis("z", 0xD0, 0, 8, rows = 2, cols = 6))
+    // KFLDIMX: x = 8 x 16-bit at 0x48..0x57 (inside the view's declared 0x40..0x63).
+    private val kfldimx = TableDefinition("KFLDIMX", "", axis("x", 0x48, 8, 16), axis("y", 0x80, 2, 16), axis("z", 0x90, 0, 16, rows = 2, cols = 8))
+
+    private fun bin(): File = File.createTempFile("mxt-overlap-view", ".bin").also { file ->
+        tmpFiles += file
+        val bytes = ByteArray(256)
+        for (i in 0 until 6) bytes[0x40 + i] = (10 * (i + 1)).toByte()          // lde axis 10..60
+        for (i in 0 until 8) { bytes[0x48 + 2 * i] = (i + 1).toByte() }        // KFLDIMX x 1..8 (LE)
+        bytes[0x80] = 1; bytes[0x82] = 2                                          // KFLDIMX y
+        bytes[0xC0] = 1; bytes[0xC1] = 2                                          // Q2 y
+        file.writeBytes(bytes)
+    }
+
+    private fun parsed(file: File, defs: List<TableDefinition>) =
+        BinParser.parseToList(ByteArrayInputStream(file.readBytes()), defs)
+
+    private fun withLastX(map: Map3d, last: Double) =
+        Map3d(map.xAxis.copyOf().also { it[it.lastIndex] = last }, map.yAxis.copyOf(), map.zAxis)
+
+    @BeforeTest
+    fun saveState() {
+        savedMapList = BinParser.mapList.value
+    }
+
+    @AfterTest
+    fun restoreState() {
+        BinParser.setMapListForTesting(savedMapList)
+        tmpFiles.forEach { it.delete() }
+    }
+
+    @Test
+    fun `axis write next to an NxN-declared axis view is allowed`() {
+        val file = bin()
+        val defs = listOf(ldeView, q2, kfldimx)
+        val maps = parsed(file, defs)
+        BinParser.setMapListForTesting(maps)
+
+        BinWriter.write(file, kfldimx, withLastX(maps[2].second, 100.0))
+
+        val after = parsed(file, defs)
+        assertTrue(after[2].second.xAxis.last() == 100.0, "KFLDIMX x must be written")
+        assertContentEquals(maps[1].second.xAxis, after[1].second.xAxis, "the real lde axis is untouched")
+    }
+
+    @Test
+    fun `axis write overlapping another table's real axis storage is still refused`() {
+        val file = bin()
+        // A real 4 x 16-bit axis at 0x50..0x57 (not a view) overlaps KFLDIMX x's last 4 points.
+        val other = TableDefinition("Other", "", axis("x", 0x50, 4, 16), null, axis("z", 0xE0, 0, 8, rows = 1, cols = 4))
+        val defs = listOf(ldeView, q2, kfldimx, other)
+        val maps = parsed(file, defs)
+        BinParser.setMapListForTesting(maps)
+        val before = file.readBytes()
+
+        val e = assertFailsWith<IllegalArgumentException> {
+            BinWriter.write(file, kfldimx, withLastX(maps[2].second, 100.0))
+        }
+        assertTrue(e.message!!.contains("'Other'") && e.message!!.contains("partial overlaps"), "got: ${e.message}")
+        assertContentEquals(before, file.readBytes(), "a refused write leaves the BIN byte-identical")
+    }
+}

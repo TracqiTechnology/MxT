@@ -27,12 +27,14 @@ import domain.model.presets.EnginePresets
 import domain.model.presets.FuelPreset
 import domain.model.presets.FuelPresets
 import kotlinx.coroutines.delay
+import androidx.compose.ui.platform.testTag
+import ui.components.BinWriteStatus
 import ui.components.LabeledParameterRow
+import ui.components.WriteStatusLine
+import ui.components.binWriteStatusOf
 import java.text.DecimalFormat
 
 private val decimalFormat = DecimalFormat("#.####")
-
-private enum class WriteStatus { Idle, Success, Error }
 
 /** Platform-aware label: KRKATE on MED17/MED9, KRKTE elsewhere */
 private fun krkteLabel(): String {
@@ -124,12 +126,12 @@ fun KrkteScreen() {
     val canWrite = binLoaded && krkteMapConfigured
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
-    var writeStatus by remember { mutableStateOf(WriteStatus.Idle) }
+    var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
 
     LaunchedEffect(writeStatus) {
-        if (writeStatus != WriteStatus.Idle) {
+        if (writeStatus == BinWriteStatus.Success) {
             delay(3000)
-            writeStatus = WriteStatus.Idle
+            writeStatus = BinWriteStatus.Idle
         }
     }
 
@@ -231,14 +233,11 @@ fun KrkteScreen() {
                         showWriteConfirmation = false
                         val krkteTable = krktePreference.getSelectedMap()
                         if (krkteTable != null) {
-                            try {
+                            writeStatus = binWriteStatusOf {
                                 val tableDefinition = krkteTable.first
                                 val map = Map3d()
                                 map.zAxis = arrayOf(arrayOf(adjustedKrkte))
                                 BinWriter.write(BinFilePreferences.file.value, tableDefinition, map)
-                                writeStatus = WriteStatus.Success
-                            } catch (e: Exception) {
-                                writeStatus = WriteStatus.Error
                             }
                         }
                     }
@@ -674,7 +673,7 @@ private fun WriteToBinarySection(
     krkteMapConfigured: Boolean,
     krkteMapName: String?,
     canWrite: Boolean,
-    writeStatus: WriteStatus,
+    writeStatus: BinWriteStatus,
     onWriteClick: () -> Unit,
     label: String = "KRKTE"
 ) {
@@ -714,24 +713,10 @@ private fun WriteToBinarySection(
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                AnimatedVisibility(visible = writeStatus != WriteStatus.Idle) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = if (writeStatus == WriteStatus.Success) Icons.Default.Check else Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                                   else MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (writeStatus == WriteStatus.Success) "Written successfully" else "Write failed",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (writeStatus == WriteStatus.Success) MaterialTheme.colorScheme.tertiary
-                                    else MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
+                WriteStatusLine(
+                    status = writeStatus,
+                    modifier = Modifier.testTag("krkte-write-status")
+                )
             }
 
             if (!canWrite) {
