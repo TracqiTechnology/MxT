@@ -43,6 +43,31 @@ object SharedAxisResampleOracle {
     }
 
     /**
+     * Expected z values (engineering units) after resampling every row of [stockZ]
+     * from [stockAxis] onto [newAxis] (x dimension only).
+     */
+    fun expectedResampledValues(
+        stockAxis: DoubleArray,
+        stockZ: Array<DoubleArray>,
+        newAxis: DoubleArray
+    ): Array<DoubleArray> = Array(stockZ.size) { r ->
+        DoubleArray(newAxis.size) { c -> interpolateRow(stockAxis, stockZ[r], newAxis[c]) }
+    }
+
+    /**
+     * Largest difference allowed between [expectedResampledValues] on a re-parsed
+     * (quantized) axis and the stored resample of one row: one raw step of the z
+     * encoding (the writer truncates) plus the row's steepest slope times one raw
+     * step of the axis encoding (the batch resampled onto the unquantized axis).
+     */
+    fun rowTolerance(stockAxis: DoubleArray, stockRow: DoubleArray, zStep: Double, axisStep: Double): Double {
+        val slope = (0 until stockAxis.size - 1).maxOf { i ->
+            abs(stockRow[i + 1] - stockRow[i]) / (stockAxis[i + 1] - stockAxis[i])
+        }
+        return zStep + slope * axisStep + 1e-9
+    }
+
+    /**
      * Expected z bytes (one byte per cell, scale `zScale`) after resampling every row
      * of [stockZRaw] (raw bytes) from [stockAxis] onto [newAxis].
      */

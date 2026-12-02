@@ -16,7 +16,6 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.test.AfterTest
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -33,8 +32,12 @@ import kotlin.test.assertTrue
  * (hand count from 404E_normal.xdf, resolving type-3 axis links). Writing 2
  * switch maps therefore changes an axis 64 other maps read — the write must
  * list them and need confirmation; Cancel leaves the BIN untouched; Confirm
- * writes the batch with every listed map kept at its current values on the
- * new breakpoints.
+ * writes the batch with every listed map on the new breakpoints.
+ *
+ * Changed for #136 (ME7 KFZWOP/KFZWOP2 shared-axis fix): Confirm's
+ * SharedAxisBatch.build resamples every listed map onto the new breakpoints
+ * instead of keeping its current values, so the listed sibling's re-parsed z
+ * must equal the independent oracle's resample of its stock values.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
@@ -61,7 +64,7 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
     }
 
     @Test
-    fun switchMapBatchListsAxisSharersAndConfirmKeepsTheirValues() {
+    fun switchMapBatchListsAxisSharersAndConfirmResamplesThem() {
         enterDs1MultiSwitchMode()
         val kfzwDef = parsedMap(switch0)!!.first
         val (siblingDef, siblingStock) = parsedMap(sibling)!!
@@ -111,19 +114,34 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
         val axis = ByteBuffer.wrap(readBinBytes(tempBinFile, axisAddr, 16 * 2)).order(ByteOrder.LITTLE_ENDIAN)
         val lastRaw = (0 until 16).map { java.lang.Short.toUnsignedInt(axis.short) }.last()
         assertEquals(12800, lastRaw, "shared load axis must end at 300 %")
-        // The listed sibling keeps its stored values (not resampled).
-        assertContentEquals(
-            stockSiblingZ.toList(),
-            readBinBytes(tempBinFile, siblingDef.zAxis.address.toLong(), siblingZBytes).toList(),
-            "a confirmed batch keeps every listed map's current z bytes"
+        // The listed sibling's z bytes are rewritten (resampled; #136).
+        assertTrue(
+            !stockSiblingZ.contentEquals(readBinBytes(tempBinFile, siblingDef.zAxis.address.toLong(), siblingZBytes)),
+            "a confirmed batch resamples every listed map's z"
         )
 
-        // After the app's own re-parse the sibling reads the new breakpoints
-        // with its unchanged values.
+        // After the app's own re-parse the sibling reads the new breakpoints with
+        // the oracle's resample of its stock values (within one raw step).
         val reparsed = awaitParsedMap(sibling) { it.xAxis.isNotEmpty() && kotlin.math.abs(it.xAxis.last() - 300.0) < 1e-9 }
-        assertTrue(
-            reparsed.zAxis.indices.all { r -> reparsed.zAxis[r].contentEquals(siblingStock.zAxis[r]) },
-            "re-parsed sibling z must equal its stock values"
+        val expected = support.SharedAxisResampleOracle.expectedResampledValues(
+            siblingStock.xAxis.toDoubleArray(),
+            Array(siblingStock.zAxis.size) { r -> siblingStock.zAxis[r].toDoubleArray() },
+            reparsed.xAxis.toDoubleArray()
         )
+        fun rawStep(axis: data.parser.xdf.AxisDefinition): Double {
+            val range = data.writer.BinWriter.encodableRange(axis)!!
+            return (range.endInclusive - range.start) / ((1L shl axis.sizeBits) - 1)
+        }
+        val zStep = rawStep(siblingDef.zAxis)
+        val axisStep = rawStep(siblingDef.xAxis!!)
+        for (r in expected.indices) for (c in expected[r].indices) {
+            val tol = support.SharedAxisResampleOracle.rowTolerance(
+                siblingStock.xAxis.toDoubleArray(), siblingStock.zAxis[r].toDoubleArray(), zStep, axisStep
+            )
+            assertTrue(
+                kotlin.math.abs(expected[r][c] - reparsed.zAxis[r][c]) <= tol,
+                "sibling z[$r][$c]: oracle ${expected[r][c]}, re-parsed ${reparsed.zAxis[r][c]}"
+            )
+        }
     }
 }

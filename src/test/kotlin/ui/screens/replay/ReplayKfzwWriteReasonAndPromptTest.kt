@@ -28,10 +28,42 @@ import kotlin.test.assertTrue
  * which 68 XDF tables reference (grep mmedaddress="0x9D98D6" = 68) — must
  * first list the affected maps; Cancel leaves the BIN unchanged, Confirm
  * writes.
+ *
+ * Changed for #136 (ME7 KFZWOP/KFZWOP2 shared-axis fix): Confirm's
+ * SharedAxisBatch.build resamples every listed map onto the new breakpoints
+ * instead of keeping its current values, so the listed sibling's re-parsed z
+ * must equal the independent oracle's resample of its stock values.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
 class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
+
+    private fun assertResampledFromStock(
+        def: data.parser.xdf.TableDefinition,
+        stock: domain.math.map.Map3d,
+        reparsed: domain.math.map.Map3d
+    ) {
+        val expected = support.SharedAxisResampleOracle.expectedResampledValues(
+            stock.xAxis.toDoubleArray(),
+            Array(stock.zAxis.size) { r -> stock.zAxis[r].toDoubleArray() },
+            reparsed.xAxis.toDoubleArray()
+        )
+        fun rawStep(axis: data.parser.xdf.AxisDefinition): Double {
+            val range = data.writer.BinWriter.encodableRange(axis)!!
+            return (range.endInclusive - range.start) / ((1L shl axis.sizeBits) - 1)
+        }
+        val zStep = rawStep(def.zAxis)
+        val axisStep = rawStep(def.xAxis!!)
+        for (r in expected.indices) for (c in expected[r].indices) {
+            val tol = support.SharedAxisResampleOracle.rowTolerance(
+                stock.xAxis.toDoubleArray(), stock.zAxis[r].toDoubleArray(), zStep, axisStep
+            )
+            assertTrue(
+                kotlin.math.abs(expected[r][c] - reparsed.zAxis[r][c]) <= tol,
+                "'${def.tableName}' z[$r][$c]: oracle ${expected[r][c]}, re-parsed ${reparsed.zAxis[r][c]}"
+            )
+        }
+    }
 
     @Test
     fun writerRefusesSharedAxisChangeOutsideFullBatchListingAllSiblings() {
@@ -181,18 +213,15 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
         val axis = java.nio.ByteBuffer.wrap(readBinBytes(tempBinFile, kfzwDef.xAxis!!.address.toLong(), 16 * 2))
             .order(java.nio.ByteOrder.LITTLE_ENDIAN)
         assertEquals(12800, (0 until 16).map { java.lang.Short.toUnsignedInt(axis.short) }.last())
-        // The listed sibling keeps its stored z bytes (not resampled) ...
-        assertEquals(
-            stockSiblingZ.toList(),
-            readBinBytes(tempBinFile, siblingDef.zAxis.address.toLong(), siblingZLen).toList(),
-            "a confirmed batch keeps every listed map's current z bytes"
-        )
-        // ... and after the app's own re-parse reads the new breakpoints.
-        val reparsed = awaitParsedMap(siblingTitle) { it.xAxis.isNotEmpty() && kotlin.math.abs(it.xAxis.last() - 300.0) < 1e-9 }
+        // The listed sibling's z bytes are rewritten (resampled; #136) ...
         assertTrue(
-            reparsed.zAxis.indices.all { r -> reparsed.zAxis[r].contentEquals(siblingStock.zAxis[r]) },
-            "re-parsed sibling z must equal its stock values"
+            !stockSiblingZ.contentEquals(readBinBytes(tempBinFile, siblingDef.zAxis.address.toLong(), siblingZLen)),
+            "a confirmed batch resamples every listed map's z"
         )
+        // ... and the app's own re-parse reads the oracle's resample of its stock
+        // values onto the new breakpoints (within one raw step of its z equation).
+        val reparsed = awaitParsedMap(siblingTitle) { it.xAxis.isNotEmpty() && kotlin.math.abs(it.xAxis.last() - 300.0) < 1e-9 }
+        assertResampledFromStock(siblingDef, siblingStock, reparsed)
         assertEquals(300.0, awaitParsedMap(KFZW_TITLE) { it.xAxis.isNotEmpty() && it.xAxis.last() == 300.0 }.xAxis.last())
     }
 }
