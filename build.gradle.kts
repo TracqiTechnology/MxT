@@ -82,7 +82,7 @@ tasks.withType<Test> {
 
 tasks.named<Test>("test") {
     useJUnitPlatform {
-        excludeTags("internal-fixture", "contributed-fixture", "replay")
+        excludeTags("internal-fixture", "contributed-fixture", "replay", "bin-sweep")
     }
 }
 
@@ -108,6 +108,30 @@ tasks.register<Test>("replayTest") {
         "--add-opens", "java.base/java.io=ALL-UNNAMED",
         "--add-opens", "java.base/java.util=ALL-UNNAMED"
     )
+}
+
+// Whole-BIN sweep (src/test/kotlin/replay/BinSweepTest.kt): every map of every real
+// XDF/BIN pair gets a no-change write and an edit-write-reopen through BinWriter.
+// -PsweepScope=quick (default, pull requests) runs one pair per platform;
+// -PsweepScope=full (pushes to master) runs every pair, tuned BINs included.
+// The real-wiring samples (WiringSampleTest, tag "replay") read the same scope.
+val sweepScope = providers.gradleProperty("sweepScope").orElse("quick")
+
+tasks.register<Test>("binSweepTest") {
+    group = "verification"
+    description = "Writes every map of every real BIN back unchanged and edited, then reopens it"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform {
+        includeTags("bin-sweep")
+    }
+    systemProperty("mxt.sweep.scope", sweepScope.get())
+    testLogging { showStandardStreams = true }
+    shouldRunAfter(tasks.named("test"))
+}
+
+tasks.named<Test>("replayTest") {
+    systemProperty("mxt.sweep.scope", sweepScope.get())
 }
 
 val internalFixtureRoot = providers.gradleProperty("mxtInternalFixtures")

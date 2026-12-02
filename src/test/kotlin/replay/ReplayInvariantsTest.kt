@@ -55,28 +55,22 @@ class ReplayInvariantsTest {
             // Every background re-parse decodes the whole BIN, so sample 60 maps evenly.
             val sample = twoD.filterIndexed { i, _ -> i % maxOf(1, twoD.size / 60) == 0 }
             val problems = mutableListOf<String>()
-            val refused = mutableListOf<String>()
-            val drifted = mutableListOf<String>()
             for ((def, map) in sample) {
                 val before = s.bytes()
                 val result = runCatching { s.write(def, Map3d(map)) }
                 val after = s.bytes()
-                // A refused write must leave the BIN alone; the refusal itself is reported.
-                if (result.isFailure) refused += "'${def.tableName}': ${result.exceptionOrNull()?.message?.take(120)}"
-                // One raw count of rounding in the table's own cells is the open round-trip
-                // bug (see bugs 7 and 14), reported as a finding; anything else fails.
-                val (drift, other) = ReplayOracles.splitDrift(def, before, after)
-                if (drift > 0) drifted += "'${def.tableName}': $drift cells"
-                if (other.isNotEmpty()) problems += "'${def.tableName}': ${other.size} bytes changed, first at 0x${other.first().toString(16)}"
-                if (drift > 0 || other.isNotEmpty()) s.restore(before)
+                // An unchanged write must be accepted and change nothing, not even one
+                // raw count of rounding (bugs 7 and 14).
+                if (result.isFailure) {
+                    problems += "'${def.tableName}': refused: ${result.exceptionOrNull()?.message?.take(120)}"
+                }
+                val changed = ReplayOracles.changedOffsets(before, after)
+                if (changed.isNotEmpty()) {
+                    problems += "'${def.tableName}': ${changed.size} bytes changed, first at 0x${changed.first().toString(16)}"
+                    s.restore(before)
+                }
             }
-            if (drifted.isNotEmpty()) {
-                println("FINDING: unchanged writes of ${drifted.size} of ${sample.size} 404E maps round one raw count off: ${drifted.take(3)}")
-            }
-            if (refused.isNotEmpty()) {
-                println("FINDING: the app refuses to write ${refused.size} of ${sample.size} stock 404E maps back unchanged: ${refused.take(3)}")
-            }
-            assertTrue(problems.isEmpty(), "${problems.size} of ${sample.size} unchanged writes altered the BIN: ${problems.take(10)}")
+            assertTrue(problems.isEmpty(), "${problems.size} of ${sample.size} unchanged writes failed: ${problems.take(10)}")
         }
     }
 }

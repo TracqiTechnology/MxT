@@ -1,0 +1,65 @@
+package replay
+
+import java.io.File
+
+/**
+ * Every real XDF and BIN pair in the repository and the private test data, by
+ * platform. The whole-BIN sweep and the real-wiring sessions both read this list.
+ *
+ * Scope: `quick` (pull requests) runs one pair per platform; `full` (every push to
+ * master) runs every pair. Set it with -PsweepScope=full, the system property
+ * `mxt.sweep.scope` or the environment variable MXT_SWEEP_SCOPE.
+ */
+data class BinPair(
+    val platform: String,
+    val label: String,
+    val xdfPath: String,
+    val binPath: String,
+    val quick: Boolean = false
+) {
+    val xdf: File get() = ReplayFixtures.file(xdfPath)
+    val bin: File get() = ReplayFixtures.file(binPath)
+    override fun toString() = "$platform $label"
+}
+
+object BinSweepPairs {
+    val scope: String =
+        (System.getProperty("mxt.sweep.scope") ?: System.getenv("MXT_SWEEP_SCOPE") ?: "quick").lowercase()
+
+    val full: Boolean get() = scope == "full"
+
+    private const val ME7_XDF = "example/me7/xdf/8D0907551M-20190711.xdf"
+    private const val ME7_XDF_16BIT = "example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf"
+
+    /** The OTS tunes in the private test data, by variant (404J's Stage 1 is a 404E file and is not included). */
+    private val med17Tunes = mapOf(
+        "404A" to listOf("stage-2-850cc", "stage-2-980cc", "stage-2x-980cc"),
+        "404E" to listOf(
+            "stage-1", "stage-2", "stage-2-850cc", "stage-2-980cc",
+            "stage-2x-850cc", "stage-2x-980cc", "stage-3-alpha", "stage-4-alpha"
+        ),
+        "404H" to listOf("stage-2x-980cc"),
+        "404J" to listOf("stage-2-980cc", "stage-2x-980cc"),
+        "404L" to listOf("stage-2", "stage-2x-980cc")
+    )
+
+    val all: List<BinPair> = buildList {
+        for (variant in listOf("404A", "404E", "404G", "404H", "404J", "404L")) {
+            val dir = "example/med17/$variant"
+            val stock = if (variant == "404L") "MED17_1_62_8S0907404L__0001_STOCK.bin" else "MED17_1_62_STOCK.bin"
+            add(BinPair("MED17", "$variant stock", "$dir/${variant}_normal.xdf", "$dir/$stock", quick = variant == "404E"))
+            for (tune in med17Tunes[variant].orEmpty()) {
+                add(BinPair("MED17", "$variant OTS $tune", "$dir/${variant}_normal.xdf", "$dir/ots/ots-$tune.bin"))
+            }
+        }
+        add(BinPair("ME7", "551M 0002", ME7_XDF, "example/me7/bin/8D0907551M-0002.bin", quick = true))
+        add(BinPair("ME7", "551M stock MAP 5120", ME7_XDF, "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin"))
+        add(BinPair("ME7", "551M nyet 5120", ME7_XDF, "example/me7/bin/8D0907551M-002_5120-stock_map-nyet.bin"))
+        add(BinPair("ME7", "551M 16-bit KFZW", ME7_XDF_16BIT, "example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin"))
+        add(BinPair("ME7", "551M 16-bit KFZW MAP 5120", ME7_XDF_16BIT, "example/me7/xdf/8D0907551M-0002 (stock MAP 5120 16Bit KFZW).bin"))
+        add(BinPair("MED9", "1K0907115 stock", "example/med9/1K090711S.xdf", "example/med9/MED9_STOCK.bin", quick = true))
+        add(BinPair("Motronic", "06A906018CG", "example/motronic/06A906018CG.xdf", "example/motronic/06A906018CG.bin", quick = true))
+    }
+
+    val inScope: List<BinPair> get() = if (full) all else all.filter { it.quick }
+}
