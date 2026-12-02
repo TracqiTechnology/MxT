@@ -125,10 +125,11 @@ class Med17KfmiopPressureRoundTripE2ETest : Med17ScreenTestBase() {
 
     @Test
     fun `typing 5200 mbar on 404E shows 5200 mbar in Boost Rescaled`() = with(KfmiopScreenRoundTrip) {
-        // 5200 mbar on 404E caps one torque cell, so the bug #15 torque-cap note
-        // renders above the tabs; on the default 1024x768 surface that leaves the
-        // Boost tab 0 px tall and the "mbar abs" click lands nowhere. A sized
-        // surface keeps the tab on screen, as in the KFMIRL real-wiring E2Es.
+        // Bug #15: at 5200 mbar one 404E torque cell exceeds the 16-bit maximum
+        // (99.998 %), so the screen shows the torque-cap note above the write
+        // section. On the default 1024x768 surface that squeezes the tab area to
+        // zero height and the "mbar abs" chip cannot be clicked; a taller surface
+        // keeps every control on screen.
         runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
             setContent { KfmiopScreen() }
             waitForIdle()

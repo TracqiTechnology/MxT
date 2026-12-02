@@ -26,6 +26,7 @@ import data.writer.BinWriter
 import domain.math.AxisRescaler
 import domain.math.RescaleAxis
 import domain.math.map.Map3d
+import domain.math.map.snappedTo
 import domain.model.kfzw.Kfzw
 import data.model.EcuPlatform
 import data.preferences.platform.EcuPlatformPreference
@@ -799,6 +800,25 @@ private fun KfzwSingleMapScreen(
             onTabSelected = { selectedTab = it },
             editedInputMap = editedInputMap,
             onInputMapChanged = { editedInputMap = it },
+            // A map copied out of the Axis Rescaler already sits on its own axes: it replaces the input
+            // together with both axes, so the output is the pasted map and not a second resample of it.
+            onMapPasted = if (kfmiopIsScalar) null else { pasted ->
+                val base = inputKfzw
+                when {
+                    base == null -> "No KFZW map is loaded"
+                    pasted.yAxis.size != base.yAxis.size || pasted.xAxis.size != base.xAxis.size ->
+                        "Pasted map is ${pasted.yAxis.size}×${pasted.xAxis.size} (rows × columns) but the KFZW in the BIN is " +
+                            "${base.yAxis.size}×${base.xAxis.size}; rescale it to the same number of breakpoints first"
+                    else -> {
+                        // The copy has two decimals; keep every breakpoint and value it only rounds as it is in the BIN.
+                        val snapped = pasted.snappedTo(base)
+                        editedInputMap = snapped
+                        editedXAxis = arrayOf(snapped.xAxis.copyOf())
+                        editedYAxis = arrayOf(snapped.yAxis.copyOf())
+                        null
+                    }
+                }
+            },
             originalKfzw = kfzwPair?.second,
             outputKfzw = outputKfzw
         )
@@ -1204,6 +1224,7 @@ private fun ComparisonArea(
     onTabSelected: (Int) -> Unit,
     editedInputMap: Map3d?,
     onInputMapChanged: (Map3d) -> Unit,
+    onMapPasted: ((Map3d) -> String?)? = null,
     originalKfzw: Map3d?,
     outputKfzw: Map3d?
 ) {
@@ -1230,6 +1251,7 @@ private fun ComparisonArea(
             0 -> EditableInputSection(
                 editedInputMap = editedInputMap,
                 onInputMapChanged = onInputMapChanged,
+                onMapPasted = onMapPasted,
                 modifier = Modifier.fillMaxWidth().weight(1f)
             )
             1 -> SideBySideTables(
@@ -1250,6 +1272,7 @@ private fun ComparisonArea(
 private fun EditableInputSection(
     editedInputMap: Map3d?,
     onInputMapChanged: (Map3d) -> Unit,
+    onMapPasted: ((Map3d) -> String?)? = null,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier) {
@@ -1275,6 +1298,7 @@ private fun EditableInputSection(
                     map = editedInputMap,
                     editable = true,
                     onMapChanged = onInputMapChanged,
+                    onMapPasted = onMapPasted,
                     testTagPrefix = "kfzw-input"
                 )
             }

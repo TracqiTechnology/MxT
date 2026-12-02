@@ -1,9 +1,7 @@
 package replay
 
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -12,12 +10,13 @@ import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import replay.ComposeInteractions.editCell
 import org.junit.jupiter.api.Tag
+import support.nodeText
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import support.nodeText
+import kotlin.test.assertTrue
 
 /**
  * Real-wiring end-to-end example: ME7 551M, KFMIOP screen. Mirror of [Med17KfmiopReplayTest].
@@ -87,15 +86,19 @@ class Me7KfmiopReplayTest : ReplayTestBase() {
             editCell(CELL_TAG, "5200")
             onNodeWithTag(CELL_TAG).assertTextEquals("5200.00")
 
-            // Shared-axis resample fix: the RPM breakpoints at 0x12B04 are also KFZWOP's
-            // and KFZWOP2's, so the write confirmation names both and confirming writes
-            // them in the same batch.
+            // Bug #15: on the 551M, KFMIOP's RPM axis (0x12B04) is the storage
+            // KFZWOP and KFZWOP2 also read, so the write dialog now lists those
+            // maps and confirms with "Write anyway" instead of "Yes".
             onNodeWithText("Write KFMIOP").performClick()
             waitForIdle()
             onNodeWithText("Are you sure you want to write KFMIOP to the binary?").assertExists()
-            val sharers = nodeText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-            assertEquals(setOf("KFZWOP", "KFZWOP2"), sharers, "sharers listed by the KFMIOP write dialog")
-            onNodeWithTag("write-confirm-yes").performClick()
+            onNodeWithTag("shared-axis-warning").assertExists()
+            val affected = nodeText("shared-axis-affected-list")
+            assertTrue(
+                affected.contains("KFZWOP") && affected.contains("KFZWOP2"),
+                "KFMIOP RPM-axis write must list KFZWOP and KFZWOP2, got: $affected"
+            )
+            onNodeWithText("Write anyway").performClick()
             waitForIdle()
 
             assertContentEquals(

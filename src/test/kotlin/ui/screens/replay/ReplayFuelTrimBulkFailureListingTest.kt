@@ -9,7 +9,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import domain.model.fueltrim.FuelTrimBulkApply
-import domain.model.fueltrim.RkwTableWithData
 import org.junit.jupiter.api.Tag
 import support.Med17RealWiringTestBase
 import support.nodeText
@@ -34,22 +33,6 @@ class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
     private val logFile: File
         get() = support.PrivateTestData.file("example/med17/logs/2024-10-25_17.50.39_log.csv")
 
-    /**
-     * Master's bug #6 makes "every rk_w table" the default bulk selection; clear it with
-     * the "Select All" quick-select toggle so exactly the four tables the test ticks are
-     * applied ("Apply to Selected (4)").
-     */
-    private fun ComposeUiTest.clearDefaultSelection(rkwTables: List<RkwTableWithData>) {
-        val all = FuelTrimBulkApply.selectAll(rkwTables).size
-        waitUntil(timeoutMillis = 45_000) {
-            onAllNodesWithText("Apply to Selected ($all)").fetchSemanticsNodes().isNotEmpty()
-        }
-        onNodeWithText("Select All").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 45_000) {
-            onAllNodesWithText("Apply to Selected (0)").fetchSemanticsNodes().isNotEmpty()
-        }
-    }
-
     @Test
     fun bulkApplyListsEveryFailedTableWithItsReason() {
         val rkwTables = FuelTrimBulkApply.enumerateRkwTables(
@@ -69,8 +52,8 @@ class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
             waitUntil(timeoutMillis = 45_000) {
                 onAllNodesWithTagExists("fuel-trim-bulk-select-${selected[0].metadata.tableName}")
             }
-            clearDefaultSelection(rkwTables)
 
+            clearDefaultSelection(rkwTables.size)
             selected.forEach {
                 onNodeWithTag("fuel-trim-bulk-select-${it.metadata.tableName}").performScrollTo().performClick()
             }
@@ -120,7 +103,7 @@ class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
             waitUntil(timeoutMillis = 45_000) {
                 onAllNodesWithTagExists("fuel-trim-bulk-select-${selected[0].metadata.tableName}")
             }
-            clearDefaultSelection(rkwTables)
+            clearDefaultSelection(rkwTables.size)
             selected.forEach {
                 onNodeWithTag("fuel-trim-bulk-select-${it.metadata.tableName}").performScrollTo().performClick()
             }
@@ -134,5 +117,19 @@ class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
         }
 
         assertTrue(sha256(tempBinFile) != preHash, "successful bulk apply must change the BIN on disk")
+    }
+
+    /**
+     * Bug #6 made every rk_w table the default bulk selection, so ticking the
+     * four tables would deselect them. Clear the default with the "Select All"
+     * chip first so exactly the four ticked tables are applied.
+     */
+    private fun ComposeUiTest.clearDefaultSelection(total: Int) {
+        waitUntil(timeoutMillis = 45_000) {
+            onAllNodesWithText("Apply to Selected ($total)").fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithText("Select All").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithText("Apply to Selected (0)").assertExists()
     }
 }

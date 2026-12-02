@@ -84,7 +84,7 @@ jobs:
       - name: Edit sampled maps through the app's wiring
         env:
           MXT_REPLAY_STRICT: "true"
-        run: xvfb-run -a ./gradlew replayTest --tests replay.WiringSampleTest "-PsweepScope=$SWEEP_SCOPE" "-PmxtInternalFixtures=$MXT_PRIVATE_TEST_DATA_ROOT" -PrequirePrivateTestData=true
+        run: xvfb-run -a ./gradlew replayTest --tests replay.WiringSampleTest --tests replay.AxisRescalerIntoKfzwSessionTest "-PsweepScope=$SWEEP_SCOPE" "-PmxtInternalFixtures=$MXT_PRIVATE_TEST_DATA_ROOT" -PrequirePrivateTestData=true
       - name: Summarize
         if: always()
         run: python3 tools/real-files/summarize.py build/test-results/replayTest | tee -a "$GITHUB_STEP_SUMMARY"
