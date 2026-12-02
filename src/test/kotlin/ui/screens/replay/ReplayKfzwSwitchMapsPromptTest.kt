@@ -87,7 +87,13 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
             val count = Regex("by (\\d+) other").find(warning)?.groupValues?.get(1)?.toInt() ?: 0
             assertEquals(64, count, "66 consumers of 0x9D98D6 minus the 2 written; prompt said: $warning")
             val listed = nodeText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }
-            assertEquals(64, listed.size, "one line per affected map; got ${listed.size}")
+            // Changed for #136 (Admiral ruling: the dialog lists every map Confirm
+            // rewrites): 404E_normal.xdf has 68 "x rlzwgru_w(%)" views at 0x9D98D6,
+            // one per consumer map, under 66 titles ('Ignition closed charge flap/exh
+            // cam control' and its '/special valve lift' each name two maps). Minus the
+            // 2 written: 64 titles (the warning's count), 66 maps, so 66 lines, the two
+            // repeated titles listed once per map as "<title> (z 0x...)".
+            assertEquals(66, listed.size, "one line per affected map; got ${listed.size}")
             assertTrue(sibling in listed, "prompt must list the Ethanol 0 switch map; got: ${listed.take(5)}")
             assertTrue(switch0 !in listed && switch1 !in listed, "maps already in the batch are not listed")
 

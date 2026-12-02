@@ -200,11 +200,16 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
                     list.contains("Ignition closed charge flap"),
                 "affected list must name known sharers of 0x9D98D6; got: ${list.take(300)}"
             )
-            // The list names titles: one entry stands for both same-title maps.
-            assertTrue(
-                flapTitle in list.split("•").map { it.trim() },
-                "affected list must name '$flapTitle'; got: ${list.take(300)}"
+            // Admiral ruling (#136): the user must see every map Confirm rewrites, so
+            // a title that names more than one map is listed once per map, as title
+            // plus z address, sorted by z; a title naming one map stays as it is.
+            val listed = list.split("•").map { it.trim() }.filter { it.isNotEmpty() }
+            val flapEntries = listed.filter { it.startsWith(flapTitle) }
+            assertEquals(
+                listOf("$flapTitle (z 0x54a77)", "$flapTitle (z 0x590ee)"), flapEntries,
+                "'$flapTitle' names two maps, so it is listed once per map and never bare"
             )
+            assertTrue(siblingTitle in listed, "a title naming one map stays as it is; got: ${listed.take(10)}")
 
             // Cancel: BIN untouched.
             onNodeWithText("No").performClick()

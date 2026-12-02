@@ -37,6 +37,23 @@ internal fun sharedAxisSiblingPairs(
     }.distinctBy { it.first.tableName to it.first.zAxis.address }
 
 /**
+ * The prompt's list entries: one per listed title, except that a title naming
+ * more than one map on the impacted storage (same-title variants resolved by
+ * [sharedAxisSiblingPairs]) is listed once per map as "<title> (z 0x<address>)",
+ * so the user sees every map Confirm rewrites.
+ */
+internal fun sharedAxisListEntries(
+    impacts: List<SharedAxisQuery.SharedAxisImpact>,
+    mapList: List<Pair<TableDefinition, Map3d>> = BinParser.mapList.value
+): List<String> {
+    val maps = sharedAxisSiblingPairs(impacts, mapList).map { it.first }
+    return impacts.flatMap { it.affectedTables }.distinct().flatMap { title ->
+        val zAddresses = maps.filter { it.tableName == title }.map { it.zAxis.address }.distinct().sorted()
+        if (zAddresses.size > 1) zAddresses.map { "$title (z 0x${it.toString(16)})" } else listOf(title)
+    }
+}
+
+/**
  * Shared-axis impacts of a multi-table batch (e.g. the KFZW switch maps): for
  * each changed shared storage, the sharers NOT already in the batch, merged
  * across the batch's tables so a storage several written tables sit on is
@@ -152,7 +169,7 @@ internal fun SharedAxisConfirmationText(
                 .verticalScroll(rememberScrollState())
                 .testTag("shared-axis-affected-list")
         ) {
-            impacts.flatMap { it.affectedTables }.distinct().forEach { name ->
+            sharedAxisListEntries(impacts).forEach { name ->
                 Text(
                     text = "• $name",
                     style = MaterialTheme.typography.bodySmall,
