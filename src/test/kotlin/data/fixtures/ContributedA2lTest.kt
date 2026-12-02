@@ -30,11 +30,14 @@ class ContributedA2lTest {
             val (_, roundTrip) = XdfParser.parseToList(A2lToXdfGenerator.generate(defs).byteInputStream())
             assertEquals(defs.size, roundTrip.size, file.name)
             println("${file.name}: out of 2MB bounds=${defs.count { it.zAxis.address < 0 || it.zAxis.address >= 2097152 }}")
+            // Counted from the raw A2L text, including blocks whose description holds a doubled quote ("").
+            // Measurements: unique names with an ECU_ADDRESS, plus 3 per 4-cylinder array expanded per element.
+            // Characteristics: every /begin CHARACTERISTIC. Definitions: those of type VALUE, CURVE or MAP.
             val expected = when {
-                file.name.startsWith("D9156") -> Triple(14757, 8857, 7540)
-                file.name.startsWith("D915A_41") -> Triple(14651, 8818, 7485)
-                file.name.startsWith("D915A_N43") -> Triple(15204, 9430, 8051)
-                else -> Triple(16617, 10332, 8774)
+                file.name.startsWith("D9156") -> Triple(14821, 8889, 7572)
+                file.name.startsWith("D915A_41") -> Triple(14726, 8850, 7517)
+                file.name.startsWith("D915A_N43") -> Triple(15282, 9471, 8087)
+                else -> Triple(16716, 10383, 8820)
             }
             assertEquals(expected, Triple(parsed.measurements.size, parsed.characteristics.size, defs.size), file.name)
             defs.sortedBy { it.toString() }.zip(roundTrip).forEach { (original, restored) ->
