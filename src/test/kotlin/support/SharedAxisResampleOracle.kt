@@ -44,14 +44,17 @@ object SharedAxisResampleOracle {
 
     /**
      * Expected z values (engineering units) after resampling every row of [stockZ]
-     * from [stockAxis] onto [newAxis] (x dimension only).
+     * from [stockAxis] onto [newAxis] (x dimension only). [floor] is the KFZWOP
+     * calculator's −13.5 grad KW minimum; a map resampled as a shared-axis sibling
+     * (SharedAxisBatch.build) has none: pass Double.NEGATIVE_INFINITY.
      */
     fun expectedResampledValues(
         stockAxis: DoubleArray,
         stockZ: Array<DoubleArray>,
-        newAxis: DoubleArray
+        newAxis: DoubleArray,
+        floor: Double = -13.5
     ): Array<DoubleArray> = Array(stockZ.size) { r ->
-        DoubleArray(newAxis.size) { c -> interpolateRow(stockAxis, stockZ[r], newAxis[c]) }
+        DoubleArray(newAxis.size) { c -> interpolateRow(stockAxis, stockZ[r], newAxis[c], floor) }
     }
 
     /**

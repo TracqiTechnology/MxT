@@ -126,7 +126,9 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
         val expected = support.SharedAxisResampleOracle.expectedResampledValues(
             siblingStock.xAxis.toDoubleArray(),
             Array(siblingStock.zAxis.size) { r -> siblingStock.zAxis[r].toDoubleArray() },
-            reparsed.xAxis.toDoubleArray()
+            reparsed.xAxis.toDoubleArray(),
+            // A shared-axis sibling gets no -13.5 ignition floor (#136: SharedAxisBatch.build).
+            floor = Double.NEGATIVE_INFINITY
         )
         fun rawStep(axis: data.parser.xdf.AxisDefinition): Double {
             val range = data.writer.BinWriter.encodableRange(axis)!!
