@@ -205,7 +205,7 @@ Committed public example files (used by tests via `File(PROJECT_ROOT, …)`):
 |---|---|
 | `example/me7/xdf/8D0907551M-20190711.xdf` + `example/me7/bin/8D0907551M-0002.bin` | ME7 551M MBox definition + stock BIN |
 | `example/me7/xdf/…16bit-kfzw.xdf`, `example/me7/bin/…` variants | 16-bit KFZW / MAP 5120 variants |
-| `example/me7/logs/` | real ME7 logs |
+| `example/me7/logs/` | the 12 real ME7 logs the tests name; the rest of the corpus is private, see `example/me7/logs/README.md` |
 | `example/med9/*.ecu`, `example/med9/*.cfg`, `MED9_STOCK.bin` | MED9 definitions + stock BIN |
 | `example/motronic/` | Motronic fixtures |
 
