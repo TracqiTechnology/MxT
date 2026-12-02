@@ -146,6 +146,23 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
         val (siblingDef, siblingStock) = parsedMap(siblingTitle)!!
         val siblingZLen = siblingDef.zAxis.rowCount * siblingDef.zAxis.columnCount * (siblingDef.zAxis.sizeBits / 8)
         val stockSiblingZ = readBinBytes(stockBinCopy, siblingDef.zAxis.address.toLong(), siblingZLen)
+        // #136 (sharers keyed by map, not title): two maps share the title
+        // 'Ignition closed charge flap/exh cam control' and both read this load
+        // axis. 404E_normal.xdf: z mmedaddress 0x9D4A77 and 0x9D90EE, minus
+        // BASEOFFSET 0x980000 = file 0x54A77 and 0x590EE; each x axis links to an
+        // '... x rlzwgru_w(%)' view at 0x9D98D6 (16 x 16-bit), KFZW's load axis.
+        val flapTitle = "Ignition closed charge flap/exh cam control"
+        fun flapMaps(list: List<Pair<data.parser.xdf.TableDefinition, domain.math.map.Map3d>>) =
+            list.filter { (def, _) -> def.tableName == flapTitle && def.xAxis?.address == kfzwDef.xAxis!!.address }
+        val flapStock = flapMaps(data.parser.bin.BinParser.mapList.value)
+        assertEquals(
+            listOf(0x54a77, 0x590ee), flapStock.map { it.first.zAxis.address }.sorted(),
+            "both same-title '$flapTitle' maps must read KFZW's load axis"
+        )
+        val stockFlapZ = flapStock.map { (def, _) ->
+            val z = def.zAxis
+            readBinBytes(stockBinCopy, z.address.toLong(), z.rowCount * z.columnCount * (z.sizeBits / 8))
+        }
 
         runComposeUiTest {
             setContent { ui.screens.kfzw.KfzwScreen() }
@@ -171,15 +188,20 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
             val count = Regex("by (\\d+) other").find(warning)?.groupValues?.get(1)?.toInt() ?: 0
             // 68 XDF consumer maps link their load axis to storage 0x9D98D6
             // (the 68 "x rlzwgru_w(%)" tables are axis-definition views and
-            // excluded). Two consumer titles are case-insensitive duplicates
-            // the app merges away, so the parsed list holds 66 consumers:
-            // KFZW itself plus 65 siblings.
+            // excluded). Changed for #136: same-title maps are kept as separate
+            // maps, so all 68 are parsed (KFZW plus 67 siblings), but two titles
+            // name two maps each and the prompt counts titles: 65.
             assertEquals(65, count, "expected exactly 65 affected maps, prompt said: $warning")
             val list = nodeText("shared-axis-affected-list")
             assertTrue(
                 list.contains("Ignition special valve lift") &&
                     list.contains("Ignition closed charge flap"),
                 "affected list must name known sharers of 0x9D98D6; got: ${list.take(300)}"
+            )
+            // The list names titles: one entry stands for both same-title maps.
+            assertTrue(
+                flapTitle in list.split("•").map { it.trim() },
+                "affected list must name '$flapTitle'; got: ${list.take(300)}"
             )
 
             // Cancel: BIN untouched.
@@ -225,6 +247,28 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
         // values onto the new breakpoints (within one raw step of its z equation).
         val reparsed = awaitParsedMap(siblingTitle) { it.xAxis.isNotEmpty() && kotlin.math.abs(it.xAxis.last() - 300.0) < 1e-9 }
         assertResampledFromStock(siblingDef, siblingStock, reparsed)
+        // Both same-title flap maps were in the confirmed batch: each one's z bytes
+        // are rewritten and its re-parse reads the oracle's resample of its stock.
+        flapStock.forEachIndexed { i, (def, _) ->
+            val z = def.zAxis
+            assertTrue(
+                !stockFlapZ[i].contentEquals(
+                    readBinBytes(tempBinFile, z.address.toLong(), z.rowCount * z.columnCount * (z.sizeBits / 8))
+                ),
+                "'$flapTitle' z@0x${z.address.toString(16)} must be rewritten by the confirmed batch"
+            )
+        }
+        val reparsedFlaps = flapMaps(
+            awaitMapList { list ->
+                flapMaps(list).let { maps ->
+                    maps.size == 2 && maps.all { kotlin.math.abs(it.second.xAxis.last() - 300.0) < 1e-9 }
+                }
+            }
+        )
+        for ((def, stock) in flapStock) {
+            val reparsedFlap = reparsedFlaps.single { it.first.zAxis.address == def.zAxis.address }.second
+            assertResampledFromStock(def, stock, reparsedFlap)
+        }
         assertEquals(300.0, awaitParsedMap(KFZW_TITLE) { it.xAxis.isNotEmpty() && it.xAxis.last() == 300.0 }.xAxis.last())
     }
 }
