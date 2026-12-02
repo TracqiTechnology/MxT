@@ -11,6 +11,21 @@ documentation/*.md
 !documentation/me7-tuning-protocol.md
 technical/
 
+# ME7 datalogs: only the logs the tests name are tracked. The full corpus is in
+# the private me7-internal repo (mxt-fixtures/me7-datalogs); see example/me7/logs/README.md.
+example/me7/logs/me7/*.csv
+!example/me7/logs/me7/log_typical_20180722_131032.csv
+!example/me7/logs/me7/log_typical_20190105_094614.csv
+!example/me7/logs/me7/log_typical_20190120_150427.csv
+!example/me7/logs/me7/log_typical_20190623_172212.csv
+!example/me7/logs/me7/log_typical_20190714_085416.csv
+!example/me7/logs/me7/log_typical_20200825_141742.csv
+!example/me7/logs/me7/log_typical_20200829_210803.csv
+!example/me7/logs/me7/log_typical_20200906_111205.csv
+!example/me7/logs/me7/log_typical_20200922_105012.csv
+!example/me7/logs/me7/log_typical_20201016_211141.csv
+!example/me7/logs/me7/me7logger.csv
+
 # Private example files
 example/*.rar
 example/C22mb31g.*
