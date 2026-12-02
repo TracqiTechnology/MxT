@@ -2,10 +2,11 @@ package ui.screens.med17.replay
 
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -32,6 +33,7 @@ import support.SharedAxisResampleOracle
 import ui.screens.kfzwop.KfzwopScreen
 import ui.screens.me7.replay.Me7ReplayTestBase
 import org.junit.jupiter.api.Tag
+import support.nodeText
 
 /**
  * MED17 404E counterpart of the ME7 shared-axis reproduction. The 404E XDF stores
@@ -149,13 +151,13 @@ class Med17KfzwopSharedAxisReplayTest : Me7ReplayTestBase() {
             editor.performKeyInput { pressKey(Key.Enter) }
             waitForIdle()
 
-            onNodeWithTag("kfzwop-write").performClick()
+            onNodeWithTag("kfzwop-write-button").performClick()
             waitForIdle()
-            onNodeWithTag("kfzwop-write-confirm").performClick()
-            waitForIdle()
-            val list = onNodeWithTag("kfzwop-shared-list")
-            for (d in family) list.assertTextContains(d.tableName, substring = true)
-            onNodeWithTag("kfzwop-shared-confirm").performClick()
+            // #133's single write confirmation lists the sharers; confirming
+            // writes them in the same batch, resampled onto the new breakpoint.
+            val listed = nodeText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+            for (d in family) assertTrue(d.tableName in listed, "'${d.tableName}' listed by the KFZWOP write dialog: $listed")
+            onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
         }
 

@@ -1,7 +1,9 @@
 package ui.screens.me7.replay
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -18,6 +20,7 @@ import support.SharedAxisResampleOracle
 import ui.screens.kfmiop.KfmiopScreen
 import ui.screens.kfzwop.KfzwopScreen
 import org.junit.jupiter.api.Tag
+import support.nodeText
 
 /**
  * Reproduction (bug: KFZWOP/KFZWOP2 never resampled when KFMIOP's shared load axis
@@ -140,11 +143,15 @@ class Me7SharedAxisReplayTest : Me7ReplayTestBase() {
         )
     }
 
+    /** The map names #133's shared-axis write dialog lists. */
+    private fun ComposeUiTest.sharedAxisListed(): Set<String> =
+        nodeText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+
     /** Drives the KFMIOP screen: type pressures, optionally verify the shown axis, write. */
     private fun driveKfmiopScreen(write: Boolean, verifyDisplayedAxis: Boolean = false) = runComposeUiTest {
         setContent { KfmiopScreen() }
-        onNodeWithTag("kfmiop-target-map").performTextReplacement(MAX_MAP_PRESSURE)
-        onNodeWithTag("kfmiop-target-boost").performTextReplacement(MAX_BOOST_PRESSURE)
+        onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement(MAX_MAP_PRESSURE)
+        onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement(MAX_BOOST_PRESSURE)
         waitForIdle()
         if (verifyDisplayedAxis) {
             for (i in listOf(0, 1, 5, 10)) {
@@ -154,13 +161,10 @@ class Me7SharedAxisReplayTest : Me7ReplayTestBase() {
         if (write) {
             onNodeWithTag("kfmiop-write-button").performClick()
             waitForIdle()
-            onNodeWithTag("kfmiop-write-confirm").performClick()
-            waitForIdle()
-            // BinWriter refuses the shared-axis change; the screen lists the tables
-            // sharing the storage and asks for confirmation of the full batch.
-            onNodeWithTag("kfmiop-shared-list").assertTextContains("KFZWOP", substring = true)
-            onNodeWithTag("kfmiop-shared-list").assertTextContains("KFZWOP2", substring = true)
-            onNodeWithTag("kfmiop-shared-confirm").performClick()
+            // #133's single write confirmation lists exactly the tables sharing the
+            // storage; confirming writes them in the same batch, resampled.
+            assertEquals(setOf("KFZWOP", "KFZWOP2"), sharedAxisListed(), "sharers listed by the KFMIOP write dialog")
+            onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
         }
     }
@@ -192,9 +196,9 @@ class Me7SharedAxisReplayTest : Me7ReplayTestBase() {
             onNodeWithTag("kfzwop-input-cell-0-1").assertTextEquals("24")
             onNodeWithTag("kfzwop-input-cell-0-2").assertTextEquals("18.75")
             onNodeWithTag("kfzwop-input-cell-15-10").assertTextEquals("20.25")
-            onNodeWithTag("kfzwop-write").performClick()
+            onNodeWithTag("kfzwop-write-button").performClick()
             waitForIdle()
-            onNodeWithTag("kfzwop-write-confirm").performClick()
+            onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
         }
         val afterIdentity = tempBin.readBytes()
@@ -234,7 +238,8 @@ class Me7SharedAxisReplayTest : Me7ReplayTestBase() {
             onNodeWithTag("kfzwop-calculated-cell-15-10").assertTextEquals("21")
             onNodeWithText("Write KFZWOP").performClick()
             waitForIdle()
-            onNodeWithText("Yes").performClick()
+            // #133's single write confirmation (it lists KFMIOP and KFZWOP2 here).
+            onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
             // New control (the fix): the KFZWOP-first order is refused, and the BIN
             // must stay untouched (asserted below).

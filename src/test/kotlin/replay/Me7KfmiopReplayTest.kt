@@ -3,13 +3,13 @@ package replay
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
-import replay.ComposeInteractions.clickWriteAndConfirm
 import replay.ComposeInteractions.editCell
 import org.junit.jupiter.api.Tag
 import java.io.File
@@ -17,6 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import support.nodeText
 
 /**
  * Real-wiring end-to-end example: ME7 551M, KFMIOP screen. Mirror of [Med17KfmiopReplayTest].
@@ -36,9 +37,9 @@ import kotlin.test.assertNotNull
  *   5200 keeps the axis strictly increasing (4520 < 5200 < 5520) and encodes exactly.
  *
  *   Changed for the KFZWOP/KFZWOP2 shared-axis resample fix: the same XDF reads KFZWOP and
- *   KFZWOP2's RPM breakpoints from 0x12B04 too (16 x u16, same storage), so moving one of
- *   them now opens the "Shared breakpoints" confirmation naming both sharers, and the
- *   write lands on "Write All" as one batch that also resamples their z data.
+ *   KFZWOP2's RPM breakpoints from 0x12B04 too (16 x u16, same storage), so the KFMIOP
+ *   write confirmation (#133's single dialog) names both sharers, and confirming writes
+ *   one batch that also resamples their z data onto the moved breakpoint.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
@@ -86,20 +87,15 @@ class Me7KfmiopReplayTest : ReplayTestBase() {
             editCell(CELL_TAG, "5200")
             onNodeWithTag(CELL_TAG).assertTextEquals("5200.00")
 
-            clickWriteAndConfirm(
-                "Write KFMIOP",
-                "Are you sure you want to write KFMIOP to the binary?"
-            )
-
             // Shared-axis resample fix: the RPM breakpoints at 0x12B04 are also KFZWOP's
-            // and KFZWOP2's, so the write waits for the shared-axis confirmation.
-            onNodeWithText("Shared breakpoints").assertExists()
-            val sharedList = onNodeWithTag("kfmiop-shared-list").fetchSemanticsNode()
-                .config[SemanticsProperties.Text].joinToString("") { it.text }
-            val sharers = sharedList.substringAfter("also used by: ").substringBefore(". ")
-                .split(", ").toSet()
-            assertEquals(setOf("KFZWOP", "KFZWOP2"), sharers, "Sharers listed in: $sharedList")
-            onNodeWithText("Write All").performClick()
+            // and KFZWOP2's, so the write confirmation names both and confirming writes
+            // them in the same batch.
+            onNodeWithText("Write KFMIOP").performClick()
+            waitForIdle()
+            onNodeWithText("Are you sure you want to write KFMIOP to the binary?").assertExists()
+            val sharers = nodeText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+            assertEquals(setOf("KFZWOP", "KFZWOP2"), sharers, "sharers listed by the KFMIOP write dialog")
+            onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
 
             assertContentEquals(

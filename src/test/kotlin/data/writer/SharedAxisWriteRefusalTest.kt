@@ -32,8 +32,9 @@ import replay.ReplayFixtures
  *
  * Mechanism (Admiral decision): BinWriter never writes tables the user didn't ask
  * for. It refuses an axis change on shared storage unless the batch includes every
- * table on that storage (SharedAxisWriteRefusedException.missing lists them); the
- * caller builds the full resampled batch with SharedAxisBatch.build and retries.
+ * table on that storage (SharedAxisWriteRefusedException.missing lists them; the
+ * detection is #133's, bug #15); the caller builds the full resampled batch with
+ * SharedAxisBatch.build and retries.
  */
 class SharedAxisWriteRefusalTest {
 
@@ -81,8 +82,8 @@ class SharedAxisWriteRefusalTest {
         tmpBin = File.createTempFile("mxt-sharedaxis", ".bin")
         BIN_STOCK.copyTo(tmpBin, overwrite = true)
         stock = BIN_STOCK.readBytes()
-        // The provisional detection takes its known definitions from the production
-        // map list (exactly as the app runs); unit tests install it directly.
+        // #133's detection takes its known definitions from the production map
+        // list (exactly as the app runs); unit tests install it directly.
         installKnownDefinitions(merged)
     }
 
@@ -137,10 +138,12 @@ class SharedAxisWriteRefusalTest {
                 .map { it.tableName to it.zAxis.address }.toSet(),
             error.missing.map { it.tableName to it.zAxis.address }.toSet()
         )
-        // Default message names the missing tables and says they share the changed axis storage.
+        // The message names the missing tables and says the changed axis is shared.
+        // Changed for #133 (bug #15), which owns the detection and its wording
+        // ("its x-axis at 0x162e8 is shared by 2 other map(s); the batch is missing: ...").
         val message = error.message.orEmpty()
         for (d in error.missing) assertTrue(d.tableName in message, "message must name ${d.tableName}: $message")
-        assertTrue("share the changed axis storage" in message, message)
+        assertTrue("is shared by" in message && "the batch is missing" in message, message)
         assertContentEquals(stock, tmpBin.readBytes(), "refused write must leave the BIN byte-identical")
     }
 
