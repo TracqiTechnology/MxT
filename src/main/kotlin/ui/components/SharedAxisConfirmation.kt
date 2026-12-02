@@ -84,14 +84,35 @@ internal fun batchWithSharedAxisSiblings(
 }
 
 /**
+ * True when the batch Confirm submits ([confirmBatch], the same call the Yes
+ * button makes) holds every listed map. Every sibling SharedAxisBatch.build
+ * returns is resampled onto the new breakpoints, so this is exactly when the
+ * dialog may say so. False when the path refuses (build throws), leaves a listed
+ * map out, or writes nothing ([confirmBatch] null).
+ */
+internal fun confirmResamplesListedMaps(
+    impacts: List<SharedAxisQuery.SharedAxisImpact>,
+    confirmBatch: (() -> List<Pair<TableDefinition, Map3d>>)?
+): Boolean {
+    val listed = impacts.flatMap { it.affectedTables }.distinct()
+    if (listed.isEmpty() || confirmBatch == null) return false
+    val batch = runCatching { confirmBatch() }.getOrNull() ?: return false
+    val inBatch = batch.mapTo(HashSet()) { it.first.tableName }
+    return listed.all { it in inBatch }
+}
+
+/**
  * Write-confirmation dialog body. When the write would change an axis other
  * maps share, the affected map names are listed so the user can decide
- * whether to proceed (bug #15).
+ * whether to proceed (bug #15). [listedMapsResampled] says what Confirm does
+ * to them on the caller's path (see [confirmResamplesListedMaps]); the text
+ * claims resampling only when it is true.
  */
 @Composable
 internal fun SharedAxisConfirmationText(
     baseText: String,
-    impacts: List<SharedAxisQuery.SharedAxisImpact>
+    impacts: List<SharedAxisQuery.SharedAxisImpact>,
+    listedMapsResampled: Boolean
 ) {
     if (impacts.isEmpty()) {
         Text(baseText)
@@ -105,8 +126,11 @@ internal fun SharedAxisConfirmationText(
             text = "Warning: this write changes " +
                 impacts.joinToString(" and ") { "the ${it.axisLabel}-axis" } +
                 " stored at an address shared by $totalAffected other map(s). " +
-                "Confirming writes the listed maps in the same batch with their " +
-                "CURRENT values kept unchanged (not resampled) on the new breakpoints:",
+                if (listedMapsResampled) {
+                    "Confirming includes the listed maps in the same write, resampled onto the new breakpoints:"
+                } else {
+                    "Confirming does not resample the listed maps:"
+                },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
             modifier = Modifier.testTag("shared-axis-warning")

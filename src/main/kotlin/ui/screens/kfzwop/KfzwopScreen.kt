@@ -33,6 +33,7 @@ import ui.components.BinWriteStatus
 import ui.components.MapTable
 import data.writer.SharedAxisBatch
 import ui.components.SharedAxisConfirmationText
+import ui.components.confirmResamplesListedMaps
 import ui.components.sharedAxisSiblingPairs
 import ui.components.TimingCharts
 import ui.components.WriteStatusLine
@@ -184,13 +185,31 @@ fun KfzwopScreen() {
                 SharedAxisQuery.affectedTables(tableDefinitions, tableDef, outputKfzwop, kfzwopPair?.second)
             } else emptyList()
         }
+        // KFMIOP shares this axis and its recalculated axis is not written yet:
+        // its torque calculation must run from the original BIN, so the
+        // KFZWOP-first order is refused. Once KFMIOP is written, the edit takes
+        // the shared-axis batch.
+        val kfmiop = KfmiopPreferences.getSelectedMap()
+        val kfmiopFirstRefused = kfmiop != null &&
+            sharedAxisImpacts.any { kfmiop.first.tableName in it.affectedTables } &&
+            kfmiopAxisChangePending(kfmiop, kfmiopSyncXAxis, kfmiopSyncYAxis)
+        // The batch Yes submits; the dialog's wording is derived from it.
+        val confirmBatch: (() -> List<Pair<TableDefinition, Map3d>>)? =
+            if (outputKfzwop != null && tableDef != null) {
+                { SharedAxisBatch.build(tableDef to outputKfzwop, sharedAxisSiblingPairs(sharedAxisImpacts)) }
+            } else null
+        val batchResamples = remember(sharedAxisImpacts, outputKfzwop, tableDef) {
+            confirmResamplesListedMaps(sharedAxisImpacts, confirmBatch)
+        }
+        val listedMapsResampled = batchResamples && !kfmiopFirstRefused
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
             title = { Text("Write KFZWOP") },
             text = {
                 SharedAxisConfirmationText(
                     baseText = "Are you sure you want to write KFZWOP to the binary?",
-                    impacts = sharedAxisImpacts
+                    impacts = sharedAxisImpacts,
+                    listedMapsResampled = listedMapsResampled
                 )
             },
             confirmButton = {
@@ -198,22 +217,11 @@ fun KfzwopScreen() {
                     modifier = Modifier.testTag("write-confirm-yes"),
                     onClick = {
                         showWriteConfirmation = false
-                        // KFMIOP shares this axis and its recalculated axis is not
-                        // written yet: its torque calculation must run from the
-                        // original BIN, so the KFZWOP-first order is refused. Once
-                        // KFMIOP is written, the edit takes the shared-axis batch.
-                        val kfmiop = KfmiopPreferences.getSelectedMap()
-                        if (kfmiop != null &&
-                            sharedAxisImpacts.any { kfmiop.first.tableName in it.affectedTables } &&
-                            kfmiopAxisChangePending(kfmiop, kfmiopSyncXAxis, kfmiopSyncYAxis)
-                        ) {
+                        if (kfmiopFirstRefused) {
                             showKfmiopFirstRefusal = true
-                        } else if (outputKfzwop != null && tableDef != null) {
+                        } else if (confirmBatch != null) {
                             writeStatus = binWriteStatusOf {
-                                BinWriter.writeBatch(
-                                    BinFilePreferences.file.value,
-                                    SharedAxisBatch.build(tableDef to outputKfzwop, sharedAxisSiblingPairs(sharedAxisImpacts))
-                                )
+                                BinWriter.writeBatch(BinFilePreferences.file.value, confirmBatch())
                             }
                         }
                     }

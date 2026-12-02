@@ -74,6 +74,9 @@ class Me7SharedAxisReplayTest : Me7ReplayTestBase() {
         // resampled onto the new breakpoints (interp/extrap + truncate to 0.75 LSB):
         private val KFZWOP_ROW0 = doubleArrayOf(25.5, 24.0, 18.75, 14.25, 12.75, 10.5, 7.5, 5.25, 2.25, 1.5, 0.75)
         private val KFZWOP_ROW15 = doubleArrayOf(46.5, 40.5, 36.0, 31.5, 29.25, 27.75, 27.0, 26.25, 24.0, 22.5, 20.25)
+        /** The dialog's wording on a path that resamples the listed maps. */
+        private const val RESAMPLED_WORDING = "resampled onto the new breakpoints"
+
         private val KFZWOP2_ROW0 = doubleArrayOf(33.75, 33.0, 28.5, 18.0, 12.75, 11.25, 9.75, 8.25, 6.0, 3.75, 0.75)
     }
 
@@ -170,6 +173,11 @@ class Me7SharedAxisReplayTest : Me7ReplayTestBase() {
             // #133's single write confirmation lists exactly the tables sharing the
             // storage; confirming writes them in the same batch, resampled.
             assertEquals(setOf("KFZWOP", "KFZWOP2"), sharedAxisListed(), "sharers listed by the KFMIOP write dialog")
+            // This confirmation resamples the sharers (SharedAxisBatch.build), and
+            // the dialog must say so — not #133's "kept unchanged (not resampled)".
+            val warning = nodeText("shared-axis-warning")
+            assertTrue(RESAMPLED_WORDING in warning, "KFMIOP dialog must say the sharers are resampled: $warning")
+            assertFalse("not resampled" in warning, "KFMIOP dialog must not say 'not resampled': $warning")
             onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
         }
@@ -245,6 +253,10 @@ class Me7SharedAxisReplayTest : Me7ReplayTestBase() {
             onNodeWithText("Write KFZWOP").performClick()
             waitForIdle()
             // #133's single write confirmation (it lists KFMIOP and KFZWOP2 here).
+            // This path refuses instead of writing, so the dialog must not claim the
+            // sharers will be resampled.
+            val warning = nodeText("shared-axis-warning")
+            assertFalse(RESAMPLED_WORDING in warning, "refused KFZWOP-first path must not claim resampling: $warning")
             onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
             // New control (the fix): the KFZWOP-first order is refused, and the BIN

@@ -35,6 +35,7 @@ import ui.components.BinWriteStatus
 import ui.components.ParameterField
 import data.writer.SharedAxisBatch
 import ui.components.SharedAxisConfirmationText
+import ui.components.confirmResamplesListedMaps
 import ui.components.sharedAxisSiblingPairs
 import ui.components.TimingCharts
 import ui.components.WriteStatusLine
@@ -229,13 +230,22 @@ fun KfmirlScreen() {
                 SharedAxisQuery.affectedTables(tableDefinitions, tableDef, finalOutputKfmirl, kfmirlPair?.second)
             } else emptyList()
         }
+        // The batch Yes submits; the dialog's wording is derived from it.
+        val confirmBatch: (() -> List<Pair<TableDefinition, Map3d>>)? =
+            if (finalOutputKfmirl != null && tableDef != null) {
+                { SharedAxisBatch.build(tableDef to finalOutputKfmirl, sharedAxisSiblingPairs(sharedAxisImpacts)) }
+            } else null
+        val listedMapsResampled = remember(sharedAxisImpacts, finalOutputKfmirl, tableDef) {
+            confirmResamplesListedMaps(sharedAxisImpacts, confirmBatch)
+        }
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
             title = { Text("Write $kfmirlLabel") },
             text = {
                 SharedAxisConfirmationText(
                     baseText = "Are you sure you want to write $kfmirlLabel to the binary?",
-                    impacts = sharedAxisImpacts
+                    impacts = sharedAxisImpacts,
+                    listedMapsResampled = listedMapsResampled
                 )
             },
             confirmButton = {
@@ -243,12 +253,9 @@ fun KfmirlScreen() {
                     modifier = Modifier.testTag("write-confirm-yes"),
                     onClick = {
                         showWriteConfirmation = false
-                        if (finalOutputKfmirl != null && tableDef != null) {
+                        if (confirmBatch != null) {
                             writeStatus = binWriteStatusOf {
-                                BinWriter.writeBatch(
-                                    BinFilePreferences.file.value,
-                                    SharedAxisBatch.build(tableDef to finalOutputKfmirl, sharedAxisSiblingPairs(sharedAxisImpacts))
-                                )
+                                BinWriter.writeBatch(BinFilePreferences.file.value, confirmBatch())
                             }
                         }
                     }
