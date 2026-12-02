@@ -125,7 +125,9 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
     @BeforeTest
     fun openSession() {
         // Bug #13: clear() leaves Dropped tombstones; every flow starts Empty.
-        SharedAxisPreferences.reset()
+        // set…(null), not reset(): this file must compile without the fix so
+        // scripts/verify-test-catches-bug can run it red.
+        emptySharedAxisWorkspace()
         EcuPlatformPreference.platform = platform
         session = ReplayHarness.open(xdfFixture, binFixture)
         assertTrue(session.xdfLoaded, "the app never parsed ${xdfFixture.name}")
@@ -141,8 +143,15 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
     fun closeSession() {
         // Let any re-parse a flow's write started finish before its files go.
         ReplayHarness.parseMutex()?.let { mutex -> runBlocking { mutex.withLock { } } }
-        SharedAxisPreferences.reset()
+        emptySharedAxisWorkspace()
         if (::session.isInitialized) session.close()
+    }
+
+    private fun emptySharedAxisWorkspace() {
+        SharedAxisPreferences.setKfmiopEditedYAxis(null)
+        SharedAxisPreferences.setKfmirlEditedYAxis(null)
+        SharedAxisPreferences.setKfmiopEditedXAxis(null)
+        SharedAxisPreferences.setKfmiopCalculatedMap(null)
     }
 
     // ── helpers ────────────────────────────────────────────────────────────
