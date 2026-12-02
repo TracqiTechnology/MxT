@@ -94,10 +94,27 @@ object BinParser {
         val result = mutableListOf<TableDefinition>()
 
         fun addIfNew(defs: List<TableDefinition>) {
+            // Dedupe rules:
+            //  - across sources (XDF > CSV > KP > A2L): by lowercase table name, so a
+            //    lower-priority source only fills gaps (unchanged behaviour);
+            //  - within one source: by the (name, description, z-unit) triple, so XDFs
+            //    that define several variants under the same title (e.g. the 2019 551M
+            //    XDF's 8-bit and 16-bit "KFZW") keep every distinct variant.
+            val namesThisSource = mutableSetOf<String>()
+            val triplesThisSource = mutableSetOf<Triple<String, String, String>>()
             for (def in defs) {
-                val key = def.tableName.lowercase()
-                if (key !in names) { names.add(key); result.add(def) }
+                val nameKey = def.tableName.lowercase()
+                if (nameKey in names) continue
+                val tripleKey = Triple(
+                    nameKey,
+                    def.tableDescription.lowercase(),
+                    def.zAxis.unit.lowercase()
+                )
+                if (!triplesThisSource.add(tripleKey)) continue
+                namesThisSource.add(nameKey)
+                result.add(def)
             }
+            names.addAll(namesThisSource)
         }
 
         addIfNew(xdfDefs)       // highest priority

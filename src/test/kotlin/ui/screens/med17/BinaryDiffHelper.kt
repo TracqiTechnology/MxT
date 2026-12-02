@@ -107,9 +107,21 @@ object BinaryDiffHelper {
         modified: File,
         tableDef: data.parser.xdf.TableDefinition,
         requireChanges: Boolean = true
+    ) = assertOnlyExpectedBytesChanged(original, modified, listOf(tableDef), requireChanges)
+
+    /**
+     * Multi-table variant: the write may touch the union of all [tableDefs]' regions
+     * (e.g. a shared-axis write that resamples sibling tables in the same batch).
+     */
+    fun assertOnlyExpectedBytesChanged(
+        original: File,
+        modified: File,
+        tableDefs: List<data.parser.xdf.TableDefinition>,
+        requireChanges: Boolean = true
     ) {
+        val tableDef = tableDefs.first()
         val result = diff(original, modified)
-        val expected = expectedWriteRanges(tableDef)
+        val expected = tableDefs.flatMap { expectedWriteRanges(it) }
 
         if (requireChanges && !result.hasChanges) {
             fail("Expected BIN to change after writing '${tableDef.tableName}' but no bytes were modified")

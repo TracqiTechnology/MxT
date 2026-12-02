@@ -158,14 +158,24 @@ class AxisRescalerIntoKfzwSessionTest {
      * rpm[18] = 7000 / 0.25 = 28000 = 0x6D60 `60 6d`, rpm[19] = 9000 / 0.25 = 36000 = 0x8CA0 `a0 8c`.
      * Load [0..14] must read back to the same raw word after going through the two-decimal copy
      * (shown 10.01 for 427 * 0.0234375 = 10.0078; error 0.0022 / 0.0234 < 0.5 count).
+     *
+     * Changed for #136 (ME7 KFZWOP/KFZWOP2 shared-axis fix): "Write anyway" resamples every other map on
+     * the moved axis storage, linearly inside the old range and holding the edge outside it. The paste
+     * snaps load [0..14] to the stock breakpoints (within the copy's half-decimal), so the load pass
+     * copies columns 0..14 and holds column 15 (475 is past the old end): no byte moves. rpm [18] moves
+     * inside the old range, 6500 -> 7000, which is old breakpoint 19, so the interpolation there is old
+     * row 19 exactly; rpm [19] (9000) is past the old end and holds old row 19. So each of [rpmSharers]
+     * (z, 20 x 16 signed bytes, row-major, rpm on y) takes the same bytes as KFZW: row 18 := its row 19.
+     * ME7-A moves only the last rpm breakpoint outward, so there every sharer keeps its bytes.
      */
-    private fun med17(pre: ByteArray): Scenario {
+    private fun med17(pre: ByteArray, rpmSharers: List<Int>): Scenario {
         val z = MED17.z(pre)
         val x = MED17.x.decode(pre).also { it[15] = 475.0 }
         val y = MED17.y.decode(pre).also { it[18] = 7000.0; it[19] = 9000.0 }
         val shown = List(20) { r -> (if (r >= 18) z[19] else z[r]).map(::table) }
         val after = pre.copyOf()
         pre.copyOfRange(MED17.zAt + 19 * 16, MED17.zAt + 20 * 16).copyInto(after, MED17.zAt + 18 * 16)
+        for (z in rpmSharers) pre.copyOfRange(z + 19 * 16, z + 20 * 16).copyInto(after, z + 18 * 16)
         hex(0x2A, 0x4F).copyInto(after, MED17.x.at + 15 * 2)
         hex(0x60, 0x6D).copyInto(after, MED17.y.at + 18 * 2)
         hex(0xA0, 0x8C).copyInto(after, MED17.y.at + 19 * 2)
@@ -178,7 +188,31 @@ class AxisRescalerIntoKfzwSessionTest {
         )
     }
 
-    private fun scenarioOf(layout: Layout, pre: ByteArray) = if (layout === ME7) me7(pre) else med17(pre)
+    private fun scenarioOf(layout: Layout, pre: ByteArray, s: ReplaySession) =
+        if (layout === ME7) me7(pre) else med17(pre, rpmSharersOf(s))
+
+    /**
+     * #136: the z storage of every other map whose y (rpm) axis is KFZW's rpm storage (404E_normal.xdf: 68
+     * consumer maps link their y axis to a 'y nmot_w(1/min)' view at 0x9D9892, each 20 x 16 signed 8-bit
+     * row-major `X*0.75`; minus this KFZW, 67). The views themselves (z on the axis storage) are not maps.
+     */
+    private fun rpmSharersOf(s: ReplaySession): List<Int> {
+        val rpm = MED17.y
+        val sharers = s.definitions.filter { def ->
+            def.yAxis?.let { it.address == rpm.at && it.indexCount == rpm.count && it.sizeBits == rpm.width * 8 } == true &&
+                def.zAxis.address != rpm.at && def.zAxis.address != MED17.zAt
+        }.distinctBy { it.zAxis.address }
+        for (def in sharers) {
+            val z = def.zAxis
+            assertTrue(
+                z.rowCount == 20 && z.columnCount == 16 && z.sizeBits == 8 && !z.isColumnMajor &&
+                    z.majorStrideBits == 0 && z.minorStrideBits == 0,
+                "'${def.tableName}' z@0x${z.address.toString(16)}: the derivation assumes 20 x 16 row-major bytes"
+            )
+        }
+        assertEquals(67, sharers.size, "maps sharing KFZW's rpm storage: ${sharers.map { it.tableName }}")
+        return sharers.map { it.zAxis.address }
+    }
 
     /**
      * The stock bytes everything above is derived from, per BIN (the three 551M BINs and the nine 404E BINs share their KFZW axes;
@@ -283,7 +317,7 @@ class AxisRescalerIntoKfzwSessionTest {
             assertTrue(s.xdfLoaded, "$pair: the app never finished loading ${pair.xdf.name}")
             val pre = s.bytes()
             assertPremise(pair, layout, pre)
-            val sc = scenarioOf(layout, pre)
+            val sc = scenarioOf(layout, pre, s)
             val kfzwDef = kfzwDefinition()
             val stockTsv = tsv(layout.x.decode(pre), layout.y.decode(pre), layout.z(pre))
             val clipboard = InMemoryClipboard()

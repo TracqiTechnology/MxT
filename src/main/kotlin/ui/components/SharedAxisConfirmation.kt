@@ -18,17 +18,40 @@ import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 
 /**
- * Resolves the prompt's affected-table names to their currently parsed
+ * Resolves the prompt's affected tables to their currently parsed
  * (definition, map) pairs — the siblings handed to SharedAxisBatch.build on
- * Confirm.
+ * Confirm. Resolved by definition: every listed-title map whose x or y axis
+ * reads the impacted storage (a title can name several maps; a variant that
+ * reads other storage is not a sibling), one entry per map (title + z storage).
  */
 internal fun sharedAxisSiblingPairs(
     impacts: List<SharedAxisQuery.SharedAxisImpact>,
     mapList: List<Pair<TableDefinition, Map3d>> = BinParser.mapList.value
 ): List<Pair<TableDefinition, Map3d>> =
-    impacts.flatMap { it.affectedTables }.distinct().mapNotNull { name ->
-        mapList.find { it.first.tableName == name }
+    impacts.flatMap { impact ->
+        val names = impact.affectedTables.toSet()
+        mapList.filter { (def, _) ->
+            def.tableName in names && def.zAxis.address != impact.address &&
+                (def.xAxis?.address == impact.address || def.yAxis?.address == impact.address)
+        }
+    }.distinctBy { it.first.tableName to it.first.zAxis.address }
+
+/**
+ * The prompt's list entries: one per listed title, except that a title naming
+ * more than one map on the impacted storage (same-title variants resolved by
+ * [sharedAxisSiblingPairs]) is listed once per map as "<title> (z 0x<address>)",
+ * so the user sees every map Confirm rewrites.
+ */
+internal fun sharedAxisListEntries(
+    impacts: List<SharedAxisQuery.SharedAxisImpact>,
+    mapList: List<Pair<TableDefinition, Map3d>> = BinParser.mapList.value
+): List<String> {
+    val maps = sharedAxisSiblingPairs(impacts, mapList).map { it.first }
+    return impacts.flatMap { it.affectedTables }.distinct().flatMap { title ->
+        val zAddresses = maps.filter { it.tableName == title }.map { it.zAxis.address }.distinct().sorted()
+        if (zAddresses.size > 1) zAddresses.map { "$title (z 0x${it.toString(16)})" } else listOf(title)
     }
+}
 
 /**
  * Shared-axis impacts of a multi-table batch (e.g. the KFZW switch maps): for
@@ -69,29 +92,54 @@ internal fun batchWithSharedAxisSiblings(
 ): List<Pair<TableDefinition, Map3d>> {
     if (impacts.isEmpty()) return writes
     val result = writes.toMutableList()
-    val names = writes.mapTo(HashSet()) { it.first.tableName }
+    // One map per title + z storage (same-title variants are separate maps).
+    val maps = writes.mapTo(HashSet()) { it.first.tableName to it.first.zAxis.address }
     for (impact in impacts) {
         val owner = writes.firstOrNull { (def, _) ->
             def.xAxis?.address == impact.address || def.yAxis?.address == impact.address
         } ?: continue
         val siblings = sharedAxisSiblingPairs(listOf(impact), mapList)
-            .filter { it.first.tableName !in names }
+            .filter { (it.first.tableName to it.first.zAxis.address) !in maps }
         data.writer.SharedAxisBatch.build(owner, siblings).drop(1).forEach { entry ->
-            if (names.add(entry.first.tableName)) result += entry
+            if (maps.add(entry.first.tableName to entry.first.zAxis.address)) result += entry
         }
     }
     return result
 }
 
 /**
+ * True when the batch Confirm submits ([confirmBatch], the same call the Yes
+ * button makes) holds every listed map. Every sibling SharedAxisBatch.build
+ * returns is resampled onto the new breakpoints, so this is exactly when the
+ * dialog may say so. False when the path refuses (build throws), leaves a listed
+ * map out, or writes nothing ([confirmBatch] null).
+ */
+internal fun confirmResamplesListedMaps(
+    impacts: List<SharedAxisQuery.SharedAxisImpact>,
+    confirmBatch: (() -> List<Pair<TableDefinition, Map3d>>)?
+): Boolean {
+    val listed = impacts.flatMap { it.affectedTables }.distinct()
+    if (listed.isEmpty() || confirmBatch == null) return false
+    val batch = runCatching { confirmBatch() }.getOrNull() ?: return false
+    val inBatch = batch.mapTo(HashSet()) { it.first.tableName }
+    // Every listed map, by definition (title + z storage), not just every title.
+    val batchMaps = batch.mapTo(HashSet()) { it.first.tableName to it.first.zAxis.address }
+    return listed.all { it in inBatch } &&
+        sharedAxisSiblingPairs(impacts).all { (def, _) -> (def.tableName to def.zAxis.address) in batchMaps }
+}
+
+/**
  * Write-confirmation dialog body. When the write would change an axis other
  * maps share, the affected map names are listed so the user can decide
- * whether to proceed (bug #15).
+ * whether to proceed (bug #15). [listedMapsResampled] says what Confirm does
+ * to them on the caller's path (see [confirmResamplesListedMaps]); the text
+ * claims resampling only when it is true.
  */
 @Composable
 internal fun SharedAxisConfirmationText(
     baseText: String,
-    impacts: List<SharedAxisQuery.SharedAxisImpact>
+    impacts: List<SharedAxisQuery.SharedAxisImpact>,
+    listedMapsResampled: Boolean
 ) {
     if (impacts.isEmpty()) {
         Text(baseText)
@@ -105,8 +153,11 @@ internal fun SharedAxisConfirmationText(
             text = "Warning: this write changes " +
                 impacts.joinToString(" and ") { "the ${it.axisLabel}-axis" } +
                 " stored at an address shared by $totalAffected other map(s). " +
-                "Confirming writes the listed maps in the same batch with their " +
-                "CURRENT values kept unchanged (not resampled) on the new breakpoints:",
+                if (listedMapsResampled) {
+                    "Confirming includes the listed maps in the same write, resampled onto the new breakpoints:"
+                } else {
+                    "Confirming does not resample the listed maps:"
+                },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
             modifier = Modifier.testTag("shared-axis-warning")
@@ -118,7 +169,7 @@ internal fun SharedAxisConfirmationText(
                 .verticalScroll(rememberScrollState())
                 .testTag("shared-axis-affected-list")
         ) {
-            impacts.flatMap { it.affectedTables }.distinct().forEach { name ->
+            sharedAxisListEntries(impacts).forEach { name ->
                 Text(
                     text = "• $name",
                     style = MaterialTheme.typography.bodySmall,

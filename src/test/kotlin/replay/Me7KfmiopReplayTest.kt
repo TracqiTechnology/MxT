@@ -34,6 +34,11 @@ import kotlin.test.assertTrue
  *
  *   Edit 5000 → 5200 rpm: 5200 / 0.25 = 20800 = 0x5140 → bytes 40 51 (LSB first).
  *   5200 keeps the axis strictly increasing (4520 < 5200 < 5520) and encodes exactly.
+ *
+ *   Changed for the KFZWOP/KFZWOP2 shared-axis resample fix: the same XDF reads KFZWOP and
+ *   KFZWOP2's RPM breakpoints from 0x12B04 too (16 x u16, same storage), so the KFMIOP
+ *   write confirmation (#133's single dialog) names both sharers, and confirming writes
+ *   one batch that also resamples their z data onto the moved breakpoint.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")

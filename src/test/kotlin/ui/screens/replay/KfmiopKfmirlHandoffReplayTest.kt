@@ -36,6 +36,7 @@ import replay.ReplaySession
 import replay.ReplayTestBase
 import support.PrivateTestData
 import support.RequiresPrivateTestData
+import support.nodeText
 import ui.screens.med17.BinaryDiffHelper
 import java.io.File
 import java.io.RandomAccessFile
@@ -89,6 +90,15 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
     protected abstract val lastCol: Int
     /** Stock KFMIOP z[0][lastCol], hand-decoded from BIN bytes + XDF equation. */
     protected abstract val stockAnchorLastCol: Double
+    /**
+     * Changed for the KFZWOP/KFZWOP2 shared-axis resample fix: true when this
+     * XDF stores KFMIOP's breakpoints in storage other maps share (ME7 551M:
+     * KFZWOP/KFZWOP2 on load 0x162E8 and rpm 0x12B04). Raising the targets moves
+     * those breakpoints, so the KFMIOP write confirmation (#133's single dialog)
+     * lists the sharers and the same atomic batch rewrites their z data,
+     * resampled onto the new breakpoints.
+     */
+    protected abstract val kfmiopAxesShared: Boolean
 
     private companion object {
         val profileJson = Json { ignoreUnknownKeys = true }
@@ -190,7 +200,10 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
      * and laid out inside the window (a 0x0 button swallows the click), and
      * the dialog exists before Yes is clicked. No sleeps.
      */
-    private fun ComposeUiTest.writeThroughScreen(writeButtonTag: String) {
+    private fun ComposeUiTest.writeThroughScreen(
+        writeButtonTag: String,
+        checkDialog: ComposeUiTest.() -> Unit = {}
+    ) {
         awaitNode(hasTestTag(writeButtonTag) and isEnabled(), "'$writeButtonTag' to be enabled")
         val button = onNodeWithTag(writeButtonTag).fetchSemanticsNode().boundsInRoot
         val window = onRoot().fetchSemanticsNode().boundsInRoot
@@ -201,9 +214,39 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
         )
         onNodeWithTag(writeButtonTag).performClick()
         awaitNode(hasTestTag("write-confirm-yes"), "the write confirmation after clicking '$writeButtonTag'")
+        checkDialog()
         onNodeWithTag("write-confirm-yes").performClick()
         waitForIdle()
     }
+
+    /**
+     * KFMIOP screen: Write and its confirmation, by test tag. Shared-axis
+     * resample fix: where KFMIOP's breakpoints are shared, #133's single write
+     * confirmation lists exactly the sharers (KFZWOP, KFZWOP2 on 551M);
+     * confirming writes them in the same batch, resampled. Where they are not
+     * shared (404E), the dialog lists none.
+     */
+    private fun ComposeUiTest.writeKfmiopThroughScreen() =
+        writeThroughScreen("kfmiop-write-button") {
+            if (kfmiopAxesShared) {
+                val listed = nodeText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+                assertEquals(setOf("KFZWOP", "KFZWOP2"), listed, "sharers listed by the KFMIOP write dialog")
+            } else {
+                onNodeWithTag("shared-axis-affected-list").assertDoesNotExist()
+            }
+        }
+
+    /**
+     * The tables the KFMIOP write may change: KFMIOP itself plus, where its axes
+     * are shared (shared-axis resample fix), the sharers the confirmed batch
+     * rewrites — as BinWriter.sharedAxisSiblings returns them.
+     */
+    private fun kfmiopWriteTables(): List<TableDefinition> =
+        listOf(kfmiopDef()) + if (kfmiopAxesShared) {
+            data.writer.BinWriter.sharedAxisSiblings(
+                kfmiopDef(), data.parser.bin.BinParser.mapList.value.map { it.first }
+            )
+        } else emptyList()
 
     /** Ages the temp BIN so any subsequent write visibly changes lastModified. */
     private fun ageBin() {
@@ -258,14 +301,28 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
                     abs(capturedText.toDouble() - stockAnchorLastCol) > 0.05,
                     "anti-vacuity: calculated $capturedText must differ from hand-decoded stock $stockAnchorLastCol"
                 )
-                writeThroughScreen("kfmiop-write-button")
+                writeKfmiopThroughScreen()
             }
         } finally {
             parseLock.unlock()
         }
 
-        // Bytes on disk: only the KFMIOP table's regions changed.
-        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinFile, tempBinFile, kfmiopDef())
+        // Bytes on disk: only the KFMIOP table's regions changed (plus the
+        // shared-axis sharers' regions where KFMIOP's axes are shared).
+        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinFile, tempBinFile, kfmiopWriteTables())
+        // Shared-axis resample fix: on ME7 the confirmed batch rewrote the
+        // sharers' z data (resampled onto the moved breakpoints).
+        if (kfmiopAxesShared) {
+            for (sharer in kfmiopWriteTables().drop(1)) {
+                val z = sharer.zAxis
+                val length = maxOf(z.rowCount, 1) * maxOf(z.columnCount, 1) * (z.sizeBits / 8)
+                assertTrue(
+                    !BinaryDiffHelper.readBytes(stockBinFile, z.address.toLong(), length)
+                        .contentEquals(readZBytes(sharer)),
+                    "${sharer.tableName} z must be resampled by the KFMIOP batch"
+                )
+            }
+        }
 
         // Let the app's own re-parse of the written BIN finish.
         session.awaitShownMatchesDisk(listOf(kfmiopDef()))
@@ -321,14 +378,15 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
                 waitForIdle()
 
                 capturedText = textOf("kfmiop-output-cell-0-$lastCol")
-                writeThroughScreen("kfmiop-write-button")
+                writeKfmiopThroughScreen()
             }
         } finally {
             parseLock.unlock()
         }
 
-        // Bytes on disk: only the KFMIOP table's regions changed so far.
-        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinFile, tempBinFile, kfmiopDef())
+        // Bytes on disk: only the KFMIOP table's regions changed so far (plus
+        // the shared-axis sharers' regions where KFMIOP's axes are shared).
+        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinFile, tempBinFile, kfmiopWriteTables())
         // Let the app's own re-parse of the written BIN finish.
         session.awaitShownMatchesDisk(listOf(kfmiopDef()))
 
@@ -481,6 +539,7 @@ class Med17KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     override val kfmiopLabel = "KFLMIOP"
     override val lastCol = 13
     override val stockAnchorLastCol = 68.37921142578125
+    override val kfmiopAxesShared = false // 404E KFMIOP's axes are not shared
 
     @Test
     fun calculatedKfmiopSurvivesItsOwnWriteAndReachesKfmirl() =
@@ -515,6 +574,7 @@ class Me7KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     override val kfmiopLabel = "KFMIOP"
     override val lastCol = 10
     override val stockAnchorLastCol = 55.755462
+    override val kfmiopAxesShared = true // KFZWOP/KFZWOP2 share 0x162E8 / 0x12B04
 
     @Test
     fun calculatedKfmiopSurvivesItsOwnWriteAndReachesKfmirl() =

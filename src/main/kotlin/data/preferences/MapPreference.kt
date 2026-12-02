@@ -1,6 +1,7 @@
 package data.preferences
 
 import data.parser.bin.BinParser
+import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import kotlinx.coroutines.channels.BufferOverflow
@@ -47,9 +48,10 @@ open class MapPreference(
 
         if (mapTitle.isEmpty() && mapDescription.isEmpty()) return null
 
-        return mapList.firstOrNull { (def, _) ->
+        val named = mapList.firstOrNull { (def, _) ->
             mapTitle == def.tableName && mapDescription == def.tableDescription && mapUnit == def.zAxis.unit
-        }
+        } ?: return null
+        return liveVariant(named, mapList)
     }
 
     fun setSelectedMap(tableDefinition: TableDefinition?) {
@@ -80,4 +82,45 @@ open class MapPreference(
         restore(tableUnitPreference, state.unit)
         _mapChanged.tryEmit(getSelectedMap())
     }
+}
+
+/**
+ * The table a selection shows in the loaded BIN.
+ *
+ * A selection names one table by (title, description, unit). Some XDFs define several
+ * tables under one title over different storage, of which only one holds a real axis
+ * in a given BIN: the 2019 551M XDF's 8-bit KFZW (load axis @0x100FF) and 16-bit KFZW
+ * (@0x10032, 12 x 0xFFFF unused flash in the stock BIN). When the named table's
+ * breakpoint axes are not usable in the BIN parsed now and a same-titled table of the
+ * same unit has usable ones, the slot shows that variant. Deciding this when the map
+ * is read, not when it is selected, keeps it right when a profile is applied before
+ * the BIN's parse lands and when the user switches BIN afterwards.
+ */
+internal fun liveVariant(
+    named: Pair<TableDefinition, Map3d>,
+    mapList: List<Pair<TableDefinition, Map3d>>
+): Pair<TableDefinition, Map3d> {
+    if (hasUsableBreakpoints(named)) return named
+    return mapList.firstOrNull { candidate ->
+        candidate !== named &&
+            candidate.first.tableName == named.first.tableName &&
+            candidate.first.zAxis.unit.equals(named.first.zAxis.unit, ignoreCase = true) &&
+            hasUsableBreakpoints(candidate)
+    } ?: named
+}
+
+/**
+ * True when every stored breakpoint axis of the table parsed non-empty, finite and
+ * non-decreasing with a usable range (BinWriter accepts repeated native breakpoints,
+ * so ties are allowed; all-equal values such as unused 0xFFFF flash are not).
+ * Axes without storage or with a single point always count as usable.
+ */
+internal fun hasUsableBreakpoints(entry: Pair<TableDefinition, Map3d>): Boolean {
+    val (def, map) = entry
+    fun usable(axis: AxisDefinition?, values: Array<Double>): Boolean {
+        if (axis == null || axis.address == 0 || axis.indexCount <= 1) return true
+        if (values.isEmpty() || !values.all { it.isFinite() }) return false
+        return (1 until values.size).all { values[it] >= values[it - 1] } && values.any { it > values[0] }
+    }
+    return usable(def.xAxis, map.xAxis) && usable(def.yAxis, map.yAxis)
 }

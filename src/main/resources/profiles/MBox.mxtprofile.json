@@ -29,8 +29,8 @@
             "unit": "grad KW"
         },
         "KFZW": {
-            "tableName": "KFZW (16-bit load)",
-            "tableDescription": "Ignition angle map",
+            "tableName": "KFZW",
+            "tableDescription": "Ignition angle map, 16 bit load",
             "unit": "grad KW"
         },
         "KFVPDKSD": {

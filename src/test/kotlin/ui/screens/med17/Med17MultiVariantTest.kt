@@ -271,33 +271,40 @@ class Med17MultiVariantTest {
         val newZAxis = Kfzw.generateKfzw(input.xAxis, input.zAxis, rescaledXAxis)
         val output = Map3d(rescaledXAxis, input.yAxis, newZAxis)
 
-        writeWithSharedAxisBatch(tableDef, output)
-        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinCopy, tempBinFile, tableDef)
+        // Shared-axis resample fix (ME7 KFZWOP/KFZWOP2): the confirmed batch now
+        // resamples the siblings' z onto the new breakpoints, so their regions may
+        // change too.
+        val written = writeWithSharedAxisBatch(tableDef, output)
+        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinCopy, tempBinFile, written)
     }
 
     /**
      * Bug #15: KFZWOP/KFZW sit on load axes shared by many other maps, so a
      * single-table write that changes the axis is now refused; the supported
-     * path writes the full sibling batch (siblings keep their current Z on the
-     * new breakpoints). Sibling Z values are unchanged, so the on-disk diff
-     * stays within the written table's own regions.
+     * path writes the full sibling batch. Changed for the shared-axis resample
+     * fix: siblings are resampled onto the new breakpoints, so the tables the
+     * batch wrote are returned for the on-disk diff.
      */
-    private fun writeWithSharedAxisBatch(tableDef: data.parser.xdf.TableDefinition, output: Map3d) {
+    private fun writeWithSharedAxisBatch(
+        tableDef: data.parser.xdf.TableDefinition,
+        output: Map3d
+    ): List<data.parser.xdf.TableDefinition> =
         try {
             BinWriter.write(tempBinFile, tableDef, output)
+            listOf(tableDef)
         } catch (e: data.writer.SharedAxisWriteRefusedException) {
             assertTrue(e.missing.isNotEmpty(), "refusal must name the missing sibling tables")
             val mapList = data.parser.bin.BinParser.mapList.value
+            // Resolve each missing map by definition: same-title maps (e.g. the two
+            // 'Ignition closed charge flap/exh cam control' maps) are separate maps.
             val siblings = e.missing.mapNotNull { def ->
-                mapList.find { it.first.tableName == def.tableName }
+                mapList.find { it.first == def }
             }
             assertEquals(e.missing.size, siblings.size, "every missing sibling must be parsed")
-            BinWriter.writeBatch(
-                tempBinFile,
-                data.writer.SharedAxisBatch.build(tableDef to output, siblings)
-            )
+            val batch = data.writer.SharedAxisBatch.build(tableDef to output, siblings)
+            BinWriter.writeBatch(tempBinFile, batch)
+            batch.map { it.first }
         }
-    }
 
     // ── KFZW Write + Diff ────────────────────────────────────────────
 
@@ -325,9 +332,9 @@ class Med17MultiVariantTest {
         val output = Map3d(rescaledXAxis, input.yAxis, newZAxis)
 
         // Bug #15: shared-axis change requires the sibling batch (see
-        // writeWithSharedAxisBatch).
-        writeWithSharedAxisBatch(tableDef, output)
-        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinCopy, tempBinFile, tableDef)
+        // writeWithSharedAxisBatch); the resampled siblings' regions may change.
+        val written = writeWithSharedAxisBatch(tableDef, output)
+        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinCopy, tempBinFile, written)
     }
 
     // ── KFLDRL Write + Diff ──────────────────────────────────────────
