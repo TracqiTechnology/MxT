@@ -239,6 +239,106 @@ class AxisRescalerIntoKfzwSessionTest {
         firstDifferentOffset(expected, session.bytes())?.let { fail("$what: $it") }
     }
 
+    // ── maps that share a moved axis (#136) ───────────────────────────────
+
+    /**
+     * Changed for #136 (ME7 KFZWOP/KFZWOP2 shared-axis resample fix): confirming a write that moves a
+     * shared axis resamples every other map that reads that axis storage onto the new breakpoints
+     * instead of keeping its bytes. A [Sharer] is one such map (one per z storage), as shown before
+     * the write, with the moved axis each of its own axes reads (null: that axis did not move).
+     */
+    private class Sharer(
+        val def: data.parser.xdf.TableDefinition,
+        val before: domain.math.map.Map3d,
+        val x: MovedAxis?,
+        val y: MovedAxis?
+    ) {
+        val zBytes: IntRange
+            get() = def.zAxis.let { z -> z.address until z.address + maxOf(z.rowCount, 1) * maxOf(z.columnCount, 1) * (z.sizeBits / 8) }
+    }
+
+    /** A moved axis storage: its breakpoints decoded from the pre-write bytes, and the scenario's new ones. */
+    private class MovedAxis(val storage: AxisRescalerKfzwSession.Axis, val old: Array<Double>, val new: Array<Double>)
+
+    /** Every map but the KFZW whose x or y axis reads a moved axis storage (same address, count and width). */
+    private fun sharersOf(
+        layout: Layout,
+        moved: List<MovedAxis>,
+        shown: List<Pair<data.parser.xdf.TableDefinition, domain.math.map.Map3d>>
+    ): List<Sharer> {
+        fun movedFor(a: data.parser.xdf.AxisDefinition?): MovedAxis? = a?.let { axisDef ->
+            moved.firstOrNull { m ->
+                axisDef.address == m.storage.at && axisDef.indexCount == m.storage.count && axisDef.sizeBits == m.storage.width * 8
+            }
+        }
+        return shown.mapNotNull { (def, map) ->
+            val x = movedFor(def.xAxis)
+            val y = movedFor(def.yAxis)
+            val isAxisView = moved.any { def.zAxis.address == it.storage.at }
+            if ((x == null && y == null) || isAxisView || def.zAxis.address == layout.zAt) null
+            else Sharer(def, map, x, y)
+        }.distinctBy { it.def.zAxis.address }
+    }
+
+    /**
+     * Hand derivation of one breakpoint lookup on a moved axis: a new breakpoint that is an old one takes
+     * that row/column as it is; between two old breakpoints it interpolates linearly; beyond the old range
+     * the x (row-wise) pass extrapolates linearly from the edge pair and the y pass holds the edge
+     * (SharedAxisResample: x as Kfzw.generateKfzw, y as AxisRescaler, edge-clamped). Returns the value and
+     * whether it was copied unchanged.
+     */
+    private fun lookup(old: Array<Double>, values: List<Double>, v: Double, extrapolate: Boolean): Pair<Double, Boolean> {
+        old.indexOfFirst { it == v }.takeIf { it >= 0 }?.let { return values[it] to true }
+        val last = old.lastIndex
+        if (!extrapolate && v > old[last]) return values[last] to true
+        if (!extrapolate && v < old[0]) return values[0] to true
+        val i = when {
+            v < old[0] -> 0
+            v > old[last] -> last - 1
+            else -> (0 until last).first { old[it] <= v && v <= old[it + 1] }
+        }
+        return values[i] + (v - old[i]) / (old[i + 1] - old[i]) * (values[i + 1] - values[i]) to false
+    }
+
+    /**
+     * The sharer after the write must hold its pre-write values resampled onto the new breakpoints:
+     * copied cells exactly as before, computed cells within one raw step of the hand derivation
+     * (the writer truncates), saturated at what the z storage can encode.
+     */
+    private fun assertResampled(what: String, sharer: Sharer, after: domain.math.map.Map3d) {
+        val b = sharer.before
+        // x pass (row-wise), then y pass (column-wise), as the batch does.
+        val xPass: List<List<Pair<Double, Boolean>>> = b.zAxis.map { row ->
+            val vals = row.toList()
+            sharer.x?.let { m -> m.new.map { v -> lookup(m.old, vals, v, extrapolate = true) } } ?: vals.map { it to true }
+        }
+        val expected: List<List<Pair<Double, Boolean>>> = sharer.y?.let { m ->
+            m.new.map { v ->
+                List(xPass[0].size) { c ->
+                    val (value, copied) = lookup(m.old, xPass.map { it[c].first }, v, extrapolate = false)
+                    val sourceCopied = m.old.indexOfFirst { it == v }.let { k ->
+                        if (k >= 0) xPass[k][c].second else if (v > m.old.last()) xPass.last()[c].second else xPass.first()[c].second
+                    }
+                    value to (copied && sourceCopied)
+                }
+            }
+        } ?: xPass
+        val range = data.writer.BinWriter.encodableRange(sharer.def.zAxis)
+            ?: fail("$what: '${sharer.def.tableName}' z storage has no encodable range")
+        val step = (range.endInclusive - range.start) / ((1L shl sharer.def.zAxis.sizeBits) - 1)
+        for (r in expected.indices) for (c in expected[r].indices) {
+            val (value, copied) = expected[r][c]
+            val bounded = value.coerceIn(range.start, range.endInclusive)
+            val actual = after.zAxis[r][c]
+            val tolerance = if (copied) 1e-9 * maxOf(1.0, kotlin.math.abs(value)) else step + 1e-9
+            assertTrue(
+                kotlin.math.abs(actual - bounded) <= tolerance,
+                "$what: '${sharer.def.tableName}' z@0x${sharer.def.zAxis.address.toString(16)} [$r][$c] " +
+                    "is $actual, expected ${if (copied) "its pre-write value" else "the resample"} $bounded"
+            )
+        }
+    }
+
     /** What the screen must show for a BIN image: the KFZW as hand-decoded from the bytes. */
     private fun ComposeUiTest.assertScreenShows(what: String, layout: Layout, image: ByteArray) {
         assertGrid("$what input", layout.z(image).map { row -> row.map(::table) }, grid("kfzw-input", layout.rows, layout.cols))
@@ -286,6 +386,14 @@ class AxisRescalerIntoKfzwSessionTest {
             val sc = scenarioOf(layout, pre)
             val kfzwDef = kfzwDefinition()
             val stockTsv = tsv(layout.x.decode(pre), layout.y.decode(pre), layout.z(pre))
+            // #136: the maps that read an axis this scenario moves, as shown before the write.
+            val moved = listOfNotNull(
+                MovedAxis(layout.x, layout.x.decode(pre), sc.targetX).takeIf { !it.old.contentEquals(it.new) },
+                MovedAxis(layout.y, layout.y.decode(pre), sc.targetY).takeIf { !it.old.contentEquals(it.new) }
+            )
+            val sharers = sharersOf(layout, moved, s.shown)
+            assertTrue(sharers.isNotEmpty(), "${sc.title}: the moved axes must be shared (the prompt lists ${sc.siblings})")
+            var afterWrite = sc.afterWrite
             val clipboard = InMemoryClipboard()
             val navState = NavigationState() // after the platform preference, which it reads once
 
@@ -319,13 +427,21 @@ class AxisRescalerIntoKfzwSessionTest {
                 sc.siblings.forEach { assertTrue(listed.contains(it), "prompt must list '$it', got: ${listed.take(300)}") }
                 confirmWrite("Write anyway")
                 assertTrue(tagText("kfzw-write-status").contains("Written successfully"), "status: ${tagText("kfzw-write-status")}")
-                assertBin("${sc.title} after the first write", sc.afterWrite, s)
+                // Changed for #136: Confirm resamples the sharers instead of keeping their bytes. Every
+                // byte outside their z storage is still the hand-derived image; their own bytes are
+                // checked after the re-parse below, and the image takes them from here on.
+                val disk = s.bytes()
+                afterWrite = sc.afterWrite.copyOf().also { image ->
+                    sharers.forEach { disk.copyInto(image, it.zBytes.first, it.zBytes.first, it.zBytes.last + 1) }
+                }
+                assertBin("${sc.title} after the first write", afterWrite, s)
 
                 // 4. The app's own re-parse: the screen now shows what the BIN holds (quantized).
-                s.awaitShownMatchesDisk(listOf(kfzwDef))
+                s.awaitShownMatchesDisk(listOf(kfzwDef) + sharers.map { it.def })
                 waitForIdle()
                 openTab("KFZW (Input)")
-                assertScreenShows("${sc.title} after re-parse", layout, sc.afterWrite)
+                assertScreenShows("${sc.title} after re-parse", layout, afterWrite)
+                sharers.forEach { assertResampled(sc.title, it, s.shown(it.def)) }
 
                 // 5. The tuner pulls one cell and writes again: no axis change, no shared-axis prompt.
                 mainClock.advanceTimeBy(3500) // the success text clears itself after 3 s
@@ -336,7 +452,7 @@ class AxisRescalerIntoKfzwSessionTest {
                 assertFalse(openWriteDialog(), "${sc.title}: an edit that keeps the axes must not show the shared-axis warning")
                 confirmWrite("Yes")
                 assertTrue(tagText("kfzw-write-status").contains("Written successfully"), "second write status: ${tagText("kfzw-write-status")}")
-                val afterEdit = sc.afterWrite.copyOf().also { it[sc.editOffset] = sc.editByte.toByte() }
+                val afterEdit = afterWrite.copyOf().also { it[sc.editOffset] = sc.editByte.toByte() }
                 assertBin("${sc.title} after the second write", afterEdit, s)
                 s.awaitShownMatchesDisk(listOf(kfzwDef))
                 waitForIdle()
