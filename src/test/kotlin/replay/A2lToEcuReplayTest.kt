@@ -168,9 +168,10 @@ class A2lToEcuReplayTest : ReplayTestBase() {
      * Full scope: the other MED9 DAMOS A2Ls (contributed fixtures). Counts and the nmot_w / tmot / ub
      * rows come from the A2L text with the same hand rules as the class KDoc (script over the file:
      * COMPU_METHODs, MEASUREMENT blocks incl. the 4 array expansions, 1-2 byte types with a COMPU_METHOD).
+     * Each case is then saved and the written files are read back from disk and opened in the Logger.
      */
     @Test
-    fun otherMed9A2lsLoadWithTheirOwnAddresses() {
+    fun otherMed9A2lsLoadSaveAndOpenInTheLoggerWithTheirOwnAddresses() {
         assumeTrue(BinSweepPairs.full, "full scope only (-PsweepScope=full)")
         class Case(val file: String, val compu: Int, val meas: Int, val entries: Int, val nmot: String, val tmot: String, val ub: String)
         val cases = listOf(
@@ -180,15 +181,60 @@ class A2lToEcuReplayTest : ReplayTestBase() {
         )
         for (c in cases) {
             val a2l = tempCopy(ContributedFixtures.file(c.file), ".a2l")
+            val stem = "MED9_" + File(c.file).nameWithoutExtension
+            val outDir = tempDir()
+            val ecuOut = File(outDir, "$stem.ecu")
             runComposeUiTest(testTimeout = 5.minutes) {
-                setContentWithChooser(FakeFileChooser(openAnswers = listOf(a2l))) { A2lToEcuScreen() }
+                setContentWithChooser(FakeFileChooser(openAnswers = listOf(a2l), saveAnswers = listOf(ecuOut))) { A2lToEcuScreen() }
                 click("Load A2L")
                 awaitText("OK: Parsed ${c.compu} COMPU_METHODs, ${c.meas} MEASUREMENTs", timeoutMs = 120_000)
                 assertShows("OK: Generated ${c.entries} .ecu entries (filtered to 1-2 byte variables)")
                 assertEquals(listOf(c.nmot, "2", "1/min", "0.25"), signalRow("nmot_w").slice(2..5), "${c.file} nmot_w")
                 assertEquals(listOf(c.tmot, "1", "Grad C", "0.75"), signalRow("tmot").slice(2..5), "${c.file} tmot")
                 assertEquals(listOf(c.ub, "1", "V"), signalRow("ub").slice(2..4), "${c.file} ub")
+
+                click("Save .ecu + .cfg")
+                awaitText("OK: Wrote ${c.entries} entries to $stem.ecu")
             }
+
+            // On disk: entry lines `name, {alias}, 0xADDR, size, 0xMASK, {unit}, signed, inverse, factor, offset, {comment}`.
+            val entry = Regex("""^(\S+)\s*,\s*\{[^}]*\}\s*,\s*0x([0-9A-Fa-f]+),\s*(\d+),\s*0x[0-9A-Fa-f]+,\s*\{([^}]*)\}\s*,\s*(\d+),\s*(\d+),\s*(\S+),\s*(\S+),""")
+            val lines = ecuOut.readLines(Charsets.ISO_8859_1).mapNotNull { entry.find(it) }.associateBy { it.groupValues[1] }
+            assertEquals(c.entries, lines.size, "entry lines in $stem.ecu")
+            fun fields(name: String) = lines.getValue(name).groupValues.drop(2)   // addr, size, unit, signed, inverse, factor, offset
+            assertEquals(listOf(c.nmot.removePrefix("0x"), "2", "1/min", "0", "0", "0.25", "0"), fields("nmot_w"), "${c.file} nmot_w on disk")
+            assertEquals(listOf(c.tmot.removePrefix("0x"), "1", "Grad C", "0", "0", "0.75", "48"), fields("tmot"), "${c.file} tmot on disk")
+
+            // The _basic.cfg is read as text: its [LogVariables] names are what the Logger must preselect.
+            val cfg = File(outDir, "${stem}_basic.cfg")
+            assertTrue(cfg.isFile, "${cfg.name} missing")
+            val cfgNames = cfg.readLines(Charsets.ISO_8859_1).dropWhile { it.trim() != "[LogVariables]" }.drop(1)
+                .filter { it.isNotBlank() && !it.startsWith(";") }.map { it.trim().split(Regex("[\\s;]"))[0] }
+            assertTrue(cfgNames.isNotEmpty() && "nmot_w" in cfgNames, "${cfg.name} names: $cfgNames")
+
+            // Generate, then open it in the app.
+            runComposeUiTest {
+                setContentWithChooser(FakeFileChooser()) { LoggerScreen(EcuPlatform.MED9) }
+                typeInto(".ecu File", ecuOut.absolutePath)
+                typeInto(".cfg File", cfg.absolutePath)
+                click("Variables")
+                awaitText("${cfgNames.size} of ${c.entries} selected")
+                typeInto("Filter variables", "nmot_w")
+                assertEquals(listOf("nmot_w", "EngineSpeed", c.nmot, "2", "1/min"), rowTexts("nmot_w", cells = 5), "${c.file} Variables row")
+            }
+        }
+    }
+
+    /** Full scope: `D915C_N46A510.a2l` is a WinOLS KP in A2L clothing; the screen must say so. */
+    @Test
+    fun theContributedKpDisguisedAsAnA2lIsRefused() {
+        assumeTrue(BinSweepPairs.full, "full scope only (-PsweepScope=full)")
+        val disguised = tempCopy(ContributedFixtures.file("med9/D915C_N46A510.a2l"), ".a2l")
+        runComposeUiTest {
+            setContentWithChooser(FakeFileChooser(openAnswers = listOf(disguised))) { A2lToEcuScreen() }
+            click("Load A2L")
+            awaitText("ERROR: This is a WinOLS KP file, not an A2L. Import it through the KP map-pack workflow.")
+            assertNotShown("OK: Parsed")
         }
     }
 }

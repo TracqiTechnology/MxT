@@ -149,15 +149,7 @@ class RamSnifferReplayTest : ReplayTestBase() {
             assertTrue(ecuOut.isFile, "The .ecu was not written")
             assertTrue(File(outDir, "sniffed_551M_basic.cfg").isFile, "The _basic.cfg was not written")
 
-            val expected = damosAddresses(dam)
-            val written = ecuAddresses(ecuOut)
-            assertTrue(written.size > 500, "Only ${written.size} variables exported")
-            val wrong = written.filter { (name, address) -> expected[name] != address }
-            assertTrue(
-                wrong.isEmpty(),
-                "${wrong.size} of ${written.size} exported addresses differ from the DAMOS, e.g. " +
-                    wrong.entries.take(8).joinToString { (n, a) -> "$n=0x%06X (DAMOS 0x%06X)".format(a, expected[n] ?: -1) }
-            )
+            assertWrittenAddressesAreDamos(dam, ecuOut)
             // Width and sign come from the 5th field of the SRC line (1/2 = unsigned byte/word, -1/-2 = signed),
             // the conversion from the REG record the 7th field names. 8-bit vs 16-bit is confirmed by the REG
             // full-scale value: 17.952 V / 255 = 0.0704 (ub), 16383.75 / 65535 = 0.25 (nmot_w); DAMOS names the
@@ -173,50 +165,77 @@ class RamSnifferReplayTest : ReplayTestBase() {
             assertEquals(listOf(0x380C83L, 1, "U/min", 1), listOf(dns.address, dns.size, dns.unit, dns.signed))
         }
 
-        // Generate, then open it in the app: the Logger's Variables tab lists the sniffed address.
+        assertOpensInTheLogger(ecuOut)
+    }
+
+    /** Every address written to [ecuOut] must be the DAMOS address of that name. */
+    private fun assertWrittenAddressesAreDamos(dam: File, ecuOut: File) {
+        val expected = damosAddresses(dam)
+        val written = ecuAddresses(ecuOut)
+        assertTrue(written.size > 500, "Only ${written.size} variables exported")
+        val wrong = written.filter { (name, address) -> expected[name] != address }
+        assertTrue(
+            wrong.isEmpty(),
+            "${wrong.size} of ${written.size} exported addresses differ from the DAMOS, e.g. " +
+                wrong.entries.take(8).joinToString { (n, a) -> "$n=0x%06X (DAMOS 0x%06X)".format(a, expected[n] ?: -1) }
+        )
+    }
+
+    /** Generate, then open it in the app: the Logger's Variables tab lists the sniffed address. */
+    private fun assertOpensInTheLogger(ecuOut: File) {
         runComposeUiTest {
             setContentWithChooser(FakeFileChooser()) { LoggerScreen(EcuPlatform.ME7) }
             typeInto(".ecu File", ecuOut.absolutePath)
             click("Variables")
             typeInto("Filter variables", "nmot_w")
             val row = rowTexts("nmot_w", cells = 4)
-            assertTrue(row.contains("0x00F87A"), "Variables tab row for nmot_w: $row")
+            assertTrue(row.contains("0x00F87A"), "Variables tab row for nmot_w in ${ecuOut.name}: $row")
         }
     }
 
+    /**
+     * Targets for the tuned-BIN scan; every one is software 6005.01 like the reference image, and
+     * `cmp -l <stock> <target> | wc -l` is the number of bytes the tune changed (map data and some code,
+     * so only variables whose signatures it left intact are found and exported):
+     *   `8D0907551M-0002 (stock MAP 5120).bin`            448 bytes differ
+     *   `8D0907551M-0002 (16Bit KFZW).bin`                 53 bytes differ
+     *   `8D0907551M-002_5120-stock_map-nyet.bin`          448 bytes differ
+     * The quick scope runs the first, the full scope all three.
+     */
+    private val tunedTargets get() = listOf(
+        "8D0907551M-0002 (stock MAP 5120).bin", "8D0907551M-0002 (16Bit KFZW).bin", "8D0907551M-002_5120-stock_map-nyet.bin"
+    ).let { if (BinSweepPairs.full) it else it.take(1) }
+
     @Test
     fun tunedTargetReportsTheSameDamosAddresses() {
-        val dam = tempCopy(damosSource, ".dam")
-        val bin = tempCopy(stockBin, ".bin")
-        // 448 bytes differ from the stock image (`cmp -l stock tuned | wc -l`); the tune patches
-        // map data and some code, so only variables whose signatures it left intact are found.
-        val tuned = tempCopy(tunedBin, ".bin")
-        val outDir = File.createTempFile("mxt-w12-", "").also { it.delete(); it.mkdirs(); temps += it }
-        val ecuOut = File(outDir, "sniffed_tuned.ecu")
-        val chooser = FakeFileChooser(openAnswers = listOf(dam, bin, tuned), saveAnswers = listOf(ecuOut))
-        runComposeUiTest(testTimeout = 6.minutes) {
-            setContentWithChooser(chooser) { RamSnifferScreen() }
-            loadReferenceAndBuild(chooser)
-            click("Load Target BIN")
-            click("Sniff")
-            awaitText("Discovered ", timeoutMs = 60_000)
+        for (targetName in tunedTargets) {
+            val dam = tempCopy(damosSource, ".dam")
+            val bin = tempCopy(stockBin, ".bin")
+            val tuned = tempCopy(File(PROJECT_ROOT, "example/me7/bin/$targetName"), ".bin")
+            val outDir = File.createTempFile("mxt-w12-", "").also { it.delete(); it.mkdirs(); temps += it }
+            val ecuOut = File(outDir, "sniffed_tuned.ecu")
+            val chooser = FakeFileChooser(openAnswers = listOf(dam, bin, tuned), saveAnswers = listOf(ecuOut))
+            runComposeUiTest(testTimeout = 6.minutes) {
+                setContentWithChooser(chooser) { RamSnifferScreen() }
+                loadReferenceAndBuild(chooser)
+                click("Load Target BIN")
+                click("Sniff")
+                awaitText("Discovered ", timeoutMs = 60_000)
+                assertShows(tuned.name)
 
-            assertResultRow("ub", "0x380AF3")
-            assertResultRow("nmot_w", "0x00F87A")
+                assertResultRow("ub", "0x380AF3")
+                assertResultRow("nmot_w", "0x00F87A")
 
-            typeInto("Filter variables", "")
-            click(">90%")
-            click("Save .ecu + .cfg")
-            awaitText("Wrote ")
-            val expected = damosAddresses(dam)
-            val written = ecuAddresses(ecuOut)
-            assertTrue(written.size > 500, "Only ${written.size} variables exported")
-            val wrong = written.filter { (name, address) -> expected[name] != address }
-            assertTrue(
-                wrong.isEmpty(),
-                "${wrong.size} of ${written.size} exported addresses differ from the DAMOS, e.g. " +
-                    wrong.entries.take(8).joinToString { (n, a) -> "$n=0x%06X (DAMOS 0x%06X)".format(a, expected[n] ?: -1) }
-            )
+                typeInto("Filter variables", "")
+                click(">90%")
+                click("Save .ecu + .cfg")
+                awaitText("Wrote ")
+                assertShows("to sniffed_tuned.ecu")
+                assertTrue(File(outDir, "sniffed_tuned_basic.cfg").isFile, "The _basic.cfg was not written for $targetName")
+                assertWrittenAddressesAreDamos(dam, ecuOut)
+                assertEquals(0x00F87AL, ecuLine(ecuOut, "nmot_w").address, "nmot_w on disk for $targetName")
+            }
+            assertOpensInTheLogger(ecuOut)
         }
     }
 

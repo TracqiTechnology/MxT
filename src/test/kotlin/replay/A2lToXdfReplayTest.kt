@@ -5,10 +5,12 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runComposeUiTest
+import data.fixtures.ContributedFixtures
 import data.parser.a2l.A2lCalibrationParser
 import data.parser.xdf.XdfParser
 import data.preferences.a2l.A2lFilePreferences
 import data.preferences.xdf.XdfFilePreferences
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import ui.screens.a2ltoxdf.A2lToXdfScreen
@@ -109,23 +111,29 @@ class A2lToXdfReplayTest : ReplayTestBase() {
         fail("No KFMIOP table in ${xdf.name}")
     }
 
-    private fun assertKfmiopAxes(axes: Map<String, AxisFacts>) {
-        val x = axes.getValue("x"); val y = axes.getValue("y"); val z = axes.getValue("z")
-        // x: nmot_w, 16 UWORD at 0x1CD66A + 4, flags 0 (unsigned, big-endian, row-major), factor 0.25
-        assertEquals("0x1CD66E 16bit 1x16 flags 0x00", x.describe(), "KFMIOP x axis")
-        assertEquals(0.25, x.factor, 1e-12)
-        // y: rl_w, 11 UWORD at 0x1CD66E + 32, factor 0.75/32
-        assertEquals("0x1CD68E 16bit 1x11 flags 0x00", y.describe(), "KFMIOP y axis")
-        assertEquals(0.0234375, y.factor, 1e-12)
-        // z: 11 rows (y) × 16 cols (x) UWORD at 0x1CD68E + 22, column-major (0x04), factor 100/65536
-        assertEquals("0x1CD6A4 16bit 11x16 flags 0x04", z.describe(), "KFMIOP z values")
-        assertEquals(100.0 / 65536.0, z.factor, 1e-12)
+    /** [x], [y], [z] = hand-computed table addresses (A2L KFMIOP address + 4, + 32, + 22), see the class KDoc. */
+    private class Kfmiop(val file: String, val characteristics: Int, val maps: Int, val a2l: Long, val x: Long, val y: Long, val z: Long)
+
+    private fun assertKfmiopAxes(k: Kfmiop, axes: Map<String, AxisFacts>) {
+        val xa = axes.getValue("x"); val ya = axes.getValue("y"); val za = axes.getValue("z")
+        // x: nmot_w, 16 UWORD at A2L address + 4, flags 0 (unsigned, big-endian, row-major), factor 0.25
+        assertEquals("0x%X 16bit 1x16 flags 0x00".format(k.x), xa.describe(), "KFMIOP x axis of ${k.file}")
+        assertEquals(0.25, xa.factor, 1e-12)
+        // y: rl_w, 11 UWORD at x + 32, factor 0.75/32
+        assertEquals("0x%X 16bit 1x11 flags 0x00".format(k.y), ya.describe(), "KFMIOP y axis of ${k.file}")
+        assertEquals(0.0234375, ya.factor, 1e-12)
+        // z: 11 rows (y) × 16 cols (x) UWORD at y + 22, column-major (0x04), factor 100/65536
+        assertEquals("0x%X 16bit 11x16 flags 0x04".format(k.z), za.describe(), "KFMIOP z values of ${k.file}")
+        assertEquals(100.0 / 65536.0, za.factor, 1e-12)
     }
 
-    @Test
-    fun generatedXdfHoldsKfmiopAtTheA2lAddressesAndOpensInTheApp() {
-        val a2l = tempCopy(a2lSource)
-        val xdfOut = File(tempDir(), "D915A_N43J050.xdf")
+    /**
+     * Load [k]'s A2L as Configuration does, generate the XDF through the screen, check the written
+     * KFMIOP against the A2L, then open that XDF in the app and check what the app parsed.
+     */
+    private fun generateAndReopen(k: Kfmiop, a2l: File) {
+        val xdfName = File(k.file).nameWithoutExtension + ".xdf"
+        val xdfOut = File(tempDir(), xdfName)
         val chooser = FakeFileChooser(saveAnswers = listOf(xdfOut))
 
         A2lFilePreferences.setFile(a2l)
@@ -135,28 +143,72 @@ class A2lToXdfReplayTest : ReplayTestBase() {
 
         runComposeUiTest(testTimeout = 5.minutes) {
             setContentWithChooser(chooser) { A2lToXdfScreen() }
-            assertShows("9471 CHARACTERISTICs → 8087 calibration maps")
+            assertShows("${k.characteristics} CHARACTERISTICs → ${k.maps} calibration maps")
             click("Generate & Save XDF")
-            awaitText("Saved D915A_N43J050.xdf — 8087 maps written.", timeoutMs = 120_000)
+            awaitText("Saved $xdfName — ${k.maps} maps written.", timeoutMs = 120_000)
         }
-        assertEquals(listOf<String?>("D915A_N43J050.xdf"), chooser.saveSuggestions, "suggested file name")
+        assertEquals(listOf<String?>(a2l.nameWithoutExtension + ".xdf"), chooser.saveSuggestions, "suggested file name")
         assertTrue(xdfOut.length() > 0, "The XDF was not written")
 
         // On disk, against the A2L (see class KDoc).
-        assertKfmiopAxes(kfmiopAxes(xdfOut))
+        assertKfmiopAxes(k, kfmiopAxes(xdfOut))
 
         // Open the generated XDF the way the XDF picker does and read what the app parsed.
         val opened = File(tempDir(), "opened.xdf").also { xdfOut.copyTo(it) }
         XdfFilePreferences.setFile(opened)
         val defs = awaitFlow(XdfParser.tableDefinitions, "XdfParser definitions of the generated XDF", 150_000) { d ->
-            d.any { it.tableName == "KFMIOP" && it.zAxis.address == 0x1CD6A4 }
+            d.any { it.tableName == "KFMIOP" && it.zAxis.address == k.z.toInt() }
         }
         val kfmiop = defs.first { it.tableName == "KFMIOP" }
-        assertEquals(8087, defs.size, "tables the app parsed from the generated XDF")
-        assertEquals(listOf(0x1CD66E, 16, 16), listOf(kfmiop.xAxis!!.address, kfmiop.xAxis!!.sizeBits, kfmiop.xAxis!!.indexCount))
-        assertEquals(listOf(0x1CD68E, 16, 11), listOf(kfmiop.yAxis!!.address, kfmiop.yAxis!!.sizeBits, kfmiop.yAxis!!.indexCount))
-        assertEquals<List<Any>>(listOf(0x1CD6A4, 16, 176, true), listOf(kfmiop.zAxis.address, kfmiop.zAxis.sizeBits, kfmiop.zAxis.indexCount, kfmiop.zAxis.isColumnMajor))
+        assertEquals(k.maps, defs.size, "tables the app parsed from the generated XDF")
+        assertEquals(listOf(k.x.toInt(), 16, 16), listOf(kfmiop.xAxis!!.address, kfmiop.xAxis!!.sizeBits, kfmiop.xAxis!!.indexCount))
+        assertEquals(listOf(k.y.toInt(), 16, 11), listOf(kfmiop.yAxis!!.address, kfmiop.yAxis!!.sizeBits, kfmiop.yAxis!!.indexCount))
+        assertEquals<List<Any>>(listOf(k.z.toInt(), 16, 176, true), listOf(kfmiop.zAxis.address, kfmiop.zAxis.sizeBits, kfmiop.zAxis.indexCount, kfmiop.zAxis.isColumnMajor))
         assertTrue(!kfmiop.zAxis.lsbFirst && !kfmiop.xAxis!!.lsbFirst, "MED9 axes must be big-endian")
+    }
+
+    @Test
+    fun generatedXdfHoldsKfmiopAtTheA2lAddressesAndOpensInTheApp() {
+        generateAndReopen(Kfmiop("D915A_N43J050.A2L", 9471, 8087, 0x1CD66A, 0x1CD66E, 0x1CD68E, 0x1CD6A4), tempCopy(a2lSource))
+    }
+
+    /**
+     * Full scope: the other parseable MED9 DAMOS A2Ls (contributed fixtures). Same record layout
+     * (`KfAxUwAyUwSstxUwSstyUwWUw`) and COMPU_METHODs as the class KDoc; only the KFMIOP address and
+     * the counts differ (script over the A2L text: `/begin CHARACTERISTIC` count and the
+     * VALUE + CURVE + MAP total, as in the KDoc):
+     *   D915A_41W200            KFMIOP 0x1CC39A → x 0x1CC39E, y 0x1CC3BE, z 0x1CC3D4   8850 CHARACTERISTICs, 7517 maps
+     *   D9156_1K0907115_0070    KFMIOP 0x1CC336 → x 0x1CC33A, y 0x1CC35A, z 0x1CC370   8889 CHARACTERISTICs, 7572 maps
+     *   D915E_1K8907115F_0040   KFMIOP 0x1CDE40 → x 0x1CDE44, y 0x1CDE64, z 0x1CDE7A   10383 CHARACTERISTICs, 8820 maps
+     */
+    @Test
+    fun otherMed9A2lsGenerateTheirOwnKfmiopAndOpenInTheApp() {
+        assumeTrue(BinSweepPairs.full, "full scope only (-PsweepScope=full)")
+        val cases = listOf(
+            Kfmiop("D915A_41W200.a2l", 8850, 7517, 0x1CC39A, 0x1CC39E, 0x1CC3BE, 0x1CC3D4),
+            Kfmiop("D9156_1K0907115_0070.a2l", 8889, 7572, 0x1CC336, 0x1CC33A, 0x1CC35A, 0x1CC370),
+            Kfmiop("D915E_1K8907115F_0040.A2L", 10383, 8820, 0x1CDE40, 0x1CDE44, 0x1CDE64, 0x1CDE7A),
+        )
+        for (k in cases) {
+            try {
+                generateAndReopen(k, tempCopy(ContributedFixtures.file("med9/${k.file}")))
+            } finally {
+                releaseA2l()
+            }
+        }
+    }
+
+    /** Full scope: `D915C_N46A510.a2l` is a WinOLS KP in A2L clothing; the screen must say so and refuse to generate. */
+    @Test
+    fun theContributedKpDisguisedAsAnA2lIsRefused() {
+        assumeTrue(BinSweepPairs.full, "full scope only (-PsweepScope=full)")
+        A2lFilePreferences.setFile(tempCopy(ContributedFixtures.file("med9/D915C_N46A510.a2l")))
+        awaitFlow(A2lCalibrationParser.parseError, "parse error of D915C_N46A510.a2l") { it != null }
+        runComposeUiTest {
+            setContentWithChooser(FakeFileChooser()) { A2lToXdfScreen() }
+            assertShows("Parse error: This is a WinOLS KP file, not an A2L. Import it through the KP map-pack workflow.")
+            onNodeWithText("Generate & Save XDF").assertIsNotEnabled()
+        }
     }
 
     /**
