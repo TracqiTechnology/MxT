@@ -187,6 +187,7 @@ class RamSnifferReplayTest : ReplayTestBase() {
             setContentWithChooser(FakeFileChooser()) { LoggerScreen(EcuPlatform.ME7) }
             typeInto(".ecu File", ecuOut.absolutePath)
             click("Variables")
+            awaitText("Filter variables") // the Logger parses the .ecu on Dispatchers.IO; the filter appears once it lands
             typeInto("Filter variables", "nmot_w")
             val row = rowTexts("nmot_w", cells = 4)
             assertTrue(row.contains("0x00F87A"), "Variables tab row for nmot_w in ${ecuOut.name}: $row")
