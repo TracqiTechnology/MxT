@@ -18,17 +18,23 @@ import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 
 /**
- * Resolves the prompt's affected-table names to their currently parsed
+ * Resolves the prompt's affected tables to their currently parsed
  * (definition, map) pairs — the siblings handed to SharedAxisBatch.build on
- * Confirm.
+ * Confirm. Resolved by definition: every listed-title map whose x or y axis
+ * reads the impacted storage (a title can name several maps; a variant that
+ * reads other storage is not a sibling), one entry per map (title + z storage).
  */
 internal fun sharedAxisSiblingPairs(
     impacts: List<SharedAxisQuery.SharedAxisImpact>,
     mapList: List<Pair<TableDefinition, Map3d>> = BinParser.mapList.value
 ): List<Pair<TableDefinition, Map3d>> =
-    impacts.flatMap { it.affectedTables }.distinct().mapNotNull { name ->
-        mapList.find { it.first.tableName == name }
-    }
+    impacts.flatMap { impact ->
+        val names = impact.affectedTables.toSet()
+        mapList.filter { (def, _) ->
+            def.tableName in names && def.zAxis.address != impact.address &&
+                (def.xAxis?.address == impact.address || def.yAxis?.address == impact.address)
+        }
+    }.distinctBy { it.first.tableName to it.first.zAxis.address }
 
 /**
  * Shared-axis impacts of a multi-table batch (e.g. the KFZW switch maps): for
@@ -69,15 +75,16 @@ internal fun batchWithSharedAxisSiblings(
 ): List<Pair<TableDefinition, Map3d>> {
     if (impacts.isEmpty()) return writes
     val result = writes.toMutableList()
-    val names = writes.mapTo(HashSet()) { it.first.tableName }
+    // One map per title + z storage (same-title variants are separate maps).
+    val maps = writes.mapTo(HashSet()) { it.first.tableName to it.first.zAxis.address }
     for (impact in impacts) {
         val owner = writes.firstOrNull { (def, _) ->
             def.xAxis?.address == impact.address || def.yAxis?.address == impact.address
         } ?: continue
         val siblings = sharedAxisSiblingPairs(listOf(impact), mapList)
-            .filter { it.first.tableName !in names }
+            .filter { (it.first.tableName to it.first.zAxis.address) !in maps }
         data.writer.SharedAxisBatch.build(owner, siblings).drop(1).forEach { entry ->
-            if (names.add(entry.first.tableName)) result += entry
+            if (maps.add(entry.first.tableName to entry.first.zAxis.address)) result += entry
         }
     }
     return result
@@ -98,7 +105,10 @@ internal fun confirmResamplesListedMaps(
     if (listed.isEmpty() || confirmBatch == null) return false
     val batch = runCatching { confirmBatch() }.getOrNull() ?: return false
     val inBatch = batch.mapTo(HashSet()) { it.first.tableName }
-    return listed.all { it in inBatch }
+    // Every listed map, by definition (title + z storage), not just every title.
+    val batchMaps = batch.mapTo(HashSet()) { it.first.tableName to it.first.zAxis.address }
+    return listed.all { it in inBatch } &&
+        sharedAxisSiblingPairs(impacts).all { (def, _) -> (def.tableName to def.zAxis.address) in batchMaps }
 }
 
 /**

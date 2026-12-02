@@ -80,7 +80,10 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
             data.writer.BinWriter.write(tempBinFile, kfzwDef, edited)
         }
         val message = e.message ?: ""
-        assertTrue(message.contains("shared by 65 other map(s)"), "got: $message")
+        // The writer counts maps, not titles: all 68 XDF consumers of 0x9D98D6
+        // are parsed (same-title maps are kept as separate maps), so KFZW's
+        // axis is shared by 67 other maps; the prompt below lists 65 titles.
+        assertTrue(message.contains("shared by 67 other map(s)"), "got: $message")
         assertTrue(
             message.contains("Ignition special valve lift") &&
                 message.contains("Ignition closed charge flap"),

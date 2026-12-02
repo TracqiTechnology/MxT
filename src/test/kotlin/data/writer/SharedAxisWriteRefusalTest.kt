@@ -414,4 +414,57 @@ class SharedAxisWriteRefusalTest {
             med17Tmp.delete()
         }
     }
+
+    /**
+     * 551M 2019 XDF defines KFZW2 twice: an 8-bit-load variant (x 0x100FF, 12 x 8-bit)
+     * and a 16-bit-load variant (x 0x10032, 12 x 16-bit); both keep their z at
+     * 0x11D32 (8D0907551M-20190711.xdf). On the 16-bit KFZW BIN, a change to the
+     * 16-bit KFZW's load axis 0x10032 must resample the KFZW2 that reads 0x10032.
+     * First-by-name resolution handed SharedAxisBatch.build the 8-bit KFZW2,
+     * which build skips (it reads no written axis), so KFZW2 was never resampled.
+     */
+    @Test
+    fun `551M 16-bit KFZW load-axis change resamples the 16-bit KFZW2, not the 8-bit one`() {
+        val bin16 = ReplayFixtures.file("example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin")
+        ReplayFixtures.require(bin16)
+        val parsed = BinParser.parseToList(FileInputStream(bin16), merged)
+        BinParser.setMapListForTesting(parsed)
+        val (kfzwDef, cur) = parsed.first { it.first.tableName == "KFZW" && it.first.xAxis?.address == 0x10032 }
+        assertEquals(16, kfzwDef.xAxis!!.sizeBits)
+        assertEquals(
+            setOf(0x100FF, 0x10032),
+            parsed.filter { it.first.tableName == "KFZW2" }.mapNotNull { it.first.xAxis?.address }.toSet(),
+            "premise: both KFZW2 variants are parsed"
+        )
+        val newX = cur.xAxis.copyOf().also { it[it.lastIndex] = it.last() + 15.0 }
+        val primary = kfzwDef to Map3d(newX, cur.yAxis, cur.zAxis)
+
+        val impacts = data.parser.xdf.SharedAxisQuery.affectedTables(merged, kfzwDef, primary.second, cur)
+        assertTrue(impacts.any { "KFZW2" in it.affectedTables }, "KFZW2 shares 0x10032: $impacts")
+        val siblings = ui.components.sharedAxisSiblingPairs(impacts, parsed)
+        assertEquals(
+            listOf(0x10032),
+            siblings.filter { it.first.tableName == "KFZW2" }.map { it.first.xAxis?.address },
+            "the KFZW2 resolved for a 0x10032 change must be the one that reads 0x10032"
+        )
+        assertEquals(
+            listOf(0x10032),
+            BinWriter.sharedAxisSiblings(kfzwDef, merged).filter { it.tableName == "KFZW2" }.map { it.xAxis?.address },
+            "sharedAxisSiblings must return the KFZW2 that reads 0x10032"
+        )
+
+        // build resamples the 16-bit KFZW2 (it reads the written axis) instead of
+        // skipping the 8-bit one and leaving KFZW2 out of the batch. (Writing this
+        // batch is refused by #133's partial-overlap rule — 'Axis: Load (KFZW,
+        // 16bit) (HEX)' views 0x10030..0x1004A — which is not under test here.)
+        val batch = SharedAxisBatch.build(primary, siblings)
+        val kfzw2 = batch.filter { it.first.tableName == "KFZW2" }
+        assertEquals(listOf(0x10032), kfzw2.map { it.first.xAxis?.address }, "KFZW2 in the built batch")
+        assertTrue(kfzw2.single().second.xAxis.contentEquals(newX), "KFZW2 on the new breakpoints")
+        val stockKfzw2 = parsed.first { it.first.tableName == "KFZW2" && it.first.xAxis?.address == 0x10032 }.second
+        assertTrue(
+            kfzw2.single().second.zAxis.indices.any { r -> !kfzw2.single().second.zAxis[r].contentEquals(stockKfzw2.zAxis[r]) },
+            "the 16-bit KFZW2's z must be resampled onto the moved breakpoint"
+        )
+    }
 }

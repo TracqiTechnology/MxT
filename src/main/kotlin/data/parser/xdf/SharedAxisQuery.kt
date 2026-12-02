@@ -39,11 +39,38 @@ internal object SharedAxisQuery {
         return tableDefinitions.asSequence()
             .filter { it.tableName != excludeTable }
             .filter { it.zAxis.address != axis.address }
-            .filter { sameStorage(it.xAxis, axis) || sameStorage(it.yAxis, axis) }
+            .filter { readsStorage(it, axis) }
+            .distinctBy { mapKey(it) }
             .map { it.tableName }
-            .distinct()
             .toList()
     }
+
+    /**
+     * The OTHER maps, by definition, whose x/y axis reads the same storage as
+     * [axis]: same-title variants are separate maps (told apart by their z
+     * storage), and only the variant that reads [axis] is returned. [written]
+     * itself (same title and z storage) and axis-definition views are excluded.
+     */
+    fun sharingDefinitions(
+        tableDefinitions: List<TableDefinition>,
+        axis: AxisDefinition,
+        written: TableDefinition
+    ): List<TableDefinition> {
+        if (axis.address == 0) return emptyList()
+        return tableDefinitions.asSequence()
+            .filter { mapKey(it) != mapKey(written) }
+            .filter { it.zAxis.address != axis.address }
+            .filter { readsStorage(it, axis) }
+            .distinctBy { mapKey(it) }
+            .toList()
+    }
+
+    /** True when [def]'s x or y axis reads [axis]'s storage (address, element size, count). */
+    fun readsStorage(def: TableDefinition, axis: AxisDefinition): Boolean =
+        sameStorage(def.xAxis, axis) || sameStorage(def.yAxis, axis)
+
+    /** One map: a title can name several maps (same-title variants); z storage tells them apart. */
+    private fun mapKey(def: TableDefinition): Pair<String, Int> = def.tableName to def.zAxis.address
 
     private fun sameStorage(candidate: AxisDefinition?, axis: AxisDefinition): Boolean =
         candidate != null &&
@@ -68,7 +95,7 @@ internal object SharedAxisQuery {
         fun check(label: String, axis: AxisDefinition?, requestedAxis: Array<Double>, currentAxis: Array<Double>?) {
             if (axis == null || axis.address == 0 || requestedAxis.isEmpty()) return
             if (currentAxis != null && axesEqual(requestedAxis, currentAxis)) return
-            val sharers = sharingTables(tableDefinitions, axis, written.tableName)
+            val sharers = sharingDefinitions(tableDefinitions, axis, written).map { it.tableName }
             if (sharers.isNotEmpty()) {
                 impacts += SharedAxisImpact(label, axis.address, sharers)
             }

@@ -299,8 +299,10 @@ class Med17MultiVariantTest {
         } catch (e: data.writer.SharedAxisWriteRefusedException) {
             assertTrue(e.missing.isNotEmpty(), "refusal must name the missing sibling tables")
             val mapList = data.parser.bin.BinParser.mapList.value
+            // Resolve each missing map by definition: same-title maps (e.g. the two
+            // 'Ignition closed charge flap/exh cam control' maps) are separate maps.
             val siblings = e.missing.mapNotNull { def ->
-                mapList.find { it.first.tableName == def.tableName }
+                mapList.find { it.first == def }
             }
             assertEquals(e.missing.size, siblings.size, "every missing sibling must be parsed")
             val batch = data.writer.SharedAxisBatch.build(tableDef to output, siblings)
