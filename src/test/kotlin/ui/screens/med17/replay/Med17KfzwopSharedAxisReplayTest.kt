@@ -44,7 +44,7 @@ import replay.ReplayTestBase
  * breakpoint left every family member's values on the moved breakpoint.
  *
  * Through the real wiring: edit the last KFZWOP load breakpoint on the screen
- * (220.0078125 → 240 %, raw 9387 → 10240), Write → the screen lists the maps that
+ * (220.0078125 → 210 %, raw 9387 → 8960), Write → the screen lists the maps that
  * share the breakpoints → Write All. Expected bytes are hand-derived from the stock
  * BIN (row-major s8 × 0.75 at 0x5DCC0) with the independent oracle; the family is
  * whatever BinWriter.sharedAxisSiblings returns for 0x35260 (never a hand count).
@@ -72,16 +72,20 @@ class Med17KfzwopSharedAxisReplayTest : ReplayTestBase() {
         private const val COLS = 12
         private const val Z_SCALE = 0.75
 
-        // 240 / 0.0234375 = 10240 exactly: the new last breakpoint.
-        private const val NEW_LAST = 240.0
-        private const val NEW_LAST_RAW = 10240
+        // 210 / 0.0234375 = 8960 exactly: the new last breakpoint. Changed for #136
+        // (Admiral ruling, edge hold): it was 240, past the old end, where every family
+        // member now holds its old last column and keeps its bytes (master's behaviour
+        // too, so the test no longer saw the bug); 210 lies inside the old range
+        // (190.0078125 .. 220.0078125), so every map re-interpolates its last column.
+        private const val NEW_LAST = 210.0
+        private const val NEW_LAST_RAW = 8960
 
-        // Hand derivation (stock bytes, linear extrapolation from the last pair):
-        //  row 0:  12.75 + (240 − 190.0078125)/(220.0078125 − 190.0078125) × (12.0 − 12.75)
-        //          = 11.5001953125 → /0.75 = 15.33… → truncate 15 → 11.25
-        //  row 15: 33.75 + 49.9921875/30 × (32.25 − 33.75) = 31.250390625 → 41.66… → 41 → 30.75
-        private const val ROW0_LAST_DISPLAY = "11.25"
-        private const val ROW15_LAST_DISPLAY = "30.75"
+        // Hand derivation (stock bytes, linear interpolation in the last interval,
+        // t = (210 − 190.0078125)/(220.0078125 − 190.0078125) = 19.9921875/30):
+        //  row 0:  12.75 + t × (12.0 − 12.75) = 12.2501953125 → /0.75 = 16.33… → truncate 16 → 12
+        //  row 15: 33.75 + t × (32.25 − 33.75) = 32.750390625 → 43.66… → 43 → 32.25
+        private const val ROW0_LAST_DISPLAY = "12"
+        private const val ROW15_LAST_DISPLAY = "32.25"
     }
 
     private lateinit var stock: ByteArray
@@ -150,7 +154,7 @@ class Med17KfzwopSharedAxisReplayTest : ReplayTestBase() {
             last.performClick()
             last.performClick()
             val editor = onNode(hasSetTextAction() and isFocused())
-            editor.performTextReplacement("240")
+            editor.performTextReplacement("210")
             editor.performKeyInput { pressKey(Key.Enter) }
             waitForIdle()
 
@@ -200,8 +204,8 @@ class Med17KfzwopSharedAxisReplayTest : ReplayTestBase() {
                 val row = DoubleArray(before.zAxis[r].size) { before.zAxis[r][it] }
                 for (c in row.indices) {
                     // Changed for #136 (Admiral ruling): a family member is a shared-axis
-                    // sibling (SharedAxisBatch.build): no ignition floor, and past the old
-                    // end (240 > 220.0078125) it holds its old last column.
+                    // sibling (SharedAxisBatch.build): no ignition floor, linear inside the
+                    // old range, the edge held past it (not reached by 210).
                     val expectedRaw = SharedAxisResampleOracle.quantize(
                         SharedAxisResampleOracle.interpolateRow(
                             stockAxis, row, newAxis[c], floor = Double.NEGATIVE_INFINITY, holdEdges = true
