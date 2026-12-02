@@ -94,20 +94,20 @@ fun ComposeUiTest.awaitText(text: String, timeoutMs: Long = 30_000L) {
     try {
         waitUntil(timeoutMillis = timeoutMs) { hasTextOnScreen(text) }
     } catch (e: Throwable) {
-        throw AssertionError("Timed out waiting for \"$text\" on screen. Screen shows:\n${screenText()}", e)
+        throw AssertionError("Timed out waiting for \"$text\" on screen. Screen shows:\n${screenText().lines().take(70).joinToString("\n")}", e)
     }
 }
 
 /** Fails with the whole screen text when [text] is not shown. */
 @OptIn(ExperimentalTestApi::class)
 fun ComposeUiTest.assertShows(text: String) {
-    if (!hasTextOnScreen(text)) throw AssertionError("Expected \"$text\" on screen. Screen shows:\n${screenText()}")
+    if (!hasTextOnScreen(text)) throw AssertionError("Expected \"$text\" on screen. Screen shows:\n${screenText().lines().take(70).joinToString("\n")}")
 }
 
 /** Fails with the whole screen text when [text] is shown. */
 @OptIn(ExperimentalTestApi::class)
 fun ComposeUiTest.assertNotShown(text: String) {
-    if (hasTextOnScreen(text)) throw AssertionError("Did not expect \"$text\" on screen. Screen shows:\n${screenText()}")
+    if (hasTextOnScreen(text)) throw AssertionError("Did not expect \"$text\" on screen. Screen shows:\n${screenText().lines().take(70).joinToString("\n")}")
 }
 
 /** Types [text] into the text field whose label is [label] (replacing its content). */
