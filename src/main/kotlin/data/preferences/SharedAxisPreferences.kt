@@ -60,6 +60,14 @@ object SharedAxisPreferences {
         val tombstoned: Boolean = false
     )
 
+    /**
+     * Bug #13: one lock for every read-modify-write of the replay caches
+     * ([onBinWriteCommitted], [clear]) and every `set…`/[reset] emission, so a
+     * rebase or tombstone that read an older value can never re-emit it over a
+     * newer one published concurrently (same race class as bug #7).
+     */
+    private val lock = Any()
+
     private fun currentIdentity(): WorkspaceIdentity {
         val bin = BinFilePreferences.file.value.absoluteFile
         return WorkspaceIdentity(
@@ -136,19 +144,27 @@ object SharedAxisPreferences {
         }
 
     fun setKfmiopEditedYAxis(axis: Array<Double>?) {
-        _kfmiopEditedYAxis.tryEmit(axis?.let { ScopedValue(currentIdentity(), currentStamp(), it.copyOf()) })
+        synchronized(lock) {
+            _kfmiopEditedYAxis.tryEmit(axis?.let { ScopedValue(currentIdentity(), currentStamp(), it.copyOf()) })
+        }
     }
 
     fun setKfmirlEditedYAxis(axis: Array<Double>?) {
-        _kfmirlEditedYAxis.tryEmit(axis?.let { ScopedValue(currentIdentity(), currentStamp(), it.copyOf()) })
+        synchronized(lock) {
+            _kfmirlEditedYAxis.tryEmit(axis?.let { ScopedValue(currentIdentity(), currentStamp(), it.copyOf()) })
+        }
     }
 
     fun setKfmiopEditedXAxis(axis: Array<Double>?) {
-        _kfmiopEditedXAxis.tryEmit(axis?.let { ScopedValue(currentIdentity(), currentStamp(), it.copyOf()) })
+        synchronized(lock) {
+            _kfmiopEditedXAxis.tryEmit(axis?.let { ScopedValue(currentIdentity(), currentStamp(), it.copyOf()) })
+        }
     }
 
     fun setKfmiopCalculatedMap(map: Map3d?) {
-        _kfmiopCalculatedMap.tryEmit(map?.let { ScopedValue(currentIdentity(), currentStamp(), Map3d(it)) })
+        synchronized(lock) {
+            _kfmiopCalculatedMap.tryEmit(map?.let { ScopedValue(currentIdentity(), currentStamp(), Map3d(it)) })
+        }
     }
 
     /**
@@ -162,17 +178,19 @@ object SharedAxisPreferences {
      * left behind and reports Dropped at consumption.
      */
     fun onBinWriteCommitted(file: File, preStamp: WorkspaceStamp, postStamp: WorkspaceStamp) {
-        val path = file.absoluteFile.path
-        fun <T> rebase(flow: MutableSharedFlow<ScopedValue<T>?>) {
-            val stored = flow.replayCache.firstOrNull() ?: return
-            if (!stored.tombstoned && stored.identity.binPath == path && stored.stamp == preStamp) {
-                flow.tryEmit(stored.copy(stamp = postStamp))
+        synchronized(lock) {
+            val path = file.absoluteFile.path
+            fun <T> rebase(flow: MutableSharedFlow<ScopedValue<T>?>) {
+                val stored = flow.replayCache.firstOrNull() ?: return
+                if (!stored.tombstoned && stored.identity.binPath == path && stored.stamp == preStamp) {
+                    flow.tryEmit(stored.copy(stamp = postStamp))
+                }
             }
+            rebase(_kfmiopEditedYAxis)
+            rebase(_kfmirlEditedYAxis)
+            rebase(_kfmiopEditedXAxis)
+            rebase(_kfmiopCalculatedMap)
         }
-        rebase(_kfmiopEditedYAxis)
-        rebase(_kfmirlEditedYAxis)
-        rebase(_kfmiopEditedXAxis)
-        rebase(_kfmiopCalculatedMap)
     }
 
     /**
@@ -185,21 +203,25 @@ object SharedAxisPreferences {
      * new `set…` emission or [reset] replaces the tombstone.
      */
     fun clear() {
-        fun <T> tombstone(flow: MutableSharedFlow<ScopedValue<T>?>) {
-            val stored = flow.replayCache.firstOrNull()
-            if (stored != null && !stored.tombstoned) flow.tryEmit(stored.copy(tombstoned = true))
+        synchronized(lock) {
+            fun <T> tombstone(flow: MutableSharedFlow<ScopedValue<T>?>) {
+                val stored = flow.replayCache.firstOrNull()
+                if (stored != null && !stored.tombstoned) flow.tryEmit(stored.copy(tombstoned = true))
+            }
+            tombstone(_kfmiopEditedYAxis)
+            tombstone(_kfmirlEditedYAxis)
+            tombstone(_kfmiopEditedXAxis)
+            tombstone(_kfmiopCalculatedMap)
         }
-        tombstone(_kfmiopEditedYAxis)
-        tombstone(_kfmirlEditedYAxis)
-        tombstone(_kfmiopEditedXAxis)
-        tombstone(_kfmiopCalculatedMap)
     }
 
     /** Discard all workspace data, tombstones included (explicit reset). */
     fun reset() {
-        _kfmiopEditedYAxis.tryEmit(null)
-        _kfmirlEditedYAxis.tryEmit(null)
-        _kfmiopEditedXAxis.tryEmit(null)
-        _kfmiopCalculatedMap.tryEmit(null)
+        synchronized(lock) {
+            _kfmiopEditedYAxis.tryEmit(null)
+            _kfmirlEditedYAxis.tryEmit(null)
+            _kfmiopEditedXAxis.tryEmit(null)
+            _kfmiopCalculatedMap.tryEmit(null)
+        }
     }
 }
