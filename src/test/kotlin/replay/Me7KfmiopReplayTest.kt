@@ -1,8 +1,11 @@
 package replay
 
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
@@ -31,6 +34,11 @@ import kotlin.test.assertNotNull
  *
  *   Edit 5000 → 5200 rpm: 5200 / 0.25 = 20800 = 0x5140 → bytes 40 51 (LSB first).
  *   5200 keeps the axis strictly increasing (4520 < 5200 < 5520) and encodes exactly.
+ *
+ *   Changed for the KFZWOP/KFZWOP2 shared-axis resample fix: the same XDF reads KFZWOP and
+ *   KFZWOP2's RPM breakpoints from 0x12B04 too (16 x u16, same storage), so moving one of
+ *   them now opens the "Shared breakpoints" confirmation naming both sharers, and the
+ *   write lands on "Write All" as one batch that also resamples their z data.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
@@ -82,6 +90,17 @@ class Me7KfmiopReplayTest : ReplayTestBase() {
                 "Write KFMIOP",
                 "Are you sure you want to write KFMIOP to the binary?"
             )
+
+            // Shared-axis resample fix: the RPM breakpoints at 0x12B04 are also KFZWOP's
+            // and KFZWOP2's, so the write waits for the shared-axis confirmation.
+            onNodeWithText("Shared breakpoints").assertExists()
+            val sharedList = onNodeWithTag("kfmiop-shared-list").fetchSemanticsNode()
+                .config[SemanticsProperties.Text].joinToString("") { it.text }
+            val sharers = sharedList.substringAfter("also used by: ").substringBefore(". ")
+                .split(", ").toSet()
+            assertEquals(setOf("KFZWOP", "KFZWOP2"), sharers, "Sharers listed in: $sharedList")
+            onNodeWithText("Write All").performClick()
+            waitForIdle()
 
             assertContentEquals(
                 EXPECTED_BYTES, readBinBytes(tune.binFile, EDITED_ELEMENT_OFFSET, 2),
