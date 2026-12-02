@@ -1,16 +1,24 @@
 package ui.screens.replay
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
+import data.preferences.kfmiop.KfmiopPreferences
 import org.junit.jupiter.api.Tag
 import support.Me7RealWiringTestBase
 import support.nodeText
+import support.textsContaining
+import support.typeKfmiopMapSensorMax
+import support.typeKfmiopTargetBoost
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -23,6 +31,13 @@ import kotlin.test.assertTrue
  * KFZWOP2, and confirming must write (ME7 shared-storage behavior itself is
  * unchanged) — after the app's own re-parse KFZWOP's load axis equals
  * KFMIOP's.
+ *
+ * Bug #15 follow-up (refuse, do not clamp): torque is stored 16-bit unsigned,
+ * 0.001526 * X, so at most 100.006410 %. With the MBox profile's 2550 mbar MAP
+ * sensor, a 5200 mbar boost target calculates 77 cells above that (peak
+ * 214.534931 %) and the screen must refuse the write. The write path needs a
+ * sensor scale that reaches the boost target. Values from the offline
+ * derivation src/test/resources/kfmiop/derive_kfmiop_me7_5200_refusal.py.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
@@ -54,12 +69,39 @@ class ReplayMe7Kfmiop5200Test : Me7RealWiringTestBase() {
     }
 
     @Test
+    fun me7Kfmiop5200WithProfileMapSensorRefusesAndNamesTheCells() {
+        assertEquals(2550.0, KfmiopPreferences.maxMapPressure, "premise: the MBox profile's MAP sensor max")
+        val preWriteHash = sha256(tempBinFile)
+
+        runComposeUiTest {
+            setContent { ui.screens.kfmiop.KfmiopScreen() }
+            waitForIdle()
+            typeKfmiopTargetBoost("5200")
+
+            val shown = textsContaining("exceeds the maximum encodable")
+            assertEquals(1, shown.size, "the screen must refuse the 2550/5200 mbar KFMIOP and say why")
+            val reason = shown.single()
+            assertTrue("100.006 %" in reason, "reason must give the 551M maximum: $reason")
+            assertTrue("77 cell(s)" in reason, reason)
+            assertTrue("(440 rpm, 371.4 % load) = 111.772 %" in reason, "first cell above the maximum: $reason")
+            assertTrue("(5000 rpm, 496.0 % load) = 214.535 %" in reason, "peak cell: $reason")
+            assertTrue("MDNORM" in reason && "reduce the target" in reason, reason)
+            onNode(hasText("Write KFMIOP") and hasClickAction()).assertIsNotEnabled()
+        }
+
+        assertEquals(preWriteHash, sha256(tempBinFile), "a refused write must leave the BIN byte-identical")
+    }
+
+    @Test
     fun me7Kfmiop5200PromptsWithSharersAndWrites() {
         val preWriteHash = sha256(tempBinFile)
 
         runComposeUiTest {
             setContent { ui.screens.kfmiop.KfmiopScreen() }
             waitForIdle()
+            // Bug #15 follow-up: with the MAP sensor max also at 5200 the
+            // hand-derived peak torque is 100.000 % <= 100.006 %, so it writes.
+            typeKfmiopMapSensorMax("5200")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
             waitForIdle()
 

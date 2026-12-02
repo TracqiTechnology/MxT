@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import data.parser.bin.BinParser
 import data.parser.me7log.Me7LogParser
@@ -46,10 +47,14 @@ import data.writer.ReportExporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ui.components.BinWriteStatus
 import ui.components.ChartSeries
 import ui.components.LineChart
 import ui.components.MapTable
 import ui.components.ParameterField
+import ui.components.WriteStatusLine
+import ui.components.binWriteStatusOf
+import ui.components.rememberBinWriteStatus
 import ui.theme.*
 import java.awt.FileDialog
 import java.awt.Frame
@@ -751,6 +756,8 @@ private fun BoostControlTab(
     kfldrlPair: Pair<TableDefinition, Map3d>?,
     kfldimxPair: Pair<TableDefinition, Map3d>?
 ) {
+    var kfldrlWriteStatus by rememberBinWriteStatus()
+    var kfldimxWriteStatus by rememberBinWriteStatus()
     val kfldrlDelta = result.suggestedMaps.kfldrl
     val kfldimxDelta = result.suggestedMaps.kfldimx
 
@@ -803,15 +810,13 @@ private fun BoostControlTab(
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            val kfldrlDef = KfldrlPreferences.getSelectedMap()
-                            if (kfldrlDef != null) {
-                                val binFile = BinFilePreferences.getStoredFile()
-                                if (binFile.exists()) {
-                                    BinWriter.write(binFile, kfldrlDef.first, result.suggestedKfldrl)
-                                }
+                        Button(
+                            modifier = Modifier.testTag("opt-kfldrl-write"),
+                            onClick = {
+                                kfldrlWriteStatus =
+                                    writeSuggestedMap("KFLDRL", KfldrlPreferences.getSelectedMap()?.first, result.suggestedKfldrl)
                             }
-                        }) {
+                        ) {
                             Text("Write KFLDRL")
                         }
                         OutlinedButton(onClick = {
@@ -820,6 +825,7 @@ private fun BoostControlTab(
                             Text("Import from LDRPID")
                         }
                     }
+                    WriteStatusLine(kfldrlWriteStatus, Modifier.testTag("opt-kfldrl-write-status"))
                 } else {
                     Text("No suggestion (KFLDRL not configured)", style = MaterialTheme.typography.bodySmall)
                 }
@@ -893,17 +899,16 @@ private fun BoostControlTab(
                         )
                     }
                     Spacer(Modifier.height(8.dp))
-                    Button(onClick = {
-                        val kfldimxDef = KfldimxPreferences.getSelectedMap()
-                        if (kfldimxDef != null) {
-                            val binFile = BinFilePreferences.getStoredFile()
-                            if (binFile.exists()) {
-                                BinWriter.write(binFile, kfldimxDef.first, result.suggestedKfldimx)
-                            }
+                    Button(
+                        modifier = Modifier.testTag("opt-kfldimx-write"),
+                        onClick = {
+                            kfldimxWriteStatus =
+                                writeSuggestedMap("KFLDIMX", KfldimxPreferences.getSelectedMap()?.first, result.suggestedKfldimx)
                         }
-                    }) {
+                    ) {
                         Text("Write KFLDIMX")
                     }
+                    WriteStatusLine(kfldimxWriteStatus, Modifier.testTag("opt-kfldimx-write-status"))
                 } else {
                     Text("No suggestion (KFLDIMX not configured)", style = MaterialTheme.typography.bodySmall)
                 }
@@ -915,6 +920,15 @@ private fun BoostControlTab(
     }
 }
 
+/** Writes an Optimizer suggestion to [definition]; any refusal comes back as the status. */
+private fun writeSuggestedMap(name: String, definition: TableDefinition?, map: Map3d): BinWriteStatus =
+    binWriteStatusOf {
+        val table = requireNotNull(definition) { "$name map not configured" }
+        val binFile = BinFilePreferences.getStoredFile()
+        require(binFile.exists()) { "BIN file not loaded" }
+        BinWriter.write(binFile, table, map)
+    }
+
 // ── Tab: VE Model ─────────────────────────────────────────────────────
 
 @Composable
@@ -923,6 +937,7 @@ private fun VeModelTab(
     kfpbrkPair: Pair<TableDefinition, Map3d>?,
     kfpbrknwPair: Pair<TableDefinition, Map3d>?
 ) {
+    var kfpbrkWriteStatus by rememberBinWriteStatus()
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -970,17 +985,16 @@ private fun VeModelTab(
                         MapTable(map = result.kfpbrkMultipliers, editable = false)
                     }
                     Spacer(Modifier.height(8.dp))
-                    Button(onClick = {
-                        val kfpbrkDef = KfpbrkPreferences.getSelectedMap()
-                        if (kfpbrkDef != null) {
-                            val binFile = BinFilePreferences.getStoredFile()
-                            if (binFile.exists()) {
-                                BinWriter.write(binFile, kfpbrkDef.first, result.kfpbrkMultipliers)
-                            }
+                    Button(
+                        modifier = Modifier.testTag("opt-kfpbrk-write"),
+                        onClick = {
+                            kfpbrkWriteStatus =
+                                writeSuggestedMap("KFPBRK", KfpbrkPreferences.getSelectedMap()?.first, result.kfpbrkMultipliers)
                         }
-                    }) {
+                    ) {
                         Text("Write KFPBRK")
                     }
+                    WriteStatusLine(kfpbrkWriteStatus, Modifier.testTag("opt-kfpbrk-write-status"))
                 } else {
                     Text(
                         "No VE corrections available. Either KFPBRK is not configured " +

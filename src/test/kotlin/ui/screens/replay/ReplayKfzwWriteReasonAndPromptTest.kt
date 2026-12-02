@@ -1,8 +1,11 @@
 package ui.screens.replay
 
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -13,6 +16,7 @@ import org.junit.jupiter.api.Tag
 import androidx.compose.ui.test.runComposeUiTest
 import support.Med17RealWiringTestBase
 import support.nodeText
+import support.textsContaining
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -32,6 +36,11 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
 class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
+
+    private fun ComposeUiTest.clickWriteKfzw() {
+        onNode(hasText("Write KFZW") and hasClickAction()).performClick()
+        waitForIdle()
+    }
 
     @Test
     fun writerRefusesSharedAxisChangeOutsideFullBatchListingAllSiblings() {
@@ -78,12 +87,16 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
             mainClock.advanceTimeBy(300)
             waitForIdle()
 
-            onNodeWithTag("kfzw-write-button").performClick()
-            waitForIdle()
-            onNodeWithTag("write-confirm-yes").performClick()
+            clickWriteKfzw()
+            onNode(hasText("Yes") and hasClickAction()).performClick()
             waitForIdle()
 
-            // The writer's real reason, not the bare legacy text.
+            // The writer's real reason, not the bare legacy text. Found by
+            // text first, so older code fails here and not on a newer tag.
+            assertEquals(
+                1, textsContaining("outside 8-bit signed range").size,
+                "the screen must show the writer's refusal reason, 'outside 8-bit signed range'"
+            )
             val text = nodeText("kfzw-write-status")
             assertTrue(
                 text.contains("outside 8-bit signed range") && text.contains("'$KFZW_TITLE'"),
@@ -127,10 +140,16 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
             mainClock.advanceTimeBy(300)
             waitForIdle()
 
-            onNodeWithTag("kfzw-write-button").performClick()
-            waitForIdle()
+            clickWriteKfzw()
 
-            // The prompt lists the other sharers of the axis storage.
+            // The prompt lists the other sharers of the axis storage. Names
+            // first, by text, so older code fails here and not on a newer tag.
+            for (name in listOf("Ignition special valve lift", "Ignition closed charge flap")) {
+                assertTrue(
+                    textsContaining(name).isNotEmpty(),
+                    "before writing, the prompt must list '$name', which reads the axis being changed"
+                )
+            }
             onNodeWithTag("shared-axis-warning").assertExists()
             val warning = nodeText("shared-axis-warning")
             val count = Regex("by (\\d+) other").find(warning)?.groupValues?.get(1)?.toInt() ?: 0
@@ -165,8 +184,7 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
             mainClock.advanceTimeBy(300)
             waitForIdle()
 
-            onNodeWithTag("kfzw-write-button").performClick()
-            waitForIdle()
+            clickWriteKfzw()
             onNodeWithText("Write anyway").performClick()
             waitForIdle()
             assertTrue(

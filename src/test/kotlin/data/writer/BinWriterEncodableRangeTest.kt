@@ -6,8 +6,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 /**
- * Bug #15: [BinWriter.encodableRange] feeds the KFMIOP torque cap and the
- * KFMIRL scalar-path refusal. Expected values are hand-derived:
+ * Bug #15: [BinWriter.encodableRange] feeds the KFMIOP torque refusal and the
+ * KFMIRL torque-axis refusal. Expected values are hand-derived:
  *  - 404E torque eq X*0.00152587890625, 16-bit unsigned:
  *    max = 65535 * 100 / 65536 = 99.99847412109375
  *  - 404E load eq X*0.0234375: max = 65535 * 0.0234375 = 1535.9765625

@@ -5,7 +5,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -15,8 +17,11 @@ import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Tag
 import support.Med17RealWiringTestBase
 import support.nodeText
+import support.textsContaining
+import support.typeKfmiopTargetBoost
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -29,8 +34,9 @@ import kotlin.test.assertTrue
  * 0x9B5260, shared by 18 XDF tables; KFZW: 16x2 bytes raw 0x9D98D6, shared
  * by 68). Expected stock bytes are read from the untouched stock copy.
  *
- * B4 (regression control): the RPM-axis sync keeps offering Apply where the
- * breakpoint counts match (16 == 16), and the subsequent write succeeds.
+ * B4: the RPM-axis sync keeps offering Apply where the breakpoint counts match
+ * (16 == 16); the subsequent write first lists the maps sharing that RPM axis,
+ * then succeeds with the applied value on disk.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
@@ -55,12 +61,20 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
                 }
             }
             // Drive the KFMIOP 5200 workflow so the 14-pt load axis is emitted.
-            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
-            waitForIdle()
+            typeKfmiopTargetBoost("5200")
 
             // KFZWOP: banner is reference-only, Apply does not exist.
             screen = 1
             waitForIdle()
+            // By banner and button text first, so older code fails on the
+            // offered Apply and not on a newer tag.
+            assertEquals(1, textsContaining("KFMIOP load axis was recalculated.").size, "premise: load-axis banner shown")
+            assertEquals(
+                textsContaining("KFMIOP RPM axis was edited.").size,
+                onAllNodes(hasText("Apply to KFZWOP") and hasClickAction()).fetchSemanticsNodes().size,
+                "the MED17 load-axis banner must be reference only: " +
+                    "the only 'Apply to KFZWOP' allowed is the RPM banner's"
+            )
             onNodeWithTag("kfzwop-sync-x-reference", useUnmergedTree = true).assertExists()
             onNodeWithTag("kfzwop-sync-x-apply", useUnmergedTree = true).assertDoesNotExist()
 
@@ -124,17 +138,37 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
             mainClock.advanceTimeBy(300)
             waitForIdle()
 
-            // KFZWOP: the RPM banner still offers Apply (16 == 16).
+            // KFZWOP: the RPM banner still offers Apply (16 == 16). The RPM
+            // banner is the first of the two, so its Apply is the first match.
             screen = 1
             waitForIdle()
-            onNodeWithTag("kfzwop-sync-y-apply", useUnmergedTree = true).assertExists()
-            onNodeWithTag("kfzwop-sync-y-apply", useUnmergedTree = true).performClick()
+            val applies = onAllNodes(hasText("Apply to KFZWOP") and hasClickAction())
+            assertTrue(applies.fetchSemanticsNodes().isNotEmpty(), "the RPM banner must offer Apply")
+            applies[0].performClick()
             waitForIdle()
 
-            onNodeWithTag("kfzwop-write-button").performClick()
+            onNode(hasText("Write KFZWOP") and hasClickAction()).performClick()
             waitForIdle()
-            onNodeWithTag("write-confirm-yes").performClick()
+            // The applied axis is shared storage: before it is written, the
+            // user must be shown another map that reads it. (Writing the applied
+            // value alone already worked on older code; doing it unasked is the bug.)
+            val sharer = "Opt model ref ignition of exh cam in data input pos HOM"
+            assertTrue(
+                textsContaining(sharer).isNotEmpty(),
+                "before writing the shared RPM axis, the prompt must list '$sharer'"
+            )
+            onNode((hasText("Yes") or hasText("Write anyway")) and hasClickAction()).performClick()
             waitForIdle()
+
+            // On disk: the RPM axis (16-bit LE, eq X*0.25) ends at the applied
+            // 7200 rpm -> raw 28800.
+            val axis = java.nio.ByteBuffer
+                .wrap(readBinBytes(tempBinFile, parsedMap(KFZWOP_TITLE)!!.first.yAxis!!.address.toLong(), 16 * 2))
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            assertEquals(
+                28800, (0 until 16).map { java.lang.Short.toUnsignedInt(axis.short) }.last(),
+                "the applied 7200 rpm breakpoint must be on disk"
+            )
             assertTrue(
                 nodeText("kfzwop-write-status").contains("Written successfully"),
                 "KFZWOP write after RPM sync must succeed, got: ${nodeText("kfzwop-write-status")}"

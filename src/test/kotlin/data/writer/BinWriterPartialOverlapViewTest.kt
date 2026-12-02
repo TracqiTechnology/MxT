@@ -101,4 +101,42 @@ class BinWriterPartialOverlapViewTest {
         assertTrue(e.message!!.contains("'Other'") && e.message!!.contains("partial overlaps"), "got: ${e.message}")
         assertContentEquals(before, file.readBytes(), "a refused write leaves the BIN byte-identical")
     }
+
+    /**
+     * Bug #15 follow-up (Admiral rule: only EXACT aliases — same address and
+     * same effective size — are allowed). A view anchored at the written axis
+     * address is sized by the largest axis read there (16 bytes: L's 8 x 16-bit
+     * x), so for W's 4 x 16-bit x (8 bytes) at that address it is a different
+     * size: a partial overlap. A batch is needed to isolate the view: alone,
+     * L's real axis storage would already refuse W's write.
+     */
+    @Test
+    fun `axis view at the written address with a larger effective size is refused`() {
+        val file = File.createTempFile("mxt-overlap-view-size", ".bin").also { tmpFiles += it }
+        val bytes = ByteArray(256)
+        for (i in 0 until 8) bytes[0x40 + 2 * i] = (i + 1).toByte() // native axis 1..8 (LE)
+        file.writeBytes(bytes)
+
+        val w = TableDefinition("W", "", axis("x", 0x40, 4, 16), null, axis("z", 0x80, 0, 16, rows = 1, cols = 4))
+        val l = TableDefinition("L", "", axis("x", 0x40, 8, 16), null, axis("z", 0xA0, 0, 16, rows = 1, cols = 8))
+        val view = TableDefinition("PID rpm view", "", null, null, axis("z", 0x40, 0, 8, rows = 8, cols = 8))
+        val maps = parsed(file, listOf(w, l, view))
+        BinParser.setMapListForTesting(maps)
+
+        val shortAxis = Map3d(arrayOf(100.0, 200.0, 300.0, 400.0), emptyArray(), maps[0].second.zAxis)
+        val longAxis = Map3d(
+            arrayOf(100.0, 200.0, 300.0, 400.0, 500.0, 600.0, 700.0, 800.0), emptyArray(), maps[1].second.zAxis
+        )
+        val before = file.readBytes()
+
+        val e = assertFailsWith<IllegalArgumentException> {
+            BinWriter.writeBatch(file, listOf(w to shortAxis, l to longAxis))
+        }
+        assertTrue(e !is SharedAxisWriteRefusedException, "a partial overlap has no confirm path")
+        assertTrue(
+            e.message!!.contains("'PID rpm view'") && e.message!!.contains("partial overlaps"),
+            "refusal must name the view; got: ${e.message}"
+        )
+        assertContentEquals(before, file.readBytes(), "a refused write leaves the BIN byte-identical")
+    }
 }

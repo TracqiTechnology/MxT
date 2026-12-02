@@ -197,8 +197,11 @@ object BinWriter {
      * another parsed table's storage (axis or z) at a DIFFERENT address or
      * size, refuse outright — there is no safe confirm for a partial overlap
      * (e.g. 551M KFLDIMX's 16-point y-axis vs KFWPLGTA's 8-point y-axis at
-     * the same address). Exact aliases (same address AND size) stay allowed;
-     * exact shared axes follow [validateSharedAxes]. Keyed on changed bytes:
+     * the same address). Only exact aliases (same address AND same effective
+     * size) stay allowed. An axis-definition view is sized by the largest axis
+     * linked to it (see [axisBytesByAddress]), so a view reaching past the
+     * written axis is a partial overlap like any other. Exact shared axes
+     * follow [validateSharedAxes]. Keyed on changed bytes:
      * z-only writes and identity axis writes are unaffected.
      */
     private fun validatePartialOverlaps(
@@ -230,12 +233,6 @@ object BinWriter {
                     if (storage.byteSize <= 0) continue
                     // Exact alias: same address and same size — allowed.
                     if (storage.address == start && storage.byteSize == region.bytes.size) continue
-                    // Axis-definition view anchored at this axis: the view is
-                    // the axis itself (its size is the largest axis read
-                    // there, which may exceed this one); real conflicts with
-                    // other axes at this address are caught by their own
-                    // axis storages.
-                    if (storage.label == "axis view" && storage.address == start) continue
                     val lo = max(storage.address, start)
                     val hi = minOf(storage.address + storage.byteSize, end.toInt())
                     if (lo >= hi) continue

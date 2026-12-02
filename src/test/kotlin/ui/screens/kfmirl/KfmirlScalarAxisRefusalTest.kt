@@ -15,9 +15,11 @@ import data.preferences.platform.EcuPlatformPreference
 import domain.math.map.Map3d
 import support.GlobalTestStateSnapshot
 import support.nodeText
+import support.textsContaining
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -80,8 +82,18 @@ class KfmirlScalarAxisRefusalTest {
         setContent { ui.screens.kfmirl.KfmirlScreen() }
         waitForIdle()
 
-        // Default target = the KFMIOP scalar (400 %): rescaling the torque
-        // axis to 400 exceeds the hand-derived encodable max 99.998474 %.
+        // Default target = the KFMIOP scalar (400 %). Stretching the torque
+        // axis [10, 50, 99] to end at 400 gives 10, 10 + 40/89 * 390 = 185.281
+        // and 400: the last two exceed the encodable max 99.998474 %.
+        val shown = textsContaining("exceeds the maximum encodable")
+        assertEquals(1, shown.size, "the scalar path must refuse the unencodable torque axis and say why")
+        val reason = shown.single()
+        assertTrue("99.998 %" in reason, "reason must give the encodable maximum: $reason")
+        assertTrue("185.281 %, 400.000 %" in reason, "reason must list the offending breakpoints: $reason")
+        assertTrue("10.000" !in reason, "an encodable breakpoint is not offending: $reason")
+        assertTrue("MDNORM" in reason && "torque scale" in reason, "reason must point at MDNORM: $reason")
+        assertTrue("check MDNORM or reduce the target max load" in reason, reason)
+
         val status = nodeText("kfmirl-write-status")
         assertTrue(
             status.contains("exceeds the maximum encodable"),
