@@ -38,8 +38,9 @@ import ui.components.SharedAxisConfirmationText
 import ui.components.confirmResamplesListedMaps
 import ui.components.sharedAxisSiblingPairs
 import ui.components.TimingCharts
-import ui.components.WriteStatusLine
+import ui.components.BoundedWriteStatusLine
 import ui.components.binWriteStatusOf
+import ui.components.valueAboveMaximumText
 import ui.navigation.CalibrationTab
 import data.parser.xdf.SharedAxisQuery
 
@@ -144,21 +145,22 @@ fun KfmirlScreen() {
 
     val finalOutputKfmirl = yAxisRescaleResult?.rescaledMap ?: outputKfmirl
 
-    // DS1 scalar path rescales KFMIRL's torque x-axis; refuse (rather than
-    // clamp, which would create duplicate breakpoints) when the rescaled axis
-    // exceeds what the binary can encode (bug #15).
+    // Refuse (rather than clamp, which would create duplicate breakpoints) a
+    // torque x-axis above what the binary can encode; on DS1 the target max
+    // load rescales that axis (bug #15).
     val kfmirlXEncodableMax = remember(kfmirlPair) {
         kfmirlPair?.first?.xAxis?.let { axis ->
             runCatching { BinWriter.encodableRange(axis) }.getOrNull()?.endInclusive
         }
     }
-    val scalarAxisRefusal: String? = remember(finalOutputKfmirl, kfmiopIsScalar, kfmirlXEncodableMax) {
-        if (kfmiopIsScalar && finalOutputKfmirl != null && kfmirlXEncodableMax != null &&
-            finalOutputKfmirl.xAxis.any { it > kfmirlXEncodableMax }
-        ) {
-            "$kfmirlLabel torque axis exceeds the maximum encodable " +
-                "${"%.3f".format(kfmirlXEncodableMax)} % — lower the target max load"
-        } else null
+    val torqueAxisRefusal: String? = remember(finalOutputKfmirl, kfmirlXEncodableMax, kfmirlLabel) {
+        val max = kfmirlXEncodableMax ?: return@remember null
+        val above = finalOutputKfmirl?.xAxis?.filter { it > max + 1e-9 }.orEmpty()
+        if (above.isEmpty()) null
+        else "$kfmirlLabel torque axis exceeds the maximum encodable ${"%.3f".format(max)} %: " +
+            "breakpoint(s) ${above.joinToString(", ") { "${valueAboveMaximumText(it, max)} %" }}. " +
+            "The torque axis is normalised to MDNORM, which sets the torque scale: " +
+            "check MDNORM or reduce the target max load."
     }
 
     // Emit Y-axis edits for cross-screen sync
@@ -180,7 +182,7 @@ fun KfmirlScreen() {
     val kfmiopMapConfigured = kfmiopPair != null
     val kfmirlMapConfigured = kfmirlPair != null
     val canWrite = binLoaded && kfmirlMapConfigured && finalOutputKfmirl != null &&
-        (kfmiopIsScalar || kfmiopMapConfigured) && scalarAxisRefusal == null
+        (kfmiopIsScalar || kfmiopMapConfigured) && torqueAxisRefusal == null
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
     var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
@@ -389,7 +391,8 @@ fun KfmirlScreen() {
             kfmirlMapConfigured = kfmirlMapConfigured,
             kfmirlMapName = kfmirlPair?.first?.tableName,
             canWrite = canWrite,
-            writeStatus = if (scalarAxisRefusal != null) BinWriteStatus.Error(scalarAxisRefusal) else writeStatus,
+            writeStatus = if (torqueAxisRefusal != null) BinWriteStatus.Error(torqueAxisRefusal) else writeStatus,
+            refused = torqueAxisRefusal != null,
             onWriteClick = { showWriteConfirmation = true }
         )
     }
@@ -805,6 +808,7 @@ private fun WriteToBinarySection(
     kfmirlMapName: String?,
     canWrite: Boolean,
     writeStatus: BinWriteStatus,
+    refused: Boolean,
     onWriteClick: () -> Unit
 ) {
     Surface(
@@ -850,13 +854,13 @@ private fun WriteToBinarySection(
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                WriteStatusLine(
+                BoundedWriteStatusLine(
                     status = writeStatus,
                     modifier = Modifier.testTag("kfmirl-write-status")
                 )
             }
 
-            if (!canWrite) {
+            if (!canWrite && !refused) {
                 val message = when {
                     !binLoaded && !kfmiopMapConfigured && !kfmirlMapConfigured ->
                         "Load a BIN file and select both $kfmiopLabel and $kfmirlLabel map definitions."

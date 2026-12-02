@@ -62,7 +62,9 @@ fun WriteStatusLine(
                 contentDescription = null,
                 tint = if (isSuccess) MaterialTheme.colorScheme.tertiary
                 else MaterialTheme.colorScheme.error,
+                // Beside the first line of a long reason, not floating halfway down it.
                 modifier = Modifier.size(16.dp)
+                    .align(if (isSuccess) Alignment.CenterVertically else Alignment.Top)
             )
             Spacer(modifier = Modifier.width(4.dp))
             when (status) {

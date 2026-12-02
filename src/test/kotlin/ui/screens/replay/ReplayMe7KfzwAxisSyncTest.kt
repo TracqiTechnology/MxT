@@ -4,15 +4,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import data.preferences.kfzw.KfzwPreferences
 import org.junit.jupiter.api.Tag
 import support.Me7RealWiringTestBase
 import support.nodeText
+import support.textsContaining
+import support.typeKfmiopTargetBoost
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -51,25 +53,39 @@ class ReplayMe7KfzwAxisSyncTest : Me7RealWiringTestBase() {
                     else -> ui.screens.kfzw.KfzwScreen()
                 }
             }
-            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
-            waitForIdle()
+            typeKfmiopTargetBoost("5200")
 
             screen = 1
             waitForIdle()
+            val newerApply = onAllNodesWithTag("kfzw-sync-x-apply", useUnmergedTree = true).fetchSemanticsNodes().size
+            val newerReference =
+                onAllNodesWithTag("kfzw-sync-x-reference", useUnmergedTree = true).fetchSemanticsNodes().size
+            // The load-axis banner is the last one, so its Apply is the last match.
+            val applies = onAllNodes(hasText("Apply to KFZW") and hasClickAction())
+            val offered = applies.fetchSemanticsNodes().size
+            assertTrue(offered > 0, "the ME7 load-axis banner must offer Apply")
+            applies[offered - 1].performClick()
+            waitForIdle()
+
+            onNode(hasText("Write KFZW") and hasClickAction()).performClick()
+            waitForIdle()
+            val warned = onAllNodesWithTag("shared-axis-warning").fetchSemanticsNodes().size
+            val listed = if (warned == 0) emptyList() else
+                nodeText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }
+            onNode((hasText("Yes") or hasText("Write anyway")) and hasClickAction()).performClick()
+            waitForIdle()
+
+            // The writer's reason first, by text, so older code fails on the
+            // missing message and not on a newer tag.
+            assertEquals(
+                1, textsContaining("Refusing to write 'KFZW'").size,
+                "the screen must show the writer's reason for refusing the stretched KFZW load axis"
+            )
             // ME7 unchanged: Apply is offered even though 11 != 12.
-            onNodeWithTag("kfzw-sync-x-apply", useUnmergedTree = true).assertExists()
-            onNodeWithTag("kfzw-sync-x-reference", useUnmergedTree = true).assertDoesNotExist()
-            onNodeWithTag("kfzw-sync-x-apply", useUnmergedTree = true).performClick()
-            waitForIdle()
-
-            onNodeWithTag("kfzw-write-button").performClick()
-            waitForIdle()
-            onNodeWithTag("shared-axis-warning").assertExists()
-            val listed = nodeText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }
+            assertEquals(1, newerApply, "ME7 load-axis banner keeps Apply")
+            assertEquals(0, newerReference)
+            assertEquals(1, warned, "the shared-axis prompt must have been shown")
             assertTrue("KFZW2" in listed && "KFZWMS" in listed, "prompt must list KFZW2 and KFZWMS; got: $listed")
-
-            onNodeWithText("Write anyway").performClick()
-            waitForIdle()
             val status = nodeText("kfzw-write-status")
             assertTrue(
                 status.contains("Refusing to write 'KFZW'") &&

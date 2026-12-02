@@ -482,6 +482,7 @@ private fun OpenLoopCorrectionTab(
 
     var polynomialDegree by remember { mutableStateOf(autoFitDegree ?: 6) }
     var correctionSubTab by remember { mutableStateOf(initialSubTab) }
+    var writeStatus by rememberBinWriteStatus()
 
     // Auto-fit for screenshot harness
     LaunchedEffect(autoFitDegree, correction) {
@@ -540,17 +541,14 @@ private fun OpenLoopCorrectionTab(
                     Text("Fit MLHFM")
                 }
                 Spacer(Modifier.width(16.dp))
-                Button(onClick = {
-                    val pair = MlhfmPreferences.getSelectedMap()
-                    if (pair != null) {
-                        val binFile = BinFilePreferences.getStoredFile()
-                        if (binFile.exists()) {
-                            BinWriter.write(binFile, pair.first, MlhfmCurve.forWrite(correction.fitMlhfm, pair.second))
-                        }
-                    }
-                }) {
+                Button(
+                    modifier = Modifier.testTag("ol-correction-mlhfm-write"),
+                    onClick = { writeStatus = writeMlhfm(correction.fitMlhfm) }
+                ) {
                     Text("Write MLHFM")
                 }
+                Spacer(Modifier.width(12.dp))
+                WriteStatusLine(writeStatus, Modifier.testTag("ol-correction-mlhfm-write-status"))
             }
         }
     }
@@ -674,6 +672,8 @@ private fun OpenLoopMlhfmTab(correction: OpenLoopMlhfmCorrection?) {
         }
     }
 
+    var writeStatus by rememberBinWriteStatus()
+
     Column(modifier = Modifier.fillMaxSize()) {
         Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
@@ -699,24 +699,28 @@ private fun OpenLoopMlhfmTab(correction: OpenLoopMlhfmCorrection?) {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(8.dp),
-            horizontalArrangement = Arrangement.Center
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Button(modifier = Modifier.testTag("ol-mlhfm-write"), onClick = {
-                val pair = MlhfmPreferences.getSelectedMap()
-                if (pair != null) {
-                    val binFile = BinFilePreferences.getStoredFile()
-                    if (binFile.exists()) {
-                        val mlhfmToWrite = correction.fitMlhfm.let {
-                            if (it.yAxis.isNotEmpty()) it else correction.correctedMlhfm
-                        }
-                        BinWriter.write(binFile, pair.first, MlhfmCurve.forWrite(mlhfmToWrite, pair.second))
-                    }
-                }
+                writeStatus = writeMlhfm(
+                    correction.fitMlhfm.let { if (it.yAxis.isNotEmpty()) it else correction.correctedMlhfm }
+                )
             }) {
                 Text("Write MLHFM")
             }
+            Spacer(Modifier.width(12.dp))
+            WriteStatusLine(writeStatus, Modifier.testTag("ol-mlhfm-write-status"))
         }
     }
+}
+
+/** Writes [mlhfm] to the configured MLHFM table; any refusal comes back as the status. */
+private fun writeMlhfm(mlhfm: Map3d): BinWriteStatus = binWriteStatusOf {
+    val pair = requireNotNull(MlhfmPreferences.getSelectedMap()) { "MLHFM map not configured" }
+    val binFile = BinFilePreferences.getStoredFile()
+    require(binFile.exists()) { "BIN file not loaded" }
+    BinWriter.write(binFile, pair.first, MlhfmCurve.forWrite(mlhfm, pair.second))
 }
 
 // -- Shared Private Composables --

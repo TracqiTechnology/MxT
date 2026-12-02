@@ -39,8 +39,9 @@ import ui.components.BinWriteStatus
 import ui.components.SharedAxisConfirmationText
 import ui.components.confirmResamplesListedMaps
 import ui.components.sharedAxisSiblingPairs
-import ui.components.WriteStatusLine
+import ui.components.BoundedWriteStatusLine
 import ui.components.binWriteStatusOf
+import ui.components.valueAboveMaximumText
 import ui.navigation.CalibrationTab
 import ui.theme.ChartRed
 import ui.theme.Primary
@@ -168,34 +169,23 @@ fun KfmiopScreen() {
         }
     }
 
-    val unclampedOutputKfmiop = yAxisRescaleResult?.rescaledMap ?: kfmiopResult?.outputKfmiop
+    val finalOutputKfmiop = yAxisRescaleResult?.rescaledMap ?: kfmiopResult?.outputKfmiop
 
-    // Torque values are stored as 16-bit integers on most ECUs; anything above
-    // the encodable maximum (99.998 % on 404E) would make the writer refuse the
-    // whole table. Clamp the calculated output to the selected table's z-axis
-    // encodable range instead (bug #15).
+    // Torque is stored as an integer, 99.998 % at most on 404E. A calculated
+    // cell above that means the target does not fit the torque scale: refuse
+    // the write and name the cells; clamping them would silently change the
+    // torque model (bug #15 follow-up).
     val zEncodableMax = remember(kfmiopPair) {
         kfmiopPair?.first?.zAxis?.let { z ->
             runCatching { BinWriter.encodableRange(z) }.getOrNull()?.endInclusive
         }
     }
-    val torqueClamp = remember(unclampedOutputKfmiop, zEncodableMax) {
-        val map = unclampedOutputKfmiop ?: return@remember null
-        val max = zEncodableMax ?: return@remember null
-        var clampedCount = 0
-        val newZ = Array(map.zAxis.size) { r ->
-            Array(map.zAxis[r].size) { c ->
-                val v = map.zAxis[r][c]
-                if (v > max) {
-                    clampedCount++
-                    max
-                } else v
-            }
-        }
-        if (clampedCount == 0) null
-        else Pair(Map3d(map.xAxis, map.yAxis, newZ), clampedCount)
+    val torqueRefusal: String? = remember(finalOutputKfmiop, zEncodableMax, mapLabel, isScalar) {
+        val map = finalOutputKfmiop
+        val max = zEncodableMax
+        if (isScalar || map == null || max == null) null
+        else torqueAboveMaximumRefusal(map, max, mapLabel)
     }
-    val finalOutputKfmiop = torqueClamp?.first ?: unclampedOutputKfmiop
 
     LaunchedEffect(finalOutputKfmiop) {
         SharedAxisPreferences.setKfmiopCalculatedMap(finalOutputKfmiop)
@@ -244,7 +234,7 @@ fun KfmiopScreen() {
     val binFile by BinFilePreferences.file.collectAsState()
     val binLoaded = binFile.exists() && binFile.isFile
     val kfmiopMapConfigured = kfmiopPair != null
-    val canWrite = binLoaded && kfmiopMapConfigured && (
+    val canWrite = binLoaded && kfmiopMapConfigured && torqueRefusal == null && (
         if (isScalar) scalarOutputMap != null
         else finalOutputKfmiop != null
     )
@@ -316,7 +306,7 @@ fun KfmiopScreen() {
                     modifier = Modifier.testTag("write-confirm-yes"),
                     onClick = {
                         showWriteConfirmation = false
-                        if (confirmBatch != null) {
+                        if (confirmBatch != null && torqueRefusal == null) {
                             writeStatus = binWriteStatusOf {
                                 BinWriter.writeBatch(BinFilePreferences.file.value, confirmBatch())
                             }
@@ -413,36 +403,39 @@ fun KfmiopScreen() {
             )
         }
 
-        // Torque cap note (bug #15)
-        if (torqueClamp != null && zEncodableMax != null) {
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                tonalElevation = 1.dp,
-                color = MaterialTheme.colorScheme.tertiaryContainer,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    "${torqueClamp.second} torque cell(s) exceeded the maximum encodable " +
-                        "value and were capped at ${"%.3f".format(zEncodableMax)} %.",
-                    modifier = Modifier.padding(12.dp).testTag("kfmiop-torque-cap-note"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer
-                )
-            }
-        }
-
         WriteToBinarySection(
             binLoaded = binLoaded,
             binFileName = if (binLoaded) binFile.name else null,
             kfmiopMapConfigured = kfmiopMapConfigured,
             kfmiopMapName = kfmiopPair?.first?.tableName,
             canWrite = canWrite,
-            writeStatus = writeStatus,
+            writeStatus = if (torqueRefusal != null) BinWriteStatus.Error(torqueRefusal) else writeStatus,
+            refused = torqueRefusal != null,
             onWriteClick = { showWriteConfirmation = true },
             mapLabel = mapLabel,
             isScalar = isScalar
         )
     }
+}
+
+/**
+ * Why a calculated KFMIOP cannot be written, naming every torque cell above
+ * [max], or null when all of them fit. [map] is in the normalised convention
+ * (RPM on y, load on x).
+ */
+private fun torqueAboveMaximumRefusal(map: Map3d, max: Double, mapLabel: String): String? {
+    val cells = map.zAxis.indices.flatMap { r ->
+        map.zAxis[r].indices.filter { map.zAxis[r][it] > max + 1e-9 }.map { c ->
+            val rpm = map.yAxis[r]
+            val rpmText = if (rpm % 1.0 == 0.0) rpm.toLong().toString() else "%.2f".format(rpm)
+            "($rpmText rpm, ${"%.1f".format(map.xAxis[c])} % load) = " +
+                "${valueAboveMaximumText(map.zAxis[r][c], max)} %"
+        }
+    }
+    if (cells.isEmpty()) return null
+    return "Calculated $mapLabel torque exceeds the maximum encodable ${"%.3f".format(max)} % " +
+        "in ${cells.size} cell(s). $mapLabel torque is normalised to MDNORM, which sets the " +
+        "torque scale: check MDNORM or reduce the target boost. Cells: ${cells.joinToString("; ")}"
 }
 
 @Composable
@@ -1024,6 +1017,7 @@ private fun WriteToBinarySection(
     kfmiopMapName: String?,
     canWrite: Boolean,
     writeStatus: BinWriteStatus,
+    refused: Boolean,
     onWriteClick: () -> Unit,
     mapLabel: String = "KFMIOP",
     isScalar: Boolean = false
@@ -1067,13 +1061,13 @@ private fun WriteToBinarySection(
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                WriteStatusLine(
+                BoundedWriteStatusLine(
                     status = writeStatus,
                     modifier = Modifier.testTag("kfmiop-write-status")
                 )
             }
 
-            if (!canWrite) {
+            if (!canWrite && !refused) {
                 val message = when {
                     !binLoaded && !kfmiopMapConfigured -> "Load a BIN file and select the $mapLabel map definition."
                     !binLoaded -> "Load a BIN file to write."

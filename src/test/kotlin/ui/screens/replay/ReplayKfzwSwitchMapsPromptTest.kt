@@ -1,6 +1,10 @@
 package ui.screens.replay
 
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -12,6 +16,7 @@ import data.parser.xdf.XdfParser
 import org.junit.jupiter.api.Tag
 import support.Med17RealWiringTestBase
 import support.nodeText
+import support.textsContaining
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.test.AfterTest
@@ -63,6 +68,13 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
         KfzwSwitchMapPreferences.clear()
     }
 
+    private fun ComposeUiTest.requestSwitchWrite(targetMaxLoad: String) {
+        onNode(hasSetTextAction() and hasText("%")).performTextReplacement(targetMaxLoad)
+        waitForIdle()
+        onNode(hasText("Write All Switch Maps") and hasClickAction()).performClick()
+        waitForIdle()
+    }
+
     @Test
     fun switchMapBatchListsAxisSharersAndConfirmResamplesThem() {
         enterDs1MultiSwitchMode()
@@ -76,12 +88,14 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
         runComposeUiTest {
             setContent { ui.screens.kfzw.KfzwScreen() }
             waitForIdle()
-            onNodeWithTag("kfzw-switch-target-max-load").performTextReplacement("300")
-            waitForIdle()
+            requestSwitchWrite("300")
 
-            onNodeWithTag("kfzw-switch-write-button").performClick()
-            waitForIdle()
-
+            // First by text, with selectors older screens had too: before
+            // anything is written the user must be shown who else reads the axis.
+            assertTrue(
+                textsContaining(sibling).isNotEmpty(),
+                "before writing, the prompt must list '$sibling', which reads the axis being changed"
+            )
             onNodeWithTag("shared-axis-warning").assertExists()
             val warning = nodeText("shared-axis-warning")
             val count = Regex("by (\\d+) other").find(warning)?.groupValues?.get(1)?.toInt() ?: 0
@@ -105,10 +119,7 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
         runComposeUiTest {
             setContent { ui.screens.kfzw.KfzwScreen() }
             waitForIdle()
-            onNodeWithTag("kfzw-switch-target-max-load").performTextReplacement("300")
-            waitForIdle()
-            onNodeWithTag("kfzw-switch-write-button").performClick()
-            waitForIdle()
+            requestSwitchWrite("300")
             onNodeWithText("Write anyway").performClick()
             waitForIdle()
             val status = nodeText("kfzw-switch-write-status")
