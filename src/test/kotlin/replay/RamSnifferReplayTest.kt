@@ -1,6 +1,8 @@
 package replay
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import support.PrivateTestData
@@ -225,8 +227,8 @@ class RamSnifferReplayTest : ReplayTestBase() {
         val bin = tempCopy(stockBin, ".bin")
         val empty = File.createTempFile("mxt-w12-", ".bin").also { temps += it }
         assertEquals(0L, empty.length())
-        val chooser = FakeFileChooser(openAnswers = listOf(a2l, bin, dam, empty))
-        runComposeUiTest(testTimeout = 3.minutes) {
+        val chooser = FakeFileChooser(openAnswers = listOf(a2l, bin, dam, empty, bin))
+        runComposeUiTest(testTimeout = 6.minutes) {
             setContentWithChooser(chooser) { RamSnifferScreen() }
             click("Load Reference")
             click("Load Ref BIN/HEX")
@@ -238,6 +240,12 @@ class RamSnifferReplayTest : ReplayTestBase() {
             click("Build Signatures")
             awaitText("Build failed: Reference ${empty.name} contains no image data", timeoutMs = 60_000)
             assertNotShown("Built 0 signature sets")
+
+            // A refused build must leave the screen usable: the user picks the real image and builds again.
+            onNodeWithText("Build Signatures").assertIsEnabled()
+            click("Load Ref BIN/HEX")        // now the stock BIN
+            click("Build Signatures")
+            awaitText("signature sets from 7862 variables", timeoutMs = 150_000)
         }
     }
 }
