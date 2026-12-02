@@ -290,6 +290,11 @@ class AxisRescalerIntoKfzwSessionTest {
             val navState = NavigationState() // after the platform preference, which it reads once
 
             appUnder(navState, clipboard) {
+                // 0. The KFZW screen shows the stock map as the XDF and the bytes say it is (a wrong derivation fails here).
+                openRail("Calibration")
+                openTab("KFZW")
+                assertScreenShows("${sc.title} stock", layout, pre)
+
                 // 1. Axis Rescaler: stock KFZW in, rescaled map out.
                 openRail("Tools")
                 openTab("Axis Rescaler")

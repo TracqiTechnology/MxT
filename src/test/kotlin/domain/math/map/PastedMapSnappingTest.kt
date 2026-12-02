@@ -10,7 +10,7 @@ class PastedMapSnappingTest {
     private val reference = Map3d(
         arrayOf(19.9921875, 259.9921875),
         arrayOf(6500.0, 7000.0),
-        arrayOf(arrayOf(10.5, 11.0078125), arrayOf(12.0, 13.0))
+        arrayOf(arrayOf(10.5, 11.0078125), arrayOf(12.0078125, 13.0))
     )
 
     @Test
@@ -30,11 +30,11 @@ class PastedMapSnappingTest {
     @Test
     fun `a value on a moved breakpoint is compared with the reference value at that breakpoint`() {
         // New row 0 sits at 7000: its reference is the reference's row 1, not its row 0.
-        val pasted = Map3d(arrayOf(19.99, 259.99), arrayOf(7000.0, 9000.0), arrayOf(arrayOf(12.0, 13.0), arrayOf(12.0, 13.0)))
+        val pasted = Map3d(arrayOf(19.99, 259.99), arrayOf(7000.0, 9000.0), arrayOf(arrayOf(12.01, 13.0), arrayOf(12.01, 13.0)))
         val snapped = pasted.snappedTo(reference)
-        assertContentEquals(arrayOf(12.0, 13.0), snapped.zAxis[0])
+        assertContentEquals(arrayOf(12.0078125, 13.0), snapped.zAxis[0])
         // 9000 has no reference row: its values stay as pasted.
-        assertContentEquals(arrayOf(12.0, 13.0), snapped.zAxis[1])
+        assertContentEquals(arrayOf(12.01, 13.0), snapped.zAxis[1])
     }
 
     @Test
