@@ -29,6 +29,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.testTag
 import ui.components.BinWriteStatus
+import ui.components.LocalFileChooser
 import ui.components.MapTable
 import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
@@ -187,7 +188,7 @@ private fun WdkugdnTab(
 
             if (outputMap != null && outputMap.zAxis.isNotEmpty()) {
                 Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                    MapTable(map = outputMap, editable = false)
+                    MapTable(map = outputMap, editable = false, testTagPrefix = "wdkugdn-output")
                 }
             } else {
                 Surface(
@@ -238,7 +239,7 @@ private fun WdkugdnTab(
                         },
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.width(120.dp).height(48.dp)
+                        modifier = Modifier.width(120.dp).height(48.dp).testTag("wdkugdn-displacement")
                     )
                     Text(
                         text = "Liters",
@@ -311,6 +312,7 @@ private fun WdkugdnTab(
 @Composable
 private fun AlphaNDiagnosticTab() {
     val scope = rememberCoroutineScope()
+    val fileChooser = LocalFileChooser.current
     val mapList by BinParser.mapList.collectAsState()
     var alphaNResult by remember { mutableStateOf<AlphaNDiagnostic.AlphaNResult?>(null) }
     var isLoading by remember { mutableStateOf(false) }
@@ -496,17 +498,10 @@ private fun AlphaNDiagnosticTab() {
 
             Button(
                 onClick = {
-                    val dialog = FileDialog(null as Frame?, "Select Alpha-N Log Directory", FileDialog.LOAD)
-                    System.setProperty("apple.awt.fileDialogForDirectories", "true")
-                    dialog.isVisible = true
-                    System.setProperty("apple.awt.fileDialogForDirectories", "false")
-                    val dir = dialog.directory
-                    val file = dialog.file
-                    if (dir != null) {
+                    val targetDir = fileChooser.openDirectory("Select Alpha-N Log Directory")
+                    if (targetDir != null) {
                         isLoading = true
                         scope.launch(Dispatchers.IO) {
-                            val directory = File(dir, file ?: "")
-                            val targetDir = if (directory.isDirectory) directory else File(dir)
                             loadedFileName = targetDir.name + "/"
                             val logData = AlphaNLogParser.parseLogDirectory(targetDir)
                             runAnalysis(logData)

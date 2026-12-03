@@ -28,13 +28,12 @@ import androidx.compose.ui.platform.testTag
 import ui.components.BinWriteStatus
 import ui.components.ChartSeries
 import ui.components.LineChart
+import ui.components.LocalFileChooser
 import ui.components.MapPickerDialog
 import ui.components.MapTable
 import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
 import ui.theme.Primary
-import java.awt.FileDialog
-import java.awt.Frame
 import java.io.File
 
 private fun findMap(
@@ -56,6 +55,7 @@ fun KfvpdksdScreen() {
     val mapList by BinParser.mapList.collectAsState()
     val tableDefinitions by XdfParser.tableDefinitions.collectAsState()
     val scope = rememberCoroutineScope()
+    val fileChooser = LocalFileChooser.current
 
     var showMapPicker by remember { mutableStateOf(false) }
 
@@ -227,16 +227,11 @@ fun KfvpdksdScreen() {
             writeStatus = writeStatus,
             onSelectMap = { showMapPicker = true },
             onLoadLogs = {
-                val dialog = FileDialog(Frame(), "Select Log Directory", FileDialog.LOAD)
-                System.setProperty("apple.awt.fileDialogForDirectories", "true")
                 val lastDir = KfvpdksdPreferences.lastDirectory
-                if (lastDir.isNotEmpty()) dialog.directory = lastDir
-                dialog.isVisible = true
-                System.setProperty("apple.awt.fileDialogForDirectories", "false")
-                val dir = dialog.directory
-                val file = dialog.file
-                if (dir != null && file != null) {
-                    val selectedDir = File(dir, file)
+                val selectedDir = fileChooser.openDirectory(
+                    "Select Log Directory", lastDir.takeIf { it.isNotEmpty() }?.let(::File)
+                )
+                if (selectedDir != null) {
                     logFilePath = selectedDir.path
                     KfvpdksdPreferences.lastDirectory = selectedDir.parentFile?.absolutePath ?: ""
                     isLoading = true
@@ -331,7 +326,7 @@ private fun KfvpdksdTableTab(
                 )
                 if (inputKfvpdksd != null) {
                     Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                        MapTable(map = inputKfvpdksd, editable = false)
+                        MapTable(map = inputKfvpdksd, editable = false, testTagPrefix = "kfvpdksd-current")
                     }
                 } else {
                     Text(
@@ -354,7 +349,7 @@ private fun KfvpdksdTableTab(
                 )
                 if (hasResult && outputMap != null) {
                     Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                        MapTable(map = outputMap, editable = false)
+                        MapTable(map = outputMap, editable = false, testTagPrefix = "kfvpdksd-suggested")
                     }
                 } else {
                     Text(
@@ -422,7 +417,8 @@ private fun KfvpdksdActionBar(
 
                 Button(
                     onClick = onLoadLogs,
-                    enabled = !isLoading && kfvpdksdConfigured
+                    enabled = !isLoading && kfvpdksdConfigured,
+                    modifier = Modifier.testTag("kfvpdksd-load-logs")
                 ) {
                     Text("Load Logs")
                 }
