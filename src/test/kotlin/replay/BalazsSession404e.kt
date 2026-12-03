@@ -1,0 +1,740 @@
+package replay
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import data.model.EcuPlatform
+import data.preferences.SharedAxisPreferences
+import data.preferences.kfmiop.KfmiopPreferences
+import data.preferences.platform.EcuPlatformPreference
+import data.profile.ConfigurationProfile
+import data.profile.ProfileManager
+import kotlinx.serialization.json.Json
+import replay.AxisRescalerKfzwSession.table
+import ui.navigation.MxTApp
+import ui.navigation.NavigationState
+import ui.screens.axisrescaler.InMemoryClipboard
+import ui.theme.MxTTheme
+import java.io.File
+import java.security.MessageDigest
+import kotlin.math.abs
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.fail
+
+/**
+ * Helpers of Balazs's MED17 404x session (KFLMIOP, KFLMIRL, KFZW): where each map
+ * lives in each variant, a decoder written from the XDFs (never the app's parser),
+ * the literals the session asserts and the clicks a user makes.
+ *
+ * Every literal comes from src/test/resources/balazs404e/derive_balazs_session.py,
+ * which reads the XDF text and the BIN bytes itself and applies the documented
+ * relations (rlsol, the calibration guide's KFMIOP rescale, the KFZW screen's
+ * linear-and-floored load extension, the writer's pinned truncation). Re-run it
+ * with --kotlin or --pairs to reproduce them.
+ */
+@OptIn(ExperimentalTestApi::class)
+object BalazsSession404e {
+
+    const val PROFILE = "/profiles/MED17_162_RS3_TTRS_2_5T.mxtprofile.json"
+    const val HOST_TAG = "balazs-host"
+    private const val UI_TIMEOUT_MS = 30_000L
+
+    private const val LOAD = 0.0234375          // XDF: X*0.0234375
+    private const val TORQUE = 0.00152587890625 // XDF: X*0.00152587890625
+    private const val RPM = 0.25                // XDF: X*0.25
+    private const val DEGREES = 0.75            // XDF: X*0.75, signed 8 bit
+
+    /** [count] little-endian numbers of [width] bytes at file offset [at] (XDF address - 0x980000). */
+    class Region(val at: Int, val count: Int, val width: Int, val scale: Double, val signed: Boolean = false) {
+        val bytes: IntRange get() = at until at + count * width
+
+        fun raw(image: ByteArray, i: Int): Int {
+            val unsigned = (0 until width).fold(0) { acc, k -> acc or ((image[at + i * width + k].toInt() and 0xff) shl (8 * k)) }
+            return if (signed && unsigned >= 1 shl (8 * width - 1)) unsigned - (1 shl (8 * width)) else unsigned
+        }
+
+        fun raws(image: ByteArray) = IntArray(count) { raw(image, it) }
+        fun decode(image: ByteArray) = DoubleArray(count) { raw(image, it) * scale }
+
+        fun put(image: ByteArray, i: Int, value: Int) {
+            for (k in 0 until width) image[at + i * width + k] = (value shr (8 * k)).toByte()
+        }
+
+        fun put(image: ByteArray, values: IntArray) = values.forEachIndexed { i, v -> put(image, i, v) }
+    }
+
+    class Grid(val rows: Int, val cols: Int, val z: Region, val x: Region, val y: Region) {
+        fun rows(image: ByteArray): List<DoubleArray> = z.decode(image).let { flat ->
+            List(rows) { r -> flat.copyOfRange(r * cols, (r + 1) * cols) }
+        }
+
+        fun table(image: ByteArray): List<List<String>> = rows(image).map { row -> row.map { table(it) } }
+    }
+
+    private fun torqueMap(z: Int, x: Int, y: Int) =
+        Grid(16, 14, Region(z, 224, 2, TORQUE), Region(x, 14, 2, LOAD), Region(y, 16, 2, RPM))
+
+    private fun fillingMap(z: Int, x: Int, y: Int) =
+        Grid(16, 14, Region(z, 224, 2, LOAD), Region(x, 14, 2, TORQUE), Region(y, 16, 2, RPM))
+
+    private fun ignitionMap(z: Int, x: Int, y: Int) =
+        Grid(20, 16, Region(z, 320, 1, DEGREES, signed = true), Region(x, 16, 2, LOAD), Region(y, 20, 2, RPM))
+
+    class Variant(
+        /** KFLMIOP "Opt eng tq". */
+        val iop: Grid,
+        /** KFLMIRL "Tgt filling". */
+        val irl: Grid,
+        /** The KFZW the RS3 profile selects, [zwTitle]. */
+        val zw: Grid,
+        val zwTitle: String,
+        /** SHA-256 of the KFZW write dialog's sorted entries, joined by newlines. */
+        val sharersSha: String
+    )
+
+    private const val MAIN_GASOLINE_0 = "Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 0"
+    /** 404H and 404L have no "(MAIN) Gasoline 0" table; this one is IgCtl_agGDIout_GM[0]. */
+    private const val STD_VALVE_LIFT = "Ignition GDI ex cam control/std valve lift"
+
+    // 404A, 404E, 404G: KFLMIOP z/x/y 0x9CFCFA/0x9CFCDE/0x9CFCBE, KFLMIRL 0x9CFEFA/0x9CFEDE/0x9CFEBE,
+    // KFZW 0x9F42C0/0x9D98D6/0x9D9892; BASEOFFSET 9961472 (0x980000) subtract.
+    private fun variantAeg() = Variant(
+        torqueMap(0x4FCFA, 0x4FCDE, 0x4FCBE), fillingMap(0x4FEFA, 0x4FEDE, 0x4FEBE),
+        ignitionMap(0x742C0, 0x598D6, 0x59892), MAIN_GASOLINE_0, "7f629ada901b98eaf00938f956b7557036c927f0cdf1c2ba2c668309208b5b23"
+    )
+
+    val VARIANTS: Map<String, Variant> = mapOf(
+        "404A" to variantAeg(),
+        "404E" to variantAeg(),
+        "404G" to variantAeg(),
+        "404H" to Variant(
+            torqueMap(0x577C6, 0x577AA, 0x5778A), fillingMap(0x579C6, 0x579AA, 0x5798A),
+            ignitionMap(0x5CD79, 0x5FA18, 0x5F9D4), STD_VALVE_LIFT, "cab7c92cbc8c224522c848afd13548603c142974e4a7bfe9007d2d41a77d5568"
+        ),
+        "404J" to Variant(
+            torqueMap(0x510DA, 0x510BE, 0x5109E), fillingMap(0x512DA, 0x512BE, 0x5129E),
+            ignitionMap(0x733A0, 0x5ADC0, 0x5AD7C), MAIN_GASOLINE_0, "df070e38eba2e613f37dd474b5e33373e529c39f2d26c801b454dfb6b8f9c2ac"
+        ),
+        "404L" to Variant(
+            torqueMap(0x585F2, 0x585D6, 0x585B6), fillingMap(0x587F2, 0x587D6, 0x587B6),
+            ignitionMap(0x5DBB1, 0x60850, 0x6080C), STD_VALVE_LIFT, "cab7c92cbc8c224522c848afd13548603c142974e4a7bfe9007d2d41a77d5568"
+        )
+    )
+
+    fun variantOf(pair: BinPair): Variant =
+        VARIANTS[pair.label.substringBefore(' ')] ?: fail("$pair: no hand-derived layout for this variant")
+
+    class Expected(
+        /** Rows whose top-load torque cell (column 13) is one count above the maximum at 5200/5200 mbar. */
+        val oneOverRows: IntRange,
+        /** SHA-256 of the KFLMIOP x, y and z bytes, before the write and as the write must leave them. */
+        val iopBefore: String,
+        val iopAfter: String,
+        /** KFZW column 15 (raw, signed) after the load axis goes to 475 %. */
+        val zwColumn15: IntArray
+    )
+
+    val EXPECTED: Map<String, Expected> = mapOf(
+        "404A stock" to Expected(
+            15..15,
+            "8c2babd40db6eaea95577cd108379b90c055510c83c13d90656fce8608c08626",
+            "e21097a2d7963acdc2fb69bd0a3554717b42be503d804d4ca2d6b069324a67de",
+            intArrayOf(-18, -18, -18, -17, -18, -18, -11, -9, -8, -6, -4, -2, -1, 0, 0, -11, 0, 1, 2, 3)
+        ),
+        "404A OTS stage-2-850cc" to Expected(
+            0..15,
+            "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
+            "8119b6bbb23a4757bfe25c936e90194ece6a7536af3013e90d84c74e7bf29320",
+            intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
+        ),
+        "404A OTS stage-2-980cc" to Expected(
+            0..15,
+            "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
+            "8119b6bbb23a4757bfe25c936e90194ece6a7536af3013e90d84c74e7bf29320",
+            intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
+        ),
+        "404A OTS stage-2x-980cc" to Expected(
+            0..15,
+            "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
+            "8119b6bbb23a4757bfe25c936e90194ece6a7536af3013e90d84c74e7bf29320",
+            intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
+        ),
+        "404E stock" to Expected(
+            15..15,
+            "8c2babd40db6eaea95577cd108379b90c055510c83c13d90656fce8608c08626",
+            "e21097a2d7963acdc2fb69bd0a3554717b42be503d804d4ca2d6b069324a67de",
+            intArrayOf(-18, -18, -18, -17, -18, -18, -11, -9, -8, -6, -4, -2, -1, 0, 0, -11, 0, 1, 2, 3)
+        ),
+        "404E OTS stage-1" to Expected(
+            0..15,
+            "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
+            "8119b6bbb23a4757bfe25c936e90194ece6a7536af3013e90d84c74e7bf29320",
+            intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
+        ),
+        "404E OTS stage-2" to Expected(
+            0..15,
+            "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
+            "8119b6bbb23a4757bfe25c936e90194ece6a7536af3013e90d84c74e7bf29320",
+            intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
+        ),
+        "404E OTS stage-2-850cc" to Expected(
+            0..15,
+            "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
+            "8119b6bbb23a4757bfe25c936e90194ece6a7536af3013e90d84c74e7bf29320",
+            intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
+        ),
+        "404E OTS stage-2-980cc" to Expected(
+            0..15,
+            "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
+            "8119b6bbb23a4757bfe25c936e90194ece6a7536af3013e90d84c74e7bf29320",
+            intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
+        ),
+        "404E OTS stage-2x-850cc" to Expected(
+            0..15,
+            "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
+            "8119b6bbb23a4757bfe25c936e90194ece6a7536af3013e90d84c74e7bf29320",
+            intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
+        ),
+        "404E OTS stage-2x-980cc" to Expected(
+            0..15,
+            "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
+            "8119b6bbb23a4757bfe25c936e90194ece6a7536af3013e90d84c74e7bf29320",
+            intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
+        ),
+        "404E OTS stage-3-alpha" to Expected(
+            0..15,
+            "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
+            "8119b6bbb23a4757bfe25c936e90194ece6a7536af3013e90d84c74e7bf29320",
+            intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
+        ),
+        "404E OTS stage-4-alpha" to Expected(
+            0..15,
+            "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
+            "8119b6bbb23a4757bfe25c936e90194ece6a7536af3013e90d84c74e7bf29320",
+            intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
+        ),
+        "404G stock" to Expected(
+            15..15,
+            "8c2babd40db6eaea95577cd108379b90c055510c83c13d90656fce8608c08626",
+            "e21097a2d7963acdc2fb69bd0a3554717b42be503d804d4ca2d6b069324a67de",
+            intArrayOf(-18, -18, -18, -17, -18, -18, -11, -9, -8, -6, -4, -2, -1, 0, 0, -11, 0, 1, 2, 3)
+        ),
+        "404H stock" to Expected(
+            15..15,
+            "9aeec208de66ef37cbb486c0262466d3d101d1d5a4a924ccaa1d6d3fef216113",
+            "a112fc5dba8a54116eda55fe0387f3ad207e9e234812363c126892ab4fdebe9d",
+            intArrayOf(-18, -18, -18, -15, -18, -18, -18, -18, -18, -6, -4, -2, -1, 0, -11, -11, 0, 1, 2, 3)
+        ),
+        "404H OTS stage-2x-980cc" to Expected(
+            0..15,
+            "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
+            "8119b6bbb23a4757bfe25c936e90194ece6a7536af3013e90d84c74e7bf29320",
+            intArrayOf(-18, -18, -18, -15, -18, -18, -18, -18, -18, -6, -4, -2, -1, 0, -11, -11, 0, 1, 2, 3)
+        ),
+        "404J stock" to Expected(
+            15..15,
+            "8c2babd40db6eaea95577cd108379b90c055510c83c13d90656fce8608c08626",
+            "e21097a2d7963acdc2fb69bd0a3554717b42be503d804d4ca2d6b069324a67de",
+            intArrayOf(-18, -18, -18, -17, -18, -18, -11, -9, -8, -6, -4, -2, -1, 0, 0, -11, 0, 1, 2, 3)
+        ),
+        "404J OTS stage-2-980cc" to Expected(
+            0..15,
+            "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
+            "8119b6bbb23a4757bfe25c936e90194ece6a7536af3013e90d84c74e7bf29320",
+            intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
+        ),
+        "404J OTS stage-2x-980cc" to Expected(
+            0..15,
+            "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
+            "8119b6bbb23a4757bfe25c936e90194ece6a7536af3013e90d84c74e7bf29320",
+            intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
+        ),
+        "404L stock" to Expected(
+            11..15,
+            "1f8e806f59843c16f0a00421e2afd41f2e403898670a07c2025bfbd728ee17ab",
+            "0aad4943bd3dac4a6a7f0db237d7e8bc1708656c0ef252308333a18a4bba25c8",
+            intArrayOf(-17, -16, -15, -12, -9, -18, -18, -17, -16, -3, -1, 0, 1, 2, -8, -8, 3, 4, 5, 6)
+        ),
+        "404L OTS stage-2" to Expected(
+            0..15,
+            "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
+            "8119b6bbb23a4757bfe25c936e90194ece6a7536af3013e90d84c74e7bf29320",
+            intArrayOf(-17, -16, -15, -12, -9, -18, -18, -17, -16, -3, -1, 0, 1, 2, -8, -8, 3, 4, 5, 6)
+        ),
+        "404L OTS stage-2x-980cc" to Expected(
+            0..15,
+            "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
+            "8119b6bbb23a4757bfe25c936e90194ece6a7536af3013e90d84c74e7bf29320",
+            intArrayOf(-17, -16, -15, -12, -9, -18, -18, -17, -16, -3, -1, 0, 1, 2, -8, -8, 3, 4, 5, 6)
+        )
+    )
+
+    fun expectedOf(pair: BinPair): Expected = EXPECTED[pair.label] ?: fail("$pair: no hand-derived expectation")
+
+    class Literals(
+        val xBefore: IntArray, val yBefore: IntArray, val zBefore: IntArray,
+        val xAfter: IntArray, val yAfter: IntArray, val zAfter: IntArray
+    )
+
+    /** 404E stock: the KFLMIOP raws before and after the write (derive_balazs_session.py --kotlin). */
+    val STOCK_404E = Literals(
+        xBefore = intArrayOf(0, 640, 853, 1493, 2133, 2773, 3413, 4267, 5120, 6613, 8533, 9387, 10240, 11093),
+        yBefore = intArrayOf(3000, 3400, 4000, 5000, 6000, 7000, 8000, 10000, 12000, 14000, 16000, 18000, 22000, 24000, 26000, 28000),
+        zBefore = intArrayOf(
+            0, 2053, 3263, 7780, 11884, 15206, 18686, 22274, 25299, 30269, 36248, 38993, 41863, 44813,
+            0, 2010, 3313, 7826, 12017, 15607, 19210, 22639, 25511, 30605, 36761, 39613, 42609, 45700,
+            0, 2168, 3511, 7822, 12011, 15920, 19922, 23160, 25778, 31119, 37551, 40566, 43732, 47018,
+            0, 2580, 4013, 8667, 12430, 16242, 20294, 24011, 26249, 31952, 38738, 41768, 45625, 49159,
+            0, 2885, 4245, 8596, 12661, 16503, 20472, 24900, 27086, 32679, 39500, 42989, 47580, 51162,
+            0, 3102, 4449, 8730, 12727, 16547, 20471, 25372, 28174, 33338, 39862, 43749, 49681, 52909,
+            0, 3319, 4653, 8863, 12794, 16591, 20469, 25845, 29659, 35912, 43325, 47214, 51782, 54656,
+            0, 3464, 4825, 9113, 13267, 16969, 21875, 26906, 31367, 38883, 47364, 51108, 54251, 57118,
+            0, 3331, 4675, 8953, 13175, 17040, 21302, 27083, 32577, 40522, 49470, 52643, 55585, 58678,
+            0, 3806, 5154, 9334, 13418, 17380, 21718, 27437, 33097, 41857, 50963, 53892, 56800, 59740,
+            0, 4082, 5453, 9695, 13745, 17744, 22412, 28164, 33557, 42847, 52227, 55206, 57819, 60558,
+            0, 4359, 5823, 10223, 14302, 18200, 23040, 29073, 34529, 44159, 53257, 56052, 58627, 61352,
+            0, 4501, 5995, 10483, 14718, 19086, 24031, 30390, 36236, 44668, 54025, 57273, 60206, 63084,
+            0, 4437, 5938, 10505, 14889, 19655, 24941, 31527, 37368, 45625, 54295, 57563, 60746, 63907,
+            0, 4163, 5610, 10221, 15337, 20928, 26470, 32872, 38431, 46162, 54344, 57777, 61233, 64686,
+            0, 3819, 5165, 9518, 14511, 20691, 26663, 33083, 38431, 46264, 54356, 58010, 61714, 65441
+        ),
+        xAfter = intArrayOf(0, 1220, 1627, 2848, 4069, 5289, 6510, 8140, 9767, 12615, 16278, 17907, 19534, 21161),
+        yAfter = intArrayOf(3000, 3400, 4000, 5000, 6000, 7000, 8000, 10000, 12000, 14000, 16000, 18000, 22000, 24000, 26000, 36000),
+        zAfter = intArrayOf(
+            0, 2055, 3267, 7791, 11901, 15228, 18713, 22306, 25335, 30312, 36300, 39049, 41923, 44878,
+            0, 2012, 3317, 7837, 12034, 15629, 19237, 22671, 25548, 30649, 36814, 39670, 42670, 45766,
+            0, 2171, 3516, 7833, 12028, 15943, 19950, 23193, 25815, 31164, 37605, 40624, 43795, 47086,
+            0, 2583, 4018, 8679, 12448, 16265, 20323, 24045, 26287, 31998, 38794, 41828, 45691, 49230,
+            0, 2889, 4251, 8608, 12679, 16526, 20501, 24936, 27125, 32726, 39557, 43051, 47649, 51236,
+            0, 3106, 4455, 8742, 12745, 16571, 20500, 25408, 28214, 33386, 39919, 43812, 49753, 52985,
+            0, 3323, 4659, 8875, 12812, 16615, 20498, 25882, 29702, 35964, 43387, 47282, 51857, 54735,
+            0, 3469, 4832, 9126, 13286, 16993, 21906, 26945, 31412, 38939, 47432, 51182, 54329, 57200,
+            0, 3335, 4681, 8965, 13194, 17064, 21332, 27122, 32624, 40580, 49541, 52719, 55665, 58763,
+            0, 3811, 5161, 9347, 13437, 17405, 21749, 27476, 33145, 41917, 51036, 53970, 56882, 59826,
+            0, 4087, 5460, 9709, 13764, 17769, 22444, 28204, 33605, 42909, 52302, 55286, 57902, 60645,
+            0, 4365, 5831, 10237, 14322, 18226, 23073, 29115, 34579, 44223, 53334, 56133, 58712, 61441,
+            0, 4507, 6003, 10498, 14739, 19113, 24065, 30434, 36288, 44732, 54103, 57356, 60293, 63175,
+            0, 4443, 5946, 10520, 14910, 19683, 24977, 31572, 37422, 45691, 54373, 57646, 60834, 63999,
+            0, 4169, 5618, 10235, 15359, 20958, 26508, 32919, 38486, 46229, 54422, 57860, 61321, 64779,
+            0, 3824, 5172, 9531, 14532, 20721, 26701, 33131, 38486, 46331, 54434, 58094, 61803, 65535
+        )
+    )
+
+    /** 404E stage-1: the KFLMIOP raws before and after the write (derive_balazs_session.py --kotlin). */
+    val STAGE_1_404E = Literals(
+        xBefore = intArrayOf(0, 640, 853, 1493, 2133, 2773, 3413, 4267, 5120, 6827, 9387, 11947, 14507, 17067),
+        yBefore = intArrayOf(3000, 3400, 4000, 5000, 6000, 7000, 8000, 10000, 12000, 14000, 16000, 18000, 22000, 24000, 26000, 28000),
+        zBefore = intArrayOf(
+            0, 1435, 2287, 5480, 8210, 10704, 13068, 15505, 17735, 21629, 27281, 34037, 40554, 65535,
+            0, 1409, 2320, 5513, 8343, 10955, 13476, 15744, 17906, 21879, 27721, 34604, 40732, 65535,
+            0, 1520, 2458, 5523, 8332, 11232, 13979, 16063, 18143, 22277, 28439, 35382, 40926, 65535,
+            0, 1809, 2811, 5950, 8607, 11589, 14245, 16448, 18636, 22877, 29454, 36892, 41480, 65535,
+            0, 2019, 2969, 5970, 8780, 11713, 14360, 16961, 19314, 23456, 30327, 37726, 42115, 65535,
+            0, 2169, 3113, 6073, 8893, 11652, 14323, 17535, 20122, 24578, 31885, 38649, 43427, 65535,
+            0, 2320, 3257, 6160, 8969, 11637, 14327, 18091, 20776, 25705, 33525, 39865, 45416, 65535,
+            0, 2425, 3375, 6337, 9193, 12135, 15088, 18892, 21968, 27928, 35680, 42096, 54096, 65535,
+            0, 2333, 3270, 6247, 9210, 11996, 14891, 18966, 22804, 28930, 36909, 43684, 55708, 65535,
+            0, 2661, 3604, 6518, 9384, 12238, 15181, 19218, 23140, 29784, 37794, 44412, 55708, 65535,
+            0, 2857, 3814, 6738, 9603, 12519, 15607, 19707, 23476, 30447, 38593, 45106, 55708, 65535,
+            0, 3054, 4076, 7099, 10021, 12842, 16057, 20304, 24206, 31021, 39103, 45483, 55708, 65535,
+            0, 3152, 4194, 7297, 10346, 13379, 16812, 21280, 25261, 31927, 39928, 46405, 55708, 65535,
+            0, 3106, 4155, 7307, 10479, 13737, 17435, 22073, 26085, 32365, 40227, 47156, 55708, 65535,
+            0, 2916, 3926, 7216, 10776, 14624, 18528, 23016, 26870, 32638, 40448, 47681, 55708, 65535,
+            0, 2674, 3618, 6729, 10216, 14444, 18645, 23165, 26877, 32617, 40639, 48023, 55708, 65535
+        ),
+        xAfter = intArrayOf(0, 793, 1057, 1851, 2644, 3438, 4231, 5290, 6348, 8464, 11639, 14813, 17987, 21161),
+        yAfter = intArrayOf(3000, 3400, 4000, 5000, 6000, 7000, 8000, 10000, 12000, 14000, 16000, 18000, 22000, 24000, 26000, 36000),
+        zAfter = intArrayOf(
+            0, 1435, 2287, 5480, 8210, 10704, 13068, 15505, 17735, 21629, 27281, 34037, 40554, 65535,
+            0, 1409, 2320, 5513, 8343, 10955, 13476, 15744, 17906, 21879, 27721, 34604, 40732, 65535,
+            0, 1520, 2458, 5523, 8332, 11232, 13979, 16063, 18143, 22277, 28439, 35382, 40926, 65535,
+            0, 1809, 2811, 5950, 8607, 11589, 14245, 16448, 18636, 22877, 29454, 36892, 41480, 65535,
+            0, 2019, 2969, 5970, 8780, 11713, 14360, 16961, 19314, 23456, 30327, 37726, 42115, 65535,
+            0, 2169, 3113, 6073, 8893, 11652, 14323, 17535, 20122, 24578, 31885, 38649, 43427, 65535,
+            0, 2320, 3257, 6160, 8969, 11637, 14327, 18091, 20776, 25705, 33525, 39865, 45416, 65535,
+            0, 2425, 3375, 6337, 9193, 12135, 15088, 18892, 21968, 27928, 35680, 42096, 54096, 65535,
+            0, 2333, 3270, 6247, 9210, 11996, 14891, 18966, 22804, 28930, 36909, 43684, 55708, 65535,
+            0, 2661, 3604, 6518, 9384, 12238, 15181, 19218, 23140, 29784, 37794, 44412, 55708, 65535,
+            0, 2857, 3814, 6738, 9603, 12519, 15607, 19707, 23476, 30447, 38593, 45106, 55708, 65535,
+            0, 3054, 4076, 7099, 10021, 12842, 16057, 20304, 24206, 31021, 39103, 45483, 55708, 65535,
+            0, 3152, 4194, 7297, 10346, 13379, 16812, 21280, 25261, 31927, 39928, 46405, 55708, 65535,
+            0, 3106, 4155, 7307, 10479, 13737, 17435, 22073, 26085, 32365, 40227, 47156, 55708, 65535,
+            0, 2916, 3926, 7216, 10776, 14624, 18528, 23016, 26870, 32638, 40448, 47681, 55708, 65535,
+            0, 2674, 3618, 6729, 10216, 14444, 18645, 23165, 26877, 32617, 40639, 48023, 55708, 65535
+        )
+    )
+
+    val LITERALS: Map<String, Literals> = mapOf("404E stock" to STOCK_404E, "404E OTS stage-1" to STAGE_1_404E)
+
+    /**
+     * Every map that reads KFZW's load (0x9D98D6) or rpm (0x9D9892) storage on 404E, from a scan of the
+     * XDF text: 67 besides the KFZW itself; the two titles that name two such maps carry their z offset.
+     */
+    val SHARERS_404E: List<String> = listOf(
+        "Ignition GDI closed charge flap",
+        "Ignition GDI closed charge flap/exh cam control",
+        "Ignition GDI closed charge flap/exh cam control/special valve lift",
+        "Ignition GDI closed charge flap/special valve lift",
+        "Ignition GDI ex cam control/special valve lift",
+        "Ignition GDI ex cam control/std valve lift (MAIN)",
+        "Ignition GDI ex cam control/std valve lift (MAIN) Ethanol 0",
+        "Ignition GDI ex cam control/std valve lift (MAIN) Ethanol 1",
+        "Ignition GDI ex cam control/std valve lift (MAIN) Ethanol 2",
+        "Ignition GDI ex cam control/std valve lift (MAIN) Ethanol 3",
+        "Ignition GDI ex cam control/std valve lift (MAIN) Ethanol 4",
+        "Ignition GDI ex cam control/std valve lift (MAIN) Ethanol 5",
+        "Ignition GDI ex cam control/std valve lift (MAIN) Ethanol 6",
+        "Ignition GDI ex cam control/std valve lift (MAIN) Ethanol 7",
+        "Ignition GDI ex cam control/std valve lift (MAIN) Ethanol 8",
+        "Ignition GDI ex cam control/std valve lift (MAIN) Ethanol 9",
+        "Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 1",
+        "Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 2",
+        "Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 3",
+        "Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 4",
+        "Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 5",
+        "Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 6",
+        "Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 7",
+        "Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 8",
+        "Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 9",
+        "Ignition GDI special valve lift",
+        "Ignition GDI std valve lift",
+        "Ignition GDI+-PFI closed charge flap",
+        "Ignition GDI+-PFI closed charge flap/exh cam control/special valve lift",
+        "Ignition GDI+-PFI closed charge flap/special valve lift",
+        "Ignition GDI+-PFI closed flap/exh cam control",
+        "Ignition GDI+-PFI ex cam control/special valve lift",
+        "Ignition GDI+-PFI ex cam control/std valve lift",
+        "Ignition GDI+-PFI special valve lift",
+        "Ignition GDI+-PFI std valve lift",
+        "Ignition GDI+PFI closed charge flap",
+        "Ignition GDI+PFI closed charge flap/special valve lift",
+        "Ignition GDI+PFI exh cam control/closed charge flap",
+        "Ignition GDI+PFI exh cam control/closed charge flap/special valve lift",
+        "Ignition GDI+PFI exh cam control/special valve lift",
+        "Ignition GDI+PFI exh cam control/std valve lift",
+        "Ignition GDI+PFI special valve lift",
+        "Ignition GDI+PFI std valve lift",
+        "Ignition PFI closed charge flap",
+        "Ignition PFI closed charge flap/exh cam control",
+        "Ignition PFI closed charge flap/exh cam control/special valve lift",
+        "Ignition PFI closed charge flap/special valve lift",
+        "Ignition PFI ex cam control/special valve lift",
+        "Ignition PFI exh cam control/std valve lift",
+        "Ignition PFI special valve lift",
+        "Ignition PFI std valve lift",
+        "Ignition closed charge flap",
+        "Ignition closed charge flap/exh cam control (z 0x54a77)",
+        "Ignition closed charge flap/exh cam control (z 0x590ee)",
+        "Ignition closed charge flap/exh cam control/special valve lift (z 0x54937)",
+        "Ignition closed charge flap/exh cam control/special valve lift (z 0x5922e)",
+        "Ignition closed charge flap/special valve lift",
+        "Ignition ex cam control/special valve lift",
+        "Ignition ex cam control/std valve lift",
+        "Ignition exh cam control",
+        "Ignition exh cam control SU-flap1 = 1 SU-flap2 = 0",
+        "Ignition special valve lift",
+        "Ignition std valve lift",
+        "Ignition variant 2",
+        "Ignition variant 2 SU-flap1 = 1 SU-flap2 = 0",
+        "Ignition variant 2 closed charge flap",
+        "Ignition variant 2 closed charge flap/special valve lift"
+    )
+
+    // ── KFZW after the rescale ────────────────────────────────────────────
+
+    /**
+     * The BIN after the KFZW write, from the pre-write file: load[15] 475 / 0.0234375 = 20266.67,
+     * between two counts, so 20266 = `2a 4f` (reads back 474.98); rpm[19] 9000 / 0.25 = 36000 =
+     * `a0 8c`; z column 15 as derived per row; columns 0..14 and every other byte unchanged. Row 19
+     * (now 9000) keeps the values of the old 7000 row: rpm past the old end is held. Every map that
+     * shares the two axes keeps its bytes, since both new breakpoints lie past the old end.
+     */
+    fun kfzwWritten(variant: Variant, expected: Expected, pre: ByteArray): ByteArray {
+        val after = pre.copyOf()
+        variant.zw.x.put(after, 15, 20266)
+        variant.zw.y.put(after, 19, 36000)
+        expected.zwColumn15.forEachIndexed { r, raw -> variant.zw.z.put(after, r * 16 + 15, raw) }
+        return after
+    }
+
+    // ── KFLMIRL is the inverse of the KFLMIOP on disk ─────────────────────
+
+    /**
+     * The property every correct inverse has, on the maps as the BIN holds them: for a KFLMIRL cell
+     * (rpm n, torque t, load L) with t reachable on KFLMIOP at n, the ECU's bilinear KFLMIOP lookup
+     * gives t within one torque count somewhere within one load count of L (KFLMIOP rows rise with
+     * load). Column 0 (0 % torque) is not an inverse cell. Returns the first violating cell, or null.
+     */
+    fun inverseViolation(variant: Variant, image: ByteArray): String? {
+        val loads = variant.iop.x.decode(image)
+        val rpms = variant.iop.y.decode(image)
+        val torque = variant.iop.rows(image)
+        val torques = variant.irl.x.decode(image)
+        val irlRpms = variant.irl.y.decode(image)
+        val filling = variant.irl.rows(image)
+
+        fun bracket(axis: DoubleArray, v: Double): Pair<Int, Double> {
+            if (v <= axis.first()) return 0 to 0.0
+            if (v >= axis.last()) return axis.size - 2 to 1.0
+            val i = (0 until axis.size - 1).first { v <= axis[it + 1] }
+            return i to (v - axis[i]) / (axis[i + 1] - axis[i])
+        }
+
+        fun lookup(rpm: Double, load: Double): Double {
+            val (r, fr) = bracket(rpms, rpm)
+            val (c, fc) = bracket(loads, load)
+            val low = torque[r][c] + (torque[r][c + 1] - torque[r][c]) * fc
+            val high = torque[r + 1][c] + (torque[r + 1][c + 1] - torque[r + 1][c]) * fc
+            return low + (high - low) * fr
+        }
+
+        var checked = 0
+        for (r in irlRpms.indices) {
+            val n = irlRpms[r]
+            if (n < rpms.first() || n > rpms.last()) continue
+            val reachable = loads.maxOf { lookup(n, it) }
+            for (j in 1 until torques.size) {
+                val t = torques[j]
+                if (t > reachable) continue
+                checked++
+                val load = filling[r][j]
+                val below = lookup(n, load - LOAD)
+                val above = lookup(n, load + LOAD)
+                if (below - TORQUE > t || above + TORQUE < t) {
+                    return "KFLMIRL[$r][$j] (${n} rpm, ${t} % torque) = $load % load, but KFLMIOP at that rpm gives " +
+                        "$below .. $above % torque within one load count of it"
+                }
+            }
+        }
+        // 16 rows x 13 torque columns, minus the cells above what a row can reach.
+        return if (checked < 150) "only $checked KFLMIRL cells were reachable on KFLMIOP" else null
+    }
+
+    // ── the session ───────────────────────────────────────────────────────
+
+    private val profileJson = Json { ignoreUnknownKeys = true }
+
+    /**
+     * A user session: platform first (the parsers read it), the files through the preferences, then the
+     * profile applied on the Configuration screen. Leaves the shared preferences as it found them.
+     */
+    fun <T> session(pair: BinPair, block: (ReplaySession) -> T): T {
+        val platform = EcuPlatformPreference.platform
+        val mapPressure = KfmiopPreferences.maxMapPressure
+        val boostPressure = KfmiopPreferences.maxBoostPressure
+        try {
+            SharedAxisPreferences.reset()
+            EcuPlatformPreference.platform = EcuPlatform.MED17
+            return ReplayHarness.open(pair.xdf, pair.bin).use { s ->
+                if (!s.xdfLoaded) fail("$pair: the app never finished loading ${pair.xdf.name}")
+                val stream = ProfileManager::class.java.getResourceAsStream(PROFILE) ?: fail("Profile not found: $PROFILE")
+                ProfileManager.applyProfile(
+                    profileJson.decodeFromString(ConfigurationProfile.serializer(), stream.bufferedReader().readText())
+                )
+                block(s)
+            }
+        } finally {
+            SharedAxisPreferences.reset()
+            KfmiopPreferences.maxMapPressure = mapPressure
+            KfmiopPreferences.maxBoostPressure = boostPressure
+            EcuPlatformPreference.platform = platform
+        }
+    }
+
+    /** Restarting the app on the written BIN: the preferences persist, no profile is applied again. */
+    fun <T> reopened(pair: BinPair, written: File, block: (ReplaySession) -> T): T {
+        SharedAxisPreferences.reset()
+        return ReplayHarness.open(pair.xdf, written).use { fresh ->
+            if (!fresh.xdfLoaded) fail("$pair: the reopened session never loaded")
+            assertContentEquals(written.readBytes(), fresh.bytes(), "$pair: the reopened BIN is the written one")
+            block(fresh)
+        }
+    }
+
+    /** The window the app is shown in; a step can shrink it and raise the font scale without restarting the app. */
+    class Window {
+        var size by mutableStateOf(LARGE)
+        var fontScale by mutableStateOf(1f)
+
+        fun small() {
+            size = DpSize(1024.dp, 768.dp)
+            fontScale = 1.15f
+        }
+
+        fun large() {
+            size = LARGE
+            fontScale = 1f
+        }
+
+        companion object {
+            val LARGE = DpSize(1800.dp, 2600.dp)
+        }
+    }
+
+    fun ComposeUiTest.showApp(window: Window, navState: NavigationState) {
+        val clipboard = InMemoryClipboard()
+        setContent {
+            val density = LocalDensity.current.density
+            CompositionLocalProvider(
+                LocalClipboardManager provides clipboard,
+                LocalDensity provides Density(density, window.fontScale)
+            ) {
+                MxTTheme {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
+                        Box(Modifier.requiredSize(window.size).testTag(HOST_TAG)) { MxTApp(navState) }
+                    }
+                }
+            }
+        }
+        waitForIdle()
+    }
+
+    // ── reading what the screen shows ─────────────────────────────────────
+
+    private fun SemanticsNode.ownText(): String =
+        config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text } ?: ""
+
+    private fun SemanticsNode.walk(visit: (SemanticsNode) -> Unit) {
+        visit(this)
+        children.forEach { it.walk(visit) }
+    }
+
+    /** Every text on screen, an open dialog's included, in tree order. */
+    fun ComposeUiTest.allTexts(): List<String> {
+        val texts = mutableListOf<String>()
+        onAllNodes(isRoot(), useUnmergedTree = true).fetchSemanticsNodes().forEach { root ->
+            root.walk { n -> n.ownText().takeIf { it.isNotEmpty() }?.let(texts::add) }
+        }
+        return texts
+    }
+
+    /** The texts under the nodes tagged `$prefix$i`, for i in 0 until [count] (MapTable headers). */
+    fun ComposeUiTest.headers(prefix: String, count: Int): List<String> {
+        val found = HashMap<String, String>()
+        onRoot(useUnmergedTree = true).fetchSemanticsNode().walk { n ->
+            val tag = n.config.getOrNull(SemanticsProperties.TestTag)
+            if (tag != null && tag.startsWith(prefix)) {
+                val text = StringBuilder()
+                n.walk { text.append(it.ownText()) }
+                found[tag] = text.toString()
+            }
+        }
+        return List(count) { found["$prefix$it"] ?: fail("no header $prefix$it on screen") }
+    }
+
+    /** The write dialog's shared-axis list, one string per bulleted entry. */
+    fun ComposeUiTest.listedSharers(): List<String> {
+        val texts = mutableListOf<String>()
+        onNodeWithTag("shared-axis-affected-list", useUnmergedTree = true).fetchSemanticsNode()
+            .walk { n -> n.ownText().takeIf { it.isNotEmpty() }?.let(texts::add) }
+        return texts.joinToString("\n").split("•").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    /** The text under [tag], or "" when no such node is on screen. */
+    fun ComposeUiTest.textUnder(tag: String): String {
+        val text = mutableListOf<String>()
+        onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().forEach { node ->
+            node.walk { n -> n.ownText().takeIf { it.isNotEmpty() }?.let(text::add) }
+        }
+        return text.joinToString(" ")
+    }
+
+    /** The editable text of a pressure field. */
+    fun ComposeUiTest.fieldText(tag: String): String =
+        onNodeWithTag(tag).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+
+    fun ComposeUiTest.awaitTag(tag: String) {
+        try {
+            waitUntil(timeoutMillis = UI_TIMEOUT_MS) {
+                onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("Timed out after ${UI_TIMEOUT_MS}ms waiting for '$tag'", e)
+        }
+    }
+
+    /** Clicks an enabled Write button and returns once its confirmation is open. */
+    fun ComposeUiTest.clickWrite(buttonTag: String) {
+        val enabled = onAllNodes(hasTestTag(buttonTag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        if (!enabled) fail("'$buttonTag' is not enabled")
+        onNodeWithTag(buttonTag).performClick()
+        waitForIdle()
+        awaitTag("write-confirm-yes")
+    }
+
+    /** Presses the dialog's confirm button, which must read [label]. */
+    fun ComposeUiTest.confirm(label: String) {
+        assertEquals(label, confirmLabel(), "confirm button")
+        onNodeWithTag("write-confirm-yes").performClick()
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.confirmLabel(): String {
+        val text = StringBuilder()
+        onNodeWithTag("write-confirm-yes", useUnmergedTree = true).fetchSemanticsNode().walk { text.append(it.ownText()) }
+        return text.toString()
+    }
+
+    // ── bytes ─────────────────────────────────────────────────────────────
+
+    fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    /** The KFLMIOP x, y and z bytes, in that order. */
+    fun iopBytes(variant: Variant, image: ByteArray): ByteArray =
+        listOf(variant.iop.x, variant.iop.y, variant.iop.z)
+            .fold(ByteArray(0)) { acc, region -> acc + image.copyOfRange(region.bytes.first, region.bytes.last + 1) }
+
+    /** [target] with the bytes of [regions] taken from [source]. */
+    fun withRegions(target: ByteArray, source: ByteArray, vararg regions: Region): ByteArray {
+        val out = target.copyOf()
+        for (region in regions) source.copyInto(out, region.bytes.first, region.bytes.first, region.bytes.last + 1)
+        return out
+    }
+
+    fun assertImage(what: String, expected: ByteArray, actual: ByteArray) {
+        assertEquals(expected.size, actual.size, "$what: BIN size")
+        val differing = expected.indices.filter { expected[it] != actual[it] }
+        if (differing.isNotEmpty()) {
+            val i = differing.first()
+            fail(
+                "$what: ${differing.size} bytes differ, first at 0x${i.toString(16)}: expected " +
+                    "%02x, on disk %02x".format(expected[i].toInt() and 0xff, actual[i].toInt() and 0xff)
+            )
+        }
+    }
+
+    /** The shown numbers equal [expected] within [tolerance]. */
+    fun assertClose(what: String, expected: DoubleArray, shown: List<String>, tolerance: Double) {
+        assertEquals(expected.size, shown.size, "$what: count")
+        for (i in expected.indices) {
+            val value = shown[i].toDoubleOrNull() ?: fail("$what[$i]: '${shown[i]}' is not a number")
+            if (abs(value - expected[i]) > tolerance) fail("$what[$i]: shows $value, expected ${expected[i]} +- $tolerance")
+        }
+    }
+}

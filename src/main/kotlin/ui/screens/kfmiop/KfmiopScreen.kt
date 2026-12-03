@@ -172,19 +172,33 @@ fun KfmiopScreen() {
     val finalOutputKfmiop = yAxisRescaleResult?.rescaledMap ?: kfmiopResult?.outputKfmiop
 
     // Torque is stored as an integer, 99.998 % at most on 404E. A calculated
-    // cell above that means the target does not fit the torque scale: refuse
-    // the write and name the cells; clamping them would silently change the
-    // torque model (bug #15 follow-up).
-    val zEncodableMax = remember(kfmiopPair) {
+    // cell more than one count above that means the target does not fit the
+    // torque scale: refuse the write and name the cells; clamping them would
+    // silently change the torque model (bug #15 follow-up). A cell at most one
+    // count above is 100 % against a scale that ends one count short of it
+    // (MAP sensor max = boost max): it is written as the maximum, and the
+    // write section says so.
+    val zEncoding = remember(kfmiopPair) {
         kfmiopPair?.first?.zAxis?.let { z ->
-            runCatching { BinWriter.encodableRange(z) }.getOrNull()?.endInclusive
+            runCatching { BinWriter.encodableRange(z) }.getOrNull()?.let { range ->
+                TorqueEncoding(range.start, range.endInclusive, z.sizeBits)
+            }
         }
     }
-    val torqueRefusal: String? = remember(finalOutputKfmiop, zEncodableMax, mapLabel, isScalar) {
+    val torqueRefusal: String? = remember(finalOutputKfmiop, zEncoding, mapLabel, isScalar) {
         val map = finalOutputKfmiop
-        val max = zEncodableMax
-        if (isScalar || map == null || max == null) null
-        else torqueAboveMaximumRefusal(map, max, mapLabel)
+        if (isScalar || map == null || zEncoding == null) null
+        else torqueAboveMaximumRefusal(map, zEncoding, mapLabel)
+    }
+    val writableKfmiop = remember(finalOutputKfmiop, zEncoding, torqueRefusal, isScalar) {
+        val map = finalOutputKfmiop
+        if (isScalar || map == null || zEncoding == null || torqueRefusal != null) map
+        else atEncodableMaximum(map, zEncoding.max)
+    }
+    val atMaximumNotice: String? = remember(finalOutputKfmiop, zEncoding, torqueRefusal, isScalar) {
+        val map = finalOutputKfmiop
+        if (isScalar || map == null || zEncoding == null || torqueRefusal != null) null
+        else writtenAtMaximumNotice(map, zEncoding)
     }
 
     LaunchedEffect(finalOutputKfmiop) {
@@ -271,7 +285,7 @@ fun KfmiopScreen() {
         } else {
             "Are you sure you want to write $mapLabel to the binary?"
         }
-        val outputMap = if (isScalar) scalarOutputMap else finalOutputKfmiop
+        val outputMap = if (isScalar) scalarOutputMap else writableKfmiop
         val tableDef = kfmiopPair?.first
         // Restore the binary's stored axis convention (RPM on x for MED9)
         // before writing; scalar maps are never swapped.
@@ -411,6 +425,7 @@ fun KfmiopScreen() {
             canWrite = canWrite,
             writeStatus = if (torqueRefusal != null) BinWriteStatus.Error(torqueRefusal) else writeStatus,
             refused = torqueRefusal != null,
+            atMaximumNotice = atMaximumNotice,
             onWriteClick = { showWriteConfirmation = true },
             mapLabel = mapLabel,
             isScalar = isScalar
@@ -418,12 +433,36 @@ fun KfmiopScreen() {
     }
 }
 
+/** What the torque cells can hold: [min]..[max], in [bits]-bit counts. */
+private class TorqueEncoding(val min: Double, val max: Double, val bits: Int) {
+    /** One storage count, in torque percent. */
+    val count: Double = (max - min) / ((1L shl bits) - 1)
+}
+
+/** [map] with every cell above [max] lowered to it; only for maps that are not refused. */
+private fun atEncodableMaximum(map: Map3d, max: Double): Map3d =
+    Map3d(map.xAxis, map.yAxis, Array(map.zAxis.size) { r -> Array(map.zAxis[r].size) { c -> minOf(map.zAxis[r][c], max) } })
+
+/** The write section's line about the cells [atEncodableMaximum] lowers; null when there are none. */
+private fun writtenAtMaximumNotice(map: Map3d, encoding: TorqueEncoding): String? {
+    val above = map.zAxis.flatMap { row -> row.filter { it > encoding.max + 1e-9 } }
+    if (above.isEmpty()) return null
+    val shown = above.map { valueAboveMaximumText(it, encoding.max) }
+    val value = if (shown.distinct().size == 1) "${shown.first()} %"
+    else "up to ${valueAboveMaximumText(above.max(), encoding.max)} %"
+    val cells = if (above.size == 1) "cell" else "cells"
+    return "${above.size} $cells at $value written as ${"%.3f".format(encoding.max)} %, " +
+        "the ${encoding.bits}-bit maximum"
+}
+
 /**
- * Why a calculated KFMIOP cannot be written, naming every torque cell above
- * [max], or null when all of them fit. [map] is in the normalised convention
- * (RPM on y, load on x).
+ * Why a calculated KFMIOP cannot be written, naming every torque cell above the
+ * encodable maximum, or null when none is more than one count above it. [map]
+ * is in the normalised convention (RPM on y, load on x).
  */
-private fun torqueAboveMaximumRefusal(map: Map3d, max: Double, mapLabel: String): String? {
+private fun torqueAboveMaximumRefusal(map: Map3d, encoding: TorqueEncoding, mapLabel: String): String? {
+    val max = encoding.max
+    if (map.zAxis.all { row -> row.all { it <= max + encoding.count + 1e-9 } }) return null
     val cells = map.zAxis.indices.flatMap { r ->
         map.zAxis[r].indices.filter { map.zAxis[r][it] > max + 1e-9 }.map { c ->
             val rpm = map.yAxis[r]
@@ -432,7 +471,6 @@ private fun torqueAboveMaximumRefusal(map: Map3d, max: Double, mapLabel: String)
                 "${valueAboveMaximumText(map.zAxis[r][c], max)} %"
         }
     }
-    if (cells.isEmpty()) return null
     return "Calculated $mapLabel torque exceeds the maximum encodable ${"%.3f".format(max)} % " +
         "in ${cells.size} cell(s). $mapLabel torque is normalised to MDNORM, which sets the " +
         "torque scale: check MDNORM or reduce the target boost. Cells: ${cells.joinToString("; ")}"
@@ -1018,6 +1056,7 @@ private fun WriteToBinarySection(
     canWrite: Boolean,
     writeStatus: BinWriteStatus,
     refused: Boolean,
+    atMaximumNotice: String?,
     onWriteClick: () -> Unit,
     mapLabel: String = "KFMIOP",
     isScalar: Boolean = false
@@ -1064,6 +1103,15 @@ private fun WriteToBinarySection(
                 BoundedWriteStatusLine(
                     status = writeStatus,
                     modifier = Modifier.testTag("kfmiop-write-status")
+                )
+            }
+
+            if (atMaximumNotice != null) {
+                Text(
+                    text = atMaximumNotice,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp)
                 )
             }
 
