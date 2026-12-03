@@ -79,9 +79,11 @@ class Med9WorkflowContractTest : Med9ScreenTestBase() {
         val fueling = profile.primaryFueling
         if (fueling != null) {
             assertEquals(4, fueling.numCylinders, "MED9 EA113 has 4 cylinders")
+            // The field is the engine's total: the KRKATE screen divides it by numCylinders.
+            assertEquals(1.984, fueling.displacement, 1e-9, "MED9 2.0 TFSI total displacement")
             assertTrue(
-                fueling.displacement in 0.49..0.50,
-                "Per-cylinder displacement should be ~0.496L, got ${fueling.displacement}"
+                fueling.displacement / fueling.numCylinders in 0.49..0.50,
+                "Per-cylinder displacement should be ~0.496L, got ${fueling.displacement / fueling.numCylinders}"
             )
         }
     }
