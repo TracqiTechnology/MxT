@@ -14,6 +14,12 @@ import data.model.EcuPlatform
  * BINs). x 0x12B26, 0.039063 * X (hPa):
  *   8D0907551M-0002.bin   words 6400 7680 8960 10240 14080 17920 21760 25600
  *                         = 250 300 350 400 550 700 850 1000 hPa
+ *                         DAMOS C22mb31g.dam settles 0002 (axis at $812B24):
+ *                         :24524 "3060, /SPZ, SPL08LDUW, {Stützstellenverteilung für
+ *                         Ladedruckregelung}, 6, $812B24, $812B24"
+ *                         :24526 "/SPX, 191, 2, 0, 2559.961, 103"
+ *                         :36422 "191, /REG, p_uw_q0p039, {}, 6, 0, {hPa}, 1, 5, 0,
+ *                         2559.9609375", i.e. 16 bit, 0.0390625 hPa per count.
  *   nyet 5120 and (stock MAP 5120)
  *                         words 3200 3840 4480 5120 7040 8960 10880 12800
  *                         = 125 150 175 200 275 350 425 500 hPa as KFLDIMX shows
