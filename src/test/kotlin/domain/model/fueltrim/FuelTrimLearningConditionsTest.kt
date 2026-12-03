@@ -159,6 +159,64 @@ class FuelTrimLearningConditionsTest {
         }
     }
 
+    /**
+     * Runs [block] on the preferences node of [FuelTrimPreferences] as an older MxT
+     * left it (empty until [block] fills it), and puts the node back afterwards.
+     * The node is the test JVM's in-memory one; the guard keeps the user's real
+     * desktop preferences out of reach if the factory is ever not installed.
+     */
+    private fun withOlderProfile(block: (Preferences) -> Unit) {
+        assertEquals("support.InMemoryPreferencesFactory", System.getProperty("java.util.prefs.PreferencesFactory"))
+        val node = Preferences.userNodeForPackage(FuelTrimPreferences::class.java)
+        val previous = node.keys().associateWith { node.get(it, null) }
+        try {
+            node.clear()
+            block(node)
+        } finally {
+            node.clear()
+            previous.forEach { (key, value) -> node.put(key, value) }
+        }
+    }
+
+    // Before the FR range, 0.05 was the default, and Apply Settings stored it with
+    // whatever the user did change.
+    @Test
+    fun `a profile that stored the former lambda deviation default loads the FR range`() = withOlderProfile { node ->
+        node.putDouble("maximum_lambda_deviation", 0.05)
+        node.putDouble("std_dev_limit_percent", 25.0)
+
+        val loaded = FuelTrimPreferences.load()
+
+        assertEquals(0.02, loaded.maximumLambdaDeviation, 1e-12)
+        assertEquals(25.0, loaded.outlierTolerancePercent, 1e-12)
+    }
+
+    @Test
+    fun `a lambda deviation the user chose is kept by the migration`() = withOlderProfile { node ->
+        node.putDouble("maximum_lambda_deviation", 0.03)
+
+        assertEquals(0.03, FuelTrimPreferences.load().maximumLambdaDeviation, 1e-12)
+    }
+
+    @Test
+    fun `the lambda deviation is migrated once and a later choice of 0_05 is kept`() {
+        withOlderProfile { node ->
+            node.putDouble("maximum_lambda_deviation", 0.05)
+            assertEquals(0.02, FuelTrimPreferences.load().maximumLambdaDeviation, 1e-12)
+
+            FuelTrimPreferences.save(FuelTrimPreferences.load().copy(maximumLambdaDeviation = 0.05))
+
+            assertEquals(0.05, FuelTrimPreferences.load().maximumLambdaDeviation, 1e-12)
+            assertEquals(0.05, FuelTrimPreferences.load().maximumLambdaDeviation, 1e-12)
+        }
+        // A value saved before anything was loaded is a choice too.
+        withOlderProfile {
+            FuelTrimPreferences.save(FuelTrimSettings(maximumLambdaDeviation = 0.05))
+
+            assertEquals(0.05, FuelTrimPreferences.load().maximumLambdaDeviation, 1e-12)
+        }
+    }
+
     // lamsbg_w is logged more slowly than rl_w and frm_w; the setpoint holds until its next sample.
     @Test
     fun `rows between two lambda setpoint samples carry the last setpoint`() {
