@@ -299,6 +299,15 @@ class ClosedOpenLoopW8ReplayTest {
                 }
                 assertContentEquals(stock, s.bytes(), "nothing was written")
 
+                // A shared profile can still point the MLHFM slot at the MED9 curve; that must not open the correction.
+                MlhfmPreferences.setSelectedMap(s.shown(ClosedOpenLoopW8.MSHFMTPH).first)
+                app(FakeFileChooser()) {
+                    openRail("Calibration")
+                    openTab("Closed Loop")
+                    assertRefused("Closed Loop with MSHFMTPH selected as MLHFM", "cl")
+                    onNodeWithTag("cl-load-logs").assertIsNotEnabled()
+                }
+
                 med9(s.binFile) { fresh ->
                     assertContentEquals(stock, fresh.bytes(), "the reopened BIN is the stock one")
                     val curve = fresh.shown(ClosedOpenLoopW8.MSHFMTPH).second.zAxis
