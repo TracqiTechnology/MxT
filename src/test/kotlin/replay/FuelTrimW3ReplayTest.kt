@@ -16,9 +16,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import data.parser.xdf.TableDefinition
 import domain.model.fueltrim.FuelTrimBulkApply
-import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Tag
-import org.junit.jupiter.api.TestFactory
 import support.GlobalTestStateSnapshot
 import support.RequiresPrivateTestData
 import ui.components.LocalFileChooser
@@ -26,6 +24,7 @@ import ui.screens.fueltrim.FuelTrimScreen
 import java.io.File
 import java.nio.file.Files
 import kotlin.math.abs
+import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
@@ -44,10 +43,20 @@ import kotlin.time.Duration.Companion.minutes
 @OptIn(ExperimentalTestApi::class)
 class FuelTrimW3ReplayTest {
 
-    @TestFactory
+    // One plain test over the BINs in scope (not a factory): scripts/verify-test-catches-bug
+    // matches results by method name.
+    @Test
     @Tag("replay-windows") // also runs on windows-latest: the second apply races the BIN re-read (#146)
-    fun `fuel trim session - load, apply to all, apply again during the re-read, write, reopen`(): List<DynamicTest> =
-        FuelTrimW3.bins.map { path -> DynamicTest.dynamicTest(path.substringAfterLast('/')) { session(path) } }
+    fun `fuel trim session - load, apply to all, apply again during the re-read, write, reopen`() {
+        val failures = FuelTrimW3.bins.mapNotNull { path ->
+            runCatching { session(path) }.exceptionOrNull()?.let { path.substringAfterLast('/') to it }
+        }
+        if (failures.isNotEmpty()) {
+            throw AssertionError(
+                failures.joinToString("\n") { (bin, cause) -> "$bin: ${cause.message}" }, failures.first().second
+            )
+        }
+    }
 
     private fun session(binPath: String) {
         val globalState = GlobalTestStateSnapshot.capture()
