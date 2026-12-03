@@ -7,8 +7,12 @@ import data.parser.bin.BinParser
 import data.preferences.SharedAxisPreferences
 import domain.math.map.Map3d
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.io.File
 import java.io.ByteArrayInputStream
 import java.io.IOException
@@ -41,6 +45,11 @@ object BinWriter {
 
     private val _writeEvents = MutableSharedFlow<TableDefinition>(extraBufferCapacity = 1)
     val writeEvents: SharedFlow<TableDefinition> = _writeEvents.asSharedFlow()
+
+    private val _commitCount = MutableStateFlow(0L)
+
+    /** Counts committed writes. Raised before [write] returns, so a screen knows at once that it is behind the BIN. */
+    val commitCount: StateFlow<Long> = _commitCount.asStateFlow()
 
     /**
      * Returns true if the active ECU platform supports BIN writing.
@@ -123,6 +132,7 @@ object BinWriter {
         // MxT's own committed writes.
         val postStamp = SharedAxisPreferences.WorkspaceStamp(file.length(), file.lastModified())
         SharedAxisPreferences.onBinWriteCommitted(file, preStamp, postStamp)
+        _commitCount.update { it + 1 }
         writes.forEach { (tableDefinition, _) -> _writeEvents.tryEmit(tableDefinition) }
     }
 

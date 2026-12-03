@@ -31,6 +31,11 @@ object BinParser {
     private val _mapList = MutableStateFlow<List<Pair<TableDefinition, Map3d>>>(emptyList())
     val mapList: StateFlow<List<Pair<TableDefinition, Map3d>>> = _mapList.asStateFlow()
 
+    private val _readCommit = MutableStateFlow(0L)
+
+    /** The [BinWriter.commitCount] that [mapList] was read at; lower while a re-read of the BIN is pending. */
+    val readCommit: StateFlow<Long> = _readCommit.asStateFlow()
+
     private var binaryFile = File("")
     private val collectorJobs = mutableListOf<Job>()
 
@@ -54,7 +59,7 @@ object BinParser {
                 binaryFile = file
                 val merged = mergeDefinitions(xdfDefs, csvDefs, kpDefs, a2lDefs)
                 if (file.exists() && file.isFile) {
-                    try { parseMutex.withLock { parse(readImage(file), merged) } }
+                    try { reread(file, merged) }
                     catch (e: IOException) { e.printStackTrace() }
                 }
             }
@@ -68,11 +73,19 @@ object BinParser {
                         KpHintParser.definitions.value,
                         A2lCalibrationParser.tableDefinitions.value
                     )
-                    try { parseMutex.withLock { parse(readImage(binaryFile), merged) } }
+                    try { reread(binaryFile, merged) }
                     catch (e: IOException) { e.printStackTrace() }
                 }
             }
         }
+    }
+
+    /** Reads and publishes the BIN. A read that fails leaves [readCommit] behind. */
+    private suspend fun reread(file: File, definitions: List<TableDefinition>) = parseMutex.withLock {
+        // Taken before the read: a write committed during the parse is not in it.
+        val commit = BinWriter.commitCount.value
+        parse(readImage(file), definitions)
+        _readCommit.value = commit
     }
 
     /**
@@ -150,6 +163,7 @@ object BinParser {
     /** Sets the singleton mapList directly — for UI tests that need to populate state without file I/O. */
     internal fun setMapListForTesting(list: List<Pair<TableDefinition, Map3d>>) {
         _mapList.value = list
+        _readCommit.value = BinWriter.commitCount.value
     }
 
     /**

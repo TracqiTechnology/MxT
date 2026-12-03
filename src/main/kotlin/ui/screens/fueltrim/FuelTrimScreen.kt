@@ -42,6 +42,8 @@ import java.text.DecimalFormat
 
 private val diagFormatter = DecimalFormat("#.#")
 
+private const val WAITING_FOR_REREAD = "Waiting for the BIN to re-read"
+
 private fun findMap(
     mapList: List<Pair<TableDefinition, Map3d>>,
     pref: MapPreference
@@ -189,7 +191,13 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
     // ── Write state ──
     val binFile by BinFilePreferences.file.collectAsState()
     val binLoaded = binFile.exists() && binFile.isFile
-    val canWrite = binLoaded && rkwPair != null && outputRkw != null
+    // The output is computed from the map list, which is behind the BIN from a
+    // committed write until the app has re-read it. Writing it then would take
+    // that write back.
+    val commits by BinWriter.commitCount.collectAsState()
+    val readCommit by BinParser.readCommit.collectAsState()
+    val rereadPending = readCommit < commits
+    val canWrite = binLoaded && rkwPair != null && outputRkw != null && !rereadPending
     var showWriteConfirmation by remember { mutableStateOf(false) }
     var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
 
@@ -296,7 +304,13 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                 TextButton(onClick = {
                     showWriteConfirmation = false
                     val tableDef = rkwPair?.first
-                    if (outputRkw != null && tableDef != null) {
+                    // A write can commit while this question is on screen.
+                    if (BinParser.readCommit.value < BinWriter.commitCount.value) {
+                        writeStatus = BinWriteStatus.Error(
+                            "$WAITING_FOR_REREAD. Nothing was written; click Write rk_w again " +
+                                "once the table has refreshed."
+                        )
+                    } else if (outputRkw != null && tableDef != null) {
                         writeStatus = binWriteStatusOf {
                             // Trims only change z — write z ONLY. Never re-write the
                             // x/y axes read from the bin: it's pointless for a trim,
@@ -835,6 +849,13 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                 modifier = Modifier.testTag("fuel-trim-write")
             ) {
                 Text("Write rk_w")
+            }
+            if (binLoaded && rereadPending) {
+                Text(
+                    WAITING_FOR_REREAD,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             WriteStatusLine(
                 status = writeStatus,
