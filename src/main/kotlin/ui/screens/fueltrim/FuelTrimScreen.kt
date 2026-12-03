@@ -31,16 +31,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ui.components.BinWriteStatus
+import ui.components.LocalFileChooser
 import ui.components.MapTable
 import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
 import androidx.compose.foundation.text.selection.SelectionContainer
-import java.awt.FileDialog
-import java.awt.Frame
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.text.DecimalFormat
 
 private val diagFormatter = DecimalFormat("#.#")
+
+private const val WAITING_FOR_REREAD = "Waiting for the BIN to re-read"
 
 private fun findMap(
     mapList: List<Pair<TableDefinition, Map3d>>,
@@ -66,6 +68,7 @@ private fun findMap(
 fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
+    val fileChooser = LocalFileChooser.current
 
     // ── Map state ──
     val mapList by BinParser.mapList.collectAsState()
@@ -188,7 +191,13 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
     // ── Write state ──
     val binFile by BinFilePreferences.file.collectAsState()
     val binLoaded = binFile.exists() && binFile.isFile
-    val canWrite = binLoaded && rkwPair != null && outputRkw != null
+    // The output is computed from the map list, which is behind the BIN from a
+    // committed write until the app has re-read it. Writing it then would take
+    // that write back.
+    val commits by BinWriter.commitCount.collectAsState()
+    val readCommit by BinParser.readCommit.collectAsState()
+    val rereadPending = readCommit < commits
+    val canWrite = binLoaded && rkwPair != null && outputRkw != null && !rereadPending
     var showWriteConfirmation by remember { mutableStateOf(false) }
     var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
 
@@ -295,7 +304,13 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                 TextButton(onClick = {
                     showWriteConfirmation = false
                     val tableDef = rkwPair?.first
-                    if (outputRkw != null && tableDef != null) {
+                    // A write can commit while this question is on screen.
+                    if (BinParser.readCommit.value < BinWriter.commitCount.value) {
+                        writeStatus = BinWriteStatus.Error(
+                            "$WAITING_FOR_REREAD. Nothing was written; click Write rk_w again " +
+                                "once the table has refreshed."
+                        )
+                    } else if (outputRkw != null && tableDef != null) {
                         writeStatus = binWriteStatusOf {
                             // Trims only change z — write z ONLY. Never re-write the
                             // x/y axes read from the bin: it's pointless for a trim,
@@ -514,12 +529,8 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Button(onClick = {
-                        val dialog = FileDialog(Frame(), "Select MED17 Fuel Trim Log", FileDialog.LOAD)
-                        dialog.isMultipleMode = true
-                        dialog.isVisible = true
-                        val dir = dialog.directory
-                        val files = dialog.files
-                        if (dir != null && files != null && files.isNotEmpty()) {
+                        val files = fileChooser.openMultiple("Select MED17 Fuel Trim Log")
+                        if (files.isNotEmpty()) {
                             showProgress = true
                             logStatus = "Loading ${files.size} file(s)..."
                             loadedLogData = null
@@ -839,6 +850,13 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
             ) {
                 Text("Write rk_w")
             }
+            if (binLoaded && rereadPending) {
+                Text(
+                    WAITING_FOR_REREAD,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             WriteStatusLine(
                 status = writeStatus,
                 modifier = Modifier.testTag("fuel-trim-write-status")
@@ -1039,10 +1057,24 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                             withContext(Dispatchers.IO) {
                                                 var successCount = 0
                                                 val failures = mutableListOf<String>()
-                                                for (table in selected) {
+                                                // Correct what the BIN holds now: mapList is re-read in
+                                                // the background after every write and can still show
+                                                // the contents from before the previous apply.
+                                                val onDisk = runCatching {
+                                                    BinParser.parseToList(
+                                                        ByteArrayInputStream(BinFilePreferences.file.value.readBytes()),
+                                                        selected.map { it.tableDefinition }
+                                                    )
+                                                }
+                                                for ((index, table) in selected.withIndex()) {
                                                     try {
+                                                        // A table the file no longer holds goes to the
+                                                        // writer as shown, which refuses it and says why.
+                                                        val current = onDisk.getOrThrow()[index].second
+                                                            .takeIf { it.zAxis.isNotEmpty() } ?: table.map
                                                         val corrected = FuelTrimBulkApply.applyCorrections(
-                                                            table.map, diag.corrections, diag.rpmBins, diag.loadBins
+                                                            current,
+                                                            diag.corrections, diag.rpmBins, diag.loadBins
                                                         )
                                                         // Trims only change z — write z ONLY, never the axes
                                                         // (see the single-write path for rationale).

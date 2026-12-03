@@ -1,0 +1,262 @@
+package replay
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.runComposeUiTest
+import data.parser.xdf.TableDefinition
+import domain.model.fueltrim.FuelTrimBulkApply
+import org.junit.jupiter.api.Tag
+import support.GlobalTestStateSnapshot
+import support.RequiresPrivateTestData
+import ui.components.LocalFileChooser
+import ui.screens.fueltrim.FuelTrimScreen
+import java.io.File
+import java.nio.file.Files
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
+
+/**
+ * Workflow 3, Fuel Trim (MED17), as a tuner runs it on the 404E: load DS1 logs,
+ * check the corrections, apply them to every rk_w table, apply again while the
+ * app is still re-reading the BIN from the first apply (the race behind
+ * "43 succeeded, 20 failed"), write rk_w, and reopen.
+ *
+ * Expected values and their derivations are in [FuelTrimW3].
+ */
+@Tag("replay")
+@RequiresPrivateTestData
+@OptIn(ExperimentalTestApi::class)
+class FuelTrimW3ReplayTest {
+
+    // One plain test over the BINs in scope (not a factory): scripts/verify-test-catches-bug
+    // matches results by method name.
+    @Test
+    @Tag("replay-windows") // also runs on windows-latest: the second apply races the BIN re-read (#146)
+    fun `fuel trim session - load, apply to all, apply again during the re-read, write, reopen`() {
+        val failures = FuelTrimW3.bins.mapNotNull { path ->
+            runCatching { session(path) }.exceptionOrNull()?.let { path.substringAfterLast('/') to it }
+        }
+        if (failures.isNotEmpty()) {
+            throw AssertionError(
+                failures.joinToString("\n") { (bin, cause) -> "$bin: ${cause.message}" }, failures.first().second
+            )
+        }
+    }
+
+    private fun session(binPath: String) {
+        val globalState = GlobalTestStateSnapshot.capture()
+        val xdf = FuelTrimW3.file(FuelTrimW3.XDF)
+        val snapshots = Files.createTempDirectory("mxt-w3").toFile()
+        var session: ReplaySession? = null
+        try {
+            var open = ReplayHarness.open(xdf, FuelTrimW3.file(binPath)).also { session = it }
+            assertTrue(open.xdfLoaded, "the app must load the 404E XDF")
+            FuelTrimW3.applyProfile()
+
+            val tables = FuelTrimBulkApply.enumerateRkwTables(open.shown).map { it.tableDefinition }
+            assertEquals(FuelTrimW3.RKW_TABLES, tables.size, "rk_w tables in the 404E")
+            val stock = open.bytes()
+            for (z in FuelTrimW3.ASSERTED_Z) for (cell in FuelTrimW3.RAW_CELLS) {
+                assertEquals(
+                    cell.stock, FuelTrimW3.u16(stock, z + cell.offsetInTable),
+                    "stock word at 0x${(z + cell.offsetInTable).toString(16)}"
+                )
+            }
+
+            val chooser = FuelTrimLogChooser()
+            val generation = mutableStateOf(0)
+            // Several whole-BIN re-reads and three reopens: more than the default minute on CI.
+            runComposeUiTest(testTimeout = 10.minutes) {
+                setContent {
+                    CompositionLocalProvider(LocalFileChooser provides chooser) {
+                        key(generation.value) { FuelTrimScreen() }
+                    }
+                }
+                assertInputShows(stockRaws())
+
+                // ── 1. Load logs; the shown corrections against the hand oracle ──
+                loadLog(chooser, FuelTrimW3.file(FuelTrimW3.COLD_LOG))
+                assertOutputCells("cold log", FuelTrimW3.COLD_CELLS)
+                // rka_w is logged: the rows before the first tmot sample are not learned,
+                // so no cell may claim the additive adaptation is missing.
+                onNodeWithTag("fuel-trim-ora-marks").assertDoesNotExist()
+                loadLog(chooser, FuelTrimW3.file(FuelTrimW3.WARM_LOG))
+                assertOutputCells("2024-05-19", FuelTrimW3.WARM_CELLS)
+                loadLog(chooser, FuelTrimW3.file(FuelTrimW3.REGRESSION_LOG))
+                assertOutputCells("2024-10-25", FuelTrimW3.REGRESSION_CELLS)
+
+                // ── 2. Apply to all ──
+                onNodeWithText("Show (", substring = true).performScrollTo().performClick()
+                onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
+                    .assertTextEquals("Apply to Selected (${FuelTrimW3.RKW_TABLES})")
+                onNodeWithTag("fuel-trim-bulk-apply").performClick()
+                awaitBulkDone()
+                val first = open.bytes()
+                assertRawCells("first apply", first) { it.afterApply }
+                // Is the app still behind the disk? Taken before anything waits.
+                val behind = behindDisk(open, tables.last(), first)
+                // ── 3. Apply again at once, while that re-read is still running ──
+                onNodeWithTag("fuel-trim-bulk-apply").performClick()
+                assertTrue(behind, "the second apply must start before the app has shown the first one")
+                println("W3: $binPath: second apply clicked while '${tables.last().tableName}' on screen was behind the BIN")
+                awaitBulkDone()
+                val second = open.bytes()
+
+                assertOnlyRkwData("first apply", stock, first, tables)
+                assertRawCells("second apply", second) { it.afterSecondApply }
+                assertOnlyRkwData("second apply", stock, second, tables)
+                // Every cell of every table: the second apply lands on what the first one
+                // left on disk, so its factor repeats (2 counts of write rounding).
+                assertRepeatedFactor("second apply", stock, first, second, second, tables, 2.0)
+
+                open.awaitShownMatchesDisk(tables)
+                assertInputShows(inputRaws(second))
+
+                // ── 4. Write rk_w (the selected table only) ──
+                onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
+                onNodeWithText(FuelTrimW3.WRITE_QUESTION).assertExists()
+                onNodeWithText("Yes").performClick()
+                waitForIdle()
+                onNode(
+                    hasText("Written successfully") and hasAnyAncestor(hasTestTag("fuel-trim-write-status")),
+                    useUnmergedTree = true
+                ).assertExists()
+                val third = open.bytes()
+                assertRawCells("write rk_w", third, listOf(FuelTrimW3.INPUT_Z)) { it.afterWrite }
+                val input = tables.single { it.tableName == FuelTrimW3.INPUT_TABLE }
+                assertEquals(FuelTrimW3.INPUT_Z, input.zAxis.address)
+                assertOnlyRkwData("write rk_w", second, third, listOf(input))
+                assertRepeatedFactor("write rk_w", stock, first, second, third, listOf(input), 3.0)
+
+                open.awaitShownMatchesDisk(tables)
+                assertInputShows(inputRaws(third))
+
+                // ── 5. Reopen the BIN as it was after each write, in a fresh session ──
+                for ((label, image) in listOf("first apply" to first, "second apply" to second, "write rk_w" to third)) {
+                    val file = File(snapshots, "${label.replace(' ', '-')}.bin").apply { writeBytes(image) }
+                    open.close()
+                    open = ReplayHarness.open(xdf, file).also { session = it }
+                    FuelTrimW3.applyProfile()
+                    generation.value++
+                    waitForIdle()
+                    assertInputShows(inputRaws(image))
+                    assertTrue(image.contentEquals(open.bytes()), "$label: reopening must not change the BIN")
+                }
+            }
+        } finally {
+            try {
+                session?.close()
+            } finally {
+                snapshots.deleteRecursively()
+                globalState.restore()
+            }
+        }
+    }
+
+    private fun stockRaws() = FuelTrimW3.RAW_CELLS.associate { (it.row to it.col) to it.stock }
+
+    private fun inputRaws(bytes: ByteArray) = FuelTrimW3.RAW_CELLS.associate {
+        (it.row to it.col) to FuelTrimW3.u16(bytes, FuelTrimW3.INPUT_Z + it.offsetInTable)
+    }
+
+    private fun ComposeUiTest.awaitBulkDone() {
+        awaitTag("fuel-trim-bulk-status", 300_000) { it.startsWith("✓") || it.startsWith("⚠") }
+        // The exact text: any refused or skipped table changes it and names its reason.
+        onNodeWithTag("fuel-trim-bulk-status").assertTextEquals(FuelTrimW3.BULK_DONE)
+    }
+
+    /** True while the map the screens hold for [def] differs from the words in [disk]. */
+    private fun behindDisk(session: ReplaySession, def: TableDefinition, disk: ByteArray): Boolean {
+        val shown = session.shown(def).zAxis
+        return shown.indices.any { r ->
+            shown[r].indices.any { c ->
+                val raw = FuelTrimW3.u16(disk, def.zAxis.address + (r * shown[r].size + c) * 2)
+                abs(shown[r][c] - raw * 0.000030517578125) > 1e-9
+            }
+        }
+    }
+
+    private fun assertRawCells(
+        label: String,
+        bytes: ByteArray,
+        tables: List<Int> = FuelTrimW3.ASSERTED_Z,
+        window: (FuelTrimW3.RawCell) -> IntRange
+    ) {
+        val wrong = tables.flatMap { z ->
+            FuelTrimW3.RAW_CELLS.mapNotNull { cell ->
+                val at = z + cell.offsetInTable
+                val raw = FuelTrimW3.u16(bytes, at)
+                if (raw in window(cell)) null
+                else "0x${at.toString(16)} (${cell.row},${cell.col}) holds $raw, expected ${window(cell)}"
+            }
+        }
+        assertTrue(wrong.isEmpty(), "$label:\n${wrong.joinToString("\n")}")
+    }
+
+    /** Only z data of [written] may differ between [before] and [after] (axes included in the rest). */
+    private fun assertOnlyRkwData(label: String, before: ByteArray, after: ByteArray, written: List<TableDefinition>) {
+        assertEquals(before.size, after.size, "$label: BIN size")
+        val data = HashSet<Int>()
+        for (def in written) data.addAll(def.zAxis.address until def.zAxis.address + 16 * 16 * 2)
+        val outside = before.indices.filter { before[it] != after[it] && it !in data }
+        assertTrue(
+            outside.isEmpty(),
+            "$label changed ${outside.size} bytes outside the written rk_w data, first at " +
+                outside.take(5).joinToString { "0x" + it.toString(16) }
+        )
+        for (def in written) {
+            assertNotEquals(
+                before.copyOfRange(def.zAxis.address, def.zAxis.address + 512).toList(),
+                after.copyOfRange(def.zAxis.address, def.zAxis.address + 512).toList(),
+                "$label left '${def.tableName}' unchanged"
+            )
+        }
+    }
+
+    /**
+     * Each word of [after] is the word of [base] times the factor the first apply
+     * used on it (first / stock), within [counts] raw counts.
+     */
+    private fun assertRepeatedFactor(
+        label: String,
+        stock: ByteArray,
+        first: ByteArray,
+        base: ByteArray,
+        after: ByteArray,
+        tables: List<TableDefinition>,
+        counts: Double
+    ) {
+        // For the second apply the base is the first image and the result is [after].
+        val from = if (base === after) first else base
+        val wrong = mutableListOf<String>()
+        for (def in tables) {
+            for (i in 0 until 16 * 16) {
+                val at = def.zAxis.address + i * 2
+                val original = FuelTrimW3.u16(stock, at)
+                if (original == 0) continue
+                val expected = FuelTrimW3.u16(from, at) * (FuelTrimW3.u16(first, at).toDouble() / original)
+                val actual = FuelTrimW3.u16(after, at)
+                if (abs(actual - expected) > counts) {
+                    wrong += "'${def.tableName}' cell ${i / 16},${i % 16}: $actual, expected ${expected.toInt()}"
+                }
+            }
+        }
+        assertTrue(wrong.isEmpty(), "$label did not apply to the BIN as it was on disk (${wrong.size} cells):\n" +
+            wrong.take(10).joinToString("\n"))
+    }
+}

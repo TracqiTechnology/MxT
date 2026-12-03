@@ -38,6 +38,20 @@ object FuelTrimAnalyzer {
     /** Default outlier tolerance δ (%) for the robust per-cell estimator. */
     private const val OUTLIER_TOLERANCE_PCT = 5.0
 
+    // ── Learning conditions the FR gives numbers for ─────────────────
+    // Line numbers refer to the text export of Funktionsrahmen MED17.1.62.
+
+    /** TMRAA, start value: mixture adaptation needs tmot above this (FR 1123927, 1124575-1124579). */
+    const val ADAPTATION_MIN_COOLANT_C = 65.0
+
+    /**
+     * KLTONLRALAF (rich) and KLTONLRALAM (lean), start values: seconds the setpoint
+     * spent outside LAMGAMN..LAMGAMX → seconds adaptation stays disabled after it
+     * returns (FR 1124056-1124069, tables 5415/5416 at 1125045-1125095). Both
+     * curves start with the same values.
+     */
+    private val LAMBDA_REENABLE_DELAY = listOf(1.0 to 1.0, 5.0 to 3.0, 15.0 to 5.0)
+
     // ── Bug #6 operational constants ─────────────────────────────────
     // The FR mechanisms behind these are calibration-valued (IMLSALR + plant
     // dead time + DLAMXSA for the post-fuel-cut window; TVLRA for the
@@ -133,7 +147,10 @@ object FuelTrimAnalyzer {
      * Sample filters (each applied ONLY when its own channel is in the log):
      * - closed loop (B_lr, else B_lrs) incl. a [LAMBDA_SETTLE_SECONDS] settle
      *   window after each rising edge (FR: TVLRA adaptation enable delay)
-     * - lambda request near stoichiometric (lamsbg_w)
+     * - warm engine (tmot above [ADAPTATION_MIN_COOLANT_C]; in a file that logs
+     *   tmot, rows before its first sample are not known warm)
+     * - lambda request near stoichiometric (lamsbg_w), and the FR re-enable
+     *   delay after it returns ([LAMBDA_REENABLE_DELAY])
      * - overrun fuel cut (B_sa) incl. a [SA_SETTLE_SECONDS] settle window
      *   after the falling edge
      * - canister purge (B_te, else tateout_w, else ftead_w)
@@ -231,7 +248,8 @@ object FuelTrimAnalyzer {
             bLrs != null -> Med17LogFileContract.LAMBDA_CONTROL_CONTINUOUS_LABEL
             else -> null
         }
-        val lamsbgW = channel(H.REQUESTED_LAMBDA_HEADER)
+        val lamsbgW = heldChannel(H.REQUESTED_LAMBDA_HEADER)
+        val tmot = heldChannel(H.ENGINE_TEMPERATURE_HEADER)
         val bSa = heldChannel(H.FUEL_CUT_HEADER)
         val bTe = heldChannel(H.PURGE_ACTIVE_HEADER)
         val tateout = heldChannel(H.PURGE_RATE_HEADER)
@@ -249,7 +267,12 @@ object FuelTrimAnalyzer {
 
         if (closedLoopBit != null) warnings.add("Closed-loop filter active ($closedLoopName)")
         if (lamsbgW != null) warnings.add("Lambda request filter active (lamsbg_w ≈ 1.0)")
+        if (tmot != null) warnings.add("Warm engine filter active (tmot > $ADAPTATION_MIN_COOLANT_C °C)")
 
+        val warmEngineStat = FilterCounter(
+            "Warm engine (tmot > $ADAPTATION_MIN_COOLANT_C °C)",
+            Med17LogFileContract.ENGINE_TEMPERATURE_LABEL.takeIf { tmot != null }, tmot != null
+        )
         val closedLoopStat = FilterCounter("Closed loop", closedLoopName, closedLoopBit != null)
         val lambdaSettleStat = FilterCounter(
             "Lambda control settle ${LAMBDA_SETTLE_SECONDS} s (stands for TVLRA)",
@@ -258,6 +281,10 @@ object FuelTrimAnalyzer {
         val lambdaRequestStat = FilterCounter(
             "Lambda request", Med17LogFileContract.REQUESTED_LAMBDA_LABEL.takeIf { lamsbgW != null },
             lamsbgW != null
+        )
+        val lambdaDelayStat = FilterCounter(
+            "Lambda re-enable delay (KLTONLRALAF/M)",
+            Med17LogFileContract.REQUESTED_LAMBDA_LABEL.takeIf { lamsbgW != null }, lamsbgW != null
         )
         val fuelCutStat = FilterCounter(
             "Fuel cut", Med17LogFileContract.FUEL_CUT_LABEL.takeIf { bSa != null }, bSa != null
@@ -345,6 +372,10 @@ object FuelTrimAnalyzer {
             }
         }
 
+        val lambdaDelayExcluded = lambdaReenableDelay(
+            lamsbgW, time, fileIndex, sampleCount, settings.maximumLambdaDeviation
+        )
+
         // Stats accumulators
         val sums = Array(rpmBins.size) { DoubleArray(loadBins.size) }
         val sumSq = Array(rpmBins.size) { DoubleArray(loadBins.size) }
@@ -360,7 +391,21 @@ object FuelTrimAnalyzer {
         var filtered = 0
         var transientFiltered = 0
 
+        // Warm engine applies to each file that logs tmot (merged logs NaN-pad the others).
+        fun fileOf(row: Int): Double = fileIndex?.getOrNull(row)?.takeIf { it.isFinite() } ?: 0.0
+        val filesLoggingTmot: Set<Double> = (0 until sampleCount)
+            .filter { tmot?.getOrNull(it)?.isFinite() == true }
+            .mapTo(mutableSetOf()) { fileOf(it) }
+
         for (i in 0 until sampleCount) {
+            // A row before its file's first tmot sample is not known warm.
+            if (fileOf(i) in filesLoggingTmot &&
+                tmot?.getOrNull(i)?.let { it > ADAPTATION_MIN_COOLANT_C } != true
+            ) {
+                warmEngineStat.removed++
+                filtered++
+                continue
+            }
             // Closed-loop filter: bit must be 1.0 (active)
             if (settings.requireClosedLoopWhenAvailable &&
                 closedLoopBit?.getOrNull(i)?.takeIf { it.isFinite() }?.let { it != 1.0 } == true
@@ -380,6 +425,11 @@ object FuelTrimAnalyzer {
                     ?.let { abs(it - 1.0) >= settings.maximumLambdaDeviation } == true
             ) {
                 lambdaRequestStat.removed++
+                filtered++
+                continue
+            }
+            if (lambdaDelayExcluded[i]) {
+                lambdaDelayStat.removed++
                 filtered++
                 continue
             }
@@ -641,7 +691,7 @@ object FuelTrimAnalyzer {
         // Summary warning at position 0
         warnings.add(0,
             (
-                "Processed %,d samples (%,d filtered: contamination/closed-loop/lambda/missing trim, %,d transient) | " +
+                "Processed %,d samples (%,d filtered: warm engine/contamination/closed-loop/lambda/missing trim, %,d transient) | " +
                     "%d bins with data, %d rejected | threshold ±%.1f%%, min n=%d, outlier tol ±%.1f%%"
                 ).format(
                     sampleCount,
@@ -656,7 +706,7 @@ object FuelTrimAnalyzer {
         )
 
         val filterStats = listOf(
-            closedLoopStat, lambdaSettleStat, lambdaRequestStat,
+            warmEngineStat, closedLoopStat, lambdaSettleStat, lambdaRequestStat, lambdaDelayStat,
             fuelCutStat, fuelCutSettleStat, purgeStat, fullLoadStat,
             catHeatStat, transientCompStat, controllerHeldStat,
             rpmTransientStat, missingTrimStat
@@ -689,6 +739,7 @@ object FuelTrimAnalyzer {
             headers.any { h -> logData[h]?.any { it.isFinite() } == true }
 
         val missing = mutableListOf<String>()
+        if (!present(H.ENGINE_TEMPERATURE_HEADER)) missing += Med17LogFileContract.ENGINE_TEMPERATURE_LABEL
         if (!present(H.LAMBDA_CONTROL_ACTIVE_HEADER, H.LAMBDA_CONTROL_CONTINUOUS_HEADER)) {
             missing += Med17LogFileContract.LAMBDA_CONTROL_ACTIVE_LABEL
         }
@@ -911,6 +962,7 @@ object FuelTrimAnalyzer {
     private val MERGE_CARRIED_CHANNELS = listOf(
         H.LAMBDA_CONTROL_ACTIVE_HEADER,
         H.REQUESTED_LAMBDA_HEADER,
+        H.ENGINE_TEMPERATURE_HEADER,
         H.STFT_BANK1_HEADER,
         H.STFT_BANK2_HEADER,
         H.FUEL_MASS_REL_HEADER,
@@ -991,6 +1043,55 @@ object FuelTrimAnalyzer {
             }
         }
         return output
+    }
+
+    /**
+     * Rows inside the re-enable delay: the lambda setpoint is back within
+     * [maximumDeviation] of 1 but left it too recently. The time outside runs from
+     * the first row seen outside to the first row back inside. Per source file.
+     */
+    private fun lambdaReenableDelay(
+        setpoint: List<Double>?,
+        time: List<Double>,
+        fileIndex: List<Double>?,
+        sampleCount: Int,
+        maximumDeviation: Double
+    ): BooleanArray {
+        val excluded = BooleanArray(sampleCount)
+        if (setpoint == null) return excluded
+        var segment = Double.NaN
+        var leftAt: Double? = null
+        var enabledAt = Double.NEGATIVE_INFINITY
+        for (i in 0 until sampleCount) {
+            val seg = fileIndex?.getOrNull(i)?.takeIf { it.isFinite() } ?: 0.0
+            if (seg != segment) {
+                segment = seg
+                leftAt = null
+                enabledAt = Double.NEGATIVE_INFINITY
+            }
+            val t = time.getOrNull(i)?.takeIf { it.isFinite() } ?: continue
+            val lambda = setpoint.getOrNull(i)?.takeIf { it.isFinite() } ?: continue
+            if (abs(lambda - 1.0) >= maximumDeviation) {
+                if (leftAt == null) leftAt = t
+            } else {
+                leftAt?.let { enabledAt = t + reenableDelaySeconds(t - it) }
+                leftAt = null
+                excluded[i] = t < enabledAt
+            }
+        }
+        return excluded
+    }
+
+    /** [LAMBDA_REENABLE_DELAY] interpolated, held flat beyond its end breakpoints. */
+    private fun reenableDelaySeconds(secondsOutside: Double): Double {
+        val curve = LAMBDA_REENABLE_DELAY
+        if (secondsOutside <= curve.first().first) return curve.first().second
+        for ((low, high) in curve.zipWithNext()) {
+            if (secondsOutside <= high.first) {
+                return low.second + (secondsOutside - low.first) / (high.first - low.first) * (high.second - low.second)
+            }
+        }
+        return curve.last().second
     }
 
     /** Return the first non-empty signal list from the candidates, or null. */

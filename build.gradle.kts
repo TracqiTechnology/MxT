@@ -99,7 +99,8 @@ tasks.register<Test>("replayTest") {
     description = "Replays real XDF/BIN/log sessions through the app's real wiring"
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
-    useJUnitPlatform { includeTags("replay") }
+    // -PreplayTag=replay-windows narrows the run to the tests the Windows CI job needs.
+    useJUnitPlatform { includeTags(providers.gradleProperty("replayTag").getOrElse("replay")) }
     shouldRunAfter(tasks.named("test"))
     // Same module opens the packaged app and the cli task use (GraalVM Truffle).
     jvmArgs(

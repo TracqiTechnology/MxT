@@ -59,6 +59,7 @@ class Med17LogParser {
         val FUEL_TRIM_OPTIONAL_HEADERS: List<Med17LogFileContract.Header> = listOf(
             H.ADDITIVE_ADAPTATION_HEADER,
             H.MAP_SWITCH_HEADER,
+            H.ENGINE_TEMPERATURE_HEADER,
             H.LAMBDA_CONTROL_CONTINUOUS_HEADER,
             H.FUEL_CUT_HEADER,
             H.PURGE_ACTIVE_HEADER,

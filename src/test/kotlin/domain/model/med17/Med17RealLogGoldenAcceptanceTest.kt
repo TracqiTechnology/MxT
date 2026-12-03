@@ -45,11 +45,11 @@ class Med17RealLogGoldenAcceptanceTest {
             "golden/med17/real-log-acceptance-v1.json"
         ) ?: error("MED17 real-log golden resource is missing")
         val root = Json.parseToJsonElement(resource.readText()).jsonObject
-        // bug #6: schema v2 — product-of-trims + rka term, contamination filter
+        // schema v3: product-of-trims + rka term, contamination and FR learning-condition filter
         // stats, robust outlier estimator, map-switch detection.
-        assertEquals(2, root.getValue("schemaVersion").jsonPrimitive.int)
+        assertEquals(3, root.getValue("schemaVersion").jsonPrimitive.int)
         assertEquals(
-            "tools/golden/med17_oracle.py:v2",
+            "tools/golden/med17_oracle.py:v3",
             root.getValue("oracle").jsonPrimitive.content
         )
         root.getValue("fixtures").jsonArray.map { element ->

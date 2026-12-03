@@ -85,6 +85,23 @@ jobs:
         env:
           MXT_REPLAY_STRICT: "true"
         run: xvfb-run -a ./gradlew replayTest --tests replay.WiringSampleTest --tests replay.AxisRescalerIntoKfzwSessionTest --tests replay.BalazsSession404eTest "-PsweepScope=$SWEEP_SCOPE" "-PmxtInternalFixtures=$MXT_PRIVATE_TEST_DATA_ROOT" -PrequirePrivateTestData=true
+      - name: Fuel Trim (MED17) session on every 404E BIN in scope
+        if: ${{ !cancelled() }}
+        env:
+          MXT_REPLAY_STRICT: "true"
+        # A second filtered replayTest replaces the first run's results, so those
+        # are set aside and put back for the summary and the artifact below.
+        run: |
+          kept="$RUNNER_TEMP/wiring-samples"
+          mkdir -p "$kept/results" "$kept/report"
+          cp -R build/test-results/replayTest/. "$kept/results/" 2>/dev/null || true
+          cp -R build/reports/tests/replayTest/. "$kept/report/" 2>/dev/null || true
+          status=0
+          xvfb-run -a ./gradlew replayTest --tests replay.FuelTrimW3ReplayTest "-PsweepScope=$SWEEP_SCOPE" "-PmxtInternalFixtures=$MXT_PRIVATE_TEST_DATA_ROOT" -PrequirePrivateTestData=true || status=$?
+          mkdir -p build/test-results/replayTest build/reports/tests/replayTest/wiring-samples
+          cp "$kept"/results/TEST-*.xml build/test-results/replayTest/ 2>/dev/null || true
+          cp -R "$kept/report/." build/reports/tests/replayTest/wiring-samples/
+          exit $status
       - name: Summarize
         if: always()
         run: python3 tools/real-files/summarize.py build/test-results/replayTest | tee -a "$GITHUB_STEP_SUMMARY"

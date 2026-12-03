@@ -7,14 +7,22 @@ import data.parser.bin.BinParser
 import data.preferences.SharedAxisPreferences
 import domain.math.map.Map3d
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.io.File
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
+import java.nio.file.AccessDeniedException
+import java.nio.file.FileSystemException
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import javax.script.*
@@ -37,6 +45,11 @@ object BinWriter {
 
     private val _writeEvents = MutableSharedFlow<TableDefinition>(extraBufferCapacity = 1)
     val writeEvents: SharedFlow<TableDefinition> = _writeEvents.asSharedFlow()
+
+    private val _commitCount = MutableStateFlow(0L)
+
+    /** Counts committed writes. Raised before [write] returns, so a screen knows at once that it is behind the BIN. */
+    val commitCount: StateFlow<Long> = _commitCount.asStateFlow()
 
     /**
      * Returns true if the active ECU platform supports BIN writing.
@@ -119,6 +132,7 @@ object BinWriter {
         // MxT's own committed writes.
         val postStamp = SharedAxisPreferences.WorkspaceStamp(file.length(), file.lastModified())
         SharedAxisPreferences.onBinWriteCommitted(file, preStamp, postStamp)
+        _commitCount.update { it + 1 }
         writes.forEach { (tableDefinition, _) -> _writeEvents.tryEmit(tableDefinition) }
     }
 
@@ -623,12 +637,7 @@ object BinWriter {
             )
             Files.write(stagedPath, staged)
             FileChannel.open(stagedPath, StandardOpenOption.WRITE).use { it.force(true) }
-            Files.move(
-                stagedPath,
-                file.toPath(),
-                StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING
-            )
+            moveWhenTargetIsFree(stagedPath, file)
             // Persist the directory entry where supported. Some platforms do not
             // permit opening directories, so the atomic replacement remains the
             // required safety boundary and directory fsync is best-effort.
@@ -639,6 +648,51 @@ object BinWriter {
             Files.deleteIfExists(stagedPath)
         }
     }
+
+    /**
+     * Renames the validated staged image over the BIN, waiting out other readers.
+     *
+     * Issue #146: Windows refuses the rename while anyone holds the BIN open (the
+     * app's own background re-read, an antivirus scan, a hex editor). Only the
+     * rename of the SAME staged image is repeated; the BIN is never re-read or
+     * re-staged, and the wait is bounded by [replaceRetryMillis].
+     */
+    private fun moveWhenTargetIsFree(stagedPath: Path, file: File) {
+        val deadline = System.nanoTime() + replaceRetryMillis * 1_000_000
+        var pause = 10L
+        while (true) {
+            try {
+                atomicReplace(stagedPath, file.toPath())
+                return
+            } catch (e: FileSystemException) {
+                // Windows reports a held file as access denied, or (sharing and
+                // lock violations) as a plain FileSystemException whose reason text
+                // is localised. The other subclasses cannot clear by waiting.
+                val busy = e is AccessDeniedException || e.javaClass == FileSystemException::class.java
+                if (!busy) throw e
+                if (System.nanoTime() >= deadline) {
+                    throw IOException(
+                        "Could not replace '${file.name}': it stayed in use by another program, " +
+                            "or access was denied, for ${replaceRetryMillis / 1000.0} s. The BIN was " +
+                            "not changed. Close whatever has it open and write again. (${e.message})",
+                        e
+                    )
+                }
+                Thread.sleep(pause)
+                pause = minOf(pause * 2, 200L)
+            }
+        }
+    }
+
+    /** The one rename that commits a write. Replaced only by tests that simulate a held BIN. */
+    internal var atomicReplace: (Path, Path) -> Unit = ::moveAtomically
+
+    internal fun moveAtomically(source: Path, target: Path) {
+        Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    }
+
+    /** How long a write waits for the BIN to be released before it gives up. */
+    internal var replaceRetryMillis = 5_000L
 
     /**
      * The engineering-unit range an integer axis can encode, derived by

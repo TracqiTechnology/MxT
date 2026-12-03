@@ -121,7 +121,12 @@ data class FuelTrimSettings(
     val outlierTolerancePercent: Double = 5.0,
     val maximumRpmChangePerSecond: Double = 1000.0,
     val requireClosedLoopWhenAvailable: Boolean = true,
-    val maximumLambdaDeviation: Double = 0.05
+    /**
+     * A sample counts only while |lamsbg_w − 1| is below this. The default is the
+     * ECU's adaptation range LAMGAMN 0.98 .. LAMGAMX 1.02, start values
+     * (Funktionsrahmen MED17.1.62 text export, lines 1124045 and 1124436-1124452).
+     */
+    val maximumLambdaDeviation: Double = 0.02
 ) {
     init {
         require(trimThresholdPercent.isFinite() && trimThresholdPercent >= 0.0) {
