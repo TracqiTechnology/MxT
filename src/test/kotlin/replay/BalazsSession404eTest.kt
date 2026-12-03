@@ -499,6 +499,77 @@ class BalazsSession404eTest {
             }
         }
 
+    /**
+     * A KFLMIOP region that reads all zero (blank flash, or a definition that does not match the BIN) has
+     * no analyzed pressure: 100 % torque is reached at 0 / 0 load. The tab still opens, shows no number
+     * for either pressure, does not claim that any cell is above the maximum, and refuses to write.
+     */
+    @Test
+    fun `KFLMIOP opens on an all-zero map with blank analyzed pressures`() =
+        eachPair(quickPairs) { pair ->
+            val variant = BalazsSession404e.variantOf(pair)
+            BalazsSession404e.session(pair) { s ->
+                val blank = s.bytes()
+                variant.iop.x.put(blank, IntArray(14))
+                variant.iop.z.put(blank, IntArray(224))
+                val file = File(s.binFile.parentFile, "blank-kflmiop.bin").apply { writeBytes(blank) }
+                BalazsSession404e.reopened(pair, file) {
+                    app {
+                        openRail("Calibration")
+                        openTab("KFLMIOP")
+                        assertEquals(variant.iop.z.bytes.first, KfmiopPreferences.getSelectedMap()?.first?.zAxis?.address, "$pair: KFLMIOP selected")
+                        assertKflmiopInput("$pair", variant, blank)
+                        assertEquals(listOf("", ""), analyzedPressures(), "$pair: analyzed pressures of a blank map")
+                        assertEquals(
+                            emptyList(), allTexts().filter { it.contains("exceeds the maximum") || it.contains("16-bit maximum") },
+                            "$pair: no cell of a blank map is above the maximum"
+                        )
+                        // Its rescaled load axis is 0 / 0 too, which the writer refuses with that reason.
+                        clickWrite("kfmiop-write-button")
+                        confirm("Yes")
+                        val status = textUnder("kfmiop-write-status")
+                        for (part in listOf("Write failed", "Refusing to write", "finite")) {
+                            assertTrue(status.contains(part), "$pair: the refusal must say '$part', got '$status'")
+                        }
+                    }
+                    assertEquals(sha256(blank), sha256(it.bytes()), "$pair: the BIN is left alone")
+                }
+            }
+        }
+
+    /**
+     * 5201 mbar boost on a 5200 mbar sensor: rl grows about 0.098 % load per mbar near 5200 mbar
+     * (495.98 % at 5200), so the top load asks for about 100.02 % torque, some 13 counts
+     * (13 * 100/65536 %) above the 99.998 % maximum. Only a cell at most one count above is written as the
+     * maximum; this one is refused and nothing is written.
+     */
+    @Test
+    fun `KFLMIOP torque a few counts above the maximum is refused and the BIN is left alone`() =
+        eachPair(quickPairs) { pair ->
+            val variant = BalazsSession404e.variantOf(pair)
+            BalazsSession404e.session(pair) { s ->
+                val pre = s.bytes()
+                app {
+                    openRail("Calibration")
+                    openKflmiopWithTargets(variant, pre, boost = "5201")
+                    assertEquals(
+                        emptyList(), allTexts().filter { it.contains("16-bit maximum") },
+                        "$pair: torque several counts above the maximum must not be written as the maximum"
+                    )
+                    assertTrue(
+                        onAllNodes(hasTestTag("kfmiop-write-button") and isEnabled()).fetchSemanticsNodes().isEmpty(),
+                        "$pair: Write KFLMIOP must be disabled"
+                    )
+                    awaitTag("kfmiop-write-status")
+                    val status = textUnder("kfmiop-write-status")
+                    for (part in listOf("exceeds the maximum encodable", "99.998 %", "MDNORM", "reduce the target")) {
+                        assertTrue(status.contains(part), "$pair: the refusal must say '$part', got '$status'")
+                    }
+                }
+                assertEquals(sha256(pre), sha256(s.bytes()), "$pair: a refused write leaves the BIN as it was")
+            }
+        }
+
     // ── focused: the KFZW notice (D2) ─────────────────────────────────────
 
     @Test

@@ -463,7 +463,8 @@ private fun writtenAtMaximumNotice(map: Map3d, encoding: TorqueEncoding): String
  */
 private fun torqueAboveMaximumRefusal(map: Map3d, encoding: TorqueEncoding, mapLabel: String): String? {
     val max = encoding.max
-    if (map.zAxis.all { row -> row.all { it <= max + TORQUE_COUNT_PERCENT + 1e-9 } }) return null
+    // "None above" rather than "all within": the NaN cells of an all-zero map are neither.
+    if (map.zAxis.none { row -> row.any { it > max + TORQUE_COUNT_PERCENT + 1e-9 } }) return null
     val cells = map.zAxis.indices.flatMap { r ->
         map.zAxis[r].indices.filter { map.zAxis[r][it] > max + 1e-9 }.map { c ->
             val rpm = map.yAxis[r]
@@ -604,6 +605,13 @@ private fun ScalarConfigurationCard(
     }
 }
 
+/**
+ * An analyzed pressure to the nearest mbar: a map written for 5200 mbar reads back 5199.886 off its
+ * counts. Blank when there is none, as for an all-zero map, where it is 0 / 0.
+ */
+private fun analyzedPressureText(mbar: Double?): String =
+    mbar?.takeIf { it.isFinite() }?.roundToInt()?.toString() ?: ""
+
 @Composable
 private fun ConfigurationCard(
     analyzedMaxMapPressure: Double?,
@@ -647,9 +655,8 @@ private fun ConfigurationCard(
                 PressureColumn(
                     title = "Current (Analyzed)",
                     titleColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    // Nearest mbar: a map written for 5200 mbar reads back 5199.886 off its counts.
-                    mapPressure = analyzedMaxMapPressure?.roundToInt()?.toString() ?: "",
-                    boostPressure = analyzedMaxBoostPressure?.roundToInt()?.toString() ?: "",
+                    mapPressure = analyzedPressureText(analyzedMaxMapPressure),
+                    boostPressure = analyzedPressureText(analyzedMaxBoostPressure),
                     editable = false,
                     onMapPressureChange = {},
                     onBoostPressureChange = {},
