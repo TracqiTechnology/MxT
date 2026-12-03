@@ -29,6 +29,7 @@ import ui.theme.ChartGreen
 import ui.theme.ChartRed
 import ui.theme.Primary
 import java.io.File
+import java.util.Locale
 
 @Composable
 fun PlsolScreen(initialTab: Int = 0) {
@@ -179,27 +180,33 @@ fun PlsolScreen(initialTab: Int = 0) {
                                     loggedPointsMbar = wotPointsMbar
                                     showProgress = false
 
-                                    // Auto-fill baro from mean of logged values
+                                    // Auto-fill baro from mean of logged values. Like a typed value, each
+                                    // auto-filled one is saved, so it is still there on return. They are
+                                    // written with a decimal point, which is what the fields read.
                                     if (wotBaros.isNotEmpty()) {
                                         val meanBaro = wotBaros.average()
-                                        barometricPressure = "%.1f".format(meanBaro)
+                                        barometricPressure = "%.1f".format(Locale.ROOT, meanBaro)
+                                        PlsolPreferences.barometricPressure = barometricPressure.toDouble()
                                     }
 
                                     // Auto-fill intake temp from log data
                                     if (wotIntakeTemps.isNotEmpty()) {
                                         val meanTemp = wotIntakeTemps.average()
-                                        intakeAirTemp = "%.1f".format(meanTemp)
+                                        intakeAirTemp = "%.1f".format(Locale.ROOT, meanTemp)
+                                        PlsolPreferences.intakeAirTemperature = intakeAirTemp.toDouble()
                                     }
 
                                     // Auto-fill kfurl from log data
-                                    if (isMed17 && wotFupsrls.isNotEmpty()) {
-                                        val meanFupsrls = wotFupsrls.average()
-                                        kfurl = "%.4f".format(meanFupsrls)
+                                    val logKfurl = if (isMed17 && wotFupsrls.isNotEmpty()) {
+                                        wotFupsrls.average()
                                     } else if (!isMed17 && wotLoads.isNotEmpty()) {
-                                        val solvedKfurl = KfurlSolver.solveFromActuals(
-                                            wotLoads, wotPressures, wotBaros
-                                        )
-                                        kfurl = "%.4f".format(solvedKfurl)
+                                        KfurlSolver.solveFromActuals(wotLoads, wotPressures, wotBaros)
+                                    } else {
+                                        null
+                                    }
+                                    if (logKfurl != null) {
+                                        kfurl = "%.4f".format(Locale.ROOT, logKfurl)
+                                        PlsolPreferences.kfurl = kfurl.toDouble()
                                     }
                                 }
                             }

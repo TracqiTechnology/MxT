@@ -42,6 +42,7 @@ import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import java.io.File
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -366,8 +367,9 @@ class InjectionW7ReplayTest {
     // ── PLSOL ─────────────────────────────────────────────────────────────
 
     /**
-     * The file picker, the log auto-fill, the logged overlay and the saved inputs. PLSOL writes nothing. Its
-     * requested-pressure curve is deliberately not asserted: it disagrees with the ME7 FR (see the PR).
+     * The file picker, the log auto-fill, the logged overlay and the saved inputs, whether the logs or the tuner
+     * set them. PLSOL writes nothing. Its requested-pressure curve is deliberately not asserted: it disagrees with
+     * the ME7 FR (see the PR).
      */
     @Test
     fun `404E PLSOL session - load DS1 logs, auto-fill, overlay the WOT points and keep typed inputs`() = eachPair { pair, s ->
@@ -384,7 +386,9 @@ class InjectionW7ReplayTest {
             "the means the literals claim"
         )
         val requested = listOf("Requested Absolute", "Requested Relative (Boost)")
+        val means = listOf(InjectionW7.MEAN_BARO, InjectionW7.MEAN_TANS, InjectionW7.MEAN_FUPSRL)
         val chooser = FakeFileChooser(openAnswers = listOf(logs))
+        var filledCurves: List<List<Pair<Double, Double>>> = emptyList()
         var typedCurves: List<List<Pair<Double, Double>>> = emptyList()
         app(chooser) {
             openRail("Calibration")
@@ -392,14 +396,16 @@ class InjectionW7ReplayTest {
             for (value in listOf("1013.0", "20.0", "0.1037", "2.48", "7000")) fieldHolding(value).assertExists()
             assertEquals(requested, chartSeries().map { it.name }, "series before any log")
             onNodeWithTag("plsol-load-logs").assertTextEquals("Load DS1 Logs")
+            val profileCurves = requestedCurves()
 
-            clickForFile("plsol-load-logs")
-            assertEquals(listOf("Select Log Directory"), chooser.openTitles)
-            assertEquals(logs.parent, PlsolPreferences.lastDirectory)
-            assertTrue(waitFor { exists("plsol-load-logs") && chartSeries().size == 3 }, "the logged series never appeared")
-            assertShown("PLSOL", logs.path)
-            for (value in listOf(InjectionW7.MEAN_BARO, InjectionW7.MEAN_TANS, InjectionW7.MEAN_FUPSRL)) {
-                assertTrue(waitFor(10_000) { holds(value) }, "no field holds the log mean $value")
+            // The logs are loaded on a desktop that writes decimals with a comma: the fields still take the means.
+            withDefaultLocale(Locale.GERMANY) {
+                clickForFile("plsol-load-logs")
+                assertEquals(listOf("Select Log Directory"), chooser.openTitles)
+                assertEquals(logs.parent, PlsolPreferences.lastDirectory)
+                assertTrue(waitFor { exists("plsol-load-logs") && chartSeries().size == 3 }, "the logged series never appeared")
+                assertShown("PLSOL", logs.path)
+                for (value in means) assertTrue(waitFor(10_000) { holds(value) }, "no field holds the log mean $value")
             }
 
             assertEquals(requested + "Logged (WOT)", chartSeries().map { it.name }, "series with logs")
@@ -409,10 +415,23 @@ class InjectionW7ReplayTest {
             assertShown("PLSOL", "mbar")
             assertLogged("mbar", rows.map { it.load to it.manifoldHpa }, 1e-9)
 
-            // The tuner overrides what the logs filled in; the curves follow and the typed values are saved.
+            // ── What the logs filled in is still there after leaving the screen ──
             onNode(isToggleable()).performClick()
             waitForIdle()
-            val filledCurves = requestedCurves()
+            filledCurves = requestedCurves()
+            assertTrue(filledCurves != profileCurves, "the curves did not follow the log means")
+            openTab("KFZWOP")
+            openTab("PLSOL")
+            assertInputs("back from KFZWOP", means, filledCurves)
+        }
+        assertContentEquals(stock, s.bytes(), "PLSOL writes nothing")
+        // ── And in a fresh session, without applying a profile over the saved inputs ──
+        val typed = listOf("990.0", "35.0", "0.11")
+        freshPlsol(s) {
+            assertInputs("a new session after the logs", means, filledCurves)
+            assertEquals(requested, chartSeries().map { it.name }, "${pair.label}: logs are not kept")
+
+            // The tuner overrides what the logs filled in; the curves follow and the typed values are saved.
             fieldHolding(InjectionW7.MEAN_BARO).performTextReplacement("990")
             fieldHolding(InjectionW7.MEAN_TANS).performTextReplacement("35")
             fieldHolding(InjectionW7.MEAN_FUPSRL).performTextReplacement("0.11")
@@ -421,20 +440,36 @@ class InjectionW7ReplayTest {
             assertTrue(typedCurves != filledCurves, "the curves did not follow the typed values")
             openTab("KFZWOP")
             openTab("PLSOL")
-            for (value in listOf("990.0", "35.0", "0.11")) fieldHolding(value).assertExists()
-            assertTrue(requestedCurves() == typedCurves, "coming back, the curves are not the ones for the saved inputs")
+            assertInputs("back from KFZWOP after typing", typed, typedCurves)
         }
+        freshPlsol(s) { assertInputs("a new session after typing", typed, typedCurves) }
         assertContentEquals(stock, s.bytes(), "PLSOL writes nothing")
-        // A fresh session, without applying a profile over the saved inputs.
+    }
+
+    private fun withDefaultLocale(locale: Locale, block: () -> Unit) {
+        val before = Locale.getDefault()
+        Locale.setDefault(locale)
+        try {
+            block()
+        } finally {
+            Locale.setDefault(before)
+        }
+    }
+
+    /** PLSOL in a new harness session, navigation and composition, with no profile applied over the saved inputs. */
+    private fun freshPlsol(s: ReplaySession, test: SkikoComposeUiTest.() -> Unit) {
         ReplayHarness.open(File(InjectionW7.XDF), s.binFile).use {
             app {
                 openRail("Calibration")
                 openTab("PLSOL")
-                for (value in listOf("990.0", "35.0", "0.11")) fieldHolding(value).assertExists()
-                assertEquals(requested, chartSeries().map { it.name }, "${pair.label}: logs are not kept")
-                assertTrue(requestedCurves() == typedCurves, "a new session does not draw the saved inputs' curves")
+                test()
             }
         }
+    }
+
+    private fun SkikoComposeUiTest.assertInputs(what: String, values: List<String>, curves: List<List<Pair<Double, Double>>>) {
+        for (value in values) assertTrue(holds(value), "$what: no field holds $value")
+        assertTrue(requestedCurves() == curves, "$what: the curves are not the ones for $values")
     }
 
     /** The two requested curves as plotted. Only compared with each other: their values are not asserted. */
