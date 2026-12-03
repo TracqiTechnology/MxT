@@ -72,8 +72,8 @@ class ClosedOpenLoopW8ReplayTest {
     fun `Motronic session - closed loop writes MLHFM, open loop corrects that curve, write and reopen`() {
         ClosedOpenLoopW8.onPlatform(EcuPlatform.MOTRONIC) {
             val xdf = File(ClosedOpenLoopW8.MOTRONIC_XDF)
-            val closedLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.CLOSED_LOOP_LOG)
-            val openLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.OPEN_LOOP_LOG)
+            val closedLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG)
+            val openLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG)
             val afrLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.AFR_LOG)
 
             motronic(xdf, File(ClosedOpenLoopW8.MOTRONIC_BIN)) { s ->
@@ -109,7 +109,7 @@ class ClosedOpenLoopW8ReplayTest {
                     onNodeWithTag("cl-write-confirm-yes").performClick()
                     waitForIdle()
                     val afterClosedLoop = s.bytes()
-                    assertWrite("closed-loop write", stock, afterClosedLoop, rows.map { it.closedWord }, ClosedOpenLoopW8.CLOSED_CHANGED)
+                    assertWrite("closed-loop write", stock, afterClosedLoop, ClosedOpenLoopW8.CLOSED_WRITE)
 
                     // ── 3. The app's own re-parse ──
                     s.awaitShownMatchesDisk(listOf(mlhfm))
@@ -133,7 +133,7 @@ class ClosedOpenLoopW8ReplayTest {
                     onNodeWithTag("ol-mlhfm-write").performClick()
                     waitForIdle()
                     afterOpenLoop = s.bytes()
-                    assertWrite("open-loop write", afterClosedLoop, afterOpenLoop, rows.map { it.openWord }, ClosedOpenLoopW8.OPEN_CHANGED)
+                    assertWrite("open-loop write", afterClosedLoop, afterOpenLoop, ClosedOpenLoopW8.OPEN_WRITE)
 
                     s.awaitShownMatchesDisk(listOf(mlhfm))
                     assertCurve("after the open-loop write", s, rows.map { it.openWord })
@@ -165,8 +165,8 @@ class ClosedOpenLoopW8ReplayTest {
     @Test
     fun `Motronic Correction tab writes the same curves and keeps its status through the re-read`() {
         ClosedOpenLoopW8.onPlatform(EcuPlatform.MOTRONIC) {
-            val closedLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.CLOSED_LOOP_LOG)
-            val openLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.OPEN_LOOP_LOG)
+            val closedLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG)
+            val openLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG)
             val afrLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.AFR_LOG)
             motronic(File(ClosedOpenLoopW8.MOTRONIC_XDF), File(ClosedOpenLoopW8.MOTRONIC_BIN)) { s ->
                 val stock = s.bytes()
@@ -183,7 +183,7 @@ class ClosedOpenLoopW8ReplayTest {
                     onNodeWithTag("cl-write-confirm-yes").performClick()
                     waitForIdle()
                     val afterClosedLoop = s.bytes()
-                    assertWrite("closed-loop Correction tab", stock, afterClosedLoop, rows.map { it.closedWord }, ClosedOpenLoopW8.CLOSED_CHANGED)
+                    assertWrite("closed-loop Correction tab", stock, afterClosedLoop, ClosedOpenLoopW8.CLOSED_WRITE)
                     s.awaitShownMatchesDisk(listOf(mlhfm))
                     assertTrue(waitFor(30_000) { exists("cl-correction-write") }, "the correction never came back")
                     assertWritten("closed-loop Correction tab, once the screen has re-read it", "mlhfm-write-status")
@@ -200,7 +200,7 @@ class ClosedOpenLoopW8ReplayTest {
                     onNodeWithTag("ol-correction-mlhfm-write").performClick()
                     waitForIdle()
                     val afterOpenLoop = s.bytes()
-                    assertWrite("open-loop Correction tab", afterClosedLoop, afterOpenLoop, rows.map { it.openWord }, ClosedOpenLoopW8.OPEN_CHANGED)
+                    assertWrite("open-loop Correction tab", afterClosedLoop, afterOpenLoop, ClosedOpenLoopW8.OPEN_WRITE)
                     s.awaitShownMatchesDisk(listOf(mlhfm))
                     assertCurve("after the open-loop Correction tab write", s, rows.map { it.openWord })
                     assertTrue(waitFor(30_000) { exists("ol-correction-mlhfm-write") }, "the correction never came back")
@@ -248,17 +248,21 @@ class ClosedOpenLoopW8ReplayTest {
         for (r in ClosedOpenLoopW8.ZERO_ROWS) assertEquals(0.0, map.zAxis[r][0], 1e-9, "$what: row $r")
     }
 
-    /** Literal words in the file, which rows changed, and that nothing outside the curve did. */
-    private fun assertWrite(what: String, before: ByteArray, after: ByteArray, words: List<Int>, changed: Triple<Int, Int, Int>) {
-        assertEquals(
-            rows.map { "${it.bin}=${words[rows.indexOf(it)]}" }, rows.map { "${it.bin}=${word(after, it.bin)}" },
-            "$what: words at 0x7554 + 2 x row"
+    /** The whole curve's literal words in the file, and the bytes either side of it as they were. */
+    private fun assertWrite(what: String, before: ByteArray, after: ByteArray, write: ClosedOpenLoopW8.Write) {
+        assertContentEquals(
+            ByteArray(ClosedOpenLoopW8.MLHFM - ClosedOpenLoopW8.BEFORE_MLHFM),
+            after.copyOfRange(ClosedOpenLoopW8.BEFORE_MLHFM, ClosedOpenLoopW8.MLHFM),
+            "$what: the ten words before the curve stay zero"
         )
-        for (r in ClosedOpenLoopW8.ZERO_ROWS) assertEquals(1600, word(after, r), "$what: row $r stays 0 kg/h")
+        val following = after.copyOfRange(ClosedOpenLoopW8.AFTER_MLHFM, ClosedOpenLoopW8.AFTER_MLHFM + 4)
+        assertEquals(ClosedOpenLoopW8.BYTES_AFTER, following.map { it.toInt() and 0xff }, "$what: bytes at 0x7754")
+        val expected = List(ClosedOpenLoopW8.ROWS) { row ->
+            write.words.getOrNull(row - write.firstRow) ?: word(before, row)
+        }
+        assertEquals(expected, List(ClosedOpenLoopW8.ROWS) { word(after, it) }, "$what: the 256 words at 0x7554")
         val outside = ReplayOracles.changedOffsets(before, after).filter { it !in region }
         assertTrue(outside.isEmpty(), "$what changed ${outside.size} bytes outside MLHFM, first at 0x${outside.firstOrNull()?.toString(16)}")
-        val moved = (0 until ClosedOpenLoopW8.ROWS).filter { word(before, it) != word(after, it) }
-        assertEquals(changed, Triple(moved.firstOrNull(), moved.lastOrNull(), moved.size), "$what: first, last and count of changed rows")
     }
 
     private fun SkikoComposeUiTest.awaitRows(what: String, text: (ClosedOpenLoopW8.Row) -> String) {

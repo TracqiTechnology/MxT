@@ -35,17 +35,16 @@ object ClosedOpenLoopW8 {
 
     // ── Motronic M3.8.3 ───────────────────────────────────────────────────
     //
-    // No Motronic datalog exists. The logs are public ME7 logs (M3.8.3 logs the same quantities under the
-    // profile's channel names, which nobody has checked against a real Motronic log), so these numbers show
-    // what the app does with this BIN and these samples, not a calibration for this engine.
+    // No Motronic datalog exists. The logs are public ME7 logs from another car, so these numbers exercise the
+    // write path and this MLHFM layout; the curve written is no calibration for this ECU. The profile's channel
+    // names have not been checked against a real Motronic log either.
 
     const val MOTRONIC_XDF = "example/motronic/06A906018CG.xdf"
     const val MOTRONIC_BIN = "example/motronic/06A906018CG.bin"
     const val MOTRONIC_PROFILE = "/profiles/Motronic_18T_AGU.mxtprofile.json"
 
-    /** Reaches 1.7 V in closed loop, into the voltages the pulls cover, so open loop works on written cells. */
-    const val CLOSED_LOOP_LOG = "example/me7/logs/me7/log_typical_20190120_150427.csv"
-    const val OPEN_LOOP_LOG = "example/me7/logs/me7/log_typical_20190105_094614.csv"
+    /** Both loops read this log: its trims for closed loop, its pulls (with [AFR_LOG]) for open loop. */
+    const val ME7_LOG = "example/me7/logs/me7/log_typical_20190105_094614.csv"
     const val AFR_LOG = "example/me7/logs/ziet/zeitronix.csv"
 
     /**
@@ -69,7 +68,8 @@ object ClosedOpenLoopW8 {
      * aggregation over the logs, with the profile's filters, error = fr_w x fra_w - 1 (a product, as the
      * ME7 FR me7-raw.txt 158173-158191 applies the two factors; the M38x/M592 Function Datasheet likewise
      * lists a multiplicative lambda adaptation; these logs carry no rka_w), raw = (kg/h + 200) x 8.
-     * Bins were picked so that the fraction of the raw value is 0.05..0.45: truncating and rounding agree.
+     * Rows were picked so that where a correction applies the fraction of the raw value is 0.05..0.45:
+     * truncating and rounding agree.
      *
      * [afterClosed] / [afterOpen] are what the screen recomputes once the app has re-read its own write
      * (the same logs on the new curve); [reopened] is the closed-loop screen on the finally written BIN.
@@ -86,27 +86,83 @@ object ClosedOpenLoopW8 {
         val reopened: String
     )
 
+    /*
+     * Reading the literals: "xxd" is `xxd -s <offset> -l 2 example/motronic/06A906018CG.bin` (low byte first);
+     * kg/h = 0.125 x word - 200; c = the row's mean/mode correction from the logs, after smoothing;
+     * corrected = kg/h x (1 + c); written word = the whole part of (corrected + 200) x 8. Shown text is two
+     * decimals, half even, trailing zeros dropped. Open loop starts from the curve closed loop wrote.
+     */
     val ROWS_CHECKED = listOf(
-        // 0.8203 V, 142 closed-loop samples, no pull. Stock 12.25. CL 13.389053855067381 -> 1707 = 13.375.
-        // (fr + fra - 1, the old sum formula, would store 1706.) OL leaves it: 13.375 shows "13.38" (half even).
-        Row(42, 1698, "13.39", 1707, "14.62", "13.38", 1707, "13.38", "14.62"),
-        // 1.3281 V, 202 samples. Stock 32.875. CL 34.296687912138275 -> 1874 = 34.25 (sum: 1875).
-        Row(68, 1863, "34.3", 1874, "35.73", "34.25", 1874, "34.25", "35.73"),
-        // 1.5820 V, 40 samples. Stock 48.375. CL 47.679348497252896 -> 1981 = 47.625 (sum: 1982).
-        Row(81, 1987, "47.68", 1981, "46.94", "47.62", 1981, "47.62", "46.94"),
-        // 1.8555 V, 16 CL and 18 pull samples. CL 68.92559549614728 -> 2151; OL on that curve
-        // 77.40124580857638 -> 2219 = 77.375. (OL on the stock curve would show 77.96: the chain matters.)
-        Row(95, 2155, "68.93", 2151, "68.43", "77.4", 2219, "86.95", "76.87"),
-        // 1.9531 V, 8 and 8 samples. CL 78.66670617384486 -> 2229; OL 86.1785940701339 -> 2289 = 86.125
-        // (on the stock curve: 85.77).
-        Row(100, 2226, "78.67", 2229, "79.04", "86.18", 2289, "94.4", "86.58"),
-        // 3.6914 V, no closed-loop sample, 20 pull samples. OL 354.89198296734554 -> 4439 = 354.875.
+        // Row 46, 0.8984 V, 0x75B0. xxd `b5 06` = 1717 = 14.625. CL (43 samples) c = 0.1801589696802611:
+        // 17.259824931573817, raw 1738.079 -> 1738 = 17.25 (fr + fra - 1 would store 1737).
+        // Re-read, CL again: 17.25 -> 20.357742226984502. OL has no pull here and keeps 17.25 (half even
+        // "17.25"); started from the stock curve it would show 14.62. Reopened, CL: 20.357742226984502.
+        Row(46, 1717, "17.26", 1738, "20.36", "17.25", 1738, "17.25", "20.36"),
+        // Row 57, 1.1133 V, 0x75C6. xxd `f5 06` = 1781 = 22.625. CL (140 samples) c = 0.16761336812736363:
+        // 26.417252453881606, raw 1811.338 -> 1811 = 26.375 (sum: 1810). Re-read: 30.79580258435922.
+        // OL keeps 26.375 ("26.38"; from stock: 22.62).
+        Row(57, 1781, "26.42", 1811, "30.8", "26.38", 1811, "26.38", "30.8"),
+        // Row 78, 1.5234 V, 0x75F0. xxd `a4 07` = 1956 = 44.5. CL (31 samples) c = 0.16873110772865937:
+        // 52.00853429392534, raw 2016.068 -> 2016 = 52.0 (sum: 2015). Re-read: 60.774017601890286.
+        // OL keeps 52.0 ("52"; from stock: 44.5).
+        Row(78, 1956, "52.01", 2016, "60.77", "52", 2016, "52", "60.77"),
+        // Row 96, 1.875 V, 0x7614. xxd `79 08` = 2169 = 71.125. No CL sample: 71.125 ("71.12"), word kept.
+        // OL (15 pull samples) c = 0.10739328630552314: 78.76334748848033, raw 2230.107 -> 2230 = 78.75.
+        // Re-read, OL again: 87.20722129655995. Reopened, CL: 78.75 as stored.
+        Row(96, 2169, "71.12", 2169, "71.12", "78.76", 2230, "87.21", "78.75"),
+        // Row 100, 1.9531 V, 0x761C. xxd `b2 08` = 2226 = 78.25. OL (8 samples) c = 0.09607114874574108:
+        // 85.76756738935424, raw 2286.141 -> 2286 = 85.75. Re-read: 93.9881010049473. Reopened: 85.75.
+        Row(100, 2226, "78.25", 2226, "78.25", "85.77", 2286, "93.99", "85.75"),
+        // Row 189, 3.6914 V, 0x76CE. xxd `38 11` = 4408 = 351.0. OL (20 samples) c = 0.011088270562237934:
+        // 354.89198296734554, raw 4439.136 -> 4439 = 354.875. Re-read: 358.8099500157742.
+        // Reopened: 354.875, half even "354.88".
         Row(189, 4408, "351", 4408, "351", "354.89", 4439, "358.81", "354.88")
     )
 
-    /** Words each write changes (derivation script): closed loop 73 in rows 37..110, open loop 168 in 86..255. */
-    val CLOSED_CHANGED = Triple(37, 110, 73)
-    val OPEN_CHANGED = Triple(86, 255, 168)
+    /** The words one write leaves in rows [firstRow] onwards; every other row keeps the word it held. */
+    class Write(val firstRow: Int, val words: IntArray)
+
+    // Derivation script (its last two lines), from the logs and the BIN's words: the whole part of
+    // (kg/h x (1 + c) + 200) x 8 per row, c as above. No row's value sits within 1e-6 of a word boundary
+    // without being on it.
+
+    /** Closed loop corrects rows 31..87 of the stock curve. */
+    val CLOSED_WRITE = Write(
+        31, intArrayOf(
+            1657, 1661, 1667, 1671, 1678, 1683, 1688, 1694, 1700, 1706, 1712, 1717, 1722, 1726,
+            1731, 1738, 1745, 1752, 1758, 1766, 1773, 1780, 1786, 1793, 1798, 1803, 1811, 1819,
+            1829, 1840, 1851, 1859, 1868, 1876, 1891, 1898, 1906, 1914, 1924, 1928, 1941, 1957,
+            1972, 1981, 1991, 1999, 2004, 2016, 2015, 2022, 2035, 2048, 2050, 2063, 2066, 2063,
+            2063
+        )
+    )
+
+    /** Open loop, on that curve, corrects from row 86 to the last row, 255 (rows 86..255 listed). */
+    val OPEN_WRITE = Write(
+        86, intArrayOf(
+            2084, 2109, 2134, 2164, 2192, 2200, 2204, 2211, 2213, 2223, 2230, 2238, 2249, 2270,
+            2286, 2300, 2311, 2315, 2319, 2321, 2326, 2332, 2342, 2356, 2371, 2388, 2407, 2425,
+            2445, 2467, 2486, 2503, 2520, 2535, 2551, 2567, 2582, 2597, 2613, 2629, 2647, 2667,
+            2694, 2720, 2745, 2776, 2802, 2825, 2849, 2876, 2897, 2920, 2946, 2973, 2994, 3017,
+            3045, 3066, 3087, 3114, 3140, 3163, 3193, 3219, 3247, 3280, 3305, 3331, 3362, 3392,
+            3420, 3452, 3483, 3512, 3540, 3565, 3593, 3625, 3652, 3677, 3712, 3739, 3762, 3790,
+            3816, 3838, 3866, 3895, 3925, 3958, 3996, 4035, 4068, 4103, 4146, 4181, 4212, 4253,
+            4296, 4330, 4362, 4393, 4410, 4439, 4463, 4488, 4520, 4562, 4591, 4626, 4662, 4698,
+            4734, 4771, 4807, 4844, 4880, 4917, 4953, 4990, 5027, 5064, 5101, 5139, 5177, 5214,
+            5252, 5290, 5328, 5366, 5404, 5443, 5482, 5521, 5560, 5599, 5638, 5677, 5717, 5756,
+            5796, 5837, 5877, 5917, 5957, 5998, 6038, 6079, 6120, 6161, 6202, 6243, 6284, 6326,
+            6367, 6408, 6450, 6492, 6534, 6576, 6618, 6661, 6703, 6745, 6788, 6830, 6874, 6917,
+            6959, 7002
+        )
+    )
+
+    /**
+     * What surrounds the curve (`xxd -s 0x7540 -l 20` and `xxd -s 0x7754 -l 4`): ten zero words before it,
+     * which the previous definition addressed as rows 0..9, and the 8-bit table that follows it.
+     */
+    const val BEFORE_MLHFM = 0x7540
+    const val AFTER_MLHFM = MLHFM + 2 * ROWS
+    val BYTES_AFTER = listOf(0x66, 0x60, 0x5a, 0x53)
 
     fun kgh(word: Int): Double = word * 0.125 - 200.0
 

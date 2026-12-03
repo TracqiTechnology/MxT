@@ -12,10 +12,9 @@ No MxT code is executed. Inputs:
            The bytes agree: ten zero words at 0x7540-0x7553, `40 06` (1600 x 0.125 - 200 = 0 kg/h) at
            0x7554, `4b 1b` (6987 -> 673.375 kg/h) at 0x7752, 8-bit data from 0x7754.
   voltage  M38x: 0.01953125 V per row (me7-internal motronic/Motronic-3.8.x-5.9.x.md, uhfm_w note).
-  logs     public ME7 logs (no Motronic log exists). Closed loop: log_typical_20190120_150427.csv,
-           whose closed-loop samples reach 1.7 V, into the range the pulls cover, so the open-loop step
-           works on cells the closed-loop write changed. Open loop: log_typical_20190105_094614.csv
-           and ziet/zeitronix.csv.
+  logs     public ME7 logs, from another car (no Motronic log exists): log_typical_20190105_094614.csv for
+           both closed and open loop, with ziet/zeitronix.csv for open loop. The numbers exercise the
+           write path and this MLHFM layout; the curve they produce is no calibration for this ECU.
   filters  the Motronic_18T_AGU profile: closed loop TPS > 0, rpm > 0, dMAFv/dt < 50;
            open loop TPS 80, rpm 2000, 75 ME7 points, 150 AFR points, AFR < 16.
   trims    fr_w x fra_w (a product): the M38x/M592 Function Datasheet lists a multiplicative LR
@@ -40,8 +39,7 @@ import sys
 ROOT = sys.argv[1] if len(sys.argv) > 1 else "."
 HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = f"{ROOT}/example/motronic/06A906018CG.bin"
-CL_LOG = f"{ROOT}/example/me7/logs/me7/log_typical_20190120_150427.csv"
-OL_LOG = f"{ROOT}/example/me7/logs/me7/log_typical_20190105_094614.csv"
+LOG = f"{ROOT}/example/me7/logs/me7/log_typical_20190105_094614.csv"
 AFR_LOG = f"{ROOT}/example/me7/logs/ziet/zeitronix.csv"
 ADDRESS, ROWS, FACTOR, OFFSET, VOLTS = 0x7554, 256, 0.125, -200.0, 0.01953125
 
@@ -85,7 +83,7 @@ stock = [kgh(w) for w in stock_words]
 # ---- closed loop on the stock curve ----
 me7.labels, me7.stock = labels, stock
 me7.MIN_TPS, me7.MIN_RPM, me7.MAX_DT = 0.0, 0.0, 50.0
-rows = me7.parse_log(CL_LOG)
+rows = me7.parse_log(LOG)
 cl, cl_counts, cl_corr = me7.pipeline(rows, True)
 cl_sum, _, _ = me7.pipeline(rows, False)
 cl_words = [word(v) for v in cl]
@@ -94,11 +92,11 @@ cl_written = [kgh(w) for w in cl_words]
 cl_again = [max(0.0, cl_written[k] * (1 + cl_corr[k])) for k in range(ROWS)]
 
 # ---- open loop on the closed-loop-written curve ----
-ol, ol_counts, pulls = me7.open_loop_pipeline(OL_LOG, AFR_LOG, labels, cl_written, True)
+ol, ol_counts, pulls = me7.open_loop_pipeline(LOG, AFR_LOG, labels, cl_written, True)
 ol_words = [word(v) for v in ol]
 ol_written = [kgh(w) for w in ol_words]
-ol_on_stock, _, _ = me7.open_loop_pipeline(OL_LOG, AFR_LOG, labels, stock, True)
-ol_again, _, _ = me7.open_loop_pipeline(OL_LOG, AFR_LOG, labels, ol_written, True)
+ol_on_stock, _, _ = me7.open_loop_pipeline(LOG, AFR_LOG, labels, stock, True)
+ol_again, _, _ = me7.open_loop_pipeline(LOG, AFR_LOG, labels, ol_written, True)
 # the reopened session: the closed-loop log loaded once more, on the curve both writes left in the BIN
 cl_reopened = [max(0.0, ol_written[k] * (1 + cl_corr[k])) for k in range(ROWS)]
 
@@ -117,10 +115,10 @@ def report(k):
     print(f"   reopened BIN {ol_written[k]} kg/h, CL screen on it shows '{me7.disp(cl_reopened[k])}'")
 
 
-# The bins the test names: three the closed loop is checked on (low, mid, high of its samples) and three
-# the open loop is checked on (two that the closed-loop write changed first, one above its range).
-CL_BINS = [42, 68, 81]
-OL_BINS = [95, 100, 189]
+# The rows the test names: three that closed loop corrects (low, mid and high of its safe candidates) and
+# three that open loop corrects from the pulls.
+CL_BINS = [46, 57, 78]
+OL_BINS = [96, 100, 189]
 
 changed = [k for k in range(ROWS) if cl_words[k] != stock_words[k]]
 ol_changed = [k for k in range(ROWS) if ol_words[k] != cl_words[k]]
@@ -128,18 +126,25 @@ print(f"{len(rows)} closed-loop log rows, open-loop pulls me7/afr {pulls}")
 print(f"CL changes {len(changed)} words (bins {changed[0]}..{changed[-1]}), "
       f"OL changes {len(ol_changed)} words (bins {ol_changed[0]}..{ol_changed[-1]})")
 for k in CL_BINS:
-    assert cl_counts[k] >= 40 and abs(cl_words[k] - stock_words[k]) >= 3, k
+    assert cl_counts[k] >= 30 and abs(cl_words[k] - stock_words[k]) >= 3, k
     assert safe_word(cl[k]) and safe_display(cl[k]) and safe_display(cl_again[k]), k
+    assert word(cl_sum[k]) != cl_words[k], k  # a sum of the trims would store another word
+    # open loop leaves these rows alone, so what it shows tells which curve it started from
+    assert ol_words[k] == cl_words[k] and me7.disp(ol[k]) != me7.disp(ol_on_stock[k]), k
 for k in OL_BINS:
     assert ol_counts[k] >= 8 and abs(ol_words[k] - cl_words[k]) >= 3, k
     assert safe_word(ol[k]) and safe_display(ol[k]) and safe_display(ol_again[k]), k
-    # the chosen bins are only evidence of the chain if the closed-loop write moved the first two
-    assert k == OL_BINS[-1] or (cl_words[k] != stock_words[k] and safe_word(cl[k])
-                                and me7.disp(ol[k]) != me7.disp(ol_on_stock[k])), k
 for k in CL_BINS + OL_BINS:
     report(k)
-high = [k for k in range(120, ROWS) if ol_counts[k] >= 8 and abs(ol_words[k] - cl_words[k]) >= 3
-        and safe_word(ol[k]) and safe_display(ol[k]) and safe_display(ol_again[k])]
-print("open-loop candidates above bin 120:", high)
 print("zero-airflow rows the corrections must leave at 1600:",
       [k for k in range(ROWS) if stock_words[k] == 1600])
+
+# The whole curve after each write: only these rows differ from the BIN before it. The words are the whole
+# part of the raw value; no changed row's raw value is within 1e-6 of an integer without being one, so no
+# floating-point noise decides a word.
+for name, value, new, old in (("closed loop", cl, cl_words, stock_words), ("open loop", ol, ol_words, cl_words)):
+    rows_changed = [k for k in range(ROWS) if new[k] != old[k]]
+    first, last = rows_changed[0], rows_changed[-1]
+    fractions = [((value[k] - OFFSET) / FACTOR) % 1 for k in rows_changed]
+    assert all(f == 0 or 1e-6 < f < 1 - 1e-6 for f in fractions), name
+    print(f"{name}: rows {first}..{last} after the write: {', '.join(map(str, new[first:last + 1]))}")
