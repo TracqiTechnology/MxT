@@ -80,19 +80,15 @@ class KrkteCalculatorTest {
 
     @Test
     fun `calculateKrkte matches Funktionsrahmen factory KRKATE for EA855 GDI`() {
-        // Funktionsrahmen MED17.1.62 states KRKATE = 0.0367 ms/%
-        // Formula: KRKATE = (rho0Luft * Vhzyl) / (100 * Lst * Normmk * 1.05 * Qstat)
-        // Where Qstat = 679.3 g/min at n-heptane → 944.7 cc/min at gasoline
-        // (injectorSize_cc = Qstat_heptane * 1.05 / gasolineDensity)
+        // 0.0367 ms/% is not a factory value: the MED17.1.62 FR prints it as "Beispieldaten"
+        // (example data) in the AWEA section (FR .txt:1375132). The FR names no factory KRKATE or
+        // Qstat for this software.
+        // 679.3 g/min was worked backwards from 0.0367 with FR Formel 158
+        // (KRKATE = rho0Luft * Vhzyl / (100 * Lst * Normmk * 1.05 * Qstat)); it is not taken from
+        // the FR. 944.7 cc/min = 679.3 * 1.05 / 0.755 is the same figure as an injector size.
         //
-        // Our formula uses cc/min at gasoline + density instead of the 1.05 factor.
-        // They are mathematically equivalent — this test proves it.
-        //
-        // NOTE on circular reasoning: This test matches the FR value because we back-calculated
-        // the cc/min input from the FR's heptane flow using 0.755 g/cc. If Bosch actually used
-        // 0.7135 g/cc internally, the cc/min input would differ and so would the result.
-        // This test validates formula consistency, not the correctness of the density assumption.
-        // See also: `calculateKrkte with 0_7135 density convention` for the alternative.
+        // So this test is circular: it shows that MxT's form (cc/min and fuel density) is Formel 158
+        // with 1.05 * Qstat = cc/min * density. Neither figure is an oracle for a calibration.
         val krkate = KrkteCalculator.calculateKrkte(
             airDensityGramsPerDecimetersCubed = 1.293,     // rho0Luft
             cylinderDisplacementDecimetersCubed = 0.496,   // Vhzyl (2.48L / 5 cyl)
@@ -101,7 +97,7 @@ class KrkteCalculatorTest {
             stoichiometricAirFuelRatio = 14.7               // Lst
         )
 
-        // Funktionsrahmen reference: 0.0367 ms/%
+        // The AWEA example figure 0.0367 ms/% (see above)
         // Allow ±0.5% tolerance for floating point rounding (Normmk = 1/60000 vs 1.6667e-5)
         assertEquals(0.0367, krkate, 0.0002,
             "KRKATE should match Funktionsrahmen factory value of 0.0367 ms/%")
@@ -109,14 +105,14 @@ class KrkteCalculatorTest {
 
     @Test
     fun `calculateKrkte with 0_7135 density convention produces different result`() {
-        // The ME7.5 guide and FR KRKATE section derive the 1.05 valve correction factor
-        // from 0.7135 g/cc (petrol density at 15°C): 0.7135 / 0.6795 ≈ 1.05
-        // If we use 0.7135 instead of 0.755, the same heptane Qstat converts to a
-        // different cc/min value and produces a DIFFERENT KRKATE.
+        // The ME7.5 guide explains the FR's 1.05 ("Ventilkorrektur fuer Benzin") with a petrol
+        // density of 0.7135 g/cc: 0.7135 / 0.6795 (n-heptane) = 1.05.
+        // With 0.7135 instead of 0.755 the same flow converts to a different cc/min value and
+        // gives a different KRKATE.
         //
         // This is the "conservative" approach: errors lean rich rather than lean,
         // which is safer for modified injector setups.
-        val qstatHeptane = 679.3  // g/min at n-heptane (from FR)
+        val qstatHeptane = 679.3  // g/min, worked backwards from the AWEA example 0.0367; not an FR value
         val injCcAt7135 = qstatHeptane * 1.05 / 0.7135  // ≈ 999.5 cc/min
 
         val krkate = KrkteCalculator.calculateKrkte(
