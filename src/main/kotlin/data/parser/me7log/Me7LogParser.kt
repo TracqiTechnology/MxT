@@ -51,6 +51,7 @@ class Me7LogParser {
     private var catalystHeatingIndex = -1
     private var transientCompensationIndex = -1
     private var fuelCutIndex = -1
+    private var relativeRequestedPressureIndex = -1
 
     fun parseLogDirectory(logType: LogType, directory: File, callback: ProgressCallback): Map<Me7LogFileContract.Header, List<Double>> {
         val map = generateMap(logType)
@@ -124,10 +125,19 @@ class Me7LogParser {
                             Me7LogFileContract.Header.CATALYST_HEATING_HEADER.header == trimmed -> catalystHeatingIndex = i
                             Me7LogFileContract.Header.TRANSIENT_COMPENSATION_HEADER.header == trimmed -> transientCompensationIndex = i
                             Me7LogFileContract.Header.FUEL_CUT_ACTIVE_HEADER.header == trimmed -> fuelCutIndex = i
+                            Me7LogFileContract.Header.RELATIVE_REQUESTED_PRESSURE_HEADER.header == trimmed -> relativeRequestedPressureIndex = i
                         }
 
                         headersFound = headersFound(logType)
-                        if (headersFound) break
+                        if (headersFound) {
+                            // plsolr_w is optional: it may sit to the right of the last required column.
+                            if (relativeRequestedPressureIndex == -1) {
+                                relativeRequestedPressureIndex = (0 until record.size()).firstOrNull {
+                                    record.get(it).trim() == Me7LogFileContract.Header.RELATIVE_REQUESTED_PRESSURE_HEADER.header
+                                } ?: -1
+                            }
+                            break
+                        }
                     }
 
                     if (headersFound) break
@@ -278,7 +288,13 @@ class Me7LogParser {
                                         try { record.get(mafVoltageIndex).toDouble() } catch (_: NumberFormatException) { null }
                                     } else null
 
+                                    val relativeRequest = if (relativeRequestedPressureIndex != -1) {
+                                        record.get(relativeRequestedPressureIndex).toDoubleOrNull()
+                                    } else null
+
                                     // Add all at once after successful parsing
+                                    // NaN where the file has no plsolr_w keeps the rows of a directory aligned.
+                                    map[Me7LogFileContract.Header.RELATIVE_REQUESTED_PRESSURE_HEADER]!!.add(relativeRequest ?: Double.NaN)
                                     map[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]!!.add(time)
                                     map[Me7LogFileContract.Header.RPM_COLUMN_HEADER]!!.add(rpm)
                                     map[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER]!!.add(throttle)
@@ -366,6 +382,7 @@ class Me7LogParser {
         catalystHeatingIndex = -1
         transientCompensationIndex = -1
         fuelCutIndex = -1
+        relativeRequestedPressureIndex = -1
     }
 
     private fun kfvpdksdColumns() = listOf(
@@ -457,6 +474,7 @@ class Me7LogParser {
                 map[Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER] = mutableListOf()
             }
             LogType.OPTIMIZER -> {
+                map[Me7LogFileContract.Header.RELATIVE_REQUESTED_PRESSURE_HEADER] = mutableListOf()
                 map[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER] = mutableListOf()
                 map[Me7LogFileContract.Header.RPM_COLUMN_HEADER] = mutableListOf()
                 map[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER] = mutableListOf()

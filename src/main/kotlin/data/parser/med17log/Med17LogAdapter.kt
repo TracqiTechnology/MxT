@@ -18,7 +18,8 @@ import data.contract.Med17LogFileContract
  * rlsol_w            → rlsol_w            Identical
  * wdkba              → wdkba              Identical
  * tvldste_w/ldtvm_w  → ldtvm              WGDC (final output vs PID output)
- * psrg_w             → pvdks_w            Actual manifold absolute pressure
+ * psrg_w             → pvdks_w            Actual boost (the OPTIMIZER parser fills this
+ *                                         slot with pvdg1_w when the log has it)
  * pvds_w             → pssol_w            Requested pressure target
  * pu_w               → pus_w              Barometric pressure
  * gangi              → gangi              Identical
@@ -59,6 +60,7 @@ object Med17LogAdapter {
         // Enhanced signals for optimizer diagnostics (H1: KFLDHBN, H2: IAT)
         mapSignal(med17Values, Med17LogFileContract.Header.INTAKE_TEMPERATURE_HEADER, result, Me7LogFileContract.Header.INTAKE_TEMPERATURE_HEADER)
         mapSignal(med17Values, Med17LogFileContract.Header.REQUESTED_PRESSURE_MAX_HEADER, result, Me7LogFileContract.Header.REQUESTED_PRESSURE_MAX_HEADER)
+        mapSignal(med17Values, Med17LogFileContract.Header.RELATIVE_REQUESTED_PRESSURE_HEADER, result, Me7LogFileContract.Header.RELATIVE_REQUESTED_PRESSURE_HEADER)
 
         return result
     }

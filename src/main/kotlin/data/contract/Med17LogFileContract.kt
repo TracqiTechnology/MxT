@@ -27,6 +27,8 @@ object Med17LogFileContract {
     const val WASTEGATE_DUTY_CYCLE_LABEL = "tvldste_w"
     const val BAROMETRIC_PRESSURE_LABEL = "pu_w"
     const val ABSOLUTE_BOOST_PRESSURE_ACTUAL_LABEL = "psrg_w"
+    // Measured pressure before the throttle (hPa): what the setpoint pvds_w is compared with.
+    const val PRE_THROTTLE_PRESSURE_LABEL = "pvdg1_w"
     const val SELECTED_GEAR_LABEL = "gangi"
     const val WIDE_BAND_O2_LABEL = "lamsoni_w"
     const val REQUESTED_PRESSURE_LABEL = "pvds_w"
@@ -51,6 +53,8 @@ object Med17LogFileContract {
     const val PFI_SPLIT_FACTOR_LABEL = "InjSys_facPrtnPfiTar"
     const val PFI_SPLIT_FACTOR_UNLIM_LABEL = "InjSys_facPrtnPfiSpUnlimModNew"
     const val REQUESTED_PRESSURE_MAX_LABEL = "pvdxs_w"
+    // Relative boost setpoint (hPa): the x axis quantity of KFLDIMX.
+    const val RELATIVE_REQUESTED_PRESSURE_LABEL = "plsolr_w"
     const val INTAKE_TEMPERATURE_LABEL = "tans"
     const val STFT_BANK1_LABEL = "fr_w_b1"
     const val STFT_BANK2_LABEL = "fr_w_b2"
@@ -94,6 +98,7 @@ object Med17LogFileContract {
         WASTEGATE_DUTY_CYCLE_HEADER(WASTEGATE_DUTY_CYCLE_LABEL, "Wastegate Duty Cycle"),
         BAROMETRIC_PRESSURE_HEADER(BAROMETRIC_PRESSURE_LABEL, "Barometric Pressure"),
         ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER(ABSOLUTE_BOOST_PRESSURE_ACTUAL_LABEL, "Absolute Pressure"),
+        PRE_THROTTLE_PRESSURE_HEADER(PRE_THROTTLE_PRESSURE_LABEL, "Pre-Throttle Pressure"),
         SELECTED_GEAR_HEADER(SELECTED_GEAR_LABEL, "Selected Gear"),
         WIDE_BAND_O2_HEADER(WIDE_BAND_O2_LABEL, "Wide Band O2"),
         REQUESTED_PRESSURE_HEADER(REQUESTED_PRESSURE_LABEL, "Requested Pressure"),
@@ -118,6 +123,7 @@ object Med17LogFileContract {
         PFI_SPLIT_FACTOR_HEADER(PFI_SPLIT_FACTOR_LABEL, "PFI Split Factor"),
         PFI_SPLIT_FACTOR_UNLIM_HEADER(PFI_SPLIT_FACTOR_UNLIM_LABEL, "PFI Split Factor (Unlimited)"),
         REQUESTED_PRESSURE_MAX_HEADER(REQUESTED_PRESSURE_MAX_LABEL, "Max Requested Pressure"),
+        RELATIVE_REQUESTED_PRESSURE_HEADER(RELATIVE_REQUESTED_PRESSURE_LABEL, "Relative Requested Pressure"),
         INTAKE_TEMPERATURE_HEADER(INTAKE_TEMPERATURE_LABEL, "Charge Air Temperature"),
         STFT_BANK1_HEADER(STFT_BANK1_LABEL, "Short Term Fuel Trim Bank 1"),
         STFT_BANK2_HEADER(STFT_BANK2_LABEL, "Short Term Fuel Trim Bank 2"),

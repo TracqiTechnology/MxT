@@ -25,19 +25,16 @@ import kotlin.test.assertTrue
  * byte-identical. Real wiring on ME7 551M, a real committed ME7 log loaded
  * through the screen's preloadedLogDir seam, production buttons found by text.
  *
- * Refusals (hand-derived from 8D0907551M-20190711.xdf):
- *  - KFLDIMX z is 16-bit unsigned, 0.005 * X, so at most 65535 * 0.005 =
- *    327.675 %. With the "KFLDIMX Overhead (%)" setting at 2000 the suggestion
- *    is 21 x KFLDRL, far above it.
- *  - KFLDRL and KFPBRK: the temp BIN is cut to 4096 bytes after the analysis,
- *    so both tables lie outside the file.
+ * Refusals: the temp BIN is cut to 4096 bytes after the analysis, so KFLDIMX
+ * (z 0x1D65C) and KFPBRK lie outside the file. KFLDRL has no button: its x axis
+ * is the controller duty (x units "%" in 8D0907551M-20190711.xdf), which WOT
+ * logs cannot calibrate (ME7 FR, me7-raw.txt :144430-144442).
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
 class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
 
     private lateinit var logDir: File
-    private var savedOverhead = 0.0
     private var savedTolerance = 0.0
 
     @BeforeTest
@@ -46,7 +43,6 @@ class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
         assertTrue(log.isFile, "ME7 log fixture missing: ${log.absolutePath}")
         logDir = kotlin.io.path.createTempDirectory("mxt-optimizer-logs").toFile()
         log.copyTo(File(logDir, log.name))
-        savedOverhead = OptimizerPreferences.kfldimxOverheadPercent
         savedTolerance = OptimizerPreferences.mapToleranceMbar
         // This log has too few samples within the default 30 mbar of requested
         // boost for a KFPBRK suggestion (and its write button) to exist.
@@ -55,23 +51,20 @@ class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
 
     @AfterTest
     fun restore() {
-        OptimizerPreferences.kfldimxOverheadPercent = savedOverhead
         OptimizerPreferences.mapToleranceMbar = savedTolerance
         if (::logDir.isInitialized) logDir.deleteRecursively()
     }
 
     @Test
-    fun refusedKfldimxWriteShowsTheWritersReason() {
-        OptimizerPreferences.kfldimxOverheadPercent = 2000.0
-        val before = sha256(tempBinFile)
-        onOptimizerTab("Boost Control") {
-            clickAndExpectReason("Write KFLDIMX", "Refusing to write 'KFLDIMX'", "outside 16-bit unsigned range", "327.675")
-        }
-        assertEquals(before, sha256(tempBinFile), "a refused write must leave the BIN byte-identical")
-    }
+    fun refusedKfldimxWriteShowsTheWritersReason() = assertTruncatedBinReason("Boost Control", "KFLDIMX")
 
     @Test
-    fun refusedKfldrlWriteShowsTheWritersReason() = assertTruncatedBinReason("Boost Control", "KFLDRL")
+    fun noKfldrlWriteIsOfferedForADutyAxis() = onOptimizerTab("Boost Control") {
+        onAllNodes(hasText("Write KFLDRL") and hasClickAction()).fetchSemanticsNodes()
+            .let { assertTrue(it.isEmpty(), "a KFLDRL write is offered although KFLDRL's x axis is the controller duty") }
+        onNode(hasText("No KFLDRL suggestion: its x axis is the controller duty ldtvr_w (%)", substring = true))
+            .assertExists()
+    }
 
     @Test
     fun refusedKfpbrkWriteShowsTheWritersReason() = assertTruncatedBinReason("VE Model", "KFPBRK")

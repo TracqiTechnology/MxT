@@ -104,13 +104,13 @@ class Med17LogParserTest {
         val result = parser.parseLogFile(Med17LogParser.LogType.OPTIMIZER, logFile("2025-01-21_16.24.32_log(1).csv"))
 
         // First parsed row from Python analysis:
-        // rpm=2826.5, rl=62.95, rlsol=39.33, wdkba=7.5, tvldste=0.0, psrg=868.67, pvds=962.03, pu=1013.36
+        // rpm=2826.5, rl=62.95, rlsol=39.33, wdkba=7.5, tvldste=0.0, pvdg1=1046.88 (psrg=868.67), pvds=962.03, pu=1013.36
         assertEquals(2826.5, result[H.RPM_COLUMN_HEADER]!![0], 0.1, "RPM")
         assertEquals(62.95, result[H.ENGINE_LOAD_HEADER]!![0], 0.1, "Engine load (rl_w)")
         assertEquals(39.33, result[H.REQUESTED_LOAD_HEADER]!![0], 0.1, "Requested load (rlsol_w)")
         assertEquals(7.5, result[H.THROTTLE_PLATE_ANGLE_HEADER]!![0], 0.1, "Throttle angle")
         assertEquals(0.0, result[H.WASTEGATE_DUTY_CYCLE_HEADER]!![0], 0.1, "WGDC (tvldste_w)")
-        assertEquals(868.67, result[H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER]!![0], 0.1, "Actual boost (psrg_w)")
+        assertEquals(1046.88, result[H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER]!![0], 0.1, "Actual boost (pvdg1_w)")
         assertEquals(962.03, result[H.REQUESTED_PRESSURE_HEADER]!![0], 0.1, "Requested pressure (pvds_w)")
         assertEquals(1013.36, result[H.BAROMETRIC_PRESSURE_HEADER]!![0], 0.1, "Baro pressure (pu_w)")
     }
@@ -119,12 +119,12 @@ class Med17LogParserTest {
     fun `2023-21h08 log first optimizer row has expected signal values`() {
         val result = parser.parseLogFile(Med17LogParser.LogType.OPTIMIZER, logFile("2023-05-19_21.08.33_log.csv"))
 
-        // First parseable row: rpm=801.0, rl=18.35, rlsol=18.8, wdkba=1.6, wgdc=99.999, psrg=374.84, pvds=956.56, pu=1006.95
+        // First parseable row: rpm=801.0, rl=18.35, rlsol=18.8, wdkba=1.6, wgdc=99.999, pvdg1=1006.80 (psrg=374.84, behind the closed throttle), pvds=956.56, pu=1006.95
         assertEquals(801.0, result[H.RPM_COLUMN_HEADER]!![0], 0.5, "RPM")
         assertEquals(18.35, result[H.ENGINE_LOAD_HEADER]!![0], 0.1, "Engine load")
         assertEquals(18.8, result[H.REQUESTED_LOAD_HEADER]!![0], 0.1, "Requested load")
         assertEquals(1.6, result[H.THROTTLE_PLATE_ANGLE_HEADER]!![0], 0.1, "Throttle")
-        assertEquals(374.84, result[H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER]!![0], 0.5, "Actual boost")
+        assertEquals(1006.80, result[H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER]!![0], 0.5, "Actual boost (pvdg1_w)")
         assertEquals(956.56, result[H.REQUESTED_PRESSURE_HEADER]!![0], 0.5, "Requested pressure")
         assertEquals(1006.95, result[H.BAROMETRIC_PRESSURE_HEADER]!![0], 0.5, "Baro")
     }
@@ -229,6 +229,27 @@ class Med17LogParserTest {
         assertEquals(1013.36, result[H.BAROMETRIC_PRESSURE_HEADER]!![0], 0.1, "Baro")
         assertEquals(0.0, result[H.WASTEGATE_DUTY_CYCLE_HEADER]!![0], 0.1, "WGDC")
         assertEquals(868.67, result[H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER]!![0], 0.1, "Boost")
+    }
+
+    @Test
+    fun `an OPTIMIZER log with pvdg1_w and no psrg_w parses, with pvdg1_w as the actual boost`() {
+        // 2023-05-19_21.31.12 line 417, logged without the manifold pressure.
+        val file = File.createTempFile("mxt-pvdg1-", ".csv")
+        try {
+            file.writeText(
+                """
+                DS1 firmware:test,MED17_1_62
+                Time(s),Eng spd(nmot_w) (1/min),Throttle(wdkba) (%),WGDC(tvldste_w) (%),Baro(pu_w) (hPa),Pres pre throt(pvdg1_w)(hPa),Tgt pres(pvds_w) (hPa),Tgt load(rlsol_w) (%),Load rel(rl_w) (%)
+                1003.944,4649.5,98.8,56.279,1007.30,2623.91,2666.17,230.86,229.22
+                """.trimIndent()
+            )
+
+            val result = parser.parseLogFile(Med17LogParser.LogType.OPTIMIZER, file)
+
+            assertEquals(listOf(2623.91), result[H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER]!!.toList())
+        } finally {
+            file.delete()
+        }
     }
 
     // ── parseLogDirectory ───────────────────────────────────────────
