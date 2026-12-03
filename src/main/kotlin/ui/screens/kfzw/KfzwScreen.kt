@@ -551,6 +551,26 @@ private fun SwitchMapWriteSection(
     }
 }
 
+/**
+ * The notice under KFZW's axes: how many cells of [output] lie past the axes of [source], the map it is
+ * calculated from, and how each direction was filled. Null when none do.
+ */
+private fun kfzwPastAxisNotice(source: Map3d, output: Map3d): String? {
+    fun past(value: Double, axis: Array<Double>) = value < axis.first() || value > axis.last()
+    val columns = output.xAxis.size
+    val rows = output.yAxis.size
+    val pastColumns = output.xAxis.count { past(it, source.xAxis) }
+    val pastRows = output.yAxis.count { past(it, source.yAxis) }
+    val cells = rows * columns - (rows - pastRows) * (columns - pastColumns)
+    if (cells == 0) return null
+    return buildString {
+        append("$cells of ${rows * columns} cells are past the original axis range.")
+        // Kfzw.generateKfzw along load, AxisRescaler's edge clamp along rpm.
+        if (pastColumns > 0) append(" Past the load axis: extrapolated linearly, floored at −13.5°.")
+        if (pastRows > 0) append(" Past the RPM axis: edge values held constant.")
+    }
+}
+
 // ============================================================================
 // Single-Map Mode (ME7 + MED17 non-scalar)
 // ============================================================================
@@ -772,8 +792,9 @@ private fun KfzwSingleMapScreen(
                 onXAxisChanged = { newData -> editedXAxis = newData },
                 editedYAxis = editedYAxis,
                 onYAxisChanged = { newData -> editedYAxis = newData },
-                extrapolatedCount = rescaleResult?.extrapolatedCount ?: 0,
-                totalCells = rescaleResult?.totalCells ?: 0,
+                pastAxisNotice = editedInputMap?.let { source ->
+                    outputKfzw?.let { output -> kfzwPastAxisNotice(source, output) }
+                },
                 syncYAxis = kfmiopSyncYAxis,
                 onApplySyncYAxis = { syncAxis -> editedYAxis = arrayOf(syncAxis) },
                 syncXAxis = kfmiopSyncXAxis,
@@ -982,8 +1003,7 @@ private fun ConfigurationCard(
     onXAxisChanged: (Array<Array<Double>>) -> Unit,
     editedYAxis: Array<Array<Double>> = arrayOf(emptyArray()),
     onYAxisChanged: (Array<Array<Double>>) -> Unit = {},
-    extrapolatedCount: Int = 0,
-    totalCells: Int = 0,
+    pastAxisNotice: String? = null,
     syncYAxis: Array<Double>? = null,
     onApplySyncYAxis: (Array<Double>) -> Unit = {},
     syncXAxis: Array<Double>? = null,
@@ -1074,7 +1094,7 @@ private fun ConfigurationCard(
             }
 
             // Extrapolation warning
-            if (extrapolatedCount > 0) {
+            if (pastAxisNotice != null) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Surface(
                     color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -1093,7 +1113,7 @@ private fun ConfigurationCard(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "$extrapolatedCount of $totalCells cells were extrapolated beyond the original axis range — edge values were held constant",
+                            text = pastAxisNotice,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onTertiaryContainer
                         )

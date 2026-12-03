@@ -1,7 +1,12 @@
 package ui.screens.kfmirl
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.LocalScrollbarStyle
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Warning
@@ -9,7 +14,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
@@ -267,118 +274,124 @@ fun KfmirlScreen() {
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Bug #13: a calculated KFMIOP survives MxT's own writes; a value dropped
-        // for another reason (external modification, different KFMIOP map) shows
-        // that reason instead of silently disappearing.
-        if (!kfmiopIsScalar && calculatedKfmiopResult != WorkspaceResult.Empty) {
-            val calculatedResult = calculatedKfmiopResult
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        when (calculatedResult) {
-                            is WorkspaceResult.Dropped ->
-                                "The calculated $kfmiopLabel result was discarded: ${calculatedResult.reason}."
-                            else ->
-                                workspaceStatus
-                                    ?: "A calculated $kfmiopLabel result is available from the $kfmiopLabel tab."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("kfmirl-workspace-status")
-                    )
-                    if (calculatedResult is WorkspaceResult.Available) {
-                        TextButton(
-                            modifier = Modifier.testTag("kfmirl-use-kfmiop"),
-                            onClick = {
-                                val calculated = calculatedResult.value
-                                editedInputMap = Map3d(calculated)
-                                editedXAxis = arrayOf(calculated.xAxis.copyOf())
-                                workspaceStatus = "Using calculated $kfmiopLabel output"
-                            }
+        SettingsAndComparison(
+            modifier = Modifier.weight(1f),
+            settings = {
+                // Bug #13: a calculated KFMIOP survives MxT's own writes; a value dropped
+                // for another reason (external modification, different KFMIOP map) shows
+                // that reason instead of silently disappearing.
+                if (!kfmiopIsScalar && calculatedKfmiopResult != WorkspaceResult.Empty) {
+                    val calculatedResult = calculatedKfmiopResult
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Use in $kfmirlLabel")
+                            Text(
+                                when (calculatedResult) {
+                                    is WorkspaceResult.Dropped ->
+                                        "The calculated $kfmiopLabel result was discarded: ${calculatedResult.reason}."
+                                    else ->
+                                        workspaceStatus
+                                            ?: "A calculated $kfmiopLabel result is available from the $kfmiopLabel tab."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("kfmirl-workspace-status")
+                            )
+                            if (calculatedResult is WorkspaceResult.Available) {
+                                TextButton(
+                                    modifier = Modifier.testTag("kfmirl-use-kfmiop"),
+                                    onClick = {
+                                        val calculated = calculatedResult.value
+                                        editedInputMap = Map3d(calculated)
+                                        editedXAxis = arrayOf(calculated.xAxis.copyOf())
+                                        workspaceStatus = "Using calculated $kfmiopLabel output"
+                                    }
+                                ) {
+                                    Text("Use in $kfmirlLabel")
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
 
-        // DS1 note for MED17 users
-        if (EcuPlatformPreference.platform == EcuPlatform.MED17) {
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                tonalElevation = 1.dp,
-                color = MaterialTheme.colorScheme.tertiaryContainer,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    if (kfmiopIsScalar)
-                        "ℹ DS1 Note: $kfmiopLabel is a scalar on this ECU. " +
-                            "$kfmirlLabel will be rescaled to the target max load using its own axis."
-                    else
-                        "ℹ DS1 Note: DS1 reduces $kfmiopLabel/$kfmirlLabel to scalar values and bypasses " +
-                            "the native torque model. $kfmirlLabel here works as a simple inverse calculator " +
-                            "to convert between load and torque values.",
-                    modifier = Modifier.padding(12.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                // DS1 note for MED17 users
+                if (EcuPlatformPreference.platform == EcuPlatform.MED17) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        tonalElevation = 1.dp,
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            if (kfmiopIsScalar)
+                                "ℹ DS1 Note: $kfmiopLabel is a scalar on this ECU. " +
+                                    "$kfmirlLabel will be rescaled to the target max load using its own axis."
+                            else
+                                "ℹ DS1 Note: DS1 reduces $kfmiopLabel/$kfmirlLabel to scalar values and bypasses " +
+                                    "the native torque model. $kfmirlLabel here works as a simple inverse calculator " +
+                                    "to convert between load and torque values.",
+                            modifier = Modifier.padding(12.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                    }
+                }
+
+                if (kfmiopIsScalar) {
+                    // DS1 scalar mode: show target max load input
+                    ScalarRescaleConfigCard(
+                        kfmiopLabel = kfmiopLabel,
+                        kfmirlLabel = kfmirlLabel,
+                        currentMaxLoad = kfmiopScalarValue,
+                        targetMaxLoad = targetMaxLoad,
+                        onTargetMaxLoadChange = { targetMaxLoad = it }
+                    )
+                } else {
+                    // ME7 mode: full KFMIOP axis editor
+                    ConfigurationCard(
+                        kfmiopLabel = kfmiopLabel,
+                        kfmirlLabel = kfmirlLabel,
+                        kfmiopMapName = kfmiopPair?.first?.tableName,
+                        kfmirlMapName = kfmirlPair?.first?.tableName,
+                        onSelectKfmiop = { showKfmiopPicker = true },
+                        onSelectKfmirl = { showKfmirlPicker = true },
+                        editedXAxis = editedXAxis,
+                        onXAxisChanged = { newData ->
+                            editedXAxis = newData
+                            editedInputMap?.let { currentMap ->
+                                editedInputMap = Map3d(newData[0], currentMap.yAxis, currentMap.zAxis)
+                            }
+                        },
+                        editedYAxis = editedYAxis,
+                        onYAxisChanged = { editedYAxis = it },
+                        extrapolatedCount = yAxisRescaleResult?.extrapolatedCount ?: 0,
+                        totalCells = yAxisRescaleResult?.totalCells ?: 0,
+                        syncYAxis = kfmiopSyncYAxis,
+                        onApplySyncYAxis = { syncAxis -> editedYAxis = arrayOf(syncAxis) }
+                    )
+                }
+            },
+            comparison = {
+                ComparisonArea(
+                    kfmiopLabel = kfmiopLabel,
+                    kfmirlLabel = kfmirlLabel,
+                    modifier = Modifier.fillMaxSize(),
+                    selectedTab = selectedTab,
+                    onTabSelected = { selectedTab = it },
+                    editedInputMap = editedInputMap,
+                    onInputMapChanged = { editedInputMap = it },
+                    originalKfmirl = kfmirlPair?.second,
+                    outputKfmirl = finalOutputKfmirl
                 )
             }
-        }
-
-        if (kfmiopIsScalar) {
-            // DS1 scalar mode: show target max load input
-            ScalarRescaleConfigCard(
-                kfmiopLabel = kfmiopLabel,
-                kfmirlLabel = kfmirlLabel,
-                currentMaxLoad = kfmiopScalarValue,
-                targetMaxLoad = targetMaxLoad,
-                onTargetMaxLoadChange = { targetMaxLoad = it }
-            )
-        } else {
-            // ME7 mode: full KFMIOP axis editor
-            ConfigurationCard(
-                kfmiopLabel = kfmiopLabel,
-                kfmirlLabel = kfmirlLabel,
-                kfmiopMapName = kfmiopPair?.first?.tableName,
-                kfmirlMapName = kfmirlPair?.first?.tableName,
-                onSelectKfmiop = { showKfmiopPicker = true },
-                onSelectKfmirl = { showKfmirlPicker = true },
-                editedXAxis = editedXAxis,
-                onXAxisChanged = { newData ->
-                    editedXAxis = newData
-                    editedInputMap?.let { currentMap ->
-                        editedInputMap = Map3d(newData[0], currentMap.yAxis, currentMap.zAxis)
-                    }
-                },
-                editedYAxis = editedYAxis,
-                onYAxisChanged = { editedYAxis = it },
-                extrapolatedCount = yAxisRescaleResult?.extrapolatedCount ?: 0,
-                totalCells = yAxisRescaleResult?.totalCells ?: 0,
-                syncYAxis = kfmiopSyncYAxis,
-                onApplySyncYAxis = { syncAxis -> editedYAxis = arrayOf(syncAxis) }
-            )
-        }
-
-        ComparisonArea(
-            kfmiopLabel = kfmiopLabel,
-            kfmirlLabel = kfmirlLabel,
-            modifier = Modifier.weight(1f),
-            selectedTab = selectedTab,
-            onTabSelected = { selectedTab = it },
-            editedInputMap = editedInputMap,
-            onInputMapChanged = { editedInputMap = it },
-            originalKfmirl = kfmirlPair?.second,
-            outputKfmirl = finalOutputKfmirl
         )
 
         WriteToBinarySection(
@@ -395,6 +408,53 @@ fun KfmirlScreen() {
             refused = torqueAxisRefusal != null,
             onWriteClick = { showWriteConfirmation = true }
         )
+    }
+}
+
+/** The least height the comparison area keeps: its tabs and a 16-row table. */
+private val COMPARISON_MIN_HEIGHT = 480.dp
+
+/**
+ * The calculator's settings above its comparison area. In a tall window the comparison takes the height
+ * the settings leave; where they leave less than [COMPARISON_MIN_HEIGHT], the two scroll together, so
+ * the Write section below keeps its full height and stays on screen.
+ */
+@Composable
+private fun SettingsAndComparison(
+    modifier: Modifier,
+    settings: @Composable ColumnScope.() -> Unit,
+    comparison: @Composable () -> Unit
+) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val viewport = constraints.maxHeight
+        val scroll = rememberScrollState()
+        Layout(
+            contents = listOf(
+                { Column(verticalArrangement = Arrangement.spacedBy(12.dp), content = settings) },
+                comparison
+            ),
+            modifier = Modifier.fillMaxWidth().verticalScroll(scroll)
+        ) { (settingsContent, comparisonContent), constraints ->
+            val top = settingsContent.single().measure(constraints.copy(minHeight = 0))
+            val gap = 12.dp.roundToPx()
+            val height = maxOf(COMPARISON_MIN_HEIGHT.roundToPx(), viewport - top.height - gap)
+            val bottom = comparisonContent.single().measure(Constraints.fixed(constraints.maxWidth, height))
+            layout(constraints.maxWidth, top.height + gap + height) {
+                top.place(0, 0)
+                bottom.place(0, top.height + gap)
+            }
+        }
+        if (scroll.maxValue > 0 && scroll.maxValue < Int.MAX_VALUE) {
+            // In the screen's right padding, beside the content rather than over it.
+            VerticalScrollbar(
+                adapter = rememberScrollbarAdapter(scroll),
+                modifier = Modifier.align(Alignment.CenterEnd).offset(x = 12.dp).fillMaxHeight(),
+                style = LocalScrollbarStyle.current.copy(
+                    unhoverColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    hoverColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            )
+        }
     }
 }
 
