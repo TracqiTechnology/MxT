@@ -4,8 +4,6 @@ import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import domain.math.map.Map3d
-import org.junit.jupiter.api.condition.EnabledOnOs
-import org.junit.jupiter.api.condition.OS
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -14,9 +12,7 @@ import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -26,7 +22,8 @@ import kotlin.test.assertTrue
  * and on Windows a plain [FileInputStream] (the handle type that re-read, an
  * antivirus scanner or a hex editor holds) refuses the rename that replaces the
  * file. The holder below is exactly such a stream. On Linux and macOS a rename
- * over an open file succeeds, so only Windows can show the failure.
+ * over an open file succeeds, so only Windows can show the failure. The give-up
+ * and no-retry rules are in [BinWriterReplaceRetryTest].
  *
  * Fixture: public ME7 551M XDF + stock BIN, table KFMIRL. Hand derivation from
  * the XDF z axis: mmedaddress=0x14BEE, 16 rows x 12 cols, 16-bit,
@@ -92,24 +89,6 @@ class BinWriterConcurrentReaderTest {
             "only cell (0,0) may change, changed offsets: ${changed.take(8)}"
         )
         assertEquals(emptyList(), stagedLeftovers(), "no staged image may be left behind")
-    }
-
-    @Test
-    @EnabledOnOs(
-        OS.WINDOWS,
-        disabledReason = "only Windows refuses to rename over a file that is open; POSIX replaces it"
-    )
-    fun `write that never gets the BIN reports it as in use and leaves it unchanged`() {
-        val before = bin.readBytes()
-        FileInputStream(bin).use { holder ->
-            holder.read()
-            val failure = assertFailsWith<java.io.IOException> { BinWriter.write(bin, kfmirl, zOnly) }
-            val message = failure.message.orEmpty()
-            assertTrue("tune.bin" in message, "the error must name the BIN: $message")
-            assertTrue("in use" in message, "the error must say the BIN is in use: $message")
-        }
-        assertContentEquals(before, bin.readBytes(), "a refused write must leave the BIN byte-identical")
-        assertEquals(emptyList(), stagedLeftovers(), "the staged image must be deleted")
     }
 
     private companion object {

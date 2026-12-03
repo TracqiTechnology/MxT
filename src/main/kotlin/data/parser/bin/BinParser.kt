@@ -20,6 +20,7 @@ import kotlinx.coroutines.sync.withLock
 import java.io.*
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.file.Files
 import javax.script.*
 
 object BinParser {
@@ -53,7 +54,7 @@ object BinParser {
                 binaryFile = file
                 val merged = mergeDefinitions(xdfDefs, csvDefs, kpDefs, a2lDefs)
                 if (file.exists() && file.isFile) {
-                    try { parseMutex.withLock { parse(FileInputStream(file), merged) } }
+                    try { parseMutex.withLock { parse(readImage(file), merged) } }
                     catch (e: IOException) { e.printStackTrace() }
                 }
             }
@@ -67,12 +68,18 @@ object BinParser {
                         KpHintParser.definitions.value,
                         A2lCalibrationParser.tableDefinitions.value
                     )
-                    try { parseMutex.withLock { parse(FileInputStream(binaryFile), merged) } }
+                    try { parseMutex.withLock { parse(readImage(binaryFile), merged) } }
                     catch (e: IOException) { e.printStackTrace() }
                 }
             }
         }
     }
+
+    /**
+     * The whole BIN, read in one go so the file is not held open for the seconds a
+     * parse takes: on Windows an open handle blocks the writer's rename (#146).
+     */
+    private fun readImage(file: File): InputStream = ByteArrayInputStream(Files.readAllBytes(file.toPath()))
 
     /**
      * Merge table definitions from all sources.
