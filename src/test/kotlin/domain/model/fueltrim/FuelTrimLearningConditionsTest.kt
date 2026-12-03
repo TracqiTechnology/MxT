@@ -76,6 +76,17 @@ class FuelTrimLearningConditionsTest {
         assertEquals(4, result.removedBy("Warm engine"))
     }
 
+    @Test
+    fun `the summary names the warm engine among what was filtered`() {
+        val result = analyze(
+            listOf(Row(0.0, 20.0, 1.21, tmot = 58.5), Row(0.1, 20.0, 1.21), Row(0.2, 20.0, 1.21)),
+            loadBins = doubleArrayOf(20.0)
+        )
+
+        val summary = result.warnings.first()
+        assertEquals(true, "3 filtered: warm engine/" in summary, summary)
+    }
+
     // LAMGAMN 0.98 < lambda setpoint < LAMGAMX 1.02 (l.1124045, start values l.1124436-1124452).
     @Test
     fun `with default settings only a lambda setpoint between 0_98 and 1_02 is learned`() {

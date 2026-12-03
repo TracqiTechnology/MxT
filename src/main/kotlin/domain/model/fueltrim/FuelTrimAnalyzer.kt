@@ -682,7 +682,7 @@ object FuelTrimAnalyzer {
         // Summary warning at position 0
         warnings.add(0,
             (
-                "Processed %,d samples (%,d filtered: contamination/closed-loop/lambda/missing trim, %,d transient) | " +
+                "Processed %,d samples (%,d filtered: warm engine/contamination/closed-loop/lambda/missing trim, %,d transient) | " +
                     "%d bins with data, %d rejected | threshold ±%.1f%%, min n=%d, outlier tol ±%.1f%%"
                 ).format(
                     sampleCount,
