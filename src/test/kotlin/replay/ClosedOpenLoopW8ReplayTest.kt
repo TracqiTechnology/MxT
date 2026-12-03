@@ -166,12 +166,14 @@ class ClosedOpenLoopW8ReplayTest {
     @Test
     fun `Motronic Correction tab writes the same curves and keeps its status through the re-read`() {
         ClosedOpenLoopW8.onPlatform(EcuPlatform.MOTRONIC) {
+            val xdf = File(ClosedOpenLoopW8.MOTRONIC_XDF)
             val closedLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG)
             val openLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG)
             val afrLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.AFR_LOG)
-            motronic(File(ClosedOpenLoopW8.MOTRONIC_XDF), File(ClosedOpenLoopW8.MOTRONIC_BIN)) { s ->
+            motronic(xdf, File(ClosedOpenLoopW8.MOTRONIC_BIN)) { s ->
                 val stock = s.bytes()
-                app(FakeFileChooser(openAnswers = listOf(closedLog.parentFile, openLog, afrLog))) {
+                var afterClosedLoop = stock
+                app(FakeFileChooser(openAnswers = listOf(closedLog.parentFile))) {
                     openRail("Calibration")
                     openTab("Closed Loop")
                     clickForFile("cl-load-logs")
@@ -183,29 +185,47 @@ class ClosedOpenLoopW8ReplayTest {
                     waitForIdle()
                     onNodeWithTag("cl-write-confirm-yes").performClick()
                     waitForIdle()
-                    val afterClosedLoop = s.bytes()
+                    afterClosedLoop = s.bytes()
                     assertWrite("closed-loop Correction tab", stock, afterClosedLoop, ClosedOpenLoopW8.CLOSED_WRITE)
                     s.awaitShownMatchesDisk(listOf(mlhfm))
+                    assertCurve("after the closed-loop Correction tab write", s, rows.map { it.closedWord })
                     assertTrue(waitFor(30_000) { exists("cl-correction-write") }, "the correction never came back")
                     assertWritten("closed-loop Correction tab, once the screen has re-read it", "mlhfm-write-status")
+                    openMlhfmTab("cl-tab-1")
+                    awaitRows("closed-loop screen after the Correction tab write") { it.afterClosed }
+                }
 
-                    chooseLogInjectorHeader()
-                    openRail("Calibration")
-                    openTab("Open Loop")
-                    clickForFile("ol-load-me7-logs")
-                    clickForFile("ol-load-afr-logs")
-                    openMlhfmTab("ol-tab-1")
-                    awaitRows("open-loop corrected MLHFM on screen") { it.openShown }
-                    onNodeWithTag("ol-tab-2").performClick()
-                    waitForIdle()
-                    onNodeWithTag("ol-correction-mlhfm-write").performClick()
-                    waitForIdle()
-                    val afterOpenLoop = s.bytes()
-                    assertWrite("open-loop Correction tab", afterClosedLoop, afterOpenLoop, ClosedOpenLoopW8.OPEN_WRITE)
-                    s.awaitShownMatchesDisk(listOf(mlhfm))
-                    assertCurve("after the open-loop Correction tab write", s, rows.map { it.openWord })
-                    assertTrue(waitFor(30_000) { exists("ol-correction-mlhfm-write") }, "the correction never came back")
-                    assertWritten("open-loop Correction tab, once the screen has re-read it", "ol-correction-mlhfm-write-status")
+                // Open loop starts from the closed-loop-written BIN, opened afresh.
+                motronic(xdf, s.binFile) { second ->
+                    assertContentEquals(afterClosedLoop, second.bytes(), "the reopened BIN is the closed-loop-written one")
+                    assertCurve("reopened after the closed-loop write", second, rows.map { it.closedWord })
+                    var afterOpenLoop = afterClosedLoop
+                    app(FakeFileChooser(openAnswers = listOf(openLog, afrLog))) {
+                        chooseLogInjectorHeader()
+                        openRail("Calibration")
+                        openTab("Open Loop")
+                        clickForFile("ol-load-me7-logs")
+                        clickForFile("ol-load-afr-logs")
+                        openMlhfmTab("ol-tab-1")
+                        awaitRows("open-loop corrected MLHFM on screen") { it.openShown }
+                        val mlhfm = MlhfmPreferences.getSelectedMap()?.first ?: fail("the profile selected no MLHFM map")
+                        onNodeWithTag("ol-tab-2").performClick()
+                        waitForIdle()
+                        onNodeWithTag("ol-correction-mlhfm-write").performClick()
+                        waitForIdle()
+                        afterOpenLoop = second.bytes()
+                        assertWrite("open-loop Correction tab", afterClosedLoop, afterOpenLoop, ClosedOpenLoopW8.OPEN_WRITE)
+                        second.awaitShownMatchesDisk(listOf(mlhfm))
+                        assertCurve("after the open-loop Correction tab write", second, rows.map { it.openWord })
+                        assertTrue(waitFor(30_000) { exists("ol-correction-mlhfm-write") }, "the correction never came back")
+                        assertWritten("open-loop Correction tab, once the screen has re-read it", "ol-correction-mlhfm-write-status")
+                        openMlhfmTab("ol-tab-1")
+                        awaitRows("open-loop screen after the Correction tab write") { it.afterOpen }
+                    }
+                    motronic(xdf, second.binFile) { third ->
+                        assertContentEquals(afterOpenLoop, third.bytes(), "the reopened BIN is the open-loop-written one")
+                        assertCurve("reopened after the open-loop write", third, rows.map { it.openWord })
+                    }
                 }
             }
         }
