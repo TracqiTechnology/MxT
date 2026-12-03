@@ -52,6 +52,20 @@ import data.model.EcuPlatform
  * raw word = duty * (1 + overhead) / 0.005 with the fraction dropped (the app
  * truncates a value the scale cannot hold); duty is capped at 100 % (word 20000).
  *
+ * ── KFLDRL ──────────────────────────────────────────────────────────────────
+ * Its x axis is the controller duty ldtvr_w in % (551M x units "%", 404E linked
+ * axis "ldtvr_w(%)"), not boost pressure. Funktionsrahmen ME7 (me7-raw.txt
+ * :144358-144359): "Dies wird mit dem Kennfeld KFLDRL erreicht, welches ein vom
+ * Regler eingehendes Tastverhältnis über eine entgegengesetzt applizierte
+ * Nichtlinearität so transformiert, daß aus Reglersicht die Regelstrecke linear
+ * erscheint." Its calibration (:144430-144442, APP LDRPID 25.10) is a dyno run
+ * with the duty steered by CWMDAPP at fully open throttle: pvdkds = f(ldtvm), a
+ * line through the 0 % and 95 % points, and the ldtvm read at each grid duty is
+ * entered into KFLDRL. A WOT log under closed-loop boost control has no such
+ * sweep, so the Optimizer must offer no KFLDRL, and a KFLDIMX cell no log row
+ * reaches keeps the BIN's value.
+ * z: 551M 0x1D7AE (16 x 10), 404E 0x4D7B8 (16 x 10), both 0.005 * X.
+ *
  * WOT rows: 551M log_typical_20180722_131032 778 + log_typical_20200922_105012
  * 710 = 1488; log_typical_20190105_094614 has no pssol_w and adds none. 404E
  * 2023-05-19_21.31.12 + 2024-10-25_17.50.39 = 584. The cars that logged these ran
@@ -63,7 +77,27 @@ object OptimizerW9 {
      * One asserted KFLDIMX cell: the steady-state [duty] of its log rows, the BIN's
      * [stockRaw] word there, and the word to find after writing with overhead 0 % and 8 %.
      */
-    class Cell(val row: Int, val col: Int, val duty: Double, val stockRaw: Int, val raw0: Int, val raw8: Int)
+    class Cell(
+        val row: Int,
+        val col: Int,
+        val duty: Double,
+        val stockRaw: Int,
+        val raw0: Int,
+        val raw8: Int,
+        val logged: Boolean = true
+    )
+
+    /** A cell no log row reaches: it shows and keeps the BIN's word, whatever the overhead. */
+    private fun unlogged(row: Int, col: Int, stockRaw: Int) =
+        Cell(row, col, stockRaw * Z_FACTOR, stockRaw, stockRaw, stockRaw, logged = false)
+
+    /** Words of one KFLDRL row, which no step of the session may change. */
+    class KfldrlRow(val z: Int, val row: Int, val words: List<Int>)
+
+    const val NO_KFLDRL_SUGGESTION =
+        "No KFLDRL suggestion: its x axis is the controller duty ldtvr_w (%), not boost pressure. " +
+            "The Funktionsrahmen calibrates KFLDRL from a controlled-duty dyno sweep (CWMDAPP, pvdkds " +
+            "over ldtvm, 0 % to 95 %), which closed-loop WOT logs do not contain."
 
     class Pair(
         val label: String,
@@ -80,7 +114,8 @@ object OptimizerW9 {
         val xFactor: Double,
         val yAxisAt: Int,
         val rpm: List<Int>,
-        val cells: List<Cell>
+        val cells: List<Cell>,
+        val kfldrl: KfldrlRow
     )
 
     const val ROWS = 16
@@ -113,7 +148,8 @@ object OptimizerW9 {
     private val ME7_STOCK_CELLS = listOf(
         Cell(7, 1, 21.0938, 0, 4218, 4556),
         Cell(8, 2, 10.1563, 0, 2031, 2193),
-        Cell(9, 6, 94.9219, 9300, 18984, 20000)
+        Cell(9, 6, 94.9219, 9300, 18984, 20000),
+        unlogged(12, 6, 11200)                    // 5000 rpm / 850 hPa
     )
 
     /**
@@ -126,12 +162,16 @@ object OptimizerW9 {
     private val ME7_5120_CELLS = listOf(
         Cell(7, 5, 21.0938, 6100, 4218, 4556),
         Cell(8, 3, 0.0, 0, 0, 0),
-        Cell(9, 7, 94.9219, 12568, 18984, 20000)
+        Cell(9, 7, 94.9219, 12568, 18984, 20000),
+        unlogged(12, 6, 11200)                     // 5000 rpm / 850 hPa
     )
+
+    private val ME7_KFLDRL =
+        KfldrlRow(0x1D7AE, 7, listOf(0, 6160, 8352, 9952, 11300, 12280, 13156, 14044, 16000, 19000))
 
     private fun me7(label: String, bin: String, xWords: List<Int>, cells: List<Cell>) = Pair(
         label, EcuPlatform.ME7, ME7_PROFILE, ME7_XDF, "example/me7/bin/$bin", ME7_LOGS, 1488,
-        0x1D65C, 0x12B26, xWords, 0.039063, 0x12AE2, ME7_RPM, cells
+        0x1D65C, 0x12B26, xWords, 0.039063, 0x12AE2, ME7_RPM, cells, ME7_KFLDRL
     )
 
     private fun full() = System.getProperty("mxt.sweep.scope") == "full"
@@ -149,11 +189,18 @@ object OptimizerW9 {
     private val MED17_RPM =
         listOf(1000, 1500, 1850, 2000, 2500, 3000, 3500, 3800, 4000, 4300, 4500, 5000, 5500, 6000, 6500, 7000)
 
-    private fun med17(label: String, bin: String, xWords: List<Int>, cells: List<Cell>) = Pair(
+    private val KFLDRL_404E_STOCK =
+        KfldrlRow(0x4D7B8, 3, listOf(0, 6000, 8388, 8900, 9467, 10077, 11031, 14849, 19368, 20000))
+    private val KFLDRL_404E_OTS =
+        KfldrlRow(0x4D7B8, 3, listOf(0, 6000, 8000, 9000, 10000, 11000, 12000, 20000, 20000, 20000))
+
+    private fun med17(
+        label: String, bin: String, xWords: List<Int>, cells: List<Cell>, kfldrl: KfldrlRow = KFLDRL_404E_OTS
+    ) = Pair(
         label, EcuPlatform.MED17, "/profiles/MED17_162_RS3_TTRS_2_5T.mxtprofile.json",
         MED17_DIR + "404E_normal.xdf", MED17_DIR + bin,
         listOf("example/med17/logs/2023-05-19_21.31.12_log.csv", "example/med17/logs/2024-10-25_17.50.39_log.csv"),
-        584, 0x4D3E2, 0x4EBBC, xWords, 0.0390625, 0x520F0, MED17_RPM, cells
+        584, 0x4D3E2, 0x4EBBC, xWords, 0.0390625, 0x520F0, MED17_RPM, cells, kfldrl
     )
 
     /*
@@ -170,18 +217,21 @@ object OptimizerW9 {
     private val STOCK_404E_CELLS = listOf(
         Cell(7, 7, 53.49, 17043, 10698, 11553),  // A, 3800 rpm / 1600 hPa
         Cell(8, 7, 52.08, 15105, 10416, 11249),  // B, 4000 / 1600
-        Cell(9, 7, 53.165, 17058, 10633, 11483)  // C, 4300 / 1600
+        Cell(9, 7, 53.165, 17058, 10633, 11483), // C, 4300 / 1600
+        unlogged(3, 3, 9304)                     // 2000 / 600
     )
     private val STAGE1_CELLS = listOf(
         Cell(7, 5, 53.49, 10800, 10698, 11553),  // A, 3800 / 1500
         Cell(8, 5, 52.08, 10000, 10416, 11249),  // B, 4000 / 1500
         Cell(9, 5, 53.165, 10400, 10633, 11483), // C, 4300 / 1500
-        Cell(10, 5, 53.609, 10400, 10721, 11579) // D, 4500 / 1500
+        Cell(10, 5, 53.609, 10400, 10721, 11579), // D, 4500 / 1500
+        unlogged(3, 3, 9600)                      // 2000 / 900
     )
     private val STAGE4_CELLS = listOf(
         Cell(7, 2, 53.49, 3000, 10698, 11553),   // A, 3800 / 1600
         Cell(8, 2, 52.08, 3000, 10416, 11249),   // B, 4000 / 1600
-        Cell(9, 2, 53.165, 3000, 10633, 11483)   // C, 4300 / 1600
+        Cell(9, 2, 53.165, 3000, 10633, 11483),  // C, 4300 / 1600
+        unlogged(3, 3, 4000)                     // 2000 / 1800
     )
 
     private val STOCK_404E_X = listOf(0, 2560, 10240, 15360, 20480, 25600, 33280, 40960)
@@ -191,7 +241,7 @@ object OptimizerW9 {
     /** Quick scope: stock and Stage 1. Full adds every 404E OTS BIN. */
     val med17Pairs: List<Pair>
         get() = buildList {
-            add(med17("404E stock", "MED17_1_62_STOCK.bin", STOCK_404E_X, STOCK_404E_CELLS))
+            add(med17("404E stock", "MED17_1_62_STOCK.bin", STOCK_404E_X, STOCK_404E_CELLS, KFLDRL_404E_STOCK))
             add(med17("404E Stage 1", "ots/ots-stage-1.bin", STAGE1_X, STAGE1_CELLS))
             if (full()) {
                 for (tune in listOf("2", "2-850cc", "2-980cc", "2x-850cc", "2x-980cc", "3-alpha")) {

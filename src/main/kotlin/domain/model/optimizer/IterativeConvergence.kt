@@ -123,9 +123,9 @@ object IterativeConvergence {
                 OptimizerCalculator.suggestKfldrlDelta(wotEntries, currentKfldrl, toleranceMbar)
             } else null
 
-            val kfldimxDelta = if (kfldrlDelta != null && currentKfldimx != null) {
-                OptimizerCalculator.suggestKfldimxDelta(wotEntries, kfldrlDelta, currentKfldimx, kfldimxOverheadPercent, kfldimxXUnit = kfldimxXUnit)
-            } else null
+            val kfldimxDelta = currentKfldimx?.let {
+                OptimizerCalculator.suggestKfldimxDelta(wotEntries, kfldrlDelta, it, kfldimxOverheadPercent, kfldimxXUnit = kfldimxXUnit)
+            }
 
             val kfpbrkDelta = if (currentKfpbrk != null) {
                 OptimizerCalculator.suggestKfpbrkDelta(wotEntries, currentKfpbrk, toleranceMbar, simulationResults = simResults)

@@ -5,18 +5,20 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import data.preferences.kfldimx.KfldimxPreferences
 import org.junit.jupiter.api.Tag
 import replay.OptimizerW9Interactions.applyProfile
+import replay.OptimizerW9Interactions.assertCalibrationWithoutKfldrl
+import replay.OptimizerW9Interactions.assertExportWithoutKfldrl
 import replay.OptimizerW9Interactions.assertKfldimxAxes
 import replay.OptimizerW9Interactions.assertKfldimxCells
+import replay.OptimizerW9Interactions.assertNoKfldrlSuggestion
+import replay.OptimizerW9Interactions.assertPerLinkWithoutKfldrlCorrection
 import replay.OptimizerW9Interactions.awaitAnalysis
 import replay.OptimizerW9Interactions.kfldimxTexts
 import replay.OptimizerW9Interactions.loadLogDirectory
+import replay.OptimizerW9Interactions.openTab
 import replay.OptimizerW9Interactions.suggestedDuty
 import replay.OptimizerW9Interactions.writeKfldimx
 import support.GlobalTestStateSnapshot
@@ -94,11 +96,16 @@ class OptimizerW9ReplayTest {
                     typeInto("KFLDIMX Overhead (%)", "0")
                     loadLogDirectory(chooser, directory)
                     awaitAnalysis(pair.wotRows)
-                    openBoostControl()
+                    openTab("Boost Control")
+                    assertNoKfldrlSuggestion()
                     assertKfldimxAxes("opt-kfldimx-current", pair)
                     assertShownRaws("stock", pair) { it.stockRaw }
                     assertKfldimxAxes("opt-kfldimx-suggested", pair)
                     assertKfldimxCells("suggested at 0 % overhead", "opt-kfldimx-suggested", pair) { suggestedDuty(it, 0.0) }
+                    assertCalibrationWithoutKfldrl()
+                    assertExportWithoutKfldrl()
+                    assertPerLinkWithoutKfldrlCorrection()
+                    openTab("Boost Control")
 
                     // ── 2. Write it ──
                     writeKfldimx()
@@ -141,7 +148,7 @@ class OptimizerW9ReplayTest {
                         waitForIdle()
                         loadLogDirectory(chooser, directory)
                         awaitAnalysis(pair.wotRows)
-                        openBoostControl()
+                        openTab("Boost Control")
                         assertShownRaws("$label reopened", pair, raw)
                         assertTrue(image.contentEquals(open.bytes()), "$label: reopening must not change the BIN")
                     }
@@ -158,11 +165,6 @@ class OptimizerW9ReplayTest {
         }
     }
 
-    private fun ComposeUiTest.openBoostControl() {
-        onNodeWithText("Boost Control").performScrollTo().performClick()
-        waitForIdle()
-    }
-
     /** The Current KFLDIMX table shows the asserted cells' words as % duty. */
     private fun ComposeUiTest.assertShownRaws(what: String, pair: OptimizerW9.Pair, raw: (OptimizerW9.Cell) -> Int) {
         assertKfldimxCells("Current KFLDIMX, $what", "opt-kfldimx-current", pair) { raw(it) * OptimizerW9.Z_FACTOR }
@@ -176,6 +178,11 @@ class OptimizerW9ReplayTest {
             "KFLDIMX y words"
         )
         assertWrittenWords("stock", pair, bytes) { it.stockRaw }
+        val drl = pair.kfldrl
+        assertEquals(
+            drl.words, List(drl.words.size) { OptimizerW9.u16(bytes, drl.z + (drl.row * drl.words.size + it) * 2) },
+            "KFLDRL row ${drl.row}"
+        )
     }
 
     private fun assertWrittenWords(what: String, pair: OptimizerW9.Pair, bytes: ByteArray, raw: (OptimizerW9.Cell) -> Int) {

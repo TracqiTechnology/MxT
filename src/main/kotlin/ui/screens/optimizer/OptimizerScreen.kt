@@ -304,6 +304,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                         kfldrlMap = kfldrlPair.second,
                         kfldimxMap = kfldimxPair.second,
                         kfldimxXUnit = kfldimxPair.xUnit(),
+                        kfldrlXUnit = kfldrlPair.xUnit(),
                         kfmiopMap = kfmiopPair?.second,
                         kfmirlMap = kfmirlPair?.second,
                         ldrxnTarget = ldrxnTarget.toDoubleOrNull() ?: 191.0,
@@ -322,6 +323,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                         kfldrlMap = kfldrlPair.second,
                         kfldimxMap = kfldimxPair.second,
                         kfldimxXUnit = kfldimxPair.xUnit(),
+                        kfldrlXUnit = kfldrlPair.xUnit(),
                         kfpbrkMap = kfpbrkPair?.second,
                         kfmiopMap = kfmiopPair?.second,
                         kfmirlMap = kfmirlPair?.second,
@@ -379,7 +381,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                         },
                         label = "MAP Tolerance (mbar)",
                         tooltip = "Maximum allowed deviation between requested boost pressure (pssol) and actual boost pressure (pvdks_w). " +
-                            "Log entries within this tolerance are considered \"on-target\" and used for KFLDRL/KFPBRK suggestions. " +
+                            "Log entries within this tolerance are considered \"on-target\" and used for boost control and KFPBRK suggestions. " +
                             "Typical values: 20\u201350 mbar. Lower = stricter matching, fewer data points.",
                         modifier = Modifier.weight(1f)
                     )
@@ -402,7 +404,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                             it.toDoubleOrNull()?.let { v -> OptimizerPreferences.kfldimxOverheadPercent = v }
                         },
                         label = "KFLDIMX Overhead (%)",
-                        tooltip = "Percentage headroom added on top of the suggested KFLDRL values to derive KFLDIMX (the PID I-regulator limit). " +
+                        tooltip = "Percentage headroom added on top of the logged steady-state duty to derive KFLDIMX (the PID I-regulator limit). " +
                             "This gives the PID controller room to make corrections without winding up. " +
                             "Typical values: 5\u201310%. Higher = more PID authority, but risk of overshoot.",
                         modifier = Modifier.weight(1f)
@@ -459,6 +461,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                                 kfldrlMap = kfldrlPair?.second,
                                 kfldimxMap = kfldimxPair?.second,
                                 kfldimxXUnit = kfldimxPair.xUnit(),
+                                kfldrlXUnit = kfldrlPair.xUnit(),
                                 kfpbrkMap = kfpbrkPair?.second,
                                 kfmiopMap = kfmiopPair?.second,
                                 kfmirlMap = kfmirlPair?.second,
@@ -551,6 +554,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                                     kfldrlMap = kfldrlPair?.second,
                                     kfldimxMap = kfldimxPair?.second,
                                     kfldimxXUnit = kfldimxPair.xUnit(),
+                                    kfldrlXUnit = kfldrlPair.xUnit(),
                                     kfmiopMap = kfmiopPair?.second,
                                     kfmirlMap = kfmirlPair?.second,
                                     ldrxnTarget = ldrxnTarget.toDoubleOrNull() ?: 191.0,
@@ -569,6 +573,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                                     kfldrlMap = kfldrlPair?.second,
                                     kfldimxMap = kfldimxPair?.second,
                                     kfldimxXUnit = kfldimxPair.xUnit(),
+                                    kfldrlXUnit = kfldrlPair.xUnit(),
                                     kfpbrkMap = kfpbrkPair?.second,
                                     kfmiopMap = kfmiopPair?.second,
                                     kfmirlMap = kfmirlPair?.second,
@@ -791,8 +796,17 @@ private fun BoostControlTab(
                 modifier = Modifier.weight(1f),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("Suggested KFLDRL", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
-                if (result.suggestedKfldrl != null) {
+                val refusal = result.kfldrlRefusal
+                if (refusal == null) {
+                    Text("Suggested KFLDRL", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
+                }
+                if (refusal != null) {
+                    Text(refusal, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("opt-kfldrl-refusal"))
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = { importedKfldrl = LdrpidOptimizerBridge.importKfldrl() }) {
+                        Text("Import from LDRPID")
+                    }
+                } else if (result.suggestedKfldrl != null) {
                     Box(modifier = Modifier.heightIn(max = 400.dp)) {
                         MapTable(
                             map = result.suggestedKfldrl,
@@ -1099,7 +1113,8 @@ private fun OverviewTab(result: OptimizerCalculator.OptimizerResult, isMed17: Bo
                     Me7Simulator.ErrorSource.PSSOL_WRONG ->
                         Triple(Icons.Filled.Warning, MaterialTheme.colorScheme.error, "PSSOL_WRONG — check KFURL value")
                     Me7Simulator.ErrorSource.BOOST_SHORTFALL ->
-                        Triple(Icons.Filled.Warning, MaterialTheme.colorScheme.error, "BOOST_SHORTFALL — apply KFLDRL corrections")
+                        Triple(Icons.Filled.Warning, MaterialTheme.colorScheme.error, if (result.suggestedMaps.kfldrl != null) "BOOST_SHORTFALL — apply KFLDRL corrections"
+                            else "BOOST_SHORTFALL — check boost control and hardware")
                     Me7Simulator.ErrorSource.VE_MISMATCH ->
                         Triple(Icons.Filled.Warning, MaterialTheme.colorScheme.error, "VE_MISMATCH — apply KFPBRK corrections")
                     Me7Simulator.ErrorSource.ON_TARGET ->
@@ -1493,7 +1508,10 @@ private fun PerLinkBoostContent(result: OptimizerCalculator.OptimizerResult) {
         Spacer(Modifier.height(12.dp))
 
         // RPM breakpoint table
-        PerRpmTable(result.perRpmAnalysis["Link 3"], "RPM", "Avg Deficit (mbar)", "Max Deficit", "WGDC Correction", "%")
+        PerRpmTable(
+            result.perRpmAnalysis["Link 3"], "RPM", "Avg Deficit (mbar)", "Max Deficit",
+            "WGDC Correction".takeIf { result.kfldrlRefusal == null }, "%"
+        )
 
         // ── v4: PID Dynamics ──────────────────────────────────
         result.pidSimulation?.let { pidSim ->
@@ -1667,7 +1685,7 @@ private fun PerLinkPlsolContent(result: OptimizerCalculator.OptimizerResult) {
 @Composable
 private fun PerRpmTable(
     analysis: List<RpmBreakpointAnalysis>?,
-    col1: String, col2: String, col3: String, col4: String, unit: String
+    col1: String, col2: String, col3: String, col4: String?, unit: String
 ) {
     if (analysis.isNullOrEmpty()) {
         Text("No per-RPM data available.", style = MaterialTheme.typography.bodySmall)
@@ -1685,7 +1703,9 @@ private fun PerRpmTable(
                 Text("Samples", fontWeight = FontWeight.Bold, modifier = Modifier.width(70.dp), style = MaterialTheme.typography.bodySmall)
                 Text(col2, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                 Text(col3, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                Text(col4, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                if (col4 != null) {
+                    Text(col4, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                }
                 Text("Conf.", fontWeight = FontWeight.Bold, modifier = Modifier.width(50.dp), style = MaterialTheme.typography.bodySmall)
             }
             HorizontalDivider()
@@ -1696,7 +1716,9 @@ private fun PerRpmTable(
                     Text(row.sampleCount.toString(), modifier = Modifier.width(70.dp), style = MaterialTheme.typography.bodySmall)
                     Text(String.format("%.1f", row.avgError), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                     Text(String.format("%.1f", row.maxError), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                    Text(String.format("%.2f", row.correction), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    if (col4 != null) {
+                        Text(String.format("%.2f", row.correction), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    }
                     Box(modifier = Modifier.width(50.dp), contentAlignment = Alignment.CenterStart) {
                         ConfidenceDot(row.confidence)
                     }
@@ -1721,7 +1743,7 @@ private fun CalibrationTab(
             Card(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text("No map corrections available.", style = MaterialTheme.typography.titleMedium)
-                    Text("Ensure KFLDRL is configured in the Configuration tab.", style = MaterialTheme.typography.bodyMedium)
+                    Text("Ensure the boost control maps are configured in the Configuration tab.", style = MaterialTheme.typography.bodyMedium)
                 }
             }
             return
@@ -1792,7 +1814,9 @@ private fun PredictionTab(result: OptimizerCalculator.OptimizerResult, isMed17: 
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text("No prediction data available.", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        if (isMed17) "Ensure KFLDRL is configured and WOT log data has been loaded."
+                        if (result.kfldrlRefusal != null && isMed17)
+                            "Boost is predicted only from a KFLDRL correction, and none is offered (see Boost Control)."
+                        else if (isMed17) "Ensure KFLDRL is configured and WOT log data has been loaded."
                         else "Ensure map corrections have been computed (KFLDRL and/or KFPBRK configured).",
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -2135,7 +2159,7 @@ private fun ExportTab(
                 if (sm.kfldimx != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = writeKfldimx, onCheckedChange = { writeKfldimx = it }, modifier = Modifier.testTag("opt-export-kfldimx"))
-                        Text("KFLDIMX — ${sm.kfldimx.cellsModified} cells modified (derived from KFLDRL)")
+                        Text("KFLDIMX — ${sm.kfldimx.cellsModified} cells modified")
                     }
                 }
 

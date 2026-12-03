@@ -330,7 +330,7 @@ private fun cmdOptimize(json: Boolean) {
     val kfurlMap = findMap("KFURL")?.second
 
     if (!json) {
-        if (kfldrl == null) println("⚠ KFLDRL not found — boost duty suggestions unavailable")
+        if (kfldrl == null) println("⚠ KFLDRL not found")
         if (kfpbrk == null) println("⚠ KFPBRK not found — VE correction unavailable")
         print("Running optimizer... "); System.out.flush()
     }
@@ -340,6 +340,7 @@ private fun cmdOptimize(json: Boolean) {
         kfldrlMap = kfldrl,
         kfldimxMap = kfldimx,
         kfldimxXUnit = kfldimxPair?.first?.xAxis?.unit.orEmpty(),
+        kfldrlXUnit = findMap("KFLDRL")?.first?.xAxis?.unit.orEmpty(),
         kfpbrkMap = kfpbrk,
         kfmiopMap = kfmiop,
         kfmirlMap = kfmirl,
@@ -395,6 +396,8 @@ private fun cmdOptimize(json: Boolean) {
         }
         println()
     }
+
+    result.kfldrlRefusal?.let { println(it) }
 
     // Suggested KFLDRL
     val kfldrlDelta = result.suggestedMaps.kfldrl
@@ -1561,6 +1564,7 @@ private fun jsonOptimize(result: OptimizerCalculator.OptimizerResult): String {
     }
 
     // Suggested maps
+    result.kfldrlRefusal?.let { sb.append(",\"kfldrl_refusal\":${jsonStr(it)}") }
     sb.append(",\"suggested_kfldrl\":${jsonSuggestedMap(result.suggestedMaps.kfldrl, result.suggestedKfldrl)}")
     sb.append(",\"suggested_kfldimx\":${jsonSuggestedMap(result.suggestedMaps.kfldimx, result.suggestedKfldimx)}")
     sb.append(",\"suggested_kfpbrk\":${jsonSuggestedMap(result.suggestedMaps.kfpbrk, result.kfpbrkMultipliers)}")

@@ -6,9 +6,11 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import data.preferences.optimizer.OptimizerPreferences
@@ -129,7 +131,54 @@ object OptimizerW9Interactions {
     }
 
     fun suggestedDuty(cell: OptimizerW9.Cell, overheadPercent: Double): Double =
-        min(cell.duty * (1.0 + overheadPercent / 100.0), 100.0)
+        if (cell.logged) min(cell.duty * (1.0 + overheadPercent / 100.0), 100.0) else cell.duty
+
+    /** On Boost Control: no KFLDRL is offered, and the screen says why. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.assertNoKfldrlSuggestion() {
+        val offered = onAllNodes(hasTestTag("opt-kfldrl-write"), useUnmergedTree = true).fetchSemanticsNodes()
+        assertTrue(
+            offered.isEmpty(),
+            "the Optimizer offers a KFLDRL write although KFLDRL's x axis is the controller duty; " +
+                "Suggested KFLDRL (7,3) shows ${textOfTag("opt-kfldrl-suggested-cell-7-3")}"
+        )
+        onNodeWithText(OptimizerW9.NO_KFLDRL_SUGGESTION).assertExists()
+    }
+
+    /** The Calibration tab compares KFLDIMX and has no KFLDRL card. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.assertCalibrationWithoutKfldrl() {
+        openTab("Calibration")
+        fun count(tag: String) = onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().size
+        assertTrue(count("opt-cal-kfldimx-suggested-cell-0-0") == 1, "Calibration must compare KFLDIMX")
+        assertTrue(count("opt-cal-kfldrl-suggested-cell-0-0") == 0, "Calibration offers a KFLDRL correction")
+    }
+
+    /** Per-Link's boost table has no WGDC correction: it would be KFLDRL read at a pressure. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.assertPerLinkWithoutKfldrlCorrection() {
+        openTab("Per-Link")
+        onNodeWithText("Per-RPM Breakpoint Analysis").assertExists()
+        assertTrue(
+            onAllNodes(hasText("WGDC Correction"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty(),
+            "Per-Link shows a WGDC Correction read from KFLDRL at a boost pressure"
+        )
+    }
+
+    /** Export offers KFLDIMX and no KFLDRL row. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.assertExportWithoutKfldrl() {
+        openTab("Export")
+        fun count(tag: String) = onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().size
+        assertTrue(count("opt-export-kfldimx") == 1, "Export must offer KFLDIMX")
+        assertTrue(count("opt-export-kfldrl") == 0, "Export offers a KFLDRL write")
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.openTab(title: String) {
+        onNode(hasText(title) and hasClickAction()).performScrollTo().performClick()
+        waitForIdle()
+    }
 
     /** Clicks "Write KFLDIMX" and fails with the screen's own reason when the write is refused. */
     @OptIn(ExperimentalTestApi::class)
