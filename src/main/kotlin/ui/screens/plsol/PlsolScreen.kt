@@ -24,11 +24,10 @@ import kotlinx.coroutines.withContext
 import ui.components.ChartSeries
 import ui.components.ColumnParameterField
 import ui.components.LineChart
+import ui.components.LocalFileChooser
 import ui.theme.ChartGreen
 import ui.theme.ChartRed
 import ui.theme.Primary
-import java.awt.FileDialog
-import java.awt.Frame
 import java.io.File
 
 @Composable
@@ -54,6 +53,7 @@ fun PlsolScreen(initialTab: Int = 0) {
     var parseDiagnostics by remember { mutableStateOf<Med17LogParser.ParseDiagnostics?>(null) }
 
     val scope = rememberCoroutineScope()
+    val fileChooser = LocalFileChooser.current
 
     // Calculate all chart data
     val chartData by remember(barometricPressure, intakeAirTemp, kfurl, displacement, maxRpm) {
@@ -96,18 +96,12 @@ fun PlsolScreen(initialTab: Int = 0) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Button(modifier = Modifier.testTag("plsol-load-logs"), onClick = {
-                    val dialog = FileDialog(Frame(), "Select Log Directory", FileDialog.LOAD)
-                    System.setProperty("apple.awt.fileDialogForDirectories", "true")
-                    val lastDir = PlsolPreferences.lastDirectory
-                    if (lastDir.isNotEmpty()) dialog.directory = lastDir
-                    dialog.isVisible = true
-                    System.setProperty("apple.awt.fileDialogForDirectories", "false")
-
-                    val dir = dialog.directory
-                    val file = dialog.file
-                    if (dir != null && file != null) {
-                        val selectedDir = File(dir, file)
-                        PlsolPreferences.lastDirectory = selectedDir.parent ?: dir
+                    val selectedDir = fileChooser.openDirectory(
+                        "Select Log Directory",
+                        PlsolPreferences.lastDirectory.takeIf { it.isNotEmpty() }?.let(::File)
+                    )
+                    if (selectedDir != null) {
+                        PlsolPreferences.lastDirectory = selectedDir.parent ?: selectedDir.path
                         logDirName = selectedDir.path
                         showProgress = true
                         progressValue = 0
