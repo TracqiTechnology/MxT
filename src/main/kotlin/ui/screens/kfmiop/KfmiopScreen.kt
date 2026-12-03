@@ -173,8 +173,8 @@ fun KfmiopScreen() {
     val finalOutputKfmiop = yAxisRescaleResult?.rescaledMap ?: kfmiopResult?.outputKfmiop
 
     // Torque is stored as an integer, 99.998 % at most on 404E. A calculated
-    // cell more than one count above that means the target does not fit the
-    // torque scale: refuse the write and name the cells; clamping them would
+    // cell more than one 16-bit count above that means the target does not fit
+    // the torque scale: refuse the write and name the cells; clamping them would
     // silently change the torque model (bug #15 follow-up). A cell at most one
     // count above is 100 % against a scale that ends one count short of it
     // (MAP sensor max = boost max): it is written as the maximum, and the
@@ -182,7 +182,7 @@ fun KfmiopScreen() {
     val zEncoding = remember(kfmiopPair) {
         kfmiopPair?.first?.zAxis?.let { z ->
             runCatching { BinWriter.encodableRange(z) }.getOrNull()?.let { range ->
-                TorqueEncoding(range.start, range.endInclusive, z.sizeBits)
+                TorqueEncoding(range.endInclusive, z.sizeBits)
             }
         }
     }
@@ -434,11 +434,11 @@ fun KfmiopScreen() {
     }
 }
 
-/** What the torque cells can hold: [min]..[max], in [bits]-bit counts. */
-private class TorqueEncoding(val min: Double, val max: Double, val bits: Int) {
-    /** One storage count, in torque percent. */
-    val count: Double = (max - min) / ((1L shl bits) - 1)
-}
+/** One count of a 16-bit torque cell, in percent: the most a cell may exceed the maximum and still be written. */
+private const val TORQUE_COUNT_PERCENT = 100.0 / 65536
+
+/** What the torque cells can hold: up to [max] percent, in [bits]-bit counts. */
+private class TorqueEncoding(val max: Double, val bits: Int)
 
 /** [map] with every cell above [max] lowered to it; only for maps that are not refused. */
 private fun atEncodableMaximum(map: Map3d, max: Double): Map3d =
@@ -458,12 +458,12 @@ private fun writtenAtMaximumNotice(map: Map3d, encoding: TorqueEncoding): String
 
 /**
  * Why a calculated KFMIOP cannot be written, naming every torque cell above the
- * encodable maximum, or null when none is more than one count above it. [map]
+ * encodable maximum, or null when none is more than [TORQUE_COUNT_PERCENT] above it. [map]
  * is in the normalised convention (RPM on y, load on x).
  */
 private fun torqueAboveMaximumRefusal(map: Map3d, encoding: TorqueEncoding, mapLabel: String): String? {
     val max = encoding.max
-    if (map.zAxis.all { row -> row.all { it <= max + encoding.count + 1e-9 } }) return null
+    if (map.zAxis.all { row -> row.all { it <= max + TORQUE_COUNT_PERCENT + 1e-9 } }) return null
     val cells = map.zAxis.indices.flatMap { r ->
         map.zAxis[r].indices.filter { map.zAxis[r][it] > max + 1e-9 }.map { c ->
             val rpm = map.yAxis[r]
