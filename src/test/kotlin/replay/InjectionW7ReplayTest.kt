@@ -385,6 +385,7 @@ class InjectionW7ReplayTest {
         )
         val requested = listOf("Requested Absolute", "Requested Relative (Boost)")
         val chooser = FakeFileChooser(openAnswers = listOf(logs))
+        var typedCurves: List<List<Pair<Double, Double>>> = emptyList()
         app(chooser) {
             openRail("Calibration")
             openTab("PLSOL")
@@ -408,14 +409,20 @@ class InjectionW7ReplayTest {
             assertShown("PLSOL", "mbar")
             assertLogged("mbar", rows.map { it.load to it.manifoldHpa }, 1e-9)
 
-            // The tuner overrides what the logs filled in; typed values are saved.
+            // The tuner overrides what the logs filled in; the curves follow and the typed values are saved.
+            onNode(isToggleable()).performClick()
+            waitForIdle()
+            val filledCurves = requestedCurves()
             fieldHolding(InjectionW7.MEAN_BARO).performTextReplacement("990")
             fieldHolding(InjectionW7.MEAN_TANS).performTextReplacement("35")
             fieldHolding(InjectionW7.MEAN_FUPSRL).performTextReplacement("0.11")
             waitForIdle()
+            typedCurves = requestedCurves()
+            assertTrue(typedCurves != filledCurves, "the curves did not follow the typed values")
             openTab("KFZWOP")
             openTab("PLSOL")
             for (value in listOf("990.0", "35.0", "0.11")) fieldHolding(value).assertExists()
+            assertTrue(requestedCurves() == typedCurves, "coming back, the curves are not the ones for the saved inputs")
         }
         assertContentEquals(stock, s.bytes(), "PLSOL writes nothing")
         // A fresh session, without applying a profile over the saved inputs.
@@ -425,9 +432,14 @@ class InjectionW7ReplayTest {
                 openTab("PLSOL")
                 for (value in listOf("990.0", "35.0", "0.11")) fieldHolding(value).assertExists()
                 assertEquals(requested, chartSeries().map { it.name }, "${pair.label}: logs are not kept")
+                assertTrue(requestedCurves() == typedCurves, "a new session does not draw the saved inputs' curves")
             }
         }
     }
+
+    /** The two requested curves as plotted. Only compared with each other: their values are not asserted. */
+    private fun SkikoComposeUiTest.requestedCurves(): List<List<Pair<Double, Double>>> =
+        chartSeries().filter { it.name.startsWith("Requested") }.map { it.points }
 
     private fun SkikoComposeUiTest.holds(value: String): Boolean =
         runCatching { fieldHolding(value).assertExists() }.isSuccess
