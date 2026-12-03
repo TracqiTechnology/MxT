@@ -209,6 +209,7 @@
         "LTFT_COLUMN_HEADER": "fra_w",
         "LONG_TERM_FT_HEADER": "longft1_w",
         "REQUESTED_LAMBDA_HEADER": "lamsbg_w",
+        "ENGINE_TEMPERATURE_HEADER": "tmot",
         "WIDE_BAND_O2_HEADER": "lamsoni_w",
         "LAMBDA_CONTROL_ACTIVE_HEADER": "B_lr",
         "FUEL_INJECTOR_FIRST_PULSE_HEADER": "ti1a_l",

@@ -163,6 +163,42 @@ jobs:
             build/reports/tests/replayTest/
             build/test-results/replayTest/
 
+  # Only the tests tagged "replay-windows": the ones whose failure needs Windows
+  # file sharing, such as writing a BIN while the app is still re-reading it.
+  replay-windows:
+    name: Real-wiring BIN write races (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
+      - name: Private MED17 test data (same-repo pull requests)
+        if: github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./.github/actions/private-test-data
+        with:
+          ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
+      - name: Run the Windows replay tests
+        shell: bash
+        run: |
+          if [ "${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}" = "true" ]; then
+            export MXT_REPLAY_STRICT=true
+          fi
+          ./gradlew replayTest -PreplayTag=replay-windows \
+            "-PmxtInternalFixtures=${MXT_PRIVATE_TEST_DATA_ROOT:-$GITHUB_WORKSPACE/no-private-test-data}" \
+            "-PrequirePrivateTestData=${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}"
+      - name: Upload replay test report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: replay-windows-test-report-${{ github.run_attempt }}
+          path: |
+            build/reports/tests/replayTest/
+            build/test-results/replayTest/
+
   verify-test-catches-bug:
     name: Bug-fix tests fail without the fix
     if: github.event_name == 'pull_request'
@@ -267,7 +303,7 @@ jobs:
   required-gate:
     name: Required PR Gate
     if: always()
-    needs: [test, contributed-fixtures, fork-view, replay, verify-test-catches-bug]
+    needs: [test, contributed-fixtures, fork-view, replay, replay-windows, verify-test-catches-bug]
     runs-on: ubuntu-latest
     steps:
       - name: Require every platform suite to pass
@@ -276,11 +312,13 @@ jobs:
           FIXTURE_RESULT: ${{ needs.contributed-fixtures.result }}
           FORK_VIEW_RESULT: ${{ needs.fork-view.result }}
           REPLAY_RESULT: ${{ needs.replay.result }}
+          REPLAY_WINDOWS_RESULT: ${{ needs.replay-windows.result }}
           VERIFY_RESULT: ${{ needs.verify-test-catches-bug.result }}
         run: |
           test "$TEST_RESULT" = "success"
           test "$FIXTURE_RESULT" = "success"
           test "$FORK_VIEW_RESULT" = "success"
           test "$REPLAY_RESULT" = "success"
+          test "$REPLAY_WINDOWS_RESULT" = "success"
           # The verify job only runs on pull_request events; merge_group skips it.
           test "$VERIFY_RESULT" = "success" || test "$VERIFY_RESULT" = "skipped"

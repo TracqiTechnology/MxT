@@ -14,7 +14,7 @@ object FuelTrimPreferences {
         outlierTolerancePercent = prefs.getDouble("std_dev_limit_percent", 5.0),
         maximumRpmChangePerSecond = prefs.getDouble("maximum_rpm_change_per_second", 1000.0),
         requireClosedLoopWhenAvailable = prefs.getBoolean("require_closed_loop", true),
-        maximumLambdaDeviation = prefs.getDouble("maximum_lambda_deviation", 0.05)
+        maximumLambdaDeviation = prefs.getDouble("maximum_lambda_deviation", FuelTrimSettings().maximumLambdaDeviation)
     )
 
     fun save(settings: FuelTrimSettings) {

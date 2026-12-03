@@ -13,7 +13,10 @@ import kotlin.test.assertTrue
  * Bug 4 (fixed in 00c56cf, Jul 27): with trims swinging +-20 % in his logs, the
  * Fuel Trim screen reported "0 data" or one cell at 2 %. Session: his
  * 2024-10-25 log through the parser and analyzer. Oracle: per-cell trim
- * averages computed straight from the CSV columns (frm_w + fra_w), no app code.
+ * averages computed straight from the CSV columns (frm_w, fra_w), no app code,
+ * over the rows whose lambda setpoint (lamsbg_w) is inside the ECU's adaptation
+ * range 0.98..1.02 (Funktionsrahmen LAMGAMN / LAMGAMX): overrun and enrichment
+ * rows are not trims the base map needs.
  */
 @Tag("replay")
 class Bug04FuelTrimDilutedTest {
@@ -32,6 +35,7 @@ class Bug04FuelTrimDilutedTest {
         val iLoad = ZooCsv.column(header, "rl_w")!!
         val iStft = ZooCsv.column(header, "frm_w")!!
         val iLtft = ZooCsv.column(header, "fra_w")
+        val iLambda = ZooCsv.column(header, "lamsbg_w")!!
         val sums = HashMap<Pair<Int, Int>, Double>()
         val counts = HashMap<Pair<Int, Int>, Int>()
         fun nearest(v: Double, bins: DoubleArray) = bins.indices.minByOrNull { abs(bins[it] - v) }!!
@@ -40,12 +44,14 @@ class Bug04FuelTrimDilutedTest {
             val load = row.getOrNull(iLoad)?.toDoubleOrNull() ?: continue
             val stft = row.getOrNull(iStft)?.toDoubleOrNull() ?: continue
             val ltft = iLtft?.let { row.getOrNull(it)?.toDoubleOrNull() } ?: 1.0
+            val setpoint = row.getOrNull(iLambda)?.toDoubleOrNull() ?: continue
+            if (setpoint <= 0.98 || setpoint >= 1.02) continue
             val key = nearest(rpm, rpmBins) to nearest(load, loadBins)
             // bug #6: trims combine as a product (FR 1385811-1385871), not a sum
             sums[key] = (sums[key] ?: 0.0) + (stft * ltft - 1.0) * 100
             counts[key] = (counts[key] ?: 0) + 1
         }
-        val strong = sums.keys.filter { counts[it]!! >= 20 && abs(sums[it]!! / counts[it]!!) >= 5.0 }
+        val strong = sums.keys.filter { counts[it]!! >= 5 && abs(sums[it]!! / counts[it]!!) >= 5.0 }
         assertTrue(strong.size >= 5, "Fixture sanity: expected strong trims in $log")
         val strongest = strong.maxOf { abs(sums[it]!! / counts[it]!!) }
 

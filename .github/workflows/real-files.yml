@@ -96,6 +96,11 @@ jobs:
           path: |
             build/reports/tests/replayTest/
             build/test-results/replayTest/
+      - name: Fuel Trim (MED17) session on every 404E BIN in scope
+        if: ${{ !cancelled() }}
+        env:
+          MXT_REPLAY_STRICT: "true"
+        run: xvfb-run -a ./gradlew replayTest --tests replay.FuelTrimW3ReplayTest "-PsweepScope=$SWEEP_SCOPE" "-PmxtInternalFixtures=$MXT_PRIVATE_TEST_DATA_ROOT" -PrequirePrivateTestData=true
 
   tools:
     name: Logger, RAM sniffer, A2L to ECU and A2L to XDF on real files (${{ github.event_name == 'push' && 'full' || inputs.scope || 'quick' }})

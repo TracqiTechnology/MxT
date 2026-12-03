@@ -51,6 +51,7 @@ SIGNALS = {
     "closed_loop": "B_lr",
     "closed_loop_continuous": "B_lrs",
     "lambda_request": "lamsbg_w",
+    "coolant": "tmot",
     # Bug #6: additive adaptation, logged fuel mass, map switch, contamination
     "rka": "rka_w",
     "rk": "rk_w",
@@ -291,19 +292,24 @@ ORA_MAX_LOAD_PCT = 30.0
 RKA_MIN_RK = 1.0
 RKUKG_MAX_ABS_PCT = 1.0
 FTEAD_MAX = 0.02
+# Funktionsrahmen MED17.1.62 (function LRAEB), start values:
+ADAPTATION_MIN_COOLANT_C = 65.0          # TMRAA: adaptation needs tmot above it
+LAMBDA_MAX_DEVIATION = 0.02              # LAMGAMN 0.98 < setpoint < LAMGAMX 1.02
+# KLTONLRALAF / KLTONLRALAM: seconds outside the range -> re-enable delay in s
+LAMBDA_DELAY_CURVE = ((1.0, 1.0), (5.0, 3.0), (15.0, 5.0))
 
 FUEL_TRIM_ROW_KEYS = (
-    "closed_loop", "closed_loop_continuous", "lambda_request",
+    "closed_loop", "closed_loop_continuous", "lambda_request", "coolant",
     "rka", "rk", "fuel_cut", "purge_active", "purge_rate", "purge_fuel_share",
     "full_load", "cat_heating", "transient_active", "transient_mass",
     "held_min", "held_strategy",
 )
 
 # Slow DS1 channels: sample-and-held (mirrors FuelTrimAnalyzer.sampleAndHold —
-# Admiral ruling 4). Fast channels (nmot_w, rl_w, frm_w/fr_w, lamsoni_w, rk_w,
-# lamsbg_w) stay unheld. The oracle sees one source file, so one hold segment.
+# Admiral ruling 4). Fast channels (nmot_w, rl_w, frm_w/fr_w, lamsoni_w, rk_w)
+# stay unheld. The oracle sees one source file, so one hold segment.
 FUEL_TRIM_HELD_KEYS = (
-    "ltft", "ltft_alt", "rka",
+    "ltft", "ltft_alt", "rka", "coolant", "lambda_request",
     "closed_loop", "closed_loop_continuous", "fuel_cut",
     "purge_active", "purge_rate", "purge_fuel_share",
     "full_load", "cat_heating", "transient_active", "transient_mass",
@@ -375,6 +381,18 @@ def weighted_median(contributions: list[tuple[float, float]], total_weight: floa
     return ordered[-1][0]
 
 
+def reenable_delay(seconds_outside: float) -> float:
+    xs = [x for x, _ in LAMBDA_DELAY_CURVE]
+    ys = [y for _, y in LAMBDA_DELAY_CURVE]
+    if seconds_outside <= xs[0]:
+        return ys[0]
+    if seconds_outside >= xs[-1]:
+        return ys[-1]
+    k = bisect.bisect_left(xs, seconds_outside)
+    share = (seconds_outside - xs[k - 1]) / (xs[k] - xs[k - 1])
+    return ys[k - 1] + share * (ys[k] - ys[k - 1])
+
+
 def fuel_trim_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
     """Bug #6 rules: product of trims incl. the additive rka term, contamination
     filters (each only when its own channel is logged — no proxies), settle
@@ -417,12 +435,18 @@ def fuel_trim_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
         held_channel = "B_lrmsbs"
 
     stats = {
+        "warm_engine": stat(f"Warm engine (tmot > {ADAPTATION_MIN_COOLANT_C} °C)", None,
+                            channel_present(data, "coolant"),
+                            "tmot" if channel_present(data, "coolant") else None),
         "closed_loop": stat("Closed loop", None, closed_loop_key is not None, closed_loop_channel),
         "lambda_settle": stat(f"Lambda control settle {LAMBDA_SETTLE_SECONDS} s (stands for TVLRA)", None,
                               closed_loop_key is not None, closed_loop_channel),
         "lambda_request": stat("Lambda request", None,
                                channel_present(data, "lambda_request"),
                                "lamsbg_w" if channel_present(data, "lambda_request") else None),
+        "lambda_delay": stat("Lambda re-enable delay (KLTONLRALAF/M)", None,
+                             channel_present(data, "lambda_request"),
+                             "lamsbg_w" if channel_present(data, "lambda_request") else None),
         "fuel_cut": stat("Fuel cut", None, channel_present(data, "fuel_cut"),
                          "B_sa" if channel_present(data, "fuel_cut") else None),
         "fuel_cut_settle": stat(f"Fuel cut settle {SA_SETTLE_SECONDS} s (stands for IMLSALR)", None,
@@ -468,6 +492,22 @@ def fuel_trim_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
                 lambda_settle_excluded[index] = True
             previous_cl = cl
 
+    # Rows that follow a lambda-setpoint excursion too closely
+    lambda_delay_excluded = [False] * len(rows)
+    left_at = None
+    enabled_at = -math.inf
+    for index, row in enumerate(rows):
+        t, setpoint = row["time"], row["lambda_request"]
+        if not finite(t) or not finite(setpoint):
+            continue
+        if abs(setpoint - 1.0) >= LAMBDA_MAX_DEVIATION:
+            left_at = t if left_at is None else left_at
+            continue
+        if left_at is not None:
+            enabled_at = t + reenable_delay(t - left_at)
+            left_at = None
+        lambda_delay_excluded[index] = t < enabled_at
+
     sums = [[0.0 for _ in FUEL_LOAD] for _ in FUEL_RPM]
     sum_squares = [[0.0 for _ in FUEL_LOAD] for _ in FUEL_RPM]
     weights = [[0.0 for _ in FUEL_LOAD] for _ in FUEL_RPM]
@@ -480,6 +520,10 @@ def fuel_trim_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
     transient_filtered = 0
 
     for index, row in enumerate(rows):
+        if finite(row["coolant"]) and row["coolant"] <= ADAPTATION_MIN_COOLANT_C:
+            stats["warm_engine"]["samplesRemoved"] += 1
+            filtered += 1
+            continue
         closed_loop = row[closed_loop_key] if closed_loop_key else None
         if finite(closed_loop) and closed_loop != 1.0:
             stats["closed_loop"]["samplesRemoved"] += 1
@@ -490,8 +534,12 @@ def fuel_trim_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
             filtered += 1
             continue
         requested_lambda = row["lambda_request"]
-        if finite(requested_lambda) and abs(requested_lambda - 1.0) >= 0.05:
+        if finite(requested_lambda) and abs(requested_lambda - 1.0) >= LAMBDA_MAX_DEVIATION:
             stats["lambda_request"]["samplesRemoved"] += 1
+            filtered += 1
+            continue
+        if lambda_delay_excluded[index]:
+            stats["lambda_delay"]["samplesRemoved"] += 1
             filtered += 1
             continue
         if finite(row["fuel_cut"]) and row["fuel_cut"] != 0.0:
@@ -653,6 +701,8 @@ def fuel_trim_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
         diagnostics.append(diagnostic_row)
 
     missing_channels = []
+    if not channel_present(data, "coolant"):
+        missing_channels.append("tmot")
     if closed_loop_key is None:
         missing_channels.append("B_lr")
     if not channel_present(data, "fuel_cut"):
@@ -1023,8 +1073,8 @@ def main() -> None:
     if not paths:
         raise SystemExit(f"No CSV files found under {args.logs}")
     document = {
-        "schemaVersion": 2,
-        "oracle": "tools/golden/med17_oracle.py:v2",
+        "schemaVersion": 3,
+        "oracle": "tools/golden/med17_oracle.py:v3",
         "fixtures": [build_fixture(path) for path in paths],
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)

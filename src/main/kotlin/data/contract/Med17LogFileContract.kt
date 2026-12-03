@@ -20,6 +20,7 @@ object Med17LogFileContract {
     const val THROTTLE_PLATE_ANGLE_LABEL = "wdkba"
     const val LAMBDA_CONTROL_ACTIVE_LABEL = "B_lr"
     const val REQUESTED_LAMBDA_LABEL = "lamsbg_w"
+    const val ENGINE_TEMPERATURE_LABEL = "tmot"
     const val FUEL_INJECTOR_ON_TIME_PORT_LABEL = "ti_b1_pfi"
     const val FUEL_INJECTOR_ON_TIME_DIRECT_LABEL = "ti_b1_gdi"
     const val ENGINE_LOAD_LABEL = "rl_w"
@@ -86,6 +87,7 @@ object Med17LogFileContract {
         THROTTLE_PLATE_ANGLE_HEADER(THROTTLE_PLATE_ANGLE_LABEL, "Throttle Plate Angle"),
         LAMBDA_CONTROL_ACTIVE_HEADER(LAMBDA_CONTROL_ACTIVE_LABEL, "Lambda Control"),
         REQUESTED_LAMBDA_HEADER(REQUESTED_LAMBDA_LABEL, "Requested Lambda"),
+        ENGINE_TEMPERATURE_HEADER(ENGINE_TEMPERATURE_LABEL, "Coolant Temperature"),
         FUEL_INJECTOR_ON_TIME_PORT_HEADER(FUEL_INJECTOR_ON_TIME_PORT_LABEL, "Port Injector On-Time"),
         FUEL_INJECTOR_ON_TIME_DIRECT_HEADER(FUEL_INJECTOR_ON_TIME_DIRECT_LABEL, "Direct Injector On-Time"),
         ENGINE_LOAD_HEADER(ENGINE_LOAD_LABEL, "Engine Load"),

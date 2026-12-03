@@ -31,12 +31,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ui.components.BinWriteStatus
+import ui.components.LocalFileChooser
 import ui.components.MapTable
 import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
 import androidx.compose.foundation.text.selection.SelectionContainer
-import java.awt.FileDialog
-import java.awt.Frame
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.text.DecimalFormat
 
@@ -66,6 +66,7 @@ private fun findMap(
 fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
+    val fileChooser = LocalFileChooser.current
 
     // ── Map state ──
     val mapList by BinParser.mapList.collectAsState()
@@ -514,12 +515,8 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Button(onClick = {
-                        val dialog = FileDialog(Frame(), "Select MED17 Fuel Trim Log", FileDialog.LOAD)
-                        dialog.isMultipleMode = true
-                        dialog.isVisible = true
-                        val dir = dialog.directory
-                        val files = dialog.files
-                        if (dir != null && files != null && files.isNotEmpty()) {
+                        val files = fileChooser.openMultiple("Select MED17 Fuel Trim Log")
+                        if (files.isNotEmpty()) {
                             showProgress = true
                             logStatus = "Loading ${files.size} file(s)..."
                             loadedLogData = null
@@ -1039,10 +1036,24 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                             withContext(Dispatchers.IO) {
                                                 var successCount = 0
                                                 val failures = mutableListOf<String>()
-                                                for (table in selected) {
+                                                // Correct what the BIN holds now: mapList is re-read in
+                                                // the background after every write and can still show
+                                                // the contents from before the previous apply.
+                                                val onDisk = runCatching {
+                                                    BinParser.parseToList(
+                                                        ByteArrayInputStream(BinFilePreferences.file.value.readBytes()),
+                                                        selected.map { it.tableDefinition }
+                                                    )
+                                                }
+                                                for ((index, table) in selected.withIndex()) {
                                                     try {
+                                                        // A table the file no longer holds goes to the
+                                                        // writer as shown, which refuses it and says why.
+                                                        val current = onDisk.getOrThrow()[index].second
+                                                            .takeIf { it.zAxis.isNotEmpty() } ?: table.map
                                                         val corrected = FuelTrimBulkApply.applyCorrections(
-                                                            table.map, diag.corrections, diag.rpmBins, diag.loadBins
+                                                            current,
+                                                            diag.corrections, diag.rpmBins, diag.loadBins
                                                         )
                                                         // Trims only change z — write z ONLY, never the axes
                                                         // (see the single-write path for rationale).

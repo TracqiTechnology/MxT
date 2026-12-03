@@ -27,6 +27,7 @@ import replay.ReplaySession
 import support.GlobalTestStateSnapshot
 import support.PrivateTestData
 import java.io.File
+import java.nio.file.Files
 import java.text.DecimalFormat
 import kotlin.math.abs
 import kotlin.test.AfterTest
@@ -58,7 +59,7 @@ import kotlin.test.assertTrue
  * AWT FileDialog cannot be driven headlessly.
  *
  * Expected corrections are hard-coded from the independent Python oracle
- * (tools/golden/med17_oracle.py:v2) run offline with the real 404E rk_w axes
+ * (tools/golden/med17_oracle.py:v3) run offline with the real 404E rk_w axes
  * (--fuel-rpm-axis/--fuel-load-axis) — never from running MxT's own Kotlin.
  * Stock/tuned BIN cell values are input data read from the BIN itself.
  *
@@ -85,8 +86,11 @@ abstract class FuelTrimRealWiringE2EBase {
             139.9921875, 160.0078125, 189.0
         )
 
-        // Oracle v2 corrections (%) for 2023-05-19_21.08.33 on the rk_w axes —
-        // sparse (row, col) -> correction; all other cells 0.0.
+        // Oracle v3 corrections (%) for the DERIVED copy of 2023-05-19_21.08.33
+        // without its tmot column, on the rk_w axes — sparse (row, col) ->
+        // correction; all other cells 0.0. The log warms up from 51.8 °C: with
+        // tmot the cold cells carrying the spread this flow needs are not learned
+        // (that session is replay.FuelTrimW3ReplayTest).
         val CORR_2023: Map<Pair<Int, Int>, Double> = mapOf(
             (0 to 0) to 10.785703, (0 to 1) to 7.711327, (0 to 2) to 8.980801,
             (0 to 3) to 21.367213,
@@ -145,6 +149,23 @@ abstract class FuelTrimRealWiringE2EBase {
     }
 
     protected fun logFile(name: String): File = PrivateTestData.resource("logs/$name")
+
+    /** DERIVED temp copy of a real log with one DS1 variable's column removed (header and every row). */
+    protected fun withoutColumn(source: File, variable: String): File {
+        val lines = source.readLines()
+        val headerIndex = lines.indexOfFirst { it.contains("($variable)") }
+        assertTrue(headerIndex >= 0, "${source.name} must carry a $variable column")
+        val column = lines[headerIndex].split(',').indexOfFirst { it.contains("($variable)") }
+        val out = lines.mapIndexed { i, line ->
+            if (i < headerIndex) line else {
+                val cells = line.split(',')
+                if (cells.size > column) (cells.take(column) + cells.drop(column + 1)).joinToString(",") else line
+            }
+        }
+        assertTrue(out.none { it.contains("($variable)") }, "the DERIVED copy must not carry $variable")
+        val dir = Files.createTempDirectory("bug6-derived-log").toFile().also { tempDirs += it }
+        return File(dir, source.name).apply { writeText(out.joinToString("\n") + "\n") }
+    }
 
     /**
      * Decodes every rk_w table from the bytes on disk with the app's own parser,
@@ -227,8 +248,10 @@ abstract class FuelTrimRealWiringE2EBase {
             it.metadata.tableName == "Rel fuel mass fac inj type corr HO1 Gasoline 0"
         }.map
 
+        val log = withoutColumn(logFile("2023-05-19_21.08.33_log.csv"), "tmot")
+
         runComposeUiTest {
-            setContent { FuelTrimScreen(preloadedLogFiles = listOf(logFile("2023-05-19_21.08.33_log.csv"))) }
+            setContent { FuelTrimScreen(preloadedLogFiles = listOf(log)) }
 
             waitUntil(timeoutMillis = 120_000) {
                 onAllNodesWithTag("fuel-trim-status").fetchSemanticsNodes().isNotEmpty()
@@ -263,7 +286,7 @@ abstract class FuelTrimRealWiringE2EBase {
                 )
             }
 
-            // Per-filter breakdown: every contamination filter channel is absent
+            // Per-filter breakdown: these contamination filter channels are absent
             // from this log — that exact wording is the assertion.
             onNodeWithTag("fuel-trim-filter-stats").performScrollTo()
             assertTrue(
@@ -272,9 +295,9 @@ abstract class FuelTrimRealWiringE2EBase {
                 "all contamination filters must report their channel as not logged"
             )
             // Missing-channel list: exactly the absent DS1 variables (rka_w IS
-            // logged in this log, so it must not be listed).
+            // logged in this log, so it must not be listed; tmot was removed).
             onNodeWithTag("fuel-trim-missing-channels").performScrollTo().assertTextEquals(
-                "Add to DS1 log config for full filtering: B_lr, B_sa, B_te, B_vl, B_lamkh, B_ukg, B_lamsmn"
+                "Add to DS1 log config for full filtering: tmot, B_lr, B_sa, B_te, B_vl, B_lamkh, B_ukg, B_lamsmn"
             )
             // No ORA marks: rka_w is logged (all-zero).
             assertTrue(

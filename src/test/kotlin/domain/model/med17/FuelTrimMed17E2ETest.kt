@@ -89,11 +89,11 @@ class FuelTrimMed17E2ETest {
         }
         // bug #6: the product rule + robust outlier estimator retain the idle
         // cells the old std-dev rule rejected. Expected count from the
-        // regenerated golden (tools/golden/med17_oracle.py:v2,
-        // real-log-acceptance-v1.json fixture 2023-05-19_21.08.33: 5 non-zero
-        // correction bins on the default axes).
+        // regenerated golden (tools/golden/med17_oracle.py:v3,
+        // real-log-acceptance-v1.json fixture 2023-05-19_21.08.33: 4 non-zero
+        // correction bins on the default axes, from the rows above 65 °C).
         assertEquals(
-            5,
+            4,
             nonZeroCount,
             "The real cruise log must retain its independently verified corrective bins"
         )

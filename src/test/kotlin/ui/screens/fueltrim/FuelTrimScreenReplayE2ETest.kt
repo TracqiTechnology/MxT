@@ -23,7 +23,6 @@ import org.junit.jupiter.api.Tag
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import java.io.File
-import java.nio.file.Files
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.test.Test
@@ -46,23 +45,17 @@ import kotlin.test.assertTrue
 class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
 
     private companion object {
-        // Oracle v2 corrections (%) for 2023-05-19_21.31.12 on the rk_w axes
+        // Oracle v3 corrections (%) for 2023-05-19_21.31.12 on the rk_w axes
         // (the oracle also detects activeMapSwitch = 1 for this log).
         val CORR_2023_2131: Map<Pair<Int, Int>, Double> = mapOf(
-            (4 to 7) to -3.134219, (5 to 7) to -3.558451, (5 to 8) to -6.418767,
-            (5 to 9) to -4.74937, (6 to 7) to -3.27375, (6 to 8) to -3.425805,
-            (7 to 11) to -3.157852, (13 to 15) to -4.377591, (14 to 15) to -6.74008,
-            (15 to 15) to -8.394939
+            (4 to 7) to -3.134219, (5 to 7) to -3.738491, (5 to 8) to -6.484927,
+            (5 to 9) to -5.585269, (6 to 6) to -3.961601, (6 to 7) to -4.129146,
+            (6 to 8) to -3.972658, (6 to 9) to -3.56838
         )
 
-        // Oracle v2 corrections (%) for 2026-03-22_18.13.11 on the rk_w axes.
-        val CORR_2026: Map<Pair<Int, Int>, Double> = mapOf(
-            (3 to 0) to -7.952419, (4 to 0) to -7.952419, (4 to 11) to -8.273778,
-            (5 to 11) to -3.567947, (7 to 12) to -4.175585,
-            (12 to 1) to -7.952419, (12 to 2) to -7.952419,
-            (13 to 1) to -7.947981, (13 to 2) to -7.818413,
-            (14 to 1) to -7.882839, (14 to 2) to -7.226248
-        )
+        // Oracle v3 corrections (%) for 2026-03-22_18.13.11 on the rk_w axes:
+        // 190 of its 236 rows have the lambda setpoint outside 0.98..1.02.
+        val CORR_2026: Map<Pair<Int, Int>, Double> = mapOf((7 to 12) to -4.175585)
 
         // rk_w z conversion in 404E_normal.xdf: value = raw × 0.000030517578125 (2^-15).
         const val RKW_LSB = 0.000030517578125
@@ -154,29 +147,23 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
             }
 
             // Corrections = frm·longft1 − 1 from the oracle; no rka applied.
-            // On this log no shown cell tells the product from master's sum at
-            // "#.##" (largest gap: (5,11) 0.9798 vs 0.9826, both "0.98"), so the
-            // written bytes below carry the bug (review ruling R3 (ii)).
+            // The shown cell does not tell the product from the sum at "#.##",
+            // so the written bytes below carry that bug (review ruling R3 (ii)).
             onNodeWithText("Output: Corrected rk_w").performScrollTo()
-            for ((cell, corr) in listOf(
-                (3 to 0) to CORR_2026.getValue(3 to 0),
-                (12 to 1) to CORR_2026.getValue(12 to 1)
-            )) {
-                val (r, c) = cell
-                val expected = cellFormat.format(input.zAxis[r][c] * (1.0 + corr / 100.0))
-                onNodeWithTag("fuel-trim-output-cell-$r-$c").performScrollTo().assertTextEquals(expected)
-            }
+            onNodeWithTag("fuel-trim-output-cell-7-12").performScrollTo().assertTextEquals(
+                cellFormat.format(input.zAxis[7][12] * (1.0 + CORR_2026.getValue(7 to 12) / 100.0))
+            )
+            // (14,2) has rows only outside the lambda range: it keeps its value.
+            onNodeWithTag("fuel-trim-output-cell-14-2").performScrollTo()
+                .assertTextEquals(cellFormat.format(input.zAxis[14][2]))
 
             // Write through the screen's own "Write rk_w" (tag and dialog exist on
-            // master too) and read the bytes back. In (7,12) and (14,2) the product
-            // and the sum of frm_w and longft1_w encode to different raw words
+            // master too) and read the bytes back. In (7,12) the product and the
+            // sum of frm_w and longft1_w encode to different raw words
             // (BinWriter truncates a fractional raw value, BinWriter.kt:376-401):
             //   (7,12) product −4.175585 %: 31857 × 0.95824415 = 30526.78 → 30526
             //          sum     −4.063828 %: 31857 × 0.95936172 = 30562.38 → 30562
-            //   (14,2) product −7.226248 %: 31154 × 0.92773752 = 28902.73 → 28902
-            //          sum     −7.190407 %: 31154 × 0.92809593 = 28913.90 → 28913
-            // (sum = the oracle's rules with (frm−1)+(longft1−1); master's own
-            // rules give the same two sums in these cells.)
+            // (sum = the oracle's rules with (frm−1)+(longft1−1).)
             onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
             onNodeWithText("Yes").performClick()
             waitUntil(timeoutMillis = 60_000) {
@@ -184,7 +171,7 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
             }
             val written = tempBin.readBytes()
             assertEquals(30526, rawWord(written, rkw.tableDefinition, 7, 12), "written raw (7,12): frm × longft1")
-            assertEquals(28902, rawWord(written, rkw.tableDefinition, 14, 2), "written raw (14,2): frm × longft1")
+            assertEquals(31154, rawWord(written, rkw.tableDefinition, 14, 2), "(14,2) has no learnable row: stock")
 
             // No ORA-mark assertion here: this log never reaches the ORA range
             // (lowest logged nmot_w 1537.5 rpm > ORA_MAX_RPM 1200), so it could
@@ -283,7 +270,7 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
      * DERIVED input: a temp copy of Balazs's real 2025-01-21_16.24.32 log with
      * its `mapswitch` column removed (header and every row); every other column
      * is his data unchanged. The table list changes through the screen's own
-     * "Write rk_w" (the corrected HO1 Gasoline 0 table; this log corrects 16
+     * "Write rk_w" (the corrected HO1 Gasoline 0 table; this log corrects 11
      * cells per the oracle), followed by the app's own re-parse.
      */
     @Test
@@ -292,7 +279,7 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
         val inputBin = tempBin.readBytes()
         val writtenName = "Rel fuel mass fac inj type corr HO1 Gasoline 0"
         val inputZ = rkwTables.first { it.metadata.tableName == writtenName }.map.zAxis
-        val log = withoutMapSwitchColumn(logFile("2025-01-21_16.24.32_log(1).csv"))
+        val log = withoutColumn(logFile("2025-01-21_16.24.32_log(1).csv"), "mapswitch")
 
         runComposeUiTest {
             setContent { FuelTrimScreen(preloadedLogFiles = listOf(log)) }
@@ -350,23 +337,6 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
                 "${table.metadata.tableName} (switch ${table.metadata.mapSwitchIndex}) must not be written"
             )
         }
-    }
-
-    /** DERIVED temp copy of a real log with the `mapswitch` column removed (header and every row). */
-    private fun withoutMapSwitchColumn(source: File): File {
-        val lines = source.readLines()
-        val headerIndex = lines.indexOfFirst { it.contains("(mapswitch)") }
-        assertTrue(headerIndex >= 0, "${source.name} must carry a mapswitch column")
-        val column = lines[headerIndex].split(',').indexOfFirst { it.contains("(mapswitch)") }
-        val out = lines.mapIndexed { i, line ->
-            if (i < headerIndex) line else {
-                val cells = line.split(',')
-                if (cells.size > column) (cells.take(column) + cells.drop(column + 1)).joinToString(",") else line
-            }
-        }
-        assertTrue(out.none { it.contains("(mapswitch)") }, "the DERIVED copy must not carry mapswitch")
-        val dir = Files.createTempDirectory("bug6-derived-log").toFile().also { tempDirs += it }
-        return File(dir, source.name).apply { writeText(out.joinToString("\n") + "\n") }
     }
 
     /** Displayed text of every Input rk_w cell, keyed by its test tag (one semantics snapshot). */

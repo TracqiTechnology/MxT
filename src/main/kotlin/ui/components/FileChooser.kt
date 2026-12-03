@@ -17,6 +17,13 @@ interface FileChooser {
     /** Shows an open dialog; returns the picked file, or null when the user cancelled. */
     fun open(title: String, filter: ((name: String) -> Boolean)? = null): File?
 
+    /**
+     * Shows an open dialog that accepts several files; returns them, or an empty list
+     * when the user cancelled. A chooser without multi-selection picks one file.
+     */
+    fun openMultiple(title: String, filter: ((name: String) -> Boolean)? = null): List<File> =
+        listOfNotNull(open(title, filter))
+
     /** Shows a save dialog preset to [suggestedName]; returns the chosen file, or null on cancel. */
     fun save(title: String, suggestedName: String? = null): File?
 }
@@ -28,6 +35,14 @@ object AwtFileChooser : FileChooser {
         if (filter != null) dialog.setFilenameFilter { _, name -> filter(name) }
         dialog.isVisible = true
         return pick(dialog)
+    }
+
+    override fun openMultiple(title: String, filter: ((name: String) -> Boolean)?): List<File> {
+        val dialog = FileDialog(Frame(), title, FileDialog.LOAD)
+        if (filter != null) dialog.setFilenameFilter { _, name -> filter(name) }
+        dialog.isMultipleMode = true
+        dialog.isVisible = true
+        return if (dialog.directory != null) dialog.files.orEmpty().toList() else emptyList()
     }
 
     override fun save(title: String, suggestedName: String?): File? {

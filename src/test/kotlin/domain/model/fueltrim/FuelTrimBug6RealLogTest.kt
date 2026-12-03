@@ -12,8 +12,12 @@ import support.RequiresPrivateTestData
  * additive idle adaptation (rka_w) rule and the ORA-range marking.
  *
  * Expected values come from the independent Python oracle
- * (tools/golden/med17_oracle.py:v2) run on the raw CSVs — never from running
+ * (tools/golden/med17_oracle.py:v3) run on the raw CSVs — never from running
  * MxT's own Kotlin.
+ *
+ * The 2023 log warms up from 51.8 °C, so only its rows above 65 °C are learned.
+ * DERIVED copies without the tmot column keep the whole warm-up in play where a
+ * test needs its spread or its off-idle cells.
  *
  * DERIVED: the modified-copy tests (rka_w column removed / set to 1.5) use
  * hand-picked synthetic rka values, not raw Balazs data; the real logs carry
@@ -34,6 +38,17 @@ class FuelTrimBug6RealLogTest {
     /** Index of the rka_w column in the DS1 header line, or -1. */
     private fun rkaColumnIndex(headerLine: String): Int =
         headerLine.split(',').indexOfFirst { it.contains("(rka_w)") }
+
+    /** [source] without the columns of the given DS1 variables. */
+    private fun withoutColumns(source: File, vararg variables: String): File {
+        val header = source.useLines { lines -> lines.drop(1).first() }.split(',')
+        val dropped = variables.map { name -> header.indexOfFirst { it.contains("($name)") } }
+        assertTrue(dropped.all { it >= 0 }, "missing one of ${variables.toList()} in ${source.name}")
+        return surgically(source, "mxt-bug6-dropped-") { index, line ->
+            if (index == 0) line
+            else line.split(',').filterIndexed { i, _ -> i !in dropped }.joinToString(",")
+        }
+    }
 
     /** Copy [source] to a temp CSV, transforming each line (header + data). */
     private fun surgically(
@@ -58,13 +73,20 @@ class FuelTrimBug6RealLogTest {
     fun `real 2023 idle cell - rka logged zero - no mark and product-rule correction`() {
         val result = analyze(logFile("2023-05-19_21.08.33_log.csv"))
 
-        // 750 rpm / 20% load idle cell: the old σ rule rejected it (σ ≈ 6.9);
-        // oracle v2: mean/correction +8.386191%, not rejected.
+        // 750 rpm / 20% load idle cell, rows above 65 °C only:
+        // oracle v3: 723 samples, mean/correction +10.286933%.
         val cell = result.diagnostics[0][1]
         assertEquals(750.0, cell.rpmBin)
         assertEquals(20.0, cell.loadBin)
         assertFalse(cell.rejected)
-        assertEquals(8.386191, cell.correctionApplied, 1e-4)
+        assertEquals(723, cell.sampleCount)
+        assertEquals(10.286933, cell.correctionApplied, 1e-4)
+
+        // The same cell over the whole warm-up has the spread the old σ rule
+        // rejected (σ ≈ 7.5); oracle v3 without tmot: +8.386191%, not rejected.
+        val wholeWarmUp = analyze(withoutColumns(logFile("2023-05-19_21.08.33_log.csv"), "tmot")).diagnostics[0][1]
+        assertFalse(wholeWarmUp.rejected)
+        assertEquals(8.386191, wholeWarmUp.correctionApplied, 1e-4)
 
         // rka_w is logged (all-zero) ⇒ no "additive adaptation not logged" mark anywhere
         for (row in result.diagnostics) {
@@ -77,15 +99,7 @@ class FuelTrimBug6RealLogTest {
 
     @Test
     fun `DERIVED removing the rka_w column marks idle cells but not high-load cells`() {
-        val source = logFile("2023-05-19_21.08.33_log.csv")
-        val headerLine = source.useLines { lines -> lines.drop(1).first() }
-        val rkaIndex = rkaColumnIndex(headerLine)
-        assertTrue(rkaIndex >= 0, "2023 log must carry rka_w")
-
-        val noRka = surgically(source, "mxt-bug6-norka-") { index, line ->
-            if (index == 0) line
-            else line.split(',').filterIndexed { i, _ -> i != rkaIndex }.joinToString(",")
-        }
+        val noRka = withoutColumns(logFile("2023-05-19_21.08.33_log.csv"), "rka_w", "tmot")
 
         val result = analyze(noRka)
         // Idle/low-load cells inside the ORA approximation are marked…
@@ -119,11 +133,11 @@ class FuelTrimBug6RealLogTest {
         }
 
         val result = analyze(rka15)
-        // Oracle v2 on the same modified copy: correction = ((rk+1.5)/rk)·frm·fra − 1
-        // aggregated over the cell's samples = +17.249890% at 750 rpm / 20% load
-        // (vs +8.386191% with rka = 0 — the distinguishing pair).
+        // Oracle v3 on the same modified copy: correction = ((rk+1.5)/rk)·frm·fra − 1
+        // aggregated over the cell's samples = +19.268241% at 750 rpm / 20% load
+        // (vs +10.286933% with rka = 0 — the distinguishing pair).
         val cell = result.diagnostics[0][1]
-        assertEquals(17.249890, cell.correctionApplied, 1e-3)
+        assertEquals(19.268241, cell.correctionApplied, 1e-3)
         assertFalse(cell.additiveAdaptationSuspect, "rka logged ⇒ no mark")
     }
 
@@ -135,11 +149,10 @@ class FuelTrimBug6RealLogTest {
         // every 9th row; first sample at data row 9). Replacing exactly those
         // sampled values with 1.5 (DERIVED, hand-picked) keeps the real density:
         // rows between samples must HOLD 1.5 and pre-first-sample rows stay
-        // UNKNOWN. Oracle v2 (hold rule) on this copy: +17.250133% at
+        // UNKNOWN. Oracle v3 (hold rule) on this copy: +19.248481% at
         // 750 rpm / 20% load. A skip/zero implementation leaves most rows at
-        // the plain product and gives ≈ +9.4% instead; the dense-1.5 copy gives
-        // +17.249890 — the sparse value differs only through the few unknown
-        // leading rows.
+        // the plain product and gives ≈ +10.9% instead; the dense-1.5 copy gives
+        // +19.268241.
         val source = logFile("2023-05-19_21.08.33_log.csv")
         val headerLine = source.useLines { lines -> lines.drop(1).first() }
         val rkaIndex = rkaColumnIndex(headerLine)
@@ -156,7 +169,7 @@ class FuelTrimBug6RealLogTest {
 
         val result = analyze(sparse15)
         val cell = result.diagnostics[0][1]
-        assertEquals(17.250133, cell.correctionApplied, 1e-3, "held rows use the last rka sample")
+        assertEquals(19.248481, cell.correctionApplied, 1e-3, "held rows use the last rka sample")
         assertFalse(cell.additiveAdaptationSuspect, "cell has known-rka contributions ⇒ no mark")
     }
 
@@ -172,8 +185,8 @@ class FuelTrimBug6RealLogTest {
         assertTrue(parsed[H.ADDITIVE_ADAPTATION_HEADER].isNullOrEmpty(), "no rka_w in this log")
 
         val result = FuelTrimAnalyzer.analyzeMed17TrimsWithDiagnostics(parsed)
-        // Oracle v2: correction = frm·longft1 − 1 ⇒ −7.952419% at 1500 rpm / 10% load
-        assertEquals(-7.952419, result.diagnostics[2][0].correctionApplied, 1e-4)
+        // Oracle v3: correction = frm·longft1 − 1 ⇒ −4.148337% at 3000 rpm / 120% load
+        assertEquals(-4.148337, result.diagnostics[5][10].correctionApplied, 1e-4)
         // longft1_w already contains rka ⇒ NO ORA mark even though rka_w is absent
         for (row in result.diagnostics) {
             for (c in row) assertFalse(c.additiveAdaptationSuspect)
