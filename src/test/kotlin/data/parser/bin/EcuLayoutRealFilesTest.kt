@@ -204,6 +204,35 @@ class EcuLayoutRealFilesTest {
     }
 
     @Test
+    fun `2019 KP alone reads KFMIOP, KFMIRL, KFPBRK and KFLDRQ2 on their own axes and edits them`() {
+        // These are named with an "(AR ...)" note. They used to read axes the legacy scan
+        // guessed: KFMIOP's load axis at 0x10000, KFLDRQ2's 8-bit rpm axis as 16-bit.
+        val defs = BinParser.mergeDefinitions(emptyList(), emptyList(), KpHintParser.parseFileDefinitions(File(kp2019)))
+        val parsed = parse(File(unpatched).readBytes(), defs)
+        val expected = mapOf(
+            "KFMIOP" to Triple(0x16186, 0x162e8, 0x12b04),
+            "KFMIRL" to Triple(0x14bee, 0x14bd6, 0x14bb6),
+            "KFPBRK" to Triple(0x1bb4e, 0x1bb3a, 0x1bb26),
+            "KFLDRQ2" to Triple(0x1d8ee, 0x10070, 0x10085),
+        )
+        for ((name, addresses) in expected) {
+            val (def, _) = parsed.first { it.first.tableName == name }
+            assertEquals(addresses.first, def.zAxis.address, "$name address")
+            assertEquals(addresses.second, def.xAxis!!.address, "$name x axis address")
+            assertEquals(addresses.third, def.yAxis!!.address, "$name y axis address")
+        }
+        val kfmiop = parsed.first { it.first.tableName == "KFMIOP" }.second
+        assertClose(listOf(416, 768, 1152).map { it * 0.023438 }, kfmiop.xAxis.take(3), "KFMIOP load axis")
+        assertClose(listOf(1760, 2880, 4000).map { it * 0.25 }, kfmiop.yAxis.take(3), "KFMIOP rpm axis")
+        val kfldrq2 = parsed.first { it.first.tableName == "KFLDRQ2" }
+        assertEquals(8, kfldrq2.first.yAxis!!.sizeBits, "KFLDRQ2 rpm axis size")
+        assertClose(listOf(25, 38, 50, 63, 75, 100, 125, 150).map { it * 40.0 }, kfldrq2.second.yAxis.toList(), "KFLDRQ2 rpm axis")
+
+        val file = copyOf(unpatched)
+        for (name in expected.keys) editAndReopen(file, defs, name)
+    }
+
+    @Test
     fun `2017 16-bit XDF with the 2019 KP loaded reads and edits KFZW on an unpatched BIN`() {
         val defs = BinParser.mergeDefinitions(xdf(me7Xdf16), emptyList(), KpHintParser.parseFileDefinitions(File(kp2019)))
         val (def, map) = parse(File(unpatched).readBytes(), defs).first { it.first.tableName == "KFZW (16-bit load)" }

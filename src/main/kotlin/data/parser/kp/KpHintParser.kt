@@ -42,6 +42,8 @@ object KpHintParser {
     private val NAME_WITH_ADDR_RE = Regex("""([A-Z][A-Z0-9_]{1,24}) \(AR ([0-9A-F]{4,6})""")
     // Regex: plain name without address — at least 2 uppercase chars, ends at null
     private val PLAIN_NAME_RE = Regex("""^([A-Z][A-Z0-9_]{1,24})$""")
+    // The start of a counted-reading name carrying an AR note, as the legacy scan matches it.
+    private val ANNOTATED_PREFIX_RE = Regex("""^([A-Z][A-Z0-9_]{1,24}) \(AR [0-9A-F]{4,6}""")
     // A plain name as the counted v2 reading gives it: may carry a space, as in "KFZW 16",
     // but never an "(AR …)" note, which the legacy scan already handles.
     private val PLAIN_COUNTED_NAME_RE = Regex("""^[A-Z][A-Z0-9_]{1,24}( [A-Z0-9_]{1,8})*$""")
@@ -87,11 +89,46 @@ object KpHintParser {
         val isV2 = raw.size >= 24 && readU32(raw, 16) in setOf(0x124, 0x149)
         if (legacy.first.isNotEmpty()) {
             if (!isV2) return legacy
-            val counted = runCatching { KpV2Parser.parse(internBytes) }.getOrNull() ?: return legacy
-            return withPlainNamedMaps(legacy, counted)
+            val entries = runCatching { KpV2Parser.entries(internBytes) }.getOrNull() ?: return legacy
+            return withPlainNamedMaps(withCountedLayouts(legacy, entries), KpV2Parser.summarize(entries))
         }
         if (isV2) return KpV2Parser.parse(internBytes)
         return legacy
+    }
+
+    /**
+     * The legacy scan finds the axes of a map named like `KFMIOP (AR 167FE)` by looking
+     * for unit strings near its record, and gives every axis the values' bit width. In the
+     * ME7 551M KP that puts 29 of its 93 maps' axes in the wrong place (KFMIOP's load axis
+     * at 0x10000 instead of 0x162E8) and reads 8-bit axes as 16-bit (KFLDRQ2's rpm axis),
+     * so those maps showed wrong breakpoints and were refused for editing.
+     *
+     * When the same file reads cleanly as a counted v2 container, each such map takes the
+     * counted reading of its first record of that name, the record the legacy scan also
+     * read, under the legacy name. Where the counted reading has that record but cannot
+     * describe its layout (an axis WinOLS computes rather than stores), the map stays a
+     * hint, since the legacy layout cannot be trusted either. A map the counted reading
+     * does not have keeps its legacy definition.
+     */
+    private fun withCountedLayouts(
+        legacy: Pair<List<KpMapHint>, List<KpMapDefinition>>,
+        entries: List<KpV2Parser.Entry>,
+    ): Pair<List<KpMapHint>, List<KpMapDefinition>> {
+        val firstByName = mutableMapOf<String, KpV2Parser.Entry>()
+        for (entry in entries) {
+            val name = ANNOTATED_PREFIX_RE.find(entry.hint.name)?.groupValues?.get(1) ?: continue
+            firstByName.putIfAbsent(name, entry)
+        }
+        val definitions = legacy.second.mapNotNull { def ->
+            val entry = firstByName[def.name] ?: return@mapNotNull def
+            val counted = entry.definition ?: return@mapNotNull null
+            counted.copy(
+                name = def.name,
+                arAddress = def.arAddress,
+                tableDefinition = counted.tableDefinition?.copy(tableName = def.name)
+            )
+        }
+        return legacy.first to definitions
     }
 
     /**
