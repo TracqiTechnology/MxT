@@ -9,6 +9,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
 import java.nio.file.AccessDeniedException
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import kotlin.test.AfterTest
@@ -101,5 +102,30 @@ class BinWriterReplaceRetryTest {
         assertEquals(1, attempts)
         assertContentEquals(before, bin.readBytes())
         assertEquals(emptyList(), stagedLeftovers(), "the staged image must be deleted")
+    }
+
+    @Test
+    fun `transient plain FileSystemException sharing violation is retried until rename succeeds`() {
+        var attempts = 0
+        BinWriter.atomicReplace = { source, target ->
+            attempts++
+            if (attempts < 3) {
+                throw FileSystemException(
+                    source.toString(),
+                    target.toString(),
+                    "The process cannot access the file because it is being used by another process"
+                )
+            }
+            BinWriter.moveAtomically(source, target)
+        }
+        BinWriter.replaceRetryMillis = 2_000L
+
+        BinWriter.write(bin, kfmirl, zOnly)
+
+        assertEquals(3, attempts, "rename must retry plain FileSystemException until target is free")
+        val after = bin.readBytes()
+        assertEquals(0xAA.toByte(), after[0x14BEE], "low byte of raw 4266 at 0x14BEE")
+        assertEquals(0x10.toByte(), after[0x14BEF], "high byte of raw 4266 at 0x14BEF")
+        assertEquals(emptyList(), stagedLeftovers(), "no staged image may be left behind")
     }
 }
