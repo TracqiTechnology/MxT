@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import data.contract.Med17LogFileContract
+import data.parser.bin.BinParser
 import data.parser.med17log.Med17LogParser
 import data.preferences.bin.BinFilePreferences
 import data.preferences.dualinjection.DualInjectionPreferences
@@ -105,7 +106,9 @@ private fun PortInjectorTab() {
 
     var pfiMapVersion by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) { KrktePfiPreferences.mapChanged.collect { pfiMapVersion++ } }
-    val pfiMap = remember(pfiMapVersion) { KrktePfiPreferences.getSelectedMap() }
+    // Keyed on the parsed maps too: after a write the app re-reads the BIN, and the next scaling starts from that.
+    val parsedMaps by BinParser.mapList.collectAsState()
+    val pfiMap = remember(parsedMaps, pfiMapVersion) { KrktePfiPreferences.getSelectedMap() }
     val pfiMapConfigured = pfiMap != null
     val currentKrktePfi = pfiMap?.second?.zAxis?.firstOrNull()?.firstOrNull()
     val canWrite = binLoaded && pfiMapConfigured && scalingResult != null && currentKrktePfi != null
@@ -385,7 +388,9 @@ private fun DirectInjectorTab() {
 
     var gdiMapVersion by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) { KrkteGdiPreferences.mapChanged.collect { gdiMapVersion++ } }
-    val gdiMap = remember(gdiMapVersion) { KrkteGdiPreferences.getSelectedMap() }
+    // Keyed on the parsed maps too: after a write the app re-reads the BIN, and the next scaling starts from that.
+    val parsedMaps by BinParser.mapList.collectAsState()
+    val gdiMap = remember(parsedMaps, gdiMapVersion) { KrkteGdiPreferences.getSelectedMap() }
     val gdiMapConfigured = gdiMap != null
     val currentKrkteGdi = gdiMap?.second?.zAxis?.firstOrNull()?.firstOrNull()
     val canWrite = binLoaded && gdiMapConfigured && scalingResult != null && currentKrkteGdi != null
