@@ -120,7 +120,8 @@ def disp(x):  # DecimalFormat("#.##"): HALF_EVEN, strip trailing zeros
     s = format(d.normalize(), "f")
     return s
 
-for log in LOGS:
+def closed_loop_report():
+  for log in LOGS:
     rows = parse_log(log)
     cl = [(r[2], r[3]) for i, r in enumerate(rows) if r[6] == 1.0]
     frs = [a for a, _ in cl]; fras = [b for _, b in cl]
@@ -287,10 +288,6 @@ def derived_fixture():
     for i in sorted(best):
         print(f"bin {i}: {grid[i]} V n={counts[i]} stock={gstock[i]!r} corrected={out[i]!r}")
 
-if __name__ == "__main__" or True:
-    if "--regenerate-fixture" in sys.argv:
-        regenerate_derived_fixture_rk()
-    derived_fixture()
 
 
 # ───────────────────────────────────────────────────────────────────────────────
@@ -302,13 +299,12 @@ if __name__ == "__main__" or True:
 # rawAfr = afr · fr · fra (trims are multiplicative factors on the fuel mass);
 # the sum variant (afr / (1 − ((fr−1)+(fra−1)))) is what the code used to compute.
 # ───────────────────────────────────────────────────────────────────────────────
-def open_loop():
+def open_loop_pipeline(me7_path, afr_path, labels, stock, product):
     import math, bisect
     from collections import Counter
     MIN_TPS_OL, MIN_RPM_OL, MIN_ME7, MIN_AFR, MAX_AFR = 80.0, 2000.0, 75, 150, 16.0
     me7 = []
-    with open(f"{ROOT}/example/me7/logs/me7/log_typical_20190105_094614.csv",
-              newline="", encoding="latin-1") as f:
+    with open(me7_path, newline="", encoding="latin-1") as f:
         rdr = csv.reader(f); idx = {}
         names = ["TIME","nmot","fr_w","fra_w","uhfm_w","wdkba","B_lr","rl_w",
                  "mshfm_w","lamsbg_w","ti_b1"]
@@ -324,7 +320,7 @@ def open_loop():
             except (ValueError, IndexError):
                 pass
     afr = {"TPS": [], "RPM": [], "AFR": []}
-    with open(f"{ROOT}/example/me7/logs/ziet/zeitronix.csv", newline="", encoding="latin-1") as f:
+    with open(afr_path, newline="", encoding="latin-1") as f:
         rdr = csv.reader(f); idx = {}
         found = False
         for rec in rdr:
@@ -362,7 +358,6 @@ def open_loop():
         lambda i: me7_tps[i] >= MIN_TPS_OL and me7[i]["B_lr"] == 0.0 and me7[i]["nmot"] >= MIN_RPM_OL)
     afr_pulls = find_pulls(afr["TPS"], MIN_AFR,
         lambda i: afr["TPS"][i] >= MIN_TPS_OL and afr["RPM"][i] >= MIN_RPM_OL and afr["AFR"][i] < MAX_AFR)
-    print(f"me7 pulls: {len(me7_pulls)}  afr pulls: {len(afr_pulls)}")
     npulls = min(len(me7_pulls), len(afr_pulls))
 
     def insert_index_general(vals, v):
@@ -378,7 +373,7 @@ def open_loop():
         return i
 
     TINY = 4.9406564584124654e-324  # Double.MIN_VALUE
-    def pipeline(product):
+    def pipeline():
         per = [[] for _ in labels]
         for p in range(npulls):
             m0, m1 = me7_pulls[p]
@@ -425,8 +420,15 @@ def open_loop():
         out = [max(0.0, stock[i]*(1+corr[i])) for i in range(len(labels))]
         return out, counts
 
-    prod, counts = pipeline(True)
-    summ, _ = pipeline(False)
+    out, counts = pipeline()
+    return out, counts, (len(me7_pulls), len(afr_pulls))
+
+def open_loop():
+    me7 = f"{ROOT}/example/me7/logs/me7/log_typical_20190105_094614.csv"
+    afr = f"{ROOT}/example/me7/logs/ziet/zeitronix.csv"
+    prod, counts, pulls = open_loop_pipeline(me7, afr, labels, stock, True)
+    print(f"me7 pulls: {pulls[0]}  afr pulls: {pulls[1]}")
+    summ, _, _ = open_loop_pipeline(me7, afr, labels, stock, False)
     deltas = [(abs(prod[k]-summ[k])/stock[k]*100 if stock[k] > 0 else 0, k) for k in range(len(labels))]
     dmax = max(deltas); nz = [d for d,_ in deltas if d > 0]
     print(f"open loop sum-vs-product: max |delta| {dmax[0]:.3f}% at bin {dmax[1]}, "
@@ -446,7 +448,6 @@ def open_loop():
               f"product={prod[k]!r} (disp '{disp(prod[k])}', word {int(prod[k]/LSB)}) "
               f"sum={summ[k]!r} (disp '{disp(summ[k])}', word {int(summ[k]/LSB)})")
 
-open_loop()
 
 
 # ───────────────────────────────────────────────────────────────────────────────
@@ -570,4 +571,11 @@ def derived_open_loop():
     for i in sorted(best):
         print(f"bin {i}: {labels[i]} V n={counts[i]} stock={stock[i]!r} corrected={out[i]!r}")
 
-derived_open_loop()
+
+if __name__ == "__main__":
+    closed_loop_report()
+    if "--regenerate-fixture" in sys.argv:
+        regenerate_derived_fixture_rk()
+    derived_fixture()
+    open_loop()
+    derived_open_loop()

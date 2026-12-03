@@ -15,11 +15,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import data.contract.AfrLogFileContract
 import data.contract.Me7LogFileContract
+import data.model.EcuPlatform
 import data.parser.afrlog.AfrLogParser
 import data.parser.me7log.OpenLoopLogParser
 import data.preferences.bin.BinFilePreferences
 import data.preferences.mlhfm.MlhfmPreferences
 import data.preferences.openloopfueling.OpenLoopFuelingLogFilterPreferences
+import data.preferences.platform.EcuPlatformPreference
 import data.writer.BinWriter
 import domain.math.map.Map3d
 import domain.model.airflow.AirflowEstimation
@@ -31,6 +33,7 @@ import domain.model.openloopfueling.correction.OpenLoopMlhfmCorrectionManager
 import domain.model.openloopfueling.util.AfrLogUtil
 import domain.model.openloopfueling.util.Me7LogUtil
 import org.apache.commons.math3.stat.descriptive.moment.Mean
+import ui.screens.fueling.Med9MlhfmUnavailable
 import ui.screens.fueling.rememberMlhfmMap
 import ui.screens.fueling.rememberFuelingCalculation
 import ui.components.*
@@ -40,8 +43,6 @@ import ui.theme.ChartMagenta
 import ui.theme.ChartRed
 import ui.theme.Primary
 import java.awt.Desktop
-import java.awt.FileDialog
-import java.awt.Frame
 import java.io.File
 import java.net.URI
 
@@ -56,7 +57,9 @@ fun OpenLoopScreen(
     val curve = remember(nativeMlhfmPair) {
         runCatching { nativeMlhfmPair?.let { it.first to MlhfmCurve.toColumn(it.second) } }
     }
-    val mlhfmPair = curve.getOrNull()
+    // MED9 has no MLHFM, whatever an earlier platform left selected.
+    val isMed9 = EcuPlatformPreference.platform == EcuPlatform.MED9
+    val mlhfmPair = curve.getOrNull().takeUnless { isMed9 }
     val me7LogMap by OpenLoopLogParser.logs.collectAsState(initial = emptyMap())
     val externalAfrLogs by AfrLogParser.logs.collectAsState(initial = emptyMap())
     // Embedded wideband data belongs to this ME7 log, never to a previous load.
@@ -137,7 +140,9 @@ fun OpenLoopScreen(
             }
         }
 
-        if (!hasMap) {
+        if (isMed9) {
+            Med9MlhfmUnavailable("ol-platform-unavailable")
+        } else if (!hasMap) {
             Text(
                 curve.exceptionOrNull()?.message ?: "Load a BIN and select its MLHFM map in Configuration → Map Definitions.",
                 modifier = Modifier.padding(16.dp),
@@ -175,10 +180,13 @@ private fun OpenLoopLogsTab(
     initialLogSubTab: Int = 0
 ) {
     var me7FileName by remember { mutableStateOf<String?>(null) }
+    var logProblem by remember { mutableStateOf<String?>(null) }
     var afrFileName by remember { mutableStateOf<String?>(null) }
+    var afrProblem by remember { mutableStateOf<String?>(null) }
     var showFilterDialog by remember { mutableStateOf(false) }
     var logSubTab by remember { mutableStateOf(initialLogSubTab) }
     val logSubTabs = listOf("Fueling", "Airflow")
+    val fileChooser = LocalFileChooser.current
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Sub-tab row
@@ -211,14 +219,32 @@ private fun OpenLoopLogsTab(
                 PrerequisiteRow(
                     label = "ME7 log",
                     detail = me7FileName ?: "Not loaded",
-                    met = me7FileName != null
+                    met = me7FileName != null && logProblem == null
                 )
+
+                logProblem?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("ol-log-problem")
+                    )
+                }
 
                 PrerequisiteRow(
                     label = "Zeitronix log",
                     detail = afrFileName ?: "Not loaded",
-                    met = afrFileName != null
+                    met = afrFileName != null && afrProblem == null
                 )
+
+                afrProblem?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("ol-afr-log-problem")
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -233,16 +259,11 @@ private fun OpenLoopLogsTab(
 
                     Spacer(Modifier.width(24.dp))
 
-                    Button(onClick = {
-                        val dialog = FileDialog(Frame(), "Load ME7 Log", FileDialog.LOAD)
-                        dialog.file = "*.csv"
-                        dialog.isVisible = true
-                        val dir = dialog.directory
-                        val file = dialog.file
-                        if (dir != null && file != null) {
-                            val selected = File(dir, file)
+                    Button(modifier = Modifier.testTag("ol-load-me7-logs"), onClick = {
+                        fileChooser.open("Load ME7 Log", ::isCsv)?.let { selected ->
                             me7FileName = selected.name
-                            OpenLoopLogParser.loadFile(selected)
+                            logProblem = null
+                            OpenLoopLogParser.loadFile(selected) { logProblem = it }
                         }
                     }) {
                         Text("Load ME7 Logs")
@@ -250,16 +271,11 @@ private fun OpenLoopLogsTab(
 
                     Spacer(Modifier.width(24.dp))
 
-                    Button(onClick = {
-                        val dialog = FileDialog(Frame(), "Load AFR Log", FileDialog.LOAD)
-                        dialog.file = "*.csv"
-                        dialog.isVisible = true
-                        val dir = dialog.directory
-                        val file = dialog.file
-                        if (dir != null && file != null) {
-                            val selected = File(dir, file)
+                    Button(modifier = Modifier.testTag("ol-load-afr-logs"), onClick = {
+                        fileChooser.open("Load AFR Log", ::isCsv)?.let { selected ->
                             afrFileName = selected.name
-                            AfrLogParser.load(selected)
+                            afrProblem = null
+                            AfrLogParser.load(selected) { afrProblem = it }
                         }
                     }) {
                         Text("Load Zeitronix Logs")
@@ -299,6 +315,8 @@ private fun OpenLoopLogsTab(
         )
     }
 }
+
+private fun isCsv(name: String) = name.endsWith(".csv", ignoreCase = true)
 
 @Composable
 private fun FuelingChart(
@@ -473,6 +491,10 @@ private fun OpenLoopCorrectionTab(
     initialSubTab: Int = 0,
     autoFitDegree: Int? = null
 ) {
+    // Above the early return: re-reading a written BIN drops the correction for a moment, and the
+    // result of that write has to survive it.
+    var writeStatus by rememberBinWriteStatus()
+
     if (correction == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("No correction data available.")
@@ -482,7 +504,6 @@ private fun OpenLoopCorrectionTab(
 
     var polynomialDegree by remember { mutableStateOf(autoFitDegree ?: 6) }
     var correctionSubTab by remember { mutableStateOf(initialSubTab) }
-    var writeStatus by rememberBinWriteStatus()
 
     // Auto-fit for screenshot harness
     LaunchedEffect(autoFitDegree, correction) {
@@ -637,6 +658,10 @@ private fun OpenLoopAfrCorrectionChart(correction: OpenLoopMlhfmCorrection) {
 
 @Composable
 private fun OpenLoopMlhfmTab(correction: OpenLoopMlhfmCorrection?) {
+    // Above the early return: re-reading a written BIN drops the correction for a moment, and the
+    // result of that write has to survive it.
+    var writeStatus by rememberBinWriteStatus()
+
     if (correction == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("No correction data available.")
@@ -671,8 +696,6 @@ private fun OpenLoopMlhfmTab(correction: OpenLoopMlhfmCorrection?) {
             }
         }
     }
-
-    var writeStatus by rememberBinWriteStatus()
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(modifier = Modifier.weight(1f).fillMaxWidth()) {

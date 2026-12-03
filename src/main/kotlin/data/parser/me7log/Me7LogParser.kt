@@ -22,7 +22,7 @@ class Me7LogParser {
 
     private val unusableFiles = linkedMapOf<String, List<Me7LogFileContract.Header>>()
 
-    /** Files read for [LogType.KFVPDKSD] that lack a column it needs, each with the headers it lacks. */
+    /** Files read for an open-loop, closed-loop or KFVPDKSD log that lack a column it needs, each with the headers it lacks. */
     val filesWithoutColumns: Map<String, List<Me7LogFileContract.Header>> get() = unusableFiles
 
     private var timeColumnIndex = -1
@@ -143,8 +143,16 @@ class Me7LogParser {
                     if (headersFound) break
                 }
 
-                if (!headersFound && logType == LogType.KFVPDKSD) {
-                    unusableFiles[file.name] = kfvpdksdColumns().filter { it.second == -1 }.map { it.first }
+                if (!headersFound) {
+                    val needed = when (logType) {
+                        LogType.OPEN_LOOP -> openLoopColumns()
+                        LogType.CLOSED_LOOP -> closedLoopColumns()
+                        LogType.KFVPDKSD -> kfvpdksdColumns()
+                        else -> emptyList()
+                    }
+                    if (needed.isNotEmpty()) {
+                        unusableFiles[file.name] = needed.filter { it.second == -1 }.map { it.first }
+                    }
                 }
 
                 if (headersFound) {
@@ -385,9 +393,34 @@ class Me7LogParser {
         Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to absoluteBoostPressureActualIndex
     )
 
+    private fun openLoopColumns() = listOf(
+        Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER to timeColumnIndex,
+        Me7LogFileContract.Header.RPM_COLUMN_HEADER to rpmColumnIndex,
+        Me7LogFileContract.Header.STFT_COLUMN_HEADER to stftColumnIndex,
+        Me7LogFileContract.Header.LTFT_COLUMN_HEADER to ltftColumnIndex,
+        Me7LogFileContract.Header.MAF_VOLTAGE_HEADER to mafVoltageIndex,
+        Me7LogFileContract.Header.MAF_GRAMS_PER_SECOND_HEADER to mafGramsPerSecondIndex,
+        Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER to throttlePlateAngleIndex,
+        Me7LogFileContract.Header.LAMBDA_CONTROL_ACTIVE_HEADER to lambdaControlActiveIndex,
+        Me7LogFileContract.Header.REQUESTED_LAMBDA_HEADER to requestedLambdaIndex,
+        Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER to fuelInjectorOnTimeIndex,
+        Me7LogFileContract.Header.ENGINE_LOAD_HEADER to engineLoadIndex
+    )
+
+    private fun closedLoopColumns() = listOf(
+        Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER to timeColumnIndex,
+        Me7LogFileContract.Header.RPM_COLUMN_HEADER to rpmColumnIndex,
+        Me7LogFileContract.Header.STFT_COLUMN_HEADER to stftColumnIndex,
+        Me7LogFileContract.Header.LTFT_COLUMN_HEADER to ltftColumnIndex,
+        Me7LogFileContract.Header.MAF_VOLTAGE_HEADER to mafVoltageIndex,
+        Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER to throttlePlateAngleIndex,
+        Me7LogFileContract.Header.LAMBDA_CONTROL_ACTIVE_HEADER to lambdaControlActiveIndex,
+        Me7LogFileContract.Header.ENGINE_LOAD_HEADER to engineLoadIndex
+    )
+
     private fun headersFound(logType: LogType): Boolean = when (logType) {
-        LogType.OPEN_LOOP -> timeColumnIndex != -1 && rpmColumnIndex != -1 && stftColumnIndex != -1 && ltftColumnIndex != -1 && mafVoltageIndex != -1 && mafGramsPerSecondIndex != -1 && throttlePlateAngleIndex != -1 && lambdaControlActiveIndex != -1 && requestedLambdaIndex != -1 && fuelInjectorOnTimeIndex != -1
-        LogType.CLOSED_LOOP -> timeColumnIndex != -1 && rpmColumnIndex != -1 && stftColumnIndex != -1 && ltftColumnIndex != -1 && mafVoltageIndex != -1 && throttlePlateAngleIndex != -1 && lambdaControlActiveIndex != -1 && engineLoadIndex != -1
+        LogType.OPEN_LOOP -> openLoopColumns().all { it.second != -1 }
+        LogType.CLOSED_LOOP -> closedLoopColumns().all { it.second != -1 }
         LogType.LDRPID -> timeColumnIndex != -1 && rpmColumnIndex != -1 && throttlePlateAngleIndex != -1 && wastegateDutyCycleIndex != -1 && barometricPressureIndex != -1 && absoluteBoostPressureActualIndex != -1 && selectedGearIndex != -1
         LogType.KFVPDKSD -> kfvpdksdColumns().all { it.second != -1 }
         LogType.OPTIMIZER -> timeColumnIndex != -1 && rpmColumnIndex != -1 && throttlePlateAngleIndex != -1 && wastegateDutyCycleIndex != -1 && barometricPressureIndex != -1 && absoluteBoostPressureActualIndex != -1 && requestedPressureIndex != -1 && requestedLoadIndex != -1 && engineLoadIndex != -1

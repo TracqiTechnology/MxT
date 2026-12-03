@@ -13,10 +13,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import data.contract.Me7LogFileContract
+import data.model.EcuPlatform
 import data.parser.me7log.ClosedLoopLogParser
 import data.preferences.bin.BinFilePreferences
 import data.preferences.closedloopfueling.ClosedLoopFuelingLogPreferences
 import data.preferences.mlhfm.MlhfmPreferences
+import data.preferences.platform.EcuPlatformPreference
 import data.writer.BinWriter
 import domain.derivative.Derivative
 import domain.math.map.Map3d
@@ -24,8 +26,8 @@ import domain.model.closedloopfueling.ClosedLoopFuelingCorrection
 import domain.model.closedloopfueling.ClosedLoopFuelingCorrectionManager
 import domain.model.mlhfm.MlhfmFitter
 import domain.model.mlhfm.MlhfmCurve
-import kotlinx.coroutines.delay
 import org.apache.commons.math3.stat.descriptive.moment.Mean
+import ui.screens.fueling.Med9MlhfmUnavailable
 import ui.screens.fueling.rememberMlhfmMap
 import ui.screens.fueling.rememberFuelingCalculation
 import androidx.compose.ui.platform.testTag
@@ -37,8 +39,6 @@ import ui.theme.ChartMagenta
 import ui.theme.ChartRed
 import ui.theme.Primary
 import java.awt.Desktop
-import java.awt.FileDialog
-import java.awt.Frame
 import java.io.File
 import java.net.URI
 
@@ -52,7 +52,9 @@ fun ClosedLoopScreen(
     val curve = remember(nativeMlhfmPair) {
         runCatching { nativeMlhfmPair?.let { it.first to MlhfmCurve.toColumn(it.second) } }
     }
-    val mlhfmPair = curve.getOrNull()
+    // MED9 has no MLHFM, whatever an earlier platform left selected.
+    val isMed9 = EcuPlatformPreference.platform == EcuPlatform.MED9
+    val mlhfmPair = curve.getOrNull().takeUnless { isMed9 }
     val me7LogMap by ClosedLoopLogParser.logs.collectAsState(initial = emptyMap())
     var correction by rememberFuelingCalculation(mlhfmPair, me7LogMap) {
         val pair = mlhfmPair
@@ -66,6 +68,9 @@ fun ClosedLoopScreen(
             manager.closedLoopMlhfmCorrection
         }
     }
+
+    // Held here, not in the logs tab: choosing a directory can leave that tab before the parse has failed.
+    var logProblem by remember { mutableStateOf<String?>(null) }
 
     val hasLogs = me7LogMap.isNotEmpty()
     val hasCorrection = correction != null
@@ -122,7 +127,9 @@ fun ClosedLoopScreen(
             }
         }
 
-        if (!hasMap) {
+        if (isMed9) {
+            Med9MlhfmUnavailable("cl-platform-unavailable")
+        } else if (!hasMap) {
             Text(
                 curve.exceptionOrNull()?.message ?: "Load a BIN and select its MLHFM map in Configuration → Map Definitions.",
                 modifier = Modifier.padding(16.dp),
@@ -136,8 +143,14 @@ fun ClosedLoopScreen(
                 mlhfm = mlhfmPair?.second,
                 mlhfmMapConfigured = mlhfmMapConfigured,
                 mlhfmMapName = mlhfmMapName,
+                platformHasMlhfm = !isMed9,
                 correction = correction,
-                onLogsLoaded = { selectedTab = if (correction != null) 1 else 0 }
+                onLogsLoaded = { selectedTab = if (correction != null) 1 else 0 },
+                logProblem = logProblem,
+                onLogProblem = {
+                    logProblem = it
+                    if (it != null) selectedTab = 0
+                }
             )
             1 -> ClosedLoopMlhfmTab(
                 correction = correction,
@@ -168,11 +181,15 @@ private fun ClosedLoopLogsTab(
     mlhfm: Map3d?,
     mlhfmMapConfigured: Boolean,
     mlhfmMapName: String?,
+    platformHasMlhfm: Boolean,
     correction: ClosedLoopFuelingCorrection?,
-    onLogsLoaded: () -> Unit
+    onLogsLoaded: () -> Unit,
+    logProblem: String?,
+    onLogProblem: (String?) -> Unit
 ) {
     var showFilterDialog by remember { mutableStateOf(false) }
     val loadProgress by ClosedLoopLogParser.progress.collectAsState()
+    val fileChooser = LocalFileChooser.current
 
     val chartSeries = remember(me7LogMap, mlhfm) {
         if (!me7LogMap.isNullOrEmpty() && mlhfm != null) {
@@ -217,13 +234,15 @@ private fun ClosedLoopLogsTab(
                 .padding(8.dp)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
-                PrerequisiteRow(
-                    label = "MLHFM map",
-                    detail = if (mlhfmMapConfigured) mlhfmMapName!! else "Not configured",
-                    met = mlhfmMapConfigured
-                )
+                if (platformHasMlhfm) {
+                    PrerequisiteRow(
+                        label = "MLHFM map",
+                        detail = if (mlhfmMapConfigured) mlhfmMapName!! else "Not configured",
+                        met = mlhfmMapConfigured
+                    )
 
-                Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -238,19 +257,15 @@ private fun ClosedLoopLogsTab(
 
                     Button(
                         onClick = {
-                            val dialog = FileDialog(Frame(), "Select Log Directory", FileDialog.LOAD)
-                            System.setProperty("apple.awt.fileDialogForDirectories", "true")
                             val lastDir = ClosedLoopFuelingLogPreferences.lastDirectory
-                            if (lastDir.isNotEmpty()) dialog.directory = lastDir
-                            dialog.isVisible = true
-                            System.setProperty("apple.awt.fileDialogForDirectories", "false")
-                            val dir = dialog.directory
-                            val file = dialog.file
-                            if (dir != null && file != null) {
-                                val selectedDir = File(dir, file)
-                                ClosedLoopFuelingLogPreferences.lastDirectory = selectedDir.parent ?: dir
-                                ClosedLoopLogParser.loadDirectory(selectedDir)
+                            val selectedDir = fileChooser.openDirectory(
+                                "Select Log Directory", lastDir.takeIf { it.isNotEmpty() }?.let(::File)
+                            )
+                            if (selectedDir != null) {
+                                ClosedLoopFuelingLogPreferences.lastDirectory = selectedDir.parent ?: selectedDir.path
+                                onLogProblem(null)
                                 onLogsLoaded()
+                                ClosedLoopLogParser.loadDirectory(selectedDir) { onLogProblem(it) }
                             }
                         },
                         enabled = loadProgress == null && mlhfmMapConfigured,
@@ -285,7 +300,16 @@ private fun ClosedLoopLogsTab(
                     }
                 }
 
-                if (!mlhfmMapConfigured) {
+                logProblem?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 8.dp).testTag("cl-log-problem")
+                    )
+                }
+
+                if (platformHasMlhfm && !mlhfmMapConfigured) {
                     Text(
                         text = "Configure the MLHFM map definition in the Configuration screen to load logs.",
                         style = MaterialTheme.typography.bodySmall,
@@ -413,6 +437,10 @@ private fun ClosedLoopCorrectionTab(
     mlhfmMapConfigured: Boolean,
     mlhfmMapName: String?
 ) {
+    // Above the early return: re-reading a written BIN drops the correction for a moment, and the
+    // result of that write has to survive it.
+    var writeStatus by rememberBinWriteStatus()
+
     if (correction == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("No correction data available.")
@@ -433,15 +461,6 @@ private fun ClosedLoopCorrectionTab(
     val correctionSubTabs = listOf("AFR Correction %", "dMAFv/dt", "MLHFM")
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
-    var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
-
-    LaunchedEffect(writeStatus) {
-        if (writeStatus == BinWriteStatus.Success) {
-            delay(3000)
-            writeStatus = BinWriteStatus.Idle
-        }
-    }
-
     val canWrite = binLoaded && mlhfmMapConfigured
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -717,6 +736,10 @@ private fun ClosedLoopMlhfmTab(
     mlhfmMapConfigured: Boolean,
     mlhfmMapName: String?
 ) {
+    // Above the early return: re-reading a written BIN drops the correction for a moment, and the
+    // result of that write has to survive it.
+    var writeStatus by rememberBinWriteStatus()
+
     if (correction == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("No correction data available.")
@@ -725,15 +748,6 @@ private fun ClosedLoopMlhfmTab(
     }
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
-    var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
-
-    LaunchedEffect(writeStatus) {
-        if (writeStatus == BinWriteStatus.Success) {
-            delay(3000)
-            writeStatus = BinWriteStatus.Idle
-        }
-    }
-
     val canWrite = binLoaded && mlhfmMapConfigured
 
     val inputPoints = remember(correction) {

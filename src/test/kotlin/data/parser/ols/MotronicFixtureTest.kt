@@ -42,21 +42,31 @@ class MotronicFixtureTest {
         assertTrue(content.contains("kg/h"), "MLHFM must have kg/h unit")
     }
 
-    @Test
-    fun `MLHFM data is monotonically non-decreasing`() {
-        if (!BIN_FILE.exists()) return
-
+    /**
+     * MLHFM per WinOLS KP me7-internal/m_3_5/06A906018CG.kp: 256 x u16 little endian at 0x7554,
+     * kg/h = 0.125 x word - 200, one row per 0.01953125 V (see replay/ClosedOpenLoopW8).
+     */
+    private fun mlhfmWords(): List<Int> {
         val bin = BIN_FILE.readBytes()
-        val mlhfmAddr = 0x7540
-        val entryCount = 266
-
-        // Read MLHFM as uint16 LE
-        val values = (0 until entryCount).map { i ->
-            val offset = mlhfmAddr + i * 2
+        return (0 until 256).map { i ->
+            val offset = 0x7554 + i * 2
             (bin[offset].toInt() and 0xFF) or ((bin[offset + 1].toInt() and 0xFF) shl 8)
         }
+    }
 
-        // Verify monotonicity
+    @Test
+    fun `XDF defines MLHFM as the 256 row curve with its offset`() {
+        val mlhfm = XdfParser.parseToList(XDF_FILE.inputStream()).second.single { it.tableName == "MLHFM" }
+        assertEquals(0x7554, mlhfm.zAxis.address)
+        assertEquals(256, mlhfm.zAxis.rowCount)
+        assertEquals("0.125 * X - 200", mlhfm.zAxis.equation)
+        val volts = mlhfm.yAxis!!.axisValues.map { it.second.toDouble() }
+        assertEquals(List(256) { it * 0.01953125 }, volts)
+    }
+
+    @Test
+    fun `MLHFM data is monotonically non-decreasing`() {
+        val values = mlhfmWords()
         for (i in 1 until values.size) {
             assertTrue(values[i] >= values[i - 1],
                 "MLHFM must be monotonically non-decreasing at index $i: " +
@@ -65,35 +75,11 @@ class MotronicFixtureTest {
     }
 
     @Test
-    fun `MLHFM airflow range is physically reasonable`() {
-        if (!BIN_FILE.exists()) return
-
-        val bin = BIN_FILE.readBytes()
-        val mlhfmAddr = 0x7540
-        val entryCount = 266
-
-        val values = (0 until entryCount).map { i ->
-            val offset = mlhfmAddr + i * 2
-            val raw = (bin[offset].toInt() and 0xFF) or ((bin[offset + 1].toInt() and 0xFF) shl 8)
-            raw * 0.125 // kg/h
-        }
-
-        // First entries should be zero (below usable voltage range)
-        assertTrue(values.take(5).all { it == 0.0 },
-            "First 5 MLHFM entries should be zero (sub-threshold voltage)")
-
-        // Baseline should be around 200 kg/h (MLOFS offset)
-        val firstNonZero = values.first { it > 0 }
-        assertTrue(firstNonZero in 150.0..250.0,
-            "First non-zero MLHFM value should be near 200 kg/h (MLOFS), was $firstNonZero")
-
-        // Max airflow should be reasonable for a 1.8T engine
-        val maxFlow = values.max()
-        assertTrue(maxFlow in 500.0..2000.0,
-            "Max MLHFM airflow should be 500-2000 kg/h for 1.8T, was $maxFlow")
-
-        // No NaN or Inf
-        assertTrue(values.none { it.isNaN() || it.isInfinite() },
-            "MLHFM must not contain NaN or Inf values")
+    fun `MLHFM runs from zero airflow to the curve's maximum`() {
+        val kgh = mlhfmWords().map { it * 0.125 - 200.0 }
+        // `40 06` = 1600 for the first twelve rows, `4b 1b` = 6987 for the last.
+        assertEquals(List(12) { 0.0 }, kgh.take(12))
+        assertTrue(kgh[12] > 0.0)
+        assertEquals(673.375, kgh.last())
     }
 }
