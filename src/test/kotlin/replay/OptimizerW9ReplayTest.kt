@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runComposeUiTest
+import data.model.EcuPlatform
 import data.preferences.kfldimx.KfldimxPreferences
 import org.junit.jupiter.api.Tag
 import replay.OptimizerW9Interactions.applyProfile
@@ -17,11 +18,15 @@ import replay.OptimizerW9Interactions.assertKfldimxCells
 import replay.OptimizerW9Interactions.assertNoKfldrlSuggestion
 import replay.OptimizerW9Interactions.assertPerLinkWithoutKfldrlCorrection
 import replay.OptimizerW9Interactions.awaitAnalysis
+import replay.OptimizerW9Interactions.calibrationValues
+import replay.OptimizerW9Interactions.exportSelected
 import replay.OptimizerW9Interactions.kfldimxTexts
 import replay.OptimizerW9Interactions.loadLogDirectory
 import replay.OptimizerW9Interactions.logDirectoryWithoutPvdg1
+import replay.OptimizerW9Interactions.offeredExports
 import replay.OptimizerW9Interactions.openTab
 import replay.OptimizerW9Interactions.suggestedDuty
+import replay.OptimizerW9Interactions.uncheckExport
 import replay.OptimizerW9Interactions.writeKfldimx
 import support.GlobalTestStateSnapshot
 import support.PrivateTestData
@@ -178,10 +183,29 @@ class OptimizerW9ReplayTest {
                     waitForIdle()
                     assertShownRaws("after the write at 8 %", pair) { it.raw8 }
 
-                    // ── 4. Reopen the BIN as it was after each write, in a fresh session ──
+                    // ── 4. The suggestion at 0 % again, written from the Export tab ──
+                    val at8 = kfldimxTexts("opt-kfldimx-suggested")
+                    typeInto("KFLDIMX Overhead (%)", "0")
+                    loadLogDirectory(chooser, directory)
+                    waitUntil(timeoutMillis = 180_000) {
+                        val now = kfldimxTexts("opt-kfldimx-suggested")
+                        now.all { it != null } && now != at8
+                    }
+                    awaitAnalysis(pair.wotRows)
+                    val exported = if (pair.platform == EcuPlatform.MED17) export404E(pair, open)
+                    else export551M(pair, open)
+                    assertWrittenWords("export", pair, exported) { it.raw0 }
+                    assertOnlyKfldimx("stock to export", pair, stock, exported)
+                    open.awaitShownMatchesDisk()
+                    waitForIdle()
+                    openTab("Boost Control")
+                    assertShownRaws("after the export", pair) { it.raw0 }
+
+                    // ── 5. Reopen the BIN as it was after each write, in a fresh session ──
                     val writes: List<Triple<String, ByteArray, (OptimizerW9.Cell) -> Int>> = listOf(
                         Triple("write-0", first, { it.raw0 }),
-                        Triple("write-8", second, { it.raw8 })
+                        Triple("write-8", second, { it.raw8 }),
+                        Triple("export", exported, { it.raw0 })
                     )
                     for ((label, image, raw) in writes) {
                         val copy = File(snapshots, "$label-${File(pair.bin).name}").apply { writeBytes(image) }
@@ -207,6 +231,67 @@ class OptimizerW9ReplayTest {
                 globalState.restore()
             }
         }
+    }
+
+    /**
+     * 404E: everything checked is refused as a whole because the scaled KFMIOP rows do not fit
+     * their u16 words; without KFMIOP and KFMIRL the rest is written.
+     */
+    private fun ComposeUiTest.export404E(pair: OptimizerW9.Pair, open: ReplaySession): ByteArray {
+        val before = open.bytes()
+        val kfmiop = OptimizerW9.MED17_KFMIOP
+        openTab("Calibration")
+        val scaled = calibrationValues(kfmiop, "delta").mapIndexedNotNull { row, delta ->
+            row.takeIf { delta.any { it != 0.0 } }
+        }
+        val maxima = scaled.associateWith { row ->
+            (0 until kfmiop.cols).maxOf { OptimizerW9.u16(before, kfmiop.z + (row * kfmiop.cols + it) * 2) }
+        }
+        assertTrue(
+            maxima.values.any { it * OptimizerW9.KFMIOP_MIN_FACTOR > 65535 },
+            "no KFMIOP row the logs scale overflows u16, so no refusal is due: row maxima $maxima"
+        )
+
+        openTab("Export")
+        assertEquals(listOf("kfmiop", "kfmirl", "kfldimx"), offeredExports(), "maps Export offers")
+        val refusal = exportSelected(3)
+        assertTrue(refusal.startsWith(OptimizerW9.KFMIOP_REFUSAL), "Export status: $refusal")
+        assertTrue(before.contentEquals(open.bytes()), "a refused batch must leave the BIN byte-identical")
+
+        uncheckExport("kfmiop")
+        uncheckExport("kfmirl")
+        assertEquals(OptimizerW9.written(1), exportSelected(1), "Export status")
+        val after = open.bytes()
+        assertOnlyKfldimx("export", pair, before, after)
+        return after
+    }
+
+    /**
+     * 551M: KFPBRK unchecked. The rest is refused as a whole because the offered KFMIOP
+     * does not fit its u16 words; without KFMIOP and KFMIRL, KFLDIMX is written.
+     */
+    private fun ComposeUiTest.export551M(pair: OptimizerW9.Pair, open: ReplaySession): ByteArray {
+        val before = open.bytes()
+        val kfmiop = OptimizerW9.ME7_KFMIOP
+        openTab("Calibration")
+        val highest = calibrationValues(kfmiop, "delta").flatMapIndexed { row, delta ->
+            delta.mapIndexed { col, d -> OptimizerW9.u16(before, kfmiop.z + (row * kfmiop.cols + col) * 2) * kfmiop.factor + d }
+        }.max()
+        assertTrue(highest > 65535 * kfmiop.factor, "the offered KFMIOP fits u16 (highest $highest), so no refusal is due")
+
+        openTab("Export")
+        assertEquals(listOf("kfmiop", "kfmirl", "kfpbrk", "kfldimx"), offeredExports(), "maps Export offers")
+        uncheckExport("kfpbrk")
+        val refusal = exportSelected(3)
+        assertTrue(refusal.startsWith(OptimizerW9.ME7_KFMIOP_REFUSAL), "Export status: $refusal")
+        assertTrue(before.contentEquals(open.bytes()), "a refused batch must leave the BIN byte-identical")
+
+        uncheckExport("kfmiop")
+        uncheckExport("kfmirl")
+        assertEquals(OptimizerW9.written(1), exportSelected(1), "Export status")
+        val after = open.bytes()
+        assertOnlyKfldimx("export", pair, before, after)
+        return after
     }
 
     /** The Current KFLDIMX table shows the asserted cells' words as % duty. */

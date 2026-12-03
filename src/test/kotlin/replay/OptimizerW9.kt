@@ -61,6 +61,26 @@ import data.model.EcuPlatform
  * only in a log that has no pvdg1_w. The screen names the channel.
  * DS1 headers: "Pres pre throt(pvdg1_w)(hPa)", "Pres intake manifold abs(psrg_w)(hPa)".
  *
+ * ── Export ──────────────────────────────────────────────────────────────────
+ * 404E: "Opt eng tq" (KFMIOP) z at file 0x4FCFA (XDF 0x9CFCFA less BASEOFFSET
+ * 0x980000), 16 rows x 14, u16 LE, 0.00152587890625 * X, so the largest value it
+ * holds is 65535 * 0.00152587890625 = 99.998 %. The Optimizer suggests a KFMIOP
+ * row only with a factor above 1.005. xxd row maxima: stock 44813 .. 63907 (up
+ * to 6000 rpm), 64686 (6500), 65441 (7000 rpm = 99.855 %): the 7000 rpm row
+ * overflows at any suggested factor (65441 * 1.005 = 65768), 6500 only above
+ * 1.0131. Every OTS tune ends all 16 rows at 65535, so any scaled row overflows.
+ * The writer must refuse the whole batch. Which rows the logs scale is read from
+ * the Calibration delta table as an input; whether they overflow comes from the
+ * BIN's words. Unchecked KFMIOP and KFMIRL, the rest is written.
+ *
+ * 551M: KFPBRK is left unchecked (its suggestion comes from Me7Simulator; there
+ * is no independent oracle). KFMIOP z 0x16186 (16 x 11, 0.001526 * X) holds at
+ * most 65535 * 0.001526 = 100.006 %. On these logs the Optimizer raises cells of
+ * the stock map (xxd maximum 58859 = 89.8 %) past that, so this batch is refused
+ * as a whole too. The offered values are read from the Calibration delta table as
+ * an input: stock word * 0.001526 + delta of some cell must exceed 100.006. With
+ * KFMIOP and its inverse KFMIRL unchecked, KFLDIMX is written.
+ *
  * ── KFLDRL ──────────────────────────────────────────────────────────────────
  * Its x axis is the controller duty ldtvr_w in % (551M x units "%", 404E linked
  * axis "ldtvr_w(%)"), not boost pressure. Funktionsrahmen ME7 (me7-raw.txt
@@ -109,6 +129,21 @@ object OptimizerW9 {
     /** The 404E log of rows A..E, and its WOT rows (wdkba >= 80) taken alone. */
     const val PVDG1_LOG = "2023-05-19_21.31.12_log.csv"
     const val PVDG1_LOG_WOT_ROWS = 208
+
+    /** A torque table's z block and equation, from the XDF. */
+    class Table(val map: String, val z: Int, val rows: Int, val cols: Int, val factor: Double)
+
+    val ME7_KFMIOP = Table("kfmiop", 0x16186, 16, 11, 0.001526)
+    val MED17_KFMIOP = Table("kfmiop", 0x4FCFA, 16, 14, 0.00152587890625)
+
+    /** The smallest row factor the Optimizer suggests KFMIOP with. */
+    const val KFMIOP_MIN_FACTOR = 1.005
+
+    /** How the screen starts the reason for the refused 404E batch (its "ERROR:" tag shows as an icon). */
+    const val KFMIOP_REFUSAL = "No maps written — Refusing to write 'Opt eng tq'"
+    const val ME7_KFMIOP_REFUSAL = "No maps written — Refusing to write 'KFMIOP'"
+
+    fun written(maps: Int) = "$maps map(s) written to BIN successfully"
 
     const val NO_KFLDRL_SUGGESTION =
         "No KFLDRL suggestion: its x axis is the controller duty ldtvr_w (%), not boost pressure. " +

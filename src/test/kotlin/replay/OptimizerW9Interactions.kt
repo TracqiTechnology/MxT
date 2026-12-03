@@ -5,7 +5,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -89,11 +92,56 @@ object OptimizerW9Interactions {
 
     /** The text drawn under [tag] (table headers do not merge their text into the tagged node). */
     @OptIn(ExperimentalTestApi::class)
-    private fun ComposeUiTest.number(tag: String): Double? {
+    private fun ComposeUiTest.textUnder(tag: String): String? {
         fun texts(node: SemanticsNode): List<String> =
             node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + node.children.flatMap(::texts)
         val node = onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().firstOrNull() ?: return null
-        return texts(node).joinToString("").toDoubleOrNull()
+        return texts(node).joinToString("")
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    private fun ComposeUiTest.number(tag: String): Double? = textUnder(tag)?.toDoubleOrNull()
+
+    /** The values of [table] under the Calibration tab's "[column]" table, row by row. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.calibrationValues(table: OptimizerW9.Table, column: String): List<List<Double>> =
+        List(table.rows) { row ->
+            List(table.cols) { col ->
+                val tag = "opt-cal-${table.map}-$column-cell-$row-$col"
+                checkNotNull(number(tag)) { "no value shown at $tag" }
+            }
+        }
+
+    /** The maps the Export tab offers a checkbox for. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.offeredExports(): List<String> =
+        listOf("kfmiop", "kfmirl", "kfpbrk", "kfldrl", "kfldimx").filter {
+            onAllNodes(hasTestTag("opt-export-$it"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.uncheckExport(map: String) {
+        onNodeWithTag("opt-export-$map").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithTag("opt-export-$map").assertIsOff()
+    }
+
+    /** "Write Selected to BIN" for [maps] checked maps, confirmed in the dialog; returns the status shown. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.exportSelected(maps: Int): String {
+        val before = textUnder("opt-export-status")
+        onNodeWithTag("opt-export-write").performScrollTo()
+            .assert(hasAnyDescendant(hasText("Write Selected to BIN ($maps maps)")) or hasText("Write Selected to BIN ($maps maps)"))
+            .performClick()
+        waitForIdle()
+        onNodeWithText("About to write $maps map(s) to BIN.").assertExists()
+        onNodeWithTag("opt-export-confirm").performClick()
+        waitForIdle()
+        waitUntil(timeoutMillis = 30_000) {
+            val now = textUnder("opt-export-status")
+            now != null && now != before
+        }
+        return checkNotNull(textUnder("opt-export-status"))
     }
 
     /** Every cell text of the KFLDIMX table under [prefix]. */
@@ -159,7 +207,16 @@ object OptimizerW9Interactions {
         return dir
     }
 
-    /** On Boost Control: no KFLDRL is offered, and the screen says why. */
+    /**
+     * On Boost Control: no KFLDRL is offered, and the screen says why. KFLDRL linearises the
+     * controller's duty (ME7 Funktionsrahmen, me7-raw.txt:144358-144359): "Dies wird mit dem
+     * Kennfeld KFLDRL erreicht, welches ein vom Regler eingehendes Tastverhältnis über eine
+     * entgegengesetzt applizierte Nichtlinearität so transformiert, daß aus Reglersicht die
+     * Regelstrecke linear erscheint." APP LDRPID 25.10 (:144430-144442): at the dyno, with the
+     * duty steered by CWMDAPP at fully open throttle beyond maximum boost, a line is drawn through
+     * the 0 % and 95 % points of pvdkds = f(ldtvm), and the ldtvm read at each grid duty is entered
+     * into KFLDRL.
+     */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.assertNoKfldrlSuggestion() {
         val offered = onAllNodes(hasTestTag("opt-kfldrl-write"), useUnmergedTree = true).fetchSemanticsNodes()
