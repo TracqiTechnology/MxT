@@ -59,6 +59,7 @@ class ClosedOpenLoopW8ReplayTest {
 
     private companion object {
         val WINDOW = Size(1800f, 2000f)
+        const val WHERE_COLUMNS_ARE_SET = "Column names are set in Configuration → Log Headers."
         const val WRITE_QUESTION = "Are you sure you want to write MLHFM to the binary?"
         const val CONFIGURE_LOGS = "Configure the MLHFM map definition in the Configuration screen to load logs."
         const val CONFIGURE_MAP = "Load a BIN and select its MLHFM map in Configuration → Map Definitions."
@@ -268,6 +269,89 @@ class ClosedOpenLoopW8ReplayTest {
     private fun SkikoComposeUiTest.awaitRows(what: String, text: (ClosedOpenLoopW8.Row) -> String) {
         waitFor(30_000) { exists("map-cell-0-0") && shownRows() == expectedRows(text) }
         assertEquals(expectedRows(text), shownRows(), what)
+    }
+
+    @Test
+    fun `Motronic Open Loop says which column a log lacks and offers nothing to write`() {
+        ClosedOpenLoopW8.onPlatform(EcuPlatform.MOTRONIC) {
+            // The log names the injector time ti_b1 (`grep ti_ <log>`), the profile asks for ti_w; every other
+            // open-loop column is there. The Zeitronix export has none of the ME7 columns.
+            val me7Log = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG)
+            val afrLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.AFR_LOG)
+            motronic(File(ClosedOpenLoopW8.MOTRONIC_XDF), File(ClosedOpenLoopW8.MOTRONIC_BIN)) { s ->
+                val stock = s.bytes()
+                app(FakeFileChooser(openAnswers = listOf(me7Log, afrLog, me7Log, afrLog, afrLog))) {
+                    openRail("Calibration")
+                    openTab("Open Loop")
+                    clickForFile("ol-load-me7-logs")
+                    clickForFile("ol-load-afr-logs")
+                    assertLogRefused(
+                        "Open Loop, log without ti_w", "ol",
+                        "No usable log data in ${me7Log.name}: it lacks ti_w. $WHERE_COLUMNS_ARE_SET"
+                    )
+
+                    chooseLogInjectorHeader()
+                    openRail("Calibration")
+                    openTab("Open Loop")
+                    clickForFile("ol-load-me7-logs")
+                    clickForFile("ol-load-afr-logs")
+                    openMlhfmTab("ol-tab-1")
+                    onNodeWithTag("ol-tab-0").performClick()
+                    waitForIdle()
+                    assertTrue(!exists("ol-log-problem"), "a usable log carries no refusal")
+
+                    // A wrong file after a good one takes the good one's correction away with it.
+                    clickForFile("ol-load-me7-logs")
+                    assertLogRefused(
+                        "Open Loop, a Zeitronix export as ME7 log", "ol",
+                        "No usable log data in ${afrLog.name}: it lacks TIME, nmot, fr_w, fra_w, uhfm_w, mshfm_w, " +
+                            "wdkba, B_lr, lamsbg_w, ti_b1, rl_w. $WHERE_COLUMNS_ARE_SET"
+                    )
+                }
+                assertContentEquals(stock, s.bytes(), "nothing was written")
+            }
+        }
+    }
+
+    @Test
+    fun `Motronic Closed Loop says which columns a log directory lacks and offers nothing to write`() {
+        ClosedOpenLoopW8.onPlatform(EcuPlatform.MOTRONIC) {
+            // A directory holding only the Zeitronix export, which has none of the ME7 columns.
+            val wrong = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.AFR_LOG).parentFile
+            val good = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG).parentFile
+            val reason = "No usable log data in ${wrong.path}. zeitronix.csv lacks TIME, nmot, fr_w, fra_w, " +
+                "uhfm_w, wdkba, B_lr, rl_w. $WHERE_COLUMNS_ARE_SET"
+            motronic(File(ClosedOpenLoopW8.MOTRONIC_XDF), File(ClosedOpenLoopW8.MOTRONIC_BIN)) { s ->
+                val stock = s.bytes()
+                app(FakeFileChooser(openAnswers = listOf(wrong, good, wrong))) {
+                    openRail("Calibration")
+                    openTab("Closed Loop")
+                    clickForFile("cl-load-logs")
+                    assertLogRefused("Closed Loop, a directory without ME7 logs", "cl", reason)
+
+                    clickForFile("cl-load-logs")
+                    openMlhfmTab("cl-tab-1")
+                    onNodeWithTag("cl-tab-0").performClick()
+                    waitForIdle()
+                    assertTrue(!exists("cl-log-problem"), "usable logs carry no refusal")
+
+                    // A wrong directory after good logs takes their correction away with it.
+                    clickForFile("cl-load-logs")
+                    assertLogRefused("Closed Loop, a wrong directory after good logs", "cl", reason)
+                }
+                assertContentEquals(stock, s.bytes(), "nothing was written")
+            }
+        }
+    }
+
+    /** The reason is on screen and neither correction tab is on offer. */
+    private fun SkikoComposeUiTest.assertLogRefused(what: String, prefix: String, reason: String) {
+        val tag = "$prefix-log-problem"
+        waitFor(20_000) { exists(tag) && tagText(tag) == reason }
+        assertEquals(reason, if (exists(tag)) tagText(tag) else "(no reason on screen)", what)
+        waitFor(3_000) { false } // time for a correction to appear, if the screen were still to make one
+        onNodeWithTag("$prefix-tab-1").assertIsNotEnabled()
+        onNodeWithTag("$prefix-tab-2").assertIsNotEnabled()
     }
 
     // ── MED9 ──────────────────────────────────────────────────────────────

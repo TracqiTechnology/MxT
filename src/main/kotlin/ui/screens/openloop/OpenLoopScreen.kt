@@ -180,6 +180,7 @@ private fun OpenLoopLogsTab(
     initialLogSubTab: Int = 0
 ) {
     var me7FileName by remember { mutableStateOf<String?>(null) }
+    var logProblem by remember { mutableStateOf<String?>(null) }
     var afrFileName by remember { mutableStateOf<String?>(null) }
     var showFilterDialog by remember { mutableStateOf(false) }
     var logSubTab by remember { mutableStateOf(initialLogSubTab) }
@@ -217,8 +218,17 @@ private fun OpenLoopLogsTab(
                 PrerequisiteRow(
                     label = "ME7 log",
                     detail = me7FileName ?: "Not loaded",
-                    met = me7FileName != null
+                    met = me7FileName != null && logProblem == null
                 )
+
+                logProblem?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("ol-log-problem")
+                    )
+                }
 
                 PrerequisiteRow(
                     label = "Zeitronix log",
@@ -242,7 +252,8 @@ private fun OpenLoopLogsTab(
                     Button(modifier = Modifier.testTag("ol-load-me7-logs"), onClick = {
                         fileChooser.open("Load ME7 Log", ::isCsv)?.let { selected ->
                             me7FileName = selected.name
-                            OpenLoopLogParser.loadFile(selected)
+                            logProblem = null
+                            OpenLoopLogParser.loadFile(selected) { logProblem = it }
                         }
                     }) {
                         Text("Load ME7 Logs")

@@ -69,6 +69,9 @@ fun ClosedLoopScreen(
         }
     }
 
+    // Held here, not in the logs tab: choosing a directory can leave that tab before the parse has failed.
+    var logProblem by remember { mutableStateOf<String?>(null) }
+
     val hasLogs = me7LogMap.isNotEmpty()
     val hasCorrection = correction != null
     val hasMap = mlhfmPair != null
@@ -142,7 +145,12 @@ fun ClosedLoopScreen(
                 mlhfmMapName = mlhfmMapName,
                 platformHasMlhfm = !isMed9,
                 correction = correction,
-                onLogsLoaded = { selectedTab = if (correction != null) 1 else 0 }
+                onLogsLoaded = { selectedTab = if (correction != null) 1 else 0 },
+                logProblem = logProblem,
+                onLogProblem = {
+                    logProblem = it
+                    if (it != null) selectedTab = 0
+                }
             )
             1 -> ClosedLoopMlhfmTab(
                 correction = correction,
@@ -175,7 +183,9 @@ private fun ClosedLoopLogsTab(
     mlhfmMapName: String?,
     platformHasMlhfm: Boolean,
     correction: ClosedLoopFuelingCorrection?,
-    onLogsLoaded: () -> Unit
+    onLogsLoaded: () -> Unit,
+    logProblem: String?,
+    onLogProblem: (String?) -> Unit
 ) {
     var showFilterDialog by remember { mutableStateOf(false) }
     val loadProgress by ClosedLoopLogParser.progress.collectAsState()
@@ -253,8 +263,9 @@ private fun ClosedLoopLogsTab(
                             )
                             if (selectedDir != null) {
                                 ClosedLoopFuelingLogPreferences.lastDirectory = selectedDir.parent ?: selectedDir.path
-                                ClosedLoopLogParser.loadDirectory(selectedDir)
+                                onLogProblem(null)
                                 onLogsLoaded()
+                                ClosedLoopLogParser.loadDirectory(selectedDir) { onLogProblem(it) }
                             }
                         },
                         enabled = loadProgress == null && mlhfmMapConfigured,
@@ -287,6 +298,15 @@ private fun ClosedLoopLogsTab(
                             }
                         }
                     }
+                }
+
+                logProblem?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 8.dp).testTag("cl-log-problem")
+                    )
                 }
 
                 if (platformHasMlhfm && !mlhfmMapConfigured) {
