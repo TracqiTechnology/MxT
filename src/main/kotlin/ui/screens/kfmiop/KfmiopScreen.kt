@@ -28,6 +28,7 @@ import domain.model.rlsol.Rlsol
 import data.model.EcuPlatform
 import data.preferences.platform.EcuPlatformPreference
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 import ui.components.ChartSeries
 import ui.components.LineChart
 import ui.components.MapAxis
@@ -646,8 +647,9 @@ private fun ConfigurationCard(
                 PressureColumn(
                     title = "Current (Analyzed)",
                     titleColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    mapPressure = analyzedMaxMapPressure?.toInt()?.toString() ?: "",
-                    boostPressure = analyzedMaxBoostPressure?.toInt()?.toString() ?: "",
+                    // Nearest mbar: a map written for 5200 mbar reads back 5199.886 off its counts.
+                    mapPressure = analyzedMaxMapPressure?.roundToInt()?.toString() ?: "",
+                    boostPressure = analyzedMaxBoostPressure?.roundToInt()?.toString() ?: "",
                     editable = false,
                     onMapPressureChange = {},
                     onBoostPressureChange = {},

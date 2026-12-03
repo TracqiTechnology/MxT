@@ -18,7 +18,9 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onNodeWithTag
@@ -663,6 +665,13 @@ object BalazsSession404e {
         }
         return text.joinToString(" ")
     }
+
+    /** The read-only "Current (Analyzed)" fields of the KFLMIOP screen: MAP sensor max, then boost max. */
+    fun ComposeUiTest.analyzedPressures(): List<String> =
+        onAllNodes(hasText("mbar") and !hasSetTextAction()).fetchSemanticsNodes()
+            .filter { SemanticsProperties.EditableText in it.config }
+            .sortedBy { it.boundsInRoot.top }
+            .map { it.config[SemanticsProperties.EditableText].text }
 
     /** The editable text of a pressure field. */
     fun ComposeUiTest.fieldText(tag: String): String =

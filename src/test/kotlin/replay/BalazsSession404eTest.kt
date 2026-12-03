@@ -26,6 +26,7 @@ import replay.BalazsSession404e.Expected
 import replay.BalazsSession404e.Variant
 import replay.BalazsSession404e.Window
 import replay.BalazsSession404e.allTexts
+import replay.BalazsSession404e.analyzedPressures
 import replay.BalazsSession404e.assertClose
 import replay.BalazsSession404e.assertImage
 import replay.BalazsSession404e.awaitTag
@@ -40,6 +41,7 @@ import replay.BalazsSession404e.textUnder
 import replay.ComposeInteractions.editCell
 import support.RequiresPrivateTestData
 import ui.navigation.NavigationState
+import java.io.File
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -79,6 +81,14 @@ class BalazsSession404eTest {
             "35 of 320 cells are past the original axis range. Past the load axis: extrapolated linearly, floored at −13.5°. " +
                 "Past the RPM axis: edge values held constant."
         const val RPM_ONLY = "16 of 320 cells are past the original axis range. Past the RPM axis: edge values held constant."
+
+        /**
+         * Analyzed MAP sensor max and boost max of the BIN as the 5200/5200 write leaves it: load axis top
+         * raw 21161 = 495.9609 %, torque maximum raw 0xFFFF = 99.998474 %, so 100 % torque is reached at
+         * 495.9609 / 99.998474 * 100 = 495.9685 % load, which rlsol gives at 5199.886 mbar
+         * (derive_balazs_session.py --kotlin): 5200 to the nearest mbar.
+         */
+        val ANALYZED_AFTER_WRITE = listOf("5200", "5200")
 
         /** One count of KFLMIOP torque and load, plus what rounding to the shown decimals can add. */
         const val SHOWN_TORQUE = 0.00152587890625 + 0.005
@@ -255,6 +265,7 @@ class BalazsSession404eTest {
         waitForIdle()
         assertKflmiopInput("$pair after re-parse", variant, after)
         assertEquals("5200", fieldText("kfmiop-target-boost-pressure").removeSuffix(".0"), "$pair: target boost")
+        assertEquals(ANALYZED_AFTER_WRITE, analyzedPressures(), "$pair: analyzed pressures after the write")
         val currentPeak = peakBoost("kfmiop-input", "Boost (Current) — mbar abs")
         assertTrue(abs(currentPeak - 5200) <= 1, "$pair: Boost (Current) peaks at $currentPeak mbar after the write")
         return after
@@ -424,6 +435,7 @@ class BalazsSession404eTest {
         openTab("KFLMIOP")
         assertKflmiopInput(what, variant, written)
         assertEquals("5200", fieldText("kfmiop-target-boost-pressure").removeSuffix(".0"), "$what: target boost")
+        assertEquals(ANALYZED_AFTER_WRITE, analyzedPressures(), "$what: analyzed pressures")
         val peak = peakBoost("kfmiop-input", "Boost (Current) — mbar abs")
         assertTrue(abs(peak - 5200) <= 1, "$what: Boost (Current) peaks at $peak mbar")
 
@@ -459,6 +471,30 @@ class BalazsSession404eTest {
                         variant.iop.z.put(it, literals.zAfter)
                     }
                     assertImage("$pair after the write", want, after)
+                }
+            }
+        }
+
+    // ── focused: the analyzed pressures ───────────────────────────────────
+
+    /** Opens the BIN holding the bytes the 5200/5200 write leaves, put there by hand. */
+    @Test
+    fun `the analyzed pressures of a KFLMIOP written for 5200 mbar read 5200`() =
+        eachPair(quickPairs) { pair ->
+            val variant = BalazsSession404e.variantOf(pair)
+            val literals = BalazsSession404e.LITERALS.getValue(pair.label)
+            BalazsSession404e.session(pair) { s ->
+                val written = s.bytes()
+                variant.iop.x.put(written, literals.xAfter)
+                variant.iop.z.put(written, literals.zAfter)
+                val file = File(s.binFile.parentFile, "written-for-5200.bin").apply { writeBytes(written) }
+                BalazsSession404e.reopened(pair, file) {
+                    app {
+                        openRail("Calibration")
+                        openTab("KFLMIOP")
+                        assertKflmiopInput("$pair", variant, written)
+                        assertEquals(ANALYZED_AFTER_WRITE, analyzedPressures(), "$pair: analyzed pressures")
+                    }
                 }
             }
         }
