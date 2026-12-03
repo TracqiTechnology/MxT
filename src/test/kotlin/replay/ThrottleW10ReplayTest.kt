@@ -1,0 +1,486 @@
+package replay
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.runSkikoComposeUiTest
+import data.model.EcuPlatform
+import data.parser.xdf.TableDefinition
+import data.preferences.SharedAxisPreferences
+import data.preferences.kfvpdksd.KfvpdksdPreferences
+import data.preferences.kfwdkmsn.KfwdkmsnPreferences
+import data.preferences.mlhfm.MlhfmPreferences
+import data.preferences.platform.EcuPlatformPreference
+import data.preferences.wdkugdn.WdkugdnPreferences
+import data.profile.ConfigurationProfile
+import data.profile.ProfileManager
+import kotlinx.serialization.json.Json
+import org.junit.jupiter.api.Tag
+import replay.AxisRescalerKfzwSession.grid
+import replay.AxisRescalerKfzwSession.openRail
+import replay.AxisRescalerKfzwSession.openTab
+import replay.AxisRescalerKfzwSession.tagText
+import replay.ComposeInteractions.clickWriteAndConfirm
+import replay.ThrottleW10.Me7Pair
+import replay.ThrottleW10.WdkCase
+import replay.ThrottleW10.shownText
+import replay.ThrottleW10.u16
+import replay.ThrottleW10.words
+import support.PrivateTestData
+import support.RequiresPrivateTestData
+import ui.components.LocalFileChooser
+import ui.navigation.MxTApp
+import ui.navigation.NavigationState
+import ui.screens.axisrescaler.InMemoryClipboard
+import java.io.File
+import java.nio.file.Files
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.test.fail
+import kotlin.time.Duration.Companion.minutes
+
+/**
+ * W10, the throttle and MAF maps as a tuner works them: WDKUGDN written for one displacement and then another,
+ * KFVPDKSD calculated from WOT logs and written (with KFVPDKSE, which shares its ratio axis), the BIN reopened,
+ * and MLHFM left as it was. Every step goes through the app shell ([MxTApp]) and its real wiring; the only seam
+ * is the file picker's answer.
+ *
+ * Expected values and their derivations are in [ThrottleW10].
+ */
+@Tag("replay")
+@RequiresPrivateTestData
+@OptIn(ExperimentalTestApi::class)
+class ThrottleW10ReplayTest {
+
+    private companion object {
+        val WINDOW = Size(1800f, 2000f)
+        const val ME7_PROFILE = "/profiles/MBox.mxtprofile.json"
+        const val MED9_PROFILE = "/profiles/MED9_Golf_GTI_2_0_TFSI.mxtprofile.json"
+        const val WDK_QUESTION = "Are you sure you want to write WDKUGDN to the binary?"
+        const val SD_QUESTION = "Are you sure you want to write KFVPDKSD to the binary?"
+        const val NO_SUGGESTION = "Load log data to generate suggestions"
+        val profileJson = Json { ignoreUnknownKeys = true }
+    }
+
+    // ── the ME7 session ───────────────────────────────────────────────────
+
+    // One plain test over the pairs in scope (not a factory): scripts/verify-test-catches-bug matches by method name.
+    @Test
+    fun `ME7 session - WDKUGDN at two displacements, KFVPDKSD and KFVPDKSE from logs, write and reopen`() {
+        val failures = ThrottleW10.me7InScope.mapNotNull { pair ->
+            runCatching { me7Session(pair) }.exceptionOrNull()?.let { pair to it }
+        }
+        if (failures.isNotEmpty()) {
+            throw AssertionError(
+                failures.joinToString("\n") { (pair, cause) -> "$pair: ${cause.message}" }, failures.first().second
+            )
+        }
+    }
+
+    private fun me7Session(pair: Me7Pair) = onPlatform(EcuPlatform.ME7) {
+        val xdf = PrivateTestData.file(pair.xdfPath)
+        val damosFile = PrivateTestData.file(ThrottleW10.DAMOS)
+        val logs = logDirectory(ThrottleW10.ME7_LOGS.map(::File))
+        openMe7(pair, xdf, PrivateTestData.file(pair.binPath)).use { s ->
+            val stock = s.bytes()
+            assertEquals(emptyList(), ThrottleW10.premise(stock), "the BIN is not the one the expected values are derived from")
+            assertReadPathAgainstDamos(pair, s, damosFile)
+
+            val chooser = FakeFileChooser(openAnswers = listOf(logs))
+            app(chooser) {
+                // ── 1. WDKUGDN at the profile's 2.7 L ──
+                openRail("Calibration")
+                openTab("WDKUGDN")
+                onNodeWithTag("wdkugdn-displacement").assertTextContains("2.7")
+                val first = writeWdkugdn(pair, s, stock, ThrottleW10.WDK_27)
+
+                // ── 2. The tuner changes the displacement and writes again ──
+                mainClock.advanceTimeBy(3500) // the success text clears itself after 3 s
+                waitForIdle()
+                onNodeWithTag("wdkugdn-displacement").performTextReplacement(ThrottleW10.WDK_25.litres)
+                waitForIdle()
+                val second = writeWdkugdn(pair, s, first, ThrottleW10.WDK_25)
+
+                // ── 3. KFVPDKSD from the WOT logs ──
+                openTab("KFVPDKSD/E")
+                openTab("KFVPDKSD Table")
+                assertRatioMap("stock KFVPDKSD", ThrottleW10.KFVPDK_X_STOCK, ThrottleW10.KFVPDKSD_STOCK, pair, "kfvpdksd-current")
+                onNodeWithTag("kfvpdksd-load-logs").performClick()
+                awaitScreen("a suggested KFVPDKSD after loading ${logs.path}") { exists("kfvpdksd-suggested-cell-11-11") }
+                assertEquals(listOf("Select Log Directory"), chooser.openTitles)
+                assertEquals(
+                    ThrottleW10.KFVPDK_X_SUGGESTED, axisTexts("kfvpdksd-suggested-x", 12), "suggested ratio axis"
+                )
+                // Read now, checked after the BIN: a wrong fill value is reported as the words that reach the file.
+                val suggested = grid("kfvpdksd-suggested", 12, 12)
+
+                // ── 4. Write: KFVPDKSE reads the same ratio axis, so both maps go in one write ──
+                onNodeWithText("Write KFVPDKSD").performClick()
+                waitForIdle()
+                onNodeWithText(SD_QUESTION).assertExists()
+                val warning = if (exists("shared-axis-warning")) tagText("shared-axis-warning") else null
+                val listed = if (exists("shared-axis-affected-list")) tagText("shared-axis-affected-list") else null
+                onNode(hasText(if (warning == null) "Yes" else "Write anyway") and hasClickAction()).performClick()
+                waitForIdle()
+                val status = tagText("kfvpdksd-write-status")
+                assertEquals("Written successfully", status, "KFVPDKSD write status")
+                assertEquals(ThrottleW10.SHARED_AXIS_WARNING, warning, "the confirmation must announce the shared axis")
+                assertEquals("• KFVPDKSE", listed, "the confirmation must list the map that is rewritten with it")
+                val written = s.bytes()
+                assertRatioBytes(second, written)
+                AxisRescalerKfzwSession.assertGrid(
+                    "suggested KFVPDKSD", ThrottleW10.KFVPDKSD_NEW.map { row -> row.map { shownText(it * pair.kfvpdkFactor) } },
+                    suggested
+                )
+
+                // ── 5. The app's own re-parse: both maps on screen as the BIN holds them ──
+                s.awaitShownMatchesDisk(listOf(definition(s, ThrottleW10.KFVPDKSD_Z), definition(s, ThrottleW10.KFVPDKSE_Z)))
+                waitForIdle()
+                assertRatioMap("KFVPDKSD after re-parse", ThrottleW10.KFVPDK_X_NEW, ThrottleW10.KFVPDKSD_NEW, pair, "kfvpdksd-current")
+                showKfvpdkse(s)
+                assertRatioMap("KFVPDKSE after re-parse", ThrottleW10.KFVPDK_X_NEW, ThrottleW10.KFVPDKSE_NEW, pair, "kfvpdksd-current")
+            }
+
+            // ── 6. Reopen the written BIN ──
+            val written = s.bytes()
+            openMe7(pair, xdf, s.binFile).use { fresh ->
+                assertContentEquals(written, fresh.bytes(), "the reopened BIN is the written one")
+                app(FakeFileChooser()) {
+                    openRail("Calibration")
+                    openTab("KFVPDKSD/E")
+                    openTab("KFVPDKSD Table")
+                    assertRatioMap("KFVPDKSD after reopening", ThrottleW10.KFVPDK_X_NEW, ThrottleW10.KFVPDKSD_NEW, pair, "kfvpdksd-current")
+                    showKfvpdkse(fresh)
+                    assertRatioMap("KFVPDKSE after reopening", ThrottleW10.KFVPDK_X_NEW, ThrottleW10.KFVPDKSE_NEW, pair, "kfvpdksd-current")
+                }
+                assertStoredWdkugdn("after reopening", fresh, ThrottleW10.WDK_25)
+
+                // MLHFM: no screen of this session writes it. The BIN keeps its bytes and the app reads the DAMOS kg/h.
+                assertContentEquals(
+                    stock.copyOfRange(ThrottleW10.MLHFM, ThrottleW10.MLHFM + 1024),
+                    fresh.bytes().copyOfRange(ThrottleW10.MLHFM, ThrottleW10.MLHFM + 1024),
+                    "MLHFM bytes after the session"
+                )
+                val mlhfm = fresh.shown(selected(MlhfmPreferences.getSelectedMap()?.first, "MLHFM")).zAxis
+                assertEquals(1213.1, mlhfm[511][0], 1e-9, "MLHFM[511]: word 12131 x 0.1 kg/h")
+                assertEquals(0.3, mlhfm[5][0], 1e-9, "MLHFM[5]: word 3 x 0.1 kg/h")
+            }
+        }
+    }
+
+    /**
+     * Writes WDKUGDN for [case] from the screen and checks the BIN against the hand derivation. The WDKUGDN screen
+     * shows only the calculated output, never the stored map, so the re-read is checked on the maps the app parsed.
+     * Returns the BIN after the write.
+     */
+    private fun ComposeUiTest.writeWdkugdn(pair: Me7Pair, s: ReplaySession, before: ByteArray, case: WdkCase): ByteArray {
+        val shown = grid("wdkugdn-output", 1, 12)[0]
+        assertEquals(case.shown, ThrottleW10.WDK_COLUMNS.map { shown[it] }, "${case.litres} L: WDKUGDN output on screen")
+        clickWriteAndConfirm("Write WDKUGDN", WDK_QUESTION)
+        assertEquals("Written successfully", tagText("wdkugdn-write-status"), "${case.litres} L: write status")
+        val after = s.bytes()
+        val stored = words(after, ThrottleW10.WDKUGDN_Z, 12)
+        assertEquals(
+            case.words.toList(), ThrottleW10.WDK_COLUMNS.map { stored[it] }, "${case.litres} L: WDKUGDN words at 0x14b56"
+        )
+        assertChangedOnly("${case.litres} L WDKUGDN write", before, after, ThrottleW10.WDKUGDN_Z until ThrottleW10.WDKUGDN_Z + 24)
+        s.awaitShownMatchesDisk(listOf(definition(s, ThrottleW10.WDKUGDN_Z)))
+        waitForIdle()
+        assertStoredWdkugdn("${case.litres} L after re-parse", s, case)
+        val again = grid("wdkugdn-output", 1, 12)[0]
+        assertEquals(case.shown, ThrottleW10.WDK_COLUMNS.map { again[it] }, "${case.litres} L: output after the re-parse")
+        return after
+    }
+
+    private fun assertStoredWdkugdn(what: String, s: ReplaySession, case: WdkCase) {
+        val z = s.shown(definition(s, ThrottleW10.WDKUGDN_Z)).zAxis[0]
+        ThrottleW10.WDK_COLUMNS.forEachIndexed { i, column ->
+            assertEquals(case.words[i] * 0.001526, z[column], 1e-9, "$what: WDKUGDN[$column] as the app reads it")
+        }
+    }
+
+    private fun assertRatioBytes(before: ByteArray, after: ByteArray) {
+        assertEquals(
+            ThrottleW10.KFVPDK_X_NEW.toList(), words(after, ThrottleW10.KFVPDK_X, 12).toList(), "ratio axis words at 0x12b42"
+        )
+        val sd = ThrottleW10.grid(after, ThrottleW10.KFVPDKSD_Z)
+        val se = ThrottleW10.grid(after, ThrottleW10.KFVPDKSE_Z)
+        for (r in 0 until 12) {
+            assertEquals(ThrottleW10.KFVPDKSD_NEW[r].toList(), sd[r].toList(), "KFVPDKSD row $r words")
+            assertEquals(ThrottleW10.KFVPDKSE_NEW[r].toList(), se[r].toList(), "KFVPDKSE row $r words")
+        }
+        // Independent of how the logs are summarised: below the median achieved ratio a cell must be throttled
+        // (strictly under PSPVDKUG as the BIN holds it), above the maximum it must be open.
+        val axis = words(after, ThrottleW10.KFVPDK_X, 12).map { it * 0.000061 }
+        val pspvdkug = u16(after, ThrottleW10.PSPVDKUG)
+        for ((r, achieved) in ThrottleW10.ACHIEVED) {
+            val (median, max) = achieved
+            for (c in 0 until 12) {
+                if (c == 0 || axis[c] <= median) assertTrue(sd[r][c] < pspvdkug, "row $r col $c (${axis[c]}) must stay under PSPVDKUG")
+                else if (axis[c] > max) assertTrue(sd[r][c] > pspvdkug, "row $r col $c (${axis[c]}) is above every achieved ratio")
+            }
+        }
+        assertChangedOnly(
+            "KFVPDKSD write", before, after,
+            ThrottleW10.KFVPDK_X until ThrottleW10.KFVPDK_X + 24,
+            ThrottleW10.KFVPDKSD_Z until ThrottleW10.KFVPDKSD_Z + 288,
+            ThrottleW10.KFVPDKSE_Z until ThrottleW10.KFVPDKSE_Z + 288
+        )
+    }
+
+    /** Addresses and stored scales of the maps this session reads, against Bosch's DAMOS for the same software. */
+    private fun assertReadPathAgainstDamos(pair: Me7Pair, s: ReplaySession, dam: File) {
+        fun check(name: String, def: TableDefinition, displayPerRatio: Double, tolerance: Double) {
+            val entry = ThrottleW10.damos(dam, name)
+            assertEquals(entry.offset, def.zAxis.address, "$name: address in the definition vs DAMOS")
+            val shown = s.shown(def).zAxis.flatMap { it.toList() }
+            val raw = words(s.bytes(), entry.offset, shown.size)
+            val bad = shown.indices.firstOrNull {
+                val expected = raw[it] * entry.perCount * displayPerRatio
+                abs(shown[it] - expected) > abs(expected) * tolerance + 1e-9
+            }
+            if (bad != null) fail("$name[$bad]: the app reads ${shown[bad]}, DAMOS decodes word ${raw[bad]} x ${entry.perCount}")
+        }
+        // 0.001526 vs 100/65536: 0.008 % apart.
+        check("WDKUGDN", selected(WdkugdnPreferences.getSelectedMap()?.first, "WDKUGDN"), 1.0, 1e-4)
+        // 0.003053 vs 100 x 2/65536: 0.04 % apart. 0.000031 vs 2/65536: 1.6 % apart.
+        val display = if (pair.kfvpdkFactor > 0.001) 100.0 else 1.0
+        val tolerance = if (pair.kfvpdkFactor > 0.001) 5e-4 else 0.016
+        check("KFVPDKSD", selected(KfvpdksdPreferences.getSelectedMap()?.first, "KFVPDKSD"), display, tolerance)
+        check("KFVPDKSE", definition(s, ThrottleW10.KFVPDKSE_Z), display, tolerance)
+        check("MLHFM", selected(MlhfmPreferences.getSelectedMap()?.first, "MLHFM"), 1.0, 1e-9)
+        assertEquals(ThrottleW10.PSPVDKUG, ThrottleW10.damos(dam, "PSPVDKUG").offset, "PSPVDKUG address")
+        assertEquals(0x1BEF6, selected(KfwdkmsnPreferences.getSelectedMap()?.first, "KFWDKMSN").zAxis.address)
+    }
+
+    // ── logs that cannot be used ──────────────────────────────────────────
+
+    @Test
+    fun `KFVPDKSD log directory without usable data says why and offers nothing to write`() {
+        onPlatform(EcuPlatform.ME7) {
+            val pair = ThrottleW10.me7InScope.first { it.xdfPath == ThrottleW10.ME7_XDF }
+            val good = logDirectory(ThrottleW10.ME7_LOGS.map(::File))
+            val foreign = logDirectory(listOf(File(ThrottleW10.ZEITRONIX)))
+            val empty = logDirectory(emptyList())
+            openMe7(pair, PrivateTestData.file(pair.xdfPath), PrivateTestData.file(pair.binPath)).use { s ->
+                val stock = s.bytes()
+                app(FakeFileChooser(openAnswers = listOf(foreign, good, empty))) {
+                    openRail("Calibration")
+                    openTab("KFVPDKSD/E")
+                    openTab("KFVPDKSD Table")
+
+                    assertRefusedLogs(ThrottleW10.noColumnsReason(foreign, "zeitronix.csv"))
+
+                    // Good logs afterwards: the reason goes, a suggestion appears.
+                    onNodeWithTag("kfvpdksd-load-logs").performClick()
+                    awaitScreen("a suggestion from the good logs") { exists("kfvpdksd-suggested-cell-11-11") }
+                    onNodeWithText("No usable log data", substring = true).assertDoesNotExist()
+
+                    // An empty directory after that: the old suggestion must not stay writable.
+                    assertRefusedLogs(ThrottleW10.noFilesReason(empty))
+                }
+                assertContentEquals(stock, s.bytes(), "nothing was written")
+            }
+        }
+    }
+
+    private fun SkikoComposeUiTest.assertRefusedLogs(reason: String) {
+        onNodeWithTag("kfvpdksd-load-logs").performClick()
+        val shown = waitFor(30_000) { textExists(reason) }
+        assertTrue(
+            shown,
+            "the screen must say why the logs cannot be used: \"$reason\". Instead: " +
+                "\"Loading logs...\" shown=${textExists("Loading logs...")}, " +
+                "suggestion shown=${exists("kfvpdksd-suggested-cell-0-0")}, reason shown=${textsContaining("No usable log data")}"
+        )
+        onNodeWithText("Loading logs...").assertDoesNotExist()
+        onNodeWithText(NO_SUGGESTION).assertExists()
+        onNodeWithText("Write KFVPDKSD").assertIsNotEnabled()
+    }
+
+    // ── MED9 ──────────────────────────────────────────────────────────────
+
+    @Test
+    fun `MED9 WDKUGDN says KFWDKMSN is not configured and writes nothing`() = med9 { s ->
+        val stock = s.bytes()
+        app(FakeFileChooser()) {
+            openRail("Calibration")
+            openTab("WDKUGDN")
+            onNodeWithText("KFWDKMSN map:").assertExists()
+            onNodeWithText("Not configured").assertExists()
+            onNodeWithText("No data available. Ensure WDKUGDN and KFWDKMSN map definitions are configured.").assertExists()
+            onNodeWithText("Write WDKUGDN").assertIsNotEnabled()
+        }
+        assertContentEquals(stock, s.bytes(), "nothing was written")
+    }
+
+    @Test
+    fun `MED9 KFVPDKLD is refused as not a KFVPDKSD layout and cannot be written`() = med9 { s ->
+        val stock = s.bytes()
+        val logs = logDirectory(listOf(File(ThrottleW10.MED9_LOG)))
+        val chooser = FakeFileChooser(openAnswers = listOf(logs))
+        app(chooser) {
+            openRail("Calibration")
+            openTab("KFVPDKLD")
+            onNodeWithTag("kfvpdksd-load-logs").performClick()
+            awaitScreen("the end of the log load") { !textExists("Loading logs...") }
+            Thread.sleep(2000) // time for a suggestion to appear, if the screen were still to make one
+            openTab("KFVPDKSD Table")
+            assertTrue(
+                textExists(ThrottleW10.MED9_REFUSAL),
+                "the screen must refuse KFVPDKLD: \"${ThrottleW10.MED9_REFUSAL}\". Instead a suggestion is shown=" +
+                    exists("kfvpdksd-suggested-cell-0-0")
+            )
+            onNodeWithText(NO_SUGGESTION).assertExists()
+            onNodeWithText("Write KFVPDKSD").assertIsNotEnabled()
+        }
+        assertContentEquals(stock, s.bytes(), "nothing was written")
+    }
+
+    private fun med9(session: (ReplaySession) -> Unit) = onPlatform(EcuPlatform.MED9) {
+        open(File(ThrottleW10.MED9_XDF), File(ThrottleW10.MED9_BIN), MED9_PROFILE).use(session)
+    }
+
+    // ── opening and driving the app ───────────────────────────────────────
+
+    private fun onPlatform(platform: EcuPlatform, block: () -> Unit) {
+        val platformBefore = EcuPlatformPreference.platform
+        val directoryBefore = KfvpdksdPreferences.lastDirectory
+        SharedAxisPreferences.clear()
+        EcuPlatformPreference.platform = platform
+        try {
+            block()
+        } finally {
+            EcuPlatformPreference.platform = platformBefore
+            KfvpdksdPreferences.lastDirectory = directoryBefore
+        }
+    }
+
+    /** The files through the preferences, then the profile the user applies on the Configuration screen. */
+    private fun open(xdf: File, bin: File, profile: String, ready: (ReplaySession) -> Boolean = { true }): ReplaySession {
+        val s = ReplayHarness.open(xdf, bin)
+        assertTrue(s.xdfLoaded, "the app never finished loading ${xdf.name}")
+        val deadline = System.currentTimeMillis() + ReplayHarness.DEFAULT_TIMEOUT_MS
+        while (!ready(s)) {
+            assertTrue(System.currentTimeMillis() < deadline, "the app never parsed ${xdf.name}'s own definitions")
+            Thread.sleep(50)
+        }
+        s.awaitShownMatchesDisk()
+        val stream = ProfileManager::class.java.getResourceAsStream(profile) ?: error("Profile not found: $profile")
+        ProfileManager.applyProfile(
+            profileJson.decodeFromString(ConfigurationProfile.serializer(), stream.bufferedReader().readText())
+        )
+        return s
+    }
+
+    /** Two ME7 definitions can list the same table names, so wait for this one's KFVPDKSD scale. */
+    private fun openMe7(pair: Me7Pair, xdf: File, bin: File): ReplaySession {
+        val scale = String.format(Locale.ROOT, "%.6f", pair.kfvpdkFactor)
+        return open(xdf, bin, ME7_PROFILE) { s ->
+            s.definitions.any { it.tableName == "KFVPDKSD" && it.zAxis.equation.startsWith(scale) }
+        }
+    }
+
+    private fun app(chooser: FakeFileChooser, test: SkikoComposeUiTest.() -> Unit) {
+        val navState = NavigationState() // after the platform preference, which it reads once
+        runSkikoComposeUiTest(size = WINDOW, testTimeout = 10.minutes) {
+            setContent {
+                CompositionLocalProvider(
+                    LocalClipboardManager provides InMemoryClipboard(),
+                    LocalFileChooser provides chooser
+                ) { MxTApp(navState) }
+            }
+            waitForIdle()
+            test()
+        }
+    }
+
+    private fun logDirectory(logs: List<File>): File {
+        val dir = Files.createTempDirectory("mxt-w10-logs").toFile().also { it.deleteOnExit() }
+        for (log in logs) {
+            ReplayFixtures.require(log)
+            log.copyTo(File(dir, log.name)).deleteOnExit()
+        }
+        return dir
+    }
+
+    private fun selected(def: TableDefinition?, name: String): TableDefinition =
+        def ?: fail("the profile selected no $name map")
+
+    private fun definition(s: ReplaySession, zAddress: Int): TableDefinition =
+        s.shown.firstOrNull { it.first.zAxis.address == zAddress }?.first
+            ?: fail("no map with z at 0x${zAddress.toString(16)} in the app's map list")
+
+    private fun ComposeUiTest.exists(tag: String): Boolean =
+        onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    private fun ComposeUiTest.textExists(text: String): Boolean =
+        onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    private fun ComposeUiTest.textsContaining(part: String): List<String> =
+        onAllNodes(hasText(part, substring = true), useUnmergedTree = true).fetchSemanticsNodes()
+            .map { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().joinToString { it.text } }
+
+    /** Waits for work on the app's background threads to reach the screen. */
+    private fun ComposeUiTest.waitFor(timeoutMs: Long, condition: ComposeUiTest.() -> Boolean): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            waitForIdle()
+            if (condition()) return true
+            Thread.sleep(50)
+        }
+        return false
+    }
+
+    private fun ComposeUiTest.awaitScreen(what: String, condition: ComposeUiTest.() -> Boolean) {
+        assertTrue(waitFor(120_000, condition), "the screen never showed $what")
+    }
+
+    private fun ComposeUiTest.axisTexts(prefix: String, count: Int): List<String> = List(count) { tagText("$prefix-$it") }
+
+    /** The 12 x 12 table under [prefix] and its ratio axis, as the definition displays the stored words. */
+    private fun ComposeUiTest.assertRatioMap(what: String, x: IntArray, z: List<IntArray>, pair: Me7Pair, prefix: String) {
+        val expected = z.map { row -> row.map { shownText(it * pair.kfvpdkFactor) } }
+        AxisRescalerKfzwSession.assertGrid(what, expected, grid(prefix, 12, 12))
+        assertEquals(x.map { shownText(it * 0.000061) }, axisTexts("$prefix-x", 12), "$what: ratio axis")
+    }
+
+    /** Selects KFVPDKSE in the screen's own map picker, then re-enters the tab so the table reads it. */
+    private fun ComposeUiTest.showKfvpdkse(s: ReplaySession) {
+        val def = definition(s, ThrottleW10.KFVPDKSE_Z)
+        onNode(hasText("Select Map") and hasClickAction()).performClick()
+        waitForIdle()
+        onNode(hasSetTextAction() and hasText("Filter")).performTextReplacement("KFVPDKSE")
+        waitForIdle()
+        onNode(hasText(def.toString()) and hasClickAction()).performClick()
+        onNode(hasText("Set") and hasClickAction()).performClick()
+        waitForIdle()
+        openTab("WDKUGDN")
+        openTab("KFVPDKSD/E")
+        openTab("KFVPDKSD Table")
+    }
+
+    private fun assertChangedOnly(what: String, before: ByteArray, after: ByteArray, vararg allowed: IntRange) {
+        val outside = ReplayOracles.changedOffsets(before, after).filter { at -> allowed.none { at in it } }
+        assertTrue(outside.isEmpty(), "$what changed ${outside.size} bytes elsewhere, first at 0x${outside.firstOrNull()?.toString(16)}")
+    }
+}
