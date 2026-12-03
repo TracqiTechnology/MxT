@@ -322,7 +322,8 @@ private fun cmdOptimize(json: Boolean) {
     }
 
     val kfldrl = findMap("KFLDRL")?.second
-    val kfldimx = findMap("KFLDIMX")?.second
+    val kfldimxPair = findMap("KFLDIMX")
+    val kfldimx = kfldimxPair?.second
     val kfpbrk = findMap("KFPBRK")?.second
     val kfmiop = findMap("KFMIOP")?.second
     val kfmirl = findMap("KFMIRL")?.second
@@ -338,6 +339,7 @@ private fun cmdOptimize(json: Boolean) {
         values = logData!!,
         kfldrlMap = kfldrl,
         kfldimxMap = kfldimx,
+        kfldimxXUnit = kfldimxPair?.first?.xAxis?.unit.orEmpty(),
         kfpbrkMap = kfpbrk,
         kfmiopMap = kfmiop,
         kfmirlMap = kfmirl,

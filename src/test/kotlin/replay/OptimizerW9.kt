@@ -49,7 +49,8 @@ import data.model.EcuPlatform
  * breakpoint, column = nearest x breakpoint of plsolr_w. The steady-state duty of
  * a cell is its largest tracking-row duty (ldtvm / tvldste_w). Only cells whose
  * maximum, mean and median agree within 1.5 % duty are asserted.
- * raw word = duty * (1 + overhead) / 0.005, rounded; duty is capped at 100 %.
+ * raw word = duty * (1 + overhead) / 0.005 with the fraction dropped (the app
+ * truncates a value the scale cannot hold); duty is capped at 100 % (word 20000).
  *
  * WOT rows: 551M log_typical_20180722_131032 778 + log_typical_20200922_105012
  * 710 = 1488; log_typical_20190105_094614 has no pssol_w and adds none. 404E
@@ -110,8 +111,8 @@ object OptimizerW9 {
      * (9,6) 3500 / 850: 20180722 t 152.442, pssol - pus 799.9, duty 94.9219 (x 1.08 > 100).
      */
     private val ME7_STOCK_CELLS = listOf(
-        Cell(7, 1, 21.0938, 0, 4219, 4556),
-        Cell(8, 2, 10.1563, 0, 2031, 2194),
+        Cell(7, 1, 21.0938, 0, 4218, 4556),
+        Cell(8, 2, 10.1563, 0, 2031, 2193),
         Cell(9, 6, 94.9219, 9300, 18984, 20000)
     )
 
@@ -123,7 +124,7 @@ object OptimizerW9 {
      * (9,7) 3500 / 500: 20180722 t 152.442, plsolr 799.9 beyond the last column, duty 94.9219.
      */
     private val ME7_5120_CELLS = listOf(
-        Cell(7, 5, 21.0938, 6100, 4219, 4556),
+        Cell(7, 5, 21.0938, 6100, 4218, 4556),
         Cell(8, 3, 0.0, 0, 0, 0),
         Cell(9, 7, 94.9219, 12568, 18984, 20000)
     )
@@ -167,20 +168,20 @@ object OptimizerW9 {
      *     line 3739  4569      1644.3      51.624
      */
     private val STOCK_404E_CELLS = listOf(
-        Cell(7, 7, 53.49, 17043, 10698, 11554),  // A, 3800 rpm / 1600 hPa
+        Cell(7, 7, 53.49, 17043, 10698, 11553),  // A, 3800 rpm / 1600 hPa
         Cell(8, 7, 52.08, 15105, 10416, 11249),  // B, 4000 / 1600
-        Cell(9, 7, 53.165, 17058, 10633, 11484)  // C, 4300 / 1600
+        Cell(9, 7, 53.165, 17058, 10633, 11483)  // C, 4300 / 1600
     )
     private val STAGE1_CELLS = listOf(
-        Cell(7, 5, 53.49, 10800, 10698, 11554),  // A, 3800 / 1500
+        Cell(7, 5, 53.49, 10800, 10698, 11553),  // A, 3800 / 1500
         Cell(8, 5, 52.08, 10000, 10416, 11249),  // B, 4000 / 1500
-        Cell(9, 5, 53.165, 10400, 10633, 11484), // C, 4300 / 1500
-        Cell(10, 5, 53.609, 10400, 10722, 11580) // D, 4500 / 1500
+        Cell(9, 5, 53.165, 10400, 10633, 11483), // C, 4300 / 1500
+        Cell(10, 5, 53.609, 10400, 10721, 11579) // D, 4500 / 1500
     )
     private val STAGE4_CELLS = listOf(
-        Cell(7, 2, 53.49, 3000, 10698, 11554),   // A, 3800 / 1600
+        Cell(7, 2, 53.49, 3000, 10698, 11553),   // A, 3800 / 1600
         Cell(8, 2, 52.08, 3000, 10416, 11249),   // B, 4000 / 1600
-        Cell(9, 2, 53.165, 3000, 10633, 11484)   // C, 4300 / 1600
+        Cell(9, 2, 53.165, 3000, 10633, 11483)   // C, 4300 / 1600
     )
 
     private val STOCK_404E_X = listOf(0, 2560, 10240, 15360, 20480, 25600, 33280, 40960)

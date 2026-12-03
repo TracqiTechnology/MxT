@@ -24,6 +24,8 @@ object Me7LogFileContract {
     const val THROTTLE_MODEL_AIRFLOW_LABEL = "msdk_w"
     const val INTAKE_TEMPERATURE_LABEL = "tans"
     const val REQUESTED_PRESSURE_MAX_LABEL = "pvdxs_w"
+    // Relative boost setpoint (hPa): the x axis quantity of KFLDIMX (ME7 FR, LDR block diagram).
+    const val RELATIVE_REQUESTED_PRESSURE_LABEL = "plsolr_w"
 
     // Optional channels for the additive-adaptation-aware fuel-trim corrections and
     // the closed-loop sample-quality filters. Names are the exact ME7 channel names
@@ -63,6 +65,7 @@ object Me7LogFileContract {
         THROTTLE_MODEL_AIRFLOW_HEADER(THROTTLE_MODEL_AIRFLOW_LABEL, "Throttle Model Airflow"),
         INTAKE_TEMPERATURE_HEADER(INTAKE_TEMPERATURE_LABEL, "Intake Air Temperature"),
         REQUESTED_PRESSURE_MAX_HEADER(REQUESTED_PRESSURE_MAX_LABEL, "Max Requested Pressure"),
+        RELATIVE_REQUESTED_PRESSURE_HEADER(RELATIVE_REQUESTED_PRESSURE_LABEL, "Relative Requested Pressure"),
         RELATIVE_FUEL_MASS_HEADER(RELATIVE_FUEL_MASS_LABEL, "Relative Fuel Mass"),
         ADDITIVE_ADAPTATION_HEADER(ADDITIVE_ADAPTATION_LABEL, "Additive Adaptation"),
         CANISTER_PURGE_ACTIVE_HEADER(CANISTER_PURGE_ACTIVE_LABEL, "Canister Purge Active"),

@@ -303,6 +303,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                         values = mergedValues,
                         kfldrlMap = kfldrlPair.second,
                         kfldimxMap = kfldimxPair.second,
+                        kfldimxXUnit = kfldimxPair.xUnit(),
                         kfmiopMap = kfmiopPair?.second,
                         kfmirlMap = kfmirlPair?.second,
                         ldrxnTarget = ldrxnTarget.toDoubleOrNull() ?: 191.0,
@@ -320,6 +321,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                         values = mergedValues,
                         kfldrlMap = kfldrlPair.second,
                         kfldimxMap = kfldimxPair.second,
+                        kfldimxXUnit = kfldimxPair.xUnit(),
                         kfpbrkMap = kfpbrkPair?.second,
                         kfmiopMap = kfmiopPair?.second,
                         kfmirlMap = kfmirlPair?.second,
@@ -456,6 +458,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                                 values = values,
                                 kfldrlMap = kfldrlPair?.second,
                                 kfldimxMap = kfldimxPair?.second,
+                                kfldimxXUnit = kfldimxPair.xUnit(),
                                 kfpbrkMap = kfpbrkPair?.second,
                                 kfmiopMap = kfmiopPair?.second,
                                 kfmirlMap = kfmirlPair?.second,
@@ -547,6 +550,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                                     values = mergedValues,
                                     kfldrlMap = kfldrlPair?.second,
                                     kfldimxMap = kfldimxPair?.second,
+                                    kfldimxXUnit = kfldimxPair.xUnit(),
                                     kfmiopMap = kfmiopPair?.second,
                                     kfmirlMap = kfmirlPair?.second,
                                     ldrxnTarget = ldrxnTarget.toDoubleOrNull() ?: 191.0,
@@ -564,6 +568,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                                     values = mergedValues,
                                     kfldrlMap = kfldrlPair?.second,
                                     kfldimxMap = kfldimxPair?.second,
+                                    kfldimxXUnit = kfldimxPair.xUnit(),
                                     kfpbrkMap = kfpbrkPair?.second,
                                     kfmiopMap = kfmiopPair?.second,
                                     kfmirlMap = kfmirlPair?.second,
@@ -915,6 +920,9 @@ private fun BoostControlTab(
         ConfidenceLegend()
     }
 }
+
+/** The XDF units of a map's x axis: the unit its breakpoints are binned in. */
+private fun Pair<TableDefinition, Map3d>?.xUnit(): String = this?.first?.xAxis?.unit.orEmpty()
 
 /** Writes an Optimizer suggestion to [definition]; any refusal comes back as the status. */
 private fun writeSuggestedMap(name: String, definition: TableDefinition?, map: Map3d): BinWriteStatus =

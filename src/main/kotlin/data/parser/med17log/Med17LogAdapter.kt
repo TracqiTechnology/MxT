@@ -59,6 +59,7 @@ object Med17LogAdapter {
         // Enhanced signals for optimizer diagnostics (H1: KFLDHBN, H2: IAT)
         mapSignal(med17Values, Med17LogFileContract.Header.INTAKE_TEMPERATURE_HEADER, result, Me7LogFileContract.Header.INTAKE_TEMPERATURE_HEADER)
         mapSignal(med17Values, Med17LogFileContract.Header.REQUESTED_PRESSURE_MAX_HEADER, result, Me7LogFileContract.Header.REQUESTED_PRESSURE_MAX_HEADER)
+        mapSignal(med17Values, Med17LogFileContract.Header.RELATIVE_REQUESTED_PRESSURE_HEADER, result, Me7LogFileContract.Header.RELATIVE_REQUESTED_PRESSURE_HEADER)
 
         return result
     }

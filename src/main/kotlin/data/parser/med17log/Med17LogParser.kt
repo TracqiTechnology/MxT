@@ -303,6 +303,8 @@ class Med17LogParser {
         map[H.REQUESTED_PRESSURE_HEADER]!!.add(reqPressure)
         map[H.REQUESTED_LOAD_HEADER]!!.add(reqLoad)
         map[H.ENGINE_LOAD_HEADER]!!.add(engLoad)
+        // Optional: plsolr_w, NaN where the log lacks it so the rows stay aligned.
+        map[H.RELATIVE_REQUESTED_PRESSURE_HEADER]!!.add(getDouble(record, H.RELATIVE_REQUESTED_PRESSURE_HEADER) ?: Double.NaN)
 
         // Optional: fupsrls_w (live VE factor — logged, useful for diagnostics)
         getDouble(record, H.FUPSRLS_HEADER)?.let {
@@ -590,6 +592,7 @@ class Med17LogParser {
                 map[H.REQUESTED_PRESSURE_HEADER] = mutableListOf()
             }
             LogType.OPTIMIZER -> {
+                map[H.RELATIVE_REQUESTED_PRESSURE_HEADER] = mutableListOf()
                 map[H.TIME_STAMP_COLUMN_HEADER] = mutableListOf()
                 map[H.RPM_COLUMN_HEADER] = mutableListOf()
                 map[H.THROTTLE_PLATE_ANGLE_HEADER] = mutableListOf()

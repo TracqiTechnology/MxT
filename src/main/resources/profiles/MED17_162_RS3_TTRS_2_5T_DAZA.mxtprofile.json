@@ -203,6 +203,7 @@
         "ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER": "psrg_w",
         "REQUESTED_PRESSURE_HEADER": "pvds_w",
         "REQUESTED_PRESSURE_MAX_HEADER": "pvdxs_w",
+        "RELATIVE_REQUESTED_PRESSURE_HEADER": "plsolr_w",
         "BAROMETRIC_PRESSURE_HEADER": "pu_w",
         "STFT_COLUMN_HEADER": "frm_w",
         "STFT_MIXED_COLUMN_HEADER": "frm_w",
