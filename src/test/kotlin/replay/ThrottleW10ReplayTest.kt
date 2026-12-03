@@ -132,6 +132,7 @@ class ThrottleW10ReplayTest {
                 )
                 // Read now, checked after the BIN: a wrong fill value is reported as the words that reach the file.
                 val suggested = grid("kfvpdksd-suggested", 12, 12)
+                val note = textsContaining("no WOT samples")
 
                 // ── 4. Write: KFVPDKSE reads the same ratio axis, so both maps go in one write ──
                 onNodeWithText("Write KFVPDKSD").performClick()
@@ -148,14 +149,16 @@ class ThrottleW10ReplayTest {
                 val written = s.bytes()
                 assertRatioBytes(second, written)
                 AxisRescalerKfzwSession.assertGrid(
-                    "suggested KFVPDKSD", ThrottleW10.KFVPDKSD_NEW.map { row -> row.map { shownText(it * pair.kfvpdkFactor) } },
+                    "suggested KFVPDKSD", List(12) { r -> List(12) { c -> ThrottleW10.suggestedText(r, c, pair.kfvpdkFactor) } },
                     suggested
                 )
+                assertEquals(listOf(ThrottleW10.UNSAMPLED_NOTE), note, "the screen must name the rows it did not calculate")
 
                 // ── 5. The app's own re-parse: both maps on screen as the BIN holds them ──
                 s.awaitShownMatchesDisk(listOf(definition(s, ThrottleW10.KFVPDKSD_Z), definition(s, ThrottleW10.KFVPDKSE_Z)))
                 waitForIdle()
                 assertRatioMap("KFVPDKSD after re-parse", ThrottleW10.KFVPDK_X_NEW, ThrottleW10.KFVPDKSD_NEW, pair, "kfvpdksd-current")
+                assertEquals(listOf(ThrottleW10.UNSAMPLED_NOTE), textsContaining("no WOT samples"), "after the re-parse")
                 showKfvpdkse(s)
                 assertRatioMap("KFVPDKSE after re-parse", ThrottleW10.KFVPDK_X_NEW, ThrottleW10.KFVPDKSE_NEW, pair, "kfvpdksd-current")
             }
@@ -315,6 +318,44 @@ class ThrottleW10ReplayTest {
         onNodeWithText("Loading logs...").assertDoesNotExist()
         onNodeWithText(NO_SUGGESTION).assertExists()
         onNodeWithText("Write KFVPDKSD").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `KFVPDKSD logs without a usable WOT sample give no suggestion and nothing to write`() {
+        onPlatform(EcuPlatform.ME7) {
+            val pair = ThrottleW10.me7InScope.first { it.xdfPath == ThrottleW10.ME7_XDF }
+            val good = logDirectory(ThrottleW10.ME7_LOGS.map(::File))
+            val partLoad = partThrottleOnly(File(ThrottleW10.ME7_LOGS[1]))
+            openMe7(pair, PrivateTestData.file(pair.xdfPath), PrivateTestData.file(pair.binPath)).use { s ->
+                val stock = s.bytes()
+                app(FakeFileChooser(openAnswers = listOf(good, partLoad))) {
+                    openRail("Calibration")
+                    openTab("KFVPDKSD/E")
+                    openTab("KFVPDKSD Table")
+                    onNodeWithTag("kfvpdksd-load-logs").performClick()
+                    awaitScreen("a suggestion from the good logs") { exists("kfvpdksd-suggested-cell-11-11") }
+
+                    assertRefusedLogs(ThrottleW10.NO_WOT_REASON)
+                    assertEquals(emptyList(), textsContaining("no WOT samples, left unchanged"))
+                }
+                assertContentEquals(stock, s.bytes(), "nothing was written")
+            }
+        }
+    }
+
+    /** A public ME7Logger log with every full-throttle row (wdkba above 80) removed. */
+    private fun partThrottleOnly(log: File): File {
+        ReplayFixtures.require(log)
+        val lines = log.readLines(Charsets.ISO_8859_1)
+        val header = lines.indexOfFirst { it.startsWith("TimeStamp") }
+        val throttle = lines[header].split(",").indexOfFirst { it.trim() == "wdkba" }
+        val kept = lines.take(header + 3) + lines.drop(header + 3).filter { row ->
+            (row.split(",").getOrNull(throttle)?.trim()?.toDoubleOrNull() ?: 100.0) <= 80.0
+        }
+        assertTrue(kept.size > header + 100, "the log must still hold part-throttle rows")
+        val dir = logDirectory(emptyList())
+        File(dir, log.name).apply { writeText(kept.joinToString("\n"), Charsets.ISO_8859_1) }.deleteOnExit()
+        return dir
     }
 
     // ── MED9 ──────────────────────────────────────────────────────────────

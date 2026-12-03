@@ -74,6 +74,7 @@ fun KfvpdksdScreen() {
     // Log-derived maximum pressure values
     var maxPressure by remember { mutableStateOf<Array<Double>?>(null) }
     var logProblem by remember { mutableStateOf<String?>(null) }
+    var unsampledRows by remember { mutableStateOf<List<Int>>(emptyList()) }
     var logFilePath by remember { mutableStateOf("No Directory Selected") }
     var isLoading by remember { mutableStateOf(false) }
     var loadProgress by remember { mutableStateOf(0f) }
@@ -82,24 +83,36 @@ fun KfvpdksdScreen() {
     LaunchedEffect(Unit) {
         KfvpdksdLogParser.logs.collect { log ->
             if (inputKfvpdksd != null) {
+                unsampledRows = Kfvpdksd.rowsWithoutWotSamples(log, inputKfvpdksd.yAxis)
                 maxPressure = Kfvpdksd.parsePressure(log, inputKfvpdksd.yAxis)
             }
         }
     }
 
+    // Why the loaded logs give no ratio axis to rescale to
+    val axisProblem = remember(maxPressure, kfvpdksdPair, layoutProblem) {
+        val pressure = maxPressure
+        val kfvpdksdMap = inputKfvpdksd
+        if (pressure != null && kfvpdksdMap != null && layoutProblem == null) {
+            Kfvpdksd.ratioAxisProblem(pressure, kfvpdksdMap.xAxis)
+        } else null
+    }
+
     // Compute the KFVPDKSD output from max pressure data
-    val kfvpdksdResult = remember(maxPressure, kfvpdksdPair, layoutProblem) {
+    val kfvpdksdResult = remember(maxPressure, unsampledRows, kfvpdksdPair, layoutProblem, axisProblem) {
         val pressure = maxPressure
         val pair = kfvpdksdPair
-        if (pressure != null && pair != null && layoutProblem == null) {
+        if (pressure != null && pair != null && layoutProblem == null && axisProblem == null) {
             val (definition, kfvpdksdMap) = pair
             val maxVal = pressure.maxOrNull() ?: 0.0
             val rescaledPressureRatio = RescaleAxis.rescaleAxis(kfvpdksdMap.xAxis, (1000 + maxVal) / 1000.0)
-            Kfvpdksd.generate(
+            val suggestion = Kfvpdksd.generate(
                 pressure, kfvpdksdMap.yAxis, rescaledPressureRatio,
                 throttled = BinWriter.decodeRaw(definition.zAxis, Kfvpdksd.THROTTLED_COUNTS.toLong()),
                 open = BinWriter.decodeRaw(definition.zAxis, Kfvpdksd.OPEN_COUNTS.toLong())
             )
+            // Nothing is invented for an rpm the logs never reached at full throttle
+            Kfvpdksd.keepCurrentRows(definition, kfvpdksdMap, rescaledPressureRatio, suggestion, unsampledRows)
         } else null
     }
 
@@ -259,7 +272,11 @@ fun KfvpdksdScreen() {
             isLoading = isLoading,
             loadProgress = loadProgress,
             logFilePath = logFilePath,
-            problem = layoutProblem ?: logProblem,
+            problem = layoutProblem ?: logProblem ?: axisProblem,
+            note = unsampledRows.takeIf { kfvpdksdResult != null && it.isNotEmpty() }?.let { rows ->
+                val rpm = inputKfvpdksd?.yAxis ?: return@let null
+                "rpm rows ${rows.joinToString { rpm[it].toInt().toString() }}: no WOT samples, left unchanged"
+            },
             canWrite = binLoaded && kfvpdksdConfigured && outputMap != null && kfvpdksdResult != null,
             writeStatus = writeStatus,
             onSelectMap = { showMapPicker = true },
@@ -421,6 +438,7 @@ private fun KfvpdksdActionBar(
     loadProgress: Float,
     logFilePath: String,
     problem: String?,
+    note: String?,
     canWrite: Boolean,
     writeStatus: BinWriteStatus,
     onSelectMap: () -> Unit,
@@ -521,6 +539,15 @@ private fun KfvpdksdActionBar(
                     text = problem,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+
+            if (note != null) {
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(top = 8.dp)
                 )
             }

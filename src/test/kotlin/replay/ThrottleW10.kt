@@ -209,11 +209,38 @@ object ThrottleW10 {
     const val THROTTLED = 31129
     const val OPEN = 32774
 
-    /** One row per rpm breakpoint: T where the new axis point is not above that rpm's achieved ratio (column 0 always). */
+    /**
+     * Rows 800, 1000 and 1250 rpm have no WOT sample in these logs, so nothing is calculated for them: they keep
+     * their current values, resampled onto the new ratio axis by the rule KFVPDKSE gets (linear inside the old
+     * range 1.05 .. 1.6, edge value outside it, truncated). Stock rows (`xxd -s 0x1546a -l 72`):
+     *   800 and 1000: 31128, 31293, 31785, then 32768 from old point 3 (1.1693) on.
+     *   1250:         31128, 31128, 31128, 31293, 31785, then 32768 from old point 5 (1.2493) on.
+     * New point 0 is old point 0 (31128). Every other new point is at least 1.22441, past old point 3, and new
+     * points 2 up are past old point 5:
+     *   800, 1000: point 1 lies between old points 4 and 5, both 32768. So the row is 31128 then 32768.
+     *   (Stock's 31293 at 1.09 and 31785 at 1.14 fall between new points 0 and 1.)
+     *   1250: point 1, t = (1.22441 - 1.19932) / (1.24928 - 1.19932) = 0.50213:
+     *         31785 + 0.50213 x (32768 - 31785) = 32278.6 -> 32278.
+     */
+    private val UNSAMPLED_ROWS: List<IntArray> = listOf(row(31128), row(31128), row(31128, 32278))
+
+    /**
+     * The suggestion shows the value before the writer truncates it. Only [1250 rpm][1] lies visibly between two
+     * counts: 32278.59, which is 98.55 on the percent definitions (the stored 32278 reads back as 98.54).
+     */
+    fun suggestedText(row: Int, column: Int, factor: Double): String {
+        val counts = if (row == 2 && column == 1) 32278.59 else KFVPDKSD_NEW[row][column].toDouble()
+        return shownText(counts * factor)
+    }
+
+    /** What the screen says about those rows. */
+    const val UNSAMPLED_NOTE = "rpm rows 800, 1000, 1250: no WOT samples, left unchanged"
+
+    /**
+     * The rows with samples (1500 rpm up): T where the new axis point is not above that rpm's achieved ratio
+     * (column 0 always).
+     */
     val KFVPDKSD_PATTERN = listOf(
-        "TOOOOOOOOOOO", //  800 no data
-        "TOOOOOOOOOOO", // 1000 no data
-        "TOOOOOOOOOOO", // 1250 no data
         "TOOOOOOOOOOO", // 1500  1.0897 < 1.2244
         "TOOOOOOOOOOO", // 1750  1.1395
         "TOOOOOOOOOOO", // 2000  1.2137
@@ -225,7 +252,8 @@ object ThrottleW10 {
         "TTTTTTTTTTTO"  // 6500  3.4424
     )
 
-    val KFVPDKSD_NEW: List<IntArray> = KFVPDKSD_PATTERN.map { r -> IntArray(12) { if (r[it] == 'T') THROTTLED else OPEN } }
+    val KFVPDKSD_NEW: List<IntArray> =
+        UNSAMPLED_ROWS + KFVPDKSD_PATTERN.map { r -> IntArray(12) { if (r[it] == 'T') THROTTLED else OPEN } }
 
     /**
      * Median and maximum achieved ratio (same formula, same rows) of each rpm breakpoint with data. Whatever
@@ -242,10 +270,10 @@ object ThrottleW10 {
      * KFVPDKSE after "Write anyway": SharedAxisBatch resamples it onto the new breakpoints, linearly inside the
      * old axis range (1.05 .. 1.6) and holding the edge value outside it; the writer truncates. New points 4..11
      * are past 1.6 and take old column 11 (32768 in every row); point 0 is unchanged. Points 1..3 fall inside:
-     *   point 1 = 1.22441, between old x4 = 1.199321 and x5 = 1.249280: t = 0.50219
+     *   point 1 = 1.22441, between old x4 = 1.199321 and x5 = 1.249280: t = 0.50213
      *   point 2 = 1.44292, between old x9 = 1.399218 and x10 = 1.499136: t = 0.43738
      *   point 3 = 1.57392, between old x10 = 1.499136 and x11 = 1.599054: t = 0.74848
-     *   row 1, point 1: 32113 + 0.50219 x (32768 - 32113) = 32441.9 -> 32441
+     *   row 1, point 1: 32113 + 0.50213 x (32768 - 32113) = 32441.9 -> 32441
      *   row 4, point 2: 31261 + 0.43738 x (31785 - 31261) = 31490.2 -> 31490
      *   row 4, point 3: 31785 + 0.74848 x (32768 - 31785) = 32520.7 -> 32520
      *   row 8, point 2: 31213 + 0.43738 x (31473 - 31213) = 31326.7 -> 31326
@@ -269,6 +297,10 @@ object ThrottleW10 {
     )
 
     // ── on-screen texts ──────────────────────────────────────────────────────────────────
+
+    /** Logs with no full-throttle row that reaches past the first ratio breakpoint give no axis to rescale to. */
+    const val NO_WOT_REASON = "No suggestion: these logs hold no WOT sample (wdkba above 80) with a pressure ratio above 1.05, " +
+        "the first ratio breakpoint of KFVPDKSD."
 
     const val SHARED_AXIS_WARNING = "Warning: this write changes the x-axis stored at an address shared by 1 other map(s). " +
         "Confirming includes the listed maps in the same write, resampled onto the new breakpoints:"

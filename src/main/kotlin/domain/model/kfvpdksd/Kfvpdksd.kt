@@ -2,7 +2,10 @@ package domain.model.kfvpdksd
 
 import data.contract.Me7LogFileContract
 import data.parser.xdf.TableDefinition
+import data.writer.SharedAxisBatch
 import domain.math.Index
+import domain.math.map.Map3d
+import java.text.DecimalFormat
 import java.util.Collections
 
 data class Kfvpdksd(val kfvpdksd: Array<Array<Double>>) {
@@ -40,7 +43,11 @@ data class Kfvpdksd(val kfvpdksd: Array<Array<Double>>) {
                 "KFVPDKSD stores unsigned 16-bit pressure ratios. No suggestion is calculated and nothing is written."
         }
 
-        fun parsePressure(log: Map<Me7LogFileContract.Header, List<Double>>, rpmAxis: Array<Double>): Array<Double> {
+        /** Boost (pvdks - pus) of every full-throttle sample, binned to the nearest [rpmAxis] breakpoint. */
+        private fun wotBoost(
+            log: Map<Me7LogFileContract.Header, List<Double>>,
+            rpmAxis: Array<Double>
+        ): List<MutableList<Double>> {
             val boostValues = List(rpmAxis.size) { mutableListOf<Double>() }
 
             val timestamps = log[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]!!
@@ -55,6 +62,48 @@ data class Kfvpdksd(val kfvpdksd: Array<Array<Double>>) {
                     boostValues[index].add(absolutePressure[i] - barometricPressure[i])
                 }
             }
+            return boostValues
+        }
+
+        /** The rows of [rpmAxis] for which [log] holds no full-throttle sample. */
+        fun rowsWithoutWotSamples(log: Map<Me7LogFileContract.Header, List<Double>>, rpmAxis: Array<Double>): List<Int> =
+            wotBoost(log, rpmAxis).withIndex().filter { it.value.isEmpty() }.map { it.index }
+
+        /**
+         * Why no ratio axis can be derived from [maxPressure], or null when one can: the axis is rescaled to end
+         * at the highest achieved ratio, which has to lie above its first breakpoint.
+         */
+        fun ratioAxisProblem(maxPressure: Array<Double>, ratioAxis: Array<Double>): String? {
+            val highest = (1000 + (maxPressure.maxOrNull() ?: 0.0)) / 1000
+            if (highest > ratioAxis.first()) return null
+            return "No suggestion: these logs hold no WOT sample " +
+                "(${Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER.header} above 80) with a pressure ratio above " +
+                "${DecimalFormat("#.##").format(ratioAxis.first())}, the first ratio breakpoint of KFVPDKSD."
+        }
+
+        /**
+         * [suggestion] with each of [rows] holding the [current] row instead, resampled onto [ratioAxis] by the
+         * rule a map sharing that axis gets ([SharedAxisBatch], as KFVPDKSE does).
+         */
+        fun keepCurrentRows(
+            definition: TableDefinition,
+            current: Map3d,
+            ratioAxis: Array<Double>,
+            suggestion: Kfvpdksd,
+            rows: List<Int>
+        ): Kfvpdksd {
+            // Offer the current values to the batch as one more sharer of the new axis (any other z storage).
+            val asSharer = definition.copy(zAxis = definition.zAxis.copy(address = 0)) to current
+            val resampled = SharedAxisBatch
+                .build(definition to Map3d(ratioAxis, current.yAxis, current.zAxis), listOf(asSharer))
+                .getOrNull(1)?.second ?: current // an unmoved axis needs no resample
+            return Kfvpdksd(Array(suggestion.kfvpdksd.size) {
+                if (it in rows) resampled.zAxis[it] else suggestion.kfvpdksd[it]
+            })
+        }
+
+        fun parsePressure(log: Map<Me7LogFileContract.Header, List<Double>>, rpmAxis: Array<Double>): Array<Double> {
+            val boostValues = wotBoost(log, rpmAxis)
 
             return Array(rpmAxis.size) { i ->
                 Collections.sort(boostValues[i])
