@@ -50,14 +50,13 @@ import kotlinx.coroutines.withContext
 import ui.components.BinWriteStatus
 import ui.components.ChartSeries
 import ui.components.LineChart
+import ui.components.LocalFileChooser
 import ui.components.MapTable
 import ui.components.ParameterField
 import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
 import ui.components.rememberBinWriteStatus
 import ui.theme.*
-import java.awt.FileDialog
-import java.awt.Frame
 import java.io.File
 
 private fun findMap(
@@ -211,6 +210,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
     val mapList by BinParser.mapList.collectAsState()
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
+    val fileChooser = LocalFileChooser.current
 
     // Resolve current maps from preferences
     val kfldrlPair = remember(mapList) { findMap(mapList, KfldrlPreferences) }
@@ -262,12 +262,14 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                 val summaries = mutableListOf<LogSummary>()
 
                 var rawMed17Values: Map<data.contract.Med17LogFileContract.Header, List<Double>>? = null
+                var boostChannel: String? = null
                 val mergedValues = if (isMed17) {
                     val med17Parser = Med17LogParser()
                     val med17Values = med17Parser.parseLogDirectory(
                         Med17LogParser.LogType.OPTIMIZER, preloadedLogDir
                     ) { _, _ -> }
                     rawMed17Values = med17Values
+                    boostChannel = med17Parser.optimizerBoostChannel
                     Med17LogAdapter.toMe7OptimizerFormat(med17Values)
                 } else {
                     val parser = Me7LogParser()
@@ -303,6 +305,8 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                         values = mergedValues,
                         kfldrlMap = kfldrlPair.second,
                         kfldimxMap = kfldimxPair.second,
+                        kfldimxXUnit = kfldimxPair.xUnit(),
+                        kfldrlXUnit = kfldrlPair.xUnit(),
                         kfmiopMap = kfmiopPair?.second,
                         kfmirlMap = kfmirlPair?.second,
                         ldrxnTarget = ldrxnTarget.toDoubleOrNull() ?: 191.0,
@@ -320,6 +324,8 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                         values = mergedValues,
                         kfldrlMap = kfldrlPair.second,
                         kfldimxMap = kfldimxPair.second,
+                        kfldimxXUnit = kfldimxPair.xUnit(),
+                        kfldrlXUnit = kfldrlPair.xUnit(),
                         kfpbrkMap = kfpbrkPair?.second,
                         kfmiopMap = kfmiopPair?.second,
                         kfmirlMap = kfmirlPair?.second,
@@ -337,7 +343,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                 }
 
                 withContext(Dispatchers.Main) {
-                    result = analysisResult
+                    result = analysisResult.copy(boostChannel = boostChannel)
                     logFileName = preloadedLogDir.name
                 }
             }
@@ -377,7 +383,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                         },
                         label = "MAP Tolerance (mbar)",
                         tooltip = "Maximum allowed deviation between requested boost pressure (pssol) and actual boost pressure (pvdks_w). " +
-                            "Log entries within this tolerance are considered \"on-target\" and used for KFLDRL/KFPBRK suggestions. " +
+                            "Log entries within this tolerance are considered \"on-target\" and used for boost control and KFPBRK suggestions. " +
                             "Typical values: 20\u201350 mbar. Lower = stricter matching, fewer data points.",
                         modifier = Modifier.weight(1f)
                     )
@@ -400,7 +406,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                             it.toDoubleOrNull()?.let { v -> OptimizerPreferences.kfldimxOverheadPercent = v }
                         },
                         label = "KFLDIMX Overhead (%)",
-                        tooltip = "Percentage headroom added on top of the suggested KFLDRL values to derive KFLDIMX (the PID I-regulator limit). " +
+                        tooltip = "Percentage headroom added on top of the logged steady-state duty to derive KFLDIMX (the PID I-regulator limit). " +
                             "This gives the PID controller room to make corrections without winding up. " +
                             "Typical values: 5\u201310%. Higher = more PID authority, but risk of overshoot.",
                         modifier = Modifier.weight(1f)
@@ -441,15 +447,9 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
         ) {
             Button(onClick = {
-                val dialog = FileDialog(Frame(), "Select ME7 Log File", FileDialog.LOAD)
-                val lastDir = OptimizerPreferences.lastDirectory
-                if (lastDir.isNotEmpty()) dialog.directory = lastDir
-                dialog.isVisible = true
-                val dir = dialog.directory
-                val file = dialog.file
-                if (dir != null && file != null) {
-                    val selectedFile = File(dir, file)
-                    OptimizerPreferences.lastDirectory = dir
+                val selectedFile = fileChooser.open("Select ME7 Log File") { it.endsWith(".csv", ignoreCase = true) }
+                if (selectedFile != null) {
+                    OptimizerPreferences.lastDirectory = selectedFile.parent.orEmpty()
                     logFileName = selectedFile.name
                     showProgress = true
 
@@ -462,6 +462,8 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                                 values = values,
                                 kfldrlMap = kfldrlPair?.second,
                                 kfldimxMap = kfldimxPair?.second,
+                                kfldimxXUnit = kfldimxPair.xUnit(),
+                                kfldrlXUnit = kfldrlPair.xUnit(),
                                 kfpbrkMap = kfpbrkPair?.second,
                                 kfmiopMap = kfmiopPair?.second,
                                 kfmirlMap = kfmirlPair?.second,
@@ -487,18 +489,13 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                 Text("Load ME7 Log File")
             }
 
-            Button(onClick = {
-                val dialog = FileDialog(Frame(), "Select Log Directory", FileDialog.LOAD)
-                System.setProperty("apple.awt.fileDialogForDirectories", "true")
-                val lastDir = OptimizerPreferences.lastDirectory
-                if (lastDir.isNotEmpty()) dialog.directory = lastDir
-                dialog.isVisible = true
-                System.setProperty("apple.awt.fileDialogForDirectories", "false")
-                val dir = dialog.directory
-                val file = dialog.file
-                if (dir != null && file != null) {
-                    val selectedDir = File(dir, file)
-                    OptimizerPreferences.lastDirectory = selectedDir.parent ?: dir
+            Button(modifier = Modifier.testTag("opt-load-dir"), onClick = {
+                val selectedDir = fileChooser.openDirectory(
+                    "Select Log Directory",
+                    initialDirectory = OptimizerPreferences.lastDirectory.takeIf { it.isNotEmpty() }?.let(::File)
+                )
+                if (selectedDir != null) {
+                    OptimizerPreferences.lastDirectory = selectedDir.parent ?: selectedDir.path
                     logFileName = selectedDir.path
                     showProgress = true
 
@@ -513,6 +510,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
 
                             // Parse merged data for main analysis — platform-aware
                             var rawMed17Values: Map<data.contract.Med17LogFileContract.Header, List<Double>>? = null
+                            var boostChannel: String? = null
                             val mergedValues = if (isMed17) {
                                 val med17Parser = Med17LogParser()
                                 val med17Values = med17Parser.parseLogDirectory(
@@ -520,6 +518,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                                 ) { _, _ -> }
                                 parseDiagnostics = med17Parser.lastDiagnostics
                                 rawMed17Values = med17Values
+                                boostChannel = med17Parser.optimizerBoostChannel
                                 Med17LogAdapter.toMe7OptimizerFormat(med17Values)
                             } else {
                                 val parser = Me7LogParser()
@@ -558,6 +557,8 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                                     values = mergedValues,
                                     kfldrlMap = kfldrlPair?.second,
                                     kfldimxMap = kfldimxPair?.second,
+                                    kfldimxXUnit = kfldimxPair.xUnit(),
+                                    kfldrlXUnit = kfldrlPair.xUnit(),
                                     kfmiopMap = kfmiopPair?.second,
                                     kfmirlMap = kfmirlPair?.second,
                                     ldrxnTarget = ldrxnTarget.toDoubleOrNull() ?: 191.0,
@@ -575,6 +576,8 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                                     values = mergedValues,
                                     kfldrlMap = kfldrlPair?.second,
                                     kfldimxMap = kfldimxPair?.second,
+                                    kfldimxXUnit = kfldimxPair.xUnit(),
+                                    kfldrlXUnit = kfldrlPair.xUnit(),
                                     kfpbrkMap = kfpbrkPair?.second,
                                     kfmiopMap = kfmiopPair?.second,
                                     kfmirlMap = kfmirlPair?.second,
@@ -592,7 +595,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                             }
 
                             withContext(Dispatchers.Main) {
-                                result = analysisResult
+                                result = analysisResult.copy(boostChannel = boostChannel)
                                 showProgress = false
                             }
                         }
@@ -648,12 +651,16 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                 Column(modifier = Modifier.padding(12.dp)) {
                     Text(
                         "Analysis: ${r.wotEntries.size} WOT data points",
-                        style = MaterialTheme.typography.titleSmall
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.testTag("opt-analysis-summary")
                     )
+                    r.boostChannel?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("opt-boost-channel"))
+                    }
                     if (r.wotEntries.isEmpty()) {
                         val isMed17 = EcuPlatformPreference.platform == EcuPlatform.MED17
                         val headerList = if (isMed17) {
-                            "nmot_w, rl_w, rlsol_w (or rlmds_w), psrg_w, pvds_w, pu_w, tvldste_w (or ldtvm_w), wdkba"
+                            "nmot_w, rl_w, rlsol_w (or rlmds_w), pvdg1_w (or psrg_w), pvds_w, pu_w, tvldste_w (or ldtvm_w), wdkba"
                         } else {
                             "nmot, rl_w, rlsol_w, pvdks_w, pssol_w, pus_w, ldtvm, wdkba"
                         }
@@ -784,7 +791,7 @@ private fun BoostControlTab(
                 Text("Current KFLDRL", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
                 if (kfldrlPair != null) {
                     Box(modifier = Modifier.heightIn(max = 400.dp)) {
-                        MapTable(map = kfldrlPair.second, editable = false)
+                        MapTable(map = kfldrlPair.second, editable = false, testTagPrefix = "opt-kfldrl-current")
                     }
                 } else {
                     Text("KFLDRL not configured", style = MaterialTheme.typography.bodySmall)
@@ -796,13 +803,23 @@ private fun BoostControlTab(
                 modifier = Modifier.weight(1f),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("Suggested KFLDRL", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
-                if (result.suggestedKfldrl != null) {
+                val refusal = result.kfldrlRefusal
+                if (refusal == null) {
+                    Text("Suggested KFLDRL", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
+                }
+                if (refusal != null) {
+                    Text(refusal, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("opt-kfldrl-refusal"))
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = { importedKfldrl = LdrpidOptimizerBridge.importKfldrl() }) {
+                        Text("Import from LDRPID")
+                    }
+                } else if (result.suggestedKfldrl != null) {
                     Box(modifier = Modifier.heightIn(max = 400.dp)) {
                         MapTable(
                             map = result.suggestedKfldrl,
                             editable = false,
-                            cellColorProvider = confidenceColorProvider(kfldrlDelta)
+                            cellColorProvider = confidenceColorProvider(kfldrlDelta),
+                            testTagPrefix = "opt-kfldrl-suggested"
                         )
                     }
                     if (kfldrlDelta != null) {
@@ -874,7 +891,7 @@ private fun BoostControlTab(
                 Text("Current KFLDIMX", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
                 if (kfldimxPair != null) {
                     Box(modifier = Modifier.heightIn(max = 400.dp)) {
-                        MapTable(map = kfldimxPair.second, editable = false)
+                        MapTable(map = kfldimxPair.second, editable = false, testTagPrefix = "opt-kfldimx-current")
                     }
                 } else {
                     Text("KFLDIMX not configured", style = MaterialTheme.typography.bodySmall)
@@ -892,7 +909,8 @@ private fun BoostControlTab(
                         MapTable(
                             map = result.suggestedKfldimx,
                             editable = false,
-                            cellColorProvider = confidenceColorProvider(kfldimxDelta)
+                            cellColorProvider = confidenceColorProvider(kfldimxDelta),
+                            testTagPrefix = "opt-kfldimx-suggested"
                         )
                     }
                     if (kfldimxDelta != null) {
@@ -923,6 +941,9 @@ private fun BoostControlTab(
         ConfidenceLegend()
     }
 }
+
+/** The XDF units of a map's x axis: the unit its breakpoints are binned in. */
+private fun Pair<TableDefinition, Map3d>?.xUnit(): String = this?.first?.xAxis?.unit.orEmpty()
 
 /** Writes an Optimizer suggestion to [definition]; any refusal comes back as the status. */
 private fun writeSuggestedMap(name: String, definition: TableDefinition?, map: Map3d): BinWriteStatus =
@@ -971,7 +992,7 @@ private fun VeModelTab(
                 Text("Current KFPBRK", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(bottom = 8.dp))
                 if (kfpbrkPair != null) {
                     Box(modifier = Modifier.heightIn(max = 400.dp)) {
-                        MapTable(map = kfpbrkPair.second, editable = false)
+                        MapTable(map = kfpbrkPair.second, editable = false, testTagPrefix = "opt-kfpbrk-current")
                     }
                 } else {
                     Text("KFPBRK not configured in Configuration tab", style = MaterialTheme.typography.bodySmall)
@@ -986,7 +1007,7 @@ private fun VeModelTab(
                 Text("Suggested KFPBRK", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(bottom = 8.dp))
                 if (result.kfpbrkMultipliers != null) {
                     Box(modifier = Modifier.heightIn(max = 400.dp)) {
-                        MapTable(map = result.kfpbrkMultipliers, editable = false)
+                        MapTable(map = result.kfpbrkMultipliers, editable = false, testTagPrefix = "opt-kfpbrk-suggested")
                     }
                     Spacer(Modifier.height(8.dp))
                     Button(
@@ -1099,7 +1120,8 @@ private fun OverviewTab(result: OptimizerCalculator.OptimizerResult, isMed17: Bo
                     Me7Simulator.ErrorSource.PSSOL_WRONG ->
                         Triple(Icons.Filled.Warning, MaterialTheme.colorScheme.error, "PSSOL_WRONG — check KFURL value")
                     Me7Simulator.ErrorSource.BOOST_SHORTFALL ->
-                        Triple(Icons.Filled.Warning, MaterialTheme.colorScheme.error, "BOOST_SHORTFALL — apply KFLDRL corrections")
+                        Triple(Icons.Filled.Warning, MaterialTheme.colorScheme.error, if (result.suggestedMaps.kfldrl != null) "BOOST_SHORTFALL — apply KFLDRL corrections"
+                            else "BOOST_SHORTFALL — check boost control and hardware")
                     Me7Simulator.ErrorSource.VE_MISMATCH ->
                         Triple(Icons.Filled.Warning, MaterialTheme.colorScheme.error, "VE_MISMATCH — apply KFPBRK corrections")
                     Me7Simulator.ErrorSource.ON_TARGET ->
@@ -1493,7 +1515,10 @@ private fun PerLinkBoostContent(result: OptimizerCalculator.OptimizerResult) {
         Spacer(Modifier.height(12.dp))
 
         // RPM breakpoint table
-        PerRpmTable(result.perRpmAnalysis["Link 3"], "RPM", "Avg Deficit (mbar)", "Max Deficit", "WGDC Correction", "%")
+        PerRpmTable(
+            result.perRpmAnalysis["Link 3"], "RPM", "Avg Deficit (mbar)", "Max Deficit",
+            "WGDC Correction".takeIf { result.kfldrlRefusal == null }, "%"
+        )
 
         // ── v4: PID Dynamics ──────────────────────────────────
         result.pidSimulation?.let { pidSim ->
@@ -1667,7 +1692,7 @@ private fun PerLinkPlsolContent(result: OptimizerCalculator.OptimizerResult) {
 @Composable
 private fun PerRpmTable(
     analysis: List<RpmBreakpointAnalysis>?,
-    col1: String, col2: String, col3: String, col4: String, unit: String
+    col1: String, col2: String, col3: String, col4: String?, unit: String
 ) {
     if (analysis.isNullOrEmpty()) {
         Text("No per-RPM data available.", style = MaterialTheme.typography.bodySmall)
@@ -1685,7 +1710,9 @@ private fun PerRpmTable(
                 Text("Samples", fontWeight = FontWeight.Bold, modifier = Modifier.width(70.dp), style = MaterialTheme.typography.bodySmall)
                 Text(col2, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                 Text(col3, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                Text(col4, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                if (col4 != null) {
+                    Text(col4, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                }
                 Text("Conf.", fontWeight = FontWeight.Bold, modifier = Modifier.width(50.dp), style = MaterialTheme.typography.bodySmall)
             }
             HorizontalDivider()
@@ -1696,7 +1723,9 @@ private fun PerRpmTable(
                     Text(row.sampleCount.toString(), modifier = Modifier.width(70.dp), style = MaterialTheme.typography.bodySmall)
                     Text(String.format("%.1f", row.avgError), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                     Text(String.format("%.1f", row.maxError), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                    Text(String.format("%.2f", row.correction), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    if (col4 != null) {
+                        Text(String.format("%.2f", row.correction), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    }
                     Box(modifier = Modifier.width(50.dp), contentAlignment = Alignment.CenterStart) {
                         ConfidenceDot(row.confidence)
                     }
@@ -1721,7 +1750,7 @@ private fun CalibrationTab(
             Card(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text("No map corrections available.", style = MaterialTheme.typography.titleMedium)
-                    Text("Ensure KFLDRL is configured in the Configuration tab.", style = MaterialTheme.typography.bodyMedium)
+                    Text("Ensure the boost control maps are configured in the Configuration tab.", style = MaterialTheme.typography.bodyMedium)
                 }
             }
             return
@@ -1741,6 +1770,7 @@ private fun CalibrationTab(
 
 @Composable
 private fun MapDeltaCard(delta: MapDelta, chainLink: String) {
+    val tag = "opt-cal-${delta.mapName.lowercase()}"
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text("${delta.mapName} — $chainLink", style = MaterialTheme.typography.titleMedium)
@@ -1755,25 +1785,25 @@ private fun MapDeltaCard(delta: MapDelta, chainLink: String) {
             // Current map
             Text("Current ${delta.mapName}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
             Box(modifier = Modifier.heightIn(max = 350.dp)) {
-                MapTable(map = delta.current, editable = false)
+                MapTable(map = delta.current, editable = false, testTagPrefix = "$tag-current")
             }
 
             // Suggested map
             Text("Suggested ${delta.mapName}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
             Box(modifier = Modifier.heightIn(max = 350.dp)) {
-                MapTable(map = delta.suggested, editable = false)
+                MapTable(map = delta.suggested, editable = false, testTagPrefix = "$tag-suggested")
             }
 
             // Delta map
             Text("Delta (Suggested − Current)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
             Box(modifier = Modifier.heightIn(max = 350.dp)) {
-                MapTable(map = delta.delta, editable = false)
+                MapTable(map = delta.delta, editable = false, testTagPrefix = "$tag-delta")
             }
 
             // Delta percent map
             Text("Delta % Change", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
             Box(modifier = Modifier.heightIn(max = 350.dp)) {
-                MapTable(map = delta.deltaPercent, editable = false)
+                MapTable(map = delta.deltaPercent, editable = false, testTagPrefix = "$tag-deltapct")
             }
         }
     }
@@ -1791,7 +1821,9 @@ private fun PredictionTab(result: OptimizerCalculator.OptimizerResult, isMed17: 
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text("No prediction data available.", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        if (isMed17) "Ensure KFLDRL is configured and WOT log data has been loaded."
+                        if (result.kfldrlRefusal != null && isMed17)
+                            "Boost is predicted only from a KFLDRL correction, and none is offered (see Boost Control)."
+                        else if (isMed17) "Ensure KFLDRL is configured and WOT log data has been loaded."
                         else "Ensure map corrections have been computed (KFLDRL and/or KFPBRK configured).",
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -2081,6 +2113,7 @@ private fun ExportTab(
     kfmiopPair: Pair<TableDefinition, Map3d>? = null,
     kfmirlPair: Pair<TableDefinition, Map3d>? = null
 ) {
+    val fileChooser = LocalFileChooser.current
     Column(modifier = Modifier.fillMaxWidth()) {
         val sm = result.suggestedMaps
 
@@ -2100,7 +2133,7 @@ private fun ExportTab(
                 // KFMIOP (Link 1 — highest priority)
                 if (sm.kfmiop != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = writeKfmiop, onCheckedChange = { writeKfmiop = it })
+                        Checkbox(checked = writeKfmiop, onCheckedChange = { writeKfmiop = it }, modifier = Modifier.testTag("opt-export-kfmiop"))
                         Text("KFMIOP — ${sm.kfmiop.cellsModified} cells modified (torque cap fix)")
                     }
                 }
@@ -2108,7 +2141,7 @@ private fun ExportTab(
                 // KFMIRL (Link 1 — inverse of KFMIOP)
                 if (sm.kfmirl != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = writeKfmirl, onCheckedChange = { writeKfmirl = it })
+                        Checkbox(checked = writeKfmirl, onCheckedChange = { writeKfmirl = it }, modifier = Modifier.testTag("opt-export-kfmirl"))
                         Text("KFMIRL — ${sm.kfmirl.cellsModified} cells modified (inverse of KFMIOP)")
                     }
                 }
@@ -2116,7 +2149,7 @@ private fun ExportTab(
                 // KFPBRK (Link 2+4)
                 if (sm.kfpbrk != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = writeKfpbrk, onCheckedChange = { writeKfpbrk = it })
+                        Checkbox(checked = writeKfpbrk, onCheckedChange = { writeKfpbrk = it }, modifier = Modifier.testTag("opt-export-kfpbrk"))
                         Text("KFPBRK — ${sm.kfpbrk.cellsModified} cells modified (avg correction ${String.format("%.3f", sm.kfpbrk.avgAbsoluteDelta)})")
                     }
                 }
@@ -2124,7 +2157,7 @@ private fun ExportTab(
                 // KFLDRL (Link 3)
                 if (sm.kfldrl != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = writeKfldrl, onCheckedChange = { writeKfldrl = it })
+                        Checkbox(checked = writeKfldrl, onCheckedChange = { writeKfldrl = it }, modifier = Modifier.testTag("opt-export-kfldrl"))
                         Text("KFLDRL — ${sm.kfldrl.cellsModified} cells modified (avg Δ ${String.format("%+.1f", sm.kfldrl.avgAbsoluteDelta)}% WGDC)")
                     }
                 }
@@ -2132,8 +2165,8 @@ private fun ExportTab(
                 // KFLDIMX (Link 3 — derived)
                 if (sm.kfldimx != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = writeKfldimx, onCheckedChange = { writeKfldimx = it })
-                        Text("KFLDIMX — ${sm.kfldimx.cellsModified} cells modified (derived from KFLDRL)")
+                        Checkbox(checked = writeKfldimx, onCheckedChange = { writeKfldimx = it }, modifier = Modifier.testTag("opt-export-kfldimx"))
+                        Text("KFLDIMX — ${sm.kfldimx.cellsModified} cells modified")
                     }
                 }
 
@@ -2165,7 +2198,8 @@ private fun ExportTab(
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(
                         onClick = { showConfirm = true },
-                        enabled = writeCount > 0
+                        enabled = writeCount > 0,
+                        modifier = Modifier.testTag("opt-export-write")
                     ) {
                         Text("Write Selected to BIN ($writeCount maps)")
                     }
@@ -2196,7 +2230,7 @@ private fun ExportTab(
                                 }                            }
                         },
                         confirmButton = {
-                            Button(onClick = {
+                            Button(modifier = Modifier.testTag("opt-export-confirm"), onClick = {
                                 showConfirm = false
                                 val binFile = BinFilePreferences.getStoredFile()
                                 if (!binFile.exists()) {
@@ -2250,7 +2284,7 @@ private fun ExportTab(
                 }
 
                 if (writeStatus.isNotEmpty()) {
-                    TaggedMessageRow(writeStatus, modifier = Modifier.padding(top = 8.dp))
+                    TaggedMessageRow(writeStatus, modifier = Modifier.padding(top = 8.dp).testTag("opt-export-status"))
                 }
 
                 IconTextRow(
@@ -2273,12 +2307,8 @@ private fun ExportTab(
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     // XDF Patch Export
                     Button(onClick = {
-                        val dialog = FileDialog(Frame(), "Save XDF Patch", FileDialog.SAVE)
-                        dialog.file = "MxT_corrections.xdf"
-                        dialog.isVisible = true
-                        val dir = dialog.directory
-                        val file = dialog.file
-                        if (dir != null && file != null) {
+                        val target = fileChooser.save("Save XDF Patch", "MxT_corrections.xdf")
+                        if (target != null) {
                             try {
                                 val corrections = mutableListOf<Pair<TableDefinition, MapDelta>>()
                                 sm.kfmiop?.let { d -> kfmiopPair?.first?.let { corrections.add(it to d) } }
@@ -2286,7 +2316,7 @@ private fun ExportTab(
                                 sm.kfpbrk?.let { d -> kfpbrkPair?.first?.let { corrections.add(it to d) } }
                                 sm.kfldrl?.let { d -> kfldrlPair?.first?.let { corrections.add(it to d) } }
                                 sm.kfldimx?.let { d -> kfldimxPair?.first?.let { corrections.add(it to d) } }
-                                XdfPatchWriter.write(File(dir, file), corrections)
+                                XdfPatchWriter.write(target, corrections)
                                 exportStatus = "OK: XDF patch exported (${corrections.size} maps)"
                             } catch (e: Exception) {
                                 exportStatus = "ERROR: XDF export failed: ${e.message}"
@@ -2298,15 +2328,11 @@ private fun ExportTab(
 
                     // HTML Report Export
                     Button(onClick = {
-                        val dialog = FileDialog(Frame(), "Save HTML Report", FileDialog.SAVE)
-                        dialog.file = "MxT_report.html"
-                        dialog.isVisible = true
-                        val dir = dialog.directory
-                        val file = dialog.file
-                        if (dir != null && file != null) {
+                        val target = fileChooser.save("Save HTML Report", "MxT_report.html")
+                        if (target != null) {
                             try {
                                 ReportExporter.export(
-                                    outputFile = File(dir, file),
+                                    outputFile = target,
                                     result = result,
                                     pulls = result.pulls,
                                     transients = result.transients,

@@ -51,6 +51,9 @@ class Med17LogParser {
     }
 
     companion object {
+        const val BOOST_FROM_PVDG1 = "Actual boost: pvdg1_w (pressure before throttle, measured)"
+        const val BOOST_FROM_PSRG = "Actual boost: psrg_w (pvdg1_w not in the log)"
+
         /**
          * Bug #6: optional fuel-trim channels — additive idle adaptation
          * (rka_w), the DS1 map-switch index, and every contamination filter
@@ -77,6 +80,16 @@ class Med17LogParser {
     // Column indices resolved from header line
     private var columnIndices = mutableMapOf<Med17LogFileContract.Header, Int>()
 
+    // The channels the OPTIMIZER rows of the last parse took their actual boost from.
+    private val optimizerBoostHeaders = mutableSetOf<Med17LogFileContract.Header>()
+
+    /** Which measured pressure the last OPTIMIZER parse used as actual boost; null without rows. */
+    val optimizerBoostChannel: String?
+        get() = listOfNotNull(
+            BOOST_FROM_PVDG1.takeIf { H.PRE_THROTTLE_PRESSURE_HEADER in optimizerBoostHeaders },
+            BOOST_FROM_PSRG.takeIf { H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER in optimizerBoostHeaders }
+        ).joinToString("; ").ifEmpty { null }
+
     /** Populated after each parse attempt with header match diagnostics. */
     var lastDiagnostics: ParseDiagnostics? = null
         private set
@@ -86,6 +99,7 @@ class Med17LogParser {
         directory: File,
         callback: ProgressCallback
     ): Map<Med17LogFileContract.Header, List<Double>> {
+        optimizerBoostHeaders.clear()
         val map = generateMap(logType)
         val files = directory.listFiles()?.filter {
             it.isFile && it.name.endsWith(".csv", ignoreCase = true)
@@ -105,6 +119,7 @@ class Med17LogParser {
         logType: LogType,
         file: File
     ): Map<Med17LogFileContract.Header, List<Double>> {
+        optimizerBoostHeaders.clear()
         val map = generateMap(logType)
         parse(file, logType, map)
         return map
@@ -288,7 +303,11 @@ class Med17LogParser {
         val wgdc = getDouble(record, H.WASTEGATE_DUTY_CYCLE_HEADER)
             ?: getDouble(record, H.LDR_DUTY_CYCLE_HEADER) ?: return
         val baro = getDouble(record, H.BAROMETRIC_PRESSURE_HEADER) ?: return
-        val absBoost = getDouble(record, H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER) ?: return
+        // The setpoint pvds_w is the pressure before the throttle, so the actual boost is pvdg1_w;
+        // psrg_w (manifold, behind the throttle) only stands in for a log without it.
+        val boostHeader = if (H.PRE_THROTTLE_PRESSURE_HEADER in columnIndices) H.PRE_THROTTLE_PRESSURE_HEADER
+            else H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER
+        val absBoost = getDouble(record, boostHeader) ?: return
         val reqPressure = getDouble(record, H.REQUESTED_PRESSURE_HEADER) ?: return
         val reqLoad = getDouble(record, H.REQUESTED_LOAD_HEADER)
             ?: getDouble(record, H.REQUESTED_LOAD_ALT_HEADER) ?: return
@@ -303,6 +322,9 @@ class Med17LogParser {
         map[H.REQUESTED_PRESSURE_HEADER]!!.add(reqPressure)
         map[H.REQUESTED_LOAD_HEADER]!!.add(reqLoad)
         map[H.ENGINE_LOAD_HEADER]!!.add(engLoad)
+        optimizerBoostHeaders.add(boostHeader)
+        // Optional: plsolr_w, NaN where the log lacks it so the rows stay aligned.
+        map[H.RELATIVE_REQUESTED_PRESSURE_HEADER]!!.add(getDouble(record, H.RELATIVE_REQUESTED_PRESSURE_HEADER) ?: Double.NaN)
 
         // Optional: fupsrls_w (live VE factor — logged, useful for diagnostics)
         getDouble(record, H.FUPSRLS_HEADER)?.let {
@@ -464,7 +486,8 @@ class Med17LogParser {
 
         return when (logType) {
             LogType.LDRPID -> hasTime && hasRpm && hasThrottle && hasBaro && hasBoost && hasWgdc
-            LogType.OPTIMIZER -> hasTime && hasRpm && hasThrottle && hasBaro && hasBoost &&
+            LogType.OPTIMIZER -> hasTime && hasRpm && hasThrottle && hasBaro &&
+                    (hasBoost || H.PRE_THROTTLE_PRESSURE_HEADER in columnIndices) &&
                     hasWgdc &&
                     H.REQUESTED_PRESSURE_HEADER in columnIndices &&
                     (H.REQUESTED_LOAD_HEADER in columnIndices ||
@@ -518,7 +541,11 @@ class Med17LogParser {
                 require(H.RPM_COLUMN_HEADER)
                 require(H.THROTTLE_PLATE_ANGLE_HEADER)
                 require(H.BAROMETRIC_PRESSURE_HEADER)
-                require(H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER)
+                requireAny(
+                    "${H.PRE_THROTTLE_PRESSURE_HEADER.header} or ${H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER.header}",
+                    H.PRE_THROTTLE_PRESSURE_HEADER,
+                    H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER
+                )
                 require(H.REQUESTED_PRESSURE_HEADER)
                 require(H.ENGINE_LOAD_HEADER)
                 requireAny(
@@ -590,6 +617,7 @@ class Med17LogParser {
                 map[H.REQUESTED_PRESSURE_HEADER] = mutableListOf()
             }
             LogType.OPTIMIZER -> {
+                map[H.RELATIVE_REQUESTED_PRESSURE_HEADER] = mutableListOf()
                 map[H.TIME_STAMP_COLUMN_HEADER] = mutableListOf()
                 map[H.RPM_COLUMN_HEADER] = mutableListOf()
                 map[H.THROTTLE_PLATE_ANGLE_HEADER] = mutableListOf()

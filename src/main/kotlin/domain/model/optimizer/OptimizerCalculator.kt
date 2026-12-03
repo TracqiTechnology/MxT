@@ -28,6 +28,21 @@ object OptimizerCalculator {
     /** Conversion factor: 1 mbar = 0.0145038 PSI */
     private const val MBAR_TO_PSI = 0.0145038
 
+    /**
+     * hPa in one unit of a KFLDIMX x axis, from the XDF's axis units ("hPa", "plsolr_w(hPa)", ...).
+     * The axis quantity is plsolr_w, which the ECU holds in hPa.
+     */
+    private fun hPaPerAxisUnit(unit: String): Double {
+        val u = unit.lowercase()
+        return when {
+            "psi" in u -> 1.0 / MBAR_TO_PSI
+            "kpa" in u -> 10.0
+            "hpa" in u || "mbar" in u -> 1.0
+            "bar" in u -> 1000.0
+            else -> 1.0
+        }
+    }
+
     /** Single row of relevant WOT data extracted from a log. */
     data class WotLogEntry(
         val rpm: Double,
@@ -40,8 +55,12 @@ object OptimizerCalculator {
         val throttleAngle: Double,      // wdkba
         val intakeAirTemp: Double = 20.0,         // tans (°C), default standard conditions
         val maxRequestedPressure: Double? = null,  // pvdxs_w (mbar) — max allowed pressure from KFLDHBN/BGRLMXS
-        val gear: Int? = null                      // gangi — selected gear
+        val gear: Int? = null,                     // gangi — selected gear
+        val loggedRelativeRequest: Double? = null  // plsolr_w (hPa), when the log has it
     ) {
+        /** plsolr_w, the relative boost setpoint (hPa): the logged value, else pssol_w - pus_w. */
+        val relativeRequestedMbar: Double get() = loggedRelativeRequest ?: (requestedMap - barometricPressure)
+
         /** Actual relative boost pressure in PSI (above atmospheric). */
         val relativeBoostPsi: Double get() = (actualMap - barometricPressure) * MBAR_TO_PSI
 
@@ -88,7 +107,11 @@ object OptimizerCalculator {
         val kfurlSolverResult: KfurlSolver.SolverResult? = null,
         val pidSimulation: PidSimulator.PidSimulationResult? = null,
         // v6: KFPRG solver
-        val kfprgSolverResult: KfprgSolver.SolverResult? = null
+        val kfprgSolverResult: KfprgSolver.SolverResult? = null,
+        /** Why no KFLDRL is suggested, when the configured KFLDRL cannot be calibrated from these logs. */
+        val kfldrlRefusal: String? = null,
+        /** MED17: which measured pressure the logs' actual boost came from. */
+        val boostChannel: String? = null
     )
 
     // ── Helpers ────────────────────────────────────────────────────────
@@ -132,6 +155,8 @@ object OptimizerCalculator {
         val hasMaxPressure = allMaxPressures != null && allMaxPressures.size == rpms.size
         val allGears = values[Me7LogFileContract.Header.SELECTED_GEAR_HEADER]
         val hasGear = allGears != null && allGears.size == rpms.size
+        val allRelativeRequests = values[Me7LogFileContract.Header.RELATIVE_REQUESTED_PRESSURE_HEADER]
+        val hasRelativeRequest = allRelativeRequests != null && allRelativeRequests.size == rpms.size
 
         val entries = mutableListOf<WotLogEntry>()
         val wotMaf = if (hasMaf) mutableListOf<Double>() else null
@@ -153,7 +178,8 @@ object OptimizerCalculator {
                         throttleAngle = throttleAngles[i],
                         intakeAirTemp = if (hasIntakeTemp) allIntakeTemps!![i] else 20.0,
                         maxRequestedPressure = if (hasMaxPressure) allMaxPressures!![i] else null,
-                        gear = if (hasGear) allGears!![i].toInt() else null
+                        gear = if (hasGear) allGears!![i].toInt() else null,
+                        loggedRelativeRequest = if (hasRelativeRequest) allRelativeRequests!![i].takeUnless { it.isNaN() } else null
                     )
                 )
                 wotMaf?.add(allMafValues!![i])
@@ -174,6 +200,22 @@ object OptimizerCalculator {
     }
 
     // ── Phase 1 : Boost Control (KFLDRL + KFLDIMX) with MapDelta ──────
+
+    const val KFLDRL_DUTY_AXIS_REFUSAL =
+        "No KFLDRL suggestion: its x axis is the controller duty ldtvr_w (%), not boost pressure. " +
+            "The Funktionsrahmen calibrates KFLDRL from a controlled-duty dyno sweep (CWMDAPP, pvdkds " +
+            "over ldtvm, 0 % to 95 %), which closed-loop WOT logs do not contain."
+
+    /**
+     * True when a KFLDRL x axis with these XDF units holds the controller duty ldtvr_w. KFLDRL then
+     * cannot be suggested from boost pressure (ME7 Funktionsrahmen, me7-raw.txt:144358-144359):
+     * "Dies wird mit dem Kennfeld KFLDRL erreicht, welches ein vom Regler eingehendes Tastverhältnis
+     * über eine entgegengesetzt applizierte Nichtlinearität so transformiert, daß aus Reglersicht die
+     * Regelstrecke linear erscheint." Its calibration (APP LDRPID 25.10, :144430-144442) is a dyno run
+     * with the duty steered by CWMDAPP at fully open throttle beyond maximum boost: pvdkds = f(ldtvm),
+     * a line through the 0 % and 95 % points, and the ldtvm read at each grid duty goes into KFLDRL.
+     */
+    fun isControllerDutyAxis(xUnit: String): Boolean = '%' in xUnit
 
     /**
      * Suggest KFLDRL corrections and return a MapDelta with per-cell confidence.
@@ -259,18 +301,21 @@ object OptimizerCalculator {
      *    represent steady-state conditions where the PID I-term has converged to the WGDC needed.
      * 2. For each (RPM, pressure) bin, the max observed WGDC IS the steady-state I-limiter value.
      * 3. Add configurable overhead margin (default 5%, matching FR LDDIMXN typical range of 3-15%).
-     * 4. Falls back to KFLDRL × overhead method if insufficient steady-state data.
+     * 4. A bin without steady-state data takes the KFLDRL suggestion plus overhead; without a KFLDRL
+     *    suggestion it keeps its current value.
      *
      * M2 dependency: Uses spool vs tracking classification — only TRACKING samples inform KFLDIMX.
      */
     fun suggestKfldimxDelta(
         wotEntries: List<WotLogEntry>,
-        suggestedKfldrlDelta: MapDelta,
+        suggestedKfldrlDelta: MapDelta?,
         kfldimxMap: Map3d,
         overheadPercent: Double = 8.0,
-        trackingToleranceMbar: Double = 50.0
+        trackingToleranceMbar: Double = 50.0,
+        kfldimxXUnit: String = "hPa"
     ): MapDelta {
-        val suggestedKfldrl = suggestedKfldrlDelta.suggested
+        val hPaPerX = hPaPerAxisUnit(kfldimxXUnit)
+        val suggestedKfldrl = suggestedKfldrlDelta?.suggested
         val sampleCounts = Array(kfldimxMap.yAxis.size) { IntArray(kfldimxMap.xAxis.size) }
 
         // Separate on-target (tracking) entries from spool-up entries
@@ -286,10 +331,8 @@ object OptimizerCalculator {
 
             for (entry in trackingEntries) {
                 val rpmIdx = Index.getInsertIndex(kfldimxMap.yAxis.toList(), entry.rpm)
-                val pressureIdx = Index.getInsertIndex(kfldimxMap.xAxis.toList(),
-                    if (kfldimxMap.xAxis[0] > 100) entry.actualMap - entry.barometricPressure  // relative pressure axis (mbar)
-                    else entry.relativeBoostPsi  // PSI axis
-                )
+                // KFLDIMX is read at the boost setpoint (plsolr_w), in the axis's own unit.
+                val pressureIdx = Index.getInsertIndex(kfldimxMap.xAxis.toList(), entry.relativeRequestedMbar / hPaPerX)
                 // Track maximum WGDC per bin (represents converged I-term)
                 if (entry.wgdc > steadyStateWgdc[rpmIdx][pressureIdx]) {
                     steadyStateWgdc[rpmIdx][pressureIdx] = entry.wgdc
@@ -305,7 +348,8 @@ object OptimizerCalculator {
                         (steadyStateWgdc[rpmIdx][pIdx] * margin).coerceIn(0.0, 100.0)
                     } else {
                         // No steady-state data for this bin — fall back to KFLDRL method
-                        val kfldrlVal = interpolateKfldrlValue(suggestedKfldrl, kfldimxMap, rpmIdx, pIdx)
+                        val kfldrlVal = suggestedKfldrl
+                            ?.let { interpolateKfldrlValue(it, kfldimxMap, rpmIdx, pIdx, hPaPerX) } ?: 0.0
                         if (kfldrlVal > 0) kfldrlVal * margin else kfldimxMap.zAxis[rpmIdx][pIdx]
                     }
                 }
@@ -315,8 +359,10 @@ object OptimizerCalculator {
             val multiplier = 1.0 + overheadPercent / 100.0
             suggestedZ = Array(kfldimxMap.yAxis.size) { rpmIdx ->
                 Array(kfldimxMap.xAxis.size) { pIdx ->
-                    sampleCounts[rpmIdx][pIdx] = interpolateKfldrlSamples(suggestedKfldrlDelta, kfldimxMap, rpmIdx, pIdx)
-                    val kfldrlVal = interpolateKfldrlValue(suggestedKfldrl, kfldimxMap, rpmIdx, pIdx)
+                    sampleCounts[rpmIdx][pIdx] = suggestedKfldrlDelta
+                        ?.let { interpolateKfldrlSamples(it, kfldimxMap, rpmIdx, pIdx, hPaPerX) } ?: 0
+                    val kfldrlVal = suggestedKfldrl
+                        ?.let { interpolateKfldrlValue(it, kfldimxMap, rpmIdx, pIdx, hPaPerX) } ?: 0.0
                     if (kfldrlVal > 0) kfldrlVal * multiplier else kfldimxMap.zAxis[rpmIdx][pIdx]
                 }
             }
@@ -327,7 +373,9 @@ object OptimizerCalculator {
     }
 
     /** Look up KFLDRL value for a KFLDIMX bin, handling axis mismatch. */
-    private fun interpolateKfldrlValue(suggestedKfldrl: Map3d, kfldimxMap: Map3d, rpmIdx: Int, pIdx: Int): Double {
+    private fun interpolateKfldrlValue(
+        suggestedKfldrl: Map3d, kfldimxMap: Map3d, rpmIdx: Int, pIdx: Int, hPaPerX: Double
+    ): Double {
         return if (kfldimxMap.yAxis.size == suggestedKfldrl.yAxis.size &&
             kfldimxMap.xAxis.size == suggestedKfldrl.xAxis.size
         ) {
@@ -335,13 +383,15 @@ object OptimizerCalculator {
         } else {
             val kfldrlRpmIdx = Index.getInsertIndex(suggestedKfldrl.yAxis.toList(), kfldimxMap.yAxis[rpmIdx])
             val kfldrlPIdx = Index.getInsertIndex(suggestedKfldrl.xAxis.toList(),
-                kfldimxMap.xAxis[pIdx] * MBAR_TO_PSI)
+                kfldimxMap.xAxis[pIdx] * hPaPerX * MBAR_TO_PSI)
             suggestedKfldrl.zAxis[kfldrlRpmIdx][kfldrlPIdx]
         }
     }
 
     /** Look up KFLDRL sample count for a KFLDIMX bin, handling axis mismatch. */
-    private fun interpolateKfldrlSamples(kfldrlDelta: MapDelta, kfldimxMap: Map3d, rpmIdx: Int, pIdx: Int): Int {
+    private fun interpolateKfldrlSamples(
+        kfldrlDelta: MapDelta, kfldimxMap: Map3d, rpmIdx: Int, pIdx: Int, hPaPerX: Double
+    ): Int {
         return if (kfldimxMap.yAxis.size == kfldrlDelta.suggested.yAxis.size &&
             kfldimxMap.xAxis.size == kfldrlDelta.suggested.xAxis.size
         ) {
@@ -349,7 +399,7 @@ object OptimizerCalculator {
         } else {
             val kfldrlRpmIdx = Index.getInsertIndex(kfldrlDelta.suggested.yAxis.toList(), kfldimxMap.yAxis[rpmIdx])
             val kfldrlPIdx = Index.getInsertIndex(kfldrlDelta.suggested.xAxis.toList(),
-                kfldimxMap.xAxis[pIdx] * MBAR_TO_PSI)
+                kfldimxMap.xAxis[pIdx] * hPaPerX * MBAR_TO_PSI)
             if (kfldrlRpmIdx < kfldrlDelta.sampleCounts.size &&
                 kfldrlPIdx < kfldrlDelta.sampleCounts[0].size)
                 kfldrlDelta.sampleCounts[kfldrlRpmIdx][kfldrlPIdx] else 0
@@ -362,7 +412,8 @@ object OptimizerCalculator {
     fun suggestKfldimx(
         suggestedKfldrl: Map3d,
         kfldimxMap: Map3d,
-        overheadPercent: Double = 8.0
+        overheadPercent: Double = 8.0,
+        kfldimxXUnit: String = "hPa"
     ): Map3d {
         val multiplier = 1.0 + overheadPercent / 100.0
         if (kfldimxMap.yAxis.size == suggestedKfldrl.yAxis.size &&
@@ -379,7 +430,7 @@ object OptimizerCalculator {
         val suggested = Array(kfldimxMap.yAxis.size) { rpmIdx ->
             val kfldrlRpmIdx = Index.getInsertIndex(suggestedKfldrl.yAxis.toList(), kfldimxMap.yAxis[rpmIdx])
             Array(kfldimxMap.xAxis.size) { pIdx ->
-                val pressurePsi = kfldimxMap.xAxis[pIdx] * MBAR_TO_PSI
+                val pressurePsi = kfldimxMap.xAxis[pIdx] * hPaPerAxisUnit(kfldimxXUnit) * MBAR_TO_PSI
                 val kfldrlPIdx = Index.getInsertIndex(suggestedKfldrl.xAxis.toList(), pressurePsi)
                 val v = suggestedKfldrl.zAxis[kfldrlRpmIdx][kfldrlPIdx]
                 if (v > 0) v * multiplier else kfldimxMap.zAxis[rpmIdx][pIdx]
@@ -908,6 +959,10 @@ object OptimizerCalculator {
 
     // ── Chain Diagnosis ──────────────────────────────────────────────
 
+    private fun boostShortfallAdvice(kfldrlSuggested: Boolean): String =
+        if (kfldrlSuggested) "Apply suggested KFLDRL corrections to increase base duty cycle."
+        else "Check the boost control calibration and hardware; no KFLDRL suggestion is offered."
+
     data class ChainDiagnosis(
         val torqueCappedPercent: Double = 0.0,
         val pssolErrorPercent: Double = 0.0,
@@ -922,7 +977,8 @@ object OptimizerCalculator {
     fun buildChainDiagnosis(
         simulationResults: List<Me7Simulator.SimulationResult>,
         ldrxnTarget: Double,
-        kfurl: Double
+        kfurl: Double,
+        kfldrlSuggested: Boolean = true
     ): ChainDiagnosis {
         if (simulationResults.isEmpty()) return ChainDiagnosis()
 
@@ -989,7 +1045,7 @@ object OptimizerCalculator {
             recs.add(
                 "BOOST: Boost shortfall in ${String.format("%.0f", boostPct)}% of WOT samples. " +
                     "Actual pressure falls short of pssol by avg ${String.format("%.0f", avgBoostError)} mbar. " +
-                    "Apply suggested KFLDRL corrections to increase base duty cycle."
+                    boostShortfallAdvice(kfldrlSuggested)
             )
         }
 
@@ -1046,7 +1102,8 @@ object OptimizerCalculator {
     fun buildMed17ChainDiagnosis(
         wotEntries: List<WotLogEntry>,
         ldrxnTarget: Double,
-        toleranceMbar: Double
+        toleranceMbar: Double,
+        kfldrlSuggested: Boolean = true
     ): ChainDiagnosis {
         val med17InfoRec = "INFO: MED17 mode — PSSOL and VE model diagnostics are skipped. " +
             "MED17 uses adaptive fupsrl_w/pbrints_w, not static KFPBRK/KFURL."
@@ -1135,7 +1192,7 @@ object OptimizerCalculator {
             recs.add(
                 "BOOST: Boost shortfall in ${String.format("%.0f", boostPct)}% of WOT samples. " +
                     "Actual pressure falls short of pssol by avg ${String.format("%.0f", avgBoostError)} mbar. " +
-                    "Apply suggested KFLDRL corrections to increase base duty cycle."
+                    boostShortfallAdvice(kfldrlSuggested)
             )
         }
 
@@ -1180,15 +1237,21 @@ object OptimizerCalculator {
         kfldrq0Map: Map3d? = null,
         kfldrq1Map: Map3d? = null,
         kfldrq2Map: Map3d? = null,
-        ldrq0dy: Double = 1.0
+        ldrq0dy: Double = 1.0,
+        kfldimxXUnit: String = "hPa", // XDF units of the KFLDIMX x axis
+        kfldrlXUnit: String = "" // XDF units of the KFLDRL x axis
     ): OptimizerResult {
         val filteredData = filterWotEntriesWithOptionalData(values, minThrottleAngle)
         val wotEntries = filteredData.wotEntries
 
         // ── Simulation ───────────────────────────────────────────
+        // A KFLDRL on a duty axis is neither looked up by pressure nor suggested.
+        val kfldrlRefusal = KFLDRL_DUTY_AXIS_REFUSAL.takeIf { kfldrlMap != null && isControllerDutyAxis(kfldrlXUnit) }
+        val pressureKfldrl = kfldrlMap?.takeIf { kfldrlRefusal == null }
+
         val calibration = Me7Simulator.CalibrationSet(
             kfpbrk = kfpbrkMap,
-            kfldrl = kfldrlMap,
+            kfldrl = pressureKfldrl,
             kfldimx = kfldimxMap,
             kfurl = kfurl,
             kfurlMap = kfurlMap,    // Finding 2: RPM-dependent KFURL
@@ -1207,13 +1270,11 @@ object OptimizerCalculator {
         )
 
         // ── v3: MapDelta-based suggestions ──────────────────────
-        val kfldrlDelta = if (kfldrlMap != null) {
-            suggestKfldrlDelta(wotEntries, kfldrlMap, toleranceMbar)
-        } else null
+        val kfldrlDelta = pressureKfldrl?.let { suggestKfldrlDelta(wotEntries, it, toleranceMbar) }
 
-        val kfldimxDelta = if (kfldrlDelta != null && kfldimxMap != null) {
-            suggestKfldimxDelta(wotEntries, kfldrlDelta, kfldimxMap, kfldimxOverheadPercent)
-        } else null
+        val kfldimxDelta = kfldimxMap?.let {
+            suggestKfldimxDelta(wotEntries, kfldrlDelta, it, kfldimxOverheadPercent, kfldimxXUnit = kfldimxXUnit)
+        }
 
         val kfpbrkDelta = if (kfpbrkMap != null) {
             suggestKfpbrkDelta(wotEntries, kfpbrkMap, toleranceMbar, simulationResults = simulationResults)
@@ -1255,7 +1316,7 @@ object OptimizerCalculator {
             .map { Pair(it.rpm, it.simulatedRlFromPressure) }
 
         // ── Chain diagnosis ─────────────────────────────────────
-        val chainDiagnosis = buildChainDiagnosis(simulationResults, ldrxnTarget, kfurl)
+        val chainDiagnosis = buildChainDiagnosis(simulationResults, ldrxnTarget, kfurl, kfldrlDelta != null)
 
         // ── Per-RPM analysis ────────────────────────────────────
         val rpmBreakpoints = kfldrlMap?.yAxis
@@ -1303,14 +1364,15 @@ object OptimizerCalculator {
             IterativeConvergence.converge(
                 wotEntries = wotEntries,
                 initialCalibration = calibration,
-                kfldrlMap = kfldrlMap,
+                kfldrlMap = pressureKfldrl,
                 kfldimxMap = kfldimxMap,
                 kfpbrkMap = kfpbrkMap,
                 kfmiopMap = kfmiopMap,
                 kfmirlMap = kfmirlMap,
                 ldrxnTarget = ldrxnTarget,
                 toleranceMbar = toleranceMbar,
-                kfldimxOverheadPercent = kfldimxOverheadPercent
+                kfldimxOverheadPercent = kfldimxOverheadPercent,
+                kfldimxXUnit = kfldimxXUnit
             )
         } else null
 
@@ -1420,7 +1482,8 @@ object OptimizerCalculator {
             convergenceHistory = convergenceHistory,
             kfurlSolverResult = kfurlSolverResult,
             pidSimulation = pidSimulation,
-            kfprgSolverResult = kfprgSolverResult
+            kfprgSolverResult = kfprgSolverResult,
+            kfldrlRefusal = kfldrlRefusal
         )
     }
 
@@ -1450,19 +1513,21 @@ object OptimizerCalculator {
         kfldrq0Map: Map3d? = null,
         kfldrq1Map: Map3d? = null,
         kfldrq2Map: Map3d? = null,
-        fupsrlsValues: List<Double>? = null
+        fupsrlsValues: List<Double>? = null,
+        kfldimxXUnit: String = "hPa", // XDF units of the KFLDIMX x axis
+        kfldrlXUnit: String = "" // XDF units of the KFLDRL x axis
     ): OptimizerResult {
         val filteredData = filterWotEntriesWithOptionalData(values, minThrottleAngle)
         val wotEntries = filteredData.wotEntries
 
         // ── KFLDRL / KFLDIMX suggestions (shared with ME7) ──────────
-        val kfldrlDelta = if (kfldrlMap != null) {
-            suggestKfldrlDelta(wotEntries, kfldrlMap, toleranceMbar)
-        } else null
+        val kfldrlRefusal = KFLDRL_DUTY_AXIS_REFUSAL.takeIf { kfldrlMap != null && isControllerDutyAxis(kfldrlXUnit) }
+        val kfldrlDelta = kfldrlMap?.takeIf { kfldrlRefusal == null }
+            ?.let { suggestKfldrlDelta(wotEntries, it, toleranceMbar) }
 
-        val kfldimxDelta = if (kfldrlDelta != null && kfldimxMap != null) {
-            suggestKfldimxDelta(wotEntries, kfldrlDelta, kfldimxMap, kfldimxOverheadPercent)
-        } else null
+        val kfldimxDelta = kfldimxMap?.let {
+            suggestKfldimxDelta(wotEntries, kfldrlDelta, it, kfldimxOverheadPercent, kfldimxXUnit = kfldimxXUnit)
+        }
 
         // ── Synthetic torque-cap detection (MED17 — no ME7 simulator) ──
         // Detect entries where rlsol < ldrxn*0.95 above 3500 RPM
@@ -1523,7 +1588,7 @@ object OptimizerCalculator {
         val loadErrors = computeLoadErrors(wotEntries)
 
         // ── Simplified chain diagnosis (2-link: torque + boost only) ─
-        val chainDiagnosis = buildMed17ChainDiagnosis(wotEntries, ldrxnTarget, toleranceMbar)
+        val chainDiagnosis = buildMed17ChainDiagnosis(wotEntries, ldrxnTarget, toleranceMbar, kfldrlDelta != null)
 
         // ── Per-RPM analysis ────────────────────────────────────────
         val rpmBreakpoints = kfldrlMap?.yAxis
@@ -1638,7 +1703,8 @@ object OptimizerCalculator {
             convergenceHistory = null,
             kfurlSolverResult = null,
             pidSimulation = pidSimulation,
-            kfprgSolverResult = null
+            kfprgSolverResult = null,
+            kfldrlRefusal = kfldrlRefusal
         )
     }
 
@@ -1705,7 +1771,7 @@ object OptimizerCalculator {
             warnings.add(
                 "INFO: Gear Coverage: All ${gearEntries.size} WOT samples are in gear ${uniqueGears.first()}. " +
                     "Boost behavior varies significantly by gear — consider logging in at least 2 gears " +
-                    "(3rd + 4th recommended) for better KFLDRL calibration across the RPM range."
+                    "(3rd + 4th recommended) for better boost control calibration across the RPM range."
             )
         } else if (dominantGear != null) {
             val dominantPct = dominantGear.value.size.toDouble() / gearEntries.size * 100

@@ -847,6 +847,7 @@ private fun LogHeaderRow(header: Me7LogFileContract.Header, onChanged: () -> Uni
         Me7LogFileContract.Header.THROTTLE_MODEL_AIRFLOW_HEADER -> "Throttle model (alpha-n / speed-density) estimated airflow column header (msdk_w). Compared against mshfm_w to assess alpha-n calibration accuracy."
         Me7LogFileContract.Header.INTAKE_TEMPERATURE_HEADER -> "Intake air temperature column header (tans). Used for IAT-aware boost simulation and KFTARX limit detection."
         Me7LogFileContract.Header.REQUESTED_PRESSURE_MAX_HEADER -> "Max allowed boost pressure column header (pvdxs_w). Represents the KFLDHBN/BGRLMXS ceiling. Used to differentiate torque vs pressure limiting."
+        Me7LogFileContract.Header.RELATIVE_REQUESTED_PRESSURE_HEADER -> "Relative boost setpoint column header (plsolr_w). Optional — the Optimizer bins KFLDIMX by it; without it, by pssol_w minus pus_w."
         Me7LogFileContract.Header.RELATIVE_FUEL_MASS_HEADER -> "Relative fuel mass column header (rk_w). Optional — with rka_w it lets the fuel-trim corrections include the additive idle adaptation."
         Me7LogFileContract.Header.ADDITIVE_ADAPTATION_HEADER -> "Additive mixture adaptation column header (rka_w). Optional — the ECU adds it to the pilot fuel mass before the trims; with rk_w (and lamsbg_w) the corrections separate it from the logged rk_w."
         Me7LogFileContract.Header.CANISTER_PURGE_ACTIVE_HEADER -> "Canister purge active flag column header (B_te). Optional — when logged, closed-loop correction samples taken with purge open are excluded."

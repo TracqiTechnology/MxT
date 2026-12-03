@@ -80,7 +80,8 @@ object IterativeConvergence {
         kfldimxOverheadPercent: Double = 8.0,
         maxIterations: Int = DEFAULT_MAX_ITERATIONS,
         damping: Double = DEFAULT_DAMPING,
-        threshold: Double = DEFAULT_THRESHOLD
+        threshold: Double = DEFAULT_THRESHOLD,
+        kfldimxXUnit: String = "hPa"
     ): ConvergenceHistory {
         if (wotEntries.isEmpty()) {
             return ConvergenceHistory(emptyList(), false, Double.MAX_VALUE, 0, false, SuggestedMaps())
@@ -122,9 +123,9 @@ object IterativeConvergence {
                 OptimizerCalculator.suggestKfldrlDelta(wotEntries, currentKfldrl, toleranceMbar)
             } else null
 
-            val kfldimxDelta = if (kfldrlDelta != null && currentKfldimx != null) {
-                OptimizerCalculator.suggestKfldimxDelta(wotEntries, kfldrlDelta, currentKfldimx, kfldimxOverheadPercent)
-            } else null
+            val kfldimxDelta = currentKfldimx?.let {
+                OptimizerCalculator.suggestKfldimxDelta(wotEntries, kfldrlDelta, it, kfldimxOverheadPercent, kfldimxXUnit = kfldimxXUnit)
+            }
 
             val kfpbrkDelta = if (currentKfpbrk != null) {
                 OptimizerCalculator.suggestKfpbrkDelta(wotEntries, currentKfpbrk, toleranceMbar, simulationResults = simResults)
