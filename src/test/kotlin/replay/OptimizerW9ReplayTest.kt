@@ -244,9 +244,7 @@ class OptimizerW9ReplayTest {
         val scaled = calibrationValues(kfmiop, "delta").mapIndexedNotNull { row, delta ->
             row.takeIf { delta.any { it != 0.0 } }
         }
-        val maxima = scaled.associateWith { row ->
-            (0 until kfmiop.cols).maxOf { OptimizerW9.u16(before, kfmiop.z + (row * kfmiop.cols + it) * 2) }
-        }
+        val maxima = scaled.associateWith { row -> rowMaximum(before, kfmiop, row).second }
         assertTrue(
             maxima.values.any { it * OptimizerW9.KFMIOP_MIN_FACTOR > 65535 },
             "no KFMIOP row the logs scale overflows u16, so no refusal is due: row maxima $maxima"
@@ -254,8 +252,7 @@ class OptimizerW9ReplayTest {
 
         openTab("Export")
         assertEquals(listOf("kfmiop", "kfmirl", "kfldimx"), offeredExports(), "maps Export offers")
-        val refusal = exportSelected(3)
-        assertTrue(refusal.startsWith(OptimizerW9.KFMIOP_REFUSAL), "Export status: $refusal")
+        assertRefusal(exportSelected(3), OptimizerW9.KFMIOP_REFUSAL, OptimizerW9.MED17_KFMIOP_MAXIMUM)
         assertTrue(before.contentEquals(open.bytes()), "a refused batch must leave the BIN byte-identical")
 
         uncheckExport("kfmiop")
@@ -274,16 +271,21 @@ class OptimizerW9ReplayTest {
         val before = open.bytes()
         val kfmiop = OptimizerW9.ME7_KFMIOP
         openTab("Calibration")
-        val highest = calibrationValues(kfmiop, "delta").flatMapIndexed { row, delta ->
-            delta.mapIndexed { col, d -> OptimizerW9.u16(before, kfmiop.z + (row * kfmiop.cols + col) * 2) * kfmiop.factor + d }
-        }.max()
-        assertTrue(highest > 65535 * kfmiop.factor, "the offered KFMIOP fits u16 (highest $highest), so no refusal is due")
+        val raised = calibrationValues(kfmiop, "delta").mapIndexedNotNull { row, delta ->
+            if (delta.all { it == 0.0 }) return@mapIndexedNotNull null
+            val (col, word) = rowMaximum(before, kfmiop, row)
+            val stockValue = word * kfmiop.factor
+            row to stockValue * (1.0 + delta[col] / stockValue)
+        }.toMap()
+        assertTrue(
+            raised.values.any { it > 65535 * kfmiop.factor },
+            "no KFMIOP row the screen scales overflows u16, so no refusal is due: row maxima as scaled $raised"
+        )
 
         openTab("Export")
         assertEquals(listOf("kfmiop", "kfmirl", "kfpbrk", "kfldimx"), offeredExports(), "maps Export offers")
         uncheckExport("kfpbrk")
-        val refusal = exportSelected(3)
-        assertTrue(refusal.startsWith(OptimizerW9.ME7_KFMIOP_REFUSAL), "Export status: $refusal")
+        assertRefusal(exportSelected(3), OptimizerW9.ME7_KFMIOP_REFUSAL, OptimizerW9.ME7_KFMIOP_MAXIMUM)
         assertTrue(before.contentEquals(open.bytes()), "a refused batch must leave the BIN byte-identical")
 
         uncheckExport("kfmiop")
@@ -292,6 +294,20 @@ class OptimizerW9ReplayTest {
         val after = open.bytes()
         assertOnlyKfldimx("export", pair, before, after)
         return after
+    }
+
+    /** The column and word of the largest value in [row] of [table]. */
+    private fun rowMaximum(bytes: ByteArray, table: OptimizerW9.Table, row: Int): kotlin.Pair<Int, Int> =
+        (0 until table.cols)
+            .map { it to OptimizerW9.u16(bytes, table.z + (row * table.cols + it) * 2) }
+            .maxBy { it.second }
+
+    /** The Export status is the writer's refusal of a value above [maximum], the most the word holds. */
+    private fun assertRefusal(status: String, prefix: String, maximum: String) {
+        assertTrue(status.startsWith(prefix), "Export status: $status")
+        val reason = OptimizerW9.refusalReason(maximum).matchEntire(status.removePrefix(prefix))
+        assertTrue(reason != null, "Export status: $status")
+        assertTrue(reason!!.groupValues[1].toDouble() > maximum.toDouble(), "Export status: $status")
     }
 
     /** The Current KFLDIMX table shows the asserted cells' words as % duty. */

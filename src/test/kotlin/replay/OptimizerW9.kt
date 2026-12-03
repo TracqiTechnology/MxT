@@ -75,11 +75,13 @@ import data.model.EcuPlatform
  *
  * 551M: KFPBRK is left unchecked (its suggestion comes from Me7Simulator; there
  * is no independent oracle). KFMIOP z 0x16186 (16 x 11, 0.001526 * X) holds at
- * most 65535 * 0.001526 = 100.006 %. On these logs the Optimizer raises cells of
- * the stock map (xxd maximum 58859 = 89.8 %) past that, so this batch is refused
- * as a whole too. The offered values are read from the Calibration delta table as
- * an input: stock word * 0.001526 + delta of some cell must exceed 100.006. With
- * KFMIOP and its inverse KFMIRL unchecked, KFLDIMX is written.
+ * most 65535 * 0.001526 = 100.00641 %. xxd row maxima of 0002 and nyet 5120 (the
+ * same bytes) are 36537 .. 58859 (55.755 .. 89.819 %), so no row overflows at the
+ * smallest factor and the row's scale is needed too: it is read from the
+ * Calibration delta table as an input (1 + delta / stock value at the row's
+ * largest word), and the row's xxd maximum times that scale must exceed
+ * 100.00641. The writer then refuses the whole batch (#145: refuse, never clamp).
+ * With KFMIOP and its inverse KFMIRL unchecked, KFLDIMX is written.
  *
  * ── KFLDRL ──────────────────────────────────────────────────────────────────
  * Its x axis is the controller duty ldtvr_w in % (551M x units "%", 404E linked
@@ -142,6 +144,16 @@ object OptimizerW9 {
     /** How the screen starts the reason for the refused 404E batch (its "ERROR:" tag shows as an icon). */
     const val KFMIOP_REFUSAL = "No maps written — Refusing to write 'Opt eng tq'"
     const val ME7_KFMIOP_REFUSAL = "No maps written — Refusing to write 'KFMIOP'"
+
+    /** The writer's reason after the table name: the value it refused, and the most the word holds. */
+    fun refusalReason(maximum: String) = Regex(
+        ": Value ([0-9.]+) encodes to [0-9.]+, outside 16-bit unsigned range for 'z'; " +
+            "the maximum encodable value is ${Regex.escape(maximum)}[0-9]* \\(minimum 0\\.0\\)"
+    )
+
+    /** 65535 * 0.001526 and 65535 * 0.00152587890625. */
+    const val ME7_KFMIOP_MAXIMUM = "100.00641"
+    const val MED17_KFMIOP_MAXIMUM = "99.998474"
 
     fun written(maps: Int) = "$maps map(s) written to BIN successfully"
 
