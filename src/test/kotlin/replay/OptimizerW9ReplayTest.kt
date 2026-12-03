@@ -9,6 +9,7 @@ import androidx.compose.ui.test.runComposeUiTest
 import data.preferences.kfldimx.KfldimxPreferences
 import org.junit.jupiter.api.Tag
 import replay.OptimizerW9Interactions.applyProfile
+import replay.OptimizerW9Interactions.assertBoostChannel
 import replay.OptimizerW9Interactions.assertCalibrationWithoutKfldrl
 import replay.OptimizerW9Interactions.assertExportWithoutKfldrl
 import replay.OptimizerW9Interactions.assertKfldimxAxes
@@ -18,6 +19,7 @@ import replay.OptimizerW9Interactions.assertPerLinkWithoutKfldrlCorrection
 import replay.OptimizerW9Interactions.awaitAnalysis
 import replay.OptimizerW9Interactions.kfldimxTexts
 import replay.OptimizerW9Interactions.loadLogDirectory
+import replay.OptimizerW9Interactions.logDirectoryWithoutPvdg1
 import replay.OptimizerW9Interactions.openTab
 import replay.OptimizerW9Interactions.suggestedDuty
 import replay.OptimizerW9Interactions.writeKfldimx
@@ -51,6 +53,47 @@ class OptimizerW9ReplayTest {
     @RequiresPrivateTestData
     fun `optimizer session on the 404E - run, accept, write, export, reopen`() {
         sessions(OptimizerW9.med17Pairs) { PrivateTestData.file(it) }
+        withoutPvdg1(OptimizerW9.med17Pairs.first()) { PrivateTestData.file(it) }
+    }
+
+    /**
+     * The same log without its pvdg1_w column: the screen falls back to psrg_w and says
+     * so, and row E no longer tracks, so its cell keeps the BIN's value.
+     */
+    private fun withoutPvdg1(pair: OptimizerW9.Pair, file: (String) -> File) {
+        val globalState = GlobalTestStateSnapshot.capture()
+        var logs: File? = null
+        var session: ReplaySession? = null
+        try {
+            OptimizerW9Interactions.withDefaultParameters {
+                val open = ReplayHarness.open(file(pair.xdf), file(pair.bin)).also { session = it }
+                applyProfile(pair)
+                val log = file(pair.logs.single { it.endsWith(OptimizerW9.PVDG1_LOG) })
+                val directory = logDirectoryWithoutPvdg1(log).also { logs = it }
+                val stock = open.bytes()
+                val chooser = FakeFileChooser()
+                runComposeUiTest(testTimeout = 5.minutes) {
+                    setContent { CompositionLocalProvider(LocalFileChooser provides chooser) { OptimizerScreen() } }
+                    waitForIdle()
+                    loadLogDirectory(chooser, directory)
+                    awaitAnalysis(OptimizerW9.PVDG1_LOG_WOT_ROWS)
+                    assertBoostChannel(OptimizerW9.BOOST_FROM_PSRG)
+                    openTab("Boost Control")
+                    val rowE = pair.copy(cells = pair.cells.filter { it.row == 10 && it.col == 6 })
+                    assertKfldimxCells("row E without pvdg1_w", "opt-kfldimx-suggested", rowE) {
+                        it.stockRaw * OptimizerW9.Z_FACTOR
+                    }
+                }
+                assertTrue(stock.contentEquals(open.bytes()), "analysing must not change the BIN")
+            }
+        } finally {
+            try {
+                session?.close()
+            } finally {
+                logs?.deleteRecursively()
+                globalState.restore()
+            }
+        }
     }
 
     // Plain tests over the BINs in scope (not a factory): scripts/verify-test-catches-bug
@@ -102,6 +145,7 @@ class OptimizerW9ReplayTest {
                     assertShownRaws("stock", pair) { it.stockRaw }
                     assertKfldimxAxes("opt-kfldimx-suggested", pair)
                     assertKfldimxCells("suggested at 0 % overhead", "opt-kfldimx-suggested", pair) { suggestedDuty(it, 0.0) }
+                    assertBoostChannel(pair.boostChannel)
                     assertCalibrationWithoutKfldrl()
                     assertExportWithoutKfldrl()
                     assertPerLinkWithoutKfldrlCorrection()

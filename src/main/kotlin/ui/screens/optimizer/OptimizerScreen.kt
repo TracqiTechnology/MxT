@@ -262,12 +262,14 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                 val summaries = mutableListOf<LogSummary>()
 
                 var rawMed17Values: Map<data.contract.Med17LogFileContract.Header, List<Double>>? = null
+                var boostChannel: String? = null
                 val mergedValues = if (isMed17) {
                     val med17Parser = Med17LogParser()
                     val med17Values = med17Parser.parseLogDirectory(
                         Med17LogParser.LogType.OPTIMIZER, preloadedLogDir
                     ) { _, _ -> }
                     rawMed17Values = med17Values
+                    boostChannel = med17Parser.optimizerBoostChannel
                     Med17LogAdapter.toMe7OptimizerFormat(med17Values)
                 } else {
                     val parser = Me7LogParser()
@@ -341,7 +343,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                 }
 
                 withContext(Dispatchers.Main) {
-                    result = analysisResult
+                    result = analysisResult.copy(boostChannel = boostChannel)
                     logFileName = preloadedLogDir.name
                 }
             }
@@ -508,6 +510,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
 
                             // Parse merged data for main analysis — platform-aware
                             var rawMed17Values: Map<data.contract.Med17LogFileContract.Header, List<Double>>? = null
+                            var boostChannel: String? = null
                             val mergedValues = if (isMed17) {
                                 val med17Parser = Med17LogParser()
                                 val med17Values = med17Parser.parseLogDirectory(
@@ -515,6 +518,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                                 ) { _, _ -> }
                                 parseDiagnostics = med17Parser.lastDiagnostics
                                 rawMed17Values = med17Values
+                                boostChannel = med17Parser.optimizerBoostChannel
                                 Med17LogAdapter.toMe7OptimizerFormat(med17Values)
                             } else {
                                 val parser = Me7LogParser()
@@ -591,7 +595,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                             }
 
                             withContext(Dispatchers.Main) {
-                                result = analysisResult
+                                result = analysisResult.copy(boostChannel = boostChannel)
                                 showProgress = false
                             }
                         }
@@ -650,10 +654,13 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                         style = MaterialTheme.typography.titleSmall,
                         modifier = Modifier.testTag("opt-analysis-summary")
                     )
+                    r.boostChannel?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("opt-boost-channel"))
+                    }
                     if (r.wotEntries.isEmpty()) {
                         val isMed17 = EcuPlatformPreference.platform == EcuPlatform.MED17
                         val headerList = if (isMed17) {
-                            "nmot_w, rl_w, rlsol_w (or rlmds_w), psrg_w, pvds_w, pu_w, tvldste_w (or ldtvm_w), wdkba"
+                            "nmot_w, rl_w, rlsol_w (or rlmds_w), pvdg1_w (or psrg_w), pvds_w, pu_w, tvldste_w (or ldtvm_w), wdkba"
                         } else {
                             "nmot, rl_w, rlsol_w, pvdks_w, pssol_w, pus_w, ldtvm, wdkba"
                         }

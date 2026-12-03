@@ -18,10 +18,12 @@ import data.preferences.platform.EcuPlatformPreference
 import data.profile.ConfigurationProfile
 import data.profile.ProfileManager
 import kotlinx.serialization.json.Json
+import org.apache.commons.csv.CSVFormat
 import java.io.File
 import java.nio.file.Files
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** Screen steps of the Optimizer real-app workflow (W9), kept out of the shared replay helpers. */
@@ -132,6 +134,30 @@ object OptimizerW9Interactions {
 
     fun suggestedDuty(cell: OptimizerW9.Cell, overheadPercent: Double): Double =
         if (cell.logged) min(cell.duty * (1.0 + overheadPercent / 100.0), 100.0) else cell.duty
+
+    /** The screen names the measured pressure the tracking rows were judged by. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.assertBoostChannel(expected: String?) {
+        assertEquals(expected, textOfTag("opt-boost-channel"), "the boost channel the screen names")
+    }
+
+    /**
+     * A copy of the DS1 [log] without its pvdg1_w column, in a directory of its own:
+     * what a tuner who did not log pvdg1_w loads.
+     */
+    fun logDirectoryWithoutPvdg1(log: File): File {
+        val records = log.reader().use { CSVFormat.RFC4180.parse(it).map { record -> record.toList() } }
+        val column = records[1].indexOfFirst { "(pvdg1_w)" in it }
+        assertTrue(column >= 0, "${log.name} must log pvdg1_w")
+        val dir = Files.createTempDirectory("mxt-w9-psrg").toFile()
+        File(dir, log.name).writer().use { out ->
+            val printer = CSVFormat.RFC4180.print(out)
+            records.forEachIndexed { line, record ->
+                printer.printRecord(if (line == 0) record else record.filterIndexed { i, _ -> i != column })
+            }
+        }
+        return dir
+    }
 
     /** On Boost Control: no KFLDRL is offered, and the screen says why. */
     @OptIn(ExperimentalTestApi::class)

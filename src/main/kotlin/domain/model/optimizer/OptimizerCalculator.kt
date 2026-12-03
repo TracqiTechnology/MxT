@@ -109,7 +109,9 @@ object OptimizerCalculator {
         // v6: KFPRG solver
         val kfprgSolverResult: KfprgSolver.SolverResult? = null,
         /** Why no KFLDRL is suggested, when the configured KFLDRL cannot be calibrated from these logs. */
-        val kfldrlRefusal: String? = null
+        val kfldrlRefusal: String? = null,
+        /** MED17: which measured pressure the logs' actual boost came from. */
+        val boostChannel: String? = null
     )
 
     // ── Helpers ────────────────────────────────────────────────────────

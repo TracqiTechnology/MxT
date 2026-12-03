@@ -27,6 +27,8 @@ object Med17LogFileContract {
     const val WASTEGATE_DUTY_CYCLE_LABEL = "tvldste_w"
     const val BAROMETRIC_PRESSURE_LABEL = "pu_w"
     const val ABSOLUTE_BOOST_PRESSURE_ACTUAL_LABEL = "psrg_w"
+    // Measured pressure before the throttle (hPa): what the setpoint pvds_w is compared with.
+    const val PRE_THROTTLE_PRESSURE_LABEL = "pvdg1_w"
     const val SELECTED_GEAR_LABEL = "gangi"
     const val WIDE_BAND_O2_LABEL = "lamsoni_w"
     const val REQUESTED_PRESSURE_LABEL = "pvds_w"
@@ -96,6 +98,7 @@ object Med17LogFileContract {
         WASTEGATE_DUTY_CYCLE_HEADER(WASTEGATE_DUTY_CYCLE_LABEL, "Wastegate Duty Cycle"),
         BAROMETRIC_PRESSURE_HEADER(BAROMETRIC_PRESSURE_LABEL, "Barometric Pressure"),
         ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER(ABSOLUTE_BOOST_PRESSURE_ACTUAL_LABEL, "Absolute Pressure"),
+        PRE_THROTTLE_PRESSURE_HEADER(PRE_THROTTLE_PRESSURE_LABEL, "Pre-Throttle Pressure"),
         SELECTED_GEAR_HEADER(SELECTED_GEAR_LABEL, "Selected Gear"),
         WIDE_BAND_O2_HEADER(WIDE_BAND_O2_LABEL, "Wide Band O2"),
         REQUESTED_PRESSURE_HEADER(REQUESTED_PRESSURE_LABEL, "Requested Pressure"),

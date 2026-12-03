@@ -18,7 +18,8 @@ import data.contract.Med17LogFileContract
  * rlsol_w            → rlsol_w            Identical
  * wdkba              → wdkba              Identical
  * tvldste_w/ldtvm_w  → ldtvm              WGDC (final output vs PID output)
- * psrg_w             → pvdks_w            Actual manifold absolute pressure
+ * psrg_w             → pvdks_w            Actual boost (the OPTIMIZER parser fills this
+ *                                         slot with pvdg1_w when the log has it)
  * pvds_w             → pssol_w            Requested pressure target
  * pu_w               → pus_w              Barometric pressure
  * gangi              → gangi              Identical

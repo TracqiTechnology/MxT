@@ -52,6 +52,15 @@ import data.model.EcuPlatform
  * raw word = duty * (1 + overhead) / 0.005 with the fraction dropped (the app
  * truncates a value the scale cannot hold); duty is capped at 100 % (word 20000).
  *
+ * ── MED17 actual boost ──────────────────────────────────────────────────────
+ * The setpoint pvds_w is the pressure before the throttle. MED17 Funktionsrahmen
+ * (MED17.1.62 EA855 EVO): pvds_w "Solldruck vor Drosselklappe" (:103515),
+ * pvdg1_w "Druck vor Drosselklappe gemessen 1.Bank" (:39510), while psrg_w is
+ * "Saugrohr−Absolutdruck gemessen" (:32910), the manifold behind the throttle.
+ * Boost control tracking therefore compares pvds_w with pvdg1_w, and with psrg_w
+ * only in a log that has no pvdg1_w. The screen names the channel.
+ * DS1 headers: "Pres pre throt(pvdg1_w)(hPa)", "Pres intake manifold abs(psrg_w)(hPa)".
+ *
  * ── KFLDRL ──────────────────────────────────────────────────────────────────
  * Its x axis is the controller duty ldtvr_w in % (551M x units "%", 404E linked
  * axis "ldtvr_w(%)"), not boost pressure. Funktionsrahmen ME7 (me7-raw.txt
@@ -94,12 +103,19 @@ object OptimizerW9 {
     /** Words of one KFLDRL row, which no step of the session may change. */
     class KfldrlRow(val z: Int, val row: Int, val words: List<Int>)
 
+    const val BOOST_FROM_PVDG1 = "Actual boost: pvdg1_w (pressure before throttle, measured)"
+    const val BOOST_FROM_PSRG = "Actual boost: psrg_w (pvdg1_w not in the log)"
+
+    /** The 404E log of rows A..E, and its WOT rows (wdkba >= 80) taken alone. */
+    const val PVDG1_LOG = "2023-05-19_21.31.12_log.csv"
+    const val PVDG1_LOG_WOT_ROWS = 208
+
     const val NO_KFLDRL_SUGGESTION =
         "No KFLDRL suggestion: its x axis is the controller duty ldtvr_w (%), not boost pressure. " +
             "The Funktionsrahmen calibrates KFLDRL from a controlled-duty dyno sweep (CWMDAPP, pvdkds " +
             "over ldtvm, 0 % to 95 %), which closed-loop WOT logs do not contain."
 
-    class Pair(
+    data class Pair(
         val label: String,
         val platform: EcuPlatform,
         val profile: String,
@@ -115,7 +131,9 @@ object OptimizerW9 {
         val yAxisAt: Int,
         val rpm: List<Int>,
         val cells: List<Cell>,
-        val kfldrl: KfldrlRow
+        val kfldrl: KfldrlRow,
+        /** The boost channel line the screen must show; ME7 has one channel and shows none. */
+        val boostChannel: String? = null
     )
 
     const val ROWS = 16
@@ -200,7 +218,7 @@ object OptimizerW9 {
         label, EcuPlatform.MED17, "/profiles/MED17_162_RS3_TTRS_2_5T.mxtprofile.json",
         MED17_DIR + "404E_normal.xdf", MED17_DIR + bin,
         listOf("example/med17/logs/2023-05-19_21.31.12_log.csv", "example/med17/logs/2024-10-25_17.50.39_log.csv"),
-        584, 0x4D3E2, 0x4EBBC, xWords, 0.0390625, 0x520F0, MED17_RPM, cells, kfldrl
+        584, 0x4D3E2, 0x4EBBC, xWords, 0.0390625, 0x520F0, MED17_RPM, cells, kfldrl, BOOST_FROM_PVDG1
     )
 
     /*
@@ -213,6 +231,12 @@ object OptimizerW9 {
      *     line 3729  4333      1640.6      50.859
      *   D line 407   4434      1632.3      53.609
      *     line 3739  4569      1644.3      51.624
+     *
+     * Row E tracks only under pvdg1_w: line 417, 4649.5 rpm, pvds_w 2666.17,
+     * pu_w 1007.30 (setpoint 1658.9 hPa), tvldste_w 56.279, pvdg1_w 2623.91
+     * (42.3 below the setpoint), psrg_w 2598.44 (67.7 below, over the 50 hPa
+     * limit). On the Stage 1..3 axes it is the only tracking row of 4500 rpm /
+     * 1800 hPa; under psrg_w that cell has none and keeps its word 12600.
      */
     private val STOCK_404E_CELLS = listOf(
         Cell(7, 7, 53.49, 17043, 10698, 11553),  // A, 3800 rpm / 1600 hPa
@@ -225,6 +249,7 @@ object OptimizerW9 {
         Cell(8, 5, 52.08, 10000, 10416, 11249),  // B, 4000 / 1500
         Cell(9, 5, 53.165, 10400, 10633, 11483), // C, 4300 / 1500
         Cell(10, 5, 53.609, 10400, 10721, 11579), // D, 4500 / 1500
+        Cell(10, 6, 56.279, 12600, 11255, 12156), // E, 4500 / 1800: pvdg1_w only
         unlogged(3, 3, 9600)                      // 2000 / 900
     )
     private val STAGE4_CELLS = listOf(
@@ -241,8 +266,8 @@ object OptimizerW9 {
     /** Quick scope: stock and Stage 1. Full adds every 404E OTS BIN. */
     val med17Pairs: List<Pair>
         get() = buildList {
-            add(med17("404E stock", "MED17_1_62_STOCK.bin", STOCK_404E_X, STOCK_404E_CELLS, KFLDRL_404E_STOCK))
             add(med17("404E Stage 1", "ots/ots-stage-1.bin", STAGE1_X, STAGE1_CELLS))
+            add(med17("404E stock", "MED17_1_62_STOCK.bin", STOCK_404E_X, STOCK_404E_CELLS, KFLDRL_404E_STOCK))
             if (full()) {
                 for (tune in listOf("2", "2-850cc", "2-980cc", "2x-850cc", "2x-980cc", "3-alpha")) {
                     add(med17("404E Stage $tune", "ots/ots-stage-$tune.bin", STAGE1_X, STAGE1_CELLS))
