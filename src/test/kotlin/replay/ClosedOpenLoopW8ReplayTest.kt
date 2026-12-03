@@ -1,0 +1,347 @@
+package replay
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.runSkikoComposeUiTest
+import data.contract.Me7LogFileContract
+import data.model.EcuPlatform
+import data.preferences.closedloopfueling.ClosedLoopFuelingLogPreferences
+import data.preferences.logheaderdefinition.LogHeaderPreference
+import data.preferences.mlhfm.MlhfmPreferences
+import data.preferences.openloopfueling.OpenLoopFuelingLogFilterPreferences
+import org.junit.jupiter.api.Tag
+import replay.AxisRescalerKfzwSession.openRail
+import replay.AxisRescalerKfzwSession.openTab
+import replay.AxisRescalerKfzwSession.tagText
+import replay.ClosedOpenLoopW8.clickForFile
+import replay.ClosedOpenLoopW8.exists
+import replay.ClosedOpenLoopW8.expectedRows
+import replay.ClosedOpenLoopW8.kgh
+import replay.ClosedOpenLoopW8.openMlhfmTab
+import replay.ClosedOpenLoopW8.shownRows
+import replay.ClosedOpenLoopW8.textExists
+import replay.ClosedOpenLoopW8.waitFor
+import replay.ClosedOpenLoopW8.word
+import ui.components.LocalFileChooser
+import ui.navigation.MxTApp
+import ui.navigation.NavigationState
+import ui.screens.axisrescaler.InMemoryClipboard
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.test.fail
+import kotlin.time.Duration.Companion.minutes
+
+/**
+ * W8 sessions through the app shell ([MxTApp]) and its real wiring; the only seam is the file picker's answer.
+ * ME7 closed and open loop are covered by `ClosedLoopReplayE2ETest`, `OpenLoopReplayE2ETest` and
+ * `ReplayOpenLoopWriteReasonTest`. Neither Motronic nor MED9 has a tuned BIN. Expected values and their
+ * derivations are in [ClosedOpenLoopW8].
+ */
+@Tag("replay")
+@OptIn(ExperimentalTestApi::class)
+class ClosedOpenLoopW8ReplayTest {
+
+    private companion object {
+        val WINDOW = Size(1800f, 2000f)
+        const val WRITE_QUESTION = "Are you sure you want to write MLHFM to the binary?"
+        const val CONFIGURE_LOGS = "Configure the MLHFM map definition in the Configuration screen to load logs."
+        const val CONFIGURE_MAP = "Load a BIN and select its MLHFM map in Configuration → Map Definitions."
+        val rows = ClosedOpenLoopW8.ROWS_CHECKED
+        val region = ClosedOpenLoopW8.MLHFM until ClosedOpenLoopW8.MLHFM + 2 * ClosedOpenLoopW8.ROWS
+    }
+
+    // ── Motronic ──────────────────────────────────────────────────────────
+
+    @Test
+    fun `Motronic session - closed loop writes MLHFM, open loop corrects that curve, write and reopen`() {
+        ClosedOpenLoopW8.onPlatform(EcuPlatform.MOTRONIC) {
+            val xdf = File(ClosedOpenLoopW8.MOTRONIC_XDF)
+            val closedLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.CLOSED_LOOP_LOG)
+            val openLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.OPEN_LOOP_LOG)
+            val afrLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.AFR_LOG)
+
+            motronic(xdf, File(ClosedOpenLoopW8.MOTRONIC_BIN)) { s ->
+                val stock = s.bytes()
+                assertEquals(
+                    rows.map { it.stockWord }, rows.map { word(stock, it.bin) },
+                    "the BIN is not the one the expected values are derived from"
+                )
+                assertFiltersOfTheProfile()
+                val chooser = FakeFileChooser(openAnswers = listOf(closedLog.parentFile, openLog, afrLog))
+                var afterOpenLoop = stock
+
+                app(chooser) {
+                    // ── 1. Closed loop ──
+                    openRail("Calibration")
+                    openTab("Closed Loop")
+                    assertTrue(!exists("cl-platform-unavailable"), "Motronic has an MLHFM: no platform refusal")
+                    clickForFile("cl-load-logs")
+                    assertEquals(listOf("Select Log Directory"), chooser.openTitles)
+                    assertEquals(closedLog.parentFile.parent, ClosedLoopFuelingLogPreferences.lastDirectory)
+                    openMlhfmTab("cl-tab-1")
+                    assertEquals(expectedRows { it.closedShown }, shownRows(), "closed-loop corrected MLHFM on screen")
+
+                    // The map those numbers were computed from, as the app reads the stock BIN.
+                    val mlhfm = MlhfmPreferences.getSelectedMap()?.first ?: fail("the profile selected no MLHFM map")
+                    assertEquals(ClosedOpenLoopW8.MLHFM, mlhfm.zAxis.address, "MLHFM address")
+                    assertCurve("stock", s, rows.map { it.stockWord })
+
+                    // ── 2. Write it ──
+                    onNodeWithTag("cl-mlhfm-write").performClick()
+                    waitForIdle()
+                    onNodeWithText(WRITE_QUESTION).assertExists()
+                    onNodeWithTag("cl-write-confirm-yes").performClick()
+                    waitForIdle()
+                    val afterClosedLoop = s.bytes()
+                    assertWrite("closed-loop write", stock, afterClosedLoop, rows.map { it.closedWord }, ClosedOpenLoopW8.CLOSED_CHANGED)
+
+                    // ── 3. The app's own re-parse ──
+                    s.awaitShownMatchesDisk(listOf(mlhfm))
+                    assertCurve("after the closed-loop write", s, rows.map { it.closedWord })
+                    awaitRows("closed-loop screen after the re-parse") { it.afterClosed }
+                    assertWritten("closed-loop write, once the screen has re-read it", "mlhfm-write-status")
+
+                    // ── 4. Point the injector header at the one the logs have ──
+                    chooseLogInjectorHeader()
+
+                    // ── 5. Open loop, on the curve closed loop just wrote ──
+                    openRail("Calibration")
+                    openTab("Open Loop")
+                    assertTrue(!exists("ol-platform-unavailable"), "Motronic has an MLHFM: no platform refusal")
+                    clickForFile("ol-load-me7-logs")
+                    clickForFile("ol-load-afr-logs")
+                    assertEquals(listOf("Select Log Directory", "Load ME7 Log", "Load AFR Log"), chooser.openTitles)
+                    openMlhfmTab("ol-tab-1")
+                    awaitRows("open-loop corrected MLHFM on screen") { it.openShown }
+
+                    onNodeWithTag("ol-mlhfm-write").performClick()
+                    waitForIdle()
+                    afterOpenLoop = s.bytes()
+                    assertWrite("open-loop write", afterClosedLoop, afterOpenLoop, rows.map { it.openWord }, ClosedOpenLoopW8.OPEN_CHANGED)
+
+                    s.awaitShownMatchesDisk(listOf(mlhfm))
+                    assertCurve("after the open-loop write", s, rows.map { it.openWord })
+                    awaitRows("open-loop screen after the re-parse") { it.afterOpen }
+                    assertWritten("open-loop write, once the screen has re-read it", "ol-mlhfm-write-status")
+                }
+
+                // ── 6. Reopen the written BIN ──
+                motronic(xdf, s.binFile) { fresh ->
+                    assertContentEquals(afterOpenLoop, fresh.bytes(), "the reopened BIN is the written one")
+                    assertCurve("after reopening", fresh, rows.map { it.openWord })
+                    val again = FakeFileChooser(openAnswers = listOf(closedLog.parentFile))
+                    app(again) {
+                        openRail("Calibration")
+                        openTab("Closed Loop")
+                        onNodeWithText("MLHFM map:").assertExists()
+                        assertTrue(!textExists("Not configured"), "the MLHFM prerequisite is met")
+                        onNodeWithTag("cl-load-logs").assertIsEnabled()
+                        clickForFile("cl-load-logs")
+                        openMlhfmTab("cl-tab-1")
+                        awaitRows("closed-loop screen on the reopened BIN") { it.reopened }
+                    }
+                    assertContentEquals(afterOpenLoop, fresh.bytes(), "looking changes nothing")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `Motronic Correction tab writes the same curves and keeps its status through the re-read`() {
+        ClosedOpenLoopW8.onPlatform(EcuPlatform.MOTRONIC) {
+            val closedLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.CLOSED_LOOP_LOG)
+            val openLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.OPEN_LOOP_LOG)
+            val afrLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.AFR_LOG)
+            motronic(File(ClosedOpenLoopW8.MOTRONIC_XDF), File(ClosedOpenLoopW8.MOTRONIC_BIN)) { s ->
+                val stock = s.bytes()
+                app(FakeFileChooser(openAnswers = listOf(closedLog.parentFile, openLog, afrLog))) {
+                    openRail("Calibration")
+                    openTab("Closed Loop")
+                    clickForFile("cl-load-logs")
+                    openMlhfmTab("cl-tab-1")
+                    val mlhfm = MlhfmPreferences.getSelectedMap()?.first ?: fail("the profile selected no MLHFM map")
+                    onNodeWithTag("cl-tab-2").performClick()
+                    waitForIdle()
+                    onNodeWithTag("cl-correction-write").performClick()
+                    waitForIdle()
+                    onNodeWithTag("cl-write-confirm-yes").performClick()
+                    waitForIdle()
+                    val afterClosedLoop = s.bytes()
+                    assertWrite("closed-loop Correction tab", stock, afterClosedLoop, rows.map { it.closedWord }, ClosedOpenLoopW8.CLOSED_CHANGED)
+                    s.awaitShownMatchesDisk(listOf(mlhfm))
+                    assertTrue(waitFor(30_000) { exists("cl-correction-write") }, "the correction never came back")
+                    assertWritten("closed-loop Correction tab, once the screen has re-read it", "mlhfm-write-status")
+
+                    chooseLogInjectorHeader()
+                    openRail("Calibration")
+                    openTab("Open Loop")
+                    clickForFile("ol-load-me7-logs")
+                    clickForFile("ol-load-afr-logs")
+                    openMlhfmTab("ol-tab-1")
+                    awaitRows("open-loop corrected MLHFM on screen") { it.openShown }
+                    onNodeWithTag("ol-tab-2").performClick()
+                    waitForIdle()
+                    onNodeWithTag("ol-correction-mlhfm-write").performClick()
+                    waitForIdle()
+                    val afterOpenLoop = s.bytes()
+                    assertWrite("open-loop Correction tab", afterClosedLoop, afterOpenLoop, rows.map { it.openWord }, ClosedOpenLoopW8.OPEN_CHANGED)
+                    s.awaitShownMatchesDisk(listOf(mlhfm))
+                    assertCurve("after the open-loop Correction tab write", s, rows.map { it.openWord })
+                    assertTrue(waitFor(30_000) { exists("ol-correction-mlhfm-write") }, "the correction never came back")
+                    assertWritten("open-loop Correction tab, once the screen has re-read it", "ol-correction-mlhfm-write-status")
+                }
+            }
+        }
+    }
+
+    /** The tuner's logs name the injector time ti_b1; the profile expects ti_w (Configuration → Log Headers). */
+    private fun SkikoComposeUiTest.chooseLogInjectorHeader() {
+        openRail("Configuration")
+        onNode(hasText("customized", substring = true) and hasClickAction()).performScrollTo().performClick()
+        waitForIdle()
+        onNode(hasSetTextAction() and hasText("ti_w")).performScrollTo().performTextReplacement("ti_b1")
+        waitForIdle()
+        assertEquals("ti_b1", LogHeaderPreference.getHeader(Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER))
+    }
+
+    /** The success status of a Write button is still there after the screen has recalculated from the new BIN. */
+    private fun SkikoComposeUiTest.assertWritten(what: String, tag: String) {
+        assertEquals("Written successfully", if (exists(tag)) tagText(tag) else "(no status on screen)", what)
+    }
+
+    private fun motronic(xdf: File, bin: File, session: (ReplaySession) -> Unit) =
+        ClosedOpenLoopW8.open(xdf, bin, ClosedOpenLoopW8.MOTRONIC_PROFILE).use(session)
+
+    private fun assertFiltersOfTheProfile() {
+        val closed = ClosedLoopFuelingLogPreferences
+        assertEquals(listOf(0.0, 0.0, 50.0), listOf(closed.minThrottleAngle, closed.minRpm, closed.maxDerivative))
+        val open = OpenLoopFuelingLogFilterPreferences
+        assertEquals(listOf(80.0, 2000.0, 16.0), listOf(open.minThrottleAngle, open.minRpm, open.maxAfr))
+        assertEquals(listOf(75, 150), listOf(open.minMe7Points, open.minAfrPoints))
+    }
+
+    /** The MLHFM the app's parser shows holds [words] at the checked rows, on the M38x voltage steps. */
+    private fun assertCurve(what: String, s: ReplaySession, words: List<Int>) {
+        val def = MlhfmPreferences.getSelectedMap()?.first ?: fail("$what: no MLHFM map selected")
+        val map = s.shown(def)
+        assertEquals(ClosedOpenLoopW8.ROWS, map.zAxis.size, "$what: MLHFM rows")
+        rows.forEachIndexed { i, row ->
+            assertEquals(row.bin * ClosedOpenLoopW8.VOLTS_PER_ROW, map.yAxis[row.bin], 1e-9, "$what: volts of row ${row.bin}")
+            assertEquals(kgh(words[i]), map.zAxis[row.bin][0], 1e-9, "$what: kg/h of row ${row.bin}")
+        }
+        for (r in ClosedOpenLoopW8.ZERO_ROWS) assertEquals(0.0, map.zAxis[r][0], 1e-9, "$what: row $r")
+    }
+
+    /** Literal words in the file, which rows changed, and that nothing outside the curve did. */
+    private fun assertWrite(what: String, before: ByteArray, after: ByteArray, words: List<Int>, changed: Triple<Int, Int, Int>) {
+        assertEquals(
+            rows.map { "${it.bin}=${words[rows.indexOf(it)]}" }, rows.map { "${it.bin}=${word(after, it.bin)}" },
+            "$what: words at 0x7554 + 2 x row"
+        )
+        for (r in ClosedOpenLoopW8.ZERO_ROWS) assertEquals(1600, word(after, r), "$what: row $r stays 0 kg/h")
+        val outside = ReplayOracles.changedOffsets(before, after).filter { it !in region }
+        assertTrue(outside.isEmpty(), "$what changed ${outside.size} bytes outside MLHFM, first at 0x${outside.firstOrNull()?.toString(16)}")
+        val moved = (0 until ClosedOpenLoopW8.ROWS).filter { word(before, it) != word(after, it) }
+        assertEquals(changed, Triple(moved.firstOrNull(), moved.lastOrNull(), moved.size), "$what: first, last and count of changed rows")
+    }
+
+    private fun SkikoComposeUiTest.awaitRows(what: String, text: (ClosedOpenLoopW8.Row) -> String) {
+        waitFor(30_000) { exists("map-cell-0-0") && shownRows() == expectedRows(text) }
+        assertEquals(expectedRows(text), shownRows(), what)
+    }
+
+    // ── MED9 ──────────────────────────────────────────────────────────────
+
+    @Test
+    fun `MED9 closed and open loop say MSHFMTPH cannot be corrected and write nothing`() {
+        ClosedOpenLoopW8.onPlatform(EcuPlatform.MED9) {
+            val log = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.MED9_OPEN_LOOP_LOG)
+            med9(ReplayFixtures.MED9_BIN) { s ->
+                val stock = s.bytes()
+                val chooser = FakeFileChooser(openAnswers = listOf(log))
+                app(chooser) {
+                    openRail("Calibration")
+                    openTab("Closed Loop")
+                    assertRefused("Closed Loop", "cl")
+                    onNodeWithTag("cl-load-logs").assertIsNotEnabled()
+                    onNodeWithTag("cl-load-logs").performClick()
+                    waitForIdle()
+                    assertEquals(emptyList(), chooser.openTitles, "a disabled Load Logs asks for nothing")
+
+                    openTab("Open Loop")
+                    assertRefused("Open Loop", "ol")
+                    // A tuner can still point the screen at a MED9 log; it must not turn into a correction.
+                    clickForFile("ol-load-me7-logs")
+                    assertEquals(listOf("Load ME7 Log"), chooser.openTitles)
+                    assertTrue(waitFor { textExists(log.name) }, "the screen never named the loaded log")
+                    waitFor(5_000) { false } // time for a correction to appear, if the screen were still to make one
+                    assertRefused("Open Loop with a log loaded", "ol")
+                }
+                assertContentEquals(stock, s.bytes(), "nothing was written")
+
+                med9(s.binFile) { fresh ->
+                    assertContentEquals(stock, fresh.bytes(), "the reopened BIN is the stock one")
+                    val curve = fresh.shown(ClosedOpenLoopW8.MSHFMTPH).second.zAxis
+                    for (point in ClosedOpenLoopW8.MSHFMTPH_CHECKED) {
+                        assertEquals(
+                            listOf(point.high, point.low),
+                            listOf(fresh.bytes()[point.at].toInt() and 0xff, fresh.bytes()[point.at + 1].toInt() and 0xff),
+                            "MSHFMTPH[${point.index}] bytes"
+                        )
+                        assertEquals(point.kgh, curve[0][point.index], 1e-9, "MSHFMTPH[${point.index}] as the app reads it")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun med9(bin: File, session: (ReplaySession) -> Unit) =
+        ClosedOpenLoopW8.open(ReplayFixtures.MED9_XDF, bin, ClosedOpenLoopW8.MED9_PROFILE).use(session)
+
+    /** The screen gives the MED9 reason, no MLHFM set-up instructions, and offers no correction or write. */
+    private fun SkikoComposeUiTest.assertRefused(what: String, prefix: String) {
+        val instructions = listOf(CONFIGURE_MAP, CONFIGURE_LOGS).filter { textExists(it) }
+        assertTrue(
+            textExists(ClosedOpenLoopW8.MED9_REASON),
+            "$what on MED9 must say \"${ClosedOpenLoopW8.MED9_REASON}\" Instead it says: $instructions"
+        )
+        assertEquals(ClosedOpenLoopW8.MED9_REASON, tagText("$prefix-platform-unavailable"))
+        assertEquals(emptyList(), instructions, "$what: MED9 has no MLHFM to configure")
+        onNodeWithText("MLHFM map:").assertDoesNotExist()
+        onNodeWithTag("$prefix-tab-1").assertIsNotEnabled()
+        onNodeWithTag("$prefix-tab-2").assertIsNotEnabled()
+        onNodeWithText("Write MLHFM").assertDoesNotExist()
+    }
+
+    // ── the app ───────────────────────────────────────────────────────────
+
+    private fun app(chooser: FakeFileChooser, test: SkikoComposeUiTest.() -> Unit) {
+        val navState = NavigationState() // after the platform preference, which it reads once
+        runSkikoComposeUiTest(size = WINDOW, testTimeout = 10.minutes) {
+            setContent {
+                CompositionLocalProvider(
+                    LocalClipboardManager provides InMemoryClipboard(),
+                    LocalFileChooser provides chooser
+                ) { MxTApp(navState) }
+            }
+            waitForIdle()
+            test()
+        }
+    }
+}
