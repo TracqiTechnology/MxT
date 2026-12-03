@@ -92,6 +92,9 @@ class FuelTrimW3ReplayTest {
                 // ── 1. Load logs; the shown corrections against the hand oracle ──
                 loadLog(chooser, FuelTrimW3.file(FuelTrimW3.COLD_LOG))
                 assertOutputCells("cold log", FuelTrimW3.COLD_CELLS)
+                // rka_w is logged: the rows before the first tmot sample are not learned,
+                // so no cell may claim the additive adaptation is missing.
+                onNodeWithTag("fuel-trim-ora-marks").assertDoesNotExist()
                 loadLog(chooser, FuelTrimW3.file(FuelTrimW3.WARM_LOG))
                 assertOutputCells("2024-05-19", FuelTrimW3.WARM_CELLS)
                 loadLog(chooser, FuelTrimW3.file(FuelTrimW3.REGRESSION_LOG))

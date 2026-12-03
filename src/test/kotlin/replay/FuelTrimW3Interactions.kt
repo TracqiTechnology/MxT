@@ -43,6 +43,7 @@ import java.text.DecimalFormat
  * A row counts only under the Funktionsrahmen's learning conditions, applied to
  * the channels the log has (line numbers of Funktionsrahmen_MED17.1.62 .txt):
  *  - warm engine: tmot > TMRAA, start value 65 °C (l.1123927, l.1124575-1124579);
+ *    a row before the log's first tmot sample is not known warm;
  *  - lambda setpoint in range: LAMGAMN 0.98 < λsoll < LAMGAMX 1.02
  *    (l.1124045, start values l.1124436-1124452), read from lamsbg_w;
  *  - re-enable delay after the setpoint leaves that range (l.1124058-1124069):
@@ -96,6 +97,8 @@ object FuelTrimW3 {
     val COLD_CELLS = listOf(
         // (750 rpm, 19.99 %): every sample nearest this cell is below 65 °C, so
         // nothing may change: 0.98581 -> "0.99". Unfiltered cold rows ask +21 %.
+        // Of the 647 rows sharing weight into the cell none has tmot > 65; nine of
+        // them (data rows 0..8, +22.9 %) come before the first tmot sample.
         Shown(0, 3, "0.99", "cold samples must not correct the cell"),
         // (750 rpm, 16.01 %): the 695 rows with tmot > 65: mean +10.21, median
         // +10.20, bilinear +10.22/+10.23 (sd 0.30). 1.03839 * 1.1022 = 1.1445.

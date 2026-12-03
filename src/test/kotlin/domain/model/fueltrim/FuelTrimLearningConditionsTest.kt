@@ -76,6 +76,44 @@ class FuelTrimLearningConditionsTest {
         assertEquals(4, result.removedBy("Warm engine"))
     }
 
+    // "tmot > TMRAA" (l.1123927) needs a known tmot. DS1 logs tmot more slowly than
+    // frm_w: in the 2023-05-19_21.08.33 log, data rows 0..8 (frm_w about 1.23,
+    // fra_w 0.99942, so +23 %) come before the first tmot sample, 51.8 °C at row 9.
+    @Test
+    fun `rows before a log's first coolant sample are not learned`() {
+        val result = analyze(
+            listOf(
+                Row(39.729, 20.0, 1.23), Row(39.739, 20.0, 1.23), Row(39.749, 20.0, 1.23),
+                Row(39.759, 40.0, 1.10, tmot = 90.0), Row(39.769, 40.0, 1.10), Row(39.779, 40.0, 1.10)
+            ),
+            loadBins = doubleArrayOf(20.0, 40.0)
+        )
+
+        assertEquals(0, result.diagnostics[0][0].sampleCount, "rows of unknown coolant temperature are not known warm")
+        assertEquals(0.0, result.corrections[0][0], 1e-9)
+        assertEquals(3, result.diagnostics[0][1].sampleCount)
+        assertEquals(10.0, result.corrections[0][1], 1e-6)
+        assertEquals(3, result.removedBy("Warm engine"))
+    }
+
+    @Test
+    fun `merged logs hold coolant per file and a file without the channel keeps its rows`() {
+        val result = analyze(
+            // This file never logs tmot: the warm-engine condition cannot be applied to it.
+            listOf(Row(0.0, 20.0, 1.10), Row(0.1, 20.0, 1.10), Row(0.2, 20.0, 1.10)),
+            // This one does: its two rows ahead of the first sample are not known warm,
+            // and the warm sample of an earlier file must not be carried into them.
+            listOf(Row(0.0, 40.0, 1.23), Row(0.1, 40.0, 1.23), Row(0.2, 40.0, 1.10, tmot = 90.0)),
+            listOf(Row(0.0, 40.0, 1.23), Row(0.1, 40.0, 1.10, tmot = 90.0), Row(0.2, 40.0, 1.10)),
+            loadBins = doubleArrayOf(20.0, 40.0)
+        )
+
+        assertEquals(3, result.diagnostics[0][0].sampleCount)
+        assertEquals(3, result.diagnostics[0][1].sampleCount)
+        assertEquals(10.0, result.corrections[0][1], 1e-6)
+        assertEquals(3, result.removedBy("Warm engine"))
+    }
+
     @Test
     fun `the summary names the warm engine among what was filtered`() {
         val result = analyze(

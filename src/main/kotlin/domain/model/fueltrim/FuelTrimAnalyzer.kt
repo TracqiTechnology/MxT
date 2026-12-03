@@ -147,7 +147,8 @@ object FuelTrimAnalyzer {
      * Sample filters (each applied ONLY when its own channel is in the log):
      * - closed loop (B_lr, else B_lrs) incl. a [LAMBDA_SETTLE_SECONDS] settle
      *   window after each rising edge (FR: TVLRA adaptation enable delay)
-     * - warm engine (tmot above [ADAPTATION_MIN_COOLANT_C])
+     * - warm engine (tmot above [ADAPTATION_MIN_COOLANT_C]; in a file that logs
+     *   tmot, rows before its first sample are not known warm)
      * - lambda request near stoichiometric (lamsbg_w), and the FR re-enable
      *   delay after it returns ([LAMBDA_REENABLE_DELAY])
      * - overrun fuel cut (B_sa) incl. a [SA_SETTLE_SECONDS] settle window
@@ -390,9 +391,17 @@ object FuelTrimAnalyzer {
         var filtered = 0
         var transientFiltered = 0
 
+        // Warm engine applies to each file that logs tmot (merged logs NaN-pad the others).
+        fun fileOf(row: Int): Double = fileIndex?.getOrNull(row)?.takeIf { it.isFinite() } ?: 0.0
+        val filesLoggingTmot: Set<Double> = (0 until sampleCount)
+            .filter { tmot?.getOrNull(it)?.isFinite() == true }
+            .mapTo(mutableSetOf()) { fileOf(it) }
+
         for (i in 0 until sampleCount) {
-            // Warm engine: unknown (before the file's first tmot sample) is not filtered
-            if (tmot?.getOrNull(i)?.takeIf { it.isFinite() }?.let { it <= ADAPTATION_MIN_COOLANT_C } == true) {
+            // A row before its file's first tmot sample is not known warm.
+            if (fileOf(i) in filesLoggingTmot &&
+                tmot?.getOrNull(i)?.let { it > ADAPTATION_MIN_COOLANT_C } != true
+            ) {
                 warmEngineStat.removed++
                 filtered++
                 continue

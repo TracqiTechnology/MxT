@@ -519,8 +519,11 @@ def fuel_trim_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
     filtered = 0
     transient_filtered = 0
 
+    # In a log with tmot, a row before the first sample is not known warm.
+    coolant_logged = channel_present(data, "coolant")
     for index, row in enumerate(rows):
-        if finite(row["coolant"]) and row["coolant"] <= ADAPTATION_MIN_COOLANT_C:
+        if coolant_logged and not (finite(row["coolant"])
+                                   and row["coolant"] > ADAPTATION_MIN_COOLANT_C):
             stats["warm_engine"]["samplesRemoved"] += 1
             filtered += 1
             continue

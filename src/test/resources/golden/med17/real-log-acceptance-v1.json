@@ -8,8 +8,8 @@
         "binsWithData": 4,
         "corrections": [
           [
-            10.250225288067,
-            10.286932934035,
+            10.219810965381,
+            10.209928864771,
             0.0,
             0.0,
             0.0,
@@ -24,8 +24,8 @@
             0.0
           ],
           [
-            10.24576181636,
-            10.287293126023,
+            10.212636295408,
+            10.203479831067,
             0.0,
             0.0,
             0.0,
@@ -236,25 +236,25 @@
           [
             {
               "additiveSuspect": false,
-              "correction": 10.250225288067,
-              "effectiveWeight": 190.885034350808,
-              "mean": 10.250225288067,
-              "outlierDownweighted": 9,
+              "correction": 10.219810965381,
+              "effectiveWeight": 190.428028,
+              "mean": 10.219810965381,
+              "outlierDownweighted": 0,
               "reason": null,
               "rejected": false,
-              "sampleCount": 723,
-              "stdDev": 1.031445867884
+              "sampleCount": 714,
+              "stdDev": 0.303562896895
             },
             {
               "additiveSuspect": false,
-              "correction": 10.286932934035,
-              "effectiveWeight": 389.440843777784,
-              "mean": 10.286932934035,
-              "outlierDownweighted": 9,
+              "correction": 10.209928864771,
+              "effectiveWeight": 387.081972,
+              "mean": 10.209928864771,
+              "outlierDownweighted": 0,
               "reason": null,
               "rejected": false,
-              "sampleCount": 723,
-              "stdDev": 1.586392176862
+              "sampleCount": 714,
+              "stdDev": 0.29982668687
             },
             {
               "additiveSuspect": false,
@@ -392,25 +392,25 @@
           [
             {
               "additiveSuspect": false,
-              "correction": 10.24576181636,
-              "effectiveWeight": 45.085477294605,
-              "mean": 10.24576181636,
-              "outlierDownweighted": 9,
+              "correction": 10.212636295408,
+              "effectiveWeight": 44.967972,
+              "mean": 10.212636295408,
+              "outlierDownweighted": 0,
               "reason": null,
               "rejected": false,
-              "sampleCount": 723,
-              "stdDev": 1.071860983129
+              "sampleCount": 714,
+              "stdDev": 0.300825759589
             },
             {
               "additiveSuspect": false,
-              "correction": 10.287293126023,
-              "effectiveWeight": 92.129141964197,
-              "mean": 10.287293126023,
-              "outlierDownweighted": 9,
+              "correction": 10.203479831067,
+              "effectiveWeight": 91.522028,
+              "mean": 10.203479831067,
+              "outlierDownweighted": 0,
               "reason": null,
               "rejected": false,
-              "sampleCount": 723,
-              "stdDev": 1.650721345588
+              "sampleCount": 714,
+              "stdDev": 0.297094793492
             },
             {
               "additiveSuspect": false,
@@ -2423,7 +2423,7 @@
             "channelPresent": true,
             "channelUsed": "tmot",
             "label": "Warm engine (tmot > 65.0 \u00b0C)",
-            "samplesRemoved": 11274
+            "samplesRemoved": 11283
           },
           {
             "channelPresent": false,
@@ -2545,7 +2545,7 @@
           6500.0,
           7000.0
         ],
-        "samplesFilteredOut": 11274,
+        "samplesFilteredOut": 11283,
         "totalSamplesProcessed": 12000,
         "transientFilteredOut": 3
       },
@@ -7578,8 +7578,8 @@
       "file": "2024-05-19_00.38.06_log.csv",
       "fuelTrim": {
         "activeMapSwitch": 1,
-        "binsRejected": 17,
-        "binsWithData": 36,
+        "binsRejected": 15,
+        "binsWithData": 34,
         "corrections": [
           [
             0.0,
@@ -7646,7 +7646,7 @@
             0.0
           ],
           [
-            -4.558055543768,
+            -4.560243409345,
             0.0,
             0.0,
             -3.2572025697,
@@ -7663,7 +7663,7 @@
           ],
           [
             0.0,
-            -5.925761933045,
+            -5.938045174506,
             -5.195604217651,
             -4.241683502467,
             0.0,
@@ -7809,25 +7809,25 @@
         "diagnostics": [
           [
             {
-              "additiveSuspect": true,
+              "additiveSuspect": false,
               "correction": 0.0,
-              "effectiveWeight": 0.439,
-              "mean": -100.0,
+              "effectiveWeight": 0.0,
+              "mean": 0.0,
               "outlierDownweighted": 0,
-              "reason": "insufficient effective samples",
+              "reason": "no samples",
               "rejected": true,
-              "sampleCount": 1,
+              "sampleCount": 0,
               "stdDev": 0.0
             },
             {
-              "additiveSuspect": true,
+              "additiveSuspect": false,
               "correction": 0.0,
-              "effectiveWeight": 0.561,
-              "mean": -100.0,
+              "effectiveWeight": 0.0,
+              "mean": 0.0,
               "outlierDownweighted": 0,
-              "reason": "insufficient effective samples",
+              "reason": "no samples",
               "rejected": true,
-              "sampleCount": 1,
+              "sampleCount": 0,
               "stdDev": 0.0
             },
             {
@@ -8434,25 +8434,25 @@
           [
             {
               "additiveSuspect": false,
-              "correction": -4.558055543768,
-              "effectiveWeight": 173.917194,
-              "mean": -4.558055543768,
+              "correction": -4.560243409345,
+              "effectiveWeight": 170.39949,
+              "mean": -4.560243409345,
               "outlierDownweighted": 0,
               "reason": null,
               "rejected": false,
-              "sampleCount": 656,
-              "stdDev": 1.057288311669
+              "sampleCount": 646,
+              "stdDev": 1.068028472017
             },
             {
               "additiveSuspect": false,
               "correction": 0.0,
-              "effectiveWeight": 943.749789377203,
-              "mean": -1.802166050459,
+              "effectiveWeight": 939.021458642615,
+              "mean": -1.786464553745,
               "outlierDownweighted": 295,
               "reason": "within threshold",
               "rejected": false,
-              "sampleCount": 1800,
-              "stdDev": 3.51533573624
+              "sampleCount": 1790,
+              "stdDev": 3.519416747936
             },
             {
               "additiveSuspect": false,
@@ -8591,24 +8591,24 @@
             {
               "additiveSuspect": false,
               "correction": 0.0,
-              "effectiveWeight": 51.510781,
-              "mean": -2.797923689544,
+              "effectiveWeight": 50.676485,
+              "mean": -2.770696062917,
               "outlierDownweighted": 0,
               "reason": "within threshold",
               "rejected": false,
-              "sampleCount": 481,
-              "stdDev": 1.262448799912
+              "sampleCount": 471,
+              "stdDev": 1.254684305446
             },
             {
               "additiveSuspect": false,
-              "correction": -5.925761933045,
-              "effectiveWeight": 151.281164454812,
-              "mean": -5.925761933045,
-              "outlierDownweighted": 33,
+              "correction": -5.938045174506,
+              "effectiveWeight": 150.236877082147,
+              "mean": -5.938045174506,
+              "outlierDownweighted": 32,
               "reason": null,
               "rejected": false,
-              "sampleCount": 823,
-              "stdDev": 3.436686493614
+              "sampleCount": 813,
+              "stdDev": 3.446419104218
             },
             {
               "additiveSuspect": false,
@@ -9997,7 +9997,7 @@
             "channelPresent": true,
             "channelUsed": "tmot",
             "label": "Warm engine (tmot > 65.0 \u00b0C)",
-            "samplesRemoved": 0
+            "samplesRemoved": 12
           },
           {
             "channelPresent": false,
@@ -10069,7 +10069,7 @@
             "channelPresent": true,
             "channelUsed": "nmot_w",
             "label": "RPM transient",
-            "samplesRemoved": 66
+            "samplesRemoved": 65
           },
           {
             "channelPresent": true,
@@ -10119,9 +10119,9 @@
           6500.0,
           7000.0
         ],
-        "samplesFilteredOut": 2497,
+        "samplesFilteredOut": 2509,
         "totalSamplesProcessed": 4858,
-        "transientFilteredOut": 66
+        "transientFilteredOut": 65
       },
       "ldrpid": {
         "diagnostics": [
