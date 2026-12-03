@@ -182,6 +182,7 @@ private fun OpenLoopLogsTab(
     var me7FileName by remember { mutableStateOf<String?>(null) }
     var logProblem by remember { mutableStateOf<String?>(null) }
     var afrFileName by remember { mutableStateOf<String?>(null) }
+    var afrProblem by remember { mutableStateOf<String?>(null) }
     var showFilterDialog by remember { mutableStateOf(false) }
     var logSubTab by remember { mutableStateOf(initialLogSubTab) }
     val logSubTabs = listOf("Fueling", "Airflow")
@@ -233,8 +234,17 @@ private fun OpenLoopLogsTab(
                 PrerequisiteRow(
                     label = "Zeitronix log",
                     detail = afrFileName ?: "Not loaded",
-                    met = afrFileName != null
+                    met = afrFileName != null && afrProblem == null
                 )
+
+                afrProblem?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("ol-afr-log-problem")
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -264,7 +274,8 @@ private fun OpenLoopLogsTab(
                     Button(modifier = Modifier.testTag("ol-load-afr-logs"), onClick = {
                         fileChooser.open("Load AFR Log", ::isCsv)?.let { selected ->
                             afrFileName = selected.name
-                            AfrLogParser.load(selected)
+                            afrProblem = null
+                            AfrLogParser.load(selected) { afrProblem = it }
                         }
                     }) {
                         Text("Load Zeitronix Logs")

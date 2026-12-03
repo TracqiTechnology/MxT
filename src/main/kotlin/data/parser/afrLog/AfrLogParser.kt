@@ -14,16 +14,27 @@ object AfrLogParser {
     private val _logs = MutableSharedFlow<Map<String, List<Double>>>(extraBufferCapacity = 1)
     val logs: SharedFlow<Map<String, List<Double>>> = _logs.asSharedFlow()
 
-    fun load(file: File) {
+    /**
+     * Parses [file] in the background. A file that yields no sample emits an empty map on [logs], so no
+     * earlier log stands in for it, and [onFailure] gets the reason to show.
+     */
+    fun load(file: File, onFailure: (String) -> Unit = {}) {
         scope.launch {
             try {
                 val logMap = parseFile(file)
                 _logs.emit(logMap)
+                if (logMap[AfrLogFileContract.TIMESTAMP].isNullOrEmpty()) onFailure(noDataReason(file))
             } catch (e: Exception) {
                 e.printStackTrace()
+                _logs.emit(emptyMap())
+                onFailure(noDataReason(file))
             }
         }
     }
+
+    private fun noDataReason(file: File) = "No usable AFR data in ${file.name}. A Zeitronix export needs the columns " +
+        "${AfrLogFileContract.TIMESTAMP}, ${AfrLogFileContract.RPM_HEADER}, ${AfrLogFileContract.TPS_HEADER}, " +
+        "${AfrLogFileContract.AFR_HEADER} and ${AfrLogFileContract.BOOST_HEADER}, and data rows that can be read."
 
     fun load(logs: Map<Me7LogFileContract.Header, List<Double>>) {
         scope.launch {

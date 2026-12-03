@@ -314,6 +314,35 @@ class ClosedOpenLoopW8ReplayTest {
     }
 
     @Test
+    fun `Open Loop says a file is no Zeitronix export instead of ticking it`() {
+        ClosedOpenLoopW8.onPlatform(EcuPlatform.MOTRONIC) {
+            // The ME7 log picked as the wideband log: it has none of the `Zt-2` columns (line 4 of zeitronix.csv).
+            val me7Log = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG)
+            val afrLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.AFR_LOG)
+            val reason = "No usable AFR data in ${me7Log.name}. A Zeitronix export needs the columns " +
+                "Time, Zt-2 RPM, Zt-2 TPS, Zt-2 AFR and Zt-2 Boost, and data rows that can be read."
+            motronic(File(ClosedOpenLoopW8.MOTRONIC_XDF), File(ClosedOpenLoopW8.MOTRONIC_BIN)) { s ->
+                val stock = s.bytes()
+                app(FakeFileChooser(openAnswers = listOf(me7Log, afrLog))) {
+                    openRail("Calibration")
+                    openTab("Open Loop")
+                    clickForFile("ol-load-afr-logs")
+                    waitFor(20_000) { exists("ol-afr-log-problem") }
+                    assertEquals(
+                        reason, if (exists("ol-afr-log-problem")) tagText("ol-afr-log-problem") else "(no reason on screen)",
+                        "an ME7 log as Zeitronix log"
+                    )
+                    onNodeWithTag("ol-tab-1").assertIsNotEnabled()
+
+                    clickForFile("ol-load-afr-logs")
+                    assertTrue(waitFor(20_000) { textExists(afrLog.name) && !exists("ol-afr-log-problem") }, "a usable export carries no refusal")
+                }
+                assertContentEquals(stock, s.bytes(), "nothing was written")
+            }
+        }
+    }
+
+    @Test
     fun `Motronic Closed Loop says which columns a log directory lacks and offers nothing to write`() {
         ClosedOpenLoopW8.onPlatform(EcuPlatform.MOTRONIC) {
             // A directory holding only the Zeitronix export, which has none of the ME7 columns.
