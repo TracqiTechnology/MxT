@@ -6,7 +6,8 @@ import java.awt.Frame
 import java.io.File
 
 /**
- * The file picker the tool screens (A2L→ECU, A2L→XDF, RAM sniffer, Logger) use.
+ * The file picker the tool screens (A2L→ECU, A2L→XDF, RAM sniffer, Logger, and the
+ * log-directory buttons on KFVPDKSD and WDKUGDN's Alpha-N tab) use.
  *
  * A screen asks for a file here and runs its OK handler on the result — nothing else
  * changes. The default [AwtFileChooser] is the native [FileDialog]; a Compose UI test
@@ -26,6 +27,12 @@ interface FileChooser {
 
     /** Shows a save dialog preset to [suggestedName]; returns the chosen file, or null on cancel. */
     fun save(title: String, suggestedName: String? = null): File?
+
+    /**
+     * Shows a dialog that picks a directory, starting in [initialDirectory]; returns it, or
+     * null when the user cancelled. A chooser without a directory mode uses [open].
+     */
+    fun openDirectory(title: String, initialDirectory: File? = null): File? = open(title)
 }
 
 /** The production chooser: the native AWT [FileDialog]. */
@@ -50,6 +57,17 @@ object AwtFileChooser : FileChooser {
         if (suggestedName != null) dialog.file = suggestedName
         dialog.isVisible = true
         return pick(dialog)
+    }
+
+    override fun openDirectory(title: String, initialDirectory: File?): File? {
+        val dialog = FileDialog(Frame(), title, FileDialog.LOAD)
+        System.setProperty("apple.awt.fileDialogForDirectories", "true")
+        if (initialDirectory != null) dialog.directory = initialDirectory.path
+        dialog.isVisible = true
+        System.setProperty("apple.awt.fileDialogForDirectories", "false")
+        val dir = dialog.directory ?: return null
+        val file = dialog.file ?: return File(dir)
+        return File(dir, file).takeIf { it.isDirectory } ?: File(dir)
     }
 
     private fun pick(dialog: FileDialog): File? =

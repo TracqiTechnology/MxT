@@ -12,12 +12,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import data.parser.bin.BinParser
 import data.parser.me7log.KfvpdksdLogParser
+import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import data.preferences.MapPreference
 import data.preferences.bin.BinFilePreferences
 import data.preferences.kfvpdksd.KfvpdksdPreferences
 import data.writer.BinWriter
+import data.writer.SharedAxisBatch
 import domain.math.RescaleAxis
 import domain.math.map.Map3d
 import domain.model.kfvpdksd.Kfvpdksd
@@ -28,13 +30,15 @@ import androidx.compose.ui.platform.testTag
 import ui.components.BinWriteStatus
 import ui.components.ChartSeries
 import ui.components.LineChart
+import ui.components.LocalFileChooser
 import ui.components.MapPickerDialog
 import ui.components.MapTable
+import ui.components.SharedAxisConfirmationText
 import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
+import ui.components.confirmResamplesListedMaps
+import ui.components.sharedAxisSiblingPairs
 import ui.theme.Primary
-import java.awt.FileDialog
-import java.awt.Frame
 import java.io.File
 
 private fun findMap(
@@ -56,6 +60,7 @@ fun KfvpdksdScreen() {
     val mapList by BinParser.mapList.collectAsState()
     val tableDefinitions by XdfParser.tableDefinitions.collectAsState()
     val scope = rememberCoroutineScope()
+    val fileChooser = LocalFileChooser.current
 
     var showMapPicker by remember { mutableStateOf(false) }
 
@@ -63,8 +68,13 @@ fun KfvpdksdScreen() {
     val kfvpdksdPair = remember(mapList) { findMap(mapList, KfvpdksdPreferences) }
     val inputKfvpdksd = kfvpdksdPair?.second
 
+    // Why the selected map cannot hold a KFVPDKSD; nothing is suggested for it then
+    val layoutProblem = remember(kfvpdksdPair) { kfvpdksdPair?.first?.let(Kfvpdksd::layoutProblem) }
+
     // Log-derived maximum pressure values
     var maxPressure by remember { mutableStateOf<Array<Double>?>(null) }
+    var logProblem by remember { mutableStateOf<String?>(null) }
+    var unsampledRows by remember { mutableStateOf<List<Int>>(emptyList()) }
     var logFilePath by remember { mutableStateOf("No Directory Selected") }
     var isLoading by remember { mutableStateOf(false) }
     var loadProgress by remember { mutableStateOf(0f) }
@@ -73,19 +83,36 @@ fun KfvpdksdScreen() {
     LaunchedEffect(Unit) {
         KfvpdksdLogParser.logs.collect { log ->
             if (inputKfvpdksd != null) {
+                unsampledRows = Kfvpdksd.rowsWithoutWotSamples(log, inputKfvpdksd.yAxis)
                 maxPressure = Kfvpdksd.parsePressure(log, inputKfvpdksd.yAxis)
             }
         }
     }
 
-    // Compute the KFVPDKSD output from max pressure data
-    val kfvpdksdResult = remember(maxPressure, inputKfvpdksd) {
+    // Why the loaded logs give no ratio axis to rescale to
+    val axisProblem = remember(maxPressure, kfvpdksdPair, layoutProblem) {
         val pressure = maxPressure
         val kfvpdksdMap = inputKfvpdksd
-        if (pressure != null && kfvpdksdMap != null) {
+        if (pressure != null && kfvpdksdMap != null && layoutProblem == null) {
+            Kfvpdksd.ratioAxisProblem(pressure, kfvpdksdMap.xAxis)
+        } else null
+    }
+
+    // Compute the KFVPDKSD output from max pressure data
+    val kfvpdksdResult = remember(maxPressure, unsampledRows, kfvpdksdPair, layoutProblem, axisProblem) {
+        val pressure = maxPressure
+        val pair = kfvpdksdPair
+        if (pressure != null && pair != null && layoutProblem == null && axisProblem == null) {
+            val (definition, kfvpdksdMap) = pair
             val maxVal = pressure.maxOrNull() ?: 0.0
             val rescaledPressureRatio = RescaleAxis.rescaleAxis(kfvpdksdMap.xAxis, (1000 + maxVal) / 1000.0)
-            Kfvpdksd.generate(pressure, kfvpdksdMap.yAxis, rescaledPressureRatio)
+            val suggestion = Kfvpdksd.generate(
+                pressure, kfvpdksdMap.yAxis, rescaledPressureRatio,
+                throttled = BinWriter.decodeRaw(definition.zAxis, Kfvpdksd.THROTTLED_COUNTS.toLong()),
+                open = BinWriter.decodeRaw(definition.zAxis, Kfvpdksd.OPEN_COUNTS.toLong())
+            )
+            // Nothing is invented for an rpm the logs never reached at full throttle
+            Kfvpdksd.keepCurrentRows(definition, kfvpdksdMap, rescaledPressureRatio, suggestion, unsampledRows)
         } else null
     }
 
@@ -150,22 +177,44 @@ fun KfvpdksdScreen() {
         )
     }
 
-    // Write confirmation dialog
+    // Write confirmation dialog. The rescaled ratio axis is shared with KFVPDKSE, which is rewritten with it.
     if (showWriteConfirmation) {
+        val tableDef = kfvpdksdPair?.first
+        val sharedAxisImpacts = remember(outputMap, tableDef, tableDefinitions) {
+            if (outputMap != null && tableDef != null) {
+                SharedAxisQuery.affectedTables(tableDefinitions, tableDef, outputMap, kfvpdksdPair.second)
+            } else emptyList()
+        }
+        // The batch Yes submits; the dialog's wording is derived from it.
+        val confirmBatch: (() -> List<Pair<TableDefinition, Map3d>>)? =
+            if (outputMap != null && tableDef != null) {
+                { SharedAxisBatch.build(tableDef to outputMap, sharedAxisSiblingPairs(sharedAxisImpacts)) }
+            } else null
+        val listedMapsResampled = remember(sharedAxisImpacts, outputMap, tableDef) {
+            confirmResamplesListedMaps(sharedAxisImpacts, confirmBatch)
+        }
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
             title = { Text("Write KFVPDKSD") },
-            text = { Text("Are you sure you want to write KFVPDKSD to the binary?") },
+            text = {
+                SharedAxisConfirmationText(
+                    baseText = "Are you sure you want to write KFVPDKSD to the binary?",
+                    impacts = sharedAxisImpacts,
+                    listedMapsResampled = listedMapsResampled
+                )
+            },
             confirmButton = {
-                TextButton(onClick = {
-                    showWriteConfirmation = false
-                    val tableDef = kfvpdksdPair?.first
-                    if (outputMap != null && tableDef != null) {
-                        writeStatus = binWriteStatusOf {
-                            BinWriter.write(BinFilePreferences.getStoredFile(), tableDef, outputMap)
+                TextButton(
+                    modifier = Modifier.testTag("write-confirm-yes"),
+                    onClick = {
+                        showWriteConfirmation = false
+                        if (confirmBatch != null) {
+                            writeStatus = binWriteStatusOf {
+                                BinWriter.writeBatch(BinFilePreferences.getStoredFile(), confirmBatch())
+                            }
                         }
                     }
-                }) { Text("Yes") }
+                ) { Text(if (sharedAxisImpacts.isEmpty()) "Yes" else "Write anyway") }
             },
             dismissButton = {
                 TextButton(onClick = { showWriteConfirmation = false }) { Text("No") }
@@ -223,25 +272,34 @@ fun KfvpdksdScreen() {
             isLoading = isLoading,
             loadProgress = loadProgress,
             logFilePath = logFilePath,
+            problem = layoutProblem ?: logProblem ?: axisProblem,
+            note = unsampledRows.takeIf { kfvpdksdResult != null && it.isNotEmpty() }?.let { rows ->
+                val rpm = inputKfvpdksd?.yAxis ?: return@let null
+                "rpm rows ${rows.joinToString { rpm[it].toInt().toString() }}: no WOT samples, left unchanged"
+            },
             canWrite = binLoaded && kfvpdksdConfigured && outputMap != null && kfvpdksdResult != null,
             writeStatus = writeStatus,
             onSelectMap = { showMapPicker = true },
             onLoadLogs = {
-                val dialog = FileDialog(Frame(), "Select Log Directory", FileDialog.LOAD)
-                System.setProperty("apple.awt.fileDialogForDirectories", "true")
                 val lastDir = KfvpdksdPreferences.lastDirectory
-                if (lastDir.isNotEmpty()) dialog.directory = lastDir
-                dialog.isVisible = true
-                System.setProperty("apple.awt.fileDialogForDirectories", "false")
-                val dir = dialog.directory
-                val file = dialog.file
-                if (dir != null && file != null) {
-                    val selectedDir = File(dir, file)
+                val selectedDir = fileChooser.openDirectory(
+                    "Select Log Directory", lastDir.takeIf { it.isNotEmpty() }?.let(::File)
+                )
+                if (selectedDir != null) {
                     logFilePath = selectedDir.path
                     KfvpdksdPreferences.lastDirectory = selectedDir.parentFile?.absolutePath ?: ""
                     isLoading = true
+                    logProblem = null
                     scope.launch(Dispatchers.IO) {
-                        KfvpdksdLogParser.loadDirectory(selectedDir) { value, max ->
+                        KfvpdksdLogParser.loadDirectory(
+                            selectedDir,
+                            onFailure = { reason ->
+                                // The suggestion from an earlier load is not this directory's.
+                                maxPressure = null
+                                logProblem = reason
+                                isLoading = false
+                            }
+                        ) { value, max ->
                             loadProgress = if (max > 0) value.toFloat() / max.toFloat() else 0f
                             if (value >= max - 1) isLoading = false
                         }
@@ -331,7 +389,7 @@ private fun KfvpdksdTableTab(
                 )
                 if (inputKfvpdksd != null) {
                     Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                        MapTable(map = inputKfvpdksd, editable = false)
+                        MapTable(map = inputKfvpdksd, editable = false, testTagPrefix = "kfvpdksd-current")
                     }
                 } else {
                     Text(
@@ -354,7 +412,7 @@ private fun KfvpdksdTableTab(
                 )
                 if (hasResult && outputMap != null) {
                     Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                        MapTable(map = outputMap, editable = false)
+                        MapTable(map = outputMap, editable = false, testTagPrefix = "kfvpdksd-suggested")
                     }
                 } else {
                     Text(
@@ -379,6 +437,8 @@ private fun KfvpdksdActionBar(
     isLoading: Boolean,
     loadProgress: Float,
     logFilePath: String,
+    problem: String?,
+    note: String?,
     canWrite: Boolean,
     writeStatus: BinWriteStatus,
     onSelectMap: () -> Unit,
@@ -422,7 +482,8 @@ private fun KfvpdksdActionBar(
 
                 Button(
                     onClick = onLoadLogs,
-                    enabled = !isLoading && kfvpdksdConfigured
+                    enabled = !isLoading && kfvpdksdConfigured,
+                    modifier = Modifier.testTag("kfvpdksd-load-logs")
                 ) {
                     Text("Load Logs")
                 }
@@ -469,6 +530,24 @@ private fun KfvpdksdActionBar(
                     text = logFilePath,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+
+            if (problem != null) {
+                Text(
+                    text = problem,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+
+            if (note != null) {
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(top = 8.dp)
                 )
             }

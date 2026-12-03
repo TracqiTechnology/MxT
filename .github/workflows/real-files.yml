@@ -114,6 +114,37 @@ jobs:
             build/reports/tests/replayTest/
             build/test-results/replayTest/
 
+  throttle:
+    name: WDKUGDN, KFVPDKSD and MLHFM sessions (${{ github.event_name == 'push' && 'full' || inputs.scope || 'quick' }})
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
+      - uses: ./.github/actions/private-test-data
+        with:
+          ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
+      - name: Drive the WDKUGDN and KFVPDKSD screens, write and reopen
+        env:
+          MXT_REPLAY_STRICT: "true"
+        run: xvfb-run -a ./gradlew replayTest --tests replay.ThrottleW10ReplayTest "-PsweepScope=$SWEEP_SCOPE" "-PmxtInternalFixtures=$MXT_PRIVATE_TEST_DATA_ROOT" -PrequirePrivateTestData=true
+      - name: Summarize
+        if: always()
+        run: python3 tools/real-files/summarize.py build/test-results/replayTest | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: throttle-sessions-${{ github.run_attempt }}
+          path: |
+            build/reports/tests/replayTest/
+            build/test-results/replayTest/
+
   tools:
     name: Logger, RAM sniffer, A2L to ECU and A2L to XDF on real files (${{ github.event_name == 'push' && 'full' || inputs.scope || 'quick' }})
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository

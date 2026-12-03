@@ -714,6 +714,10 @@ object BinWriter {
         return minOf(atMin, atMax)..maxOf(atMin, atMax)
     }
 
+    /** The engineering value [axis]'s equation gives for the stored integer [raw]. */
+    fun decodeRaw(axis: AxisDefinition, raw: Long): Double =
+        evaluateForwardEquation(axis.equation.trim().replace(axis.varId, "X").ifBlank { "X" }, raw.toDouble())
+
     // ─────────────────────────────────────────────────────────────────────
     // Low-level write: invert equation, encode, and write bytes
     // ─────────────────────────────────────────────────────────────────────
