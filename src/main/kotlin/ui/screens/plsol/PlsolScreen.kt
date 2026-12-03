@@ -5,6 +5,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import data.contract.Me7LogFileContract
 import data.contract.Med17LogFileContract
@@ -94,7 +95,7 @@ fun PlsolScreen(initialTab: Int = 0) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(onClick = {
+                Button(modifier = Modifier.testTag("plsol-load-logs"), onClick = {
                     val dialog = FileDialog(Frame(), "Select Log Directory", FileDialog.LOAD)
                     System.setProperty("apple.awt.fileDialogForDirectories", "true")
                     val lastDir = PlsolPreferences.lastDirectory

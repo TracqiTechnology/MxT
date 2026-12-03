@@ -14,6 +14,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -31,6 +34,10 @@ data class ChartSeries(
     val showPoints: Boolean = false,
     val strokeWidth: Float = 2f
 )
+
+/** The series a [LineChart] draws, published as semantics so the plotted points can be read. */
+val ChartSeriesKey = SemanticsPropertyKey<List<ChartSeries>>("ChartSeries")
+private var SemanticsPropertyReceiver.chartSeries by ChartSeriesKey
 
 @Composable
 fun LineChart(
@@ -73,7 +80,7 @@ fun LineChart(
     val topMarginPx = with(density) { 8.dp.toPx() }
     val textMeasurer = rememberTextMeasurer()
 
-    Column(modifier = modifier) {
+    Column(modifier = modifier.semantics { chartSeries = series }) {
         if (title.isNotEmpty()) {
             Text(
                 text = title,

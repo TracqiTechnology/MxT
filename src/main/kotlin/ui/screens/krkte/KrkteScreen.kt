@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import data.model.EcuPlatform
+import data.parser.bin.BinParser
 import data.preferences.bin.BinFilePreferences
 import data.preferences.krkte.KrktePreferences
 import data.preferences.krkte.KrktePfiPreferences
@@ -125,6 +126,12 @@ fun KrkteScreen() {
 
     val canWrite = binLoaded && krkteMapConfigured
 
+    // What the BIN holds now: re-read whenever the app publishes a new parse (load, write).
+    val parsedMaps by BinParser.mapList.collectAsState()
+    val binValue = remember(parsedMaps, mapVersion) {
+        krktePreference.getSelectedMap()?.second?.zAxis?.firstOrNull()?.firstOrNull()
+    }
+
     var showWriteConfirmation by remember { mutableStateOf(false) }
     var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
 
@@ -216,6 +223,7 @@ fun KrkteScreen() {
             krkteMapConfigured = krkteMapConfigured,
             krkteMapName = krkteMapName,
             canWrite = canWrite,
+            binValue = binValue,
             writeStatus = writeStatus,
             onWriteClick = { showWriteConfirmation = true },
             label = label
@@ -280,7 +288,8 @@ private fun KrkteResultCard(krkteResult: Double, label: String = "KRKTE", modifi
                 Text(
                     text = decimalFormat.format(krkteResult),
                     style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.primary
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("krkte-result")
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
@@ -423,7 +432,8 @@ private fun EngineParametersSection(
                 label = "Cylinder Displacement",
                 value = decimalFormat.format(cylinderDisplacement),
                 unit = "dm\u00B3",
-                description = "Displacement / Cylinders"
+                description = "Displacement / Cylinders",
+                valueTag = "krkte-cylinder-displacement"
             )
         }
     }
@@ -673,6 +683,7 @@ private fun WriteToBinarySection(
     krkteMapConfigured: Boolean,
     krkteMapName: String?,
     canWrite: Boolean,
+    binValue: Double?,
     writeStatus: BinWriteStatus,
     onWriteClick: () -> Unit,
     label: String = "KRKTE"
@@ -700,6 +711,14 @@ private fun WriteToBinarySection(
                 detail = if (krkteMapConfigured) krkteMapName!! else "Not configured",
                 met = krkteMapConfigured
             )
+
+            if (binValue != null) {
+                Text(
+                    text = "In BIN: %.6f ms/%%".format(binValue),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 4.dp).testTag("krkte-bin-value")
+                )
+            }
 
             Spacer(modifier = Modifier.height(12.dp))
 
@@ -769,7 +788,7 @@ private fun PrerequisiteRow(label: String, detail: String, met: Boolean) {
 }
 
 @Composable
-private fun DerivedRow(label: String, value: String, unit: String, description: String? = null) {
+private fun DerivedRow(label: String, value: String, unit: String, description: String? = null, valueTag: String? = null) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -789,7 +808,7 @@ private fun DerivedRow(label: String, value: String, unit: String, description: 
                 text = value,
                 style = MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.End,
-                modifier = Modifier.width(120.dp)
+                modifier = Modifier.width(120.dp).then(if (valueTag != null) Modifier.testTag(valueTag) else Modifier)
             )
             if (unit.isNotEmpty()) {
                 Text(
