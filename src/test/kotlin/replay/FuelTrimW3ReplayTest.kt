@@ -29,6 +29,7 @@ import kotlin.math.abs
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * Workflow 3, Fuel Trim (MED17), as a tuner runs it on the 404E: load DS1 logs,
@@ -70,7 +71,8 @@ class FuelTrimW3ReplayTest {
 
             val chooser = FuelTrimLogChooser()
             val generation = mutableStateOf(0)
-            runComposeUiTest {
+            // Several whole-BIN re-reads and three reopens: more than the default minute on CI.
+            runComposeUiTest(testTimeout = 10.minutes) {
                 setContent {
                     CompositionLocalProvider(LocalFileChooser provides chooser) {
                         key(generation.value) { FuelTrimScreen() }
@@ -93,7 +95,8 @@ class FuelTrimW3ReplayTest {
                 onNodeWithTag("fuel-trim-bulk-apply").performClick()
                 awaitBulkDone()
                 val first = open.bytes()
-                // Is the app still behind the disk? Taken before anything else waits.
+                assertRawCells("first apply", first) { it.afterApply }
+                // Is the app still behind the disk? Taken before anything waits.
                 val behind = behindDisk(open, tables.last(), first)
                 // ── 3. Apply again at once, while that re-read is still running ──
                 onNodeWithTag("fuel-trim-bulk-apply").performClick()
@@ -102,7 +105,6 @@ class FuelTrimW3ReplayTest {
                 awaitBulkDone()
                 val second = open.bytes()
 
-                assertRawCells("first apply", first) { it.afterApply }
                 assertOnlyRkwData("first apply", stock, first, tables)
                 assertRawCells("second apply", second) { it.afterSecondApply }
                 assertOnlyRkwData("second apply", stock, second, tables)
