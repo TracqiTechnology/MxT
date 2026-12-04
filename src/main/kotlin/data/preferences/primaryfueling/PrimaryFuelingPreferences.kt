@@ -9,8 +9,9 @@ object PrimaryFuelingPreferences {
         get() = prefs.get("air_density_preference", "1.2929").toDouble()
         set(value) = prefs.put("air_density_preference", value.toString())
 
+    /** Total engine displacement in dm3; the KRKATE screen divides it by [numCylinders]. */
     var displacement: Double
-        get() = prefs.get("displacement_preference", "0.4496").toDouble()
+        get() = prefs.get("displacement_preference", "2.6976").toDouble()
         set(value) = prefs.put("displacement_preference", value.toString())
 
     var numCylinders: Int

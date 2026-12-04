@@ -5,6 +5,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import data.contract.Me7LogFileContract
 import data.contract.Med17LogFileContract
@@ -23,12 +24,12 @@ import kotlinx.coroutines.withContext
 import ui.components.ChartSeries
 import ui.components.ColumnParameterField
 import ui.components.LineChart
+import ui.components.LocalFileChooser
 import ui.theme.ChartGreen
 import ui.theme.ChartRed
 import ui.theme.Primary
-import java.awt.FileDialog
-import java.awt.Frame
 import java.io.File
+import java.util.Locale
 
 @Composable
 fun PlsolScreen(initialTab: Int = 0) {
@@ -53,6 +54,7 @@ fun PlsolScreen(initialTab: Int = 0) {
     var parseDiagnostics by remember { mutableStateOf<Med17LogParser.ParseDiagnostics?>(null) }
 
     val scope = rememberCoroutineScope()
+    val fileChooser = LocalFileChooser.current
 
     // Calculate all chart data
     val chartData by remember(barometricPressure, intakeAirTemp, kfurl, displacement, maxRpm) {
@@ -94,19 +96,13 @@ fun PlsolScreen(initialTab: Int = 0) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(onClick = {
-                    val dialog = FileDialog(Frame(), "Select Log Directory", FileDialog.LOAD)
-                    System.setProperty("apple.awt.fileDialogForDirectories", "true")
-                    val lastDir = PlsolPreferences.lastDirectory
-                    if (lastDir.isNotEmpty()) dialog.directory = lastDir
-                    dialog.isVisible = true
-                    System.setProperty("apple.awt.fileDialogForDirectories", "false")
-
-                    val dir = dialog.directory
-                    val file = dialog.file
-                    if (dir != null && file != null) {
-                        val selectedDir = File(dir, file)
-                        PlsolPreferences.lastDirectory = selectedDir.parent ?: dir
+                Button(modifier = Modifier.testTag("plsol-load-logs"), onClick = {
+                    val selectedDir = fileChooser.openDirectory(
+                        "Select Log Directory",
+                        PlsolPreferences.lastDirectory.takeIf { it.isNotEmpty() }?.let(::File)
+                    )
+                    if (selectedDir != null) {
+                        PlsolPreferences.lastDirectory = selectedDir.parent ?: selectedDir.path
                         logDirName = selectedDir.path
                         showProgress = true
                         progressValue = 0
@@ -184,27 +180,33 @@ fun PlsolScreen(initialTab: Int = 0) {
                                     loggedPointsMbar = wotPointsMbar
                                     showProgress = false
 
-                                    // Auto-fill baro from mean of logged values
+                                    // Auto-fill baro from mean of logged values. Like a typed value, each
+                                    // auto-filled one is saved, so it is still there on return. They are
+                                    // written with a decimal point, which is what the fields read.
                                     if (wotBaros.isNotEmpty()) {
                                         val meanBaro = wotBaros.average()
-                                        barometricPressure = "%.1f".format(meanBaro)
+                                        barometricPressure = "%.1f".format(Locale.ROOT, meanBaro)
+                                        PlsolPreferences.barometricPressure = barometricPressure.toDouble()
                                     }
 
                                     // Auto-fill intake temp from log data
                                     if (wotIntakeTemps.isNotEmpty()) {
                                         val meanTemp = wotIntakeTemps.average()
-                                        intakeAirTemp = "%.1f".format(meanTemp)
+                                        intakeAirTemp = "%.1f".format(Locale.ROOT, meanTemp)
+                                        PlsolPreferences.intakeAirTemperature = intakeAirTemp.toDouble()
                                     }
 
                                     // Auto-fill kfurl from log data
-                                    if (isMed17 && wotFupsrls.isNotEmpty()) {
-                                        val meanFupsrls = wotFupsrls.average()
-                                        kfurl = "%.4f".format(meanFupsrls)
+                                    val logKfurl = if (isMed17 && wotFupsrls.isNotEmpty()) {
+                                        wotFupsrls.average()
                                     } else if (!isMed17 && wotLoads.isNotEmpty()) {
-                                        val solvedKfurl = KfurlSolver.solveFromActuals(
-                                            wotLoads, wotPressures, wotBaros
-                                        )
-                                        kfurl = "%.4f".format(solvedKfurl)
+                                        KfurlSolver.solveFromActuals(wotLoads, wotPressures, wotBaros)
+                                    } else {
+                                        null
+                                    }
+                                    if (logKfurl != null) {
+                                        kfurl = "%.4f".format(Locale.ROOT, logKfurl)
+                                        PlsolPreferences.kfurl = kfurl.toDouble()
                                     }
                                 }
                             }

@@ -71,7 +71,7 @@
     },
     "primaryFueling": {
         "airDensity": 1.2929,
-        "displacement": 0.4496,
+        "displacement": 2.7,
         "numCylinders": 6,
         "stoichiometricAfr": 14.7,
         "gasolineGramsPerCcm": 0.7,

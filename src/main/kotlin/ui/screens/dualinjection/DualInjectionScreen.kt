@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import data.contract.Med17LogFileContract
+import data.parser.bin.BinParser
 import data.parser.med17log.Med17LogParser
 import data.preferences.bin.BinFilePreferences
 import data.preferences.dualinjection.DualInjectionPreferences
@@ -105,7 +106,9 @@ private fun PortInjectorTab() {
 
     var pfiMapVersion by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) { KrktePfiPreferences.mapChanged.collect { pfiMapVersion++ } }
-    val pfiMap = remember(pfiMapVersion) { KrktePfiPreferences.getSelectedMap() }
+    // Keyed on the parsed maps too: after a write the app re-reads the BIN, and the next scaling starts from that.
+    val parsedMaps by BinParser.mapList.collectAsState()
+    val pfiMap = remember(parsedMaps, pfiMapVersion) { KrktePfiPreferences.getSelectedMap() }
     val pfiMapConfigured = pfiMap != null
     val currentKrktePfi = pfiMap?.second?.zAxis?.firstOrNull()?.firstOrNull()
     val canWrite = binLoaded && pfiMapConfigured && scalingResult != null && currentKrktePfi != null
@@ -283,6 +286,13 @@ private fun PortInjectorTab() {
                 WritePfiPrerequisiteRow("BIN file", if (binLoaded) binFile.name else "Not loaded", binLoaded)
                 WritePfiPrerequisiteRow("KRKTE_PFI map", if (pfiMapConfigured) pfiMap!!.first.tableName else "Not configured", pfiMapConfigured)
                 WritePfiPrerequisiteRow("Scale factor", if (scalingResult != null) "%.6f".format(scalingResult!!.scaleFactor) else "Not calculated", scalingResult != null)
+                if (currentKrktePfi != null) {
+                    Text(
+                        "KRKTE_PFI in BIN: %.6f ms/%%".format(currentKrktePfi),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 4.dp).testTag("dual-injection-pfi-current")
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -378,7 +388,9 @@ private fun DirectInjectorTab() {
 
     var gdiMapVersion by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) { KrkteGdiPreferences.mapChanged.collect { gdiMapVersion++ } }
-    val gdiMap = remember(gdiMapVersion) { KrkteGdiPreferences.getSelectedMap() }
+    // Keyed on the parsed maps too: after a write the app re-reads the BIN, and the next scaling starts from that.
+    val parsedMaps by BinParser.mapList.collectAsState()
+    val gdiMap = remember(parsedMaps, gdiMapVersion) { KrkteGdiPreferences.getSelectedMap() }
     val gdiMapConfigured = gdiMap != null
     val currentKrkteGdi = gdiMap?.second?.zAxis?.firstOrNull()?.firstOrNull()
     val canWrite = binLoaded && gdiMapConfigured && scalingResult != null && currentKrkteGdi != null
@@ -562,6 +574,13 @@ private fun DirectInjectorTab() {
                 WritePfiPrerequisiteRow("BIN file", if (binLoaded) binFile.name else "Not loaded", binLoaded)
                 WritePfiPrerequisiteRow("KRKTE_GDI map", if (gdiMapConfigured) gdiMap!!.first.tableName else "Not configured", gdiMapConfigured)
                 WritePfiPrerequisiteRow("Scale factor", if (scalingResult != null) "%.6f".format(scalingResult!!.scaleFactor) else "Not calculated", scalingResult != null)
+                if (currentKrkteGdi != null) {
+                    Text(
+                        "KRKTE_GDI in BIN: %.6f ms/%%".format(currentKrkteGdi),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 4.dp).testTag("dual-injection-gdi-current")
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
