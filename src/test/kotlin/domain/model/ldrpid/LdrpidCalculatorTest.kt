@@ -208,6 +208,32 @@ class LdrpidCalculatorTest {
         }
     }
 
+    // The ECU looks KFLDIMX up at the breakpoints stored in the BIN. On the 551M the axis word is
+    // 0.039063 hPa per count (8D0907551M-20190711.xdf, 0x12B26) and a write drops the fraction: the
+    // third breakpoint of 125.0016..500.0064 in 7 steps is 232.1458 hPa = 5942.8 counts, stored as
+    // 5942 = 232.112346 hPa. The line from 137.8952 hPa (2 psi) at 0 % to 2068.428 hPa (30 psi) at
+    // 95 % needs 95 * (232.112346 - 137.8952) / 1930.5328 = 4.636352 % there. The kept row, read
+    // between the BIN's words 5120 (200.00256 hPa, 15 %) and 7040 (275.00352 hPa, 30 %), is 15 + 15 * 822/1920 = 21.421875 %.
+    @Test
+    fun `KFLDIMX values belong to the load breakpoints as the BIN stores them`() {
+        val tv = arrayOf(0.0, 95.0)
+        val rpm = arrayOf(3500.0, 4000.0)
+        val kfldrl = Map3d(tv, rpm, Array(2) { arrayOf(0.0, 95.0) })
+        val stockX = arrayOf(3200, 3840, 4480, 5120, 7040, 8960, 10880, 12800).map { it * 0.039063 }.toTypedArray()
+        val stockRow = arrayOf(0.0, 5.0, 10.0, 15.0, 30.0, 45.0, 60.0, 75.0)
+        val kfldimx = Map3d(stockX, rpm, Array(2) { stockRow.copyOf() })
+        val curves = arrayOf(arrayOf(2.0, 30.0), arrayOf(0.0, 0.0))
+
+        val result = LdrpidCalculator.calculateKfldimx(
+            curves, curves, kfldrl, kfldimx, tv, rpm,
+            storedLoad = { kotlin.math.floor(it / 0.039063 + 1e-6) * 0.039063 }
+        )
+
+        assertEquals(5942 * 0.039063, result.xAxis[2], 1e-9, "third load breakpoint")
+        assertEquals(4.636352, result.zAxis[0][2], 1e-5, "computed row")
+        assertEquals(21.421875, result.zAxis[1][2], 1e-5, "row kept from the BIN")
+    }
+
     // A KFLDRL row linearizes pvd = f(ldtvm) (FR LDRPID, APP 1.), which is only defined while boost
     // rises with duty. Closed-loop pulls often do not: Balazs's 404E logs read 1670 hPa at 80 % and
     // 1657 hPa at 95 % at 6000 rpm, and 1892 hPa at 45 % against 1591 hPa at 95 % at 5500 rpm.

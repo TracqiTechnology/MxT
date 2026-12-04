@@ -33,10 +33,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ui.components.BinWriteStatus
+import ui.components.BoundedWriteStatusLine
 import ui.components.LocalFileChooser
 import ui.components.MapAxis
 import ui.components.MapTable
-import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
 import java.io.File
 
@@ -53,6 +53,10 @@ private fun findMap(
         }
     } else null
 }
+
+/** The load breakpoint KFLDIMX's x axis reads back once [value] is written to this definition. */
+private fun storedLoad(kfldimx: TableDefinition, value: Double): Double =
+    kfldimx.xAxis?.let { BinWriter.storedValue(it, value) } ?: value
 
 private fun matchesBinaryShape(tableDefinition: TableDefinition, map: Map3d?): Boolean {
     if (map == null) return false
@@ -112,7 +116,8 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
             edited = editedNonLinear,
             counts = nonLinearSampleCounts ?: return,
             kfldrlMap = kfldrlDef.second,
-            kfldimxMap = kfldimxDef.second
+            kfldimxMap = kfldimxDef.second,
+            storedLoad = { storedLoad(kfldimxDef.first, it) }
         )
         nonLinearMap = result.nonLinearOutput
         linearMap = result.linearOutput
@@ -151,10 +156,12 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
                         Med17LogParser.LogType.LDRPID, preloadedLogDir
                     ) { _, _ -> }
                     val values = Med17LogAdapter.toMe7LdrpidFormat(med17Values)
+                    val kfldimxPreloaded = kfldimxPair!!
                     val result = LdrpidCalculator.calculateWithCounts(
                         values,
                         kfldrlPair!!.second,
-                        kfldimxPair!!.second
+                        kfldimxPreloaded.second,
+                        storedLoad = { storedLoad(kfldimxPreloaded.first, it) }
                     )
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                         nonLinearMap = result.nonLinearOutput
@@ -199,6 +206,14 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
     // With every row kept from the BIN there is no calibration to write, and the button says so.
     val nothingToWrite = rowOutcomes.isNotEmpty() && rowOutcomes.all { it.isKept }
 
+    // The refusal is about the tables on screen; it goes with them.
+    LaunchedEffect(nothingToWrite) {
+        if (!nothingToWrite) {
+            val refusal = BinWriteStatus.Error(NOTHING_TO_WRITE)
+            if (writeKfldrlStatus == refusal) writeKfldrlStatus = BinWriteStatus.Idle
+            if (writeKfldimxStatus == refusal) writeKfldimxStatus = BinWriteStatus.Idle
+        }
+    }
     LaunchedEffect(writeKfldrlStatus) {
         if (writeKfldrlStatus == BinWriteStatus.Success) { delay(3000); writeKfldrlStatus = BinWriteStatus.Idle }
     }
@@ -330,7 +345,8 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
                                 val result = LdrpidCalculator.calculateWithCounts(
                                     values,
                                     kfldrlDef.second,
-                                    kfldimxDef.second
+                                    kfldimxDef.second,
+                                    storedLoad = { storedLoad(kfldimxDef.first, it) }
                                 )
                                 withContext(Dispatchers.Main) {
                                     nonLinearMap = result.nonLinearOutput
@@ -894,31 +910,21 @@ private fun LdrpidWriteSection(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Button(
-                    onClick = onWriteKfldrl,
-                    enabled = canWriteKfldrl,
-                    modifier = Modifier.testTag("ldrpid-write-kfldrl")
-                ) { Text("Write KFLDRL") }
-                WriteStatusLine(
-                    status = writeKfldrlStatus,
-                    modifier = Modifier.testTag("ldrpid-kfldrl-write-status"),
-                    successText = "Written"
-                )
-                Button(
-                    onClick = onWriteKfldimx,
-                    enabled = canWriteKfldimx,
-                    modifier = Modifier.testTag("ldrpid-write-kfldimx")
-                ) { Text("Write KFLDIMX") }
-                WriteStatusLine(
-                    status = writeKfldimxStatus,
-                    modifier = Modifier.testTag("ldrpid-kfldimx-write-status"),
-                    successText = "Written"
-                )
-            }
+            // One row each: a refusal is a sentence or more and needs the width beside its button.
+            WriteMapRow(
+                title = "Write KFLDRL",
+                tag = "kfldrl",
+                enabled = canWriteKfldrl,
+                status = writeKfldrlStatus,
+                onWrite = onWriteKfldrl
+            )
+            WriteMapRow(
+                title = "Write KFLDIMX",
+                tag = "kfldimx",
+                enabled = canWriteKfldimx,
+                status = writeKfldimxStatus,
+                onWrite = onWriteKfldimx
+            )
 
             if (!canWriteKfldrl || !canWriteKfldimx) {
                 val message = when {
@@ -936,6 +942,25 @@ private fun LdrpidWriteSection(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun WriteMapRow(title: String, tag: String, enabled: Boolean, status: BinWriteStatus, onWrite: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Button(
+            onClick = onWrite,
+            enabled = enabled,
+            modifier = Modifier.testTag("ldrpid-write-$tag")
+        ) { Text(title) }
+        BoundedWriteStatusLine(
+            status = status,
+            modifier = Modifier.testTag("ldrpid-$tag-write-status"),
+            successText = "Written"
+        )
     }
 }
 

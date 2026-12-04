@@ -386,7 +386,8 @@ object LdrpidCalculator {
         nonLinear: Map3d,
         counts: Array<IntArray>,
         kfldrlMap: Map3d,
-        kfldimxMap: Map3d
+        kfldimxMap: Map3d,
+        storedLoad: (Double) -> Double
     ): LdrpidResult {
         val measuredRows = counts.indices.filter { counts[it].sum() > 0 }
         val rising = measuredRows.filter { isLinearizable(nonLinear.zAxis[it], counts[it]) }.toSet()
@@ -416,7 +417,9 @@ object LdrpidCalculator {
         }
         val linear = calculateLinearTable(curves, kfldrlMap, nonLinear.xAxis, nonLinear.yAxis)
         val kfldrl = calculateKfldrl(curves, linear.zAxis, kfldrlMap, nonLinear.xAxis, nonLinear.yAxis)
-        val kfldimx = calculateKfldimx(curves, linear.zAxis, kfldrlMap, kfldimxMap, nonLinear.xAxis, nonLinear.yAxis)
+        val kfldimx = calculateKfldimx(
+            curves, linear.zAxis, kfldrlMap, kfldimxMap, nonLinear.xAxis, nonLinear.yAxis, storedLoad
+        )
 
         val sourceCounts = Array(counts.size) { row ->
             if (outcomes[row].isKept) IntArray(counts[row].size) else counts[row]
@@ -446,7 +449,8 @@ object LdrpidCalculator {
         edited: Map3d,
         counts: Array<IntArray>,
         kfldrlMap: Map3d,
-        kfldimxMap: Map3d
+        kfldimxMap: Map3d,
+        storedLoad: (Double) -> Double = { it }
     ): LdrpidResult {
         val z = Array(edited.zAxis.size) { edited.zAxis[it].copyOf() }
         for (row in z.indices) {
@@ -463,7 +467,7 @@ object LdrpidCalculator {
                 }
             }
         }
-        return deriveTables(Map3d(edited.xAxis, edited.yAxis, z), counts, kfldrlMap, kfldimxMap)
+        return deriveTables(Map3d(edited.xAxis, edited.yAxis, z), counts, kfldrlMap, kfldimxMap, storedLoad)
     }
 
     /**
@@ -549,7 +553,8 @@ object LdrpidCalculator {
         kfldimxMap: Map3d,
         dutyAxis: Array<Double> =
             if (kfldrlMap.xAxis.size >= 2) kfldrlMap.xAxis else deriveDutyAxis(kfldrlMap.xAxis),
-        rpmAxis: Array<Double> = kfldimxMap.yAxis
+        rpmAxis: Array<Double> = kfldimxMap.yAxis,
+        storedLoad: (Double) -> Double = { it }
     ): Map3d {
         if (linearTable.isEmpty() || linearTable[0].isEmpty() || nonLinearTable.isEmpty()) {
             return Map3d(kfldimxMap.xAxis, kfldimxMap.yAxis, emptyArray())
@@ -589,6 +594,11 @@ object LdrpidCalculator {
             for (i in kfldimxXAxis.indices) {
                 kfldimxXAxis[i] = min + interval * i
             }
+        }
+
+        // The ECU looks the map up at the breakpoints stored in the BIN, so the rows belong to those.
+        for (i in kfldimxXAxis.indices) {
+            kfldimxXAxis[i] = storedLoad(kfldimxXAxis[i])
         }
 
         val kfldimx = Array(nonLinearTable.size) { i ->
@@ -699,14 +709,16 @@ object LdrpidCalculator {
 
     /**
      * Calculate all LDRPID tables with per-cell sample counts for confidence display.
+     * [storedLoad] gives the load breakpoint KFLDIMX's x axis reads back after storing a value.
      */
     fun calculateWithCounts(
         values: Map<Me7LogFileContract.Header, List<Double>>,
         kfldrlMap: Map3d,
-        kfldimxMap: Map3d
+        kfldimxMap: Map3d,
+        storedLoad: (Double) -> Double = { it }
     ): LdrpidResult {
         val (measuredNonLinear, nonLinearCounts) = calculateNonLinearTableWithCounts(values, kfldrlMap)
-        val result = deriveTables(measuredNonLinear, nonLinearCounts, kfldrlMap, kfldimxMap)
+        val result = deriveTables(measuredNonLinear, nonLinearCounts, kfldrlMap, kfldimxMap, storedLoad)
         return result.copy(
             logDiagnostics = analyzeLogDiagnostics(values, result.nonLinearOutput.yAxis, nonLinearCounts)
         )
