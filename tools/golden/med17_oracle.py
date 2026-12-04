@@ -71,6 +71,7 @@ SIGNALS = {
     "wgdc": "tvldste_w",
     "wgdc_alt": "ldtvm_w",
     "boost_actual": "psrg_w",
+    "boost_pre_throttle": "pvdg1_w",
     "boost_requested": "pvds_w",
 }
 
@@ -821,20 +822,21 @@ def monotone_cubic(xs: list[float], ys: list[float], value: float) -> float:
 
 
 def ldrpid_rows(data: dict[str, list[float]]) -> list[dict[str, float]]:
-    required = ["time", "rpm", "throttle", "baro", "boost_actual"]
+    # FR MED17 LDRPID 5.3.0, APP 1.: pvd_w = f(ldtvm), pvd_w being the pressure
+    # before the throttle (pvdg1_w) and ldtvm_w the controller duty. psrg_w and
+    # tvldste_w only stand in for a log that does not have those columns.
+    boost = "boost_pre_throttle" if data.get("boost_pre_throttle") else "boost_actual"
+    duty = "wgdc_alt" if data.get("wgdc_alt") else "wgdc"
+    required = ["time", "rpm", "throttle", "baro", boost, duty]
     size = min(len(data.get(key, [])) for key in required)
     rows = []
     for index in range(size):
         row = {key: data[key][index] for key in required}
-        wgdc_values = data.get("wgdc", [])
-        wgdc_alt_values = data.get("wgdc_alt", [])
-        wgdc = wgdc_values[index] if index < len(wgdc_values) else None
-        if wgdc is None and index < len(wgdc_alt_values):
-            wgdc = wgdc_alt_values[index]
-        if any(value is None for value in row.values()) or wgdc is None:
+        if any(value is None for value in row.values()):
             continue
+        row["boost_actual"] = row[boost]
+        row["wgdc"] = row[duty]
         requested_values = data.get("boost_requested", [])
-        row["wgdc"] = wgdc
         row["boost_requested"] = (
             requested_values[index] if index < len(requested_values) else None
         )
@@ -916,39 +918,57 @@ def ldrpid_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
     ]
     interpolate_non_linear(non_linear, counts)
 
+    # A row is linearized only if pvd_w = f(ldtvm_w) can be inverted: at least two
+    # measured duty cells, boost rising from each to the next. A row without data
+    # is interpolated only between two such rows. Every other row keeps the map.
     supported_rows = [index for index, row in enumerate(counts) if sum(row) > 0]
-    if len(supported_rows) >= 2:
-        for row in range(len(non_linear)):
-            if row in supported_rows:
-                continue
-            lower = next((item for item in reversed(supported_rows) if item < row), None)
-            upper = next((item for item in supported_rows if item > row), None)
-            if lower is None or upper is None:
-                continue
-            fraction = ((LDR_RPM[row] - LDR_RPM[lower])
-                        / (LDR_RPM[upper] - LDR_RPM[lower]))
-            for column in range(len(LDR_DUTY)):
-                non_linear[row][column] = (
-                    non_linear[lower][column]
-                    + fraction * (non_linear[upper][column] - non_linear[lower][column])
-                )
+    rising = []
+    for row in supported_rows:
+        measured = [column for column, count in enumerate(counts[row]) if count > 0]
+        values = non_linear[row]
+        if (len(measured) >= 2
+                and all(values[b] > values[a] for a, b in zip(measured, measured[1:]))
+                and all(b >= a for a, b in zip(values, values[1:]))):
+            rising.append(row)
+    computed = list(rising)
+    for row in range(len(non_linear)):
+        if row in supported_rows:
+            continue
+        lower = next((item for item in reversed(supported_rows) if item < row), None)
+        upper = next((item for item in supported_rows if item > row), None)
+        if lower not in rising or upper not in rising:
+            continue
+        fraction = ((LDR_RPM[row] - LDR_RPM[lower])
+                    / (LDR_RPM[upper] - LDR_RPM[lower]))
+        non_linear[row] = [
+            non_linear[lower][column]
+            + fraction * (non_linear[upper][column] - non_linear[lower][column])
+            for column in range(len(LDR_DUTY))
+        ]
+        computed.append(row)
+    curves = [
+        row if index in computed else [0.0] * len(row)
+        for index, row in enumerate(non_linear)
+    ]
 
     linear = []
-    for row in non_linear:
+    for row in curves:
         supported = [value for value in row if value > 0.0 and math.isfinite(value)]
         if not supported:
             linear.append([0.0] * len(row))
         else:
             minimum, maximum = min(supported), max(supported)
+            # FR LDRPID, APP 1.: the straight line's pressure at each duty breakpoint.
             linear.append([
-                minimum + (maximum - minimum) * index / (len(row) - 1)
-                for index in range(len(row))
+                minimum + (maximum - minimum)
+                * (duty - LDR_DUTY[0]) / (LDR_DUTY[-1] - LDR_DUTY[0])
+                for duty in LDR_DUTY
             ])
 
     kfldrl = []
-    for row_index in range(len(non_linear)):
+    for row_index in range(len(curves)):
         pairs = sorted(
-            (boost, duty) for boost, duty in zip(non_linear[row_index], LDR_DUTY)
+            (boost, duty) for boost, duty in zip(curves[row_index], LDR_DUTY)
             if boost > 0.0 and math.isfinite(boost)
         )
         if len(pairs) < 2:
@@ -991,13 +1011,6 @@ def ldrpid_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
             else:
                 xs, ys = [p[0] for p in pairs], [p[1] for p in pairs]
                 kfldimx.append([monotone_cubic(xs, ys, target) for target in kfldimx_x])
-
-    if supported_rows:
-        first, last = supported_rows[0], supported_rows[-1]
-        for row in range(len(LDR_RPM)):
-            if row < first or row > last:
-                kfldrl[row] = [30.0] * len(LDR_DUTY)
-                kfldimx[row] = [30.0] * len(kfldimx_x)
 
     diagnostics = []
     for rpm_index, rpm in enumerate(LDR_RPM):

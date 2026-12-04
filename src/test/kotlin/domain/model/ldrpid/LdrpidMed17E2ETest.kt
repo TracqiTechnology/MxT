@@ -223,8 +223,10 @@ class LdrpidMed17E2ETest {
         }
     }
 
-    // ── 5. Linear table has equal step sizes per column ─────────────
+    // ── 5. Linear table rises evenly with duty ──────────────────────
 
+    // FR LDRPID, APP 1.: each row is a straight line over duty, so every step of the axis
+    // 10 20 ... 90 95 % carries the same boost per % (the last step, 5 %, half the others).
     @Test
     fun `linear table has equal step sizes within each RPM row`() {
         val parser = Med17LogParser()
@@ -236,11 +238,12 @@ class LdrpidMed17E2ETest {
 
         for (row in linear.indices) {
             if (linear[row].size < 3 || linear[row].all { it == 0.0 }) continue
-            val step = linear[row][1] - linear[row][0]
-            for (column in 2 until linear[row].size) {
+            val slope = (linear[row].last() - linear[row].first()) / (95.0 - 10.0)
+            for (column in 1 until linear[row].size) {
+                val step = slope * (dutyAxis[column] - dutyAxis[column - 1])
                 val actual = linear[row][column] - linear[row][column - 1]
                 assertEquals(step, actual, 0.01,
-                    "RPM row $row should have equal step size ($step), got $actual at column $column")
+                    "RPM row $row should step $step to column $column, got $actual")
             }
         }
     }

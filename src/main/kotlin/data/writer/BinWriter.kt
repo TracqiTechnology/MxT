@@ -718,6 +718,16 @@ object BinWriter {
     fun decodeRaw(axis: AxisDefinition, raw: Long): Double =
         evaluateForwardEquation(axis.equation.trim().replace(axis.varId, "X").ifBlank { "X" }, raw.toDouble())
 
+    /**
+     * The engineering value [axis] reads back after [value] is written to it, or [value] itself
+     * when the axis cannot store it (the write then refuses with its reason).
+     */
+    fun storedValue(axis: AxisDefinition, value: Double): Double {
+        val bytes = runCatching { encode(axis, doubleArrayOf(value)) }.getOrNull() ?: return value
+        val raw = decodeRaw(bytes, axis).singleOrNull() ?: return value
+        return evaluateForwardEquation(axis.equation.trim().replace(axis.varId, "X").ifBlank { "X" }, raw)
+    }
+
     // ─────────────────────────────────────────────────────────────────────
     // Low-level write: invert equation, encode, and write bytes
     // ─────────────────────────────────────────────────────────────────────

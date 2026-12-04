@@ -33,12 +33,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ui.components.BinWriteStatus
+import ui.components.BoundedWriteStatusLine
+import ui.components.LocalFileChooser
 import ui.components.MapAxis
 import ui.components.MapTable
-import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
-import java.awt.FileDialog
-import java.awt.Frame
 import java.io.File
 
 private fun findMap(
@@ -54,6 +53,10 @@ private fun findMap(
         }
     } else null
 }
+
+/** The load breakpoint KFLDIMX's x axis reads back once [value] is written to this definition. */
+private fun storedLoad(kfldimx: TableDefinition, value: Double): Double =
+    kfldimx.xAxis?.let { BinWriter.storedValue(it, value) } ?: value
 
 private fun matchesBinaryShape(tableDefinition: TableDefinition, map: Map3d?): Boolean {
     if (map == null) return false
@@ -71,6 +74,7 @@ private fun matchesBinaryShape(tableDefinition: TableDefinition, map: Map3d?): B
 fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
     val mapList by BinParser.mapList.collectAsState()
     val scope = rememberCoroutineScope()
+    val fileChooser = LocalFileChooser.current
 
     val kfldrlPair = remember(mapList) { findMap(mapList, KfldrlPreferences) }
     val kfldimxPair = remember(mapList) { findMap(mapList, KfldimxPreferences) }
@@ -88,6 +92,7 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
     var logDiagnostics by remember {
         mutableStateOf<List<LdrpidCalculator.LogDiagnosticRow>>(emptyList())
     }
+    var rowOutcomes by remember { mutableStateOf<List<LdrpidCalculator.RowOutcome>>(emptyList()) }
 
     // A definition/BIN change invalidates all outputs derived from the old inputs.
     LaunchedEffect(kfldrlPair, kfldimxPair) {
@@ -100,37 +105,28 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
         kfldrlSampleCounts = null
         kfldimxSampleCounts = null
         logDiagnostics = emptyList()
+        rowOutcomes = emptyList()
     }
 
     fun recomputeFromNonLinear(editedNonLinear: Map3d) {
         val kfldrlDef = kfldrlPair ?: return
         val kfldimxDef = kfldimxPair ?: return
-        nonLinearMap = editedNonLinear
-        val linear = LdrpidCalculator.calculateLinearTable(
-            editedNonLinear.zAxis,
-            kfldrlDef.second,
-            editedNonLinear.xAxis,
-            editedNonLinear.yAxis
+        val result = LdrpidCalculator.recompute(
+            previous = nonLinearMap ?: return,
+            edited = editedNonLinear,
+            counts = nonLinearSampleCounts ?: return,
+            kfldrlMap = kfldrlDef.second,
+            kfldimxMap = kfldimxDef.second,
+            storedLoad = { storedLoad(kfldimxDef.first, it) }
         )
-        linearMap = linear
-        val newKfldrl = LdrpidCalculator.calculateKfldrl(
-            editedNonLinear.zAxis,
-            linear.zAxis,
-            kfldrlDef.second,
-            editedNonLinear.xAxis,
-            editedNonLinear.yAxis
-        )
-        kfldrlMap = newKfldrl
-        val newKfldimx = LdrpidCalculator.calculateKfldimx(
-            editedNonLinear.zAxis,
-            linear.zAxis,
-            kfldrlDef.second,
-            kfldimxDef.second,
-            editedNonLinear.xAxis,
-            editedNonLinear.yAxis
-        )
-        kfldimxMap = newKfldimx
-        kfldimxXAxis = arrayOf(newKfldimx.xAxis)
+        nonLinearMap = result.nonLinearOutput
+        linearMap = result.linearOutput
+        kfldrlMap = result.kfldrl
+        kfldimxMap = result.kfldimx
+        kfldimxXAxis = arrayOf(result.kfldimx.xAxis)
+        kfldrlSampleCounts = result.kfldrlSampleCounts
+        kfldimxSampleCounts = result.kfldimxSampleCounts
+        rowOutcomes = result.rowOutcomes
     }
 
     // Progress & log state
@@ -151,6 +147,7 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
             kfldrlSampleCounts = null
             kfldimxSampleCounts = null
             logDiagnostics = emptyList()
+            rowOutcomes = emptyList()
             showProgress = true
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 try {
@@ -159,10 +156,12 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
                         Med17LogParser.LogType.LDRPID, preloadedLogDir
                     ) { _, _ -> }
                     val values = Med17LogAdapter.toMe7LdrpidFormat(med17Values)
+                    val kfldimxPreloaded = kfldimxPair!!
                     val result = LdrpidCalculator.calculateWithCounts(
                         values,
                         kfldrlPair!!.second,
-                        kfldimxPair!!.second
+                        kfldimxPreloaded.second,
+                        storedLoad = { storedLoad(kfldimxPreloaded.first, it) }
                     )
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                         nonLinearMap = result.nonLinearOutput
@@ -174,6 +173,7 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
                         kfldrlSampleCounts = result.kfldrlSampleCounts
                         kfldimxSampleCounts = result.kfldimxSampleCounts
                         logDiagnostics = result.logDiagnostics
+                        rowOutcomes = result.rowOutcomes
                         logDirName = preloadedLogDir.name
                         showProgress = false
                     }
@@ -203,6 +203,17 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
     var showWriteKfldimxConfirm by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableStateOf(0) }
 
+    // With every row kept from the BIN there is no calibration to write, and the button says so.
+    val nothingToWrite = rowOutcomes.isNotEmpty() && rowOutcomes.all { it.isKept }
+
+    // The refusal is about the tables on screen; it goes with them.
+    LaunchedEffect(nothingToWrite) {
+        if (!nothingToWrite) {
+            val refusal = BinWriteStatus.Error(NOTHING_TO_WRITE)
+            if (writeKfldrlStatus == refusal) writeKfldrlStatus = BinWriteStatus.Idle
+            if (writeKfldimxStatus == refusal) writeKfldimxStatus = BinWriteStatus.Idle
+        }
+    }
     LaunchedEffect(writeKfldrlStatus) {
         if (writeKfldrlStatus == BinWriteStatus.Success) { delay(3000); writeKfldrlStatus = BinWriteStatus.Idle }
     }
@@ -265,17 +276,12 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
             progressValue = progressValue,
             progressMax = progressMax,
             onLoadLogs = {
-                val dialog = FileDialog(Frame(), "Select Log Directory", FileDialog.LOAD)
-                System.setProperty("apple.awt.fileDialogForDirectories", "true")
-                val lastDir = LdrpidPreferences.lastDirectory
-                if (lastDir.isNotEmpty()) dialog.directory = lastDir
-                dialog.isVisible = true
-                System.setProperty("apple.awt.fileDialogForDirectories", "false")
-                val dir = dialog.directory
-                val file = dialog.file
-                if (dir != null && file != null) {
-                    val selectedDir = File(dir, file)
-                    LdrpidPreferences.lastDirectory = selectedDir.parent ?: dir
+                val selectedDir = fileChooser.openDirectory(
+                    "Select Log Directory",
+                    LdrpidPreferences.lastDirectory.takeIf { it.isNotEmpty() }?.let(::File)
+                )
+                if (selectedDir != null) {
+                    LdrpidPreferences.lastDirectory = selectedDir.parent ?: selectedDir.path
                     logDirName = selectedDir.path
                     showProgress = true
                     progressValue = 0
@@ -288,6 +294,7 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
                     kfldrlSampleCounts = null
                     kfldimxSampleCounts = null
                     logDiagnostics = emptyList()
+                    rowOutcomes = emptyList()
                     scope.launch {
                         withContext(Dispatchers.IO) {
                             try {
@@ -338,7 +345,8 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
                                 val result = LdrpidCalculator.calculateWithCounts(
                                     values,
                                     kfldrlDef.second,
-                                    kfldimxDef.second
+                                    kfldimxDef.second,
+                                    storedLoad = { storedLoad(kfldimxDef.first, it) }
                                 )
                                 withContext(Dispatchers.Main) {
                                     nonLinearMap = result.nonLinearOutput
@@ -350,6 +358,7 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
                                     kfldrlSampleCounts = result.kfldrlSampleCounts
                                     kfldimxSampleCounts = result.kfldimxSampleCounts
                                     logDiagnostics = result.logDiagnostics
+                                    rowOutcomes = result.rowOutcomes
                                     showProgress = false
                                 }
                             } catch (e: Exception) {
@@ -423,10 +432,44 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
             canWriteKfldimx = binLoaded && kfldimxConfigured && hasMeasuredCoverage && kfldimxShapeMatches,
             writeKfldrlStatus = writeKfldrlStatus,
             writeKfldimxStatus = writeKfldimxStatus,
-            onWriteKfldrl = { showWriteKfldrlConfirm = true },
-            onWriteKfldimx = { showWriteKfldimxConfirm = true }
+            onWriteKfldrl = {
+                if (nothingToWrite) writeKfldrlStatus = BinWriteStatus.Error(NOTHING_TO_WRITE)
+                else showWriteKfldrlConfirm = true
+            },
+            onWriteKfldimx = {
+                if (nothingToWrite) writeKfldimxStatus = BinWriteStatus.Error(NOTHING_TO_WRITE)
+                else showWriteKfldimxConfirm = true
+            },
+            keptRows = keptRowNotes(nonLinearMap, rowOutcomes)
         )
     }
+}
+
+private const val NOTHING_TO_WRITE =
+    "no RPM row of these logs can be linearized. A row needs at least two measured duty cells, " +
+        "with boost rising from each to the next."
+
+/** One line per reason for the RPM rows that stay as the BIN has them. */
+private fun keptRowNotes(
+    nonLinearMap: Map3d?,
+    outcomes: List<LdrpidCalculator.RowOutcome>
+): List<Pair<String, String>> {
+    val rpmAxis = nonLinearMap?.yAxis ?: return emptyList()
+    fun rows(outcome: LdrpidCalculator.RowOutcome) =
+        rpmAxis.indices.filter { outcomes.getOrNull(it) == outcome }
+            .joinToString(", ") { rpmAxis[it].toInt().toString() }
+    return listOf(
+        Triple(
+            "ldrpid-kept-not-rising",
+            "Kept from the BIN, boost does not rise with duty in the logs (two rising duty cells needed)",
+            rows(LdrpidCalculator.RowOutcome.KEPT_NOT_RISING)
+        ),
+        Triple(
+            "ldrpid-kept-no-data",
+            "Kept from the BIN, no log data",
+            rows(LdrpidCalculator.RowOutcome.KEPT_NO_DATA)
+        )
+    ).filter { it.third.isNotEmpty() }.map { (tag, reason, rpms) -> tag to "$reason: $rpms rpm" }
 }
 
 // ── Configuration Card ────────────────────────────────────────────────
@@ -477,7 +520,7 @@ private fun LdrpidConfigCard(
                 }
 
                 Column(horizontalAlignment = Alignment.End) {
-                    Button(onClick = onLoadLogs) {
+                    Button(onClick = onLoadLogs, modifier = Modifier.testTag("ldrpid-load-logs")) {
                         Text(
                             if (EcuPlatformPreference.platform == EcuPlatform.MED17)
                                 "Load DS1 Logs" else "Load ME7 Logs"
@@ -837,7 +880,8 @@ private fun LdrpidWriteSection(
     writeKfldrlStatus: BinWriteStatus,
     writeKfldimxStatus: BinWriteStatus,
     onWriteKfldrl: () -> Unit,
-    onWriteKfldimx: () -> Unit
+    onWriteKfldimx: () -> Unit,
+    keptRows: List<Pair<String, String>>
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -855,33 +899,32 @@ private fun LdrpidWriteSection(
             PrerequisiteRow(label = "KFLDRL map", detail = if (kfldrlConfigured) kfldrlName!! else "Not configured", met = kfldrlConfigured)
             PrerequisiteRow(label = "KFLDIMX map", detail = if (kfldimxConfigured) kfldimxName!! else "Not configured", met = kfldimxConfigured)
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Button(
-                    onClick = onWriteKfldrl,
-                    enabled = canWriteKfldrl,
-                    modifier = Modifier.testTag("ldrpid-write-kfldrl")
-                ) { Text("Write KFLDRL") }
-                WriteStatusLine(
-                    status = writeKfldrlStatus,
-                    modifier = Modifier.testTag("ldrpid-kfldrl-write-status"),
-                    successText = "Written"
-                )
-                Button(
-                    onClick = onWriteKfldimx,
-                    enabled = canWriteKfldimx,
-                    modifier = Modifier.testTag("ldrpid-write-kfldimx")
-                ) { Text("Write KFLDIMX") }
-                WriteStatusLine(
-                    status = writeKfldimxStatus,
-                    modifier = Modifier.testTag("ldrpid-kfldimx-write-status"),
-                    successText = "Written"
+            for ((tag, note) in keptRows) {
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp).testTag(tag)
                 )
             }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // One row each: a refusal is a sentence or more and needs the width beside its button.
+            WriteMapRow(
+                title = "Write KFLDRL",
+                tag = "kfldrl",
+                enabled = canWriteKfldrl,
+                status = writeKfldrlStatus,
+                onWrite = onWriteKfldrl
+            )
+            WriteMapRow(
+                title = "Write KFLDIMX",
+                tag = "kfldimx",
+                enabled = canWriteKfldimx,
+                status = writeKfldimxStatus,
+                onWrite = onWriteKfldimx
+            )
 
             if (!canWriteKfldrl || !canWriteKfldimx) {
                 val message = when {
@@ -899,6 +942,25 @@ private fun LdrpidWriteSection(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun WriteMapRow(title: String, tag: String, enabled: Boolean, status: BinWriteStatus, onWrite: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Button(
+            onClick = onWrite,
+            enabled = enabled,
+            modifier = Modifier.testTag("ldrpid-write-$tag")
+        ) { Text(title) }
+        BoundedWriteStatusLine(
+            status = status,
+            modifier = Modifier.testTag("ldrpid-$tag-write-status"),
+            successText = "Written"
+        )
     }
 }
 

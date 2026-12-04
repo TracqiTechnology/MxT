@@ -228,7 +228,55 @@ class Med17LogParserTest {
         assertEquals(7.5, result[H.THROTTLE_PLATE_ANGLE_HEADER]!![0], 0.1, "Throttle")
         assertEquals(1013.36, result[H.BAROMETRIC_PRESSURE_HEADER]!![0], 0.1, "Baro")
         assertEquals(0.0, result[H.WASTEGATE_DUTY_CYCLE_HEADER]!![0], 0.1, "WGDC")
-        assertEquals(868.67, result[H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER]!![0], 0.1, "Boost")
+        // First data row (CSV line 3): pvdg1_w 1046.88, the pressure before the throttle the LDR
+        // controls (FR MED17 LDRPID 5.3.0); psrg_w there is 868.67, behind the nearly closed throttle.
+        assertEquals(1046.88, result[H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER]!![0], 0.1, "Boost")
+    }
+
+    // 2023-05-19_21.31.12 line 417. KFLDRL is calibrated from pvd_w = f(ldtvm) (FR MED17 LDRPID
+    // 5.3.0, APP 1.), pvd_w being the pressure before the throttle (BGPVD), which DS1 logs as
+    // pvdg1_w; psrg_w is the manifold behind the throttle, and tvldste_w is ldtvm_w one sample
+    // later (both LDTVMA outputs).
+    @Test
+    fun `LDRPID takes pvdg1_w as the boost and ldtvm_w as the duty`() {
+        val result = parseLdrpid(
+            "Time(s),Eng spd(nmot_w) (1/min),Throttle(wdkba) (%),LDR duty cycle(ldtvm_w) (%),WGDC(tvldste_w) (%),Pres atmo(pu_w) (hPa),Pres intake manifold abs(psrg_w) (hPa),Pres pre throt(pvdg1_w) (hPa)",
+            "1003.944,4649.5,98.8,53.610,56.279,1007.30,2598.44,2623.91"
+        )
+
+        assertEquals(listOf(2623.91), result[H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER]!!.toList(), "boost")
+        assertEquals(listOf(53.610), result[H.WASTEGATE_DUTY_CYCLE_HEADER]!!.toList(), "duty")
+    }
+
+    @Test
+    fun `an LDRPID log with pvdg1_w and no psrg_w parses`() {
+        val result = parseLdrpid(
+            "Time(s),Eng spd(nmot_w) (1/min),Throttle(wdkba) (%),LDR duty cycle(ldtvm_w) (%),Pres atmo(pu_w) (hPa),Pres pre throt(pvdg1_w) (hPa)",
+            "1003.944,4649.5,98.8,53.610,1007.30,2623.91"
+        )
+
+        assertEquals(listOf(2623.91), result[H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER]!!.toList(), "boost")
+    }
+
+    @Test
+    fun `an LDRPID log without pvdg1_w and ldtvm_w falls back to psrg_w and tvldste_w`() {
+        val result = parseLdrpid(
+            "Time(s),Eng spd(nmot_w) (1/min),Throttle(wdkba) (%),WGDC(tvldste_w) (%),Pres atmo(pu_w) (hPa),Pres intake manifold abs(psrg_w) (hPa)",
+            "1003.944,4649.5,98.8,56.279,1007.30,2598.44"
+        )
+
+        assertEquals(listOf(2598.44), result[H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER]!!.toList(), "boost")
+        assertEquals(listOf(56.279), result[H.WASTEGATE_DUTY_CYCLE_HEADER]!!.toList(), "duty")
+    }
+
+    private fun parseLdrpid(header: String, row: String): Map<H, List<Double>> {
+        val file = File.createTempFile("mxt-ldrpid-", ".csv")
+        return try {
+            file.writeText("DS1 firmware:test,MED17_1_62\n$header\n$row\n")
+            parser.parseLogFile(Med17LogParser.LogType.LDRPID, file)
+        } finally {
+            file.delete()
+        }
     }
 
     @Test
