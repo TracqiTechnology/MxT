@@ -6,8 +6,8 @@ import java.awt.Frame
 import java.io.File
 
 /**
- * The file picker the tool screens (A2L→ECU, A2L→XDF, RAM sniffer, Logger, and the
- * log-directory buttons on KFVPDKSD and WDKUGDN's Alpha-N tab) use.
+ * The file picker the Configuration screen's file cards and the tool screens (A2L→ECU, A2L→XDF,
+ * RAM sniffer, Logger, and the log-directory buttons on KFVPDKSD and WDKUGDN's Alpha-N tab) use.
  *
  * A screen asks for a file here and runs its OK handler on the result — nothing else
  * changes. The default [AwtFileChooser] is the native [FileDialog]; a Compose UI test
@@ -17,6 +17,13 @@ import java.io.File
 interface FileChooser {
     /** Shows an open dialog; returns the picked file, or null when the user cancelled. */
     fun open(title: String, filter: ((name: String) -> Boolean)? = null): File?
+
+    /**
+     * Shows an open dialog starting in [initialDirectory]. A chooser that cannot preset a
+     * directory ignores it.
+     */
+    fun open(title: String, filter: ((name: String) -> Boolean)?, initialDirectory: File?): File? =
+        open(title, filter)
 
     /**
      * Shows an open dialog that accepts several files; returns them, or an empty list
@@ -37,9 +44,12 @@ interface FileChooser {
 
 /** The production chooser: the native AWT [FileDialog]. */
 object AwtFileChooser : FileChooser {
-    override fun open(title: String, filter: ((name: String) -> Boolean)?): File? {
+    override fun open(title: String, filter: ((name: String) -> Boolean)?): File? = open(title, filter, null)
+
+    override fun open(title: String, filter: ((name: String) -> Boolean)?, initialDirectory: File?): File? {
         val dialog = FileDialog(Frame(), title, FileDialog.LOAD)
         if (filter != null) dialog.setFilenameFilter { _, name -> filter(name) }
+        if (initialDirectory != null) dialog.directory = initialDirectory.path
         dialog.isVisible = true
         return pick(dialog)
     }

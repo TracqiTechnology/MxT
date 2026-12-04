@@ -70,7 +70,8 @@ abstract class ReplayTestBase {
         /** The collectors without a stop hook are started once per JVM and never stopped. */
         private var unstoppableCollectorsStarted = false
 
-        private fun startUnstoppableCollectorsOnce() {
+        @Synchronized
+        internal fun startUnstoppableCollectorsOnce() {
             if (unstoppableCollectorsStarted) return
             A2lCalibrationParser.init()
             KpHintParser.init()
