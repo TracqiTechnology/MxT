@@ -2,9 +2,8 @@ package replay
 
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
-import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Tag
-import org.junit.jupiter.api.TestFactory
+import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
@@ -25,11 +24,22 @@ class WiringSampleTest {
 
     private val sampleSize = 8
 
-    @TestFactory
-    fun `sampled maps of every BIN edit, show and restore through the real wiring`(): List<DynamicTest> {
+    // One plain test over the pairs in scope (not a factory): scripts/verify-test-catches-bug matches by method name.
+    @Test
+    fun `sampled maps of every BIN edit, show and restore through the real wiring`() {
         val pairs = BinSweepPairs.inScope
         assertTrue(pairs.any { it.isKp }, "no KP pair in scope")
-        return pairs.map { pair -> DynamicTest.dynamicTest(pair.toString()) { onPair(pair) { session(pair, it) } } }
+        val failures = pairs.mapNotNull { pair ->
+            runCatching { onPair(pair) { session(pair, it) } }.exceptionOrNull()?.let { pair to it }
+        }
+        println("WIRING: ${pairs.size} pairs, ${failures.size} failed")
+        if (failures.isNotEmpty()) {
+            throw AssertionError(
+                "${failures.size} of ${pairs.size} pairs failed:\n" +
+                    failures.joinToString("\n") { (pair, cause) -> "$pair: ${cause.message?.take(1500)}" },
+                failures.first().second
+            )
+        }
     }
 
     /** A KP is opened on its own, through the KP preference; its maps must not stay behind for the next pair. */
