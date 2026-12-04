@@ -89,6 +89,12 @@ object XdfParser {
                         _parseError.value = e.message ?: "Unknown error parsing XDF"
                         _tableDefinitions.value = emptyList()
                     }
+                } else {
+                    // No XDF selected (or it is gone): the previous file's tables must not
+                    // stay behind and hide the maps of a KP or A2L opened instead.
+                    _parseError.value = null
+                    _xdfHeader.value = XdfHeader()
+                    _tableDefinitions.value = emptyList()
                 }
             }
         }
