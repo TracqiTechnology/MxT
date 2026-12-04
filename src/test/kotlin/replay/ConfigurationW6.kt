@@ -98,7 +98,7 @@ internal object ConfigurationW6 {
 
     /** Open issue: on 404H and 404L, which have no "GDI (MAIN)" table, the profile's KFZW reference falls back by
      *  name prefix to this other table (XDF IgCtl_agGDIout_GM[0], not a MAIN map). */
-    private const val GDI_PREFIX_MATCH = "Ignition GDI ex cam control/std valve lift"
+    private val KFZW_ROW_404H_404L = "Ignition GDI ex cam control/std valve lift" to MED17_UNIT
     private const val MED17_UNIT = "Grad KW"
 
     private fun med17(z00: String, cell: Cell) = Kfzw("10.01", null, "600", z00, cell)
@@ -120,13 +120,13 @@ internal object ConfigurationW6 {
             // 404H calls its MAIN map "GDI+-PFI", which the profile does not name: the user picks it. z 0x6F838,
             // row 0 `22 20 1b 19 15 12 05 fe ..`: 34 x 0.75 = 25.5, [0][7] = -2 x 0.75 = -1.5.
             "404H" -> Plan(
-                EcuPlatform.MED17, GDI_PREFIX_MATCH, MED17_UNIT, pick = GDI_PFI,
+                EcuPlatform.MED17, KFZW_ROW_404H_404L.first, KFZW_ROW_404H_404L.second, pick = GDI_PFI,
                 kfzw = med17("25.5", Cell(0, 7, 0x6F83F, 0xFE, "-1.5", 0xFF, "-0.75"))
             )
             // 404L, z 0x70910. Stock row 0 `22 20 1b 19 15 12 08 02 ff ..`: [0][8] = -0.75.
             // OTS row 0 `22 20 1b 19 15 12 05 fe fb ..`: [0][7] = -1.5.
             "404L" -> Plan(
-                EcuPlatform.MED17, GDI_PREFIX_MATCH, MED17_UNIT, pick = GDI_PFI,
+                EcuPlatform.MED17, KFZW_ROW_404H_404L.first, KFZW_ROW_404H_404L.second, pick = GDI_PFI,
                 kfzw = med17(
                     "25.5",
                     if (stock) Cell(0, 8, 0x70918, 0xFF, "-0.75", 0xFE, "-1.5")
