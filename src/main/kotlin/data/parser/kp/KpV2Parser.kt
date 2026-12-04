@@ -85,11 +85,13 @@ internal object KpV2Parser {
             // Keep unsupported encodings as hints, never fabricate writable definitions.
             if (organization !in 2..5 || reciprocal || !encoding(type, width) || !valid(value)) return@repeat
             if (end.toLong() - address != rows.toLong() * cols * width) return@repeat
-            val columnMajor = organization == 5
-            if (storedCols != (if (columnMajor) rows else cols) || storedRows != (if (columnMajor) cols else rows)) return@repeat
+            // Type 5, "2D inverse", swaps only the stored counts. The ECU still holds the cells row by
+            // row (`cols` contiguous): the 551M KP's KFZW reads as DAMOS and its XDF read it only so.
+            val inverse = organization == 5
+            if (storedCols != (if (inverse) rows else cols) || storedRows != (if (inverse) cols else rows)) return@repeat
             val xa = if (cols > 1) axisDefinition("x", x, cols, imageSize) ?: return@repeat else null
             val ya = if (rows > 1) axisDefinition("y", y, rows, imageSize) ?: return@repeat else null
-            val z = definition("z", value, address, type, width, signed, rows, cols, columnMajor)
+            val z = definition("z", value, address, type, width, signed, rows, cols)
             definitions += KpMapDefinition(
                 name, description, address, cols, rows, width * 8, value.factor, value.unit, address,
                 xa?.address ?: -1, ya?.address ?: -1, x.value.factor, y.value.factor, x.value.unit, y.value.unit,
@@ -114,13 +116,13 @@ internal object KpV2Parser {
     private fun axisDefinition(id: String, a: Axis, count: Int, imageSize: Int): AxisDefinition? {
         if (a.source != 1 || a.mirrored || a.reciprocal || !encoding(a.type, a.width) || !valid(a.value)) return null
         if (a.address <= 0 || a.address.toLong() + count.toLong() * a.width > imageSize) return null
-        return definition(id, a.value, a.address, a.type, a.width, a.signed, 1, count, false)
+        return definition(id, a.value, a.address, a.type, a.width, a.signed, 1, count)
     }
     private fun definition(id: String, v: Value, address: Int, type: Int, width: Int, signed: Boolean,
-                           rows: Int, cols: Int, columnMajor: Boolean): AxisDefinition = AxisDefinition(
+                           rows: Int, cols: Int): AxisDefinition = AxisDefinition(
         id = id, type = if (signed) 1 else 0, address = address, indexCount = rows * cols,
         sizeBits = width * 8, rowCount = rows, columnCount = cols, unit = v.unit,
         equation = "${v.factor} * X + ${v.offset}", varId = "X", axisValues = emptyList(),
-        lsbFirst = type in setOf(1, 3, 5, 7), isFloat = type in setOf(6, 7), isColumnMajor = columnMajor
+        lsbFirst = type in setOf(1, 3, 5, 7), isFloat = type in setOf(6, 7)
     )
 }
