@@ -340,6 +340,12 @@ object LdrpidCalculator {
         return Pair(Map3d(dutyAxis, rpmAxis, nonLinearTable), sampleCounts)
     }
 
+    /**
+     * The linearised boost of each RPM row: the straight line through the row's first and last
+     * duty points, read at each duty breakpoint of [xAxis] (FR LDRPID, APP 1.: in pvd = f(ldtvm)
+     * a line through the 0 % and the last measuring point, its pressure taken at each KFLDRL
+     * breakpoint). The line spans the row's smallest to largest value.
+     */
     fun calculateLinearTable(
         nonLinearTable: Array<Array<Double>>,
         kfldrlMap: Map3d,
@@ -357,13 +363,29 @@ object LdrpidCalculator {
             if (supported.isEmpty()) continue
             val min = supported.min()
             val max = supported.max()
+            val fractions = dutyFractions(xAxis, row.size)
             for (columnIndex in row.indices) {
-                val fraction = if (row.size <= 1) 0.0 else columnIndex.toDouble() / (row.size - 1)
-                linearTable[rowIndex][columnIndex] = min + (max - min) * fraction
+                linearTable[rowIndex][columnIndex] = min + (max - min) * fractions[columnIndex]
             }
         }
 
         return Map3d(xAxis, yAxis, linearTable)
+    }
+
+    /**
+     * Where each of the [columns] duty breakpoints lies between the first and the last one. A duty
+     * axis that cannot place them (wrong size, not strictly increasing) spreads them evenly.
+     */
+    private fun dutyFractions(dutyAxis: Array<Double>, columns: Int): DoubleArray {
+        val usable = columns > 1 && dutyAxis.size == columns &&
+            (1 until columns).all { dutyAxis[it] > dutyAxis[it - 1] }
+        return DoubleArray(columns) { column ->
+            when {
+                columns <= 1 -> 0.0
+                usable -> (dutyAxis[column] - dutyAxis.first()) / (dutyAxis.last() - dutyAxis.first())
+                else -> column.toDouble() / (columns - 1)
+            }
+        }
     }
 
     fun calculateKfldrl(

@@ -139,13 +139,32 @@ class LdrpidCalculatorTest {
         for (row in nonLinear.indices) {
             assertEquals(nonLinear[row].first(), result.zAxis[row].first(), 0.01)
             assertEquals(nonLinear[row].last(), result.zAxis[row].last(), 0.01)
-            val step = result.zAxis[row][1] - result.zAxis[row][0]
-            for (column in 2 until nonLinear[row].size) {
+            // A straight line over duty (FR LDRPID, APP 1.): the same boost per % of duty on
+            // every step of the axis 20 40 60 80 95, whose last step is 15 % rather than 20 %.
+            val slope = (nonLinear[row].last() - nonLinear[row].first()) / (95.0 - 20.0)
+            for (column in 1 until nonLinear[row].size) {
                 val actual = result.zAxis[row][column] - result.zAxis[row][column - 1]
-                assertEquals(step, actual, 0.01,
-                    "RPM row $row should have equal boost-target spacing")
+                assertEquals(slope * (dutyAxis[column] - dutyAxis[column - 1]), actual, 0.01,
+                    "RPM row $row should rise linearly with duty")
             }
         }
+    }
+
+    // FR MED17 LDRPID 5.3.0, APP 1. (ME7 APP LDRPID the same): in pvd = f(ldtvm) a straight line is
+    // laid through the 0 % and the last (95 %) measuring point, and its pressure is read at each
+    // KFLDRL duty breakpoint. 404E_normal.xdf KFLDRL x axis, file 0x4EBD2, 10 words x 0.005:
+    // 0 30 40 45 50 55 60 70 80 95 %. With 8 psi at 0 % and 27 psi at 95 % the line is
+    // 8 + 19 * TV / 95 = 8 + TV / 5.
+    @Test
+    fun `calculateLinearTable reads the line at the KFLDRL duty breakpoints`() {
+        val tv = arrayOf(0.0, 30.0, 40.0, 45.0, 50.0, 55.0, 60.0, 70.0, 80.0, 95.0)
+        val measured = arrayOf(arrayOf(8.0, 15.0, 17.5, 19.0, 20.5, 21.5, 22.5, 24.0, 25.5, 27.0))
+        val kfldrl = Map3d(tv, arrayOf(6000.0), arrayOf(Array(10) { 0.0 }))
+
+        val line = LdrpidCalculator.calculateLinearTable(measured, kfldrl).zAxis[0]
+
+        val expected = listOf(8.0, 14.0, 16.0, 17.0, 18.0, 19.0, 20.0, 22.0, 24.0, 27.0)
+        expected.forEachIndexed { column, psi -> assertEquals(psi, line[column], 1e-9, "at ${tv[column]} % TV") }
     }
 
     // ── 5. Full pipeline returns all four maps ──────────────────────

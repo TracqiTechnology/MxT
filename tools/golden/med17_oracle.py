@@ -942,9 +942,11 @@ def ldrpid_oracle(data: dict[str, list[float]]) -> dict[str, Any]:
             linear.append([0.0] * len(row))
         else:
             minimum, maximum = min(supported), max(supported)
+            # FR LDRPID, APP 1.: the straight line's pressure at each duty breakpoint.
             linear.append([
-                minimum + (maximum - minimum) * index / (len(row) - 1)
-                for index in range(len(row))
+                minimum + (maximum - minimum)
+                * (duty - LDR_DUTY[0]) / (LDR_DUTY[-1] - LDR_DUTY[0])
+                for duty in LDR_DUTY
             ])
 
     kfldrl = []
