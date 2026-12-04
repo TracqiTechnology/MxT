@@ -33,12 +33,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ui.components.BinWriteStatus
+import ui.components.LocalFileChooser
 import ui.components.MapAxis
 import ui.components.MapTable
 import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
-import java.awt.FileDialog
-import java.awt.Frame
 import java.io.File
 
 private fun findMap(
@@ -71,6 +70,7 @@ private fun matchesBinaryShape(tableDefinition: TableDefinition, map: Map3d?): B
 fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
     val mapList by BinParser.mapList.collectAsState()
     val scope = rememberCoroutineScope()
+    val fileChooser = LocalFileChooser.current
 
     val kfldrlPair = remember(mapList) { findMap(mapList, KfldrlPreferences) }
     val kfldimxPair = remember(mapList) { findMap(mapList, KfldimxPreferences) }
@@ -265,17 +265,12 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
             progressValue = progressValue,
             progressMax = progressMax,
             onLoadLogs = {
-                val dialog = FileDialog(Frame(), "Select Log Directory", FileDialog.LOAD)
-                System.setProperty("apple.awt.fileDialogForDirectories", "true")
-                val lastDir = LdrpidPreferences.lastDirectory
-                if (lastDir.isNotEmpty()) dialog.directory = lastDir
-                dialog.isVisible = true
-                System.setProperty("apple.awt.fileDialogForDirectories", "false")
-                val dir = dialog.directory
-                val file = dialog.file
-                if (dir != null && file != null) {
-                    val selectedDir = File(dir, file)
-                    LdrpidPreferences.lastDirectory = selectedDir.parent ?: dir
+                val selectedDir = fileChooser.openDirectory(
+                    "Select Log Directory",
+                    LdrpidPreferences.lastDirectory.takeIf { it.isNotEmpty() }?.let(::File)
+                )
+                if (selectedDir != null) {
+                    LdrpidPreferences.lastDirectory = selectedDir.parent ?: selectedDir.path
                     logDirName = selectedDir.path
                     showProgress = true
                     progressValue = 0
@@ -477,7 +472,7 @@ private fun LdrpidConfigCard(
                 }
 
                 Column(horizontalAlignment = Alignment.End) {
-                    Button(onClick = onLoadLogs) {
+                    Button(onClick = onLoadLogs, modifier = Modifier.testTag("ldrpid-load-logs")) {
                         Text(
                             if (EcuPlatformPreference.platform == EcuPlatform.MED17)
                                 "Load DS1 Logs" else "Load ME7 Logs"
