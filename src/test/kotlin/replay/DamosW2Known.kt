@@ -10,8 +10,8 @@ import replay.DamosW2.Def.XDF_2019_NEW
  * The differences from the DAMOS that [DamosW2ReplayTest] accepts, each with its reason. Every claim is what the
  * definition file itself says (its XDF XML, or the WinOLS CSV export of the KP), so a listed table is still read
  * from the BIN and compared; a claim that no longer shows fails the test. Entries naming PR #138 are the
- * exception: they describe MxT's own reading of that KP until the PR merges, and where the KP itself also differs
- * from the DAMOS they will then be replaced by what the KP says.
+ * exception: they describe MxT's own reading of that KP while that PR is open, and where the KP itself also
+ * differs from the DAMOS they will be replaced by what the KP says once it merges.
  */
 internal object DamosW2Known {
 
