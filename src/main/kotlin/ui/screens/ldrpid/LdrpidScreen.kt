@@ -430,8 +430,8 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
 }
 
 private const val NOTHING_TO_WRITE =
-    "no RPM row of these logs can be linearized. Boost must rise from each measured duty cell " +
-        "to the next, with at least two measured cells in a row."
+    "no RPM row of these logs can be linearized. A row needs at least two measured duty cells, " +
+        "with boost rising from each to the next."
 
 /** One line per reason for the RPM rows that stay as the BIN has them. */
 private fun keptRowNotes(
