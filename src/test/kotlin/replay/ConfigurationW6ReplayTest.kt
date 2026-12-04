@@ -27,6 +27,7 @@ import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
+import data.preferences.bin.BinFilePreferences
 import data.preferences.kfzw.KfzwPreferences
 import data.preferences.mlhfm.MlhfmPreferences
 import data.preferences.platform.EcuPlatformPreference
@@ -55,7 +56,7 @@ import kotlin.time.Duration.Companion.minutes
 /**
  * W6, the Configuration screen: every real definition and BIN pair is opened from its file cards (a WinOLS KP with
  * no XDF included), the profile the app applies and the map list are checked, KFZW is read, edited, written,
- * re-read, reopened in a fresh app and put back. The only seam is the file dialog's answer.
+ * re-read, reopened in a fresh app, put back and reopened again. The only seam is the file dialog's answer.
  *
  * Pairs and expected values, with their derivations, are in [ConfigurationW6].
  */
@@ -114,7 +115,12 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
             kfzw?.let {
                 assertEquals(it.cell.stored, stock.u8(it.cell.offset), "the BIN is not the one the expected values are derived from")
             }
-            val chooser = FakeFileChooser(openAnswers = listOf(opened.def, opened.bin, opened.def, opened.bin))
+            // The cell the user edits and puts back; none where the pair has no KFZW or its screen refuses to write.
+            val write = kfzw?.cell?.takeIf { plan.refusal == null }
+            // The app is opened again after each write (once where there is none), and only the BIN is chosen again.
+            val reopenings = if (write != null) 2 else 1
+            val chooser = FakeFileChooser(openAnswers = listOf(opened.def, opened.bin) + List(reopenings) { opened.bin })
+            var configured = emptyMap<String, String>()
             app(chooser) {
                 openFiles(plan.platform, opened)
                 assertEquals(2, chooser.openTitles.size)
@@ -122,31 +128,19 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
                 assertConfiguredCount()
                 assertMapList(pair, plan)
                 plan.pick?.let { pickKfzw(it, unitOf(plan)) }
+                configured = textsByTag(ROW_NAME)
                 assertReadings(pair, plan, opened, kfzw)
-                if (kfzw != null && plan.refusal == null) {
-                    writeCell(plan, opened, kfzw.cell, kfzw.cell.newShown, kfzw.cell.newStored, stock)
-                }
+                write?.let { writeCell(plan, opened, it, it.newShown, it.newStored, stock) }
             }
 
-            val written = s.bytes()
-            val edited = kfzw?.takeIf { plan.refusal == null }
-                ?.let { it.copy(cell = it.cell.copy(shown = it.cell.newShown)) } ?: kfzw
-
-            // A fresh app: preferences reset, the same files opened again from the cards.
-            ConfigurationW6.resetPreferences()
-            app(chooser) {
-                openFiles(plan.platform, opened)
-                assertContentEquals(written, s.bytes(), "opening the BIN again must not change it")
-                assertKfzwRow(plan.row, plan.unit)
-                plan.pick?.let { pickKfzw(it, unitOf(plan)) }
+            val edited = if (write != null) kfzw?.copy(cell = write.copy(shown = write.newShown)) else kfzw
+            reopen(chooser, opened, configured) {
                 assertReadings(pair, plan, opened, edited)
-                if (kfzw != null && plan.refusal == null) {
-                    val cell = kfzw.cell
-                    writeCell(plan, opened, cell, cell.shown, cell.stored, stock)
-                    assertContentEquals(stock, s.bytes(), "the BIN after the cell was put back")
-                }
+                write?.let { writeCell(plan, opened, it, it.shown, it.stored, stock) }
             }
-            if (plan.refusal != null) assertContentEquals(stock, s.bytes(), "nothing was written")
+            if (write != null) reopen(chooser, opened, configured) { assertReadings(pair, plan, opened, kfzw) }
+            assertEquals(2 + reopenings, chooser.openTitles.size, "file dialogs")
+            assertContentEquals(stock, s.bytes(), if (write != null) "the BIN after the cell was put back" else "nothing was written")
         }
     }
 
@@ -273,6 +267,48 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         }
     }
 
+    /**
+     * The app closed and opened again over what the user configured: nothing is reset, and no platform, definition
+     * file or map is chosen again; only the BIN is opened again from its card.
+     */
+    private fun reopen(
+        chooser: FakeFileChooser, opened: Opened, configured: Map<String, String>, test: SkikoComposeUiTest.() -> Unit
+    ) {
+        val s = opened.session
+        val onDisk = s.bytes()
+        forgetBin(s)
+        app(chooser) {
+            openRail("Configuration")
+            assertEquals(opened.def.name, tagText("config-file-name-${opened.kind}"), "the ${opened.kind} card after reopening")
+            assertEquals("Not loaded", tagText("config-file-name-bin"), "the BIN card before the BIN is opened again")
+            openCard("bin", opened.bin)
+            s.awaitShownMatchesDisk()
+            waitFor(10_000) { textsByTag(ROW_NAME) == configured }
+            assertEquals(configured, textsByTag(ROW_NAME), "the map definitions as the user left them")
+            assertConfiguredCount()
+            assertContentEquals(onDisk, s.bytes(), "opening the BIN again must not change it")
+            test()
+        }
+    }
+
+    /**
+     * A closed app holds nothing of the BIN, but the parsers here live as long as the test JVM, and to them the same
+     * path chosen twice is no change. So they are given a blank file of the same size and then no BIN: what the
+     * screens show after the BIN card is used again can only have been read from disk again.
+     */
+    private fun forgetBin(s: ReplaySession) {
+        val blank = File(s.binFile.parentFile, "blank.bin")
+        blank.writeBytes(ByteArray(s.bytes().size))
+        val held = s.shown
+        BinFilePreferences.setFile(blank)
+        val deadline = System.currentTimeMillis() + ReplayHarness.DEFAULT_TIMEOUT_MS
+        while (s.shown === held) {
+            assertTrue(System.currentTimeMillis() < deadline, "the app never read the blank BIN")
+            Thread.sleep(50)
+        }
+        BinFilePreferences.clear()
+    }
+
     /** The user's way in: the platform in the rail, then the definition card and the BIN card on Configuration. */
     private fun ComposeUiTest.openFiles(platform: EcuPlatform, opened: Opened) {
         openRail(platform.shortName)
@@ -373,8 +409,14 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         val names = ConfigurationW6.kpNames(kp)
         assertEquals(emptyList(), names.present.filter { it !in listed }, "maps of ${kp.name} the picker does not offer")
         assertEquals(emptyList(), names.absent.filter { it in listed }, "maps ${kp.name} does not hold")
-        val text = ConfigurationW6.kpText(kp)
-        assertEquals(emptyList(), listed.filter { it !in text }.take(5), "picker entries that are nowhere in ${kp.name}")
+        val export = ConfigurationW6.winOlsExport(kp)
+        if (export == null) {
+            val text = ConfigurationW6.kpText(kp)
+            assertEquals(emptyList(), listed.filter { it !in text }.take(5), "picker entries that are nowhere in ${kp.name}")
+        } else {
+            assertEquals(emptyList(), (export.required - listed).take(10), "WinOLS-exported maps the picker does not offer")
+            assertEquals(emptyList(), (listed - export.all).take(10), "picker entries that WinOLS does not export")
+        }
     }
 
     private fun ComposeUiTest.assertMapList(pair: BinPair, plan: ConfigurationW6.Plan) {

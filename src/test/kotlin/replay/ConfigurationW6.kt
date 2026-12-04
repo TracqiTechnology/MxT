@@ -21,6 +21,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.util.zip.ZipInputStream
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -198,8 +199,10 @@ internal object ConfigurationW6 {
         else -> error("no expected values for ${pair.platform}")
     }
 
-    /** Pull requests: one pair per platform, plus a tuned ME7 BIN with an XDF and a KP, and a tuned MED17 BIN. */
-    private val ALSO_QUICK = listOf("551M nyet 5120", "551M nyet 5120, nyet KP", "404E OTS stage-1")
+    /** Pull requests: one pair per platform, plus a tuned ME7 BIN with an XDF and a KP, a tuned MED17 BIN, and a
+     *  pair whose user picks KFZW themselves, so a reopened app that lost the choice shows. */
+    private val ALSO_QUICK =
+        listOf("551M nyet 5120", "551M nyet 5120, nyet KP", "404E OTS stage-1", "551M 16-bit KFZW, 2019 KP")
 
     val inScope: List<BinPair>
         get() {
@@ -210,8 +213,9 @@ internal object ConfigurationW6 {
 
     // ── what a KP file must list ──────────────────────────────────────────
 
-    /** Maps each KP holds, read from the KP's own strings and the WinOLS CSV export, and names it does not hold.
-     *  MxT lists a KP's "KFMIRL (AR 14A1C)" without the address note. */
+    /** A few maps each KP holds, read from the KP's own strings (and the 2019 KP's CSV export), and names it does
+     *  not hold: what shows that the app's load of it has finished, and the picker check for the S4 KPs, which have
+     *  no export. MxT lists a KP's "KFMIRL (AR 14A1C)" without the address note. */
     data class KpNames(val present: List<String>, val absent: List<String>)
 
     fun kpNames(kp: File): KpNames = when {
@@ -246,6 +250,62 @@ internal object ConfigurationW6 {
             while (zip.nextEntry != null) text.append(String(zip.readBytes(), Charsets.ISO_8859_1))
         }
         return text.toString()
+    }
+
+    // ── the 2019 KP's whole map list ──────────────────────────────────────
+
+    private const val KP_2019 = "8D0907551M-20190711.kp"
+    private const val KP_2019_EXPORT = "example/me7/kp/8D0907551M-20190711.csv"
+
+    /**
+     * Maps of the 2019 KP that MxT's KP reader does not offer yet (an open limitation, outside the Configuration
+     * screen), by the ID WinOLS exports. Every other ID in the export must be in the picker.
+     */
+    private val NOT_OFFERED_FROM_2019_KP: Set<String> = buildSet {
+        fun ids(list: String) = addAll(list.split('|'))
+        // The KP holds two entries under the ID that disagree: the export's "Scale" differs between its two rows
+        // (DSLGRAD 0.03125 and 0.015625), or, for RAMPASR and LDHIA, the KP's two description texts do. MxT
+        // merges definitions by name and offers neither.
+        ids("DSLGRAD|DSLOFS|DPVDKDWG|DIFFMAX|PUSMAX|PUSMIN|DPVLMS|KFLAMKRL|LDEIAO|LDEIAP|LDEIAPS|LDEIAU")
+        ids("UMDYLDR|DLUL|EDLDRP|KFPRG (RS4 1C226)|KFURL (RS4 1C2C2)|DPDSVLU|PUMX|PSAPES|LDRQ1DY|LDRQ1ST|PUEBKV")
+        ids("RAMPASR|LDHIA")
+        // Rows of values for which the export gives no X and no Y address.
+        ids("SLD04LDUB|SPU08LDUB|SDLDSUA|SNM16OPUW|SPL08LDUW|SPS08LDUW|KIFZGHG|NLDIAPU axis|STLDIA|FRLFSDP axis|ALNLS")
+        // 16-bit words whose KP record does not agree with the 1x1 (NMAXOG: 2x1) size the export lists.
+        ids("DFRBAF|DFRBAM|DFRVAF|DFRVAM|RKUKKUKA|TMNUUKA|TNSUUKA|TDTMMA|TDTMNP|TVCAMSR|VMINAMSR|TFMIZU|TNSC|NMAXOG")
+        // IDs noted with another file's address, "(RS4 ...)", or with a bare address.
+        ids("KFDLUR (RS4 10330)|KFDLUR1 (RS4 10370)|KFDLUR2 (RS4 103B0)|KFDLURZ (RS4 103F0)|KFWDKPP (RS4 109F4)")
+        ids("THLDUVD (RS4 15702)|KFWEE (RS4 18E25)|KFWEEK (RS4 18E65)|SDLDRL (RS4 19BD9)|TDLDRA (RS4 19BDA)")
+        ids("TDLDRA2 (RS4 19BDB)|TLDRA (RS4 19BE0)|TULV1 (RS4 19BE1)|TULV3 (RS4 19BE0)|FPVMXN2 (RS4 1C00E)")
+        ids("KFFLLDE (RS4 1E0F2, AR 280A6)|MLWDSLMN (1B57A)")
+        // "(AR ...)" IDs that MxT reads no layout for.
+        ids("CWLAMKH (AR 10EBB)|CW_NOROMCHKRESET (AR 11F6B)|KFZW_UM  (AR 140D6)|KRFKLN or KRFKN (AR 19e03 or 19e13)")
+        ids("VMAXTM (AR27F58)")
+        // Mixed-case names of patch code added to the file.
+        ids("SpeedThreshold|LaunchRPM|IgnitionCutDuration|RPMThreshold|AccPedalThreshold|KFLDHBN_mBar|JumpToALNLS")
+    }
+
+    /** The names a KP's picker has to offer, and every name WinOLS knows in it. */
+    data class WinOlsExport(val required: Set<String>, val all: Set<String>)
+
+    /** WinOLS's own CSV export of [kp], read from its "ID" column; null for the private S4 KPs, which have none. */
+    fun winOlsExport(kp: File): WinOlsExport? {
+        if (kp.name != KP_2019) return null
+        val csv = ReplayFixtures.file(KP_2019_EXPORT)
+        ReplayFixtures.require(csv)
+        // WinOLS leaves quotes inside descriptions unescaped, which a CSV library rejects. Each record is the line
+        // that starts with its quoted ID and quoted address; continuation lines of a long value do not.
+        val record = Regex("""(?m)^"([^"\n]*)","0x[0-9a-f]+",""")
+        val ids = record.findAll(csv.readText(Charsets.UTF_8)).map { it.groupValues[1] }.filter { it != "-" }.toList()
+        // The export has 476 records, 37 of them without an ID ("-").
+        assertEquals(439, ids.size, "rows with an ID in ${csv.name}")
+        assertEquals(emptySet(), NOT_OFFERED_FROM_2019_KP - ids.toSet(), "exclusions that ${csv.name} does not list")
+        // "KFMIRL (AR 14A1C)" is the map KFMIRL; the note is the address in another file.
+        fun name(id: String) = id.replace(Regex(""" \(AR [^)]*\)$"""), "")
+        return WinOlsExport(
+            required = ids.filter { it !in NOT_OFFERED_FROM_2019_KP }.mapTo(LinkedHashSet(), ::name),
+            all = ids.flatMapTo(HashSet()) { listOf(it, name(it)) }
+        )
     }
 
     // ── what an XDF must list ─────────────────────────────────────────────
