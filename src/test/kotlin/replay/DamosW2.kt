@@ -618,9 +618,10 @@ internal object DamosW2 {
                 else requireAxis(what, 'y', shown.y, claims, problems)
             }
             for ((id, axis, dimension) in listOf(Triple('x', shown.x, shown.cols), Triple('y', shown.y, shown.rows))) {
-                if (axis == null || axis.count <= 1) continue
-                val own = layout.x
-                if (own != null && dimension == count) compareAxis(what, id, own, bin, axis, claims, null, problems)
+                val own = layout.x?.takeIf { dimension == count }
+                // One point or none is a dummy axis, except along a curve's stored breakpoints.
+                if (axis == null || (axis.count <= 1 && (own == null || count == 1))) continue
+                if (own != null) compareAxis(what, id, own, bin, axis, claims, null, problems)
                 // A characteristic without an axis here may carry index labels, but no stored breakpoints.
                 else if (!axis.virtual) unread(what, id, axis, claims, "the DAMOS gives no axis there", problems)
             }

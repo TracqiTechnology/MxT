@@ -122,6 +122,26 @@ class DamosW2ReplayTest : ReplayTestBase() {
         assertTrue(failures.isEmpty(), failures.joinToString("\n"))
     }
 
+    // DLBTS: "1258, /SPZ, DLBTS, ..., 2, $81C49E", /FKX 8; x REG 238 rel_ub_b127p5 "/REP, 2, 0, 0, 1" (raw / 2),
+    // values REG 43 fak_sb_b1 "/REP, 256, 0, 0, 2" (raw / 128).
+    // xxd -s 0x1c49e: 08, then x `08 09 0c 0f 13 17 1c 22`, then values `00 fa f8 f6 f3 f1 e9 dc`.
+    @Test
+    fun `a curve axis MxT gives no points or one point is compared with the DAMOS breakpoints`() {
+        val damos = DamosW2.Damos(PrivateTestData.file(DamosW2.DAMOS_FILE))
+        val bin = ReplayFixtures.file(STOCK_BIN).readBytes()
+        val x = doubleArrayOf(4.0, 4.5, 6.0, 7.5, 9.5, 11.5, 14.0, 17.0)
+        val z = listOf(0, -6, -8, -10, -13, -15, -23, -36).map { it / 128.0 }.toDoubleArray()
+        fun differences(points: Int): List<Pair<String, String>> {
+            val axis = DamosW2.ShownAxis(0x1C49F, points, 1, false, true, false, "%", x.copyOf(points))
+            val shown = DamosW2.ShownMap("DLBTS", 0x1C4A7, 1, true, true, 1, 8, "-", listOf(z), axis, null)
+            return DamosW2.compare(damos, bin, shown, emptyList()).map { it.check to it.message }
+        }
+        assertEquals(emptyList(), differences(8), "DLBTS as the DAMOS has it")
+        for (points in listOf(0, 1)) {
+            assertEquals(listOf("x-count" to "DLBTS (kind 2): x axis has 8 points, MxT shows $points"), differences(points))
+        }
+    }
+
     private fun pairSession(run: Run, pair: BinPair): List<String> = ConfigurationW6.withOwnPreferences {
         ReplayFixtures.require(pair.xdf)
         ReplayFixtures.require(pair.bin)
