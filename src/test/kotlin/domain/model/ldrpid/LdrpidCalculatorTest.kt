@@ -167,6 +167,47 @@ class LdrpidCalculatorTest {
         expected.forEachIndexed { column, psi -> assertEquals(psi, line[column], 1e-9, "at ${tv[column]} % TV") }
     }
 
+    // LDRPID writes a new KFLDIMX load axis, so a row it keeps from the BIN has to be read at the
+    // new breakpoints the way the ECU looks the map up (linear between breakpoints). Stock 404E
+    // (404E_normal.xdf): x file 0x4EBBC, words x 0.0390625 = 0 100 400 600 800 1000 1300 1600 hPa;
+    // 2000 rpm row of z (file 0x4D3E2, row 3), words 0 6280 8094 9304 10514 11724 13538 15353
+    // x 0.005 = 0 31.4 40.47 46.52 52.57 58.62 67.69 76.765 %.
+    // The log has WOT samples at 5000 and 5500 rpm only, 520 .. 1380 hPa relative, so the new axis
+    // is 500 .. 1400 hPa in 7 steps and 2000 rpm, below the measured range, keeps the BIN's row:
+    // 500 hPa: 40.47 + 100/200 * 6.05 = 43.495
+    // 628.571: 46.52 + 28.571/200 * 6.05 = 47.384286
+    // 757.143: 46.52 + 157.143/200 * 6.05 = 51.273571
+    // 885.714: 52.57 + 85.714/200 * 6.05 = 55.162857
+    // 1014.286: 58.62 + 14.286/300 * 9.07 = 59.051905
+    // 1142.857: 58.62 + 142.857/300 * 9.07 = 62.939048
+    // 1271.429: 58.62 + 271.429/300 * 9.07 = 66.826190
+    // 1400: 67.69 + 100/300 * 9.075 = 70.715
+    @Test
+    fun `a KFLDIMX row kept from the BIN is read at the new load axis`() {
+        val tv = arrayOf(0.0, 30.0, 40.0, 45.0, 50.0, 55.0, 60.0, 70.0, 80.0, 95.0)
+        val rpm = arrayOf(2000.0, 5000.0, 5500.0)
+        val kfldrl = Map3d(tv, rpm, Array(3) { Array(10) { 50.0 } })
+        val stockX = arrayOf(0.0, 100.0, 400.0, 600.0, 800.0, 1000.0, 1300.0, 1600.0)
+        val stockRow = arrayOf(0.0, 31.4, 40.47, 46.52, 52.57, 58.62, 67.69, 76.765)
+        val kfldimx = Map3d(stockX, rpm, Array(3) { stockRow.copyOf() })
+        val log = buildLogData(
+            rpms = listOf(5000.0, 5000.0, 5500.0, 5500.0),
+            throttles = List(4) { 98.8 },
+            dutyCycles = listOf(0.0, 95.0, 0.0, 95.0),
+            baroPressures = List(4) { 1000.0 },
+            boostPressures = listOf(1520.0, 2300.0, 1600.0, 2380.0)
+        )
+
+        val result = LdrpidCalculator.calculateWithCounts(log, kfldrl, kfldimx).kfldimx
+
+        val axis = List(8) { 500.0 + 900.0 * it / 7 }
+        axis.forEachIndexed { column, hpa -> assertEquals(hpa, result.xAxis[column], 1e-9, "x[$column]") }
+        val kept = listOf(43.495, 47.384286, 51.273571, 55.162857, 59.051905, 62.939048, 66.826190, 70.715)
+        kept.forEachIndexed { column, duty ->
+            assertEquals(duty, result.zAxis[0][column], 1e-6, "2000 rpm at ${axis[column]} hPa")
+        }
+    }
+
     // ── 5. Full pipeline returns all four maps ──────────────────────
 
     @Test

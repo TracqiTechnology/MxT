@@ -470,9 +470,7 @@ object LdrpidCalculator {
             val rowBoost = linearTable[i].map { it * 68.9476 }
             val pairs = rowBoost.zip(dutyAxis).filter { it.first > 0.0 }.sortedBy { it.first }
             if (pairs.size < 2) {
-                return@Array Array(kfldimxXAxis.size) { column ->
-                    kfldimxMap.zAxis.getOrNull(i)?.getOrNull(column) ?: 0.0
-                }
+                return@Array keptKfldimxRow(kfldimxMap, i, kfldimxXAxis)
             }
             val sortedBoost = pairs.map { it.first }.toDoubleArray()
             val sortedDuty = pairs.map { it.second }.toDoubleArray()
@@ -482,6 +480,31 @@ object LdrpidCalculator {
         }
 
         return Map3d(kfldimxXAxis, rpmAxis, kfldimx)
+    }
+
+    /**
+     * A KFLDIMX row that is not recomputed: the BIN's row read at the breakpoints [xAxis] being
+     * written, the way the ECU looks the map up (linear between breakpoints, held at the ends).
+     * Keeping the stored numbers instead would move each of them to a different boost pressure.
+     */
+    private fun keptKfldimxRow(kfldimxMap: Map3d, row: Int, xAxis: Array<Double>): Array<Double> {
+        val stored = kfldimxMap.zAxis.getOrNull(row) ?: return Array(xAxis.size) { 0.0 }
+        val from = kfldimxMap.xAxis
+        val readable = from.size == stored.size && (1 until from.size).all { from[it] > from[it - 1] }
+        if (!readable) return Array(xAxis.size) { stored.getOrNull(it) ?: 0.0 }
+        return Array(xAxis.size) { column ->
+            val x = xAxis[column]
+            val upper = from.indexOfFirst { it > x }
+            when {
+                x <= from.first() -> stored.first()
+                upper < 0 -> stored.last()
+                else -> {
+                    val lower = upper - 1
+                    val fraction = (x - from[lower]) / (from[upper] - from[lower])
+                    stored[lower] + fraction * (stored[upper] - stored[lower])
+                }
+            }
+        }
     }
 
     /**
@@ -602,11 +625,7 @@ object LdrpidCalculator {
             }
             for (row in kfldimxMap3d.zAxis.indices) {
                 if (row < firstSupported || row > lastSupported) {
-                    kfldimxMap.zAxis.getOrNull(row)?.let { original ->
-                        for (column in kfldimxMap3d.zAxis[row].indices) {
-                            original.getOrNull(column)?.let { kfldimxMap3d.zAxis[row][column] = it }
-                        }
-                    }
+                    kfldimxMap3d.zAxis[row] = keptKfldimxRow(kfldimxMap, row, kfldimxMap3d.xAxis)
                 }
             }
         }
