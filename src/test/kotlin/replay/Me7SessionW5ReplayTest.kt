@@ -1,0 +1,582 @@
+package replay
+
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.runSkikoComposeUiTest
+import data.preferences.kfmiop.KfmiopPreferences
+import data.preferences.kfmirl.KfmirlPreferences
+import data.preferences.kfzw.KfzwPreferences
+import data.preferences.kfzwop.KfzwopPreferences
+import org.junit.jupiter.api.Tag
+import replay.AxisRescalerKfzwSession.assertGrid
+import replay.AxisRescalerKfzwSession.axis
+import replay.AxisRescalerKfzwSession.axisTexts
+import replay.AxisRescalerKfzwSession.grid
+import replay.AxisRescalerKfzwSession.openRail
+import replay.AxisRescalerKfzwSession.openTab
+import replay.AxisRescalerKfzwSession.table
+import replay.BalazsSession404e.Grid
+import replay.BalazsSession404e.Window
+import replay.BalazsSession404e.allTexts
+import replay.BalazsSession404e.analyzedPressures
+import replay.BalazsSession404e.assertClose
+import replay.BalazsSession404e.assertImage
+import replay.BalazsSession404e.clickWrite
+import replay.BalazsSession404e.confirm
+import replay.BalazsSession404e.fieldText
+import replay.BalazsSession404e.headers
+import replay.BalazsSession404e.listedSharers
+import replay.BalazsSession404e.showApp
+import replay.BalazsSession404e.textUnder
+import replay.BalazsSession404e.withRegions
+import replay.ComposeInteractions.editCell
+import support.PrivateTestData
+import support.RequiresPrivateTestData
+import ui.navigation.NavigationState
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.test.fail
+
+/**
+ * A tuner's ME7 551M session for a 3 bar MAP sensor in the real app
+ * (documentation/me7-calibration-guide.md: KFMIOP rescale, KFMIRL inversion, KFZWOP/KFZW axis
+ * extension): rescale KFMIOP for 3000 mbar sensor and 2500 mbar boost with its last rpm breakpoint at
+ * 7000, write it (KFZWOP and KFZWOP2 share its axes and are resampled in the same write), hand the result
+ * to KFMIRL and write that, take KFMIOP's top load and rpm over into KFZW, write, then reopen the BIN.
+ *
+ * On a BIN with the 16-bit KFZW load axis the stretched axis is written. On a stock BIN the axis is 8 bit
+ * and ends at 191.25 %: the stretch is refused with the writer's reason and nothing changes, and the rpm
+ * breakpoint alone moves one byte. The same happens on the 16-bit BIN with the newest 2019 XDF, whose
+ * "(HEX)" table overlaps the 16-bit axis (see [Me7SessionW5.hexViewRefusal]).
+ *
+ * Expected values come from [Me7SessionW5] (derived without MxT code). After every write the status line,
+ * the whole BIN image and the re-parsed screen are checked, and all of it again after reopening.
+ *
+ * Quick scope runs the stock 551M BIN and the 16-bit KFZW BIN; `-PsweepScope=full` runs every ME7 XDF pair
+ * that defines the maps.
+ */
+@OptIn(ExperimentalTestApi::class)
+@Tag("replay")
+@RequiresPrivateTestData
+class Me7SessionW5ReplayTest {
+
+    private companion object {
+        val QUICK = setOf("551M 0002", "551M 16-bit KFZW")
+        val SURFACE = Size(1800f, 2600f)
+
+        /**
+         * Every ME7 XDF pair with the session's maps. The nyet 5120 XDF defines KFMIRL only.
+         *
+         * No WinOLS KP pair runs yet. The 2019 KP pairs wait for #138 (the KP reader decodes KFMIOP,
+         * KFMIRL and KFZWOP axes wrongly) and for map selection with only a KP loaded (pickers and profile
+         * read XDF definitions only). The S4 16-bit KFZW KP and the nyet KP carry no KFMIOP or KFZWOP.
+         */
+        val me7: List<BinPair>
+            get() = BinSweepPairs.all.filter { it.platform == "ME7" && !it.isKp && it.label != "551M nyet 5120, nyet XDF" }
+        val sessionPairs: List<BinPair>
+            get() = if (BinSweepPairs.full) me7.also { assertEquals(11, it.size, "ME7 XDF pairs: $it") }
+            else me7.filter { it.label in QUICK }.also { assertEquals(2, it.size, "quick ME7 pairs: $it") }
+
+        /** KFMIOP's rpm axis ends at 6520; only row 15 (11 cells) lies past it. */
+        const val KFMIOP_PAST = "11 of 176 cells were extrapolated beyond the original axis range — edge values were held constant"
+
+        /** KFZW 16 rpm x 12 load. Two stretched breakpoints (198.47, 226.20) lie past the old 191.2 %: 32 cells. */
+        const val KFZW_PAST_LOAD =
+            "32 of 192 cells are past the original axis range. Past the load axis: extrapolated linearly, floored at −13.5°."
+        /** Those two columns plus rpm row 15 (7000 past 6520): 192 - 15 * 10 = 42. */
+        const val KFZW_PAST_BOTH =
+            "42 of 192 cells are past the original axis range. Past the load axis: extrapolated linearly, floored at −13.5°. " +
+                "Past the RPM axis: edge values held constant."
+        /** Row 15 alone: 12 cells. */
+        const val KFZW_PAST_RPM = "12 of 192 cells are past the original axis range. Past the RPM axis: edge values held constant."
+
+        /**
+         * Analyzed MAP sensor max and boost max of the written KFMIOP: top load raw 9650 = 226.1767 %,
+         * torque maximum 81.92331 %, so 100 % torque is reached at 276.08345 % load. rlsol gives those two
+         * loads at 2999.733 and 2499.773 mbar (derive_me7_session.py), shown to the nearest mbar.
+         */
+        val ANALYZED_AFTER_WRITE = listOf("3000", "2500")
+    }
+
+    private fun eachPair(pairs: List<BinPair>, session: (BinPair) -> Unit) {
+        assertTrue(pairs.isNotEmpty(), "no BIN pair in scope")
+        val failures = mutableListOf<String>()
+        for (pair in pairs) {
+            val started = System.currentTimeMillis()
+            try {
+                session(pair)
+            } catch (e: org.opentest4j.TestAbortedException) {
+                throw e
+            } catch (e: Throwable) {
+                e.printStackTrace()
+                failures += "$pair: ${e.message ?: e.toString()}"
+            }
+            println("$pair: ${(System.currentTimeMillis() - started) / 1000} s")
+        }
+        if (failures.isNotEmpty()) fail("${failures.size} of ${pairs.size} BIN pairs failed:\n" + failures.joinToString("\n"))
+    }
+
+    private fun app(test: ComposeUiTest.() -> Unit) {
+        val navState = NavigationState() // after the platform preference, which it reads once
+        runSkikoComposeUiTest(size = SURFACE) {
+            showApp(Window(), navState)
+            test()
+        }
+    }
+
+    // ── the session ───────────────────────────────────────────────────────
+
+    @Test
+    fun `KFMIOP, KFMIRL and KFZW are rescaled for a 3 bar sensor, written and read back after reopening`() =
+        eachPair(sessionPairs) { session(it) }
+
+    private fun session(pair: BinPair) {
+        val sixteenBit = Me7SessionW5.has16BitLoad(pair)
+        Me7SessionW5.session(pair) { s ->
+            val stock = s.bytes()
+            Me7SessionW5.assertStockBytes("$pair", stock, sixteenBit)
+            app {
+                openRail("Calibration")
+                val afterIop = kfmiopStep(pair, s)
+                kfzwopStep(pair, afterIop)
+                val afterIrl = kfmirlStep(pair, s, afterIop)
+                val hexView = Me7SessionW5.hexViewRefusal(pair)
+                when {
+                    !sixteenBit -> kfzwRefusedStep(pair, false, s, afterIrl, Me7SessionW5.ZW_X8_STRETCHED) { status ->
+                        // The 8-bit axis ends at 255 * 0.75 = 191.25 %; the first breakpoint past it is [10] = 198.4723746 %.
+                        val title = Me7SessionW5.titlesOf(pair).kfzw
+                        assertTrue(status.startsWith("Write failed: Refusing to write '$title': Value 198.4723746"), "$pair: '$status'")
+                        assertTrue(
+                            "outside 8-bit unsigned range for 'x'; the maximum encodable value is 191.25 (minimum 0.0)" in status,
+                            "$pair: '$status'"
+                        )
+                    }
+                    hexView != null -> kfzwRefusedStep(pair, true, s, afterIrl, Me7SessionW5.ZW_X16_STRETCHED) { status ->
+                        assertEquals("Write failed: Refusing to write '${Me7SessionW5.titlesOf(pair).kfzw}': $hexView", status, "$pair")
+                    }
+                    else -> kfzw16Step(pair, s, afterIrl)
+                }
+            }
+            val written = s.bytes()
+            for ((name, bytes) in Me7SessionW5.DAMOS_ONLY_MAPS) {
+                assertContentEquals(
+                    stock.copyOfRange(bytes.first, bytes.last + 1), written.copyOfRange(bytes.first, bytes.last + 1),
+                    "$pair: $name is in no definition, so its bytes must not change"
+                )
+            }
+            Me7SessionW5.reopened(pair, s.binFile) { app { reopenStep(pair, sixteenBit, written) } }
+        }
+    }
+
+    private fun ComposeUiTest.assertWritten(pair: BinPair, statusTag: String) {
+        val status = textUnder(statusTag)
+        assertEquals("Written successfully", status, "$pair: $statusTag")
+    }
+
+    /** What a [Grid] of [image] looks like in the MapTable tagged [prefix]: cells and both headers. */
+    private fun ComposeUiTest.assertMapTable(what: String, prefix: String, map: Grid, image: ByteArray) {
+        assertGrid(what, map.table(image), grid(prefix, map.rows, map.cols))
+        assertEquals(map.x.decode(image).map(::table), headers("$prefix-x-", map.cols), "$what: x axis")
+        assertEquals(map.y.decode(image).map(::table), headers("$prefix-y-", map.rows), "$what: y axis")
+    }
+
+    // ── KFMIOP ────────────────────────────────────────────────────────────
+
+    /** The peak of the Boost tab's [prefix] table in mbar absolute; returns to the Torque tab. */
+    private fun ComposeUiTest.peakBoost(prefix: String, label: String): Double {
+        onNode(hasText("Boost") and hasClickAction()).performClick()
+        waitForIdle()
+        onNode(hasText("mbar abs") and hasClickAction()).performClick()
+        waitForIdle()
+        assertTrue(allTexts().any { it == label }, "'$label' table is not shown")
+        val peak = grid(prefix, 16, 11).flatten().maxOf { it.toDouble() }
+        onNode(hasText("Torque") and hasClickAction()).performClick()
+        waitForIdle()
+        return peak
+    }
+
+    private fun ComposeUiTest.assertCurrentKfmiop(what: String, image: ByteArray) {
+        assertMapTable("$what: KFMIOP input", "kfmiop-input", Me7SessionW5.IOP, image)
+        assertEquals(ANALYZED_AFTER_WRITE, analyzedPressures(), "$what: analyzed pressures")
+        val peak = peakBoost("kfmiop-input", "Boost (Current) — mbar abs")
+        assertTrue(abs(peak - 2500) <= 1, "$what: Boost (Current) peaks at $peak mbar")
+    }
+
+    private fun ComposeUiTest.kfmiopStep(pair: BinPair, s: ReplaySession): ByteArray {
+        val iop = Me7SessionW5.IOP
+        val pre = s.bytes()
+        openTab("KFMIOP")
+        val selected = KfmiopPreferences.getSelectedMap()?.first ?: fail("$pair: no KFMIOP selected")
+        assertEquals(iop.z.at, selected.zAxis.address, "$pair: KFMIOP selected")
+        assertMapTable("$pair: stock KFMIOP input", "kfmiop-input", iop, pre)
+
+        onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
+        onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
+        waitForIdle()
+        editCell("kfmiop-output-y_cell_0_15", "7000")
+        assertTrue(allTexts().contains(KFMIOP_PAST), "$pair: rpm extrapolation notice: ${allTexts().filter { "cells" in it }}")
+        val rescaledPeak = peakBoost("kfmiop-output", "Boost (Rescaled) — mbar abs")
+        assertTrue(abs(rescaledPeak - 2500) <= 1, "$pair: Boost (Rescaled) peaks at $rescaledPeak mbar")
+        val shownZ = grid("kfmiop-output", 16, 11)
+        val shownX = axisTexts("kfmiop-shared-x", 11)
+
+        clickWrite("kfmiop-write-button")
+        assertTrue(
+            allTexts().any { it == "Are you sure you want to write KFMIOP to the binary?" },
+            "$pair: KFMIOP confirmation text"
+        )
+        assertEquals(listOf("KFZWOP", "KFZWOP2"), listedSharers().sorted(), "$pair: maps that share KFMIOP's axes")
+        val warning = textUnder("shared-axis-warning")
+        assertTrue("resampled onto the new breakpoints" in warning, "$pair: the dialog says what it does: $warning")
+        confirm("Write anyway")
+        assertWritten(pair, "kfmiop-write-status")
+
+        val after = s.bytes()
+        assertImage("$pair after the KFMIOP write", Me7SessionW5.kfmiopWritten(pre), after)
+        // What was shown before Write is what the BIN now holds, to one torque / load count and 2 decimals.
+        val disk = iop.rows(after)
+        for (r in 0 until 16) assertClose("$pair: KFMIOP (Rescaled) row $r", disk[r], shownZ[r], 0.001526 + 0.005)
+        assertClose("$pair: rescaled load axis", iop.x.decode(after), shownX, 0.023438 + 0.005)
+
+        s.awaitShownMatchesDisk(listOf("KFMIOP", "KFZWOP", "KFZWOP2").map { name -> s.shownAt(name, after).first })
+        waitForIdle()
+        assertEquals("2500", fieldText("kfmiop-target-boost-pressure").removeSuffix(".0"), "$pair: target boost")
+        assertCurrentKfmiop("$pair after re-parse", after)
+        return after
+    }
+
+    /** The shown map with this exact title (551M definitions name KFMIOP and the KFZWOP maps once each). */
+    private fun ReplaySession.shownAt(title: String, image: ByteArray) =
+        shown.singleOrNull { it.first.tableName == title } ?: fail("'$title' is not shown exactly once (${image.size} bytes)")
+
+    // ── KFZWOP ────────────────────────────────────────────────────────────
+
+    private fun ComposeUiTest.kfzwopStep(pair: BinPair, image: ByteArray) {
+        openTab("KFZWOP")
+        val selected = KfzwopPreferences.getSelectedMap()?.first ?: fail("$pair: no KFZWOP selected")
+        assertEquals(Me7SessionW5.ZWOP.z.at, selected.zAxis.address, "$pair: KFZWOP selected")
+        assertMapTable("$pair: KFZWOP after the KFMIOP write", "kfzwop-input", Me7SessionW5.ZWOP, image)
+    }
+
+    // ── KFMIRL ────────────────────────────────────────────────────────────
+
+    private fun ComposeUiTest.assertKfmirlOriginal(what: String, image: ByteArray) =
+        assertMapTable("$what: KFMIRL (Original)", "kfmirl-original", Me7SessionW5.IRL, image)
+
+    private fun ComposeUiTest.kfmirlStep(pair: BinPair, s: ReplaySession, pre: ByteArray): ByteArray {
+        val irl = Me7SessionW5.IRL
+        openTab("KFMIRL")
+        assertEquals("A calculated KFMIOP result is available from the KFMIOP tab.", textUnder("kfmirl-workspace-status"))
+        onNodeWithTag("kfmirl-use-kfmiop").performClick()
+        waitForIdle()
+        assertEquals("Using calculated KFMIOP output", textUnder("kfmirl-workspace-status"))
+        val selected = KfmirlPreferences.getSelectedMap()?.first ?: fail("$pair: no KFMIRL selected")
+        assertEquals(irl.z.at, selected.zAxis.address, "$pair: KFMIRL selected")
+
+        clickWrite("kfmirl-write-button")
+        assertEquals("", textUnder("shared-axis-affected-list"), "$pair: KFMIRL's axes are inline, no map shares them")
+        confirm("Yes")
+        assertWritten(pair, "kfmirl-write-status")
+
+        val after = s.bytes()
+        // Only the filling values may change: both axes and every other byte stay.
+        assertImage("$pair after the KFMIRL write", withRegions(pre, after, irl.z), after)
+        assertTrue(!pre.contentEquals(after), "$pair: the KFMIRL write changed nothing")
+        Me7SessionW5.inverseViolation(after)?.let { fail("$pair: $it") }
+        for (r in 0 until 16) {
+            assertEquals(irl.z.raw(pre, r * 12), irl.z.raw(after, r * 12), "$pair: KFMIRL[$r][0] (0 % torque) is kept")
+            for (j in 1 until 12) {
+                assertTrue(
+                    irl.z.raw(after, r * 12 + j) >= irl.z.raw(after, r * 12 + j - 1),
+                    "$pair: KFMIRL row $r falls between torque columns ${j - 1} and $j"
+                )
+            }
+        }
+
+        s.awaitShownMatchesDisk(listOf(s.shownAt("KFMIRL", after).first))
+        waitForIdle()
+        openTab("KFMIRL (Comparison)")
+        assertKfmirlOriginal("$pair after re-parse", after)
+        return after
+    }
+
+    // ── KFZW ──────────────────────────────────────────────────────────────
+
+    /** Opens the KFZW tab and checks the selected map's storage (not its label) and what the input shows. */
+    private fun ComposeUiTest.openKfzw(pair: BinPair, sixteenBit: Boolean, image: ByteArray, what: String) {
+        openTab("KFZW")
+        val selected = KfzwPreferences.getSelectedMap()?.first ?: fail("$what: no KFZW selected")
+        val load = Me7SessionW5.kfzwLoad(sixteenBit)
+        val x = selected.xAxis ?: fail("$what: KFZW without a load axis")
+        val y = selected.yAxis ?: fail("$what: KFZW without an rpm axis")
+        assertEquals(Me7SessionW5.ZW_Z.at, selected.zAxis.address, "$what: KFZW storage")
+        assertEquals(Triple(load.at, load.width * 8, 12), Triple(x.address, x.sizeBits, x.indexCount), "$what: KFZW load storage")
+        assertEquals(Triple(Me7SessionW5.ZW_Y.at, 8, 16), Triple(y.address, y.sizeBits, y.indexCount), "$what: KFZW rpm storage")
+        assertEquals(Me7SessionW5.titlesOf(pair).kfzw, selected.tableName, "$what: KFZW title")
+        assertKfzwInput(what, sixteenBit, image)
+    }
+
+    private fun ComposeUiTest.assertKfzwInput(what: String, sixteenBit: Boolean, image: ByteArray) {
+        val map = Me7SessionW5.kfzw(sixteenBit)
+        assertGrid("$what: KFZW input", map.table(image), grid("kfzw-input", 16, 12))
+        assertEquals(map.x.decode(image).map(::axis), axisTexts("kfzw-input-x", 12), "$what: KFZW load axis")
+        assertEquals(map.y.decode(image).map(::axis), axisTexts("kfzw-output-y", 16), "$what: KFZW rpm axis")
+    }
+
+    private fun ComposeUiTest.assertKfzwNotice(expected: String?) {
+        assertEquals(listOfNotNull(expected), allTexts().filter { "of 192 cells" in it }, "the KFZW past-axis notice")
+    }
+
+    private fun ComposeUiTest.applyKfzwLoadBanner(pair: BinPair, stretched: DoubleArray) {
+        assertTrue(allTexts().contains("KFMIOP load axis was recalculated."), "$pair: the load banner is offered")
+        onNodeWithTag("kfzw-sync-x-apply").performClick()
+        waitForIdle()
+        // KFZW's own axis stretched to KFMIOP's new top rl(2500) = 226.20 %, as typed (before storage).
+        assertClose("$pair: stretched KFZW load axis", stretched, axisTexts("kfzw-input-x", 12), 0.005 + 1e-6)
+    }
+
+    private fun ComposeUiTest.applyKfzwRpmBanner(pair: BinPair) {
+        assertTrue(allTexts().contains("KFMIOP RPM axis was edited."), "$pair: the rpm banner is offered")
+        onNodeWithTag("kfzw-sync-y-apply").performClick()
+        waitForIdle()
+        assertEquals("7000.00", axisTexts("kfzw-output-y", 16)[15], "$pair: KFMIOP's rpm axis taken over")
+    }
+
+    /** Clicks Write KFZW, checks the dialog's shared-axis list and confirms it. */
+    private fun ComposeUiTest.writeKfzw(pair: BinPair) {
+        clickWrite("kfzw-write-button")
+        assertEquals(Me7SessionW5.titlesOf(pair).kfzwSharers, listedSharers().sorted(), "$pair: maps that share KFZW's axes")
+        confirm("Write anyway")
+    }
+
+    /** After a KFZW write: status, the whole image, and the re-parsed input. */
+    private fun ComposeUiTest.assertKfzwWritten(pair: BinPair, sixteenBit: Boolean, s: ReplaySession, want: ByteArray) {
+        assertWritten(pair, "kfzw-write-status")
+        assertImage("$pair after the KFZW write", want, s.bytes())
+        val kfzw = KfzwPreferences.getSelectedMap()!!.first
+        s.awaitShownMatchesDisk(listOf(kfzw))
+        waitForIdle()
+        openTab("KFZW (Input)")
+        assertKfzwInput("$pair after re-parse", sixteenBit, want)
+    }
+
+    private fun ComposeUiTest.assertCalculatedKfzw(pair: BinPair, sixteenBit: Boolean, want: ByteArray) {
+        openTab("KFZW (Comparison)")
+        val calculated = grid("kfzw-calculated", 16, 12)
+        val disk = Me7SessionW5.kfzw(sixteenBit).rows(want)
+        // Stored on the 0.75 degree grid, truncated; the screen shows the value before storage.
+        for (r in 0 until 16) assertClose("$pair: calculated KFZW row $r", disk[r], calculated[r], 0.755)
+        openTab("KFZW (Input)")
+    }
+
+    private fun ComposeUiTest.kfzw16Step(pair: BinPair, s: ReplaySession, pre: ByteArray) {
+        openKfzw(pair, true, pre, "$pair before the KFZW rescale")
+        assertKfzwNotice(null)
+        applyKfzwLoadBanner(pair, Me7SessionW5.ZW_X16_STRETCHED)
+        assertKfzwNotice(KFZW_PAST_LOAD)
+        applyKfzwRpmBanner(pair)
+        assertKfzwNotice(KFZW_PAST_BOTH)
+        val want = Me7SessionW5.kfzw16Written(pre)
+        assertCalculatedKfzw(pair, true, want)
+
+        writeKfzw(pair)
+        assertKfzwWritten(pair, true, s, want)
+    }
+
+    /**
+     * The stretched load axis cannot be written: the writer's reason is on screen and no byte changes.
+     * The rpm breakpoint alone then moves one byte.
+     */
+    private fun ComposeUiTest.kfzwRefusedStep(
+        pair: BinPair,
+        sixteenBit: Boolean,
+        s: ReplaySession,
+        pre: ByteArray,
+        stretched: DoubleArray,
+        assertReason: (String) -> Unit
+    ) {
+        openKfzw(pair, sixteenBit, pre, "$pair before the KFZW rescale")
+        assertKfzwNotice(null)
+        applyKfzwLoadBanner(pair, stretched)
+        assertKfzwNotice(KFZW_PAST_LOAD)
+        applyKfzwRpmBanner(pair)
+        assertKfzwNotice(KFZW_PAST_BOTH)
+
+        writeKfzw(pair)
+        assertReason(textUnder("kfzw-write-status"))
+        assertImage("$pair after the refused KFZW write", pre, s.bytes())
+
+        // Leaving the tab disposes the screen: the native axes are back and the rpm banner is offered again.
+        openTab("KFMIRL")
+        openKfzw(pair, sixteenBit, pre, "$pair back on KFZW")
+        assertKfzwNotice(null)
+        applyKfzwRpmBanner(pair)
+        assertKfzwNotice(KFZW_PAST_RPM)
+
+        writeKfzw(pair)
+        assertKfzwWritten(pair, sixteenBit, s, Me7SessionW5.kfzwRpmWritten(pre))
+    }
+
+    // ── reopen ────────────────────────────────────────────────────────────
+
+    private fun ComposeUiTest.reopenStep(pair: BinPair, sixteenBit: Boolean, written: ByteArray) {
+        val what = "$pair after reopening"
+        openRail("Calibration")
+        openTab("KFMIOP")
+        assertCurrentKfmiop(what, written)
+
+        openTab("KFMIRL")
+        openTab("KFMIRL (Comparison)")
+        assertKfmirlOriginal(what, written)
+
+        kfzwopStep(pair, written)
+        openKfzw(pair, sixteenBit, written, what)
+    }
+
+    // ── the layout premise ────────────────────────────────────────────────
+
+    private class Record(val id: Int, val name: String, val address: Int, val fields: Map<String, List<String>>) {
+        fun field(key: String): List<String> = fields[key] ?: fail("DAMOS $name has no /$key")
+        val groupAxes: Boolean get() = field("FKX")[0] == "0" && field("FKY")[0] == "0"
+    }
+
+    /** `id, /SPZ, name, {text}, type, $address, …` followed by its `/XXX, a, b, …` lines up to a blank one. */
+    private fun damosRecords(lines: List<String>): List<Record> {
+        val head = Regex("""^(\d+), /SPZ, (\w+), \{.*?\}, \d+, \$([0-9A-F]+),.*""")
+        return lines.indices.mapNotNull { i ->
+            val m = head.matchEntire(lines[i]) ?: return@mapNotNull null
+            val fields = lines.subList(i + 1, minOf(i + 12, lines.size)).takeWhile { it.startsWith("/") }.associate { line ->
+                val parts = line.removePrefix("/").removeSuffix(";").split(",").map { it.trim() }
+                parts[0] to parts.drop(1)
+            }
+            Record(m.groupValues[1].toInt(), m.groupValues[2], m.groupValues[3].toInt(16), fields)
+        }
+    }
+
+    /** The conversion of REG record [id]: `/REP, a, 0, 0, d` is d / a per count. */
+    private fun damosScale(lines: List<String>, id: String): Double {
+        val at = lines.indexOfFirst { it.startsWith("$id, /REG, ") }
+        assertTrue(at >= 0, "DAMOS has no REG $id")
+        val rep = lines[at + 1].removeSuffix(";").split(",").map { it.trim() }
+        assertEquals("/REP", rep[0], "REG $id")
+        return rep[4].toDouble() / rep[1].toDouble()
+    }
+
+    @Test
+    fun `the 551M DAMOS puts the session's maps and their sharers where the test reads them`() {
+        val lines = PrivateTestData.file("example/me7/damos/C22mb31g.dam").readLines(Charsets.ISO_8859_1)
+        val records = damosRecords(lines)
+        fun record(name: String) = records.singleOrNull { it.name == name } ?: fail("DAMOS has no single $name")
+        val base = 0x800000
+        fun offset(name: String) = record(name).address - base
+
+        // The four group axes: a count in front of the breakpoints.
+        val iop = Me7SessionW5.IOP
+        val stock = ReplayFixtures.file("example/me7/bin/8D0907551M-0002.bin").readBytes()
+        class Axis(val name: String, val dataAt: Int, val countBytes: Int, val count: Int, val scale: Double)
+        val axes = listOf(
+            Axis("SNM16OPUW", iop.y.at, 2, 16, 0.25),
+            Axis("SRL11OPUW", iop.x.at, 2, 11, 0.0234375),
+            Axis("SNM16ZUUB", Me7SessionW5.ZW_Y.at, 1, 16, 40.0),
+            Axis("SRL12ZUUB", Me7SessionW5.kfzwLoad(false).at, 1, 12, 0.75)
+        )
+        for (a in axes) {
+            val r = record(a.name)
+            assertEquals(a.dataAt - a.countBytes, offset(a.name), "${a.name} address")
+            assertEquals(a.countBytes.toString(), r.field("SPX")[1], "${a.name} width")
+            assertEquals(a.count.toString(), r.field("FKX")[0], "${a.name} count")
+            assertEquals(a.scale, damosScale(lines, r.field("SPX")[0]), "${a.name} conversion")
+            assertEquals(a.count, stock[a.dataAt - a.countBytes].toInt(), "${a.name} count in the BIN")
+        }
+
+        fun assertMap(name: String, map: Grid, x: String, y: String, zBytes: String, zScale: Double) {
+            val r = record(name)
+            assertEquals(map.z.at, offset(name), "$name address")
+            assertEquals(zBytes, r.field("SPW")[1], "$name value width (negative: signed)")
+            assertEquals(zScale, damosScale(lines, r.field("SPW")[0]), "$name conversion")
+            assertEquals(record(x).id.toString(), r.field("SPX").last(), "$name rpm axis")
+            assertEquals(record(y).id.toString(), r.field("SPY").last(), "$name load axis")
+            assertTrue(r.groupAxes, "$name reads group axes")
+        }
+        assertMap("KFMIOP", iop, "SNM16OPUW", "SRL11OPUW", "2", 100.0 / 65536)
+        assertMap("KFZWOP", Me7SessionW5.ZWOP, "SNM16OPUW", "SRL11OPUW", "-1", 0.75)
+        assertMap("KFZWOP2", Me7SessionW5.ZWOP2, "SNM16OPUW", "SRL11OPUW", "-1", 0.75)
+        assertMap("KFZW", Me7SessionW5.kfzw(false), "SNM16ZUUB", "SRL12ZUUB", "-1", 0.75)
+        assertEquals(Me7SessionW5.ZW2_Z.at, offset("KFZW2"), "KFZW2 address")
+        assertEquals(Me7SessionW5.ZWMS_Z.at, offset("KFZWMS"), "KFZWMS address")
+
+        // KFMIRL carries its own axes: counts 16 and 12, then rpm, torque and the values.
+        val irl = Me7SessionW5.IRL
+        assertEquals(irl.y.at - 4, offset("KFMIRL"), "KFMIRL address")
+        assertEquals(listOf("16", "12"), listOf(record("KFMIRL").field("FKX")[0], record("KFMIRL").field("FKY")[0]))
+        assertEquals(irl.y.bytes.last + 1, irl.x.at, "KFMIRL torque axis follows its rpm axis")
+        assertEquals(irl.x.bytes.last + 1, irl.z.at, "KFMIRL values follow its torque axis")
+        Me7SessionW5.assertBytes("KFMIRL counts", stock, irl.y.at - 4, "10000c00")
+
+        // Every map on the four axes.
+        fun sharers(axis: String): Set<String> {
+            val id = record(axis).id.toString()
+            return records.filter { r ->
+                "FKX" in r.fields && "FKY" in r.fields && r.groupAxes &&
+                    (r.fields["SPX"]?.last() == id || r.fields["SPY"]?.last() == id)
+            }.map { it.name }.toSet()
+        }
+        val onKfmiop = setOf("KFMIOP", "KFZWOP", "KFZWOP2", "KFMDS")
+        val onKfzw = setOf("KFZW", "KFZW2", "KFZWMS", "KFDZK", "KFSWKFZK")
+        assertEquals(onKfmiop, sharers("SNM16OPUW"))
+        assertEquals(onKfmiop, sharers("SRL11OPUW"))
+        assertEquals(onKfzw, sharers("SNM16ZUUB"))
+        assertEquals(onKfzw, sharers("SRL12ZUUB"))
+        for ((name, bytes) in Me7SessionW5.DAMOS_ONLY_MAPS) assertEquals(bytes.first, offset(name), "$name address")
+
+        for (xdf in me7.map { it.xdfPath }.distinct()) assertDefinition(xdf)
+    }
+
+    /** The XDF's own text: every session map at its DAMOS address, and none of the DAMOS-only sharers. */
+    private fun assertDefinition(path: String) {
+        val text = ReplayFixtures.file(path).readText(Charsets.ISO_8859_1)
+        class Table(val title: String, val addresses: Map<String, Int>)
+        val tables = Regex("<XDFTABLE.*?</XDFTABLE>", RegexOption.DOT_MATCHES_ALL).findAll(text).map { match ->
+            val t = match.value
+            val title = Regex("<title>(.*?)</title>").find(t)!!.groupValues[1]
+            val addresses = listOf("x", "y", "z").mapNotNull { id ->
+                val block = Regex("<XDFAXIS id=\"$id\".*?</XDFAXIS>", RegexOption.DOT_MATCHES_ALL).find(t)?.value
+                block?.let { Regex("mmedaddress=\"0x([0-9A-Fa-f]+)\"").find(it) }?.let { id to it.groupValues[1].toInt(16) }
+            }.toMap()
+            Table(title, addresses)
+        }.toList()
+
+        fun check(name: String, z: Int, x: Set<Int>, y: Int) {
+            val named = tables.filter { it.title.substringBefore(' ') == name }
+            assertTrue(named.isNotEmpty(), "$path defines no $name")
+            for (t in named) {
+                assertEquals(z, t.addresses["z"], "$path '${t.title}' values")
+                assertTrue(t.addresses["x"] in x, "$path '${t.title}' x axis at ${t.addresses["x"]}")
+                assertEquals(y, t.addresses["y"], "$path '${t.title}' y axis")
+            }
+        }
+        // XDF x is load or torque, y is rpm.
+        val iop = Me7SessionW5.IOP
+        val irl = Me7SessionW5.IRL
+        check("KFMIOP", iop.z.at, setOf(iop.x.at), iop.y.at)
+        check("KFMIRL", irl.z.at, setOf(irl.x.at), irl.y.at)
+        check("KFZWOP", Me7SessionW5.ZWOP.z.at, setOf(iop.x.at), iop.y.at)
+        check("KFZWOP2", Me7SessionW5.ZWOP2.z.at, setOf(iop.x.at), iop.y.at)
+        val kfzwLoads = setOf(Me7SessionW5.kfzwLoad(false).at, Me7SessionW5.kfzwLoad(true).at)
+        check("KFZW", Me7SessionW5.ZW_Z.at, kfzwLoads, Me7SessionW5.ZW_Y.at)
+        check("KFZW2", Me7SessionW5.ZW2_Z.at, kfzwLoads, Me7SessionW5.ZW_Y.at)
+        for ((name, bytes) in Me7SessionW5.DAMOS_ONLY_MAPS) {
+            val there = tables.filter { it.title.substringBefore(' ') == name || it.addresses["z"] == bytes.first }
+            assertEquals(emptyList(), there.map { it.title }, "$path: $name")
+        }
+    }
+}

@@ -5,6 +5,7 @@ import domain.model.kfmiop.Kfmiop
 import domain.model.rlsol.Rlsol
 import kotlin.math.abs
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -50,6 +51,21 @@ class KfmiopPressureRoundTripTest {
             arrayOf(4.0, 14.0, 29.0, 44.0, 59.0, 73.0, 92.0)
         )
     )
+
+    /**
+     * A map rescaled for a 3000 mbar sensor and 2500 mbar boost, analyzed again: 100 % torque sits at
+     * rl(3000) (the sensor's limit) and the load axis ends at rl(2500) (the pressure limit).
+     */
+    @Test
+    fun `a map rescaled for 3000 sensor and 2500 boost analyzes as 3000 and 2500`() {
+        fun rl(mbar: Double) = Rlsol.rlsol(Kfmiop.AMBIENT_PRESSURE_MBAR, mbar, 0.0, 96.0, 0.106, mbar)
+        val rescaled = assertNotNull(Kfmiop.calculateKfmiop(me7KfmiopMap(), rl(3000.0), rl(2500.0))).outputKfmiop
+
+        val analyzed = assertNotNull(Kfmiop.calculateKfmiop(rescaled, rl(3000.0), rl(2500.0)))
+
+        assertEquals(3000.0, analyzed.maxMapSensorPressure, 1.0, "analyzed MAP sensor max")
+        assertEquals(2500.0, analyzed.maxBoostPressure, 1.0, "analyzed boost max")
+    }
 
     @Test
     fun `entered 5200 mbar round-trips to 5200 mbar displayed target boost`() {
