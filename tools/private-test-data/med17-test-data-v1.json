@@ -261,6 +261,11 @@
       "path": "example/me7/damos/C22mb31g.dam",
       "sha256": "24bf3d7dc3762bfdc59cb3fc0088c4a723f8fcc3edd36486b129ac4cd47648c0",
       "size": 1986338
+    },
+    {
+      "path": "example/me7/damos/me7-raw-SST73.1-distributions.txt",
+      "sha256": "e06262315a5cad6a21c2c90261551267efff2045557cb279a83ada5d71516688",
+      "size": 38033
     }
   ]
 }
