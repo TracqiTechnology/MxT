@@ -2,6 +2,10 @@ package data.profile
 
 import data.contract.Me7LogFileContract
 import data.contract.Med17LogFileContract
+import data.parser.a2l.A2lCalibrationParser
+import data.parser.bin.BinParser
+import data.parser.csv.WinOlsCsvParser
+import data.parser.kp.KpHintParser
 import data.parser.xdf.XdfParser
 import data.preferences.closedloopfueling.ClosedLoopFuelingLogPreferences
 import data.preferences.kfzw.KfzwSwitchMapPreferences
@@ -241,7 +245,13 @@ object ProfileManager {
         // whichever BIN is parsed (MapPreference.getSelectedMap).
         // Fuzzy fallback enables profiles to work across XDF variants that use slightly different
         // descriptions or units for the same map (e.g. MBox vs ABox XDFs, vlmspec vs Normal).
-        val tableDefs = XdfParser.tableDefinitions.value
+        // The same list the BIN is read with, so a KP or A2L opened without an XDF resolves too.
+        val tableDefs = BinParser.mergeDefinitions(
+            XdfParser.tableDefinitions.value,
+            WinOlsCsvParser.definitions.value,
+            KpHintParser.definitions.value,
+            A2lCalibrationParser.tableDefinitions.value
+        )
         for ((key, ref) in profile.mapDefinitions) {
             val pref = mapPreferencesByKey[key] ?: continue
             pref.setSelectedMap(resolveMapRef(ref, tableDefs))

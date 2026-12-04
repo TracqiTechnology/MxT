@@ -1,0 +1,570 @@
+package replay
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.runSkikoComposeUiTest
+import data.model.EcuPlatform
+import data.parser.xdf.TableDefinition
+import data.parser.xdf.XdfParser
+import data.preferences.bin.BinFilePreferences
+import data.preferences.kfzw.KfzwPreferences
+import data.preferences.mlhfm.MlhfmPreferences
+import data.preferences.platform.EcuPlatformPreference
+import org.junit.jupiter.api.Tag
+import replay.AxisRescalerKfzwSession.openRail
+import replay.AxisRescalerKfzwSession.openTab
+import replay.AxisRescalerKfzwSession.tagText
+import replay.AxisRescalerKfzwSession.textsByTag
+import replay.ComposeInteractions.editCell
+import support.PrivateTestData
+import support.RequiresPrivateTestData
+import ui.components.LocalFileChooser
+import ui.navigation.MxTApp
+import ui.navigation.NavigationState
+import ui.screens.axisrescaler.InMemoryClipboard
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.nio.file.Files
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
+
+/**
+ * W6, the Configuration screen: every real definition and BIN pair is opened from its file cards (a WinOLS KP with
+ * no XDF included), the profile the app applies and the map list are checked, KFZW is read, edited, written,
+ * re-read, reopened in a fresh app, put back and reopened again. The only seam is the file dialog's answer.
+ *
+ * Pairs and expected values, with their derivations, are in [ConfigurationW6].
+ */
+@Tag("replay")
+@RequiresPrivateTestData
+@OptIn(ExperimentalTestApi::class)
+class ConfigurationW6ReplayTest : ReplayTestBase() {
+
+    private companion object {
+        val WINDOW = Size(1800f, 2000f)
+        const val ME7_XDF = "example/me7/xdf/8D0907551M-20190711.xdf"
+        const val ME7_BIN = "example/me7/bin/8D0907551M-0002.bin"
+        const val ME7_BIN_16BIT = "example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin"
+        const val ME7_KP_16BIT = "example/me7/s4/8D0907551M-0002 (16Bit KFZW).kp"
+        const val DAMOS = "example/me7/damos/C22mb31g.dam"
+
+        /** Position of the KFZW row among the ME7 Configuration screen's "Select Definition" buttons. */
+        const val ME7_KFZW_ROW = 5
+        const val ITEM = "map-picker-item-"
+        const val ROW_NAME = "config-map-row-name-"
+    }
+
+    /** A definition file and a BIN, copied under their own names, and the session that watches them. */
+    private class Opened(val def: File, val bin: File, val session: ReplaySession) {
+        val kind = def.extension.lowercase()
+    }
+
+    // ── every pair ────────────────────────────────────────────────────────
+
+    // One plain test over the pairs in scope (not a factory): scripts/verify-test-catches-bug matches by method name.
+    @Test
+    fun `open every pair from the Configuration screen, check map list and known values, write, reopen`() {
+        val pairs = ConfigurationW6.inScope
+        val failures = pairs.mapNotNull { pair ->
+            val started = System.currentTimeMillis()
+            val failure = runCatching { pairSession(pair) }.exceptionOrNull()
+            println("W6: $pair: ${if (failure == null) "passed" else "FAILED"} in ${(System.currentTimeMillis() - started) / 1000} s")
+            failure?.let { pair to it }
+        }
+        println("W6: ${pairs.size} pairs, ${failures.size} failed")
+        if (failures.isNotEmpty()) {
+            throw AssertionError(
+                "${failures.size} of ${pairs.size} pairs failed:\n" +
+                    failures.joinToString("\n") { (pair, cause) -> "$pair: ${cause.message?.take(600)}" },
+                failures.first().second
+            )
+        }
+    }
+
+    private fun pairSession(pair: BinPair) = ConfigurationW6.withOwnPreferences {
+        val plan = ConfigurationW6.plan(pair)
+        open(pair.xdf, pair.bin) { opened ->
+            val s = opened.session
+            val stock = s.bytes()
+            val kfzw = plan.kfzw
+            kfzw?.let {
+                assertEquals(it.cell.stored, stock.u8(it.cell.offset), "the BIN is not the one the expected values are derived from")
+            }
+            // The cell the user edits and puts back; none where the pair has no KFZW or its screen refuses to write.
+            val write = kfzw?.cell?.takeIf { plan.refusal == null }
+            // The app is opened again after each write (once where there is none), and only the BIN is chosen again.
+            val reopenings = if (write != null) 2 else 1
+            val chooser = FakeFileChooser(openAnswers = listOf(opened.def, opened.bin) + List(reopenings) { opened.bin })
+            var configured = emptyMap<String, String>()
+            app(chooser) {
+                openFiles(plan.platform, opened)
+                assertEquals(2, chooser.openTitles.size)
+                assertKfzwRow(plan.row, plan.unit)
+                assertConfiguredCount()
+                assertMapList(pair, plan)
+                plan.pick?.let { pickKfzw(it, unitOf(plan)) }
+                configured = textsByTag(ROW_NAME)
+                assertReadings(pair, plan, opened, kfzw)
+                write?.let { writeCell(plan, opened, it, it.newShown, it.newStored, stock) }
+            }
+
+            val edited = if (write != null) kfzw?.copy(cell = write.copy(shown = write.newShown)) else kfzw
+            reopen(chooser, opened, configured) {
+                assertReadings(pair, plan, opened, edited)
+                write?.let { writeCell(plan, opened, it, it.shown, it.stored, stock) }
+            }
+            if (write != null) reopen(chooser, opened, configured) { assertReadings(pair, plan, opened, kfzw) }
+            assertEquals(2 + reopenings, chooser.openTitles.size, "file dialogs")
+            assertContentEquals(stock, s.bytes(), if (write != null) "the BIN after the cell was put back" else "nothing was written")
+        }
+    }
+
+    private fun unitOf(plan: ConfigurationW6.Plan) = when (plan.platform) {
+        EcuPlatform.MED17 -> "Grad KW"
+        else -> "grad KW"
+    }
+
+    // ── a KP after an XDF session ─────────────────────────────────────────
+
+    @Test
+    fun `KP with no XDF after an XDF session - Configuration shows the KP's maps only`() = ConfigurationW6.withOwnPreferences {
+        open(PrivateTestData.file(ME7_XDF), PrivateTestData.file(ME7_BIN)) { first ->
+            open(PrivateTestData.file(ME7_KP_16BIT), PrivateTestData.file(ME7_BIN_16BIT)) { second ->
+                val chooser = FakeFileChooser(openAnswers = listOf(first.def, first.bin, second.def, second.bin))
+                app(chooser) {
+                    openFiles(EcuPlatform.ME7, first)
+                    assertKfzwRow("KFZW", "grad KW")
+
+                    // "Reset Preferences" in the window menu, then the KP on its own.
+                    ConfigurationW6.resetPreferences()
+                    waitForIdle()
+                    openFiles(EcuPlatform.ME7, second)
+                    assertEquals("Not loaded", tagText("config-file-name-xdf"), "no XDF is open")
+                    openPicker("KFZW")
+                    val listed = pickerNames()
+                    closePicker()
+                    assertKpList(second.def, listed)
+                    // "KVNPZ" is a table of the XDF just closed.
+                    assertTrue("KVNPZ" !in listed, "the closed XDF's tables are still offered")
+                    assertKfzwRow("KFZW 16", "grad KW")
+                    assertConfiguredCount()
+                    openRail("Calibration")
+                    openTab("KFZW")
+                    assertEquals("191.23", tagText("kfzw-input-x-11"), "KFZW 16's last load breakpoint")
+                    assertEquals("-10.5", tagText("kfzw-input-cell-0-8"), "KFZW z[0][8]")
+                }
+            }
+        }
+    }
+
+    // ── the same files again after Reset Preferences ──────────────────────
+
+    @Test
+    fun `Reset Preferences then the same files again - Configuration shows the applied profile`() =
+        ConfigurationW6.withOwnPreferences {
+            open(PrivateTestData.file(ME7_XDF), PrivateTestData.file(ME7_BIN)) { files ->
+                app(FakeFileChooser(openAnswers = listOf(files.def, files.bin, files.def, files.bin))) {
+                    openFiles(EcuPlatform.ME7, files)
+                    assertKfzwRow("KFZW", "grad KW")
+
+                    // "Reset Preferences" in the window menu, then the same two files from the cards.
+                    ConfigurationW6.resetPreferences()
+                    waitForIdle()
+                    openFiles(EcuPlatform.ME7, files)
+                    assertKfzwRow("KFZW", "grad KW")
+                    assertConfiguredCount()
+                }
+            }
+        }
+
+    // ── an XDF alone ──────────────────────────────────────────────────────
+
+    @Test
+    fun `XDF alone - the Configuration picker lists the XDF's tables and nothing else`() = ConfigurationW6.withOwnPreferences {
+        EcuPlatformPreference.platform = EcuPlatform.ME7
+        val xdf = PrivateTestData.file(ME7_XDF)
+        val titles = ConfigurationW6.xdfTitles(xdf)
+        ReplayHarness.open(xdf, PrivateTestData.file(ME7_BIN)).use { s ->
+            assertTrue(s.xdfLoaded, "the app never finished loading ${xdf.name}")
+            app(FakeFileChooser()) {
+                onAllNodes(hasText("Select Definition") and hasClickAction())[ME7_KFZW_ROW]
+                    .performScrollTo().performClick()
+                waitForIdle()
+                onNodeWithText("Select KFZW").assertExists()
+                onNode(hasSetTextAction() and hasText("Filter")).performTextReplacement("")
+                waitForIdle()
+                val listed = scrollThrough(onNode(hasScrollToIndexAction())) {
+                    onNode(hasScrollToIndexAction()).fetchSemanticsNode().children.mapNotNull { it.firstText() }
+                }
+                val foreign = listed.filter { item ->
+                    val text = item.lowercase()
+                    text !in titles && titles.none { text.startsWith("$it: ") }
+                }
+                assertEquals(emptyList(), foreign.take(5), "entries that are not tables of ${xdf.name}")
+                val missing = titles.filter { title ->
+                    listed.none { it.lowercase() == title || it.lowercase().startsWith("$title: ") }
+                }
+                assertEquals(emptyList(), missing.take(5), "tables of ${xdf.name} the picker does not offer")
+            }
+        }
+    }
+
+    // ── opening ───────────────────────────────────────────────────────────
+
+    private fun open(def: File, bin: File, block: (Opened) -> Unit) {
+        ReplayFixtures.require(def)
+        ReplayFixtures.require(bin)
+        val dir = Files.createTempDirectory("mxt-w6").toFile()
+        val defCopy = def.copyTo(File(dir, def.name))
+        val binCopy = bin.copyTo(File(dir, bin.name))
+        // MxT's own table names are only used to know when its load has finished.
+        val loaded = if (def.extension.equals("kp", ignoreCase = true)) {
+            ConfigurationW6.kpNames(def).present
+        } else {
+            XdfParser.parseToList(ByteArrayInputStream(def.readBytes())).second.map { it.tableName }
+        }
+        ReplaySession(dir, defCopy, binCopy, loaded, ReplayHarness.DEFAULT_TIMEOUT_MS).use { session ->
+            block(Opened(defCopy, binCopy, session))
+        }
+    }
+
+    private fun app(chooser: FakeFileChooser, test: SkikoComposeUiTest.() -> Unit) {
+        val navState = NavigationState()
+        runSkikoComposeUiTest(size = WINDOW, testTimeout = 10.minutes) {
+            setContent {
+                CompositionLocalProvider(
+                    LocalClipboardManager provides InMemoryClipboard(),
+                    LocalFileChooser provides chooser
+                ) { MxTApp(navState) }
+            }
+            waitForIdle()
+            test()
+        }
+    }
+
+    /**
+     * The app closed and opened again over what the user configured: nothing is reset, and no platform, definition
+     * file or map is chosen again; only the BIN is opened again from its card.
+     */
+    private fun reopen(
+        chooser: FakeFileChooser, opened: Opened, configured: Map<String, String>, test: SkikoComposeUiTest.() -> Unit
+    ) {
+        val s = opened.session
+        val onDisk = s.bytes()
+        forgetBin(s)
+        app(chooser) {
+            openRail("Configuration")
+            assertEquals(opened.def.name, tagText("config-file-name-${opened.kind}"), "the ${opened.kind} card after reopening")
+            assertEquals("Not loaded", tagText("config-file-name-bin"), "the BIN card before the BIN is opened again")
+            openCard("bin", opened.bin)
+            s.awaitShownMatchesDisk()
+            waitFor(10_000) { textsByTag(ROW_NAME) == configured }
+            assertEquals(configured, textsByTag(ROW_NAME), "the map definitions as the user left them")
+            assertConfiguredCount()
+            assertContentEquals(onDisk, s.bytes(), "opening the BIN again must not change it")
+            test()
+        }
+    }
+
+    /**
+     * A closed app holds nothing of the BIN, but the parsers here live as long as the test JVM, and to them the same
+     * path chosen twice is no change. So they are given a blank file of the same size and then no BIN: what the
+     * screens show after the BIN card is used again can only have been read from disk again.
+     */
+    private fun forgetBin(s: ReplaySession) {
+        val blank = File(s.binFile.parentFile, "blank.bin")
+        blank.writeBytes(ByteArray(s.bytes().size))
+        val held = s.shown
+        BinFilePreferences.setFile(blank)
+        val deadline = System.currentTimeMillis() + ReplayHarness.DEFAULT_TIMEOUT_MS
+        while (s.shown === held) {
+            assertTrue(System.currentTimeMillis() < deadline, "the app never read the blank BIN")
+            Thread.sleep(50)
+        }
+        BinFilePreferences.clear()
+    }
+
+    /** The user's way in: the platform in the rail, then the definition card and the BIN card on Configuration. */
+    private fun ComposeUiTest.openFiles(platform: EcuPlatform, opened: Opened) {
+        openRail(platform.shortName)
+        openRail("Configuration")
+        openCard(opened.kind, opened.def)
+        if (opened.kind == "kp") {
+            ConfigurationW6.awaitKpDefinitions(opened.def)
+        } else {
+            val names = XdfParser.parseToList(ByteArrayInputStream(opened.def.readBytes())).second.map { it.tableName }
+            await("the app to parse ${opened.def.name}") { XdfParser.tableDefinitions.value.map { it.tableName } == names }
+        }
+        openCard("bin", opened.bin)
+        opened.session.awaitShownMatchesDisk()
+        waitForIdle()
+        // The platform's default profile applies itself once both files are in.
+        val applied = waitFor(60_000) {
+            if (platform == EcuPlatform.MOTRONIC) MlhfmPreferences.getSelectedMap() != null
+            else rowNames().any { it != "Undefined" }
+        }
+        assertTrue(
+            applied,
+            "the default profile never showed on Configuration: ${tagText("config-map-count")}; " +
+                "KFZW row ${tagText("${ROW_NAME}KFZW")}, KFZW preference ${KfzwPreferences.getSelectedMap()?.first?.tableName}, " +
+                "${opened.session.shown.size} maps in the BIN list"
+        )
+    }
+
+    private fun ComposeUiTest.openCard(kind: String, file: File) {
+        onNodeWithTag("config-file-open-$kind").performScrollTo().performClick()
+        waitForIdle()
+        assertEquals(file.name, tagText("config-file-name-$kind"), "the $kind card after opening")
+    }
+
+    // ── the map definitions and the picker ────────────────────────────────
+
+    private fun ComposeUiTest.rowNames(): List<String> = textsByTag(ROW_NAME).values.toList()
+
+    private fun ComposeUiTest.assertKfzwRow(name: String, unit: String) {
+        waitFor(10_000) { tagText("${ROW_NAME}KFZW") == name }
+        assertEquals(name, tagText("${ROW_NAME}KFZW"), "the KFZW row's definition")
+        assertEquals(unit, tagText("config-map-row-unit-KFZW"), "the KFZW row's unit")
+    }
+
+    private fun ComposeUiTest.assertConfiguredCount() {
+        val rows = rowNames()
+        assertEquals(
+            "Map Definitions (${rows.count { it != "Undefined" }} of ${rows.size} configured)",
+            tagText("config-map-count")
+        )
+    }
+
+    private fun ComposeUiTest.openPicker(row: String) {
+        onNodeWithTag("config-map-select-$row").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithText("Select $row").assertExists()
+    }
+
+    private fun ComposeUiTest.closePicker() {
+        onNode(hasText("Cancel") and hasClickAction()).performClick()
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.filterPicker(text: String) {
+        onNode(hasSetTextAction() and hasText("Filter")).performTextReplacement(text)
+        waitForIdle()
+    }
+
+    /** Every table name the open picker offers with an empty filter. */
+    private fun ComposeUiTest.pickerNames(): Set<String> {
+        filterPicker("")
+        val items = SemanticsMatcher("a picker item") {
+            it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith(ITEM) == true
+        }
+        return scrollThrough(onNodeWithTag("map-picker-list")) {
+            onAllNodes(items).fetchSemanticsNodes().map { it.config[SemanticsProperties.TestTag].removePrefix(ITEM) }
+        }.toSet()
+    }
+
+    /** Scrolls a lazy list from top to end, collecting what [visible] reads at each stop. */
+    private fun ComposeUiTest.scrollThrough(
+        list: androidx.compose.ui.test.SemanticsNodeInteraction,
+        visible: () -> List<String>
+    ): List<String> {
+        val all = LinkedHashSet<String>()
+        var index = 0
+        while (index < 20_000 && runCatching { list.performScrollToIndex(index) }.isSuccess) {
+            waitForIdle()
+            val now = visible()
+            all += now
+            // Overlap one entry, so none is skipped between stops.
+            index += maxOf(1, now.size - 1)
+        }
+        assertTrue(index < 20_000, "the list never ended")
+        return all.toList()
+    }
+
+    private fun assertKpList(kp: File, listed: Set<String>) {
+        val names = ConfigurationW6.kpNames(kp)
+        assertEquals(emptyList(), names.present.filter { it !in listed }, "maps of ${kp.name} the picker does not offer")
+        assertEquals(emptyList(), names.absent.filter { it in listed }, "maps ${kp.name} does not hold")
+        val export = ConfigurationW6.winOlsExport(kp)
+        if (export == null) {
+            val text = ConfigurationW6.kpText(kp)
+            assertEquals(emptyList(), listed.filter { it !in text }.take(5), "picker entries that are nowhere in ${kp.name}")
+        } else {
+            assertEquals(emptyList(), (export.required - listed).take(10), "WinOLS-exported maps the picker does not offer")
+            assertEquals(emptyList(), (listed - export.all).take(10), "picker entries that WinOLS does not export")
+        }
+    }
+
+    private fun ComposeUiTest.assertMapList(pair: BinPair, plan: ConfigurationW6.Plan) {
+        openPicker("KFZW")
+        if (plan.nyet) onNodeWithText("No matching definitions.").assertExists()
+        val listed = pickerNames()
+        closePicker()
+        if (pair.isKp) {
+            assertKpList(pair.xdf, listed)
+        } else {
+            val titles = ConfigurationW6.xdfTitles(pair.xdf)
+            val offered = listed.mapTo(HashSet()) { it.trim().lowercase() }
+            assertEquals(emptyList(), (titles - offered).take(5), "tables of ${pair.xdf.name} the picker does not offer")
+            assertEquals(emptyList(), (offered - titles).take(5), "picker entries that are not tables of ${pair.xdf.name}")
+        }
+    }
+
+    private fun ComposeUiTest.pickKfzw(table: String, unit: String) {
+        openPicker("KFZW")
+        filterPicker(table)
+        onAllNodes(hasTestTag("$ITEM$table"))[0].performClick()
+        onNodeWithTag("map-picker-set").performClick()
+        waitForIdle()
+        assertKfzwRow(table, unit)
+    }
+
+    // ── reading ───────────────────────────────────────────────────────────
+
+    private fun ComposeUiTest.assertReadings(pair: BinPair, plan: ConfigurationW6.Plan, opened: Opened, kfzw: ConfigurationW6.Kfzw?) {
+        openRail("Calibration")
+        openTab("KFZW")
+        if (kfzw != null) {
+            assertEquals(kfzw.x0, tagText("kfzw-input-x-0"), "KFZW first load breakpoint")
+            kfzw.xLast?.let { assertEquals(it, tagText("kfzw-input-x-11"), "KFZW last load breakpoint") }
+            assertEquals(kfzw.y0, tagText("kfzw-input-y-0"), "KFZW first rpm breakpoint")
+            assertEquals(kfzw.z00, tagText("kfzw-input-cell-0-0"), "KFZW z[0][0]")
+            val cell = kfzw.cell
+            assertEquals(cell.shown, tagText("kfzw-input-cell-${cell.row}-${cell.col}"), "KFZW z[${cell.row}][${cell.col}]")
+            if (pair.binPath == ME7_BIN) assertAgainstDamos(opened.session.bytes())
+        }
+        plan.refusal?.let {
+            onNodeWithText(it).assertExists()
+            onNodeWithTag("kfzw-write-button").assertIsNotEnabled()
+        }
+        if (plan.nyet) assertNyetKfmirl(plan)
+        if (plan.platform == EcuPlatform.MOTRONIC) assertMotronicMlhfm(opened.session)
+    }
+
+    /** On the 0002 BIN the screen's KFZW is also read with Bosch's own addresses and scales. */
+    private fun ComposeUiTest.assertAgainstDamos(bin: ByteArray) {
+        val (offset, perCount) = ConfigurationW6.damosSignedMap(PrivateTestData.file(DAMOS), "KFZW")
+        assertEquals(0x11C72, offset, "KFZW address in DAMOS")
+        fun near(what: String, expected: Double, tag: String) {
+            val shown = tagText(tag).toDouble()
+            // The XDF rounds the DAMOS load scale 191.3/255 to 0.75.
+            assertTrue(abs(shown - expected) <= abs(expected) * 5e-4 + 1e-9, "$what: DAMOS $expected, screen $shown")
+        }
+        near("z[0][0]", bin[offset].toInt() * perCount, "kfzw-input-cell-0-0")
+        near("z[0][8]", bin[offset + 8].toInt() * perCount, "kfzw-input-cell-0-8")
+        // SNM16ZUUB 0x100C1 and SRL12ZUUB 0x100FE: a count byte, then the breakpoints.
+        near("rpm[0]", bin.u8(0x100C2) * 10200.0 / 255, "kfzw-input-y-0")
+        near("load[0]", bin.u8(0x100FF) * 191.3 / 255, "kfzw-input-x-0")
+        near("load[11]", bin.u8(0x100FF + 11) * 191.3 / 255, "kfzw-input-x-11")
+    }
+
+    private fun ComposeUiTest.assertNyetKfmirl(plan: ConfigurationW6.Plan) {
+        openTab("KFMIRL")
+        openTab("KFMIRL (Comparison)")
+        for ((r, c, shown) in ConfigurationW6.NYET_KFMIRL_CELLS) {
+            assertEquals(shown, tagText("kfmirl-original-cell-$r-$c"), "KFMIRL z[$r][$c]")
+        }
+        if (plan.kfmirlAxes) {
+            assertEquals(ConfigurationW6.NYET_KFMIRL_X0, tagText("kfmirl-original-x-0"), "KFMIRL x[0]")
+            assertEquals(ConfigurationW6.NYET_KFMIRL_X11, tagText("kfmirl-original-x-11"), "KFMIRL x[11]")
+            assertEquals(ConfigurationW6.NYET_KFMIRL_Y0, tagText("kfmirl-original-y-0"), "KFMIRL y[0]")
+        }
+        onNodeWithText(ConfigurationW6.NO_KFMIOP).assertExists()
+        onNodeWithTag("kfmirl-write-button").assertIsNotEnabled()
+    }
+
+    /** No Motronic screen shows MLHFM without logs, so its values are read from the map list the screens use. */
+    private fun assertMotronicMlhfm(s: ReplaySession) {
+        val def: TableDefinition = MlhfmPreferences.getSelectedMap()!!.first
+        assertEquals("MLHFM", def.tableName)
+        val z = s.shown(def).zAxis
+        assertEquals(256, z.size, "MLHFM rows")
+        for ((row, kgh) in ConfigurationW6.MOTRONIC_MLHFM) assertEquals(kgh, z[row][0], 1e-9, "MLHFM[$row]")
+    }
+
+    // ── writing ───────────────────────────────────────────────────────────
+
+    /** Types [text] into the cell on the KFZW screen, writes, and checks status, bytes and the re-read screen. */
+    private fun ComposeUiTest.writeCell(
+        plan: ConfigurationW6.Plan, opened: Opened, cell: ConfigurationW6.Cell, text: String, stored: Int, stock: ByteArray
+    ) {
+        val s = opened.session
+        val before = s.bytes()
+        val switchScreen = plan.keepAxisMaxLoad != null
+        val button = if (switchScreen) "kfzw-switch-write-button" else "kfzw-write-button"
+        val status = if (switchScreen) "kfzw-switch-write-status" else "kfzw-write-status"
+        openTab("KFZW (Input)")
+        plan.keepAxisMaxLoad?.let {
+            onNodeWithTag("kfzw-switch-target-max-load").performTextReplacement(it)
+            waitForIdle()
+        }
+        val tag = "kfzw-input-cell-${cell.row}-${cell.col}"
+        editCell(tag, text)
+        assertEquals(text, tagText(tag), "the typed value")
+        onNodeWithTag(button).assertIsEnabled().performClick()
+        waitForIdle()
+        onNodeWithTag("write-confirm-yes").performClick()
+        waitForIdle()
+        assertEquals("Written successfully", tagText(status), "write status")
+
+        val after = s.bytes()
+        assertEquals(stored, after.u8(cell.offset), "byte at 0x${cell.offset.toString(16)}")
+        assertEquals(listOf(cell.offset), ReplayOracles.changedOffsets(before, after), "only that cell's byte changes")
+        assertEquals(
+            if (stored == cell.stored) emptyList() else listOf(cell.offset),
+            ReplayOracles.changedOffsets(stock, after), "bytes that differ from the original BIN"
+        )
+
+        val def = if (plan.kfzw != null) KfzwPreferences.getSelectedMap()!!.first else error("no KFZW")
+        s.awaitShownMatchesDisk(listOf(def))
+        waitForIdle()
+        openTab("KFZW (Comparison)")
+        assertEquals(text, tagText("kfzw-original-cell-${cell.row}-${cell.col}"), "the re-read KFZW")
+        openTab("KFZW (Input)")
+    }
+
+    // ── small helpers ─────────────────────────────────────────────────────
+
+    private fun ByteArray.u8(at: Int) = this[at].toInt() and 0xFF
+
+    private fun SemanticsNode.firstText(): String? = config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text
+
+    /** Waits for work on the app's background threads to reach the screen. */
+    private fun ComposeUiTest.waitFor(timeoutMs: Long, condition: ComposeUiTest.() -> Boolean): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            waitForIdle()
+            if (condition()) return true
+            Thread.sleep(50)
+        }
+        return false
+    }
+
+    private fun ComposeUiTest.await(what: String, condition: ComposeUiTest.() -> Boolean) {
+        assertTrue(waitFor(120_000, condition), "timed out waiting for $what")
+    }
+}

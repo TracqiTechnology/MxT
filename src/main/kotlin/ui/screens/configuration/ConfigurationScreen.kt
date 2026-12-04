@@ -15,11 +15,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import data.contract.Me7LogFileContract
 import data.model.EcuPlatform
 import data.parser.a2l.A2lCalibrationParser
 import data.parser.bin.BinParser
+import data.parser.csv.WinOlsCsvParser
+import data.parser.kp.KpHintParser
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import data.preferences.MapPreference
@@ -45,6 +48,8 @@ import data.preferences.kfvpdksd.KfvpdksdPreferences
 import data.preferences.kfwdkmsn.KfwdkmsnPreferences
 import data.preferences.kfzw.KfzwPreferences
 import data.preferences.kfzwop.KfzwopPreferences
+import data.preferences.kp.KpFileChooserPreferences
+import data.preferences.kp.KpFilePreferences
 import data.preferences.krkte.KrktePreferences
 import data.preferences.krkte.KrktePfiPreferences
 import data.preferences.krkte.KrkteGdiPreferences
@@ -55,6 +60,8 @@ import data.preferences.tvub.TvubPfiPreferences
 import data.preferences.wdkugdn.WdkugdnPreferences
 import data.profile.ProfileManager
 import domain.model.fueltrim.FuelTrimAnalyzer
+import kotlinx.coroutines.flow.onSubscription
+import ui.components.LocalFileChooser
 import ui.components.MapPickerDialog
 import ui.components.InfoTooltip
 import ui.navigation.NavigationState
@@ -154,11 +161,13 @@ fun ConfigurationScreen(
     val xdfFile by XdfFilePreferences.file.collectAsState()
     val binFile by BinFilePreferences.file.collectAsState()
     val a2lFile by A2lFilePreferences.file.collectAsState()
+    val kpFile by KpFilePreferences.file.collectAsState()
 
     val xdfLoaded = xdfFile.exists() && xdfFile.isFile
     val binLoaded = binFile.exists() && binFile.isFile
     val a2lLoaded = a2lFile.exists() && a2lFile.isFile
-    val filesLoaded = binLoaded && (xdfLoaded || a2lLoaded)
+    val kpLoaded = kpFile.exists() && kpFile.isFile
+    val filesLoaded = binLoaded && (xdfLoaded || a2lLoaded || kpLoaded)
 
     Column(
         modifier = Modifier
@@ -166,7 +175,7 @@ fun ConfigurationScreen(
             .padding(16.dp)
             .verticalScroll(scrollState)
     ) {
-        FileLoadSection(xdfFile, xdfLoaded, binFile, binLoaded, a2lFile, a2lLoaded)
+        FileLoadSection(xdfFile, xdfLoaded, binFile, binLoaded, a2lFile, a2lLoaded, kpFile, kpLoaded)
 
         // Show XDF parse error if present
         val xdfParseError by XdfParser.parseError.collectAsState()
@@ -242,9 +251,18 @@ fun ConfigurationScreen(
 private fun FileLoadSection(
     xdfFile: File, xdfLoaded: Boolean,
     binFile: File, binLoaded: Boolean,
-    a2lFile: File, a2lLoaded: Boolean
+    a2lFile: File, a2lLoaded: Boolean,
+    kpFile: File, kpLoaded: Boolean
 ) {
     val a2lCharCount by A2lCalibrationParser.characteristicCount.collectAsState()
+    val fileChooser = LocalFileChooser.current
+
+    /** Asks for a file ending in [extension], starting in [lastDirectory]; null when the user cancels. */
+    fun pick(title: String, extension: String, lastDirectory: String): File? = fileChooser.open(
+        title,
+        { name -> name.endsWith(extension, ignoreCase = true) },
+        lastDirectory.takeIf { it.isNotEmpty() }?.let(::File)
+    )
 
     Text(
         text = "Load Files",
@@ -257,19 +275,12 @@ private fun FileLoadSection(
         modifier = Modifier.fillMaxWidth()
     ) {
         FileCard(
+            kind = "xdf",
             label = "XDF Definition File",
             fileName = if (xdfLoaded) xdfFile.name else "Not loaded",
             isLoaded = xdfLoaded,
             onOpen = {
-                val dialog = FileDialog(null as Frame?, "Select XDF File", FileDialog.LOAD)
-                dialog.setFilenameFilter { _, name -> name.endsWith(".xdf", ignoreCase = true) }
-                val lastDir = XdfFileChooserPreferences.lastDirectory
-                if (lastDir.isNotEmpty()) dialog.directory = lastDir
-                dialog.isVisible = true
-                val dir = dialog.directory
-                val file = dialog.file
-                if (dir != null && file != null) {
-                    val selected = File(dir, file)
+                pick("Select XDF File", ".xdf", XdfFileChooserPreferences.lastDirectory)?.let { selected ->
                     MapPreferenceManager.clear()
                     XdfFilePreferences.setFile(selected)
                     XdfFileChooserPreferences.lastDirectory = selected.parent
@@ -279,19 +290,12 @@ private fun FileLoadSection(
         )
 
         FileCard(
+            kind = "bin",
             label = "BIN ECU File",
             fileName = if (binLoaded) binFile.name else "Not loaded",
             isLoaded = binLoaded,
             onOpen = {
-                val dialog = FileDialog(null as Frame?, "Open Bin File", FileDialog.LOAD)
-                dialog.setFilenameFilter { _, name -> name.endsWith(".bin", ignoreCase = true) }
-                val lastDir = BinFileChooserPreferences.lastDirectory
-                if (lastDir.isNotEmpty()) dialog.directory = lastDir
-                dialog.isVisible = true
-                val dir = dialog.directory
-                val file = dialog.file
-                if (dir != null && file != null) {
-                    val selected = File(dir, file)
+                pick("Open Bin File", ".bin", BinFileChooserPreferences.lastDirectory)?.let { selected ->
                     BinFilePreferences.setFile(selected)
                     BinFileChooserPreferences.lastDirectory = selected.parent
                 }
@@ -301,27 +305,34 @@ private fun FileLoadSection(
 
         // A2L as an alternative map definition source (MED9: use instead of or alongside XDF)
         FileCard(
+            kind = "a2l",
             label = "A2L Calibration File (MED9)",
             fileName = when {
                 a2lLoaded && a2lCharCount > 0 -> "${a2lFile.name}  ($a2lCharCount maps)"
                 a2lLoaded -> a2lFile.name
-                else -> "Optional — use without XDF"
+                else -> "Optional \u2014 use without XDF"
             },
             isLoaded = a2lLoaded,
             onOpen = {
-                val dialog = FileDialog(null as Frame?, "Select A2L File", FileDialog.LOAD)
-                dialog.setFilenameFilter { _, name ->
-                    name.endsWith(".a2l", ignoreCase = true) || name.endsWith(".A2L")
-                }
-                val lastDir = XdfFileChooserPreferences.lastDirectory
-                if (lastDir.isNotEmpty()) dialog.directory = lastDir
-                dialog.isVisible = true
-                val dir = dialog.directory
-                val file = dialog.file
-                if (dir != null && file != null) {
-                    val selected = File(dir, file)
+                pick("Select A2L File", ".a2l", XdfFileChooserPreferences.lastDirectory)?.let { selected ->
                     A2lFilePreferences.setFile(selected)
                     XdfFileChooserPreferences.lastDirectory = selected.parent
+                }
+            },
+            modifier = Modifier.weight(1f)
+        )
+
+        // A WinOLS KP: definitions on its own, or filling the gaps of an XDF.
+        FileCard(
+            kind = "kp",
+            label = "WinOLS KP File",
+            fileName = if (kpLoaded) kpFile.name else "Optional \u2014 use without XDF",
+            isLoaded = kpLoaded,
+            onOpen = {
+                pick("Open WinOLS KP File", ".kp", KpFileChooserPreferences.lastDirectory)?.let { selected ->
+                    MapPreferenceManager.clear()
+                    KpFilePreferences.setFile(selected)
+                    KpFileChooserPreferences.lastDirectory = selected.parent
                 }
             },
             modifier = Modifier.weight(1f)
@@ -331,6 +342,7 @@ private fun FileLoadSection(
 
 @Composable
 private fun FileCard(
+    kind: String,
     label: String,
     fileName: String,
     isLoaded: Boolean,
@@ -340,7 +352,7 @@ private fun FileCard(
     Surface(
         shape = MaterialTheme.shapes.medium,
         tonalElevation = 1.dp,
-        modifier = modifier
+        modifier = modifier.testTag("config-file-card-$kind")
     ) {
         Row(
             modifier = Modifier.padding(16.dp),
@@ -364,11 +376,12 @@ private fun FileCard(
                 Text(
                     text = fileName,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("config-file-name-$kind")
                 )
             }
 
-            OutlinedButton(onClick = onOpen) {
+            OutlinedButton(onClick = onOpen, modifier = Modifier.testTag("config-file-open-$kind")) {
                 Text(if (isLoaded) "Change\u2026" else "Open\u2026")
             }
         }
@@ -387,7 +400,7 @@ private fun FilesNotLoadedPlaceholder() {
             modifier = Modifier.padding(32.dp).fillMaxWidth()
         ) {
             Text(
-                text = "Load an XDF and BIN file above to begin configuration.",
+                text = "Load a BIN file and a definition file (XDF, WinOLS KP or A2L) above to begin configuration.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -613,7 +626,14 @@ private fun ProfileRow(profile: data.profile.ConfigurationProfile, onApply: () -
 
 @Composable
 private fun MapDefinitionsSection(navState: NavigationState, modifier: Modifier = Modifier) {
-    val tableDefinitions by XdfParser.tableDefinitions.collectAsState()
+    // The same list the BIN is read with: XDF first, then whatever a CSV export, a KP or an A2L adds.
+    val xdfDefinitions by XdfParser.tableDefinitions.collectAsState()
+    val csvDefinitions by WinOlsCsvParser.definitions.collectAsState()
+    val kpDefinitions by KpHintParser.definitions.collectAsState()
+    val a2lDefinitions by A2lCalibrationParser.tableDefinitions.collectAsState()
+    val tableDefinitions = remember(xdfDefinitions, csvDefinitions, kpDefinitions, a2lDefinitions) {
+        BinParser.mergeDefinitions(xdfDefinitions, csvDefinitions, kpDefinitions, a2lDefinitions)
+    }
     val mapList by BinParser.mapList.collectAsState()
     val platform = navState.ecuPlatform
     val mapDefinitions = remember(platform) { mapDefinitionsForPlatform(platform) }
@@ -625,7 +645,10 @@ private fun MapDefinitionsSection(navState: NavigationState, modifier: Modifier 
 
     for (entry in mapDefinitions) {
         LaunchedEffect(entry.preference) {
-            entry.preference.mapChanged.collect {
+            // mapChanged does not replay, and AutoApplyProfile above can apply a profile before
+            // this subscribes (the BIN list is still the one from before the files were
+            // reopened), so read the selection once more on subscribing.
+            entry.preference.mapChanged.onSubscription { version++ }.collect {
                 version++
             }
         }
@@ -639,7 +662,7 @@ private fun MapDefinitionsSection(navState: NavigationState, modifier: Modifier 
         Text(
             text = "Map Definitions ($configuredCount of ${mapDefinitions.size} configured)",
             style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(bottom = 12.dp)
+            modifier = Modifier.padding(bottom = 12.dp).testTag("config-map-count")
         )
 
         Surface(
@@ -700,7 +723,8 @@ private fun MapDefinitionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(vertical = 4.dp)
+            .testTag("config-map-row-$title"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -721,16 +745,16 @@ private fun MapDefinitionRow(
         Text(
             text = selectedName,
             style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f).testTag("config-map-row-name-$title")
         )
         Text(
             text = selectedUnit,
             style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.width(60.dp)
+            modifier = Modifier.width(60.dp).testTag("config-map-row-unit-$title")
         )
         Button(
             onClick = onSelect,
-            modifier = Modifier.padding(start = 8.dp),
+            modifier = Modifier.padding(start = 8.dp).testTag("config-map-select-$title"),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
         ) {
             Text("Select Definition")

@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import data.model.EcuPlatform
 import data.model.StabilityLevel
 import data.parser.a2l.A2lCalibrationParser
+import data.parser.kp.KpHintParser
 import data.preferences.bin.BinFilePreferences
 import data.preferences.xdf.XdfFilePreferences
 import ui.components.StabilityBadge
@@ -31,13 +32,15 @@ fun MxTApp(navState: NavigationState = remember { NavigationState() }) {
     val xdfFile    by XdfFilePreferences.file.collectAsState()
     val binFile    by BinFilePreferences.file.collectAsState()
     val a2lDefs    by A2lCalibrationParser.tableDefinitions.collectAsState()
+    val kpDefs     by KpHintParser.definitions.collectAsState()
 
     val binLoaded  = binFile.exists() && binFile.isFile
     val xdfLoaded  = xdfFile.exists() && xdfFile.isFile
     val a2lLoaded  = a2lDefs.isNotEmpty()
+    val kpLoaded   = kpDefs.isNotEmpty()
 
-    // Calibration requires a BIN + at least one definition source (XDF or A2L)
-    val isConfigured = binLoaded && (xdfLoaded || a2lLoaded)
+    // Calibration requires a BIN + at least one definition source (XDF, A2L or WinOLS KP)
+    val isConfigured = binLoaded && (xdfLoaded || a2lLoaded || kpLoaded)
 
     Surface(modifier = Modifier.fillMaxSize()) {
         Row(modifier = Modifier.fillMaxSize()) {
@@ -276,7 +279,7 @@ private fun ConfigurationRequiredPlaceholder() {
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Load an XDF and BIN file in Configuration to get started.",
+                text = "Load a BIN file and a definition file (XDF, WinOLS KP or A2L) in Configuration to get started.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

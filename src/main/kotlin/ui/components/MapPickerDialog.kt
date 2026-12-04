@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
@@ -206,7 +207,7 @@ fun MapPickerDialog(
 
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxWidth().weight(1f)
+                    modifier = Modifier.fillMaxWidth().weight(1f).testTag("map-picker-list")
                 ) {
                     if (filteredDefinitions.isEmpty()) {
                         item {
@@ -275,7 +276,8 @@ fun MapPickerDialog(
                                     )
                                 }
                             } else null,
-                            modifier = Modifier.clickable { selectedItem = definition },
+                            modifier = Modifier.testTag("map-picker-item-${definition.tableName}")
+                                .clickable { selectedItem = definition },
                             colors = if (selectedItem == definition) {
                                 ListItemDefaults.colors(
                                     containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
@@ -294,7 +296,8 @@ fun MapPickerDialog(
                     selectedItem?.let { onSelected(it) }
                     onDismiss()
                 },
-                enabled = selectedItem != null
+                enabled = selectedItem != null,
+                modifier = Modifier.testTag("map-picker-set")
             ) {
                 Text("Set")
             }
