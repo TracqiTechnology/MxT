@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Hand oracle of the LDRPID real-app workflow (W4).
 
-Reads only the raw CSV rows, the XDF text and the BIN bytes, and prints the Kotlin literals of
-src/test/kotlin/replay/LdrpidW4.kt. It neither imports nor ports MxT code.
+Reads only the raw CSV rows, the XDF text and the BIN bytes, and prints the literals of
+src/test/kotlin/replay/LdrpidW4Literals.kt. It neither imports nor ports MxT code. The 404E files and
+Balazs's logs are the private ones `./gradlew installPrivateTestData` puts in example/med17.
 
-    python3 src/test/resources/ldrpid/derive_ldrpid_w4.py [--full] [--private <repo with 404E files>]
+    python3 src/test/resources/ldrpid/derive_ldrpid_w4.py [--kotlin]
 
 Rules, from the Funktionsrahmen (LDRPID, APP 1. and APP 5.; MED17.1.62 EA855 EVO and ME7):
   * KFLDRL is calibrated from pvd = f(ldtvm): pvd the pressure before the throttle (ME7 pvdks_w,
@@ -191,27 +192,35 @@ def derive(pair, files):
     assert all(r not in computed and rising(r, edited) for r in edited_rows), "each edit makes its row rise"
     after = sorted(computed + edited_rows)
 
-    # KFLDIMX load axis after the edit. Every computed row's line starts below 100 hPa or at a
-    # measured 0 % cell, and ends above the BIN's axis or at a measured last cell.
-    def axis_for(rows, values):
-        lows, highs = [], []
-        for r in rows:
-            columns = sorted(c for rr, c in values if rr == r)
-            lows.append(values[r, 0] if 0 in columns else values[r, columns[0]] * max(tv[0], 1.0) / max(tv[columns[0]], 1.0))
-            highs.append(values[r, 9] if 9 in columns else values[r, columns[-1]])
-        factor = Fraction(str(imx["x"].factor))
-        native = [imx_x_words[0] * factor, imx_x_words[-1] * factor]
-        low = max(Fraction(math.floor(min(lows) / 100) * 100), native[0])
-        high = min(Fraction(math.ceil(max(highs) / 100) * 100), native[1])
-        # an unmeasured end only moves the axis if it lands inside the BIN's axis
-        for r in rows:
-            if (r, 9) not in values:
-                assert max(highs) >= float(native[1]) or high == native[1]
-        axis = [low + (high - low) * i / 7 for i in range(8)]
-        return axis, [word_of(x / factor) for x in axis]
+    # KFLDIMX load axis: the computed rows' linearized boost, rounded out to 100 hPa and kept inside
+    # the BIN's own axis. A line runs from the row's 0 % boost to its last-duty boost. Where no row
+    # measured an end, the end is the screen's extrapolation, which no FR text fixes: the axis below
+    # holds only if the smallest line start stays under [line_start_below] hPa, and the test reads
+    # the Linear Boost table to check it. Every upper end is a measured cell or lies past the BIN's axis.
+    factor = Fraction(str(imx["x"].factor))
+    native = (imx_x_words[0] * factor, imx_x_words[-1] * factor)
 
-    axis, axis_words = axis_for(after, edited)
-    stored_x = [w * Fraction(str(imx["x"].factor)) for w in imx_x_words]
+    def axis_for(rows, values):
+        starts = [Fraction(values[r, 0] / 1.0) for r in rows if (r, 0) in values]
+        ends = [Fraction(max(values[r, c] for rr, c in values if rr == r)) for r in rows]
+        if all((r, 0) in values for r in rows):
+            low = max(Fraction(math.floor(min(starts) / 100) * 100), native[0])
+            below = None
+        else:
+            low = native[0]
+            below = (math.floor(native[0] / 100) + 1) * 100
+        high = Fraction(math.ceil(max(ends) / 100) * 100)
+        assert high >= native[1] or all((r, 9) in values for r in rows), "an unmeasured end moves the axis"
+        high = min(high, native[1])
+        words = [word_of((low + (high - low) * i / 7) / factor) for i in range(8)]
+        return words, below
+
+    axis_words, below = axis_for(after, edited)
+    if computed:
+        assert axis_for(computed, mean)[0] == axis_words, "the edit does not move the axis"
+    # The ECU sees the breakpoints as stored: a map value belongs to the stored word.
+    axis = [w * factor for w in axis_words]
+    stored_x = [w * factor for w in imx_x_words]
     kept_imx = {r: [word_of(lookup(stored_x, imx_words[r], x)) for x in axis] for r in range(16) if r not in after}
 
     # KFLDIMX cells of the computed rows whose line starts and ends on measured cells.
@@ -224,68 +233,111 @@ def derive(pair, files):
                     duty = tv[-1] * (float(x) - low) / (high - low)
                     literal_imx.append((r, c, int(math.floor(duty / 0.005))))
 
-    print("// ---- %s: %s (%d WOT samples) ----" % (label, bin_name, wot))
-    print("// KFLDRL z 0x%X, x 0x%X, y 0x%X; KFLDIMX z 0x%X, x 0x%X (factor %s), y 0x%X"
-          % (drl["z"].at, drl["x"].at, drl["y"].at, imx["z"].at, imx["x"].at, imx["x"].factor, imx["y"].at))
-    print("rpm = listOf(%s)," % ", ".join(str(int(v)) for v in rpm))
-    print("tvWords = listOf(%s)," % ", ".join(map(str, tv_words)))
-    print("stockDrl = words(")
-    for r in drl_words:
-        print('    "%s",' % " ".join(map(str, r)))
-    print("),")
-    print("stockImx = words(")
-    for r in imx_words:
-        print('    "%s",' % " ".join(map(str, r)))
-    print("),")
-    print("stockImxX = listOf(%s)," % ", ".join(map(str, imx_x_words)))
-    print("measured = listOf(")
+    measured = []
     for r in data_rows:
         entries = ['Measured(%d, %d, "%s")' % (r, c, shown(mean[r, c] * PSI)) for rr, c in sorted(mean) if rr == r]
         notes = ["%d:%.1f hPa/%d [%s]" % (c, mean[r, c], len(cells[r, c]), cells[r, c][0][1])
                  for rr, c in sorted(mean) if rr == r]
-        print("    // %d rpm: %s" % (rpm[r], "; ".join(notes)))
-        print("    %s," % ", ".join(entries))
-    print("),")
-    print("computed = listOf(%s)," % ", ".join(map(str, computed)))
-    print("notRising = listOf(%s)," % ", ".join(str(r) for r in data_rows if r not in computed))
-    print("noData = listOf(%s)," % ", ".join(str(r) for r in range(16) if r not in data_rows))
-    print("edits = listOf(%s)," % ", ".join('Edit(%d, %d, "%s")' % e for e in edits))
-    print("// new KFLDIMX axis: %s hPa" % " ".join("%.4f" % float(x) for x in axis))
-    print("newImxX = listOf(%s)," % ", ".join(map(str, axis_words)))
-    if computed:
-        _, loaded_words = axis_for(computed, mean)
-        assert loaded_words == axis_words, "the edit does not move the axis"
-    print("keptImx = mapOf(")
-    for r, words in sorted(kept_imx.items()):
-        print('    %d to "%s",' % (r, " ".join(map(str, words))))
-    print("),")
-    print("literalImx = listOf(%s)," % ", ".join("Word(%d, %d, %d)" % w for w in literal_imx))
+        measured.append("// %d rpm: %s" % (rpm[r], "; ".join(notes)))
+        measured.append("%s," % ", ".join(entries))
+
+    def words_block(rows):
+        return ["words("] + ['    "%s",' % " ".join(map(str, r)) for r in rows] + [")"]
+
+    def ints(values):
+        return ["listOf(%s)" % ", ".join(map(str, values))]
+
+    blocks = [
+        ("rpm", ints(int(v) for v in rpm)),
+        ("tvWords", ints(tv_words)),
+        ("stockDrl", words_block(drl_words)),
+        ("stockImx", words_block(imx_words)),
+        ("stockImxX", ints(imx_x_words)),
+        ("measured", ["listOf("] + ["    " + line for line in measured] + [")"]),
+        ("computed", ints(computed) if computed else ["emptyList<Int>()"]),
+        ("notRising", ints(r for r in data_rows if r not in computed)),
+        ("noData", ints(r for r in range(16) if r not in data_rows)),
+        ("edits", ["listOf(%s)" % ", ".join('Edit(%d, %d, "%s")' % e for e in edits)]),
+        ("lineStartBelowHpa", [str(below) if below else "null"]),
+        ("newImxX", ["// %s hPa" % " ".join("%.4f" % float(x) for x in axis)] + ints(axis_words)),
+        ("keptImx", ["mapOf("] + ['    %d to row("%s"),' % (r, " ".join(map(str, w))) for r, w in sorted(kept_imx.items())]
+         + [")"]),
+        ("literalImx", ["listOf(%s)" % ", ".join("Word(%d, %d, %d)" % w for w in literal_imx)]
+         if literal_imx else ["emptyList<Word>()"]),
+    ]
+    header = "%s: %s, %d WOT samples. KFLDRL z 0x%X, x 0x%X, y 0x%X; KFLDIMX z 0x%X, x 0x%X (%s * X), y 0x%X" % (
+        label, Path(bin_name).name, wot, drl["z"].at, drl["x"].at, drl["y"].at,
+        imx["z"].at, imx["x"].at, imx["x"].factor, imx["y"].at)
+    return label, header, blocks
 
 
-def pairs(full):
-    me7 = [("551M stock", "ME7", ME7_XDF, "example/me7/bin/8D0907551M-0002.bin", [(12, 8, "31.62")]),
-           ("551M nyet 5120", "ME7", ME7_XDF, "example/me7/bin/8D0907551M-002_5120-stock_map-nyet.bin",
-            [(12, 8, "31.62")])]
-    med17 = [("404E stock", "MED17", MED17_XDF, "example/med17/404E/MED17_1_62_STOCK.bin",
-              [(10, 4, "7.25"), (10, 5, "8.7")]),
-             ("404E OTS stage-1", "MED17", MED17_XDF, "example/med17/404E/ots/ots-stage-1.bin",
-              [(10, 4, "7.25"), (10, 5, "8.7")])]
-    if full:
-        me7.append(("551M stock MAP 5120", "ME7", ME7_XDF, "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin",
-                    [(12, 8, "31.62")]))
-        for path in sorted((ROOT / "example/med17/404E/ots").glob("ots-stage-*.bin")):
-            if path.name != "ots-stage-1.bin":
-                med17.append(("404E OTS " + path.stem[4:], "MED17", MED17_XDF,
-                              str(path.relative_to(ROOT)), [(10, 4, "7.25"), (10, 5, "8.7")]))
-    return me7 + med17
+def kotlin(derived):
+    """LdrpidW4Literals.kt: one value per distinct block, shared by the pairs that have it."""
+    values, names, entries = [], {}, []
+    for label, header, blocks in derived:
+        arguments = []
+        for field, lines in blocks:
+            text = "\n".join(lines)
+            if (field, text) not in names:
+                count = sum(1 for f, _ in names if f == field)
+                names[field, text] = "%s%d" % (field, count + 1)
+                typed = ": Int?" if field == "lineStartBelowHpa" else ""
+                values.append("    private val %s%s =\n%s" % (
+                    names[field, text], typed, "\n".join("        " + line for line in lines)))
+            arguments.append("            %s = %s," % (field, names[field, text]))
+        entries.append("        // %s\n        LdrpidW4.Literals(\n            label = \"%s\",\n%s\n        )," % (
+            header, label, "\n".join(arguments)))
+    return "\n".join([
+        "package replay",
+        "",
+        "import replay.LdrpidW4.Edit",
+        "import replay.LdrpidW4.Measured",
+        "import replay.LdrpidW4.Word",
+        "import replay.LdrpidW4.row",
+        "import replay.LdrpidW4.words",
+        "",
+        "/**",
+        " * Generated by `python3 src/test/resources/ldrpid/derive_ldrpid_w4.py --kotlin` from the raw log rows,",
+        " * the XDF text and the BIN bytes; do not edit by hand. Comments name each cell's mean in hPa, its",
+        " * sample count and the log line of its first sample.",
+        " */",
+        "object LdrpidW4Literals {",
+        "",
+        "\n\n".join(values),
+        "",
+        "    val all: List<LdrpidW4.Literals> = listOf(",
+        "\n".join(entries),
+        "    )",
+        "}",
+        "",
+    ])
+
+
+def pairs():
+    """Every pair of the full scope (push to master); LdrpidW4.kt picks the pull-request ones."""
+    me7 = [("551M stock", "8D0907551M-0002.bin"),
+           ("551M nyet 5120", "8D0907551M-002_5120-stock_map-nyet.bin"),
+           ("551M stock MAP 5120", "8D0907551M-0002 (stock MAP 5120).bin")]
+    me7 = [(label, "ME7", ME7_XDF, "example/me7/bin/" + name, [(12, 8, "31.62")]) for label, name in me7]
+    ots = ["ots-stage-1"] + sorted(
+        path.stem for path in (ROOT / "example/med17/404E/ots").glob("ots-stage-*.bin") if path.stem != "ots-stage-1")
+    med17 = [("404E stock", "example/med17/404E/MED17_1_62_STOCK.bin")] + [
+        ("404E OTS " + stem[4:], "example/med17/404E/ots/%s.bin" % stem) for stem in ots]
+    return me7 + [(label, "MED17", MED17_XDF, name, [(10, 4, "7.25"), (10, 5, "8.7")]) for label, name in med17]
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--full", action="store_true", help="the push-to-master pairs too")
+    parser.add_argument("--kotlin", action="store_true", help="print LdrpidW4Literals.kt (every pair)")
     args = parser.parse_args()
-    for pair in pairs(args.full):
-        derive(pair, lambda name: ROOT / name)
+    derived = [derive(pair, lambda name: ROOT / name) for pair in pairs()]
+    if args.kotlin:
+        print(kotlin(derived), end="")
+        return
+    for _, header, blocks in derived:
+        print("// ---- %s ----" % header)
+        for field, lines in blocks:
+            print("%s = %s" % (field, "\n".join(lines)))
 
 
 if __name__ == "__main__":
