@@ -95,6 +95,10 @@ internal object ConfigurationW6 {
     // 10.01), rpm axis u16 LE x 0.25 (first `60 09` = 2400 -> 600).
     private const val GDI = "Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 0"
     private const val GDI_PFI = "Ignition GDI+-PFI ex cam control/std valve lift (MAIN) Gasoline 0"
+
+    /** Open issue: on 404H and 404L, which have no "GDI (MAIN)" table, the profile's KFZW reference falls back by
+     *  name prefix to this other table (XDF IgCtl_agGDIout_GM[0], not a MAIN map). */
+    private const val GDI_PREFIX_MATCH = "Ignition GDI ex cam control/std valve lift"
     private const val MED17_UNIT = "Grad KW"
 
     private fun med17(z00: String, cell: Cell) = Kfzw("10.01", null, "600", z00, cell)
@@ -113,16 +117,16 @@ internal object ConfigurationW6 {
                 EcuPlatform.MED17, GDI, MED17_UNIT,
                 kfzw = med17("23.25", Cell(0, 8, 0x733A8, 0xFB, "-3.75", 0xFC, "-3"))
             )
-            // 404H calls the map "GDI+-PFI", which the profile does not name: the user picks it. z 0x6F838,
+            // 404H calls its MAIN map "GDI+-PFI", which the profile does not name: the user picks it. z 0x6F838,
             // row 0 `22 20 1b 19 15 12 05 fe ..`: 34 x 0.75 = 25.5, [0][7] = -2 x 0.75 = -1.5.
             "404H" -> Plan(
-                EcuPlatform.MED17, "Undefined", "-", pick = GDI_PFI,
+                EcuPlatform.MED17, GDI_PREFIX_MATCH, MED17_UNIT, pick = GDI_PFI,
                 kfzw = med17("25.5", Cell(0, 7, 0x6F83F, 0xFE, "-1.5", 0xFF, "-0.75"))
             )
             // 404L, z 0x70910. Stock row 0 `22 20 1b 19 15 12 08 02 ff ..`: [0][8] = -0.75.
             // OTS row 0 `22 20 1b 19 15 12 05 fe fb ..`: [0][7] = -1.5.
             "404L" -> Plan(
-                EcuPlatform.MED17, "Undefined", "-", pick = GDI_PFI,
+                EcuPlatform.MED17, GDI_PREFIX_MATCH, MED17_UNIT, pick = GDI_PFI,
                 kfzw = med17(
                     "25.5",
                     if (stock) Cell(0, 8, 0x70918, 0xFF, "-0.75", 0xFE, "-1.5")
