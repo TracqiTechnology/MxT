@@ -88,6 +88,7 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
     var logDiagnostics by remember {
         mutableStateOf<List<LdrpidCalculator.LogDiagnosticRow>>(emptyList())
     }
+    var rowOutcomes by remember { mutableStateOf<List<LdrpidCalculator.RowOutcome>>(emptyList()) }
 
     // A definition/BIN change invalidates all outputs derived from the old inputs.
     LaunchedEffect(kfldrlPair, kfldimxPair) {
@@ -100,37 +101,27 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
         kfldrlSampleCounts = null
         kfldimxSampleCounts = null
         logDiagnostics = emptyList()
+        rowOutcomes = emptyList()
     }
 
     fun recomputeFromNonLinear(editedNonLinear: Map3d) {
         val kfldrlDef = kfldrlPair ?: return
         val kfldimxDef = kfldimxPair ?: return
-        nonLinearMap = editedNonLinear
-        val linear = LdrpidCalculator.calculateLinearTable(
-            editedNonLinear.zAxis,
-            kfldrlDef.second,
-            editedNonLinear.xAxis,
-            editedNonLinear.yAxis
+        val result = LdrpidCalculator.recompute(
+            previous = nonLinearMap ?: return,
+            edited = editedNonLinear,
+            counts = nonLinearSampleCounts ?: return,
+            kfldrlMap = kfldrlDef.second,
+            kfldimxMap = kfldimxDef.second
         )
-        linearMap = linear
-        val newKfldrl = LdrpidCalculator.calculateKfldrl(
-            editedNonLinear.zAxis,
-            linear.zAxis,
-            kfldrlDef.second,
-            editedNonLinear.xAxis,
-            editedNonLinear.yAxis
-        )
-        kfldrlMap = newKfldrl
-        val newKfldimx = LdrpidCalculator.calculateKfldimx(
-            editedNonLinear.zAxis,
-            linear.zAxis,
-            kfldrlDef.second,
-            kfldimxDef.second,
-            editedNonLinear.xAxis,
-            editedNonLinear.yAxis
-        )
-        kfldimxMap = newKfldimx
-        kfldimxXAxis = arrayOf(newKfldimx.xAxis)
+        nonLinearMap = result.nonLinearOutput
+        linearMap = result.linearOutput
+        kfldrlMap = result.kfldrl
+        kfldimxMap = result.kfldimx
+        kfldimxXAxis = arrayOf(result.kfldimx.xAxis)
+        kfldrlSampleCounts = result.kfldrlSampleCounts
+        kfldimxSampleCounts = result.kfldimxSampleCounts
+        rowOutcomes = result.rowOutcomes
     }
 
     // Progress & log state
@@ -151,6 +142,7 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
             kfldrlSampleCounts = null
             kfldimxSampleCounts = null
             logDiagnostics = emptyList()
+            rowOutcomes = emptyList()
             showProgress = true
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 try {
@@ -174,6 +166,7 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
                         kfldrlSampleCounts = result.kfldrlSampleCounts
                         kfldimxSampleCounts = result.kfldimxSampleCounts
                         logDiagnostics = result.logDiagnostics
+                        rowOutcomes = result.rowOutcomes
                         logDirName = preloadedLogDir.name
                         showProgress = false
                     }
@@ -202,6 +195,9 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
     var showWriteKfldrlConfirm by remember { mutableStateOf(false) }
     var showWriteKfldimxConfirm by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableStateOf(0) }
+
+    // With every row kept from the BIN there is no calibration to write, and the button says so.
+    val nothingToWrite = rowOutcomes.isNotEmpty() && rowOutcomes.all { it.isKept }
 
     LaunchedEffect(writeKfldrlStatus) {
         if (writeKfldrlStatus == BinWriteStatus.Success) { delay(3000); writeKfldrlStatus = BinWriteStatus.Idle }
@@ -283,6 +279,7 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
                     kfldrlSampleCounts = null
                     kfldimxSampleCounts = null
                     logDiagnostics = emptyList()
+                    rowOutcomes = emptyList()
                     scope.launch {
                         withContext(Dispatchers.IO) {
                             try {
@@ -345,6 +342,7 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
                                     kfldrlSampleCounts = result.kfldrlSampleCounts
                                     kfldimxSampleCounts = result.kfldimxSampleCounts
                                     logDiagnostics = result.logDiagnostics
+                                    rowOutcomes = result.rowOutcomes
                                     showProgress = false
                                 }
                             } catch (e: Exception) {
@@ -418,10 +416,44 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
             canWriteKfldimx = binLoaded && kfldimxConfigured && hasMeasuredCoverage && kfldimxShapeMatches,
             writeKfldrlStatus = writeKfldrlStatus,
             writeKfldimxStatus = writeKfldimxStatus,
-            onWriteKfldrl = { showWriteKfldrlConfirm = true },
-            onWriteKfldimx = { showWriteKfldimxConfirm = true }
+            onWriteKfldrl = {
+                if (nothingToWrite) writeKfldrlStatus = BinWriteStatus.Error(NOTHING_TO_WRITE)
+                else showWriteKfldrlConfirm = true
+            },
+            onWriteKfldimx = {
+                if (nothingToWrite) writeKfldimxStatus = BinWriteStatus.Error(NOTHING_TO_WRITE)
+                else showWriteKfldimxConfirm = true
+            },
+            keptRows = keptRowNotes(nonLinearMap, rowOutcomes)
         )
     }
+}
+
+private const val NOTHING_TO_WRITE =
+    "no RPM row of these logs can be linearized. Boost must rise from each measured duty cell " +
+        "to the next, with at least two measured cells in a row."
+
+/** One line per reason for the RPM rows that stay as the BIN has them. */
+private fun keptRowNotes(
+    nonLinearMap: Map3d?,
+    outcomes: List<LdrpidCalculator.RowOutcome>
+): List<Pair<String, String>> {
+    val rpmAxis = nonLinearMap?.yAxis ?: return emptyList()
+    fun rows(outcome: LdrpidCalculator.RowOutcome) =
+        rpmAxis.indices.filter { outcomes.getOrNull(it) == outcome }
+            .joinToString(", ") { rpmAxis[it].toInt().toString() }
+    return listOf(
+        Triple(
+            "ldrpid-kept-not-rising",
+            "Kept from the BIN, boost does not rise with duty in the logs (two rising duty cells needed)",
+            rows(LdrpidCalculator.RowOutcome.KEPT_NOT_RISING)
+        ),
+        Triple(
+            "ldrpid-kept-no-data",
+            "Kept from the BIN, no log data",
+            rows(LdrpidCalculator.RowOutcome.KEPT_NO_DATA)
+        )
+    ).filter { it.third.isNotEmpty() }.map { (tag, reason, rpms) -> tag to "$reason: $rpms rpm" }
 }
 
 // ── Configuration Card ────────────────────────────────────────────────
@@ -832,7 +864,8 @@ private fun LdrpidWriteSection(
     writeKfldrlStatus: BinWriteStatus,
     writeKfldimxStatus: BinWriteStatus,
     onWriteKfldrl: () -> Unit,
-    onWriteKfldimx: () -> Unit
+    onWriteKfldimx: () -> Unit,
+    keptRows: List<Pair<String, String>>
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -849,6 +882,15 @@ private fun LdrpidWriteSection(
             PrerequisiteRow(label = "BIN file", detail = if (binLoaded) binFileName!! else "Not loaded", met = binLoaded)
             PrerequisiteRow(label = "KFLDRL map", detail = if (kfldrlConfigured) kfldrlName!! else "Not configured", met = kfldrlConfigured)
             PrerequisiteRow(label = "KFLDIMX map", detail = if (kfldimxConfigured) kfldimxName!! else "Not configured", met = kfldimxConfigured)
+
+            for ((tag, note) in keptRows) {
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp).testTag(tag)
+                )
+            }
 
             Spacer(modifier = Modifier.height(12.dp))
 

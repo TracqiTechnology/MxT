@@ -21,8 +21,24 @@ object LdrpidCalculator {
         val kfldrlSampleCounts: Array<IntArray> = emptyArray(),
         /** Per-cell sample count for KFLDIMX [rpmIdx][pressureIdx]. Derived from KFLDRL. */
         val kfldimxSampleCounts: Array<IntArray> = emptyArray(),
-        val logDiagnostics: List<LogDiagnosticRow> = emptyList()
+        val logDiagnostics: List<LogDiagnosticRow> = emptyList(),
+        /** Per RPM row: whether it was computed from the logs or kept from the BIN, and why. */
+        val rowOutcomes: List<RowOutcome> = emptyList()
     )
+
+    /** What became of one RPM row of KFLDRL / KFLDIMX. */
+    enum class RowOutcome {
+        /** Linearized from the row's own measured boost. */
+        COMPUTED,
+        /** No log data of its own; interpolated between two rows that are [COMPUTED]. */
+        INTERPOLATED,
+        /** Kept from the BIN: boost does not rise with duty, or fewer than two duty cells were measured. */
+        KEPT_NOT_RISING,
+        /** Kept from the BIN: no log data at this RPM or around it. */
+        KEPT_NO_DATA;
+
+        val isKept: Boolean get() = this == KEPT_NOT_RISING || this == KEPT_NO_DATA
+    }
 
     data class LogDiagnosticRow(
         val rpm: Double,
@@ -266,78 +282,188 @@ object LdrpidCalculator {
         }
 
         for (rowIdx in nonLinearTable.indices) {
-            val row = nonLinearTable[rowIdx]
-            val filledIndices = row.indices.filter { count[rowIdx][it] > 0 }
+            fillUnmeasuredCells(nonLinearTable[rowIdx], sampleCounts[rowIdx], dutyAxis)
+        }
 
-            if (filledIndices.isNotEmpty()) {
-                val firstFilled = filledIndices.first()
-                val lastFilled = filledIndices.last()
+        return Pair(Map3d(dutyAxis, rpmAxis, nonLinearTable), sampleCounts)
+    }
 
-                // Interior gaps: monotone cubic if enough data
-                if (filledIndices.size >= 3) {
-                    val knownX = filledIndices.map { dutyAxis[it] }.toDoubleArray()
-                    val knownY = filledIndices.map { row[it] }.toDoubleArray()
-                    for (i in (firstFilled + 1) until lastFilled) {
-                        if (row[i] == 0.0) {
-                            row[i] = MonotoneCubicInterpolator.interpolate(knownX, knownY, dutyAxis[i])
-                        }
-                    }
-                } else {
-                    for (i in (firstFilled + 1) until lastFilled) {
-                        if (row[i] == 0.0) {
-                            val left = filledIndices.lastOrNull { it < i }
-                            val right = filledIndices.firstOrNull { it > i }
-                            if (left != null && right != null) {
-                                val span = dutyAxis[right] - dutyAxis[left]
-                                val t = if (span == 0.0) 0.0 else
-                                    (dutyAxis[i] - dutyAxis[left]) / span
-                                row[i] = row[left] + t * (row[right] - row[left])
-                            }
-                        }
-                    }
-                }
+    /**
+     * Fills the duty cells a row has no samples for (they hold 0) from its measured cells:
+     * interior gaps by monotone cubic (linear below three points), the ends by extrapolation.
+     * A row without a measured cell is left alone.
+     */
+    private fun fillUnmeasuredCells(row: Array<Double>, counts: IntArray, dutyAxis: Array<Double>) {
+        val filledIndices = row.indices.filter { counts[it] > 0 }
+        if (filledIndices.isEmpty()) return
+        val firstFilled = filledIndices.first()
+        val lastFilled = filledIndices.last()
 
-                // Extrapolation beyond rightmost data
-                for (i in (lastFilled + 1) until row.size) {
-                    if (row[i] == 0.0) {
-                        val prevFilled = filledIndices.lastOrNull { it < lastFilled }
-                        row[i] = if (prevFilled != null) {
-                            val span = dutyAxis[lastFilled] - dutyAxis[prevFilled]
-                            val slope = if (span == 0.0) 0.0 else
-                                (row[lastFilled] - row[prevFilled]) / span
-                            (row[lastFilled] + slope * (dutyAxis[i] - dutyAxis[lastFilled]))
-                                .coerceAtLeast(row[lastFilled])
-                        } else {
-                            row[lastFilled] * (1.0 + 0.02 * (i - lastFilled))
-                        }
-                    }
-                }
-
-                // Extrapolation before leftmost data
-                for (i in 0 until firstFilled) {
-                    if (row[i] == 0.0) {
-                        val dutyHere = dutyAxis[i].coerceAtLeast(1.0)
-                        val dutyThere = dutyAxis[firstFilled].coerceAtLeast(1.0)
-                        row[i] = (row[firstFilled] * dutyHere / dutyThere).coerceAtLeast(0.1)
-                    }
+        // Interior gaps: monotone cubic if enough data
+        if (filledIndices.size >= 3) {
+            val knownX = filledIndices.map { dutyAxis[it] }.toDoubleArray()
+            val knownY = filledIndices.map { row[it] }.toDoubleArray()
+            for (i in (firstFilled + 1) until lastFilled) {
+                if (row[i] == 0.0) {
+                    row[i] = MonotoneCubicInterpolator.interpolate(knownX, knownY, dutyAxis[i])
                 }
             }
-
-            if (filledIndices.isNotEmpty()) {
-                for (i in row.indices) {
-                    if (count[rowIdx][i] == 0.0 && (row[i] <= 0.0 || !row[i].isFinite())) {
-                        row[i] = 0.1
-                    }
-                }
-                for (i in 1 until row.size) {
-                    if (count[rowIdx][i] == 0.0 && row[i] < row[i - 1]) {
-                        row[i] = row[i - 1] + 0.01
+        } else {
+            for (i in (firstFilled + 1) until lastFilled) {
+                if (row[i] == 0.0) {
+                    val left = filledIndices.lastOrNull { it < i }
+                    val right = filledIndices.firstOrNull { it > i }
+                    if (left != null && right != null) {
+                        val span = dutyAxis[right] - dutyAxis[left]
+                        val t = if (span == 0.0) 0.0 else
+                            (dutyAxis[i] - dutyAxis[left]) / span
+                        row[i] = row[left] + t * (row[right] - row[left])
                     }
                 }
             }
         }
 
-        return Pair(Map3d(dutyAxis, rpmAxis, nonLinearTable), sampleCounts)
+        // Extrapolation beyond rightmost data
+        for (i in (lastFilled + 1) until row.size) {
+            if (row[i] == 0.0) {
+                val prevFilled = filledIndices.lastOrNull { it < lastFilled }
+                row[i] = if (prevFilled != null) {
+                    val span = dutyAxis[lastFilled] - dutyAxis[prevFilled]
+                    val slope = if (span == 0.0) 0.0 else
+                        (row[lastFilled] - row[prevFilled]) / span
+                    (row[lastFilled] + slope * (dutyAxis[i] - dutyAxis[lastFilled]))
+                        .coerceAtLeast(row[lastFilled])
+                } else {
+                    row[lastFilled] * (1.0 + 0.02 * (i - lastFilled))
+                }
+            }
+        }
+
+        // Extrapolation before leftmost data
+        for (i in 0 until firstFilled) {
+            if (row[i] == 0.0) {
+                val dutyHere = dutyAxis[i].coerceAtLeast(1.0)
+                val dutyThere = dutyAxis[firstFilled].coerceAtLeast(1.0)
+                row[i] = (row[firstFilled] * dutyHere / dutyThere).coerceAtLeast(0.1)
+            }
+        }
+
+        // Enforce minimum and monotonicity on the filled cells
+        for (i in row.indices) {
+            if (counts[i] == 0 && (row[i] <= 0.0 || !row[i].isFinite())) {
+                row[i] = 0.1
+            }
+        }
+        for (i in 1 until row.size) {
+            if (counts[i] == 0 && row[i] < row[i - 1]) {
+                row[i] = row[i - 1] + 0.01
+            }
+        }
+    }
+
+    /**
+     * Whether one row of the non-linear table is a curve KFLDRL can linearize. Linearizing inverts
+     * pvd = f(ldtvm) (FR LDRPID, APP 1.), which needs boost to rise with duty: at least two measured
+     * duty cells, each above the one before, and no cell of the row below its left neighbour.
+     * A row that fails keeps the BIN's KFLDRL and KFLDIMX rows.
+     */
+    fun isLinearizable(row: Array<Double>, counts: IntArray): Boolean {
+        val measured = row.indices.filter { counts.getOrElse(it) { 0 } > 0 }
+        return measured.size >= 2 &&
+            measured.zipWithNext().all { (lower, higher) -> row[higher] > row[lower] } &&
+            neverFalls(row)
+    }
+
+    private fun neverFalls(row: Array<Double>): Boolean =
+        (1 until row.size).all { row[it] >= row[it - 1] }
+
+    /**
+     * The linear table, KFLDRL and KFLDIMX of a non-linear table with [counts] samples per cell.
+     * Only rows that pass [isLinearizable], and rows without data lying between two such rows, are
+     * computed. Every other row keeps the BIN's, and has no linear boost line.
+     */
+    private fun deriveTables(
+        nonLinear: Map3d,
+        counts: Array<IntArray>,
+        kfldrlMap: Map3d,
+        kfldimxMap: Map3d
+    ): LdrpidResult {
+        val measuredRows = counts.indices.filter { counts[it].sum() > 0 }
+        val rising = measuredRows.filter { isLinearizable(nonLinear.zAxis[it], counts[it]) }.toSet()
+        val betweenRising = counts.indices.filter { row ->
+            row !in measuredRows &&
+                measuredRows.lastOrNull { it < row }?.let { it in rising } == true &&
+                measuredRows.firstOrNull { it > row }?.let { it in rising } == true
+        }
+        // A row between two computed rows that holds nothing yet is read off them.
+        val interpolated = interpolateUnsupportedRpmRows(nonLinear.zAxis, nonLinear.yAxis, rising.sorted())
+        val shown = Array(nonLinear.zAxis.size) { row ->
+            if (row in betweenRising && nonLinear.zAxis[row].all { it == 0.0 }) interpolated[row]
+            else nonLinear.zAxis[row].copyOf()
+        }
+        val outcomes = shown.indices.map { row ->
+            when {
+                row in rising -> RowOutcome.COMPUTED
+                row in measuredRows -> RowOutcome.KEPT_NOT_RISING
+                row !in betweenRising -> RowOutcome.KEPT_NO_DATA
+                neverFalls(shown[row]) -> RowOutcome.INTERPOLATED
+                else -> RowOutcome.KEPT_NOT_RISING
+            }
+        }
+        // A kept row is empty to the calculations below, which then take the BIN's row for it.
+        val curves = Array(shown.size) { row ->
+            if (outcomes[row].isKept) Array(shown[row].size) { 0.0 } else shown[row]
+        }
+        val linear = calculateLinearTable(curves, kfldrlMap, nonLinear.xAxis, nonLinear.yAxis)
+        val kfldrl = calculateKfldrl(curves, linear.zAxis, kfldrlMap, nonLinear.xAxis, nonLinear.yAxis)
+        val kfldimx = calculateKfldimx(curves, linear.zAxis, kfldrlMap, kfldimxMap, nonLinear.xAxis, nonLinear.yAxis)
+
+        val sourceCounts = Array(counts.size) { row ->
+            if (outcomes[row].isKept) IntArray(counts[row].size) else counts[row]
+        }
+        val kfldrlCounts = deriveKfldrlSampleCounts(shown, linear.zAxis, sourceCounts, kfldrlMap)
+        val kfldimxCounts = deriveKfldimxSampleCounts(kfldrlCounts, kfldrl, kfldimx, linear)
+
+        return LdrpidResult(
+            nonLinearOutput = Map3d(nonLinear.xAxis, nonLinear.yAxis, shown),
+            linearOutput = linear,
+            kfldrl = kfldrl,
+            kfldimx = kfldimx,
+            nonLinearSampleCounts = counts,
+            kfldrlSampleCounts = kfldrlCounts,
+            kfldimxSampleCounts = kfldimxCounts,
+            rowOutcomes = outcomes
+        )
+    }
+
+    /**
+     * The tables after the user edited the non-linear table from [previous] to [edited]. Where a
+     * measured cell changed, the row's filled cells follow it (a filled cell the user had typed
+     * over stays), so that correcting an outlier gives the curve the correction describes.
+     */
+    fun recompute(
+        previous: Map3d,
+        edited: Map3d,
+        counts: Array<IntArray>,
+        kfldrlMap: Map3d,
+        kfldimxMap: Map3d
+    ): LdrpidResult {
+        val z = Array(edited.zAxis.size) { edited.zAxis[it].copyOf() }
+        for (row in z.indices) {
+            val before = previous.zAxis[row]
+            if (z[row].indices.none { counts[row][it] > 0 && z[row][it] != before[it] }) continue
+            fun filledFrom(source: Array<Double>) =
+                Array(source.size) { if (counts[row][it] > 0) source[it] else 0.0 }
+                    .also { fillUnmeasuredCells(it, counts[row], edited.xAxis) }
+            val oldFill = filledFrom(before)
+            val newFill = filledFrom(z[row])
+            for (column in z[row].indices) {
+                if (counts[row][column] == 0 && z[row][column] == oldFill[column]) {
+                    z[row][column] = newFill[column]
+                }
+            }
+        }
+        return deriveTables(Map3d(edited.xAxis, edited.yAxis, z), counts, kfldrlMap, kfldimxMap)
     }
 
     /**
@@ -580,73 +706,9 @@ object LdrpidCalculator {
         kfldimxMap: Map3d
     ): LdrpidResult {
         val (measuredNonLinear, nonLinearCounts) = calculateNonLinearTableWithCounts(values, kfldrlMap)
-        val supportedRows = nonLinearCounts.indices.filter { nonLinearCounts[it].sum() > 0 }
-        val workingZ = interpolateUnsupportedRpmRows(
-            measuredNonLinear.zAxis,
-            measuredNonLinear.yAxis,
-            supportedRows
-        )
-        val nonLinearMap3d = Map3d(measuredNonLinear.xAxis, measuredNonLinear.yAxis, workingZ)
-        val linearTable = calculateLinearTable(
-            workingZ,
-            kfldrlMap,
-            measuredNonLinear.xAxis,
-            measuredNonLinear.yAxis
-        )
-        val kfldrl = calculateKfldrl(
-            workingZ,
-            linearTable.zAxis,
-            kfldrlMap,
-            measuredNonLinear.xAxis,
-            measuredNonLinear.yAxis
-        )
-        val kfldimxMap3d = calculateKfldimx(
-            workingZ,
-            linearTable.zAxis,
-            kfldrlMap,
-            kfldimxMap,
-            measuredNonLinear.xAxis,
-            measuredNonLinear.yAxis
-        )
-
-        // Rows outside the measured RPM envelope are not extrapolated into a
-        // writable calibration. Preserve the original map values there.
-        if (supportedRows.isNotEmpty()) {
-            val firstSupported = supportedRows.first()
-            val lastSupported = supportedRows.last()
-            for (row in kfldrl.zAxis.indices) {
-                if (row < firstSupported || row > lastSupported) {
-                    kfldrlMap.zAxis.getOrNull(row)?.let { original ->
-                        for (column in kfldrl.zAxis[row].indices) {
-                            original.getOrNull(column)?.let { kfldrl.zAxis[row][column] = it }
-                        }
-                    }
-                }
-            }
-            for (row in kfldimxMap3d.zAxis.indices) {
-                if (row < firstSupported || row > lastSupported) {
-                    kfldimxMap3d.zAxis[row] = keptKfldimxRow(kfldimxMap, row, kfldimxMap3d.xAxis)
-                }
-            }
-        }
-
-        val kfldrlCounts = deriveKfldrlSampleCounts(nonLinearMap3d.zAxis, linearTable.zAxis, nonLinearCounts, kfldrlMap)
-        val kfldimxCounts = deriveKfldimxSampleCounts(
-            kfldrlCounts,
-            kfldrl,
-            kfldimxMap3d,
-            linearTable
-        )
-
-        return LdrpidResult(
-            nonLinearOutput = nonLinearMap3d,
-            linearOutput = linearTable,
-            kfldrl = kfldrl,
-            kfldimx = kfldimxMap3d,
-            nonLinearSampleCounts = nonLinearCounts,
-            kfldrlSampleCounts = kfldrlCounts,
-            kfldimxSampleCounts = kfldimxCounts,
-            logDiagnostics = analyzeLogDiagnostics(values, nonLinearMap3d.yAxis, nonLinearCounts)
+        val result = deriveTables(measuredNonLinear, nonLinearCounts, kfldrlMap, kfldimxMap)
+        return result.copy(
+            logDiagnostics = analyzeLogDiagnostics(values, result.nonLinearOutput.yAxis, nonLinearCounts)
         )
     }
 

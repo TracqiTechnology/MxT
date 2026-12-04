@@ -208,6 +208,132 @@ class LdrpidCalculatorTest {
         }
     }
 
+    // A KFLDRL row linearizes pvd = f(ldtvm) (FR LDRPID, APP 1.), which is only defined while boost
+    // rises with duty. Closed-loop pulls often do not: Balazs's 404E logs read 1670 hPa at 80 % and
+    // 1657 hPa at 95 % at 6000 rpm, and 1892 hPa at 45 % against 1591 hPa at 95 % at 5500 rpm.
+    // Inverting such a row asks for the most duty at the least boost, so the row keeps the BIN's.
+    private val tv404e = arrayOf(0.0, 30.0, 40.0, 45.0, 50.0, 55.0, 60.0, 70.0, 80.0, 95.0)
+    private val stockX404e = arrayOf(0.0, 100.0, 400.0, 600.0, 800.0, 1000.0, 1300.0, 1600.0)
+    private val stockImxRow = arrayOf(0.0, 31.4, 40.47, 46.52, 52.57, 58.62, 67.69, 76.765)
+
+    private fun stockDrlRow(row: Int) = Array(tv404e.size) { 20.0 + row + it }
+
+    private fun wotLog(vararg samples: Triple<Double, Double, Double>) = buildLogData(
+        rpms = samples.map { it.first },
+        throttles = List(samples.size) { 99.0 },
+        dutyCycles = samples.map { it.second },
+        baroPressures = List(samples.size) { 1000.0 },
+        boostPressures = samples.map { 1000.0 + it.third }
+    )
+
+    @Test
+    fun `a row whose boost falls as duty rises keeps the BIN rows`() {
+        val rpm = arrayOf(5000.0, 5500.0, 6000.0, 6500.0)
+        val kfldrl = Map3d(tv404e, rpm, Array(4) { stockDrlRow(it) })
+        val kfldimx = Map3d(stockX404e, rpm, Array(4) { stockImxRow.copyOf() })
+        val log = wotLog(
+            Triple(5000.0, 45.0, 700.0), Triple(5000.0, 95.0, 1180.0),
+            Triple(5500.0, 45.0, 1892.0), Triple(5500.0, 95.0, 1591.0),
+            Triple(6000.0, 80.0, 1670.0), Triple(6000.0, 95.0, 1657.0),
+            // one measured cell gives no curve either
+            Triple(6500.0, 95.0, 1500.0)
+        )
+
+        val result = LdrpidCalculator.calculateWithCounts(log, kfldrl, kfldimx)
+
+        for (row in 1..3) {
+            assertContentEquals(stockDrlRow(row), result.kfldrl.zAxis[row], "KFLDRL ${rpm[row]} rpm")
+        }
+        // The rising 5000 rpm row is linearized: its line starts at 0 % duty and ends at 95 %.
+        assertEquals(0.0, result.kfldrl.zAxis[0].first(), 1e-6)
+        assertEquals(95.0, result.kfldrl.zAxis[0].last(), 1e-6)
+        // Only that row sets the new KFLDIMX load axis (about 0 .. 1180 hPa, rounded to 100 hPa);
+        // the kept rows' 1892 hPa must not stretch it to the 1600 hPa end of the BIN's axis.
+        assertEquals(1200.0, result.kfldimx.xAxis.last(), 1e-6)
+        // 6000 rpm keeps the BIN's KFLDIMX row, read at 1200 hPa: 58.62 + 200/300 * 9.07 = 64.666667
+        assertEquals(64.666667, result.kfldimx.zAxis[2].last(), 1e-6)
+    }
+
+    @Test
+    fun `logs without a single rising row leave both maps as the BIN has them`() {
+        val rpm = arrayOf(5500.0, 6000.0)
+        val kfldrl = Map3d(tv404e, rpm, Array(2) { stockDrlRow(it) })
+        val kfldimx = Map3d(stockX404e, rpm, Array(2) { stockImxRow.copyOf() })
+        val log = wotLog(
+            Triple(5500.0, 45.0, 1892.0), Triple(5500.0, 95.0, 1591.0),
+            Triple(6000.0, 80.0, 1670.0), Triple(6000.0, 95.0, 1657.0)
+        )
+
+        val result = LdrpidCalculator.calculateWithCounts(log, kfldrl, kfldimx)
+
+        for (row in 0..1) {
+            assertContentEquals(stockDrlRow(row), result.kfldrl.zAxis[row], "KFLDRL ${rpm[row]} rpm")
+            assertContentEquals(stockImxRow, result.kfldimx.zAxis[row], "KFLDIMX ${rpm[row]} rpm")
+        }
+        assertContentEquals(stockX404e, result.kfldimx.xAxis)
+    }
+
+    @Test
+    fun `correcting an outlier makes its row linearizable and the filled cells follow`() {
+        val rpm = arrayOf(5000.0, 5500.0)
+        val kfldrl = Map3d(tv404e, rpm, Array(2) { stockDrlRow(it) })
+        val kfldimx = Map3d(stockX404e, rpm, Array(2) { stockImxRow.copyOf() })
+        val log = wotLog(
+            Triple(5000.0, 45.0, 700.0), Triple(5000.0, 95.0, 1180.0),
+            // the 70 % pull reads below the 45 % one
+            Triple(5500.0, 45.0, 1000.0), Triple(5500.0, 70.0, 950.0), Triple(5500.0, 95.0, 1600.0)
+        )
+        val loaded = LdrpidCalculator.calculateWithCounts(log, kfldrl, kfldimx)
+        assertEquals(LdrpidCalculator.RowOutcome.KEPT_NOT_RISING, loaded.rowOutcomes[1])
+        assertContentEquals(stockDrlRow(1), loaded.kfldrl.zAxis[1])
+        assertContentEquals(Array(10) { 0.0 }, loaded.linearOutput.zAxis[1])
+
+        // 1300 hPa = 1300 * 0.0145038 = 18.85494 psi in the 70 % column
+        val edited = Array(2) { loaded.nonLinearOutput.zAxis[it].copyOf() }
+        edited[1][7] = 18.85494
+        val result = LdrpidCalculator.recompute(
+            loaded.nonLinearOutput,
+            Map3d(tv404e, rpm, edited),
+            loaded.nonLinearSampleCounts,
+            kfldrl,
+            kfldimx
+        )
+
+        assertEquals(LdrpidCalculator.RowOutcome.COMPUTED, result.rowOutcomes[1])
+        val shown = result.nonLinearOutput.zAxis[1]
+        for (column in 1 until shown.size) {
+            assertTrue(shown[column] >= shown[column - 1], "filled cells follow: ${shown.contentToString()}")
+        }
+        // 0 % is read off the 45 % pull in proportion to duty (1000 / 45 hPa), 95 % is the 1600 hPa pull.
+        val low = 1000.0 / 45.0 * 0.0145038
+        val high = 1600.0 * 0.0145038
+        for (column in tv404e.indices) {
+            assertEquals(low + (high - low) * tv404e[column] / 95.0, result.linearOutput.zAxis[1][column], 1e-9)
+        }
+        assertEquals(0.0, result.kfldrl.zAxis[1].first(), 1e-6)
+        assertEquals(95.0, result.kfldrl.zAxis[1].last(), 1e-6)
+    }
+
+    @Test
+    fun `a row without data between two rising rows is interpolated, beside a falling one it is not`() {
+        val rpm = arrayOf(3000.0, 3500.0, 4000.0, 4500.0, 5000.0)
+        val kfldrl = Map3d(tv404e, rpm, Array(5) { stockDrlRow(it) })
+        val kfldimx = Map3d(stockX404e, rpm, Array(5) { stockImxRow.copyOf() })
+        val log = wotLog(
+            Triple(3000.0, 45.0, 700.0), Triple(3000.0, 95.0, 1100.0),
+            Triple(4000.0, 45.0, 900.0), Triple(4000.0, 95.0, 1300.0),
+            Triple(5000.0, 45.0, 1500.0), Triple(5000.0, 95.0, 1400.0)
+        )
+
+        val result = LdrpidCalculator.calculateWithCounts(log, kfldrl, kfldimx)
+
+        assertEquals(LdrpidCalculator.RowOutcome.INTERPOLATED, result.rowOutcomes[1])
+        assertEquals(800.0 * 0.0145038, result.nonLinearOutput.zAxis[1][3], 1e-9)
+        assertEquals(LdrpidCalculator.RowOutcome.KEPT_NO_DATA, result.rowOutcomes[3])
+        assertContentEquals(stockDrlRow(3), result.kfldrl.zAxis[3])
+        assertContentEquals(Array(10) { 0.0 }, result.nonLinearOutput.zAxis[3])
+    }
+
     // ── 5. Full pipeline returns all four maps ──────────────────────
 
     @Test
