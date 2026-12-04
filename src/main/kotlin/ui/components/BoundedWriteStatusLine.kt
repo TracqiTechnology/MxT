@@ -22,10 +22,15 @@ import androidx.compose.ui.unit.dp
  * scrollable, never truncated.
  */
 @Composable
-fun BoundedWriteStatusLine(status: BinWriteStatus, modifier: Modifier = Modifier, maxHeight: Dp = 80.dp) {
+fun BoundedWriteStatusLine(
+    status: BinWriteStatus,
+    modifier: Modifier = Modifier,
+    maxHeight: Dp = 80.dp,
+    successText: String = "Written successfully"
+) {
     val scroll = rememberScrollState()
     Box(modifier = Modifier.heightIn(max = maxHeight)) {
-        WriteStatusLine(status, modifier.verticalScroll(scroll).padding(end = 12.dp))
+        WriteStatusLine(status, modifier.verticalScroll(scroll).padding(end = 12.dp), successText)
         if (scroll.maxValue > 0 && scroll.maxValue < Int.MAX_VALUE) {
             VerticalScrollbar(
                 adapter = rememberScrollbarAdapter(scroll),

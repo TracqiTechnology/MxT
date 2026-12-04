@@ -311,14 +311,16 @@ class Med17WorkflowCalculatorTest {
         assertEquals(nonLinear[0].size, linear.zAxis[0].size,
             "Linear table should have same column count as input")
 
-        // Each RPM row should have equal pressure steps across duty columns.
+        // FR LDRPID, APP 1.: each RPM row is a straight line over duty, so the pressure per % of
+        // duty is the same on every step of the 404E axis (0 30 40 45 50 55 60 70 80 95 %).
         for (row in linear.zAxis.indices) {
-            if (linear.zAxis[row].size < 3) continue
-            val step = linear.zAxis[row][1] - linear.zAxis[row][0]
-            for (column in 2 until linear.zAxis[row].size) {
-                val actualStep = linear.zAxis[row][column] - linear.zAxis[row][column - 1]
-                assertEquals(step, actualStep, 0.01,
-                    "RPM row $row step should be constant: expected $step, got $actualStep at column $column")
+            val z = linear.zAxis[row]
+            val slope = (z.last() - z.first()) / (map.xAxis.last() - map.xAxis.first())
+            for (column in 1 until z.size) {
+                val expected = slope * (map.xAxis[column] - map.xAxis[column - 1])
+                val actual = z[column] - z[column - 1]
+                assertEquals(expected, actual, 0.01,
+                    "RPM row $row step to column $column: expected $expected, got $actual")
             }
         }
     }

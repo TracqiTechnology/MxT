@@ -276,9 +276,13 @@ class Med17LogParser {
         val rpm = getDouble(record, H.RPM_COLUMN_HEADER) ?: return
         val throttle = getDouble(record, H.THROTTLE_PLATE_ANGLE_HEADER) ?: return
         val baro = getDouble(record, H.BAROMETRIC_PRESSURE_HEADER) ?: return
-        val wgdc = getDouble(record, H.WASTEGATE_DUTY_CYCLE_HEADER)
-            ?: getDouble(record, H.LDR_DUTY_CYCLE_HEADER) ?: return
-        val absBoost = getDouble(record, H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER) ?: return
+        // KFLDRL is calibrated from pvd_w = f(ldtvm) (FR MED17 LDRPID 5.3.0, APP 1.): the pressure
+        // before the throttle (pvdg1_w) over the controller's duty ldtvm_w. psrg_w (manifold, behind
+        // the throttle) and tvldste_w (ldtvm_w one sample later) only stand in for a log without them.
+        val dutyHeader = if (H.LDR_DUTY_CYCLE_HEADER in columnIndices) H.LDR_DUTY_CYCLE_HEADER
+            else H.WASTEGATE_DUTY_CYCLE_HEADER
+        val wgdc = getDouble(record, dutyHeader) ?: return
+        val absBoost = getDouble(record, actualBoostHeader()) ?: return
         val gear = getDouble(record, H.SELECTED_GEAR_HEADER) ?: 0.0
         val requestedPressure = getDouble(record, H.REQUESTED_PRESSURE_HEADER)
 
@@ -293,6 +297,11 @@ class Med17LogParser {
         map[H.REQUESTED_PRESSURE_HEADER]!!.add(requestedPressure ?: Double.NaN)
     }
 
+    /** The measured pressure before the throttle; the manifold pressure only for a log without it. */
+    private fun actualBoostHeader(): H =
+        if (H.PRE_THROTTLE_PRESSURE_HEADER in columnIndices) H.PRE_THROTTLE_PRESSURE_HEADER
+        else H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER
+
     private fun parseOptimizerRow(
         record: CSVRecord,
         map: Map<Med17LogFileContract.Header, MutableList<Double>>
@@ -303,10 +312,8 @@ class Med17LogParser {
         val wgdc = getDouble(record, H.WASTEGATE_DUTY_CYCLE_HEADER)
             ?: getDouble(record, H.LDR_DUTY_CYCLE_HEADER) ?: return
         val baro = getDouble(record, H.BAROMETRIC_PRESSURE_HEADER) ?: return
-        // The setpoint pvds_w is the pressure before the throttle, so the actual boost is pvdg1_w;
-        // psrg_w (manifold, behind the throttle) only stands in for a log without it.
-        val boostHeader = if (H.PRE_THROTTLE_PRESSURE_HEADER in columnIndices) H.PRE_THROTTLE_PRESSURE_HEADER
-            else H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER
+        // The setpoint pvds_w is the pressure before the throttle, so the actual boost is pvdg1_w.
+        val boostHeader = actualBoostHeader()
         val absBoost = getDouble(record, boostHeader) ?: return
         val reqPressure = getDouble(record, H.REQUESTED_PRESSURE_HEADER) ?: return
         val reqLoad = getDouble(record, H.REQUESTED_LOAD_HEADER)
@@ -485,7 +492,8 @@ class Med17LogParser {
                       H.LDR_DUTY_CYCLE_HEADER in columnIndices
 
         return when (logType) {
-            LogType.LDRPID -> hasTime && hasRpm && hasThrottle && hasBaro && hasBoost && hasWgdc
+            LogType.LDRPID -> hasTime && hasRpm && hasThrottle && hasBaro &&
+                    (hasBoost || H.PRE_THROTTLE_PRESSURE_HEADER in columnIndices) && hasWgdc
             LogType.OPTIMIZER -> hasTime && hasRpm && hasThrottle && hasBaro &&
                     (hasBoost || H.PRE_THROTTLE_PRESSURE_HEADER in columnIndices) &&
                     hasWgdc &&
@@ -530,7 +538,11 @@ class Med17LogParser {
                 require(H.RPM_COLUMN_HEADER)
                 require(H.THROTTLE_PLATE_ANGLE_HEADER)
                 require(H.BAROMETRIC_PRESSURE_HEADER)
-                require(H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER)
+                requireAny(
+                    "${H.PRE_THROTTLE_PRESSURE_HEADER.header} or ${H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER.header}",
+                    H.PRE_THROTTLE_PRESSURE_HEADER,
+                    H.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER
+                )
                 requireAny(
                     "${H.WASTEGATE_DUTY_CYCLE_HEADER.header} or ${H.LDR_DUTY_CYCLE_HEADER.header}",
                     H.WASTEGATE_DUTY_CYCLE_HEADER,
