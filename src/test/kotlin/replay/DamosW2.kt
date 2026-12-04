@@ -422,8 +422,10 @@ internal object DamosW2 {
         data class AxisType(val axis: Char, val bytes: Int) : Claim
         data class AxisConv(val axis: Char, val factor: Double, val offset: Double = 0.0) : Claim
         data class AxisUnit(val axis: Char, val unit: String) : Claim
-        /** The breakpoints are typed into the definition as labels, so there is no address to compare. */
-        data class AxisLabels(val axis: Char) : Claim
+        /** The definition types [labels] in as the breakpoints, so MxT shows those instead of the stored axis. */
+        data class AxisLabels(val axis: Char, val labels: List<String>) : Claim
+        /** The definition gives this dimension no axis at all, so MxT has none. */
+        data class NoAxis(val axis: Char) : Claim
         /** MxT reads this axis from [at], which is not where the definition's maker stores it; not compared. */
         data class AxisUnread(val axis: Char, val at: Int) : Claim
         /** A table named after a characteristic that is not one: patch code, or a view the DAMOS has no record of. */
@@ -451,10 +453,15 @@ internal object DamosW2 {
 
     private val word = Regex("""[A-Za-z0-9_]+""")
 
-    /** The characteristics [tableName] names, as whole words, longest first. */
+    /**
+     * The characteristics [tableName] names, as whole words, longest first. A definition's variant suffix after a
+     * name ("KFLBTS_0_A", "KFLDHBN_PSI", "KFMI_UM_TRANSPOSE") still names the characteristic before it.
+     */
     fun named(damos: Damos, tableName: String): List<Spz> =
-        word.findAll(tableName).map { it.value }.distinct().mapNotNull { damos.byName[it] }
-            .sortedByDescending { it.name.length }.toList()
+        word.findAll(tableName).mapNotNull { match ->
+            generateSequence(match.value) { it.substringBeforeLast('_', "").ifEmpty { null } }
+                .firstNotNullOfOrNull { damos.byName[it] }
+        }.distinct().sortedByDescending { it.name.length }.toList()
 
     /** "Axis: ... KFLAMKR, ..." and the like: a table of breakpoints, not the map it names. */
     fun isAxisTable(tableName: String) = tableName.contains("axis", ignoreCase = true)
@@ -600,9 +607,16 @@ internal object DamosW2 {
         if (twoD) {
             val rowsAxis = if (straight != swapped) layout.x!! else layout.y!!
             val colsAxis = if (straight != swapped) layout.y!! else layout.x!!
+            requireAxis(what, 'x', shown.x, claims, problems)
+            requireAxis(what, 'y', shown.y, claims, problems)
             shown.x?.let { compareAxis(what, 'x', colsAxis, bin, it, claims, firstRows.takeIf { !straight }, problems) }
             shown.y?.let { compareAxis(what, 'y', rowsAxis, bin, it, claims, firstRows.takeIf { straight }, problems) }
         } else {
+            // A curve needs its breakpoints along the dimension MxT lays the values out in.
+            if (layout.x != null && count > 1) {
+                if (shown.cols == count) requireAxis(what, 'x', shown.x, claims, problems)
+                else requireAxis(what, 'y', shown.y, claims, problems)
+            }
             for ((id, axis, dimension) in listOf(Triple('x', shown.x, shown.cols), Triple('y', shown.y, shown.rows))) {
                 if (axis == null || axis.count <= 1) continue
                 val own = layout.x
@@ -611,6 +625,13 @@ internal object DamosW2 {
                 else if (!axis.virtual) unread(what, id, axis, claims, "the DAMOS gives no axis there", problems)
             }
         }
+    }
+
+    /** [shown] is MxT's axis along a dimension the DAMOS has breakpoints for. */
+    private fun requireAxis(what: String, id: Char, shown: ShownAxis?, claims: List<Claim>, problems: MutableList<Problem>) {
+        val listed = Claim.NoAxis(id) in claims
+        if (shown == null && !listed) problems += Problem("$id-missing", "$what: MxT has no $id axis")
+        if (shown != null && listed) problems += Problem("claim", "$what: listed as having no $id axis, MxT has one")
     }
 
     private fun unread(
@@ -635,7 +656,7 @@ internal object DamosW2 {
         var signed = damosAxis.signed
         var conv = damosAxis.conv
         var claimedUnit: String? = null
-        var labels = false
+        var labels: List<String>? = null
         for (c in claims) when {
             c is Claim.AxisAt && c.axis == id -> {
                 if (c.at == damosAxis.at) problems += Problem("claim", "$what: $c is what the DAMOS says")
@@ -654,11 +675,17 @@ internal object DamosW2 {
                 conv = claimed
             }
             c is Claim.AxisUnit && c.axis == id -> claimedUnit = c.unit
-            c is Claim.AxisLabels && c.axis == id -> labels = true
+            c is Claim.AxisLabels && c.axis == id -> labels = c.labels
         }
         val count = firstOnly ?: damosAxis.count
-        if (labels) {
+        if (labels != null) {
             if (!shown.virtual || damosAxis.at == null) problems += Problem("claim", "$what: $id axis is not typed-in labels for a stored axis")
+            // A blank label is no number, so only the numbered ones are compared.
+            if (shown.values.size != labels.size || labels.indices.any { labels[it].isNotBlank() && labels[it].toDouble() != shown.values[it] }) {
+                problems += Problem("$id-values", "$what: the definition labels the $id axis $labels, MxT shows ${shown.values.toList()}")
+            }
+            checkUnit("$id-unit", "$what $id axis", damosAxis.unit, shown.unit, claimedUnit, problems)
+            return
         } else if (at == null) {
             if (!shown.virtual) {
                 problems += Problem("$id-address", "$what: the $id axis is fixed, not stored; MxT reads one at ${hex(shown.at)}")

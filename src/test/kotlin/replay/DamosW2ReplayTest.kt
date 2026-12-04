@@ -86,7 +86,7 @@ class DamosW2ReplayTest : ReplayTestBase() {
     }
 
     private class Run(val damos: DamosW2.Damos, val fr: Map<String, Set<String>>) {
-        val used = HashSet<DamosW2.Known>()
+        val used = HashSet<Pair<Def, DamosW2.Known>>()
         val usedFr = HashSet<DamosW2.FrDifference>()
         val defs = HashSet<Def>()
     }
@@ -111,8 +111,10 @@ class DamosW2ReplayTest : ReplayTestBase() {
         }
         if (failures.isEmpty()) {
             // Only judged once every pair has been read to the end.
-            val stale = DamosW2Known.differences.filter { k -> k.defs.any { it in run.defs } && k !in run.used }
-                .map { "listed difference no longer shows: $it" } +
+            val stale = DamosW2Known.differences.flatMap { k ->
+                k.defs.filter { it in run.defs && (it to k) !in run.used }
+                    .map { "listed difference no longer shows in ${it.file}: $k" }
+            } +
                 DamosW2Known.frDifferences.filter { it !in run.usedFr }
                     .map { "listed Funktionsrahmen difference no longer shows: ${it.map} on ${it.distribution}" }
             if (stale.isNotEmpty()) failures += stale.joinToString("\n")
@@ -344,7 +346,7 @@ class DamosW2ReplayTest : ReplayTestBase() {
                 }
             }
         }
-        run.used += known
+        run.used += known.map { def to it }
 
         println(
             "DAMOS: $pair: $checked maps checked, ${known.size} known differences, " +
