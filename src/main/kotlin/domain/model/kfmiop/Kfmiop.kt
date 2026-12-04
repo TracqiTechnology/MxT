@@ -46,7 +46,6 @@ data class Kfmiop(
 
             val optimalLoad = Array(yAxis.size) { Array(xAxis.size) { 0.0 } }
 
-            var maxBoost = 1.0
             var maxTorque = 0.0
             for (i in optimalLoad.indices) {
                 for (j in optimalLoad[i].indices) {
@@ -54,8 +53,11 @@ data class Kfmiop(
                 }
             }
 
-            val currentMaxLoad = (xAxis[xAxis.size - 1] / maxTorque) * 100
-            maxBoost = maxOf(loadToPressure(currentMaxLoad), maxBoost)
+            val topLoad = xAxis[xAxis.size - 1]
+            val currentMaxLoad = (topLoad / maxTorque) * 100
+            // The sensor limit is the load of 100 % torque; the pressure limit is where the load axis
+            // ends, as a rescale writes them. An axis that ends at no load (blank flash) has none.
+            val maxBoost = if (topLoad > 0.0) loadToPressure(topLoad) else Double.NaN
 
             val rescaledXAxis = RescaleAxis.rescaleAxis(xAxis, maxBoostPressureLoad)
 

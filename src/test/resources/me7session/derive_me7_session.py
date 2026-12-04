@@ -2,8 +2,8 @@
 """Offline derivation of every literal Me7SessionW5ReplayTest asserts: a 3-bar MAP
 sensor session on ME7 8D0907551M (KFMIOP rescale -> KFMIRL -> KFZW).
 
-Independent of MxT: reads the XDF text, the WinOLS KP CSV export and the BIN bytes
-itself and applies the documented relations. No MxT code is executed.
+Independent of MxT: reads the XDF text and the BIN bytes itself and applies the
+documented relations. No MxT code is executed.
 
 Layout: the Bosch DAMOS me7/C22mb31g.dam of this software (flash base 0x800000):
   KFMIOP  z $816186, axes SRL11OPUW (data 0x162E8, 11 x u16) / SNM16OPUW (data 0x12B04, 16 x u16)
@@ -47,7 +47,6 @@ Relations:
 
 Usage: python3 derive_me7_session.py [repo root] [--kotlin]
 """
-import csv
 import re
 import sys
 
@@ -370,9 +369,12 @@ def main():
         print("KFZW row 15 after", [v * DEG for v in s8(zw, ZW_Z + 180, 12)])
         print("KFZW2 row 0 after", [v * DEG for v in s8(zw, ZW2_Z, 12)])
         assert zw[ZWMS_Z:ZWMS_Z + 192] == tuned[ZWMS_Z:ZWMS_Z + 192]
-        changed = [i for i in range(len(stock)) if zw[i] != session(tuned)[i]]
+        before = session(tuned)
+        changed = [i for i in range(len(stock)) if zw[i] != before[i]]
         print(f"KFZW write changes {len(changed)} bytes; y byte 0x{ZW_Y + 15:x}: "
               f"{tuned[ZW_Y + 15]:02x} -> {zw[ZW_Y + 15]:02x}")
+        moved = [i for i in range(ZW_X16 - 2, ZW_X16 + 24) if zw[i] != tuned[i]]
+        print(f"16-bit KFZW load axis bytes that change: 0x{moved[0]:x}..0x{moved[-1]:x}")
         print("values on a count boundary:", BOUNDARY)
         return
 
@@ -398,6 +400,9 @@ def main():
     ):
         print(f"    // {label}")
         kotlin_hex(name, hexs(tuned, at, n))
+    for label, name, image in (("8-bit", "ZW_X8_STRETCHED", stock), ("16-bit", "ZW_X16_STRETCHED", tuned)):
+        print(f"    // the {label} KFZW load axis stretched to rl(2500), as typed (before storage)")
+        print(f"    val {name} = doubleArrayOf({', '.join(f'{v:.6f}' for v in kfzw_stretched(image)[1])})\n")
     for label, name, at, n in (
         ("16-bit KFZW load axis after the KFZW write", "ZW_X16_WRITTEN", ZW_X16 - 2, 26),
         ("KFZW z after the 16-bit KFZW write", "ZW_Z_WRITTEN", ZW_Z, 192),
