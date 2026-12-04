@@ -71,6 +71,7 @@ SIGNALS = {
     "wgdc": "tvldste_w",
     "wgdc_alt": "ldtvm_w",
     "boost_actual": "psrg_w",
+    "boost_pre_throttle": "pvdg1_w",
     "boost_requested": "pvds_w",
 }
 
@@ -821,20 +822,21 @@ def monotone_cubic(xs: list[float], ys: list[float], value: float) -> float:
 
 
 def ldrpid_rows(data: dict[str, list[float]]) -> list[dict[str, float]]:
-    required = ["time", "rpm", "throttle", "baro", "boost_actual"]
+    # FR MED17 LDRPID 5.3.0, APP 1.: pvd_w = f(ldtvm), pvd_w being the pressure
+    # before the throttle (pvdg1_w) and ldtvm_w the controller duty. psrg_w and
+    # tvldste_w only stand in for a log that does not have those columns.
+    boost = "boost_pre_throttle" if data.get("boost_pre_throttle") else "boost_actual"
+    duty = "wgdc_alt" if data.get("wgdc_alt") else "wgdc"
+    required = ["time", "rpm", "throttle", "baro", boost, duty]
     size = min(len(data.get(key, [])) for key in required)
     rows = []
     for index in range(size):
         row = {key: data[key][index] for key in required}
-        wgdc_values = data.get("wgdc", [])
-        wgdc_alt_values = data.get("wgdc_alt", [])
-        wgdc = wgdc_values[index] if index < len(wgdc_values) else None
-        if wgdc is None and index < len(wgdc_alt_values):
-            wgdc = wgdc_alt_values[index]
-        if any(value is None for value in row.values()) or wgdc is None:
+        if any(value is None for value in row.values()):
             continue
+        row["boost_actual"] = row[boost]
+        row["wgdc"] = row[duty]
         requested_values = data.get("boost_requested", [])
-        row["wgdc"] = wgdc
         row["boost_requested"] = (
             requested_values[index] if index < len(requested_values) else None
         )
