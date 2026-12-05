@@ -255,7 +255,7 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
     var bulkApplyProgress by remember { mutableStateOf<String?>(null) }
     var bulkApplyRunning by remember { mutableStateOf(false) }
 
-    // Bug #6: Balazs runs the same values on both fuels, all map switches and
+    // Bug #6: the tuner runs the same values on both fuels, all map switches and
     // HO1-3 — "apply to every rk_w table" is the default selection.
     var selectActiveSwitchOnly by remember { mutableStateOf(false) }
     var activeSwitchIndexText by remember { mutableStateOf("") }

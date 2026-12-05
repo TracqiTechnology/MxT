@@ -84,7 +84,7 @@ jobs:
       - name: Edit sampled maps through the app's wiring
         env:
           MXT_REPLAY_STRICT: "true"
-        run: xvfb-run -a ./gradlew replayTest --tests replay.WiringSampleTest --tests replay.AxisRescalerIntoKfzwSessionTest --tests replay.BalazsSession404eTest "-PsweepScope=$SWEEP_SCOPE" "-PmxtInternalFixtures=$MXT_PRIVATE_TEST_DATA_ROOT" -PrequirePrivateTestData=true
+        run: xvfb-run -a ./gradlew replayTest --tests replay.WiringSampleTest --tests replay.AxisRescalerIntoKfzwSessionTest --tests replay.TunerSession404eTest "-PsweepScope=$SWEEP_SCOPE" "-PmxtInternalFixtures=$MXT_PRIVATE_TEST_DATA_ROOT" -PrequirePrivateTestData=true
       - name: Fuel Trim (MED17) session on every 404E BIN in scope
         if: ${{ !cancelled() }}
         env:

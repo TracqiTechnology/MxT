@@ -49,21 +49,21 @@ import kotlin.test.assertEquals
 import kotlin.test.fail
 
 /**
- * Helpers of Balazs's MED17 404x session (KFLMIOP, KFLMIRL, KFZW): where each map
+ * Helpers of the tuner's MED17 404x session (KFLMIOP, KFLMIRL, KFZW): where each map
  * lives in each variant, a decoder written from the XDFs (never the app's parser),
  * the literals the session asserts and the clicks a user makes.
  *
- * Every literal comes from src/test/resources/balazs404e/derive_balazs_session.py,
+ * Every literal comes from src/test/resources/tuner404e/derive_tuner_session.py,
  * which reads the XDF text and the BIN bytes itself and applies the documented
  * relations (rlsol, the calibration guide's KFMIOP rescale, the KFZW screen's
  * linear-and-floored load extension, the writer's pinned truncation). Re-run it
  * with --kotlin or --pairs to reproduce them.
  */
 @OptIn(ExperimentalTestApi::class)
-object BalazsSession404e {
+object TunerSession404e {
 
     const val PROFILE = "/profiles/MED17_162_RS3_TTRS_2_5T.mxtprofile.json"
-    const val HOST_TAG = "balazs-host"
+    const val HOST_TAG = "tuner-host"
     private const val UI_TIMEOUT_MS = 30_000L
 
     private const val LOAD = 0.0234375          // XDF: X*0.0234375
@@ -303,7 +303,7 @@ object BalazsSession404e {
         val xAfter: IntArray, val yAfter: IntArray, val zAfter: IntArray
     )
 
-    /** 404E stock: the KFLMIOP raws before and after the write (derive_balazs_session.py --kotlin). */
+    /** 404E stock: the KFLMIOP raws before and after the write (derive_tuner_session.py --kotlin). */
     val STOCK_404E = Literals(
         xBefore = intArrayOf(0, 640, 853, 1493, 2133, 2773, 3413, 4267, 5120, 6613, 8533, 9387, 10240, 11093),
         yBefore = intArrayOf(3000, 3400, 4000, 5000, 6000, 7000, 8000, 10000, 12000, 14000, 16000, 18000, 22000, 24000, 26000, 28000),
@@ -347,7 +347,7 @@ object BalazsSession404e {
         )
     )
 
-    /** 404E stage-1: the KFLMIOP raws before and after the write (derive_balazs_session.py --kotlin). */
+    /** 404E stage-1: the KFLMIOP raws before and after the write (derive_tuner_session.py --kotlin). */
     val STAGE_1_404E = Literals(
         xBefore = intArrayOf(0, 640, 853, 1493, 2133, 2773, 3413, 4267, 5120, 6827, 9387, 11947, 14507, 17067),
         yBefore = intArrayOf(3000, 3400, 4000, 5000, 6000, 7000, 8000, 10000, 12000, 14000, 16000, 18000, 22000, 24000, 26000, 28000),
