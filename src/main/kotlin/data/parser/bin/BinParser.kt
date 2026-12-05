@@ -36,10 +36,24 @@ object BinParser {
     /** The [BinWriter.commitCount] that [mapList] was read at; lower while a re-read of the BIN is pending. */
     val readCommit: StateFlow<Long> = _readCommit.asStateFlow()
 
+    private val _mapSource = MutableStateFlow<File?>(null)
+
+    /** The BIN [mapList] was read from; null when it holds no file's maps. */
+    val mapSource: StateFlow<File?> = _mapSource.asStateFlow()
+
+    /** Guards [mapList] and [mapSource], so that only the selected BIN's maps are ever published. */
+    private val publishLock = Any()
+
     private var binaryFile = File("")
     private val collectorJobs = mutableListOf<Job>()
 
     fun init() {
+        // Unconfined and apart from the parse below: another BIN (or none) chosen takes the previous
+        // file's maps off the screens before setFile returns, however long a read in progress takes
+        // and even if the new file cannot be read.
+        collectorJobs += scope.launch(Dispatchers.Unconfined) {
+            BinFilePreferences.file.collect { dropMapsOfOtherFiles() }
+        }
         collectorJobs += scope.launch {
             combine(
                 BinFilePreferences.file,
@@ -84,8 +98,26 @@ object BinParser {
     private suspend fun reread(file: File, definitions: List<TableDefinition>) = parseMutex.withLock {
         // Taken before the read: a write committed during the parse is not in it.
         val commit = BinWriter.commitCount.value
-        parse(readImage(file), definitions)
-        _readCommit.value = commit
+        val maps = parseToList(readImage(file), definitions)
+        if (publish(file, maps)) _readCommit.value = commit
+    }
+
+    /** Publishes [maps], unless another BIN was chosen while [file] was being read. */
+    private fun publish(file: File, maps: List<Pair<TableDefinition, Map3d>>): Boolean = synchronized(publishLock) {
+        if (file != BinFilePreferences.file.value) return false
+        // The source never names a file other than the list's: cleared first, set after the list.
+        if (_mapSource.value != file) _mapSource.value = null
+        _mapList.value = maps
+        _mapSource.value = file
+        true
+    }
+
+    private fun dropMapsOfOtherFiles() = synchronized(publishLock) {
+        val source = _mapSource.value
+        if (source != null && source != BinFilePreferences.file.value) {
+            _mapSource.value = null
+            _mapList.value = emptyList()
+        }
     }
 
     /**
@@ -145,10 +177,6 @@ object BinParser {
         return result
     }
 
-    private fun parse(inputStream: InputStream, tableDefinitions: List<TableDefinition>) {
-        _mapList.value = parseToList(inputStream, tableDefinitions)
-    }
-
     /**
      * Stops the collectors started by [init] and waits for them to finish — for tests that
      * exercise the production wiring. A re-parse already running cannot be interrupted, so
@@ -162,7 +190,10 @@ object BinParser {
 
     /** Sets the singleton mapList directly — for UI tests that need to populate state without file I/O. */
     internal fun setMapListForTesting(list: List<Pair<TableDefinition, Map3d>>) {
-        _mapList.value = list
+        synchronized(publishLock) {
+            _mapList.value = list
+            _mapSource.value = BinFilePreferences.file.value.takeIf { list.isNotEmpty() }
+        }
         _readCommit.value = BinWriter.commitCount.value
     }
 

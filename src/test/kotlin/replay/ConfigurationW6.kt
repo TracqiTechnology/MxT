@@ -2,6 +2,7 @@ package replay
 
 import data.model.EcuPlatform
 import data.parser.kp.KpHintParser
+import data.parser.xdf.XdfParser
 import data.preferences.MapPreferenceManager
 import data.preferences.SharedAxisPreferences
 import data.preferences.a2l.A2lFilePreferences
@@ -392,6 +393,12 @@ internal object ConfigurationW6 {
         val kpCopy = kp.copyTo(File(dir, kp.name))
         val binCopy = bin.copyTo(File(dir, bin.name))
         XdfFilePreferences.clear()
+        // The closed XDF's definitions win over a KP's, so the BIN is not chosen while the app still holds them.
+        val deadline = System.currentTimeMillis() + ReplayHarness.DEFAULT_TIMEOUT_MS
+        while (XdfParser.tableDefinitions.value.isNotEmpty()) {
+            assertTrue(System.currentTimeMillis() < deadline, "the app kept the closed XDF's definitions")
+            Thread.sleep(50)
+        }
         KpFilePreferences.setFile(kpCopy)
         awaitKpDefinitions(kp)
         BinFilePreferences.setFile(binCopy)
