@@ -20,7 +20,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
-import data.parser.xdf.XdfParser
 import data.preferences.MapPreference
 import data.preferences.bin.BinFilePreferences
 import data.preferences.kfmiop.KfmiopPreferences
@@ -35,6 +34,7 @@ import domain.math.map.Map3d
 import data.model.EcuPlatform
 import data.preferences.platform.EcuPlatformPreference
 import kotlinx.coroutines.delay
+import ui.components.rememberTableDefinitions
 import ui.components.MapAxis
 import ui.components.MapPickerDialog
 import ui.components.MapTable
@@ -68,7 +68,7 @@ private fun findMap(
 @Composable
 fun KfmirlScreen() {
     val mapList by BinParser.mapList.collectAsState()
-    val tableDefinitions by XdfParser.tableDefinitions.collectAsState()
+    val tableDefinitions = rememberTableDefinitions()
 
     var showKfmiopPicker by remember { mutableStateOf(false) }
     var showKfmirlPicker by remember { mutableStateOf(false) }

@@ -15,7 +15,6 @@ import data.parser.xdf.SharedAxisQuery
 import androidx.compose.ui.unit.dp
 import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
-import data.parser.xdf.XdfParser
 import data.preferences.MapPreference
 import data.preferences.bin.BinFilePreferences
 import data.preferences.kfmiop.KfmiopPreferences
@@ -29,6 +28,7 @@ import data.model.EcuPlatform
 import data.preferences.platform.EcuPlatformPreference
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
+import ui.components.rememberTableDefinitions
 import ui.components.ChartSeries
 import ui.components.LineChart
 import ui.components.MapAxis
@@ -87,7 +87,7 @@ private fun findMap(
 @Composable
 fun KfmiopScreen() {
     val mapList by BinParser.mapList.collectAsState()
-    val tableDefinitions by XdfParser.tableDefinitions.collectAsState()
+    val tableDefinitions = rememberTableDefinitions()
 
     var showMapPicker by remember { mutableStateOf(false) }
 
