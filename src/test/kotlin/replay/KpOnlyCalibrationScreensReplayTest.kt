@@ -3,6 +3,7 @@ package replay
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
@@ -34,7 +35,6 @@ import replay.AxisRescalerKfzwSession.axisTexts
 import replay.AxisRescalerKfzwSession.openRail
 import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.tagText
-import replay.BalazsSession404e.listedSharers
 import replay.ComposeInteractions.editCell
 import support.PrivateTestData
 import support.RequiresPrivateTestData
@@ -43,6 +43,7 @@ import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import java.io.File
+import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -54,7 +55,7 @@ import kotlin.time.Duration.Companion.minutes
 /**
  * The calibration screens with a BIN and a WinOLS KP and no XDF: their own map pickers must offer the KP's maps,
  * and a write from the KFZW screen must list and carry the maps that share its axes, as the writer demands.
- * Except in the KFZWOP crash case, the Configuration screen is never shown: its default profile would pick the
+ * Except in the two crash cases, the Configuration screen is never shown: its default profile would pick the
  * maps for the user.
  *
  * Expected values come from the BIN bytes (`xxd` of 8D0907551M-0002.bin, scales and addresses as Bosch's DAMOS
@@ -144,7 +145,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
             waitForIdle()
             assertEquals(
-                KFZW_RPM_SHARERS, if (exists("shared-axis-affected-list")) listedSharers().sorted() else emptyList(),
+                KFZW_RPM_SHARERS, if (exists("shared-axis-affected-list")) listedMaps().sorted() else emptyList(),
                 "maps listed in the confirmation"
             )
             onNode(hasText("No") and hasClickAction()).performClick()
@@ -220,24 +221,52 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
 
     /**
      * The app as it starts: on Configuration, whose default profile selects KFZWOP from the KP. The KP reader
-     * does not give this map strictly increasing axes (DamosW2Known, KFZWOP AxisType x and y, pending #138), so
-     * this holds only until it does. No axis or cell value of the map is asserted.
+     * does not give this map strictly increasing axes (DamosW2Known, KFZWOP AxisType x and y, pending #138).
+     * Expected to change when #138 lands: once the axes read right the guard no longer fires. The guard itself
+     * stays covered by [KfzwopUnusableAxisReplayTest]. No axis or cell value of the map is asserted.
      */
     @Test
     fun `KP only - the KFZWOP screen opens on the profile's map, says why it cannot calculate and writes nothing`() =
         kpOnly { s ->
             val stock = s.bytes()
             app(onConfiguration = true) {
-                val deadline = System.currentTimeMillis() + ReplayHarness.DEFAULT_TIMEOUT_MS
-                while (KfzwopPreferences.getSelectedMap() == null) {
-                    assertTrue(System.currentTimeMillis() < deadline, "the default profile never selected KFZWOP")
-                    waitForIdle()
-                    Thread.sleep(50)
-                }
+                awaitProfileSelection(KfzwopPreferences, "KFZWOP")
                 openRail("Calibration")
                 openTab("KFZWOP")
                 onNodeWithText("axes are not strictly increasing", substring = true).assertExists()
                 onNodeWithTag("kfzwop-write-button").assertIsNotEnabled()
+            }
+            assertImage(stock, s.bytes())
+        }
+
+    /**
+     * The app as it starts, as above: the default profile selects KFVPDKSD from the KP, which is read without
+     * usable axes (DamosW2Known, KFVPDKSD AxisUnread x and y, pending #138). Loading logs used to throw. Expected
+     * to change when #138 lands: once the axes read, the guard no longer fires. No value of the map is asserted.
+     */
+    @Test
+    fun `KP only - the KFVPDKSD screen loads logs on the profile's map, says why it cannot calculate and writes nothing`() =
+        kpOnly { s ->
+            val stock = s.bytes()
+            val logs = Files.createTempDirectory("mxt-kp-logs").toFile().also { it.deleteOnExit() }
+            ThrottleW10.ME7_LOGS.map { PrivateTestData.file(it) }.forEach { it.copyTo(File(logs, it.name)).deleteOnExit() }
+            val chooser = FakeFileChooser(openAnswers = listOf(logs))
+            app(onConfiguration = true, chooser = chooser) {
+                awaitProfileSelection(KfvpdksdPreferences, "KFVPDKSD")
+                openRail("Calibration")
+                openTab("KFVPDKSD/E")
+                onNodeWithTag("kfvpdksd-load-logs").performClick()
+                val deadline = System.currentTimeMillis() + ReplayHarness.DEFAULT_TIMEOUT_MS
+                while (count("Loading logs...") > 0) {
+                    assertTrue(System.currentTimeMillis() < deadline, "the logs never finished loading")
+                    waitForIdle()
+                    Thread.sleep(50)
+                }
+                Thread.sleep(500) // the parsed log reaches the screen after the progress bar is gone
+                waitForIdle()
+                assertEquals(listOf("Select Log Directory"), chooser.openTitles)
+                onNodeWithText("Nothing can be calculated", substring = true).assertExists()
+                onNode(hasText("Write KFVPDKSD") and hasClickAction()).assertIsNotEnabled()
             }
             assertImage(stock, s.bytes())
         }
@@ -299,7 +328,9 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
         ConfigurationW6.openKp(ReplayFixtures.file(KP), s.binFile).use(block)
     }
 
-    private fun app(onConfiguration: Boolean = false, test: ComposeUiTest.() -> Unit) {
+    private fun app(
+        onConfiguration: Boolean = false, chooser: FakeFileChooser = FakeFileChooser(), test: ComposeUiTest.() -> Unit
+    ) {
         val navState = NavigationState() // after the platform preference, which it reads once
         // The app opens on Configuration, whose default profile selects every map by itself. The sessions about
         // picking on the calibration screens come up on Calibration instead.
@@ -308,11 +339,20 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             setContent {
                 CompositionLocalProvider(
                     LocalClipboardManager provides InMemoryClipboard(),
-                    LocalFileChooser provides FakeFileChooser()
+                    LocalFileChooser provides chooser
                 ) { MxTApp(navState) }
             }
             waitForIdle()
             test()
+        }
+    }
+
+    private fun ComposeUiTest.awaitProfileSelection(preference: MapPreference, name: String) {
+        val deadline = System.currentTimeMillis() + ReplayHarness.DEFAULT_TIMEOUT_MS
+        while (preference.getSelectedMap() == null) {
+            assertTrue(System.currentTimeMillis() < deadline, "the default profile never selected $name")
+            waitForIdle()
+            Thread.sleep(50)
         }
     }
 
@@ -370,6 +410,14 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
 
     private fun ComposeUiTest.exists(tag: String): Boolean =
         onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    /** The maps the shared-axis confirmation lists, one per bullet. */
+    private fun ComposeUiTest.listedMaps(): List<String> {
+        fun texts(node: SemanticsNode): List<String> =
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + node.children.flatMap(::texts)
+        val list = onNodeWithTag("shared-axis-affected-list", useUnmergedTree = true).fetchSemanticsNode()
+        return texts(list).joinToString("\n").split("•").map { it.trim() }.filter { it.isNotEmpty() }
+    }
 
     private fun assertImage(want: ByteArray, got: ByteArray) {
         assertEquals(

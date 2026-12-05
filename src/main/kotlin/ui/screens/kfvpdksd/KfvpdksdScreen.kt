@@ -55,6 +55,11 @@ private fun findMap(
     } else null
 }
 
+/** Why nothing can be calculated from [map], or null: logs are binned onto its rpm axis, its ratio axis is rescaled. */
+private fun missingAxisProblem(map: Map3d): String? =
+    if (map.xAxis.isNotEmpty() && map.yAxis.isNotEmpty()) null
+    else "Nothing can be calculated: this KFVPDKSD map is read without its rpm or pressure ratio axis."
+
 @Composable
 fun KfvpdksdScreen() {
     val mapList by BinParser.mapList.collectAsState()
@@ -71,6 +76,9 @@ fun KfvpdksdScreen() {
     // Why the selected map cannot hold a KFVPDKSD; nothing is suggested for it then
     val layoutProblem = remember(kfvpdksdPair) { kfvpdksdPair?.first?.let(Kfvpdksd::layoutProblem) }
 
+    // A definition can give the map without an axis (a misread one); nothing is calculated from such a map
+    val missingAxis = remember(kfvpdksdPair) { inputKfvpdksd?.let(::missingAxisProblem) }
+
     // Log-derived maximum pressure values
     var maxPressure by remember { mutableStateOf<Array<Double>?>(null) }
     var logProblem by remember { mutableStateOf<String?>(null) }
@@ -82,7 +90,7 @@ fun KfvpdksdScreen() {
     // Collect log parser results
     LaunchedEffect(Unit) {
         KfvpdksdLogParser.logs.collect { log ->
-            if (inputKfvpdksd != null) {
+            if (inputKfvpdksd != null && missingAxisProblem(inputKfvpdksd) == null) {
                 unsampledRows = Kfvpdksd.rowsWithoutWotSamples(log, inputKfvpdksd.yAxis)
                 maxPressure = Kfvpdksd.parsePressure(log, inputKfvpdksd.yAxis)
             }
@@ -90,19 +98,19 @@ fun KfvpdksdScreen() {
     }
 
     // Why the loaded logs give no ratio axis to rescale to
-    val axisProblem = remember(maxPressure, kfvpdksdPair, layoutProblem) {
+    val axisProblem = remember(maxPressure, kfvpdksdPair, layoutProblem, missingAxis) {
         val pressure = maxPressure
         val kfvpdksdMap = inputKfvpdksd
-        if (pressure != null && kfvpdksdMap != null && layoutProblem == null) {
+        if (pressure != null && kfvpdksdMap != null && layoutProblem == null && missingAxis == null) {
             Kfvpdksd.ratioAxisProblem(pressure, kfvpdksdMap.xAxis)
         } else null
     }
 
     // Compute the KFVPDKSD output from max pressure data
-    val kfvpdksdResult = remember(maxPressure, unsampledRows, kfvpdksdPair, layoutProblem, axisProblem) {
+    val kfvpdksdResult = remember(maxPressure, unsampledRows, kfvpdksdPair, layoutProblem, missingAxis, axisProblem) {
         val pressure = maxPressure
         val pair = kfvpdksdPair
-        if (pressure != null && pair != null && layoutProblem == null && axisProblem == null) {
+        if (pressure != null && pair != null && layoutProblem == null && missingAxis == null && axisProblem == null) {
             val (definition, kfvpdksdMap) = pair
             val maxVal = pressure.maxOrNull() ?: 0.0
             val rescaledPressureRatio = RescaleAxis.rescaleAxis(kfvpdksdMap.xAxis, (1000 + maxVal) / 1000.0)
@@ -272,7 +280,7 @@ fun KfvpdksdScreen() {
             isLoading = isLoading,
             loadProgress = loadProgress,
             logFilePath = logFilePath,
-            problem = layoutProblem ?: logProblem ?: axisProblem,
+            problem = layoutProblem ?: missingAxis ?: logProblem ?: axisProblem,
             note = unsampledRows.takeIf { kfvpdksdResult != null && it.isNotEmpty() }?.let { rows ->
                 val rpm = inputKfvpdksd?.yAxis ?: return@let null
                 "rpm rows ${rows.joinToString { rpm[it].toInt().toString() }}: no WOT samples, left unchanged"
