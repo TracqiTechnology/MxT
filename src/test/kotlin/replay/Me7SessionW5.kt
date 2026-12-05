@@ -86,17 +86,29 @@ object Me7SessionW5 {
         else -> fail("$pair: no hand-derived KFZW titles for this definition")
     }
 
+    /** The newest 2019 XDF's raw table over the 16-bit KFZW load axis, count word included. */
+    const val HEX_VIEW = "Axis: Load (KFZW, 16bit) (HEX)"
+
     /**
-     * Why the 16-bit KFZW load axis cannot be written with this definition, or null when it can. The
-     * newest 2019 XDF also defines "Axis: Load (KFZW, 16bit) (HEX)", 13 x u16 from the count word at
-     * 0x10030: a table over the same breakpoints at another address and size, which the writer refuses to
-     * change ("only exact aliases"). The stretched axis changes bytes 0x10034..0x10049 (ZW_X16_STOCK
-     * against ZW_X16_WRITTEN).
+     * True when the definition also has [HEX_VIEW]: by the XDF's own text 13 x u16, LSB first, from the
+     * count word at 0x10030, so exactly the stored bytes of the 16-bit load axis at 0x10032.
+     *
+     * Changed by the fix "Allow writing an axis whose raw hex view covers the same bytes": before it the
+     * writer refused to change the axis here ("changed x-axis bytes 0x10034..0x10049 overlap
+     * 'Axis: Load (KFZW, 16bit) (HEX)' z-data storage at 0x10030..0x1004a with a different address or
+     * size; partial overlaps cannot be written safely"), and this session pinned that refusal (#153).
+     * The write now goes through.
      */
-    fun hexViewRefusal(pair: BinPair): String? =
-        if (pair.xdfPath.substringAfterLast('/') != "8D0907551M-20190711-kfldhbn16.xdf") null
-        else "changed x-axis bytes 0x10034..0x10049 overlap 'Axis: Load (KFZW, 16bit) (HEX)' z-data storage " +
-            "at 0x10030..0x1004a with a different address or size; partial overlaps cannot be written safely"
+    fun hasHexView(pair: BinPair): Boolean = pair.xdfPath.substringAfterLast('/') == "8D0907551M-20190711-kfldhbn16.xdf"
+
+    /**
+     * [HEX_VIEW]'s raw words after the KFZW write: the little-endian words of [ZW_X16_WRITTEN] read by
+     * hand, the count 12 first. The top one, 9650 * 0.023438 = 226.18 %, is the stretched rl(2500).
+     */
+    val HEX_VIEW_WRITTEN = listOf(12, 416, 835, 1293, 1904, 2476, 3087, 3697, 4880, 6063, 7284, 8469, 9650)
+
+    /** The bytes under [HEX_VIEW] (xxd -s 0x10030 -l 26 of the written BIN) are the count and the new axis. */
+    fun assertHexViewBytes(what: String, image: ByteArray) = assertBytes(what, image, ZW_X16.at - 2, ZW_X16_WRITTEN)
 
     /** True when the BIN carries the tuner's 16-bit KFZW load axis patch. */
     fun has16BitLoad(pair: BinPair): Boolean = pair.label.contains("16-bit KFZW")

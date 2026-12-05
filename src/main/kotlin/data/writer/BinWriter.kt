@@ -153,7 +153,35 @@ object BinWriter {
             .distinctBy { it.tableName to it.zAxis.address }
     }
 
-    private data class Storage(val owner: String, val label: String, val address: Int, val byteSize: Int)
+    /** [zData] is the z definition when this storage is a table's own z-data, else null. */
+    private data class Storage(
+        val owner: String,
+        val label: String,
+        val address: Int,
+        val byteSize: Int,
+        val zData: AxisDefinition? = null
+    )
+
+    /**
+     * True when [storage] is a table over exactly the bytes [axis] is stored
+     * in: one count word directly in front of the breakpoints, then the
+     * breakpoints, in the axis's element size and byte order (e.g. 551M
+     * "Axis: Load (KFZW, 16bit) (HEX)", 13 x u16 at 0x10030 over the 12-point
+     * axis at 0x10032). The first word of [original] must hold the breakpoint
+     * count: otherwise nothing says it is the axis's count word.
+     */
+    private fun isCountWordView(storage: Storage, axis: AxisDefinition, original: ByteArray): Boolean {
+        val view = storage.zData ?: return false
+        val element = axis.sizeBits / 8
+        val words = axis.indexCount + 1
+        if (view.sizeBits != axis.sizeBits || (element > 1 && view.lsbFirst != axis.lsbFirst)) return false
+        if (view.isFloat || axis.isFloat || view.minorStrideBits != 0 || axis.minorStrideBits != 0) return false
+        if (storage.address != axis.address - element || storage.byteSize != words * element) return false
+        if (maxOf(view.rowCount, 1) * maxOf(view.columnCount, 1) != words) return false
+        val bytes = (0 until element).map { original[storage.address + it].toInt() and 0xFF }
+        val mostSignificantFirst = if (axis.lsbFirst) bytes.asReversed() else bytes
+        return mostSignificantFirst.fold(0L) { word, byte -> (word shl 8) or byte.toLong() } == axis.indexCount.toLong()
+    }
 
     private fun axisBytes(axis: AxisDefinition): Int =
         axis.indexCount * ((axis.sizeBits + axis.minorStrideBits) / 8)
@@ -194,7 +222,7 @@ object BinWriter {
                 val rows = maxOf(z.rowCount, 1)
                 val cols = maxOf(z.columnCount, 1)
                 val rowBytes = if (z.majorStrideBits > 0) z.majorStrideBits / 8 else cols * (z.sizeBits / 8)
-                storages += Storage(def.tableName, "z-data", z.address, rows * rowBytes)
+                storages += Storage(def.tableName, "z-data", z.address, rows * rowBytes, zData = z)
             }
         }
         return storages
@@ -211,6 +239,11 @@ object BinWriter {
      * written axis is a partial overlap like any other. Exact shared axes
      * follow [validateSharedAxes]. Keyed on changed bytes:
      * z-only writes and identity axis writes are unaffected.
+     *
+     * Fix "Allow writing an axis whose raw hex view covers the same bytes"
+     * (Admiral rule): a table covering exactly an axis's stored bytes, its
+     * count word plus its breakpoints, is the same data, not a partial
+     * overlap (see [isCountWordView]).
      */
     private fun validatePartialOverlaps(
         writes: List<Pair<TableDefinition, Map3d>>,
@@ -246,6 +279,7 @@ object BinWriter {
                     if (lo >= hi) continue
                     val changedInOverlap = (lo until hi).filter { changed[it - start] }
                     if (changedInOverlap.isEmpty()) continue
+                    if (isCountWordView(storage, region.axis, original)) continue
                     // A batch that writes the other table too still cannot make
                     // a partial overlap consistent in general; refuse outright
                     // unless the overlapping bytes are also exactly what the

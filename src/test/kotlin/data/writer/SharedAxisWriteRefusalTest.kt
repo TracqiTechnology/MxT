@@ -552,9 +552,10 @@ class SharedAxisWriteRefusalTest {
         )
 
         // build resamples the 16-bit KFZW2 (it reads the written axis) instead of
-        // skipping the 8-bit one and leaving KFZW2 out of the batch. (Writing this
-        // batch is refused by #133's partial-overlap rule — 'Axis: Load (KFZW,
-        // 16bit) (HEX)' views 0x10030..0x1004A — which is not under test here.)
+        // skipping the 8-bit one and leaving KFZW2 out of the batch. (Writing it is
+        // not under test here. 'Axis: Load (KFZW, 16bit) (HEX)' views 0x10030..0x1004A;
+        // #133's partial-overlap rule refused the batch for that until the fix "Allow
+        // writing an axis whose raw hex view covers the same bytes".)
         val batch = SharedAxisBatch.build(primary, siblings)
         val kfzw2 = batch.filter { it.first.tableName == "KFZW2" }
         assertEquals(listOf(0x10032), kfzw2.map { it.first.xAxis?.address }, "KFZW2 in the built batch")
