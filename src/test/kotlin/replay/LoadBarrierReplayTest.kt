@@ -34,6 +34,8 @@ class LoadBarrierReplayTest : ReplayTestBase() {
         /** In both KPs, as MxT lists them. */
         val IN_S4 = listOf("KFZW 16", "KFZW2 16", "KFMIRL")
 
+        const val BIN_0002 = "example/me7/bin/8D0907551M-0002.bin"
+
         const val SHORT_TIMEOUT_MS = 10_000L
     }
 
@@ -90,7 +92,8 @@ class LoadBarrierReplayTest : ReplayTestBase() {
         val bin = ReplayFixtures.file(BIN_16BIT)
         assertKpTexts(ConfigurationW6.kpText(kp2019), ConfigurationW6.kpText(kpS4))
 
-        val dlbts = ConfigurationW6.openKp(kp2019, bin).use { it.shown("DLBTS").first }
+        // Over another BIN, so that this list cannot pass for the next pair's on a barrier without a source.
+        val dlbts = ConfigurationW6.openKp(kp2019, ReplayFixtures.file(BIN_0002)).use { it.shown("DLBTS").first }
 
         ConfigurationW6.openKp(kpS4, bin).use { s ->
             val impatient = ReplaySession(
