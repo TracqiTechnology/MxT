@@ -18,7 +18,7 @@ import kotlin.test.assertTrue
 import support.RequiresPrivateTestData
 
 /**
- * Regression tests for the z-only fuel-trim write path (Balazs follow-up #2).
+ * Regression tests for the z-only fuel-trim write path (the tuner's follow-up #2).
  *
  * Fuel-trim application only ever changes z, so the FuelTrim screen writes a map
  * with EMPTY x/y axes — BinWriter skips the axis writes entirely. This guarantees:
@@ -119,7 +119,7 @@ class FuelTrimZOnlyWriteTest {
 
     @Test
     fun `already-damaged axis bytes are left exactly as found (no re-write, no repair)`() {
-        // Simulate Balazs's bin: zero the first rk_w table's x-axis region on disk.
+        // Simulate the tuner's bin: zero the first rk_w table's x-axis region on disk.
         val table = rkwTables.first()
         val xAxis = table.tableDefinition.xAxis!!
         val xRegion = xAxis.address until xAxis.address + xAxis.indexCount * (xAxis.sizeBits / 8)

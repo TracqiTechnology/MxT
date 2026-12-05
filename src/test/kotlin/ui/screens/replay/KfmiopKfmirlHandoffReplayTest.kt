@@ -49,7 +49,7 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 
 /**
- * Bug #13 reproduction (Balazs, Apr/Jul/Dec: "KFLMIOP calculated doesn't
+ * Bug #13 reproduction (the tuner, Apr/Jul/Dec: "KFLMIOP calculated doesn't
  * transfer over to KFMIRL"): the calculated KFMIOP published by the KFMIOP
  * screen must still reach KFMIRL after MxT's own writes to the same BIN, and
  * must be dropped with a visible reason when the BIN changes outside MxT or a
@@ -288,7 +288,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
         // Visit 1: KFMIOP tab — type raised targets, write to the BIN. The
         // app's background re-parse is held back (parse lock) until the screen
         // is closed, pinning the user flow where navigation happens before the
-        // re-parse — the exact window Balazs's reports describe.
+        // re-parse — the exact window the tuner's reports describe.
         val parseLock = ReplayHarness.parseMutex()
             ?: fail("BinParser parse lock not reachable")
         runBlocking { parseLock.lock() }
@@ -357,7 +357,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
         // write KFMIOP through the screen's Write → Yes. The parse lock is
         // held through the visit so the app's re-parse cannot re-publish the
         // workspace before the screen is closed (navigation-before-re-parse,
-        // the user flow Balazs reported).
+        // the user flow the tuner reported).
         val parseLock = ReplayHarness.parseMutex()
             ?: fail("BinParser parse lock not reachable")
         runBlocking { parseLock.lock() }

@@ -144,7 +144,7 @@ class AxisRescalerIntoKfzwSessionTest {
     }
 
     /**
-     * MED17-A (Balazs's range): load axis last breakpoint 259.99 -> 475, rpm axis ..., 6250, 7000, 9000 (stock ...6250, 6500, 7000);
+     * MED17-A (the tuner's range): load axis last breakpoint 259.99 -> 475, rpm axis ..., 6250, 7000, 9000 (stock ...6250, 6500, 7000);
      * clamp (default). #126: a breakpoint that exists in both axes copies the stock column/row, a cell beyond the
      * stock range holds the stock edge value.
      *   - rows 0..17 keep their stock values (y0..y17 are unchanged);

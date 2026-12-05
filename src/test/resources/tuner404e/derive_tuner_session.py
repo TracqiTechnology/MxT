@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline derivation of every literal BalazsSession404eTest asserts: Balazs's
+"""Offline derivation of every literal TunerSession404eTest asserts: the tuner's
 KFLMIOP -> KFLMIRL -> KFZW session on MED17 404x.
 
 Independent of MxT: reads the XDF text and the BIN bytes itself and applies the
@@ -42,7 +42,7 @@ Relations:
   KFZW (D2): load direction = linear from the last two stock columns, floored at
   -13.5 deg (the KFZW screen's rule); rpm direction = the edge row held.
 
-Usage: python3 derive_balazs_session.py [repo root] [--kotlin | --pairs]
+Usage: python3 derive_tuner_session.py [repo root] [--kotlin | --pairs]
 """
 import hashlib
 import math
@@ -359,7 +359,7 @@ def pairs():
 
 
 def kotlin():
-    """The literals BalazsSession404e.kt carries."""
+    """The literals TunerSession404e.kt carries."""
     def ints(values, per=14, indent="            "):
         return ",\n".join(indent + ", ".join(str(v) for v in values[i:i + per]) for i in range(0, len(values), per))
 

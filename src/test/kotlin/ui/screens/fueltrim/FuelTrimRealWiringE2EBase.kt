@@ -54,7 +54,7 @@ import kotlin.test.assertTrue
  * session by setting XdfFilePreferences/BinFilePreferences on private temp
  * copies, waiting until the app's own background parse shows what is on disk
  * (no setMapListForTesting / setTableDefinitionsForTesting). On top of it: the
- * bundled MED17 profile, real 404E XDF + BIN and Balazs's real DS1 logs.
+ * bundled MED17 profile, real 404E XDF + BIN and the tuner's real DS1 logs.
  * Logs enter through the production `preloadedLogFiles` parameter because the
  * AWT FileDialog cannot be driven headlessly.
  *
