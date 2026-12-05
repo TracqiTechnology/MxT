@@ -30,7 +30,7 @@ import support.RequiresPrivateTestData
  * test needs its spread or its off-idle cells.
  *
  * DERIVED: the modified-copy tests (rka_w column removed / set to 1.5) use
- * hand-picked synthetic rka values, not raw Balazs data; the real logs carry
+ * hand-picked synthetic rka values, not raw data from the tuner; the real logs carry
  * rka_w = 0 on every row.
  */
 @RequiresPrivateTestData

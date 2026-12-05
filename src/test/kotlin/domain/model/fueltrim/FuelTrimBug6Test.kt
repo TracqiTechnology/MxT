@@ -16,7 +16,7 @@ import kotlin.test.*
  * robust weight r = min(1, δ/|x − M|), mean = Σwrx/Σwr).
  *
  * DERIVED: all non-zero rka_w values in this file are hand-picked synthetic
- * values (the real logs carry rka_w = 0 everywhere), not raw Balazs data.
+ * values (the real logs carry rka_w = 0 everywhere), not raw data from the tuner.
  */
 class FuelTrimBug6Test {
 
