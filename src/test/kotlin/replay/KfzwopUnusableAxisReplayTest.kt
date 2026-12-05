@@ -20,6 +20,7 @@ import ui.screens.axisrescaler.InMemoryClipboard
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
 /**
@@ -74,7 +75,12 @@ class KfzwopUnusableAxisReplayTest : ReplayTestBase() {
             val dir = Files.createTempDirectory("mxt-kfzwop-axis").toFile().also { it.deleteOnExit() }
             val xdf = dir.resolve("unusable-axis.xdf").apply { writeText(XDF); deleteOnExit() }
             val bin = dir.resolve("unusable-axis.bin").apply { writeBytes(bin()); deleteOnExit() }
+            // Asserted here: the harness would skip, not fail, on a missing file outside strict mode
+            assertTrue(xdf.isFile, "the hand-written XDF was not created: $xdf")
+            assertTrue(bin.isFile, "the hand-written BIN was not created: $bin")
+            // The harness points the file preferences at its own temp copies of both
             ReplayHarness.open(xdf, bin).use { s ->
+                assertTrue(s.xdfLoaded, "the app never loaded the hand-written XDF")
                 KfzwopPreferences.setSelectedMap(s.shown("KFZWOP").first)
                 val navState = NavigationState().also { it.navigateToCalibration() }
                 runSkikoComposeUiTest(size = Size(1800f, 2000f), testTimeout = 10.minutes) {

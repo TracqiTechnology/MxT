@@ -58,7 +58,7 @@ private fun findMap(
 /** Why nothing can be calculated from [map], or null: logs are binned onto its rpm axis, its ratio axis is rescaled. */
 private fun missingAxisProblem(map: Map3d): String? =
     if (map.xAxis.isNotEmpty() && map.yAxis.isNotEmpty()) null
-    else "Nothing can be calculated: this KFVPDKSD map is read without its rpm or pressure ratio axis."
+    else "Nothing can be calculated: this KFVPDKSD map's rpm or pressure ratio axis has no values."
 
 @Composable
 fun KfvpdksdScreen() {
