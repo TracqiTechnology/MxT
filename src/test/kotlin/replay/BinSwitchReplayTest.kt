@@ -156,6 +156,53 @@ class BinSwitchReplayTest : ReplayTestBase() {
             assertContentEquals(untouched, files.second.readBytes(), "the file that could not be read")
         }
 
+    /**
+     * A re-read of the first file that is still in progress when another BIN is chosen (here: the re-read after a
+     * write, held at the parser) must not put the first file's maps back under the new file's name.
+     */
+    @Test
+    fun `a read of the previous BIN still in progress does not put its maps back under the file chosen since`() =
+        withFiles { files ->
+            app(FakeFileChooser(openAnswers = listOf(files.xdf, files.first))) {
+                openFirst(files)
+                openKfzw()
+                assertEquals("-10.5", tagText(CELL), "KFZW z[0][8] of ${files.first.name}")
+
+                val mutex = assertNotNull(ReplayHarness.parseMutex(), "BinParser's parse lock")
+                runBlocking { mutex.lock() }
+                var held = true
+                try {
+                    // A write to the first file: the app's re-read of it starts and is held at the parser.
+                    editCell(CELL, "-9.75")
+                    onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
+                    waitForIdle()
+                    onNodeWithTag("write-confirm-yes").performClick()
+                    waitForIdle()
+                    assertEquals("Written successfully", tagText("kfzw-write-status"), "write status")
+                    assertEquals(0xF3, files.first.readBytes()[OFFSET].toInt() and 0xFF, "byte at 0x11C7A")
+                    Thread.sleep(1_000)
+
+                    files.second.setReadable(false, false)
+                    Assumptions.assumeFalse(files.second.canRead(), "this user can read any file")
+                    // File > Open Bin (Main.kt), a menu outside MxTApp: the KFZW screen stays open.
+                    BinFilePreferences.setFile(files.second)
+                    waitFor(10_000) { onAllNodesWithTag(CELL).fetchSemanticsNodes().isEmpty() }
+                    assertNoPreviousMaps(files.second)
+
+                    // The held re-read of the first file ends. The parse lock is fair, so taking it twice more
+                    // returns only after every read that was waiting has run.
+                    mutex.unlock()
+                    held = false
+                    repeat(2) { runBlocking { mutex.lock() }; mutex.unlock() }
+                    waitFor(2_000) { onAllNodesWithTag(CELL).fetchSemanticsNodes().isNotEmpty() }
+                    assertNoPreviousMaps(files.second)
+                } finally {
+                    if (held) mutex.unlock()
+                    files.second.setReadable(true, false)
+                }
+            }
+        }
+
     /** MED9's switch-map KFZW screen keeps its own editable copy of each switch map. */
     @Test
     fun `File Open Bin on the open switch-map KFZW screen replaces the previous file's switch maps`() =
