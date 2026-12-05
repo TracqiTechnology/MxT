@@ -3,6 +3,7 @@ package replay
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
@@ -22,8 +24,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runSkikoComposeUiTest
+import androidx.compose.ui.text.TextLayoutResult
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
@@ -77,6 +81,8 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         const val ME7_KFZW_ROW = 5
         const val ITEM = "map-picker-item-"
         const val ROW_NAME = "config-map-row-name-"
+        const val KFZW_REASON = "config-map-row-reason-KFZW"
+        const val SWITCH_REASON = "config-map-switch-reason"
     }
 
     /** A definition file and a BIN, copied under their own names, and the session that watches them. */
@@ -88,8 +94,15 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
 
     // One plain test over the pairs in scope (not a factory): scripts/verify-test-catches-bug matches by method name.
     @Test
-    fun `open every pair from the Configuration screen, check map list and known values, write, reopen`() {
-        val pairs = ConfigurationW6.inScope
+    fun `open every pair from the Configuration screen, check map list and known values, write, reopen`() =
+        pairSessions(ConfigurationW6.inScope)
+
+    /** Neither is in the pull-request scope above. */
+    @Test
+    fun `404H and 404L - the bundled profile leaves KFZW Undefined with a reason, the tuner picks the GDI+-PFI MAIN map, writes and reopens`() =
+        pairSessions(listOf("404H stock", "404L stock").map { label -> BinSweepPairs.all.single { it.label == label } })
+
+    private fun pairSessions(pairs: List<BinPair>) {
         val failures = pairs.mapNotNull { pair ->
             val started = System.currentTimeMillis()
             val failure = runCatching { pairSession(pair) }.exceptionOrNull()
@@ -126,8 +139,14 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
                 assertEquals(2, chooser.openTitles.size)
                 assertKfzwRow(plan.row, plan.unit)
                 assertConfiguredCount()
+                assertUnresolvedReasons(plan.reason, plan.missingSwitchMaps)
                 assertMapList(pair, plan)
-                plan.pick?.let { pickKfzw(it, unitOf(plan)) }
+                plan.pick?.let {
+                    pickKfzw(it, unitOf(plan))
+                    // The switch maps are still not set.
+                    assertUnresolvedReasons(null, plan.missingSwitchMaps)
+                    assertConfiguredCount()
+                }
                 configured = textsByTag(ROW_NAME)
                 assertReadings(pair, plan, opened, kfzw)
                 write?.let { writeCell(plan, opened, it, it.newShown, it.newStored, stock) }
@@ -358,6 +377,38 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
             "Map Definitions (${rows.count { it != "Undefined" }} of ${rows.size} configured)",
             tagText("config-map-count")
         )
+    }
+
+    /**
+     * Under the KFZW row, why the profile left it Undefined ([reason]), and under the rows the profile's switch
+     * maps the definition file does not have; neither line where there is nothing to say. Both wrap, not clip.
+     */
+    private fun ComposeUiTest.assertUnresolvedReasons(reason: String?, missingSwitchMaps: List<String>) {
+        if (reason == null) {
+            onNodeWithTag(KFZW_REASON).assertDoesNotExist()
+        } else {
+            onNodeWithTag(KFZW_REASON).performScrollTo().assertIsDisplayed()
+            assertEquals(reason, tagText(KFZW_REASON), "why the KFZW row is Undefined")
+            assertNotClipped(KFZW_REASON)
+        }
+        if (missingSwitchMaps.isEmpty()) {
+            onNodeWithTag(SWITCH_REASON).assertDoesNotExist()
+        } else {
+            onNodeWithTag(SWITCH_REASON).performScrollTo().assertIsDisplayed()
+            val said = tagText(SWITCH_REASON)
+            assertTrue(said.startsWith("This definition file has no table for these KFZW switch maps"), said)
+            assertEquals(
+                missingSwitchMaps, Regex("\"([^\"]*)\"").findAll(said).map { it.groupValues[1] }.toList(),
+                "the switch-map tables named"
+            )
+            assertNotClipped(SWITCH_REASON)
+        }
+    }
+
+    private fun ComposeUiTest.assertNotClipped(tag: String) {
+        val layouts = mutableListOf<TextLayoutResult>()
+        onNodeWithTag(tag).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertTrue(!layouts.single().hasVisualOverflow, "the text of $tag is clipped")
     }
 
     private fun ComposeUiTest.openPicker(row: String) {

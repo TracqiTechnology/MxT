@@ -112,15 +112,22 @@ object BalazsSession404e {
         val iop: Grid,
         /** KFLMIRL "Tgt filling". */
         val irl: Grid,
-        /** The KFZW the RS3 profile selects, [zwTitle]. */
+        /** The session's KFZW, [zwTitle]: the RS3 profile's, except where [profileLeavesKfzw]. */
         val zw: Grid,
         val zwTitle: String,
         /** SHA-256 of the KFZW write dialog's sorted entries, joined by newlines. */
         val sharersSha: String
-    )
+    ) {
+        /** True where the profile leaves KFZW Undefined and the session selects [zwTitle] itself. */
+        val profileLeavesKfzw: Boolean get() = zwTitle == STD_VALVE_LIFT
+    }
 
     private const val MAIN_GASOLINE_0 = "Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 0"
-    /** 404H and 404L have no "(MAIN) Gasoline 0" table; this one is IgCtl_agGDIout_GM[0]. */
+    /**
+     * 404H and 404L have no "(MAIN) Gasoline 0" table, so the profile leaves their KFZW Undefined and the session
+     * selects this one, IgCtl_agGDIout_GM[0], which the 404H and 404L layouts below are derived for, in the
+     * Configuration picker. Changed by the fix for the name-prefix match: the profile used to fall back to it.
+     */
     private const val STD_VALVE_LIFT = "Ignition GDI ex cam control/std valve lift"
 
     // 404A, 404E, 404G: KFLMIOP z/x/y 0x9CFCFA/0x9CFCDE/0x9CFCBE, KFLMIRL 0x9CFEFA/0x9CFEDE/0x9CFEBE,

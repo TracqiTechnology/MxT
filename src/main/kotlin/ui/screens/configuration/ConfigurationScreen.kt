@@ -47,6 +47,7 @@ import data.preferences.kfprg.KfprgPreferences
 import data.preferences.kfvpdksd.KfvpdksdPreferences
 import data.preferences.kfwdkmsn.KfwdkmsnPreferences
 import data.preferences.kfzw.KfzwPreferences
+import data.preferences.kfzw.KfzwSwitchMapPreferences
 import data.preferences.kfzwop.KfzwopPreferences
 import data.preferences.kp.KpFileChooserPreferences
 import data.preferences.kp.KpFilePreferences
@@ -58,6 +59,7 @@ import data.preferences.mlhfm.MlhfmPreferences
 import data.preferences.rkw.RkwPreferences
 import data.preferences.tvub.TvubPfiPreferences
 import data.preferences.wdkugdn.WdkugdnPreferences
+import data.profile.MapDefinitionRef
 import data.profile.ProfileManager
 import domain.model.fueltrim.FuelTrimAnalyzer
 import kotlinx.coroutines.flow.onSubscription
@@ -638,10 +640,24 @@ private fun MapDefinitionsSection(navState: NavigationState, modifier: Modifier 
     val platform = navState.ecuPlatform
     val mapDefinitions = remember(platform) { mapDefinitionsForPlatform(platform) }
 
+    // What the last applied profile named and the loaded definitions do not have. A reference
+    // is only reported while that is still so for the definitions loaded now.
+    val unresolved by ProfileManager.unresolvedRefs.collectAsState()
+    fun isMissing(ref: MapDefinitionRef) =
+        tableDefinitions.isNotEmpty() && ProfileManager.resolveMapRef(ref, tableDefinitions) == null
+    val missingMaps = remember(unresolved, tableDefinitions) { unresolved.maps.filterValues(::isMissing) }
+    val missingSwitchMaps = remember(unresolved, tableDefinitions) {
+        unresolved.kfzwSwitch.filter(::isMissing).map { it.tableName }
+    }
+
     var pickerDialogEntry by remember { mutableStateOf<MapDefinitionEntry?>(null) }
 
     // Force recomposition when maps change by collecting mapChanged for each preference
     var version by remember { mutableStateOf(0) }
+
+    LaunchedEffect(Unit) {
+        KfzwSwitchMapPreferences.switchMapsChanged.onSubscription { version++ }.collect { version++ }
+    }
 
     for (entry in mapDefinitions) {
         LaunchedEffect(entry.preference) {
@@ -688,8 +704,25 @@ private fun MapDefinitionsSection(navState: NavigationState, modifier: Modifier 
                         isConfigured = isConfigured,
                         selectedName = selectedName,
                         selectedUnit = selectedUnit,
+                        reason = missingMaps[entry.preference]?.takeUnless { isConfigured }?.let { ref ->
+                            "The profile names \"${ref.tableName}\". This definition file has no such table: " +
+                                "select the ${entry.title} map yourself."
+                        },
                         onSelect = { pickerDialogEntry = entry }
                     )
+                    // The switch maps have no row of their own: they are reported under KFZW's.
+                    if (entry.preference == KfzwPreferences && missingSwitchMaps.isNotEmpty()) {
+                        val heldSwitchMaps = remember(version, tableDefinitions, mapList) {
+                            KfzwSwitchMapPreferences.getAllSelectedMaps().mapNotNull { it.second?.first?.tableName }
+                        }
+                        if (missingSwitchMaps.none { it in heldSwitchMaps }) {
+                            ReasonText(
+                                text = "This definition file has no table for these KFZW switch maps the profile names: " +
+                                    missingSwitchMaps.joinToString { "\"$it\"" } + ". They are not set.",
+                                modifier = Modifier.testTag("config-map-switch-reason")
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -718,6 +751,8 @@ private fun MapDefinitionRow(
     isConfigured: Boolean,
     selectedName: String,
     selectedUnit: String,
+    /** Why the applied profile left this slot empty, if it did. */
+    reason: String?,
     onSelect: () -> Unit
 ) {
     Row(
@@ -760,6 +795,19 @@ private fun MapDefinitionRow(
             Text("Select Definition")
         }
     }
+    if (reason != null) {
+        ReasonText(reason, Modifier.testTag("config-map-row-reason-$title"))
+    }
+}
+
+@Composable
+private fun ReasonText(text: String, modifier: Modifier) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
+        modifier = modifier.fillMaxWidth().padding(start = 24.dp, bottom = 4.dp)
+    )
 }
 
 @Composable
