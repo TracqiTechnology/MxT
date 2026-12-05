@@ -50,6 +50,10 @@ internal object ConfigurationW6 {
         val unit: String,
         /** The table the user then picks for KFZW themselves, when the profile's choice is not it. */
         val pick: String? = null,
+        /** What Configuration says under the Undefined KFZW row; null where the profile's KFZW resolves. */
+        val reason: String? = null,
+        /** The profile's KFZW switch-map tables that Configuration says the definition file does not have. */
+        val missingSwitchMaps: List<String> = emptyList(),
         val kfzw: Kfzw? = null,
         /** Why the KFZW screen must refuse to write, as it says it. */
         val refusal: String? = null,
@@ -97,10 +101,20 @@ internal object ConfigurationW6 {
     private const val GDI = "Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 0"
     private const val GDI_PFI = "Ignition GDI+-PFI ex cam control/std valve lift (MAIN) Gasoline 0"
 
-    /** Open issue: on 404H and 404L, which have no "GDI (MAIN)" table, the profile's KFZW reference falls back by
-     *  name prefix to this other table (XDF IgCtl_agGDIout_GM[0], not a MAIN map). */
-    private val KFZW_ROW_404H_404L = "Ignition GDI ex cam control/std valve lift" to MED17_UNIT
+    /** 404H and 404L have no "GDI (MAIN)" table, so the profile's KFZW stays Undefined and the user picks it.
+     *  Changed by the fix for the name-prefix match: this row used to pin the profile falling back to
+     *  "Ignition GDI ex cam control/std valve lift" (XDF IgCtl_agGDIout_GM[0], not a MAIN map). */
+    private val KFZW_ROW_404H_404L = "Undefined" to "-"
     private const val MED17_UNIT = "Grad KW"
+
+    /** What Configuration says where the definition file lacks [table], the profile's KFZW. */
+    private fun noKfzwTable(table: String) =
+        "The profile names \"$table\". This definition file has no such table: select the KFZW map yourself."
+
+    /** KFZW_SWITCH of the bundled MED17 profile (its JSON); neither the 404H nor the 404L XDF has any of them. */
+    private val MED17_SWITCH_MAPS =
+        listOf("Gasoline 0", "Ethanol 0", "Gasoline 1", "Ethanol 1", "Gasoline 2", "Ethanol 2")
+            .map { "Ignition GDI ex cam control/std valve lift (MAIN) $it" }
 
     private fun med17(z00: String, cell: Cell) = Kfzw("10.01", null, "600", z00, cell)
 
@@ -122,12 +136,14 @@ internal object ConfigurationW6 {
             // row 0 `22 20 1b 19 15 12 05 fe ..`: 34 x 0.75 = 25.5, [0][7] = -2 x 0.75 = -1.5.
             "404H" -> Plan(
                 EcuPlatform.MED17, KFZW_ROW_404H_404L.first, KFZW_ROW_404H_404L.second, pick = GDI_PFI,
+                reason = noKfzwTable(GDI), missingSwitchMaps = MED17_SWITCH_MAPS,
                 kfzw = med17("25.5", Cell(0, 7, 0x6F83F, 0xFE, "-1.5", 0xFF, "-0.75"))
             )
             // 404L, z 0x70910. Stock row 0 `22 20 1b 19 15 12 08 02 ff ..`: [0][8] = -0.75.
             // OTS row 0 `22 20 1b 19 15 12 05 fe fb ..`: [0][7] = -1.5.
             "404L" -> Plan(
                 EcuPlatform.MED17, KFZW_ROW_404H_404L.first, KFZW_ROW_404H_404L.second, pick = GDI_PFI,
+                reason = noKfzwTable(GDI), missingSwitchMaps = MED17_SWITCH_MAPS,
                 kfzw = med17(
                     "25.5",
                     if (stock) Cell(0, 8, 0x70918, 0xFF, "-0.75", 0xFE, "-1.5")
@@ -166,14 +182,16 @@ internal object ConfigurationW6 {
     /** 06A906018CG.xdf MLHFM: u16 LE at 0x7554, 0.125 x X - 200. Rows 0, 50, 100, 255: `40 06` = 1600 -> 0,
      *  `cb 06` = 1739 -> 17.375, `b2 08` = 2226 -> 78.25, `4b 1b` = 6987 -> 673.375 kg/h. */
     val MOTRONIC_MLHFM = listOf(0 to 0.0, 50 to 17.375, 100 to 78.25, 255 to 673.375)
-    private val MOTRONIC = Plan(EcuPlatform.MOTRONIC, "Undefined", "-", refusal = NO_KFZW)
+    private val MOTRONIC =
+        Plan(EcuPlatform.MOTRONIC, "Undefined", "-", reason = noKfzwTable("KFZW"), refusal = NO_KFZW)
 
     // ── which plan a pair gets ────────────────────────────────────────────
 
     private fun me7Plan(pair: BinPair): Plan {
         if (pair.xdfPath.contains("nyet")) {
             return Plan(
-                EcuPlatform.ME7, "Undefined", "-", refusal = NO_KFZW, nyet = true, kfmirlAxes = !pair.isKp
+                EcuPlatform.ME7, "Undefined", "-", reason = noKfzwTable("KFZW"), refusal = NO_KFZW, nyet = true,
+                kfmirlAxes = !pair.isKp
             )
         }
         val patched = pair.binPath.contains("16Bit")
