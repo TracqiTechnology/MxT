@@ -164,9 +164,11 @@ private fun KfzwMultiSwitchScreen(
                 updated[idx] = Map3d(pair.second)
             }
         }
-        // Remove stale entries
-        val validIndices = switchMaps.map { it.first }.toSet()
-        updated.keys.removeAll { it !in validIndices }
+        // Remove stale entries: a slot that is gone, or whose map is no longer shown. Without the
+        // latter, another BIN opened under this screen kept showing (and would write) the
+        // previous file's values.
+        val shownIndices = switchMaps.filter { it.second != null }.map { it.first }.toSet()
+        updated.keys.retainAll(shownIndices)
         editedInputMaps = updated
     }
 
