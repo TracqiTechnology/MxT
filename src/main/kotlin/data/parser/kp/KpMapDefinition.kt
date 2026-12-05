@@ -63,7 +63,12 @@ data class KpMapDefinition(
     /** Y-axis physical units */
     val yUnits: String = "",
     /** Exact encoding metadata from a recognized layout; absent for the legacy heuristic reader. */
-    val tableDefinition: data.parser.xdf.TableDefinition? = null
+    val tableDefinition: data.parser.xdf.TableDefinition? = null,
+    /**
+     * True when the KP's own name for the map carries an "(AR …)" note. MxT does not read every such map's
+     * layout reliably (#138). [arAddress] cannot say this: a plain-named map's hint is given an address too.
+     */
+    val addressNote: Boolean = false
 ) {
     /** True when we have a usable binary address */
     val hasAddress: Boolean get() = arAddress >= 0 || zAddress >= 0

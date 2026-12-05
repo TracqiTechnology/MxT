@@ -37,6 +37,7 @@ import ui.components.SharedAxisConfirmationText
 import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
 import ui.components.confirmResamplesListedMaps
+import ui.components.refuseUnreliableKpResample
 import ui.components.sharedAxisSiblingPairs
 import ui.theme.Primary
 import java.io.File
@@ -196,7 +197,10 @@ fun KfvpdksdScreen() {
         // The batch Yes submits; the dialog's wording is derived from it.
         val confirmBatch: (() -> List<Pair<TableDefinition, Map3d>>)? =
             if (outputMap != null && tableDef != null) {
-                { SharedAxisBatch.build(tableDef to outputMap, sharedAxisSiblingPairs(sharedAxisImpacts)) }
+                {
+                    val batch = SharedAxisBatch.build(tableDef to outputMap, sharedAxisSiblingPairs(sharedAxisImpacts))
+                    refuseUnreliableKpResample(batch, listOf(tableDef))
+                }
             } else null
         val listedMapsResampled = remember(sharedAxisImpacts, outputMap, tableDef) {
             confirmResamplesListedMaps(sharedAxisImpacts, confirmBatch)

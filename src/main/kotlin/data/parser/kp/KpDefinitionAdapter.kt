@@ -25,7 +25,9 @@ object KpDefinitionAdapter {
      * Convert a single [KpMapDefinition] to a [TableDefinition].
      */
     fun toTableDefinition(kp: KpMapDefinition): TableDefinition {
-        kp.tableDefinition?.let { return it.copy(tableName = kp.name, tableDescription = kp.description) }
+        kp.tableDefinition?.let {
+            return it.copy(tableName = kp.name, tableDescription = kp.description, kpAddressNote = kp.addressNote)
+        }
         val zAxis = buildZAxis(kp)
         val xAxis = if (kp.hasXAxis) buildXAxis(kp) else null
         val yAxis = if (kp.hasYAxis) buildYAxis(kp) else null
@@ -35,7 +37,8 @@ object KpDefinitionAdapter {
             tableDescription = kp.description,
             xAxis = xAxis,
             yAxis = yAxis,
-            zAxis = zAxis
+            zAxis = zAxis,
+            kpAddressNote = kp.addressNote
         )
     }
 

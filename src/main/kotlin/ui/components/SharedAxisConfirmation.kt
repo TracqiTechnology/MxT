@@ -108,6 +108,31 @@ internal fun batchWithSharedAxisSiblings(
 }
 
 /**
+ * [batch] as it is, unless it resamples a KP map that the KP names with an "(AR …)" note: MxT does not read every
+ * such map's layout reliably (#138), so its resampled cells could be wrong and nothing may be written. [written]
+ * are the maps the screen itself writes; every other entry of a built batch is a sharer it resamples. XDF, CSV and
+ * A2L definitions never carry the note.
+ *
+ * Call it on the batch handed to [data.writer.BinWriter], not while listing the sharers: the dialog names them all.
+ */
+internal fun refuseUnreliableKpResample(
+    batch: List<Pair<TableDefinition, Map3d>>,
+    written: List<TableDefinition>
+): List<Pair<TableDefinition, Map3d>> {
+    val own = written.mapTo(HashSet()) { it.tableName to it.zAxis.address }
+    val unreliable = batch.map { it.first }
+        .filter { it.kpAddressNote && (it.tableName to it.zAxis.address) !in own }
+    require(unreliable.isEmpty()) {
+        "Refusing to write ${quotedNames(written)}: it would resample ${quotedNames(unreliable)} onto the new " +
+            "breakpoints. MxT can't yet read this KP map's layout reliably; waits on #138"
+    }
+    return batch
+}
+
+private fun quotedNames(definitions: List<TableDefinition>): String =
+    definitions.map { it.tableName }.distinct().joinToString { "'$it'" }
+
+/**
  * True when the batch Confirm submits ([confirmBatch], the same call the Yes
  * button makes) holds every listed map. Every sibling SharedAxisBatch.build
  * returns is resampled onto the new breakpoints, so this is exactly when the

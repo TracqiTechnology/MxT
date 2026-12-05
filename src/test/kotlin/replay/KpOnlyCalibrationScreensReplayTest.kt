@@ -20,6 +20,8 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.diagnostics.DiagnosticCollector
 import data.model.EcuPlatform
+import data.parser.bin.BinParser
+import data.parser.kp.KpHintParser
 import data.parser.xdf.XdfParser
 import data.preferences.MapPreference
 import data.preferences.bin.BinFilePreferences
@@ -30,6 +32,7 @@ import data.preferences.kfzw.KfzwPreferences
 import data.preferences.kfzwop.KfzwopPreferences
 import data.preferences.kp.KpFilePreferences
 import data.preferences.platform.EcuPlatformPreference
+import data.preferences.xdf.XdfFilePreferences
 import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.axisTexts
 import replay.AxisRescalerKfzwSession.openRail
@@ -90,6 +93,44 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
          * "KFZWMS (AR 12147)" (listed without the address note), "KFZW 16", "KFZW2", "KFZW2 16".
          */
         val KFZW_RPM_SHARERS = listOf("KFZW 16", "KFZW2", "KFZW2 16", "KFZWMS")
+
+        /** The other maps on KFZW's load axis 0x100ff: CSV rows "KFZW2" and "KFZWMS (AR 12147)". */
+        val KFZW_LOAD_SHARERS = listOf("KFZW2", "KFZWMS")
+
+        /** KFZWMS: 16 x 12 signed bytes x 0.75 (DAMOS C22mb31g; this KP's CSV minimum -95.25 is byte 0x81). */
+        val KFZWMS_BYTES = 0x11BB0 until 0x11C70
+
+        /** KFZWMS z[7][2] = 0x81 and z[7][3] = 0x01, on load breakpoints 27 and 39. */
+        const val KFZWMS_CELL = 0x11C06
+
+        const val REFUSAL = "MxT can't yet read this KP map's layout reliably; waits on #138"
+
+        /**
+         * The writer's own refusal with the KP loaded. On this BIN the app reads "KFZW 16" and "KFZW2 16" on the
+         * load axis the ECU stores, 0x100ff (DamosW2Known, KFZW 16 AxisType x), not the 0x10032 the KP names, so the
+         * writer wants them in the batch; the screen does not list them on that axis.
+         */
+        const val KFZW_16_REFUSAL = "Refusing to write 'KFZW': its x-axis at 0x100ff is shared by 4 other map(s); " +
+            "the batch is missing: 'KFZW 16', 'KFZW2 16'"
+
+        /**
+         * KFZW's third load breakpoint moved from 27 (0x100ff + 2 = 24 = 36 x 0.75) to 33 (44 = 2c), half way to the
+         * fourth, 39 (34 = 52). Every other breakpoint stays, so on each map on this axis only column 2 changes, to
+         * the mean of the stock counts of columns 2 and 3, taken from `xxd` as signed bytes. A mean between two
+         * counts is stored truncated toward zero, as the writer stores any value between two steps.
+         *
+         * KFZWMS (0x11bb0): column 2 is 81 = -127 in every row; column 3 is f8 f5 f5 f7 f7 f7 f7 01 08 08 07 ff 04 07
+         * 0e 16, so row 7 is (-127 + 1) / 2 = -63 = c1. Reading the bytes as unsigned would give (129 + 1) / 2 = 65 = 41.
+         * KFZW (0x11c72): columns 2 | 3 are 1a 1f 24 26 26 26 26 2d 31 31 2e 2d 33 34 34 35 | 14 18 1d 20 22 22 24
+         * 28 2c 2e 2a 2b 2e 2e 31 31. KFZW2 (0x11d32): 28 2a 2d 31 32 33 34 34 35 36 36 36 37 37 37 37 | 1d 23 25 27
+         * 28 28 29 2a 2c 31 31 2f 2f 31 32 33.
+         */
+        const val LOAD_2 = KFZW_X + 2
+        val COLUMN_2_AFTER = mapOf(
+            0x11BB0 to "bd bb bb bc bc bc bc c1 c5 c5 c4 c0 c3 c4 c8 cc",
+            KFZW_Z to "17 1b 20 23 24 24 25 2a 2e 2f 2c 2c 30 31 32 33",
+            0x11D32 to "22 26 29 2c 2d 2d 2e 2f 30 33 33 32 33 34 34 35"
+        )
     }
 
     // ── KFZW: select and write ────────────────────────────────────────────
@@ -152,6 +193,196 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             waitForIdle()
         }
         assertImage(stock, s.bytes())
+    }
+
+    // ── KFZW: a new load breakpoint ───────────────────────────────────────
+
+    /**
+     * MxT reads the KP's "KFZWMS (AR 12147)" as unsigned bytes where the DAMOS has it signed (DamosW2Known, pending
+     * #138), so resampling it onto a new load breakpoint would store wrong cells. The confirmation still names it;
+     * confirming is refused for that reason and nothing is written.
+     *
+     * Without this refusal the writer also refuses, but only because of [KFZW_16_REFUSAL]. Once the writer accepts
+     * "KFZW 16" as the same data as KFZW, this refusal is what keeps KFZWMS from being written. Expected to change
+     * when #138 lands.
+     */
+    @Test
+    fun `KP only - a new KFZW load breakpoint that would resample KFZWMS is refused and nothing is written`() =
+        kpOnly { s ->
+            val stock = s.bytes()
+            assertLoadBreakpointPremise(stock)
+            app {
+                openKfzwAndSelect()
+                assertKfzwShown("-10.5")
+                writeNewLoadBreakpoint()
+
+                val status = tagText("kfzw-write-status")
+                assertTrue(
+                    status.contains("'KFZWMS'") && status.contains(REFUSAL),
+                    "the write must be refused naming KFZWMS; status '$status'"
+                )
+                assertImage(stock, s.bytes())
+                assertStockLoadAxisHeld(s)
+            }
+            reopened(s) { fresh ->
+                app {
+                    openRail("Calibration")
+                    openTab("KFZW")
+                    assertKfzwShown("-10.5")
+                    assertEquals("27", tagText("kfzw-input-x-2"), "the third load breakpoint after reopening")
+                }
+                assertImage(stock, fresh.bytes())
+            }
+        }
+
+    /**
+     * With the XDF loaded as well, every map the screen lists on 0x100ff comes from the XDF, which has KFZWMS signed
+     * (`mmedtypeflags` 0x01), so the KP rule does not apply. The writer refuses over the KP's "KFZW 16" and "KFZW2 16",
+     * as it did before the screens read the KP. Expected to change when the writer accepts those as the same data as
+     * KFZW and KFZW2: the write then goes through and resamples the XDF's signed KFZWMS, as
+     * `XDF only - a new KFZW load breakpoint is written and KFZWMS is resampled as signed` has it.
+     */
+    @Test
+    fun `XDF with the KP - a new KFZW load breakpoint is refused over KFZW 16 and nothing is written`() =
+        xdfSession(withKp = true) { s, xdf ->
+            val stock = s.bytes()
+            assertLoadBreakpointPremise(stock)
+            app {
+                openRail("Calibration")
+                openTab("KFZW")
+                assertKfzwShown("-10.5")
+                writeNewLoadBreakpoint()
+
+                assertEquals("Write failed: $KFZW_16_REFUSAL", tagText("kfzw-write-status"), "write status")
+                assertImage(stock, s.bytes())
+                assertStockLoadAxisHeld(s)
+            }
+            reopenedWithTheXdf(s, xdf, withKp = true) { fresh ->
+                app {
+                    openRail("Calibration")
+                    openTab("KFZW")
+                    assertKfzwShown("-10.5")
+                    assertEquals("27", tagText("kfzw-input-x-2"), "the third load breakpoint after reopening")
+                }
+                assertImage(stock, fresh.bytes())
+            }
+        }
+
+    @Test
+    fun `XDF only - a new KFZW load breakpoint is written and KFZWMS is resampled as signed`() =
+        xdfSession(withKp = false) { s, xdf ->
+            val stock = s.bytes()
+            assertLoadBreakpointPremise(stock)
+            val want = stock.copyOf().also { image ->
+                image[LOAD_2] = 0x2C
+                for ((z, column) in COLUMN_2_AFTER) {
+                    column.split(" ").forEachIndexed { row, byte -> image[z + row * 12 + 2] = byte.toInt(16).toByte() }
+                }
+            }
+            app {
+                openRail("Calibration")
+                openTab("KFZW")
+                assertKfzwShown("-10.5")
+                writeNewLoadBreakpoint()
+
+                assertEquals("Written successfully", tagText("kfzw-write-status"), "write status")
+                assertEquals(0xC1, s.bytes().u8(KFZWMS_CELL), "KFZWMS z[7][2], resampled from signed bytes")
+                assertImage(want, s.bytes())
+                s.awaitShownMatchesDisk(listOf(selected(KfzwPreferences)))
+                waitForIdle()
+                openTab("KFZW (Comparison)")
+                assertEquals("33", tagText("kfzw-original-x-2"), "the re-read third load breakpoint")
+            }
+            reopenedWithTheXdf(s, xdf, withKp = false) { fresh ->
+                app {
+                    openRail("Calibration")
+                    openTab("KFZW")
+                    openTab("KFZW (Input)")
+                    assertEquals("33", tagText("kfzw-input-x-2"), "the third load breakpoint after reopening")
+                }
+                assertImage(want, fresh.bytes())
+            }
+        }
+
+    /** After a refused write: what the app holds is the disk, with the stock load axis. */
+    private fun ComposeUiTest.assertStockLoadAxisHeld(s: ReplaySession) {
+        s.awaitShownMatchesDisk(listOf(selected(KfzwPreferences)))
+        waitForIdle()
+        openTab("KFZW (Comparison)")
+        assertEquals("27", tagText("kfzw-original-x-2"), "the third load breakpoint the app holds")
+        assertEquals("-10.5", tagText("kfzw-original-cell-0-8"), "the KFZW the app holds")
+    }
+
+    /** The 2019 XDF and the BIN, the MBox profile applied, and with [withKp] a copy of the KP beside them. */
+    private fun xdfSession(withKp: Boolean, block: (ReplaySession, File) -> Unit) = ConfigurationW6.withOwnPreferences {
+        val xdf = PrivateTestData.file(XDF)
+        AxisRescalerKfzwSession.open(AxisRescalerKfzwSession.ME7, xdf, PrivateTestData.file(BIN)).use { s ->
+            assertTrue(s.xdfLoaded, "the app never finished loading ${xdf.name}")
+            if (withKp) addKp(s) else awaitNoKp(s)
+            val kfzw = AxisRescalerKfzwSession.kfzwDefinition()
+            assertEquals(KFZW_Z to KFZW_X, kfzw.zAxis.address to kfzw.xAxis?.address, "the 8-bit KFZW is selected")
+            block(s, xdf)
+        }
+    }
+
+    private fun reopenedWithTheXdf(s: ReplaySession, xdf: File, withKp: Boolean, block: (ReplaySession) -> Unit) {
+        forgetBin(s)
+        XdfFilePreferences.clear()
+        KpFilePreferences.clear()
+        AxisRescalerKfzwSession.open(AxisRescalerKfzwSession.ME7, xdf, s.binFile, applyProfile = false).use { fresh ->
+            assertTrue(fresh.xdfLoaded, "the app never finished reloading ${xdf.name}")
+            if (withKp) addKp(fresh) else awaitNoKp(fresh)
+            block(fresh)
+        }
+    }
+
+    /** `xxd -s 0x100ff -l 12` = 0d 18 24 34 43 ...; `xxd -s 0x11c04 -l 4` = 81 81 81 01. */
+    private fun assertLoadBreakpointPremise(stock: ByteArray) {
+        assertEquals(0x24 to 0x34, stock.u8(LOAD_2) to stock.u8(LOAD_2 + 1), "load breakpoints 27 and 39")
+        assertEquals(0x81 to 0x01, stock.u8(KFZWMS_CELL) to stock.u8(KFZWMS_CELL + 1), "KFZWMS z[7][2] and z[7][3]")
+    }
+
+    /** Types 33 over the third load breakpoint, writes, and confirms the shared-axis warning. */
+    private fun ComposeUiTest.writeNewLoadBreakpoint() {
+        assertEquals("27.00", tagText("kfzw-input-x_cell_0_2"), "the stock third load breakpoint")
+        editCell("kfzw-input-x_cell_0_2", "33")
+        onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
+        waitForIdle()
+        assertEquals(
+            KFZW_LOAD_SHARERS, if (exists("shared-axis-affected-list")) listedMaps().sorted() else emptyList(),
+            "maps listed in the confirmation"
+        )
+        onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
+        waitForIdle()
+    }
+
+    /** Loads a private copy of the KP beside the open XDF and waits for a map only the KP adds. */
+    private fun addKp(s: ReplaySession) {
+        val kp = ReplayFixtures.file(KP)
+        KpFilePreferences.setFile(kp.copyTo(File(s.binFile.parentFile, kp.name), overwrite = true))
+        ConfigurationW6.awaitKpDefinitions(kp)
+        awaitMapList("the app never added the KP's maps") { names -> "KFZW 16" in names }
+        s.awaitShownMatchesDisk()
+    }
+
+    private fun awaitNoKp(s: ReplaySession) {
+        awaitMapList("a KP's maps are still shown") { names -> "KFZW 16" !in names }
+        s.awaitShownMatchesDisk()
+    }
+
+    /** Waits until the map list holds the KP's maps only, not also an XDF's left over from the session before. */
+    private fun awaitKpMapListOnly(s: ReplaySession) {
+        val kpNames = KpHintParser.definitions.value.mapTo(HashSet()) { it.name }
+        awaitMapList("the maps of an earlier session are still shown") { names -> kpNames.containsAll(names) }
+        s.awaitShownMatchesDisk()
+    }
+
+    private fun awaitMapList(what: String, predicate: (Set<String>) -> Boolean) {
+        val deadline = System.currentTimeMillis() + ReplayHarness.DEFAULT_TIMEOUT_MS
+        while (BinParser.mapList.value.mapTo(HashSet()) { it.first.tableName }.let { it.isEmpty() || !predicate(it) }) {
+            assertTrue(System.currentTimeMillis() < deadline, what)
+            Thread.sleep(50)
+        }
     }
 
     // ── the other screens: select ─────────────────────────────────────────
@@ -304,6 +535,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
         EcuPlatformPreference.platform = EcuPlatform.ME7
         ConfigurationW6.openKp(ReplayFixtures.file(KP), ReplayFixtures.file(BIN)).use { s ->
             assertTrue(XdfParser.tableDefinitions.value.isEmpty(), "no XDF is open")
+            awaitKpMapListOnly(s)
             assertNull(KfzwPreferences.getSelectedMap(), "no map is selected before the user picks one")
             block(s)
         }
@@ -314,6 +546,16 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
      * they are first given a blank file and no KP: what shows afterwards was read from disk again.
      */
     private fun reopened(s: ReplaySession, block: (ReplaySession) -> Unit) {
+        forgetBin(s)
+        KpFilePreferences.clear()
+        ConfigurationW6.openKp(ReplayFixtures.file(KP), s.binFile).use { fresh ->
+            awaitKpMapListOnly(fresh)
+            block(fresh)
+        }
+    }
+
+    /** Gives the app a blank file in place of the session's BIN, then none. */
+    private fun forgetBin(s: ReplaySession) {
         val blank = File(s.binFile.parentFile, "blank.bin")
         blank.writeBytes(ByteArray(s.bytes().size))
         val held = s.shown
@@ -324,8 +566,6 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             Thread.sleep(50)
         }
         BinFilePreferences.clear()
-        KpFilePreferences.clear()
-        ConfigurationW6.openKp(ReplayFixtures.file(KP), s.binFile).use(block)
     }
 
     private fun app(

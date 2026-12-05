@@ -39,6 +39,7 @@ import data.writer.SharedAxisBatch
 import ui.components.BinWriteStatus
 import ui.components.SharedAxisConfirmationText
 import ui.components.confirmResamplesListedMaps
+import ui.components.refuseUnreliableKpResample
 import ui.components.sharedAxisSiblingPairs
 import ui.components.BoundedWriteStatusLine
 import ui.components.binWriteStatusOf
@@ -301,7 +302,10 @@ fun KfmiopScreen() {
         // The batch Yes submits; the dialog's wording is derived from it.
         val confirmBatch: (() -> List<Pair<TableDefinition, Map3d>>)? =
             if (writeMap != null && tableDef != null) {
-                { SharedAxisBatch.build(tableDef to writeMap, sharedAxisSiblingPairs(sharedAxisImpacts)) }
+                {
+                    val batch = SharedAxisBatch.build(tableDef to writeMap, sharedAxisSiblingPairs(sharedAxisImpacts))
+                    refuseUnreliableKpResample(batch, listOf(tableDef))
+                }
             } else null
         val listedMapsResampled = remember(sharedAxisImpacts, writeMap, tableDef) {
             confirmResamplesListedMaps(sharedAxisImpacts, confirmBatch)

@@ -41,6 +41,7 @@ import ui.components.SharedAxisConfirmationText
 import ui.components.confirmResamplesListedMaps
 import ui.components.batchSharedAxisImpacts
 import ui.components.batchWithSharedAxisSiblings
+import ui.components.refuseUnreliableKpResample
 import ui.components.sharedAxisSiblingPairs
 import ui.components.TimingCharts
 import ui.components.WriteStatusLine
@@ -226,10 +227,13 @@ private fun KfzwMultiSwitchScreen(
         val sharedAxisImpacts = remember(switchWrites, tableDefinitions, mapList) {
             batchSharedAxisImpacts(tableDefinitions, switchWrites, mapList)
         }
+        // The batch Yes submits; the dialog's wording is derived from it.
+        val confirmBatch: () -> List<Pair<TableDefinition, Map3d>> = {
+            val batch = batchWithSharedAxisSiblings(switchWrites, sharedAxisImpacts, mapList)
+            refuseUnreliableKpResample(batch, switchWrites.map { it.first })
+        }
         val listedMapsResampled = remember(switchWrites, sharedAxisImpacts, mapList) {
-            confirmResamplesListedMaps(sharedAxisImpacts) {
-                batchWithSharedAxisSiblings(switchWrites, sharedAxisImpacts, mapList)
-            }
+            confirmResamplesListedMaps(sharedAxisImpacts, confirmBatch)
         }
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
@@ -247,10 +251,7 @@ private fun KfzwMultiSwitchScreen(
                     onClick = {
                         showWriteConfirmation = false
                         writeStatus = binWriteStatusOf {
-                            BinWriter.writeBatch(
-                                BinFilePreferences.file.value,
-                                batchWithSharedAxisSiblings(switchWrites, sharedAxisImpacts, mapList)
-                            )
+                            BinWriter.writeBatch(BinFilePreferences.file.value, confirmBatch())
                         }
                     }
                 ) { Text(if (sharedAxisImpacts.isEmpty()) "Yes" else "Write anyway") }
@@ -712,7 +713,10 @@ private fun KfzwSingleMapScreen(
         // The batch Yes submits; the dialog's wording is derived from it.
         val confirmBatch: (() -> List<Pair<TableDefinition, Map3d>>)? =
             if (outputKfzw != null && tableDef != null) {
-                { SharedAxisBatch.build(tableDef to outputKfzw, sharedAxisSiblingPairs(sharedAxisImpacts)) }
+                {
+                    val batch = SharedAxisBatch.build(tableDef to outputKfzw, sharedAxisSiblingPairs(sharedAxisImpacts))
+                    refuseUnreliableKpResample(batch, listOf(tableDef))
+                }
             } else null
         val listedMapsResampled = remember(sharedAxisImpacts, outputKfzw, tableDef) {
             confirmResamplesListedMaps(sharedAxisImpacts, confirmBatch)

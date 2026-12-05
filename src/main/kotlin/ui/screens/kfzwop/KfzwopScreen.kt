@@ -34,6 +34,7 @@ import ui.components.MapTable
 import data.writer.SharedAxisBatch
 import ui.components.SharedAxisConfirmationText
 import ui.components.confirmResamplesListedMaps
+import ui.components.refuseUnreliableKpResample
 import ui.components.sharedAxisSiblingPairs
 import ui.components.TimingCharts
 import ui.components.WriteStatusLine
@@ -208,7 +209,10 @@ fun KfzwopScreen() {
         // The batch Yes submits; the dialog's wording is derived from it.
         val confirmBatch: (() -> List<Pair<TableDefinition, Map3d>>)? =
             if (outputKfzwop != null && tableDef != null) {
-                { SharedAxisBatch.build(tableDef to outputKfzwop, sharedAxisSiblingPairs(sharedAxisImpacts)) }
+                {
+                    val batch = SharedAxisBatch.build(tableDef to outputKfzwop, sharedAxisSiblingPairs(sharedAxisImpacts))
+                    refuseUnreliableKpResample(batch, listOf(tableDef))
+                }
             } else null
         val batchResamples = remember(sharedAxisImpacts, outputKfzwop, tableDef) {
             confirmResamplesListedMaps(sharedAxisImpacts, confirmBatch)
