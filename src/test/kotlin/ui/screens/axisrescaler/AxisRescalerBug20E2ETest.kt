@@ -35,7 +35,7 @@ import support.RequiresPrivateTestData
  *  - MED17 404E "Ignition GDI ex cam control/std valve lift (MAIN)"
  *    (IgCtl_agGDIout_GM[0], rlzwgru_w(%) × nmot_w(1/min), 20×16, z = X*0.75
  *    signed 8-bit at 0x9D5D37 − base 9961472). Stock load axis ends at
- *    259.9921875 %, rpm at 7000 — exactly the map family from Balazs's
+ *    259.9921875 %, rpm at 7000 — exactly the map family from the tuner's
  *    screenshot (load extended to 475, rpm to 9000).
  *  - ME7 551M "KFZW" Ignition angle map (12 load % × 16 rpm, z = 0.75*X
  *    signed 8-bit at 0x11C72). Stock load ends 191.25 %, rpm 6520.
@@ -52,7 +52,7 @@ class AxisRescalerBug20E2ETest {
         private val ME7_BIN = File("example/me7/bin/8D0907551M-0002.bin")
 
         /**
-         * 404E MAIN ignition map (the KFZW-equivalent zwgru map Balazs
+         * 404E MAIN ignition map (the KFZW-equivalent zwgru map the tuner
          * rescales). The MED17 fixtures are private (#122): installed by
          * installPrivateTestData, skipped via [RequiresPrivateTestData] when
          * absent.
@@ -139,7 +139,7 @@ class AxisRescalerBug20E2ETest {
             .and(hasAnyDescendant(hasText("$label:")))
             .and(hasAnyDescendant(hasText(count.toString())))
 
-    // ── MED17 404E: Balazs's exact scenario (load → 475, rpm → 9000) ──
+    // ── MED17 404E: the tuner's exact scenario (load → 475, rpm → 9000) ──
 
     /**
      * Default mode: beyond-range cells hold the stock edge values (what the

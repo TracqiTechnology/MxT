@@ -3,7 +3,7 @@
 
 Reads only the raw CSV rows, the XDF text and the BIN bytes, and prints the literals of
 src/test/kotlin/replay/LdrpidW4Literals.kt. It neither imports nor ports MxT code. The 404E files and
-Balazs's logs are the private ones `./gradlew installPrivateTestData` puts in example/med17.
+The tuner's logs are the private ones `./gradlew installPrivateTestData` puts in example/med17.
 
     python3 src/test/resources/ldrpid/derive_ldrpid_w4.py [--kotlin]
 

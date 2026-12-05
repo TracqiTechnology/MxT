@@ -235,7 +235,7 @@ class LdrpidCalculatorTest {
     }
 
     // A KFLDRL row linearizes pvd = f(ldtvm) (FR LDRPID, APP 1.), which is only defined while boost
-    // rises with duty. Closed-loop pulls often do not: Balazs's 404E logs read 1670 hPa at 80 % and
+    // rises with duty. Closed-loop pulls often do not: the tuner's 404E logs read 1670 hPa at 80 % and
     // 1657 hPa at 95 % at 6000 rpm, and 1892 hPa at 45 % against 1591 hPa at 95 % at 5500 rpm.
     // Inverting such a row asks for the most duty at the least boost, so the row keeps the BIN's.
     private val tv404e = arrayOf(0.0, 30.0, 40.0, 45.0, 50.0, 55.0, 60.0, 70.0, 80.0, 95.0)

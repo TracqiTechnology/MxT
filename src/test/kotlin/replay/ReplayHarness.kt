@@ -155,7 +155,7 @@ object ReplayFixtures {
 
     fun med17Log(name: String): File = file("example/med17/logs/$name")
 
-    /** Balazs's DS1 logs (MED17.1.62, 404E). */
+    /** The tuner's DS1 logs (MED17.1.62, 404E). */
     val MED17_LOGS = listOf(
         "2023-05-19_21.08.33_log.csv",
         "2023-05-19_21.31.12_log.csv",
