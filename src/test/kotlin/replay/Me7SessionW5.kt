@@ -7,8 +7,8 @@ import data.preferences.platform.EcuPlatformPreference
 import data.profile.ConfigurationProfile
 import data.profile.ProfileManager
 import kotlinx.serialization.json.Json
-import replay.BalazsSession404e.Grid
-import replay.BalazsSession404e.Region
+import replay.TunerSession404e.Grid
+import replay.TunerSession404e.Region
 import java.io.File
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals

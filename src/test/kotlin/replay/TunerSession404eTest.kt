@@ -22,23 +22,23 @@ import replay.AxisRescalerKfzwSession.grid
 import replay.AxisRescalerKfzwSession.openRail
 import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.table
-import replay.BalazsSession404e.Expected
-import replay.BalazsSession404e.Variant
-import replay.BalazsSession404e.Window
-import replay.BalazsSession404e.allTexts
-import replay.BalazsSession404e.analyzedPressures
-import replay.BalazsSession404e.assertClose
-import replay.BalazsSession404e.assertImage
-import replay.BalazsSession404e.awaitTag
-import replay.BalazsSession404e.clickWrite
-import replay.BalazsSession404e.confirm
-import replay.BalazsSession404e.fieldText
-import replay.BalazsSession404e.headers
-import replay.BalazsSession404e.listedSharers
-import replay.BalazsSession404e.sha256
-import replay.BalazsSession404e.showApp
-import replay.BalazsSession404e.textUnder
 import replay.ComposeInteractions.editCell
+import replay.TunerSession404e.Expected
+import replay.TunerSession404e.Variant
+import replay.TunerSession404e.Window
+import replay.TunerSession404e.allTexts
+import replay.TunerSession404e.analyzedPressures
+import replay.TunerSession404e.assertClose
+import replay.TunerSession404e.assertImage
+import replay.TunerSession404e.awaitTag
+import replay.TunerSession404e.clickWrite
+import replay.TunerSession404e.confirm
+import replay.TunerSession404e.fieldText
+import replay.TunerSession404e.headers
+import replay.TunerSession404e.listedSharers
+import replay.TunerSession404e.sha256
+import replay.TunerSession404e.showApp
+import replay.TunerSession404e.textUnder
 import support.RequiresPrivateTestData
 import ui.navigation.NavigationState
 import java.io.File
@@ -50,13 +50,13 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 
 /**
- * Balazs's MED17 404E session in the real app: rescale
+ * The tuner's MED17 404E session in the real app: rescale
  * KFLMIOP for a 5200 mbar MAP sensor and 5200 mbar boost and write it, hand the result to KFLMIRL and
  * write that, extend KFZW's load axis to 475 % and its rpm axis to 9000 and write it, then reopen the
  * BIN. Everything goes through the app shell and its real wiring; the XDF and BIN are loaded through
  * the file preferences and every write is followed by the app's own re-parse.
  *
- * Expected values come from [BalazsSession404e] (derived without MxT code). After every write the
+ * Expected values come from [TunerSession404e] (derived without MxT code). After every write the
  * status line, the whole BIN image, and the re-parsed screen are checked.
  *
  * Quick scope runs 404E stock and 404E OTS stage-1; `-PsweepScope=full` runs all 22 MED17 404x pairs.
@@ -64,7 +64,7 @@ import kotlin.test.fail
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
 @RequiresPrivateTestData
-class BalazsSession404eTest {
+class TunerSession404eTest {
 
     private companion object {
         val QUICK = setOf("404E stock", "404E OTS stage-1")
@@ -86,7 +86,7 @@ class BalazsSession404eTest {
          * Analyzed MAP sensor max and boost max of the BIN as the 5200/5200 write leaves it: load axis top
          * raw 21161 = 495.9609 %, torque maximum raw 0xFFFF = 99.998474 %, so 100 % torque is reached at
          * 495.9609 / 99.998474 * 100 = 495.9685 % load, which rlsol gives at 5199.886 mbar
-         * (derive_balazs_session.py --kotlin): 5200 to the nearest mbar.
+         * (derive_tuner_session.py --kotlin): 5200 to the nearest mbar.
          */
         val ANALYZED_AFTER_WRITE = listOf("5200", "5200")
 
@@ -132,9 +132,9 @@ class BalazsSession404eTest {
         eachPair(sessionPairs) { session(it) }
 
     private fun session(pair: BinPair) {
-        val variant = BalazsSession404e.variantOf(pair)
-        val expected = BalazsSession404e.expectedOf(pair)
-        BalazsSession404e.session(pair) { s ->
+        val variant = TunerSession404e.variantOf(pair)
+        val expected = TunerSession404e.expectedOf(pair)
+        TunerSession404e.session(pair) { s ->
             val stock = s.bytes()
             assertPremise(pair, variant, expected, stock)
             app { window ->
@@ -144,13 +144,13 @@ class BalazsSession404eTest {
                 kfzwStep(pair, variant, expected, s, afterIrl)
             }
             val written = s.bytes()
-            BalazsSession404e.reopened(pair, s.binFile) { app { _ -> reopenStep(pair, variant, written) } }
+            TunerSession404e.reopened(pair, s.binFile) { app { _ -> reopenStep(pair, variant, written) } }
         }
     }
 
     private fun assertPremise(pair: BinPair, variant: Variant, expected: Expected, bin: ByteArray) {
-        assertEquals(expected.iopBefore, sha256(BalazsSession404e.iopBytes(variant, bin)), "$pair: KFLMIOP bytes before")
-        BalazsSession404e.LITERALS[pair.label]?.let {
+        assertEquals(expected.iopBefore, sha256(TunerSession404e.iopBytes(variant, bin)), "$pair: KFLMIOP bytes before")
+        TunerSession404e.LITERALS[pair.label]?.let {
             assertContentEquals(it.xBefore, variant.iop.x.raws(bin), "$pair: KFLMIOP load axis before")
             assertContentEquals(it.yBefore, variant.iop.y.raws(bin), "$pair: KFLMIOP rpm axis before")
             assertContentEquals(it.zBefore, variant.iop.z.raws(bin), "$pair: KFLMIOP torque before")
@@ -214,7 +214,7 @@ class BalazsSession404eTest {
      * the three regions as derived must match, and nothing else may differ from [pre].
      */
     private fun expectedKflmiop(pair: BinPair, variant: Variant, expected: Expected, pre: ByteArray, actual: ByteArray): ByteArray {
-        val literals = BalazsSession404e.LITERALS[pair.label]
+        val literals = TunerSession404e.LITERALS[pair.label]
         if (literals != null) {
             return pre.copyOf().also {
                 variant.iop.x.put(it, literals.xAfter)
@@ -224,8 +224,8 @@ class BalazsSession404eTest {
         }
         for (r in expected.oneOverRows) assertEquals(0xFFFF, variant.iop.z.raw(actual, r * 14 + 13), "$pair: KFLMIOP[$r][13]")
         assertEquals(36000, variant.iop.y.raw(actual, 15), "$pair: KFLMIOP rpm[15] (9000)")
-        assertEquals(expected.iopAfter, sha256(BalazsSession404e.iopBytes(variant, actual)), "$pair: KFLMIOP bytes after")
-        return BalazsSession404e.withRegions(pre, actual, variant.iop.x, variant.iop.y, variant.iop.z)
+        assertEquals(expected.iopAfter, sha256(TunerSession404e.iopBytes(variant, actual)), "$pair: KFLMIOP bytes after")
+        return TunerSession404e.withRegions(pre, actual, variant.iop.x, variant.iop.y, variant.iop.z)
     }
 
     private fun ComposeUiTest.kflmiopStep(
@@ -293,7 +293,7 @@ class BalazsSession404eTest {
     }
 
     private fun ComposeUiTest.assertKflmirlWriteButtonOnScreen() {
-        val host = onNodeWithTag(BalazsSession404e.HOST_TAG).fetchSemanticsNode().boundsInRoot
+        val host = onNodeWithTag(TunerSession404e.HOST_TAG).fetchSemanticsNode().boundsInRoot
         val node = onNodeWithTag("kfmirl-write-button").fetchSemanticsNode()
         val shown = node.boundsInRoot
         assertTrue(
@@ -324,9 +324,9 @@ class BalazsSession404eTest {
 
         val after = s.bytes()
         // Only the filling values may change: both axes and every other byte stay.
-        assertImage("$pair after the KFLMIRL write", BalazsSession404e.withRegions(pre, after, variant.irl.z), after)
+        assertImage("$pair after the KFLMIRL write", TunerSession404e.withRegions(pre, after, variant.irl.z), after)
         assertTrue(!pre.contentEquals(after), "$pair: the KFLMIRL write changed nothing")
-        BalazsSession404e.inverseViolation(variant, after)?.let { fail("$pair: $it") }
+        TunerSession404e.inverseViolation(variant, after)?.let { fail("$pair: $it") }
         assertUnreachableKflmirlCells(pair, variant, pre, after)
 
         s.awaitShownMatchesDisk(listOf(kfmirl))
@@ -401,7 +401,7 @@ class BalazsSession404eTest {
         editCell("kfzw-output-y_cell_0_19", "9000")
         assertKfzwNotice(BOTH)
 
-        val after = BalazsSession404e.kfzwWritten(variant, expected, pre)
+        val after = TunerSession404e.kfzwWritten(variant, expected, pre)
         openTab("KFZW (Comparison)")
         val calculated = grid("kfzw-calculated", 20, 16)
         val onDisk = variant.zw.rows(after)
@@ -414,7 +414,7 @@ class BalazsSession404eTest {
         val kfzw = KfzwPreferences.getSelectedMap()!!.first
         clickWrite("kfzw-write-button")
         val listed = listedSharers().sorted()
-        if (pair.label.startsWith("404E")) assertEquals(BalazsSession404e.SHARERS_404E.sorted(), listed, "$pair: sharers")
+        if (pair.label.startsWith("404E")) assertEquals(TunerSession404e.SHARERS_404E.sorted(), listed, "$pair: sharers")
         assertEquals(variant.sharersSha, sha256(listed.joinToString("\n").toByteArray()), "$pair: sharers listed: $listed")
         confirm("Write anyway")
         assertWritten(pair, "kfzw-write-status")
@@ -451,10 +451,10 @@ class BalazsSession404eTest {
     @Test
     fun `KFLMIOP for 5200 mbar sensor and boost writes the cells one count above the maximum at the maximum`() =
         eachPair(quickPairs) { pair ->
-            val variant = BalazsSession404e.variantOf(pair)
-            val expected = BalazsSession404e.expectedOf(pair)
-            val literals = BalazsSession404e.LITERALS.getValue(pair.label)
-            BalazsSession404e.session(pair) { s ->
+            val variant = TunerSession404e.variantOf(pair)
+            val expected = TunerSession404e.expectedOf(pair)
+            val literals = TunerSession404e.LITERALS.getValue(pair.label)
+            TunerSession404e.session(pair) { s ->
                 val pre = s.bytes()
                 app {
                     openRail("Calibration")
@@ -481,14 +481,14 @@ class BalazsSession404eTest {
     @Test
     fun `the analyzed pressures of a KFLMIOP written for 5200 mbar read 5200`() =
         eachPair(quickPairs) { pair ->
-            val variant = BalazsSession404e.variantOf(pair)
-            val literals = BalazsSession404e.LITERALS.getValue(pair.label)
-            BalazsSession404e.session(pair) { s ->
+            val variant = TunerSession404e.variantOf(pair)
+            val literals = TunerSession404e.LITERALS.getValue(pair.label)
+            TunerSession404e.session(pair) { s ->
                 val written = s.bytes()
                 variant.iop.x.put(written, literals.xAfter)
                 variant.iop.z.put(written, literals.zAfter)
                 val file = File(s.binFile.parentFile, "written-for-5200.bin").apply { writeBytes(written) }
-                BalazsSession404e.reopened(pair, file) {
+                TunerSession404e.reopened(pair, file) {
                     app {
                         openRail("Calibration")
                         openTab("KFLMIOP")
@@ -507,13 +507,13 @@ class BalazsSession404eTest {
     @Test
     fun `KFLMIOP opens on an all-zero map with blank analyzed pressures`() =
         eachPair(quickPairs) { pair ->
-            val variant = BalazsSession404e.variantOf(pair)
-            BalazsSession404e.session(pair) { s ->
+            val variant = TunerSession404e.variantOf(pair)
+            TunerSession404e.session(pair) { s ->
                 val blank = s.bytes()
                 variant.iop.x.put(blank, IntArray(14))
                 variant.iop.z.put(blank, IntArray(224))
                 val file = File(s.binFile.parentFile, "blank-kflmiop.bin").apply { writeBytes(blank) }
-                BalazsSession404e.reopened(pair, file) {
+                TunerSession404e.reopened(pair, file) {
                     app {
                         openRail("Calibration")
                         openTab("KFLMIOP")
@@ -546,8 +546,8 @@ class BalazsSession404eTest {
     @Test
     fun `KFLMIOP torque a few counts above the maximum is refused and the BIN is left alone`() =
         eachPair(quickPairs) { pair ->
-            val variant = BalazsSession404e.variantOf(pair)
-            BalazsSession404e.session(pair) { s ->
+            val variant = TunerSession404e.variantOf(pair)
+            TunerSession404e.session(pair) { s ->
                 val pre = s.bytes()
                 app {
                     openRail("Calibration")
@@ -575,8 +575,8 @@ class BalazsSession404eTest {
     @Test
     fun `the KFZW screen counts every cell past the stock axes and says how each axis was filled`() =
         eachPair(quickPairs) { pair ->
-            val variant = BalazsSession404e.variantOf(pair)
-            BalazsSession404e.session(pair) { s ->
+            val variant = TunerSession404e.variantOf(pair)
+            TunerSession404e.session(pair) { s ->
                 val pre = s.bytes()
                 app {
                     openRail("Calibration")
@@ -597,8 +597,8 @@ class BalazsSession404eTest {
     @Test
     fun `the KFLMIRL write button is usable in a 1024 by 768 window with a larger font`() {
         val pair = quickPairs.first { it.label == "404E stock" }
-        val variant = BalazsSession404e.variantOf(pair)
-        BalazsSession404e.session(pair) { s ->
+        val variant = TunerSession404e.variantOf(pair)
+        TunerSession404e.session(pair) { s ->
             val pre = s.bytes()
             app { window ->
                 openRail("Calibration")
@@ -621,15 +621,15 @@ class BalazsSession404eTest {
     @Test
     fun `KFLMIOP torque more than one count above the maximum is refused and the BIN is left alone`() =
         eachPair(quickPairs) { pair ->
-            val variant = BalazsSession404e.variantOf(pair)
-            // (rpm, torque) of the cells at 506.0 % load (5300 mbar), from derive_balazs_session.py.
+            val variant = TunerSession404e.variantOf(pair)
+            // (rpm, torque) of the cells at 506.0 % load (5300 mbar), from derive_tuner_session.py.
             val over = if (pair.label.endsWith("stock")) {
                 listOf(6500 to "100.839", 7000 to "102.016")
             } else {
                 listOf(750, 850, 1000, 1250, 1500, 1750, 2000, 2500, 3000, 3500, 4000, 4500, 5500, 6000, 6500, 7000)
                     .map { it to "102.016" }
             }
-            BalazsSession404e.session(pair) { s ->
+            TunerSession404e.session(pair) { s ->
                 val pre = s.bytes()
                 app {
                     openRail("Calibration")
@@ -657,8 +657,8 @@ class BalazsSession404eTest {
     @Test
     fun `a KFZW load axis that would not rise on disk is refused and the BIN is left alone`() =
         eachPair(quickPairs) { pair ->
-            val variant = BalazsSession404e.variantOf(pair)
-            BalazsSession404e.session(pair) { s ->
+            val variant = TunerSession404e.variantOf(pair)
+            TunerSession404e.session(pair) { s ->
                 val pre = s.bytes()
                 app {
                     openRail("Calibration")
