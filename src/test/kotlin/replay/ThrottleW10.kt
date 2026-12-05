@@ -22,6 +22,7 @@ import java.util.Locale
 object ThrottleW10 {
 
     const val ME7_XDF = "example/me7/xdf/8D0907551M-20190711.xdf"
+    private const val ME7_KP = "example/me7/kp/8D0907551M-20190711.kp"
     private const val S4_2017 = "example/me7/s4/8D0907551M-20170411.xdf"
     private const val NEWEST_2019 = "example/me7/s4/8D0907551M-20190711-kfldhbn16.xdf"
     private const val STOCK = "example/me7/bin/8D0907551M-0002.bin"
@@ -80,6 +81,12 @@ object ThrottleW10 {
         Me7Pair("newest 2019 XDF + 0002", NEWEST_2019, STOCK, 0.003053, quick = false),
         Me7Pair("S4 2017 XDF + nyet 5120", S4_2017, NYET, 0.000031, quick = false)
     )
+
+    /**
+     * The 2019 WinOLS KP on its own. Only its WDKUGDN steps run: it reads the KFVPDKSD/E axes and MLHFM wrongly
+     * until #138, so it is not in [ME7_PAIRS].
+     */
+    val KP_PAIR = Me7Pair("2019 KP + 0002", ME7_KP, STOCK, 0.003053, quick = true)
 
     val me7InScope: List<Me7Pair> get() = if (BinSweepPairs.full) ME7_PAIRS else ME7_PAIRS.filter { it.quick }
 
@@ -175,6 +182,18 @@ object ThrottleW10 {
         "2.5",
         listOf("18.44", "28.44", "35.85", "41.47", "45.69", "50.38"), intArrayOf(12083, 18637, 23493, 27174, 29942, 33015)
     )
+
+    /** WDKUGDN's scale: `0.001526 * X` in the XDFs. */
+    const val WDKUGDN_XDF_SCALE = 0.001526
+
+    /** The KP's CSV export, row "WDKUGDN": scale 0.00152587890625, which is DAMOS /SPW 259's 100/65536. */
+    const val WDKUGDN_KP_SCALE = 0.00152587890625
+
+    // The same percentages as above (KFWDKMSN is 0.001526 in the KP too), stored at 100/65536 per count, truncated:
+    //  2.7 L  13299.08  19472.63  24409.02  28053.74  31139.86  35211.47
+    //  2.5 L  12084.23  18638.97  23495.29  27176.27  29945.07  33017.65
+    val WDK_27_KP = WdkCase("2.7", WDK_27.shown, intArrayOf(13299, 19472, 24409, 28053, 31139, 35211))
+    val WDK_25_KP = WdkCase("2.5", WDK_25.shown, intArrayOf(12084, 18638, 23495, 27176, 29945, 33017))
 
     // ── KFVPDKSD / KFVPDKSE after the write from [ME7_LOGS] ──────────────────────────────
     //

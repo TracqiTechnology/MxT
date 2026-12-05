@@ -15,7 +15,6 @@ import androidx.compose.ui.unit.dp
 import data.parser.xdf.SharedAxisQuery
 import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
-import data.parser.xdf.XdfParser
 import data.preferences.MapPreference
 import data.preferences.SharedAxisPreferences
 import data.preferences.bin.BinFilePreferences
@@ -31,6 +30,7 @@ import domain.model.kfzw.Kfzw
 import data.model.EcuPlatform
 import data.preferences.platform.EcuPlatformPreference
 import kotlinx.coroutines.delay
+import ui.components.rememberTableDefinitions
 import ui.components.MapAxis
 import ui.components.MapPickerDialog
 import ui.components.MapTable
@@ -72,7 +72,7 @@ fun KfzwScreen() {
     val isMed17 = EcuPlatformPreference.platform == EcuPlatform.MED17
     val isMed9 = EcuPlatformPreference.platform == EcuPlatform.MED9
     val mapList by BinParser.mapList.collectAsState()
-    val tableDefinitions by XdfParser.tableDefinitions.collectAsState()
+    val tableDefinitions = rememberTableDefinitions()
 
     var showKfzwPicker by remember { mutableStateOf(false) }
     var showKfmiopPicker by remember { mutableStateOf(false) }

@@ -15,7 +15,6 @@ import data.parser.bin.BinParser
 import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
-import data.parser.xdf.XdfParser
 import data.preferences.MapPreference
 import data.preferences.SharedAxisPreferences
 import data.preferences.bin.BinFilePreferences
@@ -27,6 +26,7 @@ import domain.math.map.Map3d
 import data.model.EcuPlatform
 import data.preferences.platform.EcuPlatformPreference
 import kotlinx.coroutines.delay
+import ui.components.rememberTableDefinitions
 import ui.components.MapAxis
 import ui.components.MapPickerDialog
 import ui.components.BinWriteStatus
@@ -54,6 +54,13 @@ private fun findMap(
                 it.first.zAxis.unit == selected.first.zAxis.unit
         }
     } else null
+}
+
+/** The map's own breakpoints, as [SharedAxisResample] needs them: both axes strictly rising when it has rows. */
+private fun canResampleFrom(map: Map3d): Boolean {
+    fun rises(axis: Array<Double>) =
+        axis.all { it.isFinite() } && (1 until axis.size).all { axis[it] > axis[it - 1] }
+    return map.yAxis.isEmpty() || (rises(map.xAxis) && rises(map.yAxis))
 }
 
 /**
@@ -93,7 +100,7 @@ private fun encodeStep(axis: AxisDefinition): Double {
 fun KfzwopScreen() {
     val isMed17 = EcuPlatformPreference.platform == EcuPlatform.MED17
     val mapList by BinParser.mapList.collectAsState()
-    val tableDefinitions by XdfParser.tableDefinitions.collectAsState()
+    val tableDefinitions = rememberTableDefinitions()
 
     var showKfzwopPicker by remember { mutableStateOf(false) }
 
@@ -130,9 +137,14 @@ fun KfzwopScreen() {
         mutableStateOf(inputKfzwop?.let { Map3d(it) })
     }
 
+    // A definition can give the map breakpoints it cannot be resampled from (a misread one); resampling
+    // such a map throws, so nothing is calculated from it
+    val sourceAxesUnusable = remember(inputKfzwop) { inputKfzwop != null && !canResampleFrom(inputKfzwop) }
+
     // Calculate the rescaled KFZWOP output
-    val rescaleResult = remember(editedInputMap, editedXAxis, editedYAxis) {
+    val rescaleResult = remember(editedInputMap, editedXAxis, editedYAxis, sourceAxesUnusable) {
         val input = editedInputMap ?: return@remember null
+        if (sourceAxesUnusable) return@remember null
         if (editedXAxis.isEmpty() || editedXAxis[0].isEmpty()) return@remember null
 
         val newXAxis = editedXAxis[0]
@@ -317,6 +329,7 @@ fun KfzwopScreen() {
             kfzwopMapConfigured = kfzwopMapConfigured,
             kfzwopMapName = kfzwopPair?.first?.tableName,
             canWrite = canWrite,
+            sourceAxesUnusable = sourceAxesUnusable,
             writeStatus = writeStatus,
             onWriteClick = { showWriteConfirmation = true }
         )
@@ -638,6 +651,7 @@ private fun WriteToBinarySection(
     kfzwopMapConfigured: Boolean,
     kfzwopMapName: String?,
     canWrite: Boolean,
+    sourceAxesUnusable: Boolean,
     writeStatus: BinWriteStatus,
     onWriteClick: () -> Unit
 ) {
@@ -686,6 +700,8 @@ private fun WriteToBinarySection(
 
             if (!canWrite) {
                 val message = when {
+                    sourceAxesUnusable ->
+                        "Nothing can be calculated: this KFZWOP map's axes are not strictly increasing."
                     !binLoaded && !kfzwopMapConfigured ->
                         "Load a BIN file and select the KFZWOP map definition."
                     !binLoaded -> "Load a BIN file to write."

@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasClickAction
@@ -22,8 +23,10 @@ import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import data.preferences.SharedAxisPreferences
+import data.preferences.bin.BinFilePreferences
 import data.preferences.kfvpdksd.KfvpdksdPreferences
 import data.preferences.kfwdkmsn.KfwdkmsnPreferences
+import data.preferences.kp.KpFilePreferences
 import data.preferences.mlhfm.MlhfmPreferences
 import data.preferences.platform.EcuPlatformPreference
 import data.preferences.wdkugdn.WdkugdnPreferences
@@ -195,7 +198,9 @@ class ThrottleW10ReplayTest {
      * shows only the calculated output, never the stored map, so the re-read is checked on the maps the app parsed.
      * Returns the BIN after the write.
      */
-    private fun ComposeUiTest.writeWdkugdn(pair: Me7Pair, s: ReplaySession, before: ByteArray, case: WdkCase): ByteArray {
+    private fun ComposeUiTest.writeWdkugdn(
+        pair: Me7Pair, s: ReplaySession, before: ByteArray, case: WdkCase, scale: Double = ThrottleW10.WDKUGDN_XDF_SCALE
+    ): ByteArray {
         val shown = grid("wdkugdn-output", 1, 12)[0]
         assertEquals(case.shown, ThrottleW10.WDK_COLUMNS.map { shown[it] }, "${case.litres} L: WDKUGDN output on screen")
         clickWriteAndConfirm("Write WDKUGDN", WDK_QUESTION)
@@ -208,16 +213,18 @@ class ThrottleW10ReplayTest {
         assertChangedOnly("${case.litres} L WDKUGDN write", before, after, ThrottleW10.WDKUGDN_Z until ThrottleW10.WDKUGDN_Z + 24)
         s.awaitShownMatchesDisk(listOf(definition(s, ThrottleW10.WDKUGDN_Z)))
         waitForIdle()
-        assertStoredWdkugdn("${case.litres} L after re-parse", s, case)
+        assertStoredWdkugdn("${case.litres} L after re-parse", s, case, scale)
         val again = grid("wdkugdn-output", 1, 12)[0]
         assertEquals(case.shown, ThrottleW10.WDK_COLUMNS.map { again[it] }, "${case.litres} L: output after the re-parse")
         return after
     }
 
-    private fun assertStoredWdkugdn(what: String, s: ReplaySession, case: WdkCase) {
+    private fun assertStoredWdkugdn(
+        what: String, s: ReplaySession, case: WdkCase, scale: Double = ThrottleW10.WDKUGDN_XDF_SCALE
+    ) {
         val z = s.shown(definition(s, ThrottleW10.WDKUGDN_Z)).zAxis[0]
         ThrottleW10.WDK_COLUMNS.forEachIndexed { i, column ->
-            assertEquals(case.words[i] * 0.001526, z[column], 1e-9, "$what: WDKUGDN[$column] as the app reads it")
+            assertEquals(case.words[i] * scale, z[column], 1e-9, "$what: WDKUGDN[$column] as the app reads it")
         }
     }
 
@@ -274,6 +281,53 @@ class ThrottleW10ReplayTest {
         assertEquals(ThrottleW10.PSPVDKUG, ThrottleW10.damos(dam, "PSPVDKUG").offset, "PSPVDKUG address")
         assertEquals(0x1BEF6, selected(KfwdkmsnPreferences.getSelectedMap()?.first, "KFWDKMSN").zAxis.address)
     }
+
+    // ── the KP on its own ─────────────────────────────────────────────────
+
+    @Test
+    fun `ME7 session on the 2019 KP alone - WDKUGDN at two displacements, write and reopen`() =
+        onPlatform(EcuPlatform.ME7) {
+            ConfigurationW6.withOwnPreferences {
+                ReplayTestBase.startUnstoppableCollectorsOnce()
+                val pair = ThrottleW10.KP_PAIR
+                val kp = ReplayFixtures.file(pair.xdfPath)
+                val scale = ThrottleW10.WDKUGDN_KP_SCALE
+                ConfigurationW6.openKp(kp, PrivateTestData.file(pair.binPath)).use { s ->
+                    applyProfile(ME7_PROFILE)
+                    val stock = s.bytes()
+                    assertEquals(emptyList(), ThrottleW10.premise(stock), "the BIN is not the one the expected values are derived from")
+                    val wdkugdn = ThrottleW10.damos(PrivateTestData.file(ThrottleW10.DAMOS), "WDKUGDN")
+                    assertEquals(wdkugdn.offset, selected(WdkugdnPreferences.getSelectedMap()?.first, "WDKUGDN").zAxis.address)
+                    assertEquals(wdkugdn.perCount, scale, 1e-8, "WDKUGDN: the KP's scale is the DAMOS one")
+                    assertEquals(0x1BEF6, selected(KfwdkmsnPreferences.getSelectedMap()?.first, "KFWDKMSN").zAxis.address)
+
+                    app(FakeFileChooser()) {
+                        openRail("Calibration")
+                        openTab("WDKUGDN")
+                        onNodeWithTag("wdkugdn-displacement").assertTextContains("2.7")
+                        val first = writeWdkugdn(pair, s, stock, ThrottleW10.WDK_27_KP, scale)
+                        mainClock.advanceTimeBy(3500)
+                        waitForIdle()
+                        onNodeWithTag("wdkugdn-displacement").performTextReplacement(ThrottleW10.WDK_25_KP.litres)
+                        waitForIdle()
+                        writeWdkugdn(pair, s, first, ThrottleW10.WDK_25_KP, scale)
+                    }
+
+                    val written = s.bytes()
+                    BinFilePreferences.clear()
+                    KpFilePreferences.clear()
+                    ConfigurationW6.openKp(kp, s.binFile).use { fresh ->
+                        assertContentEquals(written, fresh.bytes(), "the reopened BIN is the written one")
+                        app(FakeFileChooser()) {
+                            openRail("Calibration")
+                            openTab("WDKUGDN")
+                            onNodeWithText("Write WDKUGDN").assertIsEnabled()
+                        }
+                        assertStoredWdkugdn("after reopening", fresh, ThrottleW10.WDK_25_KP, scale)
+                    }
+                }
+            }
+        }
 
     // ── logs that cannot be used ──────────────────────────────────────────
 
@@ -426,11 +480,15 @@ class ThrottleW10ReplayTest {
             Thread.sleep(50)
         }
         s.awaitShownMatchesDisk()
+        applyProfile(profile)
+        return s
+    }
+
+    private fun applyProfile(profile: String) {
         val stream = ProfileManager::class.java.getResourceAsStream(profile) ?: error("Profile not found: $profile")
         ProfileManager.applyProfile(
             profileJson.decodeFromString(ConfigurationProfile.serializer(), stream.bufferedReader().readText())
         )
-        return s
     }
 
     /** Two ME7 definitions can list the same table names, so wait for this one's KFVPDKSD scale. */
