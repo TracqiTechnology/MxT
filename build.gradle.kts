@@ -101,6 +101,19 @@ tasks.register<Test>("replayTest") {
     classpath = sourceSets["test"].runtimeClasspath
     // -PreplayTag=replay-windows narrows the run to the tests the Windows CI job needs.
     useJUnitPlatform { includeTags(providers.gradleProperty("replayTag").getOrElse("replay")) }
+    // -PreplayShard=1|2 splits the PR replay job: shard 1 runs the slow classes listed
+    // here, shard 2 excludes the same list, so a new class always lands in shard 2.
+    providers.gradleProperty("replayShard").orNull?.let { shard ->
+        val slow = listOf(
+            "replay/ConfigurationW6ReplayTest", "replay/RamSnifferReplayTest",
+            "replay/ReplayInvariantsTest", "zoo/Bug02BulkTrimWritesIntoAxesTest",
+        ).flatMap { listOf("$it.class", "$it\$*.class") }
+        when (shard) {
+            "1" -> include(slow)
+            "2" -> exclude(slow)
+            else -> throw GradleException("replayShard must be 1 or 2, not '$shard'")
+        }
+    }
     shouldRunAfter(tasks.named("test"))
     // Same module opens the packaged app and the cli task use (GraalVM Truffle).
     jvmArgs(
