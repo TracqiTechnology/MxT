@@ -7,6 +7,7 @@ import data.preferences.bin.BinFilePreferences
 import data.preferences.xdf.XdfFilePreferences
 import data.writer.BinWriter
 import domain.math.map.Map3d
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -112,6 +113,12 @@ object ReplayHarness {
         field.get(BinParser) as Mutex
     }.getOrNull()
 
+    /** The BIN the app's map list was read from, or null on commits whose BinParser does not say. */
+    @Suppress("UNCHECKED_CAST")
+    internal fun mapSource(): StateFlow<File?>? = runCatching {
+        BinParser::class.java.getMethod("getMapSource").invoke(BinParser) as StateFlow<File?>
+    }.getOrNull()
+
     private fun snapshotPrefs() {
         for (node in prefNodes) {
             val p = Preferences.userRoot().node(node)
@@ -215,22 +222,34 @@ class ReplaySession internal constructor(
     }
 
     /**
-     * Waits until the app's map list contains every XDF table and, for [only]
-     * (default: everything shown), equals what is on disk now.
+     * Waits until the app's map list was read from [binFile], contains every XDF table and
+     * every table of [only], and, for [only] (default: everything shown), equals what is on
+     * disk now. The source matters: another pair's list over an identical BIN holds the same
+     * names and values.
      */
     fun awaitShownMatchesDisk(only: List<TableDefinition>? = null) {
         val deadline = System.currentTimeMillis() + timeoutMs
         var lastChecked: Any? = null
         var lastProblem = "the map list stayed empty"
+        val source = ReplayHarness.mapSource()
+        val wanted = binFile.canonicalFile
         while (System.currentTimeMillis() < deadline) {
+            val readFrom = source?.value
             val current = shown
-            if (current !== lastChecked && current.isNotEmpty()) {
+            // Read the source on both sides of the list, so the two belong together.
+            val ours = source == null || (source.value == readFrom && readFrom?.canonicalFile == wanted)
+            if (!ours && current.isNotEmpty()) {
+                lastProblem = "the map list (${current.size} shown) is not from $binFile but from ${readFrom ?: "no file"}"
+            }
+            if (ours && current !== lastChecked && current.isNotEmpty()) {
                 lastChecked = current
                 // The app keeps one table per name, ignoring case (BinParser.mergeDefinitions),
                 // so an XDF that repeats a name in another case shows it once.
                 val names = current.mapTo(HashSet()) { it.first.tableName.lowercase() }
                 val missing = expectedNames.filter { it.lowercase() !in names }
-                if (missing.isEmpty()) {
+                // A table that is not shown cannot be said to match the disk.
+                val absent = only.orEmpty().filter { def -> current.none { it.first == def } }
+                if (missing.isEmpty() && absent.isEmpty()) {
                     // Decode the same full list the app decoded: a table can borrow an axis
                     // from another table, so decoding a subset alone can differ.
                     val disk = decodeFromDisk(current.map { it.first })
@@ -240,9 +259,11 @@ class ReplaySession internal constructor(
                     if (differing.isEmpty()) return
                     lastProblem = "${differing.size} shown maps differ from disk, first: " +
                         differing.take(3).joinToString("; ") { describeDifference(current[it].first.tableName, current[it].second, disk[it]) }
-                } else {
+                } else if (missing.isNotEmpty()) {
                     lastProblem = "${missing.size} XDF tables missing from the map list (${current.size} shown), " +
                         "first: ${missing.take(3)}"
+                } else {
+                    lastProblem = absent.take(3).joinToString("; ") { "'${it.tableName}' is not in the app's map list" }
                 }
             }
             Thread.sleep(50)

@@ -300,9 +300,13 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         val blank = File(s.binFile.parentFile, "blank.bin")
         blank.writeBytes(ByteArray(s.bytes().size))
         val held = s.shown
+        // Since the fix for another pair's map list passing the load barrier, choosing a BIN empties the list at
+        // once, so a changed list no longer shows that the blank BIN was read; the list's source does.
+        val source = ReplayHarness.mapSource()
+        fun blankRead() = if (source == null) s.shown !== held else source.value == blank
         BinFilePreferences.setFile(blank)
         val deadline = System.currentTimeMillis() + ReplayHarness.DEFAULT_TIMEOUT_MS
-        while (s.shown === held) {
+        while (!blankRead()) {
             assertTrue(System.currentTimeMillis() < deadline, "the app never read the blank BIN")
             Thread.sleep(50)
         }
