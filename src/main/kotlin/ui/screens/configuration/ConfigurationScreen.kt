@@ -21,8 +21,6 @@ import data.contract.Me7LogFileContract
 import data.model.EcuPlatform
 import data.parser.a2l.A2lCalibrationParser
 import data.parser.bin.BinParser
-import data.parser.csv.WinOlsCsvParser
-import data.parser.kp.KpHintParser
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import data.preferences.MapPreference
@@ -61,6 +59,7 @@ import data.preferences.wdkugdn.WdkugdnPreferences
 import data.profile.ProfileManager
 import domain.model.fueltrim.FuelTrimAnalyzer
 import kotlinx.coroutines.flow.onSubscription
+import ui.components.rememberTableDefinitions
 import ui.components.LocalFileChooser
 import ui.components.MapPickerDialog
 import ui.components.InfoTooltip
@@ -626,14 +625,7 @@ private fun ProfileRow(profile: data.profile.ConfigurationProfile, onApply: () -
 
 @Composable
 private fun MapDefinitionsSection(navState: NavigationState, modifier: Modifier = Modifier) {
-    // The same list the BIN is read with: XDF first, then whatever a CSV export, a KP or an A2L adds.
-    val xdfDefinitions by XdfParser.tableDefinitions.collectAsState()
-    val csvDefinitions by WinOlsCsvParser.definitions.collectAsState()
-    val kpDefinitions by KpHintParser.definitions.collectAsState()
-    val a2lDefinitions by A2lCalibrationParser.tableDefinitions.collectAsState()
-    val tableDefinitions = remember(xdfDefinitions, csvDefinitions, kpDefinitions, a2lDefinitions) {
-        BinParser.mergeDefinitions(xdfDefinitions, csvDefinitions, kpDefinitions, a2lDefinitions)
-    }
+    val tableDefinitions = rememberTableDefinitions()
     val mapList by BinParser.mapList.collectAsState()
     val platform = navState.ecuPlatform
     val mapDefinitions = remember(platform) { mapDefinitionsForPlatform(platform) }

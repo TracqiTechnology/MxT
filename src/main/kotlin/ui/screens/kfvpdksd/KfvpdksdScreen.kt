@@ -14,7 +14,6 @@ import data.parser.bin.BinParser
 import data.parser.me7log.KfvpdksdLogParser
 import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
-import data.parser.xdf.XdfParser
 import data.preferences.MapPreference
 import data.preferences.bin.BinFilePreferences
 import data.preferences.kfvpdksd.KfvpdksdPreferences
@@ -27,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.testTag
+import ui.components.rememberTableDefinitions
 import ui.components.BinWriteStatus
 import ui.components.ChartSeries
 import ui.components.LineChart
@@ -58,7 +58,7 @@ private fun findMap(
 @Composable
 fun KfvpdksdScreen() {
     val mapList by BinParser.mapList.collectAsState()
-    val tableDefinitions by XdfParser.tableDefinitions.collectAsState()
+    val tableDefinitions = rememberTableDefinitions()
     val scope = rememberCoroutineScope()
     val fileChooser = LocalFileChooser.current
 
