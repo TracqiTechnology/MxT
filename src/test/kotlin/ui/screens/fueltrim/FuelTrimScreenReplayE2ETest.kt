@@ -191,7 +191,7 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
      * Bug #6 review: "Active map switch only" must re-target the selection when
      * a log with another switch is loaded, and Apply must write that switch.
      *
-     * Two of Balazs's six real 404E logs, picked by their detected switch (the
+     * Two of the tuner's six real 404E logs, picked by their detected switch (the
      * `mapswitch` channel, counted over every logged row):
      *  - 2024-10-25_17.50.39_log.csv — mapswitch = 2 on all 1378 rows;
      *  - 2023-05-19_21.31.12_log.csv — mapswitch = 1 on all 543 rows.
@@ -267,9 +267,9 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
      * rk_w table list, the selection must stay empty — ticking every rk_w table
      * would make "Apply to Selected" write every map switch.
      *
-     * DERIVED input: a temp copy of Balazs's real 2025-01-21_16.24.32 log with
+     * DERIVED input: a temp copy of the tuner's real 2025-01-21_16.24.32 log with
      * its `mapswitch` column removed (header and every row); every other column
-     * is his data unchanged. The table list changes through the screen's own
+     * is the tuner's data unchanged. The table list changes through the screen's own
      * "Write rk_w" (the corrected HO1 Gasoline 0 table; this log corrects 11
      * cells per the oracle), followed by the app's own re-parse.
      */
