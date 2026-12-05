@@ -265,7 +265,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 Thread.sleep(500) // the parsed log reaches the screen after the progress bar is gone
                 waitForIdle()
                 assertEquals(listOf("Select Log Directory"), chooser.openTitles)
-                onNodeWithText("Nothing can be calculated", substring = true).assertExists()
+                onNodeWithText("axis has no values", substring = true).assertExists()
                 onNode(hasText("Write KFVPDKSD") and hasClickAction()).assertIsNotEnabled()
             }
             assertImage(stock, s.bytes())
