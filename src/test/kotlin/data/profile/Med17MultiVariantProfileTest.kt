@@ -5,11 +5,12 @@ import data.parser.xdf.XdfParser
 import java.io.File
 import java.io.FileInputStream
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import support.RequiresPrivateTestData
 
 /**
- * Verifies that the MED17 profile resolves all 13 map definitions against
+ * Verifies which of the MED17 profile's 13 map definitions resolve against
  * every available XDF+BIN pair.  Each variant is tested independently.
  */
 @RequiresPrivateTestData
@@ -46,7 +47,7 @@ class Med17MultiVariantProfileTest {
         return JSON.decodeFromString(ConfigurationProfile.serializer(), stream.bufferedReader().readText())
     }
 
-    private fun testVariant(variant: Variant) {
+    private fun testVariant(variant: Variant, expectedUnresolved: List<String> = emptyList()) {
         val xdfFile = File(PROJECT_ROOT, variant.xdfPath)
         val binFile = File(PROJECT_ROOT, variant.binPath)
         if (!xdfFile.exists() || !binFile.exists()) {
@@ -61,38 +62,12 @@ class Med17MultiVariantProfileTest {
         val mapList = BinParser.parseToList(FileInputStream(binFile), tableDefs)
         assertTrue(mapList.isNotEmpty(), "${variant.code}: BIN produced no maps")
 
-        // 2. Load profile and simulate applyProfile matching
+        // 2. Load profile and match each reference as applyProfile does
         val profile = loadProfile()
         val unresolved = mutableListOf<String>()
 
         for ((key, ref) in profile.mapDefinitions) {
-            // Tier 1: Exact match
-            val exact = tableDefs.firstOrNull { def ->
-                ref.tableName == def.tableName &&
-                    ref.tableDescription == def.tableDescription &&
-                    ref.unit == def.zAxis.unit
-            }
-            // Tier 2: Fuzzy name prefix
-            val fuzzyName = if (exact == null) {
-                tableDefs.firstOrNull { def ->
-                    def.tableName.startsWith(ref.tableName, ignoreCase = true) ||
-                        ref.tableName.startsWith(def.tableName, ignoreCase = true)
-                }
-            } else null
-            // Tier 3: Description prefix
-            val fuzzyDesc = if (exact == null && fuzzyName == null) {
-                val refDescPrefix = ref.tableDescription.split(" ").firstOrNull()?.trim() ?: ""
-                if (refDescPrefix.length >= 3) {
-                    tableDefs.firstOrNull { def ->
-                        val defDescPrefix = def.tableDescription.split(" ").firstOrNull()?.trim() ?: ""
-                        refDescPrefix.equals(defDescPrefix, ignoreCase = true) &&
-                            (ref.unit.isEmpty() || def.zAxis.unit.isEmpty() ||
-                                ref.unit.equals(def.zAxis.unit, ignoreCase = true))
-                    }
-                } else null
-            } else null
-
-            val matched = exact ?: fuzzyName ?: fuzzyDesc
+            val matched = ProfileManager.resolveMapRef(ref, tableDefs)
             if (matched == null) {
                 unresolved.add(key)
                 continue
@@ -117,16 +92,20 @@ class Med17MultiVariantProfileTest {
             )
         }
 
-        assertTrue(
-            unresolved.isEmpty(),
-            "${variant.code}: ${unresolved.size} of 13 maps failed to resolve: $unresolved"
+        assertEquals(
+            expectedUnresolved, unresolved,
+            "${variant.code}: ${unresolved.size} of 13 maps failed to resolve"
         )
     }
 
     @Test fun `404A - all 13 map definitions resolve with data`() = testVariant(VARIANTS[0])
     @Test fun `404E - all 13 map definitions resolve with data`() = testVariant(VARIANTS[1])
     @Test fun `404G - all 13 map definitions resolve with data`() = testVariant(VARIANTS[2])
-    @Test fun `404H - all 13 map definitions resolve with data`() = testVariant(VARIANTS[3])
+    // 404H and 404L changed by the fix for the name-prefix match: they used to count KFZW as resolved, to another
+    // table than the profile's "Ignition GDI ... (MAIN) Gasoline 0", which their XDFs do not have.
+    @Test fun `404H - 12 of 13 map definitions resolve with data, KFZW is left to the user`() =
+        testVariant(VARIANTS[3], listOf("KFZW"))
     @Test fun `404J - all 13 map definitions resolve with data`() = testVariant(VARIANTS[4])
-    @Test fun `404L - all 13 map definitions resolve with data`() = testVariant(VARIANTS[5])
+    @Test fun `404L - 12 of 13 map definitions resolve with data, KFZW is left to the user`() =
+        testVariant(VARIANTS[5], listOf("KFZW"))
 }

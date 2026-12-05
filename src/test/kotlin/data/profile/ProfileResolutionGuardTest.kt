@@ -18,7 +18,7 @@ import replay.ReplayFixtures
  * Guard for the resolver change (Admiral condition on the mergeDefinitions +
  * ProfileManager changes): for every bundled profile on every fixture XDF, every
  * profile map reference must resolve to the same table as on master — except the
- * intended 16-bit KFZW selection for the MBox profile on the ME7 551M XDFs.
+ * intended differences noted in [runGuard].
  *
  * "Master" resolution is re-implemented verbatim below (exact triple → loose
  * bidirectional name prefix → description prefix token) and compared entry by
@@ -31,7 +31,8 @@ class ProfileResolutionGuardTest {
     private val publicXdfs = listOf(
         "example/me7/xdf/8D0907551M-20190711.xdf",
         "example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf",
-        "example/med9/1K090711S.xdf"
+        "example/med9/1K090711S.xdf",
+        "example/motronic/06A906018CG.xdf"
     )
 
     // Installed by ./gradlew installPrivateTestData from me7-internal (#122).
@@ -121,7 +122,17 @@ class ProfileResolutionGuardTest {
                     // the 551M XDFs.
                     val isMBoxKfzw = profile.name.contains("MBox") && key == "KFZW" &&
                         xdfRel.contains("8D0907551M")
-                    val isIntendedChange = isMBoxKfzw ||
+                    val new = ProfileManager.resolveMapRef(ref, defs)
+                    // Intended difference (Admiral ruling, W6): 404H and 404L have no
+                    // "Ignition GDI ... (MAIN) Gasoline|Ethanol N" table, which the MED17
+                    // profiles name for KFZW and the six switch maps. Master took the
+                    // table named like the part before "(MAIN)", another map; the
+                    // reference now stays unresolved and the tuner picks.
+                    val isUnnamedGdiMain = profile.ecuPlatform == "MED17" &&
+                        (key == "KFZW" || key in (0..5).map { "KFZW_SWITCH[$it]" }) &&
+                        (xdfRel.endsWith("404H_normal.xdf") || xdfRel.endsWith("404L_normal.xdf")) &&
+                        new == null
+                    val isIntendedChange = isMBoxKfzw || isUnnamedGdiMain ||
                         // Intended difference (Admiral ruling): a reference whose triple
                         // matches nothing exactly must pick the exact-named table, not
                         // today's arbitrary loose-prefix hit. The AGU Motronic profile's
@@ -136,7 +147,6 @@ class ProfileResolutionGuardTest {
                     // (AGU included) is compared with its own reference on both sides.
                     val masterRef = if (isMBoxKfzw) masterMBoxKfzwRef else ref
                     val old = masterResolve(masterRef, defs)
-                    val new = ProfileManager.resolveMapRef(ref, defs)
                     if (describe(old) != describe(new)) {
                         table.append("| $xdfRel | ${profile.name} | $key | ${describe(old)} | ${describe(new)} |\n")
                         if (!isIntendedChange) {
@@ -150,7 +160,7 @@ class ProfileResolutionGuardTest {
         println("PROFILE RESOLUTION DIFF (for the PR body):\n$table")
         assertTrue(
             diffs.isEmpty(),
-            "Resolution changed beyond the intended MBox KFZW update:\n" + diffs.joinToString("\n")
+            "Resolution changed beyond the intended differences:\n" + diffs.joinToString("\n")
         )
     }
 

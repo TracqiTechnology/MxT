@@ -4,11 +4,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.preferences.kfmiop.KfmiopPreferences
@@ -367,7 +369,25 @@ class TunerSession404eTest {
 
     // ── KFZW ──────────────────────────────────────────────────────────────
 
+    /**
+     * Selects KFZW in the Configuration picker where the profile leaves it Undefined, and comes back to
+     * Calibration. Added with the fix for the name-prefix match, which used to fill the slot with that table.
+     */
+    private fun ComposeUiTest.selectKfzwTheProfileLeaves(variant: Variant) {
+        if (!variant.profileLeavesKfzw || KfzwPreferences.getSelectedMap() != null) return
+        openRail("Configuration")
+        onNodeWithTag("config-map-select-KFZW").performScrollTo().performClick()
+        waitForIdle()
+        onNode(hasSetTextAction() and hasText("Filter")).performTextReplacement(variant.zwTitle)
+        waitForIdle()
+        onAllNodes(hasTestTag("map-picker-item-${variant.zwTitle}"))[0].performClick()
+        onNodeWithTag("map-picker-set").performClick()
+        waitForIdle()
+        openRail("Calibration")
+    }
+
     private fun ComposeUiTest.openKfzw(variant: Variant, image: ByteArray, what: String) {
+        selectKfzwTheProfileLeaves(variant)
         openTab("KFZW")
         val selected = KfzwPreferences.getSelectedMap()?.first ?: fail("$what: no KFZW selected")
         assertEquals(variant.zwTitle, selected.tableName, "$what: KFZW map")

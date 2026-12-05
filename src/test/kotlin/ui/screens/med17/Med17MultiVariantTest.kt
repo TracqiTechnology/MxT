@@ -54,6 +54,9 @@ class Med17MultiVariantTest {
         private val PROJECT_ROOT = File(System.getProperty("user.dir"))
         private val profileJson = Json { ignoreUnknownKeys = true }
 
+        /** XDFs without the profile's "Ignition GDI ... (MAIN) Gasoline 0" table. */
+        private val NO_GDI_MAIN = setOf("404H", "404L")
+
         val VARIANTS = listOf(
             Variant("404A", "example/med17/404A/404A_normal.xdf", "example/med17/404A/MED17_1_62_STOCK.bin"),
             Variant("404E", "example/med17/404E/404E_normal.xdf", "example/med17/404E/MED17_1_62_STOCK.bin"),
@@ -151,7 +154,10 @@ class Med17MultiVariantTest {
         assertNotNull(kfmiop, "${variant.name}: KFMIOP should resolve")
         assertNotNull(kfmirl, "${variant.name}: KFMIRL should resolve")
         assertNotNull(kfzwop, "${variant.name}: KFZWOP should resolve")
-        assertNotNull(kfzw, "${variant.name}: KFZW should resolve")
+        // Changed by the fix for the name-prefix match: this used to expect KFZW on 404H and 404L too, where it
+        // was another table than the profile's "(MAIN)" one, which their XDFs do not have.
+        if (variant.name in NO_GDI_MAIN) assertNull(kfzw, "${variant.name}: KFZW has no table to resolve to")
+        else assertNotNull(kfzw, "${variant.name}: KFZW should resolve")
         assertNotNull(krktePfi, "${variant.name}: KRKTE PFI should resolve")
         assertNotNull(kfldrl, "${variant.name}: KFLDRL should resolve")
         assertNotNull(kfldimx, "${variant.name}: KFLDIMX should resolve")
@@ -318,12 +324,14 @@ class Med17MultiVariantTest {
     private fun verifyKfzwWrite(variant: Variant) {
         loadVariant(variant)
         val pair = KfzwPreferences.getSelectedMap()
-        if (pair == null) {
-            // Some variants (e.g. 404H, 404L) use "GDI+-PFI" naming which doesn't
-            // match the profile's "GDI" table — users select via MapPicker instead
-            println("SKIP ${variant.name}: KFZW table not resolved (variant uses different naming)")
+        if (variant.name in NO_GDI_MAIN) {
+            // These XDFs name their MAIN map "GDI+-PFI", which the profile does not name: the user picks it, and
+            // ConfigurationW6ReplayTest writes it. Changed by the fix for the name-prefix match, which used to
+            // leave another table here for this test to write.
+            assertNull(pair, "${variant.name}: KFZW has no table to resolve to")
             return
         }
+        assertNotNull(pair, "${variant.name}: KFZW should resolve")
         val tableDef = pair.first
         val input = pair.second
 
