@@ -22,6 +22,7 @@ import data.parser.a2l.A2lCalibrationParser
 import data.parser.kp.KpHintParser
 import data.preferences.bin.BinFilePreferences
 import data.preferences.xdf.XdfFilePreferences
+import ui.components.DraftBanner
 import ui.components.StabilityBadge
 import ui.screens.configuration.ConfigurationScreen
 import ui.screens.optimizer.OptimizerScreen
@@ -138,7 +139,10 @@ fun MxTApp(navState: NavigationState = remember { NavigationState() }) {
                     }
                     RailDestination.CALIBRATION -> {
                         if (isConfigured) {
-                            CalibrationContent(navState = navState)
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                DraftBanner()
+                                Box(modifier = Modifier.weight(1f)) { CalibrationContent(navState = navState) }
+                            }
                         } else {
                             ConfigurationRequiredPlaceholder()
                         }
@@ -148,7 +152,12 @@ fun MxTApp(navState: NavigationState = remember { NavigationState() }) {
                     }
                     RailDestination.OPTIMIZER -> {
                         if (isConfigured) {
-                            OptimizerScreen(preloadedLogDir = navState.optimizerLogDir)
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                DraftBanner()
+                                Box(modifier = Modifier.weight(1f)) {
+                                    OptimizerScreen(preloadedLogDir = navState.optimizerLogDir)
+                                }
+                            }
                         } else {
                             ConfigurationRequiredPlaceholder()
                         }

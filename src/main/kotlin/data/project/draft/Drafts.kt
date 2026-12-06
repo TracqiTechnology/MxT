@@ -62,6 +62,20 @@ object Drafts {
     @OptIn(ExperimentalCoroutinesApi::class)
     private val currentCarFlow = projects.flatMapLatest { it.currentCar }
 
+    /** The car that is open now (from the bound project store). */
+    val car: StateFlow<DraftCar?> =
+        currentCarFlow.stateIn(scope, SharingStarted.Eagerly, null)
+
+    /** Raised after every change a view of the draft or of the car's revisions has to follow. */
+    val version: StateFlow<Long> = tick
+
+    /** Revision on the car (flashed), or null. */
+    fun onTheCar(car: DraftCar): Int? = projects.value.onTheCar(car.id)
+
+    /** The revision a "Mark flashed" would offer: the latest finished one, when it is not on the car. */
+    fun markableRevision(car: DraftCar): DraftRevision? =
+        latest(car)?.takeIf { it.number != onTheCar(car) }
+
     /** What the current car's draft folder holds (recomputed when the car, the BIN or the folder changes). */
     val state: StateFlow<DraftState> =
         combine(currentCarFlow, tick) { car, _ -> car?.let { stateOf(it) } ?: DraftState.None }
