@@ -1,6 +1,9 @@
 package replay
 
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.onNodeWithTag
@@ -97,6 +100,16 @@ class CustomerCarSwitchReplayTest : ProjectReplayTest() {
         assertTrue(r.left >= 0f && r.right <= window.width + 0.5f, "$tag spans ${r.left}..${r.right} in a window ${window.width} wide")
     }
 
+    /** A long name is cut with an ellipsis on one line, not wrapped over the controls below it. */
+    private fun SkikoComposeUiTest.assertOneLine(tag: String) {
+        val node = onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode()
+        val results = mutableListOf<TextLayoutResult>()
+        val read = node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action ?: error("$tag has no text layout")
+        read(results)
+        assertEquals(1, results.single().lineCount, "$tag wraps")
+        assertTrue(results.single().hasVisualOverflow, "$tag is cut short, so the test really used a name too long to fit")
+    }
+
     private fun longTextAt(window: Size) {
         val dir = folder(binA, xdfA)
         val store = firstStart()
@@ -110,6 +123,7 @@ class CustomerCarSwitchReplayTest : ProjectReplayTest() {
         app(FakeFileChooser(), window) {
             waitForTag("revisions-title")
             val railRight = onNodeWithTag("project-rail").fetchSemanticsNode().boundsInRoot.right
+            assertOneLine("rail-customer-name")
             for (tag in listOf("rail-customer-name", "rail-car-${car.id}")) {
                 assertInside(tag, window)
                 assertTrue(onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.right <= railRight + 0.5f, "$tag stays inside the rail")
@@ -120,10 +134,12 @@ class CustomerCarSwitchReplayTest : ProjectReplayTest() {
 
             click("rail-customer")
             assertInside("customer-name-${customer.id}", window)
+            assertOneLine("customer-name-${customer.id}")
             click("customer-row-${customer.id}")
             waitForTag("customer-home-title")
             assertInside("customer-home-title", window)
             assertInside("car-card-name-${car.id}", window)
+            assertOneLine("car-card-name-${car.id}")
             assertInside("car-card-meta-${car.id}", window)
             assertInside("car-card-${car.id}", window)
         }
