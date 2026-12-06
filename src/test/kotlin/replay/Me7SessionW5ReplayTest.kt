@@ -55,14 +55,16 @@ import kotlin.test.fail
  *
  * On a BIN with the 16-bit KFZW load axis the stretched axis is written. On a stock BIN the axis is 8 bit
  * and ends at 191.25 %: the stretch is refused with the writer's reason and nothing changes, and the rpm
- * breakpoint alone moves one byte. The same happens on the 16-bit BIN with the newest 2019 XDF, whose
- * "(HEX)" table overlaps the 16-bit axis (see [Me7SessionW5.hexViewRefusal]).
+ * breakpoint alone moves one byte. The newest 2019 XDF also shows the 16-bit axis and its count word as a
+ * raw "(HEX)" table: the write goes through there too, and that table shows the new words (see
+ * [Me7SessionW5.hasHexView]; before the fix "Allow writing an axis whose raw hex view covers the same
+ * bytes" the writer refused it, and this test asserted the refusal).
  *
  * Expected values come from [Me7SessionW5] (derived without MxT code). After every write the status line,
  * the whole BIN image and the re-parsed screen are checked, and all of it again after reopening.
  *
- * Quick scope runs the stock 551M BIN and the 16-bit KFZW BIN; `-PsweepScope=full` runs every ME7 XDF pair
- * that defines the maps.
+ * Quick scope runs the stock 551M BIN, the 16-bit KFZW BIN and the 16-bit BIN with the newest 2019 XDF;
+ * `-PsweepScope=full` runs every ME7 XDF pair that defines the maps.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
@@ -71,6 +73,7 @@ class Me7SessionW5ReplayTest {
 
     private companion object {
         val QUICK = setOf("551M 0002", "551M 16-bit KFZW")
+        const val HEX_VIEW_PAIR = "551M 16-bit KFZW and KFLDHBN, newest 2019 XDF"
         val SURFACE = Size(1800f, 2600f)
 
         /**
@@ -139,6 +142,14 @@ class Me7SessionW5ReplayTest {
     fun `KFMIOP, KFMIRL and KFZW are rescaled for a 3 bar sensor, written and read back after reopening`() =
         eachPair(sessionPairs) { session(it) }
 
+    /** The pair whose definition views the 16-bit load axis as a raw table, in every sweep scope. */
+    @Test
+    fun `newest 2019 XDF - KFZW's 16-bit load axis is written through its HEX view, read back and reopened`() {
+        val pair = BinSweepPairs.all.single { it.label == HEX_VIEW_PAIR }
+        assertTrue(Me7SessionW5.has16BitLoad(pair) && Me7SessionW5.hasHexView(pair), "premise: $pair")
+        session(pair)
+    }
+
     private fun session(pair: BinPair) {
         val sixteenBit = Me7SessionW5.has16BitLoad(pair)
         Me7SessionW5.session(pair) { s ->
@@ -149,22 +160,7 @@ class Me7SessionW5ReplayTest {
                 val afterIop = kfmiopStep(pair, s)
                 kfzwopStep(pair, afterIop)
                 val afterIrl = kfmirlStep(pair, s, afterIop)
-                val hexView = Me7SessionW5.hexViewRefusal(pair)
-                when {
-                    !sixteenBit -> kfzwRefusedStep(pair, false, s, afterIrl, Me7SessionW5.ZW_X8_STRETCHED) { status ->
-                        // The 8-bit axis ends at 255 * 0.75 = 191.25 %; the first breakpoint past it is [10] = 198.4723746 %.
-                        val title = Me7SessionW5.titlesOf(pair).kfzw
-                        assertTrue(status.startsWith("Write failed: Refusing to write '$title': Value 198.4723746"), "$pair: '$status'")
-                        assertTrue(
-                            "outside 8-bit unsigned range for 'x'; the maximum encodable value is 191.25 (minimum 0.0)" in status,
-                            "$pair: '$status'"
-                        )
-                    }
-                    hexView != null -> kfzwRefusedStep(pair, true, s, afterIrl, Me7SessionW5.ZW_X16_STRETCHED) { status ->
-                        assertEquals("Write failed: Refusing to write '${Me7SessionW5.titlesOf(pair).kfzw}': $hexView", status, "$pair")
-                    }
-                    else -> kfzw16Step(pair, s, afterIrl)
-                }
+                if (sixteenBit) kfzw16Step(pair, s, afterIrl) else kfzw8Step(pair, s, afterIrl)
             }
             val written = s.bytes()
             for ((name, bytes) in Me7SessionW5.DAMOS_ONLY_MAPS) {
@@ -173,7 +169,10 @@ class Me7SessionW5ReplayTest {
                     "$pair: $name is in no definition, so its bytes must not change"
                 )
             }
-            Me7SessionW5.reopened(pair, s.binFile) { app { reopenStep(pair, sixteenBit, written) } }
+            Me7SessionW5.reopened(pair, s.binFile) { fresh ->
+                app { reopenStep(pair, sixteenBit, written) }
+                if (sixteenBit && Me7SessionW5.hasHexView(pair)) assertHexView("$pair after reopening", fresh)
+            }
         }
     }
 
@@ -390,40 +389,54 @@ class Me7SessionW5ReplayTest {
 
         writeKfzw(pair)
         assertKfzwWritten(pair, true, s, want)
+        if (Me7SessionW5.hasHexView(pair)) {
+            s.awaitShownMatchesDisk(listOf(s.shown(Me7SessionW5.HEX_VIEW).first))
+            assertHexView("$pair after the KFZW write", s)
+        }
+    }
+
+    /** The raw table over the 16-bit axis: its bytes on disk, and the words the app shows for it. */
+    private fun assertHexView(what: String, s: ReplaySession) {
+        Me7SessionW5.assertHexViewBytes(what, s.bytes())
+        assertEquals(
+            Me7SessionW5.HEX_VIEW_WRITTEN.map { it.toDouble() },
+            s.shown(Me7SessionW5.HEX_VIEW).second.zAxis.flatMap { it.toList() },
+            "$what: '${Me7SessionW5.HEX_VIEW}' as the app shows it"
+        )
     }
 
     /**
-     * The stretched load axis cannot be written: the writer's reason is on screen and no byte changes.
-     * The rpm breakpoint alone then moves one byte.
+     * On the 8-bit load axis the stretch cannot be written: the writer's reason is on screen and no byte
+     * changes. The rpm breakpoint alone then moves one byte.
      */
-    private fun ComposeUiTest.kfzwRefusedStep(
-        pair: BinPair,
-        sixteenBit: Boolean,
-        s: ReplaySession,
-        pre: ByteArray,
-        stretched: DoubleArray,
-        assertReason: (String) -> Unit
-    ) {
-        openKfzw(pair, sixteenBit, pre, "$pair before the KFZW rescale")
+    private fun ComposeUiTest.kfzw8Step(pair: BinPair, s: ReplaySession, pre: ByteArray) {
+        openKfzw(pair, false, pre, "$pair before the KFZW rescale")
         assertKfzwNotice(null)
-        applyKfzwLoadBanner(pair, stretched)
+        applyKfzwLoadBanner(pair, Me7SessionW5.ZW_X8_STRETCHED)
         assertKfzwNotice(KFZW_PAST_LOAD)
         applyKfzwRpmBanner(pair)
         assertKfzwNotice(KFZW_PAST_BOTH)
 
         writeKfzw(pair)
-        assertReason(textUnder("kfzw-write-status"))
+        // The 8-bit axis ends at 255 * 0.75 = 191.25 %; the first breakpoint past it is [10] = 198.4723746 %.
+        val status = textUnder("kfzw-write-status")
+        val title = Me7SessionW5.titlesOf(pair).kfzw
+        assertTrue(status.startsWith("Write failed: Refusing to write '$title': Value 198.4723746"), "$pair: '$status'")
+        assertTrue(
+            "outside 8-bit unsigned range for 'x'; the maximum encodable value is 191.25 (minimum 0.0)" in status,
+            "$pair: '$status'"
+        )
         assertImage("$pair after the refused KFZW write", pre, s.bytes())
 
         // Leaving the tab disposes the screen: the native axes are back and the rpm banner is offered again.
         openTab("KFMIRL")
-        openKfzw(pair, sixteenBit, pre, "$pair back on KFZW")
+        openKfzw(pair, false, pre, "$pair back on KFZW")
         assertKfzwNotice(null)
         applyKfzwRpmBanner(pair)
         assertKfzwNotice(KFZW_PAST_RPM)
 
         writeKfzw(pair)
-        assertKfzwWritten(pair, sixteenBit, s, Me7SessionW5.kfzwRpmWritten(pre))
+        assertKfzwWritten(pair, false, s, Me7SessionW5.kfzwRpmWritten(pre))
     }
 
     // ── reopen ────────────────────────────────────────────────────────────
