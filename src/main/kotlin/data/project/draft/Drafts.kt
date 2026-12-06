@@ -18,16 +18,18 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.time.Instant
+import java.time.LocalDate
 
 /**
  * The car's draft: the one revision that is being written.
  *
- * On disk: `<carDir>/draft/draft.json` (`number`, `parent`, `createdAt`) beside
- * `<carDir>/draft/<R0 BIN file name>`, a byte copy of the parent's BIN. The draft
+ * The draft is numbered live (the car's highest revision + 1). On disk: `<carDir>/draft/draft.json`
+ * (`number` as of creation, for the BIN's name and start-up clean-up only; `parent`; `createdAt`) beside
+ * `<carDir>/draft/R<n>.bin`, a byte copy of the parent's BIN. The draft
  * exists exactly when `draft.json` does; the BIN copy is written first.
  * Finishing registers the BIN as the next revision, then removes `draft/`; a
- * `draft/` whose number is already registered is a finished leftover and is
- * removed the next time the car is looked at.
+ * `draft/` whose BIN equals a revision's BIN with the same parent is a finished
+ * leftover and is removed the next time the car is looked at.
  */
 object Drafts {
     private const val DRAFT_DIR = "draft"
@@ -127,26 +129,32 @@ object Drafts {
             return DraftState.Unreadable("Draft R${parsed.number} can't be read: bad createdAt '${parsed.createdAt}'")
         }
         val revisions = projects.value.revisions(car.id)
-        // Registered already: Finish crashed after registering; the folder is a leftover.
-        if (revisions.any { it.number == parsed.number }) return DraftState.None
-        val r0 = revisions.firstOrNull { it.number == 0 }
-        val binName = r0?.binFile?.name ?: findBin(File(car.dir, DRAFT_DIR))?.name
-        val bin = binName?.let { File(File(car.dir, DRAFT_DIR), it) }
-        if (bin == null || !bin.isFile) {
+        val bin = File(File(car.dir, DRAFT_DIR), "R${parsed.number}.bin")
+        if (!bin.isFile) {
             return DraftState.Unreadable("Draft R${parsed.number} can't be read: its BIN is missing")
         }
-        return DraftState.Open(Draft(car.id, parsed.number, parsed.parent, bin, createdAt))
+        // Finish crashed after registering the revision: the folder is a leftover, not a draft.
+        if (isRegisteredCopy(revisions, parsed.parent, bin)) return DraftState.None
+        // The number is live: the next one after the revisions the car has now.
+        val number = (revisions.maxOfOrNull { it.number } ?: -1) + 1
+        return DraftState.Open(Draft(car.id, number, parsed.parent, bin, createdAt))
     }
 
-    private fun findBin(dir: File): File? = dir.listFiles { f -> f.isFile && f.name != DRAFT_JSON && !f.name.endsWith(".tmp") }?.firstOrNull()
+    /** True when a revision whose parent is [parent] holds exactly the bytes of [bin]. */
+    private fun isRegisteredCopy(revisions: List<DraftRevision>, parent: Int, bin: File): Boolean =
+        revisions.any { r ->
+            r.parent == parent && r.binFile.isFile && r.binFile.length() == bin.length() &&
+                r.binFile.readBytes().contentEquals(bin.readBytes())
+        }
 
     /** Removes a `draft/` folder left behind by a Finish that registered its revision but did not clean up. */
     fun recover(car: DraftCar) {
         val dir = File(car.dir, DRAFT_DIR)
         val jsonFile = File(dir, DRAFT_JSON)
         if (!jsonFile.isFile) return
-        val number = runCatching { json.decodeFromString<DraftJson>(jsonFile.readText()).number }.getOrNull() ?: return
-        if (projects.value.revisions(car.id).any { it.number == number }) {
+        val parsed = runCatching { json.decodeFromString<DraftJson>(jsonFile.readText()) }.getOrNull() ?: return
+        val bin = File(dir, "R${parsed.number}.bin")
+        if (bin.isFile && isRegisteredCopy(projects.value.revisions(car.id), parsed.parent, bin)) {
             dir.deleteRecursively()
             refresh()
         }
@@ -163,14 +171,13 @@ object Drafts {
         val revisions = projects.value.revisions(car.id)
         val parent = revisions.maxByOrNull { it.number }
             ?: throw DraftRefused("This car has no revision to start a draft from")
-        val r0 = revisions.firstOrNull { it.number == 0 } ?: parent
         if (!parent.binFile.isFile) throw DraftRefused("R${parent.number}'s BIN is missing: ${parent.binFile.name}")
         val number = parent.number + 1
         val dir = File(car.dir, DRAFT_DIR)
         // A folder without draft.json is an unfinished create, not a draft.
         if (dir.exists()) dir.deleteRecursively()
         dir.mkdirs()
-        val bin = File(dir, r0.binFile.name)
+        val bin = File(dir, "R$number.bin")
         val createdAt = Instant.now()
         try {
             Files.copy(parent.binFile.toPath(), bin.toPath(), StandardCopyOption.COPY_ATTRIBUTES)
@@ -179,6 +186,8 @@ object Drafts {
             dir.deleteRecursively()
             throw DraftRefused("Could not create the draft: ${e.message ?: e.javaClass.simpleName}")
         }
+        projects.value.setWorkingBin(car.id, bin)
+        pointOpenBinAt(car, bin)
         refresh()
         return Draft(car.id, number, parent.number, bin, createdAt)
     }
@@ -187,7 +196,8 @@ object Drafts {
     fun open(car: DraftCar): Draft? {
         recover(car)
         val draft = draftOf(car) ?: return null
-        if (!sameFile(BinFilePreferences.file.value, draft.binFile)) BinFilePreferences.setFile(draft.binFile)
+        projects.value.setWorkingBin(car.id, draft.binFile)
+        pointOpenBinAt(car, draft.binFile)
         refresh()
         return draft
     }
@@ -200,18 +210,21 @@ object Drafts {
             is DraftState.Unreadable -> throw DraftRefused(s.reason)
             DraftState.None -> throw DraftRefused("This car has no draft to finish")
         }
-        val wasOpen = sameFile(BinFilePreferences.file.value, draft.binFile)
-        val registered = projects.value.addRevision(car.id, draft.number, name.trim(), draft.parent, draft.binFile)
+        val registered = projects.value.addRevision(car.id, name.trim(), draft.parent, draft.binFile)
+        check(registered.number == draft.number) {
+            "R${registered.number} was registered but the draft was R${draft.number}"
+        }
         File(car.dir, DRAFT_DIR).deleteRecursively()
         // The draft BIN was moved into the revision; keep the open file valid (view-only now).
-        if (wasOpen) BinFilePreferences.setFile(registered.binFile)
+        projects.value.setWorkingBin(car.id, registered.binFile)
+        pointOpenBinAt(car, registered.binFile)
         projects.value.changed()
         refresh()
         return registered
     }
 
     /** Sets revision [number] on the car. A draft can't be marked: finish it first. */
-    fun markFlashed(car: DraftCar, number: Int, at: Instant = Instant.now()) {
+    fun markFlashed(car: DraftCar, number: Int, on: LocalDate = LocalDate.now()) {
         val draft = (stateOf(car) as? DraftState.Open)?.draft
         if (draft != null && draft.number == number) {
             throw DraftRefused("R$number is still a draft; finish it before marking it flashed")
@@ -219,9 +232,15 @@ object Drafts {
         if (projects.value.revisions(car.id).none { it.number == number }) {
             throw DraftRefused("R$number is not a finished revision of this car")
         }
-        projects.value.setOnTheCar(car.id, number, at)
+        projects.value.markFlashed(car.id, number, on)
         projects.value.changed()
         refresh()
+    }
+
+    /** [markFlashed] by car id, for callers that hold the id only (the Logger's draft row). */
+    fun markFlashed(carId: String, number: Int, on: LocalDate = LocalDate.now()) {
+        val car = projects.value.car(carId) ?: throw DraftRefused("Open a car to write")
+        markFlashed(car, number, on)
     }
 
     /** Non-null when [file] is a BIN that must never be written: R0 or a finished revision. */
@@ -231,6 +250,13 @@ object Drafts {
             "R0 is the stock BIN and is locked; MxT writes only into the draft."
         } else {
             "R${revision.number} is finished; MxT writes only into the draft."
+        }
+    }
+
+    /** The open BIN follows the car's working BIN, for the car that is open only. */
+    private fun pointOpenBinAt(car: DraftCar, bin: File) {
+        if (projects.value.currentCar.value?.id == car.id && !sameFile(BinFilePreferences.file.value, bin)) {
+            BinFilePreferences.setFile(bin)
         }
     }
 

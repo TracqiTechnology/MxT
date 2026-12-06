@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.time.Instant
+import java.time.LocalDate
 
 /**
  * In-memory stand-in for the project store, laid out like one on disk:
@@ -26,7 +26,7 @@ class FakeDraftProjects(val root: File) : DraftProjects {
         val dir = File(root, id).also { it.mkdirs() }
         val car = DraftCar(id, dir)
         cars[id] = car
-        val r0 = File(File(dir, "R0").also { it.mkdirs() }, bin.name)
+        val r0 = File(File(dir, "revisions").also { it.mkdirs() }, "R0.bin")
         Files.copy(bin.toPath(), r0.toPath(), StandardCopyOption.REPLACE_EXISTING)
         revs[id] = mutableListOf(DraftRevision(0, "Stock", null, r0))
         _current.value = car
@@ -36,17 +36,23 @@ class FakeDraftProjects(val root: File) : DraftProjects {
     fun open(id: String) { _current.value = cars.getValue(id) }
     fun close() { _current.value = null }
 
+    override fun car(carId: String): DraftCar? = cars[carId]
     override fun revisions(carId: String): List<DraftRevision> = revs[carId].orEmpty().toList()
     override fun onTheCar(carId: String): Int? = flashed[carId]
 
-    override fun addRevision(carId: String, number: Int, name: String, parent: Int, bin: File): DraftRevision {
+    override fun addRevision(carId: String, name: String, parent: Int, bin: File): DraftRevision {
         val car = cars.getValue(carId)
-        val dest = File(File(car.dir, "R$number").also { it.mkdirs() }, bin.name)
-        Files.move(bin.toPath(), dest.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        val number = revs.getValue(carId).maxOf { it.number } + 1
+        val dest = File(File(car.dir, "revisions").also { it.mkdirs() }, "R$number.bin")
+        Files.copy(bin.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
         return DraftRevision(number, name, parent, dest).also { revs.getValue(carId) += it }
     }
 
-    override fun setOnTheCar(carId: String, number: Int, at: Instant) { flashed[carId] = number }
+    override fun markFlashed(carId: String, number: Int, on: LocalDate) { flashed[carId] = number }
+
+    private val working = HashMap<String, File>()
+    override fun setWorkingBin(carId: String, bin: File) { working[carId] = bin }
+    fun workingBin(carId: String): File? = working[carId]
 
     override fun revisionOwning(file: File): Pair<String, DraftRevision>? {
         val target = runCatching { file.canonicalFile }.getOrNull() ?: return null

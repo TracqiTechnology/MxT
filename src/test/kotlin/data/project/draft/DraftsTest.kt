@@ -5,7 +5,7 @@ import support.FakeDraftProjects
 import support.GlobalTestStateSnapshot
 import java.io.File
 import java.nio.file.Files
-import java.time.Instant
+import java.time.LocalDate
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -52,7 +52,8 @@ class DraftsTest {
         assertEquals(1, draft.number)
         assertEquals(0, draft.parent)
         assertContentEquals(stockBytes, draft.binFile.readBytes())
-        assertEquals(File(File(car.dir, "draft"), r0().name), draft.binFile)
+        assertEquals(File(File(car.dir, "draft"), "R1.bin"), draft.binFile)
+        assertEquals(draft.binFile, projects.workingBin(car.id), "the car's working BIN is the draft")
         assertTrue(File(File(car.dir, "draft"), "draft.json").isFile)
     }
 
@@ -98,6 +99,7 @@ class DraftsTest {
         assertFalse(File(car.dir, "draft").exists())
         assertContentEquals(stockBytes, r0().readBytes(), "R0 is untouched")
         assertEquals(rev.binFile, BinFilePreferences.file.value, "the open BIN follows the draft into R1")
+        assertEquals(rev.binFile, projects.workingBin(car.id), "the car's working BIN follows too")
     }
 
     @Test
@@ -107,7 +109,7 @@ class DraftsTest {
         assertContains(e.reason, "finish it")
         assertNull(projects.onTheCar(car.id))
         Drafts.finish(car, "First")
-        Drafts.markFlashed(car, 1, Instant.parse("2026-01-02T03:04:05Z"))
+        Drafts.markFlashed(car, 1, LocalDate.of(2026, 1, 2))
         assertEquals(1, projects.onTheCar(car.id))
         Drafts.markFlashed(car, 0)
         assertEquals(0, projects.onTheCar(car.id), "R0 can be on the car")
@@ -132,11 +134,32 @@ class DraftsTest {
         val draft = Drafts.create(car)
         // Crash between registering the revision and removing the folder: register by hand, keep draft/.
         val copy = File(root, "crash.bin").also { draft.binFile.copyTo(it) }
-        projects.addRevision(car.id, draft.number, "Crashed", draft.parent, copy)
+        projects.addRevision(car.id, "Crashed", draft.parent, copy)
         assertNull(Drafts.draftOf(car), "a registered number is no draft")
         Drafts.recover(car)
         assertFalse(File(car.dir, "draft").exists())
         assertEquals(1, projects.revisions(car.id).count { it.number == 1 })
+    }
+
+    @Test
+    fun `a leftover draft folder that no revision's bytes match is kept as the draft`() {
+        val draft = Drafts.create(car)
+        draft.binFile.writeBytes(ByteArray(256) { 9 })
+        // A revision with the same parent but other bytes is not this draft finished.
+        projects.addRevision(car.id, "Other", draft.parent, File(root, "other.bin").also { it.writeBytes(ByteArray(256) { 4 }) })
+        Drafts.recover(car)
+        val kept = assertNotNull(Drafts.draftOf(car))
+        assertContentEquals(ByteArray(256) { 9 }, kept.binFile.readBytes())
+    }
+
+    @Test
+    fun `the draft's number is live and finish registers exactly that number`() {
+        val draft = Drafts.create(car)
+        assertEquals(1, draft.number)
+        projects.addRevision(car.id, "Imported", 0, File(root, "imported.bin").also { it.writeBytes(ByteArray(256) { 4 }) })
+        val live = assertNotNull(Drafts.draftOf(car))
+        assertEquals(2, live.number, "R1 is taken, so the draft is R2 now")
+        assertEquals(2, Drafts.finish(car, "After import").number)
     }
 
     @Test
@@ -150,13 +173,13 @@ class DraftsTest {
         assertContains(target.reason, "can't be read")
         assertFailsWith<DraftRefused> { Drafts.create(car) }
         assertEquals("{ not json", json.readText())
-        assertTrue(File(File(car.dir, "draft"), r0().name).isFile)
+        assertTrue(File(File(car.dir, "draft"), "R1.bin").isFile)
     }
 
     @Test
     fun `an unfinished create without draft json is not a draft and is replaced`() {
         val dir = File(car.dir, "draft").also { it.mkdirs() }
-        File(dir, r0().name).writeBytes(ByteArray(3))
+        File(dir, "R1.bin").writeBytes(ByteArray(3))
         assertNull(Drafts.draftOf(car))
         val draft = Drafts.create(car)
         assertContentEquals(stockBytes, draft.binFile.readBytes())
@@ -169,6 +192,8 @@ class DraftsTest {
         projects.open(car.id)
         assertEquals(WriteTarget.Refused("Create a draft from R0 to write"), Drafts.resolveWriteTarget())
         val draft = Drafts.create(car)
+        assertEquals(WriteTarget.ToDraft(draft), Drafts.resolveWriteTarget(), "creating a draft opens it")
+        BinFilePreferences.setFile(r0())
         assertIs<WriteTarget.Refused>(Drafts.resolveWriteTarget(), "the draft exists but its BIN is not the open file")
         Drafts.open(car)
         assertEquals(WriteTarget.ToDraft(draft), Drafts.resolveWriteTarget())
@@ -208,5 +233,19 @@ class DraftsTest {
         val rev = Drafts.finish(car, "First")
         assertEquals("R1 is finished; MxT writes only into the draft.", Drafts.lockedReason(rev.binFile))
         assertNull(Drafts.lockedReason(File(root, "stock.bin")))
+    }
+
+    @Test
+    fun `the open BIN is repointed only for the car that is open`() {
+        val other = projects.addCar("car-b", File(root, "stock.bin"))
+        projects.open("car-a")
+        BinFilePreferences.setFile(r0())
+        val before = BinFilePreferences.file.value
+        val draftB = Drafts.create(other)
+        assertEquals(before, BinFilePreferences.file.value, "car-b is not open: the open BIN stays")
+        assertEquals(draftB.binFile, projects.workingBin("car-b"), "its working BIN is the draft")
+        projects.open("car-b")
+        Drafts.open(other)
+        assertEquals(draftB.binFile, BinFilePreferences.file.value)
     }
 }

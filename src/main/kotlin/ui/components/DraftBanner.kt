@@ -30,6 +30,7 @@ import data.project.draft.DraftCar
 import data.project.draft.DraftRefused
 import data.project.draft.DraftState
 import data.project.draft.Drafts
+import ui.screens.draft.FinishDraftDialog
 
 /**
  * The bar at the top of Calibration and Optimizer.
@@ -73,12 +74,7 @@ private fun OpenDraftBar(car: DraftCar, draft: Draft, onViewRevision: ((Int) -> 
             append(" · R${draft.parent}'s ${parentLogs.size} ${if (parentLogs.size == 1) "log" else "logs"} loaded")
         }
     }
-    Surface(
-        color = MaterialTheme.colorScheme.tertiaryContainer,
-        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary),
-        modifier = modifier.fillMaxWidth().testTag("draft-banner")
-    ) {
+    DraftBannerPlate(modifier = modifier.testTag("draft-banner")) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -96,53 +92,10 @@ private fun OpenDraftBar(car: DraftCar, draft: Draft, onViewRevision: ((Int) -> 
                     Text("View R${draft.parent}")
                 }
             }
-            Button(onClick = { showFinish = true }, modifier = Modifier.testTag("draft-finish")) {
-                Text("Finish R${draft.number}")
-            }
+            DraftPrimaryAction("Finish R${draft.number}", "draft-finish") { showFinish = true }
         }
     }
-    if (showFinish) FinishDraftDialog(car, draft, onClose = { showFinish = false })
-}
-
-/** Asks for the revision's name, then closes the draft into it. */
-@Composable
-fun FinishDraftDialog(car: DraftCar, draft: Draft, onClose: () -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text("Finish R${draft.number}") },
-        text = {
-            androidx.compose.foundation.layout.Column {
-                Text("Name this revision. R${draft.number} is frozen once it is finished; the next draft starts from it.")
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it; error = null },
-                    label = { Text("Name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("draft-finish-name")
-                )
-                error?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("draft-finish-error"))
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = name.isNotBlank(),
-                modifier = Modifier.testTag("draft-finish-confirm"),
-                onClick = {
-                    try {
-                        Drafts.finish(car, name)
-                        onClose()
-                    } catch (e: DraftRefused) {
-                        error = e.reason
-                    }
-                }
-            ) { Text("Finish R${draft.number}") }
-        },
-        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } }
-    )
+    if (showFinish) FinishDraftDialog(car, onFinished = { showFinish = false }, onDismiss = { showFinish = false })
 }
 
 @Composable
@@ -150,11 +103,7 @@ private fun NoDraftBar(car: DraftCar, state: DraftState, reason: String?, modifi
     var failure by remember { mutableStateOf<String?>(null) }
     val latest = remember(car, version) { Drafts.latest(car) }
     val markable = remember(car, version) { Drafts.markableRevision(car) }
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.fillMaxWidth().testTag("draft-bar")
-    ) {
+    DraftBarPlate(modifier = modifier.testTag("draft-bar")) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -168,24 +117,18 @@ private fun NoDraftBar(car: DraftCar, state: DraftState, reason: String?, modifi
                 modifier = Modifier.weight(1f).testTag("draft-bar-reason")
             )
             if (markable != null) {
-                OutlinedButton(
-                    onClick = {
-                        failure = try { Drafts.markFlashed(car, markable.number); null } catch (e: DraftRefused) { e.reason }
-                    },
-                    modifier = Modifier.testTag("draft-mark-flashed")
-                ) { Text("Mark R${markable.number} flashed") }
+                DraftSecondaryAction("Mark R${markable.number} flashed", "draft-mark-flashed") {
+                    failure = try { Drafts.markFlashed(car, markable.number); null } catch (e: DraftRefused) { e.reason }
+                }
             }
             when (state) {
-                is DraftState.Open -> Button(
-                    onClick = { failure = null; Drafts.open(car) },
-                    modifier = Modifier.testTag("draft-continue")
-                ) { Text("Continue R${state.draft.number}") }
-                DraftState.None -> if (latest != null) Button(
-                    onClick = {
-                        failure = try { Drafts.create(car); Drafts.open(car); null } catch (e: DraftRefused) { e.reason }
-                    },
-                    modifier = Modifier.testTag("draft-create")
-                ) { Text("Create draft from R${latest.number}") }
+                is DraftState.Open ->
+                    DraftPrimaryAction("Continue R${state.draft.number}", "draft-continue") { failure = null; Drafts.open(car) }
+                DraftState.None -> if (latest != null) {
+                    DraftPrimaryAction("Create draft from R${latest.number}", "draft-create") {
+                        failure = try { Drafts.create(car); null } catch (e: DraftRefused) { e.reason }
+                    }
+                }
                 is DraftState.Unreadable -> Unit
             }
         }
