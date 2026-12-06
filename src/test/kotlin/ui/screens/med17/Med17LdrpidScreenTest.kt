@@ -54,8 +54,8 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
             ui.screens.ldrpid.LdrpidScreen()
         }
 
-        onNodeWithText("Write KFLDRL").assertExists()
-        onNodeWithText("Write KFLDIMX").assertExists()
+        onNodeWithText("Write KFLDRL to R1").assertExists()
+        onNodeWithText("Write KFLDIMX to R1").assertExists()
     }
 
     @Test
@@ -64,7 +64,7 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
             ui.screens.ldrpid.LdrpidScreen()
         }
 
-        onNodeWithText("Write KFLDRL").assertIsNotEnabled()
+        onNodeWithText("Write KFLDRL to R1").assertIsNotEnabled()
         onAllNodesWithText("Are you sure you want to write KFLDRL to the binary?")
             .assertCountEquals(0)
     }
@@ -75,7 +75,7 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
             ui.screens.ldrpid.LdrpidScreen()
         }
 
-        onNodeWithText("Write KFLDIMX").assertIsNotEnabled()
+        onNodeWithText("Write KFLDIMX to R1").assertIsNotEnabled()
         onAllNodesWithText("Are you sure you want to write KFLDIMX to the binary?")
             .assertCountEquals(0)
     }

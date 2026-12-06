@@ -39,6 +39,7 @@ class GlobalTestStateSnapshot private constructor(
     private val referenceDirectPressureBarAbsolute: Double
 ) {
     fun restore() {
+        data.project.draft.Drafts.unbind()
         // Bug #13: clear() now leaves Dropped tombstones; tests must start
         // Empty, so discard everything explicitly (null replaces a tombstone).
         SharedAxisPreferences.setKfmiopEditedYAxis(null)
