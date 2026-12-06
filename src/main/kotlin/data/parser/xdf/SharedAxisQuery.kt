@@ -72,7 +72,8 @@ internal object SharedAxisQuery {
     /** One map: a title can name several maps (same-title variants); z storage tells them apart. */
     private fun mapKey(def: TableDefinition): Pair<String, Int> = def.tableName to def.zAxis.address
 
-    private fun sameStorage(candidate: AxisDefinition?, axis: AxisDefinition): Boolean =
+    /** True when [candidate] reads [axis]'s storage (address, element size, count). */
+    fun sameStorage(candidate: AxisDefinition?, axis: AxisDefinition): Boolean =
         candidate != null &&
             candidate.address == axis.address &&
             candidate.sizeBits == axis.sizeBits &&

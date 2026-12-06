@@ -105,13 +105,11 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
 
         const val REFUSAL = "MxT can't yet read this KP map's layout reliably; waits on #138"
 
-        /**
-         * The writer's own refusal with the KP loaded. On this BIN the app reads "KFZW 16" and "KFZW2 16" on the
-         * load axis the ECU stores, 0x100ff (DamosW2Known, KFZW 16 AxisType x), not the 0x10032 the KP names, so the
-         * writer wants them in the batch; the screen does not list them on that axis.
-         */
-        const val KFZW_16_REFUSAL = "Refusing to write 'KFZW': its x-axis at 0x100ff is shared by 4 other map(s); " +
-            "the batch is missing: 'KFZW 16', 'KFZW2 16'"
+        /** KFZW rpm[12]: 0x100C2 + 12 = 0x100CE = 7d = 125 x 40 = 5000; 4760 / 40 = 119 = 77. */
+        const val RPM_12 = 0x100CE
+
+        /** KFZWMS z[12][3]: the signed cell of row 12 (see [ROW_12_AFTER]). */
+        const val KFZWMS_ROW_12_CELL = 0x11C43
 
         /**
          * KFZW's third load breakpoint moved from 27 (0x100ff + 2 = 24 = 36 x 0.75) to 33 (44 = 2c), half way to the
@@ -130,6 +128,24 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             0x11BB0 to "bd bb bb bc bc bc bc c1 c5 c5 c4 c0 c3 c4 c8 cc",
             KFZW_Z to "17 1b 20 23 24 24 25 2a 2e 2f 2c 2c 30 31 32 33",
             0x11D32 to "22 26 29 2c 2d 2d 2e 2f 30 33 33 32 33 34 34 35"
+        )
+
+        /**
+         * KFZW's rpm breakpoint 12 moved from 5000 (7d) to 4760 (77), half way back to breakpoint 11, 4520 (71 = 113).
+         * Every other breakpoint stays, so on each map on this axis only row 12 changes, to the mean of the stock
+         * counts of rows 11 and 12, taken from `xxd` as signed bytes and truncated toward zero. Rows 11 | 12 at z + 132
+         * and z + 144:
+         *
+         * KFZWMS (0x11bb0): 81 81 81 ff ff ff 00 00 ff 01 fe f4 | 81 81 81 04 03 05 04 05 03 02 fd f4. Column 3 is
+         * (-1 + 4) / 2 = 1; read as unsigned it would be (255 + 4) / 2 = 129 = 81. Columns 4, 5, 8 and 10 differ the
+         * same way.
+         * KFZW (0x11c72): 37 34 2d 2b 29 22 1d 15 10 0e 02 f9 | 37 37 33 2e 2a 20 1b 14 0f 0e 01 f8.
+         * KFZW2 (0x11d32): 3f 3d 36 2f 2a 22 1b 14 11 0d 07 fd | 3f 3e 37 2f 2b 24 1c 16 11 0d 05 fc.
+         */
+        val ROW_12_AFTER = mapOf(
+            0x11BB0 to "81 81 81 01 01 02 02 02 01 01 fe f4",
+            KFZW_Z to "37 35 30 2c 29 21 1c 14 0f 0e 01 f9",
+            0x11D32 to "3f 3d 36 2f 2a 23 1b 15 11 0d 06 fd"
         )
     }
 
@@ -202,9 +218,8 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
      * #138), so resampling it onto a new load breakpoint would store wrong cells. The confirmation still names it;
      * confirming is refused for that reason and nothing is written.
      *
-     * Without this refusal the writer also refuses, but only because of [KFZW_16_REFUSAL]. Once the writer accepts
-     * "KFZW 16" as the same data as KFZW, this refusal is what keeps KFZWMS from being written. Expected to change
-     * when #138 lands.
+     * Since the writer counts "KFZW 16" as the same data as KFZW, this refusal alone keeps KFZWMS from being
+     * written. Expected to change when #138 lands.
      */
     @Test
     fun `KP only - a new KFZW load breakpoint that would resample KFZWMS is refused and nothing is written`() =
@@ -237,36 +252,157 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
 
     /**
      * With the XDF loaded as well, every map the screen lists on 0x100ff comes from the XDF, which has KFZWMS signed
-     * (`mmedtypeflags` 0x01), so the KP rule does not apply. The writer refuses over the KP's "KFZW 16" and "KFZW2 16",
-     * as it did before the screens read the KP. Expected to change when the writer accepts those as the same data as
-     * KFZW and KFZW2: the write then goes through and resamples the XDF's signed KFZWMS, as
-     * `XDF only - a new KFZW load breakpoint is written and KFZWMS is resampled as signed` has it.
+     * (`mmedtypeflags` 0x01), so the KP rule does not apply. The KP's "KFZW 16" and "KFZW2 16" are read on this
+     * BIN over the same z and the same 0x100ff load axis as KFZW and KFZW2, so the writer counts them as written
+     * with them. Changed by "Count a definition that stores the written bytes identically as written": the writer
+     * used to refuse here ("the batch is missing: 'KFZW 16', 'KFZW2 16'") and nothing was written. The write now
+     * goes through and resamples the XDF's signed KFZWMS, as in `XDF only - a new KFZW load breakpoint is written
+     * and KFZWMS is resampled as signed`.
      */
     @Test
-    fun `XDF with the KP - a new KFZW load breakpoint is refused over KFZW 16 and nothing is written`() =
+    fun `XDF with the KP - a new KFZW load breakpoint is written over KFZW 16 and KFZWMS is resampled as signed`() =
         xdfSession(withKp = true) { s, xdf ->
             val stock = s.bytes()
             assertLoadBreakpointPremise(stock)
+            val want = stock.copyOf().also { image ->
+                image[LOAD_2] = 0x2C
+                for ((z, column) in COLUMN_2_AFTER) {
+                    column.split(" ").forEachIndexed { row, byte -> image[z + row * 12 + 2] = byte.toInt(16).toByte() }
+                }
+            }
             app {
                 openRail("Calibration")
                 openTab("KFZW")
                 assertKfzwShown("-10.5")
                 writeNewLoadBreakpoint()
 
-                assertEquals("Write failed: $KFZW_16_REFUSAL", tagText("kfzw-write-status"), "write status")
-                assertImage(stock, s.bytes())
-                assertStockLoadAxisHeld(s)
+                assertEquals("Written successfully", tagText("kfzw-write-status"), "write status")
+                assertEquals(0xC1, s.bytes().u8(KFZWMS_CELL), "KFZWMS z[7][2], resampled from signed bytes")
+                assertImage(want, s.bytes())
+                s.awaitShownMatchesDisk(listOf(selected(KfzwPreferences)))
+                waitForIdle()
+                openTab("KFZW (Comparison)")
+                assertEquals("33", tagText("kfzw-original-x-2"), "the re-read third load breakpoint")
+                assertEquals(33.0, parsed("KFZW 16").xAxis[2], 1e-9, "the re-read third load breakpoint of KFZW 16")
             }
             reopenedWithTheXdf(s, xdf, withKp = true) { fresh ->
                 app {
                     openRail("Calibration")
                     openTab("KFZW")
-                    assertKfzwShown("-10.5")
-                    assertEquals("27", tagText("kfzw-input-x-2"), "the third load breakpoint after reopening")
+                    openTab("KFZW (Input)")
+                    assertEquals("33", tagText("kfzw-input-x-2"), "the third load breakpoint after reopening")
                 }
-                assertImage(stock, fresh.bytes())
+                assertEquals(33.0, parsed("KFZW 16").xAxis[2], 1e-9, "KFZW 16's third load breakpoint after reopening")
+                assertImage(want, fresh.bytes())
             }
         }
+
+    // ── KFZW: a new rpm breakpoint, the same data under another title ─────
+
+    /**
+     * The KP's "KFZW 16" is stored over KFZW's z and rpm axis (CSV: z 0x11c72, y 0x100c2) with its own load axis.
+     * With the XDF loaded as well the KP rule does not apply (the XDF's KFZWMS is signed), and the writer used to
+     * refuse the rpm write with "the batch is missing: 'KFZW 16'". It now counts "KFZW 16" as written with KFZW and
+     * "KFZW2 16" with KFZW2. The confirmation lists the four maps that share the axis.
+     */
+    @Test
+    fun `XDF with the KP - a new KFZW rpm breakpoint is written over KFZW 16 and KFZWMS is resampled as signed`() =
+        xdfSession(withKp = true) { s, xdf -> assertRpmBreakpointWritten(s, xdf) }
+
+    /**
+     * Without the XDF the screen refuses before the writer, naming KFZWMS (unreadable until #138): the writer's
+     * new rule does not open this path. Nothing is written.
+     */
+    @Test
+    fun `KP only - a new KFZW rpm breakpoint that would resample KFZWMS is refused and nothing is written`() =
+        kpOnly { s ->
+            val stock = s.bytes()
+            assertEquals(0x7D, stock.u8(RPM_12), "the BIN is not the one the expected values are derived from")
+            app {
+                openKfzwAndSelect()
+                writeNewRpmBreakpoint()
+
+                val status = tagText("kfzw-write-status")
+                assertTrue(
+                    status.contains("'KFZWMS'") && status.contains(REFUSAL),
+                    "the write must be refused naming KFZWMS; status '$status'"
+                )
+                assertImage(stock, s.bytes())
+            }
+            reopened(s) { fresh -> assertImage(stock, fresh.bytes()) }
+        }
+
+    private fun assertRpmBreakpointWritten(s: ReplaySession, xdf: File) {
+        val stock = s.bytes()
+        assertEquals(0x7D, stock.u8(RPM_12), "the BIN is not the one the expected values are derived from")
+        val want = stock.copyOf().also { image ->
+            image[RPM_12] = 0x77
+            for ((z, row) in ROW_12_AFTER) {
+                row.split(" ").forEachIndexed { column, byte -> image[z + 12 * 12 + column] = byte.toInt(16).toByte() }
+            }
+        }
+        assertEquals(0xFF to 0x04, stock.u8(KFZWMS_ROW_12_CELL - 12) to stock.u8(KFZWMS_ROW_12_CELL), "KFZWMS z[11][3], z[12][3]")
+        app {
+            openRail("Calibration")
+            openTab("KFZW")
+            assertKfzwShown("-10.5")
+            writeNewRpmBreakpoint()
+
+            assertEquals("Written successfully", tagText("kfzw-write-status"), "write status")
+            assertEquals(0x01, s.bytes().u8(KFZWMS_ROW_12_CELL), "KFZWMS z[12][3], resampled from signed bytes")
+            assertImage(want, s.bytes())
+            s.awaitShownMatchesDisk(listOf(selected(KfzwPreferences)))
+            waitForIdle()
+            openTab("KFZW (Comparison)")
+            assertEquals("4760", tagText("kfzw-original-y-12"), "the re-read rpm breakpoint 12")
+            assertRow12()
+        }
+        reopenedWithTheXdf(s, xdf, withKp = true) { fresh ->
+            app {
+                openRail("Calibration")
+                openTab("KFZW")
+                openTab("KFZW (Input)")
+                assertEquals("4760", tagText("kfzw-input-y-12"), "rpm breakpoint 12 after reopening")
+            }
+            assertRow12()
+            assertImage(want, fresh.bytes())
+        }
+    }
+
+    /** What the app parsed from the written BIN: rpm 4760 and row 12 of KFZW, KFZW 16 and KFZWMS, at 0.75 per count. */
+    private fun assertRow12() {
+        val kfzw = parsed("KFZW", KFZW_X)
+        val kfzw16 = parsed("KFZW 16")
+        for ((name, map) in listOf("KFZW" to kfzw, "KFZW 16" to kfzw16)) {
+            assertEquals(4760.0, map.yAxis[12], 1e-9, "$name rpm breakpoint 12")
+            assertEquals(0x2C * 0.75, map.zAxis[12][3], 1e-9, "$name z[12][3]")
+            assertEquals(0x37 * 0.75, map.zAxis[12][0], 1e-9, "$name z[12][0]")
+            assertEquals(-7 * 0.75, map.zAxis[12][11], 1e-9, "$name z[12][11], f9")
+        }
+        assertEquals(0.75, parsed("KFZWMS").zAxis[12][3], 1e-9, "KFZWMS z[12][3]: 01 signed, not 81")
+        // The load axis is not written: 0d x 0.75 on 0x100ff, read by both.
+        assertEquals(9.75, kfzw.xAxis[0], 1e-9, "KFZW first load breakpoint")
+        assertEquals(9.75, kfzw16.xAxis[0], 1e-9, "KFZW 16 first load breakpoint")
+    }
+
+    /** The app's parse of the map [name] (the one whose load axis is at [loadAt], when given) as the map list holds it. */
+    private fun parsed(name: String, loadAt: Int? = null) = BinParser.mapList.value
+        .first { (def, _) -> def.tableName == name && (loadAt == null || def.xAxis?.address == loadAt) }
+        .second
+
+    /** Types 4760 over the 13th rpm breakpoint, writes, and confirms the shared-axis warning. */
+    private fun ComposeUiTest.writeNewRpmBreakpoint() {
+        assertEquals("5000.00", tagText("kfzw-output-y_cell_0_12"), "the stock 13th rpm breakpoint")
+        editCell("kfzw-output-y_cell_0_12", "4760")
+        onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
+        waitForIdle()
+        assertEquals(
+            KFZW_RPM_SHARERS, if (exists("shared-axis-affected-list")) listedMaps().sorted() else emptyList(),
+            "maps listed in the confirmation"
+        )
+        onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
+        waitForIdle()
+    }
 
     @Test
     fun `XDF only - a new KFZW load breakpoint is written and KFZWMS is resampled as signed`() =
@@ -314,7 +450,9 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
     }
 
     /** The 2019 XDF and the BIN, the MBox profile applied, and with [withKp] a copy of the KP beside them. */
-    private fun xdfSession(withKp: Boolean, block: (ReplaySession, File) -> Unit) = ConfigurationW6.withOwnPreferences {
+    private fun xdfSession(
+        withKp: Boolean, block: (ReplaySession, File) -> Unit
+    ) = ConfigurationW6.withOwnPreferences {
         val xdf = PrivateTestData.file(XDF)
         AxisRescalerKfzwSession.open(AxisRescalerKfzwSession.ME7, xdf, PrivateTestData.file(BIN)).use { s ->
             assertTrue(s.xdfLoaded, "the app never finished loading ${xdf.name}")
@@ -609,10 +747,10 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
     }
 
     /** 0x100FF = 0d ... ff x 0.75 = 9.75 ... 191.25; 0x100C2 = 0b x 40 = 440; 0x11C72 = 22 x 0.75 = 25.5. */
-    private fun ComposeUiTest.assertKfzwShown(cell: String) {
+    private fun ComposeUiTest.assertKfzwShown(cell: String, lastLoad: String = "191.25") {
         openTab("KFZW (Input)")
         assertEquals("9.75", tagText("kfzw-input-x-0"), "KFZW first load breakpoint")
-        assertEquals("191.25", tagText("kfzw-input-x-11"), "KFZW last load breakpoint")
+        assertEquals(lastLoad, tagText("kfzw-input-x-11"), "KFZW last load breakpoint")
         assertEquals("440", tagText("kfzw-input-y-0"), "KFZW first rpm breakpoint")
         assertEquals("25.5", tagText("kfzw-input-cell-0-0"), "KFZW z[0][0]")
         assertEquals(cell, tagText("kfzw-input-cell-0-8"), "KFZW z[0][8]")
