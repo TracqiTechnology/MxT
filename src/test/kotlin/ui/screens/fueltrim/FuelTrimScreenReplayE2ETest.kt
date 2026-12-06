@@ -93,7 +93,7 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
             assertTrue(others.isNotEmpty())
 
             onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                .assertTextEquals("Apply to Selected (${switch2.size})")
+                .assertTextEquals("Apply to Selected (${switch2.size}) to R1 draft")
             onNodeWithTag("fuel-trim-bulk-apply").performClick()
             waitUntil(timeoutMillis = 300_000) {
                 onAllNodesWithTag("fuel-trim-bulk-status").fetchSemanticsNodes().any { node ->
@@ -231,7 +231,7 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
             assertEquals(switch1.names(), tickedTables(), "ticked tables after loading the switch-1 log")
 
             onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                .assertTextEquals("Apply to Selected (${switch1.size})")
+                .assertTextEquals("Apply to Selected (${switch1.size}) to R1 draft")
             onNodeWithTag("fuel-trim-bulk-apply").performClick()
             waitUntil(timeoutMillis = 300_000) {
                 onAllNodesWithTag("fuel-trim-bulk-status").fetchSemanticsNodes().any { node ->
@@ -295,7 +295,7 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
                 "the DERIVED log has no mapswitch channel"
             )
             assertEquals(emptySet(), tickedTables(), "no switch detected, no index typed")
-            onNodeWithTag("fuel-trim-bulk-apply").performScrollTo().assertTextEquals("Apply to Selected (0)")
+            onNodeWithTag("fuel-trim-bulk-apply").performScrollTo().assertTextEquals("Apply to Selected (0) to R1 draft")
 
             // The screen's own "Write rk_w"; the app re-parses the BIN and
             // publishes a new rk_w table list.
@@ -322,7 +322,7 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
             waitForIdle()
 
             assertEquals(emptySet(), tickedTables(), "selection after the table list changed")
-            onNodeWithTag("fuel-trim-bulk-apply").performScrollTo().assertTextEquals("Apply to Selected (0)")
+            onNodeWithTag("fuel-trim-bulk-apply").performScrollTo().assertTextEquals("Apply to Selected (0) to R1 draft")
             onNodeWithTag("fuel-trim-bulk-apply").performClick()
             waitForIdle()
         }

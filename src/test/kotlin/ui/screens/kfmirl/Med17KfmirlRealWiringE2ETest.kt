@@ -85,7 +85,7 @@ class Med17KfmirlRealWiringE2ETest : KfmirlRealWiringTestBase(
         setContent { KfmirlScreen() }
 
         // Unedited screen: write the calculated map.
-        onNodeWithText("Write KFLMIRL").performClick()
+        onNodeWithText("Write KFLMIRL to R1").performClick()
         onNodeWithText("Are you sure you want to write KFLMIRL to the binary?").assertExists()
         onNodeWithText("Yes").performClick()
         waitForIdle()

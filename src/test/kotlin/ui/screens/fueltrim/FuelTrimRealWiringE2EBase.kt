@@ -308,7 +308,7 @@ abstract class FuelTrimRealWiringE2EBase {
             // Bulk apply: default selection is every rk_w table.
             onNodeWithText("Show (", substring = true).performScrollTo().performClick()
             onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                .assertTextEquals("Apply to Selected (${rkwTables.size})")
+                .assertTextEquals("Apply to Selected (${rkwTables.size}) to R1 draft")
             onNodeWithTag("fuel-trim-bulk-apply").performClick()
             waitUntil(timeoutMillis = 300_000) {
                 onAllNodesWithTag("fuel-trim-bulk-status").fetchSemanticsNodes().any { node ->

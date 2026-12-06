@@ -43,7 +43,7 @@ import kotlin.test.assertTrue
 class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
 
     private fun ComposeUiTest.clickWriteKfzw() {
-        onNode(hasText("Write KFZW") and hasClickAction()).performClick()
+        onNode(hasText("Write KFZW to R1") and hasClickAction()).performClick()
         waitForIdle()
     }
 
