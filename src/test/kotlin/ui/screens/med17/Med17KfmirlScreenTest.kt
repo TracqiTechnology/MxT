@@ -5,9 +5,9 @@ import androidx.compose.runtime.mutableStateOf
 import data.preferences.kfmiop.KfmiopPreferences
 import data.preferences.kfmirl.KfmirlPreferences
 import domain.model.kfmiop.Kfmiop
-import domain.model.rlsol.Rlsol
 import java.text.DecimalFormat
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -119,14 +119,11 @@ class Med17KfmirlScreenTest : Med17ScreenTestBase() {
     @Test
     fun calculatedKfmiopCanBeHandedOffWithExactValuesWithoutWritingBin() = runComposeUiTest {
         val input = KfmiopPreferences.getSelectedMap()!!.second
-        val maxMapLoad = Rlsol.rlsol(
-            1030.0, KfmiopPreferences.maxMapPressure, 0.0, 96.0, 0.106,
-            KfmiopPreferences.maxMapPressure
-        )
-        val maxBoostLoad = Rlsol.rlsol(
-            1030.0, KfmiopPreferences.maxBoostPressure, 0.0, 96.0, 0.106,
-            KfmiopPreferences.maxBoostPressure
-        )
+        // The RS3 profile's 3500 / 2800 mbar as loads from the FR relation, by hand (see Med17WorkflowContractTest).
+        assertEquals(3500.0, KfmiopPreferences.maxMapPressure, "premise: the profile's MAP sensor max")
+        assertEquals(2800.0, KfmiopPreferences.maxBoostPressure, "premise: the profile's boost max")
+        val maxMapLoad = 343.281
+        val maxBoostLoad = 273.245
         val calculated = Kfmiop.calculateKfmiop(input, maxMapLoad, maxBoostLoad)!!
             .outputKfmiop
         val expected = DecimalFormat("#.##").format(calculated.zAxis[0][0])

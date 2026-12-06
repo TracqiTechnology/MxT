@@ -62,32 +62,32 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
         private const val MAX_MAP_PRESSURE = "3000"
         private const val MAX_BOOST_PRESSURE = "2500"
 
-        // Hand derivation (PR body): rlsol(pu=1030, ps=2500, tans=0, tmot=96,
-        // kfurl=0.106, plsol=2500) = 226.19935864270857 % — BGSRM VE model reverse
-        // path, FR me7-raw.txt 54297–54327 (same arithmetic as PR #123).
+        // Hand derivation (PR body), re-derived for the PLSOL FR fix: rlsol(pu=1030, tans=0, tmot=96,
+        // kfurl=0.106, plsol=2500) = (2500 * 1.016 * 1.016 - 70 * 1030/1013) * 0.106 * ftbr = 243.22983066828701 %
+        // — the FR relation plsol = (rlsol/fupsrl + pirg)/fpbrkds/vpsspls without external EGR
+        // (me7-raw.txt l.54322, l.130334-130343), inverted; src/test/resources/me7session/derive_me7_session.py.
         // New load axis = proportional stretch keeping the first breakpoint:
-        //   new[i] = a0 + (stock[i] − a0)/(stock[10] − a0) × (226.19935864270857 − a0)
+        //   new[i] = a0 + (stock[i] − a0)/(stock[10] − a0) × (243.22983066828701 − a0)
         // Encoded raw u16 (value / 0.023438, snap-or-truncate):
-        private val NEW_AXIS_RAW = intArrayOf(416, 835, 1293, 2476, 3087, 3697, 4880, 6063, 7284, 8467, 9650)
+        private val NEW_AXIS_RAW = intArrayOf(416, 868, 1362, 2638, 3297, 3956, 5232, 6508, 7825, 9101, 10377)
 
         // What MapAxis (DecimalFormat "#.00") must display for the computed axis.
         private val NEW_AXIS_DISPLAY =
-            arrayOf("9.75", "19.59", "30.32", "58.05", "72.36", "86.67", "114.40", "142.12", "170.75", "198.47", "226.20")
+            arrayOf("9.75", "20.36", "31.94", "61.85", "77.29", "92.72", "122.63", "152.54", "183.41", "213.32", "243.23")
 
         // Hand-pinned resampled KFZWOP rows (engineering, after write quantization):
         // stock row 0 [25.5, 25.5, 19.5, 15.75, 14.25, 12.75, 9.75, 6.75, 5.25, 3.0, 2.25]
         // resampled onto the new breakpoints (linear inside the old 9.75..191.25 %,
         // truncated to the 0.75 LSB). Changed for #136 (Admiral ruling, edge hold): the
-        // new 198.47 and 226.20 % lie past the old end, so columns 9 and 10 hold the
-        // old column 10 (row 0: 2.25, not the extrapolated 1.5 and 0.75; row 15: 23.25,
-        // not 22.5 and 20.25; KFZWOP2 row 0: 4.5, not 3.75 and 0.75).
-        private val KFZWOP_ROW0 = doubleArrayOf(25.5, 24.0, 18.75, 14.25, 12.75, 10.5, 7.5, 5.25, 2.25, 2.25, 2.25)
-        private val KFZWOP_ROW15 = doubleArrayOf(46.5, 40.5, 36.0, 31.5, 29.25, 27.75, 27.0, 26.25, 24.0, 23.25, 23.25)
+        // new 213.32 and 243.23 % lie past the old end, so columns 9 and 10 hold the
+        // old column 10 (row 0: 2.25 held, not extrapolated; row 15: 23.25 held; KFZWOP2 row 0: 4.5 held).
+        private val KFZWOP_ROW0 = doubleArrayOf(25.5, 23.25, 18.0, 14.25, 12.0, 9.75, 6.0, 3.75, 2.25, 2.25, 2.25)
+        private val KFZWOP_ROW15 = doubleArrayOf(46.5, 40.5, 35.25, 31.5, 28.5, 27.75, 26.25, 25.5, 23.25, 23.25, 23.25)
         /** The dialog's wording on a path that resamples the listed maps. */
         private const val RESAMPLED_WORDING = "resampled onto the new breakpoints"
 
         // Stock KFZWOP2 row 0 (`xxd -s 0x114be -l 11`): 33.75 33.75 30 20.25 17.25 12.75 10.5 9.75 8.25 6.75 4.5.
-        private val KFZWOP2_ROW0 = doubleArrayOf(33.75, 33.0, 28.5, 18.0, 12.75, 11.25, 9.75, 8.25, 6.0, 4.5, 4.5)
+        private val KFZWOP2_ROW0 = doubleArrayOf(33.75, 32.25, 27.75, 17.25, 12.0, 10.5, 9.0, 7.5, 5.25, 4.5, 4.5)
     }
 
     private lateinit var stock: ByteArray
@@ -120,7 +120,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
     /** The exact engineering axis the KFMIOP calculator derives (unquantized). */
     private fun newAxisEngineering(): DoubleArray {
         val a = stockAxis()
-        val target = 226.19935864270857
+        val target = 243.22983066828701
         return DoubleArray(11) { i ->
             if (i == 0) a[0] else a[0] + (a[i] - a[0]) / (a[10] - a[0]) * abs(target - a[0])
         }
@@ -202,7 +202,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
     private fun awaitReparsedNewAxis() {
         workspace.awaitMapList(what = "re-parse with the new load axis") { maps ->
             maps.firstOrNull { it.first.tableName == "KFZWOP" }?.second?.xAxis
-                ?.lastOrNull()?.let { abs(it - 9650 * LOAD_SCALE) < 1e-6 } == true
+                ?.lastOrNull()?.let { abs(it - 10377 * LOAD_SCALE) < 1e-6 } == true
         }
     }
 
@@ -223,8 +223,8 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
         // resampled values; an immediate write is an identity rewrite.
         runComposeUiTest {
             setContent { KfzwopScreen() }
-            onNodeWithTag("kfzwop-input-cell-0-1").assertTextEquals("24")
-            onNodeWithTag("kfzwop-input-cell-0-2").assertTextEquals("18.75")
+            onNodeWithTag("kfzwop-input-cell-0-1").assertTextEquals("23.25")
+            onNodeWithTag("kfzwop-input-cell-0-2").assertTextEquals("18")
             onNodeWithTag("kfzwop-input-cell-15-10").assertTextEquals("23.25")
             onNodeWithTag("kfzwop-write-button").performClick()
             waitForIdle()
@@ -238,7 +238,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
         awaitReparsedNewAxis()
         runComposeUiTest {
             setContent { KfzwopScreen() }
-            onNodeWithTag("kfzwop-input-cell-0-1").assertTextEquals("24")
+            onNodeWithTag("kfzwop-input-cell-0-1").assertTextEquals("23.25")
             onNodeWithTag("kfzwop-input-cell-15-10").assertTextEquals("23.25")
         }
     }
@@ -262,10 +262,12 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
             waitForIdle()
             onNodeWithText("KFZWOP (Comparison)").performClick()
             waitForIdle()
-            // Hand-computed unquantized resample of stock row 0 at the new breakpoints.
+            // Hand-computed unquantized resample of stock row 0 at the new breakpoints (re-derived for the PLSOL FR fix):
+            // new[1] = 20.3629 lies between stock 18.0004 (25.5) and 27.0006 (19.5): 23.9250; cell 15-10 is the
+            // linear extrapolation of stock row 15 past 191.25 % to 243.2298: 19.8968.
             onNodeWithTag("kfzwop-calculated-cell-0-0").assertTextEquals("25.5")
-            onNodeWithTag("kfzwop-calculated-cell-0-1").assertTextEquals("24.44")
-            onNodeWithTag("kfzwop-calculated-cell-15-10").assertTextEquals("21")
+            onNodeWithTag("kfzwop-calculated-cell-0-1").assertTextEquals("23.93")
+            onNodeWithTag("kfzwop-calculated-cell-15-10").assertTextEquals("19.9")
             onNodeWithText("Write KFZWOP").performClick()
             waitForIdle()
             // #133's single write confirmation (it lists KFMIOP and KFZWOP2 here).
@@ -300,10 +302,10 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
      * KFMIOP and KFZWOP2, and the batch resamples both onto the moved breakpoint.
      *
      * Hand derivation: after the forward write the load axis is NEW_AXIS_RAW
-     * (… 8467, 9650). The last breakpoint is edited to 220 % (inside the old
+     * (… 9101, 10377). The last breakpoint is edited to 220 % (inside the old
      * range, so every cell interpolates): 220 / 0.023438 = 9386.47 → truncated
      * raw 9386 (= 219.989 %). KFZWOP/KFZWOP2 rows are the oracle's linear
-     * interpolation of the forward-written bytes between 198.47 % and 226.20 %.
+     * interpolation of the forward-written bytes between 213.32 % and 243.23 %.
      */
     @Test
     fun `after KFMIOP is written a KFZWOP load-axis edit is not refused and resamples its sharers`() {

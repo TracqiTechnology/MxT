@@ -13,7 +13,8 @@ import kotlin.math.sqrt
  * It represents the manifold pressure at which cylinder filling (rl) = 0.
  * The BGSRM formula (me7-raw.txt line 54297–54327):
  *
- *   rl = fupsrl_w × (ps - pirg_w) × FPBRKDS
+ *   plsol = (rlsol / fupsrl_w + pirg_w) / FPBRKDS / VPSSPLS   (no external EGR; l.130334-130343)
+ *   i.e. rl = (plsol × VPSSPLS × FPBRKDS − pirg_w) × fupsrl_w
  *   where pirg_w = KFPRG(nmot, wnw) × fho_w
  *
  * Calibration method (me7-raw.txt line 54393):
@@ -293,8 +294,7 @@ object KfprgSolver {
         var totalSquaredError = 0.0
         for (entry in wotEntries) {
             val kfpbrkValue = kfpbrkMap?.lookup(entry.actualLoad, entry.rpm) ?: 1.016
-            // Use actualMap as ps for rfagr — at WOT under boost, manifold pressure >> baro.
-            // Using baro makes rfagr ~2x too large, distorting the KFPRG optimum.
+            // Rlsol does not depend on ps without external EGR; actualMap is passed to keep the signature.
             val predictedRl = Rlsol.rlsol(
                 pu = entry.barometricPressure,
                 ps = entry.actualMap,

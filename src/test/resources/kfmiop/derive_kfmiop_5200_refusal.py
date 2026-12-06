@@ -16,13 +16,14 @@ Inputs (private 404E data, installed by `./gradlew installPrivateTestData`):
 Relations:
   pressure -> load, rlsol (BGSRM, documented in documentation/me7-calibration-guide.md
   and the Funktionsrahmen):
-      rl = ps*fupsrl*FPBRKDS*VPSSPLS - rfagr
-      rfagr = max(ps*FPBRKDS - pirg, 0) * fupsrl * psagr / ps
+      plsol = (rl/fupsrl + pirg) / FPBRKDS / VPSSPLS   (me7-raw.txt l.54322,
+      l.130334-130337, l.130343; rfagr = psagr/ps is external EGR, 0 here), so
+      rl = (ps*VPSSPLS*FPBRKDS - pirg) * fupsrl
       pirg = pu/1013 * KFPRG,  fupsrl = KFURL * ftbr,
       ftbr = 273/(evtmod+273) * (tans+673.425)/731.334,
       evtmod = tans + (tmot-tans)*KFFWTBR
   with pu = 1030 mbar, tans = 0, tmot = 96, KFURL = 0.106, KFPRG = 70,
-  FPBRKDS = VPSSPLS = 1.016, KFFWTBR = 0.02, psagr = 250.
+  FPBRKDS = VPSSPLS = 1.016, KFFWTBR = 0.02, psagr = 0 (no external EGR).
 
   KFMIOP rescale (calibration guide, "KFMIOP (Load/Fill to Torque)"): torque is
   load normalised to the maximum load the MAP sensor can see.
@@ -78,13 +79,24 @@ z = [flat[r * 14:(r + 1) * 14] for r in range(16)]
 
 
 def rlsol(ps, pu=1030.0, tans=0.0, tmot=96.0, kfurl=0.106, kfprg=70.0, fpbrkds=1.016):
-    vpsspls, kffwtbr, psagr = 1.016, 0.02, 250.0
-    evtmod = tans + (tmot - tans) * kffwtbr
-    ftbr = 273.0 / (evtmod + 273.0) * (tans + 673.425) / 731.334
-    fupsrl = kfurl * ftbr
-    pirg = pu / 1013.0 * kfprg
-    rfagr = max(ps * fpbrkds - pirg, 0.0) * fupsrl * psagr / ps
-    return ps * fupsrl * fpbrkds * vpsspls - rfagr
+    # Independent of MxT: this is the ME7 Funktionsrahmen (me7-internal me7/me7-raw.txt), not Plsol/Rlsol.kt.
+    #   l.54322        rl and ps are linearly related: offset KFPIRG (pirg), slope KFPSURL (fupsrl)
+    #   l.54326-54327  pirg is corrected by the altitude factor fho = pu/1013; fupsrl by the combustion chamber
+    #                  temperature factor ftbr (l.54878-54886: normalised to 273 K, corrected by FWFTBRTA; the
+    #                  address is tans or evtmod, l.54529-54530; evtmod blends tans and tmot with KFFWTBR)
+    #   l.54329-54330  rfagr = psagr/ps, psagr is EXTERNAL EGR; psagr = 0 on every supported platform
+    #                  (SY_AGR 0 in the ME7 1.8T, MED9 and MED17 RS3 A2Ls, no psagr in the 8D0907551M DAMOS)
+    #   l.130334-130337 pssol = ((rlsol + rfagr)/fupsrl + pirg) / fpbrkds (internal residual gas correction pirg)
+    #   l.130343       plsol = pssol/vpsspls
+    # so plsol = (rl/fupsrl + pirg)/fpbrkds/vpsspls and, solved for rl, rl = (plsol*vpsspls*fpbrkds - pirg)*fupsrl.
+    # The calibration constants (KFFWTBR 0.02, FWFTBRTA (tans + 673.425)/731.334, KFPRG 70, FPBRKDS = VPSSPLS = 1.016)
+    # are the stock values the screens use, not FR text.
+    vpsspls, kffwtbr = 1.016, 0.02
+    evtmod = tans + (tmot - tans) * kffwtbr                       # l.54878-54886, KFFWTBR blend
+    ftbr = 273.0 / (evtmod + 273.0) * (tans + 673.425) / 731.334  # l.54878-54886
+    fupsrl = kfurl * ftbr                                         # l.54327
+    pirg = pu / 1013.0 * kfprg                                    # l.54326-54327
+    return (ps * vpsspls * fpbrkds - pirg) * fupsrl               # l.54322, l.130334-130343, psagr = 0 (l.54329-54330)
 
 
 map_load, boost_load = rlsol(MAP_MAX_MBAR), rlsol(BOOST_MAX_MBAR)

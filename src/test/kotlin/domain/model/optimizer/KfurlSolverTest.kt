@@ -1,6 +1,5 @@
 package domain.model.optimizer
 
-import domain.model.plsol.Plsol
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
@@ -16,11 +15,12 @@ class KfurlSolverTest {
         val knownKfurl = 0.120
         val baro = 1013.0
 
-        // Generate synthetic WOT data: for various loads, compute pressure via Plsol
+        // Generate synthetic WOT data from the Funktionsrahmen by hand (re-derived for the PLSOL FR fix, not via
+        // Plsol): plsol = (rlsol / fupsrl + pirg) / fpbrkds / vpsspls, me7-raw.txt l.130334-130343, no external EGR.
+        // pirg = 70 (pu 1013), fpbrkds = vpsspls = 1.016, ftbr(tans 20, tmot 96) = 0.878884, fupsrl = kfurl * ftbr.
         val loads = (100..250 step 10).map { it.toDouble() }
-        val pressures = loads.map { load ->
-            Plsol.plsol(baro, 1500.0, 20.0, 96.0, knownKfurl, load)
-        }
+        val ftbr = 0.878884
+        val pressures = loads.map { load -> (load / (knownKfurl * ftbr) + 70.0) / (1.016 * 1.016) }
         val baros = List(loads.size) { baro }
 
         val solved = KfurlSolver.solveFromActuals(loads, pressures, baros)

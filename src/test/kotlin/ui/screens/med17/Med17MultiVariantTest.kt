@@ -23,7 +23,6 @@ import domain.math.map.Map3d
 import domain.model.kfmiop.Kfmiop
 import domain.model.kfzw.Kfzw
 import domain.model.krkte.KrkteCalculator
-import domain.model.rlsol.Rlsol
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.FileInputStream
@@ -225,8 +224,10 @@ class Med17MultiVariantTest {
         val inputMap = pair.second
 
         // Profile sets maxMapPressure=3500, maxBoostPressure=2800
-        val maxMapLoad = Rlsol.rlsol(1030.0, 3500.0, 0.0, 96.0, 0.106, 3500.0)
-        val maxBoostLoad = Rlsol.rlsol(1030.0, 2800.0, 0.0, 96.0, 0.106, 2800.0)
+        // Loads from the FR relation rl = (p * 1.016 * 1.016 - 70 * 1030 / 1013) * 0.106 * ftbr(tans 0, tmot 96 = 0.914386),
+        // re-derived by hand for the PLSOL FR fix (me7-raw.txt l.54322, l.130334-130343), not computed by Rlsol.
+        val maxMapLoad = 343.281   // 3500 mbar: (3500 * 1.032256 - 70 * 1030 / 1013) * 0.096925
+        val maxBoostLoad = 273.245 // 2800 mbar
         val result = Kfmiop.calculateKfmiop(inputMap, maxMapLoad, maxBoostLoad)
         assertNotNull(result, "${variant.name}: KFMIOP calculator returned null")
 

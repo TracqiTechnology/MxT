@@ -86,8 +86,8 @@ class TunerSession404eTest {
 
         /**
          * Analyzed MAP sensor max and boost max of the BIN as the 5200/5200 write leaves it: load axis top
-         * raw 21161 = 495.9609 %, torque maximum raw 0xFFFF = 99.998474 %, so 100 % torque is reached at
-         * 495.9609 / 99.998474 * 100 = 495.9685 % load, which rlsol gives at 5199.886 mbar
+         * raw 21903 = 513.3516 %, torque maximum raw 0xFFFF = 99.998474 %, so 100 % torque is reached at
+         * 513.3516 / 99.998474 * 100 = 513.3594 % load, which rlsol gives at 5199.909 mbar
          * (derive_tuner_session.py --kotlin): 5200 to the nearest mbar.
          */
         val ANALYZED_AFTER_WRITE = listOf("5200", "5200")
@@ -260,7 +260,8 @@ class TunerSession404eTest {
         val disk = variant.iop.rows(after)
         for (r in 0 until 16) assertClose("$pair: KFLMIOP (Rescaled) row $r", disk[r], shownZ[r], SHOWN_TORQUE)
         assertClose("$pair: rescaled load axis", variant.iop.x.decode(after), shownX, SHOWN_LOAD)
-        assertEquals("495.98", shownX[13], "$pair: top load of the rescaled axis")
+        // PLSOL FR fix: FR rl(5200 mbar) = 513.37 %; the old formula gave 495.98 %.
+        assertEquals("513.37", shownX[13], "$pair: top load of the rescaled axis")
         for (r in expected.oneOverRows) assertEquals("100", shownZ[r][13], "$pair: calculated KFLMIOP[$r][13]")
 
         s.awaitShownMatchesDisk(listOf(kfmiop))
@@ -558,8 +559,8 @@ class TunerSession404eTest {
         }
 
     /**
-     * 5201 mbar boost on a 5200 mbar sensor: rl grows about 0.098 % load per mbar near 5200 mbar
-     * (495.98 % at 5200), so the top load asks for about 100.02 % torque, some 13 counts
+     * 5201 mbar boost on a 5200 mbar sensor: rl grows about 0.100 % load per mbar near 5200 mbar
+     * (513.37 % at 5200), so the top load asks for about 100.02 % torque, some 13 counts
      * (13 * 100/65536 %) above the 99.998 % maximum. Only a cell at most one count above is written as the
      * maximum; this one is refused and nothing is written.
      */
@@ -635,19 +636,19 @@ class TunerSession404eTest {
     // ── errors are results ────────────────────────────────────────────────
 
     /**
-     * 5300 mbar boost on a 5200 mbar sensor: the top load asks for up to 102.016 %, far more than one
+     * 5300 mbar boost on a 5200 mbar sensor: the top load asks for up to 101.949 %, far more than one
      * count above the 99.998 % the 16-bit torque holds. Refused, with the cells named, and nothing written.
      */
     @Test
     fun `KFLMIOP torque more than one count above the maximum is refused and the BIN is left alone`() =
         eachPair(quickPairs) { pair ->
             val variant = TunerSession404e.variantOf(pair)
-            // (rpm, torque) of the cells at 506.0 % load (5300 mbar), from derive_tuner_session.py.
+            // (rpm, torque) of the cells at 523.4 % load (5300 mbar), from derive_tuner_session.py.
             val over = if (pair.label.endsWith("stock")) {
-                listOf(6500 to "100.839", 7000 to "102.016")
+                listOf(6500 to "100.773", 7000 to "101.949")
             } else {
                 listOf(750, 850, 1000, 1250, 1500, 1750, 2000, 2500, 3000, 3500, 4000, 4500, 5500, 6000, 6500, 7000)
-                    .map { it to "102.016" }
+                    .map { it to "101.949" }
             }
             TunerSession404e.session(pair) { s ->
                 val pre = s.bytes()
@@ -658,7 +659,7 @@ class TunerSession404eTest {
                     val status = textUnder("kfmiop-write-status")
                     val parts = listOf(
                         "exceeds the maximum encodable", "99.998 %", "in ${over.size} cell(s)", "MDNORM", "reduce the target"
-                    ) + over.map { (rpm, torque) -> "($rpm rpm, 506.0 % load) = $torque %" }
+                    ) + over.map { (rpm, torque) -> "($rpm rpm, 523.4 % load) = $torque %" }
                     for (part in parts) assertTrue(status.contains(part), "$pair: the refusal must say '$part', got '$status'")
                     assertEquals(emptyList(), allTexts().filter { it.contains("16-bit maximum") }, "$pair: no maximum notice")
                     assertTrue(

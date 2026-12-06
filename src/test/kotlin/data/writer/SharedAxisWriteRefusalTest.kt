@@ -50,18 +50,21 @@ class SharedAxisWriteRefusalTest {
         private const val LOAD_SCALE = 0.023438
         private const val Z_SCALE = 0.75
 
-        // Hand-derived target: max boost 2500 mbar abs → rlsol load 226.19935864270857 %
-        // (BGSRM VE model reverse path, FR me7-raw.txt 54297–54327 — same derivation
-        // as PR #123; arithmetic shown in the PR body). The new load axis is the
-        // RescaleAxis proportional stretch keeping the first breakpoint:
-        //   new[i] = a0 + (stock[i] − a0)/(stock[10] − a0) × (226.19935864270857 − a0)
+        // Hand-derived target: max boost 2500 mbar abs, ambient 1030 -> rlsol load 243.22983066828698 %
+        // (ME7 Funktionsrahmen me7-raw.txt l.54322, l.130334-130343, no external EGR:
+        // rl = (ps * vpsspls * fpbrkds - pirg) * fupsrl = (2500 * 1.016 * 1.016 - 71.1747) * 0.096925).
+        // The PLSOL FR fix re-derived this from 226.19935864270857 %, which had omitted the pirg term and
+        // used the external EGR offset psagr = 250 (it still passed because the axis was a literal, not
+        // computed). The new load axis is the RescaleAxis proportional stretch keeping the first breakpoint:
+        //   new[i] = a0 + (stock[i] − a0)/(stock[10] − a0) × (243.22983066828698 − a0)
         val NEW_LOAD_AXIS = arrayOf(
-            9.750208, 19.588805756486753, 30.321821490835937, 58.048778804571334,
-            72.35946645037023, 86.67015409616917, 114.39711140990457, 142.12406872363994,
-            170.7454440152378, 198.47240132897315, 226.19935864270855
+            9.750208, 20.362918121285773, 31.940420071779343, 61.848966777221065,
+            77.28563604454583, 92.7223053118706, 122.63085201731232, 152.53939872275407,
+            183.4127372574036, 213.32128396284526, 243.22983066828698
         )
-        // round(new[i] / 0.023438), snap-or-truncate (writer encode rule)
-        val NEW_LOAD_AXIS_RAW = intArrayOf(416, 835, 1293, 2476, 3087, 3697, 4880, 6063, 7284, 8467, 9650)
+        // new[i] / 0.023438 truncated (writer encode rule: 868.80, 1362.76, 2638.83, 3297.45, 3956.07,
+        // 5232.14, 6508.21, 7825.44, 9101.51, 10377.58)
+        val NEW_LOAD_AXIS_RAW = intArrayOf(416, 868, 1362, 2638, 3297, 3956, 5232, 6508, 7825, 9101, 10377)
     }
 
     private lateinit var state: GlobalTestStateSnapshot

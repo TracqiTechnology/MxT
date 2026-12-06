@@ -35,7 +35,7 @@ import kotlin.test.assertTrue
  * Bug #15 follow-up (refuse, do not clamp): torque is stored 16-bit unsigned,
  * 0.001526 * X, so at most 100.006410 %. With the MBox profile's 2550 mbar MAP
  * sensor, a 5200 mbar boost target calculates 77 cells above that (peak
- * 214.534931 %) and the screen must refuse the write. The write path needs a
+ * 206.809645 %; the PLSOL FR fix moved it from 214.534931 %) and the screen must refuse the write. The write path needs a
  * sensor scale that reaches the boost target. Values from the offline
  * derivation src/test/resources/kfmiop/derive_kfmiop_me7_5200_refusal.py.
  */
@@ -83,8 +83,8 @@ class ReplayMe7Kfmiop5200Test : Me7RealWiringTestBase() {
             val reason = shown.single()
             assertTrue("100.006 %" in reason, "reason must give the 551M maximum: $reason")
             assertTrue("77 cell(s)" in reason, reason)
-            assertTrue("(440 rpm, 371.4 % load) = 111.772 %" in reason, "first cell above the maximum: $reason")
-            assertTrue("(5000 rpm, 496.0 % load) = 214.535 %" in reason, "peak cell: $reason")
+            assertTrue("(440 rpm, 384.3 % load) = 107.723 %" in reason, "first cell above the maximum: $reason")
+            assertTrue("(5000 rpm, 513.4 % load) = 206.810 %" in reason, "peak cell: $reason")
             assertTrue("MDNORM" in reason && "reduce the target" in reason, reason)
             onNode(hasText("Write KFMIOP") and hasClickAction()).assertIsNotEnabled()
         }

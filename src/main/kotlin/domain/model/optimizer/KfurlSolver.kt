@@ -75,10 +75,8 @@ object KfurlSolver {
             var totalSquaredError = 0.0
 
             for (entry in wotEntries) {
-                // Use requestedMap as ps for rfagr calculation — at WOT under boost,
-                // manifold pressure ≈ pvdks >> baro. Using baro makes rfagr ~2x too large,
-                // which shifts the optimal KFURL. requestedMap (pssol_w) is the ECU's
-                // own pressure estimate, close to actual at WOT.
+                // plsol does not depend on ps without external EGR (FR: rfagr = psagr / ps, psagr = 0);
+                // requestedMap is passed only to keep the signature.
                 val simPssol = Plsol.plsol(
                     entry.barometricPressure,
                     entry.requestedMap,

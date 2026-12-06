@@ -21,19 +21,13 @@ data class Kfmiop(
 
         /**
          * Invert the KFMIOP screen's pressure→load conversion
-         * `Rlsol.rlsol(AMBIENT_PRESSURE_MBAR, p, TANS, TMOT, KFURL, p)` by
-         * fixed-point iteration on plsol's manifold-pressure estimate `ps`, so a
-         * pressure entered on the screen round-trips to the same pressure.
+         * `Rlsol.rlsol(AMBIENT_PRESSURE_MBAR, p, TANS, TMOT, KFURL, p)`, so a
+         * pressure entered on the screen round-trips to the same pressure. Both
+         * are the Funktionsrahmen relation (without external EGR, so independent
+         * of the previous pressure): this is its algebraic inverse, no iteration.
          */
-        fun loadToPressure(load: Double): Double {
-            var p = AMBIENT_PRESSURE_MBAR
-            repeat(50) {
-                val next = Plsol.plsol(AMBIENT_PRESSURE_MBAR, p, TANS, TMOT, KFURL, load)
-                if (kotlin.math.abs(next - p) < 1e-9) return next
-                p = next
-            }
-            return p
-        }
+        fun loadToPressure(load: Double): Double =
+            Plsol.plsol(AMBIENT_PRESSURE_MBAR, AMBIENT_PRESSURE_MBAR, TANS, TMOT, KFURL, load)
 
         fun calculateKfmiop(baseKfmiop: Map3d, maxMapSensorLoad: Double, maxBoostPressureLoad: Double): Kfmiop? {
             val xAxis = baseKfmiop.xAxis
