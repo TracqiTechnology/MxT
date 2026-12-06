@@ -56,7 +56,9 @@ object OptimizerCalculator {
         val intakeAirTemp: Double = 20.0,         // tans (°C), default standard conditions
         val maxRequestedPressure: Double? = null,  // pvdxs_w (mbar) — max allowed pressure from KFLDHBN/BGRLMXS
         val gear: Int? = null,                     // gangi — selected gear
-        val loggedRelativeRequest: Double? = null  // plsolr_w (hPa), when the log has it
+        val loggedRelativeRequest: Double? = null, // plsolr_w (hPa), when the log has it
+        /** The logged rl_w, which [actualLoad] is unless the log also has rl. The chain's headline averages it. */
+        val engineLoadRlW: Double = actualLoad
     ) {
         /** plsolr_w, the relative boost setpoint (hPa): the logged value, else pssol_w - pus_w. */
         val relativeRequestedMbar: Double get() = loggedRelativeRequest ?: (requestedMap - barometricPressure)
@@ -183,7 +185,8 @@ object OptimizerCalculator {
                         intakeAirTemp = if (hasIntakeTemp) allIntakeTemps!![i] else 20.0,
                         maxRequestedPressure = if (hasMaxPressure) allMaxPressures!![i] else null,
                         gear = if (hasGear) allGears!![i].toInt() else null,
-                        loggedRelativeRequest = if (hasRelativeRequest) allRelativeRequests!![i].takeUnless { it.isNaN() } else null
+                        loggedRelativeRequest = if (hasRelativeRequest) allRelativeRequests!![i].takeUnless { it.isNaN() } else null,
+                        engineLoadRlW = actualLoads[i]
                     )
                 )
                 wotMaf?.add(allMafValues!![i])

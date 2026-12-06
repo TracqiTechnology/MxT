@@ -10,21 +10,25 @@ import java.util.Locale
  *
  * Every number comes from the logs and the checks the Optimizer already has:
  *
- * - **% of rows OK of a link** = 100 · okRows / totalRows, where totalRows is every WOT row of the
- *   analysis and a row is OK for a link when that link's own check passes. Links are judged
- *   independently: a row that fails two checks counts against both.
- *   - Torque (LDRXN → rlsol): not OK iff rpm ≥ 3500 and rlsol < 0.95 · LDRXN. Rows below 3500 rpm
- *     are not judged (the torque ramp limits rlsol there by design) and count as OK.
- *   - PLSOL (rlsol → pssol), ME7/MED9: not OK iff |simulated pssol − logged pssol| > 30 mbar.
- *   - Boost (pssol → pvdks): ME7/MED9 not OK iff pssol − pvdks_w > 50 mbar; MED17 not OK iff
- *     |pvds_w − actual boost| > the MAP tolerance. MED17's actual boost is pvdg1_w when the logs
- *     have it and psrg_w otherwise.
- *   - VE (pvdks → rl_w), ME7/MED9: not OK iff |logged rl_w / simulated rl − 1| > 0.03.
+ * - **% of rows OK of a link** = 100 · okRows / totalRows. totalRows is the WOT rows the link's check
+ *   APPLIES to; a row where it does not apply is neither OK nor failing for that link. A link with no
+ *   applicable row shows "No rows to check", never 100 %, and carries no kicker. Links are judged
+ *   independently: a row that fails two checks counts against both. For each link the rule and the
+ *   formula (thresholds are the code's own):
+ *   - Torque (LDRXN → rlsol). Applies: rpm ≥ 3500 (the torque ramp limits rlsol below that by design).
+ *     Not OK: rlsol < 0.95 · LDRXN.
+ *   - PLSOL (rlsol → pssol), ME7/MED9. Applies: the simulated pssol is a number. Not OK:
+ *     |simulated pssol − logged pssol| > 30 mbar.
+ *   - Boost (pssol → pvdks). Applies: both pressures are numbers. ME7/MED9 not OK: pssol_w − pvdks_w
+ *     > 50 mbar. MED17 not OK: |pvds_w − actual boost| > the MAP tolerance; actual boost is pvdg1_w when
+ *     the logs have it and psrg_w otherwise.
+ *   - VE (pvdks → rl_w), ME7/MED9. Applies: the VE model's load and the logged load are above 0 (the
+ *     code's own guard for the correction factor). Not OK: |logged load / simulated load − 1| > 0.03.
  * - A link **needs a fix** below 80 % OK. The one with the most to fix is "Fix first": the link of
  *   the diagnosis' dominant error when it needs a fix, else the one with the lowest % OK; the other
  *   links that need a fix are "Then", in chain order. Links at 80 % or more carry no kicker.
- * - The headline compares the mean actual load of the WOT rows (rl where the log has it, else rl_w, the
- *   same value every other check uses) with LDRXN.
+ * - The headline compares the mean rl_w of all WOT rows with the LDRXN setting.
+ * - ME7/MED9 also show the limits the existing mechanical-limit detector finds (MAF saturation among them).
  */
 object SignalChain {
 
@@ -105,8 +109,8 @@ object SignalChain {
     /** A map offered for writing, with the link whose finding it answers. */
     data class Change(val key: MapKey, val name: String, val delta: MapDelta, val reason: String, val link: LinkId)
 
-    /** The MAF saturation check of the ME7/MED9 paths. */
-    data class MafCheck(val ok: Boolean, val detail: String)
+    /** One line of the mechanical-limit detector's findings. */
+    data class Limit(val name: String, val ok: Boolean, val detail: String)
 
     data class Chain(
         val platform: EcuPlatform,
@@ -115,7 +119,8 @@ object SignalChain {
         /** n nodes with n - 1 [steps] between them. */
         val nodes: List<Node>,
         val steps: List<Step>,
-        val maf: MafCheck?,
+        /** The mechanical limits of the ME7/MED9 paths; empty for MED17. */
+        val limits: List<Limit>,
         val adaptedNote: String?,
         val wotRows: Int
     ) {
@@ -148,7 +153,7 @@ object SignalChain {
 
         val med17 = platform == EcuPlatform.MED17
         val ldrxn = result.ldrxnTarget
-        val headline = Headline(entries.map { it.actualLoad }.average(), ldrxn)
+        val headline = Headline(entries.map { it.engineLoadRlW }.average(), ldrxn)
 
         val torque = torqueLink(result, med17, mapLabel)
         val boost = boostLink(result, med17, mapLabel)
@@ -166,7 +171,7 @@ object SignalChain {
                     Node(actualSignal, "boost"), Node("rl_w", "load")
                 ),
                 steps = listOf(Step.Checked(torque), Step.Adapted, Step.Checked(boost), Step.Adapted),
-                maf = null, adaptedNote = MED17_ADAPTED_NOTE, wotRows = entries.size
+                limits = emptyList(), adaptedNote = MED17_ADAPTED_NOTE, wotRows = entries.size
             )
         } else {
             Chain(
@@ -179,7 +184,7 @@ object SignalChain {
                     Step.Checked(torque), Step.Checked(plsolLink(result, mapLabel)),
                     Step.Checked(boost), Step.Checked(veLink(result, mapLabel))
                 ),
-                maf = mafCheck(result), adaptedNote = null, wotRows = entries.size
+                limits = limits(result), adaptedNote = null, wotRows = entries.size
             )
         }
         return Outcome.Ready(withKickers(chain, result.chainDiagnosis.dominantError))
@@ -211,7 +216,7 @@ object SignalChain {
                     Step.Checked(torque), Step.Adapted,
                     Step.Checked(link(LinkId.BOOST, "Boost", boostMaps, "pvds_w", "pvdg1_w", "mbar")), Step.Adapted
                 ),
-                maf = null, adaptedNote = MED17_ADAPTED_NOTE, wotRows = 0
+                limits = emptyList(), adaptedNote = MED17_ADAPTED_NOTE, wotRows = 0
             )
         } else {
             Chain(
@@ -226,7 +231,7 @@ object SignalChain {
                     Step.Checked(link(LinkId.BOOST, "Boost", boostMaps, "pssol_w", "pvdks_w", "mbar")),
                     Step.Checked(link(LinkId.VE, "VE", listOf(mapLabel(MapKey.KFPBRK)), "pvdks_w", "rl_w", "%"))
                 ),
-                maf = null, adaptedNote = null, wotRows = 0
+                limits = emptyList(), adaptedNote = null, wotRows = 0
             )
         }
     }
@@ -257,16 +262,17 @@ object SignalChain {
         result: OptimizerCalculator.OptimizerResult, med17: Boolean, label: (MapKey) -> String
     ): Link {
         val entries = result.wotEntries
-        val total = entries.size
+        val rampRpm = Me7Simulator.TORQUE_RAMP_RPM_THRESHOLD
+        val total = if (med17) entries.count { it.rpm >= rampRpm } else result.simulationResults.count { it.rpm >= rampRpm }
         val capped = if (med17) entries.count { OptimizerCalculator.isMed17TorqueCapped(it, result.ldrxnTarget) }
         else result.simulationResults.count { it.torqueLimited }
         val ok = total - capped
         val ldrxn = result.ldrxnTarget
-        val ramp = Me7Simulator.TORQUE_RAMP_RPM_THRESHOLD.toInt()
-        val finding = if (capped == 0) {
-            "No WOT row at or above $ramp rpm has rlsol below 95 % of LDRXN (${trimmed(ldrxn)} %)."
-        } else {
-            "$capped of $total WOT rows at or above $ramp rpm have rlsol below 95 % of LDRXN (${trimmed(ldrxn)} %)."
+        val ramp = rampRpm.toInt()
+        val finding = when {
+            total == 0 -> "No WOT row is at or above $ramp rpm, so there is no rlsol to check against LDRXN."
+            capped == 0 -> "No WOT row at or above $ramp rpm has rlsol below 95 % of LDRXN (${trimmed(ldrxn)} %)."
+            else -> "$capped of $total WOT rows at or above $ramp rpm have rlsol below 95 % of LDRXN (${trimmed(ldrxn)} %)."
         }
         return Link(
             id = LinkId.TORQUE, title = "Torque",
@@ -289,11 +295,15 @@ object SignalChain {
 
     private fun plsolLink(result: OptimizerCalculator.OptimizerResult, label: (MapKey) -> String): Link {
         val sims = result.simulationResults
-        val total = sims.size
-        val wrong = sims.count { it.pssolWrong }
+        val applicable = sims.filter { it.pssolError.isFinite() }
+        val total = applicable.size
+        val wrong = applicable.count { it.pssolWrong }
         val threshold = Me7Simulator.PSSOL_ERROR_THRESHOLD_MBAR.toInt()
-        val finding = if (wrong == 0) "No WOT row has a simulated pssol more than $threshold mbar from the logged one."
-        else "$wrong of $total WOT rows have a simulated pssol more than $threshold mbar from the logged one."
+        val finding = when {
+            total == 0 -> "No WOT row has a simulated pssol to compare with the logged one."
+            wrong == 0 -> "No WOT row has a simulated pssol more than $threshold mbar from the logged one."
+            else -> "$wrong of $total WOT rows have a simulated pssol more than $threshold mbar from the logged one."
+        }
         val solver = result.kfurlSolverResult
         val note = solver?.takeIf { it.errorReductionPercent > 5 }?.let {
             "KFURL ${String.format(Locale.ROOT, "%.4f", it.optimalKfurl)} would cut the pssol error by " +
@@ -316,23 +326,31 @@ object SignalChain {
         result: OptimizerCalculator.OptimizerResult, med17: Boolean, label: (MapKey) -> String
     ): Link {
         val entries = result.wotEntries
-        val total = entries.size
         val actualName = if (med17) when (result.boostChannel) {
             Med17LogParser.BOOST_FROM_PSRG -> "psrg_w"
             Med17LogParser.BOOST_FROM_PVDG1 -> "pvdg1_w"
             else -> "actual boost"
         } else "pvdks_w"
         val requestedName = if (med17) "pvds_w" else "pssol_w"
-        val off = if (med17) entries.count { OptimizerCalculator.isMed17BoostOff(it, result.toleranceMbar) }
-        else result.simulationResults.count { it.boostShort }
+        val applicable = if (med17) entries.count { (it.requestedMap - it.actualMap).isFinite() }
+        else result.simulationResults.count { it.boostError.isFinite() }
+        val total = applicable
+        val off = if (med17) entries.count { (it.requestedMap - it.actualMap).isFinite() && OptimizerCalculator.isMed17BoostOff(it, result.toleranceMbar) }
+        else result.simulationResults.count { it.boostError.isFinite() && it.boostShort }
         val finding = if (med17) {
             val tol = trimmed(result.toleranceMbar)
-            if (off == 0) "No WOT row has $actualName more than $tol mbar from $requestedName."
-            else "$off of $total WOT rows have $actualName more than $tol mbar from $requestedName."
+            when {
+                total == 0 -> "No WOT row has both $requestedName and $actualName."
+                off == 0 -> "No WOT row has $actualName more than $tol mbar from $requestedName."
+                else -> "$off of $total WOT rows have $actualName more than $tol mbar from $requestedName."
+            }
         } else {
             val tol = Me7Simulator.BOOST_ERROR_THRESHOLD_MBAR.toInt()
-            if (off == 0) "No WOT row has $actualName more than $tol mbar below $requestedName."
-            else "$off of $total WOT rows have $actualName more than $tol mbar below $requestedName."
+            when {
+                total == 0 -> "No WOT row has both $requestedName and $actualName."
+                off == 0 -> "No WOT row has $actualName more than $tol mbar below $requestedName."
+                else -> "$off of $total WOT rows have $actualName more than $tol mbar below $requestedName."
+            }
         }
         val refusal = result.kfldrlRefusal
         return Link(
@@ -352,10 +370,15 @@ object SignalChain {
 
     private fun veLink(result: OptimizerCalculator.OptimizerResult, label: (MapKey) -> String): Link {
         val sims = result.simulationResults
-        val total = sims.size
-        val bad = sims.count { it.veMismatch }
-        val finding = if (bad == 0) "No WOT row has a logged rl_w more than 3 % off the VE model's load."
-        else "$bad of $total WOT rows have a logged rl_w more than 3 % off the VE model's load."
+        // The simulator's own guard: the correction factor is only computed where both loads are above 0.
+        val applicable = sims.filter { it.simulatedRlFromPressure > 0 && it.actualRl > 0 }
+        val total = applicable.size
+        val bad = applicable.count { it.veMismatch }
+        val finding = when {
+            total == 0 -> "No WOT row has a VE model load and a logged rl_w to compare."
+            bad == 0 -> "No WOT row has a logged rl_w more than 3 % off the VE model's load."
+            else -> "$bad of $total WOT rows have a logged rl_w more than 3 % off the VE model's load."
+        }
         return Link(
             id = LinkId.VE, title = "VE", maps = listOf(label(MapKey.KFPBRK)),
             from = "pvdks_w", to = "rl_w", unit = "%",
@@ -369,12 +392,23 @@ object SignalChain {
         )
     }
 
-    private fun mafCheck(result: OptimizerCalculator.OptimizerResult): MafCheck {
-        val limits = result.mechanicalLimits
-        val ok = !limits.mafMaxed && !limits.mafVoltageMaxed
-        val flow = if (limits.mafMaxValue > 0) "${String.format(Locale.ROOT, "%.0f", limits.mafMaxValue)} g/s peak" else "no MAF flow logged"
-        val volts = if (limits.mafMaxVoltage > 0) "${String.format(Locale.ROOT, "%.2f", limits.mafMaxVoltage)} V peak" else "no MAF voltage logged"
-        return MafCheck(ok, "$flow · $volts")
+    /** The rows of the Details tab's mechanical limits, from the same detector. */
+    private fun limits(result: OptimizerCalculator.OptimizerResult): List<Limit> {
+        val l = result.mechanicalLimits
+        fun f(format: String, v: Double) = String.format(Locale.ROOT, format, v)
+        return listOfNotNull(
+            Limit("MAF Sensor", !l.mafMaxed, if (l.mafMaxValue > 0) "${f("%.0f", l.mafMaxValue)} g/s peak" else "N/A"),
+            Limit("MAF Voltage", !l.mafVoltageMaxed,
+                if (l.mafMaxVoltage > 0) "${f("%.2f", l.mafMaxVoltage)} V peak (5V = clipped)" else "N/A (log uhfm_w)"),
+            Limit("Injectors", !l.injectorMaxed,
+                if (l.injectorMaxDutyCycle > 0) "${f("%.0f", l.injectorMaxDutyCycle * 100)}% max DC" else "N/A"),
+            Limit("Turbo", !l.turboMaxed, if (l.turboMaxWgdc > 0) "${f("%.0f", l.turboMaxWgdc)}% max WGDC" else "N/A"),
+            Limit("MAP Sensor", !l.mapSensorMaxed,
+                if (l.mapSensorMaxValue > 0) "${f("%.0f", l.mapSensorMaxValue)} mbar peak (${l.mapSensorType})" else "N/A"),
+            result.throttleCheck?.let {
+                Limit("Throttle Body", !it.restricted, if (it.restricted) "${f("%.0f", it.avgPressureDeficit)} mbar deficit" else "OK")
+            }
+        )
     }
 
     // ── Maps ──────────────────────────────────────────────────────────

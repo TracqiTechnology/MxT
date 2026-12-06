@@ -203,7 +203,7 @@ private fun ChainPlate(
                     chain.steps.getOrNull(i)?.let { step ->
                         when (step) {
                             is SignalChain.Step.Checked ->
-                                LinkCard(step.link, selected = step.link.id == selected, onClick = { onSelect(step.link.id) })
+                                LinkCard(step.link, selected = step.link.id == selected, logsLoaded = chain.wotRows > 0, onClick = { onSelect(step.link.id) })
                             SignalChain.Step.Adapted -> AdaptedConnector(i)
                         }
                     }
@@ -215,12 +215,17 @@ private fun ChainPlate(
                     modifier = Modifier.testTag("opt-chain-note")
                 )
             }
-            chain.maf?.let { maf ->
-                OptChip(
-                    "MAF saturation: ${if (maf.ok) "OK" else "MAXED"} · ${maf.detail}",
-                    if (maf.ok) OptTone.Ok else OptTone.Bad,
-                    textModifier = Modifier.testTag("opt-chain-maf")
-                )
+            if (chain.limits.isNotEmpty()) {
+                Text("Limits", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    chain.limits.forEachIndexed { i, limit ->
+                        OptChip(
+                            "${limit.name}: ${if (limit.ok) "OK" else "MAXED"} · ${limit.detail}",
+                            if (limit.ok) OptTone.Ok else OptTone.Bad,
+                            textModifier = Modifier.testTag("opt-chain-limit-$i")
+                        )
+                    }
+                }
             }
         }
     }
@@ -252,7 +257,7 @@ private fun AdaptedConnector(index: Int) {
 }
 
 @Composable
-private fun LinkCard(link: SignalChain.Link, selected: Boolean, onClick: () -> Unit) {
+private fun LinkCard(link: SignalChain.Link, selected: Boolean, logsLoaded: Boolean, onClick: () -> Unit) {
     val tone = when (link.kicker) {
         SignalChain.Kicker.FIX_FIRST -> OptTone.Bad
         SignalChain.Kicker.THEN -> OptTone.Warn
@@ -292,11 +297,15 @@ private fun LinkCard(link: SignalChain.Link, selected: Boolean, onClick: () -> U
                 )
             }
             Text(
-                "${link.okPercentShown} % of rows OK", fontFamily = Mono, fontSize = 12.sp,
+                "${link.okPercentShown} % of ${link.totalRows} rows OK", fontFamily = Mono, fontSize = 12.sp,
                 modifier = Modifier.testTag("opt-chain-ok-${link.id.name}")
             )
         } else {
-            Text("no rows yet", fontFamily = Mono, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                if (logsLoaded) "No rows to check" else "no rows yet", fontFamily = Mono, fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("opt-chain-norows-${link.id.name}")
+            )
         }
     }
 }

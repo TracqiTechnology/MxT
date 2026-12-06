@@ -246,8 +246,8 @@ class OptimizerChainReplayTest {
         }
         check("headline", expect.headline, textOfTag("opt-chain-headline"))
         check("nodes", expect.nodes, nodes())
-        check("Torque % of rows OK", "${expect.torquePercent} % of rows OK", cardText("opt-chain-ok-TORQUE"))
-        check("Boost % of rows OK", "${expect.boostPercent} % of rows OK", cardText("opt-chain-ok-BOOST"))
+        check("Torque % of rows OK", "${expect.torquePercent} % of ${expect.torqueRows} rows OK", cardText("opt-chain-ok-TORQUE"))
+        check("Boost % of rows OK", "${expect.boostPercent} % of ${expect.boostRows} rows OK", cardText("opt-chain-ok-BOOST"))
 
         // Torque is at 80 % or more: no kicker. Boost is below: the only MED17 link to fix is "Fix first".
         check("Torque kicker", null, cardText("opt-chain-kicker-TORQUE"))
@@ -261,7 +261,7 @@ class OptimizerChainReplayTest {
             check("Boost has a kicker", true, cardText("opt-chain-kicker-BOOST") != null)
             val firsts = listOf("TORQUE", "PLSOL", "BOOST", "VE").count { cardText("opt-chain-kicker-$it") == "Fix first" }
             check("links marked Fix first", 1, firsts)
-            check("MAF check shown", 1, count("opt-chain-maf"))
+            check("first limit", expect.firstLimit, textOfTag("opt-chain-limit-0"))
         }
 
         selectLink("TORQUE")
@@ -274,16 +274,24 @@ class OptimizerChainReplayTest {
             check("MED17 note", true, textOfTag("opt-chain-note")?.startsWith("Dashed steps are adapted by MED17 itself") == true)
         } else {
             val plsol = cardText("opt-chain-ok-PLSOL")
-            check("PLSOL card shows a share", true, plsol != null && plsol.endsWith(" % of rows OK"))
+            check("PLSOL card shows a share", true, plsol != null && plsol.endsWith(" % of ${expect.wotRows} rows OK"))
             selectLink("PLSOL")
             check("PLSOL denominator", true, textOfTag("opt-link-finding")?.contains(" of ${expect.wotRows} WOT rows have a simulated pssol") == true)
             selectLink("VE")
-            // "No WOT row has ..." when every row passes, else "N of <rows> WOT rows have ...": the denominator is the WOT rows.
+            // The VE card's rows are those the VE model gives a load for (not hand-derived): "N of M ...", "No WOT row has ..." or nothing to check.
             val ve = textOfTag("opt-link-finding").orEmpty()
+            val unchecked = ve.startsWith("No WOT row has a VE model load")
             check(
-                "VE finding", true,
-                ve.startsWith("No WOT row has a logged rl_w") || " of ${expect.wotRows} WOT rows have a logged rl_w" in ve
+                "VE finding '$ve'", true,
+                unchecked || ve.startsWith("No WOT row has a logged rl_w") ||
+                    Regex("\\d+ of \\d+ WOT rows have a logged rl_w").containsMatchIn(ve)
             )
+            // A link no row can be checked on says so, with no percent and no kicker.
+            if (unchecked) {
+                check("VE card without rows", "No rows to check", cardText("opt-chain-norows-VE"))
+                check("VE percent", null, cardText("opt-chain-ok-VE"))
+                check("VE kicker", null, cardText("opt-chain-kicker-VE"))
+            }
         }
     }
 
