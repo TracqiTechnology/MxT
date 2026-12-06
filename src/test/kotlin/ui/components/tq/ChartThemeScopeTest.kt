@@ -27,20 +27,11 @@ class ChartThemeScopeTest {
 
     @Test
     fun `an unthemed chart keeps its dark axis and grid colours after a light scene has closed`() {
-        val before = fingerprint(renderChart(themed = false))
+        val dark = fingerprint(renderChart(themed = true))
         val light = fingerprint(renderChart(darkTheme = false, themed = true))
-        val after = fingerprint(renderChart(themed = false))
+        val unthemedAfterLight = fingerprint(renderChart(themed = false))
 
-        assertNotEquals(before, light, "the light chart must differ, or this test cannot see a leak")
-        assertEquals(before, after, "an unthemed chart rendered after a light scene must still be dark")
-    }
-
-    @Test
-    fun `an unthemed chart draws the same as an explicitly dark one`() {
-        renderChart(darkTheme = false, themed = true)
-        assertEquals(
-            fingerprint(renderChart(darkTheme = true, themed = true)),
-            fingerprint(renderChart(themed = false)),
-        )
+        assertNotEquals(dark, light, "the light chart must differ, or this test cannot see a leak")
+        assertEquals(dark, unthemedAfterLight, "an unthemed chart rendered after a light scene must still be dark")
     }
 }

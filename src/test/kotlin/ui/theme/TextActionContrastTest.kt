@@ -2,6 +2,7 @@ package ui.theme
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -48,10 +49,10 @@ class TextActionContrastTest {
 
     private fun assertReadable(darkTheme: Boolean, action: String, content: @androidx.compose.runtime.Composable () -> Unit) {
         val frame = renderFrame(240, 70, darkTheme = darkTheme) {
-            Box(Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(8.dp)) { content() }
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(8.dp)) { content() }
         }
         // Inside the 8 dp padding.
-        val (text, bg) = strongest(frame, 12, 12, 200, 56)
+        val (text, bg) = strongest(frame, 12, 12, 200, 58)
         val ratio = contrast(text, bg)
         assertTrue(
             ratio >= 4.5,
