@@ -27,7 +27,6 @@ import ui.theme.TqTheme
 import ui.theme.chartCyan
 import ui.theme.chartOrange
 import ui.theme.TqFonts
-import ui.theme.ActiveTq
 
 /**
  * Marching squares contour extraction.

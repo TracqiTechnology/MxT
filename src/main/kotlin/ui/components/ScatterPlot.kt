@@ -23,7 +23,6 @@ import java.text.DecimalFormat
 import androidx.compose.foundation.background
 import ui.theme.TqTheme
 import ui.theme.TqFonts
-import ui.theme.ActiveTq
 
 @Composable
 fun ScatterPlot(

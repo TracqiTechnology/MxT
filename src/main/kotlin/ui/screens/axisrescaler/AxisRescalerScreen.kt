@@ -25,7 +25,6 @@ import ui.components.MapAxis
 import ui.components.MapTable
 import java.text.DecimalFormat
 import ui.theme.TqTheme
-import ui.theme.ActiveTq
 
 private val formatter = DecimalFormat("#.##")
 private const val DEFAULT_ROWS = 8

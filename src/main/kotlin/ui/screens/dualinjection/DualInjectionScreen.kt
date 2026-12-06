@@ -45,7 +45,6 @@ import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
 import ui.theme.TqTheme
-import ui.theme.ActiveTq
 
 private enum class PfiShareSource { MANUAL, DEFAULT_CURVE, LOGGED_CURVE, LOGGED_SURFACE }
 
@@ -1357,9 +1356,9 @@ private fun SplitCalculatorTab(
                     // Data rows
                     for (row in sweepRows) {
                         val rowColor = when (row.status) {
-                            InjectorStatus.OK -> ActiveTq.colors.ok
-                            InjectorStatus.DI_NEAR_LIMIT -> ActiveTq.colors.chart[8]
-                            InjectorStatus.DI_OVER_LIMIT -> ActiveTq.colors.bad
+                            InjectorStatus.OK -> TqTheme.colors.ok
+                            InjectorStatus.DI_NEAR_LIMIT -> TqTheme.colors.chart[8]
+                            InjectorStatus.DI_OVER_LIMIT -> TqTheme.colors.bad
                             InjectorStatus.PFI_NEAR_LIMIT -> Color(0xFFFF9800.toInt())
                         }
                         val cellStyle = MaterialTheme.typography.bodySmall.copy(

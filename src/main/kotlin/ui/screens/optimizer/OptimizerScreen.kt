@@ -59,7 +59,6 @@ import ui.components.rememberBinWriteStatus
 import ui.theme.TqTheme
 import ui.theme.*
 import java.io.File
-import ui.theme.ActiveTq
 
 private fun findMap(
     mapList: List<Pair<TableDefinition, Map3d>>,
@@ -121,7 +120,7 @@ private fun StatusDot(ok: Boolean, modifier: Modifier = Modifier, size: Dp = 16.
     Icon(
         imageVector = if (ok) Icons.Filled.CheckCircle else Icons.Filled.Cancel,
         contentDescription = if (ok) "OK" else "Error",
-        tint = if (ok) ActiveTq.colors.ok else ActiveTq.colors.bad,
+        tint = if (ok) TqTheme.colors.ok else TqTheme.colors.bad,
         modifier = modifier.size(size)
     )
 }
@@ -133,10 +132,10 @@ private fun StatusDot(ok: Boolean, modifier: Modifier = Modifier, size: Dp = 16.
 @Composable
 private fun QualityDot(level: Int, modifier: Modifier = Modifier, size: Dp = 14.dp) {
     val (icon, color) = when (level) {
-        0 -> Icons.Filled.CheckCircle to ActiveTq.colors.ok
-        1 -> Icons.Filled.Warning to ActiveTq.colors.chart[8]
-        2 -> Icons.Filled.RemoveCircle to ActiveTq.colors.chart[0]
-        else -> Icons.Filled.Cancel to ActiveTq.colors.bad
+        0 -> Icons.Filled.CheckCircle to TqTheme.colors.ok
+        1 -> Icons.Filled.Warning to TqTheme.colors.chart[8]
+        2 -> Icons.Filled.RemoveCircle to TqTheme.colors.chart[0]
+        else -> Icons.Filled.Cancel to TqTheme.colors.bad
     }
     Icon(imageVector = icon, contentDescription = null, tint = color, modifier = modifier.size(size))
 }
@@ -145,9 +144,9 @@ private fun QualityDot(level: Int, modifier: Modifier = Modifier, size: Dp = 14.
 @Composable
 private fun ConfidenceDot(confidence: MapDelta.Confidence, modifier: Modifier = Modifier) {
     val (icon, color) = when (confidence) {
-        MapDelta.Confidence.HIGH -> Icons.Filled.CheckCircle to ActiveTq.colors.ok
-        MapDelta.Confidence.MEDIUM -> Icons.Filled.Warning to ActiveTq.colors.chart[8]
-        MapDelta.Confidence.LOW -> Icons.Filled.RemoveCircle to ActiveTq.colors.chart[0]
+        MapDelta.Confidence.HIGH -> Icons.Filled.CheckCircle to TqTheme.colors.ok
+        MapDelta.Confidence.MEDIUM -> Icons.Filled.Warning to TqTheme.colors.chart[8]
+        MapDelta.Confidence.LOW -> Icons.Filled.RemoveCircle to TqTheme.colors.chart[0]
         MapDelta.Confidence.NONE -> Icons.Filled.RadioButtonUnchecked to MaterialTheme.colorScheme.outline
     }
     Icon(imageVector = icon, contentDescription = null, tint = color, modifier = modifier.size(14.dp))
@@ -185,13 +184,13 @@ private fun TaggedMessageRow(
 ) {
     val (icon, tint, displayText) = when {
         message.startsWith("ERROR:") ->
-            Triple(Icons.Filled.Cancel, ActiveTq.colors.bad, message.removePrefix("ERROR:").trim())
+            Triple(Icons.Filled.Cancel, TqTheme.colors.bad, message.removePrefix("ERROR:").trim())
         message.startsWith("WARNING:") ->
-            Triple(Icons.Filled.Warning, ActiveTq.colors.chart[0], message.removePrefix("WARNING:").trim())
+            Triple(Icons.Filled.Warning, TqTheme.colors.chart[0], message.removePrefix("WARNING:").trim())
         message.startsWith("INFO:") ->
             Triple(Icons.Filled.Info, MaterialTheme.colorScheme.primary, message.removePrefix("INFO:").trim())
         message.startsWith("OK:") ->
-            Triple(Icons.Filled.CheckCircle, ActiveTq.colors.ok, message.removePrefix("OK:").trim())
+            Triple(Icons.Filled.CheckCircle, TqTheme.colors.ok, message.removePrefix("OK:").trim())
         message.startsWith("BOOST:") ->
             Triple(Icons.Filled.Bolt, MaterialTheme.colorScheme.secondary, message.removePrefix("BOOST:").trim())
         message.startsWith("VE:") ->
@@ -741,10 +740,10 @@ private fun ConfidenceLegend() {
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.padding(top = 8.dp)
     ) {
-        LegendItem(color = ActiveTq.colors.lime.copy(alpha = 0.125f).compositeOver(Color.Black), label = "High (>20)")
-        LegendItem(color = ActiveTq.colors.blue.copy(alpha = 0.125f).compositeOver(Color.Black), label = "Medium (5–20)")
-        LegendItem(color = ActiveTq.colors.chart[8].copy(alpha = 0.125f).compositeOver(Color.Black), label = "Low (1–4)")
-        LegendItem(color = ActiveTq.colors.ink.copy(alpha = 0.18f).compositeOver(ActiveTq.colors.plate2), label = "Interpolated (0)")
+        LegendItem(color = TqTheme.colors.lime.copy(alpha = 0.125f).compositeOver(Color.Black), label = "High (>20)")
+        LegendItem(color = TqTheme.colors.blue.copy(alpha = 0.125f).compositeOver(Color.Black), label = "Medium (5–20)")
+        LegendItem(color = TqTheme.colors.chart[8].copy(alpha = 0.125f).compositeOver(Color.Black), label = "Low (1–4)")
+        LegendItem(color = TqTheme.colors.ink.copy(alpha = 0.18f).compositeOver(TqTheme.colors.plate2), label = "Interpolated (0)")
     }
 }
 
@@ -1128,7 +1127,7 @@ private fun OverviewTab(result: OptimizerCalculator.OptimizerResult, isMed17: Bo
                     Me7Simulator.ErrorSource.VE_MISMATCH ->
                         Triple(Icons.Filled.Warning, MaterialTheme.colorScheme.error, "VE_MISMATCH — apply KFPBRK corrections")
                     Me7Simulator.ErrorSource.ON_TARGET ->
-                        Triple(Icons.Filled.CheckCircle, ActiveTq.colors.ok, "ON TARGET")
+                        Triple(Icons.Filled.CheckCircle, TqTheme.colors.ok, "ON TARGET")
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(imageVector = dominantIcon, contentDescription = null, tint = dominantTint,

@@ -41,7 +41,6 @@ import ui.components.binWriteStatusOf
 import java.io.File
 import ui.theme.TqColors
 import ui.theme.TqTheme
-import ui.theme.ActiveTq
 
 private fun findMap(
     mapList: List<Pair<TableDefinition, Map3d>>,

@@ -41,7 +41,6 @@ import java.io.File
 import java.text.DecimalFormat
 import ui.theme.TqColors
 import ui.theme.TqTheme
-import ui.theme.ActiveTq
 
 private val diagFormatter = DecimalFormat("#.#")
 
@@ -785,7 +784,7 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                         Text(
                                             "Correction: %+.1f%%".format(cell.correctionApplied),
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = ActiveTq.colors.lime
+                                            color = TqTheme.colors.lime
                                         )
                                     } else {
                                         Text(

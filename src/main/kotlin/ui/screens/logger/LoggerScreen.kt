@@ -54,7 +54,6 @@ import ui.components.LocalFileChooser
 import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
-import ui.theme.ActiveTq
 
 @Composable
 fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: LoggerManager? = null) {
@@ -1406,14 +1405,14 @@ private fun ChartTab(
     }
 
     val chartColors = listOf(
-        ActiveTq.colors.chart[0],  // Amber
-        ActiveTq.colors.chart[2],  // Blue
-        ActiveTq.colors.chart[1],  // Green
-        ActiveTq.colors.chart[4],  // Red
-        ActiveTq.colors.chart[5],  // Purple
-        ActiveTq.colors.chart[7],  // Cyan
-        ActiveTq.colors.chart[6],  // Deep Orange
-        ActiveTq.colors.chart[9],  // Blue Grey
+        TqTheme.colors.chart[0],  // Amber
+        TqTheme.colors.chart[2],  // Blue
+        TqTheme.colors.chart[1],  // Green
+        TqTheme.colors.chart[4],  // Red
+        TqTheme.colors.chart[5],  // Purple
+        TqTheme.colors.chart[7],  // Cyan
+        TqTheme.colors.chart[6],  // Deep Orange
+        TqTheme.colors.chart[9],  // Blue Grey
     )
 
     var combinedView by remember { mutableStateOf(true) }

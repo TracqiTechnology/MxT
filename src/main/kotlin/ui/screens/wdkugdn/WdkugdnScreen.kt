@@ -36,7 +36,7 @@ import ui.components.binWriteStatusOf
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
-import ui.theme.ActiveTq
+import ui.theme.TqTheme
 
 @Composable
 fun WdkugdnScreen() {
@@ -569,8 +569,8 @@ private fun AlphaNDiagnosticTab() {
                                     imageVector = if (result.hasPressureData) Icons.Filled.CheckCircle
                                                   else Icons.Filled.Cancel,
                                     contentDescription = null,
-                                    tint = if (result.hasPressureData) ActiveTq.colors.ok
-                                           else ActiveTq.colors.bad,
+                                    tint = if (result.hasPressureData) TqTheme.colors.ok
+                                           else TqTheme.colors.bad,
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
