@@ -32,6 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ui.components.LocalFileChooser
 import java.io.File
+import ui.theme.ActiveTq
 
 @Composable
 fun RamSnifferScreen() {
@@ -335,9 +336,9 @@ fun RamSnifferScreen() {
                 LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                     items(filteredResults, key = { it.variableName }) { result ->
                         val confidenceColor = when {
-                            result.confidence >= 0.9 -> Color(0xFF4CAF50) // green
-                            result.confidence >= 0.6 -> Color(0xFFFF9800) // amber
-                            else -> Color(0xFFF44336) // red
+                            result.confidence >= 0.9 -> ActiveTq.colors.ok // green
+                            result.confidence >= 0.6 -> ActiveTq.colors.chart[0] // amber
+                            else -> ActiveTq.colors.bad // red
                         }
                         val statusLabel = when {
                             result.confidence >= 0.9 -> "HIGH"

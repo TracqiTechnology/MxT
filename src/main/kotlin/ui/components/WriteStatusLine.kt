@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import ui.theme.TqTheme
 
 /**
  * Shared result of a BIN write attempt, used by every screen that calls
@@ -60,8 +61,7 @@ fun WriteStatusLine(
             Icon(
                 imageVector = if (isSuccess) Icons.Default.Check else Icons.Default.Warning,
                 contentDescription = null,
-                tint = if (isSuccess) MaterialTheme.colorScheme.tertiary
-                else MaterialTheme.colorScheme.error,
+                tint = if (isSuccess) TqTheme.colors.ok else TqTheme.colors.bad,
                 // Beside the first line of a long reason, not floating halfway down it.
                 modifier = Modifier.size(16.dp)
                     .align(if (isSuccess) Alignment.CenterVertically else Alignment.Top)
@@ -72,13 +72,13 @@ fun WriteStatusLine(
                     Text(
                         text = "Write failed: ${status.reason}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
+                        color = TqTheme.colors.bad
                     )
                 }
                 else -> Text(
                     text = successText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.tertiary
+                    color = TqTheme.colors.ok
                 )
             }
         }

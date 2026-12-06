@@ -22,6 +22,10 @@ import ui.theme.ChartCyan
 import ui.theme.ChartOrange
 import ui.theme.GridColor
 import java.text.DecimalFormat
+import androidx.compose.foundation.background
+import ui.theme.TqTheme
+import ui.theme.TqFonts
+import ui.theme.ActiveTq
 
 /**
  * Marching squares contour extraction.
@@ -191,11 +195,11 @@ fun ContourChart(
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
+            Canvas(modifier = Modifier.fillMaxSize().background(TqTheme.colors.plate2)) {
                 val chartW = size.width - leftMarginPx - rightMarginPx
                 val chartH = size.height - topMarginPx - bottomMarginPx
                 val formatter = DecimalFormat("#.##")
-                val tickLabelStyle = TextStyle(color = Color(0xFFF8F8F2), fontSize = 10.sp)
+                val tickLabelStyle = TextStyle(color = ActiveTq.colors.chartAxis, fontFamily = TqFonts.Mono, fontSize = 10.sp)
 
                 val xPad = (contourData.xMax - contourData.xMin) * 0.02
                 val yPad = (contourData.yMax - contourData.yMin) * 0.02

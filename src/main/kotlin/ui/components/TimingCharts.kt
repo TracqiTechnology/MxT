@@ -69,7 +69,7 @@ fun TimingCharts(
     }
 }
 
-private val sliceColors = listOf(ChartBlue, ChartGreen, ChartOrange, ChartMagenta, ChartCyan)
+private val sliceColors: List<androidx.compose.ui.graphics.Color> get() = listOf(ChartBlue, ChartGreen, ChartOrange, ChartMagenta, ChartCyan)
 
 @Composable
 private fun LoadSliceChart(

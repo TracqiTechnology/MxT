@@ -53,6 +53,7 @@ import ui.components.LocalFileChooser
 import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import ui.theme.ActiveTq
 
 @Composable
 fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: LoggerManager? = null) {
@@ -1404,14 +1405,14 @@ private fun ChartTab(
     }
 
     val chartColors = listOf(
-        Color(0xFFFFB300),  // Amber
-        Color(0xFF42A5F5),  // Blue
-        Color(0xFF66BB6A),  // Green
-        Color(0xFFEF5350),  // Red
-        Color(0xFFAB47BC),  // Purple
-        Color(0xFF26C6DA),  // Cyan
-        Color(0xFFFF7043),  // Deep Orange
-        Color(0xFF78909C),  // Blue Grey
+        ActiveTq.colors.chart[0],  // Amber
+        ActiveTq.colors.chart[2],  // Blue
+        ActiveTq.colors.chart[1],  // Green
+        ActiveTq.colors.chart[4],  // Red
+        ActiveTq.colors.chart[5],  // Purple
+        ActiveTq.colors.chart[7],  // Cyan
+        ActiveTq.colors.chart[6],  // Deep Orange
+        ActiveTq.colors.chart[9],  // Blue Grey
     )
 
     var combinedView by remember { mutableStateOf(true) }
@@ -1597,7 +1598,7 @@ private fun CombinedChart(
             if (chartW <= 0 || chartH <= 0) return@Canvas
 
             val formatter = DecimalFormat("#.##")
-            val tickLabelStyle = TextStyle(color = Color(0xFFF8F8F2), fontSize = 10.sp)
+            val tickLabelStyle = TextStyle(color = ActiveTq.colors.chartAxis, fontSize = 10.sp)
 
             // Time axis
             val tMin = timestamps.firstOrNull() ?: 0.0

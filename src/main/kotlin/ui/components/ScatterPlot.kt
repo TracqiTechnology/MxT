@@ -20,6 +20,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ui.theme.GridColor
 import java.text.DecimalFormat
+import androidx.compose.foundation.background
+import ui.theme.TqTheme
+import ui.theme.TqFonts
+import ui.theme.ActiveTq
 
 @Composable
 fun ScatterPlot(
@@ -90,13 +94,13 @@ fun ScatterPlot(
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
+            Canvas(modifier = Modifier.fillMaxSize().background(TqTheme.colors.plate2)) {
                 val chartW = size.width - leftMarginPx - rightMarginPx
                 val chartH = size.height - topMarginPx - bottomMarginPx
                 val xRange = bounds.xMax - bounds.xMin
                 val yRange = bounds.yMax - bounds.yMin
                 val formatter = DecimalFormat("#.##")
-                val tickLabelStyle = TextStyle(color = Color(0xFFF8F8F2), fontSize = 10.sp)
+                val tickLabelStyle = TextStyle(color = ActiveTq.colors.chartAxis, fontFamily = TqFonts.Mono, fontSize = 10.sp)
 
                 fun mapX(x: Double) = (leftMarginPx + (x - bounds.xMin) / xRange * chartW).toFloat()
                 fun mapY(y: Double) = (topMarginPx + chartH - (y - bounds.yMin) / yRange * chartH).toFloat()

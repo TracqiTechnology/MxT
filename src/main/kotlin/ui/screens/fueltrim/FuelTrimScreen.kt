@@ -39,6 +39,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.text.DecimalFormat
+import ui.theme.ActiveTq
 
 private val diagFormatter = DecimalFormat("#.#")
 
@@ -781,7 +782,7 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                         Text(
                                             "Correction: %+.1f%%".format(cell.correctionApplied),
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = Color(0xFF00C853.toInt())
+                                            color = ActiveTq.colors.lime
                                         )
                                     } else {
                                         Text(
@@ -1160,10 +1161,10 @@ private fun cellDiagnosticColor(
 
     return when {
         cell.sampleCount == 0 -> null
-        cell.rejected -> Color(0x40FF1744)                        // red — rejected
+        cell.rejected -> ActiveTq.colors.coral.copy(alpha = 0.25f)                        // red — rejected
         cell.correctionApplied != 0.0 && cell.stdDevPercent > 3.0 ->
-            Color(0x40FFD600)                                     // yellow — correction with moderate σ
-        cell.correctionApplied != 0.0 -> Color(0x4000C853)        // green — good correction
+            ActiveTq.colors.chart[8].copy(alpha = 0.25f)                                     // yellow — correction with moderate σ
+        cell.correctionApplied != 0.0 -> ActiveTq.colors.lime.copy(alpha = 0.25f)        // green — good correction
         else -> null
     }
 }

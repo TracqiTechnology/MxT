@@ -22,10 +22,17 @@ import androidx.compose.ui.unit.sp
 import domain.math.map.Map3d
 import ui.theme.GridColor
 import java.text.DecimalFormat
+import androidx.compose.foundation.background
+import ui.theme.TqTheme
+import ui.theme.TqFonts
+import ui.theme.ActiveTq
+import androidx.compose.ui.graphics.compositeOver
 
-private val HeatmapBlue = Color(0xFF1976D2)
-private val HeatmapNeutral = Color(0xFF424242)
-private val HeatmapRed = Color(0xFFD32F2F)
+// Diverging delta scale: tq-blue for "calculated advanced more", tq-coral for "original advanced
+// more", a neutral plate tone in between.
+private val HeatmapBlue: Color get() = ActiveTq.colors.blue
+private val HeatmapNeutral: Color get() = ActiveTq.colors.ink.copy(alpha = 0.18f).compositeOver(ActiveTq.colors.plate2)
+private val HeatmapRed: Color get() = ActiveTq.colors.coral
 
 @Composable
 fun HeatmapChart(
@@ -89,7 +96,7 @@ fun HeatmapChart(
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
+            Canvas(modifier = Modifier.fillMaxSize().background(TqTheme.colors.plate2)) {
                 val chartW = size.width - leftMarginPx - rightMarginPx
                 val chartH = size.height - topMarginPx - bottomMarginPx
                 val rows = originalMap.yAxis.size
@@ -98,8 +105,8 @@ fun HeatmapChart(
 
                 val cellW = chartW / cols
                 val cellH = chartH / rows
-                val tickLabelStyle = TextStyle(color = Color(0xFFF8F8F2), fontSize = 9.sp)
-                val cellTextStyle = TextStyle(color = Color(0xFFF8F8F2), fontSize = 8.sp)
+                val tickLabelStyle = TextStyle(color = ActiveTq.colors.chartAxis, fontFamily = TqFonts.Mono, fontSize = 9.sp)
+                val cellTextStyle = TextStyle(color = ActiveTq.colors.text, fontFamily = TqFonts.Mono, fontSize = 8.sp)
 
                 // Draw cells
                 for (r in 0 until rows) {

@@ -45,6 +45,33 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import data.model.StabilityLevel
 import data.parser.xdf.SharedAxisQuery
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import ui.components.tq.ChipKind
+import ui.components.tq.Kicker
+import ui.components.tq.NavRailItem
+import ui.components.tq.NavRailSubItem
+import ui.components.tq.Plate
+import ui.components.tq.PlateVariant
+import ui.components.tq.ScreenGround
+import ui.components.tq.StatusDot
+import ui.components.tq.StatusKind
+import ui.components.tq.TqChip
+import ui.components.tq.TqNavDefaults
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqPillField
+import ui.components.tq.TqPrimaryButton
+import ui.components.tq.TqSearchField
+import ui.components.tq.TqSegmented
+import ui.components.tq.TqTab
+import ui.components.tq.TqTabStrip
+import ui.components.tq.TqTableCell
+import ui.components.tq.TqTableHeaderCell
+import ui.components.tq.TqTableRowDivider
+import ui.theme.TqTheme
 import ui.components.AlphaBetaDisclaimer
 import ui.components.BinWriteStatus
 import ui.components.BoundedWriteStatusLine
@@ -65,8 +92,7 @@ import java.util.Locale
 /** Output root; `./gradlew screenshots -Pscreenshots.out=<dir>` (default: documentation/images). */
 private val outputRoot = File(System.getProperty("screenshots.out") ?: "documentation/images")
 
-/** `-Pscreenshots.theme=dark|light` (default dark). Only takes effect from the TracQi theme on. */
-@Suppress("unused")
+/** `-Pscreenshots.theme=dark|light` (default dark). */
 private val darkTheme = (System.getProperty("screenshots.theme") ?: "dark").lowercase() != "light"
 
 private fun writeImage(filename: String, bytes: ByteArray) {
@@ -410,6 +436,7 @@ fun main() {
         AlphaBetaDisclaimer(onAccept = {}, onStickToME7 = {})
     }
     captureDialogs()
+    captureScreen("components/gallery.png", width = 1180, height = 1180) { ComponentGallery() }
 
     captureScreen("narrow/configuration_1100x800.png", width = 1100, height = 800) {
         val navState = NavigationState()
@@ -645,7 +672,7 @@ private fun captureScreen(
 ) {
     print("Capturing $filename...")
     val scene = ImageComposeScene(width, height, density = Density(1f)) {
-        MxTTheme { content() }
+        MxTTheme(darkTheme = darkTheme) { content() }
     }
     // Render multiple frames to settle LaunchedEffects and collectAsState
     repeat(20) { scene.render(it * 16_000_000L) }
@@ -666,7 +693,7 @@ private fun captureScreenWithLogData(
 ) {
     print("Capturing $filename (with log data)...")
     val scene = ImageComposeScene(width, height, density = Density(1f)) {
-        MxTTheme { content() }
+        MxTTheme(darkTheme = darkTheme) { content() }
     }
     // Initial render to start LaunchedEffect collectors
     repeat(10) { scene.render(it * 16_000_000L) }
@@ -701,7 +728,7 @@ private fun captureScreenWithTwoPhaseLogData(
 ) {
     print("Capturing $filename (with log data)...")
     val scene = ImageComposeScene(width, height, density = Density(1f)) {
-        MxTTheme { content() }
+        MxTTheme(darkTheme = darkTheme) { content() }
     }
     // Initial render to start LaunchedEffect collectors
     repeat(5) { scene.render(it * 16_000_000L) }
@@ -858,4 +885,78 @@ private fun AppBehindDialog(tab: CalibrationTab) {
     val navState = NavigationState()
     navState.navigateToCalibration(tab)
     MxTApp(navState)
+}
+
+/** Every TracQi component and variant with placeholder labels, for the people building on them. */
+@Composable
+private fun ComponentGallery() {
+    var tab by remember { mutableStateOf(0) }
+    var segment by remember { mutableStateOf("Option A") }
+    var text by remember { mutableStateOf("") }
+    ScreenGround(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(28.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Kicker("Kicker", trailing = { TqChip("Tier", ChipKind.Warn, small = true) })
+            Text("Display small", style = TqTheme.typography.displaySmall, color = TqTheme.colors.text)
+            Text("Headline large", style = TqTheme.typography.headlineLarge, color = TqTheme.colors.text)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                ChipKind.entries.forEach { TqChip("Label", it) }
+                ChipKind.entries.forEach { TqChip("Label", it, small = true) }
+                StatusKind.entries.forEach { StatusDot(it) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                PlateVariant.entries.forEach { variant ->
+                    Plate(modifier = Modifier.weight(1f), variant = variant) {
+                        Kicker(variant.name)
+                        Text("Plate heading", style = TqTheme.typography.titleMedium, color = TqTheme.colors.text)
+                        Text("Body text on a plate.", style = TqTheme.typography.bodyMedium, color = TqTheme.colors.text2)
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                TqPrimaryButton("Label", onClick = {})
+                TqPrimaryButton("Label", onClick = {}, small = true)
+                TqPrimaryButton("Disabled", onClick = {}, enabled = false)
+                TqOutlineButton("Label", onClick = {})
+                TqOutlineButton("Label", onClick = {}, small = true)
+                TqOutlineButton("Disabled", onClick = {}, enabled = false)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                TqPillField(text, { text = it }, modifier = Modifier.weight(1f), placeholder = "Placeholder")
+                TqSearchField(text, { text = it }, modifier = Modifier.weight(1f), placeholder = "Search")
+            }
+            TqTabStrip {
+                listOf("Tab one", "Tab two", "Tab three").forEachIndexed { i, label ->
+                    TqTab(label, tab == i, onClick = { tab = i }, trailing = if (i == 2) ({ TqChip("Tag", ChipKind.Bad, small = true) }) else null)
+                }
+            }
+            TqSegmented(listOf("Option A", "Option B", "Option C"), segment, { segment = it }, { it })
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(modifier = Modifier.width(TqNavDefaults.Width).background(TqTheme.colors.nav.copy(alpha = 0.92f)).padding(8.dp)) {
+                    NavRailItem("Item selected", selected = true, onClick = {})
+                    NavRailItem("Item", selected = false, onClick = {})
+                    NavRailSubItem("Sub-item selected", selected = true, onClick = {})
+                    NavRailSubItem("Sub-item", selected = false, onClick = {})
+                }
+                Plate(modifier = Modifier.weight(1f), contentPadding = PaddingValues(0.dp)) {
+                    Row {
+                        TqTableHeaderCell("Name", Modifier.weight(1f))
+                        TqTableHeaderCell("Value", Modifier.weight(1f), numeric = true)
+                    }
+                    TqTableRowDivider()
+                    Row {
+                        TqTableCell("Row one", Modifier.weight(1f))
+                        TqTableCell("12.34", Modifier.weight(1f), numeric = true)
+                    }
+                    TqTableRowDivider()
+                    Row {
+                        TqTableCell("Row two", Modifier.weight(1f))
+                        TqTableCell("0.50", Modifier.weight(1f), numeric = true)
+                    }
+                }
+            }
+        }
+    }
 }

@@ -58,6 +58,7 @@ import ui.components.binWriteStatusOf
 import ui.components.rememberBinWriteStatus
 import ui.theme.*
 import java.io.File
+import ui.theme.ActiveTq
 
 private fun findMap(
     mapList: List<Pair<TableDefinition, Map3d>>,
@@ -119,7 +120,7 @@ private fun StatusDot(ok: Boolean, modifier: Modifier = Modifier, size: Dp = 16.
     Icon(
         imageVector = if (ok) Icons.Filled.CheckCircle else Icons.Filled.Cancel,
         contentDescription = if (ok) "OK" else "Error",
-        tint = if (ok) Color(0xFF4CAF50) else Color(0xFFF44336),
+        tint = if (ok) ActiveTq.colors.ok else ActiveTq.colors.bad,
         modifier = modifier.size(size)
     )
 }
@@ -131,10 +132,10 @@ private fun StatusDot(ok: Boolean, modifier: Modifier = Modifier, size: Dp = 16.
 @Composable
 private fun QualityDot(level: Int, modifier: Modifier = Modifier, size: Dp = 14.dp) {
     val (icon, color) = when (level) {
-        0 -> Icons.Filled.CheckCircle to Color(0xFF4CAF50)
-        1 -> Icons.Filled.Warning to Color(0xFFFFEB3B)
-        2 -> Icons.Filled.RemoveCircle to Color(0xFFFF9800)
-        else -> Icons.Filled.Cancel to Color(0xFFF44336)
+        0 -> Icons.Filled.CheckCircle to ActiveTq.colors.ok
+        1 -> Icons.Filled.Warning to ActiveTq.colors.chart[8]
+        2 -> Icons.Filled.RemoveCircle to ActiveTq.colors.chart[0]
+        else -> Icons.Filled.Cancel to ActiveTq.colors.bad
     }
     Icon(imageVector = icon, contentDescription = null, tint = color, modifier = modifier.size(size))
 }
@@ -143,9 +144,9 @@ private fun QualityDot(level: Int, modifier: Modifier = Modifier, size: Dp = 14.
 @Composable
 private fun ConfidenceDot(confidence: MapDelta.Confidence, modifier: Modifier = Modifier) {
     val (icon, color) = when (confidence) {
-        MapDelta.Confidence.HIGH -> Icons.Filled.CheckCircle to Color(0xFF4CAF50)
-        MapDelta.Confidence.MEDIUM -> Icons.Filled.Warning to Color(0xFFFFEB3B)
-        MapDelta.Confidence.LOW -> Icons.Filled.RemoveCircle to Color(0xFFFF9800)
+        MapDelta.Confidence.HIGH -> Icons.Filled.CheckCircle to ActiveTq.colors.ok
+        MapDelta.Confidence.MEDIUM -> Icons.Filled.Warning to ActiveTq.colors.chart[8]
+        MapDelta.Confidence.LOW -> Icons.Filled.RemoveCircle to ActiveTq.colors.chart[0]
         MapDelta.Confidence.NONE -> Icons.Filled.RadioButtonUnchecked to MaterialTheme.colorScheme.outline
     }
     Icon(imageVector = icon, contentDescription = null, tint = color, modifier = modifier.size(14.dp))
@@ -183,13 +184,13 @@ private fun TaggedMessageRow(
 ) {
     val (icon, tint, displayText) = when {
         message.startsWith("ERROR:") ->
-            Triple(Icons.Filled.Cancel, Color(0xFFF44336), message.removePrefix("ERROR:").trim())
+            Triple(Icons.Filled.Cancel, ActiveTq.colors.bad, message.removePrefix("ERROR:").trim())
         message.startsWith("WARNING:") ->
-            Triple(Icons.Filled.Warning, Color(0xFFFF9800), message.removePrefix("WARNING:").trim())
+            Triple(Icons.Filled.Warning, ActiveTq.colors.chart[0], message.removePrefix("WARNING:").trim())
         message.startsWith("INFO:") ->
             Triple(Icons.Filled.Info, MaterialTheme.colorScheme.primary, message.removePrefix("INFO:").trim())
         message.startsWith("OK:") ->
-            Triple(Icons.Filled.CheckCircle, Color(0xFF4CAF50), message.removePrefix("OK:").trim())
+            Triple(Icons.Filled.CheckCircle, ActiveTq.colors.ok, message.removePrefix("OK:").trim())
         message.startsWith("BOOST:") ->
             Triple(Icons.Filled.Bolt, MaterialTheme.colorScheme.secondary, message.removePrefix("BOOST:").trim())
         message.startsWith("VE:") ->
@@ -715,9 +716,9 @@ private fun confidenceColorProvider(mapDelta: MapDelta?): ((Int, Int) -> Color?)
     if (mapDelta == null) return null
     return { rowIdx, colIdx ->
         when (mapDelta.cellConfidence(rowIdx, colIdx)) {
-            MapDelta.Confidence.HIGH -> Color(0x2000C853)
-            MapDelta.Confidence.MEDIUM -> Color(0x202196F3)
-            MapDelta.Confidence.LOW -> Color(0x20FFD600)
+            MapDelta.Confidence.HIGH -> ActiveTq.colors.lime.copy(alpha = 0.125f)
+            MapDelta.Confidence.MEDIUM -> ActiveTq.colors.blue.copy(alpha = 0.125f)
+            MapDelta.Confidence.LOW -> ActiveTq.colors.chart[8].copy(alpha = 0.125f)
             MapDelta.Confidence.NONE -> null
         }
     }
@@ -739,10 +740,10 @@ private fun ConfidenceLegend() {
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.padding(top = 8.dp)
     ) {
-        LegendItem(color = Color(0x2000C853).compositeOver(Color.Black), label = "High (>20)")
-        LegendItem(color = Color(0x202196F3).compositeOver(Color.Black), label = "Medium (5–20)")
-        LegendItem(color = Color(0x20FFD600).compositeOver(Color.Black), label = "Low (1–4)")
-        LegendItem(color = Color(0xFF303030), label = "Interpolated (0)")
+        LegendItem(color = ActiveTq.colors.lime.copy(alpha = 0.125f).compositeOver(Color.Black), label = "High (>20)")
+        LegendItem(color = ActiveTq.colors.blue.copy(alpha = 0.125f).compositeOver(Color.Black), label = "Medium (5–20)")
+        LegendItem(color = ActiveTq.colors.chart[8].copy(alpha = 0.125f).compositeOver(Color.Black), label = "Low (1–4)")
+        LegendItem(color = ActiveTq.colors.ink.copy(alpha = 0.18f).compositeOver(ActiveTq.colors.plate2), label = "Interpolated (0)")
     }
 }
 
@@ -1125,7 +1126,7 @@ private fun OverviewTab(result: OptimizerCalculator.OptimizerResult, isMed17: Bo
                     Me7Simulator.ErrorSource.VE_MISMATCH ->
                         Triple(Icons.Filled.Warning, MaterialTheme.colorScheme.error, "VE_MISMATCH — apply KFPBRK corrections")
                     Me7Simulator.ErrorSource.ON_TARGET ->
-                        Triple(Icons.Filled.CheckCircle, Color(0xFF4CAF50), "ON TARGET")
+                        Triple(Icons.Filled.CheckCircle, ActiveTq.colors.ok, "ON TARGET")
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(imageVector = dominantIcon, contentDescription = null, tint = dominantTint,

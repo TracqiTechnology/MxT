@@ -24,6 +24,7 @@ import domain.math.map.Map3d
 import ui.components.MapAxis
 import ui.components.MapTable
 import java.text.DecimalFormat
+import ui.theme.ActiveTq
 
 private val formatter = DecimalFormat("#.##")
 private const val DEFAULT_ROWS = 8
@@ -449,7 +450,7 @@ fun AxisRescalerScreen(preloadedMap: Map3d? = null) {
                         testTagPrefix = "axis-output-map",
                         cellColorProvider = { rowIdx, colIdx ->
                             if (result.extrapolatedCells[rowIdx][colIdx]) {
-                                Color(0xFFFF9800).copy(alpha = 0.45f)
+                                ActiveTq.colors.chart[0].copy(alpha = 0.45f)
                             } else {
                                 null
                             }
