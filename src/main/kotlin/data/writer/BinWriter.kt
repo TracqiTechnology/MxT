@@ -326,12 +326,12 @@ object BinWriter {
             if (sharers.isEmpty()) continue
             // A sharer is in the batch when the batch writes that same map (title and z
             // storage) through a definition that reads this axis storage, or writes the
-            // same data under another title (see [storesSameData]).
+            // same data under another title (see [SharedAxisQuery.storesSameData]).
             val missing = sharers.filterNot { sharer ->
                 writes.any { (def, _) ->
                     (def.tableName == sharer.tableName && def.zAxis.address == sharer.zAxis.address &&
                         SharedAxisQuery.readsStorage(def, region.axis)) ||
-                        storesSameData(def, sharer, region.axis)
+                        SharedAxisQuery.storesSameData(def, sharer, region.axis)
                 }
             }
             // A sharer whose z bytes the batch writes under other geometry is a conflict,
@@ -358,24 +358,6 @@ object BinWriter {
                 )
             }
         }
-    }
-
-    /**
-     * True when [written] and [sharer] store the same data for a write of [axis]: z-data at the
-     * same address with the same rows x columns, element width and (for elements wider than a
-     * byte) byte order, and [axis]'s storage on the same dimension of both. The other axis may
-     * differ. Writing [written] then writes every byte [sharer] reads there, matching
-     * SharedAxisBatch, which leaves out a sibling over the same z.
-     */
-    private fun storesSameData(written: TableDefinition, sharer: TableDefinition, axis: AxisDefinition): Boolean {
-        val w = written.zAxis
-        val s = sharer.zAxis
-        if (w.address != s.address || w.rowCount != s.rowCount || w.columnCount != s.columnCount) return false
-        if (w.sizeBits != s.sizeBits || (w.sizeBits > 8 && w.lsbFirst != s.lsbFirst)) return false
-        val onX = SharedAxisQuery.sameStorage(sharer.xAxis, axis)
-        val onY = SharedAxisQuery.sameStorage(sharer.yAxis, axis)
-        return (!onX || SharedAxisQuery.sameStorage(written.xAxis, axis)) &&
-            (!onY || SharedAxisQuery.sameStorage(written.yAxis, axis))
     }
 
     private data class PreparedRegion(

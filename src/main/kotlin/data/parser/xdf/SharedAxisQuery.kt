@@ -69,6 +69,24 @@ internal object SharedAxisQuery {
     fun readsStorage(def: TableDefinition, axis: AxisDefinition): Boolean =
         sameStorage(def.xAxis, axis) || sameStorage(def.yAxis, axis)
 
+    /**
+     * True when [written] and [sharer] store the same data for a write of [axis]: z-data at the
+     * same address with the same rows x columns, element width and (for elements wider than a
+     * byte) byte order, and [axis]'s storage on the same dimension of both. The other axis may
+     * differ. Writing [written] then writes every byte [sharer] reads there, matching
+     * SharedAxisBatch, which leaves out a sibling over the same z.
+     */
+    fun storesSameData(written: TableDefinition, sharer: TableDefinition, axis: AxisDefinition): Boolean {
+        val w = written.zAxis
+        val s = sharer.zAxis
+        if (w.address != s.address || w.rowCount != s.rowCount || w.columnCount != s.columnCount) return false
+        if (w.sizeBits != s.sizeBits || (w.sizeBits > 8 && w.lsbFirst != s.lsbFirst)) return false
+        val onX = sameStorage(sharer.xAxis, axis)
+        val onY = sameStorage(sharer.yAxis, axis)
+        return (!onX || sameStorage(written.xAxis, axis)) &&
+            (!onY || sameStorage(written.yAxis, axis))
+    }
+
     /** One map: a title can name several maps (same-title variants); z storage tells them apart. */
     private fun mapKey(def: TableDefinition): Pair<String, Int> = def.tableName to def.zAxis.address
 
