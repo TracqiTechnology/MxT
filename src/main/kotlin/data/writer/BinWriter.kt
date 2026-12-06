@@ -5,6 +5,7 @@ import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
 import data.parser.bin.BinParser
 import data.preferences.SharedAxisPreferences
+import data.project.draft.Drafts
 import domain.math.map.Map3d
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,6 +71,10 @@ object BinWriter {
      */
     fun writeBatch(file: File, writes: List<Pair<TableDefinition, Map3d>>) {
         require(writes.isNotEmpty()) { "At least one table is required for a BIN write" }
+        // R0 and finished revisions never change: refuse before anything is read or staged.
+        Drafts.lockedReason(file)?.let { reason ->
+            throw IllegalArgumentException("Refusing to write '${writes.first().first.tableName}': $reason")
+        }
         require(file.exists() && file.isFile) { "BIN file does not exist: ${file.path}" }
 
         // Bug #13: capture the pre-write stamp so a successful commit can advance
