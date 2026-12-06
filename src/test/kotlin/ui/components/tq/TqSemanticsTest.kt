@@ -97,7 +97,8 @@ class TqSemanticsTest {
     fun `disabled tab cannot be selected`() = runComposeUiTest {
         var clicks = 0
         setContent { MxTTheme { TqTabStrip { TqTab("Locked", selected = false, onClick = { clicks++ }, enabled = false) } } }
-        onNode(hasText("Locked") and hasClickAction()).assertIsNotEnabled()
+        onNode(hasText("Locked") and hasClickAction()).assertIsNotEnabled().performClick()
+        assertEquals(0, clicks)
     }
 
     @Test

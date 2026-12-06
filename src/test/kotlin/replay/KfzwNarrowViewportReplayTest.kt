@@ -70,8 +70,8 @@ class KfzwNarrowViewportReplayTest : ReplayTestBase() {
     }
 
     @Test
-    fun `dark - the KFZW input table shows its first data row whole at 1100x800`() = assertShowsFirstWholeRow(darkTheme = true)
+    fun `the KFZW input table shows its first data row whole at 1100x800 in the dark theme`() = assertShowsFirstWholeRow(darkTheme = true)
 
     @Test
-    fun `light - the KFZW input table shows its first data row whole at 1100x800`() = assertShowsFirstWholeRow(darkTheme = false)
+    fun `the KFZW input table shows its first data row whole at 1100x800 in the light theme`() = assertShowsFirstWholeRow(darkTheme = false)
 }
