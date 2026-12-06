@@ -27,7 +27,12 @@ import java.util.UUID
  *   cars/<carId>/revisions/R0.bin    read-only (File.setReadOnly / POSIX r--); never opened for writing
  *   cars/<carId>/revisions/R1.bin …
  *   cars/<carId>/revisions/R<n>/logs/   reserved, created with the revision, empty until logs are stored
+ *   cars/<carId>/draft/              reserved for draft revisions: this store never reads, writes, lists or
+ *                                    deletes it (not in migration, not in a rollback or any clean-up)
  * ```
+ *
+ * `Car.workingBin` is written only through [updateCar] (and set once when a car is created);
+ * [CurrentProject] applies it to the preferences when a car is opened and at startup.
  *
  * The system property `mxt.appDataDir` overrides the location (tests and the screenshot harness
  * point it under `build/`). Every record is written to a `.tmp` file and moved over the old one,
@@ -179,15 +184,25 @@ class ProjectStore(val root: File) {
         }
     }
 
-    /** Imports [bin] as the next revision, a child of the newest revision at import time. */
-    fun importRevision(carId: String, bin: File, name: String, flashedOn: LocalDate?, onTheCar: Boolean): Revision =
+    /**
+     * Imports [bin] as revision `max(number in car.json) + 1`, a child of [parent] or, when that is
+     * null, of the newest revision at import time. The file is COPIED (the caller may delete the
+     * source afterwards): to `R<n>.bin.tmp`, verified byte for byte, moved atomically to `R<n>.bin`,
+     * `R<n>/logs/` is created, and then `car.json` is written atomically with the new revision and
+     * its parent. An `R<n>.bin` that car.json does not list (a crash between the move and the
+     * write) is no revision: it is overwritten by the next import.
+     */
+    fun importRevision(
+        carId: String, bin: File, name: String, flashedOn: LocalDate?, onTheCar: Boolean, parent: Int? = null,
+    ): Revision =
         synchronized(lock) {
             val car = requireCar(carId)
             val number = (car.revisions.maxOfOrNull { it.number } ?: -1) + 1
+            require(parent == null || car.revisions.any { it.number == parent }) { "No revision R$parent to import from" }
             val revision = Revision(
                 number = number,
                 name = name.trim().ifEmpty { bin.nameWithoutExtension },
-                parent = car.revisions.maxOfOrNull { it.number },
+                parent = parent ?: car.revisions.maxOfOrNull { it.number },
                 binFileName = "R$number.bin",
                 sourceFileName = bin.name,
                 flashedOn = flashedOn?.toString(),
@@ -196,6 +211,8 @@ class ProjectStore(val root: File) {
             )
             val target = revisionBin(carId, number)
             try {
+                // An orphan left by a crash is replaced, read-only or not.
+                if (target.exists()) { target.setWritable(true); target.delete() }
                 copyVerified(bin, target)
                 revisionLogDir(carId, number).mkdirs()
                 persistCar(
@@ -299,13 +316,18 @@ class ProjectStore(val root: File) {
 
     private fun writeIndex() = writeAtomic(indexFile, json.encodeToString(Index.serializer(), index))
 
+    /** Removes everything of a car except `draft/`, which is not this store's to touch. */
     private fun discardCarDir(carId: String) {
         val dir = carDir(carId)
-        dir.walkBottomUp().forEach { it.setWritable(true); it.delete() }
+        val draft = File(dir, DRAFT_DIR)
+        dir.walkBottomUp()
+            .filter { it != draft && !it.startsWith(draft) }
+            .forEach { it.setWritable(true); it.delete() }   // a directory holding draft/ stays: delete() fails on it
     }
 
     companion object {
         private const val CAR_FILE = "car.json"
+        private const val DRAFT_DIR = "draft"
 
         private val json = Json {
             prettyPrint = true

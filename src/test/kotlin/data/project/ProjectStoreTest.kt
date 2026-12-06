@@ -230,4 +230,80 @@ class ProjectStoreTest {
         assertTrue(reopened.migratedFromPreferences)
         assertNotNull(File(root, "projects.json").takeIf { it.isFile })
     }
+
+    private fun carWithR0(root: File, src: File): Triple<ProjectStore, Car, File> {
+        val store = ProjectStore(root)
+        val customer = store.addCustomer("Customer A")
+        val stock = bin(src, "stock-A.bin", 1)
+        return Triple(store, store.createCar(customer.id, "Test car A", EcuPlatform.ME7, stock, CarDefinitions(), null, null), stock)
+    }
+
+    @Test
+    fun importPersistsTheGivenParentInTheSameWriteAsTheRevision() {
+        val root = tempDir()
+        val src = tempDir()
+        val (store, car, _) = carWithR0(root, src)
+        val r1 = store.importRevision(car.id, bin(src, "t1.bin", 2), "One", null, onTheCar = false)
+        assertEquals(0, r1.parent, "no parent given: the newest revision at import time")
+        val r2 = store.importRevision(car.id, bin(src, "t2.bin", 3), "Two", null, onTheCar = false, parent = 0)
+        assertEquals(0, r2.parent)
+        val r3 = store.importRevision(car.id, bin(src, "t3.bin", 4), "Three", null, onTheCar = false)
+        assertEquals(2, r3.parent, "the default is the newest revision, not the previous parent")
+        assertEquals(listOf(0, 1, 2, 3), ProjectStore(root).cars.value.single().revisions.map { it.number })
+        assertEquals(listOf(null, 0, 0, 2), ProjectStore(root).cars.value.single().revisions.map { it.parent })
+        assertFailsWith<IllegalArgumentException> {
+            store.importRevision(car.id, bin(src, "t4.bin", 5), "Four", null, onTheCar = false, parent = 9)
+        }
+        assertEquals(4, store.cars.value.single().revisions.size, "a refused import adds nothing")
+    }
+
+    @Test
+    fun importCopiesAndNeverMovesTheSource() {
+        val root = tempDir()
+        val src = tempDir()
+        val (store, car, _) = carWithR0(root, src)
+        val tuned = bin(src, "tuned.bin", 7)
+        val bytes = tuned.readBytes()
+        store.importRevision(car.id, tuned, "Tuned", null, onTheCar = false)
+        assertTrue(tuned.isFile, "the source is still where the user had it")
+        assertTrue(tuned.delete())
+        assertContentEquals(bytes, store.revisionBin(car.id, 1).readBytes(), "R1 outlives the source")
+        assertTrue(store.revisionLogDir(car.id, 1).isDirectory)
+        assertFalse(File(store.revisionBin(car.id, 1).path + ".tmp").exists(), "no .tmp is left")
+    }
+
+    @Test
+    fun anOrphanBinNotInCarJsonIsOverwrittenByTheNextImportAndNeverARevision() {
+        val root = tempDir()
+        val src = tempDir()
+        val (store, car, _) = carWithR0(root, src)
+        // A crash between the move and the car.json write leaves R1.bin (read-only or not) and a .tmp
+        val orphan = store.revisionBin(car.id, 1)
+        orphan.writeBytes(ByteArray(10) { 0x55 })
+        orphan.setReadOnly()
+        File(orphan.path + ".tmp").writeBytes(ByteArray(3))
+        assertEquals(listOf(0), ProjectStore(root).cars.value.single().revisions.map { it.number }, "the orphan is no revision")
+
+        val tuned = bin(src, "tuned.bin", 8)
+        val r = store.importRevision(car.id, tuned, "Tuned", null, onTheCar = false)
+        assertEquals(1, r.number)
+        assertContentEquals(tuned.readBytes(), store.revisionBin(car.id, 1).readBytes(), "R1 is the imported file")
+    }
+
+    @Test
+    fun theDraftFolderIsNeverTouchedByTheStore() {
+        val root = tempDir()
+        val src = tempDir()
+        val (store, car, _) = carWithR0(root, src)
+        val draft = File(store.carDir(car.id), "draft").also { it.mkdirs() }
+        val note = File(draft, "work.bin").also { it.writeBytes(byteArrayOf(1, 2, 3)) }
+        store.importRevision(car.id, bin(src, "t.bin", 2), "One", null, onTheCar = true)
+        store.setRevisionName(car.id, 1, "Renamed")
+        store.reload()
+        ProjectStore(root)
+        assertContentEquals(byteArrayOf(1, 2, 3), note.readBytes())
+        store.deleteCar(car.id)   // the rollback removes the car's own files only
+        assertTrue(note.isFile, "draft/ survives a rollback")
+        assertFalse(File(store.carDir(car.id), "car.json").exists())
+    }
 }

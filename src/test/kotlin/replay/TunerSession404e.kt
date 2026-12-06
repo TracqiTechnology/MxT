@@ -37,7 +37,6 @@ import data.profile.ConfigurationProfile
 import data.profile.ProfileManager
 import kotlinx.serialization.json.Json
 import replay.AxisRescalerKfzwSession.table
-import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import ui.theme.MxTTheme
@@ -617,7 +616,7 @@ object TunerSession404e {
             ) {
                 MxTTheme {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopStart) {
-                        Box(Modifier.requiredSize(window.size).testTag(HOST_TAG)) { MxTApp(navState) }
+                        Box(Modifier.requiredSize(window.size).testTag(HOST_TAG)) { MxTAppWithCar(navState) }
                     }
                 }
             }
