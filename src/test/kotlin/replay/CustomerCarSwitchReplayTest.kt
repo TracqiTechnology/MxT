@@ -91,6 +91,38 @@ class CustomerCarSwitchReplayTest : ProjectReplayTest() {
         }
     }
 
+    @Test
+    fun `a VIN entered in Setup is found by the search on Choose customer`() {
+        val a = folder(binA, xdfA)
+        val b = folder(binB, xdfB)
+        firstStart()
+        val chooser = FakeFileChooser()
+        lateinit var carA: Car
+        app(chooser) {
+            addCustomer("Customer B")
+            carA = createCar(chooser, File(a, binA.name), "Test car 551M")
+            openSection("Setup")
+            typeInto("setup-vin", " wvwzzz1jzxw000001 ")
+            assertEquals("WVWZZZ1JZXW000001", CurrentProject.store.value.cars.value.single().vin, "recorded trimmed and upper-case")
+
+            click("rail-customer")
+            addCustomer("Customer C")
+            createCar(chooser, File(b, binB.name), "Test car 551M 16 bit")
+
+            click("rail-customer")
+            val customerB = CurrentProject.store.value.customers.value.first { it.name == "Customer B" }
+            val customerC = CurrentProject.store.value.customers.value.first { it.name == "Customer C" }
+            assertTrue(exists("customer-row-${customerB.id}") && exists("customer-row-${customerC.id}"), "both listed with no search")
+
+            typeInto("customer-search", "zzz1jzxw000001")   // part of the VIN, in the case the user types it
+            assertTrue(exists("customer-row-${customerB.id}"), "the customer of the car with that VIN is found")
+            assertTrue(!exists("customer-row-${customerC.id}"), "the other customer is not")
+
+            typeInto("customer-search", "WVWZZZ1JZXW999999")
+            assertTrue(!exists("customer-row-${customerB.id}"), "a VIN that is nobody's finds nobody")
+        }
+    }
+
     private val longCustomer = "Customer with a very long name that goes on and on past any reasonable width of a rail"
     private val longCar = "Test car with a very long name that also goes on and on past any reasonable width of a card"
 

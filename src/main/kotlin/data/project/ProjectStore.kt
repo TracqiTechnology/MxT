@@ -252,6 +252,9 @@ class ProjectStore(val root: File) {
         Unit
     }
 
+    /** Records the car's VIN, [Car.normalizeVin]ed (blank clears it). */
+    fun setVin(carId: String, raw: String?): Car = updateCar(carId) { it.copy(vin = Car.normalizeVin(raw)) }
+
     fun updateCar(carId: String, transform: (Car) -> Car): Car = synchronized(lock) {
         val car = requireCar(carId)
         val updated = transform(car).copy(id = car.id)

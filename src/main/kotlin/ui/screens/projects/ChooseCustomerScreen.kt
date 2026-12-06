@@ -41,13 +41,13 @@ import ui.navigation.NavigationState
 import ui.navigation.familyOrder
 import java.io.File
 
-/** True when [query] (case-insensitive) is in the customer's name, one of their car names, files or part numbers. */
+/** True when [query] (case-insensitive) is in the customer's name, one of their car names, files, part numbers or VINs. */
 internal fun customerMatches(customer: Customer, cars: List<Car>, query: String): Boolean {
     val q = query.trim()
     if (q.isEmpty()) return true
     fun hit(text: String?) = text != null && text.contains(q, ignoreCase = true)
     return hit(customer.name) || cars.any { car ->
-        hit(car.name) || hit(car.partNumber) ||
+        hit(car.name) || hit(car.partNumber) || hit(car.vin) ||
             listOf(car.workingBin, car.definitions.xdf, car.definitions.kp, car.definitions.a2l)
                 .any { it != null && hit(File(it).name) }
     }
@@ -86,7 +86,7 @@ fun ChooseCustomerScreen(navState: NavigationState) {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Name, car or file") },
+                placeholder = { Text("Name, car or VIN") },
                 singleLine = true,
                 shape = ProjectPillShape,
                 modifier = Modifier.fillMaxWidth().testTag("customer-search"),

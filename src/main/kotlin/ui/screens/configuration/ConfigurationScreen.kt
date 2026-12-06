@@ -185,6 +185,7 @@ fun ConfigurationScreen(
             .padding(16.dp)
             .verticalScroll(scrollState)
     ) {
+        VinField()
         FileLoadSection(xdfFile, xdfLoaded, binFile, binLoaded, a2lFile, a2lLoaded, kpFile, kpLoaded)
 
         // Show XDF parse error if present
@@ -966,4 +967,19 @@ private fun LogHeaderRow(header: Me7LogFileContract.Header, onChanged: () -> Uni
             modifier = Modifier.weight(1f).height(48.dp)
         )
     }
+}
+
+/** The open car's VIN: what is typed is kept as it is typed, the record keeps it trimmed and upper-case. */
+@Composable
+private fun VinField() {
+    val car by CurrentProject.car.collectAsState()
+    val open = car ?: return
+    var text by remember(open.id) { mutableStateOf(open.vin.orEmpty()) }
+    OutlinedTextField(
+        value = text,
+        onValueChange = { text = it; CurrentProject.setVin(it) },
+        label = { Text("VIN") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).testTag("setup-vin"),
+    )
 }

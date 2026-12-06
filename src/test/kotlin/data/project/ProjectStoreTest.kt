@@ -306,4 +306,28 @@ class ProjectStoreTest {
         assertTrue(note.isFile, "draft/ survives a rollback")
         assertFalse(File(store.carDir(car.id), "car.json").exists())
     }
+
+    @Test
+    fun vinIsTrimmedAndUpperCasedBlankClearsItAndItSurvivesARestart() {
+        val root = tempDir()
+        val (store, car, _) = carWithR0(root, tempDir())
+        assertNull(car.vin, "a new car has no VIN")
+
+        assertEquals("WVWZZZ1JZXW000001", store.setVin(car.id, "  wvwzzz1jzxw000001 \t").vin)
+        assertEquals("WVWZZZ1JZXW000001", ProjectStore(root).cars.value.single().vin, "persisted in car.json")
+        assertEquals("NOT A REAL VIN!", store.setVin(car.id, "not a real vin!").vin, "nothing else is validated")
+
+        assertNull(store.setVin(car.id, "   ").vin, "blank clears it")
+        assertNull(ProjectStore(root).cars.value.single().vin)
+        assertEquals(null, Car.normalizeVin(null))
+    }
+
+    @Test
+    fun aCarJsonWrittenBeforeTheVinExistedStillLoads() {
+        val root = tempDir()
+        val (store, car, _) = carWithR0(root, tempDir())
+        val file = File(store.carDir(car.id), "car.json")
+        file.writeText(file.readText().lines().filterNot { it.contains("\"vin\"") }.joinToString("\n"))
+        assertNull(ProjectStore(root).cars.value.single().vin)
+    }
 }

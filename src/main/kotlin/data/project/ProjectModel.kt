@@ -83,6 +83,8 @@ data class Car(
     val profileName: String? = null,
     /** Only when detected from the BIN. */
     val partNumber: String? = null,
+    /** Typed in the car's Setup; trimmed and upper-cased, never validated. null = none entered. */
+    val vin: String? = null,
     val setup: CarSetup = CarSetup(),
     val revisions: List<Revision> = emptyList(),
     val createdAt: String,
@@ -90,6 +92,9 @@ data class Car(
     companion object {
         /** [profileName] of a car whose user chose "No profile". */
         const val NO_PROFILE = ""
+
+        /** The only normalisation a VIN gets: trim and upper-case; blank means none. */
+        fun normalizeVin(raw: String?): String? = raw?.trim()?.uppercase()?.ifEmpty { null }
     }
 
     /** The newest revision (highest number), or null before R0 exists. */

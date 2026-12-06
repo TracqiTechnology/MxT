@@ -167,6 +167,12 @@ object CurrentProject {
         null
     }
 
+    /** Records the open car's VIN (normalised by the store). */
+    fun setVin(raw: String?): Unit = synchronized(lock) {
+        val car = _car.value ?: return
+        _store.value.setVin(car.id, raw)
+    }
+
     /** Records [name] as the open car's profile. */
     fun setProfileName(name: String?): Unit = synchronized(lock) {
         val car = _car.value ?: return
