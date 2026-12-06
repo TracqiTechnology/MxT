@@ -3,6 +3,8 @@ package data.preferences.kfzw
 import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
 import data.preferences.MapPreference
+import data.preferences.MapPreferenceManager
+import data.profile.MapDefinitionRef
 import domain.math.map.Map3d
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -41,6 +43,7 @@ object KfzwSwitchMapPreferences {
         getSlot(idx).setSelectedMap(tableDefinition)
         count = idx + 1
         _switchMapsChanged.tryEmit(Unit)
+        MapPreferenceManager.notifyChanged()
     }
 
     fun removeMap(index: Int) {
@@ -61,6 +64,7 @@ object KfzwSwitchMapPreferences {
         slots.remove(n - 1)
         count = n - 1
         _switchMapsChanged.tryEmit(Unit)
+        MapPreferenceManager.notifyChanged()
     }
 
     fun getAllSelectedMaps(): List<Pair<Int, Pair<TableDefinition, Map3d>?>> {
@@ -76,5 +80,28 @@ object KfzwSwitchMapPreferences {
         }
         count = 0
         _switchMapsChanged.tryEmit(Unit)
+        MapPreferenceManager.notifyChanged()
+    }
+
+    /** The stored switch maps as references, read without resolving them against a parse. */
+    internal fun snapshotRefs(): List<MapDefinitionRef> = (0 until count).mapNotNull { i ->
+        val state = getSlot(i).snapshotState()
+        if (state.title.isNullOrEmpty() && state.description.isNullOrEmpty()) null
+        else MapDefinitionRef(state.title.orEmpty(), state.description.orEmpty(), state.unit.orEmpty())
+    }
+
+    /** Replaces the switch maps by [refs] without needing a parse (slots resolve when read). */
+    internal fun restoreRefs(refs: List<MapDefinitionRef>) {
+        val old = count
+        for (i in 0 until maxOf(old, refs.size)) {
+            val ref = refs.getOrNull(i)
+            getSlot(i).restoreState(
+                if (ref == null) MapPreference.State(null, null, null)
+                else MapPreference.State(ref.tableName, ref.tableDescription, ref.unit)
+            )
+        }
+        count = refs.size
+        _switchMapsChanged.tryEmit(Unit)
+        MapPreferenceManager.notifyChanged()
     }
 }

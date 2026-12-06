@@ -44,7 +44,7 @@ import org.jetbrains.skia.EncodedImageFormat
 import ui.navigation.CalibrationTab
 import ui.navigation.MxTApp
 import ui.navigation.NavigationState
-import ui.navigation.RailDestination
+import ui.navigation.CarSection
 import ui.navigation.ToolsTab
 import ui.theme.MxTTheme
 import java.io.File
@@ -138,7 +138,7 @@ fun main() {
     // Configuration
     captureScreen("configuration.png") {
         val navState = NavigationState()
-        navState.navigateTo(RailDestination.CONFIGURATION)
+        navState.navigateToCar(CarSection.SETUP)
         MxTApp(navState)
     }
 
@@ -439,7 +439,7 @@ fun main() {
     // MED17 Configuration
     captureScreen("med17/configuration_med17.png") {
         val navState = NavigationState()
-        navState.navigateTo(RailDestination.CONFIGURATION)
+        navState.navigateToCar(CarSection.SETUP)
         MxTApp(navState)
     }
 

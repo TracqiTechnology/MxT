@@ -78,6 +78,9 @@ tasks.withType<Test> {
     // real desktop preferences.
     maxParallelForks = 1
     systemProperty("java.util.prefs.PreferencesFactory", "support.InMemoryPreferencesFactory")
+    // Same reason for the project store (customers, cars, revisions): keep tests off the
+    // developer's real MxT app data.
+    systemProperty("mxt.appDataDir", layout.buildDirectory.dir("test-app-data").get().asFile.absolutePath)
 }
 
 tasks.named<Test>("test") {
@@ -258,6 +261,9 @@ tasks.register<JavaExec>("screenshots") {
     mainClass.set("ScreenshotHarnessKt")
     classpath = sourceSets["main"].runtimeClasspath
     workingDir = projectDir
+    systemProperty("mxt.appDataDir", layout.buildDirectory.dir("screenshot-app-data").get().asFile.absolutePath)
+    // -PscreenshotDir=<dir> sends the images there instead of over documentation/images/.
+    providers.gradleProperty("screenshotDir").orNull?.let { systemProperty("mxt.screenshotDir", it) }
 }
 
 tasks.register<JavaExec>("cli") {

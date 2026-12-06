@@ -59,6 +59,8 @@ import data.preferences.tvub.TvubPfiPreferences
 import data.preferences.wdkugdn.WdkugdnPreferences
 import data.profile.MapDefinitionRef
 import data.profile.ProfileManager
+import data.project.Car
+import data.project.CurrentProject
 import domain.model.fueltrim.FuelTrimAnalyzer
 import kotlinx.coroutines.flow.onSubscription
 import ui.components.rememberTableDefinitions
@@ -128,6 +130,13 @@ private val allMapDefinitions = listOf(
 /** Returns map definitions filtered for the active platform. */
 private fun mapDefinitionsForPlatform(platform: EcuPlatform): List<MapDefinitionEntry> =
     allMapDefinitions.filter { platform in it.platforms }
+
+/** How many map slots Setup offers for [family]. */
+internal fun mapSlotsForFamily(family: EcuPlatform): Int = mapDefinitionsForPlatform(family).size
+
+/** How many of [car]'s family's map slots its record assigns. */
+internal fun assignedMapSlots(car: data.project.Car): Int =
+    mapDefinitionsForPlatform(car.family).count { car.setup.maps[it.preference.id]?.assigned == true }
 
 private val defaultHeaderValues = mapOf(
     Me7LogFileContract.Header.START_TIME_HEADER to Me7LogFileContract.START_TIME_LABEL,
@@ -421,20 +430,32 @@ private fun AutoApplyProfile(navState: NavigationState) {
     val allDefaultProfiles by ProfileManager.defaultProfiles.collectAsState()
     val platform = navState.ecuPlatform
 
-    val matchingProfiles = remember(allDefaultProfiles, platform) {
-        allDefaultProfiles.filter { it.ecuPlatform == platform.name }
+    val allUserProfiles by ProfileManager.userProfiles.collectAsState()
+    val car by CurrentProject.car.collectAsState()
+    val profileName = car?.profileName
+
+    // The profile the car recorded; a car with none recorded (migrated or adopted) keeps today's
+    // behaviour: the first bundled profile of its platform. "No profile" applies nothing.
+    val profileToApply = remember(allDefaultProfiles, allUserProfiles, platform, profileName) {
+        when (profileName) {
+            null -> allDefaultProfiles.firstOrNull { it.ecuPlatform == platform.name }
+            Car.NO_PROFILE -> null
+            else -> (allDefaultProfiles + allUserProfiles)
+                .firstOrNull { it.name == profileName && it.ecuPlatform == platform.name }
+        }
     }
     val mapDefinitions = remember(platform) { mapDefinitionsForPlatform(platform) }
 
-    LaunchedEffect(mapList, matchingProfiles) {
+    LaunchedEffect(mapList, profileToApply) {
         if (mapList.isEmpty()) return@LaunchedEffect
-        if (matchingProfiles.isEmpty()) return@LaunchedEffect
+        val profile = profileToApply ?: return@LaunchedEffect
 
         // Only auto-apply when no maps are currently configured
         val configuredCount = mapDefinitions.count { it.preference.getSelectedMap() != null }
         if (configuredCount > 0) return@LaunchedEffect
 
-        ProfileManager.applyProfile(matchingProfiles.first())
+        ProfileManager.applyProfile(profile)
+        CurrentProject.captureNow()
     }
 }
 
@@ -453,14 +474,11 @@ private fun QuickSetupSection(navState: NavigationState) {
         allUserProfiles.filter { it.ecuPlatform == currentPlatform }
     }
 
-    /** Switch platform to match the profile (if needed) then apply. */
-    fun applyWithPlatformSwitch(profile: data.profile.ConfigurationProfile) {
-        val profilePlatform = runCatching { EcuPlatform.valueOf(profile.ecuPlatform) }.getOrNull()
-        if (profilePlatform != null && profilePlatform != navState.ecuPlatform) {
-            navState.selectPlatform(profilePlatform)
-        }
-        ProfileManager.applyProfile(profile)
-    }
+    /**
+     * Applies a profile to the car. A profile of another ECU family is refused with the reason: the
+     * car carries its ECU, so a profile can no longer switch the platform. Returns the reason, or null.
+     */
+    fun applyToCar(profile: data.profile.ConfigurationProfile): String? = CurrentProject.applyProfile(profile)
 
     Column {
         Text(
@@ -482,14 +500,12 @@ private fun QuickSetupSection(navState: NavigationState) {
             Column(modifier = Modifier.padding(16.dp)) {
                 for (profile in defaultsForPlatform) {
                     ProfileRow(profile = profile, onApply = {
-                        ProfileManager.applyProfile(profile)
-                        statusMessage = "Applied profile: ${profile.name}"
+                        statusMessage = applyToCar(profile) ?: "Applied profile: ${profile.name}"
                     })
                 }
                 for (profile in usersForPlatform) {
                     ProfileRow(profile = profile, onApply = {
-                        ProfileManager.applyProfile(profile)
-                        statusMessage = "Applied profile: ${profile.name}"
+                        statusMessage = applyToCar(profile) ?: "Applied profile: ${profile.name}"
                     })
                 }
 
@@ -516,9 +532,9 @@ private fun QuickSetupSection(navState: NavigationState) {
                         if (dir != null && file != null) {
                             runCatching {
                                 val profile = ProfileManager.loadFromFile(File(dir, file))
-                                applyWithPlatformSwitch(profile)
-                                ProfileManager.addUserProfile(profile)
-                                statusMessage = "Loaded and applied profile: ${profile.name}"
+                                val refusal = applyToCar(profile)
+                                if (refusal == null) ProfileManager.addUserProfile(profile)
+                                statusMessage = refusal ?: "Loaded and applied profile: ${profile.name}"
                             }.onFailure {
                                 statusMessage = "Failed to load profile: ${it.message}"
                             }
