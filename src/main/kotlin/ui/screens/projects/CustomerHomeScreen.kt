@@ -82,10 +82,10 @@ fun CustomerHomeScreen(navState: NavigationState) {
             }
 
             for (family in familyOrder.filter { f -> cars.any { it.family == f } }) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Kicker(family.shortName, tag = "customer-home-family-${family.name}")
-                    TierChip(family)
-                }
+                Kicker(
+                    family.shortName, Modifier.testTag("customer-home-family-${family.name}"),
+                    trailing = { TierChip(family) },
+                )
                 CarGrid(cars.filter { it.family == family }) { car ->
                     CurrentProject.openCar(car.id)
                     navState.navigateToCar(CarSection.Revisions)
@@ -126,7 +126,7 @@ private fun CarCard(car: Car, modifier: Modifier, onClick: () -> Unit) {
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("car-card-name-${car.id}"),
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatusDot(c.attention)
+                StatusDot(StatusKind.Warn)
                 Text(
                     nextStep(car), style = ProjectType.body(), color = c.text,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("car-card-next-${car.id}"),

@@ -34,6 +34,8 @@ import data.project.Car
 import data.project.CurrentProject
 import ui.screens.projects.Avatar
 import ui.screens.projects.Kicker
+import ui.screens.projects.NavRailItem
+import ui.screens.projects.NavRailSubItem
 import ui.screens.projects.ProjectType
 import ui.screens.projects.TierChip
 import ui.screens.projects.projectColors
@@ -84,20 +86,17 @@ fun ProjectRail(
         }
         Spacer(Modifier.height(8.dp))
 
-        RailItem("All cars", selected = screen == AppScreen.CustomerHome, tag = "rail-all-cars") {
-            navState.navigateToCustomerHome()
-        }
+        NavRailItem(
+            "All cars", selected = screen == AppScreen.CustomerHome, onClick = { navState.navigateToCustomerHome() },
+            modifier = Modifier.testTag("rail-all-cars"),
+        )
 
         for (family in familyOrder.filter { f -> cars.any { it.family == f } }) {
             Spacer(Modifier.height(8.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(horizontal = 10.dp).testTag("rail-family-${family.name}"),
-            ) {
-                Kicker(family.shortName)
-                TierChip(family)
-            }
+            Kicker(
+                family.shortName, Modifier.padding(horizontal = 10.dp).testTag("rail-family-${family.name}"),
+                trailing = { TierChip(family) },
+            )
             for (car in cars.filter { it.family == family }) {
                 RailCar(car, open = openCar?.id == car.id) {
                     CurrentProject.openCar(car.id)
@@ -109,22 +108,23 @@ fun ProjectRail(
                             CarRailItem.CALIBRATION, CarRailItem.OPTIMIZER -> isConfigured
                             else -> true
                         }
-                        RailItem(
+                        NavRailSubItem(
                             item.label,
                             selected = (screen as? AppScreen.Car)?.section?.railItem == item,
-                            tag = "rail-sub-${item.label}",
+                            onClick = { navState.openCarSection(item.section()) },
+                            modifier = Modifier.testTag("rail-sub-${item.label}"),
                             enabled = enabled,
-                            indent = 22,
-                        ) { navState.openCarSection(item.section()) }
+                        )
                     }
                 }
             }
         }
 
         Spacer(Modifier.height(8.dp))
-        RailItem("+ New car", selected = screen == AppScreen.NewCar, tag = "rail-new-car") {
-            navState.navigateToNewCar()
-        }
+        NavRailItem(
+            "+ New car", selected = screen == AppScreen.NewCar, onClick = { navState.navigateToNewCar() },
+            modifier = Modifier.testTag("rail-new-car"),
+        )
     }
 }
 
@@ -140,30 +140,6 @@ private fun RailCar(car: Car, open: Boolean, onClick: () -> Unit) {
         Text(
             car.name, style = ProjectType.body().copy(fontWeight = if (open) FontWeight.Bold else FontWeight.Normal),
             color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun RailItem(
-    label: String,
-    selected: Boolean,
-    tag: String,
-    enabled: Boolean = true,
-    indent: Int = 0,
-    onClick: () -> Unit,
-) {
-    val c = projectColors()
-    Row(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-            .background(if (selected) c.selected else Color.Transparent)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(start = (10 + indent).dp, end = 10.dp, top = 7.dp, bottom = 7.dp).testTag(tag),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            label, style = ProjectType.body(), color = if (enabled) c.text else c.text3,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }
 }

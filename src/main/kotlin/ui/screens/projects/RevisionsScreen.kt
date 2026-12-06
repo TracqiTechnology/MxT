@@ -84,7 +84,7 @@ fun RevisionsScreen(navState: NavigationState) {
                 )
             }
 
-            Plate(Modifier.fillMaxWidth()) {
+            Plate(Modifier.fillMaxWidth(), contentPadding = 0.dp) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Revisions", style = ProjectType.title(), color = c.text, modifier = Modifier.weight(1f))
@@ -101,11 +101,11 @@ fun RevisionsScreen(navState: NavigationState) {
                         )
                     } else {
                         Row(Modifier.padding(horizontal = 4.dp)) {
-                            Kicker("#", Modifier.width(56.dp))
-                            Kicker("Binary", Modifier.weight(1f))
+                            TqTableHeaderCell("#", Modifier.width(56.dp))
+                            TqTableHeaderCell("Binary", Modifier.weight(1f))
                         }
                         car.revisions.sortedByDescending { it.number }.forEach { revision ->
-                            HorizontalDivider(color = c.border)
+                            TqTableRowDivider()
                             RevisionRow(revision) {
                                 runCatching { store.setOnTheCar(car.id, revision.number) }
                                     .onFailure { error = "Could not mark R${revision.number}: ${it.message}" }
@@ -173,10 +173,10 @@ private fun ImportBinDialog(file: File, onDismiss: () -> Unit, onImport: (name: 
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(file.name, style = ProjectType.mono(), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("import-name"))
-                OutlinedTextField(
-                    flashed, { flashed = it; error = null }, label = { Text("Flashed on (yyyy-mm-dd, optional)") }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("import-flashed"),
+                TqPillField(name, { name = it }, Modifier.fillMaxWidth().testTag("import-name"), placeholder = "Name")
+                TqPillField(
+                    flashed, { flashed = it; error = null }, Modifier.fillMaxWidth().testTag("import-flashed"),
+                    placeholder = "Flashed on (yyyy-mm-dd, optional)",
                 )
                 error?.let { Text(it, style = ProjectType.small(), color = projectColors().bad, modifier = Modifier.testTag("import-error")) }
                 Row(verticalAlignment = Alignment.CenterVertically) {

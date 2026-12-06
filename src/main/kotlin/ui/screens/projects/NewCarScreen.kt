@@ -146,12 +146,12 @@ fun NewCarScreen(navState: NavigationState) {
             }
 
             if (det != null) {
-                Plate(Modifier.fillMaxWidth().testTag("new-car-detection")) {
+                Plate(Modifier.fillMaxWidth().testTag("new-car-detection"), contentPadding = 0.dp) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             val f = family
                             if (f != null) {
-                                Box(Modifier.testTag("new-car-family-chip")) { FamilyChip(f) }
+                                Box(Modifier.testTag("new-car-family-chip")) { TqChip(f.shortName) }
                                 TierChip(f, Modifier.testTag("new-car-tier-chip"))
                             } else {
                                 Text("ECU family not detected", style = ProjectType.body(), color = c.text, modifier = Modifier.testTag("new-car-no-family"))
@@ -221,9 +221,9 @@ fun NewCarScreen(navState: NavigationState) {
                     }
                 }
 
-                OutlinedTextField(
-                    value = carName, onValueChange = { carName = it }, label = { Text("Car") }, singleLine = true,
-                    shape = ProjectPillShape, modifier = Modifier.fillMaxWidth().testTag("new-car-name"),
+                TqPillField(
+                    value = carName, onValueChange = { carName = it }, placeholder = "Car",
+                    modifier = Modifier.fillMaxWidth().testTag("new-car-name"),
                 )
                 family?.let {
                     Text(

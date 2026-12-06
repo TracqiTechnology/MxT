@@ -83,16 +83,14 @@ fun ChooseCustomerScreen(navState: NavigationState) {
             }
             Text("Who are you working with?", style = ProjectType.h1(), color = c.text)
 
-            OutlinedTextField(
+            TqSearchField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Name, car or VIN") },
-                singleLine = true,
-                shape = ProjectPillShape,
+                placeholder = "Name, car or VIN",
                 modifier = Modifier.fillMaxWidth().testTag("customer-search"),
             )
 
-            Plate(Modifier.fillMaxWidth().testTag("customer-list")) {
+            Plate(Modifier.fillMaxWidth().testTag("customer-list"), contentPadding = 0.dp) {
                 Column {
                     if (shown.isEmpty()) {
                         Text(
@@ -154,7 +152,7 @@ private fun CustomerRow(customer: Customer, cars: List<Car>, onClick: () -> Unit
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag("customer-chips-${customer.id}")) {
-            for (family in familyOrder.filter { f -> cars.any { it.family == f } }) FamilyChip(family)
+            for (family in familyOrder.filter { f -> cars.any { it.family == f } }) TqChip(family.shortName)
         }
     }
 }
@@ -168,14 +166,8 @@ private fun AddCustomerDialog(onDismiss: () -> Unit, onAdd: (name: String, email
         title = { Text("Add customer") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    name, { name = it }, label = { Text("Name") }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("add-customer-name"),
-                )
-                OutlinedTextField(
-                    email, { email = it }, label = { Text("Email (optional)") }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("add-customer-email"),
-                )
+                TqPillField(name, { name = it }, Modifier.fillMaxWidth().testTag("add-customer-name"), placeholder = "Name")
+                TqPillField(email, { email = it }, Modifier.fillMaxWidth().testTag("add-customer-email"), placeholder = "Email (optional)")
             }
         },
         confirmButton = {
