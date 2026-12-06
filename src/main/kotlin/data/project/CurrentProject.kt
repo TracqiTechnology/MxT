@@ -123,9 +123,15 @@ object CurrentProject {
         }
     }
 
-    /** Replaces the store without migrating or opening anything (tests build a fresh app state with it). */
+    /**
+     * Replaces the store without migrating or opening anything (tests build a fresh app state with
+     * it): no customer and no car is open afterwards.
+     */
     fun useStore(store: ProjectStore): Unit = synchronized(lock) {
         _store.value = store
+        _car.value = null
+        _ecuFamily.value = null
+        _customer.value = null
         storeJob?.cancel()
         storeJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             store.cars.collect { cars ->
@@ -133,6 +139,13 @@ object CurrentProject {
                 cars.firstOrNull { it.id == open.id }?.let { _car.value = it }
             }
         }
+    }
+
+    /** Shows nothing open and stops recording, without touching the preferences or any store (test teardown). */
+    internal fun resetForTesting(): Unit = synchronized(lock) {
+        _car.value = null
+        _ecuFamily.value = null
+        _customer.value = null
     }
 
     /**

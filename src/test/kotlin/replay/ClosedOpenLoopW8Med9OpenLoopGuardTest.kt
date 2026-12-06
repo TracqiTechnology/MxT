@@ -19,7 +19,6 @@ import replay.ClosedOpenLoopW8.exists
 import replay.ClosedOpenLoopW8.textExists
 import replay.ClosedOpenLoopW8.waitFor
 import ui.components.LocalFileChooser
-import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import kotlin.test.Test
@@ -50,7 +49,7 @@ class ClosedOpenLoopW8Med9OpenLoopGuardTest {
                         CompositionLocalProvider(
                             LocalClipboardManager provides InMemoryClipboard(),
                             LocalFileChooser provides chooser
-                        ) { MxTApp(navState) }
+                        ) { MxTAppWithCar(navState) }
                     }
                     waitForIdle()
                     openRail("Calibration")

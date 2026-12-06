@@ -35,7 +35,6 @@ import replay.DamosW2.Def
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import ui.components.LocalFileChooser
-import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import java.io.ByteArrayInputStream
@@ -162,7 +161,7 @@ class DamosW2ReplayTest : ReplayTestBase() {
                     CompositionLocalProvider(
                         LocalClipboardManager provides InMemoryClipboard(),
                         LocalFileChooser provides chooser
-                    ) { MxTApp(NavigationState()) }
+                    ) { MxTAppWithCar(NavigationState()) }
                 }
                 waitForIdle()
                 openFiles(session, definition, bin)
@@ -182,8 +181,8 @@ class DamosW2ReplayTest : ReplayTestBase() {
 
     private fun ComposeUiTest.openFiles(session: ReplaySession, definition: File, bin: File) {
         val kp = definition.extension.equals("kp", ignoreCase = true)
-        openRail(EcuPlatform.ME7.shortName)
-        openRail("Configuration")
+        openBlankCar(EcuPlatform.ME7)
+        openRail("Setup")
         openCard(if (kp) "kp" else "xdf", definition)
         if (kp) {
             ConfigurationW6.awaitKpDefinitions(definition)
