@@ -134,10 +134,12 @@ private fun quotedNames(definitions: List<TableDefinition>): String =
 
 /**
  * True when the batch Confirm submits ([confirmBatch], the same call the Yes
- * button makes) holds every listed map. Every sibling SharedAxisBatch.build
+ * button makes) writes every listed map. Every sibling SharedAxisBatch.build
  * returns is resampled onto the new breakpoints, so this is exactly when the
- * dialog may say so. False when the path refuses (build throws), leaves a listed
- * map out, or writes nothing ([confirmBatch] null).
+ * dialog may say so. A listed map the build leaves out because a batch entry
+ * stores the same data ([SharedAxisQuery.storesSameData], the writer's own
+ * rule) is written with that entry. False when the path refuses (build throws),
+ * leaves any other listed map out, or writes nothing ([confirmBatch] null).
  */
 internal fun confirmResamplesListedMaps(
     impacts: List<SharedAxisQuery.SharedAxisImpact>,
@@ -146,11 +148,18 @@ internal fun confirmResamplesListedMaps(
     val listed = impacts.flatMap { it.affectedTables }.distinct()
     if (listed.isEmpty() || confirmBatch == null) return false
     val batch = runCatching { confirmBatch() }.getOrNull() ?: return false
-    val inBatch = batch.mapTo(HashSet()) { it.first.tableName }
     // Every listed map, by definition (title + z storage), not just every title.
     val batchMaps = batch.mapTo(HashSet()) { it.first.tableName to it.first.zAxis.address }
-    return listed.all { it in inBatch } &&
-        sharedAxisSiblingPairs(impacts).all { (def, _) -> (def.tableName to def.zAxis.address) in batchMaps }
+    fun written(impact: SharedAxisQuery.SharedAxisImpact, def: TableDefinition): Boolean {
+        if ((def.tableName to def.zAxis.address) in batchMaps) return true
+        val axis = listOfNotNull(def.xAxis, def.yAxis).firstOrNull { it.address == impact.address } ?: return false
+        return batch.any { (written, _) -> SharedAxisQuery.storesSameData(written, def, axis) }
+    }
+    val siblings = impacts.flatMap { impact -> sharedAxisSiblingPairs(listOf(impact)).map { impact to it.first } }
+    val inBatch = batch.mapTo(HashSet()) { it.first.tableName }
+    // A listed title is written when the batch holds it, or when it resolves to maps that are all written.
+    return listed.all { title -> title in inBatch || siblings.any { (_, def) -> def.tableName == title } } &&
+        siblings.all { (impact, def) -> written(impact, def) }
 }
 
 /**

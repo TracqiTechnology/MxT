@@ -103,6 +103,9 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
         /** KFZWMS z[7][2] = 0x81 and z[7][3] = 0x01, on load breakpoints 27 and 39. */
         const val KFZWMS_CELL = 0x11C06
 
+        /** The dialog's sentence when Confirm rewrites the listed maps; else it says "Confirming does not resample the listed maps:". */
+        const val RESAMPLES_LISTED = "Confirming includes the listed maps in the same write, resampled onto the new breakpoints:"
+
         const val REFUSAL = "MxT can't yet read this KP map's layout reliably; waits on #138"
 
         /** KFZW rpm[12]: 0x100C2 + 12 = 0x100CE = 7d = 125 x 40 = 5000; 4760 / 40 = 119 = 77. */
@@ -274,7 +277,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 openRail("Calibration")
                 openTab("KFZW")
                 assertKfzwShown("-10.5")
-                writeNewLoadBreakpoint()
+                writeNewLoadBreakpoint(RESAMPLES_LISTED)
 
                 assertEquals("Written successfully", tagText("kfzw-write-status"), "write status")
                 assertEquals(0xC1, s.bytes().u8(KFZWMS_CELL), "KFZWMS z[7][2], resampled from signed bytes")
@@ -346,7 +349,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             openRail("Calibration")
             openTab("KFZW")
             assertKfzwShown("-10.5")
-            writeNewRpmBreakpoint()
+            writeNewRpmBreakpoint(RESAMPLES_LISTED)
 
             assertEquals("Written successfully", tagText("kfzw-write-status"), "write status")
             assertEquals(0x01, s.bytes().u8(KFZWMS_ROW_12_CELL), "KFZWMS z[12][3], resampled from signed bytes")
@@ -391,7 +394,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
         .second
 
     /** Types 4760 over the 13th rpm breakpoint, writes, and confirms the shared-axis warning. */
-    private fun ComposeUiTest.writeNewRpmBreakpoint() {
+    private fun ComposeUiTest.writeNewRpmBreakpoint(warning: String? = null) {
         assertEquals("5000.00", tagText("kfzw-output-y_cell_0_12"), "the stock 13th rpm breakpoint")
         editCell("kfzw-output-y_cell_0_12", "4760")
         onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
@@ -400,6 +403,10 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             KFZW_RPM_SHARERS, if (exists("shared-axis-affected-list")) listedMaps().sorted() else emptyList(),
             "maps listed in the confirmation"
         )
+        warning?.let {
+            val said = tagText("shared-axis-warning")
+            assertTrue(it in said, "the dialog says what Confirm does; it said '$said'")
+        }
         onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
         waitForIdle()
     }
@@ -481,7 +488,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
     }
 
     /** Types 33 over the third load breakpoint, writes, and confirms the shared-axis warning. */
-    private fun ComposeUiTest.writeNewLoadBreakpoint() {
+    private fun ComposeUiTest.writeNewLoadBreakpoint(warning: String? = null) {
         assertEquals("27.00", tagText("kfzw-input-x_cell_0_2"), "the stock third load breakpoint")
         editCell("kfzw-input-x_cell_0_2", "33")
         onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
@@ -490,6 +497,10 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             KFZW_LOAD_SHARERS, if (exists("shared-axis-affected-list")) listedMaps().sorted() else emptyList(),
             "maps listed in the confirmation"
         )
+        warning?.let {
+            val said = tagText("shared-axis-warning")
+            assertTrue(it in said, "the dialog says what Confirm does; it said '$said'")
+        }
         onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
         waitForIdle()
     }
