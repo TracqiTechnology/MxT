@@ -15,7 +15,10 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import data.preferences.optimizer.OptimizerPreferences
 import data.preferences.platform.EcuPlatformPreference
 import data.profile.ConfigurationProfile
@@ -112,7 +115,7 @@ object OptimizerW9Interactions {
             }
         }
 
-    /** The maps the Export tab offers a checkbox for. */
+    /** The maps the Signal chain tab's "Changes for draft" offers a checkbox for. */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.offeredExports(): List<String> =
         listOf("kfmiop", "kfmirl", "kfpbrk", "kfldrl", "kfldimx").filter {
@@ -126,12 +129,16 @@ object OptimizerW9Interactions {
         onNodeWithTag("opt-export-$map").assertIsOff()
     }
 
-    /** "Write Selected to BIN" for [maps] checked maps, confirmed in the dialog; returns the status shown. */
+    /**
+     * The Signal chain tab's "Write N maps to draft" for [maps] checked maps, confirmed in the dialog;
+     * returns the status shown. (It was "Write Selected to BIN (N maps)" on the Export tab.)
+     */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.exportSelected(maps: Int): String {
         val before = textUnder("opt-export-status")
+        val label = "Write $maps ${if (maps == 1) "map" else "maps"} to draft"
         onNodeWithTag("opt-export-write").performScrollTo()
-            .assert(hasAnyDescendant(hasText("Write Selected to BIN ($maps maps)")) or hasText("Write Selected to BIN ($maps maps)"))
+            .assert(hasAnyDescendant(hasText(label)) or hasText(label))
             .performClick()
         waitForIdle()
         onNodeWithText("About to write $maps map(s) to BIN.").assertExists()
@@ -237,29 +244,54 @@ object OptimizerW9Interactions {
         assertTrue(count("opt-cal-kfldrl-suggested-cell-0-0") == 0, "Calibration offers a KFLDRL correction")
     }
 
-    /** Per-Link's boost table has no WGDC correction: it would be KFLDRL read at a pressure. */
+    /**
+     * The Boost link's table has no WGDC correction: it would be KFLDRL read at a pressure.
+     * (It was the Per-Link tab's boost table; the Signal chain tab's Boost plate carries it now.)
+     */
     @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.assertPerLinkWithoutKfldrlCorrection() {
-        openTab("Per-Link")
+    fun ComposeUiTest.assertBoostLinkWithoutKfldrlCorrection() {
+        openTab("Signal chain")
+        selectLink("BOOST")
         onNodeWithText("Per-RPM Breakpoint Analysis").assertExists()
         assertTrue(
             onAllNodes(hasText("WGDC Correction"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty(),
-            "Per-Link shows a WGDC Correction read from KFLDRL at a boost pressure"
+            "the Boost link shows a WGDC Correction read from KFLDRL at a boost pressure"
         )
     }
 
-    /** Export offers KFLDIMX and no KFLDRL row. */
+    /** The user opens the Settings control, where the Optimizer's parameters are. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.openSettings() {
+        onNodeWithTag("opt-settings").performScrollTo().performClick()
+        waitForIdle()
+    }
+
+    /** Clicks a link card of the chain ([id] is the LinkId name: TORQUE, PLSOL, BOOST, VE). */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.selectLink(id: String) {
+        onNodeWithTag("opt-chain-link-$id").performScrollTo().performClick()
+        waitForIdle()
+    }
+
+    /** The Signal chain tab's changes offer KFLDIMX and no KFLDRL row. */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.assertExportWithoutKfldrl() {
-        openTab("Export")
+        openTab("Signal chain")
         fun count(tag: String) = onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().size
-        assertTrue(count("opt-export-kfldimx") == 1, "Export must offer KFLDIMX")
-        assertTrue(count("opt-export-kfldrl") == 0, "Export offers a KFLDRL write")
+        assertTrue(count("opt-export-kfldimx") == 1, "Changes for draft must offer KFLDIMX")
+        assertTrue(count("opt-export-kfldrl") == 0, "Changes for draft offers a KFLDRL write")
     }
 
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.openTab(title: String) {
-        onNode(hasText(title) and hasClickAction()).performScrollTo().performClick()
+        val tab = hasText(title) and hasClickAction()
+        // Page scrolled past the tab row (the Signal chain tab is long): the user scrolls up.
+        var swipes = 0
+        while (onNode(tab).fetchSemanticsNode().boundsInRoot.height <= 0f && swipes++ < 20) {
+            onRoot().performTouchInput { swipeDown() }
+            waitForIdle()
+        }
+        onNode(tab).performScrollTo().performClick()
         waitForIdle()
     }
 

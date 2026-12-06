@@ -111,7 +111,11 @@ object OptimizerCalculator {
         /** Why no KFLDRL is suggested, when the configured KFLDRL cannot be calibrated from these logs. */
         val kfldrlRefusal: String? = null,
         /** MED17: which measured pressure the logs' actual boost came from. */
-        val boostChannel: String? = null
+        val boostChannel: String? = null,
+        /** LDRXN the analysis judged the logs against (%). */
+        val ldrxnTarget: Double = 191.0,
+        /** MAP tolerance the analysis judged MED17 boost tracking by (mbar). */
+        val toleranceMbar: Double = 30.0
     )
 
     // ── Helpers ────────────────────────────────────────────────────────
@@ -1090,6 +1094,15 @@ object OptimizerCalculator {
         )
     }
 
+    /** MED17 torque check: rlsol is below 95 % of LDRXN at 3500 rpm or above. */
+    fun isMed17TorqueCapped(entry: WotLogEntry, ldrxnTarget: Double): Boolean =
+        entry.rpm >= Me7Simulator.TORQUE_RAMP_RPM_THRESHOLD &&
+            entry.requestedLoad < ldrxnTarget * Me7Simulator.TORQUE_CAP_THRESHOLD
+
+    /** MED17 boost check: the measured pressure is further than [toleranceMbar] from pvds_w, either way. */
+    fun isMed17BoostOff(entry: WotLogEntry, toleranceMbar: Double): Boolean =
+        abs(entry.requestedMap - entry.actualMap) > toleranceMbar
+
     /**
      * MED17-specific chain diagnosis. Unlike [buildChainDiagnosis] which uses mutually
      * exclusive SimulationResult.dominantError counts, this computes percentages
@@ -1114,12 +1127,8 @@ object OptimizerCalculator {
 
         val total = wotEntries.size.toDouble()
 
-        val torqueCapped = wotEntries.count {
-            it.rpm >= 3500.0 && it.requestedLoad < ldrxnTarget * 0.95
-        }
-        val boostShort = wotEntries.count {
-            abs(it.requestedMap - it.actualMap) > toleranceMbar
-        }
+        val torqueCapped = wotEntries.count { isMed17TorqueCapped(it, ldrxnTarget) }
+        val boostShort = wotEntries.count { isMed17BoostOff(it, toleranceMbar) }
 
         val torquePct = torqueCapped / total * 100
         val boostPct = boostShort / total * 100
@@ -1483,7 +1492,9 @@ object OptimizerCalculator {
             kfurlSolverResult = kfurlSolverResult,
             pidSimulation = pidSimulation,
             kfprgSolverResult = kfprgSolverResult,
-            kfldrlRefusal = kfldrlRefusal
+            kfldrlRefusal = kfldrlRefusal,
+            ldrxnTarget = ldrxnTarget,
+            toleranceMbar = toleranceMbar
         )
     }
 
@@ -1531,13 +1542,11 @@ object OptimizerCalculator {
 
         // ── Synthetic torque-cap detection (MED17 — no ME7 simulator) ──
         // Detect entries where rlsol < ldrxn*0.95 above 3500 RPM
-        val syntheticTorqueLimited = wotEntries.filter {
-            it.rpm >= 3500.0 && it.requestedLoad < ldrxnTarget * 0.95
-        }
+        val syntheticTorqueLimited = wotEntries.filter { isMed17TorqueCapped(it, ldrxnTarget) }
 
         // Build synthetic SimulationResults for KFMIOP suggestion
         val syntheticSimResults = wotEntries.map { entry ->
-            val isCapped = entry.rpm >= 3500.0 && entry.requestedLoad < ldrxnTarget * 0.95
+            val isCapped = isMed17TorqueCapped(entry, ldrxnTarget)
             Me7Simulator.SimulationResult(
                 rpm = entry.rpm,
                 ldrxnTarget = ldrxnTarget,
@@ -1558,7 +1567,7 @@ object OptimizerCalculator {
                 kfpbrkCorrectionFactor = 1.0,
                 dominantError = when {
                     isCapped -> Me7Simulator.ErrorSource.TORQUE_CAPPED
-                    abs(entry.requestedMap - entry.actualMap) > toleranceMbar -> Me7Simulator.ErrorSource.BOOST_SHORTFALL
+                    isMed17BoostOff(entry, toleranceMbar) -> Me7Simulator.ErrorSource.BOOST_SHORTFALL
                     else -> Me7Simulator.ErrorSource.ON_TARGET
                 },
                 totalLoadDeficit = if (isCapped) ldrxnTarget - entry.requestedLoad else 0.0
@@ -1704,7 +1713,9 @@ object OptimizerCalculator {
             kfurlSolverResult = null,
             pidSimulation = pidSimulation,
             kfprgSolverResult = null,
-            kfldrlRefusal = kfldrlRefusal
+            kfldrlRefusal = kfldrlRefusal,
+            ldrxnTarget = ldrxnTarget,
+            toleranceMbar = toleranceMbar
         )
     }
 

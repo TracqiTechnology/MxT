@@ -16,7 +16,7 @@ import replay.OptimizerW9Interactions.assertExportWithoutKfldrl
 import replay.OptimizerW9Interactions.assertKfldimxAxes
 import replay.OptimizerW9Interactions.assertKfldimxCells
 import replay.OptimizerW9Interactions.assertNoKfldrlSuggestion
-import replay.OptimizerW9Interactions.assertPerLinkWithoutKfldrlCorrection
+import replay.OptimizerW9Interactions.assertBoostLinkWithoutKfldrlCorrection
 import replay.OptimizerW9Interactions.awaitAnalysis
 import replay.OptimizerW9Interactions.calibrationValues
 import replay.OptimizerW9Interactions.exportSelected
@@ -24,6 +24,7 @@ import replay.OptimizerW9Interactions.kfldimxTexts
 import replay.OptimizerW9Interactions.loadLogDirectory
 import replay.OptimizerW9Interactions.logDirectoryWithoutPvdg1
 import replay.OptimizerW9Interactions.offeredExports
+import replay.OptimizerW9Interactions.openSettings
 import replay.OptimizerW9Interactions.openTab
 import replay.OptimizerW9Interactions.suggestedDuty
 import replay.OptimizerW9Interactions.uncheckExport
@@ -141,6 +142,7 @@ class OptimizerW9ReplayTest {
                     waitForIdle()
 
                     // ── 1. Overhead 0: the suggestion is the logged steady-state duty ──
+                    openSettings()
                     typeInto("KFLDIMX Overhead (%)", "0")
                     loadLogDirectory(chooser, directory)
                     awaitAnalysis(pair.wotRows)
@@ -153,7 +155,7 @@ class OptimizerW9ReplayTest {
                     assertBoostChannel(pair.boostChannel)
                     assertCalibrationWithoutKfldrl()
                     assertExportWithoutKfldrl()
-                    assertPerLinkWithoutKfldrlCorrection()
+                    assertBoostLinkWithoutKfldrlCorrection()
                     openTab("Boost Control")
 
                     // ── 2. Write it ──
@@ -183,7 +185,7 @@ class OptimizerW9ReplayTest {
                     waitForIdle()
                     assertShownRaws("after the write at 8 %", pair) { it.raw8 }
 
-                    // ── 4. The suggestion at 0 % again, written from the Export tab ──
+                    // ── 4. The suggestion at 0 % again, written from the Signal chain tab's Changes for draft ──
                     val at8 = kfldimxTexts("opt-kfldimx-suggested")
                     typeInto("KFLDIMX Overhead (%)", "0")
                     loadLogDirectory(chooser, directory)
@@ -250,7 +252,7 @@ class OptimizerW9ReplayTest {
             "no KFMIOP row the logs scale overflows u16, so no refusal is due: row maxima $maxima"
         )
 
-        openTab("Export")
+        openTab("Signal chain")
         assertEquals(listOf("kfmiop", "kfmirl", "kfldimx"), offeredExports(), "maps Export offers")
         assertRefusal(exportSelected(3), OptimizerW9.KFMIOP_REFUSAL, OptimizerW9.MED17_KFMIOP_MAXIMUM)
         assertTrue(before.contentEquals(open.bytes()), "a refused batch must leave the BIN byte-identical")
@@ -282,7 +284,7 @@ class OptimizerW9ReplayTest {
             "no KFMIOP row the screen scales overflows u16, so no refusal is due: row maxima as scaled $raised"
         )
 
-        openTab("Export")
+        openTab("Signal chain")
         assertEquals(listOf("kfmiop", "kfmirl", "kfpbrk", "kfldimx"), offeredExports(), "maps Export offers")
         uncheckExport("kfpbrk")
         assertRefusal(exportSelected(3), OptimizerW9.ME7_KFMIOP_REFUSAL, OptimizerW9.ME7_KFMIOP_MAXIMUM)

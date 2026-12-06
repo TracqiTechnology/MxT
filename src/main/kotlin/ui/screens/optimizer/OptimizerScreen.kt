@@ -175,7 +175,7 @@ private fun IconTextRow(
  * Strips the prefix from the displayed text.
  */
 @Composable
-private fun TaggedMessageRow(
+internal fun TaggedMessageRow(
     message: String,
     modifier: Modifier = Modifier,
     style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyMedium,
@@ -203,6 +203,13 @@ private fun TaggedMessageRow(
         Spacer(Modifier.width(6.dp))
         Text(displayText, style = style, color = textColor)
     }
+}
+
+/** "2 logs with WOT rows · 1488 WOT rows · 1021–6498 rpm", from the loaded data. */
+private fun optimizerSubtitle(r: OptimizerCalculator.OptimizerResult): String {
+    val rpms = r.wotEntries.map { it.rpm }
+    val logs = r.logSummaries.size.takeIf { it > 0 }?.let { "$it ${if (it == 1) "log" else "logs"} with WOT rows · " }.orEmpty()
+    return "$logs${r.wotEntries.size} WOT rows · ${rpms.min().toInt()}–${rpms.max().toInt()} rpm"
 }
 
 @Composable
@@ -355,9 +362,15 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
     val isMed17 = EcuPlatformPreference.platform == EcuPlatform.MED17
     val hasKfpbrk = kfpbrkPair != null
     val tabTitles = if (hasKfpbrk) {
-        listOf("Overview", "Per-Link", "Boost Control", "VE Model", "Calibration", "Prediction", "Pulls", "Export")
+        listOf("Signal chain", "Details", "Boost Control", "VE Model", "Calibration", "Prediction", "Pulls", "Export")
     } else {
-        listOf("Overview", "Per-Link", "Boost Control", "Calibration", "Prediction", "Pulls", "Export")
+        listOf("Signal chain", "Details", "Boost Control", "Calibration", "Prediction", "Pulls", "Export")
+    }
+    var showSettings by remember { mutableStateOf(false) }
+    // A tab opens at its top, also when "Open map →" was clicked far down the Signal chain tab.
+    LaunchedEffect(selectedTab) { scrollState.scrollTo(0) }
+    fun openTab(title: String) {
+        tabTitles.indexOf(title).takeIf { it >= 0 }?.let { selectedTab = it }
     }
 
     Column(
@@ -366,8 +379,31 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
             .verticalScroll(scrollState)
             .padding(8.dp)
     ) {
+        // ── Title ─────────────────────────────────────────────────────
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Optimizer", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.testTag("opt-title"))
+                result?.takeIf { it.wotEntries.isNotEmpty() }?.let { r ->
+                    Text(
+                        optimizerSubtitle(r),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("opt-subtitle")
+                    )
+                }
+            }
+            OutlinedButton(
+                onClick = { showSettings = !showSettings },
+                modifier = Modifier.testTag("opt-settings")
+            ) { Text(if (showSettings) "Hide settings" else "Settings") }
+        }
+
         // ── Parameters row ────────────────────────────────────────────
-        Card(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        if (showSettings) Card(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
             Column(modifier = Modifier.padding(12.dp)) {
                 Text("Optimizer Parameters", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
@@ -693,8 +729,8 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
             Spacer(Modifier.height(8.dp))
 
             when (selectedTab) {
-                0 -> OverviewTab(result!!, isMed17)
-                1 -> PerLinkTab(result!!, isMed17)
+                0 -> SignalChainTab(result, EcuPlatformPreference.platform, hasKfpbrk, ::openTab, DraftTarget.current())
+                1 -> OverviewTab(result!!, isMed17)
                 2 -> BoostControlTab(result!!, kfldrlPair, kfldimxPair)
                 3 -> if (hasKfpbrk) VeModelTab(result!!, kfpbrkPair, kfpbrknwPair) else CalibrationTab(result!!, kfpbrkPair, kfmirlPair)
                 4 -> if (hasKfpbrk) CalibrationTab(result!!, kfpbrkPair, kfmirlPair) else PredictionTab(result!!, isMed17)
@@ -702,6 +738,9 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                 6 -> if (hasKfpbrk) PullsTab(result!!) else ExportTab(result!!, kfldrlPair, kfldimxPair, kfpbrkPair, kfmiopPair, kfmirlPair)
                 7 -> if (hasKfpbrk) ExportTab(result!!, kfldrlPair, kfldimxPair, kfpbrkPair, kfmiopPair, kfmirlPair)
             }
+        } else {
+            // No logs yet, or none with WOT rows: the chain's shape and why it has no numbers.
+            SignalChainTab(result, EcuPlatformPreference.platform, hasKfpbrk, {}, DraftTarget.current())
         }
     }
 }
@@ -1062,57 +1101,11 @@ private fun OverviewTab(result: OptimizerCalculator.OptimizerResult, isMed17: Bo
         val diag = result.chainDiagnosis
         val entries = result.wotEntries
 
-        // ── Calibration Status ──────────────────────────────────
+        // ── Dominant issue ───────────────────────────────────────
+        // The per-link counts and the order to fix are on the Signal chain tab.
         Card(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
             Column(modifier = Modifier.padding(16.dp)) {
-                val ldrxn = if (result.simulationResults.isNotEmpty()) result.simulationResults[0].ldrxnTarget else 191.0
-                val avgRl = if (entries.isNotEmpty()) entries.map { it.actualLoad }.average() else 0.0
-                val deficit = ldrxn - avgRl
-                val statusOk = deficit < 5.0
-
-                IconSectionTitle(Icons.Filled.TrackChanges, "Calibration Status")
-                Spacer(Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Target: LDRXN = ${String.format("%.1f", ldrxn)}%")
-                    Text("Achieved: avg rl_w = ${String.format("%.1f", avgRl)}%")
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(top = 4.dp)
-                ) {
-                    StatusDot(statusOk, size = 18.dp)
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        if (statusOk) "ON TARGET" else "NEEDS CALIBRATION — deficit ${String.format("%.1f", deficit)}%",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-        }
-
-        // ── Chain Health ─────────────────────────────────────────
-        Card(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text("Signal Chain Health", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(8.dp))
-                // Link 1: Only samples above 3500 RPM are evaluated for torque capping.
-                // Below that RPM, KFMIOP intentionally limits rlsol (normal torque ramp).
-                val highRpmSamples = result.simulationResults.count { it.rpm >= 3500.0 }
-                val link1Label = if (highRpmSamples > 0) {
-                    "Link 1: LDRXN → rlsol (Torque, ≥3500 RPM)"
-                } else {
-                    "Link 1: LDRXN → rlsol (Torque — no high-RPM data)"
-                }
-                ChainLinkBar(link1Label, 100.0 - diag.torqueCappedPercent)
-                if (!isMed17) {
-                    ChainLinkBar("Link 2: rlsol → pssol (VE Model)", 100.0 - diag.pssolErrorPercent)
-                }
-                ChainLinkBar("Link 3: pssol → pvdks (Boost Control)", 100.0 - diag.boostShortfallPercent)
-                if (!isMed17) {
-                    ChainLinkBar("Link 4: pvdks → rl_w (VE Readback)", 100.0 - diag.veMismatchPercent)
-                }
-
+                Text("Diagnosis", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
                 val (dominantIcon, dominantTint, dominantLabel) = when (diag.dominantError) {
                     Me7Simulator.ErrorSource.TORQUE_CAPPED ->
@@ -1451,60 +1444,23 @@ private fun PidIndicator(label: String, triggered: Boolean, detail: String) {
 
 // ── Tab: Per-Link Analysis ────────────────────────────────────────────
 
+/**
+ * What sits under a selected link's chart on the Signal chain tab: the per-RPM breakpoint table and
+ * the link's secondary charts (what the Per-Link tab showed besides the requested-vs-actual chart).
+ */
 @Composable
-private fun PerLinkTab(result: OptimizerCalculator.OptimizerResult, isMed17: Boolean = false) {
-    var selectedLink by remember { mutableStateOf(0) }
-    // MED17 only has meaningful Boost (Link 3) and Torque (Link 1) diagnostics.
-    // Links 2 (PLSOL) and 4 (VE) use adaptive fupsrl_w, not static maps.
-    val linkEntries = if (isMed17) {
-        listOf("Link 3: Boost" to 0, "Link 1: Torque" to 2)
-    } else {
-        listOf("Link 3: Boost" to 0, "Link 4: VE" to 1, "Link 1: Torque" to 2, "Link 2: PLSOL" to 3)
-    }
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
-            linkEntries.forEachIndexed { index, (name, _) ->
-                FilterChip(
-                    selected = selectedLink == index,
-                    onClick = { selectedLink = index },
-                    label = { Text(name) }
-                )
-            }
-        }
-
-        val contentIndex = linkEntries.getOrNull(selectedLink)?.second ?: 0
-        when (contentIndex) {
-            0 -> PerLinkBoostContent(result)
-            1 -> PerLinkVeContent(result)
-            2 -> PerLinkTorqueContent(result)
-            3 -> PerLinkPlsolContent(result)
-        }
+internal fun LinkDetails(link: SignalChain.LinkId, result: OptimizerCalculator.OptimizerResult) {
+    when (link) {
+        SignalChain.LinkId.BOOST -> PerLinkBoostContent(result)
+        SignalChain.LinkId.VE -> PerLinkVeContent(result)
+        SignalChain.LinkId.TORQUE -> PerLinkTorqueContent(result)
+        SignalChain.LinkId.PLSOL -> PerLinkPlsolContent(result)
     }
 }
 
 @Composable
 private fun PerLinkBoostContent(result: OptimizerCalculator.OptimizerResult) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        val boostOk = 100.0 - result.chainDiagnosis.boostShortfallPercent
-        Text("Link 3: Boost Control (pssol → pvdks) — ${String.format("%.0f", boostOk)}% OK",
-            style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
-
-        // Pressure chart
-        val requestedP = result.wotEntries.map { Pair(it.rpm, it.requestedMap) }
-        val actualP = result.wotEntries.map { Pair(it.rpm, it.actualMap) }
-        Box(modifier = Modifier.fillMaxWidth().height(300.dp)) {
-            LineChart(
-                series = listOf(
-                    ChartSeries("pssol (Requested)", requestedP, Primary, showPoints = true, showLine = false),
-                    ChartSeries("pvdks_w (Actual)", actualP, ChartRed, showPoints = true, showLine = false)
-                ),
-                title = "Requested vs Actual Pressure",
-                xAxisLabel = "RPM", yAxisLabel = "Pressure (mbar)"
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-
         // Boost error chart
         Box(modifier = Modifier.fillMaxWidth().height(250.dp)) {
             LineChart(
@@ -1602,10 +1558,6 @@ private fun PerLinkBoostContent(result: OptimizerCalculator.OptimizerResult) {
 @Composable
 private fun PerLinkVeContent(result: OptimizerCalculator.OptimizerResult) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        val veOk = 100.0 - result.chainDiagnosis.veMismatchPercent
-        Text("Link 4: VE Model (pvdks → rl_w) — ${String.format("%.0f", veOk)}% OK",
-            style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
-
         // KFPBRK correction factor chart
         val corrPoints = result.simulationResults
             .filter { it.kfpbrkCorrectionFactor.isFinite() && it.kfpbrkCorrectionFactor > 0 }
@@ -1620,20 +1572,6 @@ private fun PerLinkVeContent(result: OptimizerCalculator.OptimizerResult) {
         }
         Spacer(Modifier.height(12.dp))
 
-        // Load chart
-        val requestedL = result.wotEntries.map { Pair(it.rpm, it.requestedLoad) }
-        val actualL = result.wotEntries.map { Pair(it.rpm, it.actualLoad) }
-        Box(modifier = Modifier.fillMaxWidth().height(300.dp)) {
-            LineChart(
-                series = listOf(
-                    ChartSeries("rlsol (Requested)", requestedL, ChartBlue, showPoints = true, showLine = false),
-                    ChartSeries("rl_w (Actual)", actualL, ChartGreen, showPoints = true, showLine = false)
-                ),
-                title = "Load: Requested vs Actual", xAxisLabel = "RPM", yAxisLabel = "Load (%)"
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-
         PerRpmTable(result.perRpmAnalysis["Link 4"], "RPM", "Avg VE Error (%)", "Max Error", "Correction Factor", "×")
     }
 }
@@ -1641,25 +1579,6 @@ private fun PerLinkVeContent(result: OptimizerCalculator.OptimizerResult) {
 @Composable
 private fun PerLinkTorqueContent(result: OptimizerCalculator.OptimizerResult) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        val tOk = 100.0 - result.chainDiagnosis.torqueCappedPercent
-        Text("Link 1: Torque Structure (LDRXN → rlsol) — ${String.format("%.0f", tOk)}% OK",
-            style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
-
-        val ldrxn = if (result.simulationResults.isNotEmpty()) result.simulationResults[0].ldrxnTarget else 191.0
-        val rlsolPoints = result.wotEntries.map { Pair(it.rpm, it.requestedLoad) }
-        val targetLine = result.wotEntries.map { Pair(it.rpm, ldrxn) }
-
-        Box(modifier = Modifier.fillMaxWidth().height(300.dp)) {
-            LineChart(
-                series = listOf(
-                    ChartSeries("LDRXN Target", targetLine, ChartOrange, showPoints = false, showLine = true, strokeWidth = 2f),
-                    ChartSeries("rlsol (Actual Request)", rlsolPoints, ChartBlue, showPoints = true, showLine = false)
-                ),
-                title = "Load Request vs LDRXN Target", xAxisLabel = "RPM", yAxisLabel = "Load (%)"
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-
         PerRpmTable(result.perRpmAnalysis["Link 1"], "RPM", "Avg Headroom (%)", "Max Headroom", "% Capped", "%")
     }
 }
@@ -1667,30 +1586,12 @@ private fun PerLinkTorqueContent(result: OptimizerCalculator.OptimizerResult) {
 @Composable
 private fun PerLinkPlsolContent(result: OptimizerCalculator.OptimizerResult) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        val pOk = 100.0 - result.chainDiagnosis.pssolErrorPercent
-        Text("Link 2: PLSOL Model (rlsol → pssol) — ${String.format("%.0f", pOk)}% OK",
-            style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
-
-        if (result.simulatedPressureSeries.isNotEmpty()) {
-            val requestedP = result.wotEntries.map { Pair(it.rpm, it.requestedMap) }
-            Box(modifier = Modifier.fillMaxWidth().height(300.dp)) {
-                LineChart(
-                    series = listOf(
-                        ChartSeries("pssol (Logged)", requestedP, Primary, showPoints = true, showLine = false),
-                        ChartSeries("Simulated pssol (PLSOL)", result.simulatedPressureSeries, ChartCyan, showPoints = true, showLine = false)
-                    ),
-                    title = "Logged pssol vs Simulated pssol (KFURL model)", xAxisLabel = "RPM", yAxisLabel = "Pressure (mbar)"
-                )
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-
         PerRpmTable(result.perRpmAnalysis["Link 2"], "RPM", "Avg pssol Error (mbar)", "Max Error", "Correction (mbar)", "mbar")
     }
 }
 
 @Composable
-private fun PerRpmTable(
+internal fun PerRpmTable(
     analysis: List<RpmBreakpointAnalysis>?,
     col1: String, col2: String, col3: String, col4: String?, unit: String
 ) {
@@ -2117,184 +2018,7 @@ private fun ExportTab(
     Column(modifier = Modifier.fillMaxWidth()) {
         val sm = result.suggestedMaps
 
-        Card(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                IconSectionTitle(Icons.Filled.SaveAlt, "Write Corrections to BIN")
-                Spacer(Modifier.height(12.dp))
-
-                var writeKfmiop by remember { mutableStateOf(true) }
-                var writeKfmirl by remember { mutableStateOf(true) }
-                var writeKfpbrk by remember { mutableStateOf(true) }
-                var writeKfldrl by remember { mutableStateOf(true) }
-                var writeKfldimx by remember { mutableStateOf(true) }
-                var writeStatus by remember { mutableStateOf("") }
-                var showConfirm by remember { mutableStateOf(false) }
-
-                // KFMIOP (Link 1 — highest priority)
-                if (sm.kfmiop != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = writeKfmiop, onCheckedChange = { writeKfmiop = it }, modifier = Modifier.testTag("opt-export-kfmiop"))
-                        Text("KFMIOP — ${sm.kfmiop.cellsModified} cells modified (torque cap fix)")
-                    }
-                }
-
-                // KFMIRL (Link 1 — inverse of KFMIOP)
-                if (sm.kfmirl != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = writeKfmirl, onCheckedChange = { writeKfmirl = it }, modifier = Modifier.testTag("opt-export-kfmirl"))
-                        Text("KFMIRL — ${sm.kfmirl.cellsModified} cells modified (inverse of KFMIOP)")
-                    }
-                }
-
-                // KFPBRK (Link 2+4)
-                if (sm.kfpbrk != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = writeKfpbrk, onCheckedChange = { writeKfpbrk = it }, modifier = Modifier.testTag("opt-export-kfpbrk"))
-                        Text("KFPBRK — ${sm.kfpbrk.cellsModified} cells modified (avg correction ${String.format("%.3f", sm.kfpbrk.avgAbsoluteDelta)})")
-                    }
-                }
-
-                // KFLDRL (Link 3)
-                if (sm.kfldrl != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = writeKfldrl, onCheckedChange = { writeKfldrl = it }, modifier = Modifier.testTag("opt-export-kfldrl"))
-                        Text("KFLDRL — ${sm.kfldrl.cellsModified} cells modified (avg Δ ${String.format("%+.1f", sm.kfldrl.avgAbsoluteDelta)}% WGDC)")
-                    }
-                }
-
-                // KFLDIMX (Link 3 — derived)
-                if (sm.kfldimx != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = writeKfldimx, onCheckedChange = { writeKfldimx = it }, modifier = Modifier.testTag("opt-export-kfldimx"))
-                        Text("KFLDIMX — ${sm.kfldimx.cellsModified} cells modified")
-                    }
-                }
-
-                val anyAvailable = sm.kfmiop != null || sm.kfmirl != null || sm.kfpbrk != null ||
-                    sm.kfldrl != null || sm.kfldimx != null
-                if (!anyAvailable) {
-                    Text("No corrections to write. Ensure maps are configured in Configuration tab.", style = MaterialTheme.typography.bodyMedium)
-                }
-
-                Spacer(Modifier.height(12.dp))
-
-                // Count how many maps will be written
-                val writeCount = listOf(
-                    writeKfmiop && sm.kfmiop != null,
-                    writeKfmirl && sm.kfmirl != null,
-                    writeKfpbrk && sm.kfpbrk != null,
-                    writeKfldrl && sm.kfldrl != null,
-                    writeKfldimx && sm.kfldimx != null
-                ).count { it }
-
-                val totalCellsModified = listOfNotNull(
-                    if (writeKfmiop) sm.kfmiop?.cellsModified else null,
-                    if (writeKfmirl) sm.kfmirl?.cellsModified else null,
-                    if (writeKfpbrk) sm.kfpbrk?.cellsModified else null,
-                    if (writeKfldrl) sm.kfldrl?.cellsModified else null,
-                    if (writeKfldimx) sm.kfldimx?.cellsModified else null
-                ).sum()
-
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(
-                        onClick = { showConfirm = true },
-                        enabled = writeCount > 0,
-                        modifier = Modifier.testTag("opt-export-write")
-                    ) {
-                        Text("Write Selected to BIN ($writeCount maps)")
-                    }
-                }
-
-                // ── Confirmation dialog ───────────────────────────
-                if (showConfirm) {
-                    AlertDialog(
-                        onDismissRequest = { showConfirm = false },
-                        title = { Text("Confirm BIN Write") },
-                        text = {
-                            Column {
-                                Text("About to write $writeCount map(s) to BIN.")
-                                Text("$totalCellsModified total cells will be modified.")
-                                Spacer(Modifier.height(8.dp))
-                                if (writeKfmiop && sm.kfmiop != null) Text("• KFMIOP: ${sm.kfmiop.cellsModified} cells")
-                                if (writeKfmirl && sm.kfmirl != null) Text("• KFMIRL: ${sm.kfmirl.cellsModified} cells")
-                                if (writeKfpbrk && sm.kfpbrk != null) Text("• KFPBRK: ${sm.kfpbrk.cellsModified} cells")
-                                if (writeKfldrl && sm.kfldrl != null) Text("• KFLDRL: ${sm.kfldrl.cellsModified} cells")
-                                if (writeKfldimx && sm.kfldimx != null) Text("• KFLDIMX: ${sm.kfldimx.cellsModified} cells")
-                                Spacer(Modifier.height(8.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Filled.Warning, contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Ensure you have a backup of your original BIN!", fontWeight = FontWeight.Bold)
-                                }                            }
-                        },
-                        confirmButton = {
-                            Button(modifier = Modifier.testTag("opt-export-confirm"), onClick = {
-                                showConfirm = false
-                                val binFile = BinFilePreferences.getStoredFile()
-                                if (!binFile.exists()) {
-                                    writeStatus = "ERROR: BIN file not found"
-                                    return@Button
-                                }
-
-                                try {
-                                    val writes = buildList {
-                                        if (writeKfmiop && sm.kfmiop != null) {
-                                            KfmiopPreferences.getSelectedMap()?.let {
-                                                add(it.first to sm.kfmiop.suggested)
-                                            }
-                                        }
-                                        if (writeKfmirl && sm.kfmirl != null) {
-                                            KfmirlPreferences.getSelectedMap()?.let {
-                                                add(it.first to sm.kfmirl.suggested)
-                                            }
-                                        }
-                                        if (writeKfpbrk && sm.kfpbrk != null) {
-                                            KfpbrkPreferences.getSelectedMap()?.let {
-                                                add(it.first to sm.kfpbrk.suggested)
-                                            }
-                                        }
-                                        if (writeKfldrl && sm.kfldrl != null) {
-                                            KfldrlPreferences.getSelectedMap()?.let {
-                                                add(it.first to sm.kfldrl.suggested)
-                                            }
-                                        }
-                                        if (writeKfldimx && sm.kfldimx != null) {
-                                            KfldimxPreferences.getSelectedMap()?.let {
-                                                add(it.first to sm.kfldimx.suggested)
-                                            }
-                                        }
-                                    }
-                                    BinWriter.writeBatch(binFile, writes)
-                                    writeStatus = "OK: ${writes.size} map(s) written to BIN successfully"
-                                } catch (e: Exception) {
-                                    writeStatus = "ERROR: No maps written — ${e.message}"
-                                }
-                            }) {
-                                Text("Confirm Write")
-                            }
-                        },
-                        dismissButton = {
-                            OutlinedButton(onClick = { showConfirm = false }) {
-                                Text("Cancel")
-                            }
-                        }
-                    )
-                }
-
-                if (writeStatus.isNotEmpty()) {
-                    TaggedMessageRow(writeStatus, modifier = Modifier.padding(top = 8.dp).testTag("opt-export-status"))
-                }
-
-                IconTextRow(
-                    Icons.Filled.Warning,
-                    "Always keep a backup of your original BIN file before writing!",
-                    modifier = Modifier.padding(top = 8.dp),
-                    tint = MaterialTheme.colorScheme.error
-                )
-            }
-        }
+        // The BIN write is on the Signal chain tab ("Changes for draft"); this tab keeps the reports.
 
         // ── v4: Export Options ────────────────────────────────
         Card(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
