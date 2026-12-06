@@ -33,6 +33,7 @@ fun ScatterPlot(
     yAxisLabel: String = "",
     modifier: Modifier = Modifier.fillMaxSize()
 ) {
+    val tq = TqTheme.colors
     if (series.isEmpty() || series.all { it.points.isEmpty() }) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             Text("No data", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f))
@@ -100,7 +101,7 @@ fun ScatterPlot(
                 val xRange = bounds.xMax - bounds.xMin
                 val yRange = bounds.yMax - bounds.yMin
                 val formatter = DecimalFormat("#.##")
-                val tickLabelStyle = TextStyle(color = ActiveTq.colors.chartAxis, fontFamily = TqFonts.Mono, fontSize = 10.sp)
+                val tickLabelStyle = TextStyle(color = tq.chartAxis, fontFamily = TqFonts.Mono, fontSize = 10.sp)
 
                 fun mapX(x: Double) = (leftMarginPx + (x - bounds.xMin) / xRange * chartW).toFloat()
                 fun mapY(y: Double) = (topMarginPx + chartH - (y - bounds.yMin) / yRange * chartH).toFloat()
@@ -111,22 +112,22 @@ fun ScatterPlot(
 
                 for (tick in xTicks) {
                     val x = mapX(tick)
-                    drawLine(GridColor, Offset(x, topMarginPx), Offset(x, topMarginPx + chartH), strokeWidth = 0.5f)
-                    drawLine(GridColor, Offset(x, topMarginPx + chartH), Offset(x, topMarginPx + chartH + 5f), strokeWidth = 1f)
+                    drawLine(tq.chartGrid, Offset(x, topMarginPx), Offset(x, topMarginPx + chartH), strokeWidth = 0.5f)
+                    drawLine(tq.chartGrid, Offset(x, topMarginPx + chartH), Offset(x, topMarginPx + chartH + 5f), strokeWidth = 1f)
                     val tickText = textMeasurer.measure(formatter.format(tick), tickLabelStyle)
                     drawText(tickText, topLeft = Offset(x - tickText.size.width / 2f, topMarginPx + chartH + 2f))
                 }
 
                 for (tick in yTicks) {
                     val y = mapY(tick)
-                    drawLine(GridColor, Offset(leftMarginPx, y), Offset(leftMarginPx + chartW, y), strokeWidth = 0.5f)
-                    drawLine(GridColor, Offset(leftMarginPx - 5f, y), Offset(leftMarginPx, y), strokeWidth = 1f)
+                    drawLine(tq.chartGrid, Offset(leftMarginPx, y), Offset(leftMarginPx + chartW, y), strokeWidth = 0.5f)
+                    drawLine(tq.chartGrid, Offset(leftMarginPx - 5f, y), Offset(leftMarginPx, y), strokeWidth = 1f)
                     val tickText = textMeasurer.measure(formatter.format(tick), tickLabelStyle)
                     drawText(tickText, topLeft = Offset(leftMarginPx - tickText.size.width - 4f, y - tickText.size.height / 2f))
                 }
 
                 drawRect(
-                    GridColor,
+                    tq.chartGrid,
                     topLeft = Offset(leftMarginPx, topMarginPx),
                     size = androidx.compose.ui.geometry.Size(chartW, chartH),
                     style = Stroke(1f)

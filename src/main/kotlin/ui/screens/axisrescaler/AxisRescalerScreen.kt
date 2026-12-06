@@ -24,6 +24,7 @@ import domain.math.map.Map3d
 import ui.components.MapAxis
 import ui.components.MapTable
 import java.text.DecimalFormat
+import ui.theme.TqTheme
 import ui.theme.ActiveTq
 
 private val formatter = DecimalFormat("#.##")
@@ -33,6 +34,7 @@ private const val MAX_DIMENSION = 50
 
 @Composable
 fun AxisRescalerScreen(preloadedMap: Map3d? = null) {
+    val tq = TqTheme.colors
     val clipboardManager = LocalClipboardManager.current
 
     // Input map dimensions and data
@@ -450,7 +452,7 @@ fun AxisRescalerScreen(preloadedMap: Map3d? = null) {
                         testTagPrefix = "axis-output-map",
                         cellColorProvider = { rowIdx, colIdx ->
                             if (result.extrapolatedCells[rowIdx][colIdx]) {
-                                ActiveTq.colors.chart[0].copy(alpha = 0.45f)
+                                tq.chart[0].copy(alpha = 0.45f)
                             } else {
                                 null
                             }

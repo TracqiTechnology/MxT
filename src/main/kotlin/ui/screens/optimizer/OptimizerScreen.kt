@@ -56,6 +56,7 @@ import ui.components.ParameterField
 import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
 import ui.components.rememberBinWriteStatus
+import ui.theme.TqTheme
 import ui.theme.*
 import java.io.File
 import ui.theme.ActiveTq
@@ -712,13 +713,13 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
 /**
  * Returns a cellColorProvider lambda that maps [MapDelta.Confidence] to a tinted background color.
  */
-private fun confidenceColorProvider(mapDelta: MapDelta?): ((Int, Int) -> Color?)? {
+private fun confidenceColorProvider(mapDelta: MapDelta?, tq: TqColors): ((Int, Int) -> Color?)? {
     if (mapDelta == null) return null
     return { rowIdx, colIdx ->
         when (mapDelta.cellConfidence(rowIdx, colIdx)) {
-            MapDelta.Confidence.HIGH -> ActiveTq.colors.lime.copy(alpha = 0.125f)
-            MapDelta.Confidence.MEDIUM -> ActiveTq.colors.blue.copy(alpha = 0.125f)
-            MapDelta.Confidence.LOW -> ActiveTq.colors.chart[8].copy(alpha = 0.125f)
+            MapDelta.Confidence.HIGH -> tq.lime.copy(alpha = 0.125f)
+            MapDelta.Confidence.MEDIUM -> tq.blue.copy(alpha = 0.125f)
+            MapDelta.Confidence.LOW -> tq.chart[8].copy(alpha = 0.125f)
             MapDelta.Confidence.NONE -> null
         }
     }
@@ -768,6 +769,7 @@ private fun BoostControlTab(
     kfldrlPair: Pair<TableDefinition, Map3d>?,
     kfldimxPair: Pair<TableDefinition, Map3d>?
 ) {
+    val tq = TqTheme.colors
     var kfldrlWriteStatus by rememberBinWriteStatus()
     var kfldimxWriteStatus by rememberBinWriteStatus()
     val kfldrlDelta = result.suggestedMaps.kfldrl
@@ -819,7 +821,7 @@ private fun BoostControlTab(
                         MapTable(
                             map = result.suggestedKfldrl,
                             editable = false,
-                            cellColorProvider = confidenceColorProvider(kfldrlDelta),
+                            cellColorProvider = confidenceColorProvider(kfldrlDelta, tq),
                             testTagPrefix = "opt-kfldrl-suggested"
                         )
                     }
@@ -910,7 +912,7 @@ private fun BoostControlTab(
                         MapTable(
                             map = result.suggestedKfldimx,
                             editable = false,
-                            cellColorProvider = confidenceColorProvider(kfldimxDelta),
+                            cellColorProvider = confidenceColorProvider(kfldimxDelta, tq),
                             testTagPrefix = "opt-kfldimx-suggested"
                         )
                     }

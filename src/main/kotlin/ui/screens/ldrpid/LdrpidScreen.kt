@@ -39,6 +39,8 @@ import ui.components.MapAxis
 import ui.components.MapTable
 import ui.components.binWriteStatusOf
 import java.io.File
+import ui.theme.TqColors
+import ui.theme.TqTheme
 import ui.theme.ActiveTq
 
 private fun findMap(
@@ -550,13 +552,13 @@ private fun LdrpidConfigCard(
 // ── Tabbed Comparison Area ────────────────────────────────────────────
 
 /** Build a cellColorProvider from sample counts: green=high confidence, yellow=low, null=interpolated */
-private fun sampleCountColorProvider(counts: Array<IntArray>?): ((Int, Int) -> Color?)? {
+private fun sampleCountColorProvider(counts: Array<IntArray>?, tq: TqColors): ((Int, Int) -> Color?)? {
     if (counts == null) return null
     return { rowIdx, colIdx ->
         val count = counts.getOrNull(rowIdx)?.getOrNull(colIdx) ?: 0
         when {
-            count >= 5 -> ActiveTq.colors.lime.copy(alpha = 0.25f)   // green — high confidence
-            count >= 1 -> ActiveTq.colors.chart[8].copy(alpha = 0.25f)   // yellow — low confidence
+            count >= 5 -> tq.lime.copy(alpha = 0.25f)   // green — high confidence
+            count >= 1 -> tq.chart[8].copy(alpha = 0.25f)   // yellow — low confidence
             else -> null                       // interpolated — fall back to default HSB
         }
     }
@@ -604,6 +606,7 @@ private fun BoostTablesTab(
     modifier: Modifier = Modifier,
     nonLinearSampleCounts: Array<IntArray>? = null
 ) {
+    val tq = TqTheme.colors
     Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         // Non-Linear Boost (editable)
         Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
@@ -620,7 +623,7 @@ private fun BoostTablesTab(
                         editable = true,
                         onMapChanged = { onNonLinearChanged(it) },
                         testTagPrefix = "ldrpid-nonlinear",
-                        cellColorProvider = sampleCountColorProvider(nonLinearSampleCounts)
+                        cellColorProvider = sampleCountColorProvider(nonLinearSampleCounts, tq)
                     )
                 }
             } else {
@@ -665,6 +668,7 @@ private fun BoostTablesTab(
 
 @Composable
 private fun KfldrlTab(kfldrlMap: Map3d?, modifier: Modifier = Modifier, sampleCounts: Array<IntArray>? = null, onExportToOptimizer: () -> Unit = {}) {
+    val tq = TqTheme.colors
     Column(modifier = modifier) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -691,7 +695,7 @@ private fun KfldrlTab(kfldrlMap: Map3d?, modifier: Modifier = Modifier, sampleCo
                     map = kfldrlMap,
                     editable = false,
                     testTagPrefix = "ldrpid-kfldrl",
-                    cellColorProvider = sampleCountColorProvider(sampleCounts)
+                    cellColorProvider = sampleCountColorProvider(sampleCounts, tq)
                 )
             }
         } else {
@@ -707,6 +711,7 @@ private fun KfldimxTab(
     modifier: Modifier = Modifier,
     sampleCounts: Array<IntArray>? = null
 ) {
+    val tq = TqTheme.colors
     Column(modifier = modifier) {
         if (kfldimxXAxis != null) {
             Surface(
@@ -742,7 +747,7 @@ private fun KfldimxTab(
                     map = kfldimxMap,
                     editable = false,
                     testTagPrefix = "ldrpid-kfldimx",
-                    cellColorProvider = sampleCountColorProvider(sampleCounts)
+                    cellColorProvider = sampleCountColorProvider(sampleCounts, tq)
                 )
             }
         } else {

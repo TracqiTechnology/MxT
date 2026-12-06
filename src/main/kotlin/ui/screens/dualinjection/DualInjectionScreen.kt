@@ -44,6 +44,7 @@ import kotlinx.coroutines.withContext
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
+import ui.theme.TqTheme
 import ui.theme.ActiveTq
 
 private enum class PfiShareSource { MANUAL, DEFAULT_CURVE, LOGGED_CURVE, LOGGED_SURFACE }
@@ -645,6 +646,7 @@ private fun SplitCalculatorTab(
     initialKrkteGdi: String? = null,
     preloadedPfiLogFile: File? = null
 ) {
+    val tq = TqTheme.colors
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
 
@@ -1046,8 +1048,8 @@ private fun SplitCalculatorTab(
                         cellColorProvider = { r, c ->
                             val count = result2d.sampleCounts[r][c]
                             when {
-                                count >= 5 -> ActiveTq.colors.lime.copy(alpha = 0.125f)
-                                count in 1..4 -> ActiveTq.colors.chart[8].copy(alpha = 0.125f)
+                                count >= 5 -> tq.lime.copy(alpha = 0.125f)
+                                count in 1..4 -> tq.chart[8].copy(alpha = 0.125f)
                                 else -> null
                             }
                         }
@@ -1484,9 +1486,9 @@ private fun SplitCalculatorTab(
                                 testTagPrefix = "pfi-reverse",
                                 cellColorProvider = { r, c ->
                                     when (result.constraintFlags[r][c]) {
-                                        InjectorStatus.OK -> ActiveTq.colors.lime.copy(alpha = 0.125f)
-                                        InjectorStatus.DI_NEAR_LIMIT -> ActiveTq.colors.chart[8].copy(alpha = 0.25f)
-                                        InjectorStatus.DI_OVER_LIMIT -> ActiveTq.colors.coral.copy(alpha = 0.25f)
+                                        InjectorStatus.OK -> tq.lime.copy(alpha = 0.125f)
+                                        InjectorStatus.DI_NEAR_LIMIT -> tq.chart[8].copy(alpha = 0.25f)
+                                        InjectorStatus.DI_OVER_LIMIT -> tq.coral.copy(alpha = 0.25f)
                                         InjectorStatus.PFI_NEAR_LIMIT -> Color(0x40FF9800.toInt())
                                     }
                                 }

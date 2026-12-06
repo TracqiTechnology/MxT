@@ -3,6 +3,7 @@ package ui.theme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -46,7 +47,8 @@ object TqTheme {
  *
  * | Material role | Token |
  * | --- | --- |
- * | primary, primaryContainer | amber (on-colours: on-accent) |
+ * | primary | amber in dark (on-colour on-accent); in light the readable amber text colour warn #7A5000 (on-colour white): Material draws text actions, links, checks and switches in `primary`, and amber #E8A80E is only 2.1:1 on a light surface. [TqColors.amber] fills (the Tq buttons) are unaffected |
+ * | primaryContainer | amber (on-colour: on-accent): badges, the rail logo tint |
  * | secondary / secondaryContainer | violet / violet 15 % |
  * | tertiary | ok (lime in dark): success text and icons |
  * | error | coral: failures; the BETA/ALPHA chips use warn/bad directly |
@@ -62,7 +64,6 @@ object TqTheme {
 @Composable
 fun MxTTheme(darkTheme: Boolean = true, content: @Composable () -> Unit) {
     val tq = if (darkTheme) TqDarkColors else TqLightColors
-    ActiveTq.colors = tq
     val typography = remember { tqTypography() }
     val scheme = remember(darkTheme) { tq.toMaterialColorScheme() }
     val materialTypography = remember { typography.toMaterialTypography() }
@@ -74,8 +75,12 @@ fun MxTTheme(darkTheme: Boolean = true, content: @Composable () -> Unit) {
             colorScheme = scheme,
             typography = materialTypography,
             shapes = TqMaterialShapes,
-            content = content,
-        )
+        ) {
+            // design-system.md: 44 dp minimum touch target (Material's default is 48). Existing
+            // screens stack many buttons between fixed cards; the 4 dp each is what keeps the
+            // KFZW table's data rows on screen at 1100 x 800.
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 44.dp, content = content)
+        }
     }
 }
 
@@ -99,8 +104,8 @@ internal fun TqColors.toMaterialColorScheme(): ColorScheme {
     val bright = lerp(plate1, text, 0.03f)
     val base = if (isDark) darkColorScheme() else lightColorScheme()
     return base.copy(
-        primary = amber,
-        onPrimary = onAccent,
+        primary = if (isDark) amber else warn,
+        onPrimary = if (isDark) onAccent else Color.White,
         primaryContainer = amber,
         onPrimaryContainer = onAccent,
         secondary = violet,

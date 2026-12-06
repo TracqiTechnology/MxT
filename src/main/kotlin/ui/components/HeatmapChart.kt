@@ -20,19 +20,12 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import domain.math.map.Map3d
-import ui.theme.GridColor
 import java.text.DecimalFormat
 import androidx.compose.foundation.background
 import ui.theme.TqTheme
 import ui.theme.TqFonts
-import ui.theme.ActiveTq
 import androidx.compose.ui.graphics.compositeOver
 
-// Diverging delta scale: tq-blue for "calculated advanced more", tq-coral for "original advanced
-// more", a neutral plate tone in between.
-private val HeatmapBlue: Color get() = ActiveTq.colors.blue
-private val HeatmapNeutral: Color get() = ActiveTq.colors.ink.copy(alpha = 0.18f).compositeOver(ActiveTq.colors.plate2)
-private val HeatmapRed: Color get() = ActiveTq.colors.coral
 
 @Composable
 fun HeatmapChart(
@@ -58,6 +51,13 @@ fun HeatmapChart(
         Triple(matrix, flat, maxAbs.coerceAtLeast(0.01))
     }
 
+    // Diverging delta scale: tq-blue for "calculated advanced more", tq-coral for "original
+    // advanced more", a neutral plate tone in between. Captured from the composition's tokens.
+    val tq = TqTheme.colors
+    val HeatmapBlue = tq.blue
+    val HeatmapNeutral = tq.ink.copy(alpha = 0.18f).compositeOver(tq.plate2)
+    val HeatmapRed = tq.coral
+    val gridColor = tq.chartGrid
     val deltaMatrix = deltaData.first
     val maxAbs = deltaData.third
 
@@ -105,8 +105,8 @@ fun HeatmapChart(
 
                 val cellW = chartW / cols
                 val cellH = chartH / rows
-                val tickLabelStyle = TextStyle(color = ActiveTq.colors.chartAxis, fontFamily = TqFonts.Mono, fontSize = 9.sp)
-                val cellTextStyle = TextStyle(color = ActiveTq.colors.text, fontFamily = TqFonts.Mono, fontSize = 8.sp)
+                val tickLabelStyle = TextStyle(color = tq.chartAxis, fontFamily = TqFonts.Mono, fontSize = 9.sp)
+                val cellTextStyle = TextStyle(color = tq.text, fontFamily = TqFonts.Mono, fontSize = 8.sp)
 
                 // Draw cells
                 for (r in 0 until rows) {
@@ -125,7 +125,7 @@ fun HeatmapChart(
 
                         drawRect(cellColor, topLeft = Offset(x, y), size = Size(cellW, cellH))
                         drawRect(
-                            GridColor,
+                            gridColor,
                             topLeft = Offset(x, y),
                             size = Size(cellW, cellH),
                             style = Stroke(0.5f)
@@ -188,7 +188,7 @@ fun HeatmapChart(
                     )
                 }
                 drawRect(
-                    GridColor,
+                    gridColor,
                     topLeft = Offset(legendX, topMarginPx),
                     size = Size(legendW, legendH),
                     style = Stroke(1f)
@@ -204,7 +204,7 @@ fun HeatmapChart(
 
                 // Border
                 drawRect(
-                    GridColor,
+                    gridColor,
                     topLeft = Offset(leftMarginPx, topMarginPx),
                     size = Size(chartW, chartH),
                     style = Stroke(1f)
