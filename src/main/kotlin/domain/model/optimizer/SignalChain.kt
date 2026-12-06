@@ -23,7 +23,8 @@ import java.util.Locale
  * - A link **needs a fix** below 80 % OK. The one with the most to fix is "Fix first": the link of
  *   the diagnosis' dominant error when it needs a fix, else the one with the lowest % OK; the other
  *   links that need a fix are "Then", in chain order. Links at 80 % or more carry no kicker.
- * - The headline compares the mean rl_w of the WOT rows with LDRXN.
+ * - The headline compares the mean actual load of the WOT rows (rl where the log has it, else rl_w, the
+ *   same value every other check uses) with LDRXN.
  */
 object SignalChain {
 

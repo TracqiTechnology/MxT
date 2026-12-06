@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import data.model.EcuPlatform
+import data.preferences.bin.BinFilePreferences
+import data.preferences.platform.EcuPlatformPreference
 import data.preferences.kfldimx.KfldimxPreferences
 import data.preferences.kfldrl.KfldrlPreferences
 import data.preferences.kfmiop.KfmiopPreferences
@@ -68,49 +70,27 @@ import ui.components.ChartSeries
 import ui.components.LineChart
 import java.util.Locale
 
+/** Where "Changes for draft" are written: the BIN file and the label of its draft (null: none named), or why nothing can be written. */
+internal sealed interface ChangesDestination {
+    data class Bin(val file: java.io.File, val draftLabel: String?) : ChangesDestination
+    data class Refused(val reason: String) : ChangesDestination
+}
+
 /**
- * The accents the design gives the chain. They are not Material roles, so they live here, in one
- * place, until the design-system theme provides them (tq-coral, tq-amber, tq-lime, accent violet).
+ * The one place the changes plate learns where it writes. Today the BIN the app has open, with no
+ * draft label; whoever adds drafts maps their write target onto [ChangesDestination] here.
  */
-internal object ChainColors {
-    val Coral = Color(0xFFEF6157)
-    val Amber = Color(0xFFF9B925)
-    val Lime = Color(0xFFB8F516)
-    val Violet = Color(0xFFA98BFF)
+internal fun optimizerChangesDestination(): ChangesDestination {
+    val file = BinFilePreferences.getStoredFile()
+    return if (file.exists()) ChangesDestination.Bin(file, draftLabel = null)
+    else ChangesDestination.Refused("ERROR: BIN file not found")
 }
 
-/** A plate corner cut: top-left and bottom-right, as the design's plates and chips have. */
-private class ChamferShape(private val cut: androidx.compose.ui.unit.Dp) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val c = with(density) { cut.toPx() }.coerceAtMost(minOf(size.width, size.height) / 2f)
-        return Outline.Generic(Path().apply {
-            moveTo(c, 0f)
-            lineTo(size.width, 0f)
-            lineTo(size.width, size.height - c)
-            lineTo(size.width - c, size.height)
-            lineTo(0f, size.height)
-            lineTo(0f, c)
-            close()
-        })
-    }
-}
-
-@Composable
-private fun Plate(
-    modifier: Modifier = Modifier,
-    border: Color = MaterialTheme.colorScheme.outlineVariant,
-    content: @Composable () -> Unit
-) {
-    val shape = ChamferShape(14.dp)
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .border(BorderStroke(1.dp, border), shape)
-            .padding(16.dp)
-    ) { content() }
-}
+/**
+ * The ECU family the Optimizer's chain is for. The only place the new chain code reads it: whoever
+ * moves the app to the project's car swaps this one function.
+ */
+internal fun optimizerEcuFamily(): EcuPlatform = EcuPlatformPreference.platform
 
 private val Mono = FontFamily.Monospace
 
@@ -140,8 +120,7 @@ internal fun SignalChainTab(
     result: OptimizerCalculator.OptimizerResult?,
     platform: EcuPlatform,
     hasVeTab: Boolean,
-    onOpenTab: (String) -> Unit,
-    draft: DraftTarget
+    onOpenTab: (String) -> Unit
 ) {
     val labels = remember(platform) { mapLabelsFor(platform) }
     val outcome = remember(result, platform) {
@@ -160,7 +139,7 @@ internal fun SignalChainTab(
             }
         }
         if (result != null) {
-            ChangesPlate(SignalChain.changes(result, labels), draft)
+            ChangesPlate(SignalChain.changes(result, labels))
         }
     }
 }
@@ -170,7 +149,7 @@ internal const val NO_WOT = "These logs have no WOT rows, so there is nothing to
 
 @Composable
 private fun UnsupportedPlate(reason: String) {
-    Plate {
+    OptPlate {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Signal chain", style = MaterialTheme.typography.titleMedium)
             Text(reason, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("opt-chain-unsupported"))
@@ -205,7 +184,7 @@ private fun ChainPlate(
     onSelect: (SignalChain.LinkId) -> Unit,
     empty: String?
 ) {
-    Plate {
+    OptPlate {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Signal chain", style = MaterialTheme.typography.titleMedium)
             chain.headline?.let {
@@ -237,17 +216,11 @@ private fun ChainPlate(
                 )
             }
             chain.maf?.let { maf ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        Modifier.size(10.dp).clip(RoundedCornerShape(50))
-                            .background(if (maf.ok) ChainColors.Lime else ChainColors.Coral)
-                    )
-                    Text(
-                        "MAF saturation: ${if (maf.ok) "OK" else "MAXED"} · ${maf.detail}",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.testTag("opt-chain-maf")
-                    )
-                }
+                OptChip(
+                    "MAF saturation: ${if (maf.ok) "OK" else "MAXED"} · ${maf.detail}",
+                    if (maf.ok) OptTone.Ok else OptTone.Bad,
+                    textModifier = Modifier.testTag("opt-chain-maf")
+                )
             }
         }
     }
@@ -280,33 +253,26 @@ private fun AdaptedConnector(index: Int) {
 
 @Composable
 private fun LinkCard(link: SignalChain.Link, selected: Boolean, onClick: () -> Unit) {
-    val shape = ChamferShape(10.dp)
-    val accent = when (link.kicker) {
-        SignalChain.Kicker.FIX_FIRST -> ChainColors.Coral
-        SignalChain.Kicker.THEN -> ChainColors.Amber
-        null -> if (link.totalRows == 0) MaterialTheme.colorScheme.outline else ChainColors.Lime
+    val tone = when (link.kicker) {
+        SignalChain.Kicker.FIX_FIRST -> OptTone.Bad
+        SignalChain.Kicker.THEN -> OptTone.Warn
+        null -> if (link.totalRows == 0) OptTone.Neutral else OptTone.Ok
     }
-    val tint = if (selected) ChainColors.Violet.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainer
-    val borderColor = if (selected) ChainColors.Violet else MaterialTheme.colorScheme.outlineVariant
-    Column(
+    val accent = optToneColor(tone)
+    OptPlate(
         modifier = Modifier
             .widthIn(min = 196.dp, max = 260.dp)
-            .clip(shape)
-            .background(tint)
-            .border(BorderStroke(if (selected) 2.dp else 1.dp, borderColor), shape)
-            .clickable(onClick = onClick)
             .semantics { this.selected = selected }
-            .testTag("opt-chain-link-${link.id.name}")
-            .padding(12.dp),
+            .testTag("opt-chain-link-${link.id.name}"),
+        highlighted = selected, compact = true, onClick = onClick,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()) {
             Text(link.title, fontWeight = FontWeight.Bold, fontSize = 15.sp)
             link.kicker?.let {
-                Text(
-                    if (it == SignalChain.Kicker.FIX_FIRST) "Fix first" else "Then",
-                    fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = accent,
+                OptKicker(
+                    if (it == SignalChain.Kicker.FIX_FIRST) "Fix first" else "Then", tone,
                     modifier = Modifier.testTag("opt-chain-kicker-${link.id.name}")
                 )
             }
@@ -344,7 +310,7 @@ private fun LinkPlate(
     hasVeTab: Boolean,
     onOpenTab: (String) -> Unit
 ) {
-    Plate(border = ChainColors.Violet.copy(alpha = 0.75f)) {
+    OptPlate(highlighted = true) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.testTag("opt-link-plate")) {
             Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()) {
@@ -362,7 +328,7 @@ private fun LinkPlate(
                     series = link.series.map {
                         if (it.reference) ChartSeries(
                             it.name, it.points, reference, showLine = it.line, showPoints = !it.line, strokeWidth = 2f, dashed = it.line
-                        ) else ChartSeries(it.name, it.points, ChainColors.Violet, showLine = false, showPoints = true)
+                        ) else ChartSeries(it.name, it.points, optSeriesColor(), showLine = false, showPoints = true)
                     },
                     xAxisLabel = "RPM", yAxisLabel = link.unit,
                     modifier = Modifier.fillMaxWidth().height(300.dp)
@@ -405,20 +371,22 @@ internal fun fixText(fix: SignalChain.Fix): String {
 
 // ── Changes for the draft ────────────────────────────────────────────
 
-/** The maps the analysis offers, checked to write into the draft's BIN; a refusal shows as the writer's own reason. */
+/** The maps the analysis offers, checked to write into the open BIN; a refusal shows as the writer's own reason. */
 @Composable
-private fun ChangesPlate(changes: List<SignalChain.Change>, draft: DraftTarget) {
+private fun ChangesPlate(changes: List<SignalChain.Change>) {
     val checked = remember(changes) { mutableStateMapOf<SignalChain.MapKey, Boolean>() }
     var writeStatus by remember { mutableStateOf("") }
+    val label = (optimizerChangesDestination() as? ChangesDestination.Bin)?.draftLabel
+    val plate = if (label == null) "draft" else "$label draft"
     var showConfirm by remember { mutableStateOf(false) }
     fun isOn(change: SignalChain.Change) = checked[change.key] ?: true
     val selected = changes.filter { isOn(it) }
     val writeCount = selected.size
     val totalCells = selected.sumOf { it.delta.cellsModified }
 
-    Plate {
+    OptPlate {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Changes for ${draft.name}", style = MaterialTheme.typography.titleMedium,
+            Text("Changes for $plate", style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.testTag("opt-changes-title"))
             if (changes.isEmpty()) {
                 Text("No corrections to write. Ensure maps are configured in Configuration tab.",
@@ -438,12 +406,12 @@ private fun ChangesPlate(changes: List<SignalChain.Change>, draft: DraftTarget) 
                     Text("${change.delta.cellsModified} cells", fontFamily = Mono, fontSize = 12.sp)
                 }
             }
-            Button(
+            OptPrimaryButton(
                 onClick = { showConfirm = true },
                 enabled = writeCount > 0,
                 modifier = Modifier.testTag("opt-export-write")
             ) {
-                Text("Write $writeCount ${if (writeCount == 1) "map" else "maps"} to ${draft.name}")
+                Text("Write $writeCount ${if (writeCount == 1) "map" else "maps"} to ${label ?: "draft"}")
             }
             if (showConfirm) {
                 AlertDialog(
@@ -465,9 +433,9 @@ private fun ChangesPlate(changes: List<SignalChain.Change>, draft: DraftTarget) 
                         }
                     },
                     confirmButton = {
-                        Button(modifier = Modifier.testTag("opt-export-confirm"), onClick = {
+                        OptPrimaryButton(modifier = Modifier.testTag("opt-export-confirm"), onClick = {
                             showConfirm = false
-                            writeStatus = writeChanges(selected, draft)
+                            writeStatus = writeChanges(selected)
                         }) { Text("Confirm Write") }
                     },
                     dismissButton = { OutlinedButton(onClick = { showConfirm = false }) { Text("Cancel") } }
@@ -486,9 +454,15 @@ private fun ChangesPlate(changes: List<SignalChain.Change>, draft: DraftTarget) 
     }
 }
 
-/** Writes [selected] into the draft's BIN as one batch; the status is what the screen shows. */
-private fun writeChanges(selected: List<SignalChain.Change>, draft: DraftTarget): String {
-    if (!draft.file.exists()) return "ERROR: BIN file not found"
+/**
+ * Writes [selected] into the BIN the app has open (the one ExportTab wrote to) as one batch; the
+ * status is what the screen shows.
+ */
+private fun writeChanges(selected: List<SignalChain.Change>): String {
+    val binFile = when (val destination = optimizerChangesDestination()) {
+        is ChangesDestination.Refused -> return destination.reason
+        is ChangesDestination.Bin -> destination.file
+    }
     return try {
         val writes = selected.mapNotNull { change ->
             val map = when (change.key) {
@@ -500,7 +474,7 @@ private fun writeChanges(selected: List<SignalChain.Change>, draft: DraftTarget)
             }
             map?.let { it.first to change.delta.suggested }
         }
-        BinWriter.writeBatch(draft.file, writes)
+        BinWriter.writeBatch(binFile, writes)
         "OK: ${writes.size} map(s) written to BIN successfully"
     } catch (e: Exception) {
         "ERROR: No maps written — ${e.message}"

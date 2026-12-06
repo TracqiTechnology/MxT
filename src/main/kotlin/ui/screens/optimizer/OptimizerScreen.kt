@@ -218,6 +218,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
     val fileChooser = LocalFileChooser.current
+    val logInput = remember(fileChooser) { OptimizerLogInput(fileChooser) }
 
     // Resolve current maps from preferences
     val kfldrlPair = remember(mapList) { findMap(mapList, KfldrlPreferences) }
@@ -483,7 +484,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
         ) {
             Button(onClick = {
-                val selectedFile = fileChooser.open("Select ME7 Log File") { it.endsWith(".csv", ignoreCase = true) }
+                val selectedFile = logInput.pickFile()
                 if (selectedFile != null) {
                     OptimizerPreferences.lastDirectory = selectedFile.parent.orEmpty()
                     logFileName = selectedFile.name
@@ -526,10 +527,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
             }
 
             Button(modifier = Modifier.testTag("opt-load-dir"), onClick = {
-                val selectedDir = fileChooser.openDirectory(
-                    "Select Log Directory",
-                    initialDirectory = OptimizerPreferences.lastDirectory.takeIf { it.isNotEmpty() }?.let(::File)
-                )
+                val selectedDir = logInput.pickDirectory()
                 if (selectedDir != null) {
                     OptimizerPreferences.lastDirectory = selectedDir.parent ?: selectedDir.path
                     logFileName = selectedDir.path
@@ -713,23 +711,12 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
 
         // ── Tabbed results ────────────────────────────────────────────
         if (result != null && result!!.wotEntries.isNotEmpty()) {
-            PrimaryScrollableTabRow(
-                selectedTabIndex = selectedTab,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                tabTitles.forEachIndexed { index, title ->
-                    Tab(
-                        selected = selectedTab == index,
-                        onClick = { selectedTab = index },
-                        text = { Text(title) }
-                    )
-                }
-            }
+            OptTabStrip(tabTitles, selectedTab, onSelect = { selectedTab = it })
 
             Spacer(Modifier.height(8.dp))
 
             when (selectedTab) {
-                0 -> SignalChainTab(result, EcuPlatformPreference.platform, hasKfpbrk, ::openTab, DraftTarget.current())
+                0 -> SignalChainTab(result, optimizerEcuFamily(), hasKfpbrk, ::openTab)
                 1 -> OverviewTab(result!!, isMed17)
                 2 -> BoostControlTab(result!!, kfldrlPair, kfldimxPair)
                 3 -> if (hasKfpbrk) VeModelTab(result!!, kfpbrkPair, kfpbrknwPair) else CalibrationTab(result!!, kfpbrkPair, kfmirlPair)
@@ -740,7 +727,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
             }
         } else {
             // No logs yet, or none with WOT rows: the chain's shape and why it has no numbers.
-            SignalChainTab(result, EcuPlatformPreference.platform, hasKfpbrk, {}, DraftTarget.current())
+            SignalChainTab(result, optimizerEcuFamily(), hasKfpbrk, {})
         }
     }
 }

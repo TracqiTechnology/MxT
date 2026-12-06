@@ -35,6 +35,7 @@ import data.preferences.krkte.KrktePreferences
 import data.preferences.rkw.RkwPreferences
 import data.preferences.logheaderdefinition.LogHeaderPreference
 import data.preferences.mlhfm.MlhfmPreferences
+import data.preferences.optimizer.OptimizerPreferences
 import data.preferences.platform.EcuPlatformPreference
 import data.preferences.wdkugdn.WdkugdnPreferences
 import data.preferences.xdf.XdfFilePreferences
@@ -392,6 +393,38 @@ fun main() {
 
     println("All Tools screenshots generated.\n")
 
+    // The Optimizer shows the user's stored parameters; the captures use the defaults, and the user's come back at the end.
+    val storedOptimizer = listOf(
+        OptimizerPreferences.mapToleranceMbar, OptimizerPreferences.ldrxnTarget,
+        OptimizerPreferences.kfldimxOverheadPercent, OptimizerPreferences.minThrottleAngle, OptimizerPreferences.kfurl
+    )
+    OptimizerPreferences.mapToleranceMbar = 30.0
+    OptimizerPreferences.ldrxnTarget = 191.0
+    OptimizerPreferences.kfldimxOverheadPercent = 8.0
+    OptimizerPreferences.minThrottleAngle = 80.0
+    OptimizerPreferences.kfurl = 0.106
+
+    // Optimizer in ME7 mode: the 551M WOT logs of the W9 workflow, copied to a directory of their own
+    val me7OptimizerLogs = java.nio.file.Files.createTempDirectory("mxt-optimizer-logs").toFile().also { dir ->
+        for (name in listOf("log_typical_20180722_131032.csv", "log_typical_20200922_105012.csv")) {
+            File("example/me7/logs/me7/$name").copyTo(File(dir, name))
+        }
+    }
+    for ((suffix, width) in listOf("" to 1480, "_narrow" to 1100)) {
+        captureScreenWithLogData(
+            filename = "optimizer_me7$suffix.png",
+            width = width,
+            height = 1800,
+            loadData = { Thread.sleep(100) }
+        ) {
+            val navState = NavigationState()
+            navState.optimizerLogDir = me7OptimizerLogs
+            navState.navigateToOptimizer()
+            MxTApp(navState)
+        }
+    }
+    me7OptimizerLogs.deleteRecursively()
+
     // --- MED17 Screenshots ---
     println("\n--- MED17 Screenshots ---")
     EcuPlatformPreference.platform = EcuPlatform.MED17
@@ -498,6 +531,18 @@ fun main() {
         MxTApp(navState)
     }
 
+    captureScreenWithLogData(
+        filename = "med17/optimizer_med17_narrow.png",
+        width = 1100,
+        height = 1800,
+        loadData = { Thread.sleep(100) }
+    ) {
+        val navState = NavigationState()
+        navState.optimizerLogDir = med17LogDir
+        navState.navigateToOptimizer()
+        MxTApp(navState)
+    }
+
     // Fuel Trim (MED17-only) — with fuel trim log data loaded
     val fuelTrimLogs = File("example/med17/logs").listFiles()
         ?.filter { it.isFile && it.name.endsWith(".csv", ignoreCase = true) }
@@ -537,8 +582,20 @@ fun main() {
 
     // Restore ME7 platform
     EcuPlatformPreference.platform = EcuPlatform.ME7
+    OptimizerPreferences.mapToleranceMbar = storedOptimizer[0]
+    OptimizerPreferences.ldrxnTarget = storedOptimizer[1]
+    OptimizerPreferences.kfldimxOverheadPercent = storedOptimizer[2]
+    OptimizerPreferences.minThrottleAngle = storedOptimizer[3]
+    OptimizerPreferences.kfurl = storedOptimizer[4]
 
     println("All screenshots generated in documentation/images/")
+}
+
+/** Where a capture goes: documentation/images, or MXT_SCREENSHOT_DIR when set (before/after shots for a PR). */
+private fun outputFile(filename: String): File {
+    val file = File(System.getenv("MXT_SCREENSHOT_DIR") ?: "documentation/images", filename)
+    file.parentFile.mkdirs()
+    return file
 }
 
 private fun autoSelectMap(preference: MapPreference, keyword: String) {
@@ -571,7 +628,7 @@ private fun captureScreen(
     val image = scene.render(320_000_000L)
     val data = image.encodeToData(EncodedImageFormat.PNG)
         ?: error("Failed to encode $filename to PNG")
-    File("documentation/images/$filename").writeBytes(data.bytes)
+    outputFile(filename).writeBytes(data.bytes)
     scene.close()
     println(" done")
 }
@@ -601,7 +658,7 @@ private fun captureScreenWithLogData(
     val image = scene.render(800_000_000L)
     val data = image.encodeToData(EncodedImageFormat.PNG)
         ?: error("Failed to encode $filename to PNG")
-    File("documentation/images/$filename").writeBytes(data.bytes)
+    outputFile(filename).writeBytes(data.bytes)
     scene.close()
     println(" done")
 }
@@ -638,7 +695,7 @@ private fun captureScreenWithTwoPhaseLogData(
     val image = scene.render(720_000_000L)
     val data = image.encodeToData(EncodedImageFormat.PNG)
         ?: error("Failed to encode $filename to PNG")
-    File("documentation/images/$filename").writeBytes(data.bytes)
+    outputFile(filename).writeBytes(data.bytes)
     scene.close()
     println(" done")
 }
