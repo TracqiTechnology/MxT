@@ -136,8 +136,8 @@ fun NewCarScreen(navState: NavigationState) {
                             Text(fileSizeText(picked.length()), style = ProjectType.small(), color = c.text2, modifier = Modifier.testTag("new-car-file-size"))
                         }
                     }
-                    if (bin == null) PrimaryPillButton("Choose BIN", onClick = ::pickBin, modifier = Modifier.testTag("new-car-choose-bin"))
-                    else OutlinePillButton("Replace", onClick = ::pickBin, modifier = Modifier.testTag("new-car-replace-bin"))
+                    if (bin == null) TqPrimaryButton("Choose BIN", onClick = ::pickBin, modifier = Modifier.testTag("new-car-choose-bin"))
+                    else TqOutlineButton("Replace", onClick = ::pickBin, modifier = Modifier.testTag("new-car-replace-bin"))
                 }
             }
 
@@ -236,13 +236,13 @@ fun NewCarScreen(navState: NavigationState) {
             error?.let { Text(it, style = ProjectType.body(), color = c.bad, modifier = Modifier.testTag("new-car-error")) }
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinePillButton("Cancel", onClick = { navState.navigateToCustomerHome() }, modifier = Modifier.testTag("new-car-cancel"))
-                PrimaryPillButton(
+                TqOutlineButton("Cancel", onClick = { navState.navigateToCustomerHome() }, modifier = Modifier.testTag("new-car-cancel"))
+                TqPrimaryButton(
                     "Create car", enabled = canCreate, modifier = Modifier.testTag("new-car-create"),
                     onClick = {
-                        val picked = bin ?: return@PrimaryPillButton
-                        val chosenFamily = family ?: return@PrimaryPillButton
-                        val owner = customer ?: return@PrimaryPillButton
+                        val picked = bin ?: return@TqPrimaryButton
+                        val chosenFamily = family ?: return@TqPrimaryButton
+                        val owner = customer ?: return@TqPrimaryButton
                         try {
                             val car = store.createCar(
                                 customerId = owner.id, name = carName, family = chosenFamily, stockBin = picked,

@@ -111,7 +111,7 @@ fun ChooseCustomerScreen(navState: NavigationState) {
                 }
             }
 
-            OutlinePillButton("Add customer", onClick = { adding = true }, modifier = Modifier.testTag("add-customer"))
+            TqOutlineButton("Add customer", onClick = { adding = true }, modifier = Modifier.testTag("add-customer"))
 
             migrationError?.let { Text(it, style = ProjectType.small(), color = c.bad, modifier = Modifier.testTag("migration-error")) }
             unreadable.forEach {

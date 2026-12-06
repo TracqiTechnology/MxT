@@ -39,6 +39,11 @@ import ui.components.StabilityBadge
  * Everything here maps to the app's current [MaterialTheme] palette and type scale. When the
  * design tokens, fonts and shared components arrive (the Theme member), only this file changes:
  * no colour, type style, shape or chip is defined anywhere else in `ui.screens.projects` or the rail.
+ *
+ * The slots carry the Theme member's names so the switch is mechanical: [Plate], [Kicker],
+ * [TqPrimaryButton], [TqOutlineButton], [StatusDot]; [FamilyChip] and [TierChip] become `TqChip` /
+ * `StabilityBadge`, the rail rows `NavRailItem` / `NavRailSubItem`, the search and name fields
+ * `TqSearchField` / `TqPillField`. Nothing of Theme's is copied here.
  */
 @Immutable
 class ProjectColors(
@@ -161,7 +166,7 @@ fun StatusDot(color: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun PrimaryPillButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+fun TqPrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val c = projectColors()
     Button(
         onClick = onClick,
@@ -174,7 +179,7 @@ fun PrimaryPillButton(text: String, onClick: () -> Unit, modifier: Modifier = Mo
 }
 
 @Composable
-fun OutlinePillButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+fun TqOutlineButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val c = projectColors()
     OutlinedButton(
         onClick = onClick,

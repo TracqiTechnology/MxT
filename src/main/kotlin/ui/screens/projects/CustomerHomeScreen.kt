@@ -74,7 +74,7 @@ fun CustomerHomeScreen(navState: NavigationState) {
                     val sub = customer?.email?.let { "$count · $it" } ?: count
                     Text(sub, style = ProjectType.body(), color = c.text2, modifier = Modifier.testTag("customer-home-sub"))
                 }
-                PrimaryPillButton("New car", onClick = { navState.navigateToNewCar() }, modifier = Modifier.testTag("customer-home-new-car"))
+                TqPrimaryButton("New car", onClick = { navState.navigateToNewCar() }, modifier = Modifier.testTag("customer-home-new-car"))
             }
 
             if (cars.isEmpty()) {

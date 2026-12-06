@@ -88,7 +88,7 @@ fun RevisionsScreen(navState: NavigationState) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Revisions", style = ProjectType.title(), color = c.text, modifier = Modifier.weight(1f))
-                        OutlinePillButton("Import BIN", onClick = {
+                        TqOutlineButton("Import BIN", onClick = {
                             chooser.open("Import BIN", { it.endsWith(".bin", ignoreCase = true) })?.let { importing = it }
                         }, modifier = Modifier.testTag("revisions-import"))
                     }
@@ -156,7 +156,7 @@ private fun RevisionRow(revision: Revision, onMark: () -> Unit) {
         if (revision.onTheCar) {
             Text("On the car", style = ProjectType.small(), color = c.onTheCar, modifier = Modifier.testTag("revision-on-car-${revision.number}"))
         } else {
-            OutlinePillButton("Mark on the car", onClick = onMark, modifier = Modifier.testTag("revision-mark-${revision.number}"))
+            TqOutlineButton("Mark on the car", onClick = onMark, modifier = Modifier.testTag("revision-mark-${revision.number}"))
         }
     }
 }
