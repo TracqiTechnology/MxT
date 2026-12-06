@@ -131,7 +131,7 @@ fun main() {
     // --- Customer, car and revision screens ---
     captureScreen("project-choose-customer.png") { MxTApp(NavigationState().also { it.navigateToChooseCustomer() }) }
     captureScreen("project-customer-home.png") { MxTApp(NavigationState().also { it.navigateToCustomerHome() }) }
-    captureScreen("project-revisions.png") { MxTApp(NavigationState().also { it.navigateToCar(CarSection.REVISIONS) }) }
+    captureScreen("project-revisions.png") { MxTApp(NavigationState().also { it.navigateToCar(CarSection.Revisions) }) }
     captureScreen("project-new-car.png") { MxTApp(NavigationState().also { it.navigateToNewCar() }) }
     captureNewCarDetected("project-new-car-detected.png")
 
@@ -153,7 +153,7 @@ fun main() {
     // Configuration
     captureScreen("configuration.png") {
         val navState = NavigationState()
-        navState.navigateToCar(CarSection.SETUP)
+        navState.navigateToCar(CarSection.Setup)
         MxTApp(navState)
     }
 
@@ -457,7 +457,7 @@ fun main() {
     // MED17 Configuration
     captureScreen("med17/configuration_med17.png") {
         val navState = NavigationState()
-        navState.navigateToCar(CarSection.SETUP)
+        navState.navigateToCar(CarSection.Setup)
         MxTApp(navState)
     }
 

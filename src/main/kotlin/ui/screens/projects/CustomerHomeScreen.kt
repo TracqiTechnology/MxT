@@ -88,7 +88,7 @@ fun CustomerHomeScreen(navState: NavigationState) {
                 }
                 CarGrid(cars.filter { it.family == family }) { car ->
                     CurrentProject.openCar(car.id)
-                    navState.navigateToCar(CarSection.REVISIONS)
+                    navState.navigateToCar(CarSection.Revisions)
                 }
             }
         }

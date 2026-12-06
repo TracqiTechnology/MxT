@@ -11,13 +11,9 @@ import data.parser.kp.KpHintParser
 import data.preferences.bin.BinFilePreferences
 import data.preferences.xdf.XdfFilePreferences
 import data.project.CurrentProject
-import ui.screens.configuration.ConfigurationScreen
-import ui.screens.logger.LoggerScreen
-import ui.screens.optimizer.OptimizerScreen
 import ui.screens.projects.ChooseCustomerScreen
 import ui.screens.projects.CustomerHomeScreen
 import ui.screens.projects.NewCarScreen
-import ui.screens.projects.RevisionsScreen
 
 @Composable
 fun MxTApp(navState: NavigationState = remember { NavigationState() }) {
@@ -42,7 +38,8 @@ fun MxTApp(navState: NavigationState = remember { NavigationState() }) {
     // Calibration requires a BIN + at least one definition source (XDF, A2L or WinOLS KP)
     val isConfigured = binLoaded && (xdfLoaded || a2lLoaded || kpLoaded)
 
-    val screen = navState.screenFor(hasCustomer = customer != null, hasCar = car != null)
+    navState.syncOpen(hasCustomer = customer != null, hasCar = car != null)
+    val screen = navState.screen
 
     Surface(modifier = Modifier.fillMaxSize()) {
         Row(modifier = Modifier.fillMaxSize()) {
@@ -56,25 +53,7 @@ fun MxTApp(navState: NavigationState = remember { NavigationState() }) {
                     AppScreen.ChooseCustomer -> ChooseCustomerScreen(navState)
                     AppScreen.CustomerHome -> CustomerHomeScreen(navState)
                     AppScreen.NewCar -> NewCarScreen(navState)
-                    is AppScreen.Car -> when (screen.section) {
-                        CarSection.REVISIONS -> RevisionsScreen(navState)
-                        CarSection.LOGGER -> LoggerScreen(ecuPlatform = navState.ecuPlatform)
-                        CarSection.SETUP -> ConfigurationScreen(
-                            navState = navState,
-                            trailingContent = {
-                                WorkflowGuidanceCards(
-                                    onStartCalibration = { navState.navigateToCalibration() },
-                                    onStartOptimizer = { navState.navigateToOptimizer() }
-                                )
-                            }
-                        )
-                        CarSection.CALIBRATION ->
-                            if (isConfigured) CalibrationContent(navState = navState) else ConfigurationRequiredPlaceholder()
-                        CarSection.TOOLS -> ToolsContent(navState = navState)
-                        CarSection.OPTIMIZER ->
-                            if (isConfigured) OptimizerScreen(preloadedLogDir = navState.optimizerLogDir)
-                            else ConfigurationRequiredPlaceholder()
-                    }
+                    is AppScreen.Car -> car?.let { CarSectionContent(screen.section, it, navState) }
                 }
             }
         }
@@ -82,7 +61,7 @@ fun MxTApp(navState: NavigationState = remember { NavigationState() }) {
 }
 
 @Composable
-private fun ConfigurationRequiredPlaceholder() {
+internal fun ConfigurationRequiredPlaceholder() {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier.fillMaxSize()

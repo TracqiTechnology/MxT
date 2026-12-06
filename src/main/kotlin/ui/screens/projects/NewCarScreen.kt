@@ -252,7 +252,7 @@ fun NewCarScreen(navState: NavigationState) {
                                 workingBin = picked,
                             )
                             CurrentProject.openCar(car.id)
-                            navState.navigateToCar(CarSection.REVISIONS)
+                            navState.navigateToCar(CarSection.Revisions)
                         } catch (e: Exception) {
                             error = "Could not create the car: ${e.message}"
                         }

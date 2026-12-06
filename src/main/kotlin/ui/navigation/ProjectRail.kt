@@ -101,21 +101,21 @@ fun ProjectRail(
             for (car in cars.filter { it.family == family }) {
                 RailCar(car, open = openCar?.id == car.id) {
                     CurrentProject.openCar(car.id)
-                    navState.navigateToCar(CarSection.REVISIONS)
+                    navState.navigateToCar(CarSection.Revisions)
                 }
                 if (openCar?.id == car.id) {
-                    for (section in CarSection.entries) {
-                        val enabled = when (section) {
-                            CarSection.CALIBRATION, CarSection.OPTIMIZER -> isConfigured
+                    for (item in CarRailItem.entries) {
+                        val enabled = when (item) {
+                            CarRailItem.CALIBRATION, CarRailItem.OPTIMIZER -> isConfigured
                             else -> true
                         }
                         RailItem(
-                            section.label,
-                            selected = screen == AppScreen.Car(section),
-                            tag = "rail-sub-${section.label}",
+                            item.label,
+                            selected = (screen as? AppScreen.Car)?.section?.railItem == item,
+                            tag = "rail-sub-${item.label}",
                             enabled = enabled,
                             indent = 22,
-                        ) { navState.navigateToCar(section) }
+                        ) { navState.openCarSection(item.section()) }
                     }
                 }
             }
@@ -166,4 +166,14 @@ private fun RailItem(
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+/** The section a rail item opens. */
+private fun CarRailItem.section(): CarSection = when (this) {
+    CarRailItem.REVISIONS -> CarSection.Revisions
+    CarRailItem.LOGGER -> CarSection.Logger
+    CarRailItem.CALIBRATION -> CarSection.Calibration
+    CarRailItem.OPTIMIZER -> CarSection.Optimizer
+    CarRailItem.TOOLS -> CarSection.Tools
+    CarRailItem.SETUP -> CarSection.Setup
 }
