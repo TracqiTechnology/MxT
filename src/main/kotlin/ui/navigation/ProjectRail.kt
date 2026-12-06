@@ -1,5 +1,7 @@
 package ui.navigation
 
+import ui.components.tq.*
+import ui.theme.TqTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,9 +35,6 @@ import data.model.EcuPlatform
 import data.project.Car
 import data.project.CurrentProject
 import ui.screens.projects.Avatar
-import ui.screens.projects.Kicker
-import ui.screens.projects.NavRailItem
-import ui.screens.projects.NavRailSubItem
 import ui.screens.projects.ProjectType
 import ui.screens.projects.TierChip
 import ui.screens.projects.projectColors
@@ -62,7 +61,7 @@ fun ProjectRail(
     val cars = allCars.filter { it.customerId == customer?.id }
 
     Column(
-        modifier = modifier.fillMaxHeight().width(248.dp).background(c.page)
+        modifier = modifier.fillMaxHeight().width(TqNavDefaults.Width).background(TqTheme.colors.nav.copy(alpha = 0.92f))
             .verticalScroll(rememberScrollState()).padding(12.dp).testTag("project-rail"),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {

@@ -1,5 +1,7 @@
 package ui.screens.projects
 
+import androidx.compose.foundation.layout.PaddingValues
+import ui.components.tq.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,7 +18,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -90,7 +91,7 @@ fun ChooseCustomerScreen(navState: NavigationState) {
                 modifier = Modifier.fillMaxWidth().testTag("customer-search"),
             )
 
-            Plate(Modifier.fillMaxWidth().testTag("customer-list"), contentPadding = 0.dp) {
+            Plate(Modifier.fillMaxWidth().testTag("customer-list"), contentPadding = PaddingValues(0.dp)) {
                 Column {
                     if (shown.isEmpty()) {
                         Text(
@@ -100,7 +101,7 @@ fun ChooseCustomerScreen(navState: NavigationState) {
                         )
                     }
                     shown.forEachIndexed { index, customer ->
-                        if (index > 0) HorizontalDivider(color = c.border)
+                        if (index > 0) TqTableRowDivider()
                         CustomerRow(customer, cars.filter { it.customerId == customer.id }) {
                             CurrentProject.openCustomer(customer.id)
                             navState.navigateToCustomerHome()
@@ -152,7 +153,7 @@ private fun CustomerRow(customer: Customer, cars: List<Car>, onClick: () -> Unit
             )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag("customer-chips-${customer.id}")) {
-            for (family in familyOrder.filter { f -> cars.any { it.family == f } }) TqChip(family.shortName)
+            for (family in familyOrder.filter { f -> cars.any { it.family == f } }) TqChip(family.shortName, ChipKind.Neutral, small = true)
         }
     }
 }

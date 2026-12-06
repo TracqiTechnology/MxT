@@ -1,15 +1,20 @@
 package ui.navigation
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRowDefaults
+import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import ui.components.StabilityBadge
+import ui.theme.TqTheme
 import ui.screens.closedloop.ClosedLoopScreen
 import ui.screens.dualinjection.DualInjectionScreen
 import ui.screens.fueling.FuelingScreen
@@ -35,19 +40,28 @@ fun CalibrationContent(navState: NavigationState) {
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        val selectedIndex = visibleTabs.indexOf(selectedTab).coerceAtLeast(0)
         SecondaryScrollableTabRow(
-            selectedTabIndex = visibleTabs.indexOf(selectedTab).coerceAtLeast(0)
+            selectedTabIndex = selectedIndex,
+            containerColor = Color.Transparent,
+            contentColor = TqTheme.colors.text,
+            indicator = {
+                TabRowDefaults.SecondaryIndicator(Modifier.tabIndicatorOffset(selectedIndex), color = TqTheme.colors.violet)
+            },
+            divider = { HorizontalDivider(color = TqTheme.colors.line) }
         ) {
             visibleTabs.forEach { tab ->
                 Tab(
                     selected = selectedTab == tab,
                     onClick = { navState.selectCalibrationTab(tab) },
+                    selectedContentColor = TqTheme.colors.text,
+                    unselectedContentColor = TqTheme.colors.text2,
                     text = {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(tab.labelFor(platform))
+                            Text(tab.labelFor(platform), style = TqTheme.typography.labelMedium)
                             StabilityBadge(tab.stability)
                         }
                     }

@@ -11,6 +11,8 @@ import data.parser.kp.KpHintParser
 import data.preferences.bin.BinFilePreferences
 import data.preferences.xdf.XdfFilePreferences
 import data.project.CurrentProject
+import ui.components.tq.ScreenGround
+import ui.theme.TqTheme
 import ui.screens.projects.ChooseCustomerScreen
 import ui.screens.projects.CustomerHomeScreen
 import ui.screens.projects.NewCarScreen
@@ -41,11 +43,11 @@ fun MxTApp(navState: NavigationState = remember { NavigationState() }) {
     navState.syncOpen(hasCustomer = customer != null, hasCar = car != null)
     val screen = navState.screen
 
-    Surface(modifier = Modifier.fillMaxSize()) {
+    ScreenGround(modifier = Modifier.fillMaxSize()) {
         Row(modifier = Modifier.fillMaxSize()) {
             if (screen.hasRail) {
                 ProjectRail(navState = navState, screen = screen, isConfigured = isConfigured)
-                VerticalDivider()
+                VerticalDivider(color = TqTheme.colors.line)
             }
 
             Box(modifier = Modifier.fillMaxSize().weight(1f)) {

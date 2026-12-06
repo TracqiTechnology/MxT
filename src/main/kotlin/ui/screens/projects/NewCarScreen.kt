@@ -1,5 +1,7 @@
 package ui.screens.projects
 
+import androidx.compose.foundation.layout.PaddingValues
+import ui.components.tq.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,7 +16,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -116,8 +117,8 @@ fun NewCarScreen(navState: NavigationState) {
             )
 
             // Drop zone
-            Surface(
-                shape = ProjectPlateShape, color = c.plate, border = BorderStroke(1.dp, c.primary),
+            Plate(
+                variant = PlateVariant.Amber, contentPadding = PaddingValues(0.dp),
                 modifier = Modifier.fillMaxWidth().testTag("new-car-dropzone"),
             ) {
                 Row(
@@ -146,12 +147,12 @@ fun NewCarScreen(navState: NavigationState) {
             }
 
             if (det != null) {
-                Plate(Modifier.fillMaxWidth().testTag("new-car-detection"), contentPadding = 0.dp) {
+                Plate(Modifier.fillMaxWidth().testTag("new-car-detection"), contentPadding = PaddingValues(0.dp)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             val f = family
                             if (f != null) {
-                                Box(Modifier.testTag("new-car-family-chip")) { TqChip(f.shortName) }
+                                Box(Modifier.testTag("new-car-family-chip")) { TqChip(f.shortName, ChipKind.Neutral) }
                                 TierChip(f, Modifier.testTag("new-car-tier-chip"))
                             } else {
                                 Text("ECU family not detected", style = ProjectType.body(), color = c.text, modifier = Modifier.testTag("new-car-no-family"))

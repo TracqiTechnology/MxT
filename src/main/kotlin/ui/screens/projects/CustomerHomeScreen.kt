@@ -1,5 +1,7 @@
 package ui.screens.projects
 
+import androidx.compose.foundation.layout.PaddingValues
+import ui.components.tq.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -114,11 +115,10 @@ private fun CarGrid(cars: List<Car>, onOpen: (Car) -> Unit) {
 @Composable
 private fun CarCard(car: Car, modifier: Modifier, onClick: () -> Unit) {
     val c = projectColors()
-    Surface(
-        modifier = modifier.clickable(onClick = onClick).testTag("car-card-${car.id}"),
-        shape = ProjectPlateShape,
-        color = c.plate,
-        border = BorderStroke(1.dp, c.border),
+    Plate(
+        modifier = modifier.testTag("car-card-${car.id}"),
+        onClick = onClick,
+        contentPadding = PaddingValues(0.dp),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(

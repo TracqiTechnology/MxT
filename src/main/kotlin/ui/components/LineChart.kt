@@ -23,8 +23,11 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ui.theme.GridColor
 import java.text.DecimalFormat
+import androidx.compose.foundation.background
+import ui.theme.TqColors
+import ui.theme.TqTheme
+import ui.theme.TqFonts
 
 data class ChartSeries(
     val name: String,
@@ -108,9 +111,10 @@ fun LineChart(
             }
         }
 
+        val tq = TqTheme.colors
         Box(modifier = Modifier.fillMaxSize()) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawChartArea(bounds, series, leftMarginPx, topMarginPx, rightMarginPx, bottomMarginPx, textMeasurer)
+            Canvas(modifier = Modifier.fillMaxSize().background(tq.plate2)) {
+                drawChartArea(bounds, series, leftMarginPx, topMarginPx, rightMarginPx, bottomMarginPx, textMeasurer, tq)
             }
 
             // Y-axis label
@@ -145,14 +149,15 @@ private fun DrawScope.drawChartArea(
     topMargin: Float,
     rightMargin: Float,
     bottomMargin: Float,
-    textMeasurer: TextMeasurer
+    textMeasurer: TextMeasurer,
+    tq: TqColors,
 ) {
     val chartW = size.width - leftMargin - rightMargin
     val chartH = size.height - topMargin - bottomMargin
     val xRange = bounds.xMax - bounds.xMin
     val yRange = bounds.yMax - bounds.yMin
     val formatter = DecimalFormat("#.##")
-    val tickLabelStyle = TextStyle(color = Color(0xFFF8F8F2), fontSize = 10.sp)
+    val tickLabelStyle = TextStyle(color = tq.chartAxis, fontFamily = TqFonts.Mono, fontSize = 10.sp)
 
     fun mapX(x: Double) = (leftMargin + (x - bounds.xMin) / xRange * chartW).toFloat()
     fun mapY(y: Double) = (topMargin + chartH - (y - bounds.yMin) / yRange * chartH).toFloat()
@@ -163,23 +168,23 @@ private fun DrawScope.drawChartArea(
 
     for (tick in xTicks) {
         val x = mapX(tick)
-        drawLine(GridColor, Offset(x, topMargin), Offset(x, topMargin + chartH), strokeWidth = 0.5f)
-        drawLine(GridColor, Offset(x, topMargin + chartH), Offset(x, topMargin + chartH + 5f), strokeWidth = 1f)
+        drawLine(tq.chartGrid, Offset(x, topMargin), Offset(x, topMargin + chartH), strokeWidth = 0.5f)
+        drawLine(tq.chartGrid, Offset(x, topMargin + chartH), Offset(x, topMargin + chartH + 5f), strokeWidth = 1f)
         val tickText = textMeasurer.measure(formatter.format(tick), tickLabelStyle)
         drawText(tickText, topLeft = Offset(x - tickText.size.width / 2f, topMargin + chartH + 2f))
     }
 
     for (tick in yTicks) {
         val y = mapY(tick)
-        drawLine(GridColor, Offset(leftMargin, y), Offset(leftMargin + chartW, y), strokeWidth = 0.5f)
-        drawLine(GridColor, Offset(leftMargin - 5f, y), Offset(leftMargin, y), strokeWidth = 1f)
+        drawLine(tq.chartGrid, Offset(leftMargin, y), Offset(leftMargin + chartW, y), strokeWidth = 0.5f)
+        drawLine(tq.chartGrid, Offset(leftMargin - 5f, y), Offset(leftMargin, y), strokeWidth = 1f)
         val tickText = textMeasurer.measure(formatter.format(tick), tickLabelStyle)
         drawText(tickText, topLeft = Offset(leftMargin - tickText.size.width - 4f, y - tickText.size.height / 2f))
     }
 
     // Border
     drawRect(
-        GridColor,
+        tq.chartGrid,
         topLeft = Offset(leftMargin, topMargin),
         size = androidx.compose.ui.geometry.Size(chartW, chartH),
         style = Stroke(1f)

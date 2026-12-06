@@ -1,143 +1,162 @@
 package ui.theme
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.platform.Font
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ui.components.tq.ChamferShape
 
-// Material 3 dark theme colors
-val Primary = Color(0xFFFFEBCE)
-val OnPrimary = Color(0xFF412D00)
-val PrimaryContainer = Color(0xFFF9B925)
-val OnPrimaryContainer = Color(0xFF463100)
-val Secondary = Color(0xFFE5C282)
-val OnSecondary = Color(0xFF412D00)
-val SecondaryContainer = Color(0xFF503905)
-val OnSecondaryContainer = Color(0xFFF0CC8B)
-val Tertiary = Color(0xFFE2F971)
-val OnTertiary = Color(0xFF2C3400)
-val TertiaryContainer = Color(0xFFB8CE4C)
-val OnTertiaryContainer = Color(0xFF2F3800)
-val Background = Color(0xFF18130A)
-val OnBackground = Color(0xFFEDE1D1)
-val Surface = Color(0xFF18130A)
-val OnSurface = Color(0xFFEDE1D1)
-val SurfaceVariant = Color(0xFF504533)
-val OnSurfaceVariant = Color(0xFFD4C4AD)
-val SurfaceDim = Color(0xFF18130A)
-val SurfaceBright = Color(0xFF3F382E)
-val SurfaceContainerLowest = Color(0xFF120D06)
-val SurfaceContainerLow = Color(0xFF201B12)
-val SurfaceContainer = Color(0xFF241F15)
-val SurfaceContainerHigh = Color(0xFF2F291F)
-val SurfaceContainerHighest = Color(0xFF3A3429)
-val Outline = Color(0xFF9D8F79)
-val OutlineVariant = Color(0xFF504533)
-val ErrorColor = Color(0xFFFFB4AB)
-val OnError = Color(0xFF690005)
-val ErrorContainer = Color(0xFF93000A)
-val OnErrorContainer = Color(0xFFFFDAD6)
-val InverseSurface = Color(0xFFEDE1D1)
-val InverseOnSurface = Color(0xFF363025)
-val InversePrimary = Color(0xFF7B5800)
-val Scrim = Color(0xFF000000)
+/**
+ * The active TracQi colour tokens. Defaults to the dark set, so a composable used without
+ * [MxTTheme] (most existing tests) still renders in the app's dark look.
+ */
+val LocalTqColors: ProvidableCompositionLocal<TqColors> = staticCompositionLocalOf { TqDarkColors }
 
-// Brand font families
-val DisplayFontFamily = FontFamily(
-    Font(resource = "fonts/Orbitron-Regular.ttf", weight = FontWeight.Normal),
-    Font(resource = "fonts/Orbitron-Bold.ttf", weight = FontWeight.Bold),
-)
+/** The active TracQi type styles (see [TqTypography]). */
+val LocalTqTypography: ProvidableCompositionLocal<TqTypography> = staticCompositionLocalOf { tqTypography() }
 
-val BodyFontFamily = FontFamily(
-    Font(resource = "fonts/JetBrainsMono-Regular.ttf", weight = FontWeight.Normal),
-    Font(resource = "fonts/JetBrainsMono-Bold.ttf", weight = FontWeight.Bold),
-)
+/** Accessor for the TracQi tokens: `TqTheme.colors.plate1`, `TqTheme.typography.labelLarge`. */
+object TqTheme {
+    val colors: TqColors
+        @Composable @ReadOnlyComposable get() = LocalTqColors.current
+    val typography: TqTypography
+        @Composable @ReadOnlyComposable get() = LocalTqTypography.current
+}
 
-// Chart colors
-val ChartRed = Color(0xFFD32F2F)
-val ChartGreen = Color(0xFF388E3C)
-val ChartMagenta = Color(0xFF7B1FA2)
-val ChartBlue = Color(0xFF1976D2)
-val ChartOrange = Color(0xFFF57C00)
-val ChartCyan = Color(0xFF00BCD4)
-val GridColor = Color(0x40EDE1D1)
-
-private val ME7ColorScheme = darkColorScheme(
-    primary = Primary,
-    onPrimary = OnPrimary,
-    primaryContainer = PrimaryContainer,
-    onPrimaryContainer = OnPrimaryContainer,
-    secondary = Secondary,
-    onSecondary = OnSecondary,
-    secondaryContainer = SecondaryContainer,
-    onSecondaryContainer = OnSecondaryContainer,
-    tertiary = Tertiary,
-    onTertiary = OnTertiary,
-    tertiaryContainer = TertiaryContainer,
-    onTertiaryContainer = OnTertiaryContainer,
-    error = ErrorColor,
-    onError = OnError,
-    errorContainer = ErrorContainer,
-    onErrorContainer = OnErrorContainer,
-    background = Background,
-    onBackground = OnBackground,
-    surface = Surface,
-    onSurface = OnSurface,
-    surfaceVariant = SurfaceVariant,
-    onSurfaceVariant = OnSurfaceVariant,
-    surfaceDim = SurfaceDim,
-    surfaceBright = SurfaceBright,
-    surfaceContainerLowest = SurfaceContainerLowest,
-    surfaceContainerLow = SurfaceContainerLow,
-    surfaceContainer = SurfaceContainer,
-    surfaceContainerHigh = SurfaceContainerHigh,
-    surfaceContainerHighest = SurfaceContainerHighest,
-    outline = Outline,
-    outlineVariant = OutlineVariant,
-    inverseSurface = InverseSurface,
-    inverseOnSurface = InverseOnSurface,
-    inversePrimary = InversePrimary,
-    scrim = Scrim,
-)
-
-private val ME7Typography = Typography(
-    titleLarge = TextStyle(
-        fontFamily = DisplayFontFamily,
-        fontSize = 20.sp,
-    ),
-    titleMedium = TextStyle(
-        fontFamily = DisplayFontFamily,
-        fontSize = 16.sp,
-    ),
-    headlineSmall = TextStyle(
-        fontFamily = DisplayFontFamily,
-        fontSize = 14.sp,
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = BodyFontFamily,
-        fontSize = 13.sp,
-    ),
-    bodySmall = TextStyle(
-        fontFamily = BodyFontFamily,
-        fontSize = 11.sp,
-    ),
-    labelMedium = TextStyle(
-        fontFamily = BodyFontFamily,
-        fontSize = 12.sp,
-    ),
-)
-
+/**
+ * MxT's theme: the TracQi design system (dark by default).
+ *
+ * The app always runs dark (`darkTheme = true`, every call site uses the default); light is
+ * reachable only through this parameter (screenshot harness, tests). The Material 3 roles are
+ * mapped from the tokens so existing Material call sites keep their meaning:
+ *
+ * | Material role | Token |
+ * | --- | --- |
+ * | primary | amber in dark (on-colour on-accent); in light the readable amber text colour warn #7A5000 (on-colour white): Material draws text actions, links, checks and switches in `primary`, and amber #E8A80E is only 2.1:1 on a light surface. [TqColors.amber] fills (the Tq buttons) are unaffected |
+ * | primaryContainer | amber (on-colour: on-accent): badges, the rail logo tint |
+ * | secondary / secondaryContainer | violet / violet 15 % |
+ * | tertiary | ok (lime in dark): success text and icons |
+ * | error | coral: failures; the BETA/ALPHA chips use warn/bad directly |
+ * | background, surface | bg |
+ * | surfaceContainerLowest/Low/Container | plate-2 / plate-1 / plate-1 |
+ * | onSurface / onSurfaceVariant | text / text-2 |
+ * | outline / outlineVariant | text-3 / line |
+ *
+ * `surfaceContainerHigh/Highest` and `surfaceBright` are not tokens; they step from the plate
+ * colour toward the text colour by 5 % / 9 % / 3 %. `surfaceTint` is violet so tonal elevation
+ * lifts a surface toward violet instead of tinting it amber.
+ */
 @Composable
-fun MxTTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = ME7ColorScheme,
-        typography = ME7Typography,
-        content = content
+fun MxTTheme(darkTheme: Boolean = true, content: @Composable () -> Unit) {
+    val tq = if (darkTheme) TqDarkColors else TqLightColors
+    val typography = remember { tqTypography() }
+    val scheme = remember(darkTheme) { tq.toMaterialColorScheme() }
+    val materialTypography = remember { typography.toMaterialTypography() }
+    CompositionLocalProvider(
+        LocalTqColors provides tq,
+        LocalTqTypography provides typography,
+    ) {
+        MaterialTheme(
+            colorScheme = scheme,
+            typography = materialTypography,
+            shapes = TqMaterialShapes,
+        ) {
+            // design-system.md: 44 dp minimum touch target (Material's default is 48). Existing
+            // screens stack many buttons between fixed cards; the 4 dp each is what keeps the
+            // KFZW table's data rows on screen at 1100 x 800.
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 44.dp, content = content)
+        }
+    }
+}
+
+/**
+ * Material `Shapes`: cards, dialogs and banners (`medium`/`large`/`extraLarge`) take the plate
+ * chamfer, chips and `small` surfaces a smaller one, fields and menus (`extraSmall`) a pill-like
+ * radius. Material's buttons use its own full-radius shape, so they stay pills.
+ */
+internal val TqMaterialShapes = Shapes(
+    extraSmall = RoundedCornerShape(24.dp),
+    small = ChamferShape(8.dp),
+    medium = ChamferShape(14.dp),
+    large = ChamferShape(14.dp),
+    extraLarge = ChamferShape(14.dp),
+)
+
+internal fun TqColors.toMaterialColorScheme(): ColorScheme {
+    val onFilled = if (isDark) onAccent else Color.White
+    val plateHigh = lerp(if (isDark) plate1 else plate2, text, if (isDark) 0.05f else 0.04f)
+    val plateHighest = lerp(if (isDark) plate1 else plate2, text, if (isDark) 0.09f else 0.07f)
+    val bright = lerp(plate1, text, 0.03f)
+    val base = if (isDark) darkColorScheme() else lightColorScheme()
+    return base.copy(
+        primary = if (isDark) amber else warn,
+        onPrimary = if (isDark) onAccent else Color.White,
+        primaryContainer = amber,
+        onPrimaryContainer = onAccent,
+        secondary = violet,
+        onSecondary = onAccent,
+        secondaryContainer = violetFill,
+        onSecondaryContainer = text,
+        tertiary = ok,
+        onTertiary = onFilled,
+        tertiaryContainer = okFill,
+        onTertiaryContainer = ok,
+        error = coral,
+        onError = onFilled,
+        errorContainer = badFill,
+        onErrorContainer = bad,
+        background = bg,
+        onBackground = text,
+        surface = bg,
+        onSurface = text,
+        surfaceVariant = plate2,
+        onSurfaceVariant = text2,
+        surfaceDim = bg,
+        surfaceBright = bright,
+        surfaceContainerLowest = plate2,
+        surfaceContainerLow = plate1,
+        surfaceContainer = plate1,
+        surfaceContainerHigh = plateHigh,
+        surfaceContainerHighest = plateHighest,
+        surfaceTint = violet,
+        outline = text3,
+        outlineVariant = line,
+        inverseSurface = text,
+        inverseOnSurface = bg,
+        inversePrimary = amber,
+        scrim = Color.Black,
     )
 }
+
+internal fun TqTypography.toMaterialTypography(): Typography = Typography(
+    displayLarge = displaySmall.copy(fontSize = 48.sp, lineHeight = 52.sp),
+    displayMedium = displaySmall.copy(fontSize = 40.sp, lineHeight = 44.sp),
+    displaySmall = displaySmall,
+    headlineLarge = headlineLarge,
+    headlineMedium = headlineLarge.copy(fontSize = 24.sp, lineHeight = 27.sp),
+    headlineSmall = headlineLarge.copy(fontSize = 20.sp, lineHeight = 24.sp),
+    titleLarge = titleLarge,
+    titleMedium = titleMedium,
+    titleSmall = bodyMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+    bodyLarge = bodyLarge,
+    bodyMedium = bodyMedium,
+    bodySmall = bodySmall,
+    labelLarge = labelLarge,
+    labelMedium = labelMedium,
+    labelSmall = labelSmall,
+)

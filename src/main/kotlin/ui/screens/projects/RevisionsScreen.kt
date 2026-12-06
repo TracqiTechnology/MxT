@@ -1,5 +1,7 @@
 package ui.screens.projects
 
+import androidx.compose.foundation.layout.PaddingValues
+import ui.components.tq.*
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,7 +15,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -84,7 +85,7 @@ fun RevisionsScreen(navState: NavigationState) {
                 )
             }
 
-            Plate(Modifier.fillMaxWidth(), contentPadding = 0.dp) {
+            Plate(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Revisions", style = ProjectType.title(), color = c.text, modifier = Modifier.weight(1f))

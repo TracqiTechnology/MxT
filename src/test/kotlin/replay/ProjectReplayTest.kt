@@ -2,6 +2,9 @@ package replay
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsEnabled
@@ -27,7 +30,6 @@ import data.profile.ProfileManager
 import data.project.Car
 import data.project.CurrentProject
 import data.project.ProjectStore
-import replay.AxisRescalerKfzwSession.tagText
 import ui.components.FileChooser
 import ui.components.LocalFileChooser
 import ui.navigation.MxTApp
@@ -120,7 +122,22 @@ abstract class ProjectReplayTest : ReplayTestBase() {
         waitUntil(timeoutMillis = timeoutMs) { exists(tag) }
     }
 
-    protected fun SkikoComposeUiTest.text(tag: String): String = tagText(tag)
+    /**
+     * The words the node shows, once. The shared uppercase labels (chips, kickers, buttons) carry their
+     * source text on a node whose only child draws the same word in capitals; that child is not a second word.
+     */
+    protected fun SkikoComposeUiTest.text(tag: String): String {
+        fun own(n: SemanticsNode): String =
+            n.config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }.orEmpty() +
+                n.config.getOrNull(SemanticsProperties.EditableText)?.text.orEmpty()
+        fun collect(n: SemanticsNode): String {
+            val mine = own(n)
+            val kids = n.children
+            if (mine.isNotBlank() && kids.isNotEmpty() && kids.all { it.children.isEmpty() && own(it).equals(mine, ignoreCase = true) }) return mine
+            return (listOf(mine) + kids.map { collect(it) }).filter { it.isNotBlank() }.joinToString(" ")
+        }
+        return collect(onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode())
+    }
 
     protected fun SkikoComposeUiTest.assertText(tag: String, expected: String) =
         assertEquals(expected, text(tag), "the text of $tag")

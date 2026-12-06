@@ -16,6 +16,7 @@ import data.parser.bin.BinParser
 import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
+import ui.theme.TqTheme
 
 /**
  * Resolves the prompt's affected tables to their currently parsed
@@ -193,7 +194,7 @@ internal fun SharedAxisConfirmationText(
                     "Confirming does not resample the listed maps:"
                 },
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
+            color = TqTheme.colors.bad,
             modifier = Modifier.testTag("shared-axis-warning")
         )
         Spacer(Modifier.height(4.dp))
