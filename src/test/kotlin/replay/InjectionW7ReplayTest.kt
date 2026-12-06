@@ -70,6 +70,11 @@ class InjectionW7ReplayTest {
         const val FLOW = "Flow Rate (cc/min)"
         val PFI = InjectionW7.KRKTE_PFI
         val GDI = InjectionW7.KRKTE_GDI
+
+        /** Requested absolute pressure (hPa) at load 50 / 100 / 150, from the FR arithmetic in the PLSOL test's KDoc. */
+        val PROFILE_HPA = listOf(534.906, 1002.000, 1469.093)
+        val MEANS_HPA = listOf(530.621, 994.138, 1457.656)
+        val TYPED_HPA = listOf(506.615, 946.957, 1387.298)
     }
 
     // ── KFZWOP ────────────────────────────────────────────────────────────
@@ -368,8 +373,19 @@ class InjectionW7ReplayTest {
 
     /**
      * The file picker, the log auto-fill, the logged overlay and the saved inputs, whether the logs or the tuner
-     * set them. PLSOL writes nothing. Its requested-pressure curve is deliberately not asserted: it disagrees with
-     * the ME7 FR (see the PR).
+     * set them. PLSOL writes nothing. The requested-pressure curve is asserted against the ME7 Funktionsrahmen
+     * (me7-internal me7/me7-raw.txt l.54322, l.130334-130337, l.130343; no external EGR on any supported platform,
+     * so psagr = rfagr = 0), applied to the MED17 field as the fupsrl_w the logs hold (no ftbr, MED17 FR BGLWM
+     * l.48508-48510):
+     *
+     *     plsol = (rlsol / fupsrl + pirg) / fpbrkds / vpsspls,   pirg = 70 * pu / 1013, fpbrkds = vpsspls = 1.016
+     *
+     * Hand arithmetic for the three loads (hPa absolute), re-derived for the PLSOL FR fix:
+     *  - profile 1013 / 20 / 0.1037: pirg 70.000; load 50  -> (50/0.1037 + 70)/1.032256 = (482.160 + 70)/1.032256 = 534.906;
+     *    load 100 -> (964.320 + 70)/1.032256 = 1002.000; load 150 -> (1446.480 + 70)/1.032256 = 1469.093.
+     *  - log means 1002.4 / 30.2 / 0.1045: pirg 70 * 1002.4 / 1013 = 69.269; load 100 -> (956.938 + 69.269)/1.032256 = 994.138.
+     *    Had the ME7 ftbr (30.2 degC, 96 degC coolant: 0.8643) been applied to the logged value, load 100 would read 1141.9.
+     *  - typed 990 / 35 / 0.11: pirg 68.401; load 100 -> (909.091 + 68.401)/1.032256 = 946.957.
      */
     @Test
     fun `404E PLSOL session - load DS1 logs, auto-fill, overlay the WOT points and keep typed inputs`() = eachPair { pair, s ->
@@ -397,6 +413,12 @@ class InjectionW7ReplayTest {
             assertEquals(requested, chartSeries().map { it.name }, "series before any log")
             onNodeWithTag("plsol-load-logs").assertTextEquals("Load DS1 Logs")
             val profileCurves = requestedCurves()
+            assertRequested("the profile inputs, PSI", PROFILE_HPA, 1013.0, psi = true)
+            onNode(isToggleable()).performClick()
+            waitForIdle()
+            assertRequested("the profile inputs, mbar", PROFILE_HPA, 1013.0, psi = false)
+            onNode(isToggleable()).performClick()
+            waitForIdle()
 
             // The logs are loaded on a desktop that writes decimals with a comma: the fields still take the means.
             withDefaultLocale(Locale.GERMANY) {
@@ -414,11 +436,13 @@ class InjectionW7ReplayTest {
             waitForIdle()
             assertShown("PLSOL", "mbar")
             assertLogged("mbar", rows.map { it.load to it.manifoldHpa }, 1e-9)
+            assertRequested("the log means, mbar", MEANS_HPA, 1002.4, psi = false)
 
             // ── What the logs filled in is still there after leaving the screen ──
             onNode(isToggleable()).performClick()
             waitForIdle()
             filledCurves = requestedCurves()
+            assertRequested("the log means, PSI", MEANS_HPA, 1002.4, psi = true)
             assertTrue(filledCurves != profileCurves, "the curves did not follow the log means")
             openTab("KFZWOP")
             openTab("PLSOL")
@@ -437,6 +461,7 @@ class InjectionW7ReplayTest {
             fieldHolding(InjectionW7.MEAN_FUPSRL).performTextReplacement("0.11")
             waitForIdle()
             typedCurves = requestedCurves()
+            assertRequested("the typed inputs, PSI", TYPED_HPA, 990.0, psi = true)
             assertTrue(typedCurves != filledCurves, "the curves did not follow the typed values")
             openTab("KFZWOP")
             openTab("PLSOL")
@@ -472,7 +497,23 @@ class InjectionW7ReplayTest {
         assertTrue(requestedCurves() == curves, "$what: the curves are not the ones for $values")
     }
 
-    /** The two requested curves as plotted. Only compared with each other: their values are not asserted. */
+    /**
+     * The requested curves at loads 50, 100 and 150: absolute is [hpa] (hPa, or x 0.0145038 in PSI), relative is that
+     * minus the barometric pressure [pu]. [hpa] are the FR hand derivations in the test's KDoc, not MxT output.
+     */
+    private fun SkikoComposeUiTest.assertRequested(what: String, hpa: List<Double>, pu: Double, psi: Boolean) {
+        val unit = if (psi) 0.0145038 else 1.0
+        val tolerance = if (psi) 0.1 * 0.0145038 else 0.1
+        for ((name, offset) in listOf("Requested Absolute" to 0.0, "Requested Relative (Boost)" to pu)) {
+            val points = chartSeries().single { it.name == name }.points.toMap()
+            for ((load, expected) in listOf(50.0, 100.0, 150.0).zip(hpa)) {
+                val shown = points[load] ?: fail("$what: $name has no point at load $load")
+                assertEquals((expected - offset) * unit, shown, tolerance, "$what: $name at load $load")
+            }
+        }
+    }
+
+    /** The two requested curves as plotted. Only compared with each other here: [assertRequested] asserts the values. */
     private fun SkikoComposeUiTest.requestedCurves(): List<List<Pair<Double, Double>>> =
         chartSeries().filter { it.name.startsWith("Requested") }.map { it.points }
 

@@ -390,9 +390,7 @@ object Me7Simulator {
             rlsol = entry.requestedLoad,
             op = op,
             calibration = calibration,
-            // Use actual pressure for rfagr iteration — at WOT under boost,
-            // manifold pressure >> baro, and rfagr = max(pbr-pirg,0)*fupsrl*psagr/ps.
-            // Using baro (~1013) when actual is ~2000 makes rfagr ~2x too large.
+            // Plsol does not depend on the previous pressure without external EGR (rfagr = psagr / ps, psagr = 0).
             previousPressure = psPrevious
         )
         val pssolError = simulatedPssol - entry.requestedMap
@@ -421,7 +419,7 @@ object Me7Simulator {
             pressure = entry.actualMap,
             op = op,
             calibration = calibration,
-            // Use actual pressure for rfagr — same reasoning as Link 2.
+            // Rlsol does not depend on the previous pressure either (see Link 2).
             previousPressure = psPrevious
         )
 

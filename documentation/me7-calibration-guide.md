@@ -721,7 +721,8 @@ The BGSRM (Brennraum-Grundmodell Saugrohr-Modell — combustion chamber base mod
 
 The BGSRM formula:
 ```
-rl = fupsrl_w × (ps - pirg_w) × FPBRKDS
+rl = fupsrl_w × (ps × FPBRKDS - pirg_w)        (ps = plsol × VPSSPLS; no external EGR, so rfagr = 0)
+plsol = (rlsol / fupsrl_w + pirg_w) / FPBRKDS / VPSSPLS   (the inverse, me7-raw.txt l.130334-130343)
 
 where:
   fupsrl_w = KFURL(nmot) × fho_w × ftbr    → VE slope corrected for altitude + temp

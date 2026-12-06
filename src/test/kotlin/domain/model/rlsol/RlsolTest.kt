@@ -1,6 +1,8 @@
 package domain.model.rlsol
 
+import domain.model.plsol.Plsol
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -54,5 +56,55 @@ class RlsolTest {
             kfurl = 0.106, plsol = 5000.0
         )
         assertTrue(load in 400.0..600.0, "At 5 bar, load should be ~450-500%, got $load")
+    }
+
+    // ── Funktionsrahmen values (added with the PLSOL FR fix) ─────────────
+    //
+    // Inverse of the FR's plsol = (rlsol / fupsrl + pirg) / fpbrkds / vpsspls (me7-internal me7/me7-raw.txt l.54322,
+    // l.130334-130337, l.130343; rfagr = 0, no external EGR on a supported platform):
+    //
+    //     rl = (plsol * vpsspls * fpbrkds - pirg) * fupsrl
+    //
+    // At pu 1013, tans 0, tmot 96, kfurl 0.106: evtmod = 0 + 96 * 0.02 = 1.92; ftbr = 273 / 274.92 * 673.425 / 731.334
+    // = 0.993016 * 0.920818 = 0.914386; fupsrl = 0.106 * 0.914386 = 0.096925; pirg = 70.
+    // 2100 mbar (pu 1013, pirg 70): (2100 * 1.032256 - 70) * 0.096925 = (2167.738 - 70) * 0.096925 = 203.323 %.
+
+    @Test
+    fun `rlsol follows the Funktionsrahmen`() {
+        val expected = mapOf(
+            1013.0 to 94.567,   // (1013 * 1.032256 - 70) * 0.096925
+            2100.0 to 203.323,
+            3000.0 to 293.369,
+            3500.0 to 343.395,
+            5200.0 to 513.482,
+        )
+        for ((pressure, load) in expected) {
+            assertEquals(load, Rlsol.rlsol(1013.0, pressure, 0.0, 96.0, 0.106, pressure), 0.001, "rlsol at $pressure mbar")
+        }
+    }
+
+    @Test
+    fun `rlsol does not depend on the previous manifold pressure without external EGR`() {
+        val reference = Rlsol.rlsol(1013.0, 2100.0, 0.0, 96.0, 0.106, 2100.0)
+        for (ps in listOf(150.0, 1013.0, 5000.0)) {
+            assertEquals(reference, Rlsol.rlsol(1013.0, ps, 0.0, 96.0, 0.106, 2100.0), 1e-9, "ps $ps")
+        }
+    }
+
+    @Test
+    fun `rlsol is negative below the internal residual gas pressure and zero at it`() {
+        // plsol * 1.032256 = 70 at plsol = 67.8126 hPa: the FR is linear, so it is not clamped at 0.
+        assertEquals(0.0, Rlsol.rlsol(1013.0, 67.8126, 20.0, 96.0, 0.1037, 67.8126), 0.001)
+        assertTrue(Rlsol.rlsol(1013.0, 30.0, 20.0, 96.0, 0.1037, 30.0) < 0.0)
+    }
+
+    @Test
+    fun `rlsol inverts the Funktionsrahmen plsol`() {
+        // plsol 1130.7367 hPa is the FR pressure for load 100 at 1013 / 20 / 96 / 0.1037 (PlsolTest).
+        assertEquals(100.0, Rlsol.rlsol(1013.0, 1130.7367, 20.0, 96.0, 0.1037, 1130.7367), 0.001)
+        for (load in listOf(0.0, 35.0, 100.0, 250.0)) {
+            val pressure = Plsol.plsol(1013.0, 1013.0, 20.0, 96.0, 0.1037, load)
+            assertEquals(load, Rlsol.rlsol(1013.0, pressure, 20.0, 96.0, 0.1037, pressure), 1e-6, "round trip at load $load")
+        }
     }
 }

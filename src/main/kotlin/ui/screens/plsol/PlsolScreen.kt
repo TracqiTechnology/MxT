@@ -65,7 +65,8 @@ fun PlsolScreen(initialTab: Int = 0) {
             val dispVal = displacement.toDoubleOrNull() ?: 2.7
             val rpmVal = maxRpm.toIntOrNull() ?: 6000
 
-            val plsol = Plsol(pu, tans, kfurlVal)
+            // MED17 logs (and the field) hold fupsrl_w itself, which has no ME7 ftbr; ME7 holds the KFURL slope ftbr scales.
+            val plsol = Plsol(pu, tans, kfurlVal, fupsrlIsFinal = isMed17)
 
             // Pressure/Load chart: both PSI and mbar absolute
             val absolutePointsPsi = plsol.points.map { p -> Pair(p.x, p.y * 0.0145038) }

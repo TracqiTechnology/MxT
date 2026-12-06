@@ -470,12 +470,11 @@ object AlphaNDiagnostic {
      * solver to minimize RMSE on the low-load majority, producing a KFURL that's
      * too low — even for engines with better-than-stock VE (bigger heads, cams).
      *
-     * Verified with real ME7Logger data:
-     *   At rpm=3120, rl_w=82.4%, pvdks=1020mbar, pus=833mbar:
-     *   - Rlsol(kfurl=0.106) = 76.2% (underpredicts by 6%)
-     *   - Rlsol(kfurl=0.115) = 82.6% (matches rl_w)
-     *   Without filtering, the solver returns 0.07 (WRONG direction).
-     *   With high-load filtering, it correctly returns ~0.115.
+     * Real ME7Logger data point, re-derived for the PLSOL FR fix (tans 20, tmot 96, kfprg 70, fpbrkds 1.016):
+     *   At rpm=3120, rl_w=82.4%, pvdks=1020mbar, pus=833mbar, rl = (1020 * 1.032256 - 70 * 833/1013) * kfurl * ftbr:
+     *   - Rlsol(kfurl=0.106) = 92.7% (overpredicts by 10%)
+     *   - Rlsol(kfurl=0.0942) = 82.4% (matches rl_w)
+     *   Without filtering, the solver is dominated by the low-load majority, where kfurl hardly matters.
      *
      * We filter to samples where pvdks > 0.85 × baro (near-atmospheric or boost),
      * mirroring the Optimizer which only uses WOT entries.
@@ -551,9 +550,7 @@ object AlphaNDiagnostic {
         var totalSqError = 0.0
         for (s in samples) {
             val fpbrkds = kfpbrkMap?.lookup(s.mshfmLoad, s.rpm) ?: DEFAULT_KFPBRK
-            // Use pvdks as ps for rfagr calculation — these are WOT-filtered samples
-            // where pvdks ≈ manifold pressure >> baro. Using pus (baro) as ps makes
-            // rfagr ~2x too large at boost, pushing KFURL artificially down.
+            // Rlsol does not depend on ps without external EGR; pvdks is passed to keep the signature.
             val predictedLoad = Rlsol.rlsol(
                 pu = s.pus, ps = s.pvdks, tans = 20.0, tmot = 96.0,
                 kfurl = kfurl, plsol = s.pvdks, kfprg = kfprg, fpbrkds = fpbrkds

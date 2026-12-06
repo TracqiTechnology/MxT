@@ -13,7 +13,6 @@ import domain.model.kfmirl.KfmirlInverse
 import domain.math.RescaleAxis
 import domain.model.kfmiop.Kfmiop
 import domain.model.kfzw.Kfzw
-import domain.model.rlsol.Rlsol
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -181,8 +180,10 @@ class Med17WorkflowContractTest : Med17ScreenTestBase() {
     fun `KFMIOP rescale produces output with same dimensions as input`() {
         val pair = KfmiopPreferences.getSelectedMap()!!
         val input = pair.second
-        val maxMapLoad = Rlsol.rlsol(1030.0, 3500.0, 0.0, 96.0, 0.106, 3500.0)
-        val maxBoostLoad = Rlsol.rlsol(1030.0, 2800.0, 0.0, 96.0, 0.106, 2800.0)
+        // Loads from the FR relation rl = (p * 1.016 * 1.016 - 70 * 1030 / 1013) * 0.106 * ftbr(tans 0, tmot 96 = 0.914386),
+        // re-derived by hand for the PLSOL FR fix (me7-raw.txt l.54322, l.130334-130343), not computed by Rlsol.
+        val maxMapLoad = 343.281   // 3500 mbar: (3500 * 1.032256 - 70 * 1030 / 1013) * 0.096925
+        val maxBoostLoad = 273.245 // 2800 mbar
 
         val result = Kfmiop.calculateKfmiop(input, maxMapLoad, maxBoostLoad)
         assertNotNull(result, "KFMIOP calculator should not return null")
@@ -199,8 +200,10 @@ class Med17WorkflowContractTest : Med17ScreenTestBase() {
     @Test
     fun `KFMIOP rescale output values are physically valid`() {
         val pair = KfmiopPreferences.getSelectedMap()!!
-        val maxMapLoad = Rlsol.rlsol(1030.0, 3500.0, 0.0, 96.0, 0.106, 3500.0)
-        val maxBoostLoad = Rlsol.rlsol(1030.0, 2800.0, 0.0, 96.0, 0.106, 2800.0)
+        // Loads from the FR relation rl = (p * 1.016 * 1.016 - 70 * 1030 / 1013) * 0.106 * ftbr(tans 0, tmot 96 = 0.914386),
+        // re-derived by hand for the PLSOL FR fix (me7-raw.txt l.54322, l.130334-130343), not computed by Rlsol.
+        val maxMapLoad = 343.281   // 3500 mbar: (3500 * 1.032256 - 70 * 1030 / 1013) * 0.096925
+        val maxBoostLoad = 273.245 // 2800 mbar
 
         val result = Kfmiop.calculateKfmiop(pair.second, maxMapLoad, maxBoostLoad)!!
         for (row in result.outputKfmiop.zAxis) {

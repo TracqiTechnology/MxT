@@ -18,20 +18,25 @@ class Rlsol(pu: Double, tans: Double, kfurl: Double, pressure: List<Double>) {
 
     companion object {
         /**
-         * Compute rl (relative load) from manifold pressure.
+         * Relative load rl (%) at manifold pressure [plsol]: the inverse of [domain.model.plsol.Plsol.plsol],
+         * from the ME7 Funktionsrahmen (me7-internal me7/me7-raw.txt l.54322, l.130334-130337, l.130343), without
+         * external EGR (rfagr = 0, see Plsol):
          *
-         * BGSRM VE model reverse path (me7-raw.txt line 54297–54327):
-         *   rl = fupsrl_w × (ps - pirg_w) × FPBRKDS × VPSSPLS - rfagr
+         *     rl = (plsol * vpsspls * fpbrkds - pirg) * fupsrl
+         *
+         * Linear in [plsol] and negative below pirg / (vpsspls * fpbrkds), as the FR relation is; not clamped.
+         * [ps] is kept for the callers' signature and unused: only external EGR depends on it.
          *
          * @param pu Barometric pressure (mbar)
-         * @param ps Previous manifold pressure estimate (mbar)
+         * @param ps Previous manifold pressure estimate (mbar). Unused.
          * @param tans Intake air temperature (°C)
          * @param tmot Coolant temperature (°C)
          * @param kfurl VE slope constant (%/hPa)
-         * @param plsol Actual manifold pressure (mbar)
-         * @param kfprg Residual gas partial pressure (hPa) — from KFPRG map or default 70.0
-         * @param fpbrkds Combustion chamber pressure correction factor — from KFPBRK map or default 1.016
+         * @param plsol Manifold pressure setpoint (mbar)
+         * @param kfprg Internal residual gas partial pressure (hPa) at 1013 hPa — from KFPRG or default 70.0
+         * @param fpbrkds Combustion chamber pressure correction factor — from KFPBRK or default 1.016
          */
+        @Suppress("UNUSED_PARAMETER")
         fun rlsol(
             pu: Double, ps: Double, tans: Double, tmot: Double, kfurl: Double, plsol: Double,
             kfprg: Double = 70.0,
@@ -42,17 +47,14 @@ class Rlsol(pu: Double, tans: Double, kfurl: Double, pressure: List<Double>) {
 
             val fho = pu / 1013.0
             val pirg = fho * kfprg
-            val pbr = ps * fpbrkds
-            val psagr = 250.0
 
             val evtmod = tans + (tmot - tans) * KFFWTBR
             val fwft = (tans + 673.425) / 731.334
             val ftbr = 273.0 / (evtmod + 273) * fwft
 
             val fupsrl = kfurl * ftbr
-            val rfagr = maxOf(pbr - pirg, 0.0) * fupsrl * psagr / ps
 
-            return (plsol * fupsrl * fpbrkds * VPSSPLS) - rfagr
+            return (plsol * VPSSPLS * fpbrkds - pirg) * fupsrl
         }
     }
 }

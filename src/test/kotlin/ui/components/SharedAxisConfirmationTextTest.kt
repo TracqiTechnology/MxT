@@ -37,11 +37,13 @@ class SharedAxisConfirmationTextTest {
         private val BIN = ReplayFixtures.file("example/me7/bin/8D0907551M-0002.bin")
         private const val RESAMPLED = "resampled onto the new breakpoints"
 
-        // The stock axis stretched to 226.2 % (Me7SharedAxisReplayTest's target).
+        // The stock axis stretched to 243.2 % (Me7SharedAxisReplayTest's target, the FR rlsol of 2500 mbar; the PLSOL
+        // FR fix re-derived it from 226.2 %). The assertions below do not depend on these values, only on their
+        // being a different axis from the stock one.
         private val NEW_LOAD_AXIS = arrayOf(
-            9.750208, 19.588805756486753, 30.321821490835937, 58.048778804571334,
-            72.35946645037023, 86.67015409616917, 114.39711140990457, 142.12406872363994,
-            170.7454440152378, 198.47240132897315, 226.19935864270855
+            9.750208, 20.362918121285773, 31.940420071779343, 61.848966777221065,
+            77.28563604454583, 92.7223053118706, 122.63085201731232, 152.53939872275407,
+            183.4127372574036, 213.32128396284526, 243.22983066828698
         )
     }
 

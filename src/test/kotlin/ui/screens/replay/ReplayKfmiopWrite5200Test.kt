@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
  * verify script pairs it as an edited test. KFMIOP torque is stored 16-bit
  * unsigned, X*0.00152587890625, so the largest encodable value is
  * 65535 * 100 / 65536 = 99.99847412109375 %. The 404E 5200 mbar target boost
- * (MAP sensor max 3500 mbar from the RS3 profile) calculates 56 cells above
+ * (MAP sensor max 3500 mbar from the RS3 profile; the PLSOL FR fix moved the count from 56 to 53) calculates 53 cells above
  * it. The screen must refuse the write, name every one of those cells with its
  * value, give the maximum, point at MDNORM (the torque scale), and leave the
  * BIN byte-identical.
@@ -57,7 +57,7 @@ class ReplayKfmiopWrite5200Test : Med17RealWiringTestBase() {
                 EXPECTED_CELLS.size, Regex("rpm, ").findAll(reason).count(),
                 "reason must list exactly the cells above the maximum: $reason"
             )
-            assertTrue("56 cell(s)" in reason, reason)
+            assertTrue("53 cell(s)" in reason, reason)
             assertTrue("99.998 %" in reason, "reason must give the encodable maximum: $reason")
             assertTrue("MDNORM" in reason && "torque scale" in reason, "reason must point at MDNORM: $reason")
             assertTrue("reduce the target" in reason, reason)
@@ -71,24 +71,24 @@ class ReplayKfmiopWrite5200Test : Med17RealWiringTestBase() {
     }
 
     private companion object {
-        /** All 56 cells above 99.998474 %, from the offline derivation, one rpm row per line. */
+        /** All 53 cells above 99.998474 %, from the offline derivation, one rpm row per line. */
         val EXPECTED_CELLS = listOf(
-            "(750 rpm, 496.0 % load) = 104.167 %",
-            "(850 rpm, 496.0 % load) = 106.229 %",
-            "(1000 rpm, 457.8 % load) = 101.654 %", "(1000 rpm, 496.0 % load) = 109.292 %",
-            "(1250 rpm, 457.8 % load) = 106.054 %", "(1250 rpm, 496.0 % load) = 114.269 %",
-            "(1500 rpm, 457.8 % load) = 110.599 %", "(1500 rpm, 496.0 % load) = 118.925 %",
-            "(1750 rpm, 419.7 % load) = 101.694 %", "(1750 rpm, 457.8 % load) = 115.482 %", "(1750 rpm, 496.0 % load) = 122.986 %",
-            "(2000 rpm, 381.5 % load) = 100.708 %", "(2000 rpm, 419.7 % load) = 109.748 %", "(2000 rpm, 457.8 % load) = 120.366 %", "(2000 rpm, 496.0 % load) = 127.047 %",
-            "(2500 rpm, 381.5 % load) = 110.096 %", "(2500 rpm, 419.7 % load) = 118.799 %", "(2500 rpm, 457.8 % load) = 126.105 %", "(2500 rpm, 496.0 % load) = 132.769 %",
-            "(3000 rpm, 381.5 % load) = 114.992 %", "(3000 rpm, 419.7 % load) = 122.367 %", "(3000 rpm, 457.8 % load) = 129.206 %", "(3000 rpm, 496.0 % load) = 136.396 %",
-            "(3500 rpm, 381.5 % load) = 118.462 %", "(3500 rpm, 419.7 % load) = 125.271 %", "(3500 rpm, 457.8 % load) = 132.030 %", "(3500 rpm, 496.0 % load) = 138.864 %",
-            "(4000 rpm, 381.5 % load) = 121.400 %", "(4000 rpm, 419.7 % load) = 128.325 %", "(4000 rpm, 457.8 % load) = 134.399 %", "(4000 rpm, 496.0 % load) = 140.766 %",
-            "(4500 rpm, 295.7 % load) = 102.647 %", "(4500 rpm, 381.5 % load) = 123.795 %", "(4500 rpm, 419.7 % load) = 130.292 %", "(4500 rpm, 457.8 % load) = 136.277 %", "(4500 rpm, 496.0 % load) = 142.611 %",
-            "(5500 rpm, 295.7 % load) = 103.830 %", "(5500 rpm, 381.5 % load) = 125.580 %", "(5500 rpm, 419.7 % load) = 133.130 %", "(5500 rpm, 457.8 % load) = 139.947 %", "(5500 rpm, 496.0 % load) = 146.637 %",
-            "(6000 rpm, 295.7 % load) = 106.054 %", "(6000 rpm, 381.5 % load) = 126.207 %", "(6000 rpm, 419.7 % load) = 133.804 %", "(6000 rpm, 457.8 % load) = 141.203 %", "(6000 rpm, 496.0 % load) = 148.550 %",
-            "(6500 rpm, 295.7 % load) = 107.302 %", "(6500 rpm, 381.5 % load) = 126.321 %", "(6500 rpm, 419.7 % load) = 134.301 %", "(6500 rpm, 457.8 % load) = 142.335 %", "(6500 rpm, 496.0 % load) = 150.361 %",
-            "(7000 rpm, 295.7 % load) = 107.540 %", "(7000 rpm, 381.5 % load) = 126.349 %", "(7000 rpm, 419.7 % load) = 134.843 %", "(7000 rpm, 457.8 % load) = 143.453 %", "(7000 rpm, 496.0 % load) = 152.116 %"
+            "(750 rpm, 513.4 % load) = 102.408 %",
+            "(850 rpm, 513.4 % load) = 104.435 %",
+            "(1000 rpm, 513.4 % load) = 107.447 %",
+            "(1250 rpm, 473.9 % load) = 104.263 %", "(1250 rpm, 513.4 % load) = 112.339 %",
+            "(1500 rpm, 473.9 % load) = 108.731 %", "(1500 rpm, 513.4 % load) = 116.917 %",
+            "(1750 rpm, 473.9 % load) = 113.532 %", "(1750 rpm, 513.4 % load) = 120.909 %",
+            "(2000 rpm, 434.4 % load) = 107.895 %", "(2000 rpm, 473.9 % load) = 118.334 %", "(2000 rpm, 513.4 % load) = 124.901 %",
+            "(2500 rpm, 394.9 % load) = 108.237 %", "(2500 rpm, 434.4 % load) = 116.793 %", "(2500 rpm, 473.9 % load) = 123.976 %", "(2500 rpm, 513.4 % load) = 130.528 %",
+            "(3000 rpm, 394.9 % load) = 113.050 %", "(3000 rpm, 434.4 % load) = 120.301 %", "(3000 rpm, 473.9 % load) = 127.024 %", "(3000 rpm, 513.4 % load) = 134.093 %",
+            "(3500 rpm, 394.9 % load) = 116.462 %", "(3500 rpm, 434.4 % load) = 123.155 %", "(3500 rpm, 473.9 % load) = 129.801 %", "(3500 rpm, 513.4 % load) = 136.519 %",
+            "(4000 rpm, 394.9 % load) = 119.351 %", "(4000 rpm, 434.4 % load) = 126.158 %", "(4000 rpm, 473.9 % load) = 132.130 %", "(4000 rpm, 513.4 % load) = 138.389 %",
+            "(4500 rpm, 306.0 % load) = 100.913 %", "(4500 rpm, 394.9 % load) = 121.704 %", "(4500 rpm, 434.4 % load) = 128.092 %", "(4500 rpm, 473.9 % load) = 133.976 %", "(4500 rpm, 513.4 % load) = 140.203 %",
+            "(5500 rpm, 306.0 % load) = 102.077 %", "(5500 rpm, 394.9 % load) = 123.459 %", "(5500 rpm, 434.4 % load) = 130.882 %", "(5500 rpm, 473.9 % load) = 137.584 %", "(5500 rpm, 513.4 % load) = 144.161 %",
+            "(6000 rpm, 306.0 % load) = 104.263 %", "(6000 rpm, 394.9 % load) = 124.076 %", "(6000 rpm, 434.4 % load) = 131.545 %", "(6000 rpm, 473.9 % load) = 138.818 %", "(6000 rpm, 513.4 % load) = 146.042 %",
+            "(6500 rpm, 306.0 % load) = 105.491 %", "(6500 rpm, 394.9 % load) = 124.188 %", "(6500 rpm, 434.4 % load) = 132.034 %", "(6500 rpm, 473.9 % load) = 139.931 %", "(6500 rpm, 513.4 % load) = 147.822 %",
+            "(7000 rpm, 306.0 % load) = 105.724 %", "(7000 rpm, 394.9 % load) = 124.216 %", "(7000 rpm, 434.4 % load) = 132.566 %", "(7000 rpm, 473.9 % load) = 141.030 %", "(7000 rpm, 513.4 % load) = 149.548 %"
         )
     }
 }

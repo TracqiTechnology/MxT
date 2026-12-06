@@ -101,4 +101,58 @@ class PlsolTest {
         assertTrue(pssol in 800.0..2000.0,
             "At 100% load, pssol ($pssol) should be in reasonable range")
     }
+
+    // ── Funktionsrahmen values (added with the PLSOL FR fix) ─────────────
+    //
+    // ME7 FR (me7-internal me7/me7-raw.txt): l.54322 linear rl-ps relation with offset KFPIRG and slope KFPSURL;
+    // l.130334-130337 pssol from (rlsol + rfagr) / fupsrl_w "durch Korrektur mit dem internen AGR-Partialdruck
+    // pirg_w"; l.130343 plsol = pssol / vpsspls_w. rfagr = psagr_w / ps_w is the EXTERNAL EGR share: no supported
+    // platform has external EGR (SY_AGR 0 in the ME7 1.8T, MED9 2.0 TFSI and MED17 RS3 A2Ls; the 8D0907551M
+    // 2.7T DAMOS has no psagr), so rfagr = 0 and
+    //
+    //     plsol = (rlsol / fupsrl + pirg) / fpbrkds / vpsspls
+    //
+    // with pirg = KFPRG * pu / 1013 = 70 * pu / 1013, fpbrkds = vpsspls = 1.016, fupsrl = kfurl * ftbr,
+    // ftbr = 273 / (evtmod + 273) * (tans + 673.425) / 731.334, evtmod = tans + (tmot - tans) * 0.02.
+    // Hand arithmetic at pu 1013, tans 20, tmot 96, kfurl 0.1037: evtmod 21.52; ftbr = 0.926993 * 0.948150 = 0.878884;
+    // fupsrl = 0.091140; 1.016 * 1.016 = 1.032256.
+
+    @Test
+    fun `plsol follows the Funktionsrahmen at loads 50, 100 and 150`() {
+        // (50 / 0.091140 + 70) / 1.032256 = (548.606 + 70) / 1.032256 = 599.275, and likewise 1130.737 and 1662.199
+        val expected = mapOf(50.0 to 599.275, 100.0 to 1130.737, 150.0 to 1662.199)
+        for ((load, hpa) in expected) {
+            assertEquals(hpa, Plsol.plsol(1013.0, 1013.0, 20.0, 96.0, 0.1037, load), 0.001, "plsol at load $load")
+        }
+    }
+
+    @Test
+    fun `plsol does not depend on the previous manifold pressure without external EGR`() {
+        // The FR's only ps term is rfagr = psagr / ps, and psagr is 0 (no external EGR).
+        val reference = Plsol.plsol(1013.0, 1013.0, 20.0, 96.0, 0.1037, 100.0)
+        for (ps in listOf(100.0, 400.0, 1500.0, 5000.0)) {
+            assertEquals(reference, Plsol.plsol(1013.0, ps, 20.0, 96.0, 0.1037, 100.0), 1e-9, "ps $ps")
+        }
+    }
+
+    @Test
+    fun `plsol at zero load is the internal residual gas pressure divided by fpbrkds and vpsspls`() {
+        // 70 / 1.032256 = 67.813 at sea level; pirg scales with pu / 1013: 70 * 900 / 1013 = 62.192, / 1.032256 = 60.248
+        assertEquals(67.813, Plsol.plsol(1013.0, 1013.0, 20.0, 96.0, 0.1037, 0.0), 0.001)
+        assertEquals(60.248, Plsol.plsol(900.0, 900.0, 20.0, 96.0, 0.1037, 0.0), 0.001)
+    }
+
+    @Test
+    fun `plsol takes the residual gas pressure and fpbrkds from the caller`() {
+        // kfprg 100, fpbrkds 1.05 at load 100: (100 / 0.091140 + 100) / 1.05 / 1.016 = 1197.213 / 1.0668 = 1122.24
+        assertEquals(1122.24, Plsol.plsol(1013.0, 1013.0, 20.0, 96.0, 0.1037, 100.0, kfprg = 100.0, fpbrkds = 1.05), 0.01)
+    }
+
+    @Test
+    fun `plsol constructor points are the Funktionsrahmen values at their loads`() {
+        val plsol = Plsol(pu = 1013.0, tans = 20.0, kfurl = 0.1037)
+        assertEquals(599.275, plsol.points[50].y, 0.001)
+        assertEquals(1130.737, plsol.points[100].y, 0.001)
+        assertEquals(1662.199, plsol.points[150].y, 0.001)
+    }
 }
