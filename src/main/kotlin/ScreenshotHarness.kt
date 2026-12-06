@@ -6,6 +6,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
+import ui.components.FileChooser
+import ui.components.LocalFileChooser
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
@@ -38,6 +43,9 @@ import data.preferences.mlhfm.MlhfmPreferences
 import data.preferences.platform.EcuPlatformPreference
 import data.preferences.wdkugdn.WdkugdnPreferences
 import data.preferences.xdf.XdfFilePreferences
+import data.project.CurrentProject
+import data.project.ProjectMigration
+import data.project.ProjectStore
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.EncodedImageFormat
@@ -83,8 +91,8 @@ fun main() {
     autoSelectMap(KfpbrkPreferences, "KFPBRK")
     autoSelectMap(KfpbrknwPreferences, "KFPBRKNW")
 
-    val outputDir = File("documentation/images")
-    outputDir.mkdirs()
+    imageDir.mkdirs()
+    openProjectCar()
 
     // --- Brand banner ---
     @Suppress("DEPRECATION")
@@ -119,6 +127,13 @@ fun main() {
             }
         }
     }
+
+    // --- Customer, car and revision screens ---
+    captureScreen("project-choose-customer.png") { MxTApp(NavigationState().also { it.navigateToChooseCustomer() }) }
+    captureScreen("project-customer-home.png") { MxTApp(NavigationState().also { it.navigateToCustomerHome() }) }
+    captureScreen("project-revisions.png") { MxTApp(NavigationState().also { it.navigateToCar(CarSection.REVISIONS) }) }
+    captureScreen("project-new-car.png") { MxTApp(NavigationState().also { it.navigateToNewCar() }) }
+    captureNewCarDetected("project-new-car-detected.png")
 
     // --- Static screens (no log data needed) ---
 
@@ -394,6 +409,7 @@ fun main() {
 
     // --- MED17 Screenshots ---
     println("\n--- MED17 Screenshots ---")
+    CurrentProject.closeCar()   // the ME7 car's record keeps its own files while the preferences change
     EcuPlatformPreference.platform = EcuPlatform.MED17
 
     // Load MED17 XDF+BIN (404E has proper map descriptions for auto-select).
@@ -424,8 +440,10 @@ fun main() {
     autoSelectMap(KfldimxPreferences, "KFLDIMX plsolr")
     autoSelectMap(RkwPreferences, "InjSys_RelMCorHom1_MAP Gasoline 0")
 
-    val med17OutputDir = File("documentation/images/med17")
+    val med17OutputDir = File(imageDir, "med17")
     med17OutputDir.mkdirs()
+
+    openMed17Car()
 
     val med17LogDir = File("example/med17/logs/aggressive-tune")
 
@@ -538,7 +556,42 @@ fun main() {
     // Restore ME7 platform
     EcuPlatformPreference.platform = EcuPlatform.ME7
 
-    println("All screenshots generated in documentation/images/")
+    println("All screenshots generated in $imageDir/")
+}
+
+/** Where the images go: `-PscreenshotDir` (the `mxt.screenshotDir` property), else the documentation's folder. */
+private val imageDir: File = File(System.getProperty("mxt.screenshotDir")?.takeIf { it.isNotBlank() } ?: "documentation/images")
+
+private fun imageFile(filename: String): File = File(imageDir, filename).also { it.parentFile.mkdirs() }
+
+private lateinit var projectStore: ProjectStore
+
+/**
+ * A store of its own under `mxt.appDataDir` (never the user's), with customer "You" holding the car the
+ * example files make, and "Customer B" for the lists. The car is open afterwards.
+ */
+private fun openProjectCar() {
+    val root = ProjectStore.appDataDir().also { it.deleteRecursively() }
+    projectStore = ProjectStore(root)
+    CurrentProject.useStore(projectStore)
+    val you = projectStore.addCustomer(ProjectMigration.CUSTOMER_NAME)
+    projectStore.addCustomer("Customer B")
+    val car = ProjectMigration.adoptPreferences(projectStore, you) ?: error("The example files are not loaded")
+    projectStore.updateCar(car.id) { it.copy(name = "Test car 551M") }
+    projectStore.importRevision(
+        car.id, File("example/me7/bin/8D0907551M-0002.bin"), "Test tune", java.time.LocalDate.of(2026, 1, 2), onTheCar = true,
+    )
+    CurrentProject.openCustomer(you.id)
+    CurrentProject.openCar(car.id)
+}
+
+/** The MED17 car of "Customer B", made from the loaded 404E files and the maps selected on them. */
+private fun openMed17Car() {
+    val customer = projectStore.customers.value.first { it.name == "Customer B" }
+    val car = ProjectMigration.adoptPreferences(projectStore, customer) ?: error("The MED17 files are not loaded")
+    projectStore.updateCar(car.id) { it.copy(name = "Test car 404E") }
+    CurrentProject.openCustomer(customer.id)
+    CurrentProject.openCar(car.id)
 }
 
 private fun autoSelectMap(preference: MapPreference, keyword: String) {
@@ -571,7 +624,37 @@ private fun captureScreen(
     val image = scene.render(320_000_000L)
     val data = image.encodeToData(EncodedImageFormat.PNG)
         ?: error("Failed to encode $filename to PNG")
-    File("documentation/images/$filename").writeBytes(data.bytes)
+    imageFile(filename).writeBytes(data.bytes)
+    scene.close()
+    println(" done")
+}
+
+/**
+ * New car after a BIN is chosen: the scene's own file chooser answers with a stock BIN beside its XDF and
+ * the "Choose BIN" button is pressed, so what the image shows is what the detection concluded.
+ */
+private fun captureNewCarDetected(filename: String) {
+    print("Capturing $filename (BIN chosen)...")
+    val folder = File(ProjectStore.appDataDir(), "user-folder").also { it.mkdirs() }
+    val bin = File("example/me7/bin/8D0907551M-0002.bin").copyTo(File(folder, "8D0907551M-0002.bin"), overwrite = true)
+    File("example/me7/xdf/8D0907551M-20190711.xdf").copyTo(File(folder, "8D0907551M-20190711.xdf"), overwrite = true)
+    val chooser = object : FileChooser {
+        override fun open(title: String, filter: ((name: String) -> Boolean)?): File? = bin
+        override fun save(title: String, suggestedName: String?): File? = null
+    }
+    val navState = NavigationState().also { it.navigateToNewCar() }
+    val scene = ImageComposeScene(1480, 1080, density = Density(1f)) {
+        MxTTheme { CompositionLocalProvider(LocalFileChooser provides chooser) { MxTApp(navState) } }
+    }
+    repeat(10) { scene.render(it * 16_000_000L) }
+    val press = Offset(975f, 217f)
+    scene.sendPointerEvent(PointerEventType.Press, press)
+    scene.sendPointerEvent(PointerEventType.Release, press)
+    Thread.sleep(2500)   // the detection reads the BIN off the UI thread
+    repeat(30) { scene.render((it + 10) * 16_000_000L) }
+    val image = scene.render(600_000_000L)
+    val data = image.encodeToData(EncodedImageFormat.PNG) ?: error("Failed to encode $filename to PNG")
+    imageFile(filename).writeBytes(data.bytes)
     scene.close()
     println(" done")
 }
@@ -601,7 +684,7 @@ private fun captureScreenWithLogData(
     val image = scene.render(800_000_000L)
     val data = image.encodeToData(EncodedImageFormat.PNG)
         ?: error("Failed to encode $filename to PNG")
-    File("documentation/images/$filename").writeBytes(data.bytes)
+    imageFile(filename).writeBytes(data.bytes)
     scene.close()
     println(" done")
 }
@@ -638,7 +721,7 @@ private fun captureScreenWithTwoPhaseLogData(
     val image = scene.render(720_000_000L)
     val data = image.encodeToData(EncodedImageFormat.PNG)
         ?: error("Failed to encode $filename to PNG")
-    File("documentation/images/$filename").writeBytes(data.bytes)
+    imageFile(filename).writeBytes(data.bytes)
     scene.close()
     println(" done")
 }

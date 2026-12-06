@@ -85,7 +85,7 @@ class NewCarReplayTest : ProjectReplayTest() {
                 "new-car-profile-line",
                 "Audi B5 S4 2.7T — MBox profile, with 8D0907551M-20190711.xdf found next to the BIN",
             )
-            assertEquals("It will show under ME7 in Customer B’s cars.", text("new-car-note"))
+            assertEquals("It will show under ME7 for Customer B.", text("new-car-note"))
 
             // Create stays disabled until the car has a name
             assertEnabled("new-car-create", false)

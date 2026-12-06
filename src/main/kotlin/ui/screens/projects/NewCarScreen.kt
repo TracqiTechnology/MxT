@@ -227,7 +227,7 @@ fun NewCarScreen(navState: NavigationState) {
                 )
                 family?.let {
                     Text(
-                        "It will show under ${it.shortName} in ${customer?.name.orEmpty()}’s cars.",
+                        "It will show under ${it.shortName} for ${customer?.name.orEmpty()}.",
                         style = ProjectType.small(), color = c.text2, modifier = Modifier.testTag("new-car-note"),
                     )
                 }
