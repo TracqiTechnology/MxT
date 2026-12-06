@@ -214,6 +214,8 @@ class ProjectStore(val root: File) {
                 // An orphan left by a crash is replaced, read-only or not.
                 if (target.exists()) { target.setWritable(true); target.delete() }
                 copyVerified(bin, target)
+                // R0 is locked wherever it comes from (a car migrated without its BIN gets it here).
+                if (number == 0) target.setReadOnly()
                 revisionLogDir(carId, number).mkdirs()
                 persistCar(
                     car.copy(
@@ -221,7 +223,7 @@ class ProjectStore(val root: File) {
                     )
                 )
             } catch (e: Exception) {
-                target.delete()
+                target.setWritable(true); target.delete()
                 revisionLogDir(carId, number).deleteRecursively()
                 throw e
             }

@@ -182,4 +182,24 @@ class CustomerCarSwitchReplayTest : ProjectReplayTest() {
 
     @Test
     fun `long customer and car names stay inside a 1920 by 1080 window`() = longTextAt(Size(1920f, 1080f))
+
+    @Test
+    fun `clicking the open car in the rail keeps the numeric settings edited since it was opened`() {
+        val a = folder(binA, xdfA)
+        firstStart()
+        val chooser = FakeFileChooser()
+        app(chooser) {
+            addCustomer("Customer B")
+            val car = createCar(chooser, File(a, binA.name), "Test car 551M")
+            // a calibration screen edits a numeric setting: it has no flow, so only a capture records it
+            val before = data.preferences.plsol.PlsolPreferences.rpm
+            val edited = before + 250
+            data.preferences.plsol.PlsolPreferences.rpm = edited
+
+            click("rail-car-${car.id}")   // the rail opens the car that is already open
+
+            assertEquals(edited, data.preferences.plsol.PlsolPreferences.rpm, "the edit is still in the preferences")
+            assertEquals(edited, CurrentProject.car.value!!.setup.settings?.plsol?.rpm, "and in the car record")
+        }
+    }
 }

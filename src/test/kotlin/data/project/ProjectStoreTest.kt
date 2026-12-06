@@ -330,4 +330,29 @@ class ProjectStoreTest {
         file.writeText(file.readText().lines().filterNot { it.contains("\"vin\"") }.joinToString("\n"))
         assertNull(ProjectStore(root).cars.value.single().vin)
     }
+
+    @Test
+    fun firstImportIntoACarWithoutRevisionsMakesALockedR0() {
+        val root = tempDir()
+        val src = tempDir()
+        val stock = bin(src, "stock-A.bin", 1)
+        val store = ProjectStore(root)
+        val customer = store.addCustomer("Customer A")
+        val car = store.createCarWithoutBin(
+            customer.id, "Test car A", EcuPlatform.ME7, workingBin = File(src, "gone.bin").absolutePath,
+            definitions = CarDefinitions(), profileName = null, partNumber = null,
+        )
+        assertTrue(car.revisions.isEmpty())
+
+        val r0 = store.importRevision(car.id, stock, "Stock", null, onTheCar = false)
+
+        assertEquals(0, r0.number)
+        assertNull(r0.parent)
+        assertContentEquals(stock.readBytes(), store.revisionBin(car.id, 0).readBytes())
+        assertFalse(store.revisionBin(car.id, 0).canWrite(), "R0 is read-only however it was made")
+        // a later import is not locked: only R0 is
+        val r1 = store.importRevision(car.id, bin(src, "tuned.bin", 2), "Tune", null, onTheCar = false)
+        assertEquals(1, r1.number)
+        assertTrue(store.revisionBin(car.id, 1).canWrite())
+    }
 }

@@ -38,7 +38,7 @@ import ui.screens.configuration.mapSlotsForFamily
  * no working BIN, no definitions, fewer than all of the family's map slots assigned, ready.
  */
 internal fun nextStep(car: Car): String = when {
-    car.workingBin.isNullOrEmpty() -> "Pick the stock BIN"
+    car.workingBin.isNullOrEmpty() || !java.io.File(car.workingBin).isFile -> "Pick the stock BIN"
     !car.definitions.hasDefinitionSource -> "Add an XDF"
     assignedMapSlots(car) < mapSlotsForFamily(car.family) -> "Assign maps in Setup"
     else -> "Ready to calibrate"

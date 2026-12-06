@@ -136,4 +136,38 @@ class MigrationReplayTest : ProjectReplayTest() {
         assertTrue(retried.migratedFromPreferences)
         assertEquals(listOf("You"), retried.customers.value.map { it.name })
     }
+
+    @Test
+    fun `a stored BIN that is gone makes a car with no revisions whose next step is Pick the stock BIN, and importing then locks R0`() {
+        val folder = tempDir("mxt-user-folder").also { me7Xdf.copyTo(File(it, me7Xdf.name)) }   // the XDF is there, the BIN is not
+        oldPreferences(folder)
+        val missing = File(folder, me7Bin.name)
+        assertFalse(missing.exists())
+        assertEquals(missing.absolutePath, BinFilePreferences.getStoredFile().absolutePath)
+
+        val root = tempDir("mxt-store")
+        val store = restart(root)
+        val car = store.cars.value.single()
+        assertTrue(car.revisions.isEmpty(), "no BIN to copy, so no R0")
+        assertEquals(missing.absolutePath, car.workingBin)
+
+        val chooser = FakeFileChooser()
+        app(chooser) {
+            click("rail-all-cars")
+            assertText("car-card-next-${car.id}", "Pick the stock BIN")
+
+            // importing a BIN now makes R0, and R0 is locked
+            val picked = File(tempDir("mxt-user-folder"), me7Bin.name).also { me7Bin.copyTo(it) }
+            chooser.queueOpen(picked)
+            click("rail-car-${car.id}")
+            click("revisions-import")
+            waitForTag("import-name")
+            click("import-confirm")
+            waitForTag("revision-row-0")
+            val r0 = store.revisionBin(car.id, 0)
+            assertContentEquals(me7Bin.readBytes(), r0.readBytes(), "R0 equals the imported BIN")
+            assertFalse(r0.canWrite(), "R0 is read-only")
+            assertText("revision-detail-0", "${me7Bin.name} \u00b7 locked")
+        }
+    }
 }

@@ -3,11 +3,12 @@ package replay
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import data.model.EcuPlatform
 import data.preferences.kfmiop.KfmiopPreferences
 import data.project.CurrentProject
 import org.junit.jupiter.api.Tag
-import replay.ComposeInteractions.clickWriteAndConfirm
 import replay.ComposeInteractions.editCell
 import support.PrivateTestData
 import support.RequiresPrivateTestData
@@ -48,6 +49,7 @@ class NewCarMed17ReplayTest : ProjectReplayTest() {
         val root = tempDir("mxt-store")
         val store = firstStart(root)
         val chooser = FakeFileChooser()
+        lateinit var carId: String
 
         app(chooser) {
             addCustomer("Customer B")
@@ -86,7 +88,16 @@ class NewCarMed17ReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) { exists(cell) && runCatching { text(cell) == "5500.00" }.getOrDefault(false) }
             editCell(cell, "5000")
             onNodeWithTag(cell).assertTextEquals("5000.00")
-            clickWriteAndConfirm("Write KFLMIOP", "Are you sure you want to write KFLMIOP to the binary?")
+            onNodeWithText("Write KFLMIOP").performClick()
+            waitForIdle()
+            onNodeWithText("Are you sure you want to write KFLMIOP to the binary?").assertExists()
+            mainClock.autoAdvance = false   // keep the status text on screen long enough to read
+            onNodeWithText("Yes").performClick()
+            mainClock.advanceTimeByFrame()
+            assertTrue(hasTextOnScreen("Written successfully"), "the status text after the write")
+            mainClock.autoAdvance = true
+            waitForIdle()
+            carId = car.id
 
             assertContentEquals(editedBytes, readBinBytes(bin, offset, 2), "the working BIN has the edit")
             assertContentEquals(stockBytes, readBinBytes(store.revisionBin(car.id, 0), offset, 2), "R0 still has the stock bytes")
@@ -94,6 +105,61 @@ class NewCarMed17ReplayTest : ProjectReplayTest() {
             waitForMap("Opt eng tq") { _, m -> m.yAxis.getOrNull(12) == 5000.0 }
             waitForIdle()
             onNodeWithTag(cell).assertTextEquals("5000.00")
+        }
+
+        // Reopen: a new store on the same root; the car is open again, shows the written value, R0 is stock
+        val restarted = restart(root)
+        val reopened = assertNotNull(CurrentProject.car.value, "the last open car is open after a restart")
+        assertEquals(carId, reopened.id)
+        assertEquals(EcuPlatform.MED17, CurrentProject.ecuFamily.value)
+        assertEquals(bin.absolutePath, data.preferences.bin.BinFilePreferences.getStoredFile().absolutePath)
+        assertEquals("Opt eng tq", KfmiopPreferences.getSelectedMap()?.first?.tableName, "the KFLMIOP assignment after the restart")
+        assertContentEquals(editedBytes, readBinBytes(bin, offset, 2), "the working BIN keeps the edit")
+        app(chooser) {
+            waitForMap("Opt eng tq") { _, m -> m.yAxis.getOrNull(12) == 5000.0 }
+            openSection("Calibration")
+            openTab("KFLMIOP")
+            waitUntil(timeoutMillis = WAIT_MS) { exists(cell) && runCatching { text(cell) == "5000.00" }.getOrDefault(false) }
+        }
+        assertContentEquals(stock, restarted.revisionBin(carId, 0).readBytes(), "R0 after the restart")
+    }
+
+    @Test
+    fun `MED17 404E tuned BIN - the same detection, R0 is whatever the user picked`() {
+        val tunedSource = PrivateTestData.file("example/med17/404E/ots/ots-stage-1.bin")
+        val xdfSource = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
+        val folder = tempDir("mxt-user-folder")
+        val bin = tunedSource.copyTo(File(folder, tunedSource.name))
+        xdfSource.copyTo(File(folder, xdfSource.name))
+        val tuned = tunedSource.readBytes()
+        val root = tempDir("mxt-store")
+        val store = firstStart(root)
+        val chooser = FakeFileChooser()
+
+        app(chooser) {
+            addCustomer("Customer B")
+            click("customer-home-new-car")
+            chooser.queueOpen(bin)
+            click("new-car-choose-bin")
+            waitForTag("new-car-detection")
+
+            // the same outcome as for the stock BIN
+            assertText("new-car-family-chip", "MED17")
+            assertTrue(exists("new-car-tier-chip"))
+            assertText("new-car-definitions-line", "${xdfSource.name} found next to the BIN")
+            assertEquals(2, (0..5).count { exists("new-car-profile-option-$it") }, "both fitting profiles are offered")
+            assertText("new-car-profile-line", "2 profiles match \u2014 choose one")
+            typeInto("new-car-name", "Test car 404E tuned")
+            assertEnabled("new-car-create", false)   // no profile is preselected
+            click("new-car-profile-option-0")
+            click("new-car-create")
+            waitForTag("revisions-title")
+
+            val car = assertNotNull(CurrentProject.car.value)
+            assertEquals(EcuPlatform.MED17, car.family)
+            assertContentEquals(tuned, store.revisionBin(car.id, 0).readBytes(), "R0 is the tuned file the user picked")
+            assertNotWritable(store.revisionBin(car.id, 0))
+            assertText("revision-detail-0", "${tunedSource.name} \u00b7 locked")
         }
     }
 }

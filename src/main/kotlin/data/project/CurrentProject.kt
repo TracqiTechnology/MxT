@@ -82,8 +82,11 @@ object CurrentProject {
     fun openCar(id: String): Unit = synchronized(lock) {
         ensureObservers()
         val store = _store.value
-        val car = store.cars.value.firstOrNull { it.id == id } ?: throw NoSuchElementException("No car $id")
+        if (store.cars.value.none { it.id == id }) throw NoSuchElementException("No car $id")
+        // Capture first, then read: re-opening the open car must apply what was just captured,
+        // not the record from before (numeric settings are only captured here and on exit).
         captureNow()
+        val car = store.cars.value.first { it.id == id }
         applyToPrefs(car)
         _customer.value = store.customers.value.firstOrNull { it.id == car.customerId }
         _car.value = car
