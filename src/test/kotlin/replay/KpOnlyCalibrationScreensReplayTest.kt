@@ -106,6 +106,10 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
         /** The dialog's sentence when Confirm rewrites the listed maps; else it says "Confirming does not resample the listed maps:". */
         const val RESAMPLES_LISTED = "Confirming includes the listed maps in the same write, resampled onto the new breakpoints:"
 
+        /** The 16-bit KFZW load axis: count word 0x10030, 12 x u16 LoHi from 0x10032. */
+        const val KFZW_X_16BIT = 0x10032
+        const val BIN_16BIT = "example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin"
+
         const val REFUSAL = "MxT can't yet read this KP map's layout reliably; waits on #138"
 
         /** KFZW rpm[12]: 0x100C2 + 12 = 0x100CE = 7d = 125 x 40 = 5000; 4760 / 40 = 119 = 77. */
@@ -313,6 +317,62 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
         xdfSession(withKp = true) { s, xdf -> assertRpmBreakpointWritten(s, xdf) }
 
     /**
+     * Pins what happens today on the BIN whose KFZW load axis is the 16-bit one at 0x10032, and is not what
+     * the tuner wants: the profile selects the XDF's 16-bit KFZW, the new check counts "KFZW 16" and "KFZW2 16"
+     * as written, and the batch is then refused on its own bytes. The primary writes its unchanged load axis, so
+     * SharedAxisBatch resamples the KP's "KFZW2 16" along load too: the KP reads that axis as 9.75... (scale
+     * 0.0234375), the XDF as 9.750208... (0.023438), and one cell of "KFZW2 16" encodes a count away from "KFZW2"'s
+     * (first difference at 0x11d33). The dialog says Confirm resamples the listed maps, as the batch builds.
+     * Expected to change to the written result when SharedAxisBatch stops resampling an axis whose bytes are
+     * unchanged. Nothing is written.
+     */
+    @Test
+    fun `XDF with the KP on the 16-bit KFZW BIN - a new KFZW rpm breakpoint is refused on KFZW2 16 and nothing is written`() =
+        xdfSession(withKp = true, bin = BIN_16BIT, loadAt = KFZW_X_16BIT) { s, xdf ->
+            val stock = s.bytes()
+            assertEquals(0x7D, stock.u8(RPM_12), "the BIN is not the one the expected values are derived from")
+            app {
+                openRail("Calibration")
+                openTab("KFZW")
+                assertKfzwShown("-10.5", lastLoad = "191.23") // 1fdf = 8159 x 0.023438
+                writeNewRpmBreakpoint(RESAMPLES_LISTED)
+
+                assertEquals(
+                    "Write failed: Refusing batch write: 'KFZW2' and 'KFZW2 16' encode conflicting bytes at 0x11d33",
+                    tagText("kfzw-write-status"), "write status"
+                )
+                assertImage(stock, s.bytes())
+                s.awaitShownMatchesDisk(listOf(selected(KfzwPreferences)))
+                waitForIdle()
+                openTab("KFZW (Comparison)")
+                assertEquals("5000", tagText("kfzw-original-y-12"), "the rpm breakpoint the app holds")
+                assertRow12Stock()
+            }
+            reopenedWithTheXdf(s, xdf, withKp = true) { fresh ->
+                app {
+                    openRail("Calibration")
+                    openTab("KFZW")
+                    openTab("KFZW (Input)")
+                    assertEquals("5000", tagText("kfzw-input-y-12"), "rpm breakpoint 12 after reopening")
+                }
+                assertRow12Stock()
+                assertImage(stock, fresh.bytes())
+            }
+        }
+
+    /** The parse of KFZW (the 16-bit variant the screen holds) and "KFZW 16": rpm 5000 and row 12 as the BIN has it. */
+    private fun assertRow12Stock() {
+        for ((name, map) in listOf("KFZW" to parsed("KFZW", KFZW_X_16BIT), "KFZW 16" to parsed("KFZW 16"))) {
+            assertEquals(5000.0, map.yAxis[12], 1e-9, "$name rpm breakpoint 12")
+            // KFZW row 12 at 0x11d02: 37 37 33 2e ... f8 (xxd, signed).
+            assertEquals(0x37 * 0.75, map.zAxis[12][0], 1e-9, "$name z[12][0]")
+            assertEquals(0x2E * 0.75, map.zAxis[12][3], 1e-9, "$name z[12][3]")
+            assertEquals(-8 * 0.75, map.zAxis[12][11], 1e-9, "$name z[12][11], f8")
+            assertEquals(416 * 0.023438, map.xAxis[0], 1e-3, "$name first load breakpoint, 01a0 on 0x10032")
+        }
+    }
+
+    /**
      * Without the XDF the screen refuses before the writer, naming KFZWMS (unreadable until #138): the writer's
      * new rule does not open this path. Nothing is written.
      */
@@ -458,14 +518,14 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
 
     /** The 2019 XDF and the BIN, the MBox profile applied, and with [withKp] a copy of the KP beside them. */
     private fun xdfSession(
-        withKp: Boolean, block: (ReplaySession, File) -> Unit
+        withKp: Boolean, bin: String = BIN, loadAt: Int = KFZW_X, block: (ReplaySession, File) -> Unit
     ) = ConfigurationW6.withOwnPreferences {
         val xdf = PrivateTestData.file(XDF)
-        AxisRescalerKfzwSession.open(AxisRescalerKfzwSession.ME7, xdf, PrivateTestData.file(BIN)).use { s ->
+        AxisRescalerKfzwSession.open(AxisRescalerKfzwSession.ME7, xdf, PrivateTestData.file(bin)).use { s ->
             assertTrue(s.xdfLoaded, "the app never finished loading ${xdf.name}")
             if (withKp) addKp(s) else awaitNoKp(s)
             val kfzw = AxisRescalerKfzwSession.kfzwDefinition()
-            assertEquals(KFZW_Z to KFZW_X, kfzw.zAxis.address to kfzw.xAxis?.address, "the 8-bit KFZW is selected")
+            assertEquals(KFZW_Z to loadAt, kfzw.zAxis.address to kfzw.xAxis?.address, "the profile's KFZW is selected")
             block(s, xdf)
         }
     }
