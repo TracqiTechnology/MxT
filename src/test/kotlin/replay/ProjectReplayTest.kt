@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.model.EcuPlatform
@@ -101,7 +102,9 @@ abstract class ProjectReplayTest : ReplayTestBase() {
 
     // ── what the user does ────────────────────────────────────────────────
 
+    /** What a user does: scrolls the control into view when the screen scrolls, then clicks it. */
     protected fun SkikoComposeUiTest.click(tag: String) {
+        runCatching { onNodeWithTag(tag).performScrollTo() }
         onNodeWithTag(tag).performClick()
         waitForIdle()
     }
