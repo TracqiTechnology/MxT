@@ -44,7 +44,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 import java.io.File
 
+/** The map references of the last applied profile that matched no loaded definition. Their slots stay empty. */
+data class UnresolvedRefs(
+    val maps: Map<MapPreference, MapDefinitionRef> = emptyMap(),
+    val kfzwSwitch: List<MapDefinitionRef> = emptyList()
+)
+
 object ProfileManager {
+
+    /** What in a table name says which of several like-named maps it is. */
+    private val mapQualifier = Regex("""\(MAIN\)|\b(Gasoline|Ethanol)\s+\d+\b""", RegexOption.IGNORE_CASE)
 
     private val json = Json {
         prettyPrint = true
@@ -57,6 +66,9 @@ object ProfileManager {
 
     private val _userProfiles = MutableStateFlow<List<ConfigurationProfile>>(emptyList())
     val userProfiles: StateFlow<List<ConfigurationProfile>> = _userProfiles.asStateFlow()
+
+    private val _unresolvedRefs = MutableStateFlow(UnresolvedRefs())
+    val unresolvedRefs: StateFlow<UnresolvedRefs> = _unresolvedRefs.asStateFlow()
 
     private val mapPreferencesByKey: Map<String, MapPreference> = mapOf(
         "KRKTE" to KrktePreferences,
@@ -208,6 +220,12 @@ object ProfileManager {
         }
         // Tier 2: exact tableName
         val t2 = tableDefs.filter { def -> ref.tableName == def.tableName }
+        // The name-prefix tiers never take a table whose name stops short of "(MAIN)" or of the
+        // fuel map ("Gasoline N" / "Ethanol N") the reference names: that is another map, and
+        // the slot stays empty for the user to pick.
+        fun dropsQualifier(def: data.parser.xdf.TableDefinition): Boolean =
+            ref.tableName.startsWith(def.tableName, ignoreCase = true) &&
+                mapQualifier.containsMatchIn(ref.tableName.substring(def.tableName.length))
         // Tier 3: boundary-aware bidirectional prefix — "KFZW (16-bit load)" ↔ "KFZW"
         // match, but "KFZW" never matches "KFZWOP" or "KFZW2".
         // '_' counts as an identifier character in Bosch map names (KFZW_UM ≠ KFZW).
@@ -216,7 +234,8 @@ object ProfileManager {
                 (longer.length == shorter.length ||
                     (!longer[shorter.length].isLetterOrDigit() && longer[shorter.length] != '_'))
         val t3 = tableDefs.filter { def ->
-            boundaryPrefix(def.tableName, ref.tableName) || boundaryPrefix(ref.tableName, def.tableName)
+            boundaryPrefix(def.tableName, ref.tableName) ||
+                (boundaryPrefix(ref.tableName, def.tableName) && !dropsQualifier(def))
         }
         // Tier 4: description prefix token — XDF descriptions start with Bosch
         // identifiers (e.g., "KFLDRL ldtvr_w(%) vs ...")
@@ -228,11 +247,11 @@ object ProfileManager {
                     (ref.unit.isEmpty() || def.zAxis.unit.isEmpty() || ref.unit.equals(def.zAxis.unit, ignoreCase = true))
             }
         } else emptyList()
-        // Tier 5: legacy loose bidirectional startsWith — keeps every profile that
-        // resolved before this resolver existed resolving.
+        // Tier 5: legacy loose bidirectional startsWith — keeps profiles that resolved
+        // before this resolver existed resolving, short of a dropped qualifier.
         val t5 = tableDefs.filter { def ->
             def.tableName.startsWith(ref.tableName, ignoreCase = true) ||
-                ref.tableName.startsWith(def.tableName, ignoreCase = true)
+                (ref.tableName.startsWith(def.tableName, ignoreCase = true) && !dropsQualifier(def))
         }
         // The variant choice at read time only moves between same-titled tables, so a
         // reference never falls through to a loose-tier map with another name
@@ -252,9 +271,12 @@ object ProfileManager {
             KpHintParser.definitions.value,
             A2lCalibrationParser.tableDefinitions.value
         )
+        val unresolved = mutableMapOf<MapPreference, MapDefinitionRef>()
         for ((key, ref) in profile.mapDefinitions) {
             val pref = mapPreferencesByKey[key] ?: continue
-            pref.setSelectedMap(resolveMapRef(ref, tableDefs))
+            val matched = resolveMapRef(ref, tableDefs)
+            pref.setSelectedMap(matched)
+            if (matched == null) unresolved[pref] = ref
         }
 
         // Apply primary fueling
@@ -332,6 +354,7 @@ object ProfileManager {
 
         // Apply multi-map definitions (e.g. KFZW switch maps)
         val switchRefs = profile.multiMapDefinitions["KFZW_SWITCH"]
+        val unresolvedSwitch = mutableListOf<MapDefinitionRef>()
         if (switchRefs != null) {
             KfzwSwitchMapPreferences.clear()
             for (ref in switchRefs) {
@@ -339,9 +362,12 @@ object ProfileManager {
                 val matched = resolveMapRef(ref, tableDefs)
                 if (matched != null) {
                     KfzwSwitchMapPreferences.addMap(matched)
+                } else {
+                    unresolvedSwitch.add(ref)
                 }
             }
         }
+        _unresolvedRefs.value = UnresolvedRefs(unresolved, unresolvedSwitch)
     }
 
     fun saveToFile(profile: ConfigurationProfile, file: File) {
