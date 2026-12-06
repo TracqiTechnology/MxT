@@ -562,18 +562,6 @@ fun main() {
 /** Where the images go: `-PscreenshotDir` (the `mxt.screenshotDir` property), else the documentation's folder. */
 private val imageDir: File = File(System.getProperty("mxt.screenshotDir")?.takeIf { it.isNotBlank() } ?: "documentation/images")
 
-/** `-Pscreenshots.theme=dark|light`: every capture goes through [Themed], the one place the theme is chosen. */
-private val screenshotTheme: String = System.getProperty("mxt.screenshotTheme")?.takeIf { it.isNotBlank() } ?: "dark"
-
-@Composable
-private fun Themed(content: @Composable () -> Unit) {
-    require(screenshotTheme == "dark" || screenshotTheme == "light") { "-Pscreenshots.theme must be dark or light, not '$screenshotTheme'" }
-    // The light theme arrives with the Theme member's MxTTheme(darkTheme = ...): until then asking for it must not
-    // silently produce a dark image.
-    check(screenshotTheme == "dark") { "The light theme is not in this build yet" }
-    MxTTheme { content() }
-}
-
 private fun imageFile(filename: String): File = File(imageDir, filename).also { it.parentFile.mkdirs() }
 
 private lateinit var projectStore: ProjectStore
@@ -629,7 +617,7 @@ private fun captureScreen(
 ) {
     print("Capturing $filename...")
     val scene = ImageComposeScene(width, height, density = Density(1f)) {
-        Themed { content() }
+        MxTTheme { content() }
     }
     // Render multiple frames to settle LaunchedEffects and collectAsState
     repeat(20) { scene.render(it * 16_000_000L) }
@@ -656,7 +644,7 @@ private fun captureNewCarDetected(filename: String) {
     }
     val navState = NavigationState().also { it.navigateToNewCar() }
     val scene = ImageComposeScene(1480, 1080, density = Density(1f)) {
-        Themed { CompositionLocalProvider(LocalFileChooser provides chooser) { MxTApp(navState) } }
+        MxTTheme { CompositionLocalProvider(LocalFileChooser provides chooser) { MxTApp(navState) } }
     }
     repeat(10) { scene.render(it * 16_000_000L) }
     val press = Offset(975f, 217f)
@@ -680,7 +668,7 @@ private fun captureScreenWithLogData(
 ) {
     print("Capturing $filename (with log data)...")
     val scene = ImageComposeScene(width, height, density = Density(1f)) {
-        Themed { content() }
+        MxTTheme { content() }
     }
     // Initial render to start LaunchedEffect collectors
     repeat(10) { scene.render(it * 16_000_000L) }
@@ -715,7 +703,7 @@ private fun captureScreenWithTwoPhaseLogData(
 ) {
     print("Capturing $filename (with log data)...")
     val scene = ImageComposeScene(width, height, density = Density(1f)) {
-        Themed { content() }
+        MxTTheme { content() }
     }
     // Initial render to start LaunchedEffect collectors
     repeat(5) { scene.render(it * 16_000_000L) }

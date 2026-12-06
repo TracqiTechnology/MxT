@@ -262,10 +262,8 @@ tasks.register<JavaExec>("screenshots") {
     classpath = sourceSets["main"].runtimeClasspath
     workingDir = projectDir
     systemProperty("mxt.appDataDir", layout.buildDirectory.dir("screenshot-app-data").get().asFile.absolutePath)
-    // -Pscreenshots.out=<dir> sends the images there instead of over documentation/images/;
-    // -Pscreenshots.theme=dark|light picks the theme they are taken in (default dark).
-    providers.gradleProperty("screenshots.out").orNull?.let { systemProperty("mxt.screenshotDir", it) }
-    providers.gradleProperty("screenshots.theme").orNull?.let { systemProperty("mxt.screenshotTheme", it) }
+    // -PscreenshotDir=<dir> sends the images there instead of over documentation/images/.
+    providers.gradleProperty("screenshotDir").orNull?.let { systemProperty("mxt.screenshotDir", it) }
 }
 
 tasks.register<JavaExec>("cli") {
