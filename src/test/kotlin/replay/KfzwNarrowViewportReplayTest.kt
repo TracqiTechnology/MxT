@@ -8,7 +8,6 @@ import data.model.EcuPlatform
 import data.preferences.SharedAxisPreferences
 import org.junit.jupiter.api.Tag
 import ui.navigation.CalibrationTab
-import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.theme.MxTTheme
 import java.io.File
@@ -45,7 +44,7 @@ class KfzwNarrowViewportReplayTest : ReplayTestBase() {
                     val navigation = androidx.compose.runtime.remember {
                         NavigationState().also { it.navigateToCalibration(CalibrationTab.KFZW) }
                     }
-                    MxTApp(navigation)
+                    MxTAppWithCar(navigation)
                 }
             }
             waitForIdle()
