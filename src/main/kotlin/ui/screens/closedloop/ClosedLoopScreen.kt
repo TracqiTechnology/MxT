@@ -41,6 +41,13 @@ import ui.theme.Primary
 import java.awt.Desktop
 import java.io.File
 import java.net.URI
+import ui.components.WriteTargetNote
+import ui.components.binWriteStatusToDraft
+import ui.components.isWritable
+import ui.components.rememberWriteTarget
+import ui.components.writeLabel
+import ui.components.writeQuestion
+import data.project.draft.WriteTarget
 
 @Composable
 fun ClosedLoopScreen(
@@ -462,6 +469,7 @@ private fun ClosedLoopCorrectionTab(
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
     val canWrite = binLoaded && mlhfmMapConfigured
+    val writeTarget = rememberWriteTarget()
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Sub-tab row
@@ -556,10 +564,10 @@ private fun ClosedLoopCorrectionTab(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Button(
                         onClick = { showWriteConfirmation = true },
-                        enabled = canWrite,
+                        enabled = canWrite && writeTarget.isWritable,
                         modifier = Modifier.testTag("cl-correction-write")
                     ) {
-                        Text("Write MLHFM")
+                        Text(writeTarget.writeLabel("MLHFM"))
                     }
 
                     Spacer(modifier = Modifier.width(12.dp))
@@ -569,6 +577,7 @@ private fun ClosedLoopCorrectionTab(
                         modifier = Modifier.testTag("mlhfm-write-status")
                     )
                 }
+                WriteTargetNote(writeTarget)
 
                 if (!canWrite) {
                     val message = when {
@@ -590,7 +599,7 @@ private fun ClosedLoopCorrectionTab(
     if (showWriteConfirmation) {
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
-            title = { Text("Write MLHFM") },
+            title = { Text(writeTarget.writeQuestion("MLHFM")) },
             text = { Text("Are you sure you want to write the corrected MLHFM to the binary?") },
             confirmButton = {
                 TextButton(
@@ -599,11 +608,11 @@ private fun ClosedLoopCorrectionTab(
                         showWriteConfirmation = false
                         val pair = MlhfmPreferences.getSelectedMap()
                         if (pair != null) {
-                            writeStatus = binWriteStatusOf {
+                            writeStatus = binWriteStatusToDraft { draftBin ->
                                 val mlhfmToWrite = correction.fitMlhfm.let {
                                     if (it.yAxis.isNotEmpty()) it else correction.correctedMlhfm
                                 }
-                                BinWriter.write(BinFilePreferences.file.value, pair.first, MlhfmCurve.forWrite(mlhfmToWrite, pair.second))
+                                BinWriter.write(draftBin, pair.first, MlhfmCurve.forWrite(mlhfmToWrite, pair.second))
                             }
                         }
                     }
@@ -749,6 +758,7 @@ private fun ClosedLoopMlhfmTab(
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
     val canWrite = binLoaded && mlhfmMapConfigured
+    val writeTarget = rememberWriteTarget()
 
     val inputPoints = remember(correction) {
         correction.inputMlhfm.yAxis.indices.map { i ->
@@ -831,10 +841,10 @@ private fun ClosedLoopMlhfmTab(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Button(
                         onClick = { showWriteConfirmation = true },
-                        enabled = canWrite,
+                        enabled = canWrite && writeTarget.isWritable,
                         modifier = Modifier.testTag("cl-mlhfm-write")
                     ) {
-                        Text("Write MLHFM")
+                        Text(writeTarget.writeLabel("MLHFM"))
                     }
 
                     Spacer(modifier = Modifier.width(12.dp))
@@ -844,6 +854,7 @@ private fun ClosedLoopMlhfmTab(
                         modifier = Modifier.testTag("mlhfm-write-status")
                     )
                 }
+                WriteTargetNote(writeTarget)
 
                 if (!canWrite) {
                     val message = when {
@@ -865,7 +876,7 @@ private fun ClosedLoopMlhfmTab(
     if (showWriteConfirmation) {
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
-            title = { Text("Write MLHFM") },
+            title = { Text(writeTarget.writeQuestion("MLHFM")) },
             text = { Text("Are you sure you want to write MLHFM to the binary?") },
             confirmButton = {
                 TextButton(
@@ -874,11 +885,11 @@ private fun ClosedLoopMlhfmTab(
                         showWriteConfirmation = false
                         val pair = MlhfmPreferences.getSelectedMap()
                         if (pair != null) {
-                            writeStatus = binWriteStatusOf {
+                            writeStatus = binWriteStatusToDraft { draftBin ->
                                 val mlhfmToWrite = correction.fitMlhfm.let {
                                     if (it.yAxis.isNotEmpty()) it else correction.correctedMlhfm
                                 }
-                                BinWriter.write(BinFilePreferences.file.value, pair.first, MlhfmCurve.forWrite(mlhfmToWrite, pair.second))
+                                BinWriter.write(draftBin, pair.first, MlhfmCurve.forWrite(mlhfmToWrite, pair.second))
                             }
                         }
                     }

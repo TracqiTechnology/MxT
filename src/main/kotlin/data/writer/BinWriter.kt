@@ -63,6 +63,33 @@ object BinWriter {
     }
 
     /**
+     * How many z cells of [tableDefinition] a write of [map] would change in [file]: the proposed
+     * map is encoded exactly as a write encodes it, and its cells are compared with the bytes the
+     * file holds now. Nothing is written. Throws the same refusal a write would.
+     */
+    fun changedCellCount(file: File, tableDefinition: TableDefinition, map: Map3d): Int {
+        val original = file.readBytes()
+        val z = tableDefinition.zAxis
+        val region = prepareWriteRegions(tableDefinition, map, original).firstOrNull { it.axis == z }
+            ?: return 0
+        val cell = maxOf(1, z.sizeBits / 8)
+        val start = z.address
+        require(start >= 0 && start.toLong() + region.bytes.size <= original.size) {
+            "Refusing to write '${tableDefinition.tableName}': region is outside the ${original.size}-byte BIN"
+        }
+        var changed = 0
+        var offset = 0
+        while (offset < region.bytes.size) {
+            val end = minOf(offset + cell, region.bytes.size)
+            for (i in offset until end) {
+                if (region.bytes[i] != original[start + i]) { changed++; break }
+            }
+            offset = end
+        }
+        return changed
+    }
+
+    /**
      * Atomically writes a related set of calibration tables.
      *
      * Every map is dimension-checked, encoded, collision-checked and decoded from

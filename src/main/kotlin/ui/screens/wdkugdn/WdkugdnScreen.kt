@@ -36,6 +36,13 @@ import ui.components.binWriteStatusOf
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
+import ui.components.WriteTargetNote
+import ui.components.binWriteStatusToDraft
+import ui.components.isWritable
+import ui.components.rememberWriteTarget
+import ui.components.writeLabel
+import ui.components.writeQuestion
+import data.project.draft.WriteTarget
 
 @Composable
 fun WdkugdnScreen() {
@@ -80,6 +87,7 @@ fun WdkugdnScreen() {
 
     // Write state
     val binFile by BinFilePreferences.file.collectAsState()
+    val writeTarget = rememberWriteTarget()
     val binLoaded = binFile.exists() && binFile.isFile
     val wdkugdnConfigured = WdkugdnPreferences.getSelectedMap() != null
     val kfwdkmsnConfigured = KfwdkmsnPreferences.getSelectedMap() != null
@@ -98,7 +106,7 @@ fun WdkugdnScreen() {
     if (showWriteConfirmation) {
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
-            title = { Text("Write WDKUGDN") },
+            title = { Text(writeTarget.writeQuestion("WDKUGDN")) },
             text = { Text("Are you sure you want to write WDKUGDN to the binary?") },
             confirmButton = {
                 TextButton(
@@ -106,9 +114,9 @@ fun WdkugdnScreen() {
                         showWriteConfirmation = false
                         val wdkugdnPair = WdkugdnPreferences.getSelectedMap()
                         if (wdkugdnPair != null && outputMap != null) {
-                            writeStatus = binWriteStatusOf {
+                            writeStatus = binWriteStatusToDraft { draftBin ->
                                 BinWriter.write(
-                                    BinFilePreferences.file.value,
+                                    draftBin,
                                     wdkugdnPair.first,
                                     outputMap
                                 )
@@ -149,6 +157,7 @@ fun WdkugdnScreen() {
                 binLoaded = binLoaded,
                 binFileName = if (binLoaded) binFile.name else "Not loaded",
                 onWriteClick = { showWriteConfirmation = true },
+                writeTarget = writeTarget,
                 writeStatus = writeStatus
             )
             1 -> AlphaNDiagnosticTab()
@@ -169,6 +178,7 @@ private fun WdkugdnTab(
     binLoaded: Boolean,
     binFileName: String,
     onWriteClick: () -> Unit,
+    writeTarget: WriteTarget,
     writeStatus: BinWriteStatus
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
@@ -280,9 +290,9 @@ private fun WdkugdnTab(
                 ) {
                     Button(
                         onClick = onWriteClick,
-                        enabled = binLoaded && wdkugdnConfigured && kfwdkmsnConfigured && outputMap != null
+                        enabled = binLoaded && wdkugdnConfigured && kfwdkmsnConfigured && outputMap != null && writeTarget.isWritable
                     ) {
-                        Text("Write WDKUGDN")
+                        Text(writeTarget.writeLabel("WDKUGDN"))
                     }
 
                     Spacer(modifier = Modifier.width(12.dp))
@@ -292,6 +302,7 @@ private fun WdkugdnTab(
                         modifier = Modifier.testTag("wdkugdn-write-status")
                     )
                 }
+                WriteTargetNote(writeTarget)
 
                 if (!wdkugdnConfigured || !kfwdkmsnConfigured) {
                     Text(
@@ -341,6 +352,7 @@ private fun AlphaNDiagnosticTab() {
 
     // BIN file state
     val binFile by BinFilePreferences.file.collectAsState()
+    val writeTarget = rememberWriteTarget()
     val binLoaded = binFile.exists() && binFile.isFile
 
     // Write state for KFURL
@@ -362,15 +374,15 @@ private fun AlphaNDiagnosticTab() {
     if (showWriteKfurlConfirmation) {
         AlertDialog(
             onDismissRequest = { showWriteKfurlConfirmation = false },
-            title = { Text("Write KFURL") },
+            title = { Text(writeTarget.writeQuestion("KFURL")) },
             text = { Text("Are you sure you want to write the suggested KFURL to the binary?") },
             confirmButton = {
                 TextButton(onClick = {
                     showWriteKfurlConfirmation = false
                     val suggestedMap = alphaNResult?.suggestedKfurlMap
                     if (suggestedMap != null && kfurlTableDef != null) {
-                        writeKfurlStatus = binWriteStatusOf {
-                            BinWriter.write(BinFilePreferences.file.value, kfurlTableDef, suggestedMap)
+                        writeKfurlStatus = binWriteStatusToDraft { draftBin ->
+                            BinWriter.write(draftBin, kfurlTableDef, suggestedMap)
                         }
                     }
                 }) { Text("Yes") }
@@ -384,15 +396,15 @@ private fun AlphaNDiagnosticTab() {
     if (showWriteKfpbrkConfirmation) {
         AlertDialog(
             onDismissRequest = { showWriteKfpbrkConfirmation = false },
-            title = { Text("Write KFPBRK") },
+            title = { Text(writeTarget.writeQuestion("KFPBRK")) },
             text = { Text("Are you sure you want to write the suggested KFPBRK to the binary?") },
             confirmButton = {
                 TextButton(onClick = {
                     showWriteKfpbrkConfirmation = false
                     val suggestedMap = alphaNResult?.suggestedKfpbrkMap
                     if (suggestedMap != null && kfpbrkTableDef != null) {
-                        writeKfpbrkStatus = binWriteStatusOf {
-                            BinWriter.write(BinFilePreferences.file.value, kfpbrkTableDef, suggestedMap)
+                        writeKfpbrkStatus = binWriteStatusToDraft { draftBin ->
+                            BinWriter.write(draftBin, kfpbrkTableDef, suggestedMap)
                         }
                     }
                 }) { Text("Yes") }
@@ -717,9 +729,9 @@ private fun AlphaNDiagnosticTab() {
                             ) {
                                 Button(
                                     onClick = { showWriteKfurlConfirmation = true },
-                                    enabled = binLoaded && kfurlTableDef != null
+                                    enabled = binLoaded && kfurlTableDef != null && writeTarget.isWritable
                                 ) {
-                                    Text("Write KFURL to BIN")
+                                    Text(writeTarget.writeLabel("KFURL"))
                                 }
 
                                 Spacer(modifier = Modifier.width(12.dp))
@@ -729,6 +741,7 @@ private fun AlphaNDiagnosticTab() {
                                     modifier = Modifier.testTag("kfurl-write-status")
                                 )
                             }
+                            WriteTargetNote(writeTarget)
 
                             if (kfurlTableDef == null) {
                                 Text(
@@ -842,9 +855,9 @@ private fun AlphaNDiagnosticTab() {
                                 ) {
                                     Button(
                                         onClick = { showWriteKfpbrkConfirmation = true },
-                                        enabled = binLoaded && kfpbrkTableDef != null
+                                        enabled = binLoaded && kfpbrkTableDef != null && writeTarget.isWritable
                                     ) {
-                                        Text("Write KFPBRK to BIN")
+                                        Text(writeTarget.writeLabel("KFPBRK"))
                                     }
 
                                     Spacer(modifier = Modifier.width(12.dp))
@@ -854,6 +867,7 @@ private fun AlphaNDiagnosticTab() {
                                         modifier = Modifier.testTag("kfpbrk-write-status")
                                     )
                                 }
+                                WriteTargetNote(writeTarget)
 
                                 if (kfpbrkTableDef == null) {
                                     Text(

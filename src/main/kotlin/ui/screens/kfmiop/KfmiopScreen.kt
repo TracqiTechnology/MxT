@@ -43,6 +43,13 @@ import ui.components.refuseUnreliableKpResample
 import ui.components.sharedAxisSiblingPairs
 import ui.components.BoundedWriteStatusLine
 import ui.components.binWriteStatusOf
+import ui.components.WriteTargetNote
+import ui.components.binWriteStatusToDraft
+import ui.components.isWritable
+import ui.components.rememberWriteTarget
+import ui.components.writeLabel
+import ui.components.writeQuestion
+import data.project.draft.WriteTarget
 import ui.components.valueAboveMaximumText
 import ui.navigation.CalibrationTab
 import ui.theme.ChartRed
@@ -248,6 +255,7 @@ fun KfmiopScreen() {
 
     // Write prerequisites — scalar mode uses scalarOutputMap, 2D uses kfmiopResult
     val binFile by BinFilePreferences.file.collectAsState()
+    val writeTarget = rememberWriteTarget()
     val binLoaded = binFile.exists() && binFile.isFile
     val kfmiopMapConfigured = kfmiopPair != null
     val canWrite = binLoaded && kfmiopMapConfigured && torqueRefusal == null && (
@@ -281,7 +289,7 @@ fun KfmiopScreen() {
     }
 
     if (showWriteConfirmation) {
-        val writeDialogTitle = if (isScalar) "Write Max Load Ceiling" else "Write $mapLabel"
+        val writeDialogTitle = writeTarget.writeQuestion(if (isScalar) "Max Load Ceiling" else mapLabel)
         val writeDialogText = if (isScalar) {
             "Are you sure you want to write the max load ceiling to the binary?"
         } else {
@@ -326,8 +334,8 @@ fun KfmiopScreen() {
                     onClick = {
                         showWriteConfirmation = false
                         if (confirmBatch != null && torqueRefusal == null) {
-                            writeStatus = binWriteStatusOf {
-                                BinWriter.writeBatch(BinFilePreferences.file.value, confirmBatch())
+                            writeStatus = binWriteStatusToDraft { draftBin ->
+                                BinWriter.writeBatch(draftBin, confirmBatch())
                             }
                         }
                     }
@@ -428,6 +436,7 @@ fun KfmiopScreen() {
             kfmiopMapConfigured = kfmiopMapConfigured,
             kfmiopMapName = kfmiopPair?.first?.tableName,
             canWrite = canWrite,
+            writeTarget = writeTarget,
             writeStatus = if (torqueRefusal != null) BinWriteStatus.Error(torqueRefusal) else writeStatus,
             refused = torqueRefusal != null,
             atMaximumNotice = atMaximumNotice,
@@ -1067,6 +1076,7 @@ private fun WriteToBinarySection(
     kfmiopMapConfigured: Boolean,
     kfmiopMapName: String?,
     canWrite: Boolean,
+    writeTarget: WriteTarget,
     writeStatus: BinWriteStatus,
     refused: Boolean,
     atMaximumNotice: String?,
@@ -1074,7 +1084,7 @@ private fun WriteToBinarySection(
     mapLabel: String = "KFMIOP",
     isScalar: Boolean = false
 ) {
-    val writeButtonText = if (isScalar) "Write Max Load Ceiling" else "Write $mapLabel"
+    val writeButtonText = writeTarget.writeLabel(if (isScalar) "Max Load Ceiling" else mapLabel)
 
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -1105,7 +1115,7 @@ private fun WriteToBinarySection(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = onWriteClick,
-                    enabled = canWrite,
+                    enabled = canWrite && writeTarget.isWritable,
                     modifier = Modifier.testTag("kfmiop-write-button")
                 ) {
                     Text(writeButtonText)
@@ -1118,6 +1128,8 @@ private fun WriteToBinarySection(
                     modifier = Modifier.testTag("kfmiop-write-status")
                 )
             }
+
+            WriteTargetNote(writeTarget)
 
             if (atMaximumNotice != null) {
                 Text(

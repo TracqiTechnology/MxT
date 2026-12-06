@@ -46,6 +46,13 @@ import ui.components.sharedAxisSiblingPairs
 import ui.components.TimingCharts
 import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
+import ui.components.WriteTargetNote
+import ui.components.binWriteStatusToDraft
+import ui.components.isWritable
+import ui.components.rememberWriteTarget
+import ui.components.writeLabel
+import ui.components.writeQuestion
+import data.project.draft.WriteTarget
 
 private fun findMap(
     mapList: List<Pair<TableDefinition, Map3d>>,
@@ -186,6 +193,7 @@ private fun KfzwMultiSwitchScreen(
 
     // Write prerequisites
     val binFile by BinFilePreferences.file.collectAsState()
+    val writeTarget = rememberWriteTarget()
     val binLoaded = binFile.exists() && binFile.isFile
     val hasAnyMaps = switchMaps.any { it.second != null }
     val hasAnyOutputs = computedOutputs.values.any { it != null }
@@ -239,7 +247,7 @@ private fun KfzwMultiSwitchScreen(
         }
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
-            title = { Text("Write KFZW Switch Maps") },
+            title = { Text(writeTarget.writeQuestion("KFZW Switch Maps")) },
             text = {
                 SharedAxisConfirmationText(
                     baseText = "Write ${switchWrites.size} switch map(s) to the binary?",
@@ -252,8 +260,8 @@ private fun KfzwMultiSwitchScreen(
                     modifier = Modifier.testTag("write-confirm-yes"),
                     onClick = {
                         showWriteConfirmation = false
-                        writeStatus = binWriteStatusOf {
-                            BinWriter.writeBatch(BinFilePreferences.file.value, confirmBatch())
+                        writeStatus = binWriteStatusToDraft { draftBin ->
+                            BinWriter.writeBatch(draftBin, confirmBatch())
                         }
                     }
                 ) { Text(if (sharedAxisImpacts.isEmpty()) "Yes" else "Write anyway") }
@@ -333,6 +341,7 @@ private fun KfzwMultiSwitchScreen(
             binFileName = if (binLoaded) binFile.name else null,
             switchMapCount = switchMaps.count { it.second != null },
             canWrite = canWrite,
+            writeTarget = writeTarget,
             writeStatus = writeStatus,
             onWriteClick = { showWriteConfirmation = true }
         )
@@ -492,6 +501,7 @@ private fun SwitchMapWriteSection(
     binFileName: String?,
     switchMapCount: Int,
     canWrite: Boolean,
+    writeTarget: WriteTarget,
     writeStatus: BinWriteStatus,
     onWriteClick: () -> Unit
 ) {
@@ -524,10 +534,10 @@ private fun SwitchMapWriteSection(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = onWriteClick,
-                    enabled = canWrite,
+                    enabled = canWrite && writeTarget.isWritable,
                     modifier = Modifier.testTag("kfzw-switch-write-button")
                 ) {
-                    Text("Write All Switch Maps")
+                    Text(writeTarget.writeLabel("All Switch Maps"))
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))
@@ -537,6 +547,8 @@ private fun SwitchMapWriteSection(
                     modifier = Modifier.testTag("kfzw-switch-write-status")
                 )
             }
+
+            WriteTargetNote(writeTarget)
 
             if (!canWrite) {
                 Text(
@@ -667,6 +679,7 @@ private fun KfzwSingleMapScreen(
 
     // Write prerequisites
     val binFile by BinFilePreferences.file.collectAsState()
+    val writeTarget = rememberWriteTarget()
     val binLoaded = binFile.exists() && binFile.isFile
     val kfzwMapConfigured = kfzwPair != null
     val kfmiopMapConfigured = kfmiopPair != null
@@ -725,7 +738,7 @@ private fun KfzwSingleMapScreen(
         }
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
-            title = { Text("Write KFZW") },
+            title = { Text(writeTarget.writeQuestion("KFZW")) },
             text = {
                 SharedAxisConfirmationText(
                     baseText = "Are you sure you want to write KFZW to the binary?",
@@ -739,8 +752,8 @@ private fun KfzwSingleMapScreen(
                     onClick = {
                         showWriteConfirmation = false
                         if (confirmBatch != null) {
-                            writeStatus = binWriteStatusOf {
-                                BinWriter.writeBatch(BinFilePreferences.file.value, confirmBatch())
+                            writeStatus = binWriteStatusToDraft { draftBin ->
+                                BinWriter.writeBatch(draftBin, confirmBatch())
                             }
                         }
                     }
@@ -858,6 +871,7 @@ private fun KfzwSingleMapScreen(
             kfmiopMapConfigured = kfmiopMapConfigured,
             kfmiopMapName = kfmiopPair?.first?.tableName,
             canWrite = canWrite,
+            writeTarget = writeTarget,
             writeStatus = writeStatus,
             onWriteClick = { showWriteConfirmation = true }
         )
@@ -1395,6 +1409,7 @@ private fun WriteToBinarySection(
     kfmiopMapConfigured: Boolean,
     kfmiopMapName: String?,
     canWrite: Boolean,
+    writeTarget: WriteTarget,
     writeStatus: BinWriteStatus,
     onWriteClick: () -> Unit
 ) {
@@ -1433,10 +1448,10 @@ private fun WriteToBinarySection(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = onWriteClick,
-                    enabled = canWrite,
+                    enabled = canWrite && writeTarget.isWritable,
                     modifier = Modifier.testTag("kfzw-write-button")
                 ) {
-                    Text("Write KFZW")
+                    Text(writeTarget.writeLabel("KFZW"))
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))
@@ -1446,6 +1461,8 @@ private fun WriteToBinarySection(
                     modifier = Modifier.testTag("kfzw-write-status")
                 )
             }
+
+            WriteTargetNote(writeTarget)
 
             if (!canWrite) {
                 val message = when {

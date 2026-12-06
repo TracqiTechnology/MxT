@@ -37,7 +37,14 @@ import ui.components.BoundedWriteStatusLine
 import ui.components.LocalFileChooser
 import ui.components.MapAxis
 import ui.components.MapTable
+import ui.components.WriteTargetNote
 import ui.components.binWriteStatusOf
+import ui.components.binWriteStatusToDraft
+import ui.components.isWritable
+import ui.components.rememberWriteTarget
+import ui.components.writeLabel
+import ui.components.writeQuestion
+import data.project.draft.WriteTarget
 import java.io.File
 
 private fun findMap(
@@ -189,6 +196,7 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
 
     // Write state
     val binFile by BinFilePreferences.file.collectAsState()
+    val writeTarget = rememberWriteTarget()
     val binLoaded = binFile.exists() && binFile.isFile
     val kfldrlConfigured = kfldrlPair != null
     val kfldimxConfigured = kfldimxPair != null
@@ -225,15 +233,15 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
     if (showWriteKfldrlConfirm) {
         AlertDialog(
             onDismissRequest = { showWriteKfldrlConfirm = false },
-            title = { Text("Write KFLDRL") },
+            title = { Text(writeTarget.writeQuestion("KFLDRL")) },
             text = { Text("Are you sure you want to write KFLDRL to the binary?") },
             confirmButton = {
                 TextButton(onClick = {
                     showWriteKfldrlConfirm = false
                     val tableDef = kfldrlPair?.first
                     if (tableDef != null && kfldrlMap != null) {
-                        writeKfldrlStatus = binWriteStatusOf {
-                            BinWriter.write(BinFilePreferences.file.value, tableDef, kfldrlMap!!)
+                        writeKfldrlStatus = binWriteStatusToDraft { draftBin ->
+                            BinWriter.write(draftBin, tableDef, kfldrlMap!!)
                         }
                     }
                 }) { Text("Yes") }
@@ -245,15 +253,15 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
     if (showWriteKfldimxConfirm) {
         AlertDialog(
             onDismissRequest = { showWriteKfldimxConfirm = false },
-            title = { Text("Write KFLDIMX") },
+            title = { Text(writeTarget.writeQuestion("KFLDIMX")) },
             text = { Text("Are you sure you want to write KFLDIMX to the binary?") },
             confirmButton = {
                 TextButton(onClick = {
                     showWriteKfldimxConfirm = false
                     val tableDef = kfldimxPair?.first
                     if (tableDef != null && kfldimxMap != null) {
-                        writeKfldimxStatus = binWriteStatusOf {
-                            BinWriter.write(BinFilePreferences.file.value, tableDef, kfldimxMap!!)
+                        writeKfldimxStatus = binWriteStatusToDraft { draftBin ->
+                            BinWriter.write(draftBin, tableDef, kfldimxMap!!)
                         }
                     }
                 }) { Text("Yes") }
@@ -428,8 +436,9 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
             kfldrlName = kfldrlPair?.first?.tableName,
             kfldimxConfigured = kfldimxConfigured,
             kfldimxName = kfldimxPair?.first?.tableName,
-            canWriteKfldrl = binLoaded && kfldrlConfigured && hasMeasuredCoverage && kfldrlShapeMatches,
-            canWriteKfldimx = binLoaded && kfldimxConfigured && hasMeasuredCoverage && kfldimxShapeMatches,
+            canWriteKfldrl = binLoaded && kfldrlConfigured && hasMeasuredCoverage && kfldrlShapeMatches && writeTarget.isWritable,
+            canWriteKfldimx = binLoaded && kfldimxConfigured && hasMeasuredCoverage && kfldimxShapeMatches && writeTarget.isWritable,
+            writeTarget = writeTarget,
             writeKfldrlStatus = writeKfldrlStatus,
             writeKfldimxStatus = writeKfldimxStatus,
             onWriteKfldrl = {
@@ -877,6 +886,7 @@ private fun LdrpidWriteSection(
     kfldimxName: String?,
     canWriteKfldrl: Boolean,
     canWriteKfldimx: Boolean,
+    writeTarget: WriteTarget,
     writeKfldrlStatus: BinWriteStatus,
     writeKfldimxStatus: BinWriteStatus,
     onWriteKfldrl: () -> Unit,
@@ -912,19 +922,21 @@ private fun LdrpidWriteSection(
 
             // One row each: a refusal is a sentence or more and needs the width beside its button.
             WriteMapRow(
-                title = "Write KFLDRL",
+                title = writeTarget.writeLabel("KFLDRL"),
                 tag = "kfldrl",
                 enabled = canWriteKfldrl,
                 status = writeKfldrlStatus,
                 onWrite = onWriteKfldrl
             )
             WriteMapRow(
-                title = "Write KFLDIMX",
+                title = writeTarget.writeLabel("KFLDIMX"),
                 tag = "kfldimx",
                 enabled = canWriteKfldimx,
                 status = writeKfldimxStatus,
                 onWrite = onWriteKfldimx
             )
+
+            WriteTargetNote(writeTarget)
 
             if (!canWriteKfldrl || !canWriteKfldimx) {
                 val message = when {
@@ -932,9 +944,10 @@ private fun LdrpidWriteSection(
                     !kfldrlConfigured && !kfldimxConfigured -> "Select KFLDRL and KFLDIMX map definitions in Configuration."
                     !kfldrlConfigured -> "Select the KFLDRL map definition in Configuration."
                     !kfldimxConfigured -> "Select the KFLDIMX map definition in Configuration."
-                    else -> "Load log data to generate maps."
+                    // A refused write target already says why (above).
+                    else -> if (writeTarget.isWritable) "Load log data to generate maps." else null
                 }
-                Text(
+                if (message != null) Text(
                     text = message,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

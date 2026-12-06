@@ -42,6 +42,13 @@ import ui.components.binWriteStatusOf
 import ui.screens.kfzw.AxisSyncBanner
 import ui.screens.kfmiop.KfmiopAxisConvention
 import kotlin.math.abs
+import ui.components.WriteTargetNote
+import ui.components.binWriteStatusToDraft
+import ui.components.isWritable
+import ui.components.rememberWriteTarget
+import ui.components.writeLabel
+import ui.components.writeQuestion
+import data.project.draft.WriteTarget
 
 private fun findMap(
     mapList: List<Pair<TableDefinition, Map3d>>,
@@ -161,6 +168,7 @@ fun KfzwopScreen() {
 
     // Write prerequisites
     val binFile by BinFilePreferences.file.collectAsState()
+    val writeTarget = rememberWriteTarget()
     val binLoaded = binFile.exists() && binFile.isFile
     val kfzwopMapConfigured = kfzwopPair != null
     val canWrite = binLoaded && kfzwopMapConfigured && outputKfzwop != null
@@ -220,7 +228,7 @@ fun KfzwopScreen() {
         val listedMapsResampled = batchResamples && !kfmiopFirstRefused
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
-            title = { Text("Write KFZWOP") },
+            title = { Text(writeTarget.writeQuestion("KFZWOP")) },
             text = {
                 SharedAxisConfirmationText(
                     baseText = "Are you sure you want to write KFZWOP to the binary?",
@@ -236,8 +244,8 @@ fun KfzwopScreen() {
                         if (kfmiopFirstRefused) {
                             showKfmiopFirstRefusal = true
                         } else if (confirmBatch != null) {
-                            writeStatus = binWriteStatusOf {
-                                BinWriter.writeBatch(BinFilePreferences.file.value, confirmBatch())
+                            writeStatus = binWriteStatusToDraft { draftBin ->
+                                BinWriter.writeBatch(draftBin, confirmBatch())
                             }
                         }
                     }
@@ -333,6 +341,7 @@ fun KfzwopScreen() {
             kfzwopMapConfigured = kfzwopMapConfigured,
             kfzwopMapName = kfzwopPair?.first?.tableName,
             canWrite = canWrite,
+            writeTarget = writeTarget,
             sourceAxesUnusable = sourceAxesUnusable,
             writeStatus = writeStatus,
             onWriteClick = { showWriteConfirmation = true }
@@ -655,6 +664,7 @@ private fun WriteToBinarySection(
     kfzwopMapConfigured: Boolean,
     kfzwopMapName: String?,
     canWrite: Boolean,
+    writeTarget: WriteTarget,
     sourceAxesUnusable: Boolean,
     writeStatus: BinWriteStatus,
     onWriteClick: () -> Unit
@@ -688,10 +698,10 @@ private fun WriteToBinarySection(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = onWriteClick,
-                    enabled = canWrite,
+                    enabled = canWrite && writeTarget.isWritable,
                     modifier = Modifier.testTag("kfzwop-write-button")
                 ) {
-                    Text("Write KFZWOP")
+                    Text(writeTarget.writeLabel("KFZWOP"))
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))
@@ -701,6 +711,8 @@ private fun WriteToBinarySection(
                     modifier = Modifier.testTag("kfzwop-write-status")
                 )
             }
+
+            WriteTargetNote(writeTarget)
 
             if (!canWrite) {
                 val message = when {
