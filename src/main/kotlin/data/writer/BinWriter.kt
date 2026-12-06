@@ -324,13 +324,29 @@ object BinWriter {
                 knownDefinitions, region.axis, region.tableDefinition
             )
             if (sharers.isEmpty()) continue
-            // A sharer is in the batch when the batch writes that same map (title
-            // and z storage) through a definition that reads this axis storage.
+            // A sharer is in the batch when the batch writes that same map (title and z
+            // storage) through a definition that reads this axis storage, or writes the
+            // same data under another title (see [SharedAxisQuery.storesSameData]).
             val missing = sharers.filterNot { sharer ->
                 writes.any { (def, _) ->
-                    def.tableName == sharer.tableName && def.zAxis.address == sharer.zAxis.address &&
-                        SharedAxisQuery.readsStorage(def, region.axis)
+                    (def.tableName == sharer.tableName && def.zAxis.address == sharer.zAxis.address &&
+                        SharedAxisQuery.readsStorage(def, region.axis)) ||
+                        SharedAxisQuery.storesSameData(def, sharer, region.axis)
                 }
+            }
+            // A sharer whose z bytes the batch writes under other geometry is a conflict,
+            // not a missing table: confirming a bigger batch cannot resolve it.
+            val conflicts = missing.mapNotNull { sharer ->
+                writes.firstOrNull { (def, _) -> def.zAxis.address == sharer.zAxis.address }
+                    ?.let { (def, _) -> def to sharer }
+            }
+            if (conflicts.isNotEmpty()) {
+                val (written, sharer) = conflicts.first()
+                throw SharedAxisWriteRefusedException(
+                    conflicts.map { it.second },
+                    "Refusing to write '${region.tableDefinition.tableName}': '${written.tableName}' and " +
+                        "'${sharer.tableName}' define the bytes at 0x${sharer.zAxis.address.toString(16)} differently"
+                )
             }
             if (missing.isNotEmpty()) {
                 throw SharedAxisWriteRefusedException(
