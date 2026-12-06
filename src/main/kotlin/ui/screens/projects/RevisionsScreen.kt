@@ -26,6 +26,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -138,7 +140,8 @@ private fun RevisionRow(revision: Revision, onMark: () -> Unit) {
     ) {
         Text(
             "R${revision.number}", style = ProjectType.title(), color = if (revision.onTheCar) c.onTheCar else c.text2,
-            modifier = Modifier.width(56.dp).testTag("revision-number-${revision.number}"),
+            modifier = Modifier.width(56.dp).testTag("revision-number-${revision.number}")
+                .semantics { stateDescription = if (revision.onTheCar) "On the car" else "" },
         )
         Column(Modifier.weight(1f)) {
             Text(

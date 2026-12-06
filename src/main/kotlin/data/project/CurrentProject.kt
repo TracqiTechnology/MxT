@@ -113,7 +113,10 @@ object CurrentProject {
         _ecuFamily.value = null
         _customer.value = null
         _migrationError.value = null
+        val hadCars = store.cars.value.isNotEmpty()
         ProjectMigration.migrateIfNeeded(store)?.let { _migrationError.value = it }
+        // The user who upgraded finds the car they were working on open, not a list to pick it from.
+        if (!hadCars && store.lastCarId == null) store.cars.value.singleOrNull()?.let { store.lastCarId = it.id }
         val last = store.lastCarId?.let { id -> store.cars.value.firstOrNull { it.id == id } }
         if (last != null) {
             applyToPrefs(last)
