@@ -79,9 +79,11 @@ class Me7SessionW5ReplayTest {
         /**
          * Every ME7 XDF pair with the session's maps. The nyet 5120 XDF defines KFMIRL only.
          *
-         * No WinOLS KP pair runs yet. The 2019 KP pairs wait for #138 (the KP reader decodes KFMIOP,
-         * KFMIRL and KFZWOP axes wrongly) and for map selection with only a KP loaded (pickers and profile
-         * read XDF definitions only). The S4 16-bit KFZW KP and the nyet KP carry no KFMIOP or KFZWOP.
+         * No WinOLS KP pair runs yet. The three 2019 KP pairs wait for #138: the session starts with a KFMIOP
+         * write, and the KP reader decodes the KFMIOP, KFMIRL and KFZWOP axes wrongly. The S4 16-bit KFZW KP
+         * and the nyet KP carry no KFMIOP or KFZWOP at all. Picking maps with only a KP loaded works on every
+         * screen of this session; the KFZW screen's KP-only select and write is in
+         * [KpOnlyCalibrationScreensReplayTest].
          */
         val me7: List<BinPair>
             get() = BinSweepPairs.all.filter { it.platform == "ME7" && !it.isKp && it.label != "551M nyet 5120, nyet XDF" }

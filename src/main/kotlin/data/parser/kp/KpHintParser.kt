@@ -379,7 +379,8 @@ object KpHintParser {
             xScale = xScale,
             yScale = yScale,
             xUnits = xUnits,
-            yUnits = yUnits
+            yUnits = yUnits,
+            addressNote = true // only reached for names matched with their "(AR …)" note
         )
     }
 

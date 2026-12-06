@@ -20,7 +20,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
-import data.parser.xdf.XdfParser
 import data.preferences.MapPreference
 import data.preferences.bin.BinFilePreferences
 import data.preferences.kfmiop.KfmiopPreferences
@@ -35,6 +34,7 @@ import domain.math.map.Map3d
 import data.model.EcuPlatform
 import data.preferences.platform.EcuPlatformPreference
 import kotlinx.coroutines.delay
+import ui.components.rememberTableDefinitions
 import ui.components.MapAxis
 import ui.components.MapPickerDialog
 import ui.components.MapTable
@@ -43,6 +43,7 @@ import ui.components.ParameterField
 import data.writer.SharedAxisBatch
 import ui.components.SharedAxisConfirmationText
 import ui.components.confirmResamplesListedMaps
+import ui.components.refuseUnreliableKpResample
 import ui.components.sharedAxisSiblingPairs
 import ui.components.TimingCharts
 import ui.components.BoundedWriteStatusLine
@@ -68,7 +69,7 @@ private fun findMap(
 @Composable
 fun KfmirlScreen() {
     val mapList by BinParser.mapList.collectAsState()
-    val tableDefinitions by XdfParser.tableDefinitions.collectAsState()
+    val tableDefinitions = rememberTableDefinitions()
 
     var showKfmiopPicker by remember { mutableStateOf(false) }
     var showKfmirlPicker by remember { mutableStateOf(false) }
@@ -235,7 +236,10 @@ fun KfmirlScreen() {
         // The batch Yes submits; the dialog's wording is derived from it.
         val confirmBatch: (() -> List<Pair<TableDefinition, Map3d>>)? =
             if (finalOutputKfmirl != null && tableDef != null) {
-                { SharedAxisBatch.build(tableDef to finalOutputKfmirl, sharedAxisSiblingPairs(sharedAxisImpacts)) }
+                {
+                    val batch = SharedAxisBatch.build(tableDef to finalOutputKfmirl, sharedAxisSiblingPairs(sharedAxisImpacts))
+                    refuseUnreliableKpResample(batch, listOf(tableDef))
+                }
             } else null
         val listedMapsResampled = remember(sharedAxisImpacts, finalOutputKfmirl, tableDef) {
             confirmResamplesListedMaps(sharedAxisImpacts, confirmBatch)

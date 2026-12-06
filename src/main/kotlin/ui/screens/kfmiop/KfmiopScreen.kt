@@ -15,7 +15,6 @@ import data.parser.xdf.SharedAxisQuery
 import androidx.compose.ui.unit.dp
 import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
-import data.parser.xdf.XdfParser
 import data.preferences.MapPreference
 import data.preferences.bin.BinFilePreferences
 import data.preferences.kfmiop.KfmiopPreferences
@@ -29,6 +28,7 @@ import data.model.EcuPlatform
 import data.preferences.platform.EcuPlatformPreference
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
+import ui.components.rememberTableDefinitions
 import ui.components.ChartSeries
 import ui.components.LineChart
 import ui.components.MapAxis
@@ -39,6 +39,7 @@ import data.writer.SharedAxisBatch
 import ui.components.BinWriteStatus
 import ui.components.SharedAxisConfirmationText
 import ui.components.confirmResamplesListedMaps
+import ui.components.refuseUnreliableKpResample
 import ui.components.sharedAxisSiblingPairs
 import ui.components.BoundedWriteStatusLine
 import ui.components.binWriteStatusOf
@@ -87,7 +88,7 @@ private fun findMap(
 @Composable
 fun KfmiopScreen() {
     val mapList by BinParser.mapList.collectAsState()
-    val tableDefinitions by XdfParser.tableDefinitions.collectAsState()
+    val tableDefinitions = rememberTableDefinitions()
 
     var showMapPicker by remember { mutableStateOf(false) }
 
@@ -301,7 +302,10 @@ fun KfmiopScreen() {
         // The batch Yes submits; the dialog's wording is derived from it.
         val confirmBatch: (() -> List<Pair<TableDefinition, Map3d>>)? =
             if (writeMap != null && tableDef != null) {
-                { SharedAxisBatch.build(tableDef to writeMap, sharedAxisSiblingPairs(sharedAxisImpacts)) }
+                {
+                    val batch = SharedAxisBatch.build(tableDef to writeMap, sharedAxisSiblingPairs(sharedAxisImpacts))
+                    refuseUnreliableKpResample(batch, listOf(tableDef))
+                }
             } else null
         val listedMapsResampled = remember(sharedAxisImpacts, writeMap, tableDef) {
             confirmResamplesListedMaps(sharedAxisImpacts, confirmBatch)

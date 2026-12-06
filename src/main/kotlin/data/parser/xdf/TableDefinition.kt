@@ -5,7 +5,9 @@ data class TableDefinition(
     val tableDescription: String,
     val xAxis: AxisDefinition?,
     val yAxis: AxisDefinition?,
-    val zAxis: AxisDefinition
+    val zAxis: AxisDefinition,
+    /** Set only for a WinOLS KP map whose own name carries an "(AR …)" note; see [data.parser.kp.KpMapDefinition]. */
+    val kpAddressNote: Boolean = false
 ) {
     override fun toString(): String {
         return if (tableDescription.isEmpty()) tableName
