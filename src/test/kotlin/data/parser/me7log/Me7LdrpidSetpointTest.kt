@@ -43,9 +43,10 @@ class Me7LdrpidSetpointTest {
     fun `on the 2020 log plsol_w minus plsol is never negative and under one plsol step on every row`() {
         val both = rows(log2020, "plsol_w", "plsol")
         assertTrue(both.size > 15_000, "rows read: ${both.size}")
-        // plsol counts in whole steps: every plsol value of the log is a multiple of 20 hPa (the definition the
-        // log names, my_8D0907551M-5120.ecu, is in neither the repo nor the fixtures, so the step is the
-        // quantum the data shows rather than a number read from it).
+        // The step is plsol's factor in the logger definition both 551M logs name (my_8D0907551M-5120.ecu, ME7Logger
+        // v1.20 distribution, ecus/), line 257:
+        //   plsol , {BoostPressureDesired} , 0x380B43, 1, 0x0000, {mbar}, 0, 0, 20, 0, {Soll-Ladedruck}
+        // and line 258 gives plsol_w the factor 0.078125 mbar. The definition is not a fixture of this repo.
         val step = 20.0
         assertTrue(both.all { it[1].toDouble() % step == 0.0 }, "plsol is not a multiple of $step hPa")
         val outside = both.indices.filter { i ->
