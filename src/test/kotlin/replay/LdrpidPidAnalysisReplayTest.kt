@@ -87,6 +87,46 @@ class LdrpidPidAnalysisReplayTest {
         }
     }
 
+    @Test
+    fun `the PID header names plsol's step when the logger definition sits beside the log`() {
+        val pair = LdrpidW4.me7Pairs().first()
+        val globalState = GlobalTestStateSnapshot.capture()
+        var session: ReplaySession? = null
+        val temp = Files.createTempDirectory("mxt-ecu-beside").toFile()
+        try {
+            session = DraftSessions.open(ReplayFixtures.file(pair.platform.xdf), ReplayFixtures.file(pair.bin), family = pair.platform.ecu)
+            applyProfile(pair)
+            val origin = DraftSessions.originOf(session)
+            // The 2018 log (plsol only) copied to a temp dir, with a minimal definition beside it. The definition is
+            // the one the log names (my_8D0907551M-5120.ecu); only what the app reads is in it: the plsol and plsol_w
+            // lines of ME7Logger v1.20 ecus/my_8D0907551M-5120.ecu:257-258 (factors 20 and 0.078125), in its format.
+            val log = ReplayFixtures.file(pair.platform.logs.first()).copyTo(File(temp, "log_typical_20180722_131032.csv"))
+            val definition = File(temp, "my_8D0907551M-5120.ecu").apply {
+                writeText(
+                    "# minimal stand-in for ME7Logger v1.20 ecus/my_8D0907551M-5120.ecu:257-258\n" +
+                        "plsol           , {BoostPressureDesired}            , 0x380B43,  1,  0x0000, {mbar}    , 0, 0,           20,      0, {Soll-Ladedruck}\n" +
+                        "plsol_w         , {BoostPressureDesired}            , 0x382284,  2,  0x0000, {mbar}    , 0, 0,     0.078125,      0, {Soll-Ladedruck}\n"
+                )
+            }
+            CarLogs.open(listOf(log))
+            // The app keeps the log in the revision's logs folder; the definition goes beside that copy, as it
+            // would beside a log the tuner keeps with its definition.
+            definition.copyTo(File(origin.store.revisionLogDir(origin.car.id, 0), definition.name))
+            runComposeUiTest(testTimeout = 10.minutes) {
+                setContent { LdrpidScreen() }
+                openPid()
+                assertEquals("Setpoint from plsol on 1 of 1 log (20 hPa steps)", textUnder("ldrpid-setpoint-source"))
+            }
+        } finally {
+            try {
+                session?.close()
+            } finally {
+                temp.deleteRecursively()
+                globalState.restore()
+            }
+        }
+    }
+
     private fun sessions(pairs: List<LdrpidW4.Pair>, file: (String) -> File) {
         val failures = pairs.mapNotNull { pair ->
             runCatching { session(pair, file) }.exceptionOrNull()?.let { pair to it }
