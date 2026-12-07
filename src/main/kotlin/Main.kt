@@ -20,9 +20,10 @@ import data.preferences.filechooser.XdfFileChooserPreferences
 import data.preferences.kp.KpFileChooserPreferences
 import data.preferences.kp.KpFilePreferences
 import data.preferences.logheaderdefinition.LogHeaderPreference
-import data.preferences.platform.EcuPlatformPreference
 import data.preferences.xdf.XdfFilePreferences
 import data.profile.ProfileManager
+import data.project.CurrentProject
+import data.project.ProjectStore
 import data.diagnostics.DiagnosticCollector
 import ui.components.AlphaBetaDisclaimer
 import ui.components.EulaDialog
@@ -48,6 +49,10 @@ fun main() {
     KpHintParser.init()
     WinOlsCsvParser.init()
     LogHeaderPreference.loadHeaders()
+
+    // The project store: migrate today's preferences on the first start, then apply the last open
+    // car's record to the preferences before any screen reads them (the car wins).
+    CurrentProject.startup(ProjectStore.atDefaultLocation())
 
     application {
         var eulaAccepted by remember { mutableStateOf(EulaPreferences.accepted) }
@@ -99,22 +104,37 @@ fun main() {
         val xdfFile by XdfFilePreferences.file.collectAsState()
         val kpFile by KpFilePreferences.file.collectAsState()
         val csvFile by WinOlsCsvFilePreferences.file.collectAsState()
+        val customer by CurrentProject.customer.collectAsState()
+        val car by CurrentProject.car.collectAsState()
+        val carOpen = car != null
 
-        val title = remember(binFile, xdfFile, kpFile, csvFile) {
-            val platformLabel = EcuPlatformPreference.platform.shortName
-            val kpSuffix = if (kpFile.exists()) " | WinOLS KP - ${kpFile.name}" else ""
-            val csvSuffix = if (csvFile.exists()) " | WinOLS CSV - ${csvFile.name}" else ""
-            "TracQi MxT ($platformLabel) - ${binFile.name} | XDF File - ${xdfFile.name}$kpSuffix$csvSuffix"
+        val title = remember(binFile, xdfFile, kpFile, csvFile, customer, car) {
+            val open = car
+            if (open == null) {
+                "TracQi MxT"
+            } else {
+                val kpSuffix = if (kpFile.exists()) " | WinOLS KP - ${kpFile.name}" else ""
+                val csvSuffix = if (csvFile.exists()) " | WinOLS CSV - ${csvFile.name}" else ""
+                "TracQi MxT \u2014 ${customer?.name.orEmpty()} \u00B7 ${open.name} (${open.family.shortName})" +
+                    " - ${binFile.name} | XDF File - ${xdfFile.name}$kpSuffix$csvSuffix"
+            }
         }
 
         Window(
-            onCloseRequest = ::exitApplication,
+            onCloseRequest = {
+                // A recording is stopped and saved first, and every logger connection is closed.
+                ui.screens.logger.RecordingGuard.request(ui.screens.logger.RecordingGuard.Reason.QUIT) {
+                    // The car's record is the durable copy: persist the open car before the app exits.
+                    CurrentProject.captureNow()
+                    exitApplication()
+                }
+            },
             title = title,
             state = rememberWindowState(width = 1480.dp, height = 1080.dp)
         ) {
             MenuBar {
                 Menu("File") {
-                    Item("Open Bin...") {
+                    Item("Open Bin...", enabled = carOpen) {
                         val file = openFileDialog(window, "Open Bin File", "bin", BinFileChooserPreferences.lastDirectory)
                         if (file != null) {
                             BinFilePreferences.setFile(file)
@@ -123,7 +143,7 @@ fun main() {
                     }
                 }
                 Menu("XDF") {
-                    Item("Select XDF...") {
+                    Item("Select XDF...", enabled = carOpen) {
                         val file = openFileDialog(window, "Select XDF File", "xdf", XdfFileChooserPreferences.lastDirectory)
                         if (file != null) {
                             MapPreferenceManager.clear()
@@ -133,35 +153,35 @@ fun main() {
                     }
                 }
                 Menu("WinOLS") {
-                    Item("Open KP File...") {
+                    Item("Open KP File...", enabled = carOpen) {
                         val file = openFileDialog(window, "Open WinOLS KP File", "kp", KpFileChooserPreferences.lastDirectory)
                         if (file != null) {
                             KpFilePreferences.setFile(file)
                             KpFileChooserPreferences.lastDirectory = file.parent
                         }
                     }
-                    Item("Clear KP File") {
+                    Item("Clear KP File", enabled = carOpen) {
                         KpFilePreferences.clear()
                     }
-                    Item("Open WinOLS CSV Export...") {
+                    Item("Open WinOLS CSV Export...", enabled = carOpen) {
                         val file = openFileDialog(window, "Open WinOLS CSV Export", "csv", WinOlsCsvFileChooserPreferences.lastDirectory)
                         if (file != null) {
                             WinOlsCsvFilePreferences.setFile(file)
                             WinOlsCsvFileChooserPreferences.lastDirectory = file.parent
                         }
                     }
-                    Item("Clear CSV Export") {
+                    Item("Clear CSV Export", enabled = carOpen) {
                         WinOlsCsvFilePreferences.clear()
                     }
                 }
                 Menu("Profiles") {
-                    Item("Load Profile...") {
+                    Item("Load Profile...", enabled = carOpen) {
                         val file = openFileDialog(window, "Load Profile", "mxtprofile.json", "")
                         if (file != null) {
                             runCatching {
                                 val profile = ProfileManager.loadFromFile(file)
-                                ProfileManager.applyProfile(profile)
-                                ProfileManager.addUserProfile(profile)
+                                // A profile of another ECU family is refused: the car carries its ECU.
+                                if (CurrentProject.applyProfile(profile) == null) ProfileManager.addUserProfile(profile)
                             }
                         }
                     }

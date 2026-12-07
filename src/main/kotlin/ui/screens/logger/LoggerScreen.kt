@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
@@ -31,6 +32,9 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import data.logger.*
+import data.logs.ImportResult
+import data.logs.ProjectAccess
+import data.project.CurrentProject
 import data.logger.kwp2000.Kwp2000NativeLogger
 import data.logger.protocol.JSerialCommProvider
 import data.logger.protocol.SerialPortEnumerator
@@ -44,6 +48,7 @@ import data.writer.EcuWriter
 import ui.components.ChartSeries
 import ui.components.LineChart
 import ui.components.niceTickValues
+import ui.theme.TqTheme
 import ui.theme.GridColor
 import java.text.DecimalFormat
 import kotlinx.coroutines.Dispatchers
@@ -54,9 +59,31 @@ import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
+/** Replaces the logger a screen creates (the replay sessions provide a [MockLoggerProcess] here). */
+val LocalLoggerManager = staticCompositionLocalOf<LoggerManager?> { null }
+
+/**
+ * The logger of each open car, kept for as long as the app runs so that leaving the Logger screen during a
+ * recording does not drop the connection: the screen takes the car's logger of the chosen mode back.
+ */
+internal object LoggerHolder {
+    private val managers = mutableMapOf<String, LoggerManager>()
+
+    @Synchronized
+    fun get(key: String, create: () -> LoggerManager): LoggerManager = managers.getOrPut(key, create)
+
+    @Synchronized
+    fun all(): List<LoggerManager> = managers.values.toList()
+
+    @Synchronized
+    fun clear() = managers.clear()
+}
+
 @Composable
 fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: LoggerManager? = null) {
     val scope = rememberCoroutineScope()
+    val car by CurrentProject.car.collectAsState()
+    val injectedLogger = loggerManager ?: LocalLoggerManager.current
 
     // Filter logger modes to those available on the current platform
     val availableModes = remember(ecuPlatform) {
@@ -72,17 +99,24 @@ fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: Logg
     var canAdapterType by remember { mutableStateOf(CanAdapterType.SLCAN) }
 
     // Create logger based on mode and adapter type (re-created when either changes)
-    val modeLogger: LoggerManager = remember(loggerMode, canAdapterType) {
-        loggerManager ?: when (loggerMode) {
-            LoggerMode.ME7LOGGER_EXE -> Me7LoggerProcess()
-            LoggerMode.NATIVE_KWP2000 -> Kwp2000NativeLogger(JSerialCommProvider())
-            LoggerMode.NATIVE_UDS -> {
-                val transport: CanTransport = when (canAdapterType) {
-                    CanAdapterType.SLCAN -> SlcanTransport(JSerialCommProvider())
-                    CanAdapterType.PCAN -> PcanTransport()
+    val carId = car?.id
+    val modeLogger: LoggerManager = remember(loggerMode, canAdapterType, carId, injectedLogger) {
+        injectedLogger ?: run {
+            val create = {
+                when (loggerMode) {
+                    LoggerMode.ME7LOGGER_EXE -> Me7LoggerProcess()
+                    LoggerMode.NATIVE_KWP2000 -> Kwp2000NativeLogger(JSerialCommProvider())
+                    LoggerMode.NATIVE_UDS -> {
+                        val transport: CanTransport = when (canAdapterType) {
+                            CanAdapterType.SLCAN -> SlcanTransport(JSerialCommProvider())
+                            CanAdapterType.PCAN -> PcanTransport()
+                        }
+                        UdsNativeLogger(transport)
+                    }
                 }
-                UdsNativeLogger(transport)
             }
+            // A car's logger outlives the screen; without a car the screen owns it.
+            if (carId != null) LoggerHolder.get("$carId/$loggerMode/$canAdapterType", create) else create()
         }
     }
 
@@ -206,6 +240,19 @@ fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: Logg
         }
     }
 
+    // Recordings are saved by the app-level LoggerRecorder, which keeps watching this logger when the screen is gone.
+    val watch = remember(modeLogger, car?.id) { car?.let { LoggerRecorder.watch(modeLogger, it) } }
+    car?.let { watch?.car = it }
+    val saveState by (watch?.save ?: remember { kotlinx.coroutines.flow.MutableStateFlow<RecordingSave>(RecordingSave.None) }).collectAsState()
+    val recordingPhase by (watch?.phase ?: remember { kotlinx.coroutines.flow.MutableStateFlow(LoggerRecorder.Phase.IDLE) }).collectAsState()
+    val frozenTarget by (watch?.target ?: remember { kotlinx.coroutines.flow.MutableStateFlow<LoggerRecorder.Target?>(null) }).collectAsState()
+    // Every sample of the recording, not only the 500 the charts keep: a pull of a long recording is counted whole.
+    var openedSamples by remember { mutableStateOf<List<LogSample>>(emptyList()) }
+    val pullSamples = remember(latestSample, loggerStatus, currentSession, openedLogVariables, openedSamples) {
+        if (openedLogVariables != null) openedSamples else currentSession?.samples?.toList() ?: recentSamples.toList()
+    }
+    val canStartLogging = car?.let { ProjectAccess.onTheCar(it) != null } ?: true
+
     // Request focus on first composition for keyboard events
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
@@ -262,6 +309,16 @@ fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: Logg
                 } else false
             }
     ) {
+        car?.let { openCar ->
+            LoggerRevisionPanel(
+                car = openCar, status = loggerStatus, variables = variables, latest = latestSample,
+                recent = recentSamples, save = saveState, ecu = parsedEcuFile,
+                pullSamples = pullSamples,
+                recordingTarget = if (recordingPhase == LoggerRecorder.Phase.IDLE) null else frozenTarget?.revision,
+                onRetry = { watch?.retry() },
+            )
+        }
+
         // Tab row
         TabRow(selectedTabIndex = selectedTab) {
             tabTitles.forEachIndexed { index, title ->
@@ -430,7 +487,10 @@ fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: Logg
                             )
                         }
                     },
+                    canStartLogging = canStartLogging,
                     onStartLogging = {
+                        val openCar = car
+                        if (openCar != null) watch?.begin(openCar)
                         scope.launch { logger.startLogging() }
                     },
                     onStopLogging = {
@@ -448,6 +508,7 @@ fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: Logg
                             recentSamples.addAll(session.samples.takeLast(maxRecentSamples))
                             latestSample = session.samples.lastOrNull()
                             openedLogVariables = session.variables
+                            openedSamples = session.samples.toList()
                             selectedTab = 2  // Live Data tab
                         }
                     },
@@ -552,6 +613,7 @@ private fun ConnectionTab(
     onCanTxIdChange: (String) -> Unit,
     onCanRxIdChange: (String) -> Unit,
     onConnect: () -> Unit,
+    canStartLogging: Boolean,
     onStartLogging: () -> Unit,
     onStopLogging: () -> Unit,
     onDisconnect: () -> Unit,
@@ -938,7 +1000,7 @@ private fun ConnectionTab(
                     }
                 }
                 LoggerStatus.CONNECTED -> {
-                    Button(onClick = onStartLogging) {
+                    Button(onClick = onStartLogging, enabled = canStartLogging, modifier = Modifier.testTag("logger-start")) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Start Logging")
@@ -1404,14 +1466,14 @@ private fun ChartTab(
     }
 
     val chartColors = listOf(
-        Color(0xFFFFB300),  // Amber
-        Color(0xFF42A5F5),  // Blue
-        Color(0xFF66BB6A),  // Green
-        Color(0xFFEF5350),  // Red
-        Color(0xFFAB47BC),  // Purple
-        Color(0xFF26C6DA),  // Cyan
-        Color(0xFFFF7043),  // Deep Orange
-        Color(0xFF78909C),  // Blue Grey
+        TqTheme.colors.chart[0],  // Amber
+        TqTheme.colors.chart[2],  // Blue
+        TqTheme.colors.chart[1],  // Green
+        TqTheme.colors.chart[4],  // Red
+        TqTheme.colors.chart[5],  // Purple
+        TqTheme.colors.chart[7],  // Cyan
+        TqTheme.colors.chart[6],  // Deep Orange
+        TqTheme.colors.chart[9],  // Blue Grey
     )
 
     var combinedView by remember { mutableStateOf(true) }
@@ -1503,6 +1565,7 @@ private fun CombinedChart(
     recentSamples: List<LogSample>,
     chartColors: List<Color>
 ) {
+    val tq = TqTheme.colors
     if (variables.isEmpty()) return
 
     // Group variables by unit for dual-axis assignment
@@ -1597,7 +1660,7 @@ private fun CombinedChart(
             if (chartW <= 0 || chartH <= 0) return@Canvas
 
             val formatter = DecimalFormat("#.##")
-            val tickLabelStyle = TextStyle(color = Color(0xFFF8F8F2), fontSize = 10.sp)
+            val tickLabelStyle = TextStyle(color = tq.chartAxis, fontSize = 10.sp)
 
             // Time axis
             val tMin = timestamps.firstOrNull() ?: 0.0
@@ -1624,7 +1687,7 @@ private fun CombinedChart(
 
             // Draw grid and border
             drawRect(
-                GridColor,
+                tq.chartGrid,
                 topLeft = Offset(leftMarginPx, topMarginPx),
                 size = androidx.compose.ui.geometry.Size(chartW, chartH),
                 style = Stroke(1f)
@@ -1634,7 +1697,7 @@ private fun CombinedChart(
             val xTicks = niceTickValues(tMin, tMax, 8)
             for (tick in xTicks) {
                 val x = mapX(tick)
-                drawLine(GridColor, Offset(x, topMarginPx), Offset(x, topMarginPx + chartH), strokeWidth = 0.5f)
+                drawLine(tq.chartGrid, Offset(x, topMarginPx), Offset(x, topMarginPx + chartH), strokeWidth = 0.5f)
                 val label = textMeasurer.measure(formatter.format(tick), tickLabelStyle)
                 drawText(label, topLeft = Offset(x - label.size.width / 2f, topMarginPx + chartH + 4f))
             }
@@ -1643,7 +1706,7 @@ private fun CombinedChart(
             val leftTicks = niceTickValues(lMin, lMax, 6)
             for (tick in leftTicks) {
                 val y = mapYLeft(tick)
-                drawLine(GridColor, Offset(leftMarginPx, y), Offset(leftMarginPx + chartW, y), strokeWidth = 0.5f)
+                drawLine(tq.chartGrid, Offset(leftMarginPx, y), Offset(leftMarginPx + chartW, y), strokeWidth = 0.5f)
                 val label = textMeasurer.measure(formatter.format(tick), tickLabelStyle)
                 drawText(label, topLeft = Offset(leftMarginPx - label.size.width - 4f, y - label.size.height / 2f))
             }

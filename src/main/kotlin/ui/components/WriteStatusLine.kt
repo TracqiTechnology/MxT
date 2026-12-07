@@ -9,13 +9,20 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ui.theme.TqTheme
 
 /**
  * Shared result of a BIN write attempt, used by every screen that calls
@@ -48,11 +55,14 @@ inline fun binWriteStatusOf(block: () -> Unit): BinWriteStatus =
  * check + "Written successfully"; an error renders the writer's real reason
  * inside a [SelectionContainer] so the text can be copied.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WriteStatusLine(
     status: BinWriteStatus,
     modifier: Modifier = Modifier,
-    successText: String = "Written successfully"
+    successText: String = "Written successfully",
+    /** Lines an error may take before it ends in an ellipsis (its full text is then in a hover tooltip and stays copyable). */
+    maxErrorLines: Int = Int.MAX_VALUE
 ) {
     AnimatedVisibility(visible = status != BinWriteStatus.Idle) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
@@ -60,25 +70,38 @@ fun WriteStatusLine(
             Icon(
                 imageVector = if (isSuccess) Icons.Default.Check else Icons.Default.Warning,
                 contentDescription = null,
-                tint = if (isSuccess) MaterialTheme.colorScheme.tertiary
-                else MaterialTheme.colorScheme.error,
+                tint = if (isSuccess) TqTheme.colors.ok else TqTheme.colors.bad,
                 // Beside the first line of a long reason, not floating halfway down it.
                 modifier = Modifier.size(16.dp)
                     .align(if (isSuccess) Alignment.CenterVertically else Alignment.Top)
             )
             Spacer(modifier = Modifier.width(4.dp))
             when (status) {
-                is BinWriteStatus.Error -> SelectionContainer {
-                    Text(
-                        text = "Write failed: ${status.reason}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
+                is BinWriteStatus.Error -> {
+                    val message = "Write failed: ${status.reason}"
+                    val text: @Composable () -> Unit = {
+                        SelectionContainer {
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TqTheme.colors.bad,
+                                maxLines = maxErrorLines,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (maxErrorLines == Int.MAX_VALUE) text() else {
+                        TooltipBox(
+                            positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                            tooltip = { PlainTooltip { Text(message) } },
+                            state = rememberTooltipState()
+                        ) { text() }
+                    }
                 }
                 else -> Text(
                     text = successText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.tertiary
+                    color = TqTheme.colors.ok
                 )
             }
         }

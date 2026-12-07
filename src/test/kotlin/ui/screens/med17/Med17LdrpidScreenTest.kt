@@ -6,6 +6,7 @@ import data.preferences.kfldrl.KfldrlPreferences
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertNotNull
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -54,8 +55,8 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
             ui.screens.ldrpid.LdrpidScreen()
         }
 
-        onNodeWithText("Write KFLDRL").assertExists()
-        onNodeWithText("Write KFLDIMX").assertExists()
+        onNodeWithText("Write KFLDRL to R1").assertExists()
+        onNodeWithText("Write KFLDIMX to R1").assertExists()
     }
 
     @Test
@@ -64,7 +65,7 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
             ui.screens.ldrpid.LdrpidScreen()
         }
 
-        onNodeWithText("Write KFLDRL").assertIsNotEnabled()
+        onNodeWithText("Write KFLDRL to R1").assertIsNotEnabled()
         onAllNodesWithText("Are you sure you want to write KFLDRL to the binary?")
             .assertCountEquals(0)
     }
@@ -75,7 +76,7 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
             ui.screens.ldrpid.LdrpidScreen()
         }
 
-        onNodeWithText("Write KFLDIMX").assertIsNotEnabled()
+        onNodeWithText("Write KFLDIMX to R1").assertIsNotEnabled()
         onAllNodesWithText("Are you sure you want to write KFLDIMX to the binary?")
             .assertCountEquals(0)
     }
@@ -97,12 +98,15 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
     }
 
     @Test
-    fun ldrpidScreenShowsDs1LogButton() = runComposeUiTest {
+    fun ldrpidScreenShowsTheCarsLogs() = runComposeUiTest {
+        replay.CarLogs.open(emptyList())
         setContent {
             ui.screens.ldrpid.LdrpidScreen()
         }
 
-        onNodeWithText("Load DS1 Logs").assertExists()
+        assertEquals("No logs in R0 yet", with(replay.RevisionLogsInteractions) { toolLogsLabel() })
+        onNodeWithTag("tool-logs-import").assertExists()
+        onNodeWithTag("ldrpid-load-logs").assertDoesNotExist()
     }
 
     @Test
@@ -147,9 +151,10 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
         )
 
         try {
+            replay.CarLogs.open(logDir.listFiles()!!.filter { it.isFile }.sortedBy { it.name })
             runComposeUiTest {
                 setContent {
-                    ui.screens.ldrpid.LdrpidScreen(preloadedLogDir = logDir)
+                    ui.screens.ldrpid.LdrpidScreen()
                 }
 
                 waitUntil(timeoutMillis = 10_000) {

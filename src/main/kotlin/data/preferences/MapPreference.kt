@@ -23,6 +23,9 @@ open class MapPreference(
 
     private val prefs = Preferences.userNodeForPackage(MapPreference::class.java)
 
+    /** The slot's stable id: its title-pref key. A car's record keys its assignments by it. */
+    internal val id: String get() = tableTitlePreference
+
     private val _mapChanged = MutableSharedFlow<Pair<TableDefinition, Map3d>?>(
         extraBufferCapacity = 1,
         onBufferOverflow = BufferOverflow.DROP_OLDEST
@@ -38,6 +41,7 @@ open class MapPreference(
             prefs.remove(tableUnitPreference)
         }
         _mapChanged.tryEmit(null)
+        MapPreferenceManager.notifyChanged()
     }
 
     fun getSelectedMap(): Pair<TableDefinition, Map3d>? {
@@ -65,6 +69,7 @@ open class MapPreference(
             prefs.put(tableUnitPreference, "")
         }
         _mapChanged.tryEmit(getSelectedMap())
+        MapPreferenceManager.notifyChanged()
     }
 
     internal fun snapshotState(): State = State(
@@ -81,6 +86,7 @@ open class MapPreference(
         restore(tableDescriptionPreference, state.description)
         restore(tableUnitPreference, state.unit)
         _mapChanged.tryEmit(getSelectedMap())
+        MapPreferenceManager.notifyChanged()
     }
 }
 

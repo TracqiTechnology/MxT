@@ -45,7 +45,7 @@ class WiringSampleTest {
     /** A KP is opened on its own, through the KP preference; its maps must not stay behind for the next pair. */
     private fun onPair(pair: BinPair, block: (ReplaySession) -> Unit) {
         if (!pair.isKp) {
-            ReplayHarness.open(pair.xdf, pair.bin).use { s ->
+            DraftSessions.open(pair.xdf, pair.bin).use { s ->
                 assertTrue(s.xdfLoaded, "$pair: the app never finished loading ${pair.xdf.name}")
                 block(s)
             }

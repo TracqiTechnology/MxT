@@ -35,7 +35,10 @@ import data.preferences.kfmirl.KfmirlPreferences
 import data.preferences.kfpbrk.KfpbrkPreferences
 import data.preferences.kfpbrknw.KfpbrknwPreferences
 import data.preferences.optimizer.OptimizerPreferences
-import data.preferences.platform.EcuPlatformPreference
+import data.preferences.kfurl.KfurlPreferences
+import data.project.CurrentProject
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqPrimaryButton
 import data.model.EcuPlatform
 import data.writer.BinWriter
 import domain.math.map.Map3d
@@ -51,13 +54,25 @@ import ui.components.BinWriteStatus
 import ui.components.ChartSeries
 import ui.components.LineChart
 import ui.components.LocalFileChooser
+import ui.screens.logs.LogTool
+import ui.screens.logs.ToolLogsBar
+import ui.screens.logs.rememberToolLogs
 import ui.components.MapTable
 import ui.components.ParameterField
 import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
+import data.project.draft.Drafts
 import ui.components.rememberBinWriteStatus
+import ui.theme.TqTheme
 import ui.theme.*
 import java.io.File
+import ui.components.WriteTargetNote
+import ui.components.binWriteStatusToDraft
+import ui.components.isWritable
+import ui.components.rememberWriteTarget
+import ui.components.writeLabel
+import ui.components.writeQuestion
+import data.project.draft.WriteTarget
 
 private fun findMap(
     mapList: List<Pair<TableDefinition, Map3d>>,
@@ -119,7 +134,7 @@ private fun StatusDot(ok: Boolean, modifier: Modifier = Modifier, size: Dp = 16.
     Icon(
         imageVector = if (ok) Icons.Filled.CheckCircle else Icons.Filled.Cancel,
         contentDescription = if (ok) "OK" else "Error",
-        tint = if (ok) Color(0xFF4CAF50) else Color(0xFFF44336),
+        tint = if (ok) TqTheme.colors.ok else TqTheme.colors.bad,
         modifier = modifier.size(size)
     )
 }
@@ -131,10 +146,10 @@ private fun StatusDot(ok: Boolean, modifier: Modifier = Modifier, size: Dp = 16.
 @Composable
 private fun QualityDot(level: Int, modifier: Modifier = Modifier, size: Dp = 14.dp) {
     val (icon, color) = when (level) {
-        0 -> Icons.Filled.CheckCircle to Color(0xFF4CAF50)
-        1 -> Icons.Filled.Warning to Color(0xFFFFEB3B)
-        2 -> Icons.Filled.RemoveCircle to Color(0xFFFF9800)
-        else -> Icons.Filled.Cancel to Color(0xFFF44336)
+        0 -> Icons.Filled.CheckCircle to TqTheme.colors.ok
+        1 -> Icons.Filled.Warning to TqTheme.colors.chart[8]
+        2 -> Icons.Filled.RemoveCircle to TqTheme.colors.chart[0]
+        else -> Icons.Filled.Cancel to TqTheme.colors.bad
     }
     Icon(imageVector = icon, contentDescription = null, tint = color, modifier = modifier.size(size))
 }
@@ -143,9 +158,9 @@ private fun QualityDot(level: Int, modifier: Modifier = Modifier, size: Dp = 14.
 @Composable
 private fun ConfidenceDot(confidence: MapDelta.Confidence, modifier: Modifier = Modifier) {
     val (icon, color) = when (confidence) {
-        MapDelta.Confidence.HIGH -> Icons.Filled.CheckCircle to Color(0xFF4CAF50)
-        MapDelta.Confidence.MEDIUM -> Icons.Filled.Warning to Color(0xFFFFEB3B)
-        MapDelta.Confidence.LOW -> Icons.Filled.RemoveCircle to Color(0xFFFF9800)
+        MapDelta.Confidence.HIGH -> Icons.Filled.CheckCircle to TqTheme.colors.ok
+        MapDelta.Confidence.MEDIUM -> Icons.Filled.Warning to TqTheme.colors.chart[8]
+        MapDelta.Confidence.LOW -> Icons.Filled.RemoveCircle to TqTheme.colors.chart[0]
         MapDelta.Confidence.NONE -> Icons.Filled.RadioButtonUnchecked to MaterialTheme.colorScheme.outline
     }
     Icon(imageVector = icon, contentDescription = null, tint = color, modifier = modifier.size(14.dp))
@@ -183,13 +198,13 @@ internal fun TaggedMessageRow(
 ) {
     val (icon, tint, displayText) = when {
         message.startsWith("ERROR:") ->
-            Triple(Icons.Filled.Cancel, Color(0xFFF44336), message.removePrefix("ERROR:").trim())
+            Triple(Icons.Filled.Cancel, TqTheme.colors.bad, message.removePrefix("ERROR:").trim())
         message.startsWith("WARNING:") ->
-            Triple(Icons.Filled.Warning, Color(0xFFFF9800), message.removePrefix("WARNING:").trim())
+            Triple(Icons.Filled.Warning, TqTheme.colors.chart[0], message.removePrefix("WARNING:").trim())
         message.startsWith("INFO:") ->
             Triple(Icons.Filled.Info, MaterialTheme.colorScheme.primary, message.removePrefix("INFO:").trim())
         message.startsWith("OK:") ->
-            Triple(Icons.Filled.CheckCircle, Color(0xFF4CAF50), message.removePrefix("OK:").trim())
+            Triple(Icons.Filled.CheckCircle, TqTheme.colors.ok, message.removePrefix("OK:").trim())
         message.startsWith("BOOST:") ->
             Triple(Icons.Filled.Bolt, MaterialTheme.colorScheme.secondary, message.removePrefix("BOOST:").trim())
         message.startsWith("VE:") ->
@@ -213,12 +228,10 @@ private fun optimizerSubtitle(r: OptimizerCalculator.OptimizerResult): String {
 }
 
 @Composable
-fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
+fun OptimizerScreen() {
     val mapList by BinParser.mapList.collectAsState()
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
-    val fileChooser = LocalFileChooser.current
-    val logInput = remember(fileChooser) { OptimizerLogInput(fileChooser) }
 
     // Resolve current maps from preferences
     val kfldrlPair = remember(mapList) { findMap(mapList, KfldrlPreferences) }
@@ -232,10 +245,11 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
     val kfldrq1Pair = remember(mapList) { findMap(mapList, Kfldrq1Preferences) }
     val kfldrq2Pair = remember(mapList) { findMap(mapList, Kfldrq2Preferences) }
 
-    // Phase 22: Auto-read KFURL from BIN if available
-    val autoKfurl = remember(mapList) { KfurlSolver.findKfurlFromBin(mapList) }
-    // Finding 2: Also load the full KFURL Kennlinie (RPM-dependent) if available
-    val autoKfurlMap = remember(mapList) { KfurlSolver.findKfurlMapFromBin(mapList) }
+    // KFURL: the table the car's setup assigns, or the only one the definition file holds. A file with two
+    // and none assigned is never guessed: the analysis falls back to the scalar and the chain does not judge PLSOL and VE.
+    val kfurlSelection = remember(mapList) { KfurlSolver.selectKfurl(mapList, findMap(mapList, KfurlPreferences)) }
+    val autoKfurlMap = kfurlSelection.table?.second
+    val autoKfurl = autoKfurlMap?.zAxis?.firstOrNull()?.firstOrNull()
 
     // Preference-backed input state
     var toleranceMbar by remember { mutableStateOf(OptimizerPreferences.mapToleranceMbar.toString()) }
@@ -257,35 +271,42 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
     var logFileName by remember { mutableStateOf("No Log Selected") }
     var parseDiagnostics by remember { mutableStateOf<Med17LogParser.ParseDiagnostics?>(null) }
 
-    // Auto-load log data when preloadedLogDir is provided (screenshot harness)
-    LaunchedEffect(preloadedLogDir, kfldrlPair, kfldimxPair, kfmiopPair, kfmirlPair) {
-        if (preloadedLogDir != null && kfldrlPair != null && kfldimxPair != null) {
+    var showProgress by remember { mutableStateOf(false) }
+    var selectedTab by remember { mutableStateOf(0) }
+
+    // Reads exactly [files] (a directory's logs, or the revision's chosen logs) and analyses them.
+    fun loadLogFiles(files: List<File>, label: String) {
+        logFileName = label
+        showProgress = true
+        scope.launch {
             withContext(Dispatchers.IO) {
-                val isMed17 = EcuPlatformPreference.platform == EcuPlatform.MED17
                 val minAngle = minThrottleAngle.toDoubleOrNull() ?: 80.0
+                val isMed17 = CurrentProject.ecuFamily.value == EcuPlatform.MED17
 
-                val logFiles = preloadedLogDir.listFiles()
-                    ?.filter { it.isFile && it.name.endsWith(".csv", ignoreCase = true) }
-                    ?: emptyList()
-                val summaries = mutableListOf<LogSummary>()
+                // Parse each file individually for per-log summaries
+                val logFiles = files
+                val summaries = mutableListOf<domain.model.optimizer.LogSummary>()
 
+                // Parse merged data for main analysis — platform-aware
                 var rawMed17Values: Map<data.contract.Med17LogFileContract.Header, List<Double>>? = null
                 var boostChannel: String? = null
                 val mergedValues = if (isMed17) {
                     val med17Parser = Med17LogParser()
-                    val med17Values = med17Parser.parseLogDirectory(
-                        Med17LogParser.LogType.OPTIMIZER, preloadedLogDir
+                    val med17Values = med17Parser.parseLogFiles(
+                        Med17LogParser.LogType.OPTIMIZER, files
                     ) { _, _ -> }
+                    parseDiagnostics = med17Parser.lastDiagnostics
                     rawMed17Values = med17Values
                     boostChannel = med17Parser.optimizerBoostChannel
                     Med17LogAdapter.toMe7OptimizerFormat(med17Values)
                 } else {
                     val parser = Me7LogParser()
-                    parser.parseLogDirectory(
-                        Me7LogParser.LogType.OPTIMIZER, preloadedLogDir
+                    parser.parseLogFiles(
+                        Me7LogParser.LogType.OPTIMIZER, files
                     ) { _, _ -> }
                 }
 
+                // Build per-log summaries — platform-aware
                 for (logFile in logFiles) {
                     try {
                         val fileValues = if (isMed17) {
@@ -298,21 +319,23 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                         }
                         val wotEntries = OptimizerCalculator.filterWotEntries(fileValues, minAngle)
                         if (wotEntries.isNotEmpty()) {
-                            summaries.add(LogSummary(
+                            val rpmRange = "${wotEntries.minOf { it.rpm }.toInt()} – ${wotEntries.maxOf { it.rpm }.toInt()}"
+                            val avgPressureError = wotEntries.map { it.requestedMap - it.actualMap }.average()
+                            summaries.add(domain.model.optimizer.LogSummary(
                                 fileName = logFile.name,
                                 wotSampleCount = wotEntries.size,
-                                rpmRange = "${wotEntries.minOf { it.rpm }.toInt()} – ${wotEntries.maxOf { it.rpm }.toInt()}",
-                                avgPressureError = wotEntries.map { it.requestedMap - it.actualMap }.average()
+                                rpmRange = rpmRange,
+                                avgPressureError = avgPressureError
                             ))
                         }
-                    } catch (_: Exception) { }
+                    } catch (_: Exception) { /* skip unparseable files */ }
                 }
 
                 val analysisResult = if (isMed17) {
                     OptimizerCalculator.analyzeMed17(
                         values = mergedValues,
-                        kfldrlMap = kfldrlPair.second,
-                        kfldimxMap = kfldimxPair.second,
+                        kfldrlMap = kfldrlPair?.second,
+                        kfldimxMap = kfldimxPair?.second,
                         kfldimxXUnit = kfldimxPair.xUnit(),
                         kfldrlXUnit = kfldrlPair.xUnit(),
                         kfmiopMap = kfmiopPair?.second,
@@ -330,8 +353,8 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                 } else {
                     OptimizerCalculator.analyze(
                         values = mergedValues,
-                        kfldrlMap = kfldrlPair.second,
-                        kfldimxMap = kfldimxPair.second,
+                        kfldrlMap = kfldrlPair?.second,
+                        kfldimxMap = kfldimxPair?.second,
                         kfldimxXUnit = kfldimxPair.xUnit(),
                         kfldrlXUnit = kfldrlPair.xUnit(),
                         kfpbrkMap = kfpbrkPair?.second,
@@ -352,15 +375,25 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
 
                 withContext(Dispatchers.Main) {
                     result = analysisResult.copy(boostChannel = boostChannel)
-                    logFileName = preloadedLogDir.name
+                    showProgress = false
                 }
             }
         }
     }
-    var showProgress by remember { mutableStateOf(false) }
-    var selectedTab by remember { mutableStateOf(0) }
 
-    val isMed17 = EcuPlatformPreference.platform == EcuPlatform.MED17
+    // The open car's logs: the revision's logs are read as soon as the maps they need are known.
+    val toolLogs = rememberToolLogs(LogTool.OPTIMIZER)
+    val logSignature = toolLogs?.signature
+    val mapsKnown = kfldrlPair != null && kfldimxPair != null
+    LaunchedEffect(logSignature, mapsKnown) {
+        val logs = toolLogs ?: return@LaunchedEffect
+        if (logs.logs.isEmpty() || !mapsKnown) return@LaunchedEffect
+        loadLogFiles(logs.files, logs.label)
+    }
+
+
+    val family = optimizerEcuFamily()
+    val isMed17 = family == EcuPlatform.MED17
     val hasKfpbrk = kfpbrkPair != null
     val tabTitles = if (hasKfpbrk) {
         listOf("Signal chain", "Details", "Boost Control", "VE Model", "Calibration", "Prediction", "Pulls", "Export")
@@ -397,10 +430,11 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                     )
                 }
             }
-            OutlinedButton(
+            TqOutlineButton(
+                text = if (showSettings) "Hide settings" else "Settings",
                 onClick = { showSettings = !showSettings },
                 modifier = Modifier.testTag("opt-settings")
-            ) { Text(if (showSettings) "Hide settings" else "Settings") }
+            )
         }
 
         // ── Parameters row ────────────────────────────────────────────
@@ -483,164 +517,16 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
         ) {
-            Button(onClick = {
-                val selectedFile = logInput.pickFile()
-                if (selectedFile != null) {
-                    OptimizerPreferences.lastDirectory = selectedFile.parent.orEmpty()
-                    logFileName = selectedFile.name
-                    showProgress = true
-
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            val parser = Me7LogParser()
-                            val values = parser.parseLogFile(Me7LogParser.LogType.OPTIMIZER, selectedFile)
-
-                            val analysisResult = OptimizerCalculator.analyze(
-                                values = values,
-                                kfldrlMap = kfldrlPair?.second,
-                                kfldimxMap = kfldimxPair?.second,
-                                kfldimxXUnit = kfldimxPair.xUnit(),
-                                kfldrlXUnit = kfldrlPair.xUnit(),
-                                kfpbrkMap = kfpbrkPair?.second,
-                                kfmiopMap = kfmiopPair?.second,
-                                kfmirlMap = kfmirlPair?.second,
-                                ldrxnTarget = ldrxnTarget.toDoubleOrNull() ?: 191.0,
-                                toleranceMbar = toleranceMbar.toDoubleOrNull() ?: 30.0,
-                                minThrottleAngle = minThrottleAngle.toDoubleOrNull() ?: 80.0,
-                                kfldimxOverheadPercent = kfldimxOverhead.toDoubleOrNull() ?: 8.0,
-                                kfurl = kfurl.toDoubleOrNull() ?: 0.106,
-                                kfurlMap = autoKfurlMap,  // Finding 2: RPM-dependent KFURL
-                                kfldrq0Map = kfldrq0Pair?.second,
-                                kfldrq1Map = kfldrq1Pair?.second,
-                                kfldrq2Map = kfldrq2Pair?.second
-                            )
-
-                            withContext(Dispatchers.Main) {
-                                result = analysisResult
-                                showProgress = false
-                            }
-                        }
-                    }
-                }
-            }) {
-                Text("Load ME7 Log File")
+            if (toolLogs != null) {
+                val wot = result?.wotEntries.orEmpty()
+                ToolLogsBar(
+                    toolLogs,
+                    facts = wot.takeIf { it.isNotEmpty() }?.let { w ->
+                        "%,d WOT rows \u00B7 %,d\u2013%,d rpm".format(w.size, w.minOf { it.rpm }.toInt(), w.maxOf { it.rpm }.toInt())
+                    },
+                    modifier = Modifier.weight(1f),
+                )
             }
-
-            Button(modifier = Modifier.testTag("opt-load-dir"), onClick = {
-                val selectedDir = logInput.pickDirectory()
-                if (selectedDir != null) {
-                    OptimizerPreferences.lastDirectory = selectedDir.parent ?: selectedDir.path
-                    logFileName = selectedDir.path
-                    showProgress = true
-
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            val minAngle = minThrottleAngle.toDoubleOrNull() ?: 80.0
-                            val isMed17 = EcuPlatformPreference.platform == EcuPlatform.MED17
-
-                            // Parse each file individually for per-log summaries
-                            val logFiles = selectedDir.listFiles()?.filter { it.isFile && it.name.endsWith(".csv", ignoreCase = true) } ?: emptyList()
-                            val summaries = mutableListOf<domain.model.optimizer.LogSummary>()
-
-                            // Parse merged data for main analysis — platform-aware
-                            var rawMed17Values: Map<data.contract.Med17LogFileContract.Header, List<Double>>? = null
-                            var boostChannel: String? = null
-                            val mergedValues = if (isMed17) {
-                                val med17Parser = Med17LogParser()
-                                val med17Values = med17Parser.parseLogDirectory(
-                                    Med17LogParser.LogType.OPTIMIZER, selectedDir
-                                ) { _, _ -> }
-                                parseDiagnostics = med17Parser.lastDiagnostics
-                                rawMed17Values = med17Values
-                                boostChannel = med17Parser.optimizerBoostChannel
-                                Med17LogAdapter.toMe7OptimizerFormat(med17Values)
-                            } else {
-                                val parser = Me7LogParser()
-                                parser.parseLogDirectory(
-                                    Me7LogParser.LogType.OPTIMIZER, selectedDir
-                                ) { _, _ -> }
-                            }
-
-                            // Build per-log summaries — platform-aware
-                            for (logFile in logFiles) {
-                                try {
-                                    val fileValues = if (isMed17) {
-                                        val fileParser = Med17LogParser()
-                                        val med17Values = fileParser.parseLogFile(Med17LogParser.LogType.OPTIMIZER, logFile)
-                                        Med17LogAdapter.toMe7OptimizerFormat(med17Values)
-                                    } else {
-                                        val fileParser = Me7LogParser()
-                                        fileParser.parseLogFile(Me7LogParser.LogType.OPTIMIZER, logFile)
-                                    }
-                                    val wotEntries = OptimizerCalculator.filterWotEntries(fileValues, minAngle)
-                                    if (wotEntries.isNotEmpty()) {
-                                        val rpmRange = "${wotEntries.minOf { it.rpm }.toInt()} – ${wotEntries.maxOf { it.rpm }.toInt()}"
-                                        val avgPressureError = wotEntries.map { it.requestedMap - it.actualMap }.average()
-                                        summaries.add(domain.model.optimizer.LogSummary(
-                                            fileName = logFile.name,
-                                            wotSampleCount = wotEntries.size,
-                                            rpmRange = rpmRange,
-                                            avgPressureError = avgPressureError
-                                        ))
-                                    }
-                                } catch (_: Exception) { /* skip unparseable files */ }
-                            }
-
-                            val analysisResult = if (isMed17) {
-                                OptimizerCalculator.analyzeMed17(
-                                    values = mergedValues,
-                                    kfldrlMap = kfldrlPair?.second,
-                                    kfldimxMap = kfldimxPair?.second,
-                                    kfldimxXUnit = kfldimxPair.xUnit(),
-                                    kfldrlXUnit = kfldrlPair.xUnit(),
-                                    kfmiopMap = kfmiopPair?.second,
-                                    kfmirlMap = kfmirlPair?.second,
-                                    ldrxnTarget = ldrxnTarget.toDoubleOrNull() ?: 191.0,
-                                    toleranceMbar = toleranceMbar.toDoubleOrNull() ?: 30.0,
-                                    minThrottleAngle = minAngle,
-                                    kfldimxOverheadPercent = kfldimxOverhead.toDoubleOrNull() ?: 8.0,
-                                    logSummaries = summaries,
-                                    kfldrq0Map = kfldrq0Pair?.second,
-                                    kfldrq1Map = kfldrq1Pair?.second,
-                                    kfldrq2Map = kfldrq2Pair?.second,
-                                    fupsrlsValues = rawMed17Values?.get(data.contract.Med17LogFileContract.Header.FUPSRLS_HEADER)
-                                )
-                            } else {
-                                OptimizerCalculator.analyze(
-                                    values = mergedValues,
-                                    kfldrlMap = kfldrlPair?.second,
-                                    kfldimxMap = kfldimxPair?.second,
-                                    kfldimxXUnit = kfldimxPair.xUnit(),
-                                    kfldrlXUnit = kfldrlPair.xUnit(),
-                                    kfpbrkMap = kfpbrkPair?.second,
-                                    kfmiopMap = kfmiopPair?.second,
-                                    kfmirlMap = kfmirlPair?.second,
-                                    ldrxnTarget = ldrxnTarget.toDoubleOrNull() ?: 191.0,
-                                    toleranceMbar = toleranceMbar.toDoubleOrNull() ?: 30.0,
-                                    minThrottleAngle = minAngle,
-                                    kfldimxOverheadPercent = kfldimxOverhead.toDoubleOrNull() ?: 8.0,
-                                    kfurl = kfurl.toDoubleOrNull() ?: 0.106,
-                                    kfurlMap = autoKfurlMap,
-                                    logSummaries = summaries,
-                                    kfldrq0Map = kfldrq0Pair?.second,
-                                    kfldrq1Map = kfldrq1Pair?.second,
-                                    kfldrq2Map = kfldrq2Pair?.second
-                                )
-                            }
-
-                            withContext(Dispatchers.Main) {
-                                result = analysisResult.copy(boostChannel = boostChannel)
-                                showProgress = false
-                            }
-                        }
-                    }
-                }
-            }) {
-                val buttonLabel = if (EcuPlatformPreference.platform == EcuPlatform.MED17) "Load DS1 Log Directory" else "Load ME7 Log Directory"
-                Text(buttonLabel)
-            }
-
-            Text(logFileName, style = MaterialTheme.typography.bodySmall)
 
             parseDiagnostics?.let { diag ->
                 if (diag.missingHeaders.isNotEmpty()) {
@@ -692,7 +578,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                         Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("opt-boost-channel"))
                     }
                     if (r.wotEntries.isEmpty()) {
-                        val isMed17 = EcuPlatformPreference.platform == EcuPlatform.MED17
+                        val isMed17 = family == EcuPlatform.MED17
                         val headerList = if (isMed17) {
                             "nmot_w, rl_w, rlsol_w (or rlmds_w), pvdg1_w (or psrg_w), pvds_w, pu_w, tvldste_w (or ldtvm_w), wdkba"
                         } else {
@@ -716,7 +602,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
             Spacer(Modifier.height(8.dp))
 
             when (selectedTab) {
-                0 -> SignalChainTab(result, optimizerEcuFamily(), hasKfpbrk, ::openTab)
+                0 -> SignalChainTab(result, family, hasKfpbrk, ::openTab, kfurlDefinedTwice = kfurlSelection.definedTwice)
                 1 -> OverviewTab(result!!, isMed17)
                 2 -> BoostControlTab(result!!, kfldrlPair, kfldimxPair)
                 3 -> if (hasKfpbrk) VeModelTab(result!!, kfpbrkPair, kfpbrknwPair) else CalibrationTab(result!!, kfpbrkPair, kfmirlPair)
@@ -727,7 +613,7 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
             }
         } else {
             // No logs yet, or none with WOT rows: the chain's shape and why it has no numbers.
-            SignalChainTab(result, optimizerEcuFamily(), hasKfpbrk, {})
+            SignalChainTab(result, family, hasKfpbrk, {}, kfurlDefinedTwice = kfurlSelection.definedTwice)
         }
     }
 }
@@ -737,13 +623,13 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
 /**
  * Returns a cellColorProvider lambda that maps [MapDelta.Confidence] to a tinted background color.
  */
-private fun confidenceColorProvider(mapDelta: MapDelta?): ((Int, Int) -> Color?)? {
+private fun confidenceColorProvider(mapDelta: MapDelta?, tq: TqColors): ((Int, Int) -> Color?)? {
     if (mapDelta == null) return null
     return { rowIdx, colIdx ->
         when (mapDelta.cellConfidence(rowIdx, colIdx)) {
-            MapDelta.Confidence.HIGH -> Color(0x2000C853)
-            MapDelta.Confidence.MEDIUM -> Color(0x202196F3)
-            MapDelta.Confidence.LOW -> Color(0x20FFD600)
+            MapDelta.Confidence.HIGH -> tq.lime.copy(alpha = 0.125f)
+            MapDelta.Confidence.MEDIUM -> tq.blue.copy(alpha = 0.125f)
+            MapDelta.Confidence.LOW -> tq.chart[8].copy(alpha = 0.125f)
             MapDelta.Confidence.NONE -> null
         }
     }
@@ -765,10 +651,10 @@ private fun ConfidenceLegend() {
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.padding(top = 8.dp)
     ) {
-        LegendItem(color = Color(0x2000C853).compositeOver(Color.Black), label = "High (>20)")
-        LegendItem(color = Color(0x202196F3).compositeOver(Color.Black), label = "Medium (5–20)")
-        LegendItem(color = Color(0x20FFD600).compositeOver(Color.Black), label = "Low (1–4)")
-        LegendItem(color = Color(0xFF303030), label = "Interpolated (0)")
+        LegendItem(color = TqTheme.colors.lime.copy(alpha = 0.125f).compositeOver(Color.Black), label = "High (>20)")
+        LegendItem(color = TqTheme.colors.blue.copy(alpha = 0.125f).compositeOver(Color.Black), label = "Medium (5–20)")
+        LegendItem(color = TqTheme.colors.chart[8].copy(alpha = 0.125f).compositeOver(Color.Black), label = "Low (1–4)")
+        LegendItem(color = TqTheme.colors.ink.copy(alpha = 0.18f).compositeOver(TqTheme.colors.plate2), label = "Interpolated (0)")
     }
 }
 
@@ -793,8 +679,10 @@ private fun BoostControlTab(
     kfldrlPair: Pair<TableDefinition, Map3d>?,
     kfldimxPair: Pair<TableDefinition, Map3d>?
 ) {
+    val tq = TqTheme.colors
     var kfldrlWriteStatus by rememberBinWriteStatus()
     var kfldimxWriteStatus by rememberBinWriteStatus()
+    val writeTarget = rememberWriteTarget()
     val kfldrlDelta = result.suggestedMaps.kfldrl
     val kfldimxDelta = result.suggestedMaps.kfldimx
 
@@ -836,15 +724,13 @@ private fun BoostControlTab(
                 if (refusal != null) {
                     Text(refusal, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("opt-kfldrl-refusal"))
                     Spacer(Modifier.height(8.dp))
-                    OutlinedButton(onClick = { importedKfldrl = LdrpidOptimizerBridge.importKfldrl() }) {
-                        Text("Import from LDRPID")
-                    }
+                    TqOutlineButton(text = "Import from LDRPID", onClick = { importedKfldrl = LdrpidOptimizerBridge.importKfldrl() })
                 } else if (result.suggestedKfldrl != null) {
                     Box(modifier = Modifier.heightIn(max = 400.dp)) {
                         MapTable(
                             map = result.suggestedKfldrl,
                             editable = false,
-                            cellColorProvider = confidenceColorProvider(kfldrlDelta),
+                            cellColorProvider = confidenceColorProvider(kfldrlDelta, tq),
                             testTagPrefix = "opt-kfldrl-suggested"
                         )
                     }
@@ -857,22 +743,21 @@ private fun BoostControlTab(
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
+                        TqPrimaryButton(
+                            text = writeTarget.writeLabel("KFLDRL"),
                             modifier = Modifier.testTag("opt-kfldrl-write"),
+                            enabled = writeTarget.isWritable,
                             onClick = {
                                 kfldrlWriteStatus =
                                     writeSuggestedMap("KFLDRL", KfldrlPreferences.getSelectedMap()?.first, result.suggestedKfldrl)
                             }
-                        ) {
-                            Text("Write KFLDRL")
-                        }
-                        OutlinedButton(onClick = {
+                        )
+                        TqOutlineButton(text = "Import from LDRPID", onClick = {
                             importedKfldrl = LdrpidOptimizerBridge.importKfldrl()
-                        }) {
-                            Text("Import from LDRPID")
-                        }
+                        })
                     }
                     WriteStatusLine(kfldrlWriteStatus, Modifier.testTag("opt-kfldrl-write-status"))
+                    WriteTargetNote(writeTarget)
                 } else {
                     Text("No suggestion (KFLDRL not configured)", style = MaterialTheme.typography.bodySmall)
                 }
@@ -935,7 +820,7 @@ private fun BoostControlTab(
                         MapTable(
                             map = result.suggestedKfldimx,
                             editable = false,
-                            cellColorProvider = confidenceColorProvider(kfldimxDelta),
+                            cellColorProvider = confidenceColorProvider(kfldimxDelta, tq),
                             testTagPrefix = "opt-kfldimx-suggested"
                         )
                     }
@@ -947,16 +832,17 @@ private fun BoostControlTab(
                         )
                     }
                     Spacer(Modifier.height(8.dp))
-                    Button(
+                    TqPrimaryButton(
+                        text = writeTarget.writeLabel("KFLDIMX"),
                         modifier = Modifier.testTag("opt-kfldimx-write"),
+                        enabled = writeTarget.isWritable,
                         onClick = {
                             kfldimxWriteStatus =
                                 writeSuggestedMap("KFLDIMX", KfldimxPreferences.getSelectedMap()?.first, result.suggestedKfldimx)
                         }
-                    ) {
-                        Text("Write KFLDIMX")
-                    }
+                    )
                     WriteStatusLine(kfldimxWriteStatus, Modifier.testTag("opt-kfldimx-write-status"))
+                    WriteTargetNote(writeTarget)
                 } else {
                     Text("No suggestion (KFLDIMX not configured)", style = MaterialTheme.typography.bodySmall)
                 }
@@ -973,9 +859,8 @@ private fun Pair<TableDefinition, Map3d>?.xUnit(): String = this?.first?.xAxis?.
 
 /** Writes an Optimizer suggestion to [definition]; any refusal comes back as the status. */
 private fun writeSuggestedMap(name: String, definition: TableDefinition?, map: Map3d): BinWriteStatus =
-    binWriteStatusOf {
+    binWriteStatusToDraft { binFile ->
         val table = requireNotNull(definition) { "$name map not configured" }
-        val binFile = BinFilePreferences.getStoredFile()
         require(binFile.exists()) { "BIN file not loaded" }
         BinWriter.write(binFile, table, map)
     }
@@ -989,6 +874,7 @@ private fun VeModelTab(
     kfpbrknwPair: Pair<TableDefinition, Map3d>?
 ) {
     var kfpbrkWriteStatus by rememberBinWriteStatus()
+    val writeTarget = rememberWriteTarget()
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -1036,16 +922,17 @@ private fun VeModelTab(
                         MapTable(map = result.kfpbrkMultipliers, editable = false, testTagPrefix = "opt-kfpbrk-suggested")
                     }
                     Spacer(Modifier.height(8.dp))
-                    Button(
+                    TqPrimaryButton(
+                        text = writeTarget.writeLabel("KFPBRK"),
                         modifier = Modifier.testTag("opt-kfpbrk-write"),
+                        enabled = writeTarget.isWritable,
                         onClick = {
                             kfpbrkWriteStatus =
                                 writeSuggestedMap("KFPBRK", KfpbrkPreferences.getSelectedMap()?.first, result.kfpbrkMultipliers)
                         }
-                    ) {
-                        Text("Write KFPBRK")
-                    }
+                    )
                     WriteStatusLine(kfpbrkWriteStatus, Modifier.testTag("opt-kfpbrk-write-status"))
+                    WriteTargetNote(writeTarget)
                 } else {
                     Text(
                         "No VE corrections available. Either KFPBRK is not configured " +
@@ -1105,7 +992,7 @@ private fun OverviewTab(result: OptimizerCalculator.OptimizerResult, isMed17: Bo
                     Me7Simulator.ErrorSource.VE_MISMATCH ->
                         Triple(Icons.Filled.Warning, MaterialTheme.colorScheme.error, "VE_MISMATCH — apply KFPBRK corrections")
                     Me7Simulator.ErrorSource.ON_TARGET ->
-                        Triple(Icons.Filled.CheckCircle, Color(0xFF4CAF50), "ON TARGET")
+                        Triple(Icons.Filled.CheckCircle, TqTheme.colors.ok, "ON TARGET")
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(imageVector = dominantIcon, contentDescription = null, tint = dominantTint,
@@ -2017,7 +1904,7 @@ private fun ExportTab(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     // XDF Patch Export
-                    Button(onClick = {
+                    TqOutlineButton(text = "Export XDF Patch", onClick = {
                         val target = fileChooser.save("Save XDF Patch", "MxT_corrections.xdf")
                         if (target != null) {
                             try {
@@ -2033,12 +1920,10 @@ private fun ExportTab(
                                 exportStatus = "ERROR: XDF export failed: ${e.message}"
                             }
                         }
-                    }) {
-                        Text("Export XDF Patch")
-                    }
+                    })
 
                     // HTML Report Export
-                    Button(onClick = {
+                    TqOutlineButton(text = "Export HTML Report", onClick = {
                         val target = fileChooser.save("Save HTML Report", "MxT_report.html")
                         if (target != null) {
                             try {
@@ -2056,9 +1941,7 @@ private fun ExportTab(
                                 exportStatus = "ERROR: Report export failed: ${e.message}"
                             }
                         }
-                    }) {
-                        Text("Export HTML Report")
-                    }
+                    })
                 }
 
                 if (exportStatus.isNotEmpty()) {

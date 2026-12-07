@@ -14,12 +14,12 @@ import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.openRail
 import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.tagText
-import replay.ClosedOpenLoopW8.clickForFile
+import replay.RevisionLogsInteractions.importOnTool
+import replay.RevisionLogsInteractions.toolLogsLabel
 import replay.ClosedOpenLoopW8.exists
 import replay.ClosedOpenLoopW8.textExists
 import replay.ClosedOpenLoopW8.waitFor
 import ui.components.LocalFileChooser
-import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import kotlin.test.Test
@@ -43,28 +43,28 @@ class ClosedOpenLoopW8Med9OpenLoopGuardTest {
             ClosedOpenLoopW8.open(ReplayFixtures.MED9_XDF, ReplayFixtures.MED9_BIN, ClosedOpenLoopW8.MED9_PROFILE).use { s ->
                 val stock = s.bytes()
                 MlhfmPreferences.setSelectedMap(s.shown(ClosedOpenLoopW8.MSHFMTPH).first)
-                val chooser = FakeFileChooser(openAnswers = listOf(log))
+                val chooser = FakeFileChooser()
                 val navState = NavigationState()
                 runSkikoComposeUiTest(size = Size(1800f, 2000f), testTimeout = 10.minutes) {
                     setContent {
                         CompositionLocalProvider(
                             LocalClipboardManager provides InMemoryClipboard(),
                             LocalFileChooser provides chooser
-                        ) { MxTApp(navState) }
+                        ) { MxTAppWithCar(navState) }
                     }
                     waitForIdle()
                     openRail("Calibration")
                     openTab("Open Loop")
                     assertEquals(ClosedOpenLoopW8.MED9_REASON, tagText("ol-platform-unavailable"))
-                    clickForFile("ol-load-me7-logs")
-                    assertTrue(waitFor { textExists(log.name) }, "the screen never named the loaded log")
+                    importOnTool(chooser, listOf(log))
+                    assertTrue(waitFor { toolLogsLabel() == "1 log from R0" }, "the car never took the log: ${toolLogsLabel()}")
                     waitFor(8_000) { false } // time for a correction to appear, if the screen were to make one
                     assertTrue(!exists("ol-log-problem"), "the MED9 log was read: " +
                         (if (exists("ol-log-problem")) tagText("ol-log-problem") else ""))
                     assertEquals(ClosedOpenLoopW8.MED9_REASON, tagText("ol-platform-unavailable"))
                     onNodeWithTag("ol-tab-1").assertIsNotEnabled()
                     onNodeWithTag("ol-tab-2").assertIsNotEnabled()
-                    onNodeWithText("Write MLHFM").assertDoesNotExist()
+                    onNodeWithText("Write MLHFM to R1").assertDoesNotExist()
                 }
                 assertContentEquals(stock, s.bytes(), "nothing was written")
             }

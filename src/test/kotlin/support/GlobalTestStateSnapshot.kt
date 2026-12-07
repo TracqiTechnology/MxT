@@ -39,6 +39,10 @@ class GlobalTestStateSnapshot private constructor(
     private val referenceDirectPressureBarAbsolute: Double
 ) {
     fun restore() {
+        data.project.draft.Drafts.unbind()
+        // No car (and no draft) stays open into the next test: a car a test opened for its tool screens' logs
+        // would otherwise stay open (and capturing).
+        data.project.CurrentProject.resetForTesting()
         // Bug #13: clear() now leaves Dropped tombstones; tests must start
         // Empty, so discard everything explicitly (null replaces a tombstone).
         SharedAxisPreferences.setKfmiopEditedYAxis(null)

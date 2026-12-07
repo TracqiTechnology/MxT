@@ -44,6 +44,17 @@ import kotlinx.coroutines.withContext
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
+import ui.screens.logs.LogTool
+import ui.screens.logs.ToolLogsBar
+import ui.screens.logs.rememberToolLogs
+import ui.components.WriteTargetNote
+import ui.components.binWriteStatusToDraft
+import ui.components.isWritable
+import ui.components.rememberWriteTarget
+import ui.components.writeLabel
+import ui.components.writeQuestion
+import data.project.draft.WriteTarget
+import ui.theme.TqTheme
 
 private enum class PfiShareSource { MANUAL, DEFAULT_CURVE, LOGGED_CURVE, LOGGED_SURFACE }
 
@@ -102,6 +113,7 @@ private fun PortInjectorTab() {
 
     // Write-to-binary state
     val binFile by BinFilePreferences.file.collectAsState()
+    val writeTarget = rememberWriteTarget()
     val binLoaded = binFile.exists() && binFile.isFile
 
     var pfiMapVersion by remember { mutableStateOf(0) }
@@ -297,8 +309,8 @@ private fun PortInjectorTab() {
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = { showWriteConfirmation = true }, enabled = canWrite) {
-                        Text("Write KRKTE_PFI")
+                    Button(onClick = { showWriteConfirmation = true }, enabled = canWrite && writeTarget.isWritable) {
+                        Text(writeTarget.writeLabel("KRKTE_PFI"))
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     WriteStatusLine(
@@ -306,6 +318,7 @@ private fun PortInjectorTab() {
                         modifier = Modifier.testTag("dual-injection-write-status")
                     )
                 }
+                WriteTargetNote(writeTarget)
 
                 if (!canWrite) {
                     val message = when {
@@ -326,17 +339,17 @@ private fun PortInjectorTab() {
         val newValue = currentKrktePfi * scalingResult!!.scaleFactor
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
-            title = { Text("Write KRKTE_PFI") },
+            title = { Text(writeTarget.writeQuestion("KRKTE_PFI")) },
             text = { Text("Write %.6f to KRKTE_PFI? (was %.6f)".format(newValue, currentKrktePfi)) },
             confirmButton = {
                 TextButton(onClick = {
                     showWriteConfirmation = false
                     val pfiTable = KrktePfiPreferences.getSelectedMap()
                     if (pfiTable != null) {
-                        writeStatus = binWriteStatusOf {
+                        writeStatus = binWriteStatusToDraft { draftBin ->
                             val map = Map3d()
                             map.zAxis = arrayOf(arrayOf(newValue))
-                            BinWriter.write(BinFilePreferences.file.value, pfiTable.first, map)
+                            BinWriter.write(draftBin, pfiTable.first, map)
                         }
                     }
                 }) { Text("Yes") }
@@ -384,6 +397,7 @@ private fun DirectInjectorTab() {
 
     // Write-to-binary state
     val binFile by BinFilePreferences.file.collectAsState()
+    val writeTarget = rememberWriteTarget()
     val binLoaded = binFile.exists() && binFile.isFile
 
     var gdiMapVersion by remember { mutableStateOf(0) }
@@ -585,8 +599,8 @@ private fun DirectInjectorTab() {
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = { showWriteConfirmation = true }, enabled = canWrite) {
-                        Text("Write KRKTE_GDI")
+                    Button(onClick = { showWriteConfirmation = true }, enabled = canWrite && writeTarget.isWritable) {
+                        Text(writeTarget.writeLabel("KRKTE_GDI"))
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     WriteStatusLine(
@@ -594,6 +608,7 @@ private fun DirectInjectorTab() {
                         modifier = Modifier.testTag("dual-injection-write-status")
                     )
                 }
+                WriteTargetNote(writeTarget)
 
                 if (!canWrite) {
                     val message = when {
@@ -614,17 +629,17 @@ private fun DirectInjectorTab() {
         val newValue = currentKrkteGdi * scalingResult!!.scaleFactor
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
-            title = { Text("Write KRKTE_GDI") },
+            title = { Text(writeTarget.writeQuestion("KRKTE_GDI")) },
             text = { Text("Write %.6f to KRKTE_GDI? (was %.6f)".format(newValue, currentKrkteGdi)) },
             confirmButton = {
                 TextButton(onClick = {
                     showWriteConfirmation = false
                     val gdiTable = KrkteGdiPreferences.getSelectedMap()
                     if (gdiTable != null) {
-                        writeStatus = binWriteStatusOf {
+                        writeStatus = binWriteStatusToDraft { draftBin ->
                             val map = Map3d()
                             map.zAxis = arrayOf(arrayOf(newValue))
-                            BinWriter.write(BinFilePreferences.file.value, gdiTable.first, map)
+                            BinWriter.write(draftBin, gdiTable.first, map)
                         }
                     }
                 }) { Text("Yes") }
@@ -644,6 +659,7 @@ private fun SplitCalculatorTab(
     initialKrkteGdi: String? = null,
     preloadedPfiLogFile: File? = null
 ) {
+    val tq = TqTheme.colors
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
 
@@ -842,6 +858,13 @@ private fun SplitCalculatorTab(
         preloadedPfiLogFile?.let(::loadPfiLog)
     }
 
+    // The open car's logs: the revision's one DS1 log is read when the tab opens.
+    val toolLogs = rememberToolLogs(LogTool.DUAL_INJECTION)
+    LaunchedEffect(toolLogs?.signature) {
+        val log = toolLogs?.logs?.singleOrNull() ?: return@LaunchedEffect
+        if (preloadedPfiLogFile == null) loadPfiLog(log.file)
+    }
+
     // Auto-trigger RPM sweep when initial KRKTE values are provided (screenshot harness)
     LaunchedEffect(pfiResult) {
         if (initialKrktePfi != null && initialKrkteGdi != null && pfiResult != null && sweepRows.isEmpty()) {
@@ -895,17 +918,7 @@ private fun SplitCalculatorTab(
                 Text("Log-Based Refinement", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = {
-                        val dialog = FileDialog(Frame(), "Select MED17 Log File", FileDialog.LOAD)
-                        dialog.isVisible = true
-                        val dir = dialog.directory
-                        val file = dialog.file
-                        if (dir != null && file != null) {
-                            loadPfiLog(File(dir, file))
-                        }
-                    }) {
-                        Text("Load PFI Log")
-                    }
+                    toolLogs?.let { ToolLogsBar(it, modifier = Modifier.weight(1f)) }
                     Button(onClick = {
                         pfiResult = PfiShareCalculator.calculateRpmDependentShare()
                         pfi2dResult = null
@@ -1045,8 +1058,8 @@ private fun SplitCalculatorTab(
                         cellColorProvider = { r, c ->
                             val count = result2d.sampleCounts[r][c]
                             when {
-                                count >= 5 -> Color(0x2000C853.toInt())
-                                count in 1..4 -> Color(0x20FFD600.toInt())
+                                count >= 5 -> tq.lime.copy(alpha = 0.125f)
+                                count in 1..4 -> tq.chart[8].copy(alpha = 0.125f)
                                 else -> null
                             }
                         }
@@ -1354,9 +1367,9 @@ private fun SplitCalculatorTab(
                     // Data rows
                     for (row in sweepRows) {
                         val rowColor = when (row.status) {
-                            InjectorStatus.OK -> Color(0xFF4CAF50.toInt())
-                            InjectorStatus.DI_NEAR_LIMIT -> Color(0xFFFFD600.toInt())
-                            InjectorStatus.DI_OVER_LIMIT -> Color(0xFFF44336.toInt())
+                            InjectorStatus.OK -> TqTheme.colors.ok
+                            InjectorStatus.DI_NEAR_LIMIT -> TqTheme.colors.chart[8]
+                            InjectorStatus.DI_OVER_LIMIT -> TqTheme.colors.bad
                             InjectorStatus.PFI_NEAR_LIMIT -> Color(0xFFFF9800.toInt())
                         }
                         val cellStyle = MaterialTheme.typography.bodySmall.copy(
@@ -1483,9 +1496,9 @@ private fun SplitCalculatorTab(
                                 testTagPrefix = "pfi-reverse",
                                 cellColorProvider = { r, c ->
                                     when (result.constraintFlags[r][c]) {
-                                        InjectorStatus.OK -> Color(0x2000C853.toInt())
-                                        InjectorStatus.DI_NEAR_LIMIT -> Color(0x40FFD600.toInt())
-                                        InjectorStatus.DI_OVER_LIMIT -> Color(0x40F44336.toInt())
+                                        InjectorStatus.OK -> tq.lime.copy(alpha = 0.125f)
+                                        InjectorStatus.DI_NEAR_LIMIT -> tq.chart[8].copy(alpha = 0.25f)
+                                        InjectorStatus.DI_OVER_LIMIT -> tq.coral.copy(alpha = 0.25f)
                                         InjectorStatus.PFI_NEAR_LIMIT -> Color(0x40FF9800.toInt())
                                     }
                                 }

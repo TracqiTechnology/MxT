@@ -146,6 +146,10 @@ class TunerSession404eTest {
                 kfzwStep(pair, variant, expected, s, afterIrl)
             }
             val written = s.bytes()
+            // The same car after a restart: the draft is open again and shows what was written
+            DraftSessions.reopenSameCar(s)
+            assertContentEquals(written, s.bytes(), "$pair: reopening the car must not change its draft")
+            app { _ -> reopenStep(pair, variant, written) }
             TunerSession404e.reopened(pair, s.binFile) { app { _ -> reopenStep(pair, variant, written) } }
         }
     }
@@ -376,7 +380,7 @@ class TunerSession404eTest {
      */
     private fun ComposeUiTest.selectKfzwTheProfileLeaves(variant: Variant) {
         if (!variant.profileLeavesKfzw || KfzwPreferences.getSelectedMap() != null) return
-        openRail("Configuration")
+        openRail("Setup")
         onNodeWithTag("config-map-select-KFZW").performScrollTo().performClick()
         waitForIdle()
         onNode(hasSetTextAction() and hasText("Filter")).performTextReplacement(variant.zwTitle)

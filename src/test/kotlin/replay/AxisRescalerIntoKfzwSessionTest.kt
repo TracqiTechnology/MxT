@@ -27,7 +27,6 @@ import replay.AxisRescalerKfzwSession.table
 import replay.AxisRescalerKfzwSession.tagText
 import replay.AxisRescalerKfzwSession.tsv
 import replay.ComposeInteractions.editCell
-import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import java.io.File
@@ -282,7 +281,7 @@ class AxisRescalerIntoKfzwSessionTest {
 
     private fun appUnder(navState: NavigationState, clipboard: InMemoryClipboard, test: ComposeUiTest.() -> Unit) =
         runSkikoComposeUiTest(size = WINDOW) {
-            setContent { CompositionLocalProvider(LocalClipboardManager provides clipboard) { MxTApp(navState) } }
+            setContent { CompositionLocalProvider(LocalClipboardManager provides clipboard) { MxTAppWithCar(navState) } }
             waitForIdle()
             test()
         }

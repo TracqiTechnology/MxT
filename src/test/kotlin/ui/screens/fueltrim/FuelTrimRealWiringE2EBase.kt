@@ -22,6 +22,7 @@ import domain.model.fueltrim.FuelTrimBulkApply
 import domain.model.fueltrim.FuelTrimSettings
 import domain.model.fueltrim.RkwTableWithData
 import kotlinx.serialization.json.Json
+import replay.DraftSessions
 import replay.ReplayHarness
 import replay.ReplaySession
 import support.GlobalTestStateSnapshot
@@ -120,6 +121,7 @@ abstract class FuelTrimRealWiringE2EBase {
             if (::session.isInitialized) session.close()
         } finally {
             tempDirs.forEach { it.deleteRecursively() }
+            data.project.CurrentProject.resetForTesting()
             globalState.restore()
         }
     }
@@ -132,7 +134,7 @@ abstract class FuelTrimRealWiringE2EBase {
     protected fun wireApp(binSource: File) {
         EcuPlatformPreference.platform = EcuPlatform.MED17
         stockBin = binSource
-        session = ReplayHarness.open(PrivateTestData.file("example/med17/404E/404E_normal.xdf"), binSource)
+        session = DraftSessions.open(PrivateTestData.file("example/med17/404E/404E_normal.xdf"), binSource)
         assertTrue(session.xdfLoaded, "the app must load the 404E XDF")
         tempBin = session.binFile
         rkwTables = FuelTrimBulkApply.enumerateRkwTables(BinParser.mapList.value)
@@ -250,11 +252,14 @@ abstract class FuelTrimRealWiringE2EBase {
 
         val log = withoutColumn(logFile("2023-05-19_21.08.33_log.csv"), "tmot")
 
+        replay.CarLogs.open(listOf(log))
         runComposeUiTest {
-            setContent { FuelTrimScreen(preloadedLogFiles = listOf(log)) }
+            setContent { FuelTrimScreen() }
 
             waitUntil(timeoutMillis = 120_000) {
-                onAllNodesWithTag("fuel-trim-status").fetchSemanticsNodes().isNotEmpty()
+                onAllNodesWithTag("fuel-trim-status").fetchSemanticsNodes().any { node ->
+                    node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.startsWith("✓ Loaded") } == true
+                }
             }
 
             // Bug #6: the shown corrections come FIRST and use only tags and texts
@@ -308,7 +313,7 @@ abstract class FuelTrimRealWiringE2EBase {
             // Bulk apply: default selection is every rk_w table.
             onNodeWithText("Show (", substring = true).performScrollTo().performClick()
             onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                .assertTextEquals("Apply to Selected (${rkwTables.size})")
+                .assertTextEquals("Apply to Selected (${rkwTables.size}) to R1 draft")
             onNodeWithTag("fuel-trim-bulk-apply").performClick()
             waitUntil(timeoutMillis = 300_000) {
                 onAllNodesWithTag("fuel-trim-bulk-status").fetchSemanticsNodes().any { node ->

@@ -43,7 +43,12 @@ class FakeFileChooser(
     val saveTitles = mutableListOf<String>()
     val saveSuggestions = mutableListOf<String?>()
 
+    private val multiples = ArrayDeque<List<File>>()
+
     fun queueOpen(file: File) = opens.addLast(file)
+
+    /** The answer to the next multi-select dialog ("Import logs into R0"): every file the user ticks. */
+    fun queueOpenMultiple(files: List<File>) = multiples.addLast(files)
     fun queueSave(file: File) = saves.addLast(file)
 
     override fun open(title: String, filter: ((String) -> Boolean)?): File {
@@ -53,6 +58,16 @@ class FakeFileChooser(
             kotlin.test.assertTrue(filter(file.name), "Dialog \"$title\" filter must accept ${file.name}")
         }
         return file
+    }
+
+    override fun openMultiple(title: String, filter: ((String) -> Boolean)?): List<File> {
+        if (multiples.isEmpty()) return listOf(open(title, filter))
+        openTitles += title
+        val files = multiples.removeFirst()
+        if (filter != null) for (f in files) {
+            kotlin.test.assertTrue(filter(f.name), "Dialog \"$title\" filter must accept ${f.name}")
+        }
+        return files
     }
 
     override fun save(title: String, suggestedName: String?): File {

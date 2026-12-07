@@ -32,13 +32,26 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ui.components.BinWriteStatus
 import ui.components.LocalFileChooser
+import ui.screens.logs.LogTool
+import ui.screens.logs.ToolLogsBar
+import ui.screens.logs.rememberToolLogs
 import ui.components.MapTable
 import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
+import data.project.draft.Drafts
 import androidx.compose.foundation.text.selection.SelectionContainer
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.text.DecimalFormat
+import ui.components.WriteTargetNote
+import ui.components.binWriteStatusToDraft
+import ui.components.isWritable
+import ui.components.rememberWriteTarget
+import ui.components.writeLabel
+import ui.components.writeQuestion
+import data.project.draft.WriteTarget
+import ui.theme.TqColors
+import ui.theme.TqTheme
 
 private val diagFormatter = DecimalFormat("#.#")
 
@@ -65,10 +78,10 @@ private fun findMap(
  * corrections → apply to rk_w → show corrected map (output) → write to BIN.
  */
 @Composable
-fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
+fun FuelTrimScreen() {
+    val tq = TqTheme.colors
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
-    val fileChooser = LocalFileChooser.current
 
     // ── Map state ──
     val mapList by BinParser.mapList.collectAsState()
@@ -198,25 +211,46 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
     val readCommit by BinParser.readCommit.collectAsState()
     val rereadPending = readCommit < commits
     val canWrite = binLoaded && rkwPair != null && outputRkw != null && !rereadPending
+    val writeTarget = rememberWriteTarget()
+    // The cells the write would change: the proposed z is encoded as a write encodes it and
+    // compared with the draft BIN's bytes now (re-counted after every committed write).
+    val changedCells: Result<Int>? = remember(outputRkw, rkwPair, writeTarget, commits) {
+        val def = rkwPair?.first
+        val draft = (writeTarget as? WriteTarget.ToDraft)?.draft
+        if (def == null || outputRkw == null || draft == null) null
+        else runCatching {
+            BinWriter.changedCellCount(draft.binFile, def, Map3d(emptyArray(), emptyArray(), outputRkw.zAxis))
+        }
+    }
+    val cellCount: Int? = changedCells?.getOrNull()
+    val writeLabelText = when {
+        writeTarget !is WriteTarget.ToDraft -> writeTarget.writeLabel("rk_w")
+        cellCount == null -> "Write rk_w to ${writeTarget.label} draft"
+        cellCount == 1 -> "Write 1 cell to ${writeTarget.label} draft"
+        else -> "Write $cellCount cells to ${writeTarget.label} draft"
+    }
     var showWriteConfirmation by remember { mutableStateOf(false) }
     var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
 
     // ── Per-cell diagnostics state ──
     var selectedDiagCell by remember { mutableStateOf<FuelTrimCellDiagnostic?>(null) }
 
-    // Auto-load log data when preloadedLogFiles is provided (screenshot harness)
-    LaunchedEffect(preloadedLogFiles, inputRkw) {
-        if (preloadedLogFiles != null && preloadedLogFiles.isNotEmpty()) {
-            showProgress = true
-            loadedLogData = null
-            trimResult = null
-            diagnosticResult = null
-            selectedDiagCell = null
+    // Reads exactly [files] (picked in a dialog, or a revision's logs) and analyses them.
+    fun loadFuelTrimFiles(files: List<java.io.File>) {
+        showProgress = true
+        logStatus = "Loading ${files.size} file(s)..."
+        loadedLogData = null
+        trimResult = null
+        diagnosticResult = null
+        selectedDiagCell = null
+        scope.launch {
             withContext(Dispatchers.IO) {
                 try {
                     val parser = Med17LogParser()
-                    val parsedLogs = preloadedLogFiles.map { file ->
-                        parser.parseLogFile(Med17LogParser.LogType.FUEL_TRIM, file)
+                    val parsedLogs = files.map { file ->
+                        parser.parseLogFile(
+                            Med17LogParser.LogType.FUEL_TRIM, file
+                        )
                     }
                     val allLogData = FuelTrimAnalyzer.mergeAlignedLogs(parsedLogs)
                     val diagResult = analyzeLoadedData(allLogData, fuelTrimSettings)
@@ -226,7 +260,7 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                         trimResult = analyzed
                         diagnosticResult = diagResult
                         logStatus = analysisStatus(
-                            "✓ Loaded ${preloadedLogFiles.size} file(s)",
+                            "✓ Loaded ${files.size} file(s)",
                             diagResult,
                             fuelTrimSettings
                         )
@@ -244,6 +278,16 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                 }
             }
         }
+    }
+
+    // The open car's logs: the revision's logs are read as soon as the rk_w map is known.
+    val toolLogs = rememberToolLogs(LogTool.FUEL_TRIM)
+    val logSignature = toolLogs?.signature
+    val rkwKnown = rkwPair != null
+    LaunchedEffect(logSignature, rkwKnown) {
+        val logs = toolLogs ?: return@LaunchedEffect
+        if (logs.logs.isEmpty() || !rkwKnown) return@LaunchedEffect
+        loadFuelTrimFiles(logs.files)
     }
 
     // ── Bulk apply state ──
@@ -298,7 +342,7 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
     if (showWriteConfirmation) {
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
-            title = { Text("Write rk_w") },
+            title = { Text("$writeLabelText?") },
             text = { Text("Are you sure you want to write rk_w corrections to the binary?") },
             confirmButton = {
                 TextButton(onClick = {
@@ -311,13 +355,13 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                 "once the table has refreshed."
                         )
                     } else if (outputRkw != null && tableDef != null) {
-                        writeStatus = binWriteStatusOf {
+                        writeStatus = binWriteStatusToDraft { draftBin ->
                             // Trims only change z — write z ONLY. Never re-write the
                             // x/y axes read from the bin: it's pointless for a trim,
                             // and it would faithfully re-persist axis damage from bins
                             // written by pre-2.1.3 versions (zeroed load axes).
                             val zOnly = Map3d(emptyArray(), emptyArray(), outputRkw.zAxis)
-                            BinWriter.write(BinFilePreferences.file.value, tableDef, zOnly)
+                            BinWriter.write(draftBin, tableDef, zOnly)
                         }
                     }
                 }) { Text("Yes") }
@@ -528,54 +572,7 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = {
-                        val files = fileChooser.openMultiple("Select MED17 Fuel Trim Log")
-                        if (files.isNotEmpty()) {
-                            showProgress = true
-                            logStatus = "Loading ${files.size} file(s)..."
-                            loadedLogData = null
-                            trimResult = null
-                            diagnosticResult = null
-                            selectedDiagCell = null
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    try {
-                                        val parser = Med17LogParser()
-                                        val parsedLogs = files.map { file ->
-                                            parser.parseLogFile(
-                                                Med17LogParser.LogType.FUEL_TRIM, file
-                                            )
-                                        }
-                                        val allLogData = FuelTrimAnalyzer.mergeAlignedLogs(parsedLogs)
-                                        val diagResult = analyzeLoadedData(allLogData, fuelTrimSettings)
-                                        val analyzed = diagResult.toFuelTrimResult()
-                                        withContext(Dispatchers.Main) {
-                                            loadedLogData = allLogData
-                                            trimResult = analyzed
-                                            diagnosticResult = diagResult
-                                            logStatus = analysisStatus(
-                                                "✓ Loaded ${files.size} file(s)",
-                                                diagResult,
-                                                fuelTrimSettings
-                                            )
-                                            showProgress = false
-                                        }
-                                    } catch (e: Exception) {
-                                        withContext(Dispatchers.Main) {
-                                            loadedLogData = null
-                                            trimResult = null
-                                            diagnosticResult = null
-                                            selectedDiagCell = null
-                                            logStatus = "Error: ${e.message}"
-                                            showProgress = false
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }) {
-                        Text("Load Fuel Trim Logs")
-                    }
+                    toolLogs?.let { ToolLogsBar(it, facts = null, modifier = Modifier.weight(1f)) }
 
                     if (trimResult != null) {
                         OutlinedButton(onClick = {
@@ -709,7 +706,7 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                         val outHeight = ((outputRkw.yAxis.size + 1) * 24 + 4).dp
                         val colorProvider: ((Int, Int) -> Color?)? = diagnosticResult?.let { diag ->
                             { rowIdx: Int, colIdx: Int ->
-                                cellDiagnosticColor(diag, outputRkw, rowIdx, colIdx)
+                                cellDiagnosticColor(diag, outputRkw, rowIdx, colIdx, tq)
                             }
                         }
                         Box(modifier = Modifier.fillMaxWidth().height(outHeight)) {
@@ -781,7 +778,7 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                         Text(
                                             "Correction: %+.1f%%".format(cell.correctionApplied),
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = Color(0xFF00C853.toInt())
+                                            color = TqTheme.colors.lime
                                         )
                                     } else {
                                         Text(
@@ -845,11 +842,20 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
         ) {
             Button(
                 onClick = { showWriteConfirmation = true },
-                enabled = canWrite,
+                enabled = canWrite && writeTarget.isWritable && cellCount != 0,
                 modifier = Modifier.testTag("fuel-trim-write")
             ) {
-                Text("Write rk_w")
+                Text(writeLabelText)
             }
+            if (canWrite && cellCount == 0) {
+                Text(
+                    "No cells change",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("fuel-trim-no-cells")
+                )
+            }
+            WriteTargetNote(writeTarget)
             if (binLoaded && rereadPending) {
                 Text(
                     WAITING_FOR_REREAD,
@@ -1051,6 +1057,13 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                         val diag = diagnosticResult ?: return@Button
                                         val selected = availableRkwTables.filter { it.metadata.tableName in selectedTables }
                                         if (selected.isEmpty()) return@Button
+                                        // The target is read again now: it may have changed since the button was enabled.
+                                        val target = Drafts.resolveWriteTarget()
+                                        if (target !is WriteTarget.ToDraft) {
+                                            bulkApplyProgress = "⚠ " + (target as WriteTarget.Refused).reason
+                                            return@Button
+                                        }
+                                        val draftBin = target.draft.binFile
                                         bulkApplyRunning = true
                                         bulkApplyProgress = "Applying to ${selected.size} table(s)..."
                                         scope.launch {
@@ -1062,7 +1075,7 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                                 // the contents from before the previous apply.
                                                 val onDisk = runCatching {
                                                     BinParser.parseToList(
-                                                        ByteArrayInputStream(BinFilePreferences.file.value.readBytes()),
+                                                        ByteArrayInputStream(draftBin.readBytes()),
                                                         selected.map { it.tableDefinition }
                                                     )
                                                 }
@@ -1080,7 +1093,7 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                                         // (see the single-write path for rationale).
                                                         val zOnly = Map3d(emptyArray(), emptyArray(), corrected.zAxis)
                                                         BinWriter.write(
-                                                            BinFilePreferences.file.value,
+                                                            draftBin,
                                                             table.tableDefinition,
                                                             zOnly
                                                         )
@@ -1106,10 +1119,14 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                             }
                                         }
                                     },
-                                    enabled = selectedTables.isNotEmpty() && binLoaded && !bulkApplyRunning,
+                                    enabled = selectedTables.isNotEmpty() && binLoaded && !bulkApplyRunning &&
+                                        writeTarget.isWritable,
                                     modifier = Modifier.testTag("fuel-trim-bulk-apply")
                                 ) {
-                                    Text("Apply to Selected (${selectedTables.size})")
+                                    Text(
+                                        "Apply to Selected (${selectedTables.size})" +
+                                            ((writeTarget as? WriteTarget.ToDraft)?.let { " to ${it.label} draft" } ?: "")
+                                    )
                                 }
                                 if (bulkApplyRunning) {
                                     CircularProgressIndicator(
@@ -1149,7 +1166,8 @@ private fun cellDiagnosticColor(
     diag: FuelTrimDiagnosticResult,
     outputRkw: Map3d,
     rowIdx: Int,
-    colIdx: Int
+    colIdx: Int,
+    tq: TqColors,
 ): Color? {
     val rpmVal = if (rowIdx < outputRkw.yAxis.size) outputRkw.yAxis[rowIdx] else return null
     val loadVal = if (colIdx < outputRkw.xAxis.size) outputRkw.xAxis[colIdx] else return null
@@ -1160,10 +1178,10 @@ private fun cellDiagnosticColor(
 
     return when {
         cell.sampleCount == 0 -> null
-        cell.rejected -> Color(0x40FF1744)                        // red — rejected
+        cell.rejected -> tq.coral.copy(alpha = 0.25f)                        // red — rejected
         cell.correctionApplied != 0.0 && cell.stdDevPercent > 3.0 ->
-            Color(0x40FFD600)                                     // yellow — correction with moderate σ
-        cell.correctionApplied != 0.0 -> Color(0x4000C853)        // green — good correction
+            tq.chart[8].copy(alpha = 0.25f)                                     // yellow — correction with moderate σ
+        cell.correctionApplied != 0.0 -> tq.lime.copy(alpha = 0.25f)        // green — good correction
         else -> null
     }
 }

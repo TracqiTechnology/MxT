@@ -32,6 +32,11 @@ object AfrLogParser {
         }
     }
 
+    /** Forgets the export read so far: nothing is chosen any more, so no earlier export stands in for it. */
+    fun clear() {
+        scope.launch { _logs.emit(emptyMap()) }
+    }
+
     private fun noDataReason(file: File) = "No usable AFR data in ${file.name}. A Zeitronix export needs the columns " +
         "${AfrLogFileContract.TIMESTAMP}, ${AfrLogFileContract.RPM_HEADER}, ${AfrLogFileContract.TPS_HEADER}, " +
         "${AfrLogFileContract.AFR_HEADER} and ${AfrLogFileContract.BOOST_HEADER}, and data rows that can be read."

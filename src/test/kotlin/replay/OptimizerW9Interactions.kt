@@ -19,6 +19,9 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import data.model.EcuPlatform
+import data.parser.bin.BinParser
+import data.preferences.kfurl.KfurlPreferences
 import data.preferences.optimizer.OptimizerPreferences
 import data.preferences.platform.EcuPlatformPreference
 import data.profile.ConfigurationProfile
@@ -37,14 +40,29 @@ object OptimizerW9Interactions {
 
     private const val TIMEOUT_MS = 180_000L
 
-    /** The platform preference and the profile the user applies on the Configuration screen. */
-    fun applyProfile(pair: OptimizerW9.Pair) {
+    /** The platform preference and the profile the user applies on the Configuration screen, and the KFURL table the setup names. */
+    fun applyProfile(pair: OptimizerW9.Pair, assignKfurl: Boolean = true) {
         val stream = ProfileManager::class.java.getResourceAsStream(pair.profile) ?: error("no profile ${pair.profile}")
         EcuPlatformPreference.platform = pair.platform
         ProfileManager.applyProfile(
             Json { ignoreUnknownKeys = true }
                 .decodeFromString(ConfigurationProfile.serializer(), stream.bufferedReader().readText())
         )
+        if (assignKfurl) assignKfurl(pair)
+    }
+
+    /**
+     * The Setup choice of the KFURL table: the 551M XDF holds KFURL twice at one address (scaled 0.000005, and
+     * "2x value" scaled 0.000003), and the Optimizer reads neither unless the car's setup names one. A BIN with
+     * a 5120 hPa MAP sensor stores the words doubled, so it gets the "2x value" table, the stock BIN the other.
+     * MED17 has no KFURL.
+     */
+    fun assignKfurl(pair: OptimizerW9.Pair) {
+        if (pair.platform != EcuPlatform.ME7) return
+        val doubled = "5120" in pair.bin
+        val table = BinParser.mapList.value.map { it.first }
+            .single { it.tableName == "KFURL" && ("2x value" in it.tableDescription) == doubled }
+        KfurlPreferences.setSelectedMap(table)
     }
 
     /** Runs [block] with the Optimizer's own parameters at their defaults, then puts the user's back. */
@@ -80,11 +98,27 @@ object OptimizerW9Interactions {
         return dir
     }
 
+    /** The open car's R0 holds [dir]'s logs and the Optimizer reads them as they are. */
+    fun openCarWithLogs(dir: File) {
+        CarLogs.open(dir.listFiles()!!.filter { it.isFile }.sortedBy { it.name })
+    }
+
+    /** "Reload" on the logs bar: the same logs are read again with the current parameters and BIN. */
     @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.loadLogDirectory(chooser: FakeFileChooser, dir: File) {
-        chooser.queueOpen(dir)
-        onNodeWithTag("opt-load-dir").performScrollTo().performClick()
+    fun ComposeUiTest.reloadLogs() {
+        with(RevisionLogsInteractions) { reloadTool() }
         waitForIdle()
+    }
+
+    /** The logs bar of a car's Optimizer: "<n> logs from R0 · <rows> WOT rows · <lo>–<hi> rpm", n counted by the test. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.assertLogsBar(files: Int, wotRows: Int) {
+        val noun = if (files == 1) "log" else "logs"
+        val shown = with(RevisionLogsInteractions) { toolLogsLabel() }.orEmpty()
+        kotlin.test.assertTrue(
+            Regex("$files $noun from R0 \\u00B7 ${"%,d".format(wotRows)} WOT rows \\u00B7 [0-9,]+\\u2013[0-9,]+ rpm").matches(shown),
+            "the logs bar: $shown"
+        )
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -129,19 +163,16 @@ object OptimizerW9Interactions {
         onNodeWithTag("opt-export-$map").assertIsOff()
     }
 
-    /**
-     * The Signal chain tab's "Write N maps to draft" for [maps] checked maps, confirmed in the dialog;
-     * returns the status shown. (It was "Write Selected to BIN (N maps)" on the Export tab.)
-     */
+    /** "Write n maps to R1 draft" for [maps] checked maps, confirmed in the dialog; returns the status shown. */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.exportSelected(maps: Int): String {
         val before = textUnder("opt-export-status")
-        val label = "Write $maps ${if (maps == 1) "map" else "maps"} to draft"
+        val label = "Write $maps ${if (maps == 1) "map" else "maps"} to R1 draft"
         onNodeWithTag("opt-export-write").performScrollTo()
             .assert(hasAnyDescendant(hasText(label)) or hasText(label))
             .performClick()
         waitForIdle()
-        onNodeWithText("About to write $maps map(s) to BIN.").assertExists()
+        onNodeWithText("About to write $maps map(s) to R1 draft.").assertExists()
         onNodeWithTag("opt-export-confirm").performClick()
         waitForIdle()
         waitUntil(timeoutMillis = 30_000) {

@@ -26,7 +26,6 @@ import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ComposeInteractions.editCell
 import ui.components.LocalFileChooser
-import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import java.io.ByteArrayInputStream
@@ -75,7 +74,7 @@ class BinSwitchReplayTest : ReplayTestBase() {
 
     @Test
     fun `another BIN chosen from the BIN card does not show the previous file's maps while it is read`() =
-        withFiles { files ->
+        withFiles(draftIsSecond = true) { files ->
             val original = files.first.readBytes()
             val chooser = FakeFileChooser(openAnswers = listOf(files.xdf, files.first, files.second, files.second))
             val second = files.session(files.second)
@@ -90,7 +89,7 @@ class BinSwitchReplayTest : ReplayTestBase() {
                 val mutex = assertNotNull(ReplayHarness.parseMutex(), "BinParser's parse lock")
                 runBlocking { mutex.lock() }
                 try {
-                    openRail("Configuration")
+                    openRail("Setup")
                     openCard("bin", files.second)
                     openKfzw()
                     assertNoPreviousMaps(files.second)
@@ -122,7 +121,7 @@ class BinSwitchReplayTest : ReplayTestBase() {
             // The app closed and opened again, and the second file chosen from its card.
             BinFilePreferences.clear()
             app(chooser) {
-                openRail("Configuration")
+                openRail("Setup")
                 openCard("bin", files.second)
                 second.awaitShownMatchesDisk()
                 openKfzw()
@@ -141,15 +140,16 @@ class BinSwitchReplayTest : ReplayTestBase() {
                 openFirst(files)
                 openKfzw()
                 assertEquals("-10.5", tagText(CELL), "KFZW z[0][8] of ${files.first.name}")
+                var unreadable: support.UnreadableFile.Unreadable? = null
                 try {
-                    files.second.setReadable(false, false)
-                    Assumptions.assumeFalse(files.second.canRead(), "this user can read any file")
+                    unreadable = support.UnreadableFile.make(files.second)
+                    Assumptions.assumeFalse(unreadable!!.skipped, "this user can read any file")
                     // File > Open Bin (Main.kt), a menu outside MxTApp: the KFZW screen stays open.
                     BinFilePreferences.setFile(files.second)
                     waitFor(10_000) { onAllNodesWithTag(CELL).fetchSemanticsNodes().isEmpty() }
                     assertNoPreviousMaps(files.second)
                 } finally {
-                    files.second.setReadable(true, false)
+                    unreadable?.close()
                 }
             }
             assertContentEquals(original, files.first.readBytes(), "the first file")
@@ -171,6 +171,7 @@ class BinSwitchReplayTest : ReplayTestBase() {
                 val mutex = assertNotNull(ReplayHarness.parseMutex(), "BinParser's parse lock")
                 runBlocking { mutex.lock() }
                 var held = true
+                var unreadable: support.UnreadableFile.Unreadable? = null
                 try {
                     // A write to the first file: the app's re-read of it starts and is held at the parser.
                     editCell(CELL, "-9.75")
@@ -182,8 +183,8 @@ class BinSwitchReplayTest : ReplayTestBase() {
                     assertEquals(0xF3, files.first.readBytes()[OFFSET].toInt() and 0xFF, "byte at 0x11C7A")
                     Thread.sleep(1_000)
 
-                    files.second.setReadable(false, false)
-                    Assumptions.assumeFalse(files.second.canRead(), "this user can read any file")
+                    unreadable = support.UnreadableFile.make(files.second)
+                    Assumptions.assumeFalse(unreadable!!.skipped, "this user can read any file")
                     // File > Open Bin (Main.kt), a menu outside MxTApp: the KFZW screen stays open.
                     BinFilePreferences.setFile(files.second)
                     waitFor(10_000) { onAllNodesWithTag(CELL).fetchSemanticsNodes().isEmpty() }
@@ -198,7 +199,7 @@ class BinSwitchReplayTest : ReplayTestBase() {
                     assertNoPreviousMaps(files.second)
                 } finally {
                     if (held) mutex.unlock()
-                    files.second.setReadable(true, false)
+                    unreadable?.close()
                 }
             }
         }
@@ -206,7 +207,7 @@ class BinSwitchReplayTest : ReplayTestBase() {
     /** MED9's switch-map KFZW screen keeps its own editable copy of each switch map. */
     @Test
     fun `File Open Bin on the open switch-map KFZW screen replaces the previous file's switch maps`() =
-        withFiles(MED9_XDF, MED9_BIN, MED9_OFFSET, 0xFD, 0xFC) { files ->
+        withFiles(MED9_XDF, MED9_BIN, MED9_OFFSET, 0xFD, 0xFC, family = EcuPlatform.MED9) { files ->
             val original = files.first.readBytes()
             val chosen = files.second.readBytes()
             app(FakeFileChooser(openAnswers = listOf(files.xdf, files.first))) {
@@ -243,6 +244,8 @@ class BinSwitchReplayTest : ReplayTestBase() {
         offset: Int = OFFSET,
         shipped: Int = 0xF2,
         changed: Int = 0xF3,
+        family: EcuPlatform = EcuPlatform.ME7,
+        draftIsSecond: Boolean = false,
         block: (Files3) -> Unit
     ) = ConfigurationW6.withOwnPreferences {
         val xdf = ReplayFixtures.file(xdfPath)
@@ -257,7 +260,18 @@ class BinSwitchReplayTest : ReplayTestBase() {
             assertEquals(shipped, bytes[offset].toInt() and 0xFF, "the BIN is not the one the expected values are derived from")
             bytes[offset] = changed.toByte()
             second.writeBytes(bytes)
-            block(Files3(dir, xdf.copyTo(dir.resolve(xdf.name)), first, second))
+            // The file the user writes to is the draft of a car made from a copy of it (see DraftSessions);
+            // the other is a plain file the BIN card can open and the write target refuses.
+            val source = (if (draftIsSecond) second else first).let { it.copyTo(dir.resolve("r0-${it.name}")) }
+            val origin = DraftSessions.startCar(dir, source, data.project.CarDefinitions(), family)
+            val draftBin = origin.draft.binFile
+            block(
+                Files3(
+                    dir, xdf.copyTo(dir.resolve(xdf.name)),
+                    if (draftIsSecond) first else draftBin, if (draftIsSecond) draftBin else second
+                )
+            )
+            assertEquals(origin.sourceSha256, DraftSessions.sha256(origin.r0), "R0 keeps the bytes the car was made from")
         } finally {
             dir.deleteRecursively()
         }
@@ -270,7 +284,7 @@ class BinSwitchReplayTest : ReplayTestBase() {
                 CompositionLocalProvider(
                     LocalClipboardManager provides InMemoryClipboard(),
                     LocalFileChooser provides chooser
-                ) { MxTApp(navState) }
+                ) { MxTAppWithCar(navState) }
             }
             waitForIdle()
             test()
@@ -283,8 +297,8 @@ class BinSwitchReplayTest : ReplayTestBase() {
         platform: EcuPlatform = EcuPlatform.ME7,
         profileApplied: () -> Boolean = { KfzwPreferences.getSelectedMap() != null }
     ) {
-        openRail(platform.shortName)
-        openRail("Configuration")
+        useOpenCar(platform)
+        openRail("Setup")
         openCard("xdf", files.xdf)
         await("the app to parse ${files.xdf.name}") { XdfParser.tableDefinitions.value.map { it.tableName } == files.names }
         openCard("bin", files.first)

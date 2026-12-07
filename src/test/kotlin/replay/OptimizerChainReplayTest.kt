@@ -1,6 +1,5 @@
 package replay
 
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -11,16 +10,15 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
-import data.preferences.platform.EcuPlatformPreference
 import org.junit.jupiter.api.Tag
 import replay.OptimizerW9Interactions.applyProfile
 import replay.OptimizerW9Interactions.assertKfldimxCells
 import replay.OptimizerW9Interactions.awaitAnalysis
 import replay.OptimizerW9Interactions.exportSelected
-import replay.OptimizerW9Interactions.loadLogDirectory
 import replay.OptimizerW9Interactions.logDirectoryWithoutPvdg1
 import replay.OptimizerW9Interactions.offeredExports
 import replay.OptimizerW9Interactions.openTab
+import replay.OptimizerW9Interactions.reloadLogs
 import replay.OptimizerW9Interactions.selectLink
 import replay.OptimizerW9Interactions.uncheckExport
 import support.GlobalTestStateSnapshot
@@ -28,7 +26,6 @@ import support.PrivateTestData
 import support.RequiresPrivateTestData
 import ui.components.ChartSeries
 import ui.components.ChartSeriesKey
-import ui.components.LocalFileChooser
 import ui.screens.optimizer.OptimizerScreen
 import java.io.File
 import java.nio.file.Files
@@ -39,10 +36,15 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * The Optimizer's Signal chain tab on real logs and BINs: the chain of each family, the load
- * reached against LDRXN, each link's share of rows OK, the kickers, the selected link's chart,
- * and the changes written into the BIN. Expected values and how they were derived are in
+ * The Optimizer's Signal chain tab on real logs and BINs, through the project flow: a car with a
+ * draft, the logs imported into its revision, the maps written into the draft. The chain of each
+ * family, the load reached against LDRXN, each link's share of rows OK, the kickers, the selected
+ * link's chart, and the changes written. Expected values and how they were derived are in
  * [OptimizerChain]; the writes' cell words are the hand-derived ones of [OptimizerW9].
+ *
+ * The 551M logs were recorded on the 5120 hPa BIN (the logs name my_8D0907551M-5120.ecu), so the
+ * chain sessions open that BIN. Its XDF holds KFURL twice, so a session names the table in the
+ * car's setup, as [OptimizerW9Interactions.assignKfurl] does.
  */
 @Tag("replay")
 @OptIn(ExperimentalTestApi::class)
@@ -50,7 +52,7 @@ class OptimizerChainReplayTest {
 
     @Test
     fun `551M chain, link cards, charts and the write of KFLDIMX into the draft`() {
-        sessions(OptimizerW9.me7Pairs) { ReplayFixtures.file(it) }
+        sessions(OptimizerW9.me7Pairs.filter { "5120" in it.bin }) { ReplayFixtures.file(it) }
     }
 
     @Test
@@ -69,19 +71,70 @@ class OptimizerChainReplayTest {
         var session: ReplaySession? = null
         try {
             OptimizerW9Interactions.withDefaultParameters {
-                session = ReplayHarness.open(PrivateTestData.file(pair.xdf), PrivateTestData.file(pair.bin))
+                session = DraftSessions.open(PrivateTestData.file(pair.xdf), PrivateTestData.file(pair.bin), family = pair.platform)
                 applyProfile(pair)
                 val log = PrivateTestData.file(pair.logs.single { it.endsWith(OptimizerW9.PVDG1_LOG) })
                 val directory = logDirectoryWithoutPvdg1(log).also { logs = it }
-                val chooser = FakeFileChooser()
+                OptimizerW9Interactions.openCarWithLogs(directory)
                 runComposeUiTest(testTimeout = 5.minutes) {
-                    setContent { CompositionLocalProvider(LocalFileChooser provides chooser) { OptimizerScreen() } }
+                    setContent { OptimizerScreen() }
                     waitForIdle()
-                    loadLogDirectory(chooser, directory)
                     awaitAnalysis(OptimizerChain.MED17_PSRG.wotRows)
                     val problems = mutableListOf<String>()
                     chainProblems(OptimizerChain.MED17_PSRG, problems)
                     assertTrue(problems.isEmpty(), problems.joinToString("\n"))
+                }
+            }
+        } finally {
+            try {
+                session?.close()
+            } finally {
+                logs?.deleteRecursively()
+                globalState.restore()
+            }
+        }
+    }
+
+    /**
+     * The 551M XDF holds KFURL twice. With no table named in the car's setup MxT does not pick one: the
+     * PLSOL and VE cards read "Can't check", with no % and no kicker, and KFPBRK (fitted through the VE
+     * model) is not offered. Torque and Boost are judged exactly as with the table named.
+     */
+    @Test
+    fun `551M with KFURL defined twice and none assigned does not judge PLSOL or VE`() {
+        val pair = OptimizerW9.me7Pairs.single { "5120" in it.bin }
+        val globalState = GlobalTestStateSnapshot.capture()
+        var logs: File? = null
+        var session: ReplaySession? = null
+        try {
+            OptimizerW9Interactions.withDefaultParameters {
+                val xdf = ReplayFixtures.file(pair.xdf)
+                session = DraftSessions.open(xdf, ReplayFixtures.file(pair.bin), family = pair.platform)
+                applyProfile(pair, assignKfurl = false)
+                val directory = OptimizerW9Interactions.logDirectory(pair.logs.map { ReplayFixtures.file(it) }).also { logs = it }
+                OptimizerW9Interactions.openCarWithLogs(directory)
+                runComposeUiTest(testTimeout = 10.minutes) {
+                    setContent { OptimizerScreen() }
+                    waitForIdle()
+                    awaitAnalysis(pair.wotRows)
+                    openTab("Signal chain")
+                    val expect = OptimizerChain.ME7
+                    val twice = "Can't check: KFURL is defined twice in the definition file"
+                    for (link in listOf("PLSOL", "VE")) {
+                        assertEquals(twice, cardText("opt-chain-norows-$link"), "$link card")
+                        assertEquals(0, count("opt-chain-ok-$link"), "$link shows no % of rows OK")
+                        assertEquals(null, cardText("opt-chain-kicker-$link"), "$link carries no kicker")
+                    }
+                    assertEquals("${expect.torquePercent} % of ${expect.torqueRows} rows OK", cardText("opt-chain-ok-TORQUE"))
+                    assertEquals("${expect.boostPercent} % of ${expect.boostRows} rows OK", cardText("opt-chain-ok-BOOST"))
+                    // Boost is the only judged link under 80 %: it is the one to fix first
+                    assertEquals("Fix first", cardText("opt-chain-kicker-BOOST"))
+                    selectLink("PLSOL")
+                    assertEquals(twice, textOfTag("opt-link-finding"), "PLSOL plate")
+                    assertEquals(0, count("opt-link-fixnote"), "no KFURL advice")
+                    selectLink("VE")
+                    assertEquals(twice, textOfTag("opt-link-finding"), "VE plate")
+                    assertTrue("kfpbrk" !in offeredExports(), "KFPBRK is fitted through the VE model: not offered, got ${offeredExports()}")
                 }
             }
         } finally {
@@ -99,19 +152,20 @@ class OptimizerChainReplayTest {
     fun `MED9 shows its chain without logs and Motronic says it has none`() {
         val globalState = GlobalTestStateSnapshot.capture()
         try {
-            EcuPlatformPreference.platform = EcuPlatform.MED9
+            CarLogs.open(emptyList(), EcuPlatform.MED9)
             runComposeUiTest {
                 setContent { OptimizerScreen() }
                 waitForIdle()
                 assertEquals(OptimizerChain.ME7.nodes, nodes(), "MED9 chain nodes")
                 for (link in listOf("TORQUE", "PLSOL", "BOOST", "VE")) assertExists("opt-chain-link-$link")
                 assertEquals(
-                    "Load a log directory to see how many WOT rows each link gets right.",
+                    "No logs yet: import logs into the revision to see how many WOT rows each link gets right.",
                     textOfTag("opt-chain-empty"), "MED9 empty state"
                 )
                 assertTrue(count("opt-chain-ok-TORQUE") == 0, "no % of rows OK before a log is loaded")
             }
-            EcuPlatformPreference.platform = EcuPlatform.MOTRONIC
+            data.project.CurrentProject.resetForTesting()
+            CarLogs.open(emptyList(), EcuPlatform.MOTRONIC)
             runComposeUiTest {
                 setContent { OptimizerScreen() }
                 waitForIdle()
@@ -146,27 +200,26 @@ class OptimizerChainReplayTest {
         try {
             OptimizerW9Interactions.withDefaultParameters {
                 val xdf = file(pair.xdf)
-                val open = ReplayHarness.open(xdf, file(pair.bin)).also { session = it }
+                var open = DraftSessions.open(xdf, file(pair.bin), family = pair.platform).also { session = it }
                 assertTrue(open.xdfLoaded, "the app must load ${xdf.name}")
                 applyProfile(pair)
                 val stock = open.bytes()
                 val directory = OptimizerW9Interactions.logDirectory(pair.logs.map(file)).also { logs = it }
-                val chooser = FakeFileChooser()
                 val generation = mutableStateOf(0)
-                runComposeUiTest(testTimeout = 10.minutes) {
-                    setContent {
-                        CompositionLocalProvider(LocalFileChooser provides chooser) {
-                            key(generation.value) { OptimizerScreen() }
-                        }
-                    }
-                    waitForIdle()
 
-                    // ── The chain before any log: its shape, no counts ──
+                // ── The chain before any log: its shape, no counts ──
+                runComposeUiTest(testTimeout = 10.minutes) {
+                    setContent { key(generation.value) { OptimizerScreen() } }
+                    waitForIdle()
                     assertEquals(expect.nodes.size, nodes().size, "nodes before a log is loaded")
                     assertTrue(count("opt-chain-ok-TORQUE") == 0, "no % of rows OK before a log is loaded")
+                }
 
-                    // ── The chain on the logs ──
-                    loadLogDirectory(chooser, directory)
+                // ── The chain on the car's logs (imported into R0) ──
+                OptimizerW9Interactions.openCarWithLogs(directory)
+                runComposeUiTest(testTimeout = 10.minutes) {
+                    setContent { key(generation.value) { OptimizerScreen() } }
+                    waitForIdle()
                     awaitAnalysis(pair.wotRows)
                     val problems = mutableListOf<String>()
                     chainProblems(expect, problems)
@@ -188,7 +241,7 @@ class OptimizerChainReplayTest {
                     val prefix = if (pair.platform == EcuPlatform.ME7) OptimizerW9.ME7_KFMIOP_REFUSAL else OptimizerW9.KFMIOP_REFUSAL
                     assertTrue(refusal.startsWith(prefix), "the refusal shows the writer's reason: $refusal")
                     assertTrue("outside 16-bit unsigned range" in refusal, "the refusal gives the u16 range: $refusal")
-                    assertTrue(stock.contentEquals(open.bytes()), "a refused batch must leave the BIN byte-identical")
+                    assertTrue(stock.contentEquals(open.bytes()), "a refused batch must leave the draft's BIN byte-identical")
 
                     uncheckExport("kfmiop")
                     uncheckExport("kfmirl")
@@ -205,24 +258,25 @@ class OptimizerChainReplayTest {
                     assertTrue(outside.isEmpty(), "the write changed ${outside.size} bytes outside KFLDIMX z")
                     assertTrue(ReplayOracles.changedOffsets(stock, written).isNotEmpty(), "the write changed nothing")
 
-                    // ── The app re-parses the BIN and shows the written words ──
+                    // ── The app re-parses the draft's BIN and shows the written words ──
                     open.awaitShownMatchesDisk()
                     waitForIdle()
                     openTab("Boost Control")
                     assertKfldimxCells("Current KFLDIMX after the write", "opt-kfldimx-current", pair) { it.raw8 * OptimizerW9.Z_FACTOR }
 
-                    // ── Reopen the written BIN in a fresh session ──
+                    // ── Reopen the written BIN in a fresh session (a new car, its R0 given the same logs) ──
                     val copy = File(snapshots, "written-${File(pair.bin).name}").apply { writeBytes(written) }
                     open.close()
-                    session = ReplayHarness.open(xdf, copy)
+                    open = DraftSessions.open(xdf, copy, family = pair.platform).also { session = it }
                     applyProfile(pair)
                     generation.value++
                     waitForIdle()
-                    loadLogDirectory(chooser, directory)
+                    OptimizerW9Interactions.openCarWithLogs(directory)
+                    reloadLogs()
                     awaitAnalysis(pair.wotRows)
                     openTab("Boost Control")
                     assertKfldimxCells("Current KFLDIMX, reopened", "opt-kfldimx-current", pair) { it.raw8 * OptimizerW9.Z_FACTOR }
-                    assertTrue(written.contentEquals(session!!.bytes()), "reopening must not change the BIN")
+                    assertTrue(written.contentEquals(open.bytes()), "reopening must not change the BIN")
                 }
             }
         } finally {

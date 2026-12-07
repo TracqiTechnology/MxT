@@ -1,6 +1,5 @@
 package ui.screens.optimizer
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,74 +7,60 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryScrollableTabRow
-import androidx.compose.material3.Tab
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import ui.components.tq.ChamferShape
+import ui.components.tq.ChipKind
+import ui.components.tq.Kicker
+import ui.components.tq.Plate
+import ui.components.tq.PlateVariant
+import ui.components.tq.TqChip
+import ui.components.tq.TqPrimaryButton
+import ui.components.tq.TqTab
+import ui.components.tq.TqTabStrip
+import ui.theme.TqTheme
 
 /*
- * The Optimizer screen's whole look comes through this file: plate, chip, kicker, primary button and
- * tab strip, all on MaterialTheme roles. When the design-system components land, each wrapper below
- * becomes a call to its counterpart (plate, chip with a kind, kicker, primary button, tab strip) and
- * nothing else on the screen changes.
+ * The Optimizer screen's whole look comes through this file, as calls to the design system
+ * (ui.components.tq, TqTheme): the screen holds no token, font or component of its own.
  */
 
 /** How a chip or kicker reads: fine, to watch, wrong, informative, or neutral. */
 internal enum class OptTone { Ok, Warn, Bad, Info, Neutral }
 
+/** "Fix first" is coral (Bad), "Then" amber (Warn). */
 @Composable
-internal fun optToneColor(tone: OptTone): Color = with(MaterialTheme.colorScheme) {
+internal fun optToneColor(tone: OptTone): Color = with(TqTheme.colors) {
     when (tone) {
-        OptTone.Ok -> tertiary
-        OptTone.Warn -> primaryContainer
-        OptTone.Bad -> error
-        OptTone.Info -> primary
-        OptTone.Neutral -> outline
+        OptTone.Ok -> ok
+        OptTone.Warn -> amber
+        OptTone.Bad -> coral
+        OptTone.Info -> info
+        OptTone.Neutral -> text3
     }
 }
 
-/** The colour of the series a chart plots from the log, against its dashed or grey reference. */
+/** The colour of the series a chart plots from the log (violet); the reference is dashed text-2. */
 @Composable
-internal fun optSeriesColor(): Color = ui.theme.ChartBlue
+internal fun optSeriesColor(): Color = TqTheme.colors.violet
 
-/** A corner cut: top-left and bottom-right. */
-private class OptChamferShape(private val cut: Dp) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val c = with(density) { cut.toPx() }.coerceAtMost(minOf(size.width, size.height) / 2f)
-        return Outline.Generic(Path().apply {
-            moveTo(c, 0f)
-            lineTo(size.width, 0f)
-            lineTo(size.width, size.height - c)
-            lineTo(size.width - c, size.height)
-            lineTo(0f, size.height)
-            lineTo(0f, c)
-            close()
-        })
-    }
-}
+@Composable
+internal fun optReferenceColor(): Color = TqTheme.colors.text2
+
+/** The mono face of the design system, for map names, signals and counts. */
+internal val optMono: FontFamily
+    @Composable get() = TqTheme.typography.monoNumbers.fontFamily ?: FontFamily.Monospace
 
 /**
  * A plate: the surface a part of the screen sits on. [highlighted] marks the selected one; [compact]
- * is the small kind a link card uses; [onClick] makes it a button.
+ * is the small kind a link card uses (selected: violetLine border on a violetFill tint); [onClick]
+ * makes it a button.
  */
 @Composable
 internal fun OptPlate(
@@ -86,69 +71,65 @@ internal fun OptPlate(
     verticalArrangement: Arrangement.Vertical = Arrangement.Top,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val colors = MaterialTheme.colorScheme
-    val shape = OptChamferShape(if (compact) 10.dp else 14.dp)
-    val fill = when {
-        highlighted && compact -> colors.primary.copy(alpha = 0.12f)
-        compact -> colors.surfaceContainer
-        else -> colors.surfaceContainerLow
+    if (!compact) {
+        Plate(
+            modifier = modifier.fillMaxWidth(),
+            variant = if (highlighted) PlateVariant.Highlighted else PlateVariant.Normal,
+            onClick = onClick,
+            contentPadding = PaddingValues(16.dp),
+        ) {
+            Column(verticalArrangement = verticalArrangement, content = content)
+        }
+        return
     }
-    val border = if (highlighted) colors.primary.copy(alpha = if (compact) 1f else 0.75f) else colors.outlineVariant
-    val width = if (highlighted && compact) 2.dp else 1.dp
+    val colors = TqTheme.colors
+    val shape = ChamferShape(10.dp)
     Column(
-        modifier = Modifier
-            .then(if (compact) Modifier else Modifier.fillMaxWidth())
+        modifier = modifier
             .clip(shape)
-            .background(fill)
-            .border(BorderStroke(width, border), shape)
+            .background(if (highlighted) colors.violetFill else colors.plate1)
+            .border(if (highlighted) 2.dp else 1.dp, if (highlighted) colors.violetLine else colors.line, shape)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .then(modifier)
-            .padding(if (compact) 12.dp else 16.dp),
+            .padding(12.dp),
         verticalArrangement = verticalArrangement,
         content = content
     )
 }
 
-/** A short label with a tone, drawn as a pill. */
+/** A short label with a tone, drawn as a design-system chip. */
 @Composable
-internal fun OptChip(text: String, tone: OptTone, modifier: Modifier = Modifier, textModifier: Modifier = Modifier) {
-    val color = optToneColor(tone)
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(50)
-    Text(
-        text, style = MaterialTheme.typography.bodySmall, color = color,
-        modifier = modifier
-            .clip(shape)
-            .background(color.copy(alpha = 0.12f))
-            .border(BorderStroke(1.dp, color.copy(alpha = 0.5f)), shape)
-            .padding(PaddingValues(horizontal = 10.dp, vertical = 4.dp))
-            .then(textModifier)
-    )
+internal fun OptChip(text: String, tone: OptTone, modifier: Modifier = Modifier) {
+    val kind = when (tone) {
+        OptTone.Ok -> ChipKind.Ok
+        OptTone.Warn -> ChipKind.Warn
+        OptTone.Bad -> ChipKind.Bad
+        OptTone.Info -> ChipKind.Info
+        OptTone.Neutral -> ChipKind.Neutral
+    }
+    TqChip(text, kind, modifier)
 }
 
-/** The small tag on a card: "Fix first", "Then". */
+/** The small tag on a card: "Fix first", "Then". The semantics text stays the source string. */
 @Composable
 internal fun OptKicker(text: String, tone: OptTone, modifier: Modifier = Modifier) {
-    Text(
-        text, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp,
-        color = optToneColor(tone), modifier = modifier
-    )
+    Kicker(text, modifier = modifier, color = optToneColor(tone))
 }
 
 @Composable
 internal fun OptPrimaryButton(
+    text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    content: @Composable RowScope.() -> Unit
 ) {
-    Button(onClick = onClick, modifier = modifier, enabled = enabled, content = content)
+    TqPrimaryButton(text = text, onClick = onClick, modifier = modifier, enabled = enabled)
 }
 
 @Composable
 internal fun OptTabStrip(titles: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    PrimaryScrollableTabRow(selectedTabIndex = selected, modifier = modifier.fillMaxWidth()) {
+    TqTabStrip(modifier = modifier.fillMaxWidth()) {
         titles.forEachIndexed { index, title ->
-            Tab(selected = selected == index, onClick = { onSelect(index) }, text = { Text(title) })
+            TqTab(label = title, selected = selected == index, onClick = { onSelect(index) })
         }
     }
 }

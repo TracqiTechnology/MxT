@@ -15,6 +15,10 @@ import androidx.compose.ui.unit.dp
 import data.contract.Me7LogFileContract
 import data.model.EcuPlatform
 import data.parser.me7log.ClosedLoopLogParser
+import ui.screens.logs.LogTool
+import ui.screens.logs.ToolLogs
+import ui.screens.logs.ToolLogsBar
+import ui.screens.logs.rememberToolLogs
 import data.preferences.bin.BinFilePreferences
 import data.preferences.closedloopfueling.ClosedLoopFuelingLogPreferences
 import data.preferences.mlhfm.MlhfmPreferences
@@ -33,6 +37,10 @@ import ui.screens.fueling.rememberFuelingCalculation
 import androidx.compose.ui.platform.testTag
 import ui.components.*
 import ui.components.ParameterField
+import ui.theme.TqTheme
+import ui.theme.chartRed
+import ui.theme.chartGreen
+import ui.theme.chartBlue
 import ui.theme.ChartBlue
 import ui.theme.ChartGreen
 import ui.theme.ChartMagenta
@@ -41,6 +49,13 @@ import ui.theme.Primary
 import java.awt.Desktop
 import java.io.File
 import java.net.URI
+import ui.components.WriteTargetNote
+import ui.components.binWriteStatusToDraft
+import ui.components.isWritable
+import ui.components.rememberWriteTarget
+import ui.components.writeLabel
+import ui.components.writeQuestion
+import data.project.draft.WriteTarget
 
 @Composable
 fun ClosedLoopScreen(
@@ -84,6 +99,18 @@ fun ClosedLoopScreen(
 
     var selectedTab by remember { mutableStateOf(initialTab) }
     val tabTitles = listOf("ME7 Logs", "MLHFM", "Correction")
+
+    // The open car's logs: its revision's logs are read as soon as the MLHFM map is known.
+    val toolLogs = rememberToolLogs(LogTool.CLOSED_LOOP)
+    LaunchedEffect(toolLogs?.signature, mlhfmMapConfigured, isMed9) {
+        val logs = toolLogs ?: return@LaunchedEffect
+        if (isMed9 || logs.logs.isEmpty() || !mlhfmMapConfigured) return@LaunchedEffect
+        logProblem = null
+        ClosedLoopLogParser.loadFiles(logs.files, logs.label, { reason ->
+            logProblem = reason
+            selectedTab = 0
+        })
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -145,6 +172,7 @@ fun ClosedLoopScreen(
                 mlhfmMapName = mlhfmMapName,
                 platformHasMlhfm = !isMed9,
                 correction = correction,
+                toolLogs = toolLogs,
                 onLogsLoaded = { selectedTab = if (correction != null) 1 else 0 },
                 logProblem = logProblem,
                 onLogProblem = {
@@ -183,13 +211,14 @@ private fun ClosedLoopLogsTab(
     mlhfmMapName: String?,
     platformHasMlhfm: Boolean,
     correction: ClosedLoopFuelingCorrection?,
+    toolLogs: ToolLogs?,
     onLogsLoaded: () -> Unit,
     logProblem: String?,
     onLogProblem: (String?) -> Unit
 ) {
+    val tq = TqTheme.colors
     var showFilterDialog by remember { mutableStateOf(false) }
     val loadProgress by ClosedLoopLogParser.progress.collectAsState()
-    val fileChooser = LocalFileChooser.current
 
     val chartSeries = remember(me7LogMap, mlhfm) {
         if (!me7LogMap.isNullOrEmpty() && mlhfm != null) {
@@ -209,8 +238,8 @@ private fun ClosedLoopLogsTab(
                 }
             }
             listOf(
-                ChartSeries("Excluded Sample", excludedPoints, ChartRed, showLine = false, showPoints = true),
-                ChartSeries("Included Sample", includedPoints, ChartGreen, showLine = false, showPoints = true)
+                ChartSeries("Excluded Sample", excludedPoints, tq.chartRed, showLine = false, showPoints = true),
+                ChartSeries("Included Sample", includedPoints, tq.chartGreen, showLine = false, showPoints = true)
             )
         } else emptyList()
     }
@@ -255,24 +284,8 @@ private fun ClosedLoopLogsTab(
 
                     Spacer(Modifier.width(24.dp))
 
-                    Button(
-                        onClick = {
-                            val lastDir = ClosedLoopFuelingLogPreferences.lastDirectory
-                            val selectedDir = fileChooser.openDirectory(
-                                "Select Log Directory", lastDir.takeIf { it.isNotEmpty() }?.let(::File)
-                            )
-                            if (selectedDir != null) {
-                                ClosedLoopFuelingLogPreferences.lastDirectory = selectedDir.parent ?: selectedDir.path
-                                onLogProblem(null)
-                                onLogsLoaded()
-                                ClosedLoopLogParser.loadDirectory(selectedDir) { onLogProblem(it) }
-                            }
-                        },
-                        enabled = loadProgress == null && mlhfmMapConfigured,
-                        modifier = Modifier.testTag("cl-load-logs")
-                    ) {
-                        Text("Load Logs")
-                    }
+                    // MED9 has no MLHFM to correct: a car there offers no logs to read here.
+                    if (platformHasMlhfm) toolLogs?.let { ToolLogsBar(it) }
 
                     if (loadProgress != null) {
                         Spacer(Modifier.width(24.dp))
@@ -462,6 +475,7 @@ private fun ClosedLoopCorrectionTab(
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
     val canWrite = binLoaded && mlhfmMapConfigured
+    val writeTarget = rememberWriteTarget()
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Sub-tab row
@@ -556,10 +570,10 @@ private fun ClosedLoopCorrectionTab(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Button(
                         onClick = { showWriteConfirmation = true },
-                        enabled = canWrite,
+                        enabled = canWrite && writeTarget.isWritable,
                         modifier = Modifier.testTag("cl-correction-write")
                     ) {
-                        Text("Write MLHFM")
+                        Text(writeTarget.writeLabel("MLHFM"))
                     }
 
                     Spacer(modifier = Modifier.width(12.dp))
@@ -569,6 +583,7 @@ private fun ClosedLoopCorrectionTab(
                         modifier = Modifier.testTag("mlhfm-write-status")
                     )
                 }
+                WriteTargetNote(writeTarget)
 
                 if (!canWrite) {
                     val message = when {
@@ -590,7 +605,7 @@ private fun ClosedLoopCorrectionTab(
     if (showWriteConfirmation) {
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
-            title = { Text("Write MLHFM") },
+            title = { Text(writeTarget.writeQuestion("MLHFM")) },
             text = { Text("Are you sure you want to write the corrected MLHFM to the binary?") },
             confirmButton = {
                 TextButton(
@@ -599,11 +614,11 @@ private fun ClosedLoopCorrectionTab(
                         showWriteConfirmation = false
                         val pair = MlhfmPreferences.getSelectedMap()
                         if (pair != null) {
-                            writeStatus = binWriteStatusOf {
+                            writeStatus = binWriteStatusToDraft { draftBin ->
                                 val mlhfmToWrite = correction.fitMlhfm.let {
                                     if (it.yAxis.isNotEmpty()) it else correction.correctedMlhfm
                                 }
-                                BinWriter.write(BinFilePreferences.file.value, pair.first, MlhfmCurve.forWrite(mlhfmToWrite, pair.second))
+                                BinWriter.write(draftBin, pair.first, MlhfmCurve.forWrite(mlhfmToWrite, pair.second))
                             }
                         }
                     }
@@ -736,6 +751,7 @@ private fun ClosedLoopMlhfmTab(
     mlhfmMapConfigured: Boolean,
     mlhfmMapName: String?
 ) {
+    val tq = TqTheme.colors
     // Above the early return: re-reading a written BIN drops the correction for a moment, and the
     // result of that write has to survive it.
     var writeStatus by rememberBinWriteStatus()
@@ -749,6 +765,7 @@ private fun ClosedLoopMlhfmTab(
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
     val canWrite = binLoaded && mlhfmMapConfigured
+    val writeTarget = rememberWriteTarget()
 
     val inputPoints = remember(correction) {
         correction.inputMlhfm.yAxis.indices.map { i ->
@@ -770,10 +787,10 @@ private fun ClosedLoopMlhfmTab(
 
     val allSeries = remember(correction) {
         buildList {
-            add(ChartSeries("Original MLHFM", inputPoints, Primary, showLine = true, showPoints = false))
-            add(ChartSeries("Corrected MLHFM", correctedPoints, ChartRed, showLine = true, showPoints = false))
+            add(ChartSeries("Original MLHFM", inputPoints, tq.violet, showLine = true, showPoints = false))
+            add(ChartSeries("Corrected MLHFM", correctedPoints, tq.chartRed, showLine = true, showPoints = false))
             if (fitPoints.isNotEmpty()) {
-                add(ChartSeries("Fitted MLHFM", fitPoints, ChartBlue, showLine = true, showPoints = false))
+                add(ChartSeries("Fitted MLHFM", fitPoints, tq.chartBlue, showLine = true, showPoints = false))
             }
         }
     }
@@ -831,10 +848,10 @@ private fun ClosedLoopMlhfmTab(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Button(
                         onClick = { showWriteConfirmation = true },
-                        enabled = canWrite,
+                        enabled = canWrite && writeTarget.isWritable,
                         modifier = Modifier.testTag("cl-mlhfm-write")
                     ) {
-                        Text("Write MLHFM")
+                        Text(writeTarget.writeLabel("MLHFM"))
                     }
 
                     Spacer(modifier = Modifier.width(12.dp))
@@ -844,6 +861,7 @@ private fun ClosedLoopMlhfmTab(
                         modifier = Modifier.testTag("mlhfm-write-status")
                     )
                 }
+                WriteTargetNote(writeTarget)
 
                 if (!canWrite) {
                     val message = when {
@@ -865,7 +883,7 @@ private fun ClosedLoopMlhfmTab(
     if (showWriteConfirmation) {
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
-            title = { Text("Write MLHFM") },
+            title = { Text(writeTarget.writeQuestion("MLHFM")) },
             text = { Text("Are you sure you want to write MLHFM to the binary?") },
             confirmButton = {
                 TextButton(
@@ -874,11 +892,11 @@ private fun ClosedLoopMlhfmTab(
                         showWriteConfirmation = false
                         val pair = MlhfmPreferences.getSelectedMap()
                         if (pair != null) {
-                            writeStatus = binWriteStatusOf {
+                            writeStatus = binWriteStatusToDraft { draftBin ->
                                 val mlhfmToWrite = correction.fitMlhfm.let {
                                     if (it.yAxis.isNotEmpty()) it else correction.correctedMlhfm
                                 }
-                                BinWriter.write(BinFilePreferences.file.value, pair.first, MlhfmCurve.forWrite(mlhfmToWrite, pair.second))
+                                BinWriter.write(draftBin, pair.first, MlhfmCurve.forWrite(mlhfmToWrite, pair.second))
                             }
                         }
                     }

@@ -419,8 +419,12 @@ internal object ConfigurationW6 {
         }
         KpFilePreferences.setFile(kpCopy)
         awaitKpDefinitions(kp)
-        BinFilePreferences.setFile(binCopy)
-        return ReplaySession(dir, kpCopy, binCopy, kpNames(kp).present, ReplayHarness.DEFAULT_TIMEOUT_MS)
-            .also { it.awaitShownMatchesDisk() }
+        // The BIN is the source of a car and the session works on its draft (see DraftSessions).
+        val origin = DraftSessions.startCar(
+            dir, binCopy, data.project.CarDefinitions(kp = kpCopy.absolutePath), EcuPlatformPreference.platform,
+        )
+        return DraftSessions.adopt(
+            ReplaySession(dir, kpCopy, origin.draft.binFile, kpNames(kp).present, ReplayHarness.DEFAULT_TIMEOUT_MS), origin,
+        ).also { it.awaitShownMatchesDisk() }
     }
 }

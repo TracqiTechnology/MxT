@@ -42,11 +42,11 @@ import replay.ComposeInteractions.editCell
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import ui.components.LocalFileChooser
-import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import java.io.File
 import java.nio.file.Files
+import replay.RevisionLogsInteractions.importOnTool
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -690,12 +690,12 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             val stock = s.bytes()
             val logs = Files.createTempDirectory("mxt-kp-logs").toFile().also { it.deleteOnExit() }
             ThrottleW10.ME7_LOGS.map { PrivateTestData.file(it) }.forEach { it.copyTo(File(logs, it.name)).deleteOnExit() }
-            val chooser = FakeFileChooser(openAnswers = listOf(logs))
+            val chooser = FakeFileChooser()
             app(onConfiguration = true, chooser = chooser) {
                 awaitProfileSelection(KfvpdksdPreferences, "KFVPDKSD")
                 openRail("Calibration")
                 openTab("KFVPDKSD/E")
-                onNodeWithTag("kfvpdksd-load-logs").performClick()
+                importOnTool(chooser, logs.listFiles()!!.toList())
                 val deadline = System.currentTimeMillis() + ReplayHarness.DEFAULT_TIMEOUT_MS
                 while (count("Loading logs...") > 0) {
                     assertTrue(System.currentTimeMillis() < deadline, "the logs never finished loading")
@@ -704,9 +704,9 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 }
                 Thread.sleep(500) // the parsed log reaches the screen after the progress bar is gone
                 waitForIdle()
-                assertEquals(listOf("Select Log Directory"), chooser.openTitles)
+                assertEquals(listOf("Import logs into R0"), chooser.openTitles)
                 onNodeWithText("axis has no values", substring = true).assertExists()
-                onNode(hasText("Write KFVPDKSD") and hasClickAction()).assertIsNotEnabled()
+                onNode(hasText("Write KFVPDKSD to R1") and hasClickAction()).assertIsNotEnabled()
             }
             assertImage(stock, s.bytes())
         }
@@ -725,7 +725,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
         EcuPlatformPreference.platform = EcuPlatform.ME7
         val xdf = PrivateTestData.file(XDF)
         val blocks = Regex("""<(XDFTABLE|XDFCONSTANT)[\s>]""").findAll(xdf.readText(Charsets.ISO_8859_1)).count()
-        ReplayHarness.open(xdf, PrivateTestData.file(BIN)).use { s ->
+        DraftSessions.open(xdf, PrivateTestData.file(BIN)).use { s ->
             assertTrue(s.xdfLoaded, "the app never finished loading ${xdf.name}")
             assertEquals(blocks, reportedMapCount(), "Map count: one per <XDFTABLE> and <XDFCONSTANT> of ${xdf.name}")
         }
@@ -781,17 +781,18 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
         onConfiguration: Boolean = false, chooser: FakeFileChooser = FakeFileChooser(), test: ComposeUiTest.() -> Unit
     ) {
         val navState = NavigationState() // after the platform preference, which it reads once
-        // The app opens on Configuration, whose default profile selects every map by itself. The sessions about
-        // picking on the calibration screens come up on Calibration instead.
+        // The default profile selects every map by itself on Setup, which the user now opens from the car (the app
+        // opens on its Revisions). The sessions about picking on the calibration screens come up on Calibration.
         if (!onConfiguration) navState.navigateToCalibration()
         runSkikoComposeUiTest(size = WINDOW, testTimeout = 10.minutes) {
             setContent {
                 CompositionLocalProvider(
                     LocalClipboardManager provides InMemoryClipboard(),
                     LocalFileChooser provides chooser
-                ) { MxTApp(navState) }
+                ) { MxTAppWithCar(navState) }
             }
             waitForIdle()
+            if (onConfiguration) openRail("Setup")
             test()
         }
     }

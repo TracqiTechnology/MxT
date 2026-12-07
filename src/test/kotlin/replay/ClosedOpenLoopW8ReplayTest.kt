@@ -26,7 +26,10 @@ import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.openRail
 import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.tagText
-import replay.ClosedOpenLoopW8.clickForFile
+import replay.RevisionLogsInteractions.importOnTool
+import replay.RevisionLogsInteractions.keepOnly
+import replay.RevisionLogsInteractions.reloadTool
+import replay.RevisionLogsInteractions.toolLogsLabel
 import replay.ClosedOpenLoopW8.exists
 import replay.ClosedOpenLoopW8.expectedRows
 import replay.ClosedOpenLoopW8.kgh
@@ -36,7 +39,6 @@ import replay.ClosedOpenLoopW8.textExists
 import replay.ClosedOpenLoopW8.waitFor
 import replay.ClosedOpenLoopW8.word
 import ui.components.LocalFileChooser
-import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import java.io.File
@@ -59,6 +61,8 @@ class ClosedOpenLoopW8ReplayTest {
 
     private companion object {
         val WINDOW = Size(1800f, 2000f)
+        /** Open Loop's second bar (the Zeitronix log) has its own tags. */
+        const val AFR_BAR = "tool-logs-afr"
         const val WHERE_COLUMNS_ARE_SET = "Column names are set in Configuration → Log Headers."
         const val WRITE_QUESTION = "Are you sure you want to write MLHFM to the binary?"
         const val CONFIGURE_LOGS = "Configure the MLHFM map definition in the Configuration screen to load logs."
@@ -84,7 +88,7 @@ class ClosedOpenLoopW8ReplayTest {
                     "the BIN is not the one the expected values are derived from"
                 )
                 assertFiltersOfTheProfile()
-                val chooser = FakeFileChooser(openAnswers = listOf(closedLog.parentFile, openLog, afrLog))
+                val chooser = FakeFileChooser()
                 var afterOpenLoop = stock
 
                 app(chooser) {
@@ -92,9 +96,9 @@ class ClosedOpenLoopW8ReplayTest {
                     openRail("Calibration")
                     openTab("Closed Loop")
                     assertTrue(!exists("cl-platform-unavailable"), "Motronic has an MLHFM: no platform refusal")
-                    clickForFile("cl-load-logs")
-                    assertEquals(listOf("Select Log Directory"), chooser.openTitles)
-                    assertEquals(closedLog.parentFile.parent, ClosedLoopFuelingLogPreferences.lastDirectory)
+                    importOnTool(chooser, listOf(closedLog))
+                    assertEquals(listOf("Import logs into R0"), chooser.openTitles)
+                    awaitLabel("1 log from R0")
                     openMlhfmTab("cl-tab-1")
                     assertEquals(expectedRows { it.closedShown }, shownRows(), "closed-loop corrected MLHFM on screen")
 
@@ -125,9 +129,11 @@ class ClosedOpenLoopW8ReplayTest {
                     openRail("Calibration")
                     openTab("Open Loop")
                     assertTrue(!exists("ol-platform-unavailable"), "Motronic has an MLHFM: no platform refusal")
-                    clickForFile("ol-load-me7-logs")
-                    clickForFile("ol-load-afr-logs")
-                    assertEquals(listOf("Select Log Directory", "Load ME7 Log", "Load AFR Log"), chooser.openTitles)
+                    // The ME7 log closed loop read is the revision's one ME7 log: open loop reads it without a dialog.
+                    awaitLabel("1 log from R0")
+                    importOnTool(chooser, listOf(afrLog), prefix = AFR_BAR)
+                    assertEquals(listOf("Import logs into R0", "Import logs into R0"), chooser.openTitles)
+                    awaitLabel("1 log from R0", AFR_BAR)
                     openMlhfmTab("ol-tab-1")
                     awaitRows("open-loop corrected MLHFM on screen") { it.openShown }
 
@@ -146,14 +152,14 @@ class ClosedOpenLoopW8ReplayTest {
                 motronic(xdf, s.binFile) { fresh ->
                     assertContentEquals(afterOpenLoop, fresh.bytes(), "the reopened BIN is the written one")
                     assertCurve("after reopening", fresh, rows.map { it.openWord })
-                    val again = FakeFileChooser(openAnswers = listOf(closedLog.parentFile))
+                    val again = FakeFileChooser()
                     app(again) {
                         openRail("Calibration")
                         openTab("Closed Loop")
                         onNodeWithText("MLHFM map:").assertExists()
                         assertTrue(!textExists("Not configured"), "the MLHFM prerequisite is met")
-                        onNodeWithTag("cl-load-logs").assertIsEnabled()
-                        clickForFile("cl-load-logs")
+                        onNodeWithTag("tool-logs-import").assertIsEnabled()
+                        importOnTool(again, listOf(closedLog))
                         openMlhfmTab("cl-tab-1")
                         awaitRows("closed-loop screen on the reopened BIN") { it.reopened }
                     }
@@ -173,10 +179,11 @@ class ClosedOpenLoopW8ReplayTest {
             motronic(xdf, File(ClosedOpenLoopW8.MOTRONIC_BIN)) { s ->
                 val stock = s.bytes()
                 var afterClosedLoop = stock
-                app(FakeFileChooser(openAnswers = listOf(closedLog.parentFile))) {
+                val closedChooser = FakeFileChooser()
+                app(closedChooser) {
                     openRail("Calibration")
                     openTab("Closed Loop")
-                    clickForFile("cl-load-logs")
+                    importOnTool(closedChooser, listOf(closedLog))
                     openMlhfmTab("cl-tab-1")
                     val mlhfm = MlhfmPreferences.getSelectedMap()?.first ?: fail("the profile selected no MLHFM map")
                     onNodeWithTag("cl-tab-2").performClick()
@@ -200,12 +207,13 @@ class ClosedOpenLoopW8ReplayTest {
                     assertContentEquals(afterClosedLoop, second.bytes(), "the reopened BIN is the closed-loop-written one")
                     assertCurve("reopened after the closed-loop write", second, rows.map { it.closedWord })
                     var afterOpenLoop = afterClosedLoop
-                    app(FakeFileChooser(openAnswers = listOf(openLog, afrLog))) {
+                    val openChooser = FakeFileChooser()
+                    app(openChooser) {
                         chooseLogInjectorHeader()
                         openRail("Calibration")
                         openTab("Open Loop")
-                        clickForFile("ol-load-me7-logs")
-                        clickForFile("ol-load-afr-logs")
+                        importOnTool(openChooser, listOf(openLog))
+                        importOnTool(openChooser, listOf(afrLog), prefix = AFR_BAR)
                         openMlhfmTab("ol-tab-1")
                         awaitRows("open-loop corrected MLHFM on screen") { it.openShown }
                         val mlhfm = MlhfmPreferences.getSelectedMap()?.first ?: fail("the profile selected no MLHFM map")
@@ -233,7 +241,7 @@ class ClosedOpenLoopW8ReplayTest {
 
     /** The tuner's logs name the injector time ti_b1; the profile expects ti_w (Configuration → Log Headers). */
     private fun SkikoComposeUiTest.chooseLogInjectorHeader() {
-        openRail("Configuration")
+        openRail("Setup")
         onNode(hasText("customized", substring = true) and hasClickAction()).performScrollTo().performClick()
         waitForIdle()
         onNode(hasSetTextAction() and hasText("ti_w")).performScrollTo().performTextReplacement("ti_b1")
@@ -286,6 +294,12 @@ class ClosedOpenLoopW8ReplayTest {
         assertTrue(outside.isEmpty(), "$what changed ${outside.size} bytes outside MLHFM, first at 0x${outside.firstOrNull()?.toString(16)}")
     }
 
+    /** The text of a logs bar is exactly [label]: Open and Closed Loop add no facts to it. */
+    private fun SkikoComposeUiTest.awaitLabel(label: String, prefix: String = "tool-logs") {
+        waitFor(30_000) { toolLogsLabel(prefix) == label }
+        assertEquals(label, toolLogsLabel(prefix), "the logs bar $prefix")
+    }
+
     private fun SkikoComposeUiTest.awaitRows(what: String, text: (ClosedOpenLoopW8.Row) -> String) {
         waitFor(30_000) { exists("map-cell-0-0") && shownRows() == expectedRows(text) }
         assertEquals(expectedRows(text), shownRows(), what)
@@ -300,11 +314,12 @@ class ClosedOpenLoopW8ReplayTest {
             val afrLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.AFR_LOG)
             motronic(File(ClosedOpenLoopW8.MOTRONIC_XDF), File(ClosedOpenLoopW8.MOTRONIC_BIN)) { s ->
                 val stock = s.bytes()
-                app(FakeFileChooser(openAnswers = listOf(me7Log, afrLog, me7Log, afrLog, afrLog))) {
+                val chooser = FakeFileChooser()
+                app(chooser) {
                     openRail("Calibration")
                     openTab("Open Loop")
-                    clickForFile("ol-load-me7-logs")
-                    clickForFile("ol-load-afr-logs")
+                    importOnTool(chooser, listOf(me7Log))
+                    importOnTool(chooser, listOf(afrLog), prefix = AFR_BAR)
                     assertLogRefused(
                         "Open Loop, log without ti_w", "ol",
                         "No usable log data in ${me7Log.name}: it lacks ti_w. $WHERE_COLUMNS_ARE_SET"
@@ -313,20 +328,21 @@ class ClosedOpenLoopW8ReplayTest {
                     chooseLogInjectorHeader()
                     openRail("Calibration")
                     openTab("Open Loop")
-                    clickForFile("ol-load-me7-logs")
-                    clickForFile("ol-load-afr-logs")
+                    reloadTool()
+                    reloadTool(AFR_BAR)
                     openMlhfmTab("ol-tab-1")
                     onNodeWithTag("ol-tab-0").performClick()
                     waitForIdle()
                     assertTrue(!exists("ol-log-problem"), "a usable log carries no refusal")
 
-                    // A wrong file after a good one takes the good one's correction away with it.
-                    clickForFile("ol-load-me7-logs")
-                    assertLogRefused(
-                        "Open Loop, a Zeitronix export as ME7 log", "ol",
-                        "No usable log data in ${afrLog.name}: it lacks TIME, nmot, fr_w, fra_w, uhfm_w, mshfm_w, " +
-                            "wdkba, B_lr, lamsbg_w, ti_b1, rl_w. $WHERE_COLUMNS_ARE_SET"
-                    )
+                    // A second ME7 log after a good one: Open Loop reads one log, so it reads neither, and the
+                    // good one's correction goes with it. (A Zeitronix export never reaches the ME7 slot: the
+                    // revision keeps the two kinds apart.)
+                    importOnTool(chooser, listOf(ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG_2)))
+                    awaitLabel("Pick one of R0's 2 logs")
+                    waitFor(3_000) { false } // time for a correction to appear, if the screen were still to make one
+                    onNodeWithTag("ol-tab-1").assertIsNotEnabled()
+                    onNodeWithTag("ol-tab-2").assertIsNotEnabled()
                 }
                 assertContentEquals(stock, s.bytes(), "nothing was written")
             }
@@ -334,27 +350,27 @@ class ClosedOpenLoopW8ReplayTest {
     }
 
     @Test
-    fun `Open Loop says a file is no Zeitronix export instead of ticking it`() {
+    fun `Open Loop keeps an ME7 log out of the Zeitronix slot and reads the export once it is imported`() {
         ClosedOpenLoopW8.onPlatform(EcuPlatform.MOTRONIC) {
-            // The ME7 log picked as the wideband log: it has none of the `Zt-2` columns (line 4 of zeitronix.csv).
+            // The ME7 log has none of the `Zt-2` columns (line 4 of zeitronix.csv): the revision files it as an
+            // ME7Logger log, so the Zeitronix slot has nothing to read and says so instead of ticking it.
             val me7Log = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG)
             val afrLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.AFR_LOG)
-            val reason = "No usable AFR data in ${me7Log.name}. A Zeitronix export needs the columns " +
-                "Time, Zt-2 RPM, Zt-2 TPS, Zt-2 AFR and Zt-2 Boost, and data rows that can be read."
             motronic(File(ClosedOpenLoopW8.MOTRONIC_XDF), File(ClosedOpenLoopW8.MOTRONIC_BIN)) { s ->
                 val stock = s.bytes()
-                app(FakeFileChooser(openAnswers = listOf(me7Log, afrLog))) {
+                val chooser = FakeFileChooser()
+                app(chooser) {
                     openRail("Calibration")
                     openTab("Open Loop")
-                    clickForFile("ol-load-afr-logs")
-                    waitFor(20_000) { exists("ol-afr-log-problem") }
-                    assertEquals(
-                        reason, if (exists("ol-afr-log-problem")) tagText("ol-afr-log-problem") else "(no reason on screen)",
-                        "an ME7 log as Zeitronix log"
-                    )
+                    importOnTool(chooser, listOf(me7Log), prefix = AFR_BAR)
+                    awaitLabel("No logs in R0 yet", AFR_BAR)
+                    awaitLabel("1 log from R0") // the ME7 slot reads what the revision filed as an ME7Logger log
+                    assertTrue(!exists("ol-afr-log-problem"), "an ME7 log is not read as a Zeitronix export")
+                    assertTrue(!textExists(me7Log.name + " "), "the Zeitronix slot does not name the ME7 log")
                     onNodeWithTag("ol-tab-1").assertIsNotEnabled()
 
-                    clickForFile("ol-load-afr-logs")
+                    importOnTool(chooser, listOf(afrLog), prefix = AFR_BAR)
+                    awaitLabel("1 log from R0", AFR_BAR)
                     assertTrue(waitFor(20_000) { textExists(afrLog.name) && !exists("ol-afr-log-problem") }, "a usable export carries no refusal")
                 }
                 assertContentEquals(stock, s.bytes(), "nothing was written")
@@ -363,30 +379,44 @@ class ClosedOpenLoopW8ReplayTest {
     }
 
     @Test
-    fun `Motronic Closed Loop says which columns a log directory lacks and offers nothing to write`() {
+    fun `Motronic Closed Loop says which columns a log lacks and offers nothing to write`() {
         ClosedOpenLoopW8.onPlatform(EcuPlatform.MOTRONIC) {
-            // A directory holding only the Zeitronix export, which has none of the ME7 columns.
-            val wrong = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.AFR_LOG).parentFile
-            val good = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG).parentFile
-            val reason = "No usable log data in ${wrong.path}. zeitronix.csv lacks TIME, nmot, fr_w, fra_w, " +
-                "uhfm_w, wdkba, B_lr, rl_w. $WHERE_COLUMNS_ARE_SET"
+            // An ME7Logger log whose fr_w column is named otherwise; the Zeitronix export never reaches Closed Loop.
+            val good = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG)
+            val wrong = ClosedOpenLoopW8.logWithoutColumn(ClosedOpenLoopW8.ME7_LOG_2, "fr_w")
+            val zeitronix = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.AFR_LOG)
+            val reason = "No usable log data in 1 log from R0. ${wrong.name} lacks fr_w. $WHERE_COLUMNS_ARE_SET"
             motronic(File(ClosedOpenLoopW8.MOTRONIC_XDF), File(ClosedOpenLoopW8.MOTRONIC_BIN)) { s ->
                 val stock = s.bytes()
-                app(FakeFileChooser(openAnswers = listOf(wrong, good, wrong))) {
+                val chooser = FakeFileChooser()
+                app(chooser) {
                     openRail("Calibration")
                     openTab("Closed Loop")
-                    clickForFile("cl-load-logs")
-                    assertLogRefused("Closed Loop, a directory without ME7 logs", "cl", reason)
+                    // A Zeitronix export is a log of the car that Closed Loop does not read: nothing to read.
+                    importOnTool(chooser, listOf(zeitronix))
+                    awaitLabel(
+                        "No logs in R0 that Closed loop reads. Not read: ${zeitronix.name} (Zeitronix). " +
+                            "Closed loop reads ME7Logger CSV, MxT Logger CSV."
+                    )
+                    onNodeWithTag("cl-tab-1").assertIsNotEnabled()
+                    onNodeWithTag("cl-tab-2").assertIsNotEnabled()
 
-                    clickForFile("cl-load-logs")
+                    importOnTool(chooser, listOf(wrong))
+                    keepOnly(wrong.name)
+                    assertLogRefused("Closed Loop, a log without fr_w", "cl", reason)
+
+                    importOnTool(chooser, listOf(good))
+                    keepOnly(good.name)
+                    awaitLabel("1 log from R0")
+                    waitFor(2_000) { false } // the load of the logs read before the pick settles
                     openMlhfmTab("cl-tab-1")
                     onNodeWithTag("cl-tab-0").performClick()
                     waitForIdle()
                     assertTrue(!exists("cl-log-problem"), "usable logs carry no refusal")
 
-                    // A wrong directory after good logs takes their correction away with it.
-                    clickForFile("cl-load-logs")
-                    assertLogRefused("Closed Loop, a wrong directory after good logs", "cl", reason)
+                    // The wrong log after a good one takes its correction away with it.
+                    keepOnly(wrong.name)
+                    assertLogRefused("Closed Loop, the wrong log after a good one", "cl", reason)
                 }
                 assertContentEquals(stock, s.bytes(), "nothing was written")
             }
@@ -411,21 +441,20 @@ class ClosedOpenLoopW8ReplayTest {
             val log = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.MED9_OPEN_LOOP_LOG)
             med9(ReplayFixtures.MED9_BIN) { s ->
                 val stock = s.bytes()
-                val chooser = FakeFileChooser(openAnswers = listOf(log))
+                val chooser = FakeFileChooser()
                 app(chooser) {
                     openRail("Calibration")
                     openTab("Closed Loop")
                     assertRefused("Closed Loop", "cl")
-                    onNodeWithTag("cl-load-logs").assertIsNotEnabled()
-                    onNodeWithTag("cl-load-logs").performClick()
-                    waitForIdle()
-                    assertEquals(emptyList(), chooser.openTitles, "a disabled Load Logs asks for nothing")
+                    // A MED9 car has no MLHFM to correct: Closed Loop offers no logs, so it asks for nothing.
+                    assertTrue(!exists("tool-logs-import") && !exists("cl-load-logs"), "Closed Loop on MED9 offers no log import")
+                    assertEquals(emptyList(), chooser.openTitles, "no log dialog on a screen that reads no logs")
 
                     openTab("Open Loop")
                     assertRefused("Open Loop", "ol")
                     // A tuner can still point the screen at a MED9 log; it must not turn into a correction.
-                    clickForFile("ol-load-me7-logs")
-                    assertEquals(listOf("Load ME7 Log"), chooser.openTitles)
+                    importOnTool(chooser, listOf(log))
+                    assertEquals(listOf("Import logs into R0"), chooser.openTitles)
                     assertTrue(waitFor { textExists(log.name) }, "the screen never named the loaded log")
                     waitFor(5_000) { false } // time for a correction to appear, if the screen were still to make one
                     assertRefused("Open Loop with a log loaded", "ol")
@@ -438,7 +467,7 @@ class ClosedOpenLoopW8ReplayTest {
                     openRail("Calibration")
                     openTab("Closed Loop")
                     assertRefused("Closed Loop with MSHFMTPH selected as MLHFM", "cl")
-                    onNodeWithTag("cl-load-logs").assertIsNotEnabled()
+                    assertTrue(!exists("tool-logs-import") && !exists("cl-load-logs"), "Closed Loop on MED9 offers no log import")
                 }
 
                 med9(s.binFile) { fresh ->
@@ -472,7 +501,7 @@ class ClosedOpenLoopW8ReplayTest {
         onNodeWithText("MLHFM map:").assertDoesNotExist()
         onNodeWithTag("$prefix-tab-1").assertIsNotEnabled()
         onNodeWithTag("$prefix-tab-2").assertIsNotEnabled()
-        onNodeWithText("Write MLHFM").assertDoesNotExist()
+        onNodeWithText("Write MLHFM to R1").assertDoesNotExist()
     }
 
     // ── the app ───────────────────────────────────────────────────────────
@@ -484,7 +513,7 @@ class ClosedOpenLoopW8ReplayTest {
                 CompositionLocalProvider(
                     LocalClipboardManager provides InMemoryClipboard(),
                     LocalFileChooser provides chooser
-                ) { MxTApp(navState) }
+                ) { MxTAppWithCar(navState) }
             }
             waitForIdle()
             test()

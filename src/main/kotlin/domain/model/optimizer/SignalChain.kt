@@ -79,7 +79,9 @@ object SignalChain {
         val series: List<Series>,
         val fixes: List<Fix>,
         /** What to read instead of a fix: a refusal, or advice for a link without a writable map. */
-        val fixNote: String?
+        val fixNote: String?,
+        /** Why the link is not judged at all (KFURL defined twice); null when it is. */
+        val unavailable: String? = null
     ) {
         val okPercent: Double get() = if (totalRows == 0) 0.0 else 100.0 * okRows / totalRows
         val needsFix: Boolean get() = totalRows > 0 && okPercent < NEEDS_FIX_BELOW_PERCENT
@@ -142,10 +144,18 @@ object SignalChain {
     const val MED17_ADAPTED_NOTE =
         "Dashed steps are adapted by MED17 itself (no KFURL or KFPBRK), so only torque and boost are checked."
 
+    const val KFURL_DEFINED_TWICE = "Can't check: KFURL is defined twice in the definition file"
+
+    /**
+     * [kfurlDefinedTwice]: the definition file holds KFURL twice and the car's setup assigns none
+     * ([KfurlSelection.DefinedTwice]). The PLSOL and VE links, which read KFURL, are then not judged: no
+     * rows, no kicker, no advice.
+     */
     fun build(
         result: OptimizerCalculator.OptimizerResult,
         platform: EcuPlatform,
-        mapLabel: (MapKey) -> String = { it.name }
+        mapLabel: (MapKey) -> String = { it.name },
+        kfurlDefinedTwice: Boolean = false
     ): Outcome {
         if (platform == EcuPlatform.MOTRONIC) return Outcome.Unsupported(MOTRONIC_UNSUPPORTED)
         val entries = result.wotEntries
@@ -181,8 +191,10 @@ object SignalChain {
                     Node("pvdks_w", "boost"), Node("rl_w", "load")
                 ),
                 steps = listOf(
-                    Step.Checked(torque), Step.Checked(plsolLink(result, mapLabel)),
-                    Step.Checked(boost), Step.Checked(veLink(result, mapLabel))
+                    Step.Checked(torque),
+                    Step.Checked(if (kfurlDefinedTwice) notJudged(plsolLink(result, mapLabel)) else plsolLink(result, mapLabel)),
+                    Step.Checked(boost),
+                    Step.Checked(if (kfurlDefinedTwice) notJudged(veLink(result, mapLabel)) else veLink(result, mapLabel))
                 ),
                 limits = limits(result), adaptedNote = null, wotRows = entries.size
             )
@@ -235,6 +247,12 @@ object SignalChain {
             )
         }
     }
+
+    /** A link whose check reads a KFURL MxT cannot pick: no rows, no chart, no advice. */
+    private fun notJudged(link: Link): Link = link.copy(
+        okRows = 0, totalRows = 0, kicker = null, finding = KFURL_DEFINED_TWICE, series = emptyList(),
+        fixes = emptyList(), fixNote = null, unavailable = KFURL_DEFINED_TWICE
+    )
 
     // ── Kickers ───────────────────────────────────────────────────────
 
@@ -438,13 +456,18 @@ object SignalChain {
     }
 
     /** The maps the analysis offers to write, in chain order, each with the link it answers. */
-    fun changes(result: OptimizerCalculator.OptimizerResult, label: (MapKey) -> String = { it.name }): List<Change> {
+    fun changes(
+        result: OptimizerCalculator.OptimizerResult,
+        label: (MapKey) -> String = { it.name },
+        kfurlDefinedTwice: Boolean = false
+    ): List<Change> {
         fun change(key: MapKey, link: LinkId, reason: String) =
             delta(result, key)?.let { Change(key, label(key), it, reason, link) }
         return listOfNotNull(
             change(MapKey.KFMIOP, LinkId.TORQUE, "torque cap"),
             change(MapKey.KFMIRL, LinkId.TORQUE, "inverse of ${label(MapKey.KFMIOP)}"),
-            change(MapKey.KFPBRK, LinkId.VE, "VE model"),
+            // KFPBRK is fitted through the VE model, which reads KFURL: not offered while KFURL is not known.
+            if (kfurlDefinedTwice) null else change(MapKey.KFPBRK, LinkId.VE, "VE model"),
             change(MapKey.KFLDRL, LinkId.BOOST, "boost feed-forward"),
             change(MapKey.KFLDIMX, LinkId.BOOST, "PID I-limiter")
         )

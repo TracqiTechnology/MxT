@@ -25,7 +25,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: TracqiTechnology/me7-internal
-          ref: a8f0f3211f197bc180c0101ff56e2d43e2524d85
+          # Must match the pin in .github/actions/private-test-data/action.yml
+          ref: 35a0ecb0469124b642a1382c015d9e2d8c1a904a
           ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
           persist-credentials: false
           lfs: true
@@ -39,7 +40,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@0b6dd653ba04f4f93bf581ec31e66cbd7dcb644d # v4
 
       - name: Run private MED17 fixture regression
-        run: ./gradlew internalFixtureTest -PmxtInternalFixtures="$GITHUB_WORKSPACE/me7-internal"
+        run: ./gradlew internalFixtureTest -PmxtInternalFixtures="$GITHUB_WORKSPACE/me7-internal" -PrequirePrivateTestData=true
 
       - name: Upload private fixture test report
         if: always()

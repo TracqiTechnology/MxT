@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.*
+import ui.theme.TqTheme
 import java.text.DecimalFormat
 
 private val AXIS_CELL_WIDTH = 58.dp
@@ -198,7 +199,6 @@ fun MapAxis(
                 } else 0.5
 
                 val bgColor = when {
-                    isSelected -> Color.Cyan.copy(alpha = 0.3f)
                     else -> axisHsbColor(norm)
                 }
 
@@ -207,7 +207,8 @@ fun MapAxis(
                         .size(AXIS_CELL_WIDTH, AXIS_CELL_HEIGHT)
                         .testTag("${testTagPrefix}_cell_${r}_${c}")
                         .drawBehind { drawRect(bgColor) }
-                        .border(0.5.dp, Color.Black)
+                        .border(0.5.dp, TqTheme.colors.bg)
+                        .then(if (isSelected) Modifier.border(2.dp, TqTheme.colors.violet) else Modifier)
                         .focusProperties { canFocus = false }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -233,7 +234,7 @@ fun MapAxis(
                             value = editText,
                             onValueChange = { editText = it },
                             singleLine = true,
-                            textStyle = TextStyle(
+                            textStyle = TqTheme.typography.monoNumbers.copy(
                                 fontSize = 11.sp,
                                 textAlign = TextAlign.Center,
                                 color = Color.White
@@ -252,6 +253,7 @@ fun MapAxis(
                     } else {
                         Text(
                             text = axisFormatter.format(value),
+                            style = TqTheme.typography.monoNumbers,
                             fontSize = 11.sp,
                             textAlign = TextAlign.Center,
                             color = Color.White

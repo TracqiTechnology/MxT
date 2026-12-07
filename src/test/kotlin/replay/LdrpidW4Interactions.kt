@@ -23,7 +23,6 @@ import data.profile.ConfigurationProfile
 import data.profile.ProfileManager
 import kotlinx.serialization.json.Json
 import ui.components.LocalFileChooser
-import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import java.io.File
@@ -65,7 +64,7 @@ object LdrpidW4Interactions {
             ) {
                 key(generation.value) {
                     val navigation = remember { NavigationState() }
-                    MxTApp(navigation)
+                    MxTAppWithCar(navigation)
                 }
             }
         }
@@ -125,20 +124,26 @@ object LdrpidW4Interactions {
     }
 
     /**
-     * "Load ME7 Logs" / "Load DS1 Logs" on the Boost Tables tab, the dialog answered with
-     * [directory]; returns once the tables of that load are on screen.
+     * The Boost Tables tab with the logs of [directory] in the car's revision: imported through "Import logs
+     * into R0…" the first time, "Reload" afterwards; returns once the tables of that load are on screen. The old
+     * load button is gone: the file dialog only imports.
      */
     fun ComposeUiTest.loadLogs(chooser: FakeFileChooser, directory: File, buttonText: String) {
         openTab("Boost Tables")
-        chooser.queueOpen(directory)
-        assertEquals(buttonText, textUnder("ldrpid-load-logs"), "the load button")
-        onNodeWithTag("ldrpid-load-logs").performClick()
-        waitForIdle()
-        assertEquals("Select Log Directory", chooser.openTitles.last(), "the dialog the load button opens")
+        assertTrue(!exists("ldrpid-load-logs"), "a car's LDRPID reads its revision's logs and has no \"$buttonText\" button")
+        with(RevisionLogsInteractions) {
+            provideLogs(chooser, directory.listFiles()!!.filter { it.isFile }.toList())
+        }
         waitUntil(timeoutMillis = LOAD_TIMEOUT_MS) {
             textUnder("ldrpid-log-status")?.startsWith("Error") == true || exists("ldrpid-linear-cell-0-0")
         }
-        assertEquals(directory.path, textUnder("ldrpid-log-status"), "the log directory the screen names")
+        // What a revision load shows, counted from the files the test put in the directory: the tool's own line
+        // "<n> logs from R0 · <rows> WOT rows", and no directory/status text (the old line named the folder).
+        val files = directory.listFiles()!!.count { it.isFile }
+        val noun = if (files == 1) "log" else "logs"
+        assertEquals(null, textUnder("ldrpid-log-status"), "a revision load shows no status line, only an error would")
+        val line = with(RevisionLogsInteractions) { toolLogsLabel() }
+        assertTrue(Regex("$files $noun from R0 · [0-9,]+ WOT rows").matches(line ?: ""), "the tool's log-source line: $line")
     }
 
     /**

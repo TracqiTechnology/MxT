@@ -71,7 +71,9 @@ abstract class RealWiringTestBase(
     }
 
     private lateinit var globalState: GlobalTestStateSnapshot
+    /** The open car's draft BIN: every write of the session lands here; R0 stays at [stockBinCopy]'s bytes. */
     protected lateinit var tempBinFile: File
+    private var draftCar: DraftTestCar? = null
     protected lateinit var stockBinCopy: File
     protected lateinit var profile: ConfigurationProfile
 
@@ -110,8 +112,8 @@ abstract class RealWiringTestBase(
             else -> stockBinFile.also { replay.ReplayFixtures.require(it) }
         }
 
-        tempBinFile = File.createTempFile("replay_test_", ".bin")
-        resolvedBin.copyTo(tempBinFile, overwrite = true)
+        val source = File.createTempFile("replay_test_", ".bin")
+        resolvedBin.copyTo(source, overwrite = true)
         stockBinCopy = File.createTempFile("replay_stock_", ".bin")
         resolvedBin.copyTo(stockBinCopy, overwrite = true)
 
@@ -119,7 +121,9 @@ abstract class RealWiringTestBase(
         // ReplayHarness (#125) owns the once-per-JVM init so the bug-zoo and
         // these tests never start duplicate collectors.
         XdfFilePreferences.setFile(resolvedXdf)
-        BinFilePreferences.setFile(tempBinFile)
+        draftCar = DraftTestCar.start(source)
+        source.delete()
+        tempBinFile = draftCar!!.draftBin
         replay.ReplayHarness.ensureStarted()
 
         // Await THIS XDF's parse, then apply the profile so map preferences
@@ -182,7 +186,8 @@ abstract class RealWiringTestBase(
         // Let any re-parse started by this test's writes finish before the
         // global state is restored, so it cannot publish into the next test.
         awaitParseQuiescence()
-        if (::tempBinFile.isInitialized && tempBinFile.exists()) tempBinFile.delete()
+        draftCar?.close()
+        draftCar = null
         if (::stockBinCopy.isInitialized && stockBinCopy.exists()) stockBinCopy.delete()
         if (::globalState.isInitialized) globalState.restore()
         awaitParseQuiescence()

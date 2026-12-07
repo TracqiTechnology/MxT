@@ -37,6 +37,12 @@ import ui.screens.fueling.Med9MlhfmUnavailable
 import ui.screens.fueling.rememberMlhfmMap
 import ui.screens.fueling.rememberFuelingCalculation
 import ui.components.*
+import ui.screens.logs.LogTool
+import ui.screens.logs.ToolLogsBar
+import ui.screens.logs.rememberToolLogs
+import ui.theme.TqTheme
+import ui.theme.chartRed
+import ui.theme.chartBlue
 import ui.theme.ChartBlue
 import ui.theme.ChartGreen
 import ui.theme.ChartMagenta
@@ -45,6 +51,13 @@ import ui.theme.Primary
 import java.awt.Desktop
 import java.io.File
 import java.net.URI
+import ui.components.WriteTargetNote
+import ui.components.binWriteStatusToDraft
+import ui.components.isWritable
+import ui.components.rememberWriteTarget
+import ui.components.writeLabel
+import ui.components.writeQuestion
+import data.project.draft.WriteTarget
 
 @Composable
 fun OpenLoopScreen(
@@ -186,7 +199,35 @@ private fun OpenLoopLogsTab(
     var showFilterDialog by remember { mutableStateOf(false) }
     var logSubTab by remember { mutableStateOf(initialLogSubTab) }
     val logSubTabs = listOf("Fueling", "Airflow")
-    val fileChooser = LocalFileChooser.current
+
+    // The open car's logs: the revision's one ME7 log and one Zeitronix log are read when the tab opens.
+    val me7Logs = rememberToolLogs(LogTool.OPEN_LOOP)
+    val afrLogs = rememberToolLogs(LogTool.OPEN_LOOP_AFR)
+    LaunchedEffect(me7Logs?.signature) {
+        val logs = me7Logs ?: return@LaunchedEffect
+        val log = logs.logs.singleOrNull() ?: run {
+            // Nothing (or several to pick from): the log read before is not the chosen one.
+            me7FileName = null
+            logProblem = null
+            OpenLoopLogParser.clear()
+            return@LaunchedEffect
+        }
+        me7FileName = log.name
+        logProblem = null
+        OpenLoopLogParser.loadFile(log.file) { logProblem = it }
+    }
+    LaunchedEffect(afrLogs?.signature) {
+        val logs = afrLogs ?: return@LaunchedEffect
+        val log = logs.logs.singleOrNull() ?: run {
+            afrFileName = null
+            afrProblem = null
+            AfrLogParser.clear()
+            return@LaunchedEffect
+        }
+        afrFileName = log.name
+        afrProblem = null
+        AfrLogParser.load(log.file) { afrProblem = it }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Sub-tab row
@@ -248,6 +289,14 @@ private fun OpenLoopLogsTab(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
+                // A car's logs: one line each for the ME7 log and the Zeitronix log.
+                if (me7Logs != null || afrLogs != null) {
+                    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        me7Logs?.let { ToolLogsBar(it) }
+                        afrLogs?.let { ToolLogsBar(it) }
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
@@ -255,30 +304,6 @@ private fun OpenLoopLogsTab(
                 ) {
                     OutlinedButton(onClick = { showFilterDialog = true }, modifier = Modifier.testTag("ol-configure-filter")) {
                         Text("Configure Filter")
-                    }
-
-                    Spacer(Modifier.width(24.dp))
-
-                    Button(modifier = Modifier.testTag("ol-load-me7-logs"), onClick = {
-                        fileChooser.open("Load ME7 Log", ::isCsv)?.let { selected ->
-                            me7FileName = selected.name
-                            logProblem = null
-                            OpenLoopLogParser.loadFile(selected) { logProblem = it }
-                        }
-                    }) {
-                        Text("Load ME7 Logs")
-                    }
-
-                    Spacer(Modifier.width(24.dp))
-
-                    Button(modifier = Modifier.testTag("ol-load-afr-logs"), onClick = {
-                        fileChooser.open("Load AFR Log", ::isCsv)?.let { selected ->
-                            afrFileName = selected.name
-                            afrProblem = null
-                            AfrLogParser.load(selected) { afrProblem = it }
-                        }
-                    }) {
-                        Text("Load Zeitronix Logs")
                     }
                 }
 
@@ -323,6 +348,7 @@ private fun FuelingChart(
     me7LogMap: Map<Me7LogFileContract.Header, List<Double>>?,
     afrLogMap: Map<String, List<Double>>?
 ) {
+    val tq = TqTheme.colors
     val prefs = OpenLoopFuelingLogFilterPreferences
 
     val series = remember(me7LogMap, afrLogMap) {
@@ -338,7 +364,7 @@ private fun FuelingChart(
                 val rpm = log[Me7LogFileContract.Header.RPM_COLUMN_HEADER] ?: continue
                 val points = rpm.indices.map { i -> rpm[i] to requestedAfr[i] * 14.7 }
                 allSeries.add(
-                    ChartSeries("Desired AFR ${logCount++}", points, Primary, showLine = true, showPoints = false)
+                    ChartSeries("Desired AFR ${logCount++}", points, tq.violet, showLine = true, showPoints = false)
                 )
             }
         }
@@ -353,7 +379,7 @@ private fun FuelingChart(
                 val rpm = log[AfrLogFileContract.RPM_HEADER] ?: continue
                 val points = rpm.indices.map { i -> rpm[i] to afr[i] }
                 allSeries.add(
-                    ChartSeries("Actual AFR ${logCount++}", points, ChartRed, showLine = true, showPoints = false)
+                    ChartSeries("Actual AFR ${logCount++}", points, tq.chartRed, showLine = true, showPoints = false)
                 )
             }
         }
@@ -371,6 +397,7 @@ private fun FuelingChart(
 
 @Composable
 private fun AirflowChart(airflowEstimation: AirflowEstimation?) {
+    val tq = TqTheme.colors
     val series = remember(airflowEstimation) {
         if (airflowEstimation == null) return@remember emptyList()
         val allSeries = mutableListOf<ChartSeries>()
@@ -381,7 +408,7 @@ private fun AirflowChart(airflowEstimation: AirflowEstimation?) {
             val rpm = airflowEstimation.measuredRpmLogs[i]
             val points = rpm.indices.map { j -> rpm[j] to airflow[j] }
             allSeries.add(
-                ChartSeries("Measured Airflow ${logCount++}", points, Primary, showLine = true, showPoints = false)
+                ChartSeries("Measured Airflow ${logCount++}", points, tq.violet, showLine = true, showPoints = false)
             )
         }
 
@@ -391,7 +418,7 @@ private fun AirflowChart(airflowEstimation: AirflowEstimation?) {
             val rpm = airflowEstimation.measuredRpmLogs[i]
             val points = rpm.indices.map { j -> rpm[j] to airflow[j] }
             allSeries.add(
-                ChartSeries("Estimated Airflow ${logCount++}", points, ChartRed, showLine = true, showPoints = false)
+                ChartSeries("Estimated Airflow ${logCount++}", points, tq.chartRed, showLine = true, showPoints = false)
             )
         }
 
@@ -494,6 +521,7 @@ private fun OpenLoopCorrectionTab(
     // Above the early return: re-reading a written BIN drops the correction for a moment, and the
     // result of that write has to survive it.
     var writeStatus by rememberBinWriteStatus()
+    val writeTarget = rememberWriteTarget()
 
     if (correction == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -564,12 +592,15 @@ private fun OpenLoopCorrectionTab(
                 Spacer(Modifier.width(16.dp))
                 Button(
                     modifier = Modifier.testTag("ol-correction-mlhfm-write"),
+                    enabled = writeTarget.isWritable,
                     onClick = { writeStatus = writeMlhfm(correction.fitMlhfm) }
                 ) {
-                    Text("Write MLHFM")
+                    Text(writeTarget.writeLabel("MLHFM"))
                 }
                 Spacer(Modifier.width(12.dp))
                 WriteStatusLine(writeStatus, Modifier.testTag("ol-correction-mlhfm-write-status"))
+                Spacer(Modifier.width(12.dp))
+                WriteTargetNote(writeTarget)
             }
         }
     }
@@ -658,9 +689,11 @@ private fun OpenLoopAfrCorrectionChart(correction: OpenLoopMlhfmCorrection) {
 
 @Composable
 private fun OpenLoopMlhfmTab(correction: OpenLoopMlhfmCorrection?) {
+    val tq = TqTheme.colors
     // Above the early return: re-reading a written BIN drops the correction for a moment, and the
     // result of that write has to survive it.
     var writeStatus by rememberBinWriteStatus()
+    val writeTarget = rememberWriteTarget()
 
     if (correction == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -689,10 +722,10 @@ private fun OpenLoopMlhfmTab(correction: OpenLoopMlhfmCorrection?) {
 
     val allSeries = remember(correction) {
         buildList {
-            add(ChartSeries("Original MLHFM", inputPoints, Primary, showLine = true, showPoints = false))
-            add(ChartSeries("Corrected MLHFM", correctedPoints, ChartRed, showLine = true, showPoints = false))
+            add(ChartSeries("Original MLHFM", inputPoints, tq.violet, showLine = true, showPoints = false))
+            add(ChartSeries("Corrected MLHFM", correctedPoints, tq.chartRed, showLine = true, showPoints = false))
             if (fitPoints.isNotEmpty()) {
-                add(ChartSeries("Fitted MLHFM", fitPoints, ChartBlue, showLine = true, showPoints = false))
+                add(ChartSeries("Fitted MLHFM", fitPoints, tq.chartBlue, showLine = true, showPoints = false))
             }
         }
     }
@@ -725,23 +758,24 @@ private fun OpenLoopMlhfmTab(correction: OpenLoopMlhfmCorrection?) {
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Button(modifier = Modifier.testTag("ol-mlhfm-write"), onClick = {
+            Button(modifier = Modifier.testTag("ol-mlhfm-write"), enabled = writeTarget.isWritable, onClick = {
                 writeStatus = writeMlhfm(
                     correction.fitMlhfm.let { if (it.yAxis.isNotEmpty()) it else correction.correctedMlhfm }
                 )
             }) {
-                Text("Write MLHFM")
+                Text(writeTarget.writeLabel("MLHFM"))
             }
             Spacer(Modifier.width(12.dp))
             WriteStatusLine(writeStatus, Modifier.testTag("ol-mlhfm-write-status"))
+            Spacer(Modifier.width(12.dp))
+            WriteTargetNote(writeTarget)
         }
     }
 }
 
 /** Writes [mlhfm] to the configured MLHFM table; any refusal comes back as the status. */
-private fun writeMlhfm(mlhfm: Map3d): BinWriteStatus = binWriteStatusOf {
+private fun writeMlhfm(mlhfm: Map3d): BinWriteStatus = binWriteStatusToDraft { binFile ->
     val pair = requireNotNull(MlhfmPreferences.getSelectedMap()) { "MLHFM map not configured" }
-    val binFile = BinFilePreferences.getStoredFile()
     require(binFile.exists()) { "BIN file not loaded" }
     BinWriter.write(binFile, pair.first, MlhfmCurve.forWrite(mlhfm, pair.second))
 }

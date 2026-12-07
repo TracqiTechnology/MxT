@@ -21,6 +21,7 @@ import data.profile.ConfigurationProfile
 import data.profile.ProfileManager
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Tag
+import replay.DraftSessions
 import replay.ReplayHarness
 import replay.ReplaySession
 import ui.screens.med17.BinaryDiffHelper
@@ -53,9 +54,8 @@ import kotlin.test.fail
  * Wiring mirrors ClosedLoopReplayE2ETest (real XdfParser/BinParser.init(),
  * file preferences, MBox profile, g/s MLHFM selected through the app's own
  * mechanism — see that test's KDoc for the duplicate-MLHFM dedupe note). The
- * screen's two load buttons open AWT FileDialogs, which a Compose test cannot
- * drive; the test calls what their OK handlers call — OpenLoopLogParser.loadFile
- * and AfrLogParser.load (the documented seams).
+ * screen reads the logs of the open car's R0 (one ME7 log, one Zeitronix export)
+ * with no dialog.
  *
  * Expected constants are derived OFFLINE by the committed script
  * (src/test/resources/closedloop/derive_closedloop_expected.py, open_loop()
@@ -132,7 +132,7 @@ class OpenLoopReplayE2ETest {
         // The app's own wiring through the replay harness (#125); see
         // ClosedLoopReplayE2ETest.setUp for why open() rather than awaiting a
         // non-empty map list.
-        session = ReplayHarness.open(XDF_FILE, BIN_FILE)
+        session = DraftSessions.open(XDF_FILE, BIN_FILE)
         assertTrue(session.xdfLoaded, "XDF never loaded through the app's wiring")
         tempBin = session.binFile
 
@@ -205,11 +205,9 @@ class OpenLoopReplayE2ETest {
         OpenLoopFuelingLogFilterPreferences.minAfrPoints = 150
         OpenLoopFuelingLogFilterPreferences.maxAfr = 16.0
 
+        // The ME7 log and the Zeitronix export are the open car's R0 logs: the screen reads them with no dialog.
+        replay.CarLogs.open(listOf(ME7_LOG, AFR_LOG))
         setContent { OpenLoopScreen() }
-
-        // The documented FileDialog seams.
-        OpenLoopLogParser.loadFile(ME7_LOG)
-        AfrLogParser.load(AFR_LOG)
 
         val mlhfmTab = hasText("MLHFM") and hasClickAction()
         waitUntil(timeoutMillis = AWAIT_MS) {

@@ -23,14 +23,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,8 +54,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import data.model.EcuPlatform
-import data.preferences.bin.BinFilePreferences
-import data.preferences.platform.EcuPlatformPreference
+import data.project.CurrentProject
+import data.project.draft.Drafts
+import data.project.draft.WriteTarget
 import data.preferences.kfldimx.KfldimxPreferences
 import data.preferences.kfldrl.KfldrlPreferences
 import data.preferences.kfmiop.KfmiopPreferences
@@ -67,32 +66,19 @@ import data.writer.BinWriter
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.optimizer.SignalChain
 import ui.components.ChartSeries
+import ui.components.tq.TqOutlineButton
+import ui.theme.TqTheme
 import ui.components.LineChart
+import ui.components.WriteTargetNote
+import ui.components.isWritable
+import ui.components.rememberWriteTarget
 import java.util.Locale
 
-/** Where "Changes for draft" are written: the BIN file and the label of its draft (null: none named), or why nothing can be written. */
-internal sealed interface ChangesDestination {
-    data class Bin(val file: java.io.File, val draftLabel: String?) : ChangesDestination
-    data class Refused(val reason: String) : ChangesDestination
-}
+/** The ECU family of the open car; the Optimizer is a car section, so the fallback is only for a screen drawn with no car. */
+@Composable
+internal fun optimizerEcuFamily(): EcuPlatform = CurrentProject.ecuFamily.collectAsState().value ?: EcuPlatform.ME7
 
-/**
- * The one place the changes plate learns where it writes. Today the BIN the app has open, with no
- * draft label; whoever adds drafts maps their write target onto [ChangesDestination] here.
- */
-internal fun optimizerChangesDestination(): ChangesDestination {
-    val file = BinFilePreferences.getStoredFile()
-    return if (file.exists()) ChangesDestination.Bin(file, draftLabel = null)
-    else ChangesDestination.Refused("ERROR: BIN file not found")
-}
-
-/**
- * The ECU family the Optimizer's chain is for. The only place the new chain code reads it: whoever
- * moves the app to the project's car swaps this one function.
- */
-internal fun optimizerEcuFamily(): EcuPlatform = EcuPlatformPreference.platform
-
-private val Mono = FontFamily.Monospace
+private val Mono: FontFamily @Composable get() = optMono
 
 /** The Optimizer's tab titles for a link's "Open map →". */
 internal fun openMapTab(link: SignalChain.LinkId, hasVeTab: Boolean): String = when (link) {
@@ -120,11 +106,12 @@ internal fun SignalChainTab(
     result: OptimizerCalculator.OptimizerResult?,
     platform: EcuPlatform,
     hasVeTab: Boolean,
-    onOpenTab: (String) -> Unit
+    onOpenTab: (String) -> Unit,
+    kfurlDefinedTwice: Boolean = false
 ) {
     val labels = remember(platform) { mapLabelsFor(platform) }
-    val outcome = remember(result, platform) {
-        if (result == null) null else SignalChain.build(result, platform, labels)
+    val outcome = remember(result, platform, kfurlDefinedTwice) {
+        if (result == null) null else SignalChain.build(result, platform, labels, kfurlDefinedTwice)
     }
 
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -139,12 +126,12 @@ internal fun SignalChainTab(
             }
         }
         if (result != null) {
-            ChangesPlate(SignalChain.changes(result, labels))
+            ChangesPlate(SignalChain.changes(result, labels, kfurlDefinedTwice))
         }
     }
 }
 
-internal const val NO_LOGS = "Load a log directory to see how many WOT rows each link gets right."
+internal const val NO_LOGS = "No logs yet: import logs into the revision to see how many WOT rows each link gets right."
 internal const val NO_WOT = "These logs have no WOT rows, so there is nothing to judge."
 
 @Composable
@@ -211,7 +198,7 @@ private fun ChainPlate(
             }
             chain.adaptedNote?.let {
                 Text(
-                    it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    it, style = MaterialTheme.typography.bodySmall, color = TqTheme.colors.text2,
                     modifier = Modifier.testTag("opt-chain-note")
                 )
             }
@@ -222,7 +209,7 @@ private fun ChainPlate(
                         OptChip(
                             "${limit.name}: ${if (limit.ok) "OK" else "MAXED"} · ${limit.detail}",
                             if (limit.ok) OptTone.Ok else OptTone.Bad,
-                            textModifier = Modifier.testTag("opt-chain-limit-$i")
+                            modifier = Modifier.testTag("opt-chain-limit-$i")
                         )
                     }
                 }
@@ -241,13 +228,13 @@ private fun NodeBox(node: SignalChain.Node, index: Int) {
             node.signal, fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 14.sp,
             modifier = Modifier.testTag("opt-chain-node-$index")
         )
-        Text(node.role, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(node.role, fontSize = 11.sp, color = TqTheme.colors.text2)
     }
 }
 
 @Composable
 private fun AdaptedConnector(index: Int) {
-    val color = MaterialTheme.colorScheme.outline
+    val color = TqTheme.colors.text3
     Canvas(modifier = Modifier.width(40.dp).height(36.dp).testTag("opt-chain-adapted-$index")) {
         drawLine(
             color, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), strokeWidth = 2f,
@@ -284,12 +271,12 @@ private fun LinkCard(link: SignalChain.Link, selected: Boolean, logsLoaded: Bool
         }
         Text(
             link.maps.joinToString(" · "), fontFamily = Mono, fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = TqTheme.colors.text2
         )
         if (link.totalRows > 0) {
             Box(
                 Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .background(TqTheme.colors.line)
             ) {
                 Box(
                     Modifier.fillMaxHeight().fillMaxWidth((link.okPercent / 100.0).toFloat().coerceIn(0f, 1f))
@@ -302,8 +289,8 @@ private fun LinkCard(link: SignalChain.Link, selected: Boolean, logsLoaded: Bool
             )
         } else {
             Text(
-                if (logsLoaded) "No rows to check" else "no rows yet", fontFamily = Mono, fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                link.unavailable ?: if (logsLoaded) "No rows to check" else "no rows yet", fontFamily = Mono, fontSize = 12.sp,
+                color = TqTheme.colors.text2,
                 modifier = Modifier.testTag("opt-chain-norows-${link.id.name}")
             )
         }
@@ -326,12 +313,14 @@ private fun LinkPlate(
                 Text(link.chartTitle, style = MaterialTheme.typography.titleMedium, modifier = Modifier.testTag("opt-link-title"))
                 Text(
                     "${link.from} → ${link.to}, ${link.unit}", fontFamily = Mono, fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("opt-link-signals")
+                    color = TqTheme.colors.text2, modifier = Modifier.testTag("opt-link-signals")
                 )
             }
             Text(link.finding, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("opt-link-finding"))
+            // A link that is not judged has no chart, fix or details to show: only why.
+            if (link.unavailable != null) return@Column
 
-            val reference = MaterialTheme.colorScheme.onSurfaceVariant
+            val reference = optReferenceColor()
             Box(modifier = Modifier.fillMaxWidth().height(300.dp)) {
                 LineChart(
                     series = link.series.map {
@@ -360,10 +349,12 @@ private fun LinkPlate(
                             modifier = Modifier.testTag("opt-link-fixnote"))
                     }
                 }
-                TextButton(
+                TqOutlineButton(
+                    text = "Open map →",
                     onClick = { onOpenTab(openMapTab(link.id, hasVeTab)) },
+                    small = true,
                     modifier = Modifier.testTag("opt-link-open")
-                ) { Text("Open map →") }
+                )
             }
 
             LinkDetails(link.id, result)
@@ -385,7 +376,8 @@ internal fun fixText(fix: SignalChain.Fix): String {
 private fun ChangesPlate(changes: List<SignalChain.Change>) {
     val checked = remember(changes) { mutableStateMapOf<SignalChain.MapKey, Boolean>() }
     var writeStatus by remember { mutableStateOf("") }
-    val label = (optimizerChangesDestination() as? ChangesDestination.Bin)?.draftLabel
+    val writeTarget = rememberWriteTarget()
+    val label = (writeTarget as? WriteTarget.ToDraft)?.label
     val plate = if (label == null) "draft" else "$label draft"
     var showConfirm by remember { mutableStateOf(false) }
     fun isOn(change: SignalChain.Change) = checked[change.key] ?: true
@@ -411,67 +403,67 @@ private fun ChangesPlate(changes: List<SignalChain.Change>) {
                     Text(change.name, fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 13.sp,
                         modifier = Modifier.width(96.dp))
                     Text(change.reason, style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        color = TqTheme.colors.text2, modifier = Modifier.weight(1f))
                     Text("${change.delta.cellsModified} cells", fontFamily = Mono, fontSize = 12.sp)
                 }
             }
             OptPrimaryButton(
+                text = "Write $writeCount ${if (writeCount == 1) "map" else "maps"}" + (label?.let { " to $it draft" } ?: ""),
                 onClick = { showConfirm = true },
-                enabled = writeCount > 0,
+                enabled = writeCount > 0 && writeTarget.isWritable,
                 modifier = Modifier.testTag("opt-export-write")
-            ) {
-                Text("Write $writeCount ${if (writeCount == 1) "map" else "maps"} to ${label ?: "draft"}")
-            }
+            )
+            WriteTargetNote(writeTarget)
             if (showConfirm) {
                 AlertDialog(
                     onDismissRequest = { showConfirm = false },
-                    title = { Text("Confirm BIN Write") },
+                    title = { Text("Confirm write to $plate") },
                     text = {
                         Column {
-                            Text("About to write $writeCount map(s) to BIN.")
+                            Text("About to write $writeCount map(s) to $plate.")
                             Text("$totalCells total cells will be modified.")
                             Spacer(Modifier.height(8.dp))
                             selected.forEach { Text("• ${it.name}: ${it.delta.cellsModified} cells") }
                             Spacer(Modifier.height(8.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Filled.Warning, contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                                    tint = TqTheme.colors.bad, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("Ensure you have a backup of your original BIN!", fontWeight = FontWeight.Bold)
                             }
                         }
                     },
                     confirmButton = {
-                        OptPrimaryButton(modifier = Modifier.testTag("opt-export-confirm"), onClick = {
+                        OptPrimaryButton(text = "Confirm Write", modifier = Modifier.testTag("opt-export-confirm"), onClick = {
                             showConfirm = false
                             writeStatus = writeChanges(selected)
-                        }) { Text("Confirm Write") }
+                        })
                     },
-                    dismissButton = { OutlinedButton(onClick = { showConfirm = false }) { Text("Cancel") } }
+                    dismissButton = { TqOutlineButton(text = "Cancel", onClick = { showConfirm = false }) }
                 )
             }
             if (writeStatus.isNotEmpty()) {
                 TaggedMessageRow(writeStatus, modifier = Modifier.padding(top = 4.dp).testTag("opt-export-status"))
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error,
+                Icon(Icons.Filled.Warning, contentDescription = null, tint = TqTheme.colors.bad,
                     modifier = Modifier.size(16.dp))
                 Text("Always keep a backup of your original BIN file before writing!",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    style = MaterialTheme.typography.bodySmall, color = TqTheme.colors.bad)
             }
         }
     }
 }
 
 /**
- * Writes [selected] into the BIN the app has open (the one ExportTab wrote to) as one batch; the
- * status is what the screen shows.
+ * Writes [selected] into the open car's draft as one batch (the target is read again now: the draft may
+ * have been finished or the car switched while the dialog was open); the status is what the screen shows.
  */
 private fun writeChanges(selected: List<SignalChain.Change>): String {
-    val binFile = when (val destination = optimizerChangesDestination()) {
-        is ChangesDestination.Refused -> return destination.reason
-        is ChangesDestination.Bin -> destination.file
-    }
+    val target = Drafts.resolveWriteTarget()
+    if (target !is WriteTarget.ToDraft) return "ERROR: No maps written — " + (target as WriteTarget.Refused).reason
+    val binFile = target.draft.binFile
+    if (!binFile.exists()) return "ERROR: BIN file not found"
     return try {
         val writes = selected.mapNotNull { change ->
             val map = when (change.key) {

@@ -8,6 +8,7 @@ import java.io.File
 import java.text.DecimalFormat
 import kotlin.test.Test
 import kotlin.test.assertNotNull
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -39,6 +40,7 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
 
     @Test
     fun fuelTrimScreenRendersEmptyState() = runComposeUiTest {
+        replay.CarLogs.open(emptyList())
         setContent {
             ui.screens.fueltrim.FuelTrimScreen()
         }
@@ -46,14 +48,15 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
         // Main title
         onNodeWithText("Fuel Trim Analysis", substring = true).assertExists()
 
-        // Load button
-        onNodeWithText("Load Fuel Trim Logs").assertExists()
+        // The open car has no log yet: the screen says so and offers the import
+        assertEquals("No logs in R0 yet", with(replay.RevisionLogsInteractions) { toolLogsLabel() })
+        onNodeWithTag("tool-logs-import").assertExists()
 
         // Input section shows
         onNodeWithText("Input: Current rk_w", substring = true).assertExists()
 
         // Write button present but disabled (no logs loaded yet)
-        onNodeWithText("Write rk_w").assertIsNotEnabled()
+        onNodeWithText("Write rk_w to R1 draft").assertIsNotEnabled()
     }
 
     @Test
@@ -75,7 +78,7 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
         }
 
         onNodeWithText("Not configured", substring = true).assertExists()
-        onNodeWithText("Write rk_w").assertIsNotEnabled()
+        onNodeWithText("Write rk_w to R1 draft").assertIsNotEnabled()
     }
 
     @Test
@@ -112,14 +115,10 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
         )
 
         try {
+            replay.CarLogs.open(listOf(logFile))
             runComposeUiTest {
-                setContent {
-                    ui.screens.fueltrim.FuelTrimScreen(
-                        preloadedLogFiles = listOf(logFile)
-                    )
-                }
+                setContent { ui.screens.fueltrim.FuelTrimScreen() }
 
-                onNodeWithText("Load Fuel Trim Logs").performScrollTo()
                 waitUntil(timeoutMillis = 10_000) {
                     onAllNodesWithTag("fuel-trim-status")
                         .fetchSemanticsNodes().isNotEmpty()
@@ -172,11 +171,9 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
         )
 
         try {
+            replay.CarLogs.open(listOf(logFile))
             runComposeUiTest {
-                setContent {
-                    ui.screens.fueltrim.FuelTrimScreen(listOf(logFile))
-                }
-                onNodeWithText("Load Fuel Trim Logs").performScrollTo()
+                setContent { ui.screens.fueltrim.FuelTrimScreen() }
                 waitUntil(timeoutMillis = 10_000) {
                     onAllNodesWithTag("fuel-trim-status")
                         .fetchSemanticsNodes().isNotEmpty()

@@ -16,10 +16,18 @@ import java.io.InputStreamReader
  * - Demo mode
  *
  * @param replayDelayMs delay between samples (0 = instant, 50 = ~20 samples/sec)
+ * @param holdAfterSamples when >= 0 the replay stays in the logging state after that many samples until
+ *   [release] is called (a test-only control: a screen test sees "Recording" however loaded the runner is)
  */
 class MockLoggerProcess(
-    private val replayDelayMs: Long = 0L
+    private val replayDelayMs: Long = 0L,
+    private val holdAfterSamples: Int = -1,
 ) : LoggerManager {
+
+    private val gate = CompletableDeferred<Unit>()
+
+    /** Lets a replay held by [holdAfterSamples] run on to the end of the file. */
+    fun release() { gate.complete(Unit) }
 
     private val _status = MutableStateFlow(LoggerStatus.DISCONNECTED)
     override val status: StateFlow<LoggerStatus> = _status.asStateFlow()
@@ -130,8 +138,10 @@ class MockLoggerProcess(
         var variables = emptyList<LogVariable>()
         var headersParsed = false
 
+        var emitted = 0
         for (line in lines) {
             if (!currentCoroutineContext().isActive) return
+            if (headersParsed && emitted == holdAfterSamples) gate.await()
 
             if (line.isBlank()) continue
 
@@ -177,6 +187,7 @@ class MockLoggerProcess(
                 )
                 _session.value?.samples?.add(sample)
                 _samples.emit(sample)
+                emitted++
 
                 if (replayDelayMs > 0) {
                     delay(replayDelayMs)

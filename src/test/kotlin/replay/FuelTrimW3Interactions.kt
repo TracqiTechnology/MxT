@@ -18,7 +18,6 @@ import data.profile.ProfileManager
 import domain.model.fueltrim.FuelTrimSettings
 import kotlinx.serialization.json.Json
 import support.PrivateTestData
-import ui.components.FileChooser
 import java.io.File
 import java.text.DecimalFormat
 
@@ -182,21 +181,6 @@ object FuelTrimW3 {
     }
 }
 
-/** Stands in for the native multi-select log dialog: one queued pick per dialog opened. */
-class FuelTrimLogChooser : FileChooser {
-    private val picks = ArrayDeque<List<File>>()
-    fun queue(vararg files: File) = picks.addLast(files.toList())
-
-    override fun openMultiple(title: String, filter: ((String) -> Boolean)?): List<File> =
-        picks.removeFirstOrNull() ?: error("Unexpected log dialog \"$title\": no answer queued")
-
-    override fun open(title: String, filter: ((String) -> Boolean)?): File? =
-        error("Fuel Trim logs are picked with the multi-select dialog, not \"$title\"")
-
-    override fun save(title: String, suggestedName: String?): File? =
-        error("Unexpected save dialog \"$title\"")
-}
-
 @OptIn(ExperimentalTestApi::class)
 fun ComposeUiTest.textOfTag(tag: String): String? =
     onAllNodesWithTag(tag).fetchSemanticsNodes().firstOrNull()
@@ -212,11 +196,16 @@ fun ComposeUiTest.awaitTag(tag: String, timeoutMs: Long, done: (String) -> Boole
     }
 }
 
-/** Clicks "Load Fuel Trim Logs" (the dialog answers with [log]) and waits for the analysis. */
+/**
+ * Fuel Trim reads the logs of the open car's R0 ("3 logs from R0"): [keepOnly] ticks just [log] in "Change logs",
+ * the screen reads that one alone, and this waits for its analysis.
+ */
 @OptIn(ExperimentalTestApi::class)
-fun ComposeUiTest.loadLog(chooser: FuelTrimLogChooser, log: File) {
-    chooser.queue(log)
-    onNodeWithText("Load Fuel Trim Logs").performScrollTo().performClick()
+fun ComposeUiTest.loadLog(log: File) {
+    with(RevisionLogsInteractions) {
+        keepOnly(log.name)
+        kotlin.test.assertEquals("1 log from R0", toolLogsLabel(), "the log kept: ${log.name}")
+    }
     waitForIdle()
     awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") || it.startsWith("Error") }
     val status = textOfTag("fuel-trim-status").orEmpty()

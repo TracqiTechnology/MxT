@@ -67,7 +67,7 @@ class ReplayMe7KfzwAxisSyncTest : Me7RealWiringTestBase() {
             applies[offered - 1].performClick()
             waitForIdle()
 
-            onNode(hasText("Write KFZW") and hasClickAction()).performClick()
+            onNode(hasText("Write KFZW to R1") and hasClickAction()).performClick()
             waitForIdle()
             val warned = onAllNodesWithTag("shared-axis-warning").fetchSemanticsNodes().size
             val listed = if (warned == 0) emptyList() else

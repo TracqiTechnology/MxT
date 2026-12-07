@@ -14,6 +14,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import data.parser.bin.BinParser
 import data.parser.me7log.AlphaNLogParser
+import ui.screens.logs.LogTool
+import ui.screens.logs.ToolLogsBar
+import ui.screens.logs.rememberToolLogs
 import data.parser.xdf.TableDefinition
 import data.preferences.bin.BinFilePreferences
 import data.preferences.kfpbrk.KfpbrkPreferences
@@ -36,6 +39,14 @@ import ui.components.binWriteStatusOf
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
+import ui.components.WriteTargetNote
+import ui.components.binWriteStatusToDraft
+import ui.components.isWritable
+import ui.components.rememberWriteTarget
+import ui.components.writeLabel
+import ui.components.writeQuestion
+import data.project.draft.WriteTarget
+import ui.theme.TqTheme
 
 @Composable
 fun WdkugdnScreen() {
@@ -80,6 +91,7 @@ fun WdkugdnScreen() {
 
     // Write state
     val binFile by BinFilePreferences.file.collectAsState()
+    val writeTarget = rememberWriteTarget()
     val binLoaded = binFile.exists() && binFile.isFile
     val wdkugdnConfigured = WdkugdnPreferences.getSelectedMap() != null
     val kfwdkmsnConfigured = KfwdkmsnPreferences.getSelectedMap() != null
@@ -98,7 +110,7 @@ fun WdkugdnScreen() {
     if (showWriteConfirmation) {
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
-            title = { Text("Write WDKUGDN") },
+            title = { Text(writeTarget.writeQuestion("WDKUGDN")) },
             text = { Text("Are you sure you want to write WDKUGDN to the binary?") },
             confirmButton = {
                 TextButton(
@@ -106,9 +118,9 @@ fun WdkugdnScreen() {
                         showWriteConfirmation = false
                         val wdkugdnPair = WdkugdnPreferences.getSelectedMap()
                         if (wdkugdnPair != null && outputMap != null) {
-                            writeStatus = binWriteStatusOf {
+                            writeStatus = binWriteStatusToDraft { draftBin ->
                                 BinWriter.write(
-                                    BinFilePreferences.file.value,
+                                    draftBin,
                                     wdkugdnPair.first,
                                     outputMap
                                 )
@@ -149,6 +161,7 @@ fun WdkugdnScreen() {
                 binLoaded = binLoaded,
                 binFileName = if (binLoaded) binFile.name else "Not loaded",
                 onWriteClick = { showWriteConfirmation = true },
+                writeTarget = writeTarget,
                 writeStatus = writeStatus
             )
             1 -> AlphaNDiagnosticTab()
@@ -169,6 +182,7 @@ private fun WdkugdnTab(
     binLoaded: Boolean,
     binFileName: String,
     onWriteClick: () -> Unit,
+    writeTarget: WriteTarget,
     writeStatus: BinWriteStatus
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
@@ -280,9 +294,9 @@ private fun WdkugdnTab(
                 ) {
                     Button(
                         onClick = onWriteClick,
-                        enabled = binLoaded && wdkugdnConfigured && kfwdkmsnConfigured && outputMap != null
+                        enabled = binLoaded && wdkugdnConfigured && kfwdkmsnConfigured && outputMap != null && writeTarget.isWritable
                     ) {
-                        Text("Write WDKUGDN")
+                        Text(writeTarget.writeLabel("WDKUGDN"))
                     }
 
                     Spacer(modifier = Modifier.width(12.dp))
@@ -292,6 +306,7 @@ private fun WdkugdnTab(
                         modifier = Modifier.testTag("wdkugdn-write-status")
                     )
                 }
+                WriteTargetNote(writeTarget)
 
                 if (!wdkugdnConfigured || !kfwdkmsnConfigured) {
                     Text(
@@ -312,7 +327,6 @@ private fun WdkugdnTab(
 @Composable
 private fun AlphaNDiagnosticTab() {
     val scope = rememberCoroutineScope()
-    val fileChooser = LocalFileChooser.current
     val mapList by BinParser.mapList.collectAsState()
     var alphaNResult by remember { mutableStateOf<AlphaNDiagnostic.AlphaNResult?>(null) }
     var isLoading by remember { mutableStateOf(false) }
@@ -341,6 +355,7 @@ private fun AlphaNDiagnosticTab() {
 
     // BIN file state
     val binFile by BinFilePreferences.file.collectAsState()
+    val writeTarget = rememberWriteTarget()
     val binLoaded = binFile.exists() && binFile.isFile
 
     // Write state for KFURL
@@ -362,15 +377,15 @@ private fun AlphaNDiagnosticTab() {
     if (showWriteKfurlConfirmation) {
         AlertDialog(
             onDismissRequest = { showWriteKfurlConfirmation = false },
-            title = { Text("Write KFURL") },
+            title = { Text(writeTarget.writeQuestion("KFURL")) },
             text = { Text("Are you sure you want to write the suggested KFURL to the binary?") },
             confirmButton = {
                 TextButton(onClick = {
                     showWriteKfurlConfirmation = false
                     val suggestedMap = alphaNResult?.suggestedKfurlMap
                     if (suggestedMap != null && kfurlTableDef != null) {
-                        writeKfurlStatus = binWriteStatusOf {
-                            BinWriter.write(BinFilePreferences.file.value, kfurlTableDef, suggestedMap)
+                        writeKfurlStatus = binWriteStatusToDraft { draftBin ->
+                            BinWriter.write(draftBin, kfurlTableDef, suggestedMap)
                         }
                     }
                 }) { Text("Yes") }
@@ -384,15 +399,15 @@ private fun AlphaNDiagnosticTab() {
     if (showWriteKfpbrkConfirmation) {
         AlertDialog(
             onDismissRequest = { showWriteKfpbrkConfirmation = false },
-            title = { Text("Write KFPBRK") },
+            title = { Text(writeTarget.writeQuestion("KFPBRK")) },
             text = { Text("Are you sure you want to write the suggested KFPBRK to the binary?") },
             confirmButton = {
                 TextButton(onClick = {
                     showWriteKfpbrkConfirmation = false
                     val suggestedMap = alphaNResult?.suggestedKfpbrkMap
                     if (suggestedMap != null && kfpbrkTableDef != null) {
-                        writeKfpbrkStatus = binWriteStatusOf {
-                            BinWriter.write(BinFilePreferences.file.value, kfpbrkTableDef, suggestedMap)
+                        writeKfpbrkStatus = binWriteStatusToDraft { draftBin ->
+                            BinWriter.write(draftBin, kfpbrkTableDef, suggestedMap)
                         }
                     }
                 }) { Text("Yes") }
@@ -412,6 +427,20 @@ private fun AlphaNDiagnosticTab() {
             kfpbrkMap = kfpbrkMap,
             currentKfurlMap = currentKfurlMap
         )
+    }
+
+    // The open car's logs: its revision's logs are analysed as soon as the tab opens.
+    val toolLogs = rememberToolLogs(LogTool.WDKUGDN)
+    LaunchedEffect(toolLogs?.signature) {
+        val logs = toolLogs ?: return@LaunchedEffect
+        if (logs.logs.isEmpty()) return@LaunchedEffect
+        isLoading = true
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            loadedFileName = logs.label
+            val logData = AlphaNLogParser.parseLogFiles(logs.files)
+            runAnalysis(logData)
+        }
+        isLoading = false
     }
 
     Column(
@@ -473,46 +502,7 @@ private fun AlphaNDiagnosticTab() {
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Button(
-                onClick = {
-                    val dialog = FileDialog(null as Frame?, "Select Alpha-N Log File", FileDialog.LOAD)
-                    dialog.file = "*.csv"
-                    dialog.isVisible = true
-                    val dir = dialog.directory
-                    val file = dialog.file
-                    if (dir != null && file != null) {
-                        isLoading = true
-                        scope.launch(Dispatchers.IO) {
-                            val logFile = File(dir, file)
-                            loadedFileName = logFile.name
-                            val logData = AlphaNLogParser.parseLogFile(logFile)
-                            runAnalysis(logData)
-                            isLoading = false
-                        }
-                    }
-                },
-                enabled = !isLoading
-            ) {
-                Text("Load Log File")
-            }
-
-            Button(
-                onClick = {
-                    val targetDir = fileChooser.openDirectory("Select Alpha-N Log Directory")
-                    if (targetDir != null) {
-                        isLoading = true
-                        scope.launch(Dispatchers.IO) {
-                            loadedFileName = targetDir.name + "/"
-                            val logData = AlphaNLogParser.parseLogDirectory(targetDir)
-                            runAnalysis(logData)
-                            isLoading = false
-                        }
-                    }
-                },
-                enabled = !isLoading
-            ) {
-                Text("Load Log Directory")
-            }
+            toolLogs?.let { ToolLogsBar(it, modifier = Modifier.weight(1f)) }
 
             if (isLoading) {
                 CircularProgressIndicator(modifier = Modifier.size(24.dp))
@@ -568,8 +558,8 @@ private fun AlphaNDiagnosticTab() {
                                     imageVector = if (result.hasPressureData) Icons.Filled.CheckCircle
                                                   else Icons.Filled.Cancel,
                                     contentDescription = null,
-                                    tint = if (result.hasPressureData) Color(0xFF4CAF50)
-                                           else Color(0xFFF44336),
+                                    tint = if (result.hasPressureData) TqTheme.colors.ok
+                                           else TqTheme.colors.bad,
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
@@ -717,9 +707,9 @@ private fun AlphaNDiagnosticTab() {
                             ) {
                                 Button(
                                     onClick = { showWriteKfurlConfirmation = true },
-                                    enabled = binLoaded && kfurlTableDef != null
+                                    enabled = binLoaded && kfurlTableDef != null && writeTarget.isWritable
                                 ) {
-                                    Text("Write KFURL to BIN")
+                                    Text(writeTarget.writeLabel("KFURL"))
                                 }
 
                                 Spacer(modifier = Modifier.width(12.dp))
@@ -729,6 +719,7 @@ private fun AlphaNDiagnosticTab() {
                                     modifier = Modifier.testTag("kfurl-write-status")
                                 )
                             }
+                            WriteTargetNote(writeTarget)
 
                             if (kfurlTableDef == null) {
                                 Text(
@@ -842,9 +833,9 @@ private fun AlphaNDiagnosticTab() {
                                 ) {
                                     Button(
                                         onClick = { showWriteKfpbrkConfirmation = true },
-                                        enabled = binLoaded && kfpbrkTableDef != null
+                                        enabled = binLoaded && kfpbrkTableDef != null && writeTarget.isWritable
                                     ) {
-                                        Text("Write KFPBRK to BIN")
+                                        Text(writeTarget.writeLabel("KFPBRK"))
                                     }
 
                                     Spacer(modifier = Modifier.width(12.dp))
@@ -854,6 +845,7 @@ private fun AlphaNDiagnosticTab() {
                                         modifier = Modifier.testTag("kfpbrk-write-status")
                                     )
                                 }
+                                WriteTargetNote(writeTarget)
 
                                 if (kfpbrkTableDef == null) {
                                     Text(

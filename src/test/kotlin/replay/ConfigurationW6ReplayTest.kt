@@ -44,7 +44,6 @@ import replay.ComposeInteractions.editCell
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import ui.components.LocalFileChooser
-import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import java.io.ByteArrayInputStream
@@ -121,7 +120,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
 
     private fun pairSession(pair: BinPair) = ConfigurationW6.withOwnPreferences {
         val plan = ConfigurationW6.plan(pair)
-        open(pair.xdf, pair.bin) { opened ->
+        open(pair.xdf, pair.bin, plan.platform) { opened ->
             val s = opened.session
             val stock = s.bytes()
             val kfzw = plan.kfzw
@@ -228,9 +227,10 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         EcuPlatformPreference.platform = EcuPlatform.ME7
         val xdf = PrivateTestData.file(ME7_XDF)
         val titles = ConfigurationW6.xdfTitles(xdf)
-        ReplayHarness.open(xdf, PrivateTestData.file(ME7_BIN)).use { s ->
+        DraftSessions.open(xdf, PrivateTestData.file(ME7_BIN)).use { s ->
             assertTrue(s.xdfLoaded, "the app never finished loading ${xdf.name}")
             app(FakeFileChooser()) {
+                openRail("Setup")
                 onAllNodes(hasText("Select Definition") and hasClickAction())[ME7_KFZW_ROW]
                     .performScrollTo().performClick()
                 waitForIdle()
@@ -255,7 +255,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
 
     // ── opening ───────────────────────────────────────────────────────────
 
-    private fun open(def: File, bin: File, block: (Opened) -> Unit) {
+    private fun open(def: File, bin: File, family: EcuPlatform = EcuPlatform.ME7, block: (Opened) -> Unit) {
         ReplayFixtures.require(def)
         ReplayFixtures.require(bin)
         val dir = Files.createTempDirectory("mxt-w6").toFile()
@@ -267,8 +267,13 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         } else {
             XdfParser.parseToList(ByteArrayInputStream(def.readBytes())).second.map { it.tableName }
         }
-        ReplaySession(dir, defCopy, binCopy, loaded, ReplayHarness.DEFAULT_TIMEOUT_MS).use { session ->
-            block(Opened(defCopy, binCopy, session))
+        // The BIN is the source of a car: the session works on its draft, as the user does.
+        val origin = DraftSessions.startCar(dir, binCopy, data.project.CarDefinitions(), family)
+        val draftBin = origin.draft.binFile
+        DraftSessions.adopt(
+            ReplaySession(dir, defCopy, draftBin, loaded, ReplayHarness.DEFAULT_TIMEOUT_MS), origin
+        ).use { session ->
+            block(Opened(defCopy, draftBin, session))
         }
     }
 
@@ -279,7 +284,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
                 CompositionLocalProvider(
                     LocalClipboardManager provides InMemoryClipboard(),
                     LocalFileChooser provides chooser
-                ) { MxTApp(navState) }
+                ) { MxTAppWithCar(navState) }
             }
             waitForIdle()
             test()
@@ -297,7 +302,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         val onDisk = s.bytes()
         forgetBin(s)
         app(chooser) {
-            openRail("Configuration")
+            openRail("Setup")
             assertEquals(opened.def.name, tagText("config-file-name-${opened.kind}"), "the ${opened.kind} card after reopening")
             assertEquals("Not loaded", tagText("config-file-name-bin"), "the BIN card before the BIN is opened again")
             openCard("bin", opened.bin)
@@ -334,8 +339,8 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
 
     /** The user's way in: the platform in the rail, then the definition card and the BIN card on Configuration. */
     private fun ComposeUiTest.openFiles(platform: EcuPlatform, opened: Opened) {
-        openRail(platform.shortName)
-        openRail("Configuration")
+        useOpenCar(platform)
+        openRail("Setup")
         openCard(opened.kind, opened.def)
         if (opened.kind == "kp") {
             ConfigurationW6.awaitKpDefinitions(opened.def)

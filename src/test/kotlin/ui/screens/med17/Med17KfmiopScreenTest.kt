@@ -74,7 +74,7 @@ class Med17KfmiopScreenTest : Med17ScreenTestBase() {
     fun kfmiopWriteButtonEnabledFor2DMode() = runComposeUiTest {
         setContent { ui.screens.kfmiop.KfmiopScreen() }
         // 2D mode: write button uses the platform-aware label
-        onNodeWithText("Write KFLMIOP").assertIsEnabled()
+        onNodeWithText("Write KFLMIOP to R1").assertIsEnabled()
     }
 
     @Test
@@ -84,7 +84,7 @@ class Med17KfmiopScreenTest : Med17ScreenTestBase() {
         val kfmiopPair = KfmiopPreferences.getSelectedMap()!!
 
         // Click Write KFLMIOP
-        onNodeWithText("Write KFLMIOP").performClick()
+        onNodeWithText("Write KFLMIOP to R1").performClick()
         onNodeWithText("Are you sure you want to write KFLMIOP to the binary?").assertExists()
         onNodeWithText("Yes").performClick()
         waitForIdle()
@@ -100,7 +100,7 @@ class Med17KfmiopScreenTest : Med17ScreenTestBase() {
         KfmiopPreferences.setSelectedMap(null)
         setContent { ui.screens.kfmiop.KfmiopScreen() }
         onNodeWithText("Not configured").assertExists()
-        onNodeWithText("Write KFLMIOP").assertIsNotEnabled()
+        onNodeWithText("Write KFLMIOP to R1").assertIsNotEnabled()
     }
 
     @Test

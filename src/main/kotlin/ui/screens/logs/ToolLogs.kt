@@ -1,0 +1,396 @@
+package ui.screens.logs
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateMap
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import data.logs.ImportResult
+import data.logs.LogKind
+import data.logs.LogPolicy
+import data.logs.LogVerdicts
+import data.logs.Tone
+import data.model.EcuPlatform
+import ui.navigation.CalibrationTab
+import data.logs.ProjectAccess
+import data.logs.StoredLog
+import data.logs.summary
+import data.project.Car
+import data.project.CurrentProject
+import ui.components.LocalFileChooser
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqPrimaryButton
+import ui.navigation.CarSection
+import ui.navigation.LocalNavigationState
+import ui.screens.projects.LinkText
+import ui.screens.projects.ProjectType
+import ui.screens.projects.projectColors
+import java.io.File
+
+/**
+ * Which logs each tool of each car reads, for this run of the app. A tool reads every log of the default
+ * revision (see [ProjectAccess.defaultRevision]) of the kinds it understands until the user changes the
+ * choice; a choice is dropped when the default revision it was made against is no longer the default.
+ */
+internal object LogChoices {
+    data class Choice(val defaultRevision: Int, val ids: Set<String>)
+
+    private val choices: SnapshotStateMap<String, Choice> = mutableStateMapOf()
+    private fun key(carId: String, tool: String) = "$carId/$tool"
+
+    private val reloads: SnapshotStateMap<String, Int> = mutableStateMapOf()
+
+    fun reloadCount(carId: String, tool: String): Int = reloads[key(carId, tool)] ?: 0
+    fun reload(carId: String, tool: String) { reloads[key(carId, tool)] = reloadCount(carId, tool) + 1 }
+
+    fun get(carId: String, tool: String): Choice? = choices[key(carId, tool)]
+    fun set(carId: String, tool: String, choice: Choice) { choices[key(carId, tool)] = choice }
+    fun reset(carId: String, tool: String) { choices.remove(key(carId, tool)) }
+    fun clear() { choices.clear(); reloads.clear() }
+}
+
+/** The logs a tool reads right now: "3 logs from R0". */
+class ToolLogs internal constructor(
+    val car: Car,
+    val tool: String,
+    internal val kinds: Set<LogKind>,
+    /** The revision the tool reads from unless the user changed the choice; null for a car without revisions. */
+    val defaultRevision: Int?,
+    /** The logs read now, in revision then time order. */
+    val logs: List<StoredLog>,
+    /** Every log of the car of a kind this tool reads, by revision. */
+    internal val available: Map<Int, List<StoredLog>>,
+    val customised: Boolean,
+    /** The tool reads one log: with several in the default revision none is read until one is picked. */
+    val single: Boolean = false,
+    /** How often the user asked to read the same logs again (a screen that dropped its results after a write). */
+    val reloads: Int = 0,
+    /** How the screen names the tool, in the line that says why a log it holds is not read. */
+    val toolLabel: String = "",
+    /** The logs of the default revision that no tool of this screen reads: they are the car's, this screen cannot use them. */
+    internal val unread: List<StoredLog> = emptyList(),
+    /** The logs of the default revision this tool reads by kind but that name another ECU than the car's: not read unless ticked. */
+    internal val otherEcu: List<StoredLog> = emptyList(),
+) {
+    fun reload() = LogChoices.reload(car.id, tool)
+
+    val files: List<File> get() = logs.map { it.file }
+
+    /** Changes whenever the set of logs read (or any of their bytes) changes; screens reload on it. */
+    val signature: String get() = reloads.toString() + "#" + logs.joinToString("|") { it.id + ":" + it.sha256 }
+
+    /** "zeitronix.csv (Zeitronix)", at most three files. */
+    private fun unreadNames(): String =
+        unread.take(3).joinToString(", ") { "${it.name} (${it.facts.kind.label})" } +
+            if (unread.size > 3) " and ${unread.size - 3} more" else ""
+
+    val label: String
+        get() {
+            val revisions = logs.map { it.revision }.distinct().sorted()
+            val n = logs.size
+            val noun = if (n == 1) "log" else "logs"
+            val waiting = defaultRevision?.let { available[it].orEmpty().count { log -> !LogVerdicts.otherEcu(car, log.facts) } } ?: 0
+            return when {
+                revisions.isEmpty() && single && waiting > 1 -> "Pick one of R$defaultRevision's $waiting logs"
+                revisions.isEmpty() && unread.isNotEmpty() ->
+                    "No logs in R$defaultRevision that $toolLabel reads. Not read: ${unreadNames()}. " +
+                        "$toolLabel reads ${kinds.joinToString(", ") { it.label }}."
+                revisions.isEmpty() && otherEcu.isNotEmpty() ->
+                    "No logs in R$defaultRevision for this car's ECU. Not read: " +
+                        otherEcu.take(3).joinToString(", ") { it.name } + " (${LogVerdicts.OTHER_ECU})"
+                revisions.isEmpty() -> defaultRevision?.let { "No logs in R$it yet" } ?: "No revision to read logs from"
+                else -> "$n $noun from ${revisions.joinToString(", ") { "R$it" }}"
+            }
+        }
+}
+
+/** The tools that read a car's logs, for the keys of [LogChoices] and the "Used by" list of a log. */
+enum class LogTool(
+    val key: String,
+    val label: String,
+    private val families: Set<EcuPlatform>,
+    /** The tool reads one log, not all of a revision's (Open Loop's pair, Dual Injection's PFI log). */
+    val single: Boolean = false,
+    private val onlyKinds: Set<LogKind>? = null,
+) {
+    LDRPID("ldrpid", "LDRPID", EcuPlatform.entries.toSet()),
+    OPTIMIZER("optimizer", "Optimizer", EcuPlatform.entries.toSet()),
+    FUEL_TRIM("fuel-trim", "Fuel trim", setOf(EcuPlatform.MED17)),
+    PLSOL("plsol", "PLSOL", setOf(EcuPlatform.ME7, EcuPlatform.MED9, EcuPlatform.MED17)),
+    CLOSED_LOOP("closed-loop", "Closed loop", setOf(EcuPlatform.ME7, EcuPlatform.MED9, EcuPlatform.MOTRONIC)),
+    OPEN_LOOP("open-loop", "Open loop", setOf(EcuPlatform.ME7, EcuPlatform.MED9, EcuPlatform.MOTRONIC), single = true),
+    OPEN_LOOP_AFR("open-loop-afr", "Open loop (Zeitronix)", setOf(EcuPlatform.ME7, EcuPlatform.MED9, EcuPlatform.MOTRONIC), single = true, onlyKinds = setOf(LogKind.WIDEBAND_CSV)),
+    KFVPDKSD("kfvpdksd", "KFVPDKSD/E", setOf(EcuPlatform.ME7, EcuPlatform.MED9)),
+    WDKUGDN("wdkugdn", "WDKUGDN", setOf(EcuPlatform.ME7, EcuPlatform.MED9, EcuPlatform.MOTRONIC)),
+    DUAL_INJECTION("dual-injection", "Dual injection", setOf(EcuPlatform.MED17), single = true);
+
+    fun appliesTo(family: EcuPlatform) = family in families
+
+    /** The kinds this tool's parser reads for a car of [family]: the family's logs, not the Zeitronix companion. */
+    fun kinds(family: EcuPlatform): Set<LogKind> =
+        onlyKinds?.let { only -> LogPolicy.accepted(family).filter { it in only }.toSet() }
+            ?: LogPolicy.accepted(family).filter { it != LogKind.WIDEBAND_CSV }.toSet()
+
+    /** Where the tool lives in the car's sections. */
+    fun section(): CarSection = if (this == OPTIMIZER) CarSection.Optimizer else CarSection.Calibration
+
+    internal fun calibrationTab(): CalibrationTab? = when (this) {
+        LDRPID -> CalibrationTab.LDRPID
+        FUEL_TRIM -> CalibrationTab.FUEL_TRIM
+        PLSOL -> CalibrationTab.PLSOL
+        CLOSED_LOOP -> CalibrationTab.CLOSED_LOOP
+        OPEN_LOOP, OPEN_LOOP_AFR -> CalibrationTab.OPEN_LOOP
+        KFVPDKSD -> CalibrationTab.KFVPDKSD
+        WDKUGDN -> CalibrationTab.WDKUGDN
+        DUAL_INJECTION -> CalibrationTab.DUAL_INJECTION
+        OPTIMIZER -> null
+    }
+}
+
+/** What [tool] of [car] reads now, outside composition (the same rule [rememberToolLogs] uses). */
+fun resolveToolLogs(car: Car, tool: LogTool): ToolLogs {
+    val store = ProjectAccess.logs()
+    val kinds = tool.kinds(car.family)
+    val default = ProjectAccess.defaultRevision(car)?.number
+    val choice = LogChoices.get(car.id, tool.key)?.takeIf { it.defaultRevision == default }
+    val all = store.listCar(car).mapValues { (_, v) -> v.filter { it.facts.kind in kinds } }
+    // A log that names another ECU than the car's is the car's, but no tool reads it until the user ticks it.
+    val ofThisEcu = default?.let { all[it] }.orEmpty().filterNot { LogVerdicts.otherEcu(car, it.facts) }
+    val selected = when {
+        choice != null -> all.values.flatten().filter { it.id in choice.ids }
+        tool.single -> ofThisEcu.takeIf { it.size == 1 }.orEmpty()
+        else -> ofThisEcu
+    }
+    val otherEcu = default?.let { all[it] }.orEmpty().filter { LogVerdicts.otherEcu(car, it.facts) }
+    // A log of a kind none of this screen's tools reads (a Zeitronix export on KFVPDKSD) is still the car's: say so.
+    val screenKinds = LogTool.entries
+        .filter { it == tool || (tool.calibrationTab() != null && it.calibrationTab() == tool.calibrationTab()) }
+        .filter { it.appliesTo(car.family) }
+        .flatMapTo(HashSet()) { it.kinds(car.family) }
+    val unread = default?.let { rev -> store.list(car.id, rev).filter { it.facts.kind !in screenKinds } }.orEmpty()
+    return ToolLogs(car, tool.key, kinds, default, selected, all, customised = choice != null, single = tool.single,
+        reloads = LogChoices.reloadCount(car.id, tool.key), toolLabel = tool.label, unread = unread, otherEcu = otherEcu)
+}
+
+/** [rememberToolLogs] for [tool] with the kinds it reads for the open car's family. */
+@Composable
+fun rememberToolLogs(tool: LogTool): ToolLogs? {
+    val car by CurrentProject.car.collectAsState()
+    val current = car ?: return null
+    val store = ProjectAccess.logs()
+    val changes by store.changes.collectAsState()
+    val choice = LogChoices.get(current.id, tool.key)
+    val default = ProjectAccess.defaultRevision(current)?.number
+    val reloads = LogChoices.reloadCount(current.id, tool.key)
+    return remember(current, changes, choice, default, tool, reloads) { resolveToolLogs(current, tool) }
+}
+
+/**
+ * "3 logs from R0 · <facts>" and the "Change logs" link. With no log in the default revision it says so and
+ * offers the import. [facts] is only what the tool itself computed from the logs it loaded.
+ */
+@Composable
+fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = null) {
+    val c = projectColors()
+    var changing by remember { mutableStateOf(false) }
+    val chooser = LocalFileChooser.current
+    val nav = LocalNavigationState.current
+    var importMessages by remember { mutableStateOf<List<String>>(emptyList()) }
+    val revision = logs.defaultRevision
+    // Open Loop shows two bars (ME7 log, Zeitronix log): the second has its own tags.
+    val tag = if (logs.tool == LogTool.OPEN_LOOP_AFR.key) "tool-logs-afr" else "tool-logs"
+
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                logs.label + (facts?.let { " · $it" } ?: ""),
+                style = ProjectType.body(), color = c.text,
+                modifier = Modifier.testTag("$tag-label"),
+            )
+            if (logs.logs.isNotEmpty() || logs.available.values.any { it.isNotEmpty() }) {
+                LinkText("Change logs", { changing = true }, Modifier.testTag("$tag-change"))
+            }
+            if (revision != null) {
+                LinkText(
+                    "Import logs into R$revision…",
+                    {
+                        val picked = chooser.openMultiple("Import logs into R$revision")
+                        if (picked.isNotEmpty()) {
+                            val results = importInto(logs, revision, picked)
+                            importMessages = results.map { it.summary(revision) }
+                        }
+                    },
+                    Modifier.testTag("$tag-import"),
+                )
+            }
+            if (logs.logs.isNotEmpty()) {
+                LinkText("Reload", { logs.reload() }, Modifier.testTag("$tag-reload"))
+            }
+            if (logs.logs.isEmpty() && nav != null) {
+                LinkText("Open Logger", { nav.openCarSection(CarSection.Logger) }, Modifier.testTag("$tag-open-logger"))
+            }
+        }
+        importMessages.forEach {
+            Text(it, style = ProjectType.small(), color = c.text2, modifier = Modifier.testTag("$tag-import-result"))
+        }
+    }
+
+    if (changing) {
+        ChangeLogsDialog(logs, onDismiss = { changing = false })
+    }
+}
+
+/** Imports [files] into R[revision] and, when the user had picked logs by hand, adds the new ones to the pick. */
+internal fun importInto(logs: ToolLogs, revision: Int, files: List<File>): List<ImportResult> {
+    val results = ProjectAccess.logs().import(logs.car, revision, files)
+    val choice = LogChoices.get(logs.car.id, logs.tool)
+    if (choice != null) {
+        val added = results.filterIsInstance<ImportResult.Imported>().map { it.log.id }
+        LogChoices.set(logs.car.id, logs.tool, choice.copy(ids = choice.ids + added))
+    }
+    return results
+}
+
+@Composable
+internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
+    val c = projectColors()
+    val nav = LocalNavigationState.current
+    val chooser = LocalFileChooser.current
+    var picked by remember { mutableStateOf(logs.logs.map { it.id }.toSet()) }
+    var messages by remember { mutableStateOf<List<String>>(emptyList()) }
+    val store = ProjectAccess.logs()
+    val changes by store.changes.collectAsState()
+    val car = logs.car
+    // Re-read after an import made inside the dialog.
+    val listing = remember(changes) {
+        store.listCar(car).mapValues { (_, v) -> v.filter { it.facts.kind in logs.kinds } }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Change logs") },
+        text = {
+            Column(
+                Modifier.widthIn(min = 460.dp, max = 640.dp).heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                car.revisions.sortedByDescending { it.number }.forEach { rev ->
+                    val revLogs = listing[rev.number].orEmpty()
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            "R${rev.number} · ${rev.name}", style = ProjectType.title(), color = c.text,
+                            modifier = Modifier.weight(1f),
+                        )
+                        LinkText("Import logs into R${rev.number}…", {
+                            val files = chooser.openMultiple("Import logs into R${rev.number}")
+                            if (files.isNotEmpty()) {
+                                val results = store.import(car, rev.number, files)
+                                messages = results.map { it.summary(rev.number) }
+                                if (!logs.single) picked = picked + results.filterIsInstance<ImportResult.Imported>().map { it.log.id }
+                            }
+                        }, Modifier.testTag("change-logs-import-${rev.number}"))
+                    }
+                    if (revLogs.isEmpty()) {
+                        Text("No logs", style = ProjectType.small(), color = c.text3)
+                    }
+                    revLogs.forEach { log ->
+                        Row(
+                            Modifier.fillMaxWidth().testTag("change-logs-row-${log.id}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = log.id in picked,
+                                onCheckedChange = { on ->
+                                    picked = when {
+                                        !on -> picked - log.id
+                                        logs.single -> setOf(log.id)
+                                        else -> picked + log.id
+                                    }
+                                },
+                                modifier = Modifier.testTag("change-logs-check-${log.id}"),
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(log.name, style = ProjectType.mono(), color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(logLine(log), style = ProjectType.small(), color = c.text2)
+                                if (LogVerdicts.otherEcu(car, log.facts)) {
+                                    Text(
+                                        LogVerdicts.OTHER_ECU, style = ProjectType.small(), color = verdictColor(Tone.BAD),
+                                        modifier = Modifier.testTag("change-logs-other-ecu-${log.id}").marked(Tone.BAD),
+                                    )
+                                }
+                            }
+                            if (nav != null) {
+                                LinkText("Details", {
+                                    onDismiss()
+                                    nav.openCarSection(CarSection.LogDetail(log.id))
+                                }, Modifier.testTag("change-logs-detail-${log.id}"))
+                            }
+                        }
+                    }
+                }
+                messages.forEach {
+                    Text(it, style = ProjectType.small(), color = c.text2, modifier = Modifier.testTag("change-logs-import-result"))
+                }
+                if (picked.isEmpty()) {
+                    Text("Tick at least one log to read.", style = ProjectType.small(), color = c.text3, modifier = Modifier.testTag("change-logs-none"))
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (logs.customised) {
+                    TqOutlineButton("Use R${logs.defaultRevision}'s logs", {
+                        LogChoices.reset(car.id, logs.tool)
+                        onDismiss()
+                    }, modifier = Modifier.testTag("change-logs-reset"))
+                }
+                // A tool with no log keeps the results of the logs it read: at least one log has to be ticked.
+                TqPrimaryButton("Apply", {
+                    val default = logs.defaultRevision
+                    if (default != null) LogChoices.set(car.id, logs.tool, LogChoices.Choice(default, picked))
+                    onDismiss()
+                }, modifier = Modifier.testTag("change-logs-apply"), enabled = picked.isNotEmpty())
+            }
+        },
+        dismissButton = { TqOutlineButton("Cancel", onDismiss, modifier = Modifier.testTag("change-logs-cancel")) },
+    )
+}
+
+/** "ME7Logger · 2018-07-22 13:10 · 6:00" - what the file states, parts it lacks left out. */
+internal fun logLine(log: StoredLog): String = listOfNotNull(
+    log.facts.kind.source,
+    log.facts.startedAt?.let { runCatching { java.time.LocalDateTime.parse(it) }.getOrNull() }
+        ?.let { "%tF %<tR".format(it) },
+    log.facts.durationSeconds?.let(::formatDuration),
+).joinToString(" · ")
+
+internal fun formatDuration(seconds: Double): String {
+    val total = seconds.toLong()
+    return if (total >= 3600) "%d:%02d:%02d".format(total / 3600, total % 3600 / 60, total % 60)
+    else "%d:%02d".format(total / 60, total % 60)
+}

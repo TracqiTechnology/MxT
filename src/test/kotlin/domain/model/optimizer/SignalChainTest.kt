@@ -316,4 +316,62 @@ class SignalChainTest {
         assertEquals(ErrorSource.VE_MISMATCH, Me7Simulator.diagnoseChain(false, 0.0, 0.0, 1.04))
         assertFalse(Me7Simulator.isVeMismatch(1.029))
     }
+
+    // ── KFURL defined twice and none assigned: PLSOL and VE are not judged ──
+
+    private val twice = "Can't check: KFURL is defined twice in the definition file"
+
+    @Test
+    fun `PLSOL and VE read Can't check when KFURL is defined twice and none is assigned`() {
+        // Every row fails PLSOL and VE, so a judged chain would show 0 % on both and Fix first on one of them.
+        val sims = List(10) { sim(pssolError = 200.0, ve = 1.3, dominant = ErrorSource.PSSOL_WRONG) }
+        val r = result(List(10) { row() }, sims)
+        val outcome = SignalChain.build(r, EcuPlatform.ME7, kfurlDefinedTwice = true)
+        assertIs<SignalChain.Outcome.Ready>(outcome)
+        for (id in listOf(SignalChain.LinkId.PLSOL, SignalChain.LinkId.VE)) {
+            val link = outcome.chain.link(id)
+            assertEquals(twice, link.finding, "$id finding")
+            assertEquals(twice, link.unavailable, "$id unavailable")
+            assertEquals(0, link.totalRows, "$id counts no rows: no %")
+            assertNull(link.kicker, "$id carries no kicker")
+            assertFalse(link.needsFix)
+            assertTrue(link.fixes.isEmpty() && link.fixNote == null, "$id gives no KFURL advice")
+            assertTrue(link.series.isEmpty(), "$id draws no chart")
+        }
+        // the checks that do not read KFURL are judged as before
+        assertEquals(10, outcome.chain.link(SignalChain.LinkId.TORQUE).totalRows)
+        assertEquals(10, outcome.chain.link(SignalChain.LinkId.BOOST).okRows)
+    }
+
+    @Test
+    fun `with KFURL defined twice Fix first falls to a link that can be judged`() {
+        // the diagnosis blames PLSOL (judged on a guessed KFURL); torque is the only judgeable link that needs a fix
+        val sims = List(10) { i -> sim(torqueLimited = i < 6, pssolError = 200.0, dominant = ErrorSource.PSSOL_WRONG) }
+        val outcome = SignalChain.build(
+            result(List(10) { row() }, sims, diagnosis = OptimizerCalculator.ChainDiagnosis(dominantError = ErrorSource.PSSOL_WRONG)),
+            EcuPlatform.ME7, kfurlDefinedTwice = true
+        )
+        assertIs<SignalChain.Outcome.Ready>(outcome)
+        assertEquals(SignalChain.Kicker.FIX_FIRST, outcome.chain.link(SignalChain.LinkId.TORQUE).kicker)
+    }
+
+    @Test
+    fun `a KFURL that is assigned or defined once is judged as before`() {
+        val sims = List(10) { sim(pssolError = 200.0) }
+        val outcome = SignalChain.build(result(List(10) { row() }, sims), EcuPlatform.ME7, kfurlDefinedTwice = false)
+        assertIs<SignalChain.Outcome.Ready>(outcome)
+        assertEquals(0, outcome.chain.link(SignalChain.LinkId.PLSOL).okRows)
+        assertEquals(10, outcome.chain.link(SignalChain.LinkId.PLSOL).totalRows)
+        assertNull(outcome.chain.link(SignalChain.LinkId.PLSOL).unavailable)
+    }
+
+    @Test
+    fun `KFURL selection uses an assignment, never guesses between two definitions`() {
+        assertEquals(KfurlSelection.Assigned("b"), KfurlSelection.of(listOf("a", "b"), assigned = "b"))
+        assertEquals(KfurlSelection.Single("a"), KfurlSelection.of(listOf("a"), assigned = null))
+        assertEquals(KfurlSelection.NoneDefined, KfurlSelection.of(emptyList<String>(), assigned = null))
+        assertEquals(KfurlSelection.DefinedTwice(2), KfurlSelection.of(listOf("a", "b"), assigned = null))
+        // an assignment that is not one of the definitions (another definition file) counts as none
+        assertEquals(KfurlSelection.DefinedTwice(2), KfurlSelection.of(listOf("a", "b"), assigned = "c"))
+    }
 }

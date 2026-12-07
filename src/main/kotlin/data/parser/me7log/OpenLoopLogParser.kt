@@ -34,6 +34,11 @@ object OpenLoopLogParser {
         }
     }
 
+    /** Forgets the log read so far: nothing is chosen any more, so no earlier log stands in for it. */
+    fun clear() {
+        scope.launch { _logs.emit(emptyMap()) }
+    }
+
     private fun noDataReason(file: File, missing: List<Me7LogFileContract.Header>?): String =
         if (missing == null) {
             "No usable log data in ${file.name}: no data row can be read."
