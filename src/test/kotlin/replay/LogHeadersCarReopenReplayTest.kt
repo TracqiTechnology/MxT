@@ -161,17 +161,68 @@ class LogHeadersCarReopenReplayTest : ProjectReplayTest() {
             CurrentProject.closeCar()
             CurrentProject.openCar(car.id)
 
-            val chooser = FuelTrimLogChooser()
-            runComposeUiTest(testTimeout = 5.minutes) {
-                setContent { CompositionLocalProvider(LocalFileChooser provides chooser) { FuelTrimScreen() } }
-                for ((path, samples) in expected) {
-                    loadLog(chooser, PrivateTestData.file(path))   // fails on "Error ...": no missing-header error
-                    waitUntil(timeoutMillis = 120_000) { hasTextOnScreen("Processed $samples samples") }
-                    assertTrue(!hasTextOnScreen("headers were not found"), "$path: a missing-header error is shown")
-                }
-            }
+            fuelTrimOnTheDs1Logs(expected)
             assertEquals("nmot_w", Med17LogFileContract.Header.RPM_COLUMN_HEADER.header)
             assertEquals("nmot", Me7LogFileContract.Header.RPM_COLUMN_HEADER.header)
+        } finally {
+            me7Before.forEach { (h, v) -> h.header = v }
+            med17Before.forEach { (h, v) -> h.header = v }
+        }
+    }
+
+    /** The real Fuel Trim screen loads each log and shows exactly the hand-counted "Processed N samples". */
+    private fun fuelTrimOnTheDs1Logs(expected: List<Pair<String, String>>) {
+        val chooser = FuelTrimLogChooser()
+        runComposeUiTest(testTimeout = 5.minutes) {
+            setContent { CompositionLocalProvider(LocalFileChooser provides chooser) { FuelTrimScreen() } }
+            for ((path, samples) in expected) {
+                loadLog(chooser, PrivateTestData.file(path))   // fails on "Error ...": no missing-header error
+                waitUntil(timeoutMillis = 120_000) { hasTextOnScreen("Processed $samples samples") }
+                assertTrue(!hasTextOnScreen("headers were not found"), "$path: a missing-header error is shown")
+            }
+        }
+    }
+
+    /**
+     * (c) The MED17 direction: the user applies a profile that carries ME7 log columns and no MED17 ones (the bundled
+     * ME7_27T_A4_A6: logHeaders only, RPM = nmot) on the Configuration screen, and then makes a 404E car. The car's
+     * settings are captured when it is made: its MED17 RPM column must still be nmot_w, not the profile's ME7 nmot,
+     * and the three DS1 logs parse for Fuel Trim to the hand-counted rows (see the class comment).
+     */
+    @Test
+    @RequiresPrivateTestData
+    fun `an ME7 profile applied before a 404E car is made does not put nmot into the MED17 columns`() {
+        val me7Before = Me7LogFileContract.Header.entries.associateWith { it.header }
+        val med17Before = Med17LogFileContract.Header.entries.associateWith { it.header }
+        val expected = listOf(
+            "example/med17/logs/2023-05-19_21.08.33_log.csv" to "12,000",
+            "example/med17/logs/2024-05-19_00.38.06_log.csv" to "4,858",
+            "example/med17/logs/2024-10-25_17.50.39_log.csv" to "1,378",
+        )
+        try {
+            val store = firstStart()
+            val customer = store.addCustomer("Customer")
+            val stream = data.profile.ProfileManager::class.java.getResourceAsStream("/profiles/ME7_27T_A4_A6.mxtprofile.json")
+                ?: error("profile not found")
+            data.profile.ProfileManager.applyProfile(
+                kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+                    .decodeFromString(data.profile.ConfigurationProfile.serializer(), stream.bufferedReader().readText())
+            )
+            val car = store.createCar(
+                customerId = customer.id, name = "404E car", family = EcuPlatform.MED17,
+                stockBin = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin"),
+                definitions = CarDefinitions(xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf").absolutePath),
+                profileName = null, partNumber = null,
+                setup = data.project.PrefsBridge.captureSetup("404E car"),
+            )
+            CurrentProject.openCustomer(customer.id)
+            CurrentProject.openCar(car.id)
+            CurrentProject.captureNow()
+            CurrentProject.closeCar()
+            CurrentProject.openCar(car.id)
+
+            assertEquals("nmot_w", Med17LogFileContract.Header.RPM_COLUMN_HEADER.header)
+            fuelTrimOnTheDs1Logs(expected)
         } finally {
             me7Before.forEach { (h, v) -> h.header = v }
             med17Before.forEach { (h, v) -> h.header = v }
