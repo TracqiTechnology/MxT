@@ -429,7 +429,7 @@ class InjectionW7ReplayTest {
                 assertEquals(listOf("Import logs into R0"), chooser.openTitles)
                 assertTrue(waitFor { chartSeries().size == 3 }, "the logged series never appeared")
                 assertEquals(
-                    "${logs.listFiles()!!.size} logs from R0", toolLogsLabel()?.substringBefore(" ·"), "the logs the tool reads"
+                    "${logs.listFiles()!!.size} logs from R0", toolLogsLabel(), "the logs the tool reads"
                 )
                 for (value in means) assertTrue(waitFor(10_000) { holds(value) }, "no field holds the log mean $value")
             }

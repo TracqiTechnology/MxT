@@ -84,6 +84,10 @@ class ToolLogs internal constructor(
     val single: Boolean = false,
     /** How often the user asked to read the same logs again (a screen that dropped its results after a write). */
     val reloads: Int = 0,
+    /** How the screen names the tool, in the line that says why a log it holds is not read. */
+    val toolLabel: String = "",
+    /** The logs of the default revision that no tool of this screen reads: they are the car's, this screen cannot use them. */
+    internal val unread: List<StoredLog> = emptyList(),
 ) {
     fun reload() = LogChoices.reload(car.id, tool)
 
@@ -91,6 +95,11 @@ class ToolLogs internal constructor(
 
     /** Changes whenever the set of logs read (or any of their bytes) changes; screens reload on it. */
     val signature: String get() = reloads.toString() + "#" + logs.joinToString("|") { it.id + ":" + it.sha256 }
+
+    /** "zeitronix.csv (Zeitronix)", at most three files. */
+    private fun unreadNames(): String =
+        unread.take(3).joinToString(", ") { "${it.name} (${it.facts.kind.label})" } +
+            if (unread.size > 3) " and ${unread.size - 3} more" else ""
 
     val label: String
         get() {
@@ -100,6 +109,9 @@ class ToolLogs internal constructor(
             val waiting = defaultRevision?.let { available[it].orEmpty().size } ?: 0
             return when {
                 revisions.isEmpty() && single && waiting > 1 -> "Pick one of R$defaultRevision's $waiting logs"
+                revisions.isEmpty() && unread.isNotEmpty() ->
+                    "No logs in R$defaultRevision that $toolLabel reads. Not read: ${unreadNames()}. " +
+                        "$toolLabel reads ${kinds.joinToString(", ") { it.label }}."
                 revisions.isEmpty() -> defaultRevision?.let { "No logs in R$it yet" } ?: "No revision to read logs from"
                 else -> "$n $noun from ${revisions.joinToString(", ") { "R$it" }}"
             }
@@ -161,8 +173,14 @@ fun resolveToolLogs(car: Car, tool: LogTool): ToolLogs {
         tool.single -> default?.let { all[it] }.orEmpty().takeIf { it.size == 1 }.orEmpty()
         else -> default?.let { all[it] }.orEmpty()
     }
+    // A log of a kind none of this screen's tools reads (a Zeitronix export on KFVPDKSD) is still the car's: say so.
+    val screenKinds = LogTool.entries
+        .filter { it == tool || (tool.calibrationTab() != null && it.calibrationTab() == tool.calibrationTab()) }
+        .filter { it.appliesTo(car.family) }
+        .flatMapTo(HashSet()) { it.kinds(car.family) }
+    val unread = default?.let { rev -> store.list(car.id, rev).filter { it.facts.kind !in screenKinds } }.orEmpty()
     return ToolLogs(car, tool.key, kinds, default, selected, all, customised = choice != null, single = tool.single,
-        reloads = LogChoices.reloadCount(car.id, tool.key))
+        reloads = LogChoices.reloadCount(car.id, tool.key), toolLabel = tool.label, unread = unread)
 }
 
 /** [rememberToolLogs] for [tool] with the kinds it reads for the open car's family. */

@@ -294,10 +294,10 @@ class ClosedOpenLoopW8ReplayTest {
         assertTrue(outside.isEmpty(), "$what changed ${outside.size} bytes outside MLHFM, first at 0x${outside.firstOrNull()?.toString(16)}")
     }
 
-    /** The text of a logs bar starts with [label] ("2 logs from R0 · …"). */
+    /** The text of a logs bar is exactly [label]: Open and Closed Loop add no facts to it. */
     private fun SkikoComposeUiTest.awaitLabel(label: String, prefix: String = "tool-logs") {
-        waitFor(30_000) { toolLogsLabel(prefix)?.startsWith(label) == true }
-        assertEquals(label, toolLogsLabel(prefix)?.take(label.length), "the logs bar $prefix")
+        waitFor(30_000) { toolLogsLabel(prefix) == label }
+        assertEquals(label, toolLogsLabel(prefix), "the logs bar $prefix")
     }
 
     private fun SkikoComposeUiTest.awaitRows(what: String, text: (ClosedOpenLoopW8.Row) -> String) {
@@ -364,6 +364,7 @@ class ClosedOpenLoopW8ReplayTest {
                     openTab("Open Loop")
                     importOnTool(chooser, listOf(me7Log), prefix = AFR_BAR)
                     awaitLabel("No logs in R0 yet", AFR_BAR)
+                    awaitLabel("1 log from R0") // the ME7 slot reads what the revision filed as an ME7Logger log
                     assertTrue(!exists("ol-afr-log-problem"), "an ME7 log is not read as a Zeitronix export")
                     assertTrue(!textExists(me7Log.name + " "), "the Zeitronix slot does not name the ME7 log")
                     onNodeWithTag("ol-tab-1").assertIsNotEnabled()
@@ -393,7 +394,10 @@ class ClosedOpenLoopW8ReplayTest {
                     openTab("Closed Loop")
                     // A Zeitronix export is a log of the car that Closed Loop does not read: nothing to read.
                     importOnTool(chooser, listOf(zeitronix))
-                    awaitLabel("No logs in R0 yet")
+                    awaitLabel(
+                        "No logs in R0 that Closed loop reads. Not read: ${zeitronix.name} (Zeitronix). " +
+                            "Closed loop reads ME7Logger CSV, MxT Logger CSV."
+                    )
                     onNodeWithTag("cl-tab-1").assertIsNotEnabled()
                     onNodeWithTag("cl-tab-2").assertIsNotEnabled()
 

@@ -327,10 +327,9 @@ object ThrottleW10 {
     // The column names are the MBox profile's log headers; its time column is "TIME" (ME7Logger's alias row).
     private const val NEEDS = "KFVPDKSD needs a log with the columns TIME, nmot, wdkba, pus_w and pvdks_w."
 
-    fun noColumnsReason(dir: File, file: String) =
-        "No usable log data in ${dir.path}. $NEEDS $file lacks TIME, nmot, wdkba, pus_w, pvdks_w."
-
-    fun noFilesReason(dir: File) = "No usable log data in ${dir.path}: the directory holds no files. $NEEDS"
+    /** The reason for logs of [source] ("1 log from R0") where [file] lacks the columns [lacks]. */
+    fun noColumnsReason(source: String, file: String, lacks: String) =
+        "No usable log data in $source. $NEEDS $file lacks $lacks."
 
     const val MED9_REFUSAL = "'Max Permissible Pressure Ratio (KFVPDKLD)' is not a KFVPDKSD layout: it stores 8-bit values, " +
         "KFVPDKSD stores unsigned 16-bit pressure ratios. No suggestion is calculated and nothing is written."

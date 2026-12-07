@@ -137,7 +137,13 @@ object LdrpidW4Interactions {
         waitUntil(timeoutMillis = LOAD_TIMEOUT_MS) {
             textUnder("ldrpid-log-status")?.startsWith("Error") == true || exists("ldrpid-linear-cell-0-0")
         }
-        assertTrue(textUnder("ldrpid-log-status")?.startsWith("Error") != true, textUnder("ldrpid-log-status") ?: "")
+        // What a revision load shows, counted from the files the test put in the directory: the tool's own line
+        // "<n> logs from R0 · <rows> WOT rows", and no directory/status text (the old line named the folder).
+        val files = directory.listFiles()!!.count { it.isFile }
+        val noun = if (files == 1) "log" else "logs"
+        assertEquals(null, textUnder("ldrpid-log-status"), "a revision load shows no status line, only an error would")
+        val line = with(RevisionLogsInteractions) { toolLogsLabel() }
+        assertTrue(Regex("$files $noun from R0 · [0-9,]+ WOT rows").matches(line ?: ""), "the tool's log-source line: $line")
     }
 
     /**

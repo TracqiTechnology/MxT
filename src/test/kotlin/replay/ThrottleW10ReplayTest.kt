@@ -349,9 +349,19 @@ class ThrottleW10ReplayTest {
                     openTab("KFVPDKSD/E")
                     openTab("KFVPDKSD Table")
 
-                    // A Zeitronix log is a log of the car, but KFVPDKSD does not read it: nothing to read, nothing to write.
-                    importOnTool(chooser, foreign.listFiles()!!.toList())
+                    // Nothing imported: the revision has no log, the screen says so, offers nothing to write.
                     awaitScreen("the empty tool") { toolLogsLabel() == "No logs in R0 yet" }
+                    assertEquals("No logs in R0 yet", toolLogsLabel(), "a revision without logs")
+                    onNodeWithText(NO_SUGGESTION).assertExists()
+                    onNodeWithText("Write KFVPDKSD").assertIsNotEnabled()
+
+                    // A Zeitronix export is a log of the car that KFVPDKSD does not read: the screen names the file,
+                    // what it is and what KFVPDKSD reads, and offers nothing to write.
+                    importOnTool(chooser, foreign.listFiles()!!.toList())
+                    val notRead = "No logs in R0 that KFVPDKSD/E reads. Not read: zeitronix.csv (Zeitronix). " +
+                        "KFVPDKSD/E reads ME7Logger CSV, MxT Logger CSV."
+                    awaitScreen("the reason for the Zeitronix log") { toolLogsLabel() == notRead }
+                    assertEquals(notRead, toolLogsLabel(), "why the Zeitronix log is not read")
                     onNodeWithText(NO_SUGGESTION).assertExists()
                     onNodeWithText("Write KFVPDKSD").assertIsNotEnabled()
 
@@ -367,8 +377,7 @@ class ThrottleW10ReplayTest {
                     // An ME7Logger log without the wdkba column: the screen names the file and the column.
                     importOnTool(chooser, listOf(noWdkba))
                     keepOnly(noWdkba.name)
-                    assertRefusedLogs("${noWdkba.name} lacks wdkba.")
-                    assertTrue(textsContaining("No usable log data in 1 log from R0").isNotEmpty(), "the reason names what was read")
+                    assertRefusedLogs(ThrottleW10.noColumnsReason("1 log from R0", noWdkba.name, "wdkba"))
                 }
                 assertContentEquals(stock, s.bytes(), "nothing was written")
             }
@@ -377,7 +386,7 @@ class ThrottleW10ReplayTest {
 
     /** What the screen must show once the tool read logs that give nothing: the reason, no suggestion, no write. */
     private fun SkikoComposeUiTest.assertRefusedLogs(reason: String) {
-        val shown = waitFor(30_000) { textsContaining(reason).isNotEmpty() }
+        val shown = waitFor(30_000) { textExists(reason) }
         assertTrue(
             shown,
             "the screen must say why the logs cannot be used: \"$reason\". Instead: " +
