@@ -143,6 +143,20 @@ fun main() {
     }
     CurrentProject.closeCar()
 
+    // A store of its own (never the user's); "Customer B" holds the car without files for the placeholder.
+    initProjectStore()
+
+    // "Configuration Required" placeholder: a car whose files are not there.
+    XdfFilePreferences.setFile(File("example/not-loaded.xdf"))
+    BinFilePreferences.setFile(File("example/not-loaded.bin"))
+    openAdoptedCar("Customer B", "Test car (no files)")
+    captureScreen("configuration_required.png") {
+        val navState = NavigationState()
+        navState.navigateToCalibration(CalibrationTab.FUELING)
+        MxTApp(navState)
+    }
+    CurrentProject.closeCar()
+
     // Load example files
     XdfFilePreferences.setFile(File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf"))
     BinFilePreferences.setFile(File("example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin"))
