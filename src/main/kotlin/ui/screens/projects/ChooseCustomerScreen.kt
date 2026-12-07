@@ -20,7 +20,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -172,12 +171,13 @@ private fun AddCustomerDialog(onDismiss: () -> Unit, onAdd: (name: String, email
             }
         },
         confirmButton = {
-            TextButton(
+            TqPrimaryButton(
+                "Add",
                 onClick = { onAdd(name, email.ifBlank { null }) },
                 enabled = name.isNotBlank(),
                 modifier = Modifier.testTag("add-customer-confirm"),
-            ) { Text("Add") }
+            )
         },
-        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.testTag("add-customer-cancel")) { Text("Cancel") } },
+        dismissButton = { TqOutlineButton("Cancel", onClick = onDismiss, modifier = Modifier.testTag("add-customer-cancel")) },
     )
 }

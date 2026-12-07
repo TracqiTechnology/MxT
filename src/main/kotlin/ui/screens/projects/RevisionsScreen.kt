@@ -17,7 +17,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -187,7 +186,8 @@ private fun ImportBinDialog(file: File, onDismiss: () -> Unit, onImport: (name: 
             }
         },
         confirmButton = {
-            TextButton(
+            TqPrimaryButton(
+                "Import",
                 modifier = Modifier.testTag("import-confirm"),
                 onClick = {
                     val date = if (flashed.isBlank()) null else parseFlashedDate(flashed)
@@ -195,8 +195,8 @@ private fun ImportBinDialog(file: File, onDismiss: () -> Unit, onImport: (name: 
                         error = "“${flashed.trim()}” is not a date. Use yyyy-mm-dd."
                     } else onImport(name, date, onTheCar)
                 },
-            ) { Text("Import") }
+            )
         },
-        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.testTag("import-cancel")) { Text("Cancel") } },
+        dismissButton = { TqOutlineButton("Cancel", onClick = onDismiss, modifier = Modifier.testTag("import-cancel")) },
     )
 }
