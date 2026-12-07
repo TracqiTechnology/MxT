@@ -144,14 +144,22 @@ class LogHeadersCarReopenReplayTest : ProjectReplayTest() {
                 profileName = null, partNumber = null,
                 setup = data.project.PrefsBridge.captureSetup("404E car"),
             )
+            // The user also has an ME7 car: opening it and switching to the 404E applies the ME7 names first
+            val me7Car = store.createCar(
+                customerId = customer.id, name = "ME7 car", family = EcuPlatform.ME7,
+                stockBin = File(PROJECT_ROOT, "example/me7/bin/8D0907551M-0002.bin"),
+                definitions = CarDefinitions(xdf = File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20190711.xdf").absolutePath),
+                profileName = null, partNumber = null,
+                setup = data.project.PrefsBridge.captureSetup("ME7 car"),
+            )
             CurrentProject.openCustomer(customer.id)
+            CurrentProject.openCar(me7Car.id)
+            CurrentProject.captureNow()
+            CurrentProject.closeCar()
             CurrentProject.openCar(car.id)
             CurrentProject.captureNow()   // what a settings change or a car switch runs
             CurrentProject.closeCar()
             CurrentProject.openCar(car.id)
-
-            assertEquals("nmot_w", Med17LogFileContract.Header.RPM_COLUMN_HEADER.header)
-            assertEquals("nmot", Me7LogFileContract.Header.RPM_COLUMN_HEADER.header)
 
             val chooser = FuelTrimLogChooser()
             runComposeUiTest(testTimeout = 5.minutes) {
@@ -162,6 +170,8 @@ class LogHeadersCarReopenReplayTest : ProjectReplayTest() {
                     assertTrue(!hasTextOnScreen("headers were not found"), "$path: a missing-header error is shown")
                 }
             }
+            assertEquals("nmot_w", Med17LogFileContract.Header.RPM_COLUMN_HEADER.header)
+            assertEquals("nmot", Me7LogFileContract.Header.RPM_COLUMN_HEADER.header)
         } finally {
             me7Before.forEach { (h, v) -> h.header = v }
             med17Before.forEach { (h, v) -> h.header = v }
