@@ -182,27 +182,44 @@ object CurrentProject {
         _store.value.updateCar(car.id) { it.copy(profileName = name) }
     }
 
-    /** Persists the open car's record from the preferences now (window close, car switch). */
-    fun captureNow(): Unit = synchronized(lock) {
-        if (!capturing) return
-        val car = _car.value ?: return
-        val store = _store.value
+    /**
+     * Persists the open car's record from the preferences now (window close, car switch, a setting
+     * changed). Reads the preferences and builds the record with no lock held, takes this lock only to
+     * check that the car is still open and that no car was being applied meanwhile, and calls the store
+     * with the lock released: publishing the new record resumes UI collectors, which can wait on the UI
+     * dispatcher, while a thread inside that dispatcher asks for this lock (applyProfile -> captureNow).
+     */
+    fun captureNow() {
+        val epoch = prefsEpoch
+        if (epoch % 2L == 1L) return          // a car is being applied to the preferences
+        val car: Car
+        val store: ProjectStore
+        synchronized(lock) {
+            if (!capturing) return
+            car = _car.value ?: return
+            store = _store.value
+        }
         if (store.cars.value.none { it.id == car.id }) return
         val files = PrefsBridge.captureFiles()
+        val setup = PrefsBridge.captureSetup(car.name)
+        synchronized(lock) {
+            if (!capturing || prefsEpoch != epoch || _car.value?.id != car.id || _store.value !== store) return
+        }
         store.updateCar(car.id) { current ->
-            current.copy(
-                workingBin = files.workingBin,
-                definitions = files.definitions,
-                setup = PrefsBridge.captureSetup(current.name),
-            )
+            current.copy(workingBin = files.workingBin, definitions = files.definitions, setup = setup)
         }
     }
 
+    /** Odd while [applyToPrefs] is running: a capture that read the preferences meanwhile is discarded. */
+    @Volatile private var prefsEpoch = 0L
+
     private fun applyToPrefs(car: Car) {
         capturing = false
+        prefsEpoch++
         try {
             PrefsBridge.apply(car)
         } finally {
+            prefsEpoch++
             capturing = true
         }
     }

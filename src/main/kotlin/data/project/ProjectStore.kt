@@ -48,11 +48,22 @@ class ProjectStore(val root: File) {
 
     private val lock = Any()
 
+    /**
+     * Runs [block] under the store's lock, then shows the cars it changed to the flow's collectors
+     * with no lock held: setting a StateFlow resumes its collectors on their own dispatchers, and
+     * the UI's dispatcher can be held by a thread that is waiting for this lock.
+     */
+    private inline fun <R> locked(block: () -> R): R {
+        val result = synchronized(lock, block)
+        published.publish()
+        return result
+    }
+
     private val _customers = MutableStateFlow<List<Customer>>(emptyList())
     val customers: StateFlow<List<Customer>> = _customers.asStateFlow()
 
-    private val _cars = MutableStateFlow<List<Car>>(emptyList())
-    val cars: StateFlow<List<Car>> = _cars.asStateFlow()
+    private val published = PublishedState<List<Car>>(emptyList())
+    val cars: StateFlow<List<Car>> = published.state
 
     private val _unreadableCars = MutableStateFlow<List<UnreadableCar>>(emptyList())
     /** Car folders whose `car.json` could not be read, with the reason. */
@@ -69,17 +80,17 @@ class ProjectStore(val root: File) {
     private var index = Index()
 
     var lastCustomerId: String?
-        get() = synchronized(lock) { index.lastCustomerId }
-        set(value) = synchronized(lock) { index = index.copy(lastCustomerId = value); writeIndex() }
+        get() = locked { index.lastCustomerId }
+        set(value) = locked { index = index.copy(lastCustomerId = value); writeIndex() }
 
     var lastCarId: String?
-        get() = synchronized(lock) { index.lastCarId }
-        set(value) = synchronized(lock) { index = index.copy(lastCarId = value); writeIndex() }
+        get() = locked { index.lastCarId }
+        set(value) = locked { index = index.copy(lastCarId = value); writeIndex() }
 
     /** True once the first-start migration of today's preferences has finished (or found nothing to migrate). */
-    val migratedFromPreferences: Boolean get() = synchronized(lock) { index.migratedFromPreferences == 1 }
+    val migratedFromPreferences: Boolean get() = locked { index.migratedFromPreferences == 1 }
 
-    fun markMigratedFromPreferences() = synchronized(lock) {
+    fun markMigratedFromPreferences() = locked {
         index = index.copy(migratedFromPreferences = 1)
         writeIndex()
     }
@@ -87,7 +98,7 @@ class ProjectStore(val root: File) {
     init { reload() }
 
     /** Re-reads everything from disk. */
-    fun reload() = synchronized(lock) {
+    fun reload() = locked {
         index = runCatching { json.decodeFromString(Index.serializer(), indexFile.readText()) }.getOrDefault(Index())
         _customers.value = customersDir.listFiles { f -> f.isFile && f.name.endsWith(".json") }.orEmpty()
             .mapNotNull { runCatching { json.decodeFromString(Customer.serializer(), it.readText()) }.getOrNull() }
@@ -103,11 +114,11 @@ class ProjectStore(val root: File) {
                 unreadable += UnreadableCar(dir.name, e.message?.lineSequence()?.firstOrNull() ?: e.javaClass.simpleName)
             }
         }
-        _cars.value = readable.sortedBy { it.createdAt }
+        published.value = readable.sortedBy { it.createdAt }
         _unreadableCars.value = unreadable
     }
 
-    fun addCustomer(name: String, email: String? = null): Customer = synchronized(lock) {
+    fun addCustomer(name: String, email: String? = null): Customer = locked {
         require(name.isNotBlank()) { "A customer needs a name" }
         val customer = Customer(
             id = UUID.randomUUID().toString(),
@@ -136,7 +147,7 @@ class ProjectStore(val root: File) {
         workingBin: File = stockBin,
         r0Name: String = "Stock",
         setup: CarSetup = CarSetup(),
-    ): Car = synchronized(lock) {
+    ): Car = locked {
         val id = newCarId(customerId, name)
         val now = Instant.now().toString()
         try {
@@ -168,7 +179,7 @@ class ProjectStore(val root: File) {
         profileName: String?,
         partNumber: String?,
         setup: CarSetup = CarSetup(),
-    ): Car = synchronized(lock) {
+    ): Car = locked {
         val id = newCarId(customerId, name)
         try {
             persistNewCar(
@@ -195,7 +206,7 @@ class ProjectStore(val root: File) {
     fun importRevision(
         carId: String, bin: File, name: String, flashedOn: LocalDate?, onTheCar: Boolean, parent: Int? = null,
     ): Revision =
-        synchronized(lock) {
+        locked {
             val car = requireCar(carId)
             val number = (car.revisions.maxOfOrNull { it.number } ?: -1) + 1
             require(parent == null || car.revisions.any { it.number == parent }) { "No revision R$parent to import from" }
@@ -247,7 +258,7 @@ class ProjectStore(val root: File) {
     }
 
     /** Marks [number] as the revision on the car (null clears it); every other revision's flag is cleared. */
-    fun setOnTheCar(carId: String, number: Int?) = synchronized(lock) {
+    fun setOnTheCar(carId: String, number: Int?) = locked {
         val car = requireCar(carId)
         if (number != null) require(car.revisions.any { it.number == number }) { "No revision R$number" }
         persistCar(car.copy(revisions = car.revisions.map { it.copy(onTheCar = it.number == number) }))
@@ -257,7 +268,7 @@ class ProjectStore(val root: File) {
     /** Records the car's VIN, [Car.normalizeVin]ed (blank clears it). */
     fun setVin(carId: String, raw: String?): Car = updateCar(carId) { it.copy(vin = Car.normalizeVin(raw)) }
 
-    fun updateCar(carId: String, transform: (Car) -> Car): Car = synchronized(lock) {
+    fun updateCar(carId: String, transform: (Car) -> Car): Car = locked {
         val car = requireCar(carId)
         val updated = transform(car).copy(id = car.id)
         if (updated == car) car else persistCar(updated)
@@ -272,14 +283,14 @@ class ProjectStore(val root: File) {
         File(File(File(carDir(carId), "revisions"), "R$number"), "logs")
 
     /** Removes a car and its folder (migration rollback). */
-    internal fun deleteCar(carId: String) = synchronized(lock) {
+    internal fun deleteCar(carId: String) = locked {
         discardCarDir(carId)
-        _cars.value = _cars.value.filter { it.id != carId }
+        published.value = published.value.filter { it.id != carId }
         if (index.lastCarId == carId) { index = index.copy(lastCarId = null); writeIndex() }
     }
 
     /** Removes a customer record (migration rollback). */
-    internal fun deleteCustomer(customerId: String) = synchronized(lock) {
+    internal fun deleteCustomer(customerId: String) = locked {
         File(customersDir, "$customerId.json").delete()
         _customers.value = _customers.value.filter { it.id != customerId }
         if (index.lastCustomerId == customerId) { index = index.copy(lastCustomerId = null); writeIndex() }
@@ -292,7 +303,7 @@ class ProjectStore(val root: File) {
     private val carsDir get() = File(root, "cars")
 
     private fun requireCar(carId: String): Car =
-        _cars.value.firstOrNull { it.id == carId } ?: throw NoSuchElementException("No car $carId")
+        published.value.firstOrNull { it.id == carId } ?: throw NoSuchElementException("No car $carId")
 
     private fun newCarId(customerId: String, name: String): String {
         require(name.isNotBlank()) { "A car needs a name" }
@@ -300,7 +311,7 @@ class ProjectStore(val root: File) {
         return UUID.randomUUID().toString()
     }
 
-    private fun updateRevision(carId: String, number: Int, change: (Revision) -> Revision) = synchronized(lock) {
+    private fun updateRevision(carId: String, number: Int, change: (Revision) -> Revision) = locked {
         val car = requireCar(carId)
         require(car.revisions.any { it.number == number }) { "No revision R$number" }
         persistCar(car.copy(revisions = car.revisions.map { if (it.number == number) change(it) else it }))
@@ -309,13 +320,13 @@ class ProjectStore(val root: File) {
 
     private fun persistNewCar(car: Car): Car {
         writeAtomic(File(carDir(car.id), CAR_FILE), json.encodeToString(Car.serializer(), car))
-        _cars.value = _cars.value + car
+        published.value = published.value + car
         return car
     }
 
     private fun persistCar(car: Car): Car {
         writeAtomic(File(carDir(car.id), CAR_FILE), json.encodeToString(Car.serializer(), car))
-        _cars.value = _cars.value.map { if (it.id == car.id) car else it }
+        published.value = published.value.map { if (it.id == car.id) car else it }
         return car
     }
 
@@ -402,6 +413,27 @@ class ProjectStore(val root: File) {
                 }
             }
             return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+    }
+}
+
+/** A [StateFlow] whose value is changed under a lock and handed to the collectors afterwards, outside it. */
+private class PublishedState<T>(initial: T) {
+    private val flow = MutableStateFlow(initial)
+    @Volatile private var latest: T = initial
+    val state: StateFlow<T> = flow.asStateFlow()
+
+    /** The newest value; written under the owner's lock, shown to collectors by [publish]. */
+    var value: T
+        get() = latest
+        set(v) { latest = v }
+
+    /** Call with no lock held. Another thread's newer value is published too, in order. */
+    fun publish() {
+        while (true) {
+            val v = latest
+            flow.value = v
+            if (latest === v) return
         }
     }
 }
