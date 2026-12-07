@@ -141,7 +141,7 @@ class ThrottleW10ReplayTest {
                 val note = textsContaining("no WOT samples")
 
                 // ── 4. Write: KFVPDKSE reads the same ratio axis, so both maps go in one write ──
-                onNodeWithText("Write KFVPDKSD").performClick()
+                onNodeWithText("Write KFVPDKSD to R1").performClick()
                 waitForIdle()
                 onNodeWithText(SD_QUESTION).assertExists()
                 val warning = if (exists("shared-axis-warning")) tagText("shared-axis-warning") else null
@@ -206,7 +206,7 @@ class ThrottleW10ReplayTest {
     ): ByteArray {
         val shown = grid("wdkugdn-output", 1, 12)[0]
         assertEquals(case.shown, ThrottleW10.WDK_COLUMNS.map { shown[it] }, "${case.litres} L: WDKUGDN output on screen")
-        clickWriteAndConfirm("Write WDKUGDN", WDK_QUESTION)
+        clickWriteAndConfirm("Write WDKUGDN to R1", WDK_QUESTION)
         assertEquals("Written successfully", tagText("wdkugdn-write-status"), "${case.litres} L: write status")
         val after = s.bytes()
         val stored = words(after, ThrottleW10.WDKUGDN_Z, 12)
@@ -324,7 +324,7 @@ class ThrottleW10ReplayTest {
                         app(FakeFileChooser()) {
                             openRail("Calibration")
                             openTab("WDKUGDN")
-                            onNodeWithText("Write WDKUGDN").assertIsEnabled()
+                            onNodeWithText("Write WDKUGDN to R1").assertIsEnabled()
                         }
                         assertStoredWdkugdn("after reopening", fresh, ThrottleW10.WDK_25_KP, scale)
                     }
@@ -395,7 +395,7 @@ class ThrottleW10ReplayTest {
         )
         onNodeWithText("Loading logs...").assertDoesNotExist()
         onNodeWithText(NO_SUGGESTION).assertExists()
-        onNodeWithText("Write KFVPDKSD").assertIsNotEnabled()
+        onNodeWithText("Write KFVPDKSD to R1").assertIsNotEnabled()
     }
 
     @Test
@@ -460,7 +460,7 @@ class ThrottleW10ReplayTest {
             onNodeWithText("KFWDKMSN map:").assertExists()
             onNodeWithText("Not configured").assertExists()
             onNodeWithText("No data available. Ensure WDKUGDN and KFWDKMSN map definitions are configured.").assertExists()
-            onNodeWithText("Write WDKUGDN").assertIsNotEnabled()
+            onNodeWithText("Write WDKUGDN to R1").assertIsNotEnabled()
         }
         assertContentEquals(stock, s.bytes(), "nothing was written")
     }
@@ -483,7 +483,7 @@ class ThrottleW10ReplayTest {
                     exists("kfvpdksd-suggested-cell-0-0")
             )
             onNodeWithText(NO_SUGGESTION).assertExists()
-            onNodeWithText("Write KFVPDKSD").assertIsNotEnabled()
+            onNodeWithText("Write KFVPDKSD to R1").assertIsNotEnabled()
         }
         assertContentEquals(stock, s.bytes(), "nothing was written")
     }
@@ -509,7 +509,7 @@ class ThrottleW10ReplayTest {
 
     /** The files through the preferences, then the profile the user applies on the Configuration screen. */
     private fun open(xdf: File, bin: File, profile: String, ready: (ReplaySession) -> Boolean = { true }): ReplaySession {
-        val s = ReplayHarness.open(xdf, bin)
+        val s = DraftSessions.open(xdf, bin)
         assertTrue(s.xdfLoaded, "the app never finished loading ${xdf.name}")
         val deadline = System.currentTimeMillis() + ReplayHarness.DEFAULT_TIMEOUT_MS
         while (!ready(s)) {

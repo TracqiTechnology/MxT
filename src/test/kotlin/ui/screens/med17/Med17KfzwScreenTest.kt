@@ -59,7 +59,7 @@ class Med17KfzwScreenTest : Med17ScreenTestBase() {
     @Test
     fun kfzwWriteButtonEnabled() = runComposeUiTest {
         setContent { ui.screens.kfzw.KfzwScreen() }
-        onNodeWithText("Write KFZW").assertIsEnabled()
+        onNodeWithText("Write KFZW to R1").assertIsEnabled()
     }
 
     @Test
@@ -69,7 +69,7 @@ class Med17KfzwScreenTest : Med17ScreenTestBase() {
         KfzwPreferences.getSelectedMap()!!
 
         // Click Write
-        onNodeWithText("Write KFZW").performClick()
+        onNodeWithText("Write KFZW to R1").performClick()
         onNodeWithText("Are you sure you want to write KFZW to the binary?").assertExists()
         onNodeWithText("Yes").performClick()
         waitForIdle()
@@ -95,7 +95,7 @@ class Med17KfzwScreenTest : Med17ScreenTestBase() {
             notConfiguredNodes.isNotEmpty(),
             "Should show 'Not configured' when KFZW is not set"
         )
-        onNodeWithText("Write KFZW").assertIsNotEnabled()
+        onNodeWithText("Write KFZW to R1").assertIsNotEnabled()
     }
 
     @Test

@@ -5,6 +5,7 @@ import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
 import data.parser.bin.BinParser
 import data.preferences.SharedAxisPreferences
+import data.project.draft.Drafts
 import domain.math.map.Map3d
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,6 +63,33 @@ object BinWriter {
     }
 
     /**
+     * How many z cells of [tableDefinition] a write of [map] would change in [file]: the proposed
+     * map is encoded exactly as a write encodes it, and its cells are compared with the bytes the
+     * file holds now. Nothing is written. Throws the same refusal a write would.
+     */
+    fun changedCellCount(file: File, tableDefinition: TableDefinition, map: Map3d): Int {
+        val original = file.readBytes()
+        val z = tableDefinition.zAxis
+        val region = prepareWriteRegions(tableDefinition, map, original).firstOrNull { it.axis == z }
+            ?: return 0
+        val cell = maxOf(1, z.sizeBits / 8)
+        val start = z.address
+        require(start >= 0 && start.toLong() + region.bytes.size <= original.size) {
+            "Refusing to write '${tableDefinition.tableName}': region is outside the ${original.size}-byte BIN"
+        }
+        var changed = 0
+        var offset = 0
+        while (offset < region.bytes.size) {
+            val end = minOf(offset + cell, region.bytes.size)
+            for (i in offset until end) {
+                if (region.bytes[i] != original[start + i]) { changed++; break }
+            }
+            offset = end
+        }
+        return changed
+    }
+
+    /**
      * Atomically writes a related set of calibration tables.
      *
      * Every map is dimension-checked, encoded, collision-checked and decoded from
@@ -70,6 +98,10 @@ object BinWriter {
      */
     fun writeBatch(file: File, writes: List<Pair<TableDefinition, Map3d>>) {
         require(writes.isNotEmpty()) { "At least one table is required for a BIN write" }
+        // R0 and finished revisions never change: refuse before anything is read or staged.
+        Drafts.lockedReason(file)?.let { reason ->
+            throw IllegalArgumentException("Refusing to write '${writes.first().first.tableName}': $reason")
+        }
         require(file.exists() && file.isFile) { "BIN file does not exist: ${file.path}" }
 
         // Bug #13: capture the pre-write stamp so a successful commit can advance

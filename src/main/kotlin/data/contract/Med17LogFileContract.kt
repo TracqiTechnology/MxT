@@ -146,6 +146,9 @@ object Med17LogFileContract {
         // Derived channels (see labels above) — produced by merging, never parsed
         SOURCE_FILE_INDEX_HEADER(SOURCE_FILE_INDEX_LABEL, "Source File Index"),
         LTFT_FROM_LONGFT_HEADER(LTFT_FROM_LONGFT_LABEL, "LTFT From longft1_w"),
-        RKA_LOGGED_HEADER(RKA_LOGGED_LABEL, "rka_w Logged In Source File")
+        RKA_LOGGED_HEADER(RKA_LOGGED_LABEL, "rka_w Logged In Source File");
+
+        /** The column name the contract ships with; [header] is the user's current mapping. */
+        val defaultHeader: String = header
     }
 }

@@ -227,6 +227,10 @@ class Me7SessionW5ReplayTest {
                     "$pair: $name is in no definition, so its bytes must not change"
                 )
             }
+            // The same car after a restart: the draft is open again and shows what was written
+            DraftSessions.reopenSameCar(s)
+            assertContentEquals(written, s.bytes(), "$pair: reopening the car must not change its draft")
+            app { reopenStep(pair, sixteenBit, written) }
             Me7SessionW5.reopened(pair, s.binFile) { fresh ->
                 app { reopenStep(pair, sixteenBit, written) }
                 if (sixteenBit && Me7SessionW5.hasHexView(pair)) assertHexView("$pair after reopening", fresh)

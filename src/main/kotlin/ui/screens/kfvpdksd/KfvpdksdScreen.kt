@@ -46,6 +46,13 @@ import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogs
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
+import ui.components.WriteTargetNote
+import ui.components.binWriteStatusToDraft
+import ui.components.isWritable
+import ui.components.rememberWriteTarget
+import ui.components.writeLabel
+import ui.components.writeQuestion
+import data.project.draft.WriteTarget
 
 private fun findMap(
     mapList: List<Pair<TableDefinition, Map3d>>,
@@ -168,6 +175,7 @@ fun KfvpdksdScreen() {
 
     // Write state
     val binFile by BinFilePreferences.file.collectAsState()
+    val writeTarget = rememberWriteTarget()
     val binLoaded = binFile.exists() && binFile.isFile
     val kfvpdksdConfigured = kfvpdksdPair != null
     val kfvpdksdMapName = kfvpdksdPair?.first?.tableName
@@ -215,7 +223,7 @@ fun KfvpdksdScreen() {
         }
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
-            title = { Text("Write KFVPDKSD") },
+            title = { Text(writeTarget.writeQuestion("KFVPDKSD")) },
             text = {
                 SharedAxisConfirmationText(
                     baseText = "Are you sure you want to write KFVPDKSD to the binary?",
@@ -229,8 +237,8 @@ fun KfvpdksdScreen() {
                     onClick = {
                         showWriteConfirmation = false
                         if (confirmBatch != null) {
-                            writeStatus = binWriteStatusOf {
-                                BinWriter.writeBatch(BinFilePreferences.getStoredFile(), confirmBatch())
+                            writeStatus = binWriteStatusToDraft { draftBin ->
+                                BinWriter.writeBatch(draftBin, confirmBatch())
                             }
                         }
                     }
@@ -316,6 +324,7 @@ fun KfvpdksdScreen() {
                 "rpm rows ${rows.joinToString { rpm[it].toInt().toString() }}: no WOT samples, left unchanged"
             },
             canWrite = binLoaded && kfvpdksdConfigured && outputMap != null && kfvpdksdResult != null,
+            writeTarget = writeTarget,
             writeStatus = writeStatus,
             onSelectMap = { showMapPicker = true },
             onWrite = { showWriteConfirmation = true }
@@ -475,6 +484,7 @@ private fun KfvpdksdActionBar(
     problem: String?,
     note: String?,
     canWrite: Boolean,
+    writeTarget: WriteTarget,
     writeStatus: BinWriteStatus,
     onSelectMap: () -> Unit,
     onWrite: () -> Unit
@@ -521,9 +531,9 @@ private fun KfvpdksdActionBar(
 
                 Button(
                     onClick = onWrite,
-                    enabled = canWrite
+                    enabled = canWrite && writeTarget.isWritable
                 ) {
-                    Text("Write KFVPDKSD")
+                    Text(writeTarget.writeLabel("KFVPDKSD"))
                 }
 
                 Spacer(Modifier.width(12.dp))
@@ -533,6 +543,7 @@ private fun KfvpdksdActionBar(
                     modifier = Modifier.testTag("kfvpdksd-write-status")
                 )
             }
+            WriteTargetNote(writeTarget)
 
             // Loading progress. The bar sits at the bottom of the screen, so its room is kept while nothing
             // loads: a bar that grows and shrinks moves "Change logs" and "Import" under the pointer.

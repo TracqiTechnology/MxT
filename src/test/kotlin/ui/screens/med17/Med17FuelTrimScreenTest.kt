@@ -56,7 +56,7 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
         onNodeWithText("Input: Current rk_w", substring = true).assertExists()
 
         // Write button present but disabled (no logs loaded yet)
-        onNodeWithText("Write rk_w").assertIsNotEnabled()
+        onNodeWithText("Write rk_w to R1 draft").assertIsNotEnabled()
     }
 
     @Test
@@ -78,7 +78,7 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
         }
 
         onNodeWithText("Not configured", substring = true).assertExists()
-        onNodeWithText("Write rk_w").assertIsNotEnabled()
+        onNodeWithText("Write rk_w to R1 draft").assertIsNotEnabled()
     }
 
     @Test

@@ -34,6 +34,13 @@ import ui.components.LabeledParameterRow
 import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
 import java.text.DecimalFormat
+import ui.components.WriteTargetNote
+import ui.components.binWriteStatusToDraft
+import ui.components.isWritable
+import ui.components.rememberWriteTarget
+import ui.components.writeLabel
+import ui.components.writeQuestion
+import data.project.draft.WriteTarget
 
 private val decimalFormat = DecimalFormat("#.####")
 
@@ -113,6 +120,7 @@ fun KrkteScreen() {
 
     // Write prerequisites
     val binFile by BinFilePreferences.file.collectAsState()
+    val writeTarget = rememberWriteTarget()
     val binLoaded = binFile.exists() && binFile.isFile
 
     val krktePreference = if (EcuPlatformPreference.platform == EcuPlatform.MED17)
@@ -223,6 +231,7 @@ fun KrkteScreen() {
             krkteMapConfigured = krkteMapConfigured,
             krkteMapName = krkteMapName,
             canWrite = canWrite,
+            writeTarget = writeTarget,
             binValue = binValue,
             writeStatus = writeStatus,
             onWriteClick = { showWriteConfirmation = true },
@@ -233,7 +242,7 @@ fun KrkteScreen() {
     if (showWriteConfirmation) {
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
-            title = { Text("Write $label") },
+            title = { Text(writeTarget.writeQuestion(label)) },
             text = { Text("Are you sure you want to write $label to the binary?") },
             confirmButton = {
                 TextButton(
@@ -241,11 +250,11 @@ fun KrkteScreen() {
                         showWriteConfirmation = false
                         val krkteTable = krktePreference.getSelectedMap()
                         if (krkteTable != null) {
-                            writeStatus = binWriteStatusOf {
+                            writeStatus = binWriteStatusToDraft { draftBin ->
                                 val tableDefinition = krkteTable.first
                                 val map = Map3d()
                                 map.zAxis = arrayOf(arrayOf(adjustedKrkte))
-                                BinWriter.write(BinFilePreferences.file.value, tableDefinition, map)
+                                BinWriter.write(draftBin, tableDefinition, map)
                             }
                         }
                     }
@@ -683,6 +692,7 @@ private fun WriteToBinarySection(
     krkteMapConfigured: Boolean,
     krkteMapName: String?,
     canWrite: Boolean,
+    writeTarget: WriteTarget,
     binValue: Double?,
     writeStatus: BinWriteStatus,
     onWriteClick: () -> Unit,
@@ -725,9 +735,9 @@ private fun WriteToBinarySection(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = onWriteClick,
-                    enabled = canWrite
+                    enabled = canWrite && writeTarget.isWritable
                 ) {
-                    Text("Write $label")
+                    Text(writeTarget.writeLabel(label))
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))
@@ -737,6 +747,8 @@ private fun WriteToBinarySection(
                     modifier = Modifier.testTag("krkte-write-status")
                 )
             }
+
+            WriteTargetNote(writeTarget)
 
             if (!canWrite) {
                 val message = when {

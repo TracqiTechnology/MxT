@@ -73,7 +73,7 @@ class OptimizerW9ReplayTest {
         var session: ReplaySession? = null
         try {
             OptimizerW9Interactions.withDefaultParameters {
-                val open = ReplayHarness.open(file(pair.xdf), file(pair.bin)).also { session = it }
+                val open = DraftSessions.open(file(pair.xdf), file(pair.bin)).also { session = it }
                 applyProfile(pair)
                 val log = file(pair.logs.single { it.endsWith(OptimizerW9.PVDG1_LOG) })
                 val directory = logDirectoryWithoutPvdg1(log).also { logs = it }
@@ -124,7 +124,7 @@ class OptimizerW9ReplayTest {
         try {
             OptimizerW9Interactions.withDefaultParameters {
                 val xdf = file(pair.xdf)
-                var open = ReplayHarness.open(xdf, file(pair.bin)).also { session = it }
+                var open = DraftSessions.open(xdf, file(pair.bin)).also { session = it }
                 assertTrue(open.xdfLoaded, "the app must load ${xdf.name}")
                 applyProfile(pair)
                 assertEquals(pair.z, KfldimxPreferences.getSelectedMap()?.first?.zAxis?.address, "the profile's KFLDIMX")
@@ -212,7 +212,7 @@ class OptimizerW9ReplayTest {
                     for ((label, image, raw) in writes) {
                         val copy = File(snapshots, "$label-${File(pair.bin).name}").apply { writeBytes(image) }
                         open.close()
-                        open = ReplayHarness.open(xdf, copy).also { session = it }
+                        open = DraftSessions.open(xdf, copy).also { session = it }
                         applyProfile(pair)
                         generation.value++
                         waitForIdle()

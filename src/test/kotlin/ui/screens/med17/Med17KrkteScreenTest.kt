@@ -54,7 +54,7 @@ class Med17KrkteScreenTest : Med17ScreenTestBase() {
             ui.screens.krkte.KrkteScreen()
         }
 
-        onNodeWithText("Write KRKATE").assertIsEnabled()
+        onNodeWithText("Write KRKATE to R1").assertIsEnabled()
     }
 
     @Test
@@ -66,7 +66,7 @@ class Med17KrkteScreenTest : Med17ScreenTestBase() {
         val krktePair = KrktePfiPreferences.getSelectedMap()!!
 
         // Click Write KRKATE button
-        onNodeWithText("Write KRKATE").performScrollTo().performClick()
+        onNodeWithText("Write KRKATE to R1").performScrollTo().performClick()
         onNodeWithText("Are you sure you want to write KRKATE to the binary?").assertExists()
         onNodeWithText("Yes").performClick()
         waitForIdle()
@@ -90,7 +90,7 @@ class Med17KrkteScreenTest : Med17ScreenTestBase() {
         onNodeWithText("Not configured").assertExists()
 
         // Write button should be disabled
-        onNodeWithText("Write KRKATE").assertIsNotEnabled()
+        onNodeWithText("Write KRKATE to R1").assertIsNotEnabled()
     }
 
     @Test

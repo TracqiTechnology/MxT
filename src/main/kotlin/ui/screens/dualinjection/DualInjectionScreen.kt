@@ -47,6 +47,13 @@ import java.io.File
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
+import ui.components.WriteTargetNote
+import ui.components.binWriteStatusToDraft
+import ui.components.isWritable
+import ui.components.rememberWriteTarget
+import ui.components.writeLabel
+import ui.components.writeQuestion
+import data.project.draft.WriteTarget
 import ui.theme.TqTheme
 
 private enum class PfiShareSource { MANUAL, DEFAULT_CURVE, LOGGED_CURVE, LOGGED_SURFACE }
@@ -106,6 +113,7 @@ private fun PortInjectorTab() {
 
     // Write-to-binary state
     val binFile by BinFilePreferences.file.collectAsState()
+    val writeTarget = rememberWriteTarget()
     val binLoaded = binFile.exists() && binFile.isFile
 
     var pfiMapVersion by remember { mutableStateOf(0) }
@@ -301,8 +309,8 @@ private fun PortInjectorTab() {
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = { showWriteConfirmation = true }, enabled = canWrite) {
-                        Text("Write KRKTE_PFI")
+                    Button(onClick = { showWriteConfirmation = true }, enabled = canWrite && writeTarget.isWritable) {
+                        Text(writeTarget.writeLabel("KRKTE_PFI"))
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     WriteStatusLine(
@@ -310,6 +318,7 @@ private fun PortInjectorTab() {
                         modifier = Modifier.testTag("dual-injection-write-status")
                     )
                 }
+                WriteTargetNote(writeTarget)
 
                 if (!canWrite) {
                     val message = when {
@@ -330,17 +339,17 @@ private fun PortInjectorTab() {
         val newValue = currentKrktePfi * scalingResult!!.scaleFactor
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
-            title = { Text("Write KRKTE_PFI") },
+            title = { Text(writeTarget.writeQuestion("KRKTE_PFI")) },
             text = { Text("Write %.6f to KRKTE_PFI? (was %.6f)".format(newValue, currentKrktePfi)) },
             confirmButton = {
                 TextButton(onClick = {
                     showWriteConfirmation = false
                     val pfiTable = KrktePfiPreferences.getSelectedMap()
                     if (pfiTable != null) {
-                        writeStatus = binWriteStatusOf {
+                        writeStatus = binWriteStatusToDraft { draftBin ->
                             val map = Map3d()
                             map.zAxis = arrayOf(arrayOf(newValue))
-                            BinWriter.write(BinFilePreferences.file.value, pfiTable.first, map)
+                            BinWriter.write(draftBin, pfiTable.first, map)
                         }
                     }
                 }) { Text("Yes") }
@@ -388,6 +397,7 @@ private fun DirectInjectorTab() {
 
     // Write-to-binary state
     val binFile by BinFilePreferences.file.collectAsState()
+    val writeTarget = rememberWriteTarget()
     val binLoaded = binFile.exists() && binFile.isFile
 
     var gdiMapVersion by remember { mutableStateOf(0) }
@@ -589,8 +599,8 @@ private fun DirectInjectorTab() {
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = { showWriteConfirmation = true }, enabled = canWrite) {
-                        Text("Write KRKTE_GDI")
+                    Button(onClick = { showWriteConfirmation = true }, enabled = canWrite && writeTarget.isWritable) {
+                        Text(writeTarget.writeLabel("KRKTE_GDI"))
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     WriteStatusLine(
@@ -598,6 +608,7 @@ private fun DirectInjectorTab() {
                         modifier = Modifier.testTag("dual-injection-write-status")
                     )
                 }
+                WriteTargetNote(writeTarget)
 
                 if (!canWrite) {
                     val message = when {
@@ -618,17 +629,17 @@ private fun DirectInjectorTab() {
         val newValue = currentKrkteGdi * scalingResult!!.scaleFactor
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
-            title = { Text("Write KRKTE_GDI") },
+            title = { Text(writeTarget.writeQuestion("KRKTE_GDI")) },
             text = { Text("Write %.6f to KRKTE_GDI? (was %.6f)".format(newValue, currentKrkteGdi)) },
             confirmButton = {
                 TextButton(onClick = {
                     showWriteConfirmation = false
                     val gdiTable = KrkteGdiPreferences.getSelectedMap()
                     if (gdiTable != null) {
-                        writeStatus = binWriteStatusOf {
+                        writeStatus = binWriteStatusToDraft { draftBin ->
                             val map = Map3d()
                             map.zAxis = arrayOf(arrayOf(newValue))
-                            BinWriter.write(BinFilePreferences.file.value, gdiTable.first, map)
+                            BinWriter.write(draftBin, gdiTable.first, map)
                         }
                     }
                 }) { Text("Yes") }

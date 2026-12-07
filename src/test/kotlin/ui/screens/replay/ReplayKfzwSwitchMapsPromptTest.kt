@@ -71,7 +71,7 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
     private fun ComposeUiTest.requestSwitchWrite(targetMaxLoad: String) {
         onNode(hasSetTextAction() and hasText("%")).performTextReplacement(targetMaxLoad)
         waitForIdle()
-        onNode(hasText("Write All Switch Maps") and hasClickAction()).performClick()
+        onNode(hasText("Write All Switch Maps to R1") and hasClickAction()).performClick()
         waitForIdle()
     }
 

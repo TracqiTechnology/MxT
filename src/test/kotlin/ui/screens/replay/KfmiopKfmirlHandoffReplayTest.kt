@@ -31,6 +31,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Tag
 import replay.ReplayFixtures
+import replay.DraftSessions
 import replay.ReplayHarness
 import replay.ReplaySession
 import replay.ReplayTestBase
@@ -139,7 +140,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
         // scripts/verify-test-catches-bug can run it red.
         emptySharedAxisWorkspace()
         EcuPlatformPreference.platform = platform
-        session = ReplayHarness.open(xdfFixture, binFixture)
+        session = DraftSessions.open(xdfFixture, binFixture)
         assertTrue(session.xdfLoaded, "the app never parsed ${xdfFixture.name}")
 
         val stream = ProfileManager::class.java.getResourceAsStream(profileResource)

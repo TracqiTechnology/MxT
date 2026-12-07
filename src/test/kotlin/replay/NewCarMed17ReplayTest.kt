@@ -39,7 +39,7 @@ class NewCarMed17ReplayTest : ProjectReplayTest() {
     private val cell = "kfmiop-output-y_cell_0_12"
 
     @Test
-    fun `MED17 404E - no profile is preselected, the user picks, Setup and a KFLMIOP write work`() {
+    fun `MED17 404E - no profile is preselected, the user picks, Setup and a KFLMIOP write into the draft work`() {
         val source = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
         val xdfSource = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
         val folder = tempDir("mxt-user-folder")
@@ -50,6 +50,7 @@ class NewCarMed17ReplayTest : ProjectReplayTest() {
         val store = firstStart(root)
         val chooser = FakeFileChooser()
         lateinit var carId: String
+        lateinit var draftBin: File
 
         app(chooser) {
             addCustomer("Customer B")
@@ -73,6 +74,7 @@ class NewCarMed17ReplayTest : ProjectReplayTest() {
             waitForTag("revisions-title")
 
             val car = assertNotNull(CurrentProject.car.value)
+            draftBin = File(File(store.carDir(car.id), "draft"), "R1.bin")
             assertEquals(EcuPlatform.MED17, car.family)
             assertNull(car.partNumber, "no part number was found in the BIN")
             assertTrue(car.profileName!!.contains("MED17.1.62"), "the chosen profile is recorded: ${car.profileName}")
@@ -86,9 +88,13 @@ class NewCarMed17ReplayTest : ProjectReplayTest() {
             openSection("Calibration")
             openTab("KFLMIOP")
             waitUntil(timeoutMillis = WAIT_MS) { exists(cell) && runCatching { text(cell) == "5500.00" }.getOrDefault(false) }
+            click("draft-create")   // writes go only into a draft
+            waitForTag("draft-banner")
+            assertEquals(draftBin.absolutePath, CurrentProject.car.value!!.workingBin, "the draft is the car's working BIN")
+            waitUntil(timeoutMillis = WAIT_MS) { exists(cell) && runCatching { text(cell) == "5500.00" }.getOrDefault(false) }   // the maps reload from the draft
             editCell(cell, "5000")
             onNodeWithTag(cell).assertTextEquals("5000.00")
-            onNodeWithText("Write KFLMIOP").performClick()
+            onNodeWithText("Write KFLMIOP to R1").performClick()
             waitForIdle()
             onNodeWithText("Are you sure you want to write KFLMIOP to the binary?").assertExists()
             mainClock.autoAdvance = false   // keep the status text on screen long enough to read
@@ -99,7 +105,8 @@ class NewCarMed17ReplayTest : ProjectReplayTest() {
             waitForIdle()
             carId = car.id
 
-            assertContentEquals(editedBytes, readBinBytes(bin, offset, 2), "the working BIN has the edit")
+            assertContentEquals(editedBytes, readBinBytes(draftBin, offset, 2), "the draft's BIN has the edit")
+            assertContentEquals(stock, bin.readBytes(), "the BIN the user picked is unchanged")
             assertContentEquals(stockBytes, readBinBytes(store.revisionBin(car.id, 0), offset, 2), "R0 still has the stock bytes")
             assertContentEquals(stock, store.revisionBin(car.id, 0).readBytes())
             waitForMap("Opt eng tq") { _, m -> m.yAxis.getOrNull(12) == 5000.0 }
@@ -112,9 +119,9 @@ class NewCarMed17ReplayTest : ProjectReplayTest() {
         val reopened = assertNotNull(CurrentProject.car.value, "the last open car is open after a restart")
         assertEquals(carId, reopened.id)
         assertEquals(EcuPlatform.MED17, CurrentProject.ecuFamily.value)
-        assertEquals(bin.absolutePath, data.preferences.bin.BinFilePreferences.getStoredFile().absolutePath)
+        assertEquals(draftBin.absolutePath, data.preferences.bin.BinFilePreferences.getStoredFile().absolutePath)
         assertEquals("Opt eng tq", KfmiopPreferences.getSelectedMap()?.first?.tableName, "the KFLMIOP assignment after the restart")
-        assertContentEquals(editedBytes, readBinBytes(bin, offset, 2), "the working BIN keeps the edit")
+        assertContentEquals(editedBytes, readBinBytes(draftBin, offset, 2), "the draft's BIN keeps the edit")
         app(chooser) {
             waitForMap("Opt eng tq") { _, m -> m.yAxis.getOrNull(12) == 5000.0 }
             openSection("Calibration")

@@ -17,6 +17,7 @@ import java.io.FileInputStream
 import kotlin.test.BeforeTest
 import kotlin.test.AfterTest
 import kotlin.test.assertTrue
+import support.DraftTestCar
 import support.GlobalTestStateSnapshot
 import support.RequiresPrivateTestData
 
@@ -52,7 +53,10 @@ abstract class Med17ScreenTestBase {
     private lateinit var globalState: GlobalTestStateSnapshot
     protected lateinit var tableDefs: List<TableDefinition>
     protected lateinit var allMaps: List<Pair<TableDefinition, Map3d>>
+    /** The draft's BIN: every write in these tests lands here, R0 stays at [r0Bin]. */
     protected lateinit var tempBinFile: File
+    protected lateinit var r0Bin: File
+    private var draftCar: DraftTestCar? = null
     protected lateinit var stockBinCopy: File
     protected lateinit var profile: ConfigurationProfile
     @BeforeTest
@@ -75,9 +79,12 @@ abstract class Med17ScreenTestBase {
         BinParser.setMapListForTesting(allMaps)
 
         // Create a temp BIN copy for write verification and a stock copy for diffing
-        tempBinFile = File.createTempFile("med17_test_", ".bin")
-        BIN_FILE.copyTo(tempBinFile, overwrite = true)
-        BinFilePreferences.setFile(tempBinFile)
+        val source = File.createTempFile("med17_test_", ".bin")
+        BIN_FILE.copyTo(source, overwrite = true)
+        draftCar = DraftTestCar.start(source)
+        source.delete()
+        tempBinFile = draftCar!!.draftBin
+        r0Bin = draftCar!!.r0
         XdfFilePreferences.setFile(XDF_FILE)
 
         stockBinCopy = File.createTempFile("med17_stock_", ".bin")
@@ -96,9 +103,8 @@ abstract class Med17ScreenTestBase {
     @AfterTest
     open fun tearDown() {
         clearSharedWorkspaceState()
-        if (::tempBinFile.isInitialized && tempBinFile.exists()) {
-            tempBinFile.delete()
-        }
+        draftCar?.close()
+        draftCar = null
         if (::stockBinCopy.isInitialized && stockBinCopy.exists()) {
             stockBinCopy.delete()
         }

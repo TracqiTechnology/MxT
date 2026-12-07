@@ -268,7 +268,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
             onNodeWithTag("kfzwop-calculated-cell-0-0").assertTextEquals("25.5")
             onNodeWithTag("kfzwop-calculated-cell-0-1").assertTextEquals("23.93")
             onNodeWithTag("kfzwop-calculated-cell-15-10").assertTextEquals("19.9")
-            onNodeWithText("Write KFZWOP").performClick()
+            onNodeWithText("Write KFZWOP to R1").performClick()
             waitForIdle()
             // #133's single write confirmation (it lists KFMIOP and KFZWOP2 here).
             // This path refuses instead of writing, so the dialog must not claim the

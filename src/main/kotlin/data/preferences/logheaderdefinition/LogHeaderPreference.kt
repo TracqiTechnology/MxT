@@ -1,13 +1,12 @@
 package data.preferences.logheaderdefinition
 
 import data.contract.Me7LogFileContract
-import java.util.prefs.Preferences
 
 object LogHeaderPreference {
-    private val prefs = Preferences.userNodeForPackage(LogHeaderPreference::class.java)
+    private val prefs = LogHeaderNodes.me7
 
     fun getHeader(header: Me7LogFileContract.Header): String {
-        return prefs.get(header.name, header.header)
+        return prefs.get(header.name, header.defaultHeader)
     }
 
     fun setHeader(header: Me7LogFileContract.Header, value: String) {
@@ -17,7 +16,7 @@ object LogHeaderPreference {
 
     fun loadHeaders() {
         for (header in Me7LogFileContract.Header.entries) {
-            header.header = prefs.get(header.name, header.header)
+            header.header = prefs.get(header.name, header.defaultHeader)
         }
     }
 }

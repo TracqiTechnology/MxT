@@ -12,6 +12,7 @@ import java.io.File
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import replay.ReplayFixtures
+import replay.DraftSessions
 import replay.ReplayHarness
 import replay.ReplaySession
 import support.GlobalTestStateSnapshot
@@ -58,7 +59,7 @@ class Me7ReplayWorkspace(private val platform: EcuPlatform = EcuPlatform.ME7) {
         if (state == null) state = GlobalTestStateSnapshot.capture()
         EcuPlatformPreference.platform = platform
         session?.close()
-        val opened = ReplayHarness.open(xdf.absoluteFile, bin.absoluteFile)
+        val opened = DraftSessions.open(xdf.absoluteFile, bin.absoluteFile)
         session = opened
         assertTrue(opened.xdfLoaded, "the app never parsed ${xdf.name}")
     }

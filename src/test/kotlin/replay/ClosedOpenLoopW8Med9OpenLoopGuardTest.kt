@@ -64,7 +64,7 @@ class ClosedOpenLoopW8Med9OpenLoopGuardTest {
                     assertEquals(ClosedOpenLoopW8.MED9_REASON, tagText("ol-platform-unavailable"))
                     onNodeWithTag("ol-tab-1").assertIsNotEnabled()
                     onNodeWithTag("ol-tab-2").assertIsNotEnabled()
-                    onNodeWithText("Write MLHFM").assertDoesNotExist()
+                    onNodeWithText("Write MLHFM to R1").assertDoesNotExist()
                 }
                 assertContentEquals(stock, s.bytes(), "nothing was written")
             }

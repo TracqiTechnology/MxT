@@ -86,7 +86,7 @@ class ReplayMe7Kfmiop5200Test : Me7RealWiringTestBase() {
             assertTrue("(440 rpm, 384.3 % load) = 107.723 %" in reason, "first cell above the maximum: $reason")
             assertTrue("(5000 rpm, 513.4 % load) = 206.810 %" in reason, "peak cell: $reason")
             assertTrue("MDNORM" in reason && "reduce the target" in reason, reason)
-            onNode(hasText("Write KFMIOP") and hasClickAction()).assertIsNotEnabled()
+            onNode(hasText("Write KFMIOP to R1") and hasClickAction()).assertIsNotEnabled()
         }
 
         assertEquals(preWriteHash, sha256(tempBinFile), "a refused write must leave the BIN byte-identical")
