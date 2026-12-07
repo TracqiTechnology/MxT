@@ -539,6 +539,16 @@ fun main() {
         FinishDraftDialog(me7Draft, onFinished = {}, onDismiss = {})
     }
 
+    // A 1280 px window, the draft started from a revision with a 60+ character name: the banner still holds
+    // "R3 DRAFT · From R2", View R2 and Finish R3 on one line
+    Drafts.finish(me7Draft, "Stage 2 map, 3 bar sensor, injectors 440 cc, flashed at the dyno on 12 March")
+    openDraft()
+    captureScreen("draft/ldrpid_draft_1280.png", width = 1280) {
+        val navState = NavigationState()
+        navState.navigateToCalibration(CalibrationTab.LDRPID)
+        MxTApp(navState)
+    }
+
     // --- MED9 and Motronic (public example files) ---
     captureOtherPlatform(
         EcuPlatform.MED9, "med9",
