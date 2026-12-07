@@ -376,7 +376,7 @@ class TunerSession404eTest {
      */
     private fun ComposeUiTest.selectKfzwTheProfileLeaves(variant: Variant) {
         if (!variant.profileLeavesKfzw || KfzwPreferences.getSelectedMap() != null) return
-        openRail("Configuration")
+        openRail("Setup")
         onNodeWithTag("config-map-select-KFZW").performScrollTo().performClick()
         waitForIdle()
         onNode(hasSetTextAction() and hasText("Filter")).performTextReplacement(variant.zwTitle)

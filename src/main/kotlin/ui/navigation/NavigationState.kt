@@ -5,12 +5,117 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import data.model.EcuPlatform
 import data.preferences.platform.EcuPlatformPreference
+import data.project.CurrentProject
+
+/**
+ * The rail's items for an open car, in rail order. A [CarSection] says which one it highlights, so a
+ * section that is not one of the six (a log's detail, say) still lights its parent.
+ */
+enum class CarRailItem(val label: String) {
+    REVISIONS("Revisions"),
+    LOGGER("Logger"),
+    CALIBRATION("Calibration"),
+    OPTIMIZER("Optimizer"),
+    TOOLS("Tools"),
+    SETUP("Setup"),
+}
+
+/**
+ * What a car's part of the app shows: one subtype per screen. The car is always [data.project.CurrentProject.car]
+ * (a route carries no car id, so there is one source of truth); to go to another car call
+ * `CurrentProject.openCar(id)` and then [NavigationState.openCarSection].
+ *
+ * To add a section: add a subtype here and its branch in [CarSectionContent] (an exhaustive `when`); nothing
+ * else is registered. Names reserved for the logs work, not defined yet: `RevisionLogs(revision: Int)` and
+ * `LogDetail(revision: Int, logId: String)`.
+ */
+sealed interface CarSection {
+    /** The rail item this section highlights. */
+    val railItem: CarRailItem
+
+    data object Revisions : CarSection { override val railItem = CarRailItem.REVISIONS }
+    data object Logger : CarSection { override val railItem = CarRailItem.LOGGER }
+    data object Calibration : CarSection { override val railItem = CarRailItem.CALIBRATION }
+    data object Optimizer : CarSection { override val railItem = CarRailItem.OPTIMIZER }
+    data object Tools : CarSection { override val railItem = CarRailItem.TOOLS }
+    data object Setup : CarSection { override val railItem = CarRailItem.SETUP }
+}
+
+/**
+ * The screens of the app: pick a customer, a customer's cars, a new car, and the open car's sections.
+ * Navigate with [NavigationState.open] (which keeps a history for [NavigationState.back]) or, for a
+ * section of the open car, [NavigationState.openCarSection].
+ */
+sealed interface AppScreen {
+    data object ChooseCustomer : AppScreen
+    data object CustomerHome : AppScreen
+    data object NewCar : AppScreen
+    data class Car(val section: CarSection) : AppScreen
+
+    /** Choose customer and New car are full-width screens without the rail. */
+    val hasRail: Boolean get() = this is CustomerHome || this is Car
+}
 
 class NavigationState {
-    var railDestination by mutableStateOf(RailDestination.CONFIGURATION)
-        private set
+    /** The screen the user navigated to; null follows the open customer / car. */
+    private var requested by mutableStateOf<AppScreen?>(null)
+    private val history = ArrayDeque<AppScreen?>()
 
-    var ecuPlatform by mutableStateOf(EcuPlatformPreference.platform)
+    private var customerOpen by mutableStateOf(CurrentProject.customer.value != null)
+    private var carOpen by mutableStateOf(CurrentProject.car.value != null)
+
+    /** Kept in step with what [CurrentProject] has open by the app shell. */
+    fun syncOpen(hasCustomer: Boolean, hasCar: Boolean) {
+        customerOpen = hasCustomer
+        carOpen = hasCar
+    }
+
+    /**
+     * The screen to show (Compose state): the one navigated to when what it needs is open (a car
+     * section needs the open car, customer home and New car need an open customer), otherwise the
+     * deepest screen that is.
+     */
+    val screen: AppScreen get() = screenFor(customerOpen, carOpen)
+
+    internal fun screenFor(hasCustomer: Boolean, hasCar: Boolean): AppScreen {
+        val fallback = when {
+            hasCar -> AppScreen.Car(CarSection.Revisions)
+            hasCustomer -> AppScreen.CustomerHome
+            else -> AppScreen.ChooseCustomer
+        }
+        return when (val r = requested) {
+            null -> fallback
+            AppScreen.ChooseCustomer -> r
+            AppScreen.CustomerHome, AppScreen.NewCar -> if (hasCustomer) r else fallback
+            is AppScreen.Car -> if (hasCar) r else fallback
+        }
+    }
+
+    /** Shows [screen]; the one shown now is kept for [back]. */
+    fun open(screen: AppScreen) {
+        if (requested == screen) return
+        history.addLast(requested)
+        requested = screen
+    }
+
+    /** Shows [section] of the open car. */
+    fun openCarSection(section: CarSection) = open(AppScreen.Car(section))
+
+    /** Shows the screen before the current one; false (nothing changes) when there is none. */
+    fun back(): Boolean {
+        if (history.isEmpty()) return false
+        requested = history.removeLast()
+        return true
+    }
+
+    /** The open car's section, or null when another screen is showing. */
+    val carSection: CarSection? get() = (screen as? AppScreen.Car)?.section
+
+    /**
+     * The open car's ECU family (ME7 only as the fallback where a screen needs a value and no car
+     * is open). Kept in step with [CurrentProject.ecuFamily] by the app shell.
+     */
+    var ecuPlatform by mutableStateOf(CurrentProject.ecuFamily.value ?: EcuPlatformPreference.platform)
         private set
 
     var calibrationTab by mutableStateOf(CalibrationTab.FUELING)
@@ -37,18 +142,20 @@ class NavigationState {
     var optimizerLogDir: java.io.File? = null
     var axisRescalerPreloadMap: domain.math.map.Map3d? = null
 
-    fun navigateTo(destination: RailDestination) {
-        railDestination = destination
-    }
+    fun navigateToChooseCustomer() = open(AppScreen.ChooseCustomer)
+
+    fun navigateToCustomerHome() = open(AppScreen.CustomerHome)
+
+    fun navigateToNewCar() = open(AppScreen.NewCar)
+
+    fun navigateToCar(section: CarSection = CarSection.Revisions) = openCarSection(section)
 
     fun navigateToCalibration(tab: CalibrationTab = calibrationTab) {
         calibrationTab = tab
-        railDestination = RailDestination.CALIBRATION
+        openCarSection(CarSection.Calibration)
     }
 
-    fun navigateToOptimizer() {
-        railDestination = RailDestination.OPTIMIZER
-    }
+    fun navigateToOptimizer() = openCarSection(CarSection.Optimizer)
 
     fun selectCalibrationTab(tab: CalibrationTab) {
         calibrationTab = tab
@@ -56,17 +163,18 @@ class NavigationState {
 
     fun navigateToTools(tab: ToolsTab = toolsTab) {
         toolsTab = tab
-        railDestination = RailDestination.TOOLS
+        openCarSection(CarSection.Tools)
     }
 
     fun selectToolsTab(tab: ToolsTab) {
         toolsTab = tab
     }
 
-    fun selectPlatform(platform: EcuPlatform) {
-        ecuPlatform = platform
-        EcuPlatformPreference.platform = platform
-        // Reset to a safe tab that exists on both platforms
+    /** Follows the open car's family; null (no car open) leaves the last value. */
+    fun syncEcuFamily(family: EcuPlatform?) {
+        if (family == null || family == ecuPlatform) return
+        ecuPlatform = family
+        // A tab that exists on every platform
         calibrationTab = CalibrationTab.FUELING
     }
 }

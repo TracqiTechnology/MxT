@@ -14,7 +14,6 @@ import data.preferences.platform.EcuPlatformPreference
 import replay.AxisRescalerKfzwSession.openRail
 import replay.AxisRescalerKfzwSession.openTab
 import ui.components.LocalFileChooser
-import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import java.nio.file.Files
@@ -88,7 +87,7 @@ class KfzwopUnusableAxisReplayTest : ReplayTestBase() {
                         CompositionLocalProvider(
                             LocalClipboardManager provides InMemoryClipboard(),
                             LocalFileChooser provides FakeFileChooser()
-                        ) { MxTApp(navState) }
+                        ) { MxTAppWithCar(navState) }
                     }
                     waitForIdle()
                     openRail("Calibration")

@@ -23,7 +23,6 @@ import data.profile.ConfigurationProfile
 import data.profile.ProfileManager
 import kotlinx.serialization.json.Json
 import ui.components.LocalFileChooser
-import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import java.io.File
@@ -65,7 +64,7 @@ object LdrpidW4Interactions {
             ) {
                 key(generation.value) {
                     val navigation = remember { NavigationState() }
-                    MxTApp(navigation)
+                    MxTAppWithCar(navigation)
                 }
             }
         }

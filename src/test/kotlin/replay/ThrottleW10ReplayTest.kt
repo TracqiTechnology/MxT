@@ -47,7 +47,6 @@ import replay.ThrottleW10.words
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import ui.components.LocalFileChooser
-import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import java.io.File
@@ -506,7 +505,7 @@ class ThrottleW10ReplayTest {
                 CompositionLocalProvider(
                     LocalClipboardManager provides InMemoryClipboard(),
                     LocalFileChooser provides chooser
-                ) { MxTApp(navState) }
+                ) { MxTAppWithCar(navState) }
             }
             waitForIdle()
             test()

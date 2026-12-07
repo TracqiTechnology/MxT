@@ -103,9 +103,18 @@ object ProfileManager {
         _defaultProfiles.value = loadBundledProfiles()
     }
 
-    fun exportCurrentProfile(name: String): ConfigurationProfile {
+    /**
+     * The current numeric settings and log headers as a profile with no map definitions: what a
+     * car records of its settings. Reads no map selection, so it does not touch the parsed maps.
+     */
+    internal fun exportSettings(name: String): ConfigurationProfile =
+        exportCurrentProfile(name, includeMaps = false)
+
+    fun exportCurrentProfile(name: String): ConfigurationProfile = exportCurrentProfile(name, includeMaps = true)
+
+    private fun exportCurrentProfile(name: String, includeMaps: Boolean): ConfigurationProfile {
         val mapDefs = mutableMapOf<String, MapDefinitionRef>()
-        for ((key, pref) in mapPreferencesByKey) {
+        for ((key, pref) in if (includeMaps) mapPreferencesByKey else emptyMap()) {
             val selected = pref.getSelectedMap()
             if (selected != null) {
                 val def = selected.first
@@ -129,7 +138,7 @@ object ProfileManager {
 
         // Export multi-map definitions (e.g. KFZW switch maps)
         val multiMapDefs = mutableMapOf<String, List<MapDefinitionRef>>()
-        val switchMaps = KfzwSwitchMapPreferences.getAllSelectedMaps()
+        val switchMaps = if (includeMaps) KfzwSwitchMapPreferences.getAllSelectedMaps() else emptyList()
         if (switchMaps.isNotEmpty()) {
             multiMapDefs["KFZW_SWITCH"] = switchMaps.mapNotNull { (_, pair) ->
                 val (def, _) = pair ?: return@mapNotNull null
@@ -279,6 +288,28 @@ object ProfileManager {
             if (matched == null) unresolved[pref] = ref
         }
 
+        applySettings(profile)
+
+        // Apply multi-map definitions (e.g. KFZW switch maps)
+        val switchRefs = profile.multiMapDefinitions["KFZW_SWITCH"]
+        val unresolvedSwitch = mutableListOf<MapDefinitionRef>()
+        if (switchRefs != null) {
+            KfzwSwitchMapPreferences.clear()
+            for (ref in switchRefs) {
+                // Same tiered matching logic as single maps
+                val matched = resolveMapRef(ref, tableDefs)
+                if (matched != null) {
+                    KfzwSwitchMapPreferences.addMap(matched)
+                } else {
+                    unresolvedSwitch.add(ref)
+                }
+            }
+        }
+        _unresolvedRefs.value = UnresolvedRefs(unresolved, unresolvedSwitch)
+    }
+
+    /** Sets the numeric settings and log headers of [profile]; the maps are left as they are. */
+    internal fun applySettings(profile: ConfigurationProfile) {
         // Apply primary fueling
         profile.primaryFueling.let {
             PrimaryFuelingPreferences.airDensity = it.airDensity
@@ -351,23 +382,6 @@ object ProfileManager {
             val header = Med17LogFileContract.Header.entries.firstOrNull { it.name == headerName } ?: continue
             Med17LogHeaderPreference.setHeader(header, value)
         }
-
-        // Apply multi-map definitions (e.g. KFZW switch maps)
-        val switchRefs = profile.multiMapDefinitions["KFZW_SWITCH"]
-        val unresolvedSwitch = mutableListOf<MapDefinitionRef>()
-        if (switchRefs != null) {
-            KfzwSwitchMapPreferences.clear()
-            for (ref in switchRefs) {
-                // Same tiered matching logic as single maps
-                val matched = resolveMapRef(ref, tableDefs)
-                if (matched != null) {
-                    KfzwSwitchMapPreferences.addMap(matched)
-                } else {
-                    unresolvedSwitch.add(ref)
-                }
-            }
-        }
-        _unresolvedRefs.value = UnresolvedRefs(unresolved, unresolvedSwitch)
     }
 
     fun saveToFile(profile: ConfigurationProfile, file: File) {

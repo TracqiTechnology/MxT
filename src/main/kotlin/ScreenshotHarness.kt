@@ -38,6 +38,14 @@ import data.preferences.mlhfm.MlhfmPreferences
 import data.preferences.platform.EcuPlatformPreference
 import data.preferences.wdkugdn.WdkugdnPreferences
 import data.preferences.xdf.XdfFilePreferences
+import data.project.CurrentProject
+import data.project.ProjectMigration
+import data.project.ProjectStore
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
+import ui.components.FileChooser
+import ui.components.LocalFileChooser
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.EncodedImageFormat
@@ -83,7 +91,7 @@ import ui.components.WriteStatusLine
 import ui.navigation.CalibrationTab
 import ui.navigation.MxTApp
 import ui.navigation.NavigationState
-import ui.navigation.RailDestination
+import ui.navigation.CarSection
 import ui.navigation.ToolsTab
 import ui.theme.MxTTheme
 import java.io.File
@@ -109,14 +117,19 @@ fun main() {
     BinParser.init()
     LogHeaderPreference.loadHeaders()
 
-    // "Configuration Required" placeholder: nothing loaded yet.
+    // A store of its own (never the user's); "Customer B" holds the car without files for the placeholder.
+    initProjectStore()
+
+    // "Configuration Required" placeholder: a car whose files are not there.
     XdfFilePreferences.setFile(File("example/not-loaded.xdf"))
     BinFilePreferences.setFile(File("example/not-loaded.bin"))
+    openAdoptedCar("Customer B", "Test car (no files)")
     captureScreen("configuration_required.png") {
         val navState = NavigationState()
         navState.navigateToCalibration(CalibrationTab.FUELING)
         MxTApp(navState)
     }
+    CurrentProject.closeCar()
 
     // Load example files
     XdfFilePreferences.setFile(File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf"))
@@ -144,6 +157,7 @@ fun main() {
     autoSelectMap(KfpbrknwPreferences, "KFPBRKNW")
 
     outputRoot.mkdirs()
+    openAdoptedCar(ProjectMigration.CUSTOMER_NAME, "Test car 551M", importTune = true)
 
     // --- Brand banner ---
     @Suppress("DEPRECATION")
@@ -179,6 +193,13 @@ fun main() {
         }
     }
 
+    // --- Customer, car and revision screens ---
+    captureScreen("project-choose-customer.png") { MxTApp(NavigationState().also { it.navigateToChooseCustomer() }) }
+    captureScreen("project-customer-home.png") { MxTApp(NavigationState().also { it.navigateToCustomerHome() }) }
+    captureScreen("project-revisions.png") { MxTApp(NavigationState().also { it.navigateToCar(CarSection.Revisions) }) }
+    captureScreen("project-new-car.png") { MxTApp(NavigationState().also { it.navigateToNewCar() }) }
+    captureNewCarDetected("project-new-car-detected.png")
+
     // --- Static screens (no log data needed) ---
 
     // Hero shot / KRKTE
@@ -197,7 +218,7 @@ fun main() {
     // Configuration
     captureScreen("configuration.png") {
         val navState = NavigationState()
-        navState.navigateTo(RailDestination.CONFIGURATION)
+        navState.navigateToCar(CarSection.Setup)
         MxTApp(navState)
     }
 
@@ -440,7 +461,7 @@ fun main() {
 
     captureScreen("narrow/configuration_1100x800.png", width = 1100, height = 800) {
         val navState = NavigationState()
-        navState.navigateTo(RailDestination.CONFIGURATION)
+        navState.navigateToCar(CarSection.Setup)
         MxTApp(navState)
     }
     captureScreen("narrow/kfzw_1100x800.png", width = 1100, height = 800) {
@@ -499,6 +520,7 @@ fun main() {
         xdf = File("example/motronic/06A906018CG.xdf"), bin = File("example/motronic/06A906018CG.bin"),
         extraTools = emptyList()
     )
+    CurrentProject.closeCar()
     EcuPlatformPreference.platform = EcuPlatform.ME7
 
     // --- MED17 Screenshots ---
@@ -534,6 +556,7 @@ fun main() {
     autoSelectMap(RkwPreferences, "InjSys_RelMCorHom1_MAP Gasoline 0")
 
     File(outputRoot, "med17").mkdirs()
+    openAdoptedCar("Customer B", "Test car 404E")
 
     val med17LogDir = File("example/med17/logs/aggressive-tune")
 
@@ -547,7 +570,7 @@ fun main() {
     // MED17 Configuration
     captureScreen("med17/configuration_med17.png") {
         val navState = NavigationState()
-        navState.navigateTo(RailDestination.CONFIGURATION)
+        navState.navigateToCar(CarSection.Setup)
         MxTApp(navState)
     }
 
@@ -644,9 +667,65 @@ fun main() {
     }
 
     // Restore ME7 platform
+    CurrentProject.closeCar()
     EcuPlatformPreference.platform = EcuPlatform.ME7
 
     println("All screenshots generated in $outputRoot/")
+}
+
+private lateinit var projectStore: ProjectStore
+
+/** A store of its own under `mxt.appDataDir`, with customer "You" and "Customer B". */
+private fun initProjectStore() {
+    val root = ProjectStore.appDataDir().also { it.deleteRecursively() }
+    projectStore = ProjectStore(root)
+    CurrentProject.useStore(projectStore)
+    projectStore.addCustomer(ProjectMigration.CUSTOMER_NAME)
+    projectStore.addCustomer("Customer B")
+}
+
+/** The car the loaded files make, under [customerName]; it is open afterwards. */
+private fun openAdoptedCar(customerName: String, carName: String, importTune: Boolean = false) {
+    val customer = projectStore.customers.value.first { it.name == customerName }
+    val car = ProjectMigration.adoptPreferences(projectStore, customer) ?: error("No files are loaded for $carName")
+    projectStore.updateCar(car.id) { it.copy(name = carName) }
+    if (importTune) {
+        projectStore.importRevision(
+            car.id, File("example/me7/bin/8D0907551M-0002.bin"), "Test tune", java.time.LocalDate.of(2026, 1, 2), onTheCar = true,
+        )
+    }
+    CurrentProject.openCustomer(customer.id)
+    CurrentProject.openCar(car.id)
+}
+
+/**
+ * New car after a BIN is chosen: the scene's own file chooser answers with a stock BIN beside its XDF and
+ * the "Choose BIN" button is pressed, so what the image shows is what the detection concluded.
+ */
+private fun captureNewCarDetected(filename: String) {
+    print("Capturing $filename (BIN chosen)...")
+    val folder = File(ProjectStore.appDataDir(), "user-folder").also { it.mkdirs() }
+    val bin = File("example/me7/bin/8D0907551M-0002.bin").copyTo(File(folder, "8D0907551M-0002.bin"), overwrite = true)
+    File("example/me7/xdf/8D0907551M-20190711.xdf").copyTo(File(folder, "8D0907551M-20190711.xdf"), overwrite = true)
+    val chooser = object : FileChooser {
+        override fun open(title: String, filter: ((name: String) -> Boolean)?): File? = bin
+        override fun save(title: String, suggestedName: String?): File? = null
+    }
+    val navState = NavigationState().also { it.navigateToNewCar() }
+    val scene = ImageComposeScene(1480, 1080, density = Density(1f)) {
+        MxTTheme(darkTheme = darkTheme) { CompositionLocalProvider(LocalFileChooser provides chooser) { MxTApp(navState) } }
+    }
+    repeat(10) { scene.render(it * 16_000_000L) }
+    val press = Offset(975f, 217f)
+    scene.sendPointerEvent(PointerEventType.Press, press)
+    scene.sendPointerEvent(PointerEventType.Release, press)
+    Thread.sleep(2500)   // the detection reads the BIN off the UI thread
+    repeat(30) { scene.render((it + 10) * 16_000_000L) }
+    val image = scene.render(600_000_000L)
+    val data = image.encodeToData(EncodedImageFormat.PNG) ?: error("Failed to encode $filename to PNG")
+    writeImage(filename, data.bytes)
+    scene.close()
+    println(" done")
 }
 
 private fun autoSelectMap(preference: MapPreference, keyword: String) {
@@ -773,15 +852,17 @@ private fun captureOtherPlatform(
 ) {
     println("\n--- ${platform.name} Screenshots ---")
     check(xdf.isFile && bin.isFile) { "Example files for ${platform.name} are missing: $xdf, $bin" }
+    CurrentProject.closeCar()   // the open car keeps its own files while the preferences change
     EcuPlatformPreference.platform = platform
     XdfFilePreferences.setFile(xdf)
     BinFilePreferences.setFile(bin)
     awaitParsed()
     println("${platform.name} BIN parsed: ${BinParser.mapList.value.size} maps loaded")
+    openAdoptedCar("Customer B", "Test car ${platform.name}")
 
     captureScreen("$dir/configuration_$dir.png") {
         val navState = NavigationState()
-        navState.navigateTo(RailDestination.CONFIGURATION)
+        navState.navigateToCar(CarSection.Setup)
         MxTApp(navState)
     }
     CalibrationTab.entries.filter { platform in it.platforms }.forEach { tab ->

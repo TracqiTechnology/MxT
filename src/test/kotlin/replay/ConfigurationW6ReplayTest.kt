@@ -44,7 +44,6 @@ import replay.ComposeInteractions.editCell
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import ui.components.LocalFileChooser
-import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import java.io.ByteArrayInputStream
@@ -231,6 +230,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         ReplayHarness.open(xdf, PrivateTestData.file(ME7_BIN)).use { s ->
             assertTrue(s.xdfLoaded, "the app never finished loading ${xdf.name}")
             app(FakeFileChooser()) {
+                openRail("Setup")
                 onAllNodes(hasText("Select Definition") and hasClickAction())[ME7_KFZW_ROW]
                     .performScrollTo().performClick()
                 waitForIdle()
@@ -279,7 +279,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
                 CompositionLocalProvider(
                     LocalClipboardManager provides InMemoryClipboard(),
                     LocalFileChooser provides chooser
-                ) { MxTApp(navState) }
+                ) { MxTAppWithCar(navState) }
             }
             waitForIdle()
             test()
@@ -297,7 +297,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         val onDisk = s.bytes()
         forgetBin(s)
         app(chooser) {
-            openRail("Configuration")
+            openRail("Setup")
             assertEquals(opened.def.name, tagText("config-file-name-${opened.kind}"), "the ${opened.kind} card after reopening")
             assertEquals("Not loaded", tagText("config-file-name-bin"), "the BIN card before the BIN is opened again")
             openCard("bin", opened.bin)
@@ -334,8 +334,8 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
 
     /** The user's way in: the platform in the rail, then the definition card and the BIN card on Configuration. */
     private fun ComposeUiTest.openFiles(platform: EcuPlatform, opened: Opened) {
-        openRail(platform.shortName)
-        openRail("Configuration")
+        openBlankCar(platform)
+        openRail("Setup")
         openCard(opened.kind, opened.def)
         if (opened.kind == "kp") {
             ConfigurationW6.awaitKpDefinitions(opened.def)

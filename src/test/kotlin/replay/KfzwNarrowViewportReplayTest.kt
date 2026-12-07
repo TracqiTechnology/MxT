@@ -2,6 +2,7 @@ package replay
 
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.model.EcuPlatform
@@ -49,6 +50,8 @@ class KfzwNarrowViewportReplayTest : ReplayTestBase() {
                 }
             }
             waitForIdle()
+            // Opening the car re-reads its BIN; the table is there once that has landed.
+            waitUntil(timeoutMillis = 60_000) { onAllNodesWithTag("kfzw-input-cell-0-0").fetchSemanticsNodes().isNotEmpty() }
             // boundsInWindow is clipped by every ancestor, so a row that the cards around the table
             // squeeze out of view reports a short height.
             visible = onNodeWithTag("kfzw-input-cell-0-0").fetchSemanticsNode().layoutInfo.coordinates.boundsInWindow().height
@@ -58,6 +61,8 @@ class KfzwNarrowViewportReplayTest : ReplayTestBase() {
 
     private fun assertShowsFirstWholeRow(darkTheme: Boolean) {
         val tune = loadMe7()
+        // The car is open before the calculator's edit is recorded: opening a car re-points the BIN preference, which clears it.
+        ReplayCar.install()
         // The state the calculator is in after a KFMIOP axis edit: its "Apply to KFZW" bar is showing.
         val kfmiop = assertNotNull(tune.findMap("KFMIOP"), "KFMIOP map missing after load")
         SharedAxisPreferences.setKfmiopEditedXAxis(kfmiop.second.xAxis.copyOf().also { it[it.lastIndex] += 5.0 })

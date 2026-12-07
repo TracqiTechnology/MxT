@@ -26,7 +26,6 @@ import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ComposeInteractions.editCell
 import ui.components.LocalFileChooser
-import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import java.io.ByteArrayInputStream
@@ -90,7 +89,7 @@ class BinSwitchReplayTest : ReplayTestBase() {
                 val mutex = assertNotNull(ReplayHarness.parseMutex(), "BinParser's parse lock")
                 runBlocking { mutex.lock() }
                 try {
-                    openRail("Configuration")
+                    openRail("Setup")
                     openCard("bin", files.second)
                     openKfzw()
                     assertNoPreviousMaps(files.second)
@@ -122,7 +121,7 @@ class BinSwitchReplayTest : ReplayTestBase() {
             // The app closed and opened again, and the second file chosen from its card.
             BinFilePreferences.clear()
             app(chooser) {
-                openRail("Configuration")
+                openRail("Setup")
                 openCard("bin", files.second)
                 second.awaitShownMatchesDisk()
                 openKfzw()
@@ -270,7 +269,7 @@ class BinSwitchReplayTest : ReplayTestBase() {
                 CompositionLocalProvider(
                     LocalClipboardManager provides InMemoryClipboard(),
                     LocalFileChooser provides chooser
-                ) { MxTApp(navState) }
+                ) { MxTAppWithCar(navState) }
             }
             waitForIdle()
             test()
@@ -283,8 +282,8 @@ class BinSwitchReplayTest : ReplayTestBase() {
         platform: EcuPlatform = EcuPlatform.ME7,
         profileApplied: () -> Boolean = { KfzwPreferences.getSelectedMap() != null }
     ) {
-        openRail(platform.shortName)
-        openRail("Configuration")
+        openBlankCar(platform)
+        openRail("Setup")
         openCard("xdf", files.xdf)
         await("the app to parse ${files.xdf.name}") { XdfParser.tableDefinitions.value.map { it.tableName } == files.names }
         openCard("bin", files.first)

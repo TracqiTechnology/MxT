@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!DOCTYPE preferences SYSTEM "http://java.sun.com/dtd/preferences.dtd">
+<preferences EXTERNAL_XML_VERSION="1.0">
+  <root type="user">
+    <map/>
+    <node name="data">
+      <map/>
+      <node name="preferences">
+        <map>
+          <entry key="krkte_title_preference" value="KRKTE"/>
+          <entry key="krkte_description_preference" value="Conversion of relative fuel mass (rk) to effective injector on time (te)"/>
+          <entry key="krkte_unit_preference" value="ms/%"/>
+          <entry key="mlhfm_title_preference" value="MLHFM"/>
+          <entry key="mlhfm_description_preference" value="Linearization of MAF voltage"/>
+          <entry key="mlhfm_unit_preference" value="kg/h"/>
+          <entry key="kfmiop_title_preference" value="KFMIOP"/>
+          <entry key="kfmiop_description_preference" value="Optimal engine torque map"/>
+          <entry key="kfmiop_unit_preference" value="%"/>
+          <entry key="kfmirl_title_preference" value="KFMIRL"/>
+          <entry key="kfmirl_description_preference" value="Engine load desired (rlsol)"/>
+          <entry key="kfmirl_unit_preference" value="%"/>
+          <entry key="kfzwop_title_preference" value="KFZWOP"/>
+          <entry key="kfzwop_description_preference" value="Optimal ignition angle"/>
+          <entry key="kfzwop_unit_preference" value="grad KW"/>
+          <entry key="kfzw_title_preference" value="KFZW"/>
+          <entry key="kfzw_description_preference" value="Ignition angle map, 16 bit load"/>
+          <entry key="kfzw_unit_preference" value="grad KW"/>
+          <entry key="kfvpdksd_title_preference" value="KFVPDKSD"/>
+          <entry key="kfvpdksd_description_preference" value="Desired pressure ratio DK dynamic"/>
+          <entry key="kfvpdksd_unit_preference" value="-"/>
+          <entry key="wdkugdn_title_preference" value="WDKUGDN"/>
+          <entry key="wdkugdn_description_preference" value="KL Drosselklappenwinkel, ab der keine Drosselung mehr erfolgt"/>
+          <entry key="wdkugdn_unit_preference" value="%"/>
+          <entry key="kfwdkmsn_title_preference" value="KFWDKMSN"/>
+          <entry key="kfwdkmsn_description_preference" value="Map for desired throttle plate angle"/>
+          <entry key="kfwdkmsn_unit_preference" value="%"/>
+          <entry key="kfldrl_title_preference" value="KFLDRL"/>
+          <entry key="kfldrl_description_preference" value="Map for linearization of boost pressure = f (TV)"/>
+          <entry key="kfldrl_unit_preference" value="%"/>
+          <entry key="kfldimx_title_preference" value="KFLDIMX"/>
+          <entry key="kfldimx_description_preference" value="Map: LDR I-Regulator limit"/>
+          <entry key="kfldimx_unit_preference" value="%"/>
+          <entry key="kfpbrk_title_preference" value="KFPBRK"/>
+          <entry key="kfpbrk_description_preference" value="Correction factor for combustion chamber pressure"/>
+          <entry key="kfpbrk_unit_preference" value="-"/>
+          <entry key="kfpbrknw_title_preference" value="KFPBRKNW"/>
+          <entry key="kfpbrknw_description_preference" value="Correction factor for combustion chamber pressure at NWS active"/>
+          <entry key="kfpbrknw_unit_preference" value="-"/>
+        </map>
+        <node name="closedloopfueling">
+          <map>
+            <entry key="min_throttle_angle_preference" value="0.0"/>
+            <entry key="min_rpm_preference" value="0.0"/>
+            <entry key="max_derivative_preference" value="50.0"/>
+          </map>
+        </node>
+        <node name="dualinjection">
+          <map>
+            <entry key="port_flow_rate" value="220.0"/>
+            <entry key="port_fuel_pressure" value="4.0"/>
+            <entry key="direct_flow_rate" value="160.0"/>
+            <entry key="direct_fuel_pressure" value="240.0"/>
+            <entry key="port_share_percent" value="30.0"/>
+            <entry key="num_port_injectors" value="5"/>
+            <entry key="num_direct_injectors" value="5"/>
+          </map>
+        </node>
+        <node name="kfmiop">
+          <map>
+            <entry key="max_map_pressure_preference" value="2550.0"/>
+            <entry key="max_boost_pressure_preference" value="2100.0"/>
+          </map>
+        </node>
+        <node name="kfvpdksd">
+          <map>
+            <entry key="max_wastegate_cracking_pressure_preference" value="200.0"/>
+          </map>
+        </node>
+        <node name="logheaderdefinition">
+          <map>
+            <entry key="START_TIME_HEADER" value="start_time"/>
+            <entry key="TIME_STAMP_COLUMN_HEADER" value="TIME"/>
+            <entry key="RPM_COLUMN_HEADER" value="nmot"/>
+            <entry key="STFT_COLUMN_HEADER" value="fr_w"/>
+            <entry key="LTFT_COLUMN_HEADER" value="fra_w"/>
+            <entry key="MAF_VOLTAGE_HEADER" value="uhfm_w"/>
+            <entry key="MAF_GRAMS_PER_SECOND_HEADER" value="mshfm_w"/>
+            <entry key="THROTTLE_PLATE_ANGLE_HEADER" value="wdkba"/>
+            <entry key="LAMBDA_CONTROL_ACTIVE_HEADER" value="B_lr"/>
+            <entry key="REQUESTED_LAMBDA_HEADER" value="lamsbg_w"/>
+            <entry key="FUEL_INJECTOR_ON_TIME_HEADER" value="ti_b1"/>
+            <entry key="ENGINE_LOAD_HEADER" value="rl_w"/>
+            <entry key="WASTEGATE_DUTY_CYCLE_HEADER" value="ldtvm"/>
+            <entry key="BAROMETRIC_PRESSURE_HEADER" value="pus_w"/>
+            <entry key="ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER" value="pvdks_w"/>
+            <entry key="SELECTED_GEAR_HEADER" value="gangi"/>
+            <entry key="WIDE_BAND_O2_HEADER" value="lamsoni_w"/>
+            <entry key="REQUESTED_PRESSURE_HEADER" value="pssol_w"/>
+            <entry key="REQUESTED_LOAD_HEADER" value="rlsol_w"/>
+            <entry key="ACTUAL_LOAD_HEADER" value="rl"/>
+          </map>
+        </node>
+        <node name="openloopfueling">
+          <map>
+            <entry key="min_throttle_angle_preference" value="80.0"/>
+            <entry key="min_rpm_preference" value="2000.0"/>
+            <entry key="min_me7_points_preference" value="75"/>
+            <entry key="min_afr_points_preference" value="150"/>
+            <entry key="max_afr_preference" value="16.0"/>
+            <entry key="open_loop_fuel_injector_size_preference" value="349.0"/>
+            <entry key="fuel_density_open_loop_preference" value="0.7"/>
+            <entry key="num_fuel_injectors_open_loop_preference" value="6.0"/>
+          </map>
+        </node>
+        <node name="platform">
+          <map>
+            <entry key="ecu_platform" value="ME7"/>
+          </map>
+        </node>
+        <node name="plsol">
+          <map>
+            <entry key="barometric_pressure_preference" value="1013.0"/>
+            <entry key="intake_air_temperature_preference" value="20.0"/>
+            <entry key="kfurl_preference" value="0.1037"/>
+            <entry key="displacement_preference" value="2.7"/>
+            <entry key="rpm_preference" value="6000"/>
+          </map>
+        </node>
+        <node name="primaryfueling">
+          <map>
+            <entry key="air_density_preference" value="1.2929"/>
+            <entry key="displacement_preference" value="2.7"/>
+            <entry key="num_cylinders_preference" value="6"/>
+            <entry key="stoichiometric_afr_preference" value="14.7"/>
+            <entry key="fuel_density_preference" value="0.7"/>
+            <entry key="fuel_injector_size_preference" value="349.0"/>
+          </map>
+        </node>
+        <node name="wdkugdn">
+          <map>
+            <entry key="displacement_preference" value="2.7"/>
+          </map>
+        </node>
+      </node>
+    </node>
+    <node name="data.preferences.a2l.A2lFilePreferences">
+      <map/>
+    </node>
+    <node name="data.preferences.bin.BinFilePreferences">
+      <map>
+        <entry key="file_path_key" value="@@DIR@@/8D0907551M-0002.bin"/>
+      </map>
+    </node>
+    <node name="data.preferences.csv.WinOlsCsvFilePreferences">
+      <map/>
+    </node>
+    <node name="data.preferences.kp.KpFilePreferences">
+      <map/>
+    </node>
+    <node name="data.preferences.xdf.XdfFilePreferences">
+      <map>
+        <entry key="file_path_key" value="@@DIR@@/8D0907551M-20190711.xdf"/>
+      </map>
+    </node>
+  </root>
+</preferences>
