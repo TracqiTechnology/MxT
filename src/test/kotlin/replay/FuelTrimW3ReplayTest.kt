@@ -6,6 +6,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -35,7 +36,13 @@ import kotlin.time.Duration.Companion.minutes
  * Workflow 3, Fuel Trim (MED17), as a tuner runs it on the 404E: load DS1 logs,
  * check the corrections, apply them to every rk_w table, apply again while the
  * app is still re-reading the BIN from the first apply (the race behind
- * "43 succeeded, 20 failed"), write rk_w, and reopen.
+ * "43 succeeded, 20 failed"), keep one cell at R0 and write rk_w, and reopen.
+ *
+ * Changed for the fuel trim grid and the write base (Captain/Admiral ruling): the screen is the
+ * R0 | Draft | Change grid with its inspector, and a correction is computed on the revision the logs
+ * were taken on (R0), not on the draft's current cells. So the second apply no longer compounds
+ * (stock * f, byte for byte what the first apply wrote) and the single write, which used to compound a
+ * third time, now writes the one cell the tuner kept back to its R0 word.
  *
  * Expected values and their derivations are in [FuelTrimW3].
  */
@@ -121,19 +128,29 @@ class FuelTrimW3ReplayTest {
                 val second = open.bytes()
 
                 assertOnlyRkwData("first apply", stock, first, tables)
-                assertRawCells("second apply", second) { it.afterSecondApply }
+                // Ruling: the same logs applied again land on the same words (stock * f), not on f².
+                assertRawCells("second apply", second) { it.afterApply }
                 assertOnlyRkwData("second apply", stock, second, tables)
-                // Every cell of every table: the second apply lands on what the first one
-                // left on disk, so its factor repeats (2 counts of write rounding).
-                assertRepeatedFactor("second apply", stock, first, second, second, tables, 2.0)
+                assertTrue(
+                    first.contentEquals(second),
+                    "applying the same logs again must change no byte beyond the first apply's"
+                )
 
                 open.awaitShownMatchesDisk(tables)
                 assertInputShows(inputRaws(second))
 
-                // ── 4. Write rk_w (the selected table only) ──
+                // ── 4. Keep (5,5) at R0 in the grid and write rk_w (the selected table only) ──
+                // After the apply the draft already holds every correction, so nothing is left to write
+                // until a cell changes: the kept cell is the one write.
                 onNodeWithTag("fuel-trim-write").performScrollTo()
-                val writeLabel = textOfTag("fuel-trim-write")
-                onNodeWithTag("fuel-trim-write").performClick()
+                awaitTag("fuel-trim-no-cells", 120_000) { it == "Nothing to write" }
+                onNodeWithTag("fuel-trim-write").assertIsNotEnabled()
+                selectGridCell(5, 5)
+                onNodeWithTag("fuel-trim-keep").performScrollTo().assertTextEquals("Keep R0")
+                onNodeWithTag("fuel-trim-keep").performClick()
+                waitForIdle()
+                assertEquals("Write 1 cell to R1 draft", textOfTag("fuel-trim-write"), "one kept cell differs from the draft")
+                onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
                 onNodeWithText(FuelTrimW3.WRITE_QUESTION).assertExists()
                 onNodeWithText("Yes").performClick()
                 waitForIdle()
@@ -142,18 +159,20 @@ class FuelTrimW3ReplayTest {
                     useUnmergedTree = true
                 ).assertExists()
                 val third = open.bytes()
-                // The button named the number of cells the write changes: count them in the bytes
-                val changedCells = (0 until 16 * 16).count { i ->
+                // Only (5,5) of the selected table moved, and it went back to its R0 word.
+                val changedCells = (0 until 16 * 16).filter { i ->
                     val at = FuelTrimW3.INPUT_Z + 2 * i
                     FuelTrimW3.u16(second, at) != FuelTrimW3.u16(third, at)
                 }
-                assertTrue(changedCells > 0, "the write must change cells of the selected table")
-                assertEquals("Write $changedCells cells to R1 draft", writeLabel, "the button's count is the cells the write changed")
+                assertEquals(listOf(5 * 16 + 5), changedCells, "the write changes the kept cell and nothing else")
                 assertRawCells("write rk_w", third, listOf(FuelTrimW3.INPUT_Z)) { it.afterWrite }
                 val input = tables.single { it.tableName == FuelTrimW3.INPUT_TABLE }
                 assertEquals(FuelTrimW3.INPUT_Z, input.zAxis.address)
                 assertOnlyRkwData("write rk_w", second, third, listOf(input))
-                assertRepeatedFactor("write rk_w", stock, first, second, third, listOf(input), 3.0)
+                assertTrue(
+                    third.indices.all { third[it] == second[it] || it in (FuelTrimW3.INPUT_Z + 2 * (5 * 16 + 5))..(FuelTrimW3.INPUT_Z + 2 * (5 * 16 + 5) + 1) },
+                    "the write changed bytes beyond the kept cell's word"
+                )
 
                 open.awaitShownMatchesDisk(tables)
                 assertInputShows(inputRaws(third))
@@ -246,37 +265,5 @@ class FuelTrimW3ReplayTest {
                 "$label left '${def.tableName}' unchanged"
             )
         }
-    }
-
-    /**
-     * Each word of [after] is the word of [base] times the factor the first apply
-     * used on it (first / stock), within [counts] raw counts.
-     */
-    private fun assertRepeatedFactor(
-        label: String,
-        stock: ByteArray,
-        first: ByteArray,
-        base: ByteArray,
-        after: ByteArray,
-        tables: List<TableDefinition>,
-        counts: Double
-    ) {
-        // For the second apply the base is the first image and the result is [after].
-        val from = if (base === after) first else base
-        val wrong = mutableListOf<String>()
-        for (def in tables) {
-            for (i in 0 until 16 * 16) {
-                val at = def.zAxis.address + i * 2
-                val original = FuelTrimW3.u16(stock, at)
-                if (original == 0) continue
-                val expected = FuelTrimW3.u16(from, at) * (FuelTrimW3.u16(first, at).toDouble() / original)
-                val actual = FuelTrimW3.u16(after, at)
-                if (abs(actual - expected) > counts) {
-                    wrong += "'${def.tableName}' cell ${i / 16},${i % 16}: $actual, expected ${expected.toInt()}"
-                }
-            }
-        }
-        assertTrue(wrong.isEmpty(), "$label did not apply to the BIN as it was on disk (${wrong.size} cells):\n" +
-            wrong.take(10).joinToString("\n"))
     }
 }

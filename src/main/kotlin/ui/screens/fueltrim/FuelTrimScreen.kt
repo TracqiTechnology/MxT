@@ -3,7 +3,6 @@ package ui.screens.fueltrim
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
@@ -26,6 +25,10 @@ import data.preferences.rkw.RkwPreferences
 import data.writer.BinWriter
 import domain.math.map.Map3d
 import domain.model.fueltrim.*
+import data.project.CurrentProject
+import ui.components.tq.Plate
+import ui.components.tq.TqPrimaryButton
+import ui.components.tq.TqSegmented
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -53,9 +56,35 @@ import data.project.draft.WriteTarget
 import ui.theme.TqColors
 import ui.theme.TqTheme
 
-private val diagFormatter = DecimalFormat("#.#")
 
 private const val WAITING_FOR_REREAD = "Waiting for the BIN to re-read"
+
+/** The question a write asks, naming the draft it goes to. */
+internal fun writeQuestionText(draftLabel: String): String =
+    "Are you sure you want to write these rk_w cells to the $draftLabel draft?"
+
+/** A write the tuner was asked about: what was on screen when the button was pressed. */
+private class PendingWrite(
+    val version: Int,
+    val baseRevision: Int?,
+    val draftNumber: Int,
+    val draftLabel: String,
+    val label: String,
+    val def: TableDefinition,
+    val z: Array<Array<Double>>,
+)
+
+/** [def]'s table as [bin] holds it, or null when the file is missing or does not hold it. */
+private fun readRkw(bin: File?, def: TableDefinition?): Map3d? {
+    if (bin == null || def == null || !bin.isFile) return null
+    return runCatching {
+        BinParser.parseToList(ByteArrayInputStream(bin.readBytes()), listOf(def)).firstOrNull()?.second
+    }.getOrNull()?.takeIf { it.zAxis.isNotEmpty() }
+}
+
+private fun sameShape(a: Map3d, b: Map3d): Boolean =
+    a.xAxis.contentEquals(b.xAxis) && a.yAxis.contentEquals(b.yAxis) &&
+        a.zAxis.size == b.zAxis.size && a.zAxis.indices.all { a.zAxis[it].size == b.zAxis[it].size }
 
 private fun findMap(
     mapList: List<Pair<TableDefinition, Map3d>>,
@@ -182,44 +211,72 @@ fun FuelTrimScreen() {
         }
     }
 
-    // ── Output: corrections applied to the input rk_w map ──
-    val outputRkw: Map3d? = remember(inputRkw, trimResult) {
-        if (inputRkw == null || trimResult == null) return@remember null
-        val corrections = trimResult!!.toCorrectionsMap3d()
-        val output = Map3d(inputRkw)
-        for (r in output.zAxis.indices) {
-            val rpmVal = if (r < output.yAxis.size) output.yAxis[r] else 0.0
-            for (c in output.zAxis[r].indices) {
-                val loadVal = if (c < output.xAxis.size) output.xAxis[c] else 0.0
-                val correctionPct = corrections.lookup(loadVal, rpmVal)
-                // rk_w is a multiplicative factor around 1.0.
-                // correction is in %, so +5 means "5% more fuel needed".
-                // Apply: new_factor = old_factor * (1 + correction/100)
-                output.zAxis[r][c] = inputRkw.zAxis[r][c] * (1.0 + correctionPct / 100.0)
-            }
-        }
-        output
+    // ── The logs, the write target and the revision a correction is computed against ──
+    val toolLogs = rememberToolLogs(LogTool.FUEL_TRIM)
+    val writeTarget = rememberWriteTarget()
+    val draft = (writeTarget as? WriteTarget.ToDraft)?.draft
+    val logRevisions = toolLogs?.logs?.map { it.revision }?.toSet().orEmpty()
+    val base = FuelTrimBase.resolve(logRevisions, draft?.number, draft?.parent)
+    val baseRevision = (base as? FuelTrimBase.OfRevision)?.number
+    val baseLabel = (base as? FuelTrimBase.OfRevision)?.label
+    val rkwDef = rkwPair?.first
+    val baseBin: File? = baseRevision?.let { n ->
+        toolLogs?.car?.id?.let { CurrentProject.store.value.revisionBin(it, n) }
+    }
+    val parentRkw: Map3d? = remember(baseBin, rkwDef) { readRkw(baseBin, rkwDef) }
+    val baseProblem: String? = when {
+        base is FuelTrimBase.Refused -> base.reason
+        baseLabel != null && rkwDef != null && inputRkw != null && parentRkw == null ->
+            "$baseLabel's BIN does not hold ${rkwDef.tableName}."
+        parentRkw != null && inputRkw != null && !sameShape(parentRkw, inputRkw) ->
+            "The draft's rk_w axes differ from $baseLabel's, so a correction cannot be carried across."
+        else -> null
+    }
+    val gridParent: Map3d? = if (baseProblem == null) parentRkw else null
+
+    // Cells the tuner keeps at the base value; they and the selection belong to one analysis.
+    var keptCells by remember { mutableStateOf<Set<FuelTrimCell>>(emptySet()) }
+    var selectedCell by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var gridView by remember { mutableStateOf(FuelTrimView.DRAFT) }
+    // Counts every analysis (logs read, settings applied, cleared): a write question asked under one
+    // analysis is refused if another one replaced it while the question was open.
+    var analysisVersion by remember { mutableStateOf(0) }
+    LaunchedEffect(baseRevision, draft?.number) {
+        keptCells = emptySet()
+        selectedCell = null
+    }
+
+    // The draft after the pass: base × (1 + correction), kept cells at the base, everything else as the draft holds it.
+    val proposedZ: Array<Array<Double>>? = remember(gridParent, inputRkw, trimResult, keptCells) {
+        if (gridParent == null || inputRkw == null) null
+        else FuelTrimProposal.proposed(
+            base = gridParent.zAxis,
+            current = inputRkw.zAxis.takeIf { rows -> rows.size == gridParent.zAxis.size } ?: gridParent.zAxis,
+            corrections = trimResult?.corrections ?: emptyArray(),
+            kept = keptCells
+        )
+    }
+    val gridData: FuelTrimGridData? = remember(gridParent, proposedZ) {
+        if (gridParent == null || proposedZ == null) null
+        else FuelTrimGridData(gridParent.yAxis, gridParent.xAxis, gridParent.zAxis, proposedZ)
     }
 
     // ── Write state ──
     val binFile by BinFilePreferences.file.collectAsState()
     val binLoaded = binFile.exists() && binFile.isFile
-    // The output is computed from the map list, which is behind the BIN from a
-    // committed write until the app has re-read it. Writing it then would take
-    // that write back.
+    // The grid is computed from the map list, which is behind the BIN from a committed write until the
+    // app has re-read it. Writing then would take that write back.
     val commits by BinWriter.commitCount.collectAsState()
     val readCommit by BinParser.readCommit.collectAsState()
     val rereadPending = readCommit < commits
-    val canWrite = binLoaded && rkwPair != null && outputRkw != null && !rereadPending
-    val writeTarget = rememberWriteTarget()
-    // The cells the write would change: the proposed z is encoded as a write encodes it and
-    // compared with the draft BIN's bytes now (re-counted after every committed write).
-    val changedCells: Result<Int>? = remember(outputRkw, rkwPair, writeTarget, commits) {
-        val def = rkwPair?.first
-        val draft = (writeTarget as? WriteTarget.ToDraft)?.draft
-        if (def == null || outputRkw == null || draft == null) null
+    val canWrite = binLoaded && rkwPair != null && proposedZ != null && trimResult != null &&
+        baseProblem == null && !rereadPending
+    // The cells the write would change: the proposed z is encoded as a write encodes it and compared
+    // with the draft BIN's bytes now (re-counted after every committed write).
+    val changedCells: Result<Int>? = remember(proposedZ, rkwDef, draft, commits, trimResult) {
+        if (rkwDef == null || proposedZ == null || draft == null || trimResult == null) null
         else runCatching {
-            BinWriter.changedCellCount(draft.binFile, def, Map3d(emptyArray(), emptyArray(), outputRkw.zAxis))
+            BinWriter.changedCellCount(draft.binFile, rkwDef, Map3d(emptyArray(), emptyArray(), proposedZ))
         }
     }
     val cellCount: Int? = changedCells?.getOrNull()
@@ -229,11 +286,8 @@ fun FuelTrimScreen() {
         cellCount == 1 -> "Write 1 cell to ${writeTarget.label} draft"
         else -> "Write $cellCount cells to ${writeTarget.label} draft"
     }
-    var showWriteConfirmation by remember { mutableStateOf(false) }
+    var pendingWrite by remember { mutableStateOf<PendingWrite?>(null) }
     var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
-
-    // ── Per-cell diagnostics state ──
-    var selectedDiagCell by remember { mutableStateOf<FuelTrimCellDiagnostic?>(null) }
 
     // Reads exactly [files] (picked in a dialog, or a revision's logs) and analyses them.
     fun loadFuelTrimFiles(files: List<java.io.File>) {
@@ -242,7 +296,9 @@ fun FuelTrimScreen() {
         loadedLogData = null
         trimResult = null
         diagnosticResult = null
-        selectedDiagCell = null
+        selectedCell = null
+        keptCells = emptySet()
+        analysisVersion++
         scope.launch {
             withContext(Dispatchers.IO) {
                 try {
@@ -259,6 +315,7 @@ fun FuelTrimScreen() {
                         loadedLogData = allLogData
                         trimResult = analyzed
                         diagnosticResult = diagResult
+                        analysisVersion++
                         logStatus = analysisStatus(
                             "✓ Loaded ${files.size} file(s)",
                             diagResult,
@@ -271,7 +328,9 @@ fun FuelTrimScreen() {
                         loadedLogData = null
                         trimResult = null
                         diagnosticResult = null
-                        selectedDiagCell = null
+                        selectedCell = null
+                        keptCells = emptySet()
+                        analysisVersion++
                         logStatus = "Error: ${e.message}"
                         showProgress = false
                     }
@@ -281,12 +340,17 @@ fun FuelTrimScreen() {
     }
 
     // The open car's logs: the revision's logs are read as soon as the rk_w map is known.
-    val toolLogs = rememberToolLogs(LogTool.FUEL_TRIM)
     val logSignature = toolLogs?.signature
     val rkwKnown = rkwPair != null
+    // The corrections come from the logs, not from the rk_w values, so a re-read of the BIN after a write
+    // (the map list briefly empties) does not analyse the same logs again: that would drop the cells the
+    // tuner kept and the selection. Reload, or other logs, change the signature and do.
+    var analysedSignature by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(logSignature, rkwKnown) {
         val logs = toolLogs ?: return@LaunchedEffect
         if (logs.logs.isEmpty() || !rkwKnown) return@LaunchedEffect
+        if (analysedSignature == logSignature && (trimResult != null || showProgress)) return@LaunchedEffect
+        analysedSignature = logSignature
         loadFuelTrimFiles(logs.files)
     }
 
@@ -339,36 +403,58 @@ fun FuelTrimScreen() {
     }
 
     // ── Write dialog ──
-    if (showWriteConfirmation) {
+    pendingWrite?.let { pending ->
         AlertDialog(
-            onDismissRequest = { showWriteConfirmation = false },
-            title = { Text("$writeLabelText?") },
-            text = { Text("Are you sure you want to write rk_w corrections to the binary?") },
+            onDismissRequest = { pendingWrite = null },
+            title = { Text("${pending.label}?") },
+            text = { Text(writeQuestionText(pending.draftLabel)) },
             confirmButton = {
                 TextButton(onClick = {
-                    showWriteConfirmation = false
-                    val tableDef = rkwPair?.first
+                    pendingWrite = null
                     // A write can commit while this question is on screen.
                     if (BinParser.readCommit.value < BinWriter.commitCount.value) {
                         writeStatus = BinWriteStatus.Error(
-                            "$WAITING_FOR_REREAD. Nothing was written; click Write rk_w again " +
+                            "$WAITING_FOR_REREAD. Nothing was written; press the write button again " +
                                 "once the table has refreshed."
                         )
-                    } else if (outputRkw != null && tableDef != null) {
+                    } else if (pending.version != analysisVersion || pending.baseRevision != baseRevision ||
+                        pending.draftNumber != draft?.number
+                    ) {
+                        // The logs, the settings or the revision changed under the question.
+                        writeStatus = BinWriteStatus.Error(
+                            "The analysis changed while the question was open. Nothing was written."
+                        )
+                    } else {
                         writeStatus = binWriteStatusToDraft { draftBin ->
-                            // Trims only change z — write z ONLY. Never re-write the
-                            // x/y axes read from the bin: it's pointless for a trim,
-                            // and it would faithfully re-persist axis damage from bins
-                            // written by pre-2.1.3 versions (zeroed load axes).
-                            val zOnly = Map3d(emptyArray(), emptyArray(), outputRkw.zAxis)
-                            BinWriter.write(draftBin, tableDef, zOnly)
+                            // Trims only change z — write z ONLY. Never re-write the x/y axes read
+                            // from the bin: it's pointless for a trim, and it would faithfully
+                            // re-persist axis damage from bins written by pre-2.1.3 versions.
+                            BinWriter.write(draftBin, pending.def, Map3d(emptyArray(), emptyArray(), pending.z))
                         }
                     }
                 }) { Text("Yes") }
             },
             dismissButton = {
-                TextButton(onClick = { showWriteConfirmation = false }) { Text("No") }
+                TextButton(onClick = { pendingWrite = null }) { Text("No") }
             }
+        )
+    }
+
+    val inspection: CellInspection? = selectedCell?.let { (r, c) ->
+        val g = gridData ?: return@let null
+        if (r !in g.rpm.indices || c !in g.load.indices) return@let null
+        val cell = diagnosticResult?.diagnostics?.getOrNull(r)?.getOrNull(c)
+        CellInspection(
+            rpm = g.rpm[r],
+            load = g.load[c],
+            parentValue = g.parent[r][c],
+            newValue = g.proposed[r][c],
+            inDraftNow = inputRkw?.zAxis?.getOrNull(r)?.getOrNull(c),
+            changePercent = g.change(r, c),
+            reason = cell?.let { CellReason.of(it, fuelTrimSettings) },
+            additiveAdaptationSuspect = cell?.additiveAdaptationSuspect == true,
+            outlierDownweighted = cell?.outlierDownweightedCount ?: 0,
+            kept = (r to c) in keptCells
         )
     }
 
@@ -380,23 +466,62 @@ fun FuelTrimScreen() {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Description
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            tonalElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
+        // Header: title, what it is computed from, the write button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.Top
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text("Fuel Trim Analysis (STFT / LTFT)", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(8.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    "Load MED17 logs containing fuel trim data (frm_w / fra_w / longft1_w) to " +
-                        "analyze per-bin average trims across the rk_w grid. Corrections are applied " +
-                        "to the rk_w map (Rel fuel mass fac) and can be written back to the binary. " +
-                        "Positive correction = add fuel, negative = remove fuel.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    "Fuel trim",
+                    style = TqTheme.typography.headlineLarge, color = tq.text,
+                    modifier = Modifier.testTag("fuel-trim-title")
                 )
+                val logCount = toolLogs?.logs?.size ?: 0
+                Text(
+                    "Relative fuel mass map (RKW), " + when (logCount) {
+                        0 -> "no DS1 logs loaded"
+                        1 -> "corrected from 1 DS1 log"
+                        else -> "corrected from $logCount DS1 logs"
+                    },
+                    style = TqTheme.typography.bodyMedium, color = tq.text2,
+                    modifier = Modifier.testTag("fuel-trim-subtitle")
+                )
+            }
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                TqPrimaryButton(
+                    text = writeLabelText,
+                    onClick = {
+                        val z = proposedZ
+                        val def = rkwDef
+                        if (z != null && def != null && writeTarget is WriteTarget.ToDraft) {
+                            pendingWrite = PendingWrite(
+                                version = analysisVersion,
+                                baseRevision = baseRevision,
+                                draftNumber = writeTarget.draft.number,
+                                draftLabel = writeTarget.label,
+                                label = writeLabelText,
+                                def = def,
+                                z = z
+                            )
+                        }
+                    },
+                    enabled = canWrite && writeTarget.isWritable && cellCount != 0,
+                    modifier = Modifier.testTag("fuel-trim-write")
+                )
+                if (canWrite && cellCount == 0) {
+                    Text(
+                        "Nothing to write",
+                        style = TqTheme.typography.bodySmall, color = tq.text3,
+                        modifier = Modifier.testTag("fuel-trim-no-cells")
+                    )
+                }
+                WriteTargetNote(writeTarget)
+                if (binLoaded && rereadPending) {
+                    Text(WAITING_FOR_REREAD, style = TqTheme.typography.bodySmall, color = tq.text3)
+                }
+                WriteStatusLine(status = writeStatus, modifier = Modifier.testTag("fuel-trim-write-status"))
             }
         }
 
@@ -426,45 +551,83 @@ fun FuelTrimScreen() {
             }
         }
 
-        // Input rk_w table
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            tonalElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    "Input: Current rk_w (Rel Fuel Mass Factor)",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                if (rkwMetadata != null) {
-                    Text(
-                        rkwMetadata.displayLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                if (inputRkw != null) {
-                    val tableHeight = ((inputRkw.yAxis.size + 1) * 24 + 4).dp
-                    Box(modifier = Modifier.fillMaxWidth().height(tableHeight)) {
-                        MapTable(
-                            map = inputRkw,
-                            editable = false,
-                            testTagPrefix = "fuel-trim-input"
-                        )
-                    }
-                } else {
-                    Text(
-                        "Not configured — select rk_w map in Configuration",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
+        // The correction is computed against one revision: a refusal says which and why.
+        if (baseProblem != null) {
+            Text(
+                baseProblem,
+                style = TqTheme.typography.bodyMedium, color = tq.coral,
+                modifier = Modifier.fillMaxWidth().testTag("fuel-trim-base-refused")
+            )
+        } else if (baseLabel != null && trimResult != null) {
+            Text(
+                "Corrections are computed on $baseLabel, the map the car ran when these logs were taken.",
+                style = TqTheme.typography.bodySmall, color = tq.text3,
+                modifier = Modifier.testTag("fuel-trim-base")
+            )
         }
 
+        // The grid: R<n> | Draft | Change, with the inspector for the selected cell
+        if (gridData != null && baseLabel != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TqSegmented(
+                    options = FuelTrimView.entries,
+                    selected = gridView,
+                    onSelect = { gridView = it },
+                    label = { view ->
+                        when (view) {
+                            FuelTrimView.PARENT -> baseLabel
+                            FuelTrimView.DRAFT -> "Draft"
+                            FuelTrimView.CHANGE -> "Change"
+                        }
+                    },
+                    optionTag = { "fuel-trim-view-${it.name.lowercase()}" },
+                    modifier = Modifier.testTag("fuel-trim-views")
+                )
+                FuelTrimLegend(gridData, gridView)
+            }
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val gridContent: @Composable () -> Unit = {
+                    FuelTrimGrid(
+                        data = gridData,
+                        view = gridView,
+                        selected = selectedCell,
+                        onSelect = { r, c -> selectedCell = r to c }
+                    )
+                }
+                val inspectorContent: @Composable (Modifier) -> Unit = { mod ->
+                    Plate(modifier = mod.testTag("fuel-trim-inspector"), contentPadding = PaddingValues(16.dp)) {
+                        FuelTrimInspectorBody(
+                            cell = inspection,
+                            parentLabel = baseLabel,
+                            draftLabel = (writeTarget as? WriteTarget.ToDraft)?.label,
+                            onKeep = { selectedCell?.let { keptCells = keptCells + it } },
+                            onUndoKeep = { selectedCell?.let { keptCells = keptCells - it } }
+                        )
+                    }
+                }
+                if (maxWidth >= 1260.dp) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Top) {
+                        Box(modifier = Modifier.weight(1f)) { gridContent() }
+                        inspectorContent(Modifier.width(300.dp))
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        gridContent()
+                        inspectorContent(Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        } else if (inputRkw == null) {
+            Text(
+                "Not configured — select rk_w map in Configuration",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
         // Log Loading
         Surface(
             shape = MaterialTheme.shapes.medium,
@@ -559,6 +722,10 @@ fun FuelTrimScreen() {
                                     val diagResult = analyzeLoadedData(data, updated)
                                     diagnosticResult = diagResult
                                     trimResult = diagResult.toFuelTrimResult()
+                                    // The kept cells belonged to the analysis the settings just replaced.
+                                    keptCells = emptySet()
+                                    selectedCell = null
+                                    analysisVersion++
                                     logStatus = analysisStatus("Reanalyzed", diagResult, updated)
                                 }
                             } catch (e: Exception) {
@@ -579,7 +746,9 @@ fun FuelTrimScreen() {
                             trimResult = null
                             diagnosticResult = null
                             loadedLogData = null
-                            selectedDiagCell = null
+                            selectedCell = null
+                            keptCells = emptySet()
+                            analysisVersion++
                             logStatus = "Cleared"
                         }) {
                             Text("Clear")
@@ -689,123 +858,6 @@ fun FuelTrimScreen() {
                 }
             }
 
-            // Output: corrected rk_w with diagnostic cell coloring
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                tonalElevation = 1.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        "Output: Corrected rk_w",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    if (outputRkw != null) {
-                        val outHeight = ((outputRkw.yAxis.size + 1) * 24 + 4).dp
-                        val colorProvider: ((Int, Int) -> Color?)? = diagnosticResult?.let { diag ->
-                            { rowIdx: Int, colIdx: Int ->
-                                cellDiagnosticColor(diag, outputRkw, rowIdx, colIdx, tq)
-                            }
-                        }
-                        Box(modifier = Modifier.fillMaxWidth().height(outHeight)) {
-                            MapTable(
-                                map = outputRkw,
-                                editable = false,
-                                testTagPrefix = "fuel-trim-output",
-                                cellColorProvider = colorProvider,
-                                onCellSelected = { rowIdx, colIdx ->
-                                    diagnosticResult?.let { diag ->
-                                        val rpmVal = if (rowIdx < outputRkw.yAxis.size) outputRkw.yAxis[rowIdx] else return@let
-                                        val loadVal = if (colIdx < outputRkw.xAxis.size) outputRkw.xAxis[colIdx] else return@let
-                                        val rIdx = FuelTrimAnalyzer.nearestBinIndex(rpmVal, diag.rpmBins)
-                                        val lIdx = FuelTrimAnalyzer.nearestBinIndex(loadVal, diag.loadBins)
-                                        selectedDiagCell = diag.diagnostics[rIdx][lIdx]
-                                    }
-                                }
-                            )
-                        }
-
-                        // Per-cell diagnostics panel
-                        selectedDiagCell?.let { cell ->
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Text(
-                                        "Cell: ${diagFormatter.format(cell.rpmBin)} RPM \u00d7 ${diagFormatter.format(cell.loadBin)}% load",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        "Samples: ${cell.sampleCount} · effective weight: " +
-                                            diagFormatter.format(cell.effectiveSampleWeight),
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                    Text(
-                                        "Mean trim: %+.1f%%".format(cell.meanTrimPercent),
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                    Text(
-                                        "Std deviation: \u00b1${diagFormatter.format(cell.stdDevPercent)}%",
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                    if (cell.additiveAdaptationSuspect) {
-                                        Text(
-                                            "⚠ additive adaptation not logged — idle correction suspect",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.error
-                                        )
-                                    }
-                                    if (cell.outlierDownweightedCount > 0) {
-                                        Text(
-                                            "Outliers down-weighted: ${cell.outlierDownweightedCount}",
-                                            style = MaterialTheme.typography.bodySmall
-                                        )
-                                    }
-                                    if (cell.rejected) {
-                                        Text(
-                                            "\u26a0 ${cell.rejectReason ?: "Rejected"}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.error
-                                        )
-                                    } else if (cell.correctionApplied != 0.0) {
-                                        Text(
-                                            "Correction: %+.1f%%".format(cell.correctionApplied),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = TqTheme.colors.lime
-                                        )
-                                    } else {
-                                        Text(
-                                            "Within threshold \u2014 no correction",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    } else if (inputRkw == null) {
-                        Text(
-                            "Configure rk_w map to see corrected output",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        Text(
-                            "All trims within threshold — no corrections needed",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
             // Diagnostics
             if (fuelTrimResult.warnings.isNotEmpty()) {
                 Surface(
@@ -835,40 +887,6 @@ fun FuelTrimScreen() {
             }
         }
 
-        // Write button + status
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Button(
-                onClick = { showWriteConfirmation = true },
-                enabled = canWrite && writeTarget.isWritable && cellCount != 0,
-                modifier = Modifier.testTag("fuel-trim-write")
-            ) {
-                Text(writeLabelText)
-            }
-            if (canWrite && cellCount == 0) {
-                Text(
-                    "No cells change",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("fuel-trim-no-cells")
-                )
-            }
-            WriteTargetNote(writeTarget)
-            if (binLoaded && rereadPending) {
-                Text(
-                    WAITING_FOR_REREAD,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            WriteStatusLine(
-                status = writeStatus,
-                modifier = Modifier.testTag("fuel-trim-write-status")
-            )
-        }
-
         // ── Bulk Apply section ──
         if (availableRkwTables.size > 1 && diagnosticResult != null) {
             Surface(
@@ -895,7 +913,9 @@ fun FuelTrimScreen() {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
                                 "Apply the same corrections to additional rk_w tables in this BIN. " +
-                                    "On DS1 tunes, each fuel type / map switch / HO variant has its own table.",
+                                    "On DS1 tunes, each fuel type / map switch / HO variant has its own table. " +
+                                    "Every table is corrected from the revision the logs were taken on, so " +
+                                    "applying the same logs again changes nothing.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1064,34 +1084,56 @@ fun FuelTrimScreen() {
                                             return@Button
                                         }
                                         val draftBin = target.draft.binFile
+                                        val sourceBin = baseBin
+                                        val sourceLabel = baseLabel
+                                        if (baseProblem != null || sourceBin == null || sourceLabel == null) {
+                                            bulkApplyProgress = "⚠ " + (baseProblem ?: "No revision to correct from.")
+                                            return@Button
+                                        }
+                                        val kept = keptCells
                                         bulkApplyRunning = true
                                         bulkApplyProgress = "Applying to ${selected.size} table(s)..."
                                         scope.launch {
                                             withContext(Dispatchers.IO) {
                                                 var successCount = 0
                                                 val failures = mutableListOf<String>()
-                                                // Correct what the BIN holds now: mapList is re-read in
-                                                // the background after every write and can still show
-                                                // the contents from before the previous apply.
+                                                // Correct what the revision the logs were taken on holds, not what the
+                                                // draft holds now: a second apply of the same logs lands on the same
+                                                // cells. The draft is read from disk (mapList is re-read in the
+                                                // background after every write) for the cells no correction touches.
+                                                val definitions = selected.map { it.tableDefinition }
+                                                val onBase = runCatching {
+                                                    BinParser.parseToList(ByteArrayInputStream(sourceBin.readBytes()), definitions)
+                                                }
                                                 val onDisk = runCatching {
-                                                    BinParser.parseToList(
-                                                        ByteArrayInputStream(draftBin.readBytes()),
-                                                        selected.map { it.tableDefinition }
-                                                    )
+                                                    BinParser.parseToList(ByteArrayInputStream(draftBin.readBytes()), definitions)
                                                 }
                                                 for ((index, table) in selected.withIndex()) {
                                                     try {
-                                                        // A table the file no longer holds goes to the
-                                                        // writer as shown, which refuses it and says why.
+                                                        // A table the revision does not hold is refused with its reason.
+                                                        val baseMap = onBase.getOrThrow()[index].second
+                                                            .takeIf { it.zAxis.isNotEmpty() }
+                                                            ?: error("$sourceLabel's BIN does not hold this table")
                                                         val current = onDisk.getOrThrow()[index].second
-                                                            .takeIf { it.zAxis.isNotEmpty() } ?: table.map
+                                                            .takeIf { it.zAxis.isNotEmpty() } ?: baseMap
                                                         val corrected = FuelTrimBulkApply.applyCorrections(
-                                                            current,
+                                                            baseMap,
                                                             diag.corrections, diag.rpmBins, diag.loadBins
                                                         )
+                                                        // A cell no correction touches keeps what the draft holds; a cell the
+                                                        // tuner kept goes back to the revision's value.
+                                                        val z = Array(baseMap.zAxis.size) { r ->
+                                                            Array(baseMap.zAxis[r].size) { c ->
+                                                                when {
+                                                                    (r to c) in kept -> baseMap.zAxis[r][c]
+                                                                    corrected.zAxis[r][c] != baseMap.zAxis[r][c] -> corrected.zAxis[r][c]
+                                                                    else -> current.zAxis.getOrNull(r)?.getOrNull(c) ?: baseMap.zAxis[r][c]
+                                                                }
+                                                            }
+                                                        }
                                                         // Trims only change z — write z ONLY, never the axes
                                                         // (see the single-write path for rationale).
-                                                        val zOnly = Map3d(emptyArray(), emptyArray(), corrected.zAxis)
+                                                        val zOnly = Map3d(emptyArray(), emptyArray(), z)
                                                         BinWriter.write(
                                                             draftBin,
                                                             table.tableDefinition,
@@ -1120,7 +1162,7 @@ fun FuelTrimScreen() {
                                         }
                                     },
                                     enabled = selectedTables.isNotEmpty() && binLoaded && !bulkApplyRunning &&
-                                        writeTarget.isWritable,
+                                        writeTarget.isWritable && baseProblem == null && baseBin != null,
                                     modifier = Modifier.testTag("fuel-trim-bulk-apply")
                                 ) {
                                     Text(
@@ -1151,37 +1193,5 @@ fun FuelTrimScreen() {
                 }
             }
         }
-    }
-}
-
-/**
- * Map a diagnostic result cell to a background colour for the corrected rk_w MapTable.
- *
- * - **Green** (0x4000C853): correction applied, low std_dev
- * - **Yellow** (0x40FFD600): correction applied, moderate std_dev (> 3%)
- * - **Red** (0x40FF1744): bin rejected (high std_dev or insufficient samples)
- * - **null**: no data — default MapTable colouring
- */
-private fun cellDiagnosticColor(
-    diag: FuelTrimDiagnosticResult,
-    outputRkw: Map3d,
-    rowIdx: Int,
-    colIdx: Int,
-    tq: TqColors,
-): Color? {
-    val rpmVal = if (rowIdx < outputRkw.yAxis.size) outputRkw.yAxis[rowIdx] else return null
-    val loadVal = if (colIdx < outputRkw.xAxis.size) outputRkw.xAxis[colIdx] else return null
-
-    val rIdx = FuelTrimAnalyzer.nearestBinIndex(rpmVal, diag.rpmBins)
-    val lIdx = FuelTrimAnalyzer.nearestBinIndex(loadVal, diag.loadBins)
-    val cell = diag.diagnostics[rIdx][lIdx]
-
-    return when {
-        cell.sampleCount == 0 -> null
-        cell.rejected -> tq.coral.copy(alpha = 0.25f)                        // red — rejected
-        cell.correctionApplied != 0.0 && cell.stdDevPercent > 3.0 ->
-            tq.chart[8].copy(alpha = 0.25f)                                     // yellow — correction with moderate σ
-        cell.correctionApplied != 0.0 -> tq.lime.copy(alpha = 0.25f)        // green — good correction
-        else -> null
     }
 }
