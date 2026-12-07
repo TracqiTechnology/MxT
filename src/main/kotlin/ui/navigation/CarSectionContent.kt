@@ -34,7 +34,7 @@ fun CarSectionContent(section: CarSection, car: Car, nav: NavigationState) {
         CarSection.Calibration ->
             if (isConfigured) CalibrationContent(navState = nav) else ConfigurationRequiredPlaceholder()
         CarSection.Optimizer ->
-            if (isConfigured) OptimizerScreen(preloadedLogDir = nav.optimizerLogDir) else ConfigurationRequiredPlaceholder()
+            if (isConfigured) OptimizerScreen() else ConfigurationRequiredPlaceholder()
         CarSection.Tools -> ToolsContent(navState = nav)
         is CarSection.RevisionLogs -> RevisionLogsScreen(car, section.revision, nav)
         is CarSection.LogDetail -> LogDetailScreen(car, section.logId, nav)

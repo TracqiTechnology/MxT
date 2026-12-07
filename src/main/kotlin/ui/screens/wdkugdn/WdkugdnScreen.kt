@@ -316,7 +316,6 @@ private fun WdkugdnTab(
 @Composable
 private fun AlphaNDiagnosticTab() {
     val scope = rememberCoroutineScope()
-    val fileChooser = LocalFileChooser.current
     val mapList by BinParser.mapList.collectAsState()
     var alphaNResult by remember { mutableStateOf<AlphaNDiagnostic.AlphaNResult?>(null) }
     var isLoading by remember { mutableStateOf(false) }
@@ -491,51 +490,7 @@ private fun AlphaNDiagnosticTab() {
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (toolLogs != null) {
-                ToolLogsBar(toolLogs, modifier = Modifier.weight(1f))
-            } else {
-                Button(
-                    onClick = {
-                        val dialog = FileDialog(null as Frame?, "Select Alpha-N Log File", FileDialog.LOAD)
-                        dialog.file = "*.csv"
-                        dialog.isVisible = true
-                        val dir = dialog.directory
-                        val file = dialog.file
-                        if (dir != null && file != null) {
-                            isLoading = true
-                            scope.launch(Dispatchers.IO) {
-                                val logFile = File(dir, file)
-                                loadedFileName = logFile.name
-                                val logData = AlphaNLogParser.parseLogFile(logFile)
-                                runAnalysis(logData)
-                                isLoading = false
-                            }
-                        }
-                    },
-                    enabled = !isLoading
-                ) {
-                    Text("Load Log File")
-                }
-
-                Button(
-                    onClick = {
-                        val targetDir = fileChooser.openDirectory("Select Alpha-N Log Directory")
-                        if (targetDir != null) {
-                            isLoading = true
-                            scope.launch(Dispatchers.IO) {
-                                loadedFileName = targetDir.name + "/"
-                                val logData = AlphaNLogParser.parseLogDirectory(targetDir)
-                                runAnalysis(logData)
-                                isLoading = false
-                            }
-                        }
-                    },
-                    enabled = !isLoading
-                ) {
-                    Text("Load Log Directory")
-                }
-
-            }
+            toolLogs?.let { ToolLogsBar(it, modifier = Modifier.weight(1f)) }
 
             if (isLoading) {
                 CircularProgressIndicator(modifier = Modifier.size(24.dp))

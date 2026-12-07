@@ -89,9 +89,8 @@ class ReplayOpenLoopWriteReasonTest : Me7RealWiringTestBase() {
     private fun assertWriteShowsReason(tab: String, prepare: ComposeUiTest.() -> Unit) {
         var truncated = ""
         runDesktopComposeUiTest(width = 1600, height = 1200) {
+            replay.CarLogs.open(listOf(me7Log, afrLog))
             setContent { ui.screens.openloop.OpenLoopScreen() }
-            OpenLoopLogParser.loadFile(me7Log)
-            AfrLogParser.load(afrLog)
             // The top tab; the Correction tab's own "MLHFM" sub-tab appears only
             // after selecting it.
             val tabMatcher = hasText(tab) and hasClickAction()

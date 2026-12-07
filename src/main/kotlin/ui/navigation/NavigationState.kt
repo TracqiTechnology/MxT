@@ -145,10 +145,6 @@ class NavigationState {
     var dualInjectionKrktePfi: String? = null
     var dualInjectionKrkteGdi: String? = null
 
-    // Pre-loaded log data for screenshot harness (screens auto-load when non-null)
-    var ldrpidLogDir: java.io.File? = null
-    var fuelTrimLogFiles: List<java.io.File>? = null
-    var optimizerLogDir: java.io.File? = null
     var axisRescalerPreloadMap: domain.math.map.Map3d? = null
 
     fun navigateToChooseCustomer() = open(AppScreen.ChooseCustomer)

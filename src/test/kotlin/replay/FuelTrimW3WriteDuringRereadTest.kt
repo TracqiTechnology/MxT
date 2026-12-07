@@ -203,9 +203,12 @@ class FuelTrimW3WriteDuringRereadTest {
             for (cell in cells) assertEquals(cell.stock, word(open.bytes(), cell.offset))
             val logs = listOf(file(LOG))
             val held = HeldReread().also { reread = it }
+            CarLogs.open(logs)
             runComposeUiTest(testTimeout = 5.minutes) {
-                setContent { FuelTrimScreen(preloadedLogFiles = logs) }
+                setContent { FuelTrimScreen() }
                 waitUntil(timeoutMillis = 120_000) { textOf("fuel-trim-status")?.startsWith("✓ Loaded") == true }
+                assertEquals("✓ Loaded 1 file(s)", textOf("fuel-trim-status")?.substringBefore(" —"), "the log R0 holds")
+                assertEquals("1 log from R0", with(RevisionLogsInteractions) { toolLogsLabel() }, "the logs the screen reads")
                 steps(open, input, tables, held)
                 // Nothing may be left waiting on the lock when the screen goes away.
                 held.release()

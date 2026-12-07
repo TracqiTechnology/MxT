@@ -907,17 +907,7 @@ private fun SplitCalculatorTab(
                 Text("Log-Based Refinement", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (toolLogs != null) ToolLogsBar(toolLogs, modifier = Modifier.weight(1f)) else Button(onClick = {
-                        val dialog = FileDialog(Frame(), "Select MED17 Log File", FileDialog.LOAD)
-                        dialog.isVisible = true
-                        val dir = dialog.directory
-                        val file = dialog.file
-                        if (dir != null && file != null) {
-                            loadPfiLog(File(dir, file))
-                        }
-                    }) {
-                        Text("Load PFI Log")
-                    }
+                    toolLogs?.let { ToolLogsBar(it, modifier = Modifier.weight(1f)) }
                     Button(onClick = {
                         pfiResult = PfiShareCalculator.calculateRpmDependentShare()
                         pfi2dResult = null

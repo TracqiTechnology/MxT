@@ -77,11 +77,27 @@ object OptimizerW9Interactions {
         return dir
     }
 
+    /** The open car's R0 holds [dir]'s logs and the Optimizer reads them as they are. */
+    fun openCarWithLogs(dir: File) {
+        CarLogs.open(dir.listFiles()!!.filter { it.isFile }.sortedBy { it.name })
+    }
+
+    /** "Reload" on the logs bar: the same logs are read again with the current parameters and BIN. */
     @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.loadLogDirectory(chooser: FakeFileChooser, dir: File) {
-        chooser.queueOpen(dir)
-        onNodeWithTag("opt-load-dir").performScrollTo().performClick()
+    fun ComposeUiTest.reloadLogs() {
+        with(RevisionLogsInteractions) { reloadTool() }
         waitForIdle()
+    }
+
+    /** The logs bar of a car's Optimizer: "<n> logs from R0 · <rows> WOT rows · <lo>–<hi> rpm", n counted by the test. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.assertLogsBar(files: Int, wotRows: Int) {
+        val noun = if (files == 1) "log" else "logs"
+        val shown = with(RevisionLogsInteractions) { toolLogsLabel() }.orEmpty()
+        kotlin.test.assertTrue(
+            Regex("$files $noun from R0 \\u00B7 ${"%,d".format(wotRows)} WOT rows \\u00B7 [0-9,]+\\u2013[0-9,]+ rpm").matches(shown),
+            "the logs bar: $shown"
+        )
     }
 
     @OptIn(ExperimentalTestApi::class)

@@ -293,7 +293,7 @@ fun main() {
     captureScreenWithLogData(
         filename = "kfvpdksd.png",
         loadData = {
-            KfvpdksdLogParser.loadDirectory(File("example/me7/logs/me7/")) { _, _ -> }
+            useLogs(logFiles("example/me7/logs/me7"))
         }
     ) {
         val navState = NavigationState()
@@ -305,7 +305,7 @@ fun main() {
 
     captureScreenWithLogData(
         filename = "closed_loop_mlhfm_filter.png",
-        loadData = { ClosedLoopLogParser.loadDirectory(File("example/me7/logs/me7/")) }
+        loadData = { useLogs(logFiles("example/me7/logs/me7")) }
     ) {
         val navState = NavigationState()
         navState.closedLoopTab = 0
@@ -315,7 +315,7 @@ fun main() {
 
     captureScreenWithLogData(
         filename = "closed_loop_mlhfm_corrected_percentage.png",
-        loadData = { ClosedLoopLogParser.loadDirectory(File("example/me7/logs/me7/")) }
+        loadData = { useLogs(logFiles("example/me7/logs/me7")) }
     ) {
         val navState = NavigationState()
         navState.closedLoopTab = 2
@@ -326,7 +326,7 @@ fun main() {
 
     captureScreenWithLogData(
         filename = "closed_loop_mlhfm_derivative.png",
-        loadData = { ClosedLoopLogParser.loadDirectory(File("example/me7/logs/me7/")) }
+        loadData = { useLogs(logFiles("example/me7/logs/me7")) }
     ) {
         val navState = NavigationState()
         navState.closedLoopTab = 2
@@ -337,7 +337,7 @@ fun main() {
 
     captureScreenWithLogData(
         filename = "closed_loop_mlhfm_corrected.png",
-        loadData = { ClosedLoopLogParser.loadDirectory(File("example/me7/logs/me7/")) }
+        loadData = { useLogs(logFiles("example/me7/logs/me7")) }
     ) {
         val navState = NavigationState()
         navState.closedLoopTab = 2
@@ -348,7 +348,7 @@ fun main() {
 
     captureScreenWithLogData(
         filename = "closed_loop_mlhfm_corrected_best_fit.png",
-        loadData = { ClosedLoopLogParser.loadDirectory(File("example/me7/logs/me7/")) }
+        loadData = { useLogs(logFiles("example/me7/logs/me7")) }
     ) {
         val navState = NavigationState()
         navState.closedLoopTab = 2
@@ -363,8 +363,7 @@ fun main() {
     captureScreenWithLogData(
         filename = "open_loop_mlhfm_logs.png",
         loadData = {
-            OpenLoopLogParser.loadFile(File("example/me7/logs/me7/me7logger.csv"))
-            AfrLogParser.load(File("example/me7/logs/ziet/zeitronix.csv"))
+            useLogs(listOf(File("example/me7/logs/me7/me7logger.csv"), File("example/me7/logs/ziet/zeitronix.csv")))
         }
     ) {
         val navState = NavigationState()
@@ -377,8 +376,7 @@ fun main() {
     captureScreenWithLogData(
         filename = "open_loop_mlhfm_airflow.png",
         loadData = {
-            OpenLoopLogParser.loadFile(File("example/me7/logs/me7/me7logger.csv"))
-            AfrLogParser.load(File("example/me7/logs/ziet/zeitronix.csv"))
+            useLogs(listOf(File("example/me7/logs/me7/me7logger.csv"), File("example/me7/logs/ziet/zeitronix.csv")))
         }
     ) {
         val navState = NavigationState()
@@ -390,8 +388,8 @@ fun main() {
 
     captureScreenWithTwoPhaseLogData(
         filename = "open_loop_mlhfm_correction.png",
-        loadPhase1 = { OpenLoopLogParser.loadFile(File("example/me7/logs/me7/me7logger.csv")) },
-        loadPhase2 = { AfrLogParser.load(File("example/me7/logs/ziet/zeitronix.csv")) }
+        loadPhase1 = { useLogs(listOf(File("example/me7/logs/me7/me7logger.csv"))) },
+        loadPhase2 = { useLogs(listOf(File("example/me7/logs/ziet/zeitronix.csv")), replace = false) }
     ) {
         val navState = NavigationState()
         navState.openLoopTab = 2
@@ -402,8 +400,8 @@ fun main() {
 
     captureScreenWithTwoPhaseLogData(
         filename = "open_loop_mlhfm_correction_percentage.png",
-        loadPhase1 = { OpenLoopLogParser.loadFile(File("example/me7/logs/me7/me7logger.csv")) },
-        loadPhase2 = { AfrLogParser.load(File("example/me7/logs/ziet/zeitronix.csv")) }
+        loadPhase1 = { useLogs(listOf(File("example/me7/logs/me7/me7logger.csv"))) },
+        loadPhase2 = { useLogs(listOf(File("example/me7/logs/ziet/zeitronix.csv")), replace = false) }
     ) {
         val navState = NavigationState()
         navState.openLoopTab = 2
@@ -414,8 +412,8 @@ fun main() {
 
     captureScreenWithTwoPhaseLogData(
         filename = "open_loop_mlhfm_correction_best_fit.png",
-        loadPhase1 = { OpenLoopLogParser.loadFile(File("example/me7/logs/me7/me7logger.csv")) },
-        loadPhase2 = { AfrLogParser.load(File("example/me7/logs/ziet/zeitronix.csv")) }
+        loadPhase1 = { useLogs(listOf(File("example/me7/logs/me7/me7logger.csv"))) },
+        loadPhase2 = { useLogs(listOf(File("example/me7/logs/ziet/zeitronix.csv")), replace = false) }
     ) {
         val navState = NavigationState()
         navState.openLoopTab = 2
@@ -446,10 +444,9 @@ fun main() {
     captureScreenWithLogData(
         filename = "optimizer_me7.png",
         height = 1400,
-        loadData = { Thread.sleep(100) }
+        loadData = { useLogs(logFiles("example/me7/logs/me7")) }
     ) {
         val navState = NavigationState()
-        navState.optimizerLogDir = File("example/me7/logs/me7/")
         navState.navigateToOptimizer()
         MxTApp(navState)
     }
@@ -606,10 +603,9 @@ fun main() {
     captureScreenWithLogData(
         filename = "med17/ldrpid_med17.png",
         height = 1200,
-        loadData = { Thread.sleep(500) }
+        loadData = { useLogs(logFiles(med17LogDir.path)) }
     ) {
         val navState = NavigationState()
-        navState.ldrpidLogDir = med17LogDir
         navState.navigateToCalibration(CalibrationTab.LDRPID)
         MxTApp(navState)
     }
@@ -625,10 +621,9 @@ fun main() {
     captureScreenWithLogData(
         filename = "med17/optimizer_med17.png",
         height = 1400,
-        loadData = { Thread.sleep(100) }
+        loadData = { useLogs(logFiles(med17LogDir.path)) }
     ) {
         val navState = NavigationState()
-        navState.optimizerLogDir = med17LogDir
         navState.navigateToOptimizer()
         MxTApp(navState)
     }
@@ -641,10 +636,9 @@ fun main() {
     captureScreenWithLogData(
         filename = "med17/fuel_trim_med17.png",
         height = 1800,
-        loadData = { Thread.sleep(100) }
+        loadData = { useLogs(fuelTrimLogs) }
     ) {
         val navState = NavigationState()
-        navState.fuelTrimLogFiles = fuelTrimLogs
         navState.navigateToCalibration(CalibrationTab.FUEL_TRIM)
         MxTApp(navState)
     }
@@ -690,6 +684,7 @@ private fun captureLogsAndLogger() {
     val revision = ProjectAccess.defaultRevision(car)?.number ?: error("The car has no revision")
     val store = ProjectAccess.logs()
     File(outputRoot, "logs").mkdirs()
+    useLogs(emptyList())
 
     captureScreen("logs/logger_before_recording.png") { MxTApp(NavigationState().also { it.openCarSection(CarSection.Logger) }) }
 
@@ -747,6 +742,22 @@ private fun captureLogsAndLogger() {
 }
 
 /** A store of its own under `mxt.appDataDir`, with customer "You" and "Customer B". */
+/**
+ * Puts [files] into the logs of the open car's default revision (the one its tools read), first emptying that
+ * folder unless [replace] is false, and fails on a file the car refuses: the tools then read them with no dialog.
+ */
+private fun useLogs(files: List<File>, replace: Boolean = true) {
+    val car = CurrentProject.car.value ?: error("A car must be open")
+    val revision = ProjectAccess.defaultRevision(car)?.number ?: error("The car has no revision")
+    if (replace) projectStore.revisionLogDir(car.id, revision).listFiles()?.forEach { it.delete() }
+    ProjectAccess.logs().import(car, revision, files).forEach {
+        check(it is data.logs.ImportResult.Imported) { "The car did not take a log for its screenshots: $it" }
+    }
+}
+
+private fun logFiles(dir: String): List<File> =
+    File(dir).listFiles()?.filter { it.isFile && it.name.endsWith(".csv", ignoreCase = true) }?.sortedBy { it.name }.orEmpty()
+
 private fun initProjectStore() {
     val root = ProjectStore.appDataDir().also { it.deleteRecursively() }
     projectStore = ProjectStore(root)

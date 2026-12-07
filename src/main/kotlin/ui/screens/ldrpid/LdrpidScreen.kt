@@ -76,10 +76,9 @@ private fun matchesBinaryShape(tableDefinition: TableDefinition, map: Map3d?): B
 }
 
 @Composable
-fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
+fun LdrpidScreen() {
     val mapList by BinParser.mapList.collectAsState()
     val scope = rememberCoroutineScope()
-    val fileChooser = LocalFileChooser.current
 
     val kfldrlPair = remember(mapList) { findMap(mapList, KfldrlPreferences) }
     val kfldimxPair = remember(mapList) { findMap(mapList, KfldimxPreferences) }
@@ -140,57 +139,6 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
     var showProgress by remember { mutableStateOf(false) }
     var logDirName by remember { mutableStateOf("No Directory Selected") }
     var consistencyWarning by remember { mutableStateOf<String?>(null) }
-
-    // Auto-load log data when preloadedLogDir is provided (screenshot harness)
-    LaunchedEffect(preloadedLogDir, kfldrlPair, kfldimxPair) {
-        if (preloadedLogDir != null && kfldrlPair != null && kfldimxPair != null) {
-            nonLinearMap = null
-            linearMap = null
-            kfldrlMap = null
-            kfldimxMap = null
-            nonLinearSampleCounts = null
-            kfldrlSampleCounts = null
-            kfldimxSampleCounts = null
-            logDiagnostics = emptyList()
-            rowOutcomes = emptyList()
-            showProgress = true
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                try {
-                    val med17Parser = Med17LogParser()
-                    val med17Values = med17Parser.parseLogDirectory(
-                        Med17LogParser.LogType.LDRPID, preloadedLogDir
-                    ) { _, _ -> }
-                    val values = Med17LogAdapter.toMe7LdrpidFormat(med17Values)
-                    val kfldimxPreloaded = kfldimxPair!!
-                    val result = LdrpidCalculator.calculateWithCounts(
-                        values,
-                        kfldrlPair!!.second,
-                        kfldimxPreloaded.second,
-                        storedLoad = { storedLoad(kfldimxPreloaded.first, it) }
-                    )
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        nonLinearMap = result.nonLinearOutput
-                        linearMap = result.linearOutput
-                        kfldrlMap = result.kfldrl
-                        kfldimxMap = result.kfldimx
-                        kfldimxXAxis = arrayOf(result.kfldimx.xAxis)
-                        nonLinearSampleCounts = result.nonLinearSampleCounts
-                        kfldrlSampleCounts = result.kfldrlSampleCounts
-                        kfldimxSampleCounts = result.kfldimxSampleCounts
-                        logDiagnostics = result.logDiagnostics
-                        rowOutcomes = result.rowOutcomes
-                        logDirName = preloadedLogDir.name
-                        showProgress = false
-                    }
-                } catch (e: Exception) {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        logDirName = "Error: ${e.message}"
-                        showProgress = false
-                    }
-                }
-            }
-        }
-    }
 
     // Write state
     val binFile by BinFilePreferences.file.collectAsState()
@@ -364,7 +312,6 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
     val mapsKnown = kfldrlPair != null && kfldimxPair != null
     LaunchedEffect(logSignature, mapsKnown) {
         val logs = toolLogs ?: return@LaunchedEffect
-        if (preloadedLogDir != null) return@LaunchedEffect
         if (logs.logs.isEmpty() || !mapsKnown) return@LaunchedEffect
         loadLogFiles(logs.files, logs.label)
     }
@@ -382,25 +329,7 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
             showProgress = showProgress,
             progressValue = progressValue,
             progressMax = progressMax,
-            fromCar = toolLogs != null,
             logLine = { toolLogs?.let { ToolLogsBar(it, facts = ldrpidFacts) } },
-            onLoadLogs = {
-                val selectedDir = fileChooser.openDirectory(
-                    "Select Log Directory",
-                    LdrpidPreferences.lastDirectory.takeIf { it.isNotEmpty() }?.let(::File)
-                )
-                if (selectedDir != null) {
-                    LdrpidPreferences.lastDirectory = selectedDir.parent ?: selectedDir.path
-                    val dirFiles = selectedDir.listFiles()?.toList().orEmpty()
-                    loadLogFiles(
-                        if (EcuPlatformPreference.platform == EcuPlatform.MED17)
-                            dirFiles.filter { it.isFile && it.name.endsWith(".csv", ignoreCase = true) }
-                        else dirFiles,
-                        selectedDir.path,
-                        emptyMessage = "No CSV log files found in ${selectedDir.name}"
-                    )
-                }
-            }
         )
 
         // ── Log Consistency Warning ───────────────────────────────────
@@ -512,9 +441,7 @@ private fun LdrpidConfigCard(
     showProgress: Boolean,
     progressValue: Int,
     progressMax: Int,
-    fromCar: Boolean,
     logLine: @Composable () -> Unit,
-    onLoadLogs: () -> Unit
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -533,9 +460,7 @@ private fun LdrpidConfigCard(
                 modifier = Modifier.padding(bottom = 12.dp)
             )
 
-            if (fromCar) {
-                Box(Modifier.padding(bottom = 8.dp)) { logLine() }
-            }
+            Box(Modifier.padding(bottom = 8.dp)) { logLine() }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -556,13 +481,6 @@ private fun LdrpidConfigCard(
                 }
 
                 Column(horizontalAlignment = Alignment.End) {
-                    // An open car reads its revision's logs; the file dialog is only for importing into a revision.
-                    if (!fromCar) Button(onClick = onLoadLogs, modifier = Modifier.testTag("ldrpid-load-logs")) {
-                        Text(
-                            if (EcuPlatformPreference.platform == EcuPlatform.MED17)
-                                "Load DS1 Logs" else "Load ME7 Logs"
-                        )
-                    }
                     if (showProgress) {
                         Spacer(Modifier.height(4.dp))
                         LinearProgressIndicator(
@@ -571,7 +489,7 @@ private fun LdrpidConfigCard(
                         )
                     }
                     Spacer(Modifier.height(4.dp))
-                    if (!fromCar || logDirName.startsWith("Error")) Text(
+                    if (logDirName.startsWith("Error")) Text(
                         text = logDirName,
                         modifier = Modifier.testTag("ldrpid-log-status"),
                         style = MaterialTheme.typography.bodySmall,

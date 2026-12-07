@@ -88,7 +88,7 @@ fun CalibrationContent(navState: NavigationState) {
                     initialKrktePfi = navState.dualInjectionKrktePfi,
                     initialKrkteGdi = navState.dualInjectionKrkteGdi
                 )
-                CalibrationTab.FUEL_TRIM -> FuelTrimScreen(preloadedLogFiles = navState.fuelTrimLogFiles)
+                CalibrationTab.FUEL_TRIM -> FuelTrimScreen()
                 CalibrationTab.PLSOL -> PlsolScreen(initialTab = navState.plsolTab)
                 CalibrationTab.KFMIOP -> KfmiopScreen()
                 CalibrationTab.KFMIRL -> KfmirlScreen()
@@ -96,7 +96,7 @@ fun CalibrationContent(navState: NavigationState) {
                 CalibrationTab.KFZW -> KfzwScreen()
                 CalibrationTab.KFVPDKSD -> KfvpdksdScreen()
                 CalibrationTab.WDKUGDN -> WdkugdnScreen()
-                CalibrationTab.LDRPID -> LdrpidScreen(preloadedLogDir = navState.ldrpidLogDir)
+                CalibrationTab.LDRPID -> LdrpidScreen()
             }
         }
     }

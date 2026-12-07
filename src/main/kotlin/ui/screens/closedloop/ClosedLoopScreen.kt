@@ -212,7 +212,6 @@ private fun ClosedLoopLogsTab(
     val tq = TqTheme.colors
     var showFilterDialog by remember { mutableStateOf(false) }
     val loadProgress by ClosedLoopLogParser.progress.collectAsState()
-    val fileChooser = LocalFileChooser.current
 
     val chartSeries = remember(me7LogMap, mlhfm) {
         if (!me7LogMap.isNullOrEmpty() && mlhfm != null) {
@@ -279,24 +278,7 @@ private fun ClosedLoopLogsTab(
                     Spacer(Modifier.width(24.dp))
 
                     // MED9 has no MLHFM to correct: a car there offers no logs to read here.
-                    if (toolLogs != null) { if (platformHasMlhfm) ToolLogsBar(toolLogs) } else Button(
-                        onClick = {
-                            val lastDir = ClosedLoopFuelingLogPreferences.lastDirectory
-                            val selectedDir = fileChooser.openDirectory(
-                                "Select Log Directory", lastDir.takeIf { it.isNotEmpty() }?.let(::File)
-                            )
-                            if (selectedDir != null) {
-                                ClosedLoopFuelingLogPreferences.lastDirectory = selectedDir.parent ?: selectedDir.path
-                                onLogProblem(null)
-                                onLogsLoaded()
-                                ClosedLoopLogParser.loadDirectory(selectedDir) { onLogProblem(it) }
-                            }
-                        },
-                        enabled = loadProgress == null && mlhfmMapConfigured,
-                        modifier = Modifier.testTag("cl-load-logs")
-                    ) {
-                        Text("Load Logs")
-                    }
+                    if (platformHasMlhfm) toolLogs?.let { ToolLogsBar(it) }
 
                     if (loadProgress != null) {
                         Spacer(Modifier.width(24.dp))

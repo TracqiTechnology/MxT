@@ -192,7 +192,6 @@ private fun OpenLoopLogsTab(
     var showFilterDialog by remember { mutableStateOf(false) }
     var logSubTab by remember { mutableStateOf(initialLogSubTab) }
     val logSubTabs = listOf("Fueling", "Airflow")
-    val fileChooser = LocalFileChooser.current
 
     // The open car's logs: the revision's one ME7 log and one Zeitronix log are read when the tab opens.
     val me7Logs = rememberToolLogs(LogTool.OPEN_LOOP)
@@ -298,30 +297,6 @@ private fun OpenLoopLogsTab(
                 ) {
                     OutlinedButton(onClick = { showFilterDialog = true }, modifier = Modifier.testTag("ol-configure-filter")) {
                         Text("Configure Filter")
-                    }
-
-                    if (me7Logs == null) Spacer(Modifier.width(24.dp))
-
-                    if (me7Logs == null) Button(modifier = Modifier.testTag("ol-load-me7-logs"), onClick = {
-                        fileChooser.open("Load ME7 Log", ::isCsv)?.let { selected ->
-                            me7FileName = selected.name
-                            logProblem = null
-                            OpenLoopLogParser.loadFile(selected) { logProblem = it }
-                        }
-                    }) {
-                        Text("Load ME7 Logs")
-                    }
-
-                    if (afrLogs == null) Spacer(Modifier.width(24.dp))
-
-                    if (afrLogs == null) Button(modifier = Modifier.testTag("ol-load-afr-logs"), onClick = {
-                        fileChooser.open("Load AFR Log", ::isCsv)?.let { selected ->
-                            afrFileName = selected.name
-                            afrProblem = null
-                            AfrLogParser.load(selected) { afrProblem = it }
-                        }
-                    }) {
-                        Text("Load Zeitronix Logs")
                     }
                 }
 

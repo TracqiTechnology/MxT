@@ -72,7 +72,6 @@ fun KfvpdksdScreen() {
     val mapList by BinParser.mapList.collectAsState()
     val tableDefinitions = rememberTableDefinitions()
     val scope = rememberCoroutineScope()
-    val fileChooser = LocalFileChooser.current
 
     var showMapPicker by remember { mutableStateOf(false) }
 
@@ -319,32 +318,6 @@ fun KfvpdksdScreen() {
             canWrite = binLoaded && kfvpdksdConfigured && outputMap != null && kfvpdksdResult != null,
             writeStatus = writeStatus,
             onSelectMap = { showMapPicker = true },
-            onLoadLogs = {
-                val lastDir = KfvpdksdPreferences.lastDirectory
-                val selectedDir = fileChooser.openDirectory(
-                    "Select Log Directory", lastDir.takeIf { it.isNotEmpty() }?.let(::File)
-                )
-                if (selectedDir != null) {
-                    logFilePath = selectedDir.path
-                    KfvpdksdPreferences.lastDirectory = selectedDir.parentFile?.absolutePath ?: ""
-                    isLoading = true
-                    logProblem = null
-                    scope.launch(Dispatchers.IO) {
-                        KfvpdksdLogParser.loadDirectory(
-                            selectedDir,
-                            onFailure = { reason ->
-                                // The suggestion from an earlier load is not this directory's.
-                                maxPressure = null
-                                logProblem = reason
-                                isLoading = false
-                            }
-                        ) { value, max ->
-                            loadProgress = if (max > 0) value.toFloat() / max.toFloat() else 0f
-                            if (value >= max - 1) isLoading = false
-                        }
-                    }
-                }
-            },
             onWrite = { showWriteConfirmation = true }
         )
     }
@@ -501,7 +474,6 @@ private fun KfvpdksdActionBar(
     canWrite: Boolean,
     writeStatus: BinWriteStatus,
     onSelectMap: () -> Unit,
-    onLoadLogs: () -> Unit,
     onWrite: () -> Unit
 ) {
     Surface(
@@ -543,18 +515,6 @@ private fun KfvpdksdActionBar(
                 }
 
                 Spacer(Modifier.width(12.dp))
-
-                if (toolLogs == null) {
-                    Button(
-                        onClick = onLoadLogs,
-                        enabled = !isLoading && kfvpdksdConfigured,
-                        modifier = Modifier.testTag("kfvpdksd-load-logs")
-                    ) {
-                        Text("Load Logs")
-                    }
-
-                    Spacer(Modifier.width(12.dp))
-                }
 
                 Button(
                     onClick = onWrite,

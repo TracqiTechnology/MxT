@@ -57,7 +57,6 @@ fun PlsolScreen(initialTab: Int = 0) {
     var parseDiagnostics by remember { mutableStateOf<Med17LogParser.ParseDiagnostics?>(null) }
 
     val scope = rememberCoroutineScope()
-    val fileChooser = LocalFileChooser.current
 
     // Calculate all chart data
     val chartData by remember(barometricPressure, intakeAirTemp, kfurl, displacement, maxRpm) {
@@ -221,31 +220,13 @@ fun PlsolScreen(initialTab: Int = 0) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (toolLogs != null) {
-                    ToolLogsBar(toolLogs)
-                } else Button(modifier = Modifier.testTag("plsol-load-logs"), onClick = {
-                    val selectedDir = fileChooser.openDirectory(
-                        "Select Log Directory",
-                        PlsolPreferences.lastDirectory.takeIf { it.isNotEmpty() }?.let(::File)
-                    )
-                    if (selectedDir != null) {
-                        PlsolPreferences.lastDirectory = selectedDir.parent ?: selectedDir.path
-                        loadLogFiles(selectedDir.listFiles()?.toList().orEmpty(), selectedDir.path)
-                    }
-                }) {
-                    Text(if (isMed17) "Load DS1 Logs" else "Load ME7 Logs")
-                }
+                toolLogs?.let { ToolLogsBar(it) }
                 if (showProgress) {
                     LinearProgressIndicator(
                         progress = { if (progressMax > 0) progressValue.toFloat() / progressMax.toFloat() else 0f },
                         modifier = Modifier.width(200.dp).height(6.dp)
                     )
                 }
-                if (toolLogs == null) Text(
-                    text = logDirName,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
                 parseDiagnostics?.let { diag ->
                     if (diag.missingHeaders.isNotEmpty()) {
                         Spacer(modifier = Modifier.width(12.dp))

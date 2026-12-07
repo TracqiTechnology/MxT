@@ -75,10 +75,13 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
     fun `E2E-2 2024 log - active map switch only writes exactly that switch's tables`() {
         wireApp(PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin"))
 
+        replay.CarLogs.open(listOf(logFile("2024-10-25_17.50.39_log.csv")))
         runComposeUiTest {
-            setContent { FuelTrimScreen(preloadedLogFiles = listOf(logFile("2024-10-25_17.50.39_log.csv"))) }
+            setContent { FuelTrimScreen() }
             waitUntil(timeoutMillis = 120_000) {
-                onAllNodesWithTag("fuel-trim-status").fetchSemanticsNodes().isNotEmpty()
+                onAllNodesWithTag("fuel-trim-status").fetchSemanticsNodes().any { node ->
+                    node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.startsWith("✓ Loaded") } == true
+                }
             }
 
             onNodeWithText("Show (", substring = true).performScrollTo().performClick()
@@ -140,11 +143,15 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
         assertEquals(31857 * RKW_LSB, input.zAxis[7][12], 0.0, "decoded stock (7,12)")
         assertEquals(31154 * RKW_LSB, input.zAxis[14][2], 0.0, "decoded stock (14,2)")
 
+        replay.CarLogs.open(listOf(logFile("2026-03-22_18.13.11_log.csv")))
         runComposeUiTest {
-            setContent { FuelTrimScreen(preloadedLogFiles = listOf(logFile("2026-03-22_18.13.11_log.csv"))) }
+            setContent { FuelTrimScreen() }
             waitUntil(timeoutMillis = 120_000) {
-                onAllNodesWithTag("fuel-trim-status").fetchSemanticsNodes().isNotEmpty()
+                onAllNodesWithTag("fuel-trim-status").fetchSemanticsNodes().any { node ->
+                    node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.startsWith("✓ Loaded") } == true
+                }
             }
+            assertEquals("1 log from R0", with(replay.RevisionLogsInteractions) { toolLogsLabel() }, "the logs the screen reads")
 
             // Corrections = frm·longft1 − 1 from the oracle; no rka applied.
             // The shown cell does not tell the product from the sum at "#.##",
@@ -205,13 +212,18 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
         val switch2 = rkwTables.filter { it.metadata.mapSwitchIndex == 2 }
         assertTrue(switch1.isNotEmpty() && switch2.isNotEmpty(), "404E must have switch-1 and switch-2 rk_w tables")
         val inputBin = tempBin.readBytes()
-        val logs = mutableStateOf(listOf(logFile("2024-10-25_17.50.39_log.csv")))
+        val switch2Log = logFile("2024-10-25_17.50.39_log.csv")
+        val switch1Log = logFile("2023-05-19_21.31.12_log.csv")
+        replay.CarLogs.open(listOf(switch2Log, switch1Log))
 
         runComposeUiTest {
-            setContent { FuelTrimScreen(preloadedLogFiles = logs.value) }
-            waitUntil(timeoutMillis = 120_000) {
-                onAllNodesWithTag("fuel-trim-status").fetchSemanticsNodes().isNotEmpty()
-            }
+            setContent { FuelTrimScreen() }
+            // Both logs are R0's: the screen reads them together, then only the switch-2 log is kept.
+            waitUntil(timeoutMillis = 120_000) { textOf("fuel-trim-status")?.startsWith("✓ Loaded 2 file(s)") == true }
+            assertEquals("2 logs from R0", with(replay.RevisionLogsInteractions) { toolLogsLabel() }, "R0's logs")
+            with(replay.RevisionLogsInteractions) { keepOnly(switch2Log.name) }
+            assertEquals("1 log from R0", with(replay.RevisionLogsInteractions) { toolLogsLabel() }, "the log kept")
+            waitUntil(timeoutMillis = 120_000) { textOf("fuel-trim-status")?.startsWith("✓ Loaded 1 file(s)") == true }
 
             onNodeWithText("Show (", substring = true).performScrollTo().performClick()
             onNodeWithTag("fuel-trim-select-mode-active-switch").performScrollTo().performClick()
@@ -219,8 +231,9 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
                 .assertTextEquals("Active map switch: switch 2 (from log)")
             assertEquals(switch2.names(), tickedTables(), "ticked tables for the switch-2 log")
 
-            // Load the switch-1 log into the same screen session.
-            logs.value = listOf(logFile("2023-05-19_21.31.12_log.csv"))
+            // Read the switch-1 log in the same screen session.
+            with(replay.RevisionLogsInteractions) { keepOnly(switch1Log.name) }
+            assertEquals("1 log from R0", with(replay.RevisionLogsInteractions) { toolLogsLabel() }, "the log kept")
             waitUntil(timeoutMillis = 120_000) {
                 onAllNodesWithTag("fuel-trim-active-switch-source").fetchSemanticsNodes().any { node ->
                     node.config.getOrNull(SemanticsProperties.Text)
@@ -281,10 +294,13 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
         val inputZ = rkwTables.first { it.metadata.tableName == writtenName }.map.zAxis
         val log = withoutColumn(logFile("2025-01-21_16.24.32_log(1).csv"), "mapswitch")
 
+        replay.CarLogs.open(listOf(log))
         runComposeUiTest {
-            setContent { FuelTrimScreen(preloadedLogFiles = listOf(log)) }
+            setContent { FuelTrimScreen() }
             waitUntil(timeoutMillis = 120_000) {
-                onAllNodesWithTag("fuel-trim-status").fetchSemanticsNodes().isNotEmpty()
+                onAllNodesWithTag("fuel-trim-status").fetchSemanticsNodes().any { node ->
+                    node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.startsWith("✓ Loaded") } == true
+                }
             }
 
             onNodeWithText("Show (", substring = true).performScrollTo().performClick()
@@ -393,4 +409,8 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
         }
         return ticked
     }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.textOf(tag: String): String? =
+        onAllNodesWithTag(tag).fetchSemanticsNodes().firstOrNull()
+            ?.config?.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
 }

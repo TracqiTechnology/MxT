@@ -120,6 +120,7 @@ abstract class FuelTrimRealWiringE2EBase {
             if (::session.isInitialized) session.close()
         } finally {
             tempDirs.forEach { it.deleteRecursively() }
+            data.project.CurrentProject.resetForTesting()
             globalState.restore()
         }
     }
@@ -250,11 +251,14 @@ abstract class FuelTrimRealWiringE2EBase {
 
         val log = withoutColumn(logFile("2023-05-19_21.08.33_log.csv"), "tmot")
 
+        replay.CarLogs.open(listOf(log))
         runComposeUiTest {
-            setContent { FuelTrimScreen(preloadedLogFiles = listOf(log)) }
+            setContent { FuelTrimScreen() }
 
             waitUntil(timeoutMillis = 120_000) {
-                onAllNodesWithTag("fuel-trim-status").fetchSemanticsNodes().isNotEmpty()
+                onAllNodesWithTag("fuel-trim-status").fetchSemanticsNodes().any { node ->
+                    node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.startsWith("✓ Loaded") } == true
+                }
             }
 
             // Bug #6: the shown corrections come FIRST and use only tags and texts

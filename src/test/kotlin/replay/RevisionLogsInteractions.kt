@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.semantics.getOrNull
 import java.io.File
 import kotlin.test.assertEquals
@@ -101,6 +102,8 @@ object RevisionLogsInteractions {
     }
 
     private fun ComposeUiTest.tickOnly(vararg names: String) {
+        // A tool screen that scrolls (Fuel Trim) may have its logs bar out of view.
+        runCatching { onNodeWithTag("tool-logs-change").performScrollTo() }
         onNodeWithTag("tool-logs-change").performClick()
         waitForIdle()
         val rows = onAllNodes(
