@@ -110,14 +110,17 @@ class CaptureLockOrderTest {
     private companion object {
         /** Longer than the 20 s the test waits for the UI thread, so the test fails first. */
         const val GIVE_UP_SECONDS = 25L
+
+        /** The bounded wait for the UI dispatcher's lock shows up as TIMED_WAITING. */
+        val WAITING_FOR_LOCK = setOf(Thread.State.BLOCKED, Thread.State.TIMED_WAITING)
     }
 
-    /** The AWT thread, once it is blocked on a monitor (the UI dispatcher's lock); null after 10 s. */
+    /** The AWT thread, once it is waiting for the UI dispatcher's lock; null after 10 s. */
     private fun awaitBlockedOnAwtThread(): Thread? {
         val deadline = System.currentTimeMillis() + 10_000
         while (System.currentTimeMillis() < deadline) {
             val awt = Thread.getAllStackTraces().keys.firstOrNull { it.name.startsWith("AWT-EventQueue") }
-            if (awt != null && awt.state == Thread.State.BLOCKED) return awt
+            if (awt != null && awt.state in WAITING_FOR_LOCK) return awt
             Thread.sleep(20)
         }
         return null
