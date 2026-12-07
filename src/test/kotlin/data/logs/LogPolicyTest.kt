@@ -49,9 +49,11 @@ class LogPolicyTest {
     }
 
     @Test
-    fun `a wideband log is accepted only by an ME7 car`() {
-        assertEquals(LogPolicy.Verdict.Accepted, LogPolicy.judge("z.csv", wideband, EcuPlatform.ME7))
-        assertIs<LogPolicy.Verdict.Refused>(LogPolicy.judge("z.csv", wideband, EcuPlatform.MED9))
+    fun `a wideband log is accepted by the cars that have Open Loop, not by MED17`() {
+        for (family in listOf(EcuPlatform.ME7, EcuPlatform.MED9, EcuPlatform.MOTRONIC)) {
+            assertEquals(LogPolicy.Verdict.Accepted, LogPolicy.judge("z.csv", wideband, family), family.name)
+        }
+        assertIs<LogPolicy.Verdict.Refused>(LogPolicy.judge("z.csv", wideband, EcuPlatform.MED17))
     }
 
     @Test

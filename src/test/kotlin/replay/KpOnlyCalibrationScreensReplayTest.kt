@@ -46,6 +46,7 @@ import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import java.io.File
 import java.nio.file.Files
+import replay.RevisionLogsInteractions.importOnTool
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -689,12 +690,12 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             val stock = s.bytes()
             val logs = Files.createTempDirectory("mxt-kp-logs").toFile().also { it.deleteOnExit() }
             ThrottleW10.ME7_LOGS.map { PrivateTestData.file(it) }.forEach { it.copyTo(File(logs, it.name)).deleteOnExit() }
-            val chooser = FakeFileChooser(openAnswers = listOf(logs))
+            val chooser = FakeFileChooser()
             app(onConfiguration = true, chooser = chooser) {
                 awaitProfileSelection(KfvpdksdPreferences, "KFVPDKSD")
                 openRail("Calibration")
                 openTab("KFVPDKSD/E")
-                onNodeWithTag("kfvpdksd-load-logs").performClick()
+                importOnTool(chooser, logs.listFiles()!!.toList())
                 val deadline = System.currentTimeMillis() + ReplayHarness.DEFAULT_TIMEOUT_MS
                 while (count("Loading logs...") > 0) {
                     assertTrue(System.currentTimeMillis() < deadline, "the logs never finished loading")
@@ -703,7 +704,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 }
                 Thread.sleep(500) // the parsed log reaches the screen after the progress bar is gone
                 waitForIdle()
-                assertEquals(listOf("Select Log Directory"), chooser.openTitles)
+                assertEquals(listOf("Import logs into R0"), chooser.openTitles)
                 onNodeWithText("axis has no values", substring = true).assertExists()
                 onNode(hasText("Write KFVPDKSD") and hasClickAction()).assertIsNotEnabled()
             }

@@ -199,14 +199,25 @@ private fun OpenLoopLogsTab(
     val afrLogs = rememberToolLogs(LogTool.OPEN_LOOP_AFR)
     LaunchedEffect(me7Logs?.signature) {
         val logs = me7Logs ?: return@LaunchedEffect
-        val log = logs.logs.singleOrNull() ?: return@LaunchedEffect
+        val log = logs.logs.singleOrNull() ?: run {
+            // Nothing (or several to pick from): the log read before is not the chosen one.
+            me7FileName = null
+            logProblem = null
+            OpenLoopLogParser.clear()
+            return@LaunchedEffect
+        }
         me7FileName = log.name
         logProblem = null
         OpenLoopLogParser.loadFile(log.file) { logProblem = it }
     }
     LaunchedEffect(afrLogs?.signature) {
         val logs = afrLogs ?: return@LaunchedEffect
-        val log = logs.logs.singleOrNull() ?: return@LaunchedEffect
+        val log = logs.logs.singleOrNull() ?: run {
+            afrFileName = null
+            afrProblem = null
+            AfrLogParser.clear()
+            return@LaunchedEffect
+        }
         afrFileName = log.name
         afrProblem = null
         AfrLogParser.load(log.file) { afrProblem = it }
@@ -272,6 +283,14 @@ private fun OpenLoopLogsTab(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
+                // A car's logs: one line each for the ME7 log and the Zeitronix log.
+                if (me7Logs != null || afrLogs != null) {
+                    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        me7Logs?.let { ToolLogsBar(it) }
+                        afrLogs?.let { ToolLogsBar(it) }
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
@@ -281,9 +300,9 @@ private fun OpenLoopLogsTab(
                         Text("Configure Filter")
                     }
 
-                    Spacer(Modifier.width(24.dp))
+                    if (me7Logs == null) Spacer(Modifier.width(24.dp))
 
-                    if (me7Logs != null) ToolLogsBar(me7Logs) else Button(modifier = Modifier.testTag("ol-load-me7-logs"), onClick = {
+                    if (me7Logs == null) Button(modifier = Modifier.testTag("ol-load-me7-logs"), onClick = {
                         fileChooser.open("Load ME7 Log", ::isCsv)?.let { selected ->
                             me7FileName = selected.name
                             logProblem = null
@@ -293,9 +312,9 @@ private fun OpenLoopLogsTab(
                         Text("Load ME7 Logs")
                     }
 
-                    Spacer(Modifier.width(24.dp))
+                    if (afrLogs == null) Spacer(Modifier.width(24.dp))
 
-                    if (afrLogs != null) ToolLogsBar(afrLogs) else Button(modifier = Modifier.testTag("ol-load-afr-logs"), onClick = {
+                    if (afrLogs == null) Button(modifier = Modifier.testTag("ol-load-afr-logs"), onClick = {
                         fileChooser.open("Load AFR Log", ::isCsv)?.let { selected ->
                             afrFileName = selected.name
                             afrProblem = null

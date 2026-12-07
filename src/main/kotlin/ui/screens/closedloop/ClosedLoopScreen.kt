@@ -278,7 +278,8 @@ private fun ClosedLoopLogsTab(
 
                     Spacer(Modifier.width(24.dp))
 
-                    if (toolLogs != null) ToolLogsBar(toolLogs) else Button(
+                    // MED9 has no MLHFM to correct: a car there offers no logs to read here.
+                    if (toolLogs != null) { if (platformHasMlhfm) ToolLogsBar(toolLogs) } else Button(
                         onClick = {
                             val lastDir = ClosedLoopFuelingLogPreferences.lastDirectory
                             val selectedDir = fileChooser.openDirectory(

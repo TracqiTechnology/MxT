@@ -39,24 +39,26 @@ object RevisionLogsInteractions {
         onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
     /** "3 logs from R0" / "No logs in R0 yet" as the open tool shows it. */
-    fun ComposeUiTest.toolLogsLabel(): String? = textUnderTag("tool-logs-label")
+    fun ComposeUiTest.toolLogsLabel(prefix: String = "tool-logs"): String? = textUnderTag("$prefix-label")
 
     /**
      * Presses "Import logs into R<revision>…" on the open tool, answers the dialog with [files], and returns
      * the result lines the screen shows. The dialog's title is asserted.
      */
-    fun ComposeUiTest.importOnTool(chooser: FakeFileChooser, files: List<File>, revision: Int = 0): List<String> {
+    fun ComposeUiTest.importOnTool(
+        chooser: FakeFileChooser, files: List<File>, revision: Int = 0, prefix: String = "tool-logs"
+    ): List<String> {
         chooser.queueOpenMultiple(files)
-        onNodeWithTag("tool-logs-import").performClick()
+        onNodeWithTag("$prefix-import").performClick()
         waitForIdle()
         assertEquals("Import logs into R$revision", chooser.openTitles.last(), "the dialog the import link opens")
-        return onAllNodes(hasTestTag("tool-logs-import-result"), useUnmergedTree = true)
+        return onAllNodes(hasTestTag("$prefix-import-result"), useUnmergedTree = true)
             .fetchSemanticsNodes().map { it.allText() }
     }
 
     /** Reads the revision's logs of the open tool again. */
-    fun ComposeUiTest.reloadTool() {
-        onNodeWithTag("tool-logs-reload").performClick()
+    fun ComposeUiTest.reloadTool(prefix: String = "tool-logs") {
+        onNodeWithTag("$prefix-reload").performClick()
         waitForIdle()
     }
 

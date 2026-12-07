@@ -11,8 +11,9 @@ object LogPolicy {
     }
 
     fun accepted(family: EcuPlatform): List<LogKind> = when (family) {
-        EcuPlatform.ME7 -> listOf(LogKind.ME7LOGGER_CSV, LogKind.MXT_LOGGER_CSV, LogKind.WIDEBAND_CSV)
-        EcuPlatform.MED9, EcuPlatform.MOTRONIC -> listOf(LogKind.ME7LOGGER_CSV, LogKind.MXT_LOGGER_CSV)
+        // Open Loop pairs an ME7Logger log with a Zeitronix one on every family that has the screen.
+        EcuPlatform.ME7, EcuPlatform.MED9, EcuPlatform.MOTRONIC ->
+            listOf(LogKind.ME7LOGGER_CSV, LogKind.MXT_LOGGER_CSV, LogKind.WIDEBAND_CSV)
         EcuPlatform.MED17 -> listOf(LogKind.DS1_CSV, LogKind.MXT_LOGGER_CSV)
     }
 

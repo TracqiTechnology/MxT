@@ -25,6 +25,8 @@ import replay.AxisRescalerKfzwSession.openRail
 import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ClosedOpenLoopW8.clickForFile
+import replay.RevisionLogsInteractions.importOnTool
+import replay.RevisionLogsInteractions.toolLogsLabel
 import replay.ClosedOpenLoopW8.exists
 import replay.ClosedOpenLoopW8.textExists
 import replay.ClosedOpenLoopW8.waitFor
@@ -402,7 +404,7 @@ class InjectionW7ReplayTest {
         )
         val requested = listOf("Requested Absolute", "Requested Relative (Boost)")
         val means = listOf(InjectionW7.MEAN_BARO, InjectionW7.MEAN_TANS, InjectionW7.MEAN_FUPSRL)
-        val chooser = FakeFileChooser(openAnswers = listOf(logs))
+        val chooser = FakeFileChooser()
         var filledCurves: List<List<Pair<Double, Double>>> = emptyList()
         var typedCurves: List<List<Pair<Double, Double>>> = emptyList()
         app(chooser) {
@@ -410,7 +412,9 @@ class InjectionW7ReplayTest {
             openTab("PLSOL")
             for (value in listOf("1013.0", "20.0", "0.1037", "2.48", "7000")) fieldHolding(value).assertExists()
             assertEquals(requested, chartSeries().map { it.name }, "series before any log")
-            onNodeWithTag("plsol-load-logs").assertTextEquals("Load DS1 Logs")
+            // A car's PLSOL reads its revision's logs: the hidden "Load DS1 Logs" is an import link now.
+            assertTrue(!exists("plsol-load-logs"), "a car's PLSOL has no log directory button")
+            assertEquals("No logs in R0 yet", toolLogsLabel(), "the logs bar before any import")
             val profileCurves = requestedCurves()
             assertRequested("the profile inputs, PSI", PROFILE_HPA, 1013.0, psi = true)
             onNode(isToggleable()).performClick()
@@ -421,11 +425,12 @@ class InjectionW7ReplayTest {
 
             // The logs are loaded on a desktop that writes decimals with a comma: the fields still take the means.
             withDefaultLocale(Locale.GERMANY) {
-                clickForFile("plsol-load-logs")
-                assertEquals(listOf("Select Log Directory"), chooser.openTitles)
-                assertEquals(logs.parent, PlsolPreferences.lastDirectory)
-                assertTrue(waitFor { exists("plsol-load-logs") && chartSeries().size == 3 }, "the logged series never appeared")
-                assertShown("PLSOL", logs.path)
+                importOnTool(chooser, logs.listFiles()!!.sortedBy { it.name })
+                assertEquals(listOf("Import logs into R0"), chooser.openTitles)
+                assertTrue(waitFor { chartSeries().size == 3 }, "the logged series never appeared")
+                assertEquals(
+                    "${logs.listFiles()!!.size} logs from R0", toolLogsLabel()?.substringBefore(" ·"), "the logs the tool reads"
+                )
                 for (value in means) assertTrue(waitFor(10_000) { holds(value) }, "no field holds the log mean $value")
             }
 

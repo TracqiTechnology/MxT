@@ -121,7 +121,7 @@ enum class LogTool(
     PLSOL("plsol", "PLSOL", setOf(EcuPlatform.ME7, EcuPlatform.MED9, EcuPlatform.MED17)),
     CLOSED_LOOP("closed-loop", "Closed loop", setOf(EcuPlatform.ME7, EcuPlatform.MED9, EcuPlatform.MOTRONIC)),
     OPEN_LOOP("open-loop", "Open loop", setOf(EcuPlatform.ME7, EcuPlatform.MED9, EcuPlatform.MOTRONIC), single = true),
-    OPEN_LOOP_AFR("open-loop-afr", "Open loop (Zeitronix)", setOf(EcuPlatform.ME7), single = true, onlyKinds = setOf(LogKind.WIDEBAND_CSV)),
+    OPEN_LOOP_AFR("open-loop-afr", "Open loop (Zeitronix)", setOf(EcuPlatform.ME7, EcuPlatform.MED9, EcuPlatform.MOTRONIC), single = true, onlyKinds = setOf(LogKind.WIDEBAND_CSV)),
     KFVPDKSD("kfvpdksd", "KFVPDKSD/E", setOf(EcuPlatform.ME7, EcuPlatform.MED9)),
     WDKUGDN("wdkugdn", "WDKUGDN", setOf(EcuPlatform.ME7, EcuPlatform.MED9, EcuPlatform.MOTRONIC)),
     DUAL_INJECTION("dual-injection", "Dual injection", setOf(EcuPlatform.MED17), single = true);
@@ -190,6 +190,8 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
     val nav = LocalNavigationState.current
     var importMessages by remember { mutableStateOf<List<String>>(emptyList()) }
     val revision = logs.defaultRevision
+    // Open Loop shows two bars (ME7 log, Zeitronix log): the second has its own tags.
+    val tag = if (logs.tool == LogTool.OPEN_LOOP_AFR.key) "tool-logs-afr" else "tool-logs"
 
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         FlowRow(
@@ -200,10 +202,10 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
             Text(
                 logs.label + (facts?.let { " · $it" } ?: ""),
                 style = ProjectType.body(), color = c.text,
-                modifier = Modifier.testTag("tool-logs-label"),
+                modifier = Modifier.testTag("$tag-label"),
             )
             if (logs.logs.isNotEmpty() || logs.available.values.any { it.isNotEmpty() }) {
-                LinkText("Change logs", { changing = true }, Modifier.testTag("tool-logs-change"))
+                LinkText("Change logs", { changing = true }, Modifier.testTag("$tag-change"))
             }
             if (revision != null) {
                 LinkText(
@@ -215,18 +217,18 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
                             importMessages = results.map { it.summary(revision) }
                         }
                     },
-                    Modifier.testTag("tool-logs-import"),
+                    Modifier.testTag("$tag-import"),
                 )
             }
             if (logs.logs.isNotEmpty()) {
-                LinkText("Reload", { logs.reload() }, Modifier.testTag("tool-logs-reload"))
+                LinkText("Reload", { logs.reload() }, Modifier.testTag("$tag-reload"))
             }
             if (logs.logs.isEmpty() && nav != null) {
-                LinkText("Open Logger", { nav.openCarSection(CarSection.Logger) }, Modifier.testTag("tool-logs-open-logger"))
+                LinkText("Open Logger", { nav.openCarSection(CarSection.Logger) }, Modifier.testTag("$tag-open-logger"))
             }
         }
         importMessages.forEach {
-            Text(it, style = ProjectType.small(), color = c.text2, modifier = Modifier.testTag("tool-logs-import-result"))
+            Text(it, style = ProjectType.small(), color = c.text2, modifier = Modifier.testTag("$tag-import-result"))
         }
     }
 
