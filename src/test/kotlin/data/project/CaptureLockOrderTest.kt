@@ -14,6 +14,7 @@ import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -58,14 +59,21 @@ class CaptureLockOrderTest {
         root.walkBottomUp().forEach { it.setWritable(true); it.delete() }
     }
 
-    /** Runs what it is given under [uiLock], as Compose's dispatcher does, on whatever thread resumed the collector. */
-    private class UiDispatcher(private val uiLock: Any) : CoroutineDispatcher() {
-        override fun dispatch(context: CoroutineContext, block: Runnable) = synchronized(uiLock) { block.run() }
+    /**
+     * Runs what it is given under [uiLock], as Compose's dispatcher does, on whatever thread resumed the collector.
+     * Compose waits for the lock as long as it takes; this one gives up after [GIVE_UP_SECONDS] so that a
+     * deadlocked run unwinds and the test JVM can still exit (the shutdown hook captures too).
+     */
+    private class UiDispatcher(private val uiLock: ReentrantLock) : CoroutineDispatcher() {
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            check(uiLock.tryLock(GIVE_UP_SECONDS, TimeUnit.SECONDS)) { "the UI dispatcher's lock was never released" }
+            try { block.run() } finally { uiLock.unlock() }
+        }
     }
 
     @Test
     fun `a settings capture off the UI thread does not deadlock with a UI thread asking for a capture inside the UI dispatcher`() {
-        val uiLock = Any()
+        val uiLock = ReentrantLock()
         val store = CurrentProject.store.value
         val seen = CountDownLatch(1)
         val collector: Job = GlobalScope.launch(UiDispatcher(uiLock)) { store.cars.collect { seen.countDown() } }
@@ -74,13 +82,16 @@ class CaptureLockOrderTest {
         val typed = boostBefore + 123.0
         val finished = CountDownLatch(1)
         val ui = Thread({
-            synchronized(uiLock) {
+            uiLock.lock()
+            try {
                 // The user's change: the preference event reaches the AWT thread, which captures.
                 KfmiopPreferences.maxBoostPressure = typed
                 val awt = awaitBlockedOnAwtThread()
                 // The UI work in this dispatcher turn asks for a capture as well.
                 CurrentProject.captureNow()
                 check(awt != null) { "the capture on the AWT thread never reached the UI dispatcher" }
+            } finally {
+                uiLock.unlock()
             }
             finished.countDown()
         }, "test-ui").apply { isDaemon = true; start() }
@@ -94,6 +105,11 @@ class CaptureLockOrderTest {
         while (recorded() != typed && System.currentTimeMillis() < deadline) Thread.sleep(50)
         assertEquals(typed, recorded(), "the car's record has the typed max boost")
         collector.cancel()
+    }
+
+    private companion object {
+        /** Longer than the 20 s the test waits for the UI thread, so the test fails first. */
+        const val GIVE_UP_SECONDS = 25L
     }
 
     /** The AWT thread, once it is blocked on a monitor (the UI dispatcher's lock); null after 10 s. */
