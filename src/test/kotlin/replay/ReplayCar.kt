@@ -45,6 +45,7 @@ object ReplayCar {
             val draftCar = data.project.draft.DraftCar(car.id, store.carDir(car.id))
             data.project.draft.Drafts.create(draftCar)
             data.project.draft.Drafts.open(draftCar)
+            support.DraftR0Guard.register(store.revisionBin(car.id, 0))
         }
         return car
     }

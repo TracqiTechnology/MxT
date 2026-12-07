@@ -69,6 +69,7 @@ class DraftTestCar private constructor(
             Drafts.open(draftCar)
             check(BinFilePreferences.file.value == draft.binFile) { "the draft's BIN must be the open file" }
             val r0 = store.revisionBin(car.id, 0)
+            DraftR0Guard.register(r0)
             return DraftTestCar(root, store, draftCar, draft, r0, sha256(r0))
         }
     }

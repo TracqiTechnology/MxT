@@ -66,7 +66,10 @@ object DraftSessions {
      * user's current setup, as ReplayHarness.open left the preferences alone.
      */
     fun startCar(dir: File, source: File, definitions: CarDefinitions, family: EcuPlatform): Origin {
-        val store = ProjectStore(File(dir, "store"))
+        // The store lives beside the session's folder, not in it: closing the session removes its folder,
+        // and R0 must still be there when the test ends (support.DraftR0Guard checks it then).
+        val storeRoot = Files.createTempDirectory("mxt-replay-store").toFile()
+        val store = ProjectStore(File(storeRoot, "store"))
         CurrentProject.useStore(store)
         val customer = store.addCustomer("You")
         val car = store.createCar(
@@ -81,6 +84,7 @@ object DraftSessions {
         Drafts.open(draftCar)
         val sha = sha256(source)
         source.delete()
+        support.DraftR0Guard.register(store.revisionBin(car.id, 0), cleanup = storeRoot)
         return Origin(draft, draftCar, store.revisionBin(car.id, 0), sha, store)
     }
 
