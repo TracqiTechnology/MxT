@@ -208,24 +208,12 @@ object CurrentProject {
     }
 
     /** Every settings object registers its node on first use; touch them all, then listen on each node. */
-    /**
-     * Whether a change to a numeric setting is captured into the car when it is made. On in the app,
-     * where the UI thread is the AWT thread the capture runs on. A host that composes on another
-     * thread (the tests, the screenshot harness) can deadlock: the capture holds the project lock and
-     * waits for the UI dispatcher's lock, which the composing thread holds while it waits for the
-     * project lock. Those hosts set the system property `mxt.settingsCaptureOnChange=false`.
-     */
-    @Volatile
-    var settingsCaptureOnChange: Boolean = System.getProperty("mxt.settingsCaptureOnChange") != "false"
-
     private fun watchSettingsNodes() {
         ProfileManager.exportSettings("")
         // The prefs event thread must not take the project lock itself: persisting the car resumes
         // collectors that need the UI dispatcher, which the UI thread holds while it waits for this
         // lock (a map assignment calls captureNow there). Capturing on the UI thread keeps one order.
-        val listener = java.util.prefs.PreferenceChangeListener {
-            if (settingsCaptureOnChange) java.awt.EventQueue.invokeLater { captureNow() }
-        }
+        val listener = java.util.prefs.PreferenceChangeListener { java.awt.EventQueue.invokeLater { captureNow() } }
         fun watch(node: java.util.prefs.Preferences) {
             node.addPreferenceChangeListener(listener)
             node.childrenNames().forEach { watch(node.node(it)) }

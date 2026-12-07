@@ -24,13 +24,6 @@ class SettingsCaptureReplayTest : ProjectReplayTest() {
 
     private val typed = "2345"
 
-    // The test run turns the capture off (build.gradle.kts); this test is about it.
-    @org.junit.jupiter.api.BeforeEach
-    fun captureOn() { CurrentProject.settingsCaptureOnChange = true }
-
-    @org.junit.jupiter.api.AfterEach
-    fun captureOff() { CurrentProject.settingsCaptureOnChange = false }
-
     @Test
     fun `max boost typed on the KFMIOP screen survives an exit without the window's close handler`() {
         val folder = tempDir("mxt-user-folder")

@@ -81,10 +81,6 @@ tasks.withType<Test> {
     // Same reason for the project store (customers, cars, revisions): keep tests off the
     // developer's real MxT app data.
     systemProperty("mxt.appDataDir", layout.buildDirectory.dir("test-app-data").get().asFile.absolutePath)
-    // The Compose UI runs on the test's own thread here, not on the AWT thread the app's settings
-    // capture hops to; the two take the project lock and the UI dispatcher's lock in opposite orders.
-    // A test of the capture turns it on itself (CurrentProject.settingsCaptureOnChange).
-    systemProperty("mxt.settingsCaptureOnChange", "false")
 }
 
 tasks.named<Test>("test") {
@@ -266,8 +262,6 @@ tasks.register<JavaExec>("screenshots") {
     classpath = sourceSets["main"].runtimeClasspath
     workingDir = projectDir
     systemProperty("mxt.appDataDir", layout.buildDirectory.dir("screenshot-app-data").get().asFile.absolutePath)
-    // The harness composes on its main thread, not on the AWT thread (see the Test tasks above).
-    systemProperty("mxt.settingsCaptureOnChange", "false")
     // -Pscreenshots.out=<dir> and -Pscreenshots.theme=dark|light; defaults write the
     // committed documentation/images in the dark theme.
     providers.gradleProperty("screenshots.out").orNull?.let { systemProperty("screenshots.out", it) }
