@@ -1,7 +1,8 @@
 package data.logger
 
 import java.io.File
-import java.time.LocalDateTime
+import java.time.Instant
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
@@ -24,11 +25,11 @@ object CsvExporter {
     fun export(session: LogSession, outputFile: File) {
         outputFile.bufferedWriter().use { w ->
             val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
-            val now = LocalDateTime.now().format(formatter)
+            val started = Instant.ofEpochMilli(session.startTime).atZone(ZoneId.systemDefault()).toLocalDateTime().format(formatter)
 
             // Comment header
             w.write("; MxT Logger Export\n")
-            w.write("; Log started at: $now\n")
+            w.write("; Log started at: $started\n")
             w.write("; Variables: ${session.variables.size}\n")
             w.write("; Samples: ${session.samples.size}\n")
             w.write(";\n")
