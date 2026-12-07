@@ -60,7 +60,7 @@ class BinWriterLockedFileTest {
     @AfterTest
     fun tearDown() {
         Drafts.unbind()
-        root.deleteRecursively()
+        root.walkBottomUp().forEach { it.setWritable(true); it.delete() }   // R0 is read-only: a read-only file is not deletable on Windows
         snapshot.restore()
     }
 

@@ -65,11 +65,10 @@ class DraftOnStoreTest {
         val draft = Drafts.create(car)
         store.importRevision(car.id, draft.binFile, "Early", null, false, parent = 0)
         val r1 = store.revisionBin(car.id, 1)
-        assertTrue(r1.setReadable(false), "the test needs R1 unreadable")
-        try {
+        // Permission bits where they work; on Windows (setReadable(false) does nothing there) R1 is moved aside
+        support.UnreadableFile.make(r1).use { unreadable ->
+            org.junit.jupiter.api.Assumptions.assumeFalse(unreadable.skipped, "this user can read any file")
             Drafts.stateOf(car)   // threw FileNotFoundException (Permission denied)
-        } finally {
-            r1.setReadable(true)
         }
     }
 }

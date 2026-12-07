@@ -140,15 +140,16 @@ class BinSwitchReplayTest : ReplayTestBase() {
                 openFirst(files)
                 openKfzw()
                 assertEquals("-10.5", tagText(CELL), "KFZW z[0][8] of ${files.first.name}")
+                var unreadable: support.UnreadableFile.Unreadable? = null
                 try {
-                    files.second.setReadable(false, false)
-                    Assumptions.assumeFalse(files.second.canRead(), "this user can read any file")
+                    unreadable = support.UnreadableFile.make(files.second)
+                    Assumptions.assumeFalse(unreadable!!.skipped, "this user can read any file")
                     // File > Open Bin (Main.kt), a menu outside MxTApp: the KFZW screen stays open.
                     BinFilePreferences.setFile(files.second)
                     waitFor(10_000) { onAllNodesWithTag(CELL).fetchSemanticsNodes().isEmpty() }
                     assertNoPreviousMaps(files.second)
                 } finally {
-                    files.second.setReadable(true, false)
+                    unreadable?.close()
                 }
             }
             assertContentEquals(original, files.first.readBytes(), "the first file")
@@ -170,6 +171,7 @@ class BinSwitchReplayTest : ReplayTestBase() {
                 val mutex = assertNotNull(ReplayHarness.parseMutex(), "BinParser's parse lock")
                 runBlocking { mutex.lock() }
                 var held = true
+                var unreadable: support.UnreadableFile.Unreadable? = null
                 try {
                     // A write to the first file: the app's re-read of it starts and is held at the parser.
                     editCell(CELL, "-9.75")
@@ -181,8 +183,8 @@ class BinSwitchReplayTest : ReplayTestBase() {
                     assertEquals(0xF3, files.first.readBytes()[OFFSET].toInt() and 0xFF, "byte at 0x11C7A")
                     Thread.sleep(1_000)
 
-                    files.second.setReadable(false, false)
-                    Assumptions.assumeFalse(files.second.canRead(), "this user can read any file")
+                    unreadable = support.UnreadableFile.make(files.second)
+                    Assumptions.assumeFalse(unreadable!!.skipped, "this user can read any file")
                     // File > Open Bin (Main.kt), a menu outside MxTApp: the KFZW screen stays open.
                     BinFilePreferences.setFile(files.second)
                     waitFor(10_000) { onAllNodesWithTag(CELL).fetchSemanticsNodes().isEmpty() }
@@ -197,7 +199,7 @@ class BinSwitchReplayTest : ReplayTestBase() {
                     assertNoPreviousMaps(files.second)
                 } finally {
                     if (held) mutex.unlock()
-                    files.second.setReadable(true, false)
+                    unreadable?.close()
                 }
             }
         }
