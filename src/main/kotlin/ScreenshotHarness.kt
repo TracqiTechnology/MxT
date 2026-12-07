@@ -858,7 +858,7 @@ private object Ldrpid {
     val med17Logs = listOf(
         File("example/med17/logs/2023-05-19_21.31.12_log.csv"), File("example/med17/logs/2024-10-25_17.50.39_log.csv")
     )
-    val pidPill = 598f to 262f
+    val pidPill = 598f to 275f
 }
 
 /** Pixel positions in the Fuel trim grid scenes (calibrated on a capture of this layout at 1440 and 1280 wide). */
