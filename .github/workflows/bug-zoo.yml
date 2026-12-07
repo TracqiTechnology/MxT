@@ -7,6 +7,7 @@ on:
     branches: [testing/bug-zoo-phase1]
   pull_request:
     branches: [develop, master]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "tools/bug-zoo/**"
       - "src/test/kotlin/replay/**"
