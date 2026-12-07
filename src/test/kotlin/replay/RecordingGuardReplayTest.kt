@@ -15,8 +15,6 @@ import replay.RevisionLogsInteractions.tagExists
 import replay.RevisionLogsInteractions.textUnderTag
 import ui.navigation.CarSection
 import ui.navigation.NavigationState
-import ui.screens.logger.LoggerRecorder
-import ui.screens.logger.RecordingGuard
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -31,6 +29,16 @@ class RecordingGuardReplayTest : ReplayTestBase() {
     private val me7Xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
     private val ecu = File("example/me7/ME7_06A906012AE.ecu")
     private val log = File("example/me7/logs/me7/log_typical_20201016_211141.csv")
+
+    /**
+     * The window's close request, as Main.kt makes it: `RecordingGuard.request(QUIT, onQuit)`. Called by name so that
+     * this class compiles against a build that has no guard (the test then fails instead of the whole test source set).
+     */
+    private fun requestQuit(onQuit: () -> Unit) {
+        val guard = Class.forName("ui.screens.logger.RecordingGuard")
+        val quit = Class.forName("ui.screens.logger.RecordingGuard\$Reason").enumConstants.first { it.toString() == "QUIT" }
+        guard.methods.first { it.name == "request" }.invoke(guard.getField("INSTANCE").get(null), quit, onQuit)
+    }
 
     private fun SkikoComposeUiTest.onUi(block: () -> Unit) { runOnUiThread(block); waitForIdle() }
 
@@ -55,12 +63,10 @@ class RecordingGuardReplayTest : ReplayTestBase() {
         val nav = NavigationState()
         var quit = false
         runSkikoComposeUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
-            LoggerRecorder.reset()
-            RecordingGuard.keepRecording()
             showCarApp(FakeFileChooser(), nav, logger = mock)
             onUi { nav.openCarSection(CarSection.Logger) }
             startRecording()
-            onUi { RecordingGuard.request(RecordingGuard.Reason.QUIT) { quit = true } }
+            onUi { requestQuit { quit = true } }
             assertTrue(tagExists("recording-guard"), "the dialog asks")
             assertTrue(!quit, "nothing quits before the answer")
             assertEquals("Stop it and save it to R0 before quitting?", textUnderTag("recording-guard-text"))
@@ -70,7 +76,7 @@ class RecordingGuardReplayTest : ReplayTestBase() {
             assertTrue(!tagExists("recording-guard") && !quit)
             assertEquals("Recording", textUnderTag("logger-state"))
 
-            onUi { RecordingGuard.request(RecordingGuard.Reason.QUIT) { quit = true } }
+            onUi { requestQuit { quit = true } }
             onNodeWithTag("recording-guard-stop").performClick()
             waitUntil(timeoutMillis = 30_000) { quit }
             val saved = ProjectAccess.logs().list(car.id, 0).single()
