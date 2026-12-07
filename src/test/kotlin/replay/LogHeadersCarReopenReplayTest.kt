@@ -56,4 +56,47 @@ class LogHeadersCarReopenReplayTest : ProjectReplayTest() {
             headersBefore.forEach { (h, v) -> h.header = v }
         }
     }
+
+    /**
+     * A test (the MED9 log tests do it) sets a column name on the enum for a while without saving it. A capture
+     * that lands meanwhile (the preference listener runs one on the UI thread) must not record that name into
+     * the car: reopening the car afterwards gives the ME7 defaults.
+     */
+    @Test
+    fun `a capture during an unsaved header change does not put it into the car`() {
+        val headersBefore = Me7LogFileContract.Header.entries.associateWith { it.header }
+        val boostBefore = data.preferences.kfmiop.KfmiopPreferences.maxBoostPressure
+        try {
+            val store = firstStart()
+            val customer = store.addCustomer("Customer")
+            val car = store.createCar(
+                customerId = customer.id, name = "ME7 car", family = EcuPlatform.ME7,
+                stockBin = File(PROJECT_ROOT, "example/me7/bin/8D0907551M-0002.bin"),
+                definitions = CarDefinitions(xdf = File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20190711.xdf").absolutePath),
+                profileName = null, partNumber = null,
+                setup = data.project.PrefsBridge.captureSetup("ME7 car"),
+            )
+            CurrentProject.openCustomer(customer.id)
+            CurrentProject.openCar(car.id)
+
+            Me7LogFileContract.Header.RPM_COLUMN_HEADER.header = "nmot_w"       // as Med9LogParserTest.setup does
+            Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER.header = "ti_w"
+            // a settings change fires the preference listener, which captures on the UI thread
+            data.preferences.kfmiop.KfmiopPreferences.maxBoostPressure += 1.0
+            java.awt.EventQueue.invokeAndWait { }      // drain what the listener queued
+            CurrentProject.captureNow()
+            Me7LogFileContract.Header.entries.forEach { it.header = headersBefore.getValue(it) }   // the test's teardown
+
+            CurrentProject.closeCar()
+            CurrentProject.openCar(car.id)
+
+            assertEquals("nmot", Me7LogFileContract.Header.RPM_COLUMN_HEADER.header)
+            assertEquals(headersBefore.getValue(Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER),
+                Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER.header)
+            assertTrue(rows() in 7220..7225, "the ME7 log parses after the reopen: ${rows()} rows")
+        } finally {
+            data.preferences.kfmiop.KfmiopPreferences.maxBoostPressure = boostBefore
+            headersBefore.forEach { (h, v) -> h.header = v }
+        }
+    }
 }
