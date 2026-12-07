@@ -359,10 +359,13 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
     // The open car's logs: the revision's logs are read as soon as the maps they need are known.
     val toolLogs = rememberToolLogs(LogTool.LDRPID)
     val logSignature = toolLogs?.signature
-    LaunchedEffect(logSignature, kfldrlPair, kfldimxPair) {
+    // Keyed on whether the maps are known, not on their values: after its own write the screen drops the
+    // tables it built from the old BIN and waits (Reload) rather than reading the logs against the new one.
+    val mapsKnown = kfldrlPair != null && kfldimxPair != null
+    LaunchedEffect(logSignature, mapsKnown) {
         val logs = toolLogs ?: return@LaunchedEffect
         if (preloadedLogDir != null) return@LaunchedEffect
-        if (logs.logs.isEmpty() || kfldrlPair == null || kfldimxPair == null) return@LaunchedEffect
+        if (logs.logs.isEmpty() || !mapsKnown) return@LaunchedEffect
         loadLogFiles(logs.files, logs.label)
     }
 
@@ -530,6 +533,10 @@ private fun LdrpidConfigCard(
                 modifier = Modifier.padding(bottom = 12.dp)
             )
 
+            if (fromCar) {
+                Box(Modifier.padding(bottom = 8.dp)) { logLine() }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -549,7 +556,6 @@ private fun LdrpidConfigCard(
                 }
 
                 Column(horizontalAlignment = Alignment.End) {
-                    logLine()
                     // An open car reads its revision's logs; the file dialog is only for importing into a revision.
                     if (!fromCar) Button(onClick = onLoadLogs, modifier = Modifier.testTag("ldrpid-load-logs")) {
                         Text(

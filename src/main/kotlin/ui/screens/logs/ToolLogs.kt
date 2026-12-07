@@ -57,10 +57,15 @@ internal object LogChoices {
     private val choices: SnapshotStateMap<String, Choice> = mutableStateMapOf()
     private fun key(carId: String, tool: String) = "$carId/$tool"
 
+    private val reloads: SnapshotStateMap<String, Int> = mutableStateMapOf()
+
+    fun reloadCount(carId: String, tool: String): Int = reloads[key(carId, tool)] ?: 0
+    fun reload(carId: String, tool: String) { reloads[key(carId, tool)] = reloadCount(carId, tool) + 1 }
+
     fun get(carId: String, tool: String): Choice? = choices[key(carId, tool)]
     fun set(carId: String, tool: String, choice: Choice) { choices[key(carId, tool)] = choice }
     fun reset(carId: String, tool: String) { choices.remove(key(carId, tool)) }
-    fun clear() = choices.clear()
+    fun clear() { choices.clear(); reloads.clear() }
 }
 
 /** The logs a tool reads right now: "3 logs from R0". */
@@ -77,11 +82,15 @@ class ToolLogs internal constructor(
     val customised: Boolean,
     /** The tool reads one log: with several in the default revision none is read until one is picked. */
     val single: Boolean = false,
+    /** How often the user asked to read the same logs again (a screen that dropped its results after a write). */
+    val reloads: Int = 0,
 ) {
+    fun reload() = LogChoices.reload(car.id, tool)
+
     val files: List<File> get() = logs.map { it.file }
 
     /** Changes whenever the set of logs read (or any of their bytes) changes; screens reload on it. */
-    val signature: String get() = logs.joinToString("|") { it.id + ":" + it.sha256 }
+    val signature: String get() = reloads.toString() + "#" + logs.joinToString("|") { it.id + ":" + it.sha256 }
 
     val label: String
         get() {
@@ -152,7 +161,8 @@ fun resolveToolLogs(car: Car, tool: LogTool): ToolLogs {
         tool.single -> default?.let { all[it] }.orEmpty().takeIf { it.size == 1 }.orEmpty()
         else -> default?.let { all[it] }.orEmpty()
     }
-    return ToolLogs(car, tool.key, kinds, default, selected, all, customised = choice != null, single = tool.single)
+    return ToolLogs(car, tool.key, kinds, default, selected, all, customised = choice != null, single = tool.single,
+        reloads = LogChoices.reloadCount(car.id, tool.key))
 }
 
 /** [rememberToolLogs] for [tool] with the kinds it reads for the open car's family. */
@@ -164,7 +174,8 @@ fun rememberToolLogs(tool: LogTool): ToolLogs? {
     val changes by store.changes.collectAsState()
     val choice = LogChoices.get(current.id, tool.key)
     val default = ProjectAccess.defaultRevision(current)?.number
-    return remember(current, changes, choice, default, tool) { resolveToolLogs(current, tool) }
+    val reloads = LogChoices.reloadCount(current.id, tool.key)
+    return remember(current, changes, choice, default, tool, reloads) { resolveToolLogs(current, tool) }
 }
 
 /**
@@ -206,6 +217,9 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
                     },
                     Modifier.testTag("tool-logs-import"),
                 )
+            }
+            if (logs.logs.isNotEmpty()) {
+                LinkText("Reload", { logs.reload() }, Modifier.testTag("tool-logs-reload"))
             }
             if (logs.logs.isEmpty() && nav != null) {
                 LinkText("Open Logger", { nav.openCarSection(CarSection.Logger) }, Modifier.testTag("tool-logs-open-logger"))

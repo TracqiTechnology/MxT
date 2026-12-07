@@ -466,10 +466,11 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
     // The open car's logs: the revision's logs are read as soon as the maps they need are known.
     val toolLogs = rememberToolLogs(LogTool.OPTIMIZER)
     val logSignature = toolLogs?.signature
-    LaunchedEffect(logSignature, kfldrlPair, kfldimxPair, kfmiopPair, kfmirlPair, kfpbrkPair) {
+    val mapsKnown = kfldrlPair != null && kfldimxPair != null
+    LaunchedEffect(logSignature, mapsKnown) {
         val logs = toolLogs ?: return@LaunchedEffect
         if (preloadedLogDir != null) return@LaunchedEffect
-        if (logs.logs.isEmpty() || kfldrlPair == null || kfldimxPair == null) return@LaunchedEffect
+        if (logs.logs.isEmpty() || !mapsKnown) return@LaunchedEffect
         loadLogFiles(logs.files, logs.label)
     }
 

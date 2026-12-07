@@ -124,20 +124,20 @@ object LdrpidW4Interactions {
     }
 
     /**
-     * "Load ME7 Logs" / "Load DS1 Logs" on the Boost Tables tab, the dialog answered with
-     * [directory]; returns once the tables of that load are on screen.
+     * The Boost Tables tab with the logs of [directory] in the car's revision: imported through "Import logs
+     * into R0…" the first time, "Reload" afterwards; returns once the tables of that load are on screen. The old
+     * load button is gone: the file dialog only imports.
      */
     fun ComposeUiTest.loadLogs(chooser: FakeFileChooser, directory: File, buttonText: String) {
         openTab("Boost Tables")
-        chooser.queueOpen(directory)
-        assertEquals(buttonText, textUnder("ldrpid-load-logs"), "the load button")
-        onNodeWithTag("ldrpid-load-logs").performClick()
-        waitForIdle()
-        assertEquals("Select Log Directory", chooser.openTitles.last(), "the dialog the load button opens")
+        assertTrue(!exists("ldrpid-load-logs"), "a car's LDRPID reads its revision's logs and has no \"$buttonText\" button")
+        with(RevisionLogsInteractions) {
+            provideLogs(chooser, directory.listFiles()!!.filter { it.isFile }.toList())
+        }
         waitUntil(timeoutMillis = LOAD_TIMEOUT_MS) {
             textUnder("ldrpid-log-status")?.startsWith("Error") == true || exists("ldrpid-linear-cell-0-0")
         }
-        assertEquals(directory.path, textUnder("ldrpid-log-status"), "the log directory the screen names")
+        assertTrue(textUnder("ldrpid-log-status")?.startsWith("Error") != true, textUnder("ldrpid-log-status") ?: "")
     }
 
     /**
