@@ -9,6 +9,7 @@ import java.io.File
 import java.io.RandomAccessFile
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
+import replay.DraftSessions
 import replay.ReplayHarness
 import replay.ReplaySession
 
@@ -38,7 +39,7 @@ abstract class KfmirlRealWiringTestBase(
     fun setUpRealWiring() {
         EcuPlatformPreference.platform = platform
         stockBinFile = binProvider()
-        session = ReplayHarness.open(xdfProvider(), stockBinFile)
+        session = DraftSessions.open(xdfProvider(), stockBinFile)
 
         // The app's own map selection mechanism: apply the bundled profile
         // (session.load already waited for the XDF definitions).

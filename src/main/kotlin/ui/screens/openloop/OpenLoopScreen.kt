@@ -48,6 +48,13 @@ import ui.theme.Primary
 import java.awt.Desktop
 import java.io.File
 import java.net.URI
+import ui.components.WriteTargetNote
+import ui.components.binWriteStatusToDraft
+import ui.components.isWritable
+import ui.components.rememberWriteTarget
+import ui.components.writeLabel
+import ui.components.writeQuestion
+import data.project.draft.WriteTarget
 
 @Composable
 fun OpenLoopScreen(
@@ -499,6 +506,7 @@ private fun OpenLoopCorrectionTab(
     // Above the early return: re-reading a written BIN drops the correction for a moment, and the
     // result of that write has to survive it.
     var writeStatus by rememberBinWriteStatus()
+    val writeTarget = rememberWriteTarget()
 
     if (correction == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -569,12 +577,15 @@ private fun OpenLoopCorrectionTab(
                 Spacer(Modifier.width(16.dp))
                 Button(
                     modifier = Modifier.testTag("ol-correction-mlhfm-write"),
+                    enabled = writeTarget.isWritable,
                     onClick = { writeStatus = writeMlhfm(correction.fitMlhfm) }
                 ) {
-                    Text("Write MLHFM")
+                    Text(writeTarget.writeLabel("MLHFM"))
                 }
                 Spacer(Modifier.width(12.dp))
                 WriteStatusLine(writeStatus, Modifier.testTag("ol-correction-mlhfm-write-status"))
+                Spacer(Modifier.width(12.dp))
+                WriteTargetNote(writeTarget)
             }
         }
     }
@@ -667,6 +678,7 @@ private fun OpenLoopMlhfmTab(correction: OpenLoopMlhfmCorrection?) {
     // Above the early return: re-reading a written BIN drops the correction for a moment, and the
     // result of that write has to survive it.
     var writeStatus by rememberBinWriteStatus()
+    val writeTarget = rememberWriteTarget()
 
     if (correction == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -731,23 +743,24 @@ private fun OpenLoopMlhfmTab(correction: OpenLoopMlhfmCorrection?) {
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Button(modifier = Modifier.testTag("ol-mlhfm-write"), onClick = {
+            Button(modifier = Modifier.testTag("ol-mlhfm-write"), enabled = writeTarget.isWritable, onClick = {
                 writeStatus = writeMlhfm(
                     correction.fitMlhfm.let { if (it.yAxis.isNotEmpty()) it else correction.correctedMlhfm }
                 )
             }) {
-                Text("Write MLHFM")
+                Text(writeTarget.writeLabel("MLHFM"))
             }
             Spacer(Modifier.width(12.dp))
             WriteStatusLine(writeStatus, Modifier.testTag("ol-mlhfm-write-status"))
+            Spacer(Modifier.width(12.dp))
+            WriteTargetNote(writeTarget)
         }
     }
 }
 
 /** Writes [mlhfm] to the configured MLHFM table; any refusal comes back as the status. */
-private fun writeMlhfm(mlhfm: Map3d): BinWriteStatus = binWriteStatusOf {
+private fun writeMlhfm(mlhfm: Map3d): BinWriteStatus = binWriteStatusToDraft { binFile ->
     val pair = requireNotNull(MlhfmPreferences.getSelectedMap()) { "MLHFM map not configured" }
-    val binFile = BinFilePreferences.getStoredFile()
     require(binFile.exists()) { "BIN file not loaded" }
     BinWriter.write(binFile, pair.first, MlhfmCurve.forWrite(mlhfm, pair.second))
 }

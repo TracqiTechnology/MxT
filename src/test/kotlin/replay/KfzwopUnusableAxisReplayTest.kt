@@ -78,7 +78,7 @@ class KfzwopUnusableAxisReplayTest : ReplayTestBase() {
             assertTrue(xdf.isFile, "the hand-written XDF was not created: $xdf")
             assertTrue(bin.isFile, "the hand-written BIN was not created: $bin")
             // The harness points the file preferences at its own temp copies of both
-            ReplayHarness.open(xdf, bin).use { s ->
+            DraftSessions.open(xdf, bin).use { s ->
                 assertTrue(s.xdfLoaded, "the app never loaded the hand-written XDF")
                 KfzwopPreferences.setSelectedMap(s.shown("KFZWOP").first)
                 val navState = NavigationState().also { it.navigateToCalibration() }

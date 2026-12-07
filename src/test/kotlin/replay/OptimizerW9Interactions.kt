@@ -126,15 +126,16 @@ object OptimizerW9Interactions {
         onNodeWithTag("opt-export-$map").assertIsOff()
     }
 
-    /** "Write Selected to BIN" for [maps] checked maps, confirmed in the dialog; returns the status shown. */
+    /** "Write n maps to R1 draft" for [maps] checked maps, confirmed in the dialog; returns the status shown. */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.exportSelected(maps: Int): String {
         val before = textUnder("opt-export-status")
+        val label = "Write $maps ${if (maps == 1) "map" else "maps"} to R1 draft"
         onNodeWithTag("opt-export-write").performScrollTo()
-            .assert(hasAnyDescendant(hasText("Write Selected to BIN ($maps maps)")) or hasText("Write Selected to BIN ($maps maps)"))
+            .assert(hasAnyDescendant(hasText(label)) or hasText(label))
             .performClick()
         waitForIdle()
-        onNodeWithText("About to write $maps map(s) to BIN.").assertExists()
+        onNodeWithText("About to write $maps map(s) to R1 draft.").assertExists()
         onNodeWithTag("opt-export-confirm").performClick()
         waitForIdle()
         waitUntil(timeoutMillis = 30_000) {

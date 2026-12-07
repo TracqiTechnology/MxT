@@ -89,7 +89,7 @@ class Me7KfmiopReplayTest : ReplayTestBase() {
             // Bug #15: on the 551M, KFMIOP's RPM axis (0x12B04) is the storage
             // KFZWOP and KFZWOP2 also read, so the write dialog now lists those
             // maps and confirms with "Write anyway" instead of "Yes".
-            onNodeWithText("Write KFMIOP").performClick()
+            onNodeWithText("Write KFMIOP to R1").performClick()
             waitForIdle()
             onNodeWithText("Are you sure you want to write KFMIOP to the binary?").assertExists()
             onNodeWithTag("shared-axis-warning").assertExists()
@@ -114,5 +114,7 @@ class Me7KfmiopReplayTest : ReplayTestBase() {
             waitForIdle()
             onNodeWithTag(CELL_TAG).assertTextEquals("5200.00")
         }
+        // The write went into the draft; R0 is the stock BIN's bytes still.
+        assertEquals(support.DraftTestCar.sha256(File(PROJECT_ROOT, "example/me7/bin/8D0907551M-0002.bin")), support.DraftTestCar.sha256(draftCar!!.r0), "R0 must stay the stock fixture")
     }
 }

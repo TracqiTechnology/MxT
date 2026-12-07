@@ -705,7 +705,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 waitForIdle()
                 assertEquals(listOf("Select Log Directory"), chooser.openTitles)
                 onNodeWithText("axis has no values", substring = true).assertExists()
-                onNode(hasText("Write KFVPDKSD") and hasClickAction()).assertIsNotEnabled()
+                onNode(hasText("Write KFVPDKSD to R1") and hasClickAction()).assertIsNotEnabled()
             }
             assertImage(stock, s.bytes())
         }
@@ -724,7 +724,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
         EcuPlatformPreference.platform = EcuPlatform.ME7
         val xdf = PrivateTestData.file(XDF)
         val blocks = Regex("""<(XDFTABLE|XDFCONSTANT)[\s>]""").findAll(xdf.readText(Charsets.ISO_8859_1)).count()
-        ReplayHarness.open(xdf, PrivateTestData.file(BIN)).use { s ->
+        DraftSessions.open(xdf, PrivateTestData.file(BIN)).use { s ->
             assertTrue(s.xdfLoaded, "the app never finished loading ${xdf.name}")
             assertEquals(blocks, reportedMapCount(), "Map count: one per <XDFTABLE> and <XDFCONSTANT> of ${xdf.name}")
         }

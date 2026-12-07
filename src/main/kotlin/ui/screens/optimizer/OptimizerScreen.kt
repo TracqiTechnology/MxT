@@ -55,10 +55,18 @@ import ui.components.MapTable
 import ui.components.ParameterField
 import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
+import data.project.draft.Drafts
 import ui.components.rememberBinWriteStatus
 import ui.theme.TqTheme
 import ui.theme.*
 import java.io.File
+import ui.components.WriteTargetNote
+import ui.components.binWriteStatusToDraft
+import ui.components.isWritable
+import ui.components.rememberWriteTarget
+import ui.components.writeLabel
+import ui.components.writeQuestion
+import data.project.draft.WriteTarget
 
 private fun findMap(
     mapList: List<Pair<TableDefinition, Map3d>>,
@@ -771,6 +779,7 @@ private fun BoostControlTab(
     val tq = TqTheme.colors
     var kfldrlWriteStatus by rememberBinWriteStatus()
     var kfldimxWriteStatus by rememberBinWriteStatus()
+    val writeTarget = rememberWriteTarget()
     val kfldrlDelta = result.suggestedMaps.kfldrl
     val kfldimxDelta = result.suggestedMaps.kfldimx
 
@@ -835,12 +844,13 @@ private fun BoostControlTab(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             modifier = Modifier.testTag("opt-kfldrl-write"),
+                            enabled = writeTarget.isWritable,
                             onClick = {
                                 kfldrlWriteStatus =
                                     writeSuggestedMap("KFLDRL", KfldrlPreferences.getSelectedMap()?.first, result.suggestedKfldrl)
                             }
                         ) {
-                            Text("Write KFLDRL")
+                            Text(writeTarget.writeLabel("KFLDRL"))
                         }
                         OutlinedButton(onClick = {
                             importedKfldrl = LdrpidOptimizerBridge.importKfldrl()
@@ -849,6 +859,7 @@ private fun BoostControlTab(
                         }
                     }
                     WriteStatusLine(kfldrlWriteStatus, Modifier.testTag("opt-kfldrl-write-status"))
+                    WriteTargetNote(writeTarget)
                 } else {
                     Text("No suggestion (KFLDRL not configured)", style = MaterialTheme.typography.bodySmall)
                 }
@@ -925,14 +936,16 @@ private fun BoostControlTab(
                     Spacer(Modifier.height(8.dp))
                     Button(
                         modifier = Modifier.testTag("opt-kfldimx-write"),
+                        enabled = writeTarget.isWritable,
                         onClick = {
                             kfldimxWriteStatus =
                                 writeSuggestedMap("KFLDIMX", KfldimxPreferences.getSelectedMap()?.first, result.suggestedKfldimx)
                         }
                     ) {
-                        Text("Write KFLDIMX")
+                        Text(writeTarget.writeLabel("KFLDIMX"))
                     }
                     WriteStatusLine(kfldimxWriteStatus, Modifier.testTag("opt-kfldimx-write-status"))
+                    WriteTargetNote(writeTarget)
                 } else {
                     Text("No suggestion (KFLDIMX not configured)", style = MaterialTheme.typography.bodySmall)
                 }
@@ -949,9 +962,8 @@ private fun Pair<TableDefinition, Map3d>?.xUnit(): String = this?.first?.xAxis?.
 
 /** Writes an Optimizer suggestion to [definition]; any refusal comes back as the status. */
 private fun writeSuggestedMap(name: String, definition: TableDefinition?, map: Map3d): BinWriteStatus =
-    binWriteStatusOf {
+    binWriteStatusToDraft { binFile ->
         val table = requireNotNull(definition) { "$name map not configured" }
-        val binFile = BinFilePreferences.getStoredFile()
         require(binFile.exists()) { "BIN file not loaded" }
         BinWriter.write(binFile, table, map)
     }
@@ -965,6 +977,7 @@ private fun VeModelTab(
     kfpbrknwPair: Pair<TableDefinition, Map3d>?
 ) {
     var kfpbrkWriteStatus by rememberBinWriteStatus()
+    val writeTarget = rememberWriteTarget()
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -1014,14 +1027,16 @@ private fun VeModelTab(
                     Spacer(Modifier.height(8.dp))
                     Button(
                         modifier = Modifier.testTag("opt-kfpbrk-write"),
+                        enabled = writeTarget.isWritable,
                         onClick = {
                             kfpbrkWriteStatus =
                                 writeSuggestedMap("KFPBRK", KfpbrkPreferences.getSelectedMap()?.first, result.kfpbrkMultipliers)
                         }
                     ) {
-                        Text("Write KFPBRK")
+                        Text(writeTarget.writeLabel("KFPBRK"))
                     }
                     WriteStatusLine(kfpbrkWriteStatus, Modifier.testTag("opt-kfpbrk-write-status"))
+                    WriteTargetNote(writeTarget)
                 } else {
                     Text(
                         "No VE corrections available. Either KFPBRK is not configured " +
@@ -2116,12 +2131,16 @@ private fun ExportTab(
     kfmirlPair: Pair<TableDefinition, Map3d>? = null
 ) {
     val fileChooser = LocalFileChooser.current
+    val writeTarget = rememberWriteTarget()
     Column(modifier = Modifier.fillMaxWidth()) {
         val sm = result.suggestedMaps
 
         Card(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
             Column(modifier = Modifier.padding(16.dp)) {
-                IconSectionTitle(Icons.Filled.SaveAlt, "Write Corrections to BIN")
+                IconSectionTitle(
+                    Icons.Filled.SaveAlt,
+                    (writeTarget as? WriteTarget.ToDraft)?.let { "Changes for ${it.label} draft" } ?: "Write Corrections to BIN"
+                )
                 Spacer(Modifier.height(12.dp))
 
                 var writeKfmiop by remember { mutableStateOf(true) }
@@ -2200,21 +2219,26 @@ private fun ExportTab(
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(
                         onClick = { showConfirm = true },
-                        enabled = writeCount > 0,
+                        enabled = writeCount > 0 && writeTarget.isWritable,
                         modifier = Modifier.testTag("opt-export-write")
                     ) {
-                        Text("Write Selected to BIN ($writeCount maps)")
+                        Text(
+                            (writeTarget as? WriteTarget.ToDraft)?.let {
+                                "Write $writeCount ${if (writeCount == 1) "map" else "maps"} to ${it.label} draft"
+                            } ?: "Write Selected to BIN ($writeCount maps)"
+                        )
                     }
+                    WriteTargetNote(writeTarget)
                 }
 
                 // ── Confirmation dialog ───────────────────────────
                 if (showConfirm) {
                     AlertDialog(
                         onDismissRequest = { showConfirm = false },
-                        title = { Text("Confirm BIN Write") },
+                        title = { Text((writeTarget as? WriteTarget.ToDraft)?.let { "Confirm write to ${it.label} draft" } ?: "Confirm BIN Write") },
                         text = {
                             Column {
-                                Text("About to write $writeCount map(s) to BIN.")
+                                Text("About to write $writeCount map(s) to ${(writeTarget as? WriteTarget.ToDraft)?.let { "${it.label} draft" } ?: "BIN"}.")
                                 Text("$totalCellsModified total cells will be modified.")
                                 Spacer(Modifier.height(8.dp))
                                 if (writeKfmiop && sm.kfmiop != null) Text("• KFMIOP: ${sm.kfmiop.cellsModified} cells")
@@ -2234,7 +2258,13 @@ private fun ExportTab(
                         confirmButton = {
                             Button(modifier = Modifier.testTag("opt-export-confirm"), onClick = {
                                 showConfirm = false
-                                val binFile = BinFilePreferences.getStoredFile()
+                                // Read again now: the draft may have been finished or the car switched since the dialog opened.
+                                val target = Drafts.resolveWriteTarget()
+                                if (target !is WriteTarget.ToDraft) {
+                                    writeStatus = "ERROR: No maps written — " + (target as WriteTarget.Refused).reason
+                                    return@Button
+                                }
+                                val binFile = target.draft.binFile
                                 if (!binFile.exists()) {
                                     writeStatus = "ERROR: BIN file not found"
                                     return@Button

@@ -99,7 +99,7 @@ class ReplayOpenLoopWriteReasonTest : Me7RealWiringTestBase() {
                 onAllNodes(tabMatcher and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             }
             onNode(tabMatcher).performClick()
-            val write = hasText("Write MLHFM") and hasClickAction()
+            val write = hasText("Write MLHFM to R1") and hasClickAction()
             waitUntil(timeoutMillis = 300_000) { onAllNodes(write).fetchSemanticsNodes().isNotEmpty() }
             prepare()
 

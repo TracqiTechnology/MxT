@@ -1,6 +1,11 @@
 package ui.navigation
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import ui.components.DraftBanner
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import data.parser.a2l.A2lCalibrationParser
@@ -30,9 +35,10 @@ fun CarSectionContent(section: CarSection, car: Car, nav: NavigationState) {
         CarSection.Revisions -> RevisionsScreen(nav)
         CarSection.Logger -> LoggerScreen(ecuPlatform = car.family)
         CarSection.Calibration ->
-            if (isConfigured) CalibrationContent(navState = nav) else ConfigurationRequiredPlaceholder()
+            if (isConfigured) WithDraftBanner(nav) { CalibrationContent(navState = nav) } else ConfigurationRequiredPlaceholder()
         CarSection.Optimizer ->
-            if (isConfigured) OptimizerScreen(preloadedLogDir = nav.optimizerLogDir) else ConfigurationRequiredPlaceholder()
+            if (isConfigured) WithDraftBanner(nav) { OptimizerScreen(preloadedLogDir = nav.optimizerLogDir) }
+            else ConfigurationRequiredPlaceholder()
         CarSection.Tools -> ToolsContent(navState = nav)
         CarSection.Setup -> ConfigurationScreen(
             navState = nav,
@@ -43,5 +49,14 @@ fun CarSectionContent(section: CarSection, car: Car, nav: NavigationState) {
                 )
             }
         )
+    }
+}
+
+/** The draft bar above Calibration and Optimizer; `View R<n>` opens the car's Revisions. */
+@Composable
+private fun WithDraftBanner(nav: NavigationState, content: @Composable () -> Unit) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        DraftBanner(onViewRevision = { nav.openCarSection(CarSection.Revisions) })
+        Box(modifier = Modifier.weight(1f)) { content() }
     }
 }

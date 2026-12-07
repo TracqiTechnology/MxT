@@ -64,7 +64,7 @@ class FuelTrimW3ReplayTest {
         val snapshots = Files.createTempDirectory("mxt-w3").toFile()
         var session: ReplaySession? = null
         try {
-            var open = ReplayHarness.open(xdf, FuelTrimW3.file(binPath)).also { session = it }
+            var open = DraftSessions.open(xdf, FuelTrimW3.file(binPath)).also { session = it }
             assertTrue(open.xdfLoaded, "the app must load the 404E XDF")
             FuelTrimW3.applyProfile()
 
@@ -103,7 +103,7 @@ class FuelTrimW3ReplayTest {
                 // ── 2. Apply to all ──
                 onNodeWithText("Show (", substring = true).performScrollTo().performClick()
                 onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                    .assertTextEquals("Apply to Selected (${FuelTrimW3.RKW_TABLES})")
+                    .assertTextEquals("Apply to Selected (${FuelTrimW3.RKW_TABLES}) to R1 draft")
                 onNodeWithTag("fuel-trim-bulk-apply").performClick()
                 awaitBulkDone()
                 val first = open.bytes()
@@ -128,7 +128,9 @@ class FuelTrimW3ReplayTest {
                 assertInputShows(inputRaws(second))
 
                 // ── 4. Write rk_w (the selected table only) ──
-                onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
+                onNodeWithTag("fuel-trim-write").performScrollTo()
+                val writeLabel = textOfTag("fuel-trim-write")
+                onNodeWithTag("fuel-trim-write").performClick()
                 onNodeWithText(FuelTrimW3.WRITE_QUESTION).assertExists()
                 onNodeWithText("Yes").performClick()
                 waitForIdle()
@@ -137,6 +139,13 @@ class FuelTrimW3ReplayTest {
                     useUnmergedTree = true
                 ).assertExists()
                 val third = open.bytes()
+                // The button named the number of cells the write changes: count them in the bytes
+                val changedCells = (0 until 16 * 16).count { i ->
+                    val at = FuelTrimW3.INPUT_Z + 2 * i
+                    FuelTrimW3.u16(second, at) != FuelTrimW3.u16(third, at)
+                }
+                assertTrue(changedCells > 0, "the write must change cells of the selected table")
+                assertEquals("Write $changedCells cells to R1 draft", writeLabel, "the button's count is the cells the write changed")
                 assertRawCells("write rk_w", third, listOf(FuelTrimW3.INPUT_Z)) { it.afterWrite }
                 val input = tables.single { it.tableName == FuelTrimW3.INPUT_TABLE }
                 assertEquals(FuelTrimW3.INPUT_Z, input.zAxis.address)
@@ -146,11 +155,19 @@ class FuelTrimW3ReplayTest {
                 open.awaitShownMatchesDisk(tables)
                 assertInputShows(inputRaws(third))
 
+                // ── 5a. The same car after a restart: its draft is open again and shows what was written ──
+                DraftSessions.reopenSameCar(open)
+                FuelTrimW3.applyProfile()
+                generation.value++
+                waitForIdle()
+                assertInputShows(inputRaws(third))
+                assertTrue(third.contentEquals(open.bytes()), "reopening the car must not change its draft")
+
                 // ── 5. Reopen the BIN as it was after each write, in a fresh session ──
                 for ((label, image) in listOf("first apply" to first, "second apply" to second, "write rk_w" to third)) {
                     val file = File(snapshots, "${label.replace(' ', '-')}.bin").apply { writeBytes(image) }
                     open.close()
-                    open = ReplayHarness.open(xdf, file).also { session = it }
+                    open = DraftSessions.open(xdf, file).also { session = it }
                     FuelTrimW3.applyProfile()
                     generation.value++
                     waitForIdle()

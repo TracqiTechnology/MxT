@@ -84,6 +84,9 @@ fun RevisionsScreen(navState: NavigationState) {
                 )
             }
 
+            // The car's draft: Continue / Create draft from the latest revision, Mark flashed, Finish.
+            ui.components.DraftBanner()
+
             Plate(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

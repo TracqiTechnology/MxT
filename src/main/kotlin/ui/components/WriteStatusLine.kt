@@ -9,12 +9,18 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ui.theme.TqTheme
 
@@ -49,11 +55,14 @@ inline fun binWriteStatusOf(block: () -> Unit): BinWriteStatus =
  * check + "Written successfully"; an error renders the writer's real reason
  * inside a [SelectionContainer] so the text can be copied.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WriteStatusLine(
     status: BinWriteStatus,
     modifier: Modifier = Modifier,
-    successText: String = "Written successfully"
+    successText: String = "Written successfully",
+    /** Lines an error may take before it ends in an ellipsis (its full text is then in a hover tooltip and stays copyable). */
+    maxErrorLines: Int = Int.MAX_VALUE
 ) {
     AnimatedVisibility(visible = status != BinWriteStatus.Idle) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
@@ -68,12 +77,26 @@ fun WriteStatusLine(
             )
             Spacer(modifier = Modifier.width(4.dp))
             when (status) {
-                is BinWriteStatus.Error -> SelectionContainer {
-                    Text(
-                        text = "Write failed: ${status.reason}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TqTheme.colors.bad
-                    )
+                is BinWriteStatus.Error -> {
+                    val message = "Write failed: ${status.reason}"
+                    val text: @Composable () -> Unit = {
+                        SelectionContainer {
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TqTheme.colors.bad,
+                                maxLines = maxErrorLines,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (maxErrorLines == Int.MAX_VALUE) text() else {
+                        TooltipBox(
+                            positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                            tooltip = { PlainTooltip { Text(message) } },
+                            state = rememberTooltipState()
+                        ) { text() }
+                    }
                 }
                 else -> Text(
                     text = successText,

@@ -41,6 +41,9 @@ import data.preferences.xdf.XdfFilePreferences
 import data.project.CurrentProject
 import data.project.ProjectMigration
 import data.project.ProjectStore
+import data.project.draft.DraftCar
+import data.project.draft.Drafts
+import ui.screens.draft.FinishDraftDialog
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -470,6 +473,27 @@ fun main() {
         MxTApp(navState)
     }
 
+    // The same window with the calculator's "Apply to KFZW" bar showing (a KFMIOP axis edit) and no draft
+    // open: the table must still show its first data row.
+    val kfmiopForApplyBar = BinParser.mapList.value.firstOrNull { it.first.tableName == "KFMIOP" }?.second
+    if (kfmiopForApplyBar != null) {
+        captureScreenWithLogData(
+            filename = "narrow/kfzw_no_draft_apply_1100x800.png",
+            width = 1100,
+            height = 800,
+            loadData = {
+                data.preferences.SharedAxisPreferences.setKfmiopEditedXAxis(
+                    kfmiopForApplyBar.xAxis.copyOf().also { it[it.lastIndex] += 5.0 }
+                )
+            }
+        ) {
+            val navState = NavigationState()
+            navState.navigateToCalibration(CalibrationTab.KFZW)
+            MxTApp(navState)
+        }
+        data.preferences.SharedAxisPreferences.setKfmiopEditedXAxis(null)
+    }
+
     println("All ME7 screenshots generated.\n")
 
     // --- Tools Screenshots (platform-independent) ---
@@ -508,6 +532,43 @@ fun main() {
     }
 
     println("All Tools screenshots generated.\n")
+
+    // --- Draft workflow on the 551M car: the bar with no draft, then the draft's banner, Finish ---
+    captureScreen("draft/kfzw_no_draft.png") {
+        val navState = NavigationState()
+        navState.navigateToCalibration(CalibrationTab.KFZW)
+        MxTApp(navState)
+    }
+    val me7Draft = openDraft()
+    captureScreen("draft/ldrpid_draft.png") {
+        val navState = NavigationState()
+        navState.navigateToCalibration(CalibrationTab.LDRPID)
+        MxTApp(navState)
+    }
+    captureScreenWithLogData(
+        filename = "draft/optimizer_me7_draft.png",
+        height = 1400,
+        loadData = { Thread.sleep(100) }
+    ) {
+        val navState = NavigationState()
+        navState.optimizerLogDir = File("example/me7/logs/me7/")
+        navState.navigateToOptimizer()
+        MxTApp(navState)
+    }
+    captureScreen("draft/finish_dialog.png") {
+        AppBehindDialog(CalibrationTab.LDRPID)
+        FinishDraftDialog(me7Draft, onFinished = {}, onDismiss = {})
+    }
+
+    // A 1280 px window, the draft started from a revision with a 60+ character name: the banner still holds
+    // "R3 DRAFT · From R2", View R2 and Finish R3 on one line
+    Drafts.finish(me7Draft, "Stage 2 map, 3 bar sensor, injectors 440 cc, flashed at the dyno on 12 March")
+    openDraft()
+    captureScreen("draft/ldrpid_draft_1280.png", width = 1280) {
+        val navState = NavigationState()
+        navState.navigateToCalibration(CalibrationTab.LDRPID)
+        MxTApp(navState)
+    }
 
     // --- MED9 and Motronic (public example files) ---
     captureOtherPlatform(
@@ -666,6 +727,30 @@ fun main() {
         MxTApp(navState)
     }
 
+    // --- Draft workflow on the 404E car: Fuel trim and Optimizer with the draft's banner ---
+    openDraft()
+    LogHeaderPreference.loadHeaders()   // the fuel trim scenes before this one map other headers
+    captureScreenWithLogData(
+        filename = "draft/optimizer_med17_draft.png",
+        height = 1400,
+        loadData = { Thread.sleep(100) }
+    ) {
+        val navState = NavigationState()
+        navState.optimizerLogDir = med17LogDir
+        navState.navigateToOptimizer()
+        MxTApp(navState)
+    }
+
+    captureScreenWithLogData(
+        filename = "draft/fuel_trim_med17_draft.png",
+        height = 1800,
+        loadData = { Thread.sleep(100) }
+    ) {
+        val navState = NavigationState()
+        navState.fuelTrimLogFiles = fuelTrimLogs
+        navState.navigateToCalibration(CalibrationTab.FUEL_TRIM)
+        MxTApp(navState)
+    }
     // Restore ME7 platform
     CurrentProject.closeCar()
     EcuPlatformPreference.platform = EcuPlatform.ME7
@@ -676,6 +761,20 @@ fun main() {
 private lateinit var projectStore: ProjectStore
 
 /** A store of its own under `mxt.appDataDir`, with customer "You" and "Customer B". */
+/** Creates and opens the draft of the open car (from its latest revision) and waits until its BIN is what the screens show. */
+private fun openDraft(): DraftCar {
+    val car = CurrentProject.car.value ?: error("No car is open for the draft scenes")
+    val draftCar = DraftCar(car.id, projectStore.carDir(car.id))
+    val draft = Drafts.create(draftCar)
+    Drafts.open(draftCar)
+    val deadline = System.currentTimeMillis() + 60_000
+    while (System.currentTimeMillis() < deadline &&
+        !(BinParser.mapSource.value == draft.binFile && BinParser.mapList.value.isNotEmpty())
+    ) Thread.sleep(100)
+    check(BinParser.mapSource.value == draft.binFile) { "The draft's BIN was not parsed" }
+    return draftCar
+}
+
 private fun initProjectStore() {
     val root = ProjectStore.appDataDir().also { it.deleteRecursively() }
     projectStore = ProjectStore(root)

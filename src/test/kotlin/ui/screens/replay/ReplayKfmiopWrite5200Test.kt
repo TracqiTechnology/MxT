@@ -64,7 +64,7 @@ class ReplayKfmiopWrite5200Test : Med17RealWiringTestBase() {
             assertFalse("more)" in reason || "…" in reason, "the cell list must not be truncated: $reason")
             assertFalse("capped" in reason, "nothing is capped any more")
 
-            onNode(hasText("Write KFLMIOP") and hasClickAction()).assertIsNotEnabled()
+            onNode(hasText("Write KFLMIOP to R1") and hasClickAction()).assertIsNotEnabled()
         }
 
         assertEquals(preWriteHash, sha256(tempBinFile), "a refused write must leave the BIN byte-identical")

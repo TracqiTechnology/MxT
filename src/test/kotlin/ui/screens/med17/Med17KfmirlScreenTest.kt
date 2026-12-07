@@ -65,7 +65,7 @@ class Med17KfmirlScreenTest : Med17ScreenTestBase() {
     @Test
     fun kfmirlWriteButtonEnabled() = runComposeUiTest {
         setContent { ui.screens.kfmirl.KfmirlScreen() }
-        onNodeWithText("Write KFLMIRL").assertIsEnabled()
+        onNodeWithText("Write KFLMIRL to R1").assertIsEnabled()
     }
 
     @Test
@@ -75,7 +75,7 @@ class Med17KfmirlScreenTest : Med17ScreenTestBase() {
         val kfmirlPair = KfmirlPreferences.getSelectedMap()!!
 
         // Click Write
-        onNodeWithText("Write KFLMIRL").performClick()
+        onNodeWithText("Write KFLMIRL to R1").performClick()
         onNodeWithText("Are you sure you want to write KFLMIRL to the binary?").assertExists()
         onNodeWithText("Yes").performClick()
         waitForIdle()
@@ -97,7 +97,7 @@ class Med17KfmirlScreenTest : Med17ScreenTestBase() {
             notConfiguredNodes.isNotEmpty(),
             "Should show 'Not configured' when KFMIRL is not set"
         )
-        onNodeWithText("Write KFLMIRL").assertIsNotEnabled()
+        onNodeWithText("Write KFLMIRL to R1").assertIsNotEnabled()
     }
 
     @Test

@@ -51,6 +51,13 @@ import ui.components.binWriteStatusOf
 import ui.components.valueAboveMaximumText
 import ui.navigation.CalibrationTab
 import data.parser.xdf.SharedAxisQuery
+import ui.components.WriteTargetNote
+import ui.components.binWriteStatusToDraft
+import ui.components.isWritable
+import ui.components.rememberWriteTarget
+import ui.components.writeLabel
+import ui.components.writeQuestion
+import data.project.draft.WriteTarget
 
 private fun findMap(
     mapList: List<Pair<TableDefinition, Map3d>>,
@@ -186,6 +193,7 @@ fun KfmirlScreen() {
 
     // Write prerequisites — scalar mode only needs KFMIRL configured
     val binFile by BinFilePreferences.file.collectAsState()
+    val writeTarget = rememberWriteTarget()
     val binLoaded = binFile.exists() && binFile.isFile
     val kfmiopMapConfigured = kfmiopPair != null
     val kfmirlMapConfigured = kfmirlPair != null
@@ -246,7 +254,7 @@ fun KfmirlScreen() {
         }
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
-            title = { Text("Write $kfmirlLabel") },
+            title = { Text(writeTarget.writeQuestion(kfmirlLabel)) },
             text = {
                 SharedAxisConfirmationText(
                     baseText = "Are you sure you want to write $kfmirlLabel to the binary?",
@@ -260,8 +268,8 @@ fun KfmirlScreen() {
                     onClick = {
                         showWriteConfirmation = false
                         if (confirmBatch != null) {
-                            writeStatus = binWriteStatusOf {
-                                BinWriter.writeBatch(BinFilePreferences.file.value, confirmBatch())
+                            writeStatus = binWriteStatusToDraft { draftBin ->
+                                BinWriter.writeBatch(draftBin, confirmBatch())
                             }
                         }
                     }
@@ -408,6 +416,7 @@ fun KfmirlScreen() {
             kfmirlMapConfigured = kfmirlMapConfigured,
             kfmirlMapName = kfmirlPair?.first?.tableName,
             canWrite = canWrite,
+            writeTarget = writeTarget,
             writeStatus = if (torqueAxisRefusal != null) BinWriteStatus.Error(torqueAxisRefusal) else writeStatus,
             refused = torqueAxisRefusal != null,
             onWriteClick = { showWriteConfirmation = true }
@@ -871,6 +880,7 @@ private fun WriteToBinarySection(
     kfmirlMapConfigured: Boolean,
     kfmirlMapName: String?,
     canWrite: Boolean,
+    writeTarget: WriteTarget,
     writeStatus: BinWriteStatus,
     refused: Boolean,
     onWriteClick: () -> Unit
@@ -910,10 +920,10 @@ private fun WriteToBinarySection(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = onWriteClick,
-                    enabled = canWrite,
+                    enabled = canWrite && writeTarget.isWritable,
                     modifier = Modifier.testTag("kfmirl-write-button")
                 ) {
-                    Text("Write $kfmirlLabel")
+                    Text(writeTarget.writeLabel(kfmirlLabel))
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))
@@ -923,6 +933,8 @@ private fun WriteToBinarySection(
                     modifier = Modifier.testTag("kfmirl-write-status")
                 )
             }
+
+            WriteTargetNote(writeTarget)
 
             if (!canWrite && !refused) {
                 val message = when {

@@ -220,7 +220,7 @@ object ClosedOpenLoopW8 {
 
     /** The files through the preferences, then the profile the user applies on the Configuration screen. */
     fun open(xdf: File, bin: File, profile: String): ReplaySession {
-        val session = ReplayHarness.open(xdf, bin)
+        val session = DraftSessions.open(xdf, bin)
         assertTrue(session.xdfLoaded, "the app never finished loading ${xdf.name}")
         val stream = ProfileManager::class.java.getResourceAsStream(profile) ?: error("Profile not found: $profile")
         ProfileManager.applyProfile(

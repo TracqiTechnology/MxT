@@ -72,6 +72,9 @@ object Me7LogFileContract {
         FULL_LOAD_ENRICHMENT_HEADER(FULL_LOAD_ENRICHMENT_LABEL, "Full Load Enrichment"),
         CATALYST_HEATING_HEADER(CATALYST_HEATING_LABEL, "Catalyst Heating"),
         TRANSIENT_COMPENSATION_HEADER(TRANSIENT_COMPENSATION_LABEL, "Transient Compensation"),
-        FUEL_CUT_ACTIVE_HEADER(FUEL_CUT_ACTIVE_LABEL, "Fuel Cut Active")
+        FUEL_CUT_ACTIVE_HEADER(FUEL_CUT_ACTIVE_LABEL, "Fuel Cut Active");
+
+        /** The column name the contract ships with; [header] is the user's current mapping. */
+        val defaultHeader: String = header
     }
 }

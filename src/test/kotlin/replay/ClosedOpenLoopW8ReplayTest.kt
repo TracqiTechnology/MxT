@@ -471,7 +471,7 @@ class ClosedOpenLoopW8ReplayTest {
         onNodeWithText("MLHFM map:").assertDoesNotExist()
         onNodeWithTag("$prefix-tab-1").assertIsNotEnabled()
         onNodeWithTag("$prefix-tab-2").assertIsNotEnabled()
-        onNodeWithText("Write MLHFM").assertDoesNotExist()
+        onNodeWithText("Write MLHFM to R1").assertDoesNotExist()
     }
 
     // ── the app ───────────────────────────────────────────────────────────

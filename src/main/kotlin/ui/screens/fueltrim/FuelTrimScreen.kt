@@ -35,10 +35,18 @@ import ui.components.LocalFileChooser
 import ui.components.MapTable
 import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
+import data.project.draft.Drafts
 import androidx.compose.foundation.text.selection.SelectionContainer
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.text.DecimalFormat
+import ui.components.WriteTargetNote
+import ui.components.binWriteStatusToDraft
+import ui.components.isWritable
+import ui.components.rememberWriteTarget
+import ui.components.writeLabel
+import ui.components.writeQuestion
+import data.project.draft.WriteTarget
 import ui.theme.TqColors
 import ui.theme.TqTheme
 
@@ -201,6 +209,24 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
     val readCommit by BinParser.readCommit.collectAsState()
     val rereadPending = readCommit < commits
     val canWrite = binLoaded && rkwPair != null && outputRkw != null && !rereadPending
+    val writeTarget = rememberWriteTarget()
+    // The cells the write would change: the proposed z is encoded as a write encodes it and
+    // compared with the draft BIN's bytes now (re-counted after every committed write).
+    val changedCells: Result<Int>? = remember(outputRkw, rkwPair, writeTarget, commits) {
+        val def = rkwPair?.first
+        val draft = (writeTarget as? WriteTarget.ToDraft)?.draft
+        if (def == null || outputRkw == null || draft == null) null
+        else runCatching {
+            BinWriter.changedCellCount(draft.binFile, def, Map3d(emptyArray(), emptyArray(), outputRkw.zAxis))
+        }
+    }
+    val cellCount: Int? = changedCells?.getOrNull()
+    val writeLabelText = when {
+        writeTarget !is WriteTarget.ToDraft -> writeTarget.writeLabel("rk_w")
+        cellCount == null -> "Write rk_w to ${writeTarget.label} draft"
+        cellCount == 1 -> "Write 1 cell to ${writeTarget.label} draft"
+        else -> "Write $cellCount cells to ${writeTarget.label} draft"
+    }
     var showWriteConfirmation by remember { mutableStateOf(false) }
     var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
 
@@ -301,7 +327,7 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
     if (showWriteConfirmation) {
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
-            title = { Text("Write rk_w") },
+            title = { Text("$writeLabelText?") },
             text = { Text("Are you sure you want to write rk_w corrections to the binary?") },
             confirmButton = {
                 TextButton(onClick = {
@@ -314,13 +340,13 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                 "once the table has refreshed."
                         )
                     } else if (outputRkw != null && tableDef != null) {
-                        writeStatus = binWriteStatusOf {
+                        writeStatus = binWriteStatusToDraft { draftBin ->
                             // Trims only change z — write z ONLY. Never re-write the
                             // x/y axes read from the bin: it's pointless for a trim,
                             // and it would faithfully re-persist axis damage from bins
                             // written by pre-2.1.3 versions (zeroed load axes).
                             val zOnly = Map3d(emptyArray(), emptyArray(), outputRkw.zAxis)
-                            BinWriter.write(BinFilePreferences.file.value, tableDef, zOnly)
+                            BinWriter.write(draftBin, tableDef, zOnly)
                         }
                     }
                 }) { Text("Yes") }
@@ -848,11 +874,20 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
         ) {
             Button(
                 onClick = { showWriteConfirmation = true },
-                enabled = canWrite,
+                enabled = canWrite && writeTarget.isWritable && cellCount != 0,
                 modifier = Modifier.testTag("fuel-trim-write")
             ) {
-                Text("Write rk_w")
+                Text(writeLabelText)
             }
+            if (canWrite && cellCount == 0) {
+                Text(
+                    "No cells change",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("fuel-trim-no-cells")
+                )
+            }
+            WriteTargetNote(writeTarget)
             if (binLoaded && rereadPending) {
                 Text(
                     WAITING_FOR_REREAD,
@@ -1054,6 +1089,13 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                         val diag = diagnosticResult ?: return@Button
                                         val selected = availableRkwTables.filter { it.metadata.tableName in selectedTables }
                                         if (selected.isEmpty()) return@Button
+                                        // The target is read again now: it may have changed since the button was enabled.
+                                        val target = Drafts.resolveWriteTarget()
+                                        if (target !is WriteTarget.ToDraft) {
+                                            bulkApplyProgress = "⚠ " + (target as WriteTarget.Refused).reason
+                                            return@Button
+                                        }
+                                        val draftBin = target.draft.binFile
                                         bulkApplyRunning = true
                                         bulkApplyProgress = "Applying to ${selected.size} table(s)..."
                                         scope.launch {
@@ -1065,7 +1107,7 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                                 // the contents from before the previous apply.
                                                 val onDisk = runCatching {
                                                     BinParser.parseToList(
-                                                        ByteArrayInputStream(BinFilePreferences.file.value.readBytes()),
+                                                        ByteArrayInputStream(draftBin.readBytes()),
                                                         selected.map { it.tableDefinition }
                                                     )
                                                 }
@@ -1083,7 +1125,7 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                                         // (see the single-write path for rationale).
                                                         val zOnly = Map3d(emptyArray(), emptyArray(), corrected.zAxis)
                                                         BinWriter.write(
-                                                            BinFilePreferences.file.value,
+                                                            draftBin,
                                                             table.tableDefinition,
                                                             zOnly
                                                         )
@@ -1109,10 +1151,14 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                             }
                                         }
                                     },
-                                    enabled = selectedTables.isNotEmpty() && binLoaded && !bulkApplyRunning,
+                                    enabled = selectedTables.isNotEmpty() && binLoaded && !bulkApplyRunning &&
+                                        writeTarget.isWritable,
                                     modifier = Modifier.testTag("fuel-trim-bulk-apply")
                                 ) {
-                                    Text("Apply to Selected (${selectedTables.size})")
+                                    Text(
+                                        "Apply to Selected (${selectedTables.size})" +
+                                            ((writeTarget as? WriteTarget.ToDraft)?.let { " to ${it.label} draft" } ?: "")
+                                    )
                                 }
                                 if (bulkApplyRunning) {
                                     CircularProgressIndicator(
