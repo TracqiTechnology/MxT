@@ -457,6 +457,9 @@ private fun KfvpdksdLogsEffect(
     }
 }
 
+/** The height of the loading line and its progress bar. */
+private val LOADING_ROOM = 24.dp
+
 // ── Action Bar ────────────────────────────────────────────────────────
 
 @Composable
@@ -531,13 +534,14 @@ private fun KfvpdksdActionBar(
                 )
             }
 
-            // Loading progress
-            if (isLoading) {
-                Spacer(Modifier.height(8.dp))
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
+            // Loading progress. The bar sits at the bottom of the screen, so its room is kept while nothing
+            // loads: a bar that grows and shrinks moves "Change logs" and "Import" under the pointer.
+            Spacer(Modifier.height(8.dp))
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(min = LOADING_ROOM),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (isLoading) {
                     Text(
                         text = "Loading logs...",
                         style = MaterialTheme.typography.bodySmall,
