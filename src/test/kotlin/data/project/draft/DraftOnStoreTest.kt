@@ -55,4 +55,21 @@ class DraftOnStoreTest {
         assertContentEquals(written, draft.binFile.readBytes().copyOfRange(0x10, 0x12), "the bytes land in the draft")
         assertContentEquals(r0Bytes, r0.readBytes(), "R0 is untouched")
     }
+
+    @Test
+    fun `a file that cannot be read while the draft state is worked out does not throw`() {
+        // Finish registers R1 and then removes draft/ while the UI works the state out on another
+        // thread; the draft's BIN vanishing under that read is the same failure as R1 being unreadable
+        // here. The state must still be answered (the next recompute settles it).
+        val store = CurrentProject.store.value
+        val draft = Drafts.create(car)
+        store.importRevision(car.id, draft.binFile, "Early", null, false, parent = 0)
+        val r1 = store.revisionBin(car.id, 1)
+        assertTrue(r1.setReadable(false), "the test needs R1 unreadable")
+        try {
+            Drafts.stateOf(car)   // threw FileNotFoundException (Permission denied)
+        } finally {
+            r1.setReadable(true)
+        }
+    }
 }

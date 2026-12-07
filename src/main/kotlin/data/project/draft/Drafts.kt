@@ -148,9 +148,15 @@ object Drafts {
 
     /** True when a revision whose parent is [parent] holds exactly the bytes of [bin]. */
     private fun isRegisteredCopy(revisions: List<DraftRevision>, parent: Int, bin: File): Boolean =
-        revisions.any { r ->
-            r.parent == parent && r.binFile.isFile && r.binFile.length() == bin.length() &&
-                r.binFile.readBytes().contentEquals(bin.readBytes())
+        try {
+            revisions.any { r ->
+                r.parent == parent && r.binFile.isFile && r.binFile.length() == bin.length() &&
+                    r.binFile.readBytes().contentEquals(bin.readBytes())
+            }
+        } catch (e: java.io.IOException) {
+            // Finish removes draft/ while the UI recomputes this on another thread: a file that
+            // vanishes (or cannot be opened) under the read proves nothing, and the next recompute settles it.
+            false
         }
 
     /** Removes a `draft/` folder left behind by a Finish that registered its revision but did not clean up. */
