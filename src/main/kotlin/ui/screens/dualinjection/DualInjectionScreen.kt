@@ -44,6 +44,9 @@ import kotlinx.coroutines.withContext
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
+import ui.screens.logs.LogTool
+import ui.screens.logs.ToolLogsBar
+import ui.screens.logs.rememberToolLogs
 import ui.theme.TqTheme
 
 private enum class PfiShareSource { MANUAL, DEFAULT_CURVE, LOGGED_CURVE, LOGGED_SURFACE }
@@ -844,6 +847,13 @@ private fun SplitCalculatorTab(
         preloadedPfiLogFile?.let(::loadPfiLog)
     }
 
+    // The open car's logs: the revision's one DS1 log is read when the tab opens.
+    val toolLogs = rememberToolLogs(LogTool.DUAL_INJECTION)
+    LaunchedEffect(toolLogs?.signature) {
+        val log = toolLogs?.logs?.singleOrNull() ?: return@LaunchedEffect
+        if (preloadedPfiLogFile == null) loadPfiLog(log.file)
+    }
+
     // Auto-trigger RPM sweep when initial KRKTE values are provided (screenshot harness)
     LaunchedEffect(pfiResult) {
         if (initialKrktePfi != null && initialKrkteGdi != null && pfiResult != null && sweepRows.isEmpty()) {
@@ -897,7 +907,7 @@ private fun SplitCalculatorTab(
                 Text("Log-Based Refinement", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = {
+                    if (toolLogs != null) ToolLogsBar(toolLogs, modifier = Modifier.weight(1f)) else Button(onClick = {
                         val dialog = FileDialog(Frame(), "Select MED17 Log File", FileDialog.LOAD)
                         dialog.isVisible = true
                         val dir = dialog.directory

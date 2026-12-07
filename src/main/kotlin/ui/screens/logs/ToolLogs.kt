@@ -75,6 +75,8 @@ class ToolLogs internal constructor(
     /** Every log of the car of a kind this tool reads, by revision. */
     internal val available: Map<Int, List<StoredLog>>,
     val customised: Boolean,
+    /** The tool reads one log: with several in the default revision none is read until one is picked. */
+    val single: Boolean = false,
 ) {
     val files: List<File> get() = logs.map { it.file }
 
@@ -86,7 +88,9 @@ class ToolLogs internal constructor(
             val revisions = logs.map { it.revision }.distinct().sorted()
             val n = logs.size
             val noun = if (n == 1) "log" else "logs"
+            val waiting = defaultRevision?.let { available[it].orEmpty().size } ?: 0
             return when {
+                revisions.isEmpty() && single && waiting > 1 -> "Pick one of R$defaultRevision's $waiting logs"
                 revisions.isEmpty() -> defaultRevision?.let { "No logs in R$it yet" } ?: "No revision to read logs from"
                 else -> "$n $noun from ${revisions.joinToString(", ") { "R$it" }}"
             }
@@ -94,21 +98,31 @@ class ToolLogs internal constructor(
 }
 
 /** The tools that read a car's logs, for the keys of [LogChoices] and the "Used by" list of a log. */
-enum class LogTool(val key: String, val label: String, private val families: Set<EcuPlatform>) {
+enum class LogTool(
+    val key: String,
+    val label: String,
+    private val families: Set<EcuPlatform>,
+    /** The tool reads one log, not all of a revision's (Open Loop's pair, Dual Injection's PFI log). */
+    val single: Boolean = false,
+    private val onlyKinds: Set<LogKind>? = null,
+) {
     LDRPID("ldrpid", "LDRPID", EcuPlatform.entries.toSet()),
     OPTIMIZER("optimizer", "Optimizer", EcuPlatform.entries.toSet()),
     FUEL_TRIM("fuel-trim", "Fuel trim", setOf(EcuPlatform.MED17)),
     PLSOL("plsol", "PLSOL", setOf(EcuPlatform.ME7, EcuPlatform.MED9, EcuPlatform.MED17)),
     CLOSED_LOOP("closed-loop", "Closed loop", setOf(EcuPlatform.ME7, EcuPlatform.MED9, EcuPlatform.MOTRONIC)),
-    OPEN_LOOP("open-loop", "Open loop", setOf(EcuPlatform.ME7, EcuPlatform.MED9, EcuPlatform.MOTRONIC)),
+    OPEN_LOOP("open-loop", "Open loop", setOf(EcuPlatform.ME7, EcuPlatform.MED9, EcuPlatform.MOTRONIC), single = true),
+    OPEN_LOOP_AFR("open-loop-afr", "Open loop (Zeitronix)", setOf(EcuPlatform.ME7), single = true, onlyKinds = setOf(LogKind.WIDEBAND_CSV)),
     KFVPDKSD("kfvpdksd", "KFVPDKSD/E", setOf(EcuPlatform.ME7, EcuPlatform.MED9)),
     WDKUGDN("wdkugdn", "WDKUGDN", setOf(EcuPlatform.ME7, EcuPlatform.MED9, EcuPlatform.MOTRONIC)),
-    DUAL_INJECTION("dual-injection", "Dual injection", setOf(EcuPlatform.MED17));
+    DUAL_INJECTION("dual-injection", "Dual injection", setOf(EcuPlatform.MED17), single = true);
 
     fun appliesTo(family: EcuPlatform) = family in families
 
     /** The kinds this tool's parser reads for a car of [family]: the family's logs, not the Zeitronix companion. */
-    fun kinds(family: EcuPlatform): Set<LogKind> = LogPolicy.accepted(family).filter { it != LogKind.WIDEBAND_CSV }.toSet()
+    fun kinds(family: EcuPlatform): Set<LogKind> =
+        onlyKinds?.let { only -> LogPolicy.accepted(family).filter { it in only }.toSet() }
+            ?: LogPolicy.accepted(family).filter { it != LogKind.WIDEBAND_CSV }.toSet()
 
     /** Where the tool lives in the car's sections. */
     fun section(): CarSection = if (this == OPTIMIZER) CarSection.Optimizer else CarSection.Calibration
@@ -118,7 +132,7 @@ enum class LogTool(val key: String, val label: String, private val families: Set
         FUEL_TRIM -> CalibrationTab.FUEL_TRIM
         PLSOL -> CalibrationTab.PLSOL
         CLOSED_LOOP -> CalibrationTab.CLOSED_LOOP
-        OPEN_LOOP -> CalibrationTab.OPEN_LOOP
+        OPEN_LOOP, OPEN_LOOP_AFR -> CalibrationTab.OPEN_LOOP
         KFVPDKSD -> CalibrationTab.KFVPDKSD
         WDKUGDN -> CalibrationTab.WDKUGDN
         DUAL_INJECTION -> CalibrationTab.DUAL_INJECTION
@@ -126,33 +140,31 @@ enum class LogTool(val key: String, val label: String, private val families: Set
     }
 }
 
-/** The key of the Zeitronix log choice of Open Loop. */
-const val OPEN_LOOP_AFR_TOOL = "open-loop-afr"
-
 /** What [tool] of [car] reads now, outside composition (the same rule [rememberToolLogs] uses). */
-fun resolveToolLogs(car: Car, tool: String, kinds: Set<LogKind>): ToolLogs {
+fun resolveToolLogs(car: Car, tool: LogTool): ToolLogs {
     val store = ProjectAccess.logs()
+    val kinds = tool.kinds(car.family)
     val default = ProjectAccess.defaultRevision(car)?.number
-    val choice = LogChoices.get(car.id, tool)?.takeIf { it.defaultRevision == default }
+    val choice = LogChoices.get(car.id, tool.key)?.takeIf { it.defaultRevision == default }
     val all = store.listCar(car).mapValues { (_, v) -> v.filter { it.facts.kind in kinds } }
-    val selected = if (choice == null) default?.let { all[it] }.orEmpty()
-    else all.values.flatten().filter { it.id in choice.ids }
-    return ToolLogs(car, tool, kinds, default, selected, all, customised = choice != null)
+    val selected = when {
+        choice != null -> all.values.flatten().filter { it.id in choice.ids }
+        tool.single -> default?.let { all[it] }.orEmpty().takeIf { it.size == 1 }.orEmpty()
+        else -> default?.let { all[it] }.orEmpty()
+    }
+    return ToolLogs(car, tool.key, kinds, default, selected, all, customised = choice != null, single = tool.single)
 }
 
-/**
- * The logs of the open car that [tool] reads, or null when no car is open (the screen then keeps asking for
- * files, as it always has). [kinds] are the kinds of log the tool's parser reads.
- */
+/** [rememberToolLogs] for [tool] with the kinds it reads for the open car's family. */
 @Composable
-fun rememberToolLogs(tool: String, kinds: Set<LogKind>): ToolLogs? {
+fun rememberToolLogs(tool: LogTool): ToolLogs? {
     val car by CurrentProject.car.collectAsState()
     val current = car ?: return null
     val store = ProjectAccess.logs()
     val changes by store.changes.collectAsState()
-    val choice = LogChoices.get(current.id, tool)
+    val choice = LogChoices.get(current.id, tool.key)
     val default = ProjectAccess.defaultRevision(current)?.number
-    return remember(current, changes, choice, default, kinds) { resolveToolLogs(current, tool, kinds) }
+    return remember(current, changes, choice, default, tool) { resolveToolLogs(current, tool) }
 }
 
 /**
@@ -255,7 +267,7 @@ private fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                             if (files.isNotEmpty()) {
                                 val results = store.import(car, rev.number, files)
                                 messages = results.map { it.summary(rev.number) }
-                                picked = picked + results.filterIsInstance<ImportResult.Imported>().map { it.log.id }
+                                if (!logs.single) picked = picked + results.filterIsInstance<ImportResult.Imported>().map { it.log.id }
                             }
                         }, Modifier.testTag("change-logs-import-${rev.number}"))
                     }
@@ -269,7 +281,13 @@ private fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                         ) {
                             Checkbox(
                                 checked = log.id in picked,
-                                onCheckedChange = { on -> picked = if (on) picked + log.id else picked - log.id },
+                                onCheckedChange = { on ->
+                                    picked = when {
+                                        !on -> picked - log.id
+                                        logs.single -> setOf(log.id)
+                                        else -> picked + log.id
+                                    }
+                                },
                                 modifier = Modifier.testTag("change-logs-check-${log.id}"),
                             )
                             Column(Modifier.weight(1f)) {

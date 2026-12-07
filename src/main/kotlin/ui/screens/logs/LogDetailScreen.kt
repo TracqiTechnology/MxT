@@ -87,7 +87,7 @@ internal fun linkedRows(car: Car, customerName: String?, log: StoredLog): List<L
 /** The tools whose current log choice includes [log]. */
 internal fun usedBy(car: Car, log: StoredLog): List<Pair<LogTool, Int>> =
     LogTool.entries.filter { it.appliesTo(car.family) }.mapNotNull { tool ->
-        val resolved = resolveToolLogs(car, tool.key, tool.kinds(car.family))
+        val resolved = resolveToolLogs(car, tool)
         if (resolved.logs.any { it.id == log.id }) tool to (resolved.logs.size - 1) else null
     }
 

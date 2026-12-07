@@ -14,6 +14,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import data.parser.bin.BinParser
 import data.parser.me7log.AlphaNLogParser
+import ui.screens.logs.LogTool
+import ui.screens.logs.ToolLogsBar
+import ui.screens.logs.rememberToolLogs
 import data.parser.xdf.TableDefinition
 import data.preferences.bin.BinFilePreferences
 import data.preferences.kfpbrk.KfpbrkPreferences
@@ -415,6 +418,20 @@ private fun AlphaNDiagnosticTab() {
         )
     }
 
+    // The open car's logs: its revision's logs are analysed as soon as the tab opens.
+    val toolLogs = rememberToolLogs(LogTool.WDKUGDN)
+    LaunchedEffect(toolLogs?.signature) {
+        val logs = toolLogs ?: return@LaunchedEffect
+        if (logs.logs.isEmpty()) return@LaunchedEffect
+        isLoading = true
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            loadedFileName = logs.label
+            val logData = AlphaNLogParser.parseLogFiles(logs.files)
+            runAnalysis(logData)
+        }
+        isLoading = false
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -474,45 +491,50 @@ private fun AlphaNDiagnosticTab() {
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Button(
-                onClick = {
-                    val dialog = FileDialog(null as Frame?, "Select Alpha-N Log File", FileDialog.LOAD)
-                    dialog.file = "*.csv"
-                    dialog.isVisible = true
-                    val dir = dialog.directory
-                    val file = dialog.file
-                    if (dir != null && file != null) {
-                        isLoading = true
-                        scope.launch(Dispatchers.IO) {
-                            val logFile = File(dir, file)
-                            loadedFileName = logFile.name
-                            val logData = AlphaNLogParser.parseLogFile(logFile)
-                            runAnalysis(logData)
-                            isLoading = false
+            if (toolLogs != null) {
+                ToolLogsBar(toolLogs, modifier = Modifier.weight(1f))
+            } else {
+                Button(
+                    onClick = {
+                        val dialog = FileDialog(null as Frame?, "Select Alpha-N Log File", FileDialog.LOAD)
+                        dialog.file = "*.csv"
+                        dialog.isVisible = true
+                        val dir = dialog.directory
+                        val file = dialog.file
+                        if (dir != null && file != null) {
+                            isLoading = true
+                            scope.launch(Dispatchers.IO) {
+                                val logFile = File(dir, file)
+                                loadedFileName = logFile.name
+                                val logData = AlphaNLogParser.parseLogFile(logFile)
+                                runAnalysis(logData)
+                                isLoading = false
+                            }
                         }
-                    }
-                },
-                enabled = !isLoading
-            ) {
-                Text("Load Log File")
-            }
+                    },
+                    enabled = !isLoading
+                ) {
+                    Text("Load Log File")
+                }
 
-            Button(
-                onClick = {
-                    val targetDir = fileChooser.openDirectory("Select Alpha-N Log Directory")
-                    if (targetDir != null) {
-                        isLoading = true
-                        scope.launch(Dispatchers.IO) {
-                            loadedFileName = targetDir.name + "/"
-                            val logData = AlphaNLogParser.parseLogDirectory(targetDir)
-                            runAnalysis(logData)
-                            isLoading = false
+                Button(
+                    onClick = {
+                        val targetDir = fileChooser.openDirectory("Select Alpha-N Log Directory")
+                        if (targetDir != null) {
+                            isLoading = true
+                            scope.launch(Dispatchers.IO) {
+                                loadedFileName = targetDir.name + "/"
+                                val logData = AlphaNLogParser.parseLogDirectory(targetDir)
+                                runAnalysis(logData)
+                                isLoading = false
+                            }
                         }
-                    }
-                },
-                enabled = !isLoading
-            ) {
-                Text("Load Log Directory")
+                    },
+                    enabled = !isLoading
+                ) {
+                    Text("Load Log Directory")
+                }
+
             }
 
             if (isLoading) {

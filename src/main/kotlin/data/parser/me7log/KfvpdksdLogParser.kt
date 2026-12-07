@@ -24,27 +24,35 @@ object KfvpdksdLogParser {
      * [onFailure] gets the reason to show instead.
      */
     fun loadDirectory(directory: File, onFailure: (String) -> Unit = {}, progressCallback: Me7LogParser.ProgressCallback) {
+        loadFiles(directory.listFiles()?.toList().orEmpty(), directory.path, onFailure, "the directory", progressCallback)
+    }
+
+    /** As [loadDirectory] for exactly [files] (a revision's chosen logs); [source] names them in a failure message. */
+    fun loadFiles(
+        files: List<File>, source: String, onFailure: (String) -> Unit = {}, holder: String = "it",
+        progressCallback: Me7LogParser.ProgressCallback,
+    ) {
         scope.launch {
             try {
                 val parser = Me7LogParser()
-                val logMap = parser.parseLogDirectory(Me7LogParser.LogType.KFVPDKSD, directory, progressCallback)
+                val logMap = parser.parseLogFiles(Me7LogParser.LogType.KFVPDKSD, files, progressCallback)
                 if (logMap[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER].isNullOrEmpty()) {
-                    onFailure(noDataReason(directory, parser.filesWithoutColumns))
+                    onFailure(noDataReason(source, holder, files.isEmpty(), parser.filesWithoutColumns))
                 } else {
                     _logs.emit(logMap)
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
-                onFailure("No usable log data in ${directory.path}: ${e.message ?: e.javaClass.simpleName}")
+                onFailure("No usable log data in $source: ${e.message ?: e.javaClass.simpleName}")
             }
         }
     }
 
-    private fun noDataReason(directory: File, lacking: Map<String, List<Me7LogFileContract.Header>>): String {
+    private fun noDataReason(source: String, holder: String, noFiles: Boolean, lacking: Map<String, List<Me7LogFileContract.Header>>): String {
         val names = requiredColumns.map { it.header }
         val needs = "KFVPDKSD needs a log with the columns ${names.dropLast(1).joinToString()} and ${names.last()}."
-        if (directory.listFiles().isNullOrEmpty()) {
-            return "No usable log data in ${directory.path}: the directory holds no files. $needs"
+        if (noFiles) {
+            return "No usable log data in $source: $holder holds no files. $needs"
         }
         val detail = if (lacking.isEmpty()) {
             "No file there has a data row that can be read."
@@ -53,6 +61,6 @@ object KfvpdksdLogParser {
                 "$file lacks ${missing.joinToString { it.header }}."
             } + if (lacking.size > 3) " ${lacking.size - 3} more files lack columns." else ""
         }
-        return "No usable log data in ${directory.path}. $needs $detail"
+        return "No usable log data in $source. $needs $detail"
     }
 }

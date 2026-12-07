@@ -42,6 +42,10 @@ import ui.components.sharedAxisSiblingPairs
 import ui.theme.TqTheme
 import ui.theme.Primary
 import java.io.File
+import ui.screens.logs.LogTool
+import ui.screens.logs.ToolLogs
+import ui.screens.logs.ToolLogsBar
+import ui.screens.logs.rememberToolLogs
 
 private fun findMap(
     mapList: List<Pair<TableDefinition, Map3d>>,
@@ -89,6 +93,9 @@ fun KfvpdksdScreen() {
     var logFilePath by remember { mutableStateOf("No Directory Selected") }
     var isLoading by remember { mutableStateOf(false) }
     var loadProgress by remember { mutableStateOf(0f) }
+
+    // The open car's logs: its revision's logs are read as soon as the KFVPDKSD map is known.
+    val toolLogs = rememberToolLogs(LogTool.KFVPDKSD)
 
     // Collect log parser results
     LaunchedEffect(Unit) {
@@ -277,12 +284,25 @@ fun KfvpdksdScreen() {
             )
         }
 
+        KfvpdksdLogsEffect(toolLogs, kfvpdksdConfigured, onStart = { label ->
+            logFilePath = label
+            isLoading = true
+            logProblem = null
+        }, onFailure = { reason ->
+            maxPressure = null
+            logProblem = reason
+            isLoading = false
+        }, onProgress = { value, max ->
+            loadProgress = if (max > 0) value.toFloat() / max.toFloat() else 0f
+            if (value >= max - 1) isLoading = false
+        })
         // ── Action bar ────────────────────────────────────────────────
         KfvpdksdActionBar(
             kfvpdksdConfigured = kfvpdksdConfigured,
             kfvpdksdMapName = kfvpdksdMapName,
             binLoaded = binLoaded,
             binFileName = if (binLoaded) binFile.name else null,
+            toolLogs = toolLogs,
             isLoading = isLoading,
             loadProgress = loadProgress,
             logFilePath = logFilePath,
@@ -440,6 +460,23 @@ private fun KfvpdksdTableTab(
     }
 }
 
+/** Reads the open car's chosen logs whenever the choice changes and the map they are matched to is known. */
+@Composable
+private fun KfvpdksdLogsEffect(
+    toolLogs: ToolLogs?,
+    configured: Boolean,
+    onStart: (String) -> Unit,
+    onFailure: (String) -> Unit,
+    onProgress: (Int, Int) -> Unit,
+) {
+    LaunchedEffect(toolLogs?.signature, configured) {
+        val logs = toolLogs ?: return@LaunchedEffect
+        if (logs.logs.isEmpty() || !configured) return@LaunchedEffect
+        onStart(logs.label)
+        KfvpdksdLogParser.loadFiles(logs.files, logs.label, onFailure) { value, max -> onProgress(value, max) }
+    }
+}
+
 // ── Action Bar ────────────────────────────────────────────────────────
 
 @Composable
@@ -448,6 +485,7 @@ private fun KfvpdksdActionBar(
     kfvpdksdMapName: String?,
     binLoaded: Boolean,
     binFileName: String?,
+    toolLogs: ToolLogs?,
     isLoading: Boolean,
     loadProgress: Float,
     logFilePath: String,
@@ -494,7 +532,7 @@ private fun KfvpdksdActionBar(
 
                 Spacer(Modifier.width(12.dp))
 
-                Button(
+                if (toolLogs != null) ToolLogsBar(toolLogs) else Button(
                     onClick = onLoadLogs,
                     enabled = !isLoading && kfvpdksdConfigured,
                     modifier = Modifier.testTag("kfvpdksd-load-logs")

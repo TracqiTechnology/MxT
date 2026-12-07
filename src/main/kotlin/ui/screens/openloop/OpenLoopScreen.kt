@@ -37,6 +37,9 @@ import ui.screens.fueling.Med9MlhfmUnavailable
 import ui.screens.fueling.rememberMlhfmMap
 import ui.screens.fueling.rememberFuelingCalculation
 import ui.components.*
+import ui.screens.logs.LogTool
+import ui.screens.logs.ToolLogsBar
+import ui.screens.logs.rememberToolLogs
 import ui.theme.TqTheme
 import ui.theme.chartRed
 import ui.theme.chartBlue
@@ -191,6 +194,24 @@ private fun OpenLoopLogsTab(
     val logSubTabs = listOf("Fueling", "Airflow")
     val fileChooser = LocalFileChooser.current
 
+    // The open car's logs: the revision's one ME7 log and one Zeitronix log are read when the tab opens.
+    val me7Logs = rememberToolLogs(LogTool.OPEN_LOOP)
+    val afrLogs = rememberToolLogs(LogTool.OPEN_LOOP_AFR)
+    LaunchedEffect(me7Logs?.signature) {
+        val logs = me7Logs ?: return@LaunchedEffect
+        val log = logs.logs.singleOrNull() ?: return@LaunchedEffect
+        me7FileName = log.name
+        logProblem = null
+        OpenLoopLogParser.loadFile(log.file) { logProblem = it }
+    }
+    LaunchedEffect(afrLogs?.signature) {
+        val logs = afrLogs ?: return@LaunchedEffect
+        val log = logs.logs.singleOrNull() ?: return@LaunchedEffect
+        afrFileName = log.name
+        afrProblem = null
+        AfrLogParser.load(log.file) { afrProblem = it }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         // Sub-tab row
         PrimaryTabRow(selectedTabIndex = logSubTab) {
@@ -262,7 +283,7 @@ private fun OpenLoopLogsTab(
 
                     Spacer(Modifier.width(24.dp))
 
-                    Button(modifier = Modifier.testTag("ol-load-me7-logs"), onClick = {
+                    if (me7Logs != null) ToolLogsBar(me7Logs) else Button(modifier = Modifier.testTag("ol-load-me7-logs"), onClick = {
                         fileChooser.open("Load ME7 Log", ::isCsv)?.let { selected ->
                             me7FileName = selected.name
                             logProblem = null
@@ -274,7 +295,7 @@ private fun OpenLoopLogsTab(
 
                     Spacer(Modifier.width(24.dp))
 
-                    Button(modifier = Modifier.testTag("ol-load-afr-logs"), onClick = {
+                    if (afrLogs != null) ToolLogsBar(afrLogs) else Button(modifier = Modifier.testTag("ol-load-afr-logs"), onClick = {
                         fileChooser.open("Load AFR Log", ::isCsv)?.let { selected ->
                             afrFileName = selected.name
                             afrProblem = null
