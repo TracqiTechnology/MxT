@@ -13,6 +13,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import data.parser.bin.BinParser
 import data.parser.me7log.Me7LogParser
@@ -788,7 +790,7 @@ private fun PidAnalysisTab(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             for ((title, width) in listOf(
-                "RPM" to 64, "WOT samples" to 104, "Duty cells" to 90, "Avg |error|" to 110, "Overshoot" to 110, "Within ±50" to 96
+                "RPM" to 64, "WOT rows" to 104, "Duty cells" to 90, "Avg |error|" to 110, "Overshoot" to 110, "Within ±50" to 96
             )) {
                 UppercaseLabel(label = title, style = headStyle, color = tq.text3, modifier = Modifier.width(width.dp))
             }
@@ -799,12 +801,13 @@ private fun PidAnalysisTab(
         for (row in diagnostics) {
             val rpm = row.rpm.toInt()
             val within = row.percentWithinTolerance
-            // Within ±50: lime where the loop tracks its setpoint, amber where it often does not
-            val withinColor = when {
-                within == null -> tq.text3
-                within >= 75.0 -> tq.lime
-                within >= 25.0 -> tq.amber
-                else -> tq.coral
+            // Within ±50 (screens.md section 5): lime from 50 %, amber below 20 %, plain between
+            val tone = within?.let { withinTone(it) }
+            val withinColor = when (tone) {
+                null -> tq.text3
+                WithinTone.GOOD -> tq.lime
+                WithinTone.POOR -> tq.amber
+                WithinTone.MIXED -> tq.text
             }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp).testTag("ldrpid-diagnostic-$rpm"),
@@ -834,6 +837,7 @@ private fun PidAnalysisTab(
                     within?.let { "%.0f%%".format(it) } ?: "Not logged",
                     style = numbers, color = withinColor,
                     modifier = Modifier.width(96.dp).testTag("ldrpid-diagnostic-$rpm-within-tolerance")
+                        .semantics { tone?.let { stateDescription = it.name.lowercase() } }
                 )
             }
         }
@@ -959,4 +963,14 @@ private fun PrerequisiteRow(label: String, detail: String, met: Boolean) {
         Text(text = "$label:", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(100.dp))
         Text(text = detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+/** How the "Within ±50" share of an rpm row is shown (screens.md section 5). */
+internal enum class WithinTone { GOOD, MIXED, POOR }
+
+/** Lime ([WithinTone.GOOD]) from 50 %, amber ([WithinTone.POOR]) below 20 %, plain between. */
+internal fun withinTone(percent: Double): WithinTone = when {
+    percent >= 50.0 -> WithinTone.GOOD
+    percent < 20.0 -> WithinTone.POOR
+    else -> WithinTone.MIXED
 }

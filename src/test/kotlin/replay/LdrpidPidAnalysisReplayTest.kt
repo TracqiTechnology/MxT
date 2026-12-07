@@ -1,8 +1,11 @@
 package replay
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -152,6 +155,7 @@ class LdrpidPidAnalysisReplayTest {
                 val wrong = rows.flatMap { row ->
                     listOf(
                         "samples" to row.samples.toString(),
+                        "duty-cells" to row.dutyCells.toString(),
                         "avg-error" to (row.avgError ?: "Not logged"),
                         "overshoot" to (row.overshoot ?: "Not logged"),
                         "within-tolerance" to (row.within ?: "Not logged")
@@ -161,6 +165,26 @@ class LdrpidPidAnalysisReplayTest {
                     }
                 }
                 assertTrue(wrong.isEmpty(), "${pair.expected.label}:\n" + wrong.joinToString("\n"))
+
+                // Within ±50 is lime from 50 %, amber below 20 %, plain between (screens.md section 5); the colour
+                // is the row's state on screen. The share is the hand-derived one; a row with no setpoint has no tone.
+                val tones = rows.associate { row ->
+                    row.rpm to row.within?.removeSuffix("%")?.toInt()?.let { pct ->
+                        when {
+                            pct >= 50 -> "good"
+                            pct < 20 -> "poor"
+                            else -> "mixed"
+                        }
+                    }
+                }
+                for ((rpm, tone) in tones) {
+                    assertEquals(tone, stateOf("ldrpid-diagnostic-$rpm-within-tolerance"), "${pair.expected.label} $rpm rpm: colour")
+                }
+                assertTrue(tones.values.contains("poor"), "${pair.expected.label}: the oracle has an amber row")
+                if (pair.platform.ecu == data.model.EcuPlatform.MED17) {
+                    // 6000 rpm 71 % lime, 4300 rpm 40 % plain (a 25..50 % row would be amber under 75/25), 3800 rpm 11 % amber
+                    assertEquals(listOf("good", "mixed", "poor"), listOf(6000, 4300, 3800).map { tones.getValue(it) })
+                }
 
                 // The four result views are pills, and the one showing is PID Analysis
                 for (i in 0..3) onNodeWithTag("ldrpid-view-$i").assertExists()
@@ -196,6 +220,11 @@ class LdrpidPidAnalysisReplayTest {
             }
         }
     }
+
+    /** The row state the screen puts on a node ("good", "mixed", "poor"), or null when it has none. */
+    private fun ComposeUiTest.stateOf(tag: String): String? =
+        onAllNodesWithTag(tag).fetchSemanticsNodes().firstOrNull()
+            ?.config?.getOrNull(SemanticsProperties.StateDescription)
 
     private fun ComposeUiTest.openPid() {
         waitUntil(timeoutMillis = 180_000) { exists("ldrpid-linear-cell-0-0") || textUnder("ldrpid-log-status")?.startsWith("Error") == true }
