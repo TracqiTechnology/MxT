@@ -26,6 +26,9 @@ import data.project.draft.Drafts
 import org.junit.jupiter.api.Tag
 import support.Med17RealWiringTestBase
 import support.nodeText
+import ui.navigation.CalibrationTab
+import ui.navigation.MxTApp
+import ui.navigation.NavigationState
 import ui.screens.kfzw.KfzwScreen
 import ui.theme.MxTTheme
 import kotlin.test.AfterTest
@@ -74,10 +77,24 @@ class ReplayKfzwErrorAndNoDraftLayoutTest : Med17RealWiringTestBase() {
         )
     }
 
-    private fun refusedWriteThenFinish(width: Int, height: Int, darkTheme: Boolean) {
+    /** [inShell]: the screen as the user has it, inside the car shell with its navigation rail (less width than the bare screen). */
+    private fun refusedWriteThenFinish(width: Int, height: Int, darkTheme: Boolean, inShell: Boolean = false) {
+        if (inShell) CurrentProject.captureNow()
         runDesktopComposeUiTest(width = width, height = height) {
-            setContent { MxTTheme(darkTheme = darkTheme) { KfzwScreen() } }
+            setContent {
+                MxTTheme(darkTheme = darkTheme) {
+                    if (inShell) {
+                        val navigation = androidx.compose.runtime.remember {
+                            NavigationState().also { it.navigateToCalibration(CalibrationTab.KFZW) }
+                        }
+                        MxTApp(navigation)
+                    } else {
+                        KfzwScreen()
+                    }
+                }
+            }
             waitForIdle()
+            if (inShell) waitUntil(timeoutMillis = 60_000) { onAllNodesWithTag("kfzw-input-cell-0-0").fetchSemanticsNodes().isNotEmpty() }
             // One ignition cell the 8-bit signed storage (hand max 127 * 0.75 = 95.25) cannot encode.
             val cell = onNodeWithTag("kfzw-input-cell-0-0")
             cell.performClick()
@@ -101,8 +118,8 @@ class ReplayKfzwErrorAndNoDraftLayoutTest : Med17RealWiringTestBase() {
             mainClock.advanceTimeBy(500)
             waitForIdle()
             assertTrue(nodeText("kfzw-write-status").contains("outside 8-bit signed range"), "the error stays after Finish")
-            assertReasonReadable(rowBefore, rowHeightOf("kfzw-write-button"), "KFZW write row ${width}x$height dark=$darkTheme")
-            saveScreenshot("kfzw_write_error_no_draft_${width}x${height}_${if (darkTheme) "dark" else "light"}.png")
+            assertReasonReadable(rowBefore, rowHeightOf("kfzw-write-button"), "KFZW write row ${width}x$height dark=$darkTheme shell=$inShell")
+            saveScreenshot("kfzw_write_error_no_draft_${if (inShell) "shell_" else ""}${width}x${height}_${if (darkTheme) "dark" else "light"}.png")
         }
     }
 
@@ -149,6 +166,11 @@ class ReplayKfzwErrorAndNoDraftLayoutTest : Med17RealWiringTestBase() {
     @Test fun `refused write then Finish 1024x768 light`() = refusedWriteThenFinish(1024, 768, false)
     @Test fun `refused write then Finish 1100x800 dark`() = refusedWriteThenFinish(1100, 800, true)
     @Test fun `refused write then Finish 1100x800 light`() = refusedWriteThenFinish(1100, 800, false)
+
+    @Test fun `in the car shell refused write then Finish 1024x768 dark`() = refusedWriteThenFinish(1024, 768, true, inShell = true)
+    @Test fun `in the car shell refused write then Finish 1024x768 light`() = refusedWriteThenFinish(1024, 768, false, inShell = true)
+    @Test fun `in the car shell refused write then Finish 1100x800 dark`() = refusedWriteThenFinish(1100, 800, true, inShell = true)
+    @Test fun `in the car shell refused write then Finish 1100x800 light`() = refusedWriteThenFinish(1100, 800, false, inShell = true)
 
     @Test fun `switch maps write row with no draft 1024x768 dark`() = switchRowWithNoDraft(1024, 768, true)
     @Test fun `switch maps write row with no draft 1100x800 light`() = switchRowWithNoDraft(1100, 800, false)
