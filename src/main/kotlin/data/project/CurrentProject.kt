@@ -207,6 +207,20 @@ object CurrentProject {
         }
     }
 
+    /** Every settings object registers its node on first use; touch them all, then listen on each node. */
+    private fun watchSettingsNodes() {
+        ProfileManager.exportSettings("")
+        // The prefs event thread must not take the project lock itself: persisting the car resumes
+        // collectors that need the UI dispatcher, which the UI thread holds while it waits for this
+        // lock (a map assignment calls captureNow there). Capturing on the UI thread keeps one order.
+        val listener = java.util.prefs.PreferenceChangeListener { java.awt.EventQueue.invokeLater { captureNow() } }
+        fun watch(node: java.util.prefs.Preferences) {
+            node.addPreferenceChangeListener(listener)
+            node.childrenNames().forEach { watch(node.node(it)) }
+        }
+        watch(java.util.prefs.Preferences.userRoot().node("data/preferences"))
+    }
+
     private fun ensureObservers() {
         if (observersStarted) return
         observersStarted = true
@@ -218,6 +232,11 @@ object CurrentProject {
         )) {
             scope.launch(start = CoroutineStart.UNDISPATCHED) { flow.drop(1).collect { captureNow() } }
         }
+        // Numeric settings (max boost, PLSOL, fuel trim, ...) live in preference nodes under
+        // data/preferences, not in a map or file flow: a change must reach the car's record when it
+        // is made, because a crash, a force-quit or Cmd+Q never runs the window's close handler.
+        watchSettingsNodes()
+        Runtime.getRuntime().addShutdownHook(Thread { runCatching { captureNow() } })
     }
 }
 
