@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -76,7 +77,7 @@ private fun OpenDraftBar(car: DraftCar, draft: Draft, onViewRevision: ((Int) -> 
     }
     DraftBannerPlate(modifier = modifier.testTag("draft-banner")) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -88,7 +89,11 @@ private fun OpenDraftBar(car: DraftCar, draft: Draft, onViewRevision: ((Int) -> 
                 modifier = Modifier.weight(1f).testTag("draft-banner-summary")
             )
             if (onViewRevision != null) {
-                TextButton(onClick = { onViewRevision(draft.parent) }, modifier = Modifier.testTag("draft-view-parent")) {
+                TextButton(
+                    onClick = { onViewRevision(draft.parent) },
+                    modifier = Modifier.height(BAR_ACTION_HEIGHT).testTag("draft-view-parent"),
+                    contentPadding = BAR_ACTION_PADDING
+                ) {
                     Text("View R${draft.parent}")
                 }
             }
@@ -105,7 +110,7 @@ private fun NoDraftBar(car: DraftCar, state: DraftState, reason: String?, modifi
     val markable = remember(car, version) { Drafts.markableRevision(car) }
     DraftBarPlate(modifier = modifier.testTag("draft-bar")) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {

@@ -765,10 +765,11 @@ private fun KfzwSingleMapScreen(
         )
     }
 
-    // Main layout: Configure -> Compare -> Write
+    // Main layout: Configure -> Compare -> Write. Tight vertically: the draft bar above takes 32 dp
+    // and the table must still show its first row in a 1100x800 window.
     Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // DS1 note for MED17 users
         if (isMed17) {
