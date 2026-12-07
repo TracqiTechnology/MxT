@@ -249,7 +249,7 @@ internal fun importInto(logs: ToolLogs, revision: Int, files: List<File>): List<
 }
 
 @Composable
-private fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
+internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
     val c = projectColors()
     val nav = LocalNavigationState.current
     val chooser = LocalFileChooser.current
@@ -322,6 +322,9 @@ private fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                 messages.forEach {
                     Text(it, style = ProjectType.small(), color = c.text2, modifier = Modifier.testTag("change-logs-import-result"))
                 }
+                if (picked.isEmpty()) {
+                    Text("Tick at least one log to read.", style = ProjectType.small(), color = c.text3, modifier = Modifier.testTag("change-logs-none"))
+                }
             }
         },
         confirmButton = {
@@ -332,11 +335,12 @@ private fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                         onDismiss()
                     }, modifier = Modifier.testTag("change-logs-reset"))
                 }
+                // A tool with no log keeps the results of the logs it read: at least one log has to be ticked.
                 TqPrimaryButton("Apply", {
                     val default = logs.defaultRevision
                     if (default != null) LogChoices.set(car.id, logs.tool, LogChoices.Choice(default, picked))
                     onDismiss()
-                }, modifier = Modifier.testTag("change-logs-apply"))
+                }, modifier = Modifier.testTag("change-logs-apply"), enabled = picked.isNotEmpty())
             }
         },
         dismissButton = { TqOutlineButton("Cancel", onDismiss, modifier = Modifier.testTag("change-logs-cancel")) },

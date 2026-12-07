@@ -2,6 +2,7 @@ package replay
 
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.onNodeWithTag
@@ -85,6 +86,21 @@ object RevisionLogsInteractions {
      * [names] (none ticked when empty), then applies.
      */
     fun ComposeUiTest.keepOnly(vararg names: String) {
+        tickOnly(*names)
+        onNodeWithTag("change-logs-apply").performClick()
+        waitForIdle()
+    }
+
+    /** Opens "Change logs" on the open tool, unticks every log and leaves the dialog open: Apply must be off. */
+    fun ComposeUiTest.untickAllThenCancel() {
+        tickOnly()
+        onNodeWithTag("change-logs-apply").assertIsNotEnabled()
+        assertTrue(tagExists("change-logs-none"), "the dialog says one log has to be ticked")
+        onNodeWithTag("change-logs-cancel").performClick()
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.tickOnly(vararg names: String) {
         onNodeWithTag("tool-logs-change").performClick()
         waitForIdle()
         val rows = onAllNodes(
@@ -98,7 +114,6 @@ object RevisionLogsInteractions {
             val on = box.fetchSemanticsNode().config.getOrNull(SemanticsProperties.ToggleableState) == androidx.compose.ui.state.ToggleableState.On
             if (on != want) box.performClick()
         }
-        onNodeWithTag("change-logs-apply").performClick()
         waitForIdle()
     }
 }

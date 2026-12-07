@@ -56,6 +56,7 @@ import kotlin.math.abs
 import kotlin.test.Test
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.keepOnly
+import replay.RevisionLogsInteractions.untickAllThenCancel
 import replay.RevisionLogsInteractions.toolLogsLabel
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -359,11 +360,9 @@ class ThrottleW10ReplayTest {
                     awaitScreen("a suggestion from the good logs") { exists("kfvpdksd-suggested-cell-11-11") }
                     onNodeWithText("No usable log data", substring = true).assertDoesNotExist()
 
-                    // Every log unticked: the old suggestion must not stay writable.
-                    keepOnly()
-                    awaitScreen("no suggestion once no log is read") { !exists("kfvpdksd-suggested-cell-11-11") }
-                    onNodeWithText(NO_SUGGESTION).assertExists()
-                    onNodeWithText("Write KFVPDKSD").assertIsNotEnabled()
+                    // Every log unticked: Apply is off, so the suggestion of the logs read stays what the screen shows.
+                    untickAllThenCancel()
+                    assertTrue(exists("kfvpdksd-suggested-cell-11-11"), "cancelling leaves the suggestion of the logs read")
 
                     // An ME7Logger log without the wdkba column: the screen names the file and the column.
                     importOnTool(chooser, listOf(noWdkba))

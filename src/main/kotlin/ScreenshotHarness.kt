@@ -38,6 +38,8 @@ import data.preferences.mlhfm.MlhfmPreferences
 import data.preferences.platform.EcuPlatformPreference
 import data.preferences.wdkugdn.WdkugdnPreferences
 import data.preferences.xdf.XdfFilePreferences
+import data.logger.MockLoggerProcess
+import data.logs.ProjectAccess
 import data.project.CurrentProject
 import data.project.ProjectMigration
 import data.project.ProjectStore
@@ -509,6 +511,8 @@ fun main() {
 
     println("All Tools screenshots generated.\n")
 
+    captureLogsAndLogger()
+
     // --- MED9 and Motronic (public example files) ---
     captureOtherPlatform(
         EcuPlatform.MED9, "med9",
@@ -674,6 +678,73 @@ fun main() {
 }
 
 private lateinit var projectStore: ProjectStore
+
+/**
+ * The logs of the open car's revision and the Logger: the revision's log list, Log detail, the tools reading
+ * "3 logs from R1", the Change logs dialog and the Logger recording and saving. The logs are the public ME7
+ * logs of 8D0907551M cars; no DS1 log (VIN, flash name) is shown.
+ */
+private fun captureLogsAndLogger() {
+    println("\n--- Logs and Logger Screenshots ---")
+    val car = CurrentProject.car.value ?: error("A car must be open")
+    val revision = ProjectAccess.defaultRevision(car)?.number ?: error("The car has no revision")
+    val store = ProjectAccess.logs()
+    File(outputRoot, "logs").mkdirs()
+
+    captureScreen("logs/logger_before_recording.png") { MxTApp(NavigationState().also { it.openCarSection(CarSection.Logger) }) }
+
+    val files = listOf("log_typical_20190714_085416.csv", "log_typical_20200829_210803.csv", "log_typical_20200906_111205.csv")
+        .map { File("example/me7/logs/me7/$it") }
+    store.import(car, revision, files)
+    val first = store.list(car.id, revision).first { it.name == files[0].name }
+
+    captureScreen("logs/revision_logs.png") { MxTApp(NavigationState().also { it.openCarSection(CarSection.RevisionLogs(revision)) }) }
+    captureScreen("logs/log_detail.png", height = 1300) { MxTApp(NavigationState().also { it.openCarSection(CarSection.LogDetail(first.id)) }) }
+    captureScreen("logs/revisions_with_logs.png") { MxTApp(NavigationState().also { it.navigateToCar(CarSection.Revisions) }) }
+
+    for ((name, tab) in listOf("ldrpid" to CalibrationTab.LDRPID, "closed_loop" to CalibrationTab.CLOSED_LOOP, "plsol" to CalibrationTab.PLSOL)) {
+        captureScreenWithLogData("logs/${name}_logs.png", height = 1200, loadData = { Thread.sleep(500) }) {
+            MxTApp(NavigationState().also { it.navigateToCalibration(tab) })
+        }
+    }
+    captureScreenWithLogData("logs/optimizer_logs.png", height = 1400, loadData = { Thread.sleep(500) }) {
+        MxTApp(NavigationState().also { it.navigateToOptimizer() })
+    }
+    captureScreen("logs/change_logs_dialog.png") {
+        MxTApp(NavigationState().also { it.navigateToOptimizer() })
+        androidx.compose.runtime.CompositionLocalProvider(
+            ui.navigation.LocalNavigationState provides null
+        ) {
+            ui.screens.logs.ChangeLogsDialog(ui.screens.logs.resolveToolLogs(car, ui.screens.logs.LogTool.OPTIMIZER)) {}
+        }
+    }
+
+    // The Logger replaying a public log: mid-recording, then saved into the revision.
+    val mock = MockLoggerProcess(replayDelayMs = 60)
+    val log = File("example/me7/logs/me7/log_typical_20201016_211141.csv")
+    runBlocking { mock.connectWithFile(log) }
+    val scene = ImageComposeScene(1480, 1180, density = Density(1f)) {
+        MxTTheme(darkTheme = darkTheme) {
+            androidx.compose.runtime.CompositionLocalProvider(ui.screens.logger.LocalLoggerManager provides mock) {
+                MxTApp(NavigationState().also { it.openCarSection(CarSection.Logger) })
+            }
+        }
+    }
+    fun shot(filename: String) {
+        repeat(20) { scene.render(it * 16_000_000L) }
+        val data = scene.render(320_000_000L).encodeToData(EncodedImageFormat.PNG) ?: error("Failed to encode $filename")
+        writeImage(filename, data.bytes)
+        println("Captured $filename")
+    }
+    shot("logs/logger_connected.png")
+    runBlocking { mock.startLogging() }
+    Thread.sleep(1300)
+    shot("logs/logger_recording.png")
+    Thread.sleep(2500)
+    shot("logs/logger_saved.png")
+    scene.close()
+    runBlocking { mock.disconnect() }
+}
 
 /** A store of its own under `mxt.appDataDir`, with customer "You" and "Customer B". */
 private fun initProjectStore() {
