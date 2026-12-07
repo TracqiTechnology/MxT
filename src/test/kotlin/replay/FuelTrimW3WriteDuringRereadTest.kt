@@ -130,7 +130,7 @@ class FuelTrimW3WriteDuringRereadTest {
             // Reopened in a fresh session, the app reads the same words.
             val copy = File.createTempFile("mxt-w3-reread-", ".bin").apply { writeBytes(written) }
             try {
-                ReplayHarness.open(file(XDF), copy).use { reopened ->
+                DraftSessions.open(file(XDF), copy).use { reopened ->
                     val shown = reopened.shown(input)
                     for (cell in cells) {
                         assertEquals(word(written, cell.offset) * LSB, shown.zAxis[cell.row][cell.col], 1e-9)
@@ -194,7 +194,7 @@ class FuelTrimW3WriteDuringRereadTest {
         var session: ReplaySession? = null
         var reread: HeldReread? = null
         try {
-            val open = ReplayHarness.open(file(XDF), file(BIN)).also { session = it }
+            val open = DraftSessions.open(file(XDF), file(BIN)).also { session = it }
             assertTrue(open.xdfLoaded, "the app must load the 404E XDF")
             applyProfile()
             val tables = FuelTrimBulkApply.enumerateRkwTables(open.shown).map { it.tableDefinition }

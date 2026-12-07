@@ -73,7 +73,7 @@ class LdrpidW4ReplayTest {
         var logs: File? = null
         var session: ReplaySession? = null
         try {
-            session = ReplayHarness.open(PrivateTestData.file(pair.platform.xdf), PrivateTestData.file(pair.bin))
+            session = DraftSessions.open(PrivateTestData.file(pair.platform.xdf), PrivateTestData.file(pair.bin))
             applyProfile(pair)
             val directory = LdrpidW4Interactions.logDirectory(pair.platform.logs.map(PrivateTestData::file))
                 .also { logs = it }
@@ -136,7 +136,7 @@ class LdrpidW4ReplayTest {
         var session: ReplaySession? = null
         try {
             val xdf = file(pair.platform.xdf)
-            var open = ReplayHarness.open(xdf, file(pair.bin)).also { session = it }
+            var open = DraftSessions.open(xdf, file(pair.bin)).also { session = it }
             assertTrue(open.xdfLoaded, "the app must load ${xdf.name}")
             applyProfile(pair)
             assertSelectedMaps(pair)
@@ -229,7 +229,7 @@ class LdrpidW4ReplayTest {
                 val image = open.bytes()
                 val copy = File(snapshots, "written-${File(pair.bin).name}").apply { writeBytes(image) }
                 open.close()
-                open = ReplayHarness.open(xdf, copy).also { session = it }
+                open = DraftSessions.open(xdf, copy).also { session = it }
                 applyProfile(pair)
                 generation.value++
                 waitForIdle()

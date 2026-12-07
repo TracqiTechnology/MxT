@@ -52,12 +52,27 @@ object DraftSessions {
         val expectedNames = XdfParser.parseToList(ByteArrayInputStream(expectNamesFrom.readBytes()))
             .second.map { it.tableName }
 
+        val origin = startCar(dir, source, CarDefinitions(xdf = xdfCopy.absolutePath), family)
+        return ReplaySession(dir, xdfCopy, origin.draft.binFile, expectedNames, timeoutMs).also {
+            origins[it] = origin
+            it.load()
+        }
+    }
+
+    /**
+     * A car whose R0 is a copy of [source] (deleted afterwards), under [dir]'s own store, with its draft
+     * created and open: the draft's BIN is what the preferences hold from here on. The setup of the car
+     * is what the preferences hold now (map assignments, settings): a session opens its BIN under the
+     * user's current setup, as ReplayHarness.open left the preferences alone.
+     */
+    fun startCar(dir: File, source: File, definitions: CarDefinitions, family: EcuPlatform): Origin {
         val store = ProjectStore(File(dir, "store"))
         CurrentProject.useStore(store)
         val customer = store.addCustomer("You")
         val car = store.createCar(
             customerId = customer.id, name = "Session car", family = family, stockBin = source,
-            definitions = CarDefinitions(xdf = xdfCopy.absolutePath), profileName = null, partNumber = null,
+            definitions = definitions, profileName = null, partNumber = null,
+            setup = data.project.PrefsBridge.captureSetup("Session car"),
         )
         CurrentProject.openCustomer(customer.id)
         CurrentProject.openCar(car.id)
@@ -66,12 +81,11 @@ object DraftSessions {
         Drafts.open(draftCar)
         val sha = sha256(source)
         source.delete()
-
-        return ReplaySession(dir, xdfCopy, draft.binFile, expectedNames, timeoutMs).also {
-            origins[it] = Origin(draft, draftCar, store.revisionBin(car.id, 0), sha, store)
-            it.load()
-        }
+        return Origin(draft, draftCar, store.revisionBin(car.id, 0), sha, store)
     }
+
+    /** Registers [session] (built by a caller that loads its definitions its own way) as started from [origin]. */
+    fun adopt(session: ReplaySession, origin: Origin): ReplaySession = session.also { origins[it] = origin }
 
     fun originOf(session: ReplaySession): Origin =
         origins[session] ?: error("This session was not opened through DraftSessions")

@@ -74,7 +74,7 @@ class BinSwitchReplayTest : ReplayTestBase() {
 
     @Test
     fun `another BIN chosen from the BIN card does not show the previous file's maps while it is read`() =
-        withFiles { files ->
+        withFiles(draftIsSecond = true) { files ->
             val original = files.first.readBytes()
             val chooser = FakeFileChooser(openAnswers = listOf(files.xdf, files.first, files.second, files.second))
             val second = files.session(files.second)
@@ -205,7 +205,7 @@ class BinSwitchReplayTest : ReplayTestBase() {
     /** MED9's switch-map KFZW screen keeps its own editable copy of each switch map. */
     @Test
     fun `File Open Bin on the open switch-map KFZW screen replaces the previous file's switch maps`() =
-        withFiles(MED9_XDF, MED9_BIN, MED9_OFFSET, 0xFD, 0xFC) { files ->
+        withFiles(MED9_XDF, MED9_BIN, MED9_OFFSET, 0xFD, 0xFC, family = EcuPlatform.MED9) { files ->
             val original = files.first.readBytes()
             val chosen = files.second.readBytes()
             app(FakeFileChooser(openAnswers = listOf(files.xdf, files.first))) {
@@ -242,6 +242,8 @@ class BinSwitchReplayTest : ReplayTestBase() {
         offset: Int = OFFSET,
         shipped: Int = 0xF2,
         changed: Int = 0xF3,
+        family: EcuPlatform = EcuPlatform.ME7,
+        draftIsSecond: Boolean = false,
         block: (Files3) -> Unit
     ) = ConfigurationW6.withOwnPreferences {
         val xdf = ReplayFixtures.file(xdfPath)
@@ -256,7 +258,18 @@ class BinSwitchReplayTest : ReplayTestBase() {
             assertEquals(shipped, bytes[offset].toInt() and 0xFF, "the BIN is not the one the expected values are derived from")
             bytes[offset] = changed.toByte()
             second.writeBytes(bytes)
-            block(Files3(dir, xdf.copyTo(dir.resolve(xdf.name)), first, second))
+            // The file the user writes to is the draft of a car made from a copy of it (see DraftSessions);
+            // the other is a plain file the BIN card can open and the write target refuses.
+            val source = (if (draftIsSecond) second else first).let { it.copyTo(dir.resolve("r0-${it.name}")) }
+            val origin = DraftSessions.startCar(dir, source, data.project.CarDefinitions(), family)
+            val draftBin = origin.draft.binFile
+            block(
+                Files3(
+                    dir, xdf.copyTo(dir.resolve(xdf.name)),
+                    if (draftIsSecond) first else draftBin, if (draftIsSecond) draftBin else second
+                )
+            )
+            assertEquals(origin.sourceSha256, DraftSessions.sha256(origin.r0), "R0 keeps the bytes the car was made from")
         } finally {
             dir.deleteRecursively()
         }
@@ -282,7 +295,7 @@ class BinSwitchReplayTest : ReplayTestBase() {
         platform: EcuPlatform = EcuPlatform.ME7,
         profileApplied: () -> Boolean = { KfzwPreferences.getSelectedMap() != null }
     ) {
-        openBlankCar(platform)
+        useOpenCar(platform)
         openRail("Setup")
         openCard("xdf", files.xdf)
         await("the app to parse ${files.xdf.name}") { XdfParser.tableDefinitions.value.map { it.tableName } == files.names }

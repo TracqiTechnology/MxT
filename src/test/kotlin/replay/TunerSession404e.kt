@@ -560,7 +560,7 @@ object TunerSession404e {
         try {
             SharedAxisPreferences.reset()
             EcuPlatformPreference.platform = EcuPlatform.MED17
-            return ReplayHarness.open(pair.xdf, pair.bin).use { s ->
+            return DraftSessions.open(pair.xdf, pair.bin).use { s ->
                 if (!s.xdfLoaded) fail("$pair: the app never finished loading ${pair.xdf.name}")
                 val stream = ProfileManager::class.java.getResourceAsStream(PROFILE) ?: fail("Profile not found: $PROFILE")
                 ProfileManager.applyProfile(
@@ -579,7 +579,7 @@ object TunerSession404e {
     /** Restarting the app on the written BIN: the preferences persist, no profile is applied again. */
     fun <T> reopened(pair: BinPair, written: File, block: (ReplaySession) -> T): T {
         SharedAxisPreferences.reset()
-        return ReplayHarness.open(pair.xdf, written).use { fresh ->
+        return DraftSessions.open(pair.xdf, written).use { fresh ->
             if (!fresh.xdfLoaded) fail("$pair: the reopened session never loaded")
             assertContentEquals(written.readBytes(), fresh.bytes(), "$pair: the reopened BIN is the written one")
             block(fresh)

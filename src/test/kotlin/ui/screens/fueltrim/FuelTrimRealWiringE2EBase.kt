@@ -22,6 +22,7 @@ import domain.model.fueltrim.FuelTrimBulkApply
 import domain.model.fueltrim.FuelTrimSettings
 import domain.model.fueltrim.RkwTableWithData
 import kotlinx.serialization.json.Json
+import replay.DraftSessions
 import replay.ReplayHarness
 import replay.ReplaySession
 import support.GlobalTestStateSnapshot
@@ -132,7 +133,7 @@ abstract class FuelTrimRealWiringE2EBase {
     protected fun wireApp(binSource: File) {
         EcuPlatformPreference.platform = EcuPlatform.MED17
         stockBin = binSource
-        session = ReplayHarness.open(PrivateTestData.file("example/med17/404E/404E_normal.xdf"), binSource)
+        session = DraftSessions.open(PrivateTestData.file("example/med17/404E/404E_normal.xdf"), binSource)
         assertTrue(session.xdfLoaded, "the app must load the 404E XDF")
         tempBin = session.binFile
         rkwTables = FuelTrimBulkApply.enumerateRkwTables(BinParser.mapList.value)

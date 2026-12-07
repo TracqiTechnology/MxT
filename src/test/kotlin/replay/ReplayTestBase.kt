@@ -82,7 +82,7 @@ abstract class ReplayTestBase {
 
     /** Handle to a tune loaded through the app wiring. */
     class LoadedTune(
-        /** Temp copy of the BIN that the app wiring points at; writes land here. */
+        /** The car's draft BIN, which the app wiring points at; writes land here. */
         val binFile: File,
         /** Temp copy of the XDF. */
         val xdfFile: File,
@@ -94,6 +94,10 @@ abstract class ReplayTestBase {
     }
 
     private val tempFiles = mutableListOf<File>()
+
+    /** The car [loadTune] made from the BIN; its draft BIN is [LoadedTune.binFile]. */
+    protected var draftCar: support.DraftTestCar? = null
+        private set
 
     @BeforeTest
     fun startWiring() {
@@ -113,6 +117,8 @@ abstract class ReplayTestBase {
         ReplayHarness.notifyCollectorsStopped()
         tempFiles.forEach { it.delete() }
         tempFiles.clear()
+        draftCar?.close()
+        draftCar = null
         // No car stays open (and recording) into the next test.
         data.project.CurrentProject.resetForTesting()
     }
@@ -151,7 +157,11 @@ abstract class ReplayTestBase {
             xdfReady
         )
 
-        BinFilePreferences.setFile(tempBin)
+        // The BIN becomes a car's R0 and the session works on the car's draft: Drafts.open points
+        // BinFilePreferences at the draft BIN, so every write of the test lands there.
+        draftCar?.close()
+        val car = support.DraftTestCar.start(tempBin, platform).also { draftCar = it }
+        val draftBin = car.draftBin
         val maps = awaitFlow(
             BinParser.mapList,
             "BinParser.mapList for ${binSource.name}",
@@ -167,7 +177,7 @@ abstract class ReplayTestBase {
         )
         ProfileManager.applyProfile(profile)
 
-        return LoadedTune(tempBin, tempXdf, maps)
+        return LoadedTune(draftBin, tempXdf, maps)
     }
 
     /** Waits (up to [timeoutMs]) for [flow] to emit a value satisfying [predicate]. */

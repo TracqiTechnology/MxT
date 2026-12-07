@@ -21,6 +21,7 @@ import data.profile.ConfigurationProfile
 import data.profile.ProfileManager
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Tag
+import replay.DraftSessions
 import replay.ReplayHarness
 import replay.ReplaySession
 import ui.screens.med17.BinaryDiffHelper
@@ -132,7 +133,7 @@ class OpenLoopReplayE2ETest {
         // The app's own wiring through the replay harness (#125); see
         // ClosedLoopReplayE2ETest.setUp for why open() rather than awaiting a
         // non-empty map list.
-        session = ReplayHarness.open(XDF_FILE, BIN_FILE)
+        session = DraftSessions.open(XDF_FILE, BIN_FILE)
         assertTrue(session.xdfLoaded, "XDF never loaded through the app's wiring")
         tempBin = session.binFile
 

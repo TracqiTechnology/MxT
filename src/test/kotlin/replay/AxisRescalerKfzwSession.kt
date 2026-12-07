@@ -109,7 +109,7 @@ object AxisRescalerKfzwSession {
     fun open(layout: Layout, xdf: File, bin: File, applyProfile: Boolean = true): ReplaySession {
         SharedAxisPreferences.clear()
         EcuPlatformPreference.platform = layout.platform
-        val session = ReplayHarness.open(xdf, bin)
+        val session = DraftSessions.open(xdf, bin)
         if (applyProfile) {
             val stream = ProfileManager::class.java.getResourceAsStream(layout.profile)
                 ?: error("Profile not found on classpath: ${layout.profile}")

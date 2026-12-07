@@ -266,7 +266,7 @@ class InjectionW7ReplayTest {
     }
 
     private fun SkikoComposeUiTest.writeKrkate(s: ReplaySession, before: ByteArray, word: List<Int>): ByteArray {
-        onNodeWithText("Write KRKATE").performScrollTo().performClick()
+        onNodeWithText("Write KRKATE to R1").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText(KRKATE_QUESTION).assertExists()
         onNodeWithText("Yes").performClick()
@@ -349,7 +349,7 @@ class InjectionW7ReplayTest {
         waitForIdle()
         assertShown(what, "KRKTE_$kind scale factor: $factor")
         assertShown(what, "Current KRKTE_$kind: $current  →  New: $next")
-        onNodeWithText("Write KRKTE_$kind").performScrollTo().performClick()
+        onNodeWithText("Write KRKTE_$kind to R1").performScrollTo().performClick()
         waitForIdle()
         assertShown(what, "Write $next to KRKTE_$kind? (was $current)")
         onNodeWithText("Yes").performClick()
@@ -482,7 +482,7 @@ class InjectionW7ReplayTest {
 
     /** PLSOL in a new harness session, navigation and composition, with no profile applied over the saved inputs. */
     private fun freshPlsol(s: ReplaySession, test: SkikoComposeUiTest.() -> Unit) {
-        ReplayHarness.open(File(InjectionW7.XDF), s.binFile).use {
+        DraftSessions.open(File(InjectionW7.XDF), s.binFile).use {
             app {
                 openRail("Calibration")
                 openTab("PLSOL")
