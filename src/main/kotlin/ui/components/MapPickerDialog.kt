@@ -19,6 +19,7 @@ import data.parser.csv.WinOlsCsvParser
 import data.parser.kp.KpHintParser
 import data.parser.xdf.TableDefinition
 import domain.model.fueltrim.RkwTableMetadata
+import ui.theme.TqTheme
 
 @Composable
 fun MapPickerDialog(
@@ -280,7 +281,7 @@ fun MapPickerDialog(
                                 .clickable { selectedItem = definition },
                             colors = if (selectedItem == definition) {
                                 ListItemDefaults.colors(
-                                    containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                                    containerColor = TqTheme.colors.violetFill
                                 )
                             } else {
                                 ListItemDefaults.colors()

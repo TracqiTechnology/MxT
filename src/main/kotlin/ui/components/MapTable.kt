@@ -27,10 +27,14 @@ import androidx.compose.ui.unit.sp
 import domain.math.map.Map3d
 import kotlinx.coroutines.*
 import ui.screens.axisrescaler.MapClipboardParser
+import ui.theme.TqTheme
 import java.text.DecimalFormat
 
 private val CELL_WIDTH = 58.dp
 private val CELL_HEIGHT = 24.dp
+// The axis-header row is a kicker-sized strip (design-system.md table header), a little shorter than a
+// value row, so a table squeezed between two cards keeps more of its data rows.
+private val HEADER_HEIGHT = 18.dp
 private val HEADER_WIDTH = 54.dp
 private val formatter = DecimalFormat("#.##")
 
@@ -216,7 +220,7 @@ fun MapTable(
     val horizontalScroll = rememberScrollState()
     val verticalScroll = rememberScrollState()
 
-    val tableHeight = minOf((rowCount + 1) * 24, 420).dp
+    val tableHeight = minOf(HEADER_HEIGHT.value.toInt() + rowCount * CELL_HEIGHT.value.toInt(), 420).dp
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -241,23 +245,24 @@ fun MapTable(
         // Column headers row
         Row {
             // Top-left corner spacer
-            Box(modifier = Modifier.size(HEADER_WIDTH, CELL_HEIGHT))
+            Box(modifier = Modifier.size(HEADER_WIDTH, HEADER_HEIGHT))
 
             Row(modifier = Modifier.horizontalScroll(horizontalScroll)) {
                 for (c in 0 until colCount) {
                     val headerValue = if (c < map.xAxis.size) formatter.format(map.xAxis[c]) else ""
                     Box(
-                        modifier = Modifier.size(CELL_WIDTH, CELL_HEIGHT)
+                        modifier = Modifier.size(CELL_WIDTH, HEADER_HEIGHT)
                             .testTag("$testTagPrefix-x-$c")
                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .border(0.5.dp, Color.Black),
+                            .border(0.5.dp, TqTheme.colors.bg),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = headerValue,
+                            style = TqTheme.typography.monoNumbers,
                             fontSize = 11.sp,
                             textAlign = TextAlign.Center,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = TqTheme.colors.text3
                         )
                     }
                 }
@@ -274,14 +279,15 @@ fun MapTable(
                         modifier = Modifier.size(HEADER_WIDTH, CELL_HEIGHT)
                             .testTag("$testTagPrefix-y-$r")
                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .border(0.5.dp, Color.Black),
+                            .border(0.5.dp, TqTheme.colors.bg),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = headerValue,
+                            style = TqTheme.typography.monoNumbers,
                             fontSize = 11.sp,
                             textAlign = TextAlign.Center,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = TqTheme.colors.text3
                         )
                     }
                 }
@@ -308,7 +314,6 @@ fun MapTable(
 
                                 val baseColor = hsbColor(norm)
                                 val bgColor = when {
-                                    isSelected -> Color.Cyan.copy(alpha = 0.3f)
                                     else -> {
                                         val overlay = cellColorProvider?.invoke(r, c)
                                         if (overlay != null) blendColors(baseColor, overlay) else baseColor
@@ -320,7 +325,10 @@ fun MapTable(
                                         .size(CELL_WIDTH, CELL_HEIGHT)
                                         .testTag("$testTagPrefix-cell-$r-$c")
                                         .drawBehind { drawRect(bgColor) }
-                                        .border(0.5.dp, Color.Black)
+                                        .border(0.5.dp, TqTheme.colors.bg)
+                                        .then(
+                                            if (isSelected) Modifier.border(2.dp, TqTheme.colors.violet) else Modifier
+                                        )
                                         .focusProperties { canFocus = false }
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
@@ -347,7 +355,7 @@ fun MapTable(
                                             value = editText,
                                             onValueChange = { editText = it },
                                             singleLine = true,
-                                            textStyle = TextStyle(
+                                            textStyle = TqTheme.typography.monoNumbers.copy(
                                                 fontSize = 11.sp,
                                                 textAlign = TextAlign.Center,
                                                 color = Color.White
@@ -366,6 +374,7 @@ fun MapTable(
                                     } else {
                                         Text(
                                             text = formatter.format(value),
+                                            style = TqTheme.typography.monoNumbers,
                                             fontSize = 11.sp,
                                             textAlign = TextAlign.Center,
                                             color = Color.White

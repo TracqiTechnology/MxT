@@ -44,6 +44,7 @@ import data.writer.EcuWriter
 import ui.components.ChartSeries
 import ui.components.LineChart
 import ui.components.niceTickValues
+import ui.theme.TqTheme
 import ui.theme.GridColor
 import java.text.DecimalFormat
 import kotlinx.coroutines.Dispatchers
@@ -1404,14 +1405,14 @@ private fun ChartTab(
     }
 
     val chartColors = listOf(
-        Color(0xFFFFB300),  // Amber
-        Color(0xFF42A5F5),  // Blue
-        Color(0xFF66BB6A),  // Green
-        Color(0xFFEF5350),  // Red
-        Color(0xFFAB47BC),  // Purple
-        Color(0xFF26C6DA),  // Cyan
-        Color(0xFFFF7043),  // Deep Orange
-        Color(0xFF78909C),  // Blue Grey
+        TqTheme.colors.chart[0],  // Amber
+        TqTheme.colors.chart[2],  // Blue
+        TqTheme.colors.chart[1],  // Green
+        TqTheme.colors.chart[4],  // Red
+        TqTheme.colors.chart[5],  // Purple
+        TqTheme.colors.chart[7],  // Cyan
+        TqTheme.colors.chart[6],  // Deep Orange
+        TqTheme.colors.chart[9],  // Blue Grey
     )
 
     var combinedView by remember { mutableStateOf(true) }
@@ -1503,6 +1504,7 @@ private fun CombinedChart(
     recentSamples: List<LogSample>,
     chartColors: List<Color>
 ) {
+    val tq = TqTheme.colors
     if (variables.isEmpty()) return
 
     // Group variables by unit for dual-axis assignment
@@ -1597,7 +1599,7 @@ private fun CombinedChart(
             if (chartW <= 0 || chartH <= 0) return@Canvas
 
             val formatter = DecimalFormat("#.##")
-            val tickLabelStyle = TextStyle(color = Color(0xFFF8F8F2), fontSize = 10.sp)
+            val tickLabelStyle = TextStyle(color = tq.chartAxis, fontSize = 10.sp)
 
             // Time axis
             val tMin = timestamps.firstOrNull() ?: 0.0
@@ -1624,7 +1626,7 @@ private fun CombinedChart(
 
             // Draw grid and border
             drawRect(
-                GridColor,
+                tq.chartGrid,
                 topLeft = Offset(leftMarginPx, topMarginPx),
                 size = androidx.compose.ui.geometry.Size(chartW, chartH),
                 style = Stroke(1f)
@@ -1634,7 +1636,7 @@ private fun CombinedChart(
             val xTicks = niceTickValues(tMin, tMax, 8)
             for (tick in xTicks) {
                 val x = mapX(tick)
-                drawLine(GridColor, Offset(x, topMarginPx), Offset(x, topMarginPx + chartH), strokeWidth = 0.5f)
+                drawLine(tq.chartGrid, Offset(x, topMarginPx), Offset(x, topMarginPx + chartH), strokeWidth = 0.5f)
                 val label = textMeasurer.measure(formatter.format(tick), tickLabelStyle)
                 drawText(label, topLeft = Offset(x - label.size.width / 2f, topMarginPx + chartH + 4f))
             }
@@ -1643,7 +1645,7 @@ private fun CombinedChart(
             val leftTicks = niceTickValues(lMin, lMax, 6)
             for (tick in leftTicks) {
                 val y = mapYLeft(tick)
-                drawLine(GridColor, Offset(leftMarginPx, y), Offset(leftMarginPx + chartW, y), strokeWidth = 0.5f)
+                drawLine(tq.chartGrid, Offset(leftMarginPx, y), Offset(leftMarginPx + chartW, y), strokeWidth = 0.5f)
                 val label = textMeasurer.measure(formatter.format(tick), tickLabelStyle)
                 drawText(label, topLeft = Offset(leftMarginPx - label.size.width - 4f, y - label.size.height / 2f))
             }

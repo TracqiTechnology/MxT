@@ -5,6 +5,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import ui.components.tq.Kicker
+import ui.components.tq.Plate
+import ui.components.tq.ScreenGround
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqPrimaryButton
+import ui.theme.TqTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -18,19 +24,15 @@ fun AlphaBetaDisclaimer(
     onAccept: () -> Unit,
     onStickToME7: () -> Unit,
 ) {
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(32.dp),
+    ScreenGround(modifier = Modifier.fillMaxSize()) {
+        Plate(
+            modifier = Modifier.fillMaxSize().padding(32.dp),
+            contentPadding = PaddingValues(32.dp),
         ) {
             Text(
                 text = "A Word About Features That Might Set Your Car on Fire",
                 style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = TqTheme.colors.text,
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -105,12 +107,8 @@ fun AlphaBetaDisclaimer(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
             ) {
-                OutlinedButton(onClick = onStickToME7) {
-                    Text("I'll Stick to ME7")
-                }
-                Button(onClick = onAccept) {
-                    Text("Got It, Show Me Everything")
-                }
+                TqOutlineButton(text = "I'll Stick to ME7", onClick = onStickToME7)
+                TqPrimaryButton(text = "Got It, Show Me Everything", onClick = onAccept)
             }
         }
     }
@@ -118,14 +116,7 @@ fun AlphaBetaDisclaimer(
 
 @Composable
 private fun SectionHeader(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodyMedium.copy(
-            fontWeight = FontWeight.Bold,
-            fontSize = 14.sp,
-        ),
-        color = MaterialTheme.colorScheme.primary,
-    )
+    Kicker(text = text, color = TqTheme.colors.warn)
 }
 
 @Composable

@@ -258,6 +258,10 @@ tasks.register<JavaExec>("screenshots") {
     mainClass.set("ScreenshotHarnessKt")
     classpath = sourceSets["main"].runtimeClasspath
     workingDir = projectDir
+    // -Pscreenshots.out=<dir> and -Pscreenshots.theme=dark|light; defaults write the
+    // committed documentation/images in the dark theme.
+    providers.gradleProperty("screenshots.out").orNull?.let { systemProperty("screenshots.out", it) }
+    providers.gradleProperty("screenshots.theme").orNull?.let { systemProperty("screenshots.theme", it) }
 }
 
 tasks.register<JavaExec>("cli") {

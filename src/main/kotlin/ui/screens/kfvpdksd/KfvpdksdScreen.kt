@@ -39,6 +39,7 @@ import ui.components.binWriteStatusOf
 import ui.components.confirmResamplesListedMaps
 import ui.components.refuseUnreliableKpResample
 import ui.components.sharedAxisSiblingPairs
+import ui.theme.TqTheme
 import ui.theme.Primary
 import java.io.File
 
@@ -63,6 +64,7 @@ private fun missingAxisProblem(map: Map3d): String? =
 
 @Composable
 fun KfvpdksdScreen() {
+    val tq = TqTheme.colors
     val mapList by BinParser.mapList.collectAsState()
     val tableDefinitions = rememberTableDefinitions()
     val scope = rememberCoroutineScope()
@@ -150,7 +152,7 @@ fun KfvpdksdScreen() {
                 ChartSeries(
                     name = "Boost (PSI)",
                     points = points,
-                    color = Primary,
+                    color = tq.violet,
                     showLine = true,
                     showPoints = true
                 )

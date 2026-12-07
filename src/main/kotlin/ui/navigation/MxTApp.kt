@@ -23,6 +23,8 @@ import data.parser.kp.KpHintParser
 import data.preferences.bin.BinFilePreferences
 import data.preferences.xdf.XdfFilePreferences
 import ui.components.StabilityBadge
+import ui.components.tq.ScreenGround
+import ui.theme.TqTheme
 import ui.screens.configuration.ConfigurationScreen
 import ui.screens.optimizer.OptimizerScreen
 
@@ -42,10 +44,11 @@ fun MxTApp(navState: NavigationState = remember { NavigationState() }) {
     // Calibration requires a BIN + at least one definition source (XDF, A2L or WinOLS KP)
     val isConfigured = binLoaded && (xdfLoaded || a2lLoaded || kpLoaded)
 
-    Surface(modifier = Modifier.fillMaxSize()) {
+    ScreenGround(modifier = Modifier.fillMaxSize()) {
         Row(modifier = Modifier.fillMaxSize()) {
             NavigationRail(
                 modifier = Modifier.fillMaxHeight(),
+                containerColor = TqTheme.colors.nav.copy(alpha = 0.92f),
                 header = {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -112,16 +115,25 @@ fun MxTApp(navState: NavigationState = remember { NavigationState() }) {
                             ) {
                                 Text(destination.label)
                                 if (destination == RailDestination.TOOLS) {
-                                    StabilityBadge(StabilityLevel.ALPHA)
+                                    StabilityBadge(StabilityLevel.ALPHA, compact = true)
                                 }
                             }
                         },
-                        enabled = enabled
+                        enabled = enabled,
+                        colors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = TqTheme.colors.text,
+                            selectedTextColor = TqTheme.colors.text,
+                            indicatorColor = TqTheme.colors.violetFill,
+                            unselectedIconColor = TqTheme.colors.text2,
+                            unselectedTextColor = TqTheme.colors.text2,
+                            disabledIconColor = TqTheme.colors.text3.copy(alpha = 0.5f),
+                            disabledTextColor = TqTheme.colors.text3.copy(alpha = 0.5f)
+                        )
                     )
                 }
             }
 
-            VerticalDivider()
+            VerticalDivider(color = TqTheme.colors.line)
 
             Box(modifier = Modifier.fillMaxSize().weight(1f)) {
                 when (navState.railDestination) {

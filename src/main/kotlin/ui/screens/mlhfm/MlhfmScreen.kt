@@ -14,10 +14,12 @@ import domain.model.mlhfm.MlhfmCurve
 import ui.components.ChartSeries
 import ui.components.LineChart
 import ui.components.MapTable
+import ui.theme.TqTheme
 import ui.theme.Primary
 
 @Composable
 fun MlhfmScreen() {
+    val tq = TqTheme.colors
     val mapList by BinParser.mapList.collectAsState()
 
     // Re-evaluate selected map whenever mapList changes or preferences emit a change
@@ -56,7 +58,7 @@ fun MlhfmScreen() {
             ChartSeries(
                 name = "MLHFM",
                 points = points,
-                color = Primary
+                color = tq.violet
             )
         )
     }

@@ -37,6 +37,9 @@ import ui.screens.fueling.Med9MlhfmUnavailable
 import ui.screens.fueling.rememberMlhfmMap
 import ui.screens.fueling.rememberFuelingCalculation
 import ui.components.*
+import ui.theme.TqTheme
+import ui.theme.chartRed
+import ui.theme.chartBlue
 import ui.theme.ChartBlue
 import ui.theme.ChartGreen
 import ui.theme.ChartMagenta
@@ -323,6 +326,7 @@ private fun FuelingChart(
     me7LogMap: Map<Me7LogFileContract.Header, List<Double>>?,
     afrLogMap: Map<String, List<Double>>?
 ) {
+    val tq = TqTheme.colors
     val prefs = OpenLoopFuelingLogFilterPreferences
 
     val series = remember(me7LogMap, afrLogMap) {
@@ -338,7 +342,7 @@ private fun FuelingChart(
                 val rpm = log[Me7LogFileContract.Header.RPM_COLUMN_HEADER] ?: continue
                 val points = rpm.indices.map { i -> rpm[i] to requestedAfr[i] * 14.7 }
                 allSeries.add(
-                    ChartSeries("Desired AFR ${logCount++}", points, Primary, showLine = true, showPoints = false)
+                    ChartSeries("Desired AFR ${logCount++}", points, tq.violet, showLine = true, showPoints = false)
                 )
             }
         }
@@ -353,7 +357,7 @@ private fun FuelingChart(
                 val rpm = log[AfrLogFileContract.RPM_HEADER] ?: continue
                 val points = rpm.indices.map { i -> rpm[i] to afr[i] }
                 allSeries.add(
-                    ChartSeries("Actual AFR ${logCount++}", points, ChartRed, showLine = true, showPoints = false)
+                    ChartSeries("Actual AFR ${logCount++}", points, tq.chartRed, showLine = true, showPoints = false)
                 )
             }
         }
@@ -371,6 +375,7 @@ private fun FuelingChart(
 
 @Composable
 private fun AirflowChart(airflowEstimation: AirflowEstimation?) {
+    val tq = TqTheme.colors
     val series = remember(airflowEstimation) {
         if (airflowEstimation == null) return@remember emptyList()
         val allSeries = mutableListOf<ChartSeries>()
@@ -381,7 +386,7 @@ private fun AirflowChart(airflowEstimation: AirflowEstimation?) {
             val rpm = airflowEstimation.measuredRpmLogs[i]
             val points = rpm.indices.map { j -> rpm[j] to airflow[j] }
             allSeries.add(
-                ChartSeries("Measured Airflow ${logCount++}", points, Primary, showLine = true, showPoints = false)
+                ChartSeries("Measured Airflow ${logCount++}", points, tq.violet, showLine = true, showPoints = false)
             )
         }
 
@@ -391,7 +396,7 @@ private fun AirflowChart(airflowEstimation: AirflowEstimation?) {
             val rpm = airflowEstimation.measuredRpmLogs[i]
             val points = rpm.indices.map { j -> rpm[j] to airflow[j] }
             allSeries.add(
-                ChartSeries("Estimated Airflow ${logCount++}", points, ChartRed, showLine = true, showPoints = false)
+                ChartSeries("Estimated Airflow ${logCount++}", points, tq.chartRed, showLine = true, showPoints = false)
             )
         }
 
@@ -658,6 +663,7 @@ private fun OpenLoopAfrCorrectionChart(correction: OpenLoopMlhfmCorrection) {
 
 @Composable
 private fun OpenLoopMlhfmTab(correction: OpenLoopMlhfmCorrection?) {
+    val tq = TqTheme.colors
     // Above the early return: re-reading a written BIN drops the correction for a moment, and the
     // result of that write has to survive it.
     var writeStatus by rememberBinWriteStatus()
@@ -689,10 +695,10 @@ private fun OpenLoopMlhfmTab(correction: OpenLoopMlhfmCorrection?) {
 
     val allSeries = remember(correction) {
         buildList {
-            add(ChartSeries("Original MLHFM", inputPoints, Primary, showLine = true, showPoints = false))
-            add(ChartSeries("Corrected MLHFM", correctedPoints, ChartRed, showLine = true, showPoints = false))
+            add(ChartSeries("Original MLHFM", inputPoints, tq.violet, showLine = true, showPoints = false))
+            add(ChartSeries("Corrected MLHFM", correctedPoints, tq.chartRed, showLine = true, showPoints = false))
             if (fitPoints.isNotEmpty()) {
-                add(ChartSeries("Fitted MLHFM", fitPoints, ChartBlue, showLine = true, showPoints = false))
+                add(ChartSeries("Fitted MLHFM", fitPoints, tq.chartBlue, showLine = true, showPoints = false))
             }
         }
     }
