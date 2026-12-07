@@ -199,19 +199,22 @@ class RevisionLogStore(private val project: ProjectStore) {
         }
     }
 
-    /** `name.csv`, else `name (2).csv`, `name (3).csv`: an existing file is never replaced. */
+    /**
+     * `name.csv`, else `name (2).csv`, `name (3).csv`: an existing file is never replaced, and a name the store
+     * keeps for itself or hides from listings (`logs.json`, `*.tmp`, a leading dot) is never given to a log.
+     */
     private fun freeName(dir: File, name: String): File {
-        val safe = name.replace('/', '_').replace('\\', '_').ifBlank { "log.csv" }
+        val safe = name.replace('/', '_').replace('\\', '_').trimStart('.').ifBlank { "log.csv" }
+            .let { if (it.endsWith(".tmp", ignoreCase = true)) it.dropLast(4) + "-tmp" else it }
         var candidate = File(dir, safe)
-        if (!candidate.exists()) return candidate
+        var n = 2
         val stem = safe.substringBeforeLast('.', safe)
         val ext = safe.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
-        var n = 2
-        while (true) {
+        while (candidate.exists() || candidate.name.equals(INDEX, ignoreCase = true)) {
             candidate = File(dir, "$stem ($n)$ext")
-            if (!candidate.exists()) return candidate
             n++
         }
+        return candidate
     }
 
     companion object {

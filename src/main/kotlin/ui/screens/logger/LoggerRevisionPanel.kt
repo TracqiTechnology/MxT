@@ -39,7 +39,7 @@ import ui.theme.TqTheme
 sealed interface RecordingSave {
     data object None : RecordingSave
     data class Saved(val revision: Int, val fileName: String) : RecordingSave
-    data class Failed(val revision: Int, val reason: String) : RecordingSave
+    data class Failed(val revision: Int?, val reason: String) : RecordingSave
 }
 
 /** The channels the Logger's tiles and boost chart read, by the names ME7Logger gives them. */
@@ -49,6 +49,8 @@ internal object LoggerChannels {
     val COOLANT = listOf("tmot")
     const val BOOST_ACTUAL = "pvdks_w"
     const val BOOST_REQUESTED = "plsol_w"
+    val WASTEGATE = listOf("ldtvm")
+    val TIMING = listOf("zwout")
     const val KNOCK_PREFIX = "dwkrz_"
 
     fun find(variables: List<LogVariable>, names: List<String>): LogVariable? =
@@ -63,6 +65,13 @@ internal object LoggerChannels {
         val channels = knock(variables).ifEmpty { return null }
         val k = channels.count { (sample?.values?.getOrNull(it.index) ?: 0.0) > 0.0 }
         return k to channels.size
+    }
+
+    /** The largest knock retard of the channels in this row, with the unit the log gives them; null when no `dwkrz_*` is logged. */
+    fun largestRetard(variables: List<LogVariable>, sample: LogSample?): Pair<Double, String>? {
+        val channels = knock(variables).ifEmpty { return null }
+        val values = channels.mapNotNull { sample?.values?.getOrNull(it.index) }.ifEmpty { return null }
+        return values.max() to channels.first().unit.ifBlank { "°KW" }
     }
 
     fun format(value: Double): String =
@@ -83,11 +92,14 @@ fun LoggerRevisionPanel(
     recent: List<LogSample>,
     save: RecordingSave,
     ecu: EcuFile?,
+    /** The revision the running recording is frozen to; null while nothing records. */
+    recordingTarget: Int?,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val c = projectColors()
-    val revision = ProjectAccess.defaultRevision(car)
+    // A recording goes to the revision that was on the car when it started; before that, to the one on the car now.
+    val revision = recordingTarget?.let { n -> car.revisions.firstOrNull { it.number == n } } ?: ProjectAccess.onTheCar(car)
     val changes by ProjectAccess.logs().changes.collectAsState()
     val count = remember(car, revision, changes) { revision?.let { ProjectAccess.logs().count(car.id, it.number) } ?: 0 }
 
@@ -99,7 +111,7 @@ fun LoggerRevisionPanel(
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    if (revision == null) "This car has no revision to save logs to"
+                    if (revision == null) "No revision is marked as on the car: mark one in Revisions to record logs"
                     else "Logs go to R${revision.number} · ${revision.name}" +
                         " · $count ${if (count == 1) "log" else "logs"}",
                     style = ProjectType.title(), color = c.text, modifier = Modifier.testTag("logger-logs-go-to"),
@@ -116,7 +128,8 @@ fun LoggerRevisionPanel(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val (kind, text) = when {
                     status == LoggerStatus.LOGGING -> StatusKind.Recording to "Recording"
-                    save is RecordingSave.Failed -> StatusKind.Bad to "Couldn't save to R${save.revision}: ${save.reason}"
+                    save is RecordingSave.Failed -> StatusKind.Bad to
+                        (save.revision?.let { "Couldn't save to R$it: ${save.reason}" } ?: "Couldn't save the recording: ${save.reason}")
                     save is RecordingSave.Saved -> StatusKind.Ok to "Saved to R${save.revision} as ${save.fileName}"
                     status == LoggerStatus.CONNECTED -> StatusKind.Ok to "Connected"
                     status == LoggerStatus.ERROR -> StatusKind.Bad to "Error"
@@ -135,6 +148,8 @@ fun LoggerRevisionPanel(
                     Tile("rpm", "Engine speed", LoggerChannels.find(variables, LoggerChannels.RPM), latest, "rpm")
                     Tile("load", "Load", LoggerChannels.find(variables, LoggerChannels.LOAD), latest, "%")
                     Tile("boost", "Boost pressure", LoggerChannels.find(variables, listOf(LoggerChannels.BOOST_ACTUAL)), latest, "mbar")
+                    Tile("wastegate", "Wastegate duty", LoggerChannels.find(variables, LoggerChannels.WASTEGATE), latest, "%")
+                    Tile("timing", "Ignition timing", LoggerChannels.find(variables, LoggerChannels.TIMING), latest, "°KW")
                     Tile("coolant", "Coolant", LoggerChannels.find(variables, LoggerChannels.COOLANT), latest, "°C")
                     KnockTile(variables, latest)
                 }
@@ -180,10 +195,18 @@ private fun KnockTile(variables: List<LogVariable>, latest: LogSample?) {
         when {
             knock == null -> Text("not in this log", style = ProjectType.body(), color = c.text3, modifier = Modifier.testTag("logger-tile-knock-value"))
             latest == null -> Text("no sample yet", style = ProjectType.body(), color = c.text3, modifier = Modifier.testTag("logger-tile-knock-value"))
-            else -> Text(
-                "${knock.first} of ${knock.second} cylinders",
-                style = ProjectType.title(), color = c.text, modifier = Modifier.testTag("logger-tile-knock-value"),
-            )
+            else -> {
+                Text(
+                    "${knock.first} of ${knock.second} cylinders",
+                    style = ProjectType.title(), color = c.text, modifier = Modifier.testTag("logger-tile-knock-value"),
+                )
+                LoggerChannels.largestRetard(variables, latest)?.let { (value, unit) ->
+                    Text(
+                        "largest retard ${LoggerChannels.format(value)} $unit",
+                        style = ProjectType.small(), color = c.text2, modifier = Modifier.testTag("logger-tile-knock-largest"),
+                    )
+                }
+            }
         }
     }
 }
@@ -194,10 +217,20 @@ private fun BoostChart(variables: List<LogVariable>, recent: List<LogSample>) {
     val actual = variables.firstOrNull { it.name.equals(LoggerChannels.BOOST_ACTUAL, ignoreCase = true) } ?: return
     val requested = variables.firstOrNull { it.name.equals(LoggerChannels.BOOST_REQUESTED, ignoreCase = true) } ?: return
     val colors = TqTheme.colors
-    val series = remember(recent.size, actual, requested) {
+    // The buffer holds a fixed number of samples once full, so its size cannot be the cache key: the newest sample is.
+    val newest = recent.lastOrNull()?.timestamp
+    val series = remember(recent.size, newest, actual, requested) {
         listOf(
             ChartSeries("Boost (actual)", recent.mapNotNull { s -> s.values.getOrNull(actual.index)?.let { s.timestamp to it } }, colors.violet),
             ChartSeries("Boost (requested)", recent.mapNotNull { s -> s.values.getOrNull(requested.index)?.let { s.timestamp to it } }, colors.lime),
+        )
+    }
+    val latestActual = series[0].points.lastOrNull()?.second
+    val latestRequested = series[1].points.lastOrNull()?.second
+    if (latestActual != null && latestRequested != null) {
+        Text(
+            "Latest: ${LoggerChannels.format(latestActual)} mbar actual, ${LoggerChannels.format(latestRequested)} mbar requested",
+            style = ProjectType.small(), color = projectColors().text2, modifier = Modifier.testTag("logger-boost-latest"),
         )
     }
     LineChart(

@@ -252,8 +252,10 @@ fun NewCarScreen(navState: NavigationState) {
                                 partNumber = det?.matchedPartNumber?.takeIf { chosenFamily in (det.families) },
                                 workingBin = picked,
                             )
-                            CurrentProject.openCar(car.id)
-                            navState.navigateToCar(CarSection.Revisions)
+                            ui.screens.logger.RecordingGuard.request(ui.screens.logger.RecordingGuard.Reason.SWITCH) {
+                                CurrentProject.openCar(car.id)
+                                navState.navigateToCar(CarSection.Revisions)
+                            }
                         } catch (e: Exception) {
                             error = "Could not create the car: ${e.message}"
                         }

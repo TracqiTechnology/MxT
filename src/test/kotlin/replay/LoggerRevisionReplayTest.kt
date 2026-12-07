@@ -3,6 +3,7 @@ package replay
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runSkikoComposeUiTest
@@ -60,11 +61,67 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
         awaitText("Replay complete. $samples samples.")
     }
 
-    private fun run(nav: NavigationState, test: SkikoComposeUiTest.() -> Unit) =
-        runSkikoComposeUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
-            showCarApp(FakeFileChooser(), nav, logger = MockLoggerProcess(replayDelayMs = 5))
-            test()
+    private fun run(
+        nav: NavigationState, replayDelayMs: Long = 5, mock: MockLoggerProcess = MockLoggerProcess(replayDelayMs = replayDelayMs),
+        test: SkikoComposeUiTest.() -> Unit,
+    ) = runSkikoComposeUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
+        ui.screens.logger.LoggerRecorder.reset()
+        ui.screens.logger.RecordingGuard.keepRecording()
+        showCarApp(FakeFileChooser(), nav, logger = mock)
+        test()
+    }
+
+    /** Connects the replay of [log] and presses Start; returns once the Logger says Recording. */
+    private fun SkikoComposeUiTest.startRecording(log: File) {
+        typeInto("ME7Logger.exe", "C:\\ME7Logger\\ME7Logger.exe")
+        typeInto(".ecu File", ecu.absolutePath)
+        typeInto(".cfg File", log.absolutePath)
+        click("Connect")
+        awaitTag("logger-state", "Connected")
+        click("Start Logging")
+        awaitTag("logger-state", "Recording")
+    }
+
+    private fun SkikoComposeUiTest.awaitSavedRows(car: LogsCar, revision: Int = 0) =
+        waitUntil(timeoutMillis = 30_000) { ProjectAccess.logs().count(car.id, revision) == 1 }
+
+
+    /** The raw data row [fromEnd] rows before the end and the log's column names, split with a plain split. */
+    private fun rawRow(log: File, fromEnd: Int = 1): Map<String, String> {
+        val lines = log.readLines(Charsets.ISO_8859_1)
+        val names = lines.first { it.startsWith("TimeStamp") }.split(",").map { it.trim() }
+        val rows = lines.dropWhile { !it.startsWith("TimeStamp") }.drop(3).filter { it.isNotBlank() }
+        return names.zip(rows[rows.size - fromEnd].split(",").map { it.trim() }).toMap()
+    }
+
+    /** [log] with the last data row's columns [changes] replaced; the other rows stay as they are. */
+    private fun withLastRow(log: File, changes: Map<String, String>): File {
+        val lines = log.readLines(Charsets.ISO_8859_1).toMutableList()
+        val namesAt = lines.indexOfFirst { it.startsWith("TimeStamp") }
+        val names = lines[namesAt].split(",").map { it.trim() }
+        val lastAt = lines.indexOfLast { it.isNotBlank() }
+        val cells = lines[lastAt].split(",").toMutableList()
+        for ((name, value) in changes) cells[names.indexOf(name)] = value.padEnd(10)
+        lines[lastAt] = cells.joinToString(",")
+        return File.createTempFile("tiles", ".csv").also { it.deleteOnExit(); it.writeText(lines.joinToString("\n") + "\n", Charsets.ISO_8859_1) }
+    }
+
+    /** [log]'s header with [rows] data rows: time steps of 0.05 s, `pvdks_w` = 1000 + i, `plsol_w` = 500 + i. */
+    private fun longLog(log: File, rows: Int): File {
+        val lines = log.readLines(Charsets.ISO_8859_1)
+        val namesAt = lines.indexOfFirst { it.startsWith("TimeStamp") }
+        val names = lines[namesAt].split(",").map { it.trim() }
+        val template = lines.last { it.isNotBlank() }.split(",")
+        val out = lines.take(namesAt + 3).toMutableList()
+        for (i in 0 until rows) {
+            val cells = template.toMutableList()
+            cells[0] = "%.3f".format(i * 0.05)
+            cells[names.indexOf("pvdks_w")] = (1000 + i).toString()
+            cells[names.indexOf("plsol_w")] = (500 + i).toString()
+            out += cells.joinToString(",")
         }
+        return File.createTempFile("long", ".csv").also { it.deleteOnExit(); it.writeText(out.joinToString("\n") + "\n", Charsets.ISO_8859_1) }
+    }
 
     @Test
     fun `the Logger saves a recording into R0, shows the log's channels and keeps it after the app starts again`() {
@@ -89,6 +146,11 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
             assertEquals("831.6 mbar", textUnderTag("logger-tile-boost-value"))
             assertEquals("75.8 °C", textUnderTag("logger-tile-coolant-value"))
             assertEquals("0 of 6 cylinders", textUnderTag("logger-tile-knock-value"))
+            // Timing and wastegate, from the raw last row: zwout 2.25 °KW, ldtvm 0 (the log gives it no unit).
+            val raw = rawRow(withBothBoostChannels)
+            assertEquals("2.25", raw["zwout"]); assertEquals("0", raw["ldtvm"])
+            assertEquals("2.3 °KW", textUnderTag("logger-tile-timing-value"))
+            assertEquals("0 %", textUnderTag("logger-tile-wastegate-value"))
             assertTrue(tagExists("logger-boost-chart"), "both boost channels are in the log")
 
             // The recording is a log of R0, made by the Logger, with the 40 samples of the replay.
@@ -159,6 +221,9 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
             assertEquals("2022 hPa", textUnderTag("logger-tile-boost-value"))
             assertEquals("88.5 Grad C", textUnderTag("logger-tile-coolant-value"))
             assertEquals("not in this log", textUnderTag("logger-tile-knock-value"))
+            assertTrue(!tagExists("logger-tile-knock-largest"), "no retard number without dwkrz channels")
+            assertEquals("not in this log", textUnderTag("logger-tile-timing-value"))
+            assertEquals("70.7 %TV", textUnderTag("logger-tile-wastegate-value"))   // ldtvm 70.69 %TV in the last row
             assertTrue(tagExists("logger-boost-chart"), "pvdks_w and plsol_w are both in the log")
             assertEquals(150, ProjectAccess.logs().list(car.id, 0).single().facts.rows)
         }
@@ -185,6 +250,146 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
             awaitTag("logger-state", "Saved to R0 as mxt_log_")
             assertNotNull(ProjectAccess.logs().list(car.id, 0).singleOrNull(), "Retry stored the recording once")
             assertTrue(!tagExists("logger-retry-save"), "Retry is gone once saved")
+        }
+    }
+
+    @Test
+    fun `a recording that ends while another screen is open is saved, and the Logger says so when it is opened again`() {
+        val car = LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
+        val nav = NavigationState()
+        run(nav, replayDelayMs = 40) {
+            onUi { nav.openCarSection(CarSection.Logger) }
+            startRecording(withBothBoostChannels)
+            onUi { nav.navigateToCalibration(CalibrationTab.LDRPID) }
+            awaitSavedRows(car)
+            assertEquals(40, ProjectAccess.logs().list(car.id, 0).single().facts.rows)
+            onUi { nav.openCarSection(CarSection.Logger) }
+            awaitTag("logger-state", "Saved to R0 as mxt_log_")
+        }
+    }
+
+    @Test
+    fun `a recording goes to the revision that was on the car when it started, even when another is marked meanwhile`() {
+        val car = LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
+        val store = data.project.CurrentProject.store.value
+        store.importRevision(car.id, me7Bin, "Second tune", java.time.LocalDate.of(2026, 1, 2), onTheCar = false)
+        val nav = NavigationState()
+        run(nav, replayDelayMs = 60) {
+            onUi { nav.openCarSection(CarSection.Logger) }
+            startRecording(withBothBoostChannels)
+            store.setOnTheCar(car.id, 1)
+            waitForIdle()
+            assertTrue(textUnderTag("logger-state") == "Recording", "still recording after the change")
+            assertEquals("Logs go to R0", textUnderTag("logger-logs-go-to")?.take("Logs go to R0".length), "the destination stays R0 while recording")
+            // Away and back: the plate still names R0.
+            onUi { nav.navigateToCalibration(CalibrationTab.LDRPID) }
+            onUi { nav.openCarSection(CarSection.Logger) }
+            assertEquals("Logs go to R0", textUnderTag("logger-logs-go-to")?.take("Logs go to R0".length))
+            awaitSavedRows(car, 0)
+            awaitTag("logger-state", "Saved to R0 as mxt_log_")
+            assertEquals(0, ProjectAccess.logs().count(car.id, 1), "nothing went into the revision marked later")
+            // The next recording goes to R1, now on the car.
+            assertEquals("Logs go to R1", textUnderTag("logger-logs-go-to")?.take("Logs go to R1".length))
+        }
+    }
+
+    @Test
+    fun `without a revision on the car the Logger says so and does not start`() {
+        val car = LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
+        data.project.CurrentProject.store.value.setOnTheCar(car.id, null)
+        val nav = NavigationState()
+        run(nav) {
+            onUi { nav.openCarSection(CarSection.Logger) }
+            assertEquals(
+                "No revision is marked as on the car: mark one in Revisions to record logs",
+                textUnderTag("logger-logs-go-to"),
+            )
+            typeInto("ME7Logger.exe", "C:\\ME7Logger\\ME7Logger.exe")
+            typeInto(".ecu File", ecu.absolutePath)
+            typeInto(".cfg File", withBothBoostChannels.absolutePath)
+            click("Connect")
+            awaitTag("logger-state", "Connected")
+            onNodeWithTag("logger-start").assertIsNotEnabled()
+            assertEquals(0, ProjectAccess.logs().list(car.id, 0).size)
+        }
+    }
+
+    @Test
+    fun `the boost chart keeps following the log after its buffer is full`() {
+        val car = LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
+        val log = longLog(withBothBoostChannels, 700)   // pvdks_w 1000..1699, plsol_w 500..1199; the screen keeps 500 samples
+        val nav = NavigationState()
+        run(nav, replayDelayMs = 3) {
+            onUi { nav.openCarSection(CarSection.Logger) }
+            record(log, 700)
+            awaitTag("logger-state", "Saved to R0 as mxt_log_")
+            assertEquals("Latest: 1699 mbar actual, 1199 mbar requested", textUnderTag("logger-boost-latest"))
+            assertEquals(700, ProjectAccess.logs().list(car.id, 0).single().facts.rows)
+        }
+    }
+
+    @Test
+    fun `the knock tile gives the largest retard and how many cylinders retard, from the logged channels`() {
+        LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
+        // The public log's last row with dwkrz_3 = 4.5 and dwkrz_6 = 1.5 °KW (the other four stay 0).
+        val log = withLastRow(withBothBoostChannels, mapOf("dwkrz_3" to "4.5", "dwkrz_6" to "1.5"))
+        val nav = NavigationState()
+        run(nav) {
+            onUi { nav.openCarSection(CarSection.Logger) }
+            record(log, 40)
+            awaitTag("logger-state", "Saved to R0 as mxt_log_")
+            assertEquals("2 of 6 cylinders", textUnderTag("logger-tile-knock-value"))
+            assertEquals("largest retard 4.5 °KW", textUnderTag("logger-tile-knock-largest"))
+        }
+    }
+
+    @Test
+    fun `quitting during a recording asks first, stops and saves it, and closes the logger`() {
+        val car = LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
+        val mock = MockLoggerProcess(replayDelayMs = 60)
+        val nav = NavigationState()
+        var quit = false
+        run(nav, mock = mock) {
+            onUi { nav.openCarSection(CarSection.Logger) }
+            startRecording(withBothBoostChannels)
+            onUi { ui.screens.logger.RecordingGuard.request(ui.screens.logger.RecordingGuard.Reason.QUIT) { quit = true } }
+            assertTrue(tagExists("recording-guard"), "the dialog asks")
+            assertTrue(!quit, "nothing quits before the answer")
+            assertEquals("Stop it and save it to R0 before quitting?", textUnderTag("recording-guard-text"))
+            // Keeping the recording closes the dialog and leaves it running.
+            onNodeWithTag("recording-guard-keep").performClick()
+            waitForIdle()
+            assertTrue(!tagExists("recording-guard") && !quit)
+            assertEquals("Recording", textUnderTag("logger-state"))
+
+            onUi { ui.screens.logger.RecordingGuard.request(ui.screens.logger.RecordingGuard.Reason.QUIT) { quit = true } }
+            onNodeWithTag("recording-guard-stop").performClick()
+            waitUntil(timeoutMillis = 30_000) { quit }
+            val saved = ProjectAccess.logs().list(car.id, 0).single()
+            assertEquals(LogOrigin.RECORDED, saved.origin)
+            assertTrue((saved.facts.rows ?: 0) in 1..39, "the samples recorded until Stop are in the log: ${saved.facts.rows}")
+            assertEquals(data.logger.LoggerStatus.DISCONNECTED, mock.status.value, "the logger connection is closed")
+        }
+    }
+
+    @Test
+    fun `opening another car during a recording asks first and saves into the first car`() {
+        val car = LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
+        val store = data.project.CurrentProject.store.value
+        val other = store.createCar(car.car.customerId, "Other car", EcuPlatform.ME7, me7Bin, data.project.CarDefinitions(xdf = me7Xdf.absolutePath), null, null)
+        val nav = NavigationState()
+        run(nav, replayDelayMs = 60) {
+            onUi { nav.openCarSection(CarSection.Logger) }
+            startRecording(withBothBoostChannels)
+            onNodeWithTag("rail-car-${other.id}").performClick()
+            waitForIdle()
+            assertTrue(tagExists("recording-guard"), "the dialog asks")
+            assertEquals(car.id, data.project.CurrentProject.car.value?.id, "the first car is still open")
+            assertEquals("Stop it and save it to R0 before opening another car?", textUnderTag("recording-guard-text"))
+            onNodeWithTag("recording-guard-stop").performClick()
+            waitUntil(timeoutMillis = 30_000) { data.project.CurrentProject.car.value?.id == other.id }
+            assertEquals(1, ProjectAccess.logs().count(car.id, 0), "the recording is a log of the first car's R0")
+            assertEquals(0, ProjectAccess.logs().count(other.id, 0))
         }
     }
 }

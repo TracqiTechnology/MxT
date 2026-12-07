@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
@@ -70,6 +71,9 @@ internal object LoggerHolder {
 
     @Synchronized
     fun get(key: String, create: () -> LoggerManager): LoggerManager = managers.getOrPut(key, create)
+
+    @Synchronized
+    fun all(): List<LoggerManager> = managers.values.toList()
 
     @Synchronized
     fun clear() = managers.clear()
@@ -236,35 +240,13 @@ fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: Logg
         }
     }
 
-    // A recording saves itself into the revision the car's logs go to when the logger stops logging.
-    var saveState by remember { mutableStateOf<RecordingSave>(RecordingSave.None) }
-    var lastRecording by remember { mutableStateOf<LogSession?>(null) }
-    var previousStatus by remember { mutableStateOf(loggerStatus) }
-    val saveRecording: (LogSession) -> Unit = saveRecording@{ recording ->
-        val openCar = car ?: return@saveRecording
-        val revision = ProjectAccess.defaultRevision(openCar)?.number ?: return@saveRecording
-        lastRecording = recording
-        scope.launch {
-            val name = "mxt_log_" + java.time.Instant.ofEpochMilli(recording.startTime)
-                .atZone(java.time.ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")) + ".csv"
-            val result = withContext(Dispatchers.IO) { ProjectAccess.logs().saveRecording(openCar, revision, recording, name) }
-            saveState = when (result) {
-                is ImportResult.Imported -> RecordingSave.Saved(revision, result.log.name)
-                is ImportResult.AlreadyIn -> RecordingSave.Saved(result.revision, result.log.name)
-                is ImportResult.Refused -> RecordingSave.Failed(revision, result.reason)
-                is ImportResult.Failed -> RecordingSave.Failed(revision, result.reason)
-            }
-        }
-    }
-    LaunchedEffect(loggerStatus) {
-        val was = previousStatus
-        previousStatus = loggerStatus
-        if (loggerStatus == LoggerStatus.LOGGING) saveState = RecordingSave.None
-        if (was == LoggerStatus.LOGGING && loggerStatus != LoggerStatus.LOGGING && !devMode) {
-            val recording = logger.session.value
-            if (recording != null && recording.sampleCount > 0) saveRecording(recording)
-        }
-    }
+    // Recordings are saved by the app-level LoggerRecorder, which keeps watching this logger when the screen is gone.
+    val watch = remember(modeLogger, car?.id) { car?.let { LoggerRecorder.watch(modeLogger, it) } }
+    car?.let { watch?.car = it }
+    val saveState by (watch?.save ?: remember { kotlinx.coroutines.flow.MutableStateFlow<RecordingSave>(RecordingSave.None) }).collectAsState()
+    val recordingPhase by (watch?.phase ?: remember { kotlinx.coroutines.flow.MutableStateFlow(LoggerRecorder.Phase.IDLE) }).collectAsState()
+    val frozenTarget by (watch?.target ?: remember { kotlinx.coroutines.flow.MutableStateFlow<LoggerRecorder.Target?>(null) }).collectAsState()
+    val canStartLogging = car?.let { ProjectAccess.onTheCar(it) != null } ?: true
 
     // Request focus on first composition for keyboard events
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
@@ -326,7 +308,8 @@ fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: Logg
             LoggerRevisionPanel(
                 car = openCar, status = loggerStatus, variables = variables, latest = latestSample,
                 recent = recentSamples, save = saveState, ecu = parsedEcuFile,
-                onRetry = { lastRecording?.let(saveRecording) },
+                recordingTarget = if (recordingPhase == LoggerRecorder.Phase.IDLE) null else frozenTarget?.revision,
+                onRetry = { watch?.retry() },
             )
         }
 
@@ -498,7 +481,10 @@ fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: Logg
                             )
                         }
                     },
+                    canStartLogging = canStartLogging,
                     onStartLogging = {
+                        val openCar = car
+                        if (openCar != null) watch?.begin(openCar)
                         scope.launch { logger.startLogging() }
                     },
                     onStopLogging = {
@@ -620,6 +606,7 @@ private fun ConnectionTab(
     onCanTxIdChange: (String) -> Unit,
     onCanRxIdChange: (String) -> Unit,
     onConnect: () -> Unit,
+    canStartLogging: Boolean,
     onStartLogging: () -> Unit,
     onStopLogging: () -> Unit,
     onDisconnect: () -> Unit,
@@ -1006,7 +993,7 @@ private fun ConnectionTab(
                     }
                 }
                 LoggerStatus.CONNECTED -> {
-                    Button(onClick = onStartLogging) {
+                    Button(onClick = onStartLogging, enabled = canStartLogging, modifier = Modifier.testTag("logger-start")) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Start Logging")

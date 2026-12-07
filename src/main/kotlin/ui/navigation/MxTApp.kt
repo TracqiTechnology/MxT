@@ -44,6 +44,7 @@ fun MxTApp(navState: NavigationState = remember { NavigationState() }) {
     val screen = navState.screen
 
     CompositionLocalProvider(LocalNavigationState provides navState) {
+    ui.screens.logger.RecordingGuardDialog()
     ScreenGround(modifier = Modifier.fillMaxSize()) {
         Row(modifier = Modifier.fillMaxSize()) {
             if (screen.hasRail) {

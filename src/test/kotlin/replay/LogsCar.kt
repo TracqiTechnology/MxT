@@ -47,6 +47,7 @@ class LogsCar(val root: File, var car: Car) {
             CurrentProject.useStore(store)
             val customer = store.addCustomer("You")
             val car = store.createCar(customer.id, name, family, bin, CarDefinitions(xdf = xdf.absolutePath), null, null)
+            store.setOnTheCar(car.id, 0)
             CurrentProject.openCustomer(customer.id)
             CurrentProject.openCar(car.id)
             return LogsCar(root, CurrentProject.car.value ?: car)

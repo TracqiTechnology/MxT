@@ -69,6 +69,27 @@ class RevisionLogStoreTest {
     }
 
     @Test
+    fun `a log named like the store's own files is kept under another name and stays a readable log`() {
+        for (reserved in listOf(RevisionLogStore.INDEX, "LOGS.JSON", "keep.csv.tmp", ".hidden.csv")) {
+            val project = ProjectStore(File(root, "p-" + reserved.filter { it.isLetterOrDigit() }))
+            val car = newCar(project)
+            val store = RevisionLogStore(project)
+            val named = File(root, "named-" + reserved.filter { it.isLetterOrDigit() } + "/" + reserved)
+                .apply { parentFile.mkdirs(); writeBytes(source.readBytes()) }
+
+            val result = store.importOne(car, 0, named)
+
+            val imported = assertIs<ImportResult.Imported>(result, reserved)
+            assertEquals(sha(source), sha(imported.log.file), "$reserved: the log's bytes are on disk")
+            assertTrue(imported.log.name != reserved && !imported.log.name.equals(RevisionLogStore.INDEX, ignoreCase = true), imported.log.name)
+            // The log is still listed after the index has been written, and again by a fresh store.
+            assertEquals(listOf(imported.log.name), store.list(car.id, 0).map { it.name }, reserved)
+            assertEquals(listOf(imported.log.name), RevisionLogStore(project).list(car.id, 0).map { it.name }, reserved)
+            assertEquals(sha(source), sha(store.list(car.id, 0).single().file), reserved)
+        }
+    }
+
+    @Test
     fun `a same name with different bytes is kept as a second file, never overwritten`() {
         val project = ProjectStore(File(root, "p"))
         val car = newCar(project)
