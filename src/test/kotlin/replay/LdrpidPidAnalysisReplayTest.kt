@@ -2,6 +2,8 @@ package replay
 
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
@@ -119,6 +121,14 @@ class LdrpidPidAnalysisReplayTest {
                     }
                 }
                 assertTrue(wrong.isEmpty(), "${pair.expected.label}:\n" + wrong.joinToString("\n"))
+
+                // The four result views are pills, and the one showing is PID Analysis
+                for (i in 0..3) onNodeWithTag("ldrpid-view-$i").assertExists()
+                onNodeWithTag("ldrpid-view-3").assertIsSelected()
+                assertEquals(
+                    "Measured from these logs' WOT rows (throttle 80 % or more), by RPM. They say nothing about PID stability.",
+                    textUnder("ldrpid-pid-note")
+                )
 
                 // The header counts the logs and the WOT rows of the table
                 val wot = rows.sumOf { it.samples }
