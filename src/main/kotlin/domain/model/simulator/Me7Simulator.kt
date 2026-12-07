@@ -101,8 +101,12 @@ object Me7Simulator {
                 // Scalar — just return the value
                 map.zAxis.firstOrNull()?.firstOrNull() ?: kfurl
             } else {
-                // 2D map (e.g. KFURL with cam angle) — use RPM on y-axis, default x
-                map.lookup(map.xAxis.firstOrNull() ?: 0.0, rpm)
+                // 2D map with cam angle: engine speed is on one axis, cam angle (degrees, below about 60)
+                // on the other. The 551M XDF has speed on x and cam on y; read the first cam row, as
+                // kfprgAt does. The axis that reaches higher is the speed axis.
+                val xIsRpm = (map.xAxis.maxOrNull() ?: 0.0) >= (map.yAxis.maxOrNull() ?: 0.0)
+                if (xIsRpm) map.lookup(rpm, map.yAxis.firstOrNull() ?: 0.0)
+                else map.lookup(map.xAxis.firstOrNull() ?: 0.0, rpm)
             }
         }
 
