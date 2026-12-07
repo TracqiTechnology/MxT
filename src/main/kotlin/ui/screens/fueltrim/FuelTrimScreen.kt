@@ -246,12 +246,11 @@ fun FuelTrimScreen() {
         selectedCell = null
     }
 
-    // The draft after the pass: base × (1 + correction), kept cells at the base, everything else as the draft holds it.
+    // The draft after the pass: base × (1 + correction); kept cells and cells with no correction at the base.
     val proposedZ: Array<Array<Double>>? = remember(gridParent, inputRkw, trimResult, keptCells) {
         if (gridParent == null || inputRkw == null) null
         else FuelTrimProposal.proposed(
             base = gridParent.zAxis,
-            current = inputRkw.zAxis.takeIf { rows -> rows.size == gridParent.zAxis.size } ?: gridParent.zAxis,
             corrections = trimResult?.corrections ?: emptyArray(),
             kept = keptCells
         )
@@ -1099,14 +1098,10 @@ fun FuelTrimScreen() {
                                                 val failures = mutableListOf<String>()
                                                 // Correct what the revision the logs were taken on holds, not what the
                                                 // draft holds now: a second apply of the same logs lands on the same
-                                                // cells. The draft is read from disk (mapList is re-read in the
-                                                // background after every write) for the cells no correction touches.
+                                                // cells; a cell no correction touches goes back to that revision's value.
                                                 val definitions = selected.map { it.tableDefinition }
                                                 val onBase = runCatching {
                                                     BinParser.parseToList(ByteArrayInputStream(sourceBin.readBytes()), definitions)
-                                                }
-                                                val onDisk = runCatching {
-                                                    BinParser.parseToList(ByteArrayInputStream(draftBin.readBytes()), definitions)
                                                 }
                                                 for ((index, table) in selected.withIndex()) {
                                                     try {
@@ -1114,20 +1109,18 @@ fun FuelTrimScreen() {
                                                         val baseMap = onBase.getOrThrow()[index].second
                                                             .takeIf { it.zAxis.isNotEmpty() }
                                                             ?: error("$sourceLabel's BIN does not hold this table")
-                                                        val current = onDisk.getOrThrow()[index].second
-                                                            .takeIf { it.zAxis.isNotEmpty() } ?: baseMap
                                                         val corrected = FuelTrimBulkApply.applyCorrections(
                                                             baseMap,
                                                             diag.corrections, diag.rpmBins, diag.loadBins
                                                         )
-                                                        // A cell no correction touches keeps what the draft holds; a cell the
-                                                        // tuner kept goes back to the revision's value.
+                                                        // A cell the tuner kept, and a cell no correction touches, goes
+                                                        // back to the revision's value.
                                                         val z = Array(baseMap.zAxis.size) { r ->
                                                             Array(baseMap.zAxis[r].size) { c ->
                                                                 when {
                                                                     (r to c) in kept -> baseMap.zAxis[r][c]
                                                                     corrected.zAxis[r][c] != baseMap.zAxis[r][c] -> corrected.zAxis[r][c]
-                                                                    else -> current.zAxis.getOrNull(r)?.getOrNull(c) ?: baseMap.zAxis[r][c]
+                                                                    else -> baseMap.zAxis[r][c]
                                                                 }
                                                             }
                                                         }

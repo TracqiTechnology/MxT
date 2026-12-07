@@ -8,8 +8,8 @@ typealias FuelTrimCell = Pair<Int, Int>
  *
  * A corrected cell becomes `base × (1 + correction / 100)` on the map the logs were taken against (the
  * logs' revision), never on the draft's current cell: applying the same logs again gives the same value,
- * so a correction cannot be applied twice. A cell the tuner kept goes back to the base value. Every other
- * cell is not this pass's business: it keeps what the draft holds, so edits made elsewhere survive.
+ * so a correction cannot be applied twice. A cell the tuner kept, and every cell with no correction, goes
+ * back to the base value (a cell an earlier pass corrected and this one leaves alone is restored).
  */
 object FuelTrimProposal {
 
@@ -17,13 +17,11 @@ object FuelTrimProposal {
      * The table the draft holds after the pass.
      *
      * @param base the logs' revision's cells
-     * @param current the draft's cells now (same shape as [base])
      * @param corrections `[rpmIdx][loadIdx]` in percent on the same axes, 0.0 where nothing is corrected
      * @param kept cells that go back to [base]
      */
     fun proposed(
         base: Array<Array<Double>>,
-        current: Array<Array<Double>>,
         corrections: Array<DoubleArray>,
         kept: Set<FuelTrimCell> = emptySet()
     ): Array<Array<Double>> =
@@ -33,7 +31,7 @@ object FuelTrimProposal {
                 when {
                     (r to c) in kept -> base[r][c]
                     correction != 0.0 -> base[r][c] * (1.0 + correction / 100.0)
-                    else -> current.getOrNull(r)?.getOrNull(c) ?: base[r][c]
+                    else -> base[r][c]
                 }
             }
         }
