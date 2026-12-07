@@ -124,7 +124,9 @@ object RevisionLogsInteractions {
             val want = names.any { row.allText().contains(it) }
             val box = onNodeWithTag("change-logs-check-$id", useUnmergedTree = true)
             val on = box.fetchSemanticsNode().config.getOrNull(SemanticsProperties.ToggleableState) == androidx.compose.ui.state.ToggleableState.On
-            if (on != want) box.performClick()
+            // A row below the dialog's scroll area is scrolled to first: a click at its clipped position lands on
+            // the scrim and dismisses the dialog.
+            if (on != want) { box.performScrollTo(); box.performClick() }
         }
         waitForIdle()
     }

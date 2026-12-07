@@ -735,7 +735,7 @@ private fun captureLogsAndLogger() {
             androidx.compose.runtime.CompositionLocalProvider(
                 ui.navigation.LocalNavigationState provides null
             ) {
-                ui.screens.logs.ChangeLogsDialog(ui.screens.logs.resolveToolLogs(car, ui.screens.logs.LogTool.OPTIMIZER)) {}
+                ui.screens.logs.ChangeLogsDialog(ui.screens.logs.resolveToolLogs(CurrentProject.car.value!!, ui.screens.logs.LogTool.OPTIMIZER)) {}
             }
         }
     }

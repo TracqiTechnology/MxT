@@ -7,7 +7,6 @@ import data.model.EcuPlatform
 import data.project.Car
 import data.project.CarDefinitions
 import data.project.ProjectStore
-import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -151,19 +150,20 @@ class RevisionLogStoreTest {
 
     @Test
     fun `a folder that cannot be written fails with a reason and leaves no file`() {
-        assumeTrue(System.getProperty("user.name") != "root")
         val project = ProjectStore(File(root, "p"))
         val car = newCar(project)
+        // A regular file where the log folder should be: nothing can be created inside it on any OS or user.
         val dir = project.revisionLogDir(car.id, 0)
-        dir.setWritable(false)
-        try {
-            val result = RevisionLogStore(project).importOne(car, 0, source)
+        dir.deleteRecursively()
+        assertTrue(dir.createNewFile(), "the blocker is in place")
+        val siblings = dir.parentFile.list()!!.toSet()
 
-            assertIs<ImportResult.Failed>(result)
-            assertEquals(0, dir.listFiles()!!.size, "no partial or index file")
-        } finally {
-            dir.setWritable(true)
-        }
+        val result = RevisionLogStore(project).importOne(car, 0, source)
+
+        val failed = assertIs<ImportResult.Failed>(result)
+        assertTrue(failed.reason.isNotBlank(), "a reason is given")
+        assertTrue(dir.isFile && dir.length() == 0L, "the blocker is untouched")
+        assertEquals(siblings, dir.parentFile.list()!!.toSet(), "no partial or index file")
     }
 
     @Test

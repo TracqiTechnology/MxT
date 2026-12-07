@@ -460,8 +460,6 @@ private fun LdrpidConfigCard(
                 modifier = Modifier.padding(bottom = 12.dp)
             )
 
-            Box(Modifier.padding(bottom = 8.dp)) { logLine() }
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -480,7 +478,9 @@ private fun LdrpidConfigCard(
                     )
                 }
 
-                Column(horizontalAlignment = Alignment.End) {
+                // The logs line sits where the old load button was, so the card is no taller than it was.
+                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                    logLine()
                     if (showProgress) {
                         Spacer(Modifier.height(4.dp))
                         LinearProgressIndicator(

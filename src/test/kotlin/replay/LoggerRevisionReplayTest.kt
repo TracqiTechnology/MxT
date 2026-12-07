@@ -269,7 +269,7 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
     fun `a recording that ends while another screen is open is saved, and the Logger says so when it is opened again`() {
         val car = LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
         val nav = NavigationState()
-        run(nav, replayDelayMs = 40) {
+        run(nav, replayDelayMs = 250) {
             onUi { nav.openCarSection(CarSection.Logger) }
             startRecording(withBothBoostChannels)
             onUi { nav.navigateToCalibration(CalibrationTab.LDRPID) }
