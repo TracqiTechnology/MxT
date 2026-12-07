@@ -13,6 +13,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import ui.components.tq.ChamferShape
@@ -106,13 +109,13 @@ internal fun OptChip(text: String, tone: OptTone, modifier: Modifier = Modifier)
         OptTone.Info -> ChipKind.Info
         OptTone.Neutral -> ChipKind.Neutral
     }
-    TqChip(text, kind, modifier)
+    TqChip(text, kind, modifier.semantics { this.text = AnnotatedString(text) })
 }
 
 /** The small tag on a card: "Fix first", "Then". The semantics text stays the source string. */
 @Composable
 internal fun OptKicker(text: String, tone: OptTone, modifier: Modifier = Modifier) {
-    Kicker(text, modifier = modifier, color = optToneColor(tone))
+    Kicker(text, modifier = modifier.semantics { this.text = AnnotatedString(text) }, color = optToneColor(tone))
 }
 
 @Composable

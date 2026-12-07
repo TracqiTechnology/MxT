@@ -38,16 +38,21 @@ package replay
  *   first row: pvds_w 2489.84, psrg_w 1152.66
  *
  * ── 551M, PLSOL and VE (bounds, not per-row verdicts) ─────────────────────────────────────────
- *   The app reads KFURL (8D0907551M-20190711.xdf, 0x1BDCA, 6 cam rows x 10 rpm columns, u16 LSB first,
- *   0.000003 * X; the XDF has a second KFURL at the same address with 0.000005 * X, which the app does
- *   not read) at the first cam row (2 deg) by linear interpolation on the rpm axis (680 .. 6000).
+ *   The logs were recorded on the 5120 hPa BIN (my_8D0907551M-5120.ecu), so the chain sessions open
+ *   8D0907551M-002_5120-stock_map-nyet.bin. Its XDF (8D0907551M-20190711.xdf) holds KFURL twice at
+ *   0x1BDCA, 6 cam rows x 10 rpm columns, u16 LSB first: "..." scaled 0.000005 * X and "...2x value"
+ *   scaled 0.000003 * X. With none named in the car's setup the cards read "Can't check: KFURL is defined
+ *   twice in the definition file". The session names the "2x value" table (the BIN stores the words
+ *   doubled, 43692 in the first cell, against 21846 in the stock 0002 BIN): the first cam row (2 deg)
+ *   at the rpm by linear interpolation on the rpm axis (680 .. 6000), KFURL 0.1258 .. 0.1324 %/hPa.
  *   KFPRG is the 70 hPa scalar, intake air 20 C, coolant 96 C, ftbr = 273 / (20 + 76 * 0.02 + 273)
  *   * (20 + 673.425) / 731.334 = 0.8789. KFPBRK is not decoded; it multiplies the result by fpbrkds,
  *   bounded here to 1.0 .. 1.06 (the BIN's map is 1.0158 .. 1.036). Over all 1488 rows:
- *     VE    : rl_w / ((pvdks_w * 1.016 * fpbrkds - pus_w / 1013 * 70) * KFURL * ftbr) is 1.153 or more
- *             away from 1 on every row (nearest 15.3 %), so no row is within 3 %      -> 0 / 1488 -> 0
- *     PLSOL : |(rlsol_w / (KFURL * ftbr) + pirg) / (1.016 * fpbrkds) - pssol_w| is at least 252.8 mbar
- *             on every row (limit 30)                                                  -> 0 / 1488 -> 0
+ *     VE    : rl_w / ((pvdks_w * 1.016 * fpbrkds - pus_w / 1013 * 70) * KFURL * ftbr) is more than
+ *             3 % from 1 on every row for every fpbrkds in 1.0 .. 1.06                  -> 0 / 1488 -> 0
+ *     PLSOL : |(rlsol_w / (KFURL * ftbr) + 70) / (1.016 * fpbrkds) - pssol_w| is at least 149.2 mbar
+ *             on every row for every fpbrkds in 1.0 .. 1.06 (limit 30)                 -> 0 / 1488 -> 0
+ *   (With the other table, 0.000005 * X, the nearest row is 391.3 mbar off and no row passes VE either.)
  *   Before the KFURL lookup read the rpm on the cam axis it returned 0 on those rows (the cam rows above
  *   43 deg hold 0), the VE model gave no load, and the VE card had nothing to check.
  */
