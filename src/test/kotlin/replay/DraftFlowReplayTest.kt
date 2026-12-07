@@ -84,6 +84,19 @@ class DraftFlowReplayTest : ProjectReplayTest() {
 
     private val cell = "kfmiop-output-y_cell_0_12"
 
+    // The Motronic chain sets the ME7 injector column on the Setup screen: the ME7 log columns must not leak into the next test
+    private lateinit var globalState: support.GlobalTestStateSnapshot
+
+    @kotlin.test.BeforeTest
+    fun snapshotGlobalState() {
+        globalState = support.GlobalTestStateSnapshot.capture()
+    }
+
+    @kotlin.test.AfterTest
+    fun restoreGlobalState() {
+        globalState.restore()
+    }
+
     private fun me7(label: String, binName: String) = Case(
         label = label,
         bin = { File(PROJECT_ROOT, "example/me7/bin/$binName") },
