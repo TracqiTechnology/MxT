@@ -257,6 +257,20 @@ class SignalChainTest {
     }
 
     @Test
+    fun `VE names the load column the simulator read - rl when the log has it, else rl_w`() {
+        val sims = listOf(sim(ve = 1.2), sim())
+        val withRl = List(2) { row().copy(actualLoadSource = "rl") }
+        val ve = chain(result(withRl, sims), EcuPlatform.ME7).link(SignalChain.LinkId.VE)
+        assertEquals("1 of 2 WOT rows have a logged rl more than 3 % off the VE model's load.", ve.finding)
+        assertTrue(ve.series.any { it.name == "rl (logged)" }, ve.series.map { it.name }.toString())
+        assertTrue(ve.series.none { it.name.startsWith("rl_w") })
+
+        val rlW = chain(result(List(2) { row() }, sims), EcuPlatform.ME7).link(SignalChain.LinkId.VE)
+        assertEquals("1 of 2 WOT rows have a logged rl_w more than 3 % off the VE model's load.", rlW.finding)
+        assertTrue(rlW.series.any { it.name == "rl_w (logged)" })
+    }
+
+    @Test
     fun `a row a check does not apply to is neither OK nor failing for that link`() {
         val sims = listOf(
             sim(rpm = 3000.0, torqueLimited = false),                       // below 3500 rpm: Torque does not apply

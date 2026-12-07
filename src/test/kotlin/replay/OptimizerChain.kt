@@ -19,6 +19,8 @@ package replay
  *   Torque: 456 rows at nmot >= 3500 (of 1488); not OK 23 + 46 = 69 -> 387 / 456 = 84.87 %  -> 85
  *   Boost : 1488 rows; not OK 762 + 625 = 1387                      -> 101 / 1488 = 6.79 %  -> 7
  *   mean rl_w 121.7568 -> "121.8"  (mean rl, which the other checks use, is 112.54)
+ *   These logs carry both rl and rl_w, so the VE card's logged series and finding name rl, the column
+ *   the simulator reads; the first row (1880 rpm) has rl 60 and rl_w 60.1875, so the series holds (1880, 60.0).
  *   rpm 1320 .. 6640; mean rlsol_w 147.7358, mean pssol_w 1842.9052, mean pvdks_w 1525.7937
  *   first row of 20180722: nmot 1880, rlsol_w 73.7344, pssol_w 980.234, pvdks_w 899.531
  *   max mshfm_w over the WOT rows 509.223 g/s -> "509 g/s peak"
@@ -74,7 +76,9 @@ object OptimizerChain {
         val boostFinding: String,
         val firstLimit: String?,
         val torquePlots: List<Plot>,
-        val boostPlots: List<Plot>
+        val boostPlots: List<Plot>,
+        /** The VE card's logged-load series: the simulator reads rl where the log has it, so it is named rl. */
+        val vePlots: List<Plot> = emptyList()
     )
 
     private const val TOLERANCE_NOTE = "mbar"
@@ -98,7 +102,8 @@ object OptimizerChain {
         boostPlots = listOf(
             Plot("pssol_w (requested)", 1488, 1842.9052, 1880.0 to 980.234),
             Plot("pvdks_w (actual)", 1488, 1525.7937, 1880.0 to 899.531)
-        )
+        ),
+        vePlots = listOf(Plot("rl (logged)", 1488, null, 1880.0 to 60.0))
     )
 
     val MED17_PVDG1 = Expect(

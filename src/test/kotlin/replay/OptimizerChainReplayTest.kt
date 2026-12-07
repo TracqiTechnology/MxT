@@ -337,9 +337,10 @@ class OptimizerChainReplayTest {
             check("VE card", "0 % of ${expect.wotRows} rows OK", cardText("opt-chain-ok-VE"))
             selectLink("VE")
             check(
-                "VE finding", "${expect.wotRows} of ${expect.wotRows} WOT rows have a logged rl_w more than 3 % off the VE model's load.",
+                "VE finding", "${expect.wotRows} of ${expect.wotRows} WOT rows have a logged rl more than 3 % off the VE model's load.",
                 textOfTag("opt-link-finding")
             )
+            plotProblems(expect, expect.vePlots, problems)
         }
     }
 

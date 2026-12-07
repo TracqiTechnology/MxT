@@ -392,10 +392,12 @@ object SignalChain {
         val applicable = sims.filter { it.simulatedRlFromPressure > 0 && it.actualRl > 0 }
         val total = applicable.size
         val bad = applicable.count { it.veMismatch }
+        // The simulator reads rl when the log has it, else rl_w (OptimizerCalculator.actualLoad): name that column.
+        val loadName = result.wotEntries.firstOrNull()?.actualLoadSource ?: "rl_w"
         val finding = when {
-            total == 0 -> "No WOT row has a VE model load and a logged rl_w to compare."
-            bad == 0 -> "No WOT row has a logged rl_w more than 3 % off the VE model's load."
-            else -> "$bad of $total WOT rows have a logged rl_w more than 3 % off the VE model's load."
+            total == 0 -> "No WOT row has a VE model load and a logged $loadName to compare."
+            bad == 0 -> "No WOT row has a logged $loadName more than 3 % off the VE model's load."
+            else -> "$bad of $total WOT rows have a logged $loadName more than 3 % off the VE model's load."
         }
         return Link(
             id = LinkId.VE, title = "VE", maps = listOf(label(MapKey.KFPBRK)),
@@ -404,7 +406,7 @@ object SignalChain {
             chartTitle = "VE · requested vs actual",
             series = listOf(
                 Series("Simulated rl", sims.filter { it.simulatedRlFromPressure > 0 }.map { it.rpm to it.simulatedRlFromPressure }, reference = true),
-                Series("rl_w (logged)", sims.map { it.rpm to it.actualRl }, reference = false)
+                Series("$loadName (logged)", sims.map { it.rpm to it.actualRl }, reference = false)
             ),
             fixes = fixes(result, label, MapKey.KFPBRK), fixNote = null
         )

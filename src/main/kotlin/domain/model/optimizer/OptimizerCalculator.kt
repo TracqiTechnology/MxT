@@ -58,7 +58,9 @@ object OptimizerCalculator {
         val gear: Int? = null,                     // gangi — selected gear
         val loggedRelativeRequest: Double? = null, // plsolr_w (hPa), when the log has it
         /** The logged rl_w, which [actualLoad] is unless the log also has rl. The chain's headline averages it. */
-        val engineLoadRlW: Double = actualLoad
+        val engineLoadRlW: Double = actualLoad,
+        /** The logged column [actualLoad] was read from: "rl" when the log has it, else "rl_w". */
+        val actualLoadSource: String = "rl_w"
     ) {
         /** plsolr_w, the relative boost setpoint (hPa): the logged value, else pssol_w - pus_w. */
         val relativeRequestedMbar: Double get() = loggedRelativeRequest ?: (requestedMap - barometricPressure)
@@ -186,7 +188,8 @@ object OptimizerCalculator {
                         maxRequestedPressure = if (hasMaxPressure) allMaxPressures!![i] else null,
                         gear = if (hasGear) allGears!![i].toInt() else null,
                         loggedRelativeRequest = if (hasRelativeRequest) allRelativeRequests!![i].takeUnless { it.isNaN() } else null,
-                        engineLoadRlW = actualLoads[i]
+                        engineLoadRlW = actualLoads[i],
+                        actualLoadSource = if (useAltLoads) Me7LogFileContract.ACTUAL_LOAD_LABEL else Me7LogFileContract.ENGINE_LOAD_LABEL
                     )
                 )
                 wotMaf?.add(allMafValues!![i])
