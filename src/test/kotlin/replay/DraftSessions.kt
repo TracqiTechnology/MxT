@@ -2,6 +2,7 @@ package replay
 
 import data.model.EcuPlatform
 import data.parser.xdf.XdfParser
+import data.preferences.bin.BinFilePreferences
 import data.preferences.platform.EcuPlatformPreference
 import data.project.CarDefinitions
 import data.project.CurrentProject
@@ -93,6 +94,21 @@ object DraftSessions {
 
     fun originOf(session: ReplaySession): Origin =
         origins[session] ?: error("This session was not opened through DraftSessions")
+
+    /**
+     * The app restarted on the same car: the car is opened again from a new store on the same root, as
+     * `Main.main()` does. The car's record says the draft is its BIN, so the preferences point at the draft.
+     * (The preferences are not cleared first: that would be recorded into the car as "no BIN".)
+     */
+    fun reopenSameCar(session: ReplaySession) {
+        val origin = originOf(session)
+        CurrentProject.startup(ProjectStore(origin.store.root))
+        check(CurrentProject.car.value?.id == origin.car.id) { "the car is not open after the restart" }
+        check(BinFilePreferences.getStoredFile().canonicalFile == origin.draft.binFile.canonicalFile) {
+            "after the restart the open BIN must be the draft: ${BinFilePreferences.getStoredFile()}"
+        }
+        session.awaitShownMatchesDisk()
+    }
 
     /** R0 is still the bytes the session's BIN fixture had. */
     fun assertR0Unchanged(session: ReplaySession) {

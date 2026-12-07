@@ -225,6 +225,25 @@ class LdrpidW4ReplayTest {
                 assertUnchanged("writing KFLDIMX again", afterImx, open.bytes())
                 open.awaitShownMatchesDisk()
 
+                // ── 7a. The same car after a restart: its draft is open again and shows what was written ──
+                val drafted = open.bytes()
+                DraftSessions.reopenSameCar(open)
+                applyProfile(pair)
+                generation.value++
+                waitForIdle()
+                openLdrpid()
+                loadLogs(chooser, directory, button)
+                assertKeptNotes("reopened (same car)", pair, expected.computed)
+                openTab("KFLDRL")
+                assertSameOrFromBin(
+                    "KFLDRL reopened (same car)", kfldrlCells(), drlShown, expected.computed, wordsAt(drafted, pair.platform.drlZ, DRL_COLS)
+                )
+                openTab("KFLDIMX")
+                assertSameOrFromBin(
+                    "KFLDIMX reopened (same car)", kfldimxCells(), imxShown, expected.computed, wordsAt(drafted, pair.platform.imxZ, IMX_COLS)
+                )
+                assertUnchanged("reopening the car", drafted, open.bytes())
+
                 // ── 7. Reopen the written BIN in a fresh session ──
                 val image = open.bytes()
                 val copy = File(snapshots, "written-${File(pair.bin).name}").apply { writeBytes(image) }
