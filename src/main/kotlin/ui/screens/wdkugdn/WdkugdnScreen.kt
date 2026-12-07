@@ -43,6 +43,7 @@ import ui.components.rememberWriteTarget
 import ui.components.writeLabel
 import ui.components.writeQuestion
 import data.project.draft.WriteTarget
+import ui.theme.TqTheme
 
 @Composable
 fun WdkugdnScreen() {
@@ -580,8 +581,8 @@ private fun AlphaNDiagnosticTab() {
                                     imageVector = if (result.hasPressureData) Icons.Filled.CheckCircle
                                                   else Icons.Filled.Cancel,
                                     contentDescription = null,
-                                    tint = if (result.hasPressureData) Color(0xFF4CAF50)
-                                           else Color(0xFFF44336),
+                                    tint = if (result.hasPressureData) TqTheme.colors.ok
+                                           else TqTheme.colors.bad,
                                     modifier = Modifier.size(14.dp)
                                 )
                             }

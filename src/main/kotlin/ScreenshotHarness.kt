@@ -38,17 +38,76 @@ import data.preferences.mlhfm.MlhfmPreferences
 import data.preferences.platform.EcuPlatformPreference
 import data.preferences.wdkugdn.WdkugdnPreferences
 import data.preferences.xdf.XdfFilePreferences
+import data.project.CurrentProject
+import data.project.ProjectMigration
+import data.project.ProjectStore
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
+import ui.components.FileChooser
+import ui.components.LocalFileChooser
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.EncodedImageFormat
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import data.model.StabilityLevel
+import data.parser.xdf.SharedAxisQuery
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import ui.components.tq.ChipKind
+import ui.components.tq.Kicker
+import ui.components.tq.NavRailItem
+import ui.components.tq.NavRailSubItem
+import ui.components.tq.Plate
+import ui.components.tq.PlateVariant
+import ui.components.tq.ScreenGround
+import ui.components.tq.StatusDot
+import ui.components.tq.StatusKind
+import ui.components.tq.TqChip
+import ui.components.tq.TqNavDefaults
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqPillField
+import ui.components.tq.TqPrimaryButton
+import ui.components.tq.TqSearchField
+import ui.components.tq.TqSegmented
+import ui.components.tq.TqTab
+import ui.components.tq.TqTabStrip
+import ui.components.tq.TqTableCell
+import ui.components.tq.TqTableHeaderCell
+import ui.components.tq.TqTableRowDivider
+import ui.theme.TqTheme
+import ui.components.AlphaBetaDisclaimer
+import ui.components.BinWriteStatus
+import ui.components.BoundedWriteStatusLine
+import ui.components.EulaDialog
+import ui.components.MapPickerDialog
+import ui.components.SharedAxisConfirmationText
+import ui.components.StabilityBadge
+import ui.components.WriteStatusLine
 import ui.navigation.CalibrationTab
 import ui.navigation.MxTApp
 import ui.navigation.NavigationState
-import ui.navigation.RailDestination
+import ui.navigation.CarSection
 import ui.navigation.ToolsTab
 import ui.theme.MxTTheme
 import java.io.File
 import java.util.Locale
+
+/** Output root; `./gradlew screenshots -Pscreenshots.out=<dir>` (default: documentation/images). */
+private val outputRoot = File(System.getProperty("screenshots.out") ?: "documentation/images")
+
+/** `-Pscreenshots.theme=dark|light` (default dark). */
+private val darkTheme = (System.getProperty("screenshots.theme") ?: "dark").lowercase() != "light"
+
+private fun writeImage(filename: String, bytes: ByteArray) {
+    val target = File(outputRoot, filename)
+    target.parentFile.mkdirs()
+    target.writeBytes(bytes)
+}
 
 fun main() {
     Locale.setDefault(Locale.ENGLISH)
@@ -57,6 +116,20 @@ fun main() {
     XdfParser.init()
     BinParser.init()
     LogHeaderPreference.loadHeaders()
+
+    // A store of its own (never the user's); "Customer B" holds the car without files for the placeholder.
+    initProjectStore()
+
+    // "Configuration Required" placeholder: a car whose files are not there.
+    XdfFilePreferences.setFile(File("example/not-loaded.xdf"))
+    BinFilePreferences.setFile(File("example/not-loaded.bin"))
+    openAdoptedCar("Customer B", "Test car (no files)")
+    captureScreen("configuration_required.png") {
+        val navState = NavigationState()
+        navState.navigateToCalibration(CalibrationTab.FUELING)
+        MxTApp(navState)
+    }
+    CurrentProject.closeCar()
 
     // Load example files
     XdfFilePreferences.setFile(File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf"))
@@ -83,8 +156,8 @@ fun main() {
     autoSelectMap(KfpbrkPreferences, "KFPBRK")
     autoSelectMap(KfpbrknwPreferences, "KFPBRKNW")
 
-    val outputDir = File("documentation/images")
-    outputDir.mkdirs()
+    outputRoot.mkdirs()
+    openAdoptedCar(ProjectMigration.CUSTOMER_NAME, "Test car 551M", importTune = true)
 
     // --- Brand banner ---
     @Suppress("DEPRECATION")
@@ -120,6 +193,13 @@ fun main() {
         }
     }
 
+    // --- Customer, car and revision screens ---
+    captureScreen("project-choose-customer.png") { MxTApp(NavigationState().also { it.navigateToChooseCustomer() }) }
+    captureScreen("project-customer-home.png") { MxTApp(NavigationState().also { it.navigateToCustomerHome() }) }
+    captureScreen("project-revisions.png") { MxTApp(NavigationState().also { it.navigateToCar(CarSection.Revisions) }) }
+    captureScreen("project-new-car.png") { MxTApp(NavigationState().also { it.navigateToNewCar() }) }
+    captureNewCarDetected("project-new-car-detected.png")
+
     // --- Static screens (no log data needed) ---
 
     // Hero shot / KRKTE
@@ -138,7 +218,7 @@ fun main() {
     // Configuration
     captureScreen("configuration.png") {
         val navState = NavigationState()
-        navState.navigateTo(RailDestination.CONFIGURATION)
+        navState.navigateToCar(CarSection.Setup)
         MxTApp(navState)
     }
 
@@ -359,6 +439,37 @@ fun main() {
         MxTApp(navState)
     }
 
+    // --- ME7 optimizer, dialogs, status lines, narrow window ---
+
+    captureScreenWithLogData(
+        filename = "optimizer_me7.png",
+        height = 1400,
+        loadData = { Thread.sleep(100) }
+    ) {
+        val navState = NavigationState()
+        navState.optimizerLogDir = File("example/me7/logs/me7/")
+        navState.navigateToOptimizer()
+        MxTApp(navState)
+    }
+
+    captureScreen("dialogs/eula.png") { EulaDialog(onAccept = {}, onDecline = {}) }
+    captureScreen("dialogs/alpha_beta_disclaimer.png") {
+        AlphaBetaDisclaimer(onAccept = {}, onStickToME7 = {})
+    }
+    captureDialogs()
+    captureScreen("components/gallery.png", width = 1180, height = 1180) { ComponentGallery() }
+
+    captureScreen("narrow/configuration_1100x800.png", width = 1100, height = 800) {
+        val navState = NavigationState()
+        navState.navigateToCar(CarSection.Setup)
+        MxTApp(navState)
+    }
+    captureScreen("narrow/kfzw_1100x800.png", width = 1100, height = 800) {
+        val navState = NavigationState()
+        navState.navigateToCalibration(CalibrationTab.KFZW)
+        MxTApp(navState)
+    }
+
     println("All ME7 screenshots generated.\n")
 
     // --- Tools Screenshots (platform-independent) ---
@@ -378,6 +489,12 @@ fun main() {
         MxTApp(navState)
     }
 
+    captureScreen("tools/ram_sniffer.png") {
+        val navState = NavigationState()
+        navState.navigateToTools(ToolsTab.RAM_SNIFFER)
+        MxTApp(navState)
+    }
+
     // Axis Rescaler — preload with KFLDRL map data from BIN (2D with proper axes)
     val rescalerMap = BinParser.mapList.value.firstOrNull {
         it.first.tableName.contains("KFLDRL", ignoreCase = true) ||
@@ -391,6 +508,20 @@ fun main() {
     }
 
     println("All Tools screenshots generated.\n")
+
+    // --- MED9 and Motronic (public example files) ---
+    captureOtherPlatform(
+        EcuPlatform.MED9, "med9",
+        xdf = File("example/med9/1K090711S.xdf"), bin = File("example/med9/MED9_STOCK.bin"),
+        extraTools = listOf(ToolsTab.XDF_GENERATOR)
+    )
+    captureOtherPlatform(
+        EcuPlatform.MOTRONIC, "motronic",
+        xdf = File("example/motronic/06A906018CG.xdf"), bin = File("example/motronic/06A906018CG.bin"),
+        extraTools = emptyList()
+    )
+    CurrentProject.closeCar()
+    EcuPlatformPreference.platform = EcuPlatform.ME7
 
     // --- MED17 Screenshots ---
     println("\n--- MED17 Screenshots ---")
@@ -424,8 +555,8 @@ fun main() {
     autoSelectMap(KfldimxPreferences, "KFLDIMX plsolr")
     autoSelectMap(RkwPreferences, "InjSys_RelMCorHom1_MAP Gasoline 0")
 
-    val med17OutputDir = File("documentation/images/med17")
-    med17OutputDir.mkdirs()
+    File(outputRoot, "med17").mkdirs()
+    openAdoptedCar("Customer B", "Test car 404E")
 
     val med17LogDir = File("example/med17/logs/aggressive-tune")
 
@@ -439,7 +570,7 @@ fun main() {
     // MED17 Configuration
     captureScreen("med17/configuration_med17.png") {
         val navState = NavigationState()
-        navState.navigateTo(RailDestination.CONFIGURATION)
+        navState.navigateToCar(CarSection.Setup)
         MxTApp(navState)
     }
 
@@ -536,9 +667,65 @@ fun main() {
     }
 
     // Restore ME7 platform
+    CurrentProject.closeCar()
     EcuPlatformPreference.platform = EcuPlatform.ME7
 
-    println("All screenshots generated in documentation/images/")
+    println("All screenshots generated in $outputRoot/")
+}
+
+private lateinit var projectStore: ProjectStore
+
+/** A store of its own under `mxt.appDataDir`, with customer "You" and "Customer B". */
+private fun initProjectStore() {
+    val root = ProjectStore.appDataDir().also { it.deleteRecursively() }
+    projectStore = ProjectStore(root)
+    CurrentProject.useStore(projectStore)
+    projectStore.addCustomer(ProjectMigration.CUSTOMER_NAME)
+    projectStore.addCustomer("Customer B")
+}
+
+/** The car the loaded files make, under [customerName]; it is open afterwards. */
+private fun openAdoptedCar(customerName: String, carName: String, importTune: Boolean = false) {
+    val customer = projectStore.customers.value.first { it.name == customerName }
+    val car = ProjectMigration.adoptPreferences(projectStore, customer) ?: error("No files are loaded for $carName")
+    projectStore.updateCar(car.id) { it.copy(name = carName) }
+    if (importTune) {
+        projectStore.importRevision(
+            car.id, File("example/me7/bin/8D0907551M-0002.bin"), "Test tune", java.time.LocalDate.of(2026, 1, 2), onTheCar = true,
+        )
+    }
+    CurrentProject.openCustomer(customer.id)
+    CurrentProject.openCar(car.id)
+}
+
+/**
+ * New car after a BIN is chosen: the scene's own file chooser answers with a stock BIN beside its XDF and
+ * the "Choose BIN" button is pressed, so what the image shows is what the detection concluded.
+ */
+private fun captureNewCarDetected(filename: String) {
+    print("Capturing $filename (BIN chosen)...")
+    val folder = File(ProjectStore.appDataDir(), "user-folder").also { it.mkdirs() }
+    val bin = File("example/me7/bin/8D0907551M-0002.bin").copyTo(File(folder, "8D0907551M-0002.bin"), overwrite = true)
+    File("example/me7/xdf/8D0907551M-20190711.xdf").copyTo(File(folder, "8D0907551M-20190711.xdf"), overwrite = true)
+    val chooser = object : FileChooser {
+        override fun open(title: String, filter: ((name: String) -> Boolean)?): File? = bin
+        override fun save(title: String, suggestedName: String?): File? = null
+    }
+    val navState = NavigationState().also { it.navigateToNewCar() }
+    val scene = ImageComposeScene(1480, 1080, density = Density(1f)) {
+        MxTTheme(darkTheme = darkTheme) { CompositionLocalProvider(LocalFileChooser provides chooser) { MxTApp(navState) } }
+    }
+    repeat(10) { scene.render(it * 16_000_000L) }
+    val press = Offset(975f, 217f)
+    scene.sendPointerEvent(PointerEventType.Press, press)
+    scene.sendPointerEvent(PointerEventType.Release, press)
+    Thread.sleep(2500)   // the detection reads the BIN off the UI thread
+    repeat(30) { scene.render((it + 10) * 16_000_000L) }
+    val image = scene.render(600_000_000L)
+    val data = image.encodeToData(EncodedImageFormat.PNG) ?: error("Failed to encode $filename to PNG")
+    writeImage(filename, data.bytes)
+    scene.close()
+    println(" done")
 }
 
 private fun autoSelectMap(preference: MapPreference, keyword: String) {
@@ -564,14 +751,14 @@ private fun captureScreen(
 ) {
     print("Capturing $filename...")
     val scene = ImageComposeScene(width, height, density = Density(1f)) {
-        MxTTheme { content() }
+        MxTTheme(darkTheme = darkTheme) { content() }
     }
     // Render multiple frames to settle LaunchedEffects and collectAsState
     repeat(20) { scene.render(it * 16_000_000L) }
     val image = scene.render(320_000_000L)
     val data = image.encodeToData(EncodedImageFormat.PNG)
         ?: error("Failed to encode $filename to PNG")
-    File("documentation/images/$filename").writeBytes(data.bytes)
+    writeImage(filename, data.bytes)
     scene.close()
     println(" done")
 }
@@ -585,7 +772,7 @@ private fun captureScreenWithLogData(
 ) {
     print("Capturing $filename (with log data)...")
     val scene = ImageComposeScene(width, height, density = Density(1f)) {
-        MxTTheme { content() }
+        MxTTheme(darkTheme = darkTheme) { content() }
     }
     // Initial render to start LaunchedEffect collectors
     repeat(10) { scene.render(it * 16_000_000L) }
@@ -601,7 +788,7 @@ private fun captureScreenWithLogData(
     val image = scene.render(800_000_000L)
     val data = image.encodeToData(EncodedImageFormat.PNG)
         ?: error("Failed to encode $filename to PNG")
-    File("documentation/images/$filename").writeBytes(data.bytes)
+    writeImage(filename, data.bytes)
     scene.close()
     println(" done")
 }
@@ -620,7 +807,7 @@ private fun captureScreenWithTwoPhaseLogData(
 ) {
     print("Capturing $filename (with log data)...")
     val scene = ImageComposeScene(width, height, density = Density(1f)) {
-        MxTTheme { content() }
+        MxTTheme(darkTheme = darkTheme) { content() }
     }
     // Initial render to start LaunchedEffect collectors
     repeat(5) { scene.render(it * 16_000_000L) }
@@ -638,7 +825,219 @@ private fun captureScreenWithTwoPhaseLogData(
     val image = scene.render(720_000_000L)
     val data = image.encodeToData(EncodedImageFormat.PNG)
         ?: error("Failed to encode $filename to PNG")
-    File("documentation/images/$filename").writeBytes(data.bytes)
+    writeImage(filename, data.bytes)
     scene.close()
     println(" done")
+}
+
+/** Blocks until the BIN parser has produced a map list that stops changing. */
+private fun awaitParsed() {
+    runBlocking { BinParser.mapList.first { it.isNotEmpty() } }
+    var size = -1
+    var stable = 0
+    while (stable < 3) {
+        Thread.sleep(500)
+        val now = BinParser.mapList.value.size
+        stable = if (now == size) stable + 1 else 0
+        size = now
+    }
+}
+
+private fun captureOtherPlatform(
+    platform: EcuPlatform,
+    dir: String,
+    xdf: File,
+    bin: File,
+    extraTools: List<ToolsTab>,
+) {
+    println("\n--- ${platform.name} Screenshots ---")
+    check(xdf.isFile && bin.isFile) { "Example files for ${platform.name} are missing: $xdf, $bin" }
+    CurrentProject.closeCar()   // the open car keeps its own files while the preferences change
+    EcuPlatformPreference.platform = platform
+    XdfFilePreferences.setFile(xdf)
+    BinFilePreferences.setFile(bin)
+    awaitParsed()
+    println("${platform.name} BIN parsed: ${BinParser.mapList.value.size} maps loaded")
+    openAdoptedCar("Customer B", "Test car ${platform.name}")
+
+    captureScreen("$dir/configuration_$dir.png") {
+        val navState = NavigationState()
+        navState.navigateToCar(CarSection.Setup)
+        MxTApp(navState)
+    }
+    CalibrationTab.entries.filter { platform in it.platforms }.forEach { tab ->
+        captureScreen("$dir/${tab.name.lowercase()}_$dir.png") {
+            val navState = NavigationState()
+            navState.navigateToCalibration(tab)
+            MxTApp(navState)
+        }
+    }
+    (ToolsTab.entries.filter { platform in it.platforms } + extraTools).distinct().forEach { tab ->
+        captureScreen("$dir/tools_${tab.name.lowercase()}_$dir.png") {
+            val navState = NavigationState()
+            navState.navigateToTools(tab)
+            MxTApp(navState)
+        }
+    }
+}
+
+/** Dialogs and status lines, composed from the real components over the loaded ME7 maps. */
+private fun captureDialogs() {
+    val defs = BinParser.mapList.value.map { it.first }
+        .filter { !it.tableName.startsWith("Axis:", ignoreCase = true) }
+    check(defs.isNotEmpty()) { "ME7 definitions are not loaded" }
+    val krkte = defs.firstOrNull { it.tableName.contains("KRKTE", ignoreCase = true) }
+
+    captureScreen("dialogs/map_picker.png") {
+        AppBehindDialog(CalibrationTab.FUELING)
+        MapPickerDialog(
+            title = "Select KRKTE",
+            tableDefinitions = defs,
+            initialValue = krkte,
+            onSelected = {},
+            onDismiss = {}
+        )
+    }
+
+    val impacts = listOf(
+        SharedAxisQuery.SharedAxisImpact(
+            axisLabel = "x",
+            address = krkte?.xAxis?.address ?: 0,
+            affectedTables = defs.map { it.tableName }.filter { it != krkte?.tableName }.take(6)
+        )
+    )
+    captureScreen("dialogs/write_confirmation.png") {
+        AppBehindDialog(CalibrationTab.KFZW)
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Write KFZW Switch Maps") },
+            text = {
+                SharedAxisConfirmationText(
+                    baseText = "Write 2 switch map(s) to the binary?",
+                    impacts = impacts,
+                    listedMapsResampled = true
+                )
+            },
+            confirmButton = { TextButton(onClick = {}) { Text("Write anyway") } },
+            dismissButton = { TextButton(onClick = {}) { Text("No") } }
+        )
+    }
+    captureScreen("dialogs/write_confirmation_plain.png") {
+        AppBehindDialog(CalibrationTab.KFZW)
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Write KFZW") },
+            text = { SharedAxisConfirmationText("Write KFZW to the binary?", emptyList(), false) },
+            confirmButton = { TextButton(onClick = {}) { Text("Yes") } },
+            dismissButton = { TextButton(onClick = {}) { Text("No") } }
+        )
+    }
+
+    captureScreen("dialogs/write_status.png", width = 900, height = 420) {
+        Column(
+            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            WriteStatusLine(BinWriteStatus.Success)
+            WriteStatusLine(
+                BinWriteStatus.Error(
+                    "the new breakpoints would overwrite an axis that is shared with other maps; " +
+                        "write them together or leave the axis alone, and confirm each affected map " +
+                        "before the file is touched again"
+                )
+            )
+            BoundedWriteStatusLine(
+                BinWriteStatus.Error(defs.take(12).joinToString("; ") { "cell in ${it.tableName} is above its maximum" }),
+                maxHeight = 80.dp
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                StabilityBadge(StabilityLevel.BETA)
+                StabilityBadge(StabilityLevel.ALPHA)
+                StabilityBadge(StabilityLevel.BETA, compact = true)
+                StabilityBadge(StabilityLevel.ALPHA, compact = true)
+            }
+        }
+    }
+}
+
+/** The real app on [tab], so a dialog composed over it shows the scrim over real content. */
+@Composable
+private fun AppBehindDialog(tab: CalibrationTab) {
+    val navState = NavigationState()
+    navState.navigateToCalibration(tab)
+    MxTApp(navState)
+}
+
+/** Every TracQi component and variant with placeholder labels, for the people building on them. */
+@Composable
+private fun ComponentGallery() {
+    var tab by remember { mutableStateOf(0) }
+    var segment by remember { mutableStateOf("Option A") }
+    var text by remember { mutableStateOf("") }
+    ScreenGround(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(28.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Kicker("Kicker", trailing = { TqChip("Tier", ChipKind.Warn, small = true) })
+            Text("Display small", style = TqTheme.typography.displaySmall, color = TqTheme.colors.text)
+            Text("Headline large", style = TqTheme.typography.headlineLarge, color = TqTheme.colors.text)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                ChipKind.entries.forEach { TqChip("Label", it) }
+                ChipKind.entries.forEach { TqChip("Label", it, small = true) }
+                StatusKind.entries.forEach { StatusDot(it) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                PlateVariant.entries.forEach { variant ->
+                    Plate(modifier = Modifier.weight(1f), variant = variant) {
+                        Kicker(variant.name)
+                        Text("Plate heading", style = TqTheme.typography.titleMedium, color = TqTheme.colors.text)
+                        Text("Body text on a plate.", style = TqTheme.typography.bodyMedium, color = TqTheme.colors.text2)
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                TqPrimaryButton("Label", onClick = {})
+                TqPrimaryButton("Label", onClick = {}, small = true)
+                TqPrimaryButton("Disabled", onClick = {}, enabled = false)
+                TqOutlineButton("Label", onClick = {})
+                TqOutlineButton("Label", onClick = {}, small = true)
+                TqOutlineButton("Disabled", onClick = {}, enabled = false)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                TqPillField(text, { text = it }, modifier = Modifier.weight(1f), placeholder = "Placeholder")
+                TqSearchField(text, { text = it }, modifier = Modifier.weight(1f), placeholder = "Search")
+            }
+            TqTabStrip {
+                listOf("Tab one", "Tab two", "Tab three").forEachIndexed { i, label ->
+                    TqTab(label, tab == i, onClick = { tab = i }, trailing = if (i == 2) ({ TqChip("Tag", ChipKind.Bad, small = true) }) else null)
+                }
+            }
+            TqSegmented(listOf("Option A", "Option B", "Option C"), segment, { segment = it }, { it })
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(modifier = Modifier.width(TqNavDefaults.Width).background(TqTheme.colors.nav.copy(alpha = 0.92f)).padding(8.dp)) {
+                    NavRailItem("Item selected", selected = true, onClick = {})
+                    NavRailItem("Item", selected = false, onClick = {})
+                    NavRailSubItem("Sub-item selected", selected = true, onClick = {})
+                    NavRailSubItem("Sub-item", selected = false, onClick = {})
+                }
+                Plate(modifier = Modifier.weight(1f), contentPadding = PaddingValues(0.dp)) {
+                    Row {
+                        TqTableHeaderCell("Name", Modifier.weight(1f))
+                        TqTableHeaderCell("Value", Modifier.weight(1f), numeric = true)
+                    }
+                    TqTableRowDivider()
+                    Row {
+                        TqTableCell("Row one", Modifier.weight(1f))
+                        TqTableCell("12.34", Modifier.weight(1f), numeric = true)
+                    }
+                    TqTableRowDivider()
+                    Row {
+                        TqTableCell("Row two", Modifier.weight(1f))
+                        TqTableCell("0.50", Modifier.weight(1f), numeric = true)
+                    }
+                }
+            }
+        }
+    }
 }

@@ -47,6 +47,8 @@ import ui.components.rememberWriteTarget
 import ui.components.writeLabel
 import ui.components.writeQuestion
 import data.project.draft.WriteTarget
+import ui.theme.TqColors
+import ui.theme.TqTheme
 
 private val diagFormatter = DecimalFormat("#.#")
 
@@ -74,6 +76,7 @@ private fun findMap(
  */
 @Composable
 fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
+    val tq = TqTheme.colors
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
     val fileChooser = LocalFileChooser.current
@@ -735,7 +738,7 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                         val outHeight = ((outputRkw.yAxis.size + 1) * 24 + 4).dp
                         val colorProvider: ((Int, Int) -> Color?)? = diagnosticResult?.let { diag ->
                             { rowIdx: Int, colIdx: Int ->
-                                cellDiagnosticColor(diag, outputRkw, rowIdx, colIdx)
+                                cellDiagnosticColor(diag, outputRkw, rowIdx, colIdx, tq)
                             }
                         }
                         Box(modifier = Modifier.fillMaxWidth().height(outHeight)) {
@@ -807,7 +810,7 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                                         Text(
                                             "Correction: %+.1f%%".format(cell.correctionApplied),
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = Color(0xFF00C853.toInt())
+                                            color = TqTheme.colors.lime
                                         )
                                     } else {
                                         Text(
@@ -1195,7 +1198,8 @@ private fun cellDiagnosticColor(
     diag: FuelTrimDiagnosticResult,
     outputRkw: Map3d,
     rowIdx: Int,
-    colIdx: Int
+    colIdx: Int,
+    tq: TqColors,
 ): Color? {
     val rpmVal = if (rowIdx < outputRkw.yAxis.size) outputRkw.yAxis[rowIdx] else return null
     val loadVal = if (colIdx < outputRkw.xAxis.size) outputRkw.xAxis[colIdx] else return null
@@ -1206,10 +1210,10 @@ private fun cellDiagnosticColor(
 
     return when {
         cell.sampleCount == 0 -> null
-        cell.rejected -> Color(0x40FF1744)                        // red — rejected
+        cell.rejected -> tq.coral.copy(alpha = 0.25f)                        // red — rejected
         cell.correctionApplied != 0.0 && cell.stdDevPercent > 3.0 ->
-            Color(0x40FFD600)                                     // yellow — correction with moderate σ
-        cell.correctionApplied != 0.0 -> Color(0x4000C853)        // green — good correction
+            tq.chart[8].copy(alpha = 0.25f)                                     // yellow — correction with moderate σ
+        cell.correctionApplied != 0.0 -> tq.lime.copy(alpha = 0.25f)        // green — good correction
         else -> null
     }
 }

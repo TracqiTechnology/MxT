@@ -113,6 +113,8 @@ abstract class ReplayTestBase {
         ReplayHarness.notifyCollectorsStopped()
         tempFiles.forEach { it.delete() }
         tempFiles.clear()
+        // No car stays open (and recording) into the next test.
+        data.project.CurrentProject.resetForTesting()
     }
 
     /**

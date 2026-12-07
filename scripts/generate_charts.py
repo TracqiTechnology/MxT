@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "documentation" / "images" / "charts"
 OUT.mkdir(parents=True, exist_ok=True)
 
-FONT_DISPLAY = str(ROOT / "src" / "main" / "resources" / "fonts" / "Orbitron-Bold.ttf")
+FONT_DISPLAY = str(ROOT / "src" / "main" / "resources" / "fonts" / "ChakraPetch-Bold.ttf")
 FONT_BODY = str(ROOT / "src" / "main" / "resources" / "fonts" / "JetBrainsMono-Regular.ttf")
 
 # ── Brand Colors (from MxTTheme.kt) ──────────────────────────────────

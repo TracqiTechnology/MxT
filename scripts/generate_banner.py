@@ -7,7 +7,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "documentation" / "images" / "banner.png"
-FONT_PATH = str(ROOT / "src" / "main" / "resources" / "fonts" / "Orbitron-Bold.ttf")
+FONT_PATH = str(ROOT / "src" / "main" / "resources" / "fonts" / "ChakraPetch-Bold.ttf")
 ICON_PATH = ROOT / "src" / "main" / "resources" / "pistons_0.png"
 
 GOLD = (249, 185, 37, 255)        # #F9B925

@@ -9,11 +9,25 @@ object MapPreferenceManager {
         val values: List<Pair<MapPreference, MapPreference.State>>
     )
 
-    private val preferences = mutableListOf<MapPreference>()
+    private val preferences = java.util.concurrent.CopyOnWriteArrayList<MapPreference>()
+    private val changeListeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
     private val _onClear = MutableSharedFlow<Boolean>(extraBufferCapacity = 1)
     val onClear: SharedFlow<Boolean> = _onClear.asSharedFlow()
 
     fun add(preference: MapPreference) { preferences.add(preference) }
+
+    /** Every map preference created so far. */
+    internal fun all(): List<MapPreference> = preferences.toList()
+
+    /**
+     * Called synchronously whenever any map assignment (or the KFZW switch list) changes, so the
+     * open car's record follows the preferences immediately.
+     */
+    internal fun addChangeListener(listener: () -> Unit) { changeListeners.add(listener) }
+
+    internal fun removeChangeListener(listener: () -> Unit) { changeListeners.remove(listener) }
+
+    internal fun notifyChanged() { changeListeners.forEach { it() } }
 
     fun clear() {
         preferences.forEach { it.clear() }

@@ -42,7 +42,6 @@ import replay.ComposeInteractions.editCell
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import ui.components.LocalFileChooser
-import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import java.io.File
@@ -781,17 +780,18 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
         onConfiguration: Boolean = false, chooser: FakeFileChooser = FakeFileChooser(), test: ComposeUiTest.() -> Unit
     ) {
         val navState = NavigationState() // after the platform preference, which it reads once
-        // The app opens on Configuration, whose default profile selects every map by itself. The sessions about
-        // picking on the calibration screens come up on Calibration instead.
+        // The default profile selects every map by itself on Setup, which the user now opens from the car (the app
+        // opens on its Revisions). The sessions about picking on the calibration screens come up on Calibration.
         if (!onConfiguration) navState.navigateToCalibration()
         runSkikoComposeUiTest(size = WINDOW, testTimeout = 10.minutes) {
             setContent {
                 CompositionLocalProvider(
                     LocalClipboardManager provides InMemoryClipboard(),
                     LocalFileChooser provides chooser
-                ) { MxTApp(navState) }
+                ) { MxTAppWithCar(navState) }
             }
             waitForIdle()
+            if (onConfiguration) openRail("Setup")
             test()
         }
     }

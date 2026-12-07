@@ -56,22 +56,11 @@ interface DraftProjects {
     /** The revision (of any car) whose BIN is [file], or null when it is no revision's BIN. */
     fun revisionOwning(file: File): Pair<String, DraftRevision>?
 
+    /** Emits when the store's revisions of the open car changed outside the draft workflow (an import, a mark). */
+    val changes: kotlinx.coroutines.flow.Flow<Unit> get() = kotlinx.coroutines.flow.emptyFlow()
+
     /** Called when a revision was added or the draft changed, so views of the store can refresh. */
     fun changed() {}
-}
-
-/** Binding used until a project store is bound: no car is open, so nothing is writable. */
-object NoProjects : DraftProjects {
-    override val currentCar: StateFlow<DraftCar?> = MutableStateFlow(null)
-    override fun car(carId: String): DraftCar? = null
-    override fun revisions(carId: String): List<DraftRevision> = emptyList()
-    override fun onTheCar(carId: String): Int? = null
-    override fun addRevision(carId: String, name: String, parent: Int, bin: File): DraftRevision =
-        throw DraftRefused("Open a car to write")
-    override fun markFlashed(carId: String, number: Int, on: LocalDate) =
-        throw DraftRefused("Open a car to write")
-    override fun setWorkingBin(carId: String, bin: File) = Unit
-    override fun revisionOwning(file: File): Pair<String, DraftRevision>? = null
 }
 
 /** The seam through which the parent revision's logs reach the draft. */

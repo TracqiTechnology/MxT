@@ -36,7 +36,6 @@ import replay.ClosedOpenLoopW8.textExists
 import replay.ClosedOpenLoopW8.waitFor
 import replay.ClosedOpenLoopW8.word
 import ui.components.LocalFileChooser
-import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import java.io.File
@@ -233,7 +232,7 @@ class ClosedOpenLoopW8ReplayTest {
 
     /** The tuner's logs name the injector time ti_b1; the profile expects ti_w (Configuration → Log Headers). */
     private fun SkikoComposeUiTest.chooseLogInjectorHeader() {
-        openRail("Configuration")
+        openRail("Setup")
         onNode(hasText("customized", substring = true) and hasClickAction()).performScrollTo().performClick()
         waitForIdle()
         onNode(hasSetTextAction() and hasText("ti_w")).performScrollTo().performTextReplacement("ti_b1")
@@ -484,7 +483,7 @@ class ClosedOpenLoopW8ReplayTest {
                 CompositionLocalProvider(
                     LocalClipboardManager provides InMemoryClipboard(),
                     LocalFileChooser provides chooser
-                ) { MxTApp(navState) }
+                ) { MxTAppWithCar(navState) }
             }
             waitForIdle()
             test()

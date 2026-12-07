@@ -69,8 +69,6 @@ fun TimingCharts(
     }
 }
 
-private val sliceColors = listOf(ChartBlue, ChartGreen, ChartOrange, ChartMagenta, ChartCyan)
-
 @Composable
 private fun LoadSliceChart(
     originalMap: Map3d,
@@ -79,7 +77,9 @@ private fun LoadSliceChart(
     yAxisLabel: String = "Timing (grad KW)",
     modifier: Modifier = Modifier
 ) {
-    val seriesList = remember(originalMap, calculatedMap) {
+    val tq = TqTheme.colors
+    val seriesList = remember(originalMap, calculatedMap, tq) {
+        val sliceColors = listOf(tq.chartBlue, tq.chartGreen, tq.chartOrange, tq.chartMagenta, tq.chartCyan)
         val cols = originalMap.xAxis.size
         if (cols == 0) return@remember emptyList<ChartSeries>()
 

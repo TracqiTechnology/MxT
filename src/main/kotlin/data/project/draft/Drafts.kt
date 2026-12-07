@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -40,7 +41,7 @@ object Drafts {
 
     private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
 
-    private val projects = MutableStateFlow<DraftProjects>(NoProjects)
+    private val projects = MutableStateFlow<DraftProjects>(StoreDraftProjects)
     private val tick = MutableStateFlow(0L)
 
     /** Where the parent revision's logs come from; logs feature binds this. */
@@ -49,13 +50,18 @@ object Drafts {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    init {
+        // A revision imported or marked outside the draft workflow changes the draft's number and the bar.
+        scope.launch { projects.flatMapLatest { it.changes }.collect { refresh() } }
+    }
+
     fun bind(store: DraftProjects) {
         projects.value = store
         refresh()
     }
 
-    /** Test hook: back to "no project store". */
-    fun unbind() = bind(NoProjects)
+    /** Back to the app's own project store (what a test that bound a fake leaves behind). */
+    fun unbind() = bind(StoreDraftProjects)
 
     private fun refresh() {
         tick.value = tick.value + 1
@@ -211,8 +217,8 @@ object Drafts {
             DraftState.None -> throw DraftRefused("This car has no draft to finish")
         }
         val registered = projects.value.addRevision(car.id, name.trim(), draft.parent, draft.binFile)
-        check(registered.number == draft.number) {
-            "R${registered.number} was registered but the draft was R${draft.number}"
+        if (registered.number != draft.number) {
+            throw DraftRefused("R${registered.number} was registered but the draft was R${draft.number}; reopen the car")
         }
         File(car.dir, DRAFT_DIR).deleteRecursively()
         // The draft BIN was moved into the revision; keep the open file valid (view-only now).

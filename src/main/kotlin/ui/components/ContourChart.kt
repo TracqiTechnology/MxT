@@ -22,6 +22,11 @@ import ui.theme.ChartCyan
 import ui.theme.ChartOrange
 import ui.theme.GridColor
 import java.text.DecimalFormat
+import androidx.compose.foundation.background
+import ui.theme.TqTheme
+import ui.theme.chartCyan
+import ui.theme.chartOrange
+import ui.theme.TqFonts
 
 /**
  * Marching squares contour extraction.
@@ -127,6 +132,7 @@ fun ContourChart(
     yAxisLabel: String = "RPM",
     modifier: Modifier = Modifier.fillMaxSize()
 ) {
+    val tq = TqTheme.colors
     val contourData = remember(originalMap, calculatedMap) {
         val origZFlat = originalMap.zAxis.flatMap { it.toList() }
         val calcZFlat = calculatedMap.zAxis.flatMap { it.toList() }
@@ -179,23 +185,23 @@ fun ContourChart(
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Canvas(modifier = Modifier.size(12.dp)) { drawCircle(ChartCyan, radius = 5f) }
+                Canvas(modifier = Modifier.size(12.dp)) { drawCircle(tq.chartCyan, radius = 5f) }
                 Spacer(Modifier.width(4.dp))
                 Text("Original", fontSize = 11.sp, color = MaterialTheme.colorScheme.onBackground)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Canvas(modifier = Modifier.size(12.dp)) { drawCircle(ChartOrange, radius = 5f) }
+                Canvas(modifier = Modifier.size(12.dp)) { drawCircle(tq.chartOrange, radius = 5f) }
                 Spacer(Modifier.width(4.dp))
                 Text("Calculated", fontSize = 11.sp, color = MaterialTheme.colorScheme.onBackground)
             }
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
+            Canvas(modifier = Modifier.fillMaxSize().background(TqTheme.colors.plate2)) {
                 val chartW = size.width - leftMarginPx - rightMarginPx
                 val chartH = size.height - topMarginPx - bottomMarginPx
                 val formatter = DecimalFormat("#.##")
-                val tickLabelStyle = TextStyle(color = Color(0xFFF8F8F2), fontSize = 10.sp)
+                val tickLabelStyle = TextStyle(color = tq.chartAxis, fontFamily = TqFonts.Mono, fontSize = 10.sp)
 
                 val xPad = (contourData.xMax - contourData.xMin) * 0.02
                 val yPad = (contourData.yMax - contourData.yMin) * 0.02
@@ -215,21 +221,21 @@ fun ContourChart(
 
                 for (tick in xTicks) {
                     val x = mapX(tick)
-                    drawLine(GridColor, Offset(x, topMarginPx), Offset(x, topMarginPx + chartH), strokeWidth = 0.5f)
+                    drawLine(tq.chartGrid, Offset(x, topMarginPx), Offset(x, topMarginPx + chartH), strokeWidth = 0.5f)
                     val tickText = textMeasurer.measure(formatter.format(tick), tickLabelStyle)
                     drawText(tickText, topLeft = Offset(x - tickText.size.width / 2f, topMarginPx + chartH + 2f))
                 }
 
                 for (tick in yTicks) {
                     val y = mapY(tick)
-                    drawLine(GridColor, Offset(leftMarginPx, y), Offset(leftMarginPx + chartW, y), strokeWidth = 0.5f)
+                    drawLine(tq.chartGrid, Offset(leftMarginPx, y), Offset(leftMarginPx + chartW, y), strokeWidth = 0.5f)
                     val tickText = textMeasurer.measure(formatter.format(tick), tickLabelStyle)
                     drawText(tickText, topLeft = Offset(leftMarginPx - tickText.size.width - 4f, y - tickText.size.height / 2f))
                 }
 
                 // Border
                 drawRect(
-                    GridColor,
+                    tq.chartGrid,
                     topLeft = Offset(leftMarginPx, topMarginPx),
                     size = androidx.compose.ui.geometry.Size(chartW, chartH),
                     style = Stroke(1f)
@@ -253,8 +259,8 @@ fun ContourChart(
                     }
                 }
 
-                drawContours(contourData.origContours, ChartCyan, 2f)
-                drawContours(contourData.calcContours, ChartOrange, 2f)
+                drawContours(contourData.origContours, tq.chartCyan, 2f)
+                drawContours(contourData.calcContours, tq.chartOrange, 2f)
             }
 
             if (yAxisLabel.isNotEmpty()) {

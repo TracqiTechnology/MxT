@@ -33,6 +33,10 @@ import ui.screens.fueling.rememberFuelingCalculation
 import androidx.compose.ui.platform.testTag
 import ui.components.*
 import ui.components.ParameterField
+import ui.theme.TqTheme
+import ui.theme.chartRed
+import ui.theme.chartGreen
+import ui.theme.chartBlue
 import ui.theme.ChartBlue
 import ui.theme.ChartGreen
 import ui.theme.ChartMagenta
@@ -194,6 +198,7 @@ private fun ClosedLoopLogsTab(
     logProblem: String?,
     onLogProblem: (String?) -> Unit
 ) {
+    val tq = TqTheme.colors
     var showFilterDialog by remember { mutableStateOf(false) }
     val loadProgress by ClosedLoopLogParser.progress.collectAsState()
     val fileChooser = LocalFileChooser.current
@@ -216,8 +221,8 @@ private fun ClosedLoopLogsTab(
                 }
             }
             listOf(
-                ChartSeries("Excluded Sample", excludedPoints, ChartRed, showLine = false, showPoints = true),
-                ChartSeries("Included Sample", includedPoints, ChartGreen, showLine = false, showPoints = true)
+                ChartSeries("Excluded Sample", excludedPoints, tq.chartRed, showLine = false, showPoints = true),
+                ChartSeries("Included Sample", includedPoints, tq.chartGreen, showLine = false, showPoints = true)
             )
         } else emptyList()
     }
@@ -745,6 +750,7 @@ private fun ClosedLoopMlhfmTab(
     mlhfmMapConfigured: Boolean,
     mlhfmMapName: String?
 ) {
+    val tq = TqTheme.colors
     // Above the early return: re-reading a written BIN drops the correction for a moment, and the
     // result of that write has to survive it.
     var writeStatus by rememberBinWriteStatus()
@@ -780,10 +786,10 @@ private fun ClosedLoopMlhfmTab(
 
     val allSeries = remember(correction) {
         buildList {
-            add(ChartSeries("Original MLHFM", inputPoints, Primary, showLine = true, showPoints = false))
-            add(ChartSeries("Corrected MLHFM", correctedPoints, ChartRed, showLine = true, showPoints = false))
+            add(ChartSeries("Original MLHFM", inputPoints, tq.violet, showLine = true, showPoints = false))
+            add(ChartSeries("Corrected MLHFM", correctedPoints, tq.chartRed, showLine = true, showPoints = false))
             if (fitPoints.isNotEmpty()) {
-                add(ChartSeries("Fitted MLHFM", fitPoints, ChartBlue, showLine = true, showPoints = false))
+                add(ChartSeries("Fitted MLHFM", fitPoints, tq.chartBlue, showLine = true, showPoints = false))
             }
         }
     }
