@@ -186,7 +186,9 @@ object Drafts {
         val bin = File(dir, "R$number.bin")
         val createdAt = Instant.now()
         try {
-            Files.copy(parent.binFile.toPath(), bin.toPath(), StandardCopyOption.COPY_ATTRIBUTES)
+            // Bytes only: the store keeps revision BINs read-only, and the draft must be writable.
+            Files.copy(parent.binFile.toPath(), bin.toPath())
+            bin.setWritable(true)
             writeJson(dir, DraftJson(number, parent.number, createdAt.toString()))
         } catch (e: Exception) {
             dir.deleteRecursively()
