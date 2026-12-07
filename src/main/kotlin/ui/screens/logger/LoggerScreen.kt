@@ -246,6 +246,11 @@ fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: Logg
     val saveState by (watch?.save ?: remember { kotlinx.coroutines.flow.MutableStateFlow<RecordingSave>(RecordingSave.None) }).collectAsState()
     val recordingPhase by (watch?.phase ?: remember { kotlinx.coroutines.flow.MutableStateFlow(LoggerRecorder.Phase.IDLE) }).collectAsState()
     val frozenTarget by (watch?.target ?: remember { kotlinx.coroutines.flow.MutableStateFlow<LoggerRecorder.Target?>(null) }).collectAsState()
+    // Every sample of the recording, not only the 500 the charts keep: a pull of a long recording is counted whole.
+    var openedSamples by remember { mutableStateOf<List<LogSample>>(emptyList()) }
+    val pullSamples = remember(latestSample, loggerStatus, currentSession, openedLogVariables, openedSamples) {
+        if (openedLogVariables != null) openedSamples else currentSession?.samples?.toList() ?: recentSamples.toList()
+    }
     val canStartLogging = car?.let { ProjectAccess.onTheCar(it) != null } ?: true
 
     // Request focus on first composition for keyboard events
@@ -308,6 +313,7 @@ fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: Logg
             LoggerRevisionPanel(
                 car = openCar, status = loggerStatus, variables = variables, latest = latestSample,
                 recent = recentSamples, save = saveState, ecu = parsedEcuFile,
+                pullSamples = pullSamples,
                 recordingTarget = if (recordingPhase == LoggerRecorder.Phase.IDLE) null else frozenTarget?.revision,
                 onRetry = { watch?.retry() },
             )
@@ -502,6 +508,7 @@ fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: Logg
                             recentSamples.addAll(session.samples.takeLast(maxRecentSamples))
                             latestSample = session.samples.lastOrNull()
                             openedLogVariables = session.variables
+                            openedSamples = session.samples.toList()
                             selectedTab = 2  // Live Data tab
                         }
                     },

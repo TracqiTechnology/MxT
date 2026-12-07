@@ -22,7 +22,12 @@ import androidx.compose.ui.unit.dp
 import data.logger.LogSample
 import data.logger.LogVariable
 import data.logger.LoggerStatus
+import data.logs.LogPulls
 import data.logs.ProjectAccess
+import data.logs.Tone
+import data.model.EcuPlatform
+import data.preferences.optimizer.OptimizerPreferences
+import domain.model.optimizer.PullSegmenter
 import data.parser.ecu.EcuFile
 import data.project.Car
 import ui.components.ChartSeries
@@ -31,6 +36,9 @@ import ui.components.tq.Plate
 import ui.components.tq.StatusDot
 import ui.components.tq.StatusKind
 import ui.components.tq.TqOutlineButton
+import ui.screens.logs.marked
+import ui.screens.logs.statusKind
+import ui.screens.logs.verdictColor
 import ui.screens.projects.ProjectType
 import ui.screens.projects.projectColors
 import ui.theme.TqTheme
@@ -92,6 +100,8 @@ fun LoggerRevisionPanel(
     recent: List<LogSample>,
     save: RecordingSave,
     ecu: EcuFile?,
+    /** Every sample of the running or last recording (or the log opened in the Logger), for the pulls list. */
+    pullSamples: List<LogSample>,
     /** The revision the running recording is frozen to; null while nothing records. */
     recordingTarget: Int?,
     onRetry: () -> Unit,
@@ -116,14 +126,8 @@ fun LoggerRevisionPanel(
                         " · $count ${if (count == 1) "log" else "logs"}",
                     style = ProjectType.title(), color = c.text, modifier = Modifier.testTag("logger-logs-go-to"),
                 )
-                val facts = listOfNotNull(
-                    ecu?.partNumber?.takeIf { it.isNotBlank() }?.let { "part $it" },
-                    ecu?.swVersion?.takeIf { it.isNotBlank() }?.let { "software $it" },
-                ).joinToString(" · ")
-                if (facts.isNotEmpty()) {
-                    Text(".ecu file: $facts", style = ProjectType.small(), color = c.text2, modifier = Modifier.testTag("logger-ecu-facts"))
-                }
             }
+            EcuLine(car, ecu)
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val (kind, text) = when {
@@ -154,9 +158,79 @@ fun LoggerRevisionPanel(
                     KnockTile(variables, latest)
                 }
                 BoostChart(variables, recent)
+                PullsList(variables, pullSamples)
             }
         }
     }
+}
+
+/**
+ * The ECU the logger definition is for against the car's part number (screens.md section 10). The software version
+ * is never checked; a MED17 car logs over UDS, where MxT cannot read the ECU id yet.
+ */
+@Composable
+private fun EcuLine(car: Car, ecu: EcuFile?) {
+    val c = projectColors()
+    val line: Pair<Tone, String>? = when {
+        car.family == EcuPlatform.MED17 -> Tone.WARN to "MxT can't read the ECU id over UDS yet"
+        ecu == null -> null
+        else -> {
+            val part = ecu.partNumber?.takeIf { it.isNotBlank() }
+            val onCar = car.partNumber?.takeIf { it.isNotBlank() }
+            when {
+                part == null -> Tone.WARN to "Not checked: the logger definition names no ECU part number"
+                onCar == null -> Tone.WARN to "Not checked: this car has no part number on record"
+                part.filterNot { it.isWhitespace() }.equals(onCar.filterNot { it.isWhitespace() }, ignoreCase = true) ->
+                    Tone.OK to "Logger definition is for ECU $part, same as this car"
+                else -> Tone.BAD to "Logger definition is for ECU $part, not this car's ($onCar)"
+            }
+        }
+    }
+    line ?: return
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        StatusDot(line.first.statusKind(), Modifier.testTag("logger-ecu-line-dot").marked(line.first))
+        Text(line.second, style = ProjectType.small(), color = verdictColor(line.first), modifier = Modifier.testTag("logger-ecu-line").marked(line.first))
+        if (car.family != EcuPlatform.MED17) {
+            Text("software version: not checked", style = ProjectType.small(), color = c.text3, modifier = Modifier.testTag("logger-ecu-sw"))
+        }
+    }
+}
+
+/** "2 good pulls" and the pulls behind it, by the Optimizer's WOT filter and pull rule. */
+@Composable
+private fun PullsList(variables: List<LogVariable>, samples: List<LogSample>) {
+    val c = projectColors()
+    val minThrottle = OptimizerPreferences.minThrottleAngle
+    val result = remember(variables, samples.size, samples.lastOrNull()?.timestamp, minThrottle) { LogPulls.of(variables, samples, minThrottle) }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        when (result) {
+            LogPulls.Result.MissingChannels ->
+                Text(LogPulls.NEED, style = ProjectType.body(), color = c.text3, modifier = Modifier.testTag("logger-pulls-count"))
+            is LogPulls.Result.Found -> {
+                Text(
+                    "${result.good} good ${if (result.good == 1) "pull" else "pulls"}",
+                    style = ProjectType.title(), color = c.text, modifier = Modifier.testTag("logger-pulls-count"),
+                )
+                Text(
+                    "${result.pulls.size} ${if (result.pulls.size == 1) "pull" else "pulls"} with the throttle at ${LoggerChannels.format(minThrottle)} % or more",
+                    style = ProjectType.small(), color = c.text2, modifier = Modifier.testTag("logger-pulls-detail"),
+                )
+                result.pulls.forEachIndexed { i, p ->
+                    Text(
+                        "Pull ${i + 1} · ${p.rpmStart.toInt()} to ${p.rpmEnd.toInt()} rpm · ${p.sampleCount} samples · ${p.quality.label()}",
+                        style = ProjectType.small(), color = c.text2, modifier = Modifier.testTag("logger-pull-${i + 1}"),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun PullSegmenter.PullQuality.label() = when (this) {
+    PullSegmenter.PullQuality.GOOD -> "Good"
+    PullSegmenter.PullQuality.NOISY -> "Noisy"
+    PullSegmenter.PullQuality.SHORT -> "Short"
+    PullSegmenter.PullQuality.INCOMPLETE -> "Incomplete"
 }
 
 @Composable
@@ -193,7 +267,7 @@ private fun KnockTile(variables: List<LogVariable>, latest: LogSample?) {
     TileFrame("knock", "Knock retard") {
         val knock = LoggerChannels.knockingCylinders(variables, latest)
         when {
-            knock == null -> Text("not in this log", style = ProjectType.body(), color = c.text3, modifier = Modifier.testTag("logger-tile-knock-value"))
+            knock == null -> Text("not logged", style = ProjectType.body(), color = c.text3, modifier = Modifier.testTag("logger-tile-knock-value"))
             latest == null -> Text("no sample yet", style = ProjectType.body(), color = c.text3, modifier = Modifier.testTag("logger-tile-knock-value"))
             else -> {
                 Text(

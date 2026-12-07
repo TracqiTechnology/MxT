@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.dp
 import data.logs.ImportResult
 import data.logs.LogKind
 import data.logs.LogPolicy
+import data.logs.LogVerdicts
+import data.logs.Tone
 import data.model.EcuPlatform
 import ui.navigation.CalibrationTab
 import data.logs.ProjectAccess
@@ -88,6 +90,8 @@ class ToolLogs internal constructor(
     val toolLabel: String = "",
     /** The logs of the default revision that no tool of this screen reads: they are the car's, this screen cannot use them. */
     internal val unread: List<StoredLog> = emptyList(),
+    /** The logs of the default revision this tool reads by kind but that name another ECU than the car's: not read unless ticked. */
+    internal val otherEcu: List<StoredLog> = emptyList(),
 ) {
     fun reload() = LogChoices.reload(car.id, tool)
 
@@ -106,12 +110,15 @@ class ToolLogs internal constructor(
             val revisions = logs.map { it.revision }.distinct().sorted()
             val n = logs.size
             val noun = if (n == 1) "log" else "logs"
-            val waiting = defaultRevision?.let { available[it].orEmpty().size } ?: 0
+            val waiting = defaultRevision?.let { available[it].orEmpty().count { log -> !LogVerdicts.otherEcu(car, log.facts) } } ?: 0
             return when {
                 revisions.isEmpty() && single && waiting > 1 -> "Pick one of R$defaultRevision's $waiting logs"
                 revisions.isEmpty() && unread.isNotEmpty() ->
                     "No logs in R$defaultRevision that $toolLabel reads. Not read: ${unreadNames()}. " +
                         "$toolLabel reads ${kinds.joinToString(", ") { it.label }}."
+                revisions.isEmpty() && otherEcu.isNotEmpty() ->
+                    "No logs in R$defaultRevision for this car's ECU. Not read: " +
+                        otherEcu.take(3).joinToString(", ") { it.name } + " (${LogVerdicts.OTHER_ECU})"
                 revisions.isEmpty() -> defaultRevision?.let { "No logs in R$it yet" } ?: "No revision to read logs from"
                 else -> "$n $noun from ${revisions.joinToString(", ") { "R$it" }}"
             }
@@ -168,11 +175,14 @@ fun resolveToolLogs(car: Car, tool: LogTool): ToolLogs {
     val default = ProjectAccess.defaultRevision(car)?.number
     val choice = LogChoices.get(car.id, tool.key)?.takeIf { it.defaultRevision == default }
     val all = store.listCar(car).mapValues { (_, v) -> v.filter { it.facts.kind in kinds } }
+    // A log that names another ECU than the car's is the car's, but no tool reads it until the user ticks it.
+    val ofThisEcu = default?.let { all[it] }.orEmpty().filterNot { LogVerdicts.otherEcu(car, it.facts) }
     val selected = when {
         choice != null -> all.values.flatten().filter { it.id in choice.ids }
-        tool.single -> default?.let { all[it] }.orEmpty().takeIf { it.size == 1 }.orEmpty()
-        else -> default?.let { all[it] }.orEmpty()
+        tool.single -> ofThisEcu.takeIf { it.size == 1 }.orEmpty()
+        else -> ofThisEcu
     }
+    val otherEcu = default?.let { all[it] }.orEmpty().filter { LogVerdicts.otherEcu(car, it.facts) }
     // A log of a kind none of this screen's tools reads (a Zeitronix export on KFVPDKSD) is still the car's: say so.
     val screenKinds = LogTool.entries
         .filter { it == tool || (tool.calibrationTab() != null && it.calibrationTab() == tool.calibrationTab()) }
@@ -180,7 +190,7 @@ fun resolveToolLogs(car: Car, tool: LogTool): ToolLogs {
         .flatMapTo(HashSet()) { it.kinds(car.family) }
     val unread = default?.let { rev -> store.list(car.id, rev).filter { it.facts.kind !in screenKinds } }.orEmpty()
     return ToolLogs(car, tool.key, kinds, default, selected, all, customised = choice != null, single = tool.single,
-        reloads = LogChoices.reloadCount(car.id, tool.key), toolLabel = tool.label, unread = unread)
+        reloads = LogChoices.reloadCount(car.id, tool.key), toolLabel = tool.label, unread = unread, otherEcu = otherEcu)
 }
 
 /** [rememberToolLogs] for [tool] with the kinds it reads for the open car's family. */
@@ -327,6 +337,12 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                             Column(Modifier.weight(1f)) {
                                 Text(log.name, style = ProjectType.mono(), color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text(logLine(log), style = ProjectType.small(), color = c.text2)
+                                if (LogVerdicts.otherEcu(car, log.facts)) {
+                                    Text(
+                                        LogVerdicts.OTHER_ECU, style = ProjectType.small(), color = verdictColor(Tone.BAD),
+                                        modifier = Modifier.testTag("change-logs-other-ecu-${log.id}").marked(Tone.BAD),
+                                    )
+                                }
                             }
                             if (nav != null) {
                                 LinkText("Details", {

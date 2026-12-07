@@ -41,6 +41,7 @@ import data.preferences.wdkugdn.WdkugdnPreferences
 import data.preferences.xdf.XdfFilePreferences
 import data.logger.MockLoggerProcess
 import data.logs.ProjectAccess
+import data.project.Car
 import data.project.CurrentProject
 import data.project.ProjectMigration
 import data.project.ProjectStore
@@ -699,6 +700,9 @@ private fun captureLogsAndLogger() {
     projectStore.setOnTheCar(car.id, revision)
     check(waitFor { CurrentProject.car.value?.let { ProjectAccess.onTheCar(it) } != null }) { "The car did not take the revision on the car" }
     useLogs(emptyList())
+    // The car's part number is on record, so the Car row of Log detail and the Logger's ECU line check against it.
+    projectStore.updateCar(car.id) { it.copy(partNumber = "8D0907551M") }
+    check(waitFor { CurrentProject.car.value?.partNumber == "8D0907551M" }) { "The car did not take its part number" }
 
     for ((w, h) in logViewports) {
         captureScreen("logs/logger_before_recording_${w}x$h.png", w, h) { MxTApp(NavigationState().also { it.openCarSection(CarSection.Logger) }) }
@@ -706,13 +710,17 @@ private fun captureLogsAndLogger() {
 
     val files = listOf("log_typical_20190714_085416.csv", "log_typical_20200829_210803.csv", "log_typical_20200906_111205.csv")
         .map { File("example/me7/logs/me7/$it") }
-    store.import(car, revision, files)
+    // A MED9 ME7Logger log (1K0907115S) is the same kind as the 551M logs: imported, coral, and not read by default.
+    val med9Log = File("example/med9/logs/ldrpid_log.csv")
+    store.import(car, revision, files + med9Log)
     val first = store.list(car.id, revision).first { it.name == files[0].name }
+    val otherEcu = store.list(car.id, revision).first { it.name == med9Log.name }
 
     for ((w, h) in logViewports) {
         val size = "${w}x$h"
         captureScreen("logs/revision_logs_$size.png", w, h) { MxTApp(NavigationState().also { it.openCarSection(CarSection.RevisionLogs(revision)) }) }
         captureScreen("logs/log_detail_$size.png", w, h) { MxTApp(NavigationState().also { it.openCarSection(CarSection.LogDetail(first.id)) }) }
+        captureScreen("logs/log_detail_other_ecu_$size.png", w, h) { MxTApp(NavigationState().also { it.openCarSection(CarSection.LogDetail(otherEcu.id)) }) }
         captureScreen("logs/revisions_with_logs_$size.png", w, h) { MxTApp(NavigationState().also { it.navigateToCar(CarSection.Revisions) }) }
         for ((name, tab) in listOf("ldrpid" to CalibrationTab.LDRPID, "closed_loop" to CalibrationTab.CLOSED_LOOP, "plsol" to CalibrationTab.PLSOL)) {
             captureScreenWithLogData("logs/${name}_logs_$size.png", w, h, loadData = { Thread.sleep(500) }) {
@@ -733,10 +741,11 @@ private fun captureLogsAndLogger() {
     }
 
     // The Logger replaying a public log: connected, mid-recording, then saved into the revision.
-    val log = File("example/me7/logs/me7/log_typical_20201016_211141.csv")
+    // The log is the public one with its rows replaced by four WOT pulls (two good, one short, one incomplete).
+    val log = pullsLog(File("example/me7/logs/me7/log_typical_20201016_211141.csv"))
     for ((w, h) in logViewports) {
         val size = "${w}x$h"
-        val mock = MockLoggerProcess(replayDelayMs = 60)
+        val mock = MockLoggerProcess(replayDelayMs = 40)
         runBlocking { mock.connectWithFile(log) }
         val scene = ImageComposeScene(w, h, density = Density(1f)) {
             MxTTheme(darkTheme = darkTheme) {
@@ -769,6 +778,27 @@ private fun captureLogsAndLogger() {
     }
 }
 
+/** [log] with 80 rows of its last row, `nmot`, `wdkba` and `gangi` set to four WOT pulls: 2 good, 1 short, 1 incomplete. */
+private fun pullsLog(log: File): File {
+    val lines = log.readLines(Charsets.ISO_8859_1)
+    val namesAt = lines.indexOfFirst { it.startsWith("TimeStamp") }
+    val names = lines[namesAt].split(",").map { it.trim() }
+    val template = lines.last { it.isNotBlank() }.split(",")
+    // rows, first rpm, rpm step, throttle %
+    val runs = listOf(listOf(20, 2000, 150, 90), listOf(5, 4000, 0, 0), listOf(20, 2500, 150, 85), listOf(12, 3000, 50, 100), listOf(15, 2000, 60, 80), listOf(8, 2000, 60, 95))
+    val out = lines.take(namesAt + 3).toMutableList()
+    var i = 0
+    for ((rows, start, step, throttle) in runs) for (k in 0 until rows) {
+        val cells = template.toMutableList()
+        cells[0] = "%.3f".format(i++ * 0.05)
+        cells[names.indexOf("nmot")] = (start + k * step).toString()
+        cells[names.indexOf("wdkba")] = throttle.toString()
+        cells[names.indexOf("gangi")] = "3"
+        out += cells.joinToString(",")
+    }
+    return File.createTempFile("pulls", ".csv").also { it.deleteOnExit(); it.writeText(out.joinToString("\n") + "\n", Charsets.ISO_8859_1) }
+}
+
 /** Log detail of a DS1 log in the 404E car, with its VIN and last-flash file name masked (both are private). */
 private fun captureDs1LogDetail(dir: File) {
     println("\n--- DS1 Log detail ---")
@@ -779,10 +809,25 @@ private fun captureDs1LogDetail(dir: File) {
     val ds1 = logFiles(dir.path).firstOrNull() ?: error("No DS1 log in ${dir.path}")
     useLogs(listOf(ds1))
     val log = ProjectAccess.logs().list(car.id, revision).single()
+    val fields = ds1.readLines(Charsets.ISO_8859_1).first().split(",")
+    val rawVin = fields[1].trim()
+    val flashName = fields[4].trim().removePrefix("Last flash:").trim().replace('\\', '/').substringAfterLast('/')
     ui.screens.logs.LogPrivacy.maskPrivateValues = true
     try {
+        // No VIN on the car and no revision of that file name: amber "not checked", and "Unknown" with the banner.
         for ((w, h) in logViewports) {
             captureScreen("logs/log_detail_ds1_masked_${w}x$h.png", w, h) { MxTApp(NavigationState().also { it.openCarSection(CarSection.LogDetail(log.id)) }) }
+        }
+        // The car's VIN is the log's and R-revision's file has the name of the last-flashed file: lime and lime.
+        projectStore.updateCar(car.id) { c ->
+            c.copy(
+                vin = Car.normalizeVin(rawVin),
+                revisions = c.revisions.map { if (it.number == revision) it.copy(sourceFileName = flashName) else it },
+            )
+        }
+        check(waitFor { CurrentProject.car.value?.vin == Car.normalizeVin(rawVin) }) { "The car did not take its VIN" }
+        for ((w, h) in logViewports) {
+            captureScreen("logs/log_detail_ds1_matched_${w}x$h.png", w, h) { MxTApp(NavigationState().also { it.openCarSection(CarSection.LogDetail(log.id)) }) }
         }
     } finally {
         ui.screens.logs.LogPrivacy.maskPrivateValues = false

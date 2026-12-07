@@ -26,6 +26,14 @@ import java.nio.file.Files
 class LogsCar(val root: File, var car: Car) {
     val id get() = car.id
 
+    /** Changes the car's record and waits until the open car shows the change. */
+    fun edit(transform: (Car) -> Car) {
+        val updated = CurrentProject.store.value.updateCar(id, transform)
+        val deadline = System.currentTimeMillis() + 10_000
+        while (CurrentProject.car.value != updated && System.currentTimeMillis() < deadline) Thread.sleep(20)
+        car = CurrentProject.car.value ?: updated
+    }
+
     /** The app started again over the same project folder: what is in memory (the log choices) is gone. */
     fun reopen() {
         LogChoices.clear()
@@ -38,7 +46,10 @@ class LogsCar(val root: File, var car: Car) {
     }
 
     companion object {
-        fun install(family: EcuPlatform, bin: File, xdf: File, name: String = "Test car"): LogsCar {
+        fun install(
+            family: EcuPlatform, bin: File, xdf: File, name: String = "Test car",
+            partNumber: String? = null, vin: String? = null,
+        ): LogsCar {
             ReplayFixtures.require(bin)
             ReplayFixtures.require(xdf)
             val root = Files.createTempDirectory("mxt-logs-store").toFile().also { it.deleteOnExit() }
@@ -46,7 +57,8 @@ class LogsCar(val root: File, var car: Car) {
             val store = ProjectStore(root)
             CurrentProject.useStore(store)
             val customer = store.addCustomer("You")
-            val car = store.createCar(customer.id, name, family, bin, CarDefinitions(xdf = xdf.absolutePath), null, null)
+            val car = store.createCar(customer.id, name, family, bin, CarDefinitions(xdf = xdf.absolutePath), null, partNumber)
+            if (vin != null) store.updateCar(car.id) { it.copy(vin = Car.normalizeVin(vin)) }
             store.setOnTheCar(car.id, 0)
             CurrentProject.openCustomer(customer.id)
             CurrentProject.openCar(car.id)

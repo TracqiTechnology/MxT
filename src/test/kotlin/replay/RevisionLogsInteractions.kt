@@ -37,6 +37,11 @@ object RevisionLogsInteractions {
     fun ComposeUiTest.textUnderTag(tag: String): String? =
         onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()?.allText()
 
+    /** The colour mark ("lime", "coral", "amber") of the first element under [tag], or null. */
+    fun ComposeUiTest.markUnderTag(tag: String): String? =
+        onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()
+            ?.config?.getOrNull(SemanticsProperties.StateDescription)
+
     /** Every piece of text on screen, joined with newlines. */
     fun ComposeUiTest.screenText(): String =
         onAllNodes(androidx.compose.ui.test.isRoot(), useUnmergedTree = true).fetchSemanticsNodes().joinToString("\n") { it.allText() }

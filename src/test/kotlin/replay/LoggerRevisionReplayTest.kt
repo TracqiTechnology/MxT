@@ -12,9 +12,12 @@ import data.logs.LogKind
 import data.logs.LogOrigin
 import data.logs.ProjectAccess
 import data.model.EcuPlatform
+import replay.RevisionLogsInteractions.markUnderTag
 import replay.RevisionLogsInteractions.tagExists
 import replay.RevisionLogsInteractions.textUnderTag
 import replay.RevisionLogsInteractions.toolLogsLabel
+import support.PrivateTestData
+import support.RequiresPrivateTestData
 import ui.navigation.CalibrationTab
 import ui.navigation.CarSection
 import ui.navigation.NavigationState
@@ -133,7 +136,10 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
             assertTrue(!tagExists("logger-tile-rpm"), "no tiles before a log has any channel")
 
             typeInto(".ecu File", ecu.absolutePath)
-            awaitTag("logger-ecu-facts", ".ecu file: part 06A906012AE · software 0001")
+            // The .ecu is for 06A906012AE; the test car has no part number on record, so the line says it did not check.
+            awaitTag("logger-ecu-line", "Not checked: this car has no part number on record")
+            assertEquals("amber", markUnderTag("logger-ecu-line"))
+            assertEquals("software version: not checked", textUnderTag("logger-ecu-sw"))
 
             record(withBothBoostChannels, 40)
             awaitTag("logger-state", "Saved to R0 as mxt_log_")
@@ -144,6 +150,9 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
             assertEquals("831.6 mbar", textUnderTag("logger-tile-boost-value"))
             assertEquals("75.8 °C", textUnderTag("logger-tile-coolant-value"))
             assertEquals("0 of 6 cylinders", textUnderTag("logger-tile-knock-value"))
+            // No row of this log has the throttle at 80 % (wdkba peaks at 3.92 %): no pull.
+            assertEquals("0 good pulls", textUnderTag("logger-pulls-count"))
+            assertEquals("0 pulls with the throttle at 80 % or more", textUnderTag("logger-pulls-detail"))
             // Timing and wastegate, from the raw last row: zwout 2.25 °KW, ldtvm 0 (the log gives it no unit).
             val raw = rawRow(withBothBoostChannels)
             assertEquals("2.25", raw["zwout"]); assertEquals("0", raw["ldtvm"])
@@ -218,12 +227,17 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
             assertEquals("180.2 %", textUnderTag("logger-tile-load-value"))
             assertEquals("2022 hPa", textUnderTag("logger-tile-boost-value"))
             assertEquals("88.5 Grad C", textUnderTag("logger-tile-coolant-value"))
-            assertEquals("not in this log", textUnderTag("logger-tile-knock-value"))
+            assertEquals("not logged", textUnderTag("logger-tile-knock-value"))
             assertTrue(!tagExists("logger-tile-knock-largest"), "no retard number without dwkrz channels")
             assertEquals("not in this log", textUnderTag("logger-tile-timing-value"))
             assertEquals("70.7 %TV", textUnderTag("logger-tile-wastegate-value"))   // ldtvm 70.69 %TV in the last row
             assertTrue(tagExists("logger-boost-chart"), "pvdks_w and plsol_w are both in the log")
             assertEquals(150, ProjectAccess.logs().list(car.id, 0).single().facts.rows)
+            // wdkba reaches 82 % in 54 of the 150 rows; their rpm runs 5721 to 6016 (span 324, below the 800 of a Short pull),
+            // with no gear change and 6 reversals of 54 (below 20 %): one pull, Short, so no good pull. Applied by hand.
+            assertEquals("0 good pulls", textUnderTag("logger-pulls-count"))
+            assertEquals("1 pull with the throttle at 80 % or more", textUnderTag("logger-pulls-detail"))
+            assertEquals("Pull 1 · 5721 to 6016 rpm · 54 samples · Short", textUnderTag("logger-pull-1"))
         }
     }
 
@@ -323,6 +337,110 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
             awaitTag("logger-state", "Saved to R0 as mxt_log_")
             assertEquals("Latest: 1699 mbar actual, 1199 mbar requested", textUnderTag("logger-boost-latest"))
             assertEquals(700, ProjectAccess.logs().list(car.id, 0).single().facts.rows)
+        }
+    }
+
+    /**
+     * 80 rows of [log]'s last row with `nmot`, `wdkba` and `gangi` set: A 20 rows rpm 2000 +150 each at 90 %; 5 rows at 0 %;
+     * B 20 rows 2500 +150 at 85 %; C 12 rows 3000 +50 at 100 %; D 15 rows 2000 +60 at 80 %; E 8 rows 2000 +60 at 95 %. Gear 3.
+     */
+    private fun pullsLog(log: File, dropColumn: String? = null): File {
+        val lines = log.readLines(Charsets.ISO_8859_1)
+        val namesAt = lines.indexOfFirst { it.startsWith("TimeStamp") }
+        val names = lines[namesAt].split(",").map { it.trim() }
+        val template = lines.last { it.isNotBlank() }.split(",")
+        data class Run(val rows: Int, val start: Int, val step: Int, val throttle: Int)
+        val runs = listOf(Run(20, 2000, 150, 90), Run(5, 4000, 0, 0), Run(20, 2500, 150, 85), Run(12, 3000, 50, 100), Run(15, 2000, 60, 80), Run(8, 2000, 60, 95))
+        val out = lines.take(namesAt + 3).toMutableList()
+        var i = 0
+        for (r in runs) for (k in 0 until r.rows) {
+            val cells = template.toMutableList()
+            cells[0] = "%.3f".format(i++ * 0.05)
+            cells[names.indexOf("nmot")] = (r.start + k * r.step).toString()
+            cells[names.indexOf("wdkba")] = r.throttle.toString()
+            cells[names.indexOf("gangi")] = "3"
+            out += cells.joinToString(",")
+        }
+        val dropAt = dropColumn?.let { names.indexOf(it) }
+        val kept = if (dropAt == null) out else out.mapIndexed { n, line ->
+            if (n < namesAt || line.isBlank()) line else line.split(",").filterIndexed { c, _ -> c != dropAt }.joinToString(",")
+        }
+        return File.createTempFile("pulls", ".csv").also { it.deleteOnExit(); it.writeText(kept.joinToString("\n") + "\n", Charsets.ISO_8859_1) }
+    }
+
+    @Test
+    fun `the pulls list counts the good pulls by the Optimizer's WOT filter and pull rule`() {
+        data.preferences.optimizer.OptimizerPreferences.minThrottleAngle = 80.0
+        LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
+        val nav = NavigationState()
+        run(nav, replayDelayMs = 3) {
+            onUi { nav.openCarSection(CarSection.Logger) }
+            record(pullsLog(withBothBoostChannels), 80)
+            awaitTag("logger-state", "Saved to R0 as mxt_log_")
+            // Throttle at 80 % or more (inclusive): A 20, B 20, C 12, D 15 and E 8 rows. By hand with the constants of
+            // the rule (a drop over 400 rpm splits, under 10 rows is no pull, span 1500 Good / 800 Incomplete, below Short):
+            // A 2000-4850 span 2850 Good; B 2500-5350 span 2850 Good; C 3000-3550 span 550 Short; D 2000-2840 span 840
+            // Incomplete; E has 8 rows, no pull. Two good pulls of four.
+            assertEquals("2 good pulls", textUnderTag("logger-pulls-count"))
+            assertEquals("4 pulls with the throttle at 80 % or more", textUnderTag("logger-pulls-detail"))
+            assertEquals("Pull 1 · 2000 to 4850 rpm · 20 samples · Good", textUnderTag("logger-pull-1"))
+            assertEquals("Pull 2 · 2500 to 5350 rpm · 20 samples · Good", textUnderTag("logger-pull-2"))
+            assertEquals("Pull 3 · 3000 to 3550 rpm · 12 samples · Short", textUnderTag("logger-pull-3"))
+            assertEquals("Pull 4 · 2000 to 2840 rpm · 15 samples · Incomplete", textUnderTag("logger-pull-4"))
+            assertTrue(!tagExists("logger-pull-5"), "eight rows are no pull")
+        }
+    }
+
+    @Test
+    fun `a log without the throttle angle says the pulls need nmot and wdkba`() {
+        LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
+        val nav = NavigationState()
+        run(nav, replayDelayMs = 3) {
+            onUi { nav.openCarSection(CarSection.Logger) }
+            record(pullsLog(withBothBoostChannels, dropColumn = "wdkba"), 80)
+            awaitTag("logger-state", "Saved to R0 as mxt_log_")
+            assertEquals("Pulls need nmot and wdkba", textUnderTag("logger-pulls-count"))
+            assertTrue(!tagExists("logger-pulls-detail"), "no pull count without the channels")
+        }
+    }
+
+    private fun ecuLineOf(partNumber: String?): Triple<String?, String?, String?> {
+        LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf, partNumber = partNumber)
+        val nav = NavigationState()
+        var line: Triple<String?, String?, String?>? = null
+        run(nav) {
+            onUi { nav.openCarSection(CarSection.Logger) }
+            typeInto(".ecu File", ecu.absolutePath)
+            waitUntil(timeoutMillis = 30_000) { tagExists("logger-ecu-line") }
+            line = Triple(textUnderTag("logger-ecu-line"), markUnderTag("logger-ecu-line"), markUnderTag("logger-ecu-line-dot"))
+        }
+        return line!!
+    }
+
+    @Test
+    fun `the Logger's ECU line compares the logger definition's part number with the car's - lime, coral, or amber`() {
+        // The .ecu file states PartNumber 06A906012AE.
+        assertEquals(
+            Triple("Logger definition is for ECU 06A906012AE, same as this car", "lime", "lime"), ecuLineOf("06A906012AE"),
+        )
+        assertEquals(
+            Triple("Logger definition is for ECU 06A906012AE, not this car's (8D0907551M)", "coral", "coral"), ecuLineOf("8D0907551M"),
+        )
+        assertEquals(Triple("Not checked: this car has no part number on record", "amber", "amber"), ecuLineOf(null))
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `a MED17 car's Logger says MxT cannot read the ECU id over UDS yet`() {
+        val pair = LdrpidW4.med17Pairs().first()
+        LogsCar.install(EcuPlatform.MED17, PrivateTestData.file(pair.bin), PrivateTestData.file(pair.platform.xdf))
+        val nav = NavigationState()
+        run(nav) {
+            onUi { nav.openCarSection(CarSection.Logger) }
+            waitUntil(timeoutMillis = 30_000) { tagExists("logger-ecu-line") }
+            assertEquals("MxT can't read the ECU id over UDS yet", textUnderTag("logger-ecu-line"))
+            assertEquals("amber", markUnderTag("logger-ecu-line"))
+            assertTrue(!tagExists("logger-ecu-sw"), "no software check line over UDS")
         }
     }
 
