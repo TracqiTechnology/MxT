@@ -59,7 +59,7 @@ internal fun linkedRows(car: Car, customerName: String?, log: StoredLog): List<L
                 LogKind.ME7LOGGER_CSV -> listOfNotNull(
                     f.partNumber?.let { "ECU $it" }, f.swVersion?.let { "SW $it" },
                 ).joinToString(" · ").ifEmpty { null }?.let { "$it in this log" }
-                LogKind.DS1_CSV -> f.vin?.let { "VIN ${it} in this log" }
+                LogKind.DS1_CSV -> f.vin?.let { "VIN ${LogPrivacy.show(it)} in this log" }
                 else -> null
             } ?: "This log carries no VIN or ECU id"
             (if (log.origin == LogOrigin.IMPORTED) "Imported into this car by you. " else "Found in this car's folder. ") + carried
@@ -68,7 +68,7 @@ internal fun linkedRows(car: Car, customerName: String?, log: StoredLog): List<L
     val revisionHow = when {
         recorded -> "Recorded into R${log.revision} by the Logger"
         f.kind == LogKind.DS1_CSV && f.lastFlash != null ->
-            "Filed into R${log.revision} by you. Last flash in this log: ${f.lastFlash}"
+            "Filed into R${log.revision} by you. Last flash in this log: ${LogPrivacy.show(f.lastFlash)}"
         else -> "Filed into R${log.revision} by you. ${f.kind.source} logs don't say which file was flashed"
     }
     val definition = (car.definitions.xdf ?: car.definitions.kp ?: car.definitions.a2l)?.let { File(it).name }
@@ -82,6 +82,16 @@ internal fun linkedRows(car: Car, customerName: String?, log: StoredLog): List<L
             null, "log-linked-definitions",
         ),
     )
+}
+
+/**
+ * Set by the screenshot harness only, so that the images of a private log show no VIN and no flash file name;
+ * the app never sets it and shows both as the log states them.
+ */
+object LogPrivacy {
+    @Volatile var maskPrivateValues: Boolean = false
+
+    fun show(value: String): String = if (maskPrivateValues) "•".repeat(value.length.coerceIn(6, 17)) else value
 }
 
 /** The tools whose current log choice includes [log]. */

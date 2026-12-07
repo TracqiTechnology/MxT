@@ -9,6 +9,9 @@ import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.logs.ProjectAccess
 import data.model.EcuPlatform
 import replay.RevisionLogsInteractions.importOnTool
+import replay.RevisionLogsInteractions.screenText
+import support.PrivateTestData
+import support.RequiresPrivateTestData
 import replay.RevisionLogsInteractions.tagExists
 import replay.RevisionLogsInteractions.textUnderTag
 import replay.RevisionLogsInteractions.toolLogsLabel
@@ -103,6 +106,75 @@ class LogDetailReplayTest : ReplayTestBase() {
             onUi { nav2.openCarSection(CarSection.LogDetail(id)) }
             awaitTag("log-detail-title")
             assertDetailOfFirstLog(car)
+        }
+    }
+
+    private fun SkikoComposeUiTest.importIntoR0(chooser: FakeFileChooser, nav: NavigationState, files: List<File>) {
+        onUi { nav.openCarSection(CarSection.RevisionLogs(0)) }
+        awaitTag("revision-logs-import")
+        chooser.queueOpenMultiple(files)
+        onNodeWithTag("revision-logs-import").performClick()
+        waitForIdle()
+    }
+
+    private fun SkikoComposeUiTest.assertNoVerdict(text: String) {
+        for (row in listOf("car", "revision", "definitions")) assertTrue(!tagExists("log-linked-$row-dot"), "no dot on $row")
+        assertTrue(!text.contains("unknown revision", ignoreCase = true) && !text.contains("Add file as"), "no unknown-revision banner")
+        assertTrue(!text.contains("matches", ignoreCase = true), "no match claim")
+    }
+
+    /** MED9 `ldrpid_log.csv` states `PartNumber = 1K0907115S`, `SWVersion = 0001` (public, generated); the car's BIN is 8D0907551M. */
+    @Test
+    fun `a MED9 log in the 551M car shows its own ECU id and the screen claims no match for it`() {
+        val car = LogsCar.install(EcuPlatform.ME7, bin, xdf)
+        val med9Log = File("example/med9/logs/ldrpid_log.csv")
+        val chooser = FakeFileChooser()
+        val nav = NavigationState()
+        run(chooser, nav) {
+            importIntoR0(chooser, nav, listOf(med9Log, logs[0]))
+            val med9 = ProjectAccess.logs().list(car.id, 0).first { it.name == med9Log.name }
+            val me7 = ProjectAccess.logs().list(car.id, 0).first { it.name == logs[0].name }
+
+            onUi { nav.openCarSection(CarSection.LogDetail(med9.id)) }
+            awaitTag("log-detail-title")
+            assertEquals("Imported into this car by you. ECU 1K0907115S · SW 0001 in this log", textUnderTag("log-linked-car-how"))
+            assertEquals("Filed into R0 by you. ME7Logger logs don't say which file was flashed", textUnderTag("log-linked-revision-how"))
+            assertNoVerdict(screenText())
+
+            // The 551M log in the same car shows its own id, with the same absence of a verdict.
+            onUi { nav.openCarSection(CarSection.LogDetail(me7.id)) }
+            waitUntil(timeoutMillis = 30_000) { textUnderTag("log-detail-title") == logs[0].name }
+            assertEquals("Imported into this car by you. ECU 8D0907551M · SW 0002 in this log", textUnderTag("log-linked-car-how"))
+            assertNoVerdict(screenText())
+        }
+    }
+
+    /**
+     * DS1 line 1 is `DS1 firmware, VIN, ECU id text, modified flag, Last flash:<path>`; the expected texts are read from
+     * the raw line here, never written down (private data).
+     */
+    @Test
+    @RequiresPrivateTestData
+    fun `a DS1 log in the 404E car shows the VIN and the last flash as the file states them, with no verdict and no banner`() {
+        val pair = LdrpidW4.med17Pairs().first()
+        val ds1 = pair.platform.logs.map(PrivateTestData::file).first()
+        val fields = ds1.readLines(Charsets.ISO_8859_1).first().split(",")
+        val vin = fields[1].trim()
+        val lastFlash = fields[4].trim().removePrefix("Last flash:").trim()
+        assertTrue(vin.isNotEmpty() && lastFlash.isNotEmpty(), "the raw line carries both")
+
+        val car = LogsCar.install(EcuPlatform.MED17, PrivateTestData.file(pair.bin), PrivateTestData.file(pair.platform.xdf))
+        val chooser = FakeFileChooser()
+        val nav = NavigationState()
+        run(chooser, nav) {
+            importIntoR0(chooser, nav, listOf(ds1))
+            val log = ProjectAccess.logs().list(car.id, 0).single()
+            onUi { nav.openCarSection(CarSection.LogDetail(log.id)) }
+            awaitTag("log-detail-title")
+            assertEquals("Imported into this car by you. VIN $vin in this log", textUnderTag("log-linked-car-how"))
+            assertEquals("Filed into R0 by you. Last flash in this log: $lastFlash", textUnderTag("log-linked-revision-how"))
+            assertTrue(textUnderTag("log-detail-sub")!!.startsWith("Dyno Spectrum"), textUnderTag("log-detail-sub"))
+            assertNoVerdict(screenText())
         }
     }
 }

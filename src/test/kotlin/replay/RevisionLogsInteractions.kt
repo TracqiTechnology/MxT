@@ -37,6 +37,10 @@ object RevisionLogsInteractions {
     fun ComposeUiTest.textUnderTag(tag: String): String? =
         onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()?.allText()
 
+    /** Every piece of text on screen, joined with newlines. */
+    fun ComposeUiTest.screenText(): String =
+        onAllNodes(androidx.compose.ui.test.isRoot(), useUnmergedTree = true).fetchSemanticsNodes().joinToString("\n") { it.allText() }
+
     fun ComposeUiTest.tagExists(tag: String): Boolean =
         onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 

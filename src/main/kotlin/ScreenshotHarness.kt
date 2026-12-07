@@ -565,6 +565,7 @@ fun main() {
     openAdoptedCar("Customer B", "Test car 404E")
 
     val med17LogDir = File("example/med17/logs/aggressive-tune")
+    captureDs1LogDetail(med17LogDir)
 
     // MED17 hero shot / overview
     captureScreen("med17/me7Tuner_med17.png") {
@@ -679,10 +680,14 @@ fun main() {
 
 private lateinit var projectStore: ProjectStore
 
+/** The two window sizes the log screens are checked at (width x height). */
+private val logViewports = listOf(1440 to 900, 1280 to 800)
+
 /**
- * The logs of the open car's revision and the Logger: the revision's log list, Log detail, the tools reading
- * "3 logs from R1", the Change logs dialog and the Logger recording and saving. The logs are the public ME7
- * logs of 8D0907551M cars; no DS1 log (VIN, flash name) is shown.
+ * The logs of the open car's revision and the Logger, at both [logViewports]: the revision's log list, Log
+ * detail of an imported log and of the Logger's own recording, the tools reading "3 logs from R1", the Change
+ * logs dialog and the Logger recording and saving. The logs are the public ME7 logs of 8D0907551M cars; the
+ * DS1 Log detail (which has a VIN and a flash file name) is [captureDs1LogDetail].
  */
 private fun captureLogsAndLogger() {
     println("\n--- Logs and Logger Screenshots ---")
@@ -690,61 +695,107 @@ private fun captureLogsAndLogger() {
     val revision = ProjectAccess.defaultRevision(car)?.number ?: error("The car has no revision")
     val store = ProjectAccess.logs()
     File(outputRoot, "logs").mkdirs()
+    // Recordings go to the revision on the car: this revision.
+    projectStore.setOnTheCar(car.id, revision)
+    check(waitFor { CurrentProject.car.value?.let { ProjectAccess.onTheCar(it) } != null }) { "The car did not take the revision on the car" }
     useLogs(emptyList())
 
-    captureScreen("logs/logger_before_recording.png") { MxTApp(NavigationState().also { it.openCarSection(CarSection.Logger) }) }
+    for ((w, h) in logViewports) {
+        captureScreen("logs/logger_before_recording_${w}x$h.png", w, h) { MxTApp(NavigationState().also { it.openCarSection(CarSection.Logger) }) }
+    }
 
     val files = listOf("log_typical_20190714_085416.csv", "log_typical_20200829_210803.csv", "log_typical_20200906_111205.csv")
         .map { File("example/me7/logs/me7/$it") }
     store.import(car, revision, files)
     val first = store.list(car.id, revision).first { it.name == files[0].name }
 
-    captureScreen("logs/revision_logs.png") { MxTApp(NavigationState().also { it.openCarSection(CarSection.RevisionLogs(revision)) }) }
-    captureScreen("logs/log_detail.png", height = 1300) { MxTApp(NavigationState().also { it.openCarSection(CarSection.LogDetail(first.id)) }) }
-    captureScreen("logs/revisions_with_logs.png") { MxTApp(NavigationState().also { it.navigateToCar(CarSection.Revisions) }) }
-
-    for ((name, tab) in listOf("ldrpid" to CalibrationTab.LDRPID, "closed_loop" to CalibrationTab.CLOSED_LOOP, "plsol" to CalibrationTab.PLSOL)) {
-        captureScreenWithLogData("logs/${name}_logs.png", height = 1200, loadData = { Thread.sleep(500) }) {
-            MxTApp(NavigationState().also { it.navigateToCalibration(tab) })
+    for ((w, h) in logViewports) {
+        val size = "${w}x$h"
+        captureScreen("logs/revision_logs_$size.png", w, h) { MxTApp(NavigationState().also { it.openCarSection(CarSection.RevisionLogs(revision)) }) }
+        captureScreen("logs/log_detail_$size.png", w, h) { MxTApp(NavigationState().also { it.openCarSection(CarSection.LogDetail(first.id)) }) }
+        captureScreen("logs/revisions_with_logs_$size.png", w, h) { MxTApp(NavigationState().also { it.navigateToCar(CarSection.Revisions) }) }
+        for ((name, tab) in listOf("ldrpid" to CalibrationTab.LDRPID, "closed_loop" to CalibrationTab.CLOSED_LOOP, "plsol" to CalibrationTab.PLSOL)) {
+            captureScreenWithLogData("logs/${name}_logs_$size.png", w, h, loadData = { Thread.sleep(500) }) {
+                MxTApp(NavigationState().also { it.navigateToCalibration(tab) })
+            }
         }
-    }
-    captureScreenWithLogData("logs/optimizer_logs.png", height = 1400, loadData = { Thread.sleep(500) }) {
-        MxTApp(NavigationState().also { it.navigateToOptimizer() })
-    }
-    captureScreen("logs/change_logs_dialog.png") {
-        MxTApp(NavigationState().also { it.navigateToOptimizer() })
-        androidx.compose.runtime.CompositionLocalProvider(
-            ui.navigation.LocalNavigationState provides null
-        ) {
-            ui.screens.logs.ChangeLogsDialog(ui.screens.logs.resolveToolLogs(car, ui.screens.logs.LogTool.OPTIMIZER)) {}
+        captureScreenWithLogData("logs/optimizer_logs_$size.png", w, h, loadData = { Thread.sleep(500) }) {
+            MxTApp(NavigationState().also { it.navigateToOptimizer() })
         }
-    }
-
-    // The Logger replaying a public log: mid-recording, then saved into the revision.
-    val mock = MockLoggerProcess(replayDelayMs = 60)
-    val log = File("example/me7/logs/me7/log_typical_20201016_211141.csv")
-    runBlocking { mock.connectWithFile(log) }
-    val scene = ImageComposeScene(1480, 1180, density = Density(1f)) {
-        MxTTheme(darkTheme = darkTheme) {
-            androidx.compose.runtime.CompositionLocalProvider(ui.screens.logger.LocalLoggerManager provides mock) {
-                MxTApp(NavigationState().also { it.openCarSection(CarSection.Logger) })
+        captureScreen("logs/change_logs_dialog_$size.png", w, h) {
+            MxTApp(NavigationState().also { it.navigateToOptimizer() })
+            androidx.compose.runtime.CompositionLocalProvider(
+                ui.navigation.LocalNavigationState provides null
+            ) {
+                ui.screens.logs.ChangeLogsDialog(ui.screens.logs.resolveToolLogs(car, ui.screens.logs.LogTool.OPTIMIZER)) {}
             }
         }
     }
-    fun shot(filename: String) {
-        repeat(20) { scene.render(it * 16_000_000L) }
-        val data = scene.render(320_000_000L).encodeToData(EncodedImageFormat.PNG) ?: error("Failed to encode $filename")
-        writeImage(filename, data.bytes)
-        println("Captured $filename")
+
+    // The Logger replaying a public log: connected, mid-recording, then saved into the revision.
+    val log = File("example/me7/logs/me7/log_typical_20201016_211141.csv")
+    for ((w, h) in logViewports) {
+        val size = "${w}x$h"
+        val mock = MockLoggerProcess(replayDelayMs = 60)
+        runBlocking { mock.connectWithFile(log) }
+        val scene = ImageComposeScene(w, h, density = Density(1f)) {
+            MxTTheme(darkTheme = darkTheme) {
+                androidx.compose.runtime.CompositionLocalProvider(ui.screens.logger.LocalLoggerManager provides mock) {
+                    MxTApp(NavigationState().also { it.openCarSection(CarSection.Logger) })
+                }
+            }
+        }
+        fun shot(filename: String) {
+            repeat(20) { scene.render(it * 16_000_000L) }
+            val data = scene.render(320_000_000L).encodeToData(EncodedImageFormat.PNG) ?: error("Failed to encode $filename")
+            writeImage(filename, data.bytes)
+            println("Captured $filename")
+        }
+        shot("logs/logger_connected_$size.png")
+        runBlocking { mock.startLogging() }
+        Thread.sleep(1300)
+        shot("logs/logger_recording_$size.png")
+        Thread.sleep(2500)
+        shot("logs/logger_saved_$size.png")
+        scene.close()
+        runBlocking { mock.disconnect() }
+        ui.screens.logger.LoggerRecorder.reset()
     }
-    shot("logs/logger_connected.png")
-    runBlocking { mock.startLogging() }
-    Thread.sleep(1300)
-    shot("logs/logger_recording.png")
-    Thread.sleep(2500)
-    shot("logs/logger_saved.png")
-    scene.close()
-    runBlocking { mock.disconnect() }
+
+    // Log detail of the Logger's own recording: MxT made the facts, so they carry a dot.
+    val recorded = store.list(car.id, revision).last { it.origin == data.logs.LogOrigin.RECORDED }
+    for ((w, h) in logViewports) {
+        captureScreen("logs/log_detail_recording_${w}x$h.png", w, h) { MxTApp(NavigationState().also { it.openCarSection(CarSection.LogDetail(recorded.id)) }) }
+    }
+}
+
+/** Log detail of a DS1 log in the 404E car, with its VIN and last-flash file name masked (both are private). */
+private fun captureDs1LogDetail(dir: File) {
+    println("\n--- DS1 Log detail ---")
+    val car = CurrentProject.car.value ?: error("A car must be open")
+    val revision = ProjectAccess.defaultRevision(car)?.number ?: error("The car has no revision")
+    projectStore.setOnTheCar(car.id, revision)
+    check(waitFor { CurrentProject.car.value?.let { ProjectAccess.onTheCar(it) } != null }) { "The car did not take the revision on the car" }
+    val ds1 = logFiles(dir.path).firstOrNull() ?: error("No DS1 log in ${dir.path}")
+    useLogs(listOf(ds1))
+    val log = ProjectAccess.logs().list(car.id, revision).single()
+    ui.screens.logs.LogPrivacy.maskPrivateValues = true
+    try {
+        for ((w, h) in logViewports) {
+            captureScreen("logs/log_detail_ds1_masked_${w}x$h.png", w, h) { MxTApp(NavigationState().also { it.openCarSection(CarSection.LogDetail(log.id)) }) }
+        }
+    } finally {
+        ui.screens.logs.LogPrivacy.maskPrivateValues = false
+    }
+}
+
+private fun waitFor(timeoutMs: Long = 10_000, condition: () -> Boolean): Boolean {
+    val end = System.currentTimeMillis() + timeoutMs
+    while (System.currentTimeMillis() < end) {
+        if (condition()) return true
+        Thread.sleep(50)
+    }
+    return condition()
 }
 
 /** A store of its own under `mxt.appDataDir`, with customer "You" and "Customer B". */

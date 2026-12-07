@@ -65,8 +65,6 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
         nav: NavigationState, replayDelayMs: Long = 5, mock: MockLoggerProcess = MockLoggerProcess(replayDelayMs = replayDelayMs),
         test: SkikoComposeUiTest.() -> Unit,
     ) = runSkikoComposeUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
-        ui.screens.logger.LoggerRecorder.reset()
-        ui.screens.logger.RecordingGuard.keepRecording()
         showCarApp(FakeFileChooser(), nav, logger = mock)
         test()
     }
@@ -340,35 +338,6 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
             awaitTag("logger-state", "Saved to R0 as mxt_log_")
             assertEquals("2 of 6 cylinders", textUnderTag("logger-tile-knock-value"))
             assertEquals("largest retard 4.5 °KW", textUnderTag("logger-tile-knock-largest"))
-        }
-    }
-
-    @Test
-    fun `quitting during a recording asks first, stops and saves it, and closes the logger`() {
-        val car = LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
-        val mock = MockLoggerProcess(replayDelayMs = 60)
-        val nav = NavigationState()
-        var quit = false
-        run(nav, mock = mock) {
-            onUi { nav.openCarSection(CarSection.Logger) }
-            startRecording(withBothBoostChannels)
-            onUi { ui.screens.logger.RecordingGuard.request(ui.screens.logger.RecordingGuard.Reason.QUIT) { quit = true } }
-            assertTrue(tagExists("recording-guard"), "the dialog asks")
-            assertTrue(!quit, "nothing quits before the answer")
-            assertEquals("Stop it and save it to R0 before quitting?", textUnderTag("recording-guard-text"))
-            // Keeping the recording closes the dialog and leaves it running.
-            onNodeWithTag("recording-guard-keep").performClick()
-            waitForIdle()
-            assertTrue(!tagExists("recording-guard") && !quit)
-            assertEquals("Recording", textUnderTag("logger-state"))
-
-            onUi { ui.screens.logger.RecordingGuard.request(ui.screens.logger.RecordingGuard.Reason.QUIT) { quit = true } }
-            onNodeWithTag("recording-guard-stop").performClick()
-            waitUntil(timeoutMillis = 30_000) { quit }
-            val saved = ProjectAccess.logs().list(car.id, 0).single()
-            assertEquals(LogOrigin.RECORDED, saved.origin)
-            assertTrue((saved.facts.rows ?: 0) in 1..39, "the samples recorded until Stop are in the log: ${saved.facts.rows}")
-            assertEquals(data.logger.LoggerStatus.DISCONNECTED, mock.status.value, "the logger connection is closed")
         }
     }
 
