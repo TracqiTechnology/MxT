@@ -10,6 +10,8 @@ import data.preferences.xdf.XdfFilePreferences
 import data.project.Car
 import ui.screens.configuration.ConfigurationScreen
 import ui.screens.logger.LoggerScreen
+import ui.screens.logs.LogDetailScreen
+import ui.screens.logs.RevisionLogsScreen
 import ui.screens.optimizer.OptimizerScreen
 import ui.screens.projects.RevisionsScreen
 
@@ -34,6 +36,8 @@ fun CarSectionContent(section: CarSection, car: Car, nav: NavigationState) {
         CarSection.Optimizer ->
             if (isConfigured) OptimizerScreen(preloadedLogDir = nav.optimizerLogDir) else ConfigurationRequiredPlaceholder()
         CarSection.Tools -> ToolsContent(navState = nav)
+        is CarSection.RevisionLogs -> RevisionLogsScreen(car, section.revision, nav)
+        is CarSection.LogDetail -> LogDetailScreen(car, section.logId, nav)
         CarSection.Setup -> ConfigurationScreen(
             navState = nav,
             trailingContent = {

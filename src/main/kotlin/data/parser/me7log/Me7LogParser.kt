@@ -54,8 +54,13 @@ class Me7LogParser {
     private var relativeRequestedPressureIndex = -1
 
     fun parseLogDirectory(logType: LogType, directory: File, callback: ProgressCallback): Map<Me7LogFileContract.Header, List<Double>> {
+        val files = directory.listFiles() ?: return generateMap(logType)
+        return parseLogFiles(logType, files.toList(), callback)
+    }
+
+    /** Parses exactly [files] (a revision's chosen logs), in order. */
+    fun parseLogFiles(logType: LogType, files: List<File>, callback: ProgressCallback): Map<Me7LogFileContract.Header, List<Double>> {
         val map = generateMap(logType)
-        val files = directory.listFiles() ?: return map
         val numFiles = files.size
         var count = 0
 

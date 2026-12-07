@@ -99,11 +99,20 @@ class Med17LogParser {
         directory: File,
         callback: ProgressCallback
     ): Map<Med17LogFileContract.Header, List<Double>> {
-        optimizerBoostHeaders.clear()
-        val map = generateMap(logType)
         val files = directory.listFiles()?.filter {
             it.isFile && it.name.endsWith(".csv", ignoreCase = true)
-        } ?: return map
+        } ?: return run { optimizerBoostHeaders.clear(); generateMap(logType) }
+        return parseLogFiles(logType, files, callback)
+    }
+
+    /** Parses exactly [files] (a revision's chosen logs), in order. */
+    fun parseLogFiles(
+        logType: LogType,
+        files: List<File>,
+        callback: ProgressCallback
+    ): Map<Med17LogFileContract.Header, List<Double>> {
+        optimizerBoostHeaders.clear()
+        val map = generateMap(logType)
         val numFiles = files.size
         var count = 0
 

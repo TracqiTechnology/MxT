@@ -26,8 +26,8 @@ enum class CarRailItem(val label: String) {
  * `CurrentProject.openCar(id)` and then [NavigationState.openCarSection].
  *
  * To add a section: add a subtype here and its branch in [CarSectionContent] (an exhaustive `when`); nothing
- * else is registered. Names reserved for the logs work, not defined yet: `RevisionLogs(revision: Int)` and
- * `LogDetail(revision: Int, logId: String)`.
+ * else is registered. [RevisionLogs] (one revision's logs) and [LogDetail] (one log) belong to the logs work;
+ * both light the Revisions item of the rail.
  */
 sealed interface CarSection {
     /** The rail item this section highlights. */
@@ -39,7 +39,16 @@ sealed interface CarSection {
     data object Optimizer : CarSection { override val railItem = CarRailItem.OPTIMIZER }
     data object Tools : CarSection { override val railItem = CarRailItem.TOOLS }
     data object Setup : CarSection { override val railItem = CarRailItem.SETUP }
+
+    /** The logs stored in R[revision]. */
+    data class RevisionLogs(val revision: Int) : CarSection { override val railItem = CarRailItem.REVISIONS }
+
+    /** One log of the open car: [logId] is `StoredLog.id` (`R<revision>/<file name>`). */
+    data class LogDetail(val logId: String) : CarSection { override val railItem = CarRailItem.REVISIONS }
 }
+
+/** The app's navigation, for composables deep in a screen that link to another (null outside the app shell). */
+val LocalNavigationState = androidx.compose.runtime.staticCompositionLocalOf<NavigationState?> { null }
 
 /**
  * The screens of the app: pick a customer, a customer's cars, a new car, and the open car's sections.

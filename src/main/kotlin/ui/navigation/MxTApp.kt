@@ -43,6 +43,7 @@ fun MxTApp(navState: NavigationState = remember { NavigationState() }) {
     navState.syncOpen(hasCustomer = customer != null, hasCar = car != null)
     val screen = navState.screen
 
+    CompositionLocalProvider(LocalNavigationState provides navState) {
     ScreenGround(modifier = Modifier.fillMaxSize()) {
         Row(modifier = Modifier.fillMaxSize()) {
             if (screen.hasRail) {
@@ -59,6 +60,7 @@ fun MxTApp(navState: NavigationState = remember { NavigationState() }) {
                 }
             }
         }
+    }
     }
 }
 

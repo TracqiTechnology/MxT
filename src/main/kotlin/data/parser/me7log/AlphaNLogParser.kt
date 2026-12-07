@@ -122,7 +122,11 @@ object AlphaNLogParser {
     fun parseLogDirectory(directory: File): Map<Me7LogFileContract.Header, List<Double>> {
         val files = directory.listFiles()?.filter { it.extension.equals("csv", ignoreCase = true) }
             ?: return emptyMap()
+        return parseLogFiles(files)
+    }
 
+    /** Parses exactly [files] (a revision's chosen logs) and merges their samples. */
+    fun parseLogFiles(files: List<File>): Map<Me7LogFileContract.Header, List<Double>> {
         val merged = mutableMapOf<Me7LogFileContract.Header, MutableList<Double>>()
 
         for (file in files) {
@@ -135,4 +139,3 @@ object AlphaNLogParser {
         return merged
     }
 }
-
