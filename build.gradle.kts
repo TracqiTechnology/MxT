@@ -266,6 +266,8 @@ tasks.register<JavaExec>("screenshots") {
     // committed documentation/images in the dark theme.
     providers.gradleProperty("screenshots.out").orNull?.let { systemProperty("screenshots.out", it) }
     providers.gradleProperty("screenshots.theme").orNull?.let { systemProperty("screenshots.theme", it) }
+    // -Pscreenshots.only=fuel-trim-ldrpid runs just those scenes (to check a layout without the whole run).
+    providers.gradleProperty("screenshots.only").orNull?.let { systemProperty("screenshots.only", it) }
 }
 
 tasks.register<JavaExec>("cli") {
