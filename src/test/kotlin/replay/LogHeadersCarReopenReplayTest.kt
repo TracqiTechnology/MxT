@@ -228,4 +228,62 @@ class LogHeadersCarReopenReplayTest : ProjectReplayTest() {
             med17Before.forEach { (h, v) -> h.header = v }
         }
     }
+
+    /**
+     * (d) The same on the New car screen: with an ME7 car open the user applies ME7_27T_A4_A6 (logHeaders only,
+     * RPM = nmot) and then makes the 404E car on the New car screen, so its setup is captured after ME7's names
+     * were written last. Opened, captured, reopened: MED17 RPM is still nmot_w and Fuel Trim reads the DS1 logs.
+     */
+    @Test
+    @RequiresPrivateTestData
+    fun `a 404E car made on the New car screen after an ME7 profile keeps nmot_w`() {
+        val me7Before = Me7LogFileContract.Header.entries.associateWith { it.header }
+        val med17Before = Med17LogFileContract.Header.entries.associateWith { it.header }
+        val expected = listOf(
+            "example/med17/logs/2023-05-19_21.08.33_log.csv" to "12,000",
+            "example/med17/logs/2024-05-19_00.38.06_log.csv" to "4,858",
+            "example/med17/logs/2024-10-25_17.50.39_log.csv" to "1,378",
+        )
+        fun folder(bin: File, xdf: File): File {
+            val dir = tempDir("mxt-user-folder")
+            bin.copyTo(File(dir, bin.name)); xdf.copyTo(File(dir, xdf.name))
+            return File(dir, bin.name)
+        }
+        try {
+            val root = tempDir("mxt-store")
+            firstStart(root)
+            val chooser = FakeFileChooser()
+            lateinit var carId: String
+            app(chooser) {
+                addCustomer("Customer")
+                createCar(chooser, folder(File(PROJECT_ROOT, "example/me7/bin/8D0907551M-0002.bin"),
+                    File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20190711.xdf")), "ME7 car")
+                val stream = data.profile.ProfileManager::class.java.getResourceAsStream("/profiles/ME7_27T_A4_A6.mxtprofile.json")
+                    ?: error("profile not found")
+                data.profile.ProfileManager.applyProfile(
+                    kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+                        .decodeFromString(data.profile.ConfigurationProfile.serializer(), stream.bufferedReader().readText())
+                )
+                click("rail-new-car")   // the New car screen, from the open ME7 car's rail
+                chooser.queueOpen(folder(PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin"),
+                    PrivateTestData.file("example/med17/404E/404E_normal.xdf")))
+                click("new-car-choose-bin")
+                waitForTag("new-car-detection")
+                waitForTag("new-car-name")
+                if (exists("new-car-profile-none")) click("new-car-profile-none")   // a profile's own MED17 names would overwrite the ME7 ones
+                typeInto("new-car-name", "404E car")
+                click("new-car-create")
+                waitForTag("revisions-title")
+                carId = (CurrentProject.car.value ?: error("no car is open after Create car")).id
+                CurrentProject.captureNow()
+            }
+            CurrentProject.closeCar()
+            CurrentProject.openCar(carId)
+            assertEquals("nmot_w", Med17LogFileContract.Header.RPM_COLUMN_HEADER.header)
+            fuelTrimOnTheDs1Logs(expected)
+        } finally {
+            me7Before.forEach { (h, v) -> h.header = v }
+            med17Before.forEach { (h, v) -> h.header = v }
+        }
+    }
 }
