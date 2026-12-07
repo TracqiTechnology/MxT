@@ -1,5 +1,6 @@
 package replay
 
+import data.model.EcuPlatform
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -64,7 +65,7 @@ class FuelTrimW3ReplayTest {
         val snapshots = Files.createTempDirectory("mxt-w3").toFile()
         var session: ReplaySession? = null
         try {
-            var open = DraftSessions.open(xdf, FuelTrimW3.file(binPath)).also { session = it }
+            var open = DraftSessions.open(xdf, FuelTrimW3.file(binPath), family = EcuPlatform.MED17).also { session = it }
             assertTrue(open.xdfLoaded, "the app must load the 404E XDF")
             FuelTrimW3.applyProfile()
 
@@ -169,7 +170,7 @@ class FuelTrimW3ReplayTest {
                 for ((label, image) in listOf("first apply" to first, "second apply" to second, "write rk_w" to third)) {
                     val file = File(snapshots, "${label.replace(' ', '-')}.bin").apply { writeBytes(image) }
                     open.close()
-                    open = DraftSessions.open(xdf, file).also { session = it }
+                    open = DraftSessions.open(xdf, file, family = EcuPlatform.MED17).also { session = it }
                     FuelTrimW3.applyProfile()
                     generation.value++
                     waitForIdle()

@@ -353,7 +353,7 @@ class ThrottleW10ReplayTest {
                     awaitScreen("the empty tool") { toolLogsLabel() == "No logs in R0 yet" }
                     assertEquals("No logs in R0 yet", toolLogsLabel(), "a revision without logs")
                     onNodeWithText(NO_SUGGESTION).assertExists()
-                    onNodeWithText("Write KFVPDKSD").assertIsNotEnabled()
+                    onNodeWithText("Write KFVPDKSD to R1").assertIsNotEnabled()
 
                     // A Zeitronix export is a log of the car that KFVPDKSD does not read: the screen names the file,
                     // what it is and what KFVPDKSD reads, and offers nothing to write.
@@ -363,7 +363,7 @@ class ThrottleW10ReplayTest {
                     awaitScreen("the reason for the Zeitronix log") { toolLogsLabel() == notRead }
                     assertEquals(notRead, toolLogsLabel(), "why the Zeitronix log is not read")
                     onNodeWithText(NO_SUGGESTION).assertExists()
-                    onNodeWithText("Write KFVPDKSD").assertIsNotEnabled()
+                    onNodeWithText("Write KFVPDKSD to R1").assertIsNotEnabled()
 
                     // Good logs afterwards: a suggestion appears.
                     importOnTool(chooser, good.listFiles()!!.toList())
