@@ -1457,14 +1457,17 @@ private fun WriteToBinarySection(
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                WriteStatusLine(
-                    status = writeStatus,
-                    modifier = Modifier.testTag("kfzw-write-status")
-                )
-
-                // In the button's row, not under it: with no draft the line under the button took the
-                // 18 px the table above needs for its first row at 1100x800.
-                WriteTargetNote(writeTarget, topPadding = 0.dp)
+                // The error and the no-draft reason share the width left of the button, one above the
+                // other, so neither is squeezed to nothing by the other. In the button's row, not under
+                // it: with no draft the line under the button took the 18 px the table above needs for
+                // its first row at 1100x800.
+                Column(modifier = Modifier.weight(1f)) {
+                    WriteStatusLine(
+                        status = writeStatus,
+                        modifier = Modifier.testTag("kfzw-write-status")
+                    )
+                    WriteTargetNote(writeTarget, topPadding = 0.dp)
+                }
             }
 
             if (!canWrite) {

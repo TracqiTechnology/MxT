@@ -55,6 +55,9 @@ class ReplayKfzwErrorAndNoDraftLayoutTest : Med17RealWiringTestBase() {
     private fun ComposeUiTest.rowHeightOf(buttonTag: String): Int =
         onNodeWithTag(buttonTag).fetchSemanticsNode().layoutInfo.parentInfo!!.height
 
+    /** The Write row at 001cebb with the error showing: the 48 px of the button's row (test windows are density 1). */
+    private val normalRowPx = 48
+
     private fun ComposeUiTest.assertReasonReadable(rowBefore: Int, rowAfter: Int, what: String) {
         val note = onNodeWithTag("write-target-reason").fetchSemanticsNode()
         // A readable reason is one or two lines of a few hundred px; 0 px wide is one character per line.
@@ -62,7 +65,10 @@ class ReplayKfzwErrorAndNoDraftLayoutTest : Med17RealWiringTestBase() {
             note.size.width >= 100 && note.size.height <= 40,
             "$what: the no-draft reason is ${note.size.width} px wide and ${note.size.height} px tall"
         )
-        assertTrue(rowAfter <= rowBefore, "$what: the write row grew from $rowBefore to $rowAfter px")
+        assertTrue(
+            rowAfter <= maxOf(rowBefore, normalRowPx),
+            "$what: the write row grew from $rowBefore to $rowAfter px (normal $normalRowPx px)"
+        )
     }
 
     private fun refusedWriteThenFinish(width: Int, height: Int, darkTheme: Boolean) {
