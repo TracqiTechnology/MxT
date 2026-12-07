@@ -72,9 +72,14 @@ class LdrpidPidAnalysisReplayTest {
                 openPid()
                 assertEquals("No setpoint column in these logs", textUnder("ldrpid-setpoint-source"))
                 val rows = LdrpidPidLiterals.all.getValue(pair.expected.label)
-                for (row in rows) {
+                // This one log's rows: a breakpoint it has WOT rows for shows "Not logged" (no setpoint), one it has none
+                // for shows a dash. Both kinds must be there for the rule to be tested.
+                val shown = rows.map { textUnder("ldrpid-diagnostic-${it.rpm}-samples")!!.toInt() to it.rpm }
+                assertTrue(shown.any { it.first == 0 } && shown.any { it.first > 0 }, "both kinds of breakpoint: $shown")
+                for ((samples, rpm) in shown) {
+                    val expected = if (samples == 0) "\u2014" else "Not logged"
                     for (column in listOf("avg-error", "overshoot", "within-tolerance")) {
-                        assertEquals("Not logged", textUnder("ldrpid-diagnostic-${row.rpm}-$column"), "${row.rpm} rpm $column")
+                        assertEquals(expected, textUnder("ldrpid-diagnostic-$rpm-$column"), "$rpm rpm ($samples WOT rows) $column")
                     }
                 }
                 val counted = rows.indices.sumOf { textUnder("ldrpid-diagnostic-${rows[it].rpm}-samples")!!.toInt() }
@@ -156,15 +161,23 @@ class LdrpidPidAnalysisReplayTest {
                     listOf(
                         "samples" to row.samples.toString(),
                         "duty-cells" to row.dutyCells.toString(),
-                        "avg-error" to (row.avgError ?: "Not logged"),
-                        "overshoot" to (row.overshoot ?: "Not logged"),
-                        "within-tolerance" to (row.within ?: "Not logged")
+                        "avg-error" to (row.avgError ?: none(row)),
+                        "overshoot" to (row.overshoot ?: none(row)),
+                        "within-tolerance" to (row.within ?: none(row))
                     ).mapNotNull { (column, expected) ->
                         val shown = textUnder("ldrpid-diagnostic-${row.rpm}-$column")
                         if (shown == expected) null else "${row.rpm} rpm $column: shows '$shown', hand-derived '$expected'"
                     }
                 }
                 assertTrue(wrong.isEmpty(), "${pair.expected.label}:\n" + wrong.joinToString("\n"))
+
+                // A breakpoint with no WOT row at all (551M 1000 rpm; 404E 1000..2000) has nothing to report: a dash, not
+                // "Not logged", which would say the setpoint is missing.
+                val empty = rows.filter { it.samples == 0 }
+                assertTrue(empty.isNotEmpty(), "${pair.expected.label}: the oracle has a breakpoint with no WOT row")
+                for (row in empty) for (column in listOf("avg-error", "overshoot", "within-tolerance")) {
+                    assertEquals("\u2014", textUnder("ldrpid-diagnostic-${row.rpm}-$column"), "${row.rpm} rpm $column")
+                }
 
                 // Within ±50 is lime from 50 %, amber below 20 %, plain between (screens.md section 5); the colour
                 // is the row's state on screen. The share is the hand-derived one; a row with no setpoint has no tone.
@@ -186,9 +199,23 @@ class LdrpidPidAnalysisReplayTest {
                     assertEquals(listOf("good", "mixed", "poor"), listOf(6000, 4300, 3800).map { tones.getValue(it) })
                 }
 
-                // The four result views are pills, and the one showing is PID Analysis
-                for (i in 0..3) onNodeWithTag("ldrpid-view-$i").assertExists()
+                // The four result views are pills with the design's labels, and the one showing is PID analysis
+                assertEquals(
+                    listOf("Boost tables", "KFLDRL", "KFLDIMX", "PID analysis"),
+                    (0..3).map { textUnder("ldrpid-view-$it") }
+                )
                 onNodeWithTag("ldrpid-view-3").assertIsSelected()
+                assertEquals("LDRPID", textUnder("ldrpid-title"))
+                assertEquals(
+                    "Feed-forward boost control: wastegate pre-control (KFLDRL) and the PID I-limiter (KFLDIMX).",
+                    textUnder("ldrpid-subtitle")
+                )
+                // "Write KFLDIMX to Rn" (outline) then "Write KFLDRL to Rn" (primary): one row, right-aligned
+                val imx = boundsOf("ldrpid-write-kfldimx")
+                val drl = boundsOf("ldrpid-write-kfldrl")
+                assertTrue(imx.right <= drl.left && kotlin.math.abs(imx.top - drl.top) < 2f, "side by side: $imx, $drl")
+                val card = boundsOf("ldrpid-pid-note")
+                assertTrue(drl.right >= card.right - 24f, "right-aligned with the card: button $drl, card text $card")
                 assertEquals(
                     "Measured from these logs' WOT rows (throttle 80 % or more), by RPM. They say nothing about PID stability.",
                     textUnder("ldrpid-pid-note")
@@ -221,6 +248,11 @@ class LdrpidPidAnalysisReplayTest {
         }
     }
 
+    /** What an error column of [row] shows without a setpoint: "Not logged" for a row with WOT rows, a dash for one with none. */
+    private fun none(row: LdrpidPidLiterals.Row) = if (row.samples == 0) "\u2014" else "Not logged"
+
+    private fun ComposeUiTest.boundsOf(tag: String) = onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+
     /** The row state the screen puts on a node ("good", "mixed", "poor"), or null when it has none. */
     private fun ComposeUiTest.stateOf(tag: String): String? =
         onAllNodesWithTag(tag).fetchSemanticsNodes().firstOrNull()
@@ -229,7 +261,7 @@ class LdrpidPidAnalysisReplayTest {
     private fun ComposeUiTest.openPid() {
         waitUntil(timeoutMillis = 180_000) { exists("ldrpid-linear-cell-0-0") || textUnder("ldrpid-log-status")?.startsWith("Error") == true }
         assertEquals(null, textUnder("ldrpid-log-status"), "the logs must load")
-        onNodeWithText("PID Analysis").performClick()
+        onNodeWithText("PID analysis").performClick()
         waitForIdle()
     }
 }

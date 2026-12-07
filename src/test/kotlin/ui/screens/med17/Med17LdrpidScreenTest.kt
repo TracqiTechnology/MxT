@@ -115,7 +115,7 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
             ui.screens.ldrpid.LdrpidScreen()
         }
 
-        onNodeWithText("Boost Tables").assertExists()
+        onNodeWithText("Boost tables").assertExists()
         assertTrue(
             onAllNodesWithText("KFLDRL", substring = true).fetchSemanticsNodes().isNotEmpty()
         )
@@ -166,7 +166,7 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
                 onNodeWithTag("ldrpid-write-kfldrl").assertIsEnabled()
                 onNodeWithTag("ldrpid-write-kfldimx").assertIsEnabled()
 
-                onNodeWithText("PID Analysis").performClick()
+                onNodeWithText("PID analysis").performClick()
                 waitForIdle()
                 val rpm = kfldrl.yAxis[row].toInt()
                 onNodeWithTag("ldrpid-diagnostic-$rpm-samples")

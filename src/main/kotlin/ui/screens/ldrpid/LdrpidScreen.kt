@@ -56,6 +56,8 @@ import data.project.draft.WriteTarget
 import java.io.File
 import ui.components.tq.Kicker
 import ui.components.tq.Plate
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqPrimaryButton
 import ui.components.tq.TqSegmented
 import ui.components.tq.UppercaseLabel
 import ui.theme.TqColors
@@ -477,14 +479,15 @@ private fun LdrpidConfigCard(
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                text = "LDRPID \u2014 Feed-Forward PID Linearization",
-                style = MaterialTheme.typography.titleMedium
+                text = "LDRPID",
+                style = TqTheme.typography.headlineLarge, color = TqTheme.colors.text,
+                modifier = Modifier.testTag("ldrpid-title")
             )
             Text(
-                text = "Linearize boost pressure control for wastegate pre-control (KFLDRL) and PID I-limiter (KFLDIMX)",
+                text = "Feed-forward boost control: wastegate pre-control (KFLDRL) and the PID I-limiter (KFLDIMX).",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 12.dp)
+                modifier = Modifier.padding(bottom = 12.dp).testTag("ldrpid-subtitle")
             )
 
             Row(
@@ -563,7 +566,7 @@ private fun LdrpidComparisonArea(
 ) {
     Column(modifier = modifier) {
         // The result sub-views are pills (screens.md section 5, design-system "Segmented / sub-tabs").
-        val views = listOf("Boost Tables", "KFLDRL", "KFLDIMX", "PID Analysis")
+        val views = listOf("Boost tables", "KFLDRL", "KFLDIMX", "PID analysis")
         TqSegmented(
             options = views.indices.toList(),
             selected = selectedTab,
@@ -801,6 +804,8 @@ private fun PidAnalysisTab(
         for (row in diagnostics) {
             val rpm = row.rpm.toInt()
             val within = row.percentWithinTolerance
+            // "Not logged" says the setpoint is missing: only for a row that has WOT rows. A row with none has nothing to say.
+            val noError = if (row.sampleCount == 0) "\u2014" else "Not logged"
             // Within ±50 (screens.md section 5): lime from 50 %, amber below 20 %, plain between
             val tone = within?.let { withinTone(it) }
             val withinColor = when (tone) {
@@ -824,17 +829,17 @@ private fun PidAnalysisTab(
                     modifier = Modifier.width(90.dp).testTag("ldrpid-diagnostic-$rpm-duty-cells")
                 )
                 Text(
-                    row.averageAbsolutePressureErrorMbar?.let { "%.1f mbar".format(it) } ?: "Not logged",
+                    row.averageAbsolutePressureErrorMbar?.let { "%.1f mbar".format(it) } ?: noError,
                     style = numbers, color = if (row.averageAbsolutePressureErrorMbar == null) tq.text3 else tq.text,
                     modifier = Modifier.width(110.dp).testTag("ldrpid-diagnostic-$rpm-avg-error")
                 )
                 Text(
-                    row.maximumOvershootMbar?.let { "%.1f mbar".format(it) } ?: "Not logged",
+                    row.maximumOvershootMbar?.let { "%.1f mbar".format(it) } ?: noError,
                     style = numbers, color = if (row.maximumOvershootMbar == null) tq.text3 else tq.text,
                     modifier = Modifier.width(110.dp).testTag("ldrpid-diagnostic-$rpm-overshoot")
                 )
                 Text(
-                    within?.let { "%.0f%%".format(it) } ?: "Not logged",
+                    within?.let { "%.0f%%".format(it) } ?: noError,
                     style = numbers, color = withinColor,
                     modifier = Modifier.width(96.dp).testTag("ldrpid-diagnostic-$rpm-within-tolerance")
                         .semantics { tone?.let { stateDescription = it.name.lowercase() } }
@@ -890,21 +895,37 @@ private fun LdrpidWriteSection(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // One row each: a refusal is a sentence or more and needs the width beside its button.
-            WriteMapRow(
-                title = writeTarget.writeLabel("KFLDRL"),
-                tag = "kfldrl",
-                enabled = canWriteKfldrl,
-                status = writeKfldrlStatus,
-                onWrite = onWriteKfldrl
-            )
-            WriteMapRow(
-                title = writeTarget.writeLabel("KFLDIMX"),
-                tag = "kfldimx",
-                enabled = canWriteKfldimx,
-                status = writeKfldimxStatus,
-                onWrite = onWriteKfldimx
-            )
+            // Right-aligned (screens.md section 5): "Write KFLDIMX to Rn" outlined, "Write KFLDRL to Rn" primary.
+            // A refusal is a sentence or more, so each status line sits under the buttons with the width of the card.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)
+            ) {
+                TqOutlineButton(
+                    text = writeTarget.writeLabel("KFLDIMX"),
+                    onClick = onWriteKfldimx,
+                    enabled = canWriteKfldimx,
+                    modifier = Modifier.testTag("ldrpid-write-kfldimx")
+                )
+                TqPrimaryButton(
+                    text = writeTarget.writeLabel("KFLDRL"),
+                    onClick = onWriteKfldrl,
+                    enabled = canWriteKfldrl,
+                    modifier = Modifier.testTag("ldrpid-write-kfldrl")
+                )
+            }
+            Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                BoundedWriteStatusLine(
+                    status = writeKfldimxStatus,
+                    modifier = Modifier.testTag("ldrpid-kfldimx-write-status"),
+                    successText = "Written"
+                )
+                BoundedWriteStatusLine(
+                    status = writeKfldrlStatus,
+                    modifier = Modifier.testTag("ldrpid-kfldrl-write-status"),
+                    successText = "Written"
+                )
+            }
 
             WriteTargetNote(writeTarget)
 
@@ -925,25 +946,6 @@ private fun LdrpidWriteSection(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun WriteMapRow(title: String, tag: String, enabled: Boolean, status: BinWriteStatus, onWrite: () -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Button(
-            onClick = onWrite,
-            enabled = enabled,
-            modifier = Modifier.testTag("ldrpid-write-$tag")
-        ) { Text(title) }
-        BoundedWriteStatusLine(
-            status = status,
-            modifier = Modifier.testTag("ldrpid-$tag-write-status"),
-            successText = "Written"
-        )
     }
 }
 
