@@ -711,6 +711,25 @@ fun main() {
         MxTApp(navState)
     }
 
+    // Fuel trim grid at the sizes the redesign is checked at: 1440 x 1000, 1280 x 800, and 1280 x 800 at a 1.5x font
+    for ((name, size, scale) in listOf(
+        Triple("1440x1000", 1440 to 1000, 1f),
+        Triple("1280x800", 1280 to 800, 1f),
+        Triple("1280x800_font1.5", 1280 to 800, 1.5f),
+    )) {
+        captureScreenWithLogData(
+            filename = "med17/fuel_trim_$name.png",
+            width = size.first,
+            height = size.second,
+            fontScale = scale,
+            loadData = { useLogs(fuelTrimLogs) }
+        ) {
+            val navState = NavigationState()
+            navState.navigateToCalibration(CalibrationTab.FUEL_TRIM)
+            MxTApp(navState)
+        }
+    }
+
     // KFZWOP in MED17 mode
     captureScreen("med17/kfzwop_med17.png") {
         val navState = NavigationState()
@@ -1047,13 +1066,14 @@ private fun captureScreenWithLogData(
     filename: String,
     width: Int = 1480,
     height: Int = 1080,
+    fontScale: Float = 1f,
     loadData: () -> Unit,
     content: @Composable () -> Unit
 ) {
     print("Capturing $filename (with log data)...")
     // The logs are the open car's: put there before the screen shows, it reads them as it opens.
     loadData()
-    val scene = ImageComposeScene(width, height, density = Density(1f)) {
+    val scene = ImageComposeScene(width, height, density = Density(1f, fontScale)) {
         MxTTheme(darkTheme = darkTheme) { content() }
     }
     // Frames are drawn while the logs are parsed in the background, so state reaches the compose tree.
