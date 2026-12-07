@@ -1,7 +1,6 @@
 package data.preferences.logheaderdefinition
 
 import data.contract.Med17LogFileContract
-import java.util.prefs.Preferences
 
 /**
  * Persists user-customized MED17 log header mappings, parallel to [LogHeaderPreference]
@@ -9,10 +8,10 @@ import java.util.prefs.Preferences
  * column headers (Dyno Spectrum, VCDS, etc.).
  */
 object Med17LogHeaderPreference {
-    private val prefs = Preferences.userNodeForPackage(Med17LogHeaderPreference::class.java)
+    private val prefs = LogHeaderNodes.med17
 
     fun getHeader(header: Med17LogFileContract.Header): String {
-        return prefs.get(header.name, header.header)
+        return prefs.get(header.name, header.defaultHeader)
     }
 
     fun setHeader(header: Med17LogFileContract.Header, value: String) {
@@ -22,7 +21,7 @@ object Med17LogHeaderPreference {
 
     fun loadHeaders() {
         for (header in Med17LogFileContract.Header.entries) {
-            header.header = prefs.get(header.name, header.header)
+            header.header = prefs.get(header.name, header.defaultHeader)
         }
     }
 }
