@@ -56,4 +56,23 @@ class LogHeaderNodeCollisionTest {
             assertEquals(med17Before.getValue(med17), med17.header, "MED17 $name")
         }
     }
+
+    @Test
+    fun `an ME7 profile with no MED17 log headers leaves MED17 rpm at nmot_w through an export and apply`() {
+        // The bundled ME7_27T_A4_A6 carries logHeaders (RPM = nmot) and no med17LogHeaders: ME7 writes last
+        val stream = data.profile.ProfileManager::class.java.getResourceAsStream("/profiles/ME7_27T_A4_A6.mxtprofile.json")
+            ?: error("profile not found")
+        val profile = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+            .decodeFromString(data.profile.ConfigurationProfile.serializer(), stream.bufferedReader().readText())
+        assertEquals(true, profile.med17LogHeaders.isEmpty(), "the profile carries no MED17 log headers")
+        data.profile.ProfileManager.applyProfile(profile)
+
+        assertEquals("nmot_w", Med17LogHeaderPreference.getHeader(Med17LogFileContract.Header.RPM_COLUMN_HEADER), "stored MED17 rpm")
+        val exported = data.profile.ProfileManager.exportSettings("export")
+        assertEquals("nmot_w", exported.med17LogHeaders[Med17LogFileContract.Header.RPM_COLUMN_HEADER.name], "exported MED17 rpm")
+        data.profile.ProfileManager.applyProfile(exported)
+
+        assertEquals("nmot_w", Med17LogFileContract.Header.RPM_COLUMN_HEADER.header)
+        assertEquals("nmot", Me7LogFileContract.Header.RPM_COLUMN_HEADER.header)
+    }
 }
