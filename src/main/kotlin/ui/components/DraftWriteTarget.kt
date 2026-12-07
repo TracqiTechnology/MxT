@@ -8,6 +8,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import data.project.draft.Drafts
@@ -34,12 +35,14 @@ val WriteTarget.isWritable: Boolean get() = this is WriteTarget.ToDraft
  * On a screen with no height to spare put it in the button's row (with [topPadding] 0) instead of under it.
  */
 @Composable
-fun WriteTargetNote(target: WriteTarget, modifier: Modifier = Modifier, topPadding: Dp = 4.dp) {
+fun WriteTargetNote(target: WriteTarget, modifier: Modifier = Modifier, topPadding: Dp = 4.dp, maxLines: Int = Int.MAX_VALUE) {
     if (target is WriteTarget.Refused) {
         Text(
             text = target.reason,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
             modifier = modifier.padding(top = topPadding).testTag("write-target-reason")
         )
     }
