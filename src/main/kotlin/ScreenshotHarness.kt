@@ -25,6 +25,7 @@ import data.preferences.bin.BinFilePreferences
 import data.preferences.kfldimx.KfldimxPreferences
 import data.preferences.kfldrl.KfldrlPreferences
 import data.preferences.kfmiop.KfmiopPreferences
+import data.preferences.kfurl.KfurlPreferences
 import data.preferences.kfmirl.KfmirlPreferences
 import data.preferences.kfpbrk.KfpbrkPreferences
 import data.preferences.kfpbrknw.KfpbrknwPreferences
@@ -459,6 +460,38 @@ fun main() {
         navState.navigateToOptimizer()
         MxTApp(navState)
     }
+
+    // The 20190711 XDF holds KFURL twice (two tables at one address). The car names none: PLSOL and VE are not
+    // judged; then the setup names the table the stock BIN's words are scaled for, and the chain judges them.
+    // The narrow capture shows the link cards wrapping.
+    val stockXdf = XdfFilePreferences.getStoredFile()
+    fun awaitKfurlTables(count: Int) = runBlocking {
+        BinParser.mapList.first { list -> list.count { it.first.tableName == "KFURL" } == count }
+    }
+    XdfFilePreferences.setFile(File("example/me7/8D0907551M-20190711/8D0907551M-20190711.xdf"))
+    awaitKfurlTables(2)
+    val optimizerLogs = { useLogs(logFiles("example/me7/logs/me7")) }
+    captureScreenWithLogData("optimizer_me7_kfurl_twice.png", height = 1400, loadData = optimizerLogs) {
+        val navState = NavigationState()
+        navState.navigateToOptimizer()
+        MxTApp(navState)
+    }
+    KfurlPreferences.setSelectedMap(
+        BinParser.mapList.value.map { it.first }.first { it.tableName == "KFURL" && "2x value" !in it.tableDescription }
+    )
+    captureScreenWithLogData("optimizer_me7_kfurl_assigned.png", height = 1400, loadData = optimizerLogs) {
+        val navState = NavigationState()
+        navState.navigateToOptimizer()
+        MxTApp(navState)
+    }
+    captureScreenWithLogData("narrow/optimizer_me7_1100x1400.png", width = 1100, height = 1400, loadData = optimizerLogs) {
+        val navState = NavigationState()
+        navState.navigateToOptimizer()
+        MxTApp(navState)
+    }
+    KfurlPreferences.setSelectedMap(null)
+    XdfFilePreferences.setFile(stockXdf)
+    awaitKfurlTables(1)
 
     captureScreen("dialogs/eula.png") { EulaDialog(onAccept = {}, onDecline = {}) }
     captureScreen("dialogs/alpha_beta_disclaimer.png") {
