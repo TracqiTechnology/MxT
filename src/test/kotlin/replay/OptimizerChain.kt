@@ -37,8 +37,19 @@ package replay
  *   mean rl_w 220.8436 -> "220.8"; mean pvds_w 2619.7446, mean psrg_w 2475.2193
  *   first row: pvds_w 2489.84, psrg_w 1152.66
  *
- * Not hand-derived: the PLSOL and VE cards (ME7). Their per-row verdicts need Plsol.plsol and the
- * KFURL, KFPRG and KFPBRK maps decoded independently; only their shape is asserted.
+ * ── 551M, PLSOL and VE (bounds, not per-row verdicts) ─────────────────────────────────────────
+ *   The app reads KFURL (8D0907551M-20190711.xdf, 0x1BDCA, 6 cam rows x 10 rpm columns, u16 LSB first,
+ *   0.000003 * X; the XDF has a second KFURL at the same address with 0.000005 * X, which the app does
+ *   not read) at the first cam row (2 deg) by linear interpolation on the rpm axis (680 .. 6000).
+ *   KFPRG is the 70 hPa scalar, intake air 20 C, coolant 96 C, ftbr = 273 / (20 + 76 * 0.02 + 273)
+ *   * (20 + 673.425) / 731.334 = 0.8789. KFPBRK is not decoded; it multiplies the result by fpbrkds,
+ *   bounded here to 1.0 .. 1.06 (the BIN's map is 1.0158 .. 1.036). Over all 1488 rows:
+ *     VE    : rl_w / ((pvdks_w * 1.016 * fpbrkds - pus_w / 1013 * 70) * KFURL * ftbr) is 1.153 or more
+ *             away from 1 on every row (nearest 15.3 %), so no row is within 3 %      -> 0 / 1488 -> 0
+ *     PLSOL : |(rlsol_w / (KFURL * ftbr) + pirg) / (1.016 * fpbrkds) - pssol_w| is at least 252.8 mbar
+ *             on every row (limit 30)                                                  -> 0 / 1488 -> 0
+ *   Before the KFURL lookup read the rpm on the cam axis it returned 0 on those rows (the cam rows above
+ *   43 deg hold 0), the VE model gave no load, and the VE card had nothing to check.
  */
 object OptimizerChain {
 

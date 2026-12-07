@@ -273,25 +273,19 @@ class OptimizerChainReplayTest {
         if (expect.nodes.contains("pvdg1_w") || expect.nodes.contains("psrg_w")) {
             check("MED17 note", true, textOfTag("opt-chain-note")?.startsWith("Dashed steps are adapted by MED17 itself") == true)
         } else {
-            val plsol = cardText("opt-chain-ok-PLSOL")
-            check("PLSOL card shows a share", true, plsol != null && plsol.endsWith(" % of ${expect.wotRows} rows OK"))
+            // KFURL is read at the first cam row (see OptimizerChain: 0 % of every row is bound-derived).
+            check("PLSOL card", "0 % of ${expect.wotRows} rows OK", cardText("opt-chain-ok-PLSOL"))
             selectLink("PLSOL")
-            check("PLSOL denominator", true, textOfTag("opt-link-finding")?.contains(" of ${expect.wotRows} WOT rows have a simulated pssol") == true)
-            selectLink("VE")
-            // The VE card's rows are those the VE model gives a load for (not hand-derived): "N of M ...", "No WOT row has ..." or nothing to check.
-            val ve = textOfTag("opt-link-finding").orEmpty()
-            val unchecked = ve.startsWith("No WOT row has a VE model load")
             check(
-                "VE finding '$ve'", true,
-                unchecked || ve.startsWith("No WOT row has a logged rl_w") ||
-                    Regex("\\d+ of \\d+ WOT rows have a logged rl_w").containsMatchIn(ve)
+                "PLSOL finding", "${expect.wotRows} of ${expect.wotRows} WOT rows have a simulated pssol more than 30 mbar from the logged one.",
+                textOfTag("opt-link-finding")
             )
-            // A link no row can be checked on says so, with no percent and no kicker.
-            if (unchecked) {
-                check("VE card without rows", "No rows to check", cardText("opt-chain-norows-VE"))
-                check("VE percent", null, cardText("opt-chain-ok-VE"))
-                check("VE kicker", null, cardText("opt-chain-kicker-VE"))
-            }
+            check("VE card", "0 % of ${expect.wotRows} rows OK", cardText("opt-chain-ok-VE"))
+            selectLink("VE")
+            check(
+                "VE finding", "${expect.wotRows} of ${expect.wotRows} WOT rows have a logged rl_w more than 3 % off the VE model's load.",
+                textOfTag("opt-link-finding")
+            )
         }
     }
 
