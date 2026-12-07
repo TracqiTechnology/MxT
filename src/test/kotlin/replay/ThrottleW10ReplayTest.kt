@@ -54,6 +54,9 @@ import java.nio.file.Files
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.test.Test
+import replay.RevisionLogsInteractions.importOnTool
+import replay.RevisionLogsInteractions.keepOnly
+import replay.RevisionLogsInteractions.toolLogsLabel
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -107,7 +110,7 @@ class ThrottleW10ReplayTest {
             assertEquals(emptyList(), ThrottleW10.premise(stock), "the BIN is not the one the expected values are derived from")
             assertReadPathAgainstDamos(pair, s, damosFile)
 
-            val chooser = FakeFileChooser(openAnswers = listOf(logs))
+            val chooser = FakeFileChooser()
             app(chooser) {
                 // ── 1. WDKUGDN at the profile's 2.7 L ──
                 openRail("Calibration")
@@ -126,9 +129,9 @@ class ThrottleW10ReplayTest {
                 openTab("KFVPDKSD/E")
                 openTab("KFVPDKSD Table")
                 assertRatioMap("stock KFVPDKSD", ThrottleW10.KFVPDK_X_STOCK, ThrottleW10.KFVPDKSD_STOCK, pair, "kfvpdksd-current")
-                onNodeWithTag("kfvpdksd-load-logs").performClick()
-                awaitScreen("a suggested KFVPDKSD after loading ${logs.path}") { exists("kfvpdksd-suggested-cell-11-11") }
-                assertEquals(listOf("Select Log Directory"), chooser.openTitles)
+                importOnTool(chooser, logs.listFiles()!!.toList())
+                awaitScreen("a suggested KFVPDKSD after importing ${logs.name} into R0") { exists("kfvpdksd-suggested-cell-11-11") }
+                assertEquals(listOf("Import logs into R0"), chooser.openTitles)
                 assertEquals(
                     ThrottleW10.KFVPDK_X_SUGGESTED, axisTexts("kfvpdksd-suggested-x", 12), "suggested ratio axis"
                 )
@@ -331,37 +334,51 @@ class ThrottleW10ReplayTest {
     // ── logs that cannot be used ──────────────────────────────────────────
 
     @Test
-    fun `KFVPDKSD log directory without usable data says why and offers nothing to write`() {
+    fun `KFVPDKSD logs without usable data say why and offer nothing to write`() {
         onPlatform(EcuPlatform.ME7) {
             val pair = ThrottleW10.me7InScope.first { it.xdfPath == ThrottleW10.ME7_XDF }
             val good = logDirectory(ThrottleW10.ME7_LOGS.map(::File))
             val foreign = logDirectory(listOf(File(ThrottleW10.ZEITRONIX)))
-            val empty = logDirectory(emptyList())
+            val noWdkba = withoutColumn(File(ThrottleW10.ME7_LOGS[0]), "wdkba")
             openMe7(pair, PrivateTestData.file(pair.xdfPath), PrivateTestData.file(pair.binPath)).use { s ->
                 val stock = s.bytes()
-                app(FakeFileChooser(openAnswers = listOf(foreign, good, empty))) {
+                val chooser = FakeFileChooser()
+                app(chooser) {
                     openRail("Calibration")
                     openTab("KFVPDKSD/E")
                     openTab("KFVPDKSD Table")
 
-                    assertRefusedLogs(ThrottleW10.noColumnsReason(foreign, "zeitronix.csv"))
+                    // A Zeitronix log is a log of the car, but KFVPDKSD does not read it: nothing to read, nothing to write.
+                    importOnTool(chooser, foreign.listFiles()!!.toList())
+                    awaitScreen("the empty tool") { toolLogsLabel() == "No logs in R0 yet" }
+                    onNodeWithText(NO_SUGGESTION).assertExists()
+                    onNodeWithText("Write KFVPDKSD").assertIsNotEnabled()
 
-                    // Good logs afterwards: the reason goes, a suggestion appears.
-                    onNodeWithTag("kfvpdksd-load-logs").performClick()
+                    // Good logs afterwards: a suggestion appears.
+                    importOnTool(chooser, good.listFiles()!!.toList())
                     awaitScreen("a suggestion from the good logs") { exists("kfvpdksd-suggested-cell-11-11") }
                     onNodeWithText("No usable log data", substring = true).assertDoesNotExist()
 
-                    // An empty directory after that: the old suggestion must not stay writable.
-                    assertRefusedLogs(ThrottleW10.noFilesReason(empty))
+                    // Every log unticked: the old suggestion must not stay writable.
+                    keepOnly()
+                    awaitScreen("no suggestion once no log is read") { !exists("kfvpdksd-suggested-cell-11-11") }
+                    onNodeWithText(NO_SUGGESTION).assertExists()
+                    onNodeWithText("Write KFVPDKSD").assertIsNotEnabled()
+
+                    // An ME7Logger log without the wdkba column: the screen names the file and the column.
+                    importOnTool(chooser, listOf(noWdkba))
+                    keepOnly(noWdkba.name)
+                    assertRefusedLogs("${noWdkba.name} lacks wdkba.")
+                    assertTrue(textsContaining("No usable log data in 1 log from R0").isNotEmpty(), "the reason names what was read")
                 }
                 assertContentEquals(stock, s.bytes(), "nothing was written")
             }
         }
     }
 
+    /** What the screen must show once the tool read logs that give nothing: the reason, no suggestion, no write. */
     private fun SkikoComposeUiTest.assertRefusedLogs(reason: String) {
-        onNodeWithTag("kfvpdksd-load-logs").performClick()
-        val shown = waitFor(30_000) { textExists(reason) }
+        val shown = waitFor(30_000) { textsContaining(reason).isNotEmpty() }
         assertTrue(
             shown,
             "the screen must say why the logs cannot be used: \"$reason\". Instead: " +
@@ -381,19 +398,32 @@ class ThrottleW10ReplayTest {
             val partLoad = partThrottleOnly(File(ThrottleW10.ME7_LOGS[1]))
             openMe7(pair, PrivateTestData.file(pair.xdfPath), PrivateTestData.file(pair.binPath)).use { s ->
                 val stock = s.bytes()
-                app(FakeFileChooser(openAnswers = listOf(good, partLoad))) {
+                val chooser = FakeFileChooser()
+                app(chooser) {
                     openRail("Calibration")
                     openTab("KFVPDKSD/E")
                     openTab("KFVPDKSD Table")
-                    onNodeWithTag("kfvpdksd-load-logs").performClick()
+                    importOnTool(chooser, good.listFiles()!!.toList())
                     awaitScreen("a suggestion from the good logs") { exists("kfvpdksd-suggested-cell-11-11") }
 
+                    importOnTool(chooser, partLoad.listFiles()!!.toList())
+                    keepOnly(partLoad.listFiles()!!.single().name)
                     assertRefusedLogs(ThrottleW10.NO_WOT_REASON)
                     assertEquals(emptyList(), textsContaining("no WOT samples, left unchanged"))
                 }
                 assertContentEquals(stock, s.bytes(), "nothing was written")
             }
         }
+    }
+
+    /** [log] with the [column] of its names row renamed, so the log no longer carries it. */
+    private fun withoutColumn(log: File, column: String): File {
+        ReplayFixtures.require(log)
+        val lines = log.readLines(Charsets.ISO_8859_1).toMutableList()
+        val header = lines.indexOfFirst { it.startsWith("TimeStamp") }
+        lines[header] = lines[header].split(",").joinToString(",") { if (it.trim() == column) "${column}_x" else it }
+        val dir = logDirectory(emptyList())
+        return File(dir, "no-$column-${log.name}").apply { writeText(lines.joinToString("\n"), Charsets.ISO_8859_1) }.also { it.deleteOnExit() }
     }
 
     /** A public ME7Logger log with every full-throttle row (wdkba above 80) removed. */
@@ -407,7 +437,7 @@ class ThrottleW10ReplayTest {
         }
         assertTrue(kept.size > header + 100, "the log must still hold part-throttle rows")
         val dir = logDirectory(emptyList())
-        File(dir, log.name).apply { writeText(kept.joinToString("\n"), Charsets.ISO_8859_1) }.deleteOnExit()
+        File(dir, "part-throttle-${log.name}").apply { writeText(kept.joinToString("\n"), Charsets.ISO_8859_1) }.deleteOnExit()
         return dir
     }
 
@@ -431,11 +461,11 @@ class ThrottleW10ReplayTest {
     fun `MED9 KFVPDKLD is refused as not a KFVPDKSD layout and cannot be written`() = med9 { s ->
         val stock = s.bytes()
         val logs = logDirectory(listOf(File(ThrottleW10.MED9_LOG)))
-        val chooser = FakeFileChooser(openAnswers = listOf(logs))
+        val chooser = FakeFileChooser()
         app(chooser) {
             openRail("Calibration")
             openTab("KFVPDKLD")
-            onNodeWithTag("kfvpdksd-load-logs").performClick()
+            importOnTool(chooser, logs.listFiles()!!.toList())
             awaitScreen("the end of the log load") { !textExists("Loading logs...") }
             Thread.sleep(2000) // time for a suggestion to appear, if the screen were still to make one
             openTab("KFVPDKSD Table")

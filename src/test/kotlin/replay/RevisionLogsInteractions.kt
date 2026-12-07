@@ -3,6 +3,7 @@ package replay
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.semantics.SemanticsNode
@@ -75,5 +76,27 @@ object RevisionLogsInteractions {
         val noun = if (files.size == 1) "log" else "logs"
         waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("${files.size} $noun from R$revision") == true }
         assertTrue(toolLogsLabel()!!.startsWith("${files.size} $noun from R$revision"), toolLogsLabel()!!)
+    }
+
+    /**
+     * Opens "Change logs" on the open tool and leaves ticked exactly the logs whose name contains one of
+     * [names] (none ticked when empty), then applies.
+     */
+    fun ComposeUiTest.keepOnly(vararg names: String) {
+        onNodeWithTag("tool-logs-change").performClick()
+        waitForIdle()
+        val rows = onAllNodes(
+            SemanticsMatcher("a Change logs row") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("change-logs-row-") == true },
+            useUnmergedTree = true
+        ).fetchSemanticsNodes()
+        for (row in rows) {
+            val id = row.config.getOrNull(SemanticsProperties.TestTag)!!.removePrefix("change-logs-row-")
+            val want = names.any { row.allText().contains(it) }
+            val box = onNodeWithTag("change-logs-check-$id", useUnmergedTree = true)
+            val on = box.fetchSemanticsNode().config.getOrNull(SemanticsProperties.ToggleableState) == androidx.compose.ui.state.ToggleableState.On
+            if (on != want) box.performClick()
+        }
+        onNodeWithTag("change-logs-apply").performClick()
+        waitForIdle()
     }
 }

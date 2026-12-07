@@ -284,7 +284,12 @@ fun KfvpdksdScreen() {
             )
         }
 
-        KfvpdksdLogsEffect(toolLogs, kfvpdksdConfigured, onStart = { label ->
+        KfvpdksdLogsEffect(toolLogs, kfvpdksdConfigured, onNoLogs = {
+            // The suggestion of logs no longer read is not this selection's.
+            maxPressure = null
+            logProblem = null
+            isLoading = false
+        }, onStart = { label ->
             logFilePath = label
             isLoading = true
             logProblem = null
@@ -468,10 +473,12 @@ private fun KfvpdksdLogsEffect(
     onStart: (String) -> Unit,
     onFailure: (String) -> Unit,
     onProgress: (Int, Int) -> Unit,
+    onNoLogs: () -> Unit,
 ) {
     LaunchedEffect(toolLogs?.signature, configured) {
         val logs = toolLogs ?: return@LaunchedEffect
-        if (logs.logs.isEmpty() || !configured) return@LaunchedEffect
+        if (!configured) return@LaunchedEffect
+        if (logs.logs.isEmpty()) return@LaunchedEffect onNoLogs()
         onStart(logs.label)
         KfvpdksdLogParser.loadFiles(logs.files, logs.label, onFailure) { value, max -> onProgress(value, max) }
     }
@@ -520,6 +527,11 @@ private fun KfvpdksdActionBar(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            if (toolLogs != null) {
+                ToolLogsBar(toolLogs)
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
             // Actions
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -532,15 +544,17 @@ private fun KfvpdksdActionBar(
 
                 Spacer(Modifier.width(12.dp))
 
-                if (toolLogs != null) ToolLogsBar(toolLogs) else Button(
-                    onClick = onLoadLogs,
-                    enabled = !isLoading && kfvpdksdConfigured,
-                    modifier = Modifier.testTag("kfvpdksd-load-logs")
-                ) {
-                    Text("Load Logs")
-                }
+                if (toolLogs == null) {
+                    Button(
+                        onClick = onLoadLogs,
+                        enabled = !isLoading && kfvpdksdConfigured,
+                        modifier = Modifier.testTag("kfvpdksd-load-logs")
+                    ) {
+                        Text("Load Logs")
+                    }
 
-                Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(12.dp))
+                }
 
                 Button(
                     onClick = onWrite,
