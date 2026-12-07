@@ -33,6 +33,7 @@ import data.preferences.kfzw.KfzwPreferences
 import data.preferences.kfzwop.KfzwopPreferences
 import data.preferences.krkte.KrktePreferences
 import data.preferences.rkw.RkwPreferences
+import data.contract.Me7LogFileContract
 import data.preferences.logheaderdefinition.LogHeaderPreference
 import data.preferences.mlhfm.MlhfmPreferences
 import data.preferences.platform.EcuPlatformPreference
@@ -118,9 +119,13 @@ fun main() {
     XdfParser.init()
     BinParser.init()
     LogHeaderPreference.loadHeaders()
+    // The example ME7 logs name the injector time ti_b1; the profile asks for ti_w (Configuration → Log Headers).
+    LogHeaderPreference.setHeader(Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER, "ti_b1")
 
     // A store of its own (never the user's); "Customer B" holds the car without files for the placeholder.
     initProjectStore()
+    // The preferences outlive a run: start from the ME7 the first scenes are of, not from whatever ran last.
+    EcuPlatformPreference.platform = EcuPlatform.ME7
 
     // "Configuration Required" placeholder: a car whose files are not there.
     XdfFilePreferences.setFile(File("example/not-loaded.xdf"))
@@ -363,7 +368,7 @@ fun main() {
     captureScreenWithLogData(
         filename = "open_loop_mlhfm_logs.png",
         loadData = {
-            useLogs(listOf(File("example/me7/logs/me7/me7logger.csv"), File("example/me7/logs/ziet/zeitronix.csv")))
+            useLogs(listOf(File("example/me7/logs/me7/log_typical_20190105_094614.csv"), File("example/me7/logs/ziet/zeitronix.csv")))
         }
     ) {
         val navState = NavigationState()
@@ -376,7 +381,7 @@ fun main() {
     captureScreenWithLogData(
         filename = "open_loop_mlhfm_airflow.png",
         loadData = {
-            useLogs(listOf(File("example/me7/logs/me7/me7logger.csv"), File("example/me7/logs/ziet/zeitronix.csv")))
+            useLogs(listOf(File("example/me7/logs/me7/log_typical_20190105_094614.csv"), File("example/me7/logs/ziet/zeitronix.csv")))
         }
     ) {
         val navState = NavigationState()
@@ -388,8 +393,8 @@ fun main() {
 
     captureScreenWithTwoPhaseLogData(
         filename = "open_loop_mlhfm_correction.png",
-        loadPhase1 = { useLogs(listOf(File("example/me7/logs/me7/me7logger.csv"))) },
-        loadPhase2 = { useLogs(listOf(File("example/me7/logs/ziet/zeitronix.csv")), replace = false) }
+        loadPhase1 = { useLogs(listOf(File("example/me7/logs/me7/log_typical_20190105_094614.csv"), File("example/me7/logs/ziet/zeitronix.csv"))) },
+        loadPhase2 = { }
     ) {
         val navState = NavigationState()
         navState.openLoopTab = 2
@@ -400,8 +405,8 @@ fun main() {
 
     captureScreenWithTwoPhaseLogData(
         filename = "open_loop_mlhfm_correction_percentage.png",
-        loadPhase1 = { useLogs(listOf(File("example/me7/logs/me7/me7logger.csv"))) },
-        loadPhase2 = { useLogs(listOf(File("example/me7/logs/ziet/zeitronix.csv")), replace = false) }
+        loadPhase1 = { useLogs(listOf(File("example/me7/logs/me7/log_typical_20190105_094614.csv"), File("example/me7/logs/ziet/zeitronix.csv"))) },
+        loadPhase2 = { }
     ) {
         val navState = NavigationState()
         navState.openLoopTab = 2
@@ -412,8 +417,8 @@ fun main() {
 
     captureScreenWithTwoPhaseLogData(
         filename = "open_loop_mlhfm_correction_best_fit.png",
-        loadPhase1 = { useLogs(listOf(File("example/me7/logs/me7/me7logger.csv"))) },
-        loadPhase2 = { useLogs(listOf(File("example/me7/logs/ziet/zeitronix.csv")), replace = false) }
+        loadPhase1 = { useLogs(listOf(File("example/me7/logs/me7/log_typical_20190105_094614.csv"), File("example/me7/logs/ziet/zeitronix.csv"))) },
+        loadPhase2 = { }
     ) {
         val navState = NavigationState()
         navState.openLoopTab = 2
@@ -603,7 +608,8 @@ fun main() {
     captureScreenWithLogData(
         filename = "med17/ldrpid_med17.png",
         height = 1200,
-        loadData = { useLogs(logFiles(med17LogDir.path)) }
+        // None of the example MED17 logs carries the LDRPID headers (nmot, pus_w): the car's R0 stays empty.
+        loadData = { useLogs(emptyList()) }
     ) {
         val navState = NavigationState()
         navState.navigateToCalibration(CalibrationTab.LDRPID)
@@ -751,7 +757,7 @@ private fun useLogs(files: List<File>, replace: Boolean = true) {
     val revision = ProjectAccess.defaultRevision(car)?.number ?: error("The car has no revision")
     if (replace) projectStore.revisionLogDir(car.id, revision).listFiles()?.forEach { it.delete() }
     ProjectAccess.logs().import(car, revision, files).forEach {
-        check(it is data.logs.ImportResult.Imported) { "The car did not take a log for its screenshots: $it" }
+        check(it is data.logs.ImportResult.Imported) { "The car ${car.name} (${car.family}) did not take a log for its screenshots: $it" }
     }
 }
 
@@ -853,26 +859,30 @@ private fun captureScreenWithLogData(
     content: @Composable () -> Unit
 ) {
     print("Capturing $filename (with log data)...")
+    // The logs are the open car's: put there before the screen shows, it reads them as it opens.
+    loadData()
     val scene = ImageComposeScene(width, height, density = Density(1f)) {
         MxTTheme(darkTheme = darkTheme) { content() }
     }
-    // Initial render to start LaunchedEffect collectors
-    repeat(10) { scene.render(it * 16_000_000L) }
-
-    // Trigger log parsing (emits to SharedFlow)
-    loadData()
-
-    // Allow time for async parsing and state propagation
-    Thread.sleep(4000)
-
-    // Render many frames to let state propagate through compose tree
-    repeat(40) { scene.render((it + 10) * 16_000_000L) }
-    val image = scene.render(800_000_000L)
+    // Frames are drawn while the logs are parsed in the background, so state reaches the compose tree.
+    var frame = 0
+    renderFor(scene, 4500) { frame++ }
+    repeat(40) { scene.render((frame++) * 16_000_000L) }
+    val image = scene.render(800_000_000L + frame * 16_000_000L)
     val data = image.encodeToData(EncodedImageFormat.PNG)
         ?: error("Failed to encode $filename to PNG")
     writeImage(filename, data.bytes)
     scene.close()
     println(" done")
+}
+
+/** Draws frames for [millis] of wall time; [next] gives the frame counter. */
+private fun renderFor(scene: ImageComposeScene, millis: Long, next: () -> Int) {
+    val end = System.currentTimeMillis() + millis
+    while (System.currentTimeMillis() < end) {
+        scene.render(next() * 16_000_000L)
+        Thread.sleep(16)
+    }
 }
 
 /**
@@ -888,23 +898,19 @@ private fun captureScreenWithTwoPhaseLogData(
     content: @Composable () -> Unit
 ) {
     print("Capturing $filename (with log data)...")
+    // Phase 1: the ME7 log is the car's before the screen shows
+    loadPhase1()
     val scene = ImageComposeScene(width, height, density = Density(1f)) {
         MxTTheme(darkTheme = darkTheme) { content() }
     }
-    // Initial render to start LaunchedEffect collectors
-    repeat(5) { scene.render(it * 16_000_000L) }
+    var frame = 0
+    renderFor(scene, 2500) { frame++ }
 
-    // Phase 1: load ME7 logs and let state propagate
-    loadPhase1()
-    Thread.sleep(2000)
-    repeat(20) { scene.render((it + 5) * 16_000_000L) }
-
-    // Phase 2: load AFR logs — me7LogMap is now set so correction will be computed
+    // Phase 2: the Zeitronix log joins it; me7LogMap is set, so the correction is computed
     loadPhase2()
-    Thread.sleep(2000)
-    repeat(20) { scene.render((it + 25) * 16_000_000L) }
+    renderFor(scene, 3500) { frame++ }
 
-    val image = scene.render(720_000_000L)
+    val image = scene.render(720_000_000L + frame * 16_000_000L)
     val data = image.encodeToData(EncodedImageFormat.PNG)
         ?: error("Failed to encode $filename to PNG")
     writeImage(filename, data.bytes)
