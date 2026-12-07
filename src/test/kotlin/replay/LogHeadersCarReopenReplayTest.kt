@@ -3,11 +3,16 @@ package replay
 import data.contract.Med17LogFileContract
 import data.contract.Me7LogFileContract
 import data.model.EcuPlatform
-import data.parser.med17log.Med17LogParser
 import data.parser.me7log.Me7LogParser
 import data.project.CarDefinitions
 import data.project.CurrentProject
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Tag
+import ui.components.LocalFileChooser
+import ui.screens.fueltrim.FuelTrimScreen
+import kotlin.time.Duration.Companion.minutes
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import java.io.File
@@ -21,20 +26,29 @@ import kotlin.test.assertTrue
  * so an ME7 log parses to its rows. The MED17 column names share keys with the ME7 ones (RPM, STFT, ...);
  * they must never end up in an ME7 car.
  *
- * Expected: example/me7/logs/me7/log_typical_20180722_131032.csv has 7224 optimizer rows
- * (7247 lines, the header block and the unit rows are not data).
+ * Expected: example/me7/logs/me7/log_typical_20180722_131032.csv parses to exactly 7224 optimizer rows.
+ * Counted by hand (python over the file, no MxT code): the file has 7247 lines; the first 24 are the logger's
+ * banner, the column-name line (22), the unit line (23) and the pretty-name line (24); the 7224 lines after them
+ * are samples, and every one holds a number in each of the nine columns the optimizer parse needs (TimeStamp,
+ * nmot, wdkba, ldtvm, pus_w, pvdks_w, pssol_w, rlsol_w, rl_w), so none is dropped.
  *
  * The same holds the other way round for a 404E MED17 car: its DS1 column names (nmot_w, rl_w, ...) must not
- * become the ME7 ones (nmot, rl_w -> rl, ...), or Fuel Trim fails with "Required fuel trim headers were not
- * found: nmot". Expected Fuel Trim rows of the three DS1 logs the Fuel Trim session uses, counted by hand
- * from the CSV (python over the file, no MxT code): a row counts when its Time, nmot_w and rl_w are numbers
- * and one of frm_w, fr_w, fra_w, longft1_w is a number. 2023-05-19_21.08.33: 12000 rows of 12000;
- * 2024-05-19_00.38.06: 4858 of 4858; 2024-10-25_17.50.39: 1378 of 12038 (the rest have no nmot_w or rl_w).
+ * become the ME7 ones (nmot, ...), or Fuel Trim fails with "Required fuel trim headers were not found: nmot".
+ * The car is opened, captured and reopened, then the real Fuel Trim screen loads each of the three DS1 logs of
+ * the Fuel Trim session and shows "Processed N samples" (the log rows it examined before any filter).
+ * Expected N, counted by hand (python over each CSV, no MxT code): line 1 is the DS1 firmware line, line 2 the
+ * column names, the rest are samples; a sample counts when its Time, nmot_w and rl_w cells are numbers and one of
+ * frm_w, fr_w, fra_w, longft1_w is a number (what the Fuel Trim parse needs).
+ *   2023-05-19_21.08.33: 12000 samples, all count    -> 12000
+ *   2024-05-19_00.38.06:  4858 samples, all count    ->  4858
+ *   2024-10-25_17.50.39: 12038 samples, 1378 count   ->  1378 (the others have no nmot_w or rl_w value)
  */
 @Tag("replay")
+@OptIn(ExperimentalTestApi::class)
 class LogHeadersCarReopenReplayTest : ProjectReplayTest() {
 
     private val log = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20180722_131032.csv")
+    private val ME7_ROWS = 7224
 
     private fun rows() = Me7LogParser()
         .parseLogFile(Me7LogParser.LogType.OPTIMIZER, log)[Me7LogFileContract.Header.RPM_COLUMN_HEADER]!!.size
@@ -54,15 +68,14 @@ class LogHeadersCarReopenReplayTest : ProjectReplayTest() {
             )
             CurrentProject.openCustomer(customer.id)
             CurrentProject.openCar(car.id)
-            assertTrue(rows() in 7220..7225, "the ME7 log parses when the car is first opened: ${rows()}")
+            assertEquals(ME7_ROWS, rows(), "the ME7 log parses to its rows when the car is first opened")
 
             CurrentProject.captureNow()   // what a settings change or a car switch runs
             CurrentProject.closeCar()
             CurrentProject.openCar(car.id)
 
             assertEquals("nmot", Me7LogFileContract.Header.RPM_COLUMN_HEADER.header)
-            val reopened = rows()
-            assertTrue(reopened in 7220..7225, "the ME7 log parses after capture and reopen: $reopened rows")
+            assertEquals(ME7_ROWS, rows(), "the ME7 log parses to its rows after capture and reopen")
         } finally {
             headersBefore.forEach { (h, v) -> h.header = v }
         }
@@ -104,7 +117,7 @@ class LogHeadersCarReopenReplayTest : ProjectReplayTest() {
             assertEquals("nmot", Me7LogFileContract.Header.RPM_COLUMN_HEADER.header)
             assertEquals(headersBefore.getValue(Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER),
                 Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER.header)
-            assertTrue(rows() in 7220..7225, "the ME7 log parses after the reopen: ${rows()} rows")
+            assertEquals(ME7_ROWS, rows(), "the ME7 log parses to its rows after the reopen")
         } finally {
             data.preferences.kfmiop.KfmiopPreferences.maxBoostPressure = boostBefore
             headersBefore.forEach { (h, v) -> h.header = v }
@@ -116,12 +129,10 @@ class LogHeadersCarReopenReplayTest : ProjectReplayTest() {
     fun `a 404E car keeps its MED17 log column names across capture and reopen, Fuel Trim reads the DS1 logs`() {
         val me7Before = Me7LogFileContract.Header.entries.associateWith { it.header }
         val med17Before = Med17LogFileContract.Header.entries.associateWith { it.header }
-        fun fuelTrimRows(path: String) = Med17LogParser()
-            .parseLogFile(Med17LogParser.LogType.FUEL_TRIM, PrivateTestData.file(path))[Med17LogFileContract.Header.RPM_COLUMN_HEADER]!!.size
         val expected = listOf(
-            "example/med17/logs/2023-05-19_21.08.33_log.csv" to 12000,
-            "example/med17/logs/2024-05-19_00.38.06_log.csv" to 4858,
-            "example/med17/logs/2024-10-25_17.50.39_log.csv" to 1378,
+            "example/med17/logs/2023-05-19_21.08.33_log.csv" to "12,000",
+            "example/med17/logs/2024-05-19_00.38.06_log.csv" to "4,858",
+            "example/med17/logs/2024-10-25_17.50.39_log.csv" to "1,378",
         )
         try {
             val store = firstStart()
@@ -135,15 +146,22 @@ class LogHeadersCarReopenReplayTest : ProjectReplayTest() {
             )
             CurrentProject.openCustomer(customer.id)
             CurrentProject.openCar(car.id)
-            for ((path, rows) in expected) assertEquals(rows, fuelTrimRows(path), "$path when the car is first opened")
-
             CurrentProject.captureNow()   // what a settings change or a car switch runs
             CurrentProject.closeCar()
             CurrentProject.openCar(car.id)
 
             assertEquals("nmot_w", Med17LogFileContract.Header.RPM_COLUMN_HEADER.header)
             assertEquals("nmot", Me7LogFileContract.Header.RPM_COLUMN_HEADER.header)
-            for ((path, rows) in expected) assertEquals(rows, fuelTrimRows(path), "$path after capture and reopen")
+
+            val chooser = FuelTrimLogChooser()
+            runComposeUiTest(testTimeout = 5.minutes) {
+                setContent { CompositionLocalProvider(LocalFileChooser provides chooser) { FuelTrimScreen() } }
+                for ((path, samples) in expected) {
+                    loadLog(chooser, PrivateTestData.file(path))   // fails on "Error ...": no missing-header error
+                    waitUntil(timeoutMillis = 120_000) { hasTextOnScreen("Processed $samples samples") }
+                    assertTrue(!hasTextOnScreen("headers were not found"), "$path: a missing-header error is shown")
+                }
+            }
         } finally {
             me7Before.forEach { (h, v) -> h.header = v }
             med17Before.forEach { (h, v) -> h.header = v }
