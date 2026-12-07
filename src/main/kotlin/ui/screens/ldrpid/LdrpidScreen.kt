@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import data.parser.bin.BinParser
 import data.parser.me7log.Me7LogParser
+import data.parser.me7log.SetpointSource
 import data.parser.med17log.Med17LogAdapter
 import data.parser.med17log.Med17LogParser
 import data.parser.xdf.TableDefinition
@@ -104,6 +105,8 @@ fun LdrpidScreen() {
         mutableStateOf<List<LdrpidCalculator.LogDiagnosticRow>>(emptyList())
     }
     var rowOutcomes by remember { mutableStateOf<List<LdrpidCalculator.RowOutcome>>(emptyList()) }
+    // ME7: which column each log's boost setpoint came from (the PID analysis' error columns need it)
+    var setpointLine by remember { mutableStateOf<String?>(null) }
 
     // A definition/BIN change invalidates all outputs derived from the old inputs.
     LaunchedEffect(kfldrlPair, kfldimxPair) {
@@ -117,6 +120,7 @@ fun LdrpidScreen() {
         kfldimxSampleCounts = null
         logDiagnostics = emptyList()
         rowOutcomes = emptyList()
+        setpointLine = null
     }
 
     fun recomputeFromNonLinear(editedNonLinear: Map3d) {
@@ -238,6 +242,7 @@ fun LdrpidScreen() {
         kfldimxSampleCounts = null
         logDiagnostics = emptyList()
         rowOutcomes = emptyList()
+        setpointLine = null
         scope.launch {
             withContext(Dispatchers.IO) {
                 try {
@@ -268,12 +273,16 @@ fun LdrpidScreen() {
                     } else {
                         withContext(Dispatchers.Main) { consistencyWarning = null }
                         val parser = Me7LogParser()
-                        parser.parseLogFiles(
+                        val parsed = parser.parseLogFiles(
                             Me7LogParser.LogType.LDRPID, files
                         ) { value, max ->
                             progressValue = value
                             progressMax = max
                         }
+                        val folders = files.associate { it.name to it.parentFile }
+                        val line = SetpointSource.describe(parser.setpointSources) { folders[it.file] }
+                        withContext(Dispatchers.Main) { setpointLine = line }
+                        parsed
                     }
                     val kfldimxDef = KfldimxPreferences.getSelectedMap()
                     val kfldrlDef = KfldrlPreferences.getSelectedMap()
@@ -381,6 +390,7 @@ fun LdrpidScreen() {
             kfldrlSampleCounts = kfldrlSampleCounts,
             kfldimxSampleCounts = kfldimxSampleCounts,
             logDiagnostics = logDiagnostics,
+            setpointLine = setpointLine,
             onExportToOptimizer = {
                 if (kfldrlMap != null) LdrpidOptimizerBridge.exportKfldrl(kfldrlMap!!)
                 if (kfldimxMap != null) LdrpidOptimizerBridge.exportKfldimx(kfldimxMap!!)
@@ -540,6 +550,7 @@ private fun LdrpidComparisonArea(
     kfldrlSampleCounts: Array<IntArray>? = null,
     kfldimxSampleCounts: Array<IntArray>? = null,
     logDiagnostics: List<LdrpidCalculator.LogDiagnosticRow> = emptyList(),
+    setpointLine: String? = null,
     onExportToOptimizer: () -> Unit = {}
 ) {
     Column(modifier = modifier) {
@@ -554,7 +565,7 @@ private fun LdrpidComparisonArea(
             0 -> BoostTablesTab(nonLinearMap, linearMap, onNonLinearChanged, Modifier.fillMaxWidth().weight(1f), nonLinearSampleCounts)
             1 -> KfldrlTab(kfldrlMap, Modifier.fillMaxWidth().weight(1f), kfldrlSampleCounts, onExportToOptimizer)
             2 -> KfldimxTab(kfldimxMap, kfldimxXAxis, Modifier.fillMaxWidth().weight(1f), kfldimxSampleCounts)
-            3 -> PidAnalysisTab(logDiagnostics, Modifier.fillMaxWidth().weight(1f))
+            3 -> PidAnalysisTab(logDiagnostics, setpointLine, Modifier.fillMaxWidth().weight(1f))
         }
     }
 }
@@ -722,6 +733,7 @@ private fun KfldimxTab(
 @Composable
 private fun PidAnalysisTab(
     diagnostics: List<LdrpidCalculator.LogDiagnosticRow>,
+    setpointLine: String?,
     modifier: Modifier = Modifier
 ) {
     if (diagnostics.isEmpty()) {
@@ -750,8 +762,16 @@ private fun PidAnalysisTab(
             text = "These values come from the uploaded log. They do not claim predictive PID stability.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 12.dp)
+            modifier = Modifier.padding(bottom = if (setpointLine == null) 12.dp else 4.dp)
         )
+        if (setpointLine != null) {
+            Text(
+                text = setpointLine,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 12.dp).testTag("ldrpid-setpoint-source")
+            )
+        }
 
         Surface(
             shape = MaterialTheme.shapes.small,

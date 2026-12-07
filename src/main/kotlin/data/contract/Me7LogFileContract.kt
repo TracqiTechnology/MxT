@@ -24,6 +24,10 @@ object Me7LogFileContract {
     const val THROTTLE_MODEL_AIRFLOW_LABEL = "msdk_w"
     const val INTAKE_TEMPERATURE_LABEL = "tans"
     const val REQUESTED_PRESSURE_MAX_LABEL = "pvdxs_w"
+    // Absolute boost setpoint of the LDR (hPa) as ME7Logger names it: plsol_w, else plsol (coarser, one byte). Fixed
+    // names, not profile columns: the profile's REQUESTED_PRESSURE column is pssol_w, which is not this setpoint.
+    const val SETPOINT_WORD_LABEL = "plsol_w"
+    const val SETPOINT_BYTE_LABEL = "plsol"
     // Relative boost setpoint (hPa): the x axis quantity of KFLDIMX (ME7 FR, LDR block diagram).
     const val RELATIVE_REQUESTED_PRESSURE_LABEL = "plsolr_w"
 
