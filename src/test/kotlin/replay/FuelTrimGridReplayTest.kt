@@ -120,6 +120,23 @@ class FuelTrimGridReplayTest {
                 assertEquals("No usable samples reached this cell, so it stays.", textOfTag("fuel-trim-inspector-reason"))
                 onNodeWithTag("fuel-trim-keep").assertIsNotEnabled()
 
+                // Cells the rows reach with too little weight (min 3): the reason names the rows and the weight. By
+                // derive_fuel_trim_counts.py: (4,6) is reached by 2 rows with weights summing to 0.01, (5,6) by 13 rows
+                // summing to 1.05 (the screen's effective weight is that sum less two down-weighted outliers: 1.04).
+                selectGridCell(4, 6)
+                assertEquals(
+                    "Too few consistent samples here to trust a correction (2 samples, effective 0.01)",
+                    textOfTag("fuel-trim-inspector-reason")
+                )
+                assertEquals("No change", textOfTag("fuel-trim-inspector-change"))
+                selectGridCell(5, 6)
+                val few = Regex("Too few consistent samples here to trust a correction \\((\\d+) samples, effective (\\d\\.\\d\\d)\\)")
+                    .matchEntire(textOfTag("fuel-trim-inspector-reason").orEmpty())
+                assertEquals(13, few?.groupValues?.get(1)?.toInt(), "reason (5,6): ${textOfTag("fuel-trim-inspector-reason")}")
+                assertTrue(few!!.groupValues[2].toDouble() in 1.00..1.06, "effective weight (5,6): ${few.groupValues[2]}")
+                onNodeWithTag("fuel-trim-keep").assertIsNotEnabled()
+                selectGridCell(5, 5)
+
                 // ── The write button counts the cells that differ from the draft ──
                 val n = writeButtonCount() ?: error("no write count: ${textOfTag("fuel-trim-write")}")
                 assertTrue(n >= 2, "(5,5) and (6,3) at least: $n")
