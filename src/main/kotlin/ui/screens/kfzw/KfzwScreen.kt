@@ -1461,9 +1461,11 @@ private fun WriteToBinarySection(
                     status = writeStatus,
                     modifier = Modifier.testTag("kfzw-write-status")
                 )
-            }
 
-            WriteTargetNote(writeTarget)
+                // In the button's row, not under it: with no draft the line under the button took the
+                // 18 px the table above needs for its first row at 1100x800.
+                WriteTargetNote(writeTarget, topPadding = 0.dp)
+            }
 
             if (!canWrite) {
                 val message = when {

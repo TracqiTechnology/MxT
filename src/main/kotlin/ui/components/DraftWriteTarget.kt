@@ -8,6 +8,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import data.project.draft.Drafts
 import data.project.draft.WriteTarget
@@ -28,15 +29,18 @@ fun WriteTarget.writeQuestion(what: String): String = writeLabel(what) + if (thi
 
 val WriteTarget.isWritable: Boolean get() = this is WriteTarget.ToDraft
 
-/** The refusal sentence, shown beside a disabled write button; nothing when the draft is the target. */
+/**
+ * The refusal sentence, shown beside a disabled write button; nothing when the draft is the target.
+ * On a screen with no height to spare put it in the button's row (with [topPadding] 0) instead of under it.
+ */
 @Composable
-fun WriteTargetNote(target: WriteTarget, modifier: Modifier = Modifier) {
+fun WriteTargetNote(target: WriteTarget, modifier: Modifier = Modifier, topPadding: Dp = 4.dp) {
     if (target is WriteTarget.Refused) {
         Text(
             text = target.reason,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = modifier.padding(top = 4.dp).testTag("write-target-reason")
+            modifier = modifier.padding(top = topPadding).testTag("write-target-reason")
         )
     }
 }
