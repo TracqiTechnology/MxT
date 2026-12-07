@@ -269,10 +269,12 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
     fun `a recording that ends while another screen is open is saved, and the Logger says so when it is opened again`() {
         val car = LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
         val nav = NavigationState()
-        run(nav, replayDelayMs = 250) {
+        val mock = MockLoggerProcess(replayDelayMs = 40, holdAfterSamples = 5)
+        run(nav, mock = mock) {
             onUi { nav.openCarSection(CarSection.Logger) }
             startRecording(withBothBoostChannels)
             onUi { nav.navigateToCalibration(CalibrationTab.LDRPID) }
+            mock.release()
             awaitSavedRows(car)
             assertEquals(40, ProjectAccess.logs().list(car.id, 0).single().facts.rows)
             onUi { nav.openCarSection(CarSection.Logger) }
@@ -286,7 +288,8 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
         val store = data.project.CurrentProject.store.value
         store.importRevision(car.id, me7Bin, "Second tune", java.time.LocalDate.of(2026, 1, 2), onTheCar = false)
         val nav = NavigationState()
-        run(nav, replayDelayMs = 60) {
+        val mock = MockLoggerProcess(replayDelayMs = 60, holdAfterSamples = 5)
+        run(nav, mock = mock) {
             onUi { nav.openCarSection(CarSection.Logger) }
             startRecording(withBothBoostChannels)
             store.setOnTheCar(car.id, 1)
@@ -297,6 +300,7 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
             onUi { nav.navigateToCalibration(CalibrationTab.LDRPID) }
             onUi { nav.openCarSection(CarSection.Logger) }
             assertEquals("Logs go to R0", textUnderTag("logger-logs-go-to")?.take("Logs go to R0".length))
+            mock.release()
             awaitSavedRows(car, 0)
             awaitTag("logger-state", "Saved to R0 as mxt_log_")
             assertEquals(0, ProjectAccess.logs().count(car.id, 1), "nothing went into the revision marked later")
@@ -465,7 +469,8 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
         val store = data.project.CurrentProject.store.value
         val other = store.createCar(car.car.customerId, "Other car", EcuPlatform.ME7, me7Bin, data.project.CarDefinitions(xdf = me7Xdf.absolutePath), null, null)
         val nav = NavigationState()
-        run(nav, replayDelayMs = 60) {
+        val mock = MockLoggerProcess(replayDelayMs = 60, holdAfterSamples = 5)
+        run(nav, mock = mock) {
             onUi { nav.openCarSection(CarSection.Logger) }
             startRecording(withBothBoostChannels)
             onNodeWithTag("rail-car-${other.id}").performClick()

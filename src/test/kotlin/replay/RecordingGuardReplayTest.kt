@@ -59,7 +59,7 @@ class RecordingGuardReplayTest : ReplayTestBase() {
     @Test
     fun `quitting during a recording asks first, stops and saves it, and closes the logger`() {
         val car = LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
-        val mock = MockLoggerProcess(replayDelayMs = 400)
+        val mock = MockLoggerProcess(replayDelayMs = 60, holdAfterSamples = 5)
         val nav = NavigationState()
         var quit = false
         runSkikoComposeUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
