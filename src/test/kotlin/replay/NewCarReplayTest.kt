@@ -58,7 +58,7 @@ class NewCarReplayTest : ProjectReplayTest() {
     }
 
     @Test
-    fun `new car from the 551M BIN - detection, R0, the write lands in the working BIN, restart keeps the car`() {
+    fun `new car from the 551M BIN - detection, R0, the write lands in the draft's BIN, restart keeps the car`() {
         val folder = userFolder()
         val bin = File(folder, me7Bin.name)
         val sourceBytes = me7Bin.readBytes()
@@ -67,6 +67,7 @@ class NewCarReplayTest : ProjectReplayTest() {
         val chooser = FakeFileChooser()
 
         lateinit var carId: String
+        lateinit var draftBin: File
         app(chooser) {
             // Choose customer: nothing yet
             assertEquals("No customers yet.", text("customer-empty"))
@@ -96,6 +97,7 @@ class NewCarReplayTest : ProjectReplayTest() {
 
             val car = assertNotNull(CurrentProject.car.value)
             carId = car.id
+            draftBin = File(File(store.carDir(car.id), "draft"), "R1.bin")
             assertEquals(EcuPlatform.ME7, car.family)
             assertEquals(bin.absolutePath, car.workingBin)
             assertEquals(File(folder, me7Xdf.name).absolutePath, car.definitions.xdf)
@@ -121,14 +123,17 @@ class NewCarReplayTest : ProjectReplayTest() {
             // ... and the car record follows
             assertTrue(CurrentProject.car.value!!.setup.maps.values.any { it.title == "KFMIOP" }, "the car records the KFMIOP assignment")
 
-            // Calibration > KFMIOP: the write goes to the working BIN, as before
+            // Calibration > KFMIOP: the write goes to the draft's BIN (the working BIN once the draft is created)
             openSection("Calibration")
             openTab("KFMIOP")
             waitForTag(cell)
+            click("draft-create")
+            waitForTag("draft-banner")
+            assertEquals(draftBin.absolutePath, CurrentProject.car.value!!.workingBin, "the draft is the car's working BIN")
             waitUntil(timeoutMillis = WAIT_MS) { runCatching { text(cell) == "5000.00" }.getOrDefault(false) }
             editCell(cell, "5200")
             onNodeWithTag(cell).assertTextEquals("5200.00")
-            onNodeWithText("Write KFMIOP").performClick()
+            onNodeWithText("Write KFMIOP to R1").performClick()
             waitForIdle()
             onNodeWithText("Are you sure you want to write KFMIOP to the binary?").assertExists()
             mainClock.autoAdvance = false   // keep "Written successfully" on screen long enough to read
@@ -139,7 +144,8 @@ class NewCarReplayTest : ProjectReplayTest() {
             waitForIdle()
 
             // bytes on disk: the working BIN has the edit, R0 does not
-            assertContentEquals(editedBytes, readBinBytes(bin, editedOffset, 2), "the working BIN after the write")
+            assertContentEquals(editedBytes, readBinBytes(draftBin, editedOffset, 2), "the draft's BIN after the write")
+            assertContentEquals(sourceBytes, bin.readBytes(), "the BIN the user picked is unchanged")
             assertContentEquals(sourceBytes, r0.readBytes(), "R0 is unchanged by the write")
             assertContentEquals(stockBytes, readBinBytes(r0, editedOffset, 2), "R0 still has the stock bytes")
             // the app's re-parse and what the screen shows
@@ -155,13 +161,13 @@ class NewCarReplayTest : ProjectReplayTest() {
         assertEquals(EcuPlatform.ME7, car.family)
         assertEquals(EcuPlatform.ME7, CurrentProject.ecuFamily.value)
         assertEquals(1, restarted.customers.value.size, "no second customer is made on restart")
-        assertEquals(bin.absolutePath, BinFilePreferences.getStoredFile().absolutePath)
+        assertEquals(draftBin.absolutePath, BinFilePreferences.getStoredFile().absolutePath)
         assertEquals(File(folder, me7Xdf.name).absolutePath, XdfFilePreferences.getStoredFile().absolutePath)
         assertEquals("KFMIOP", KfmiopPreferences.getSelectedMap()?.first?.tableName, "the KFMIOP assignment after the restart")
         app(chooser) {
             assertText("revisions-title", "Test car 551M")
             assertText("rail-car-$carId", "Test car 551M")
-            waitForMap("KFMIOP") { _, m -> m.yAxis.getOrNull(12) == 5200.0 }   // the working BIN as written
+            waitForMap("KFMIOP") { _, m -> m.yAxis.getOrNull(12) == 5200.0 }   // the draft's BIN as written
             openSection("Calibration")
             openTab("KFMIOP")
             waitUntil(timeoutMillis = WAIT_MS) { exists(cell) && runCatching { text(cell) == "5200.00" }.getOrDefault(false) }
