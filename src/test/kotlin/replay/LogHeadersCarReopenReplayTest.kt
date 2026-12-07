@@ -74,7 +74,7 @@ class LogHeadersCarReopenReplayTest : ProjectReplayTest() {
      * the car: reopening the car afterwards gives the ME7 defaults.
      */
     @Test
-    fun `a capture during an unsaved header change does not put it into the car`() {
+    fun `a capture while a test holds an unsaved column name leaves the car with the ME7 defaults`() {
         val headersBefore = Me7LogFileContract.Header.entries.associateWith { it.header }
         val boostBefore = data.preferences.kfmiop.KfmiopPreferences.maxBoostPressure
         try {
