@@ -5,9 +5,13 @@ import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import data.parser.bin.BinParser
 import data.preferences.bin.BinFilePreferences
@@ -69,7 +73,14 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         val secondText: String,
         val sharedAxis: Boolean,
         val mapTitle: String,
+        val irl: Irl?,
     )
+
+    /**
+     * The filling map the second write of the chain targets: [tab] and [label] on the screen, the z storage
+     * from the XDF ([zAt], [rows] x [cols] words, [bigEndian]); a row is one rpm, its [cols] values rise with torque.
+     */
+    private class Irl(val tab: String, val label: String, val zAt: Int, val rows: Int, val cols: Int, val bigEndian: Boolean)
 
     private val cell = "kfmiop-output-y_cell_0_12"
 
@@ -81,6 +92,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         stockBytes = byteArrayOf(0x20, 0x4E), firstBytes = byteArrayOf(0x40, 0x51), firstText = "5200", firstRpm = 5200.0,
         stockText = "5000.00", secondBytes = byteArrayOf(0xD0.toByte(), 0x52), secondText = "5300",
         sharedAxis = true, mapTitle = "KFMIOP",
+        irl = Irl("KFMIRL", "KFMIRL", 0x14BEE, 16, 12, bigEndian = false),   // XDF "KFMIRL" z 0x14BEE, 16-bit LSB first
     )
 
     private fun med17(label: String, binRel: String) = Case(
@@ -91,6 +103,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         stockBytes = byteArrayOf(0xF0.toByte(), 0x55), firstBytes = byteArrayOf(0x20, 0x4E), firstText = "5000", firstRpm = 5000.0,
         stockText = "5500.00", secondBytes = byteArrayOf(0xB0.toByte(), 0x4F), secondText = "5100",
         sharedAxis = false, mapTitle = "Opt eng tq",
+        irl = Irl("KFLMIRL", "KFLMIRL", 0x4FEFA, 16, 14, bigEndian = false),   // 404E "Tgt filling" z 0x9CFEFA - 0x980000
     )
 
     /**
@@ -108,6 +121,9 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         stockBytes = byteArrayOf(0x4E, 0x20), firstBytes = byteArrayOf(0x51, 0x40), firstText = "5200", firstRpm = 5200.0,
         stockText = "5000.00", secondBytes = byteArrayOf(0x52, 0xD0.toByte()), secondText = "5300",
         sharedAxis = false, mapTitle = "Optimal Engine Torque (KFMIOP)",
+        // No filling map here: the stock KFMIRL is already the inverse of the stock KFMIOP, so the calculated map equals
+        // it, cell for cell, and writing it changes nothing. The second write of the chain is KRKATE.
+        irl = null,
     )
 
     private val me7Stock = me7("551M 0002 stock", "8D0907551M-0002.bin")
@@ -221,6 +237,10 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             assertEquals(draft.canonicalFile, ReplayHarness.mapSource()?.value?.canonicalFile, "(c) the re-parse read the draft")
             waitForIdle()
             onNodeWithTag(cell).assertTextEquals("%.2f".format(case.firstRpm))
+
+            // The same draft takes a second map: the filling map, calculated from the KFMIOP on screen
+            case.irl?.let { writeFilling(case, it, draft, fixtureBytes) } ?: writeKrkate(draft)
+            assertContentEquals(fixtureBytes, r0.readBytes(), "(e) R0 after the second write")
         }
 
         reopenFinishFlash(
@@ -231,6 +251,79 @@ class DraftFlowReplayTest : ProjectReplayTest() {
                 onNode(hasText("Write ${case.writeLabel}") and hasClickAction()).assertIsNotEnabled()
             },
         )
+    }
+
+
+
+    /**
+     * MED9's second write: the fuel scalar KRKATE, from the profile's injectors. XDF: 16-bit MSB first at 0x1D85E2,
+     * ms/% = 0.000010416667 x word; stock `xxd -s 0x1d85e2 -l 2` = `0d 05` = 3333 = 0.034719 ms/%. What the screen
+     * shows before Write is what the draft holds afterwards, to the shown precision.
+     */
+    private fun SkikoComposeUiTest.writeKrkate(draft: File) {
+        val before = draft.readBytes()
+        openTab("Fueling")   // MED9 has no sub-tab: the screen is KRKATE's
+        waitUntil(timeoutMillis = WAIT_MS) { runCatching { text("krkte-bin-value") }.getOrNull() == "In BIN: 0.034719 ms/%" }
+        val shownText = text("krkte-result")
+        val shown = shownText.toDouble()
+        assertTrue(shown > 0.034719 * 2, "the profile's injectors give a KRKATE well above the stock word's $shown")
+        onNode(hasText("Write KRKATE to R1") and hasClickAction()).performScrollTo().performClick()
+        waitForIdle()
+        mainClock.autoAdvance = false
+        onNodeWithText("Yes").performClick()
+        mainClock.advanceTimeByFrame()
+        assertTrue(hasTextOnScreen("Written successfully"), "(a) the status text after the KRKATE write")
+        mainClock.autoAdvance = true
+        waitForIdle()
+        val after = draft.readBytes()
+        assertEquals(listOf(0x1D85E2, 0x1D85E3), ReplayOracles.changedOffsets(before, after), "(b) only KRKATE's word changes")
+        val word = ((after[0x1D85E2].toInt() and 0xFF) shl 8) or (after[0x1D85E3].toInt() and 0xFF)
+        val tolerance = 0.5 * Math.pow(10.0, -(shownText.substringAfter('.').length).toDouble()) + 0.000010416667
+        assertTrue(kotlin.math.abs(word * 0.000010416667 - shown) <= tolerance, "(b) word $word is the $shownText that was shown")
+        assertContentEquals(byteArrayOf(0x51, 0x40), readBinBytes(draft, 0x1CD68A, 2), "the KFMIOP write survives the second write")
+    }
+
+    /** Words of the filling map's z storage in [image]. */
+    private fun irlWords(irl: Irl, image: ByteArray): List<Int> = List(irl.rows * irl.cols) { i ->
+        val at = irl.zAt + 2 * i
+        val lo = image[at].toInt() and 0xFF
+        val hi = image[at + 1].toInt() and 0xFF
+        if (irl.bigEndian) (lo shl 8) or hi else (hi shl 8) or lo
+    }
+
+    /**
+     * Second write of the chain: the filling map, on the draft that already holds the KFMIOP write. Only the
+     * map's own words may change (every other byte of the draft, the KFMIOP breakpoint included, stays), a row
+     * still rises with torque, and the first write's bytes survive.
+     */
+    private fun SkikoComposeUiTest.writeFilling(case: Case, irl: Irl, draft: File, fixtureBytes: ByteArray) {
+        val before = draft.readBytes()
+        openTab(irl.tab)
+        waitForTag("kfmirl-write-button")
+        if (exists("kfmirl-use-kfmiop")) click("kfmirl-use-kfmiop")
+        waitForIdle()
+        waitUntil(timeoutMillis = WAIT_MS) { runCatching { onNodeWithTag("kfmirl-write-button").assertIsEnabled() }.isSuccess }
+        onNode(hasText("Write ${irl.label} to R1") and hasClickAction()).assertIsEnabled()
+        click("kfmirl-write-button")
+        mainClock.autoAdvance = false
+        confirmWrite()
+        mainClock.advanceTimeByFrame()
+        assertTrue(hasTextOnScreen("Written successfully"), "(a) the status text after the ${irl.label} write")
+        mainClock.autoAdvance = true
+        waitForIdle()
+
+        val after = draft.readBytes()
+        val zBytes = irl.zAt until irl.zAt + 2 * irl.rows * irl.cols
+        val changed = ReplayOracles.changedOffsets(before, after)
+        assertTrue(changed.isNotEmpty(), "(b) the ${irl.label} write changed the draft")
+        assertTrue(changed.all { it in zBytes }, "(b) only ${irl.label}'s words change, not ${changed.filter { it !in zBytes }.take(5)}")
+        assertContentEquals(case.firstBytes, readBinBytes(draft, case.offset, 2), "the KFMIOP write survives the second write")
+        val words = irlWords(irl, after)
+        for (r in 0 until irl.rows) {
+            val row = words.subList(r * irl.cols, (r + 1) * irl.cols)
+            assertEquals(row.sorted(), row, "(b) ${irl.label} row $r rises with torque")
+        }
+        assertFalse(fixtureBytes.contentEquals(after), "the draft differs from R0")
     }
 
     /**
@@ -382,6 +475,35 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             // (c) the app's re-parse is from the draft's file
             waitForMap("MLHFM") { _, m -> m.zAxis[46][0] == kgh(expected[46]) }
             assertEquals(draft.canonicalFile, ReplayHarness.mapSource()?.value?.canonicalFile, "(c) the re-parse read the draft")
+
+            // The same draft takes the Open Loop correction of the curve Closed Loop just wrote: rows 86..255 of
+            // ClosedOpenLoopW8.OPEN_WRITE (derived there from the logs and the BIN's words, no MxT code), every other word kept
+            val afterClosed = written
+            openSection("Setup")   // the logs' injector column is ti_b1, not the profile's ti_w
+            onNode(hasText("customized", substring = true) and hasClickAction()).performScrollTo().performClick()
+            waitForIdle()
+            onNode(hasSetTextAction() and hasText("ti_w")).performScrollTo().performTextReplacement("ti_b1")
+            waitForIdle()
+            openSection("Calibration")
+            openTab("Open Loop")
+            chooser.queueOpen(ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG))
+            click("ol-load-me7-logs")
+            chooser.queueOpen(ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.AFR_LOG))
+            click("ol-load-afr-logs")
+            openMlhfmTab("ol-tab-1")
+            waitUntil(timeoutMillis = WAIT_MS) { runCatching { onNodeWithTag("ol-mlhfm-write").assertIsEnabled() }.isSuccess }
+            onNodeWithTag("ol-mlhfm-write").assertTextEquals("Write MLHFM to R1")
+            click("ol-mlhfm-write")
+            waitUntil(timeoutMillis = WAIT_MS) { !draft.readBytes().contentEquals(afterClosed) }
+            waitForIdle()
+            val afterOpen = draft.readBytes()
+            val open = ClosedOpenLoopW8.OPEN_WRITE
+            val expectedOpen = List(ClosedOpenLoopW8.ROWS) { row -> open.words.getOrNull(row - open.firstRow) ?: word(afterClosed, row) }
+            assertEquals(expectedOpen, List(ClosedOpenLoopW8.ROWS) { word(afterOpen, it) }, "(b) the 256 MLHFM words after the Open Loop write")
+            val outsideOpen = ReplayOracles.changedOffsets(afterClosed, afterOpen)
+                .filter { it !in ClosedOpenLoopW8.MLHFM until ClosedOpenLoopW8.MLHFM + 2 * ClosedOpenLoopW8.ROWS }
+            assertTrue(outsideOpen.isEmpty(), "the Open Loop write changed ${outsideOpen.size} bytes outside MLHFM")
+            assertContentEquals(fixtureBytes, r0.readBytes(), "(e) R0 after the Open Loop write")
         }
 
         reopenFinishFlash(

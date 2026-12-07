@@ -22,7 +22,7 @@ import java.util.IdentityHashMap
  * copies of the XDF and BIN, the app's own parse), but the BIN is the source of a car: it becomes
  * the car's R0 through the project store, a draft is created from R0 and opened, and the returned
  * [ReplaySession] works on the DRAFT's BIN. Every write of the session lands there; R0 keeps the
- * fixture's bytes, which [assertR0Unchanged] proves at the end of a session.
+ * fixture's bytes, which [support.DraftR0Guard] proves when the test ends.
  *
  * [ReplayHarness] itself is untouched: tools/bug-zoo/run-zoo.sh copies it onto old commits.
  */
@@ -108,12 +108,6 @@ object DraftSessions {
             "after the restart the open BIN must be the draft: ${BinFilePreferences.getStoredFile()}"
         }
         session.awaitShownMatchesDisk()
-    }
-
-    /** R0 is still the bytes the session's BIN fixture had. */
-    fun assertR0Unchanged(session: ReplaySession) {
-        val origin = originOf(session)
-        check(sha256(origin.r0) == origin.sourceSha256) { "R0 changed during the session: ${origin.r0.path}" }
     }
 
     fun sha256(file: File): String =

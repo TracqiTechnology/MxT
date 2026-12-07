@@ -30,11 +30,6 @@ class DraftTestCar private constructor(
 ) {
     val draftBin: File get() = draft.binFile
 
-    /** R0's bytes still hash to what was copied in. */
-    fun assertR0Unchanged() {
-        check(sha256(r0) == r0Sha256) { "R0 changed: ${r0.path}" }
-    }
-
     fun close() {
         CurrentProject.resetForTesting()
         Drafts.unbind()
