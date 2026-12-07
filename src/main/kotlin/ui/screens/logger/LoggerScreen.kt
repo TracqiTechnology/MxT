@@ -31,6 +31,9 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import data.logger.*
+import data.logs.ImportResult
+import data.logs.ProjectAccess
+import data.project.CurrentProject
 import data.logger.kwp2000.Kwp2000NativeLogger
 import data.logger.protocol.JSerialCommProvider
 import data.logger.protocol.SerialPortEnumerator
@@ -55,9 +58,28 @@ import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
+/** Replaces the logger a screen creates (the replay sessions provide a [MockLoggerProcess] here). */
+val LocalLoggerManager = staticCompositionLocalOf<LoggerManager?> { null }
+
+/**
+ * The logger of each open car, kept for as long as the app runs so that leaving the Logger screen during a
+ * recording does not drop the connection: the screen takes the car's logger of the chosen mode back.
+ */
+internal object LoggerHolder {
+    private val managers = mutableMapOf<String, LoggerManager>()
+
+    @Synchronized
+    fun get(key: String, create: () -> LoggerManager): LoggerManager = managers.getOrPut(key, create)
+
+    @Synchronized
+    fun clear() = managers.clear()
+}
+
 @Composable
 fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: LoggerManager? = null) {
     val scope = rememberCoroutineScope()
+    val car by CurrentProject.car.collectAsState()
+    val injectedLogger = loggerManager ?: LocalLoggerManager.current
 
     // Filter logger modes to those available on the current platform
     val availableModes = remember(ecuPlatform) {
@@ -73,17 +95,24 @@ fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: Logg
     var canAdapterType by remember { mutableStateOf(CanAdapterType.SLCAN) }
 
     // Create logger based on mode and adapter type (re-created when either changes)
-    val modeLogger: LoggerManager = remember(loggerMode, canAdapterType) {
-        loggerManager ?: when (loggerMode) {
-            LoggerMode.ME7LOGGER_EXE -> Me7LoggerProcess()
-            LoggerMode.NATIVE_KWP2000 -> Kwp2000NativeLogger(JSerialCommProvider())
-            LoggerMode.NATIVE_UDS -> {
-                val transport: CanTransport = when (canAdapterType) {
-                    CanAdapterType.SLCAN -> SlcanTransport(JSerialCommProvider())
-                    CanAdapterType.PCAN -> PcanTransport()
+    val carId = car?.id
+    val modeLogger: LoggerManager = remember(loggerMode, canAdapterType, carId, injectedLogger) {
+        injectedLogger ?: run {
+            val create = {
+                when (loggerMode) {
+                    LoggerMode.ME7LOGGER_EXE -> Me7LoggerProcess()
+                    LoggerMode.NATIVE_KWP2000 -> Kwp2000NativeLogger(JSerialCommProvider())
+                    LoggerMode.NATIVE_UDS -> {
+                        val transport: CanTransport = when (canAdapterType) {
+                            CanAdapterType.SLCAN -> SlcanTransport(JSerialCommProvider())
+                            CanAdapterType.PCAN -> PcanTransport()
+                        }
+                        UdsNativeLogger(transport)
+                    }
                 }
-                UdsNativeLogger(transport)
             }
+            // A car's logger outlives the screen; without a car the screen owns it.
+            if (carId != null) LoggerHolder.get("$carId/$loggerMode/$canAdapterType", create) else create()
         }
     }
 
@@ -207,6 +236,36 @@ fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: Logg
         }
     }
 
+    // A recording saves itself into the revision the car's logs go to when the logger stops logging.
+    var saveState by remember { mutableStateOf<RecordingSave>(RecordingSave.None) }
+    var lastRecording by remember { mutableStateOf<LogSession?>(null) }
+    var previousStatus by remember { mutableStateOf(loggerStatus) }
+    val saveRecording: (LogSession) -> Unit = saveRecording@{ recording ->
+        val openCar = car ?: return@saveRecording
+        val revision = ProjectAccess.defaultRevision(openCar)?.number ?: return@saveRecording
+        lastRecording = recording
+        scope.launch {
+            val name = "mxt_log_" + java.time.Instant.ofEpochMilli(recording.startTime)
+                .atZone(java.time.ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")) + ".csv"
+            val result = withContext(Dispatchers.IO) { ProjectAccess.logs().saveRecording(openCar, revision, recording, name) }
+            saveState = when (result) {
+                is ImportResult.Imported -> RecordingSave.Saved(revision, result.log.name)
+                is ImportResult.AlreadyIn -> RecordingSave.Saved(result.revision, result.log.name)
+                is ImportResult.Refused -> RecordingSave.Failed(revision, result.reason)
+                is ImportResult.Failed -> RecordingSave.Failed(revision, result.reason)
+            }
+        }
+    }
+    LaunchedEffect(loggerStatus) {
+        val was = previousStatus
+        previousStatus = loggerStatus
+        if (loggerStatus == LoggerStatus.LOGGING) saveState = RecordingSave.None
+        if (was == LoggerStatus.LOGGING && loggerStatus != LoggerStatus.LOGGING && !devMode) {
+            val recording = logger.session.value
+            if (recording != null && recording.sampleCount > 0) saveRecording(recording)
+        }
+    }
+
     // Request focus on first composition for keyboard events
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
@@ -263,6 +322,14 @@ fun LoggerScreen(ecuPlatform: EcuPlatform = EcuPlatform.ME7, loggerManager: Logg
                 } else false
             }
     ) {
+        car?.let { openCar ->
+            LoggerRevisionPanel(
+                car = openCar, status = loggerStatus, variables = variables, latest = latestSample,
+                recent = recentSamples, save = saveState, ecu = parsedEcuFile,
+                onRetry = { lastRecording?.let(saveRecording) },
+            )
+        }
+
         // Tab row
         TabRow(selectedTabIndex = selectedTab) {
             tabTitles.forEachIndexed { index, title ->
