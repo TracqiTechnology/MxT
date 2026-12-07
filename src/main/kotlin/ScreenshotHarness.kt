@@ -473,6 +473,27 @@ fun main() {
         MxTApp(navState)
     }
 
+    // The same window with the calculator's "Apply to KFZW" bar showing (a KFMIOP axis edit) and no draft
+    // open: the table must still show its first data row.
+    val kfmiopForApplyBar = BinParser.mapList.value.firstOrNull { it.first.tableName == "KFMIOP" }?.second
+    if (kfmiopForApplyBar != null) {
+        captureScreenWithLogData(
+            filename = "narrow/kfzw_no_draft_apply_1100x800.png",
+            width = 1100,
+            height = 800,
+            loadData = {
+                data.preferences.SharedAxisPreferences.setKfmiopEditedXAxis(
+                    kfmiopForApplyBar.xAxis.copyOf().also { it[it.lastIndex] += 5.0 }
+                )
+            }
+        ) {
+            val navState = NavigationState()
+            navState.navigateToCalibration(CalibrationTab.KFZW)
+            MxTApp(navState)
+        }
+        data.preferences.SharedAxisPreferences.setKfmiopEditedXAxis(null)
+    }
+
     println("All ME7 screenshots generated.\n")
 
     // --- Tools Screenshots (platform-independent) ---
