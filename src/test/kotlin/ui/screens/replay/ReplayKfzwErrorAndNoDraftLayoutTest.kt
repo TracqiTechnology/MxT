@@ -7,7 +7,10 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.graphics.toAwtImage
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
@@ -99,7 +102,15 @@ class ReplayKfzwErrorAndNoDraftLayoutTest : Med17RealWiringTestBase() {
             waitForIdle()
             assertTrue(nodeText("kfzw-write-status").contains("outside 8-bit signed range"), "the error stays after Finish")
             assertReasonReadable(rowBefore, rowHeightOf("kfzw-write-button"), "KFZW write row ${width}x$height dark=$darkTheme")
+            saveScreenshot("kfzw_write_error_no_draft_${width}x${height}_${if (darkTheme) "dark" else "light"}.png")
         }
+    }
+
+    /** With MXT_SCREENSHOT_DIR set, the window as it is now is saved there (evidence for the pull request). */
+    private fun ComposeUiTest.saveScreenshot(name: String) {
+        val dir = System.getenv("MXT_SCREENSHOT_DIR") ?: return
+        java.io.File(dir).mkdirs()
+        javax.imageio.ImageIO.write(onRoot().captureToImage().toAwtImage(), "png", java.io.File(dir, name))
     }
 
     private fun enterDs1MultiSwitchMode() {
