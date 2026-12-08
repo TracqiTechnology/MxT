@@ -457,14 +457,14 @@ object SignalChain {
         return if (changes.isEmpty()) 0.0 else changes.average()
     }
 
-    /** The maps the analysis offers to write, in chain order, each with the link it answers. */
+    /** The maps the analysis offers to write, in chain order, each with the link it answers; a map with no changed cell is never offered. */
     fun changes(
         result: OptimizerCalculator.OptimizerResult,
         label: (MapKey) -> String = { it.name },
         kfurlDefinedTwice: Boolean = false
     ): List<Change> {
         fun change(key: MapKey, link: LinkId, reason: String) =
-            delta(result, key)?.let { Change(key, label(key), it, reason, link) }
+            delta(result, key)?.takeIf { it.cellsModified > 0 }?.let { Change(key, label(key), it, reason, link) }
         return listOfNotNull(
             change(MapKey.KFMIOP, LinkId.TORQUE, "torque cap"),
             change(MapKey.KFMIRL, LinkId.TORQUE, "inverse of ${label(MapKey.KFMIOP)}"),

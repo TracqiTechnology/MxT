@@ -407,13 +407,15 @@ private fun ChangesPlate(changes: List<SignalChain.Change>) {
                     Text("${change.delta.cellsModified} cells", fontFamily = Mono, fontSize = 12.sp)
                 }
             }
-            OptPrimaryButton(
-                text = "Write $writeCount ${if (writeCount == 1) "map" else "maps"}" + (label?.let { " to $it draft" } ?: ""),
-                onClick = { showConfirm = true },
-                enabled = writeCount > 0 && writeTarget.isWritable,
-                modifier = Modifier.testTag("opt-export-write")
-            )
-            WriteTargetNote(writeTarget)
+            if (changes.isNotEmpty()) {
+                OptPrimaryButton(
+                    text = "Write $writeCount ${if (writeCount == 1) "map" else "maps"}" + (label?.let { " to $it draft" } ?: ""),
+                    onClick = { showConfirm = true },
+                    enabled = writeCount > 0 && writeTarget.isWritable,
+                    modifier = Modifier.testTag("opt-export-write")
+                )
+                WriteTargetNote(writeTarget)
+            }
             if (showConfirm) {
                 AlertDialog(
                     onDismissRequest = { showConfirm = false },
