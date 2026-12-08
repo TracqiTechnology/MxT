@@ -11,6 +11,7 @@ import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import data.preferences.bin.BinFilePreferences
+import data.preferences.xdf.XdfFilePreferences
 import data.writer.BinWriter
 import domain.math.map.Map3d
 import kotlinx.coroutines.*
@@ -55,23 +56,23 @@ object BinParser {
         collectorJobs += scope.launch {
             combine(
                 BinFilePreferences.file,
-                XdfParser.tableDefinitions,
+                XdfParser.definitionsWithSource,
                 WinOlsCsvParser.definitions,
                 KpHintParser.definitions,
                 A2lCalibrationParser.tableDefinitions
-            ) { file, xdfDefs, csvDefs, kpDefs, a2lDefs ->
-                arrayOf(file, xdfDefs, csvDefs, kpDefs, a2lDefs)
+            ) { file, xdf, csvDefs, kpDefs, a2lDefs ->
+                arrayOf(file, xdf, csvDefs, kpDefs, a2lDefs)
             }.collect { args ->
                 @Suppress("UNCHECKED_CAST")
                 val file    = args[0] as File
-                val xdfDefs = args[1] as List<TableDefinition>
+                val xdf     = args[1] as XdfParser.XdfDefinitions
                 val csvDefs = args[2] as List<WinOlsCsvMapDefinition>
                 val kpDefs  = args[3] as List<KpMapDefinition>
                 val a2lDefs = args[4] as List<TableDefinition>
                 binaryFile = file
-                val merged = mergeDefinitions(xdfDefs, csvDefs, kpDefs, a2lDefs)
+                val merged = mergeDefinitions(xdf.definitions, csvDefs, kpDefs, a2lDefs)
                 if (file.exists() && file.isFile) {
-                    try { reread(file, merged) }
+                    try { reread(file, merged, xdf.file) }
                     catch (e: IOException) { e.printStackTrace() }
                 }
             }
@@ -79,30 +80,39 @@ object BinParser {
         collectorJobs += scope.launch {
             BinWriter.writeEvents.collect {
                 if (binaryFile.exists() && binaryFile.isFile) {
+                    val xdf = XdfParser.definitionsWithSource.value
                     val merged = mergeDefinitions(
-                        XdfParser.tableDefinitions.value,
+                        xdf.definitions,
                         WinOlsCsvParser.definitions.value,
                         KpHintParser.definitions.value,
                         A2lCalibrationParser.tableDefinitions.value
                     )
-                    try { reread(binaryFile, merged) }
+                    try { reread(binaryFile, merged, xdf.file) }
                     catch (e: IOException) { e.printStackTrace() }
                 }
             }
         }
     }
 
-    /** Reads and publishes the BIN. A read that fails leaves [readCommit] behind. */
-    private suspend fun reread(file: File, definitions: List<TableDefinition>) = parseMutex.withLock {
+    /**
+     * Reads and publishes the BIN. A read that fails leaves [readCommit] behind. [xdfFile] is the XDF that
+     * [definitions] were parsed from, or null when not known.
+     */
+    private suspend fun reread(file: File, definitions: List<TableDefinition>, xdfFile: File?) = parseMutex.withLock {
         // Taken before the read: a write committed during the parse is not in it.
         val commit = BinWriter.commitCount.value
         val maps = parseToList(readImage(file), definitions)
-        if (publish(file, maps)) _readCommit.value = commit
+        if (publish(file, xdfFile, maps)) _readCommit.value = commit
     }
 
-    /** Publishes [maps], unless another BIN was chosen while [file] was being read. */
-    private fun publish(file: File, maps: List<Pair<TableDefinition, Map3d>>): Boolean = synchronized(publishLock) {
+    /**
+     * Publishes [maps], unless another BIN was chosen while [file] was being read, or they were decoded with the
+     * tables of an XDF other than the selected one ([xdfFile]; the selected XDF's parse has not ended yet and
+     * its tables follow). Publishing them would show [file] with the other XDF's addresses and equations.
+     */
+    private fun publish(file: File, xdfFile: File?, maps: List<Pair<TableDefinition, Map3d>>): Boolean = synchronized(publishLock) {
         if (file != BinFilePreferences.file.value) return false
+        if (xdfFile != null && xdfFile != XdfFilePreferences.file.value) return false
         // The source never names a file other than the list's: cleared first, set after the list.
         if (_mapSource.value != file) _mapSource.value = null
         _mapList.value = maps

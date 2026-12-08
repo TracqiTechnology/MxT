@@ -50,6 +50,24 @@ object XdfParser {
     private val _tableDefinitions = MutableStateFlow<List<TableDefinition>>(emptyList())
     val tableDefinitions: StateFlow<List<TableDefinition>> = _tableDefinitions.asStateFlow()
 
+    /** [tableDefinitions] with the XDF they were parsed from; see [XdfDefinitions]. */
+    private val _definitionsWithSource = MutableStateFlow(XdfDefinitions(null, emptyList()))
+    internal val definitionsWithSource: StateFlow<XdfDefinitions> = _definitionsWithSource.asStateFlow()
+
+    /**
+     * The tables of the XDF [file] was parsed from. [file] is null when the tables did not come from a
+     * file ([setTableDefinitionsForTesting]) or nothing has been parsed yet; a reader then takes them as they are.
+     * Otherwise it is the XDF selected in [XdfFilePreferences] when the parse ended, which a reader compares with
+     * the selection now: the tables stay until the next parse ends, so they can be those of the previous XDF.
+     */
+    internal data class XdfDefinitions(val file: File?, val definitions: List<TableDefinition>)
+
+    private fun publishDefinitions(file: File?, definitions: List<TableDefinition>) {
+        // One value holds both, so no reader sees one XDF's tables under another's name.
+        _definitionsWithSource.value = XdfDefinitions(file, definitions)
+        _tableDefinitions.value = definitions
+    }
+
     /** Exposes the parsed header so consumers can use baseOffset / category names. */
     private val _xdfHeader = MutableStateFlow(XdfHeader())
     val xdfHeader: StateFlow<XdfHeader> = _xdfHeader.asStateFlow()
@@ -68,7 +86,7 @@ object XdfParser {
                         _parseError.value = null
                         val bytes = file.readBytes()
                         try {
-                            parse(ByteArrayInputStream(bytes))
+                            parse(file, ByteArrayInputStream(bytes))
                         } catch (e: Exception) {
                             val isEncodingError = e.cause is org.xml.sax.SAXParseException ||
                                 e is org.xml.sax.SAXParseException
@@ -79,7 +97,7 @@ object XdfParser {
                                     ByteArrayInputStream(bytes),
                                     charset("ISO-8859-1")
                                 )
-                                parse(reader)
+                                parse(file, reader)
                             } else {
                                 throw e
                             }
@@ -87,14 +105,14 @@ object XdfParser {
                     } catch (e: Exception) {
                         e.printStackTrace()
                         _parseError.value = e.message ?: "Unknown error parsing XDF"
-                        _tableDefinitions.value = emptyList()
+                        publishDefinitions(file, emptyList())
                     }
                 } else {
                     // No XDF selected (or it is gone): the previous file's tables must not
                     // stay behind and hide the maps of a KP or A2L opened instead.
                     _parseError.value = null
                     _xdfHeader.value = XdfHeader()
-                    _tableDefinitions.value = emptyList()
+                    publishDefinitions(file, emptyList())
                 }
             }
         }
@@ -128,20 +146,20 @@ object XdfParser {
 
     // ─────────────────────────────────────────────────────────────────────
 
-    private fun parse(inputStream: InputStream) {
+    private fun parse(file: File, inputStream: InputStream) {
         val (header, definitions) = parseToList(inputStream)
         _parseError.value = null
         _xdfHeader.value = header
-        _tableDefinitions.value = definitions
+        publishDefinitions(file, definitions)
     }
 
-    private fun parse(reader: Reader) {
+    private fun parse(file: File, reader: Reader) {
         val saxBuilder = SAXBuilder()
         val document = saxBuilder.build(reader)
         val (header, definitions) = parseDocument(document)
         _parseError.value = null
         _xdfHeader.value = header
-        _tableDefinitions.value = definitions
+        publishDefinitions(file, definitions)
     }
 
     /**
@@ -178,7 +196,7 @@ object XdfParser {
 
     /** Sets the singleton tableDefinitions directly — for UI tests that need to populate state without file I/O. */
     internal fun setTableDefinitionsForTesting(defs: List<TableDefinition>) {
-        _tableDefinitions.value = defs
+        publishDefinitions(null, defs)
     }
 
     private fun parseDocument(document: Document): Pair<XdfHeader, List<TableDefinition>> {
