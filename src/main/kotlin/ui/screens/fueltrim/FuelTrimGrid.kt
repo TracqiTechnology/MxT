@@ -17,12 +17,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -105,8 +108,31 @@ fun FuelTrimGrid(
     val colors = TqTheme.colors
     val textStyle = TqTheme.typography.monoNumbers.copy(fontSize = 11.5.sp, textAlign = TextAlign.Center)
     val headerStyle = TqTheme.typography.monoNumbers.copy(fontSize = 11.sp, textAlign = TextAlign.Center)
-    val cellWidth = 54.dp
-    val headerWidth = 60.dp
+    // The cell fits the widest label of any view (and the load header) at the current font scale, with 6 dp
+    // either side, so labels never touch; 54 x 30 dp is the floor at the default scale.
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val cellSize = remember(data, textStyle, headerStyle, density) {
+        val labels = buildList {
+            for (r in data.rpm.indices) for (c in data.load.indices) {
+                add(valueText(data.parent[r][c]))
+                add(valueText(data.proposed[r][c]))
+                add(changeText(data.change(r, c)))
+            }
+        }.distinct()
+        val shown = labels.map { measurer.measure(it, textStyle, maxLines = 1).size }
+        val headers = data.load.map { measurer.measure(axisFormat.format(it), headerStyle, maxLines = 1).size }
+        val widest = (shown + headers).maxOfOrNull { it.width } ?: 0
+        val tallest = shown.maxOfOrNull { it.height } ?: 0
+        with(density) { maxOf(54.dp, widest.toDp() + 12.dp) to maxOf(30.dp, tallest.toDp() + 8.dp) }
+    }
+    val cellWidth = cellSize.first
+    val cellHeight = cellSize.second
+    // The rpm column: 8 dp spacer, 6 dp end padding, and the widest rpm label between.
+    val headerWidth = remember(data, headerStyle, density) {
+        val widest = data.rpm.maxOfOrNull { measurer.measure(axisFormat.format(it), headerStyle, maxLines = 1).size.width } ?: 0
+        with(density) { maxOf(60.dp, widest.toDp() + 14.dp) }
+    }
     val selectedRing = if (colors.isDark) Color.White else colors.text
 
     BoxWithConstraints(modifier = modifier.testTag("fuel-trim-grid")) {
@@ -157,7 +183,7 @@ fun FuelTrimGrid(
                         Box(
                             modifier = Modifier
                                 .width(cellWidth)
-                                .height(30.dp)
+                                .height(cellHeight)
                                 .background(cellFill(data, view, r, c, colors))
                                 .then(ring)
                                 .clickable(role = Role.Button) { onSelect(r, c) }
