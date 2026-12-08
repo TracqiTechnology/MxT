@@ -35,6 +35,8 @@ import java.time.LocalDate
 object Drafts {
     private const val DRAFT_DIR = "draft"
     private const val DRAFT_JSON = "draft.json"
+    private const val DELETE_BUDGET_MS = 1_000L
+    private const val DELETE_RETRY_MS = 25L
 
     @Serializable
     private data class DraftJson(val number: Int, val parent: Int, val createdAt: String)
@@ -125,7 +127,7 @@ object Drafts {
         val jsonFile = File(File(car.dir, DRAFT_DIR), DRAFT_JSON)
         if (!jsonFile.isFile) return DraftState.None
         val parsed = try {
-            json.decodeFromString<DraftJson>(jsonFile.readText())
+            json.decodeFromString<DraftJson>(readText(jsonFile))
         } catch (e: Exception) {
             return DraftState.Unreadable("Draft can't be read: ${e.message ?: e.javaClass.simpleName}")
         }
@@ -134,9 +136,15 @@ object Drafts {
         } catch (e: Exception) {
             return DraftState.Unreadable("Draft R${parsed.number} can't be read: bad createdAt '${parsed.createdAt}'")
         }
-        val revisions = projects.value.revisions(car.id)
         val bin = File(File(car.dir, DRAFT_DIR), "R${parsed.number}.bin")
-        if (!bin.isFile) {
+        val binThere = bin.isFile
+        // After the BIN check: Finish registers the revision before it deletes anything, so a list read now
+        // always holds the revision that explains a BIN Finish removed.
+        val revisions = projects.value.revisions(car.id)
+        if (!binThere) {
+            // Finish registered the revision and is removing draft/ (draft.json goes first, so a reader that
+            // saw it may find the BIN already gone): a leftover, not a lost draft.
+            if (isFinishedLeftover(revisions, parsed)) return DraftState.None
             return DraftState.Unreadable("Draft R${parsed.number} can't be read: its BIN is missing")
         }
         // Finish crashed after registering the revision: the folder is a leftover, not a draft.
@@ -146,12 +154,25 @@ object Drafts {
         return DraftState.Open(Draft(car.id, number, parsed.parent, bin, createdAt))
     }
 
+    /**
+     * True when the draft [parsed] describes has been registered: a revision with its parent and a number at
+     * or above the draft's (an import can push Finish past the number draft.json recorded at creation).
+     */
+    private fun isFinishedLeftover(revisions: List<DraftRevision>, parsed: DraftJson): Boolean =
+        revisions.any { it.parent == parsed.parent && it.number >= parsed.number }
+
+    /**
+     * Reads without blocking a concurrent delete: NIO opens with FILE_SHARE_DELETE on Windows, where
+     * `File.readText`/`readBytes` do not, and a reader of draft.json or the draft BIN made Finish's delete fail.
+     */
+    private fun readText(file: File): String = String(Files.readAllBytes(file.toPath()), Charsets.UTF_8)
+
     /** True when a revision whose parent is [parent] holds exactly the bytes of [bin]. */
     private fun isRegisteredCopy(revisions: List<DraftRevision>, parent: Int, bin: File): Boolean =
         try {
             revisions.any { r ->
                 r.parent == parent && r.binFile.isFile && r.binFile.length() == bin.length() &&
-                    r.binFile.readBytes().contentEquals(bin.readBytes())
+                    Files.readAllBytes(r.binFile.toPath()).contentEquals(Files.readAllBytes(bin.toPath()))
             }
         } catch (e: java.io.IOException) {
             // Finish removes draft/ while the UI recomputes this on another thread: a file that
@@ -164,10 +185,14 @@ object Drafts {
         val dir = File(car.dir, DRAFT_DIR)
         val jsonFile = File(dir, DRAFT_JSON)
         if (!jsonFile.isFile) return
-        val parsed = runCatching { json.decodeFromString<DraftJson>(jsonFile.readText()) }.getOrNull() ?: return
+        val parsed = runCatching { json.decodeFromString<DraftJson>(readText(jsonFile)) }.getOrNull() ?: return
         val bin = File(dir, "R${parsed.number}.bin")
-        if (bin.isFile && isRegisteredCopy(projects.value.revisions(car.id), parsed.parent, bin)) {
-            dir.deleteRecursively()
+        val binThere = bin.isFile
+        val revisions = projects.value.revisions(car.id)
+        val finished = if (binThere) isRegisteredCopy(revisions, parsed.parent, bin)
+        else isFinishedLeftover(revisions, parsed)
+        if (finished) {
+            removeDraftDir(dir)
             refresh()
         }
     }
@@ -228,13 +253,30 @@ object Drafts {
         if (registered.number != draft.number) {
             throw DraftRefused("R${registered.number} was registered but the draft was R${draft.number}; reopen the car")
         }
-        File(car.dir, DRAFT_DIR).deleteRecursively()
-        // The draft BIN was moved into the revision; keep the open file valid (view-only now).
+        // The draft BIN was copied into the revision; move the open file onto it first, so nothing re-reads
+        // the draft BIN (a handle on it makes the delete below fail on Windows). View-only now.
         projects.value.setWorkingBin(car.id, registered.binFile)
         pointOpenBinAt(car, registered.binFile)
+        removeDraftDir(File(car.dir, DRAFT_DIR))
         projects.value.changed()
         refresh()
         return registered
+    }
+
+    /**
+     * Removes `draft/`, `draft.json` first: the draft ends when it goes, so a half-done delete never leaves a
+     * BIN-less draft.json for a finished draft. On Windows a file another handle holds open cannot be deleted
+     * yet; retries for about a second. If the folder is still there after that, it is a finished leftover
+     * that [recover] removes the next time the car is looked at.
+     */
+    private fun removeDraftDir(dir: File) {
+        val deadline = System.nanoTime() + DELETE_BUDGET_MS * 1_000_000
+        while (true) {
+            val jsonGone = !File(dir, DRAFT_JSON).exists() || File(dir, DRAFT_JSON).delete()
+            if (jsonGone) dir.deleteRecursively()
+            if (!dir.exists() || System.nanoTime() >= deadline) return
+            Thread.sleep(DELETE_RETRY_MS)
+        }
     }
 
     /** Sets revision [number] on the car. A draft can't be marked: finish it first. */
