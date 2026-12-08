@@ -1,5 +1,6 @@
 package replay
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
@@ -7,9 +8,11 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import data.model.EcuPlatform
 import data.preferences.fueltrim.FuelTrimPreferences
 import data.preferences.platform.EcuPlatformPreference
@@ -19,7 +22,6 @@ import domain.model.fueltrim.FuelTrimSettings
 import kotlinx.serialization.json.Json
 import support.PrivateTestData
 import java.io.File
-import java.text.DecimalFormat
 
 /**
  * Inputs, the hand oracle and the screen steps of the Fuel Trim (MED17) real-app
@@ -86,8 +88,15 @@ object FuelTrimW3 {
     /** z file offsets of the tables whose literal bytes are asserted. */
     val ASSERTED_Z = listOf(INPUT_Z, 0x67B80, 0x6ED80)
 
-    /** One screen cell: what the output table must show for the loaded log. */
-    data class Shown(val row: Int, val col: Int, val text: String, val why: String)
+    /**
+     * One screen cell: what the grid's Draft view must show for the loaded log, as a window on the value
+     * (the grid shows three decimals, so the shown text is accepted within half a unit of the last digit).
+     */
+    data class Shown(val row: Int, val col: Int, val low: Double, val high: Double, val why: String)
+
+    /** stock word * (1 + pct / 100) for the percent window [lowPct]..[highPct] of the oracle. */
+    private fun window(row: Int, col: Int, stock: Int, lowPct: Double, highPct: Double, why: String) =
+        Shown(row, col, stock * LSB * (1 + lowPct / 100), stock * LSB * (1 + highPct / 100), why)
 
     /*
      * Cold log (tmot 51.8..65.3). Stock raws: (0,3) 0x7E2F = 32303 -> 0.98581,
@@ -95,71 +104,76 @@ object FuelTrimW3 {
      */
     val COLD_CELLS = listOf(
         // (750 rpm, 19.99 %): every sample nearest this cell is below 65 °C, so
-        // nothing may change: 0.98581 -> "0.99". Unfiltered cold rows ask +21 %.
+        // nothing may change: 32303 * 2^-15 = 0.98581. Unfiltered cold rows ask +21 %.
         // Of the 647 rows sharing weight into the cell none has tmot > 65; nine of
         // them (data rows 0..8, +22.9 %) come before the first tmot sample.
-        Shown(0, 3, "0.99", "cold samples must not correct the cell"),
+        window(0, 3, 32303, 0.0, 0.0, "cold samples must not correct the cell"),
         // (750 rpm, 16.01 %): the 695 rows with tmot > 65: mean +10.21, median
-        // +10.20, bilinear +10.22/+10.23 (sd 0.30). 1.03839 * 1.1022 = 1.1445.
-        Shown(0, 1, "1.14", "the warm tail of the cold log still corrects")
+        // +10.20, bilinear +10.22/+10.23 (sd 0.30): +10.2 ± 0.1 %. 34026 * 2^-15 = 1.03839;
+        // 1.03839 * (1.101..1.103) = 1.1432..1.1453.
+        window(0, 1, 34026, 10.1, 10.3, "the warm tail of the cold log still corrects")
     )
 
     /* 2024-05-19, tmot 87.0..87.8. Stock raws: (8,12) 32755, (9,13) 33213. */
     val WARM_CELLS = listOf(
         // (3200, 120): n=18, mean -5.83, median -5.82, bilinear -6.01/-5.86:
-        // -5.9 ± 0.2. 32755/32768 * (1 - 0.059) = 0.9406 (stock shows "1").
-        Shown(8, 12, "0.94", "5-6 % cell"),
+        // -5.9 ± 0.2. 32755 * 2^-15 = 0.99960; * (1 - 0.061 .. 1 - 0.057) = 0.9387..0.9425.
+        window(8, 12, 32755, -6.1, -5.7, "5-6 % cell"),
         // (3500, 139.99): n=12, mean -7.22, median -7.08, bilinear -7.08/-6.95:
-        // -7.1 ± 0.2. 33213/32768 * (1 - 0.071) = 0.9416 (stock shows "1.01").
-        Shown(9, 13, "0.94", "7 % cell")
+        // -7.1 ± 0.2. 33213 * 2^-15 = 1.01358; * (1 - 0.073 .. 1 - 0.069) = 0.9416..0.9457.
+        window(9, 13, 33213, -7.3, -6.9, "7 % cell")
     )
 
     /* 2024-10-25, tmot 82.5..91.5, fra_w down to 0.79144. */
     val REGRESSION_CELLS = listOf(
         // (2000, 30): n=11, mean -15.54, median -15.51, bilinear -15.89/-15.51:
-        // -15.7 ± 0.4. 31945/32768 * (1 - 0.157) = 0.8219.
-        Shown(5, 5, "0.82", "a cell that needs 10-20 % gets it"),
+        // -15.7 ± 0.4. 31945 * 2^-15 = 0.97488; * (0.839 .. 0.847) = 0.8179..0.8257.
+        window(5, 5, 31945, -16.1, -15.3, "a cell that needs 10-20 % gets it"),
         // (2400, 19.99): n=10, mean -20.92, median -20.90, bilinear -20.96/-20.92
-        // (sd 0.16): -20.93 ± 0.35. 31458/32768 * (1 - 0.2093) = 0.7591.
-        Shown(6, 3, "0.76", "a cell that needs about 20 % gets it"),
+        // (sd 0.16): -20.93 ± 0.35. 31458 * 2^-15 = 0.96002; * (0.7872 .. 0.7942) = 0.7557..0.7625.
+        window(6, 3, 31458, -21.28, -20.58, "a cell that needs about 20 % gets it"),
         // (3500, 49.99) and (4000, 49.99): all 77 / 81 rows are overrun with the
         // setpoint at 1.0469 > LAMGAMX, so no row qualifies and the stock value
-        // stays: raw 32919 -> 1.0046 "1", raw 31957 -> 0.97525 "0.98".
-        Shown(9, 7, "1", "overrun rows outside the lambda range must not correct"),
-        Shown(10, 7, "0.98", "overrun rows outside the lambda range must not correct")
+        // stays: raw 32919 -> 1.00461, raw 31957 -> 0.97525.
+        window(9, 7, 32919, 0.0, 0.0, "overrun rows outside the lambda range must not correct"),
+        window(10, 7, 31957, 0.0, 0.0, "overrun rows outside the lambda range must not correct")
     )
 
     /**
-     * Raw z words at (row, col) in every table of [ASSERTED_Z]. [stock] is the xxd
-     * value; the windows are stock * (1 + oracle correction)^n for n = 1 (first
-     * apply), 2 (second apply on top of it) and 3 (the single write on top of both).
+     * Raw z words at (row, col) in every table of [ASSERTED_Z]. [stock] is the xxd value.
+     *
+     * Captain/Admiral ruling (fuel trim write base): a correction is computed on the revision the logs
+     * were taken on (R0 = the stock words), never on the draft's current cells. So the windows are
+     * stock * f, where f is the oracle's factor, after the first apply AND after the second apply
+     * (applying the same logs again no longer compounds: f², f³ are gone), and the second apply must
+     * leave every byte of the first one's result as it is. [afterWrite] is the single write of step 4:
+     * the tuner keeps (5,5) at R0 in the grid and writes, so (5,5) returns to its stock word and no other
+     * cell moves.
      */
     data class RawCell(
         val row: Int, val col: Int, val stock: Int,
-        val afterApply: IntRange, val afterSecondApply: IntRange, val afterWrite: IntRange
+        val afterApply: IntRange, val afterWrite: IntRange
     ) {
         val offsetInTable: Int get() = (row * 16 + col) * 2
     }
 
     val RAW_CELLS = listOf(
-        // -15.7 ± 0.4 %: factor 0.839..0.847; squared 0.703921..0.717409;
-        // cubed 0.590590..0.607645. Times 31945.
-        RawCell(5, 5, 31945, 26802..27057, 22487..22918, 18866..19412),
-        // -20.93 ± 0.35 %: factor 0.7872..0.7942; squared 0.619684..0.630754;
-        // cubed 0.487815..0.500945. Times 31458.
-        RawCell(6, 3, 31458, 24764..24984, 19494..19843, 15345..15759),
-        // No qualified row: untouched by all three writes.
-        RawCell(9, 7, 32919, 32919..32919, 32919..32919, 32919..32919),
-        RawCell(10, 7, 31957, 31957..31957, 31957..31957, 31957..31957)
+        // -15.7 ± 0.4 %: factor 0.839..0.847. Times 31945 = 26802..27057. Kept: back to 31945.
+        RawCell(5, 5, 31945, 26802..27057, 31945..31945),
+        // -20.93 ± 0.35 %: factor 0.7872..0.7942. Times 31458 = 24764..24984. Not kept: stays.
+        RawCell(6, 3, 31458, 24764..24984, 24764..24984),
+        // No qualified row: untouched by every write.
+        RawCell(9, 7, 32919, 32919..32919, 32919..32919),
+        RawCell(10, 7, 31957, 31957..31957, 31957..31957)
     )
 
     const val BULK_DONE = "✓ Applied corrections to $RKW_TABLES table(s)"
-    const val WRITE_QUESTION = "Are you sure you want to write rk_w corrections to the binary?"
+    const val WRITE_QUESTION = "Are you sure you want to write these rk_w cells to the R1 draft?"
 
-    private val cellFormat = DecimalFormat("#.##")
+    const val LSB = 0.000030517578125
 
-    /** The text a MapTable cell shows for a raw z word, by the XDF equation. */
-    fun shownText(raw: Int): String = cellFormat.format(raw * 0.000030517578125)
+    /** The text a grid cell shows for a raw z word: raw * 2^-15 (the XDF equation), three decimals. */
+    fun shownText(raw: Int): String = String.format(java.util.Locale.ROOT, "%.3f", raw * LSB)
 
     fun u16(bytes: ByteArray, offset: Int): Int =
         (bytes[offset].toInt() and 0xFF) or ((bytes[offset + 1].toInt() and 0xFF) shl 8)
@@ -212,25 +226,84 @@ fun ComposeUiTest.loadLog(log: File) {
     kotlin.test.assertTrue(status.startsWith("✓ Loaded 1 file(s)"), "loading ${log.name}: $status")
 }
 
+/** Presses one of the grid's three views: "parent" (the logs' revision), "draft" or "change". */
+@OptIn(ExperimentalTestApi::class)
+fun ComposeUiTest.showView(view: String) {
+    onNodeWithTag("fuel-trim-view-$view").performScrollTo().performClick()
+    waitForIdle()
+}
+
+/** Selects the grid cell ([row], [col]); the inspector then describes it. */
+@OptIn(ExperimentalTestApi::class)
+fun ComposeUiTest.selectGridCell(row: Int, col: Int) {
+    val cell = onNodeWithTag("fuel-trim-grid-cell-$row-$col")
+    // When the grid scrolls sideways, performScrollTo moves only that closest scroll container: a row below the
+    // window's fold stays below it and the click lands outside the window. Bring the cell into the page's view.
+    cell.performScrollTo()
+    val windowHeight = onRoot().fetchSemanticsNode().size.height
+    val bounds = cell.fetchSemanticsNode().boundsInRoot
+    val dy = when {
+        bounds.bottom > windowHeight -> bounds.bottom - windowHeight + 24f
+        bounds.top < 0f -> bounds.top - 24f
+        else -> 0f
+    }
+    if (dy != 0f) {
+        onNodeWithTag("fuel-trim-page").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, dy) }
+        waitForIdle()
+    }
+    // One click, no retry: the inspector's title must then name the cell that was clicked. A click that lands on
+    // another cell (the grid moved under it) or is wiped (a log read clears the selection) fails here, with both cells.
+    val clickedRpm = textOfTag("fuel-trim-grid-rpm-$row")
+    val clickedLoad = textOfTag("fuel-trim-grid-load-$col")
+    cell.performClick()
+    waitForIdle()
+    val title = textOfTag("fuel-trim-inspector-title")
+    val named = Regex("^([\\d,.]+) rpm · ([\\d,.]+) % load$").matchEntire(title.orEmpty())?.groupValues
+    fun near(header: String?, inspector: String?): Boolean {
+        val a = header?.replace(",", "")?.toDoubleOrNull() ?: return false
+        val b = inspector?.replace(",", "")?.toDoubleOrNull() ?: return false
+        return kotlin.math.abs(a - b) <= 0.06
+    }
+    kotlin.test.assertTrue(
+        named != null && near(clickedRpm, named[1]) && near(clickedLoad, named[2]),
+        "clicked grid cell ($row,$col) = $clickedRpm rpm · $clickedLoad % load, but the inspector names: ${title ?: "no cell (selection empty)"}"
+    )
+}
+
+/** The text of the grid cell ([row], [col]) in the view that is showing. */
+@OptIn(ExperimentalTestApi::class)
+fun ComposeUiTest.gridCellText(row: Int, col: Int): String? = textOfTag("fuel-trim-grid-cell-$row-$col")
+
+/** Number of cells the primary button says it writes ("Write 3 cells to R1 draft"), or null. */
+@OptIn(ExperimentalTestApi::class)
+fun ComposeUiTest.writeButtonCount(): Int? =
+    Regex("Write (\\d+) cells? to R\\d+ draft").matchEntire(textOfTag("fuel-trim-write").orEmpty())?.groupValues?.get(1)?.toInt()
+
+/** The Draft view's cells against the oracle's windows. */
 @OptIn(ExperimentalTestApi::class)
 fun ComposeUiTest.assertOutputCells(log: String, cells: List<FuelTrimW3.Shown>) {
-    onNodeWithText("Output: Corrected rk_w").performScrollTo()
+    showView("draft")
     for (cell in cells) {
-        val actual = textOfTag("fuel-trim-output-cell-${cell.row}-${cell.col}")
-        kotlin.test.assertEquals(
-            cell.text, actual,
-            "$log output cell (${cell.row},${cell.col}): ${cell.why}"
+        val text = gridCellText(cell.row, cell.col)
+        val shown = text?.toDoubleOrNull()
+        kotlin.test.assertTrue(
+            shown != null && shown >= cell.low - 0.0005 && shown <= cell.high + 0.0005,
+            "$log draft cell (${cell.row},${cell.col}): shows '$text', oracle window " +
+                "${"%.4f".format(cell.low)}..${"%.4f".format(cell.high)} (${cell.why})"
         )
     }
 }
 
-/** Waits for the Input table (what the BIN holds, as re-parsed by the app) to show [raws]. */
+/**
+ * Waits for what the draft BIN holds, as the app re-parsed it, to show [raws] in the inspector's
+ * "In R1 now" line of each cell (a word's value is raw * 2^-15, shown to three decimals).
+ */
 @OptIn(ExperimentalTestApi::class)
 fun ComposeUiTest.assertInputShows(raws: Map<Pair<Int, Int>, Int>) {
-    onNodeWithText("Input: Current rk_w", substring = true).performScrollTo()
     for ((cell, raw) in raws) {
-        val tag = "fuel-trim-input-cell-${cell.first}-${cell.second}"
-        awaitTag(tag, 120_000) { it == FuelTrimW3.shownText(raw) }
-        onNodeWithTag(tag).assertTextEquals(FuelTrimW3.shownText(raw))
+        selectGridCell(cell.first, cell.second)
+        val expected = "In R1 now: " + FuelTrimW3.shownText(raw)
+        awaitTag("fuel-trim-inspector-in-draft", 120_000) { it == expected }
+        onNodeWithTag("fuel-trim-inspector-in-draft").assertTextEquals(expected)
     }
 }

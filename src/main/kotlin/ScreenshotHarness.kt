@@ -547,6 +547,7 @@ fun main() {
         MxTApp(navState)
     }
     val me7Draft = openDraft()
+    captureLdrpidPid("draft/ldrpid_pid_551m.png", Ldrpid.me7Logs, Ldrpid.pidPill)
     captureScreen("draft/ldrpid_draft.png") {
         val navState = NavigationState()
         navState.navigateToCalibration(CalibrationTab.LDRPID)
@@ -711,6 +712,25 @@ fun main() {
         MxTApp(navState)
     }
 
+    // Fuel trim grid at the sizes the redesign is checked at: 1440 x 1000, 1280 x 800, and 1280 x 800 at a 1.5x font
+    for ((name, size, scale) in listOf(
+        Triple("1440x1000", 1440 to 1000, 1f),
+        Triple("1280x800", 1280 to 800, 1f),
+        Triple("1280x800_font1.5", 1280 to 800, 1.5f),
+    )) {
+        captureScreenWithLogData(
+            filename = "med17/fuel_trim_$name.png",
+            width = size.first,
+            height = size.second,
+            fontScale = scale,
+            loadData = { useLogs(fuelTrimLogs) }
+        ) {
+            val navState = NavigationState()
+            navState.navigateToCalibration(CalibrationTab.FUEL_TRIM)
+            MxTApp(navState)
+        }
+    }
+
     // KFZWOP in MED17 mode
     captureScreen("med17/kfzwop_med17.png") {
         val navState = NavigationState()
@@ -754,12 +774,108 @@ fun main() {
         navState.navigateToCalibration(CalibrationTab.FUEL_TRIM)
         MxTApp(navState)
     }
+    captureFuelTrimGrid()
+    captureLdrpidPid("med17/ldrpid_pid_404e.png", Ldrpid.med17Logs, Ldrpid.pidPill)
     // Restore ME7 platform
     CurrentProject.closeCar()
     EcuPlatformPreference.platform = EcuPlatform.ME7
 
     println("All screenshots generated in $outputRoot/")
 }
+
+
+/** A pointer press and release at ([x], [y]) of an [ImageComposeScene] drawn at density 1 (px = dp). */
+private fun tap(scene: ImageComposeScene, x: Float, y: Float, frame: IntArray) {
+    val at = Offset(x, y)
+    scene.sendPointerEvent(PointerEventType.Move, at)
+    scene.sendPointerEvent(PointerEventType.Press, at)
+    scene.sendPointerEvent(PointerEventType.Release, at)
+    repeat(12) { scene.render((frame[0]++) * 16_000_000L); Thread.sleep(16) }
+}
+
+/**
+ * A scene the harness clicks through: the screen settles with the logs read, then each of [taps] is pressed in
+ * order (a cell, a view, a pill), then the picture is taken. The positions are those of the layout at this size.
+ */
+private fun captureAfterTaps(
+    filename: String,
+    width: Int,
+    height: Int,
+    taps: List<Pair<Float, Float>>,
+    fontScale: Float = 1f,
+    loadData: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    print("Capturing $filename (${taps.size} taps)...")
+    loadData()
+    val scene = ImageComposeScene(width, height, density = Density(1f, fontScale)) {
+        MxTTheme(darkTheme = darkTheme) { content() }
+    }
+    val frame = intArrayOf(0)
+    renderFor(scene, 6000) { frame[0]++ }
+    for ((x, y) in taps) tap(scene, x, y, frame)
+    repeat(30) { scene.render((frame[0]++) * 16_000_000L) }
+    val image = scene.render(800_000_000L + frame[0] * 16_000_000L)
+    val data = image.encodeToData(EncodedImageFormat.PNG) ?: error("Failed to encode $filename to PNG")
+    writeImage(filename, data.bytes)
+    scene.close()
+    println(" done")
+}
+
+/** The 404E car with a draft open: Fuel trim on the 2024-10-25 log in each view, with the inspector on two cells. */
+private fun captureFuelTrimGrid() {
+    println("\n--- Fuel trim grid ---")
+    val log = File("example/med17/logs/2024-10-25_17.50.39_log.csv")
+    LogHeaderPreference.loadHeaders()
+    fun scene(name: String, width: Int, height: Int, fontScale: Float, vararg taps: Pair<Float, Float>) =
+        captureAfterTaps("med17/fuel_trim_$name.png", width, height, taps.toList(), fontScale, loadData = { useLogs(listOf(log)) }) {
+            val navState = NavigationState()
+            navState.navigateToCalibration(CalibrationTab.FUEL_TRIM)
+            MxTApp(navState)
+        }
+    with(FuelTrimTaps) {
+        // (5,5): corrected from 23 samples; the inspector sits under the grid
+        for ((view, tapView) in listOf("r0" to normal.r0, "draft" to normal.draft, "change" to normal.change)) {
+            scene("grid_${view}_corrected", 1440, 1000, 1f, tapView, normal.cell(5, 5))
+        }
+        // (5,6): 13 rows reach it with 1.05 of weight: too few consistent samples
+        scene("grid_change_too_few", 1440, 1000, 1f, normal.change, normal.cell(5, 6))
+        // The smallest desktop, and its inspector at a 1.5x font where the reason wraps (a taller window shows it)
+        scene("grid_1280x800", 1280, 800, 1f, normal.change)
+        scene("inspector_1280_font1.5", 1280, 1250, 1.5f, font15.change, font15.cell(5, 6))
+    }
+}
+
+/** The logs of the LDRPID pairs the replay tests derive by hand (W4), and the "PID analysis" pill. */
+private object Ldrpid {
+    val me7Logs = listOf(
+        File("example/me7/logs/me7/log_typical_20180722_131032.csv"), File("example/me7/logs/me7/log_typical_20200922_105012.csv")
+    )
+    val med17Logs = listOf(
+        File("example/med17/logs/2023-05-19_21.31.12_log.csv"), File("example/med17/logs/2024-10-25_17.50.39_log.csv")
+    )
+    val pidPill = 598f to 275f
+}
+
+/** Pixel positions in the Fuel trim grid scenes (calibrated on a capture of this layout at 1440 and 1280 wide). */
+private object FuelTrimTaps {
+    class Layout(val r0: Pair<Float, Float>, val draft: Pair<Float, Float>, val change: Pair<Float, Float>, val firstCell: Pair<Float, Float>)
+
+    val normal = Layout(272f to 222f, 334f to 222f, 409f to 222f, 340f to 312f)
+    val font15 = Layout(276f to 264f, 350f to 264f, 446f to 264f, 338f to 369f)
+
+    fun Layout.cell(row: Int, col: Int): Pair<Float, Float> = (firstCell.first + 56f * col) to (firstCell.second + 32f * row)
+}
+
+/** LDRPID on the open car's draft with the logs of [logs]: the result pills with "PID analysis" pressed. */
+private fun captureLdrpidPid(filename: String, logs: List<File>, pill: Pair<Float, Float>) {
+    captureAfterTaps(filename, 1440, 1400, listOf(pill), loadData = { useLogs(logs) }) {
+        val navState = NavigationState()
+        navState.navigateToCalibration(CalibrationTab.LDRPID)
+        MxTApp(navState)
+    }
+}
+
 
 private lateinit var projectStore: ProjectStore
 
@@ -1047,13 +1163,14 @@ private fun captureScreenWithLogData(
     filename: String,
     width: Int = 1480,
     height: Int = 1080,
+    fontScale: Float = 1f,
     loadData: () -> Unit,
     content: @Composable () -> Unit
 ) {
     print("Capturing $filename (with log data)...")
     // The logs are the open car's: put there before the screen shows, it reads them as it opens.
     loadData()
-    val scene = ImageComposeScene(width, height, density = Density(1f)) {
+    val scene = ImageComposeScene(width, height, density = Density(1f, fontScale)) {
         MxTTheme(darkTheme = darkTheme) { content() }
     }
     // Frames are drawn while the logs are parsed in the background, so state reaches the compose tree.

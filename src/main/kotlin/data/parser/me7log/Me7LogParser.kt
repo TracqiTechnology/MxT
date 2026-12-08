@@ -52,6 +52,18 @@ class Me7LogParser {
     private var transientCompensationIndex = -1
     private var fuelCutIndex = -1
     private var relativeRequestedPressureIndex = -1
+    private var setpointWordIndex = -1
+    private var setpointByteIndex = -1
+    private var ecuDefinitionName: String? = null
+
+    private val setpointSourceList = mutableListOf<SetpointSource>()
+
+    /**
+     * Where each LDRPID log read by the last [parseLogFiles] / [parseLogFile] call took its boost setpoint from, in
+     * file order. The setpoint is plsol_w, else plsol (ME7 FR: plsol = pssol / vpsspls_w, me7-raw.txt ~:142841; the
+     * LDRPID's lde is plsol - pvdkds, ~:144350); never pssol_w. A log with neither column has a null [SetpointSource.column].
+     */
+    val setpointSources: List<SetpointSource> get() = setpointSourceList.toList()
 
     fun parseLogDirectory(logType: LogType, directory: File, callback: ProgressCallback): Map<Me7LogFileContract.Header, List<Double>> {
         val files = directory.listFiles() ?: return generateMap(logType)
@@ -61,6 +73,7 @@ class Me7LogParser {
     /** Parses exactly [files] (a revision's chosen logs), in order. */
     fun parseLogFiles(logType: LogType, files: List<File>, callback: ProgressCallback): Map<Me7LogFileContract.Header, List<Double>> {
         val map = generateMap(logType)
+        setpointSourceList.clear()
         val numFiles = files.size
         var count = 0
 
@@ -74,6 +87,7 @@ class Me7LogParser {
 
     fun parseLogFile(logType: LogType, file: File): Map<Me7LogFileContract.Header, List<Double>> {
         val map = generateMap(logType)
+        setpointSourceList.clear()
         parse(file, logType, map)
         return map
     }
@@ -90,6 +104,9 @@ class Me7LogParser {
                     val record = iterator.next()
                     if (record.size() > 0) {
                         val string = record.get(0)
+                        if (string.contains("Used EcuDefinition file:")) {
+                            ecuDefinitionName = string.substringAfter("Used EcuDefinition file:").trim().ifEmpty { null }
+                        }
                         if (string.contains("Log started at:")) {
                             val split = string.split(" ")
                             val timestamp = split[5]
@@ -131,6 +148,8 @@ class Me7LogParser {
                             Me7LogFileContract.Header.TRANSIENT_COMPENSATION_HEADER.header == trimmed -> transientCompensationIndex = i
                             Me7LogFileContract.Header.FUEL_CUT_ACTIVE_HEADER.header == trimmed -> fuelCutIndex = i
                             Me7LogFileContract.Header.RELATIVE_REQUESTED_PRESSURE_HEADER.header == trimmed -> relativeRequestedPressureIndex = i
+                            Me7LogFileContract.SETPOINT_WORD_LABEL == trimmed -> setpointWordIndex = i
+                            Me7LogFileContract.SETPOINT_BYTE_LABEL == trimmed -> setpointByteIndex = i
                         }
 
                         headersFound = headersFound(logType)
@@ -141,11 +160,29 @@ class Me7LogParser {
                                     record.get(it).trim() == Me7LogFileContract.Header.RELATIVE_REQUESTED_PRESSURE_HEADER.header
                                 } ?: -1
                             }
+                            // The boost setpoint is optional too, and may also sit to the right.
+                            for (i in 0 until record.size()) {
+                                when (record.get(i).trim()) {
+                                    Me7LogFileContract.SETPOINT_WORD_LABEL -> setpointWordIndex = i
+                                    Me7LogFileContract.SETPOINT_BYTE_LABEL -> setpointByteIndex = i
+                                }
+                            }
                             break
                         }
                     }
 
                     if (headersFound) break
+                }
+                if (headersFound && logType == LogType.LDRPID) {
+                    setpointSourceList += SetpointSource(
+                        file = file.name,
+                        column = when {
+                            setpointWordIndex != -1 -> Me7LogFileContract.SETPOINT_WORD_LABEL
+                            setpointByteIndex != -1 -> Me7LogFileContract.SETPOINT_BYTE_LABEL
+                            else -> null
+                        },
+                        ecuDefinition = ecuDefinitionName
+                    )
                 }
 
                 if (!headersFound) {
@@ -229,7 +266,13 @@ class Me7LogParser {
                                     val wgdc = record.get(wastegateDutyCycleIndex).toDouble()
                                     val absBoost = record.get(absoluteBoostPressureActualIndex).toDouble()
                                     val gear = record.get(selectedGearIndex).toDouble()
+                                    // Row-aligned boost setpoint (hPa): NaN where the log has no such column.
+                                    val setpointIndex = if (setpointWordIndex != -1) setpointWordIndex else setpointByteIndex
+                                    val setpoint = if (setpointIndex != -1 && setpointIndex < record.size())
+                                        record.get(setpointIndex).trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: Double.NaN
+                                    else Double.NaN
 
+                                    map[Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER]!!.add(setpoint)
                                     map[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]!!.add(time)
                                     map[Me7LogFileContract.Header.RPM_COLUMN_HEADER]!!.add(rpm)
                                     map[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER]!!.add(throttle)
@@ -388,6 +431,9 @@ class Me7LogParser {
         transientCompensationIndex = -1
         fuelCutIndex = -1
         relativeRequestedPressureIndex = -1
+        setpointWordIndex = -1
+        setpointByteIndex = -1
+        ecuDefinitionName = null
     }
 
     private fun kfvpdksdColumns() = listOf(
@@ -463,6 +509,7 @@ class Me7LogParser {
                 }
             }
             LogType.LDRPID -> {
+                map[Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER] = mutableListOf()
                 map[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER] = mutableListOf()
                 map[Me7LogFileContract.Header.RPM_COLUMN_HEADER] = mutableListOf()
                 map[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER] = mutableListOf()

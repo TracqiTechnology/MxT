@@ -129,7 +129,7 @@ object LdrpidW4Interactions {
      * load button is gone: the file dialog only imports.
      */
     fun ComposeUiTest.loadLogs(chooser: FakeFileChooser, directory: File, buttonText: String) {
-        openTab("Boost Tables")
+        openTab("Boost tables")
         assertTrue(!exists("ldrpid-load-logs"), "a car's LDRPID reads its revision's logs and has no \"$buttonText\" button")
         with(RevisionLogsInteractions) {
             provideLogs(chooser, directory.listFiles()!!.filter { it.isFile }.toList())

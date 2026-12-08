@@ -1,5 +1,8 @@
 package ui.screens.fueltrim
 
+import replay.gridCellText
+import replay.selectGridCell
+import replay.showView
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -156,13 +159,14 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
             // Corrections = frm·longft1 − 1 from the oracle; no rka applied.
             // The shown cell does not tell the product from the sum at "#.##",
             // so the written bytes below carry that bug (review ruling R3 (ii)).
-            onNodeWithText("Output: Corrected rk_w").performScrollTo()
-            onNodeWithTag("fuel-trim-output-cell-7-12").performScrollTo().assertTextEquals(
-                cellFormat.format(input.zAxis[7][12] * (1.0 + CORR_2026.getValue(7 to 12) / 100.0))
-            )
+            // The grid's Draft view shows the table as the write leaves it, to three decimals.
+            showView("draft")
+            val shown712 = gridCellText(7, 12)?.toDoubleOrNull()
+            val want712 = input.zAxis[7][12] * (1.0 + CORR_2026.getValue(7 to 12) / 100.0)
+            assertTrue(shown712 != null && abs(shown712 - want712) <= 0.0006, "draft (7,12) shows $shown712, oracle $want712")
             // (14,2) has rows only outside the lambda range: it keeps its value.
-            onNodeWithTag("fuel-trim-output-cell-14-2").performScrollTo()
-                .assertTextEquals(cellFormat.format(input.zAxis[14][2]))
+            val shown142 = gridCellText(14, 2)?.toDoubleOrNull()
+            assertTrue(shown142 != null && abs(shown142 - input.zAxis[14][2]) <= 0.0006, "draft (14,2) shows $shown142")
 
             // Write through the screen's own "Write rk_w" (tag and dialog exist on
             // master too) and read the bytes back. In (7,12) the product and the
@@ -315,17 +319,13 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
 
             // The screen's own "Write rk_w"; the app re-parses the BIN and
             // publishes a new rk_w table list.
-            val inputCellsBefore = inputCellTexts()
-            assertTrue(inputCellsBefore.isNotEmpty(), "the Input rk_w table must be shown")
+            onNodeWithTag("fuel-trim-grid").assertExists()
             onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
             onNodeWithText("Yes").performClick()
             waitUntil(timeoutMillis = 60_000) {
                 val reparsed = BinParser.mapList.value.firstOrNull { it.first.tableName == writtenName }?.second
                 reparsed != null && !reparsed.zAxis.contentDeepEquals(inputZ)
             }
-            // The screen has taken the new table list once its Input table shows
-            // the written values (both come from the same map list).
-            waitUntil(timeoutMillis = 60_000) { inputCellTexts() != inputCellsBefore }
             // The new rk_w input also restarts the screen's log reload
             // (LaunchedEffect(preloadedLogFiles, inputRkw): output hidden,
             // progress bar, parse on Dispatchers.IO, which waitForIdle does not
@@ -333,7 +333,7 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
             waitUntil(timeoutMillis = 120_000) {
                 onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
                     .fetchSemanticsNodes().isEmpty() &&
-                    onAllNodesWithText("Output: Corrected rk_w").fetchSemanticsNodes().isNotEmpty()
+                    onAllNodesWithTag("fuel-trim-grid").fetchSemanticsNodes().isNotEmpty()
             }
             waitForIdle()
 
@@ -354,15 +354,6 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
             )
         }
     }
-
-    /** Displayed text of every Input rk_w cell, keyed by its test tag (one semantics snapshot). */
-    private fun SemanticsNodeInteractionsProvider.inputCellTexts(): Map<String, String> =
-        onAllNodes(SemanticsMatcher("Input rk_w cell") {
-            it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("fuel-trim-input-cell-") == true
-        }).fetchSemanticsNodes().associate { node ->
-            node.config[SemanticsProperties.TestTag] to
-                (node.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text } ?: "")
-        }
 
     private fun List<RkwTableWithData>.names(): Set<String> = map { it.metadata.tableName }.toSet()
 
