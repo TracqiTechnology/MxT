@@ -2,6 +2,8 @@ package ui.screens.ldrpid
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Warning
@@ -11,9 +13,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import data.parser.bin.BinParser
 import data.parser.me7log.Me7LogParser
+import data.parser.me7log.SetpointSource
 import data.parser.med17log.Med17LogAdapter
 import data.parser.med17log.Med17LogParser
 import data.parser.xdf.TableDefinition
@@ -49,6 +54,12 @@ import ui.components.writeLabel
 import ui.components.writeQuestion
 import data.project.draft.WriteTarget
 import java.io.File
+import ui.components.tq.Kicker
+import ui.components.tq.Plate
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqPrimaryButton
+import ui.components.tq.TqSegmented
+import ui.components.tq.UppercaseLabel
 import ui.theme.TqColors
 import ui.theme.TqTheme
 
@@ -104,6 +115,8 @@ fun LdrpidScreen() {
         mutableStateOf<List<LdrpidCalculator.LogDiagnosticRow>>(emptyList())
     }
     var rowOutcomes by remember { mutableStateOf<List<LdrpidCalculator.RowOutcome>>(emptyList()) }
+    // ME7: which column each log's boost setpoint came from (the PID analysis' error columns need it)
+    var setpointLine by remember { mutableStateOf<String?>(null) }
 
     // A definition/BIN change invalidates all outputs derived from the old inputs.
     LaunchedEffect(kfldrlPair, kfldimxPair) {
@@ -117,6 +130,7 @@ fun LdrpidScreen() {
         kfldimxSampleCounts = null
         logDiagnostics = emptyList()
         rowOutcomes = emptyList()
+        setpointLine = null
     }
 
     fun recomputeFromNonLinear(editedNonLinear: Map3d) {
@@ -238,6 +252,7 @@ fun LdrpidScreen() {
         kfldimxSampleCounts = null
         logDiagnostics = emptyList()
         rowOutcomes = emptyList()
+        setpointLine = null
         scope.launch {
             withContext(Dispatchers.IO) {
                 try {
@@ -268,12 +283,16 @@ fun LdrpidScreen() {
                     } else {
                         withContext(Dispatchers.Main) { consistencyWarning = null }
                         val parser = Me7LogParser()
-                        parser.parseLogFiles(
+                        val parsed = parser.parseLogFiles(
                             Me7LogParser.LogType.LDRPID, files
                         ) { value, max ->
                             progressValue = value
                             progressMax = max
                         }
+                        val folders = files.associate { it.name to it.parentFile }
+                        val line = SetpointSource.describe(parser.setpointSources) { folders[it.file] }
+                        withContext(Dispatchers.Main) { setpointLine = line }
+                        parsed
                     }
                     val kfldimxDef = KfldimxPreferences.getSelectedMap()
                     val kfldrlDef = KfldrlPreferences.getSelectedMap()
@@ -381,6 +400,7 @@ fun LdrpidScreen() {
             kfldrlSampleCounts = kfldrlSampleCounts,
             kfldimxSampleCounts = kfldimxSampleCounts,
             logDiagnostics = logDiagnostics,
+            setpointLine = setpointLine,
             onExportToOptimizer = {
                 if (kfldrlMap != null) LdrpidOptimizerBridge.exportKfldrl(kfldrlMap!!)
                 if (kfldimxMap != null) LdrpidOptimizerBridge.exportKfldimx(kfldimxMap!!)
@@ -459,14 +479,15 @@ private fun LdrpidConfigCard(
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                text = "LDRPID \u2014 Feed-Forward PID Linearization",
-                style = MaterialTheme.typography.titleMedium
+                text = "LDRPID",
+                style = TqTheme.typography.headlineLarge, color = TqTheme.colors.text,
+                modifier = Modifier.testTag("ldrpid-title")
             )
             Text(
-                text = "Linearize boost pressure control for wastegate pre-control (KFLDRL) and PID I-limiter (KFLDIMX)",
+                text = "Feed-forward boost control: wastegate pre-control (KFLDRL) and the PID I-limiter (KFLDIMX).",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 12.dp)
+                modifier = Modifier.padding(bottom = 12.dp).testTag("ldrpid-subtitle")
             )
 
             Row(
@@ -540,21 +561,26 @@ private fun LdrpidComparisonArea(
     kfldrlSampleCounts: Array<IntArray>? = null,
     kfldimxSampleCounts: Array<IntArray>? = null,
     logDiagnostics: List<LdrpidCalculator.LogDiagnosticRow> = emptyList(),
+    setpointLine: String? = null,
     onExportToOptimizer: () -> Unit = {}
 ) {
     Column(modifier = modifier) {
-        PrimaryTabRow(selectedTabIndex = selectedTab) {
-            Tab(selected = selectedTab == 0, onClick = { onTabSelected(0) }, text = { Text("Boost Tables") })
-            Tab(selected = selectedTab == 1, onClick = { onTabSelected(1) }, text = { Text("KFLDRL") })
-            Tab(selected = selectedTab == 2, onClick = { onTabSelected(2) }, text = { Text("KFLDIMX") })
-            Tab(selected = selectedTab == 3, onClick = { onTabSelected(3) }, text = { Text("PID Analysis") })
-        }
+        // The result sub-views are pills (screens.md section 5, design-system "Segmented / sub-tabs").
+        val views = listOf("Boost tables", "KFLDRL", "KFLDIMX", "PID analysis")
+        TqSegmented(
+            options = views.indices.toList(),
+            selected = selectedTab,
+            onSelect = onTabSelected,
+            label = { views[it] },
+            optionTag = { "ldrpid-view-$it" },
+            modifier = Modifier.testTag("ldrpid-views")
+        )
 
         when (selectedTab) {
             0 -> BoostTablesTab(nonLinearMap, linearMap, onNonLinearChanged, Modifier.fillMaxWidth().weight(1f), nonLinearSampleCounts)
             1 -> KfldrlTab(kfldrlMap, Modifier.fillMaxWidth().weight(1f), kfldrlSampleCounts, onExportToOptimizer)
             2 -> KfldimxTab(kfldimxMap, kfldimxXAxis, Modifier.fillMaxWidth().weight(1f), kfldimxSampleCounts)
-            3 -> PidAnalysisTab(logDiagnostics, Modifier.fillMaxWidth().weight(1f))
+            3 -> PidAnalysisTab(logDiagnostics, setpointLine, Modifier.fillMaxWidth().weight(1f))
         }
     }
 }
@@ -722,113 +748,104 @@ private fun KfldimxTab(
 @Composable
 private fun PidAnalysisTab(
     diagnostics: List<LdrpidCalculator.LogDiagnosticRow>,
+    setpointLine: String?,
     modifier: Modifier = Modifier
 ) {
+    val tq = TqTheme.colors
     if (diagnostics.isEmpty()) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Log diagnostics unavailable", style = MaterialTheme.typography.titleSmall)
+                Text("Log diagnostics unavailable", style = TqTheme.typography.titleMedium, color = tq.text)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "Load WOT log data to inspect measured boost tracking and table coverage",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = TqTheme.typography.bodySmall,
+                    color = tq.text2
                 )
             }
         }
         return
     }
 
-    Column(modifier = modifier.padding(top = 8.dp)) {
+    Plate(modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()), contentPadding = PaddingValues(16.dp)) {
+        Kicker("Measured WOT log diagnostics")
+        Spacer(Modifier.height(6.dp))
+        // Said once: what the numbers are and are not (they never claim the loop is stable)
         Text(
-            text = "Measured WOT Log Diagnostics",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(bottom = 8.dp)
+            text = "Measured from these logs' WOT rows (throttle 80 % or more), by RPM. They say nothing about PID stability.",
+            style = TqTheme.typography.bodySmall,
+            color = tq.text2,
+            modifier = Modifier.testTag("ldrpid-pid-note")
         )
-        Text(
-            text = "These values come from the uploaded log. They do not claim predictive PID stability.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 12.dp)
-        )
+        if (setpointLine != null) {
+            Text(
+                text = setpointLine,
+                style = TqTheme.typography.bodySmall,
+                color = tq.text2,
+                modifier = Modifier.padding(top = 2.dp).testTag("ldrpid-setpoint-source")
+            )
+        }
+        Spacer(Modifier.height(12.dp))
 
-        Surface(
-            shape = MaterialTheme.shapes.small,
-            tonalElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
+        val headStyle = TqTheme.typography.labelSmall
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("RPM", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(60.dp))
-                    Text("WOT samples", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(100.dp))
-                    Text("Duty cells", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(90.dp))
-                    Text("Avg |error|", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(100.dp))
-                    Text("Overshoot", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(90.dp))
-                    Text("Within ±50", style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(90.dp))
-                }
-
-                HorizontalDivider()
-
-                for (row in diagnostics) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .testTag("ldrpid-diagnostic-${row.rpm.toInt()}"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            "${row.rpm.toInt()}",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier
-                                .width(60.dp)
-                                .testTag("ldrpid-diagnostic-${row.rpm.toInt()}-rpm")
-                        )
-                        Text(
-                            row.sampleCount.toString(),
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier
-                                .width(100.dp)
-                                .testTag("ldrpid-diagnostic-${row.rpm.toInt()}-samples")
-                        )
-                        Text(
-                            row.measuredDutyCells.toString(),
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier
-                                .width(90.dp)
-                                .testTag("ldrpid-diagnostic-${row.rpm.toInt()}-duty-cells")
-                        )
-                        Text(
-                            row.averageAbsolutePressureErrorMbar?.let { "%.1f mbar".format(it) } ?: "Not logged",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier
-                                .width(100.dp)
-                                .testTag("ldrpid-diagnostic-${row.rpm.toInt()}-avg-error")
-                        )
-                        Text(
-                            row.maximumOvershootMbar?.let { "%.1f mbar".format(it) } ?: "Not logged",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier
-                                .width(90.dp)
-                                .testTag("ldrpid-diagnostic-${row.rpm.toInt()}-overshoot")
-                        )
-                        Text(
-                            row.percentWithinTolerance?.let { "%.0f%%".format(it) } ?: "Not logged",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier
-                                .width(90.dp)
-                                .testTag("ldrpid-diagnostic-${row.rpm.toInt()}-within-tolerance")
-                        )
-                    }
-                }
+            for ((title, width) in listOf(
+                "RPM" to 64, "WOT rows" to 104, "Duty cells" to 90, "Avg |error|" to 110, "Overshoot" to 110, "Within ±50" to 96
+            )) {
+                UppercaseLabel(label = title, style = headStyle, color = tq.text3, modifier = Modifier.width(width.dp))
             }
         }
+        HorizontalDivider(color = tq.line)
 
+        val numbers = TqTheme.typography.monoNumbers
+        for (row in diagnostics) {
+            val rpm = row.rpm.toInt()
+            val within = row.percentWithinTolerance
+            // "Not logged" says the setpoint is missing: only for a row that has WOT rows. A row with none has nothing to say.
+            val noError = if (row.sampleCount == 0) "\u2014" else "Not logged"
+            // Within ±50 (screens.md section 5): lime from 50 %, amber below 20 %, plain between
+            val tone = within?.let { withinTone(it) }
+            val withinColor = when (tone) {
+                null -> tq.text3
+                WithinTone.GOOD -> tq.lime
+                WithinTone.POOR -> tq.amber
+                WithinTone.MIXED -> tq.text
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp).testTag("ldrpid-diagnostic-$rpm"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("$rpm", style = numbers, color = tq.text, modifier = Modifier.width(64.dp).testTag("ldrpid-diagnostic-$rpm-rpm"))
+                Text(
+                    row.sampleCount.toString(), style = numbers, color = if (row.sampleCount == 0) tq.text3 else tq.text,
+                    modifier = Modifier.width(104.dp).testTag("ldrpid-diagnostic-$rpm-samples")
+                )
+                Text(
+                    row.measuredDutyCells.toString(), style = numbers, color = tq.text2,
+                    modifier = Modifier.width(90.dp).testTag("ldrpid-diagnostic-$rpm-duty-cells")
+                )
+                Text(
+                    row.averageAbsolutePressureErrorMbar?.let { "%.1f mbar".format(it) } ?: noError,
+                    style = numbers, color = if (row.averageAbsolutePressureErrorMbar == null) tq.text3 else tq.text,
+                    modifier = Modifier.width(110.dp).testTag("ldrpid-diagnostic-$rpm-avg-error")
+                )
+                Text(
+                    row.maximumOvershootMbar?.let { "%.1f mbar".format(it) } ?: noError,
+                    style = numbers, color = if (row.maximumOvershootMbar == null) tq.text3 else tq.text,
+                    modifier = Modifier.width(110.dp).testTag("ldrpid-diagnostic-$rpm-overshoot")
+                )
+                Text(
+                    within?.let { withinText(it) } ?: noError,
+                    style = numbers, color = withinColor,
+                    modifier = Modifier.width(96.dp).testTag("ldrpid-diagnostic-$rpm-within-tolerance")
+                        .semantics { tone?.let { stateDescription = it.name.lowercase() } }
+                )
+            }
+        }
     }
 }
 
@@ -878,21 +895,37 @@ private fun LdrpidWriteSection(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // One row each: a refusal is a sentence or more and needs the width beside its button.
-            WriteMapRow(
-                title = writeTarget.writeLabel("KFLDRL"),
-                tag = "kfldrl",
-                enabled = canWriteKfldrl,
-                status = writeKfldrlStatus,
-                onWrite = onWriteKfldrl
-            )
-            WriteMapRow(
-                title = writeTarget.writeLabel("KFLDIMX"),
-                tag = "kfldimx",
-                enabled = canWriteKfldimx,
-                status = writeKfldimxStatus,
-                onWrite = onWriteKfldimx
-            )
+            // Right-aligned (screens.md section 5): "Write KFLDIMX to Rn" outlined, "Write KFLDRL to Rn" primary.
+            // A refusal is a sentence or more, so each status line sits under the buttons with the width of the card.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)
+            ) {
+                TqOutlineButton(
+                    text = writeTarget.writeLabel("KFLDIMX"),
+                    onClick = onWriteKfldimx,
+                    enabled = canWriteKfldimx,
+                    modifier = Modifier.testTag("ldrpid-write-kfldimx")
+                )
+                TqPrimaryButton(
+                    text = writeTarget.writeLabel("KFLDRL"),
+                    onClick = onWriteKfldrl,
+                    enabled = canWriteKfldrl,
+                    modifier = Modifier.testTag("ldrpid-write-kfldrl")
+                )
+            }
+            Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                BoundedWriteStatusLine(
+                    status = writeKfldimxStatus,
+                    modifier = Modifier.testTag("ldrpid-kfldimx-write-status"),
+                    successText = "Written"
+                )
+                BoundedWriteStatusLine(
+                    status = writeKfldrlStatus,
+                    modifier = Modifier.testTag("ldrpid-kfldrl-write-status"),
+                    successText = "Written"
+                )
+            }
 
             WriteTargetNote(writeTarget)
 
@@ -917,25 +950,6 @@ private fun LdrpidWriteSection(
 }
 
 @Composable
-private fun WriteMapRow(title: String, tag: String, enabled: Boolean, status: BinWriteStatus, onWrite: () -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Button(
-            onClick = onWrite,
-            enabled = enabled,
-            modifier = Modifier.testTag("ldrpid-write-$tag")
-        ) { Text(title) }
-        BoundedWriteStatusLine(
-            status = status,
-            modifier = Modifier.testTag("ldrpid-$tag-write-status"),
-            successText = "Written"
-        )
-    }
-}
-
-@Composable
 private fun PrerequisiteRow(label: String, detail: String, met: Boolean) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -950,5 +964,26 @@ private fun PrerequisiteRow(label: String, detail: String, met: Boolean) {
         Spacer(modifier = Modifier.width(8.dp))
         Text(text = "$label:", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(100.dp))
         Text(text = detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** How the "Within ±50" share of an rpm row is shown (screens.md section 5). */
+internal enum class WithinTone { GOOD, MIXED, POOR }
+
+/** The share as the row shows it: a whole percent. */
+internal fun withinText(percent: Double): String = "${shownPercent(percent)}%"
+
+private fun shownPercent(percent: Double): Int = String.format(java.util.Locale.ROOT, "%.0f", percent).toInt()
+
+/**
+ * Lime ([WithinTone.GOOD]) from 50 %, amber ([WithinTone.POOR]) below 20 %, plain between. Decided on the percent
+ * the row shows ([withinText]), so a row that reads "50%" is lime and one that reads "20%" is plain.
+ */
+internal fun withinTone(percent: Double): WithinTone {
+    val shown = shownPercent(percent)
+    return when {
+        shown >= 50 -> WithinTone.GOOD
+        shown < 20 -> WithinTone.POOR
+        else -> WithinTone.MIXED
     }
 }

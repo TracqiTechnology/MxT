@@ -1,5 +1,8 @@
 package ui.screens.fueltrim
 
+import replay.gridCellText
+import replay.selectGridCell
+import replay.showView
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -262,24 +265,27 @@ abstract class FuelTrimRealWiringE2EBase {
                 }
             }
 
-            // Bug #6: the shown corrections come FIRST and use only tags and texts
-            // that exist on master (fuel-trim-status, "Output: Corrected rk_w",
-            // fuel-trim-output-cell-r-c), so without the fix the first failure is
-            // the wrong value, not a missing new control.
+            // Bug #6: the shown corrections come FIRST, so without the fix the first failure is the wrong
+            // value, not a missing new control. (The cells are read in the grid's Draft view now: the
+            // table as the write would leave it.)
             // Output cells = input × (1 + oracle corr/100). Cells (0,3) and (0,1)
             // were REJECTED by the old σ rule (σ 9.8 / 6.0 > 5): master shows the
             // uncorrected input there — "0.99" / "1.04" for HO1 Gasoline 0 of the
             // stock BIN (same values in the Stage 1 BIN) instead of "1.2" / "1.12"
             // (the red carrier). (2,2) corrects either way.
-            onNodeWithText("Output: Corrected rk_w").performScrollTo()
+            showView("draft")
             for ((cell, corr) in listOf(
                 (0 to 3) to CORR_2023.getValue(0 to 3),
                 (0 to 1) to CORR_2023.getValue(0 to 1),
                 (2 to 2) to CORR_2023.getValue(2 to 2)
             )) {
                 val (r, c) = cell
-                val expected = cellFormat.format(input.zAxis[r][c] * (1.0 + corr / 100.0))
-                onNodeWithTag("fuel-trim-output-cell-$r-$c").assertTextEquals(expected)
+                val expected = input.zAxis[r][c] * (1.0 + corr / 100.0)
+                val shown = gridCellText(r, c)?.toDoubleOrNull()
+                assertTrue(
+                    shown != null && kotlin.math.abs(shown - expected) <= 0.0006,
+                    "draft cell ($r,$c) shows $shown, the oracle says $expected"
+                )
             }
             for ((r, c) in listOf(0 to 3, 0 to 1)) {
                 // The carrier cells must be visibly corrected (a rejected cell
@@ -329,14 +335,14 @@ abstract class FuelTrimRealWiringE2EBase {
 
             // The app's own re-parse (BinParser.init()'s write-event collector)
             // must refresh the Input table with the corrected value.
-            val correctedInput = cellFormat.format(
-                input.zAxis[0][3] * (1.0 + CORR_2023.getValue(0 to 3) / 100.0)
+            val correctedInput = String.format(
+                java.util.Locale.ROOT, "%.3f", input.zAxis[0][3] * (1.0 + CORR_2023.getValue(0 to 3) / 100.0)
             )
-            onNodeWithText("Input: Current rk_w", substring = true).performScrollTo()
+            selectGridCell(0, 3)
             waitUntil(timeoutMillis = 120_000) {
-                onAllNodesWithTag("fuel-trim-input-cell-0-3").fetchSemanticsNodes().any { node ->
+                onAllNodesWithTag("fuel-trim-inspector-in-draft").fetchSemanticsNodes().any { node ->
                     node.config.getOrNull(SemanticsProperties.Text)
-                        ?.any { it.text == correctedInput } == true
+                        ?.any { kotlin.math.abs(it.text.removePrefix("In R1 now: ").toDoubleOrNull()?.minus(correctedInput.toDouble()) ?: 1.0) <= 0.0006 } == true
                 }
             }
         }

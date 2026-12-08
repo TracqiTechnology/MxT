@@ -5,7 +5,9 @@ import data.preferences.fueltrim.FuelTrimPreferences
 import data.preferences.rkw.RkwPreferences
 import domain.model.fueltrim.FuelTrimSettings
 import java.io.File
-import java.text.DecimalFormat
+import replay.gridCellText
+import replay.selectGridCell
+import replay.showView
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertEquals
@@ -46,17 +48,18 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
         }
 
         // Main title
-        onNodeWithText("Fuel Trim Analysis", substring = true).assertExists()
+        onNodeWithTag("fuel-trim-title").assertTextEquals("Fuel trim")
 
         // The open car has no log yet: the screen says so and offers the import
         assertEquals("No logs in R0 yet", with(replay.RevisionLogsInteractions) { toolLogsLabel() })
         onNodeWithTag("tool-logs-import").assertExists()
 
-        // Input section shows
-        onNodeWithText("Input: Current rk_w", substring = true).assertExists()
+        // The grid shows the table as it is, with nothing selected and nothing to explain yet
+        onNodeWithTag("fuel-trim-grid").assertExists()
+        onNodeWithTag("fuel-trim-inspector-empty").assertExists()
 
         // Write button present but disabled (no logs loaded yet)
-        onNodeWithText("Write rk_w to R1 draft").assertIsNotEnabled()
+        onNodeWithTag("fuel-trim-write").assertIsNotEnabled()
     }
 
     @Test
@@ -78,7 +81,7 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
         }
 
         onNodeWithText("Not configured", substring = true).assertExists()
-        onNodeWithText("Write rk_w to R1 draft").assertIsNotEnabled()
+        onNodeWithTag("fuel-trim-write").assertIsNotEnabled()
     }
 
     @Test
@@ -134,11 +137,12 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
                 onNodeWithText("Lambda control settle 2.0 s (stands for TVLRA)", substring = true)
                     .assertExists()
 
-                onNodeWithText("Output: Corrected rk_w").performScrollTo()
-                val expected = DecimalFormat("#.##")
-                    .format(input.zAxis[row][col] * 1.20)
-                onNodeWithTag("fuel-trim-output-cell-$row-$col")
-                    .assertTextEquals(expected)
+                // The Draft view is what the write would leave in the draft: the cell is 20 % up.
+                showView("draft")
+                val expected = String.format(java.util.Locale.ROOT, "%.3f", input.zAxis[row][col] * 1.20)
+                assertEquals(expected, gridCellText(row, col))
+                selectGridCell(row, col)
+                onNodeWithTag("fuel-trim-inspector-change").assertTextEquals("+20.0 %")
                 onNodeWithTag("fuel-trim-write").assertIsEnabled()
             }
         } finally {
@@ -179,7 +183,7 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
                         .fetchSemanticsNodes().isNotEmpty()
                 }
 
-                onNodeWithText("Analysis Settings").performClick()
+                onNodeWithText("Analysis Settings").performScrollTo().performClick()
                 onNodeWithTag("fuel-trim-threshold").performTextReplacement("25")
                 onNodeWithTag("fuel-trim-apply-settings")
                     .performScrollTo()
@@ -195,10 +199,9 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
                 onNodeWithTag("fuel-trim-status").assertTextEquals(
                     "Reanalyzed — no accepted bins exceeded ±25.0%"
                 )
-                onNodeWithText("Output: Corrected rk_w").performScrollTo()
-                val expected = DecimalFormat("#.##").format(input.zAxis[row][col])
-                onNodeWithTag("fuel-trim-output-cell-$row-$col")
-                    .assertTextEquals(expected)
+                showView("draft")
+                val expected = String.format(java.util.Locale.ROOT, "%.3f", input.zAxis[row][col])
+                assertEquals(expected, gridCellText(row, col))
             }
         } finally {
             logFile.delete()

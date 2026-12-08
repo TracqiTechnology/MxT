@@ -34,7 +34,6 @@ import support.PrivateTestData
 import support.RequiresPrivateTestData
 import ui.screens.fueltrim.FuelTrimScreen
 import java.io.File
-import java.text.DecimalFormat
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -72,8 +71,8 @@ class FuelTrimW3WriteDuringRereadTest {
     )
 
     private val cells = listOf(
-        Cell(5, 5, 0x67A2A, 31945, 26802..27057, 22487..22918, 18866..19412),
-        Cell(6, 3, 0x67A46, 31458, 24764..24984, 19494..19843, 15345..15759)
+        Cell(5, 5, 0x67A2A, 31945, 26802..27057, 26802..27057, 31945..31945),
+        Cell(6, 3, 0x67A46, 31458, 24764..24984, 24764..24984, 24764..24984)
     )
 
     @Test
@@ -90,12 +89,15 @@ class FuelTrimW3WriteDuringRereadTest {
             onNodeWithTag("fuel-trim-write").assertIsNotEnabled()
             assertWords("first bulk apply", open.bytes()) { it.afterOne }
 
-            // A second apply lands on the BIN while the screen is still behind.
+            // A second apply lands on the BIN while the screen is still behind. It corrects R0 again, so it
+            // writes the words the first one did.
+            val afterFirst = open.bytes()
             bulkApply(tables.size)
             val applied = open.bytes()
             assertWords("second bulk apply", applied) { it.afterTwo }
+            assertContentEquals(afterFirst, applied, "the second apply of the same log must change no byte")
 
-            // The user clicks Write rk_w, and confirms if still asked.
+            // The user clicks the write button, and confirms if still asked.
             onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
             waitForIdle()
             if (onAllNodesWithText("Yes").fetchSemanticsNodes().isNotEmpty()) {
@@ -111,14 +113,20 @@ class FuelTrimW3WriteDuringRereadTest {
             open.awaitShownMatchesDisk(tables)
             waitUntil(timeoutMillis = 120_000) { onAllNodesWithText(WAITING).fetchSemanticsNodes().isEmpty() }
             assertInputShows(applied)
-            // The screen analyses its log again for the new rk_w, then offers the write.
+            // The draft holds every correction now: there is nothing to write until the tuner keeps (5,5) at R0.
+            waitUntil(timeoutMillis = 120_000) { textOf("fuel-trim-no-cells") == "Nothing to write" }
+            onNodeWithTag("fuel-trim-write").assertIsNotEnabled()
+            selectGridCell(5, 5)
+            onNodeWithTag("fuel-trim-keep").performScrollTo().performClick()
             waitUntil(timeoutMillis = 120_000) { isWriteEnabled() }
+            assertEquals("Write 1 cell to R1 draft", textOf("fuel-trim-write"))
             onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
             onNodeWithText("Yes").performClick()
             waitForIdle()
             assertWriteStatus("Written successfully")
             val written = open.bytes()
             assertWords("Write rk_w after the re-read", written) { it.afterThree }
+            assertEquals(31945, word(written, 0x67A2A), "(5,5) is back at its R0 word")
             val data = input.zAxis.address until input.zAxis.address + 16 * 16 * 2
             assertTrue(
                 written.indices.none { written[it] != applied[it] && it !in data },
@@ -164,7 +172,7 @@ class FuelTrimW3WriteDuringRereadTest {
             waitForIdle()
 
             assertWriteStatus(
-                "Write failed: $WAITING. Nothing was written; click Write rk_w again once the table has refreshed."
+                "Write failed: $WAITING. Nothing was written; press the write button again once the table has refreshed."
             )
             assertEquals(31458, word(open.bytes(), 0x67A2A), "the other write must stay on disk")
             assertContentEquals(committed, open.bytes(), "a refused write must write nothing")
@@ -246,12 +254,12 @@ class FuelTrimW3WriteDuringRereadTest {
         ).assertExists()
     }
 
+    /** What the draft holds, as the app re-parsed it, shown in the inspector's "In R1 now" line. */
     private fun ComposeUiTest.assertInputShows(bytes: ByteArray) {
-        onNodeWithText("Input: Current rk_w", substring = true).performScrollTo()
         for (cell in cells) {
-            val expected = DecimalFormat("#.##").format(word(bytes, cell.offset) * LSB)
-            val tag = "fuel-trim-input-cell-${cell.row}-${cell.col}"
-            waitUntil(timeoutMillis = 120_000) { textOf(tag) == expected }
+            selectGridCell(cell.row, cell.col)
+            val expected = "In R1 now: " + String.format(java.util.Locale.ROOT, "%.3f", word(bytes, cell.offset) * LSB)
+            waitUntil(timeoutMillis = 120_000) { textOf("fuel-trim-inspector-in-draft") == expected }
         }
     }
 
@@ -290,6 +298,6 @@ class FuelTrimW3WriteDuringRereadTest {
         const val LOG = "example/med17/logs/2024-10-25_17.50.39_log.csv"
         const val LSB = 0.000030517578125
         const val WAITING = "Waiting for the BIN to re-read"
-        const val QUESTION = "Are you sure you want to write rk_w corrections to the binary?"
+        const val QUESTION = "Are you sure you want to write these rk_w cells to the R1 draft?"
     }
 }

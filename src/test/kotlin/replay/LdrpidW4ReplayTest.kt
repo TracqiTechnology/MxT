@@ -192,7 +192,7 @@ class LdrpidW4ReplayTest {
                 assertSameOrFromBin(
                     "KFLDRL reloaded", kfldrlCells(), drlShown, expected.computed, wordsAt(afterDrl, pair.platform.drlZ, DRL_COLS)
                 )
-                openTab("Boost Tables")
+                openTab("Boost tables")
                 applyEdits(pair)
                 openTab("KFLDRL")
                 assertGrid("KFLDRL reloaded and fixed again", drlShown, kfldrlCells())
@@ -279,7 +279,7 @@ class LdrpidW4ReplayTest {
     }
 
     private fun ComposeUiTest.applyEdits(pair: LdrpidW4.Pair) {
-        openTab("Boost Tables")
+        openTab("Boost tables")
         for (edit in pair.expected.edits) editCell("ldrpid-nonlinear-cell-${edit.row}-${edit.col}", edit.text)
     }
 

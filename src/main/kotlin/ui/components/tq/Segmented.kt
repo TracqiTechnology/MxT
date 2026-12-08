@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import ui.theme.TqTheme
@@ -30,6 +31,8 @@ fun <T> TqSegmented(
     onSelect: (T) -> Unit,
     label: (T) -> String,
     modifier: Modifier = Modifier,
+    /** A test tag for each option's pill, when a screen's tests need to press one. */
+    optionTag: ((T) -> String)? = null,
 ) {
     val colors = TqTheme.colors
     Row(
@@ -40,7 +43,7 @@ fun <T> TqSegmented(
         options.forEach { option ->
             val isSelected = option == selected
             Box(
-                modifier = Modifier
+                modifier = (if (optionTag != null) Modifier.testTag(optionTag(option)) else Modifier)
                     .height(44.dp)
                     .padding(vertical = 4.dp)
                     .clip(TqShapes.Pill)
