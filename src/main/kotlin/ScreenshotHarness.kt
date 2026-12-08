@@ -123,10 +123,6 @@ fun main() {
     XdfParser.init()
     BinParser.init()
     LogHeaderPreference.loadHeaders()
-    if (System.getProperty("screenshots.only") == "fuel-trim-ldrpid") {
-        onlyFuelTrimAndLdrpid()
-        return
-    }
     // The example ME7 logs name the injector time ti_b1; the profile asks for ti_w (Configuration → Log Headers).
     LogHeaderPreference.setHeader(Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER, "ti_b1")
 
@@ -880,43 +876,6 @@ private fun captureLdrpidPid(filename: String, logs: List<File>, pill: Pair<Floa
     }
 }
 
-
-/**
- * `-Pscreenshots.only=fuel-trim-ldrpid`: just the fuel trim grid and PID analysis scenes, on the same cars the
- * full run builds (the 551M for LDRPID, the 404E for both), so a layout can be checked without the whole run.
- */
-private fun onlyFuelTrimAndLdrpid() {
-    initProjectStore()
-    outputRoot.mkdirs()
-    File(outputRoot, "draft").mkdirs()
-    File(outputRoot, "med17").mkdirs()
-    LogHeaderPreference.setHeader(Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER, "ti_b1")
-    EcuPlatformPreference.platform = EcuPlatform.ME7
-    XdfFilePreferences.setFile(File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf"))
-    BinFilePreferences.setFile(File("example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin"))
-    runBlocking { BinParser.mapList.first { it.isNotEmpty() } }
-    awaitParsed()
-    autoSelectMap(KfldrlPreferences, "KFLDRL")
-    autoSelectMap(KfldimxPreferences, "KFLDIMX")
-    openAdoptedCar(ProjectMigration.CUSTOMER_NAME, "Test car 551M", importTune = true)
-    openDraft()
-    captureLdrpidPid("draft/ldrpid_pid_551m.png", Ldrpid.me7Logs, Ldrpid.pidPill)
-    CurrentProject.closeCar()
-
-    EcuPlatformPreference.platform = EcuPlatform.MED17
-    XdfFilePreferences.setFile(File("example/med17/404E/404E_normal.xdf"))
-    BinFilePreferences.setFile(File("example/med17/404E/MED17_1_62_STOCK.bin"))
-    runBlocking { BinParser.mapList.first { maps -> maps.any { it.first.tableName == "Opt eng tq" } } }
-    autoSelectMap(KfldrlPreferences, "KFLDRL")
-    autoSelectMap(KfldimxPreferences, "KFLDIMX plsolr")
-    autoSelectMap(RkwPreferences, "InjSys_RelMCorHom1_MAP Gasoline 0")
-    openAdoptedCar("Customer B", "Test car 404E")
-    openDraft()
-    captureFuelTrimGrid()
-    captureLdrpidPid("med17/ldrpid_pid_404e.png", Ldrpid.med17Logs, Ldrpid.pidPill)
-    CurrentProject.closeCar()
-    EcuPlatformPreference.platform = EcuPlatform.ME7
-}
 
 private lateinit var projectStore: ProjectStore
 
