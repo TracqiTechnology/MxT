@@ -42,6 +42,15 @@ object KfurlSolver {
      *
      * @return The KFURL Map3d, or null if not found.
      */
+    /** Every KFURL definition of the file (the name test [findKfurlMapFromBin] has always used). */
+    fun kfurlCandidates(mapList: List<Pair<TableDefinition, Map3d>>): List<Pair<TableDefinition, Map3d>> =
+        mapList.filter { it.first.tableName.contains("KFURL", ignoreCase = true) }
+
+    /** The KFURL the Optimizer reads: the assigned one, the only one, or none (see [KfurlSelection]). */
+    fun selectKfurl(
+        mapList: List<Pair<TableDefinition, Map3d>>, assigned: Pair<TableDefinition, Map3d>?
+    ): KfurlSelection<Pair<TableDefinition, Map3d>> = KfurlSelection.of(kfurlCandidates(mapList), assigned)
+
     fun findKfurlMapFromBin(mapList: List<Pair<TableDefinition, Map3d>>): Map3d? {
         val kfurlPair = mapList.find {
             it.first.tableName.equals("KFURL", ignoreCase = true) ||

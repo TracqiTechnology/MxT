@@ -15,7 +15,13 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import data.model.EcuPlatform
+import data.parser.bin.BinParser
+import data.preferences.kfurl.KfurlPreferences
 import data.preferences.optimizer.OptimizerPreferences
 import data.preferences.platform.EcuPlatformPreference
 import data.profile.ConfigurationProfile
@@ -34,14 +40,29 @@ object OptimizerW9Interactions {
 
     private const val TIMEOUT_MS = 180_000L
 
-    /** The platform preference and the profile the user applies on the Configuration screen. */
-    fun applyProfile(pair: OptimizerW9.Pair) {
+    /** The platform preference and the profile the user applies on the Configuration screen, and the KFURL table the setup names. */
+    fun applyProfile(pair: OptimizerW9.Pair, assignKfurl: Boolean = true) {
         val stream = ProfileManager::class.java.getResourceAsStream(pair.profile) ?: error("no profile ${pair.profile}")
         EcuPlatformPreference.platform = pair.platform
         ProfileManager.applyProfile(
             Json { ignoreUnknownKeys = true }
                 .decodeFromString(ConfigurationProfile.serializer(), stream.bufferedReader().readText())
         )
+        if (assignKfurl) assignKfurl(pair)
+    }
+
+    /**
+     * The Setup choice of the KFURL table: the 551M XDF holds KFURL twice at one address (scaled 0.000005, and
+     * "2x value" scaled 0.000003), and the Optimizer reads neither unless the car's setup names one. A BIN with
+     * a 5120 hPa MAP sensor stores the words doubled, so it gets the "2x value" table, the stock BIN the other.
+     * MED17 has no KFURL.
+     */
+    fun assignKfurl(pair: OptimizerW9.Pair) {
+        if (pair.platform != EcuPlatform.ME7) return
+        val doubled = "5120" in pair.bin
+        val table = BinParser.mapList.value.map { it.first }
+            .single { it.tableName == "KFURL" && ("2x value" in it.tableDescription) == doubled }
+        KfurlPreferences.setSelectedMap(table)
     }
 
     /** Runs [block] with the Optimizer's own parameters at their defaults, then puts the user's back. */
@@ -128,7 +149,7 @@ object OptimizerW9Interactions {
             }
         }
 
-    /** The maps the Export tab offers a checkbox for. */
+    /** The maps the Signal chain tab's "Changes for draft" offers a checkbox for. */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.offeredExports(): List<String> =
         listOf("kfmiop", "kfmirl", "kfpbrk", "kfldrl", "kfldimx").filter {
@@ -254,29 +275,54 @@ object OptimizerW9Interactions {
         assertTrue(count("opt-cal-kfldrl-suggested-cell-0-0") == 0, "Calibration offers a KFLDRL correction")
     }
 
-    /** Per-Link's boost table has no WGDC correction: it would be KFLDRL read at a pressure. */
+    /**
+     * The Boost link's table has no WGDC correction: it would be KFLDRL read at a pressure.
+     * (It was the Per-Link tab's boost table; the Signal chain tab's Boost plate carries it now.)
+     */
     @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.assertPerLinkWithoutKfldrlCorrection() {
-        openTab("Per-Link")
+    fun ComposeUiTest.assertBoostLinkWithoutKfldrlCorrection() {
+        openTab("Signal chain")
+        selectLink("BOOST")
         onNodeWithText("Per-RPM Breakpoint Analysis").assertExists()
         assertTrue(
             onAllNodes(hasText("WGDC Correction"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty(),
-            "Per-Link shows a WGDC Correction read from KFLDRL at a boost pressure"
+            "the Boost link shows a WGDC Correction read from KFLDRL at a boost pressure"
         )
     }
 
-    /** Export offers KFLDIMX and no KFLDRL row. */
+    /** The user opens the Settings control, where the Optimizer's parameters are. */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.openSettings() {
+        onNodeWithTag("opt-settings").performScrollTo().performClick()
+        waitForIdle()
+    }
+
+    /** Clicks a link card of the chain ([id] is the LinkId name: TORQUE, PLSOL, BOOST, VE). */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.selectLink(id: String) {
+        onNodeWithTag("opt-chain-link-$id").performScrollTo().performClick()
+        waitForIdle()
+    }
+
+    /** The Signal chain tab's changes offer KFLDIMX and no KFLDRL row. */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.assertExportWithoutKfldrl() {
-        openTab("Export")
+        openTab("Signal chain")
         fun count(tag: String) = onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().size
-        assertTrue(count("opt-export-kfldimx") == 1, "Export must offer KFLDIMX")
-        assertTrue(count("opt-export-kfldrl") == 0, "Export offers a KFLDRL write")
+        assertTrue(count("opt-export-kfldimx") == 1, "Changes for draft must offer KFLDIMX")
+        assertTrue(count("opt-export-kfldrl") == 0, "Changes for draft offers a KFLDRL write")
     }
 
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.openTab(title: String) {
-        onNode(hasText(title) and hasClickAction()).performScrollTo().performClick()
+        val tab = hasText(title) and hasClickAction()
+        // Page scrolled past the tab row (the Signal chain tab is long): the user scrolls up.
+        var swipes = 0
+        while (onNode(tab).fetchSemanticsNode().boundsInRoot.height <= 0f && swipes++ < 20) {
+            onRoot().performTouchInput { swipeDown() }
+            waitForIdle()
+        }
+        onNode(tab).performScrollTo().performClick()
         waitForIdle()
     }
 

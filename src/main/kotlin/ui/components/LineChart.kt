@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
@@ -35,7 +36,9 @@ data class ChartSeries(
     val color: Color,
     val showLine: Boolean = true,
     val showPoints: Boolean = false,
-    val strokeWidth: Float = 2f
+    val strokeWidth: Float = 2f,
+    /** Draw the line dashed (a reference the actual series is measured against). */
+    val dashed: Boolean = false
 )
 
 /** The series a [LineChart] draws, published as semantics so the plotted points can be read. */
@@ -202,7 +205,8 @@ private fun DrawScope.drawChartArea(
                     lineTo(mapX(sorted[i].first), mapY(sorted[i].second))
                 }
             }
-            drawPath(path, series.color, style = Stroke(series.strokeWidth))
+            val dash = if (series.dashed) PathEffect.dashPathEffect(floatArrayOf(14f, 10f)) else null
+            drawPath(path, series.color, style = Stroke(series.strokeWidth, pathEffect = dash))
         }
 
         if (series.showPoints) {

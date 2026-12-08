@@ -36,7 +36,7 @@ object Me7Simulator {
     // ── Chain diagnosis thresholds ──────────────────────────────────
 
     /** Link 1: rlsol must be within this fraction of LDRXN to be "on target" */
-    private const val TORQUE_CAP_THRESHOLD = 0.95
+    const val TORQUE_CAP_THRESHOLD = 0.95
 
     /**
      * Link 1: RPM below which the torque ramp is expected to limit rlsol.
@@ -45,16 +45,16 @@ object Me7Simulator {
      * problem. Only flag TORQUE_CAPPED at RPMs where the torque structure
      * should allow full LDRXN. Typical torque ramp opens fully by ~3000–4000 RPM.
      */
-    private const val TORQUE_RAMP_RPM_THRESHOLD = 3500.0
+    const val TORQUE_RAMP_RPM_THRESHOLD = 3500.0
 
     /** Link 2: |simulatedPssol − actualPssol| above this → VE model error (mbar) */
-    private const val PSSOL_ERROR_THRESHOLD_MBAR = 30.0
+    const val PSSOL_ERROR_THRESHOLD_MBAR = 30.0
 
     /** Link 3: actualPssol − actualPvdks above this → boost shortfall (mbar) */
-    private const val BOOST_ERROR_THRESHOLD_MBAR = 50.0
+    const val BOOST_ERROR_THRESHOLD_MBAR = 50.0
 
     /** Link 4: |kfpbrkCorrection − 1.0| above this → VE mismatch */
-    private const val VE_MISMATCH_THRESHOLD = 0.03
+    const val VE_MISMATCH_THRESHOLD = 0.03
 
     // ── Data classes ────────────────────────────────────────────────
 
@@ -101,8 +101,12 @@ object Me7Simulator {
                 // Scalar — just return the value
                 map.zAxis.firstOrNull()?.firstOrNull() ?: kfurl
             } else {
-                // 2D map (e.g. KFURL with cam angle) — use RPM on y-axis, default x
-                map.lookup(map.xAxis.firstOrNull() ?: 0.0, rpm)
+                // 2D map with cam angle: engine speed is on one axis, cam angle (degrees, below about 60)
+                // on the other. The 551M XDF has speed on x and cam on y; read the first cam row, as
+                // kfprgAt does. The axis that reaches higher is the speed axis.
+                val xIsRpm = (map.xAxis.maxOrNull() ?: 0.0) >= (map.yAxis.maxOrNull() ?: 0.0)
+                if (xIsRpm) map.lookup(rpm, map.yAxis.firstOrNull() ?: 0.0)
+                else map.lookup(map.xAxis.firstOrNull() ?: 0.0, rpm)
             }
         }
 
@@ -183,6 +187,11 @@ object Me7Simulator {
         val dominantError: ErrorSource,      // Which link is the primary problem
         val totalLoadDeficit: Double         // ldrxnTarget - actualRl (end-to-end)
     ) {
+        // Each link's own check, independent of the others (dominantError stops at the first failure).
+        val pssolWrong: Boolean get() = isPssolWrong(pssolError)
+        val boostShort: Boolean get() = isBoostShort(boostError)
+        val veMismatch: Boolean get() = isVeMismatch(kfpbrkCorrectionFactor)
+
         // Backward-compatible aliases used by existing OptimizerCalculator code
         val pressureError: Double get() = simulatedPssol - actualPvdks
         val loadError: Double get() = rlsol - simulatedRlFromPressure
@@ -348,11 +357,21 @@ object Me7Simulator {
         kfpbrkCorrectionFactor: Double
     ): ErrorSource {
         if (torqueLimited) return ErrorSource.TORQUE_CAPPED
-        if (abs(pssolError) > PSSOL_ERROR_THRESHOLD_MBAR) return ErrorSource.PSSOL_WRONG
-        if (boostError > BOOST_ERROR_THRESHOLD_MBAR) return ErrorSource.BOOST_SHORTFALL
-        if (abs(kfpbrkCorrectionFactor - 1.0) > VE_MISMATCH_THRESHOLD) return ErrorSource.VE_MISMATCH
+        if (isPssolWrong(pssolError)) return ErrorSource.PSSOL_WRONG
+        if (isBoostShort(boostError)) return ErrorSource.BOOST_SHORTFALL
+        if (isVeMismatch(kfpbrkCorrectionFactor)) return ErrorSource.VE_MISMATCH
         return ErrorSource.ON_TARGET
     }
+
+    /** Link 2 check: the simulated pssol is further than [PSSOL_ERROR_THRESHOLD_MBAR] from the logged one. */
+    fun isPssolWrong(pssolError: Double): Boolean = abs(pssolError) > PSSOL_ERROR_THRESHOLD_MBAR
+
+    /** Link 3 check: pvdks_w is more than [BOOST_ERROR_THRESHOLD_MBAR] below pssol_w (overshoot is not a shortfall). */
+    fun isBoostShort(boostError: Double): Boolean = boostError > BOOST_ERROR_THRESHOLD_MBAR
+
+    /** Link 4 check: the VE model's load is off the logged rl_w by more than [VE_MISMATCH_THRESHOLD]. */
+    fun isVeMismatch(kfpbrkCorrectionFactor: Double): Boolean =
+        abs(kfpbrkCorrectionFactor - 1.0) > VE_MISMATCH_THRESHOLD
 
     // ── Full simulation of a WOT entry ───────────────────────────────
 

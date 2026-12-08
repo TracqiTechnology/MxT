@@ -8,6 +8,7 @@ import data.preferences.bin.BinFilePreferences
 import data.preferences.csv.WinOlsCsvFilePreferences
 import data.preferences.kfzw.KfzwSwitchMapPreferences
 import data.preferences.kffwtbr.KffwtbrPreferences
+import data.preferences.kfurl.KfurlPreferences
 import data.preferences.kp.KpFilePreferences
 import data.preferences.platform.EcuPlatformPreference
 import data.preferences.xdf.XdfFilePreferences
@@ -268,6 +269,7 @@ internal object PrefsBridge {
     fun registerAllMapPreferences() {
         ProfileManager.defaultProfiles   // ProfileManager's init creates most map preferences
         KffwtbrPreferences               // not in a profile; Setup assigns it
+        KfurlPreferences                 // not in a profile; the setup names the table when the XDF holds KFURL twice
     }
 
     private fun path(file: File): String? = file.path.takeIf { it.isNotEmpty() }?.let { file.absolutePath }
