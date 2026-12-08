@@ -12,6 +12,7 @@ import data.logs.ProjectAccess
 import data.project.CurrentProject
 import data.model.EcuPlatform
 import replay.RevisionLogsInteractions.importOnTool
+import replay.RevisionLogsInteractions.keepOnly
 import replay.RevisionLogsInteractions.markUnderTag
 import replay.RevisionLogsInteractions.screenText
 import support.PrivateTestData
@@ -230,6 +231,101 @@ class LogDetailReplayTest : ReplayTestBase() {
             assertEquals("amber", markUnderTag("log-linked-car-verdict"))
             onUi { nav.navigateToOptimizer() }
             waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from R0" }
+        }
+    }
+
+    /**
+     * A fresh 551M car (part number on record unless [partNumber] is null) whose Optimizer reads one hand-picked log
+     * (`logs[0]`) of R0's two (`logs[0]`, `logs[1]`); [test] then imports `med9Log` and `logs[2]` into it.
+     */
+    private fun withHandPick(partNumber: String?, test: SkikoComposeUiTest.(car: LogsCar, chooser: FakeFileChooser, nav: NavigationState) -> Unit) {
+        val car = LogsCar.install(EcuPlatform.ME7, bin, xdf, partNumber = partNumber)
+        val chooser = FakeFileChooser()
+        val nav = NavigationState()
+        run(chooser, nav) {
+            importIntoR0(chooser, nav, listOf(logs[0], logs[1]))
+            onUi { nav.navigateToOptimizer() }
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from R0" }
+            keepOnly(logs[0].name)
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "1 log from R0" }
+            test(car, chooser, nav)
+        }
+    }
+
+    private fun SkikoComposeUiTest.logNamed(car: LogsCar, file: File) = ProjectAccess.logs().list(car.id, 0).first { it.name == file.name }
+
+    /** Change logs lists MED9 unticked with the other-ECU reason, the 551M logs as the hand pick left them plus [c] ticked. */
+    private fun SkikoComposeUiTest.assertPickAfterImport(car: LogsCar) {
+        val med9 = logNamed(car, med9Log)
+        val a = logNamed(car, logs[0])
+        val b = logNamed(car, logs[1])
+        val c = logNamed(car, logs[2])
+        assertEquals(4, ProjectAccess.logs().count(car.id, 0), "the MED9 log and the third 551M log are both imported")
+        for (log in listOf(med9, a, b, c)) awaitTag("change-logs-row-${log.id}")
+        onNodeWithTag("change-logs-check-${med9.id}").assertIsOff()
+        assertEquals("ECU in the log is not this car's", textUnderTag("change-logs-other-ecu-${med9.id}"))
+        assertEquals("coral", markUnderTag("change-logs-other-ecu-${med9.id}"))
+        onNodeWithTag("change-logs-check-${c.id}").assertIsOn()
+        onNodeWithTag("change-logs-check-${a.id}").assertIsOn()
+        onNodeWithTag("change-logs-check-${b.id}").assertIsOff()
+    }
+
+    private fun SkikoComposeUiTest.assertOptimizerDoesNotReadMed9(car: LogsCar, nav: NavigationState) {
+        val med9 = logNamed(car, med9Log)
+        onUi { nav.openCarSection(CarSection.LogDetail(med9.id)) }
+        awaitTag("log-detail-title")
+        assertTrue(!tagExists("log-used-by-optimizer"), "the Optimizer does not read the MED9 log")
+    }
+
+    @Test
+    fun `an import on the tool's log bar into a hand pick leaves a MED9 log unticked in the 551M car and ticks the 551M log`() {
+        withHandPick("8D0907551M") { car, chooser, nav ->
+            val results = importOnTool(chooser, listOf(med9Log, logs[2]))
+            assertEquals(2, results.count { it.startsWith("Imported ") }, "both logs are imported: $results")
+            // A + the imported 551M log; on master the MED9 log is read too ("3 logs from R0").
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("2 logs from R0") == true || toolLogsLabel()?.startsWith("3 logs from R0") == true }
+            assertEquals("2 logs from R0", toolLogsLabel())
+            onNodeWithTag("tool-logs-change").performClick()
+            assertPickAfterImport(car)
+            onNodeWithTag("change-logs-cancel").performClick()
+            waitForIdle()
+            assertOptimizerDoesNotReadMed9(car, nav)
+        }
+    }
+
+    @Test
+    fun `an import in the Change logs dialog into a hand pick leaves a MED9 log unticked in the 551M car and ticks the 551M log`() {
+        withHandPick("8D0907551M") { car, chooser, nav ->
+            onNodeWithTag("tool-logs-change").performClick()
+            awaitTag("change-logs-import-0")
+            chooser.queueOpenMultiple(listOf(med9Log, logs[2]))
+            onNodeWithTag("change-logs-import-0").performClick()
+            waitForIdle()
+            waitUntil(timeoutMillis = 30_000) { ProjectAccess.logs().count(car.id, 0) == 4 }
+            assertPickAfterImport(car)
+            onNodeWithTag("change-logs-apply").performClick()
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from R0" }
+            // The pick the dialog applied still leaves the MED9 log unticked.
+            onNodeWithTag("tool-logs-change").performClick()
+            assertPickAfterImport(car)
+            onNodeWithTag("change-logs-cancel").performClick()
+            waitForIdle()
+            assertOptimizerDoesNotReadMed9(car, nav)
+        }
+    }
+
+    @Test
+    fun `an import on the tool's log bar into a hand pick in a car without a part number on record still ticks the MED9 log, which is not checked`() {
+        withHandPick(null) { car, chooser, _ ->
+            val results = importOnTool(chooser, listOf(med9Log))
+            assertEquals(1, results.count { it.startsWith("Imported ") }, "$results")
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from R0" }
+            onNodeWithTag("tool-logs-change").performClick()
+            val med9 = logNamed(car, med9Log)
+            awaitTag("change-logs-row-${med9.id}")
+            onNodeWithTag("change-logs-check-${med9.id}").assertIsOn()
+            assertTrue(!tagExists("change-logs-other-ecu-${med9.id}"), "a log that could not be checked carries no other-ECU reason")
+            onNodeWithTag("change-logs-cancel").performClick()
         }
     }
 
