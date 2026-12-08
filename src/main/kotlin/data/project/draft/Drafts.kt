@@ -137,21 +137,23 @@ object Drafts {
             return DraftState.Unreadable("Draft R${parsed.number} can't be read: bad createdAt '${parsed.createdAt}'")
         }
         val bin = File(File(car.dir, DRAFT_DIR), "R${parsed.number}.bin")
-        val binThere = bin.isFile
-        // After the BIN check: Finish registers the revision before it deletes anything, so a list read now
-        // always holds the revision that explains a BIN Finish removed.
-        val revisions = projects.value.revisions(car.id)
-        if (!binThere) {
-            // Finish registered the revision and is removing draft/ (draft.json goes first, so a reader that
-            // saw it may find the BIN already gone): a leftover, not a lost draft.
-            if (isFinishedLeftover(revisions, parsed)) return DraftState.None
-            return DraftState.Unreadable("Draft R${parsed.number} can't be read: its BIN is missing")
+        if (bin.isFile) {
+            val revisions = projects.value.revisions(car.id)
+            // Finish crashed after registering the revision: the folder is a leftover, not a draft.
+            if (isRegisteredCopy(revisions, parsed.parent, bin)) return DraftState.None
+            // Still there after the list read: the draft as it is. A Finish that removed it since is decided
+            // below, from a list read after that.
+            if (bin.isFile) {
+                // The number is live: the next one after the revisions the car has now.
+                val number = (revisions.maxOfOrNull { it.number } ?: -1) + 1
+                return DraftState.Open(Draft(car.id, number, parsed.parent, bin, createdAt))
+            }
         }
-        // Finish crashed after registering the revision: the folder is a leftover, not a draft.
-        if (isRegisteredCopy(revisions, parsed.parent, bin)) return DraftState.None
-        // The number is live: the next one after the revisions the car has now.
-        val number = (revisions.maxOfOrNull { it.number } ?: -1) + 1
-        return DraftState.Open(Draft(car.id, number, parsed.parent, bin, createdAt))
+        // The BIN is gone. Finish registers the revision before it deletes anything, so a list read now holds the
+        // revision that explains it; one read before the BIN was seen gone may not.
+        // draft.json goes first, so a reader that saw it may find the BIN already gone: a leftover, not a lost draft.
+        if (isFinishedLeftover(projects.value.revisions(car.id), parsed)) return DraftState.None
+        return DraftState.Unreadable("Draft R${parsed.number} can't be read: its BIN is missing")
     }
 
     /**
@@ -187,11 +189,17 @@ object Drafts {
         if (!jsonFile.isFile) return
         val parsed = runCatching { json.decodeFromString<DraftJson>(readText(jsonFile)) }.getOrNull() ?: return
         val bin = File(dir, "R${parsed.number}.bin")
-        val binThere = bin.isFile
-        val revisions = projects.value.revisions(car.id)
-        val finished = if (binThere) isRegisteredCopy(revisions, parsed.parent, bin)
-        else isFinishedLeftover(revisions, parsed)
-        if (finished) {
+        if (bin.isFile) {
+            val revisions = projects.value.revisions(car.id)
+            if (isRegisteredCopy(revisions, parsed.parent, bin)) {
+                removeDraftDir(dir)
+                refresh()
+                return
+            }
+            if (bin.isFile) return // a live draft
+        }
+        // The BIN is gone: decide from a list read after seeing that (see stateOf).
+        if (isFinishedLeftover(projects.value.revisions(car.id), parsed)) {
             removeDraftDir(dir)
             refresh()
         }
