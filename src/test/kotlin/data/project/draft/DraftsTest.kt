@@ -404,13 +404,15 @@ class DraftsTest {
     }
 
     /**
-     * A store whose next `revisions` call on the thread that armed it runs a whole Finish of the open draft
-     * (it registers the revision, then removes `draft/`) and returns the list as it was before. That is a
-     * Finish landing between the two reads of `stateOf`. Other threads (Drafts' own state flows compute on
+     * A store whose next `revisions` call on the thread that armed it runs [finish] (for a real Finish: it
+     * registers the revision, then removes `draft/`). That is a Finish landing at that point of `stateOf` or
+     * `recover`. The armed call returns the list as it was before [finish] by default, or, with
+     * [listAfterFinish], the list read once [finish] is done. Other threads (Drafts' own state flows compute on
      * Dispatchers.Default) never take the armed call.
      */
     private class FinishDuringRevisions(
         private val inner: FakeDraftProjects,
+        private val listAfterFinish: Boolean = false,
         private val finish: () -> Unit,
     ) : DraftProjects by inner {
         private val armed = AtomicBoolean(false)
@@ -428,14 +430,25 @@ class DraftsTest {
                 val snapshot = inner.revisions(carId)
                 fired = true
                 finish()
-                return snapshot
+                return if (listAfterFinish) inner.revisions(carId) else snapshot
             }
             return inner.revisions(carId)
         }
     }
 
+    private fun assertNoneOrTheDraftAsItWas(seen: DraftState, opened: Draft) =
+        assertTrue(
+            seen == DraftState.None || seen == DraftState.Open(opened),
+            "a finish during stateOf must read as no draft or as the draft it was, not: $seen",
+        )
+
+    private fun assertSettled() {
+        assertEquals(DraftState.None, Drafts.stateOf(car))
+        assertEquals(2, Drafts.create(car).number)
+    }
+
     @Test
-    fun `stateOf while a finish removes the draft is never unreadable`() {
+    fun `stateOf when a finish lands right after the revision read does not turn the draft into another one or unreadable`() {
         Drafts.create(car)
         val opened = assertNotNull(Drafts.open(car))
         val racing = FinishDuringRevisions(projects) { Drafts.finish(car, "First") }
@@ -443,11 +456,68 @@ class DraftsTest {
         racing.arm()
         val seen = Drafts.stateOf(car)
         assertTrue(racing.fired, "the finish never ran inside stateOf, so this proves nothing")
+        assertNoneOrTheDraftAsItWas(seen, opened)
+        assertSettled()
+    }
+
+    @Test
+    fun `stateOf when a finish lands inside the revision read and the read returns the list after it is no other draft`() {
+        Drafts.create(car)
+        val opened = assertNotNull(Drafts.open(car))
+        val racing = FinishDuringRevisions(projects, listAfterFinish = true) { Drafts.finish(car, "First") }
+        Drafts.bind(racing)
+        racing.arm()
+        val seen = Drafts.stateOf(car)
+        assertTrue(racing.fired, "the finish never ran inside stateOf, so this proves nothing")
+        assertNoneOrTheDraftAsItWas(seen, opened)
+        assertSettled()
+    }
+
+    @Test
+    fun `a write target resolved while a finish lands inside stateOf never points at a draft on the removed BIN`() {
+        Drafts.create(car)
+        val opened = assertNotNull(Drafts.open(car))
+        val racing = FinishDuringRevisions(projects, listAfterFinish = true) { Drafts.finish(car, "First") }
+        Drafts.bind(racing)
+        racing.arm()
+        val target = Drafts.resolveWriteTarget()
+        assertTrue(racing.fired, "the finish never ran inside resolveWriteTarget, so this proves nothing")
         assertTrue(
-            seen == DraftState.None || seen == DraftState.Open(opened),
-            "a finish during stateOf must read as no draft or as the draft it was, not: $seen",
+            target is WriteTarget.Refused || target == WriteTarget.ToDraft(opened),
+            "a write must not be aimed at another draft on a BIN Finish removed, got: $target",
         )
-        assertEquals(DraftState.None, Drafts.stateOf(car))
-        assertEquals(2, Drafts.create(car).number)
+        assertSettled()
+    }
+
+    /** A Finish whose delete of draft/ half-failed: the revision is registered and the BIN gone, draft.json kept. */
+    private fun halfFinished(): () -> Unit {
+        val draft = Drafts.create(car)
+        draft.binFile.writeBytes(ByteArray(256) { 5 })
+        return {
+            projects.addRevision(car.id, "First", draft.parent, draft.binFile)
+            assertTrue(draft.binFile.delete())
+        }
+    }
+
+    @Test
+    fun `recover removes the leftover when a finish lands inside its revision read and the read returns the list after it`() {
+        val racing = FinishDuringRevisions(projects, listAfterFinish = true, finish = halfFinished())
+        Drafts.bind(racing)
+        racing.arm()
+        Drafts.recover(car)
+        assertTrue(racing.fired, "the finish never ran inside recover, so this proves nothing")
+        assertFalse(draftDir().exists(), "recover removes the finished leftover")
+        assertSettled()
+    }
+
+    @Test
+    fun `recover removes the leftover when a finish lands right after its revision read`() {
+        val racing = FinishDuringRevisions(projects, finish = halfFinished())
+        Drafts.bind(racing)
+        racing.arm()
+        Drafts.recover(car)
+        assertTrue(racing.fired, "the finish never ran inside recover, so this proves nothing")
+        assertFalse(draftDir().exists(), "recover removes the finished leftover")
+        assertSettled()
     }
 }
