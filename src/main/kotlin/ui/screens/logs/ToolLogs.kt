@@ -265,12 +265,12 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
     }
 }
 
-/** Imports [files] into R[revision] and, when the user had picked logs by hand, adds the new ones to the pick. */
+/** Imports [files] into R[revision] and, when the user had picked logs by hand, adds the new ones to the pick, except other-ECU logs (the default set leaves those out too). */
 internal fun importInto(logs: ToolLogs, revision: Int, files: List<File>): List<ImportResult> {
     val results = ProjectAccess.logs().import(logs.car, revision, files)
     val choice = LogChoices.get(logs.car.id, logs.tool)
     if (choice != null) {
-        val added = results.filterIsInstance<ImportResult.Imported>().map { it.log.id }
+        val added = results.filterIsInstance<ImportResult.Imported>().filterNot { LogVerdicts.otherEcu(logs.car, it.log.facts) }.map { it.log.id }
         LogChoices.set(logs.car.id, logs.tool, choice.copy(ids = choice.ids + added))
     }
     return results
@@ -311,7 +311,10 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                             if (files.isNotEmpty()) {
                                 val results = store.import(car, rev.number, files)
                                 messages = results.map { it.summary(rev.number) }
-                                if (!logs.single) picked = picked + results.filterIsInstance<ImportResult.Imported>().map { it.log.id }
+                                if (!logs.single) {
+                                    picked = picked + results.filterIsInstance<ImportResult.Imported>()
+                                        .filterNot { LogVerdicts.otherEcu(car, it.log.facts) }.map { it.log.id }
+                                }
                             }
                         }, Modifier.testTag("change-logs-import-${rev.number}"))
                     }

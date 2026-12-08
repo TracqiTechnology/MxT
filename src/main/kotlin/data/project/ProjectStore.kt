@@ -356,7 +356,10 @@ class ProjectStore(val root: File) {
 
         /** `-Dmxt.appDataDir`, else the platform's per-user application data folder. */
         fun appDataDir(): File {
-            System.getProperty("mxt.appDataDir")?.takeIf { it.isNotBlank() }?.let { return File(it) }
+            System.getProperty("mxt.appDataDir")?.takeIf { it.isNotBlank() }?.let { base ->
+                val worker = System.getProperty("org.gradle.test.worker")?.takeIf { it.isNotBlank() }
+                return if (worker != null) File(base, "worker-$worker") else File(base)
+            }
             val home = System.getProperty("user.home")
             val os = System.getProperty("os.name").lowercase()
             return when {
