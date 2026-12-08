@@ -147,6 +147,47 @@ class OptimizerChainReplayTest {
         }
     }
 
+    /**
+     * Logs with no WOT rows (three public 551M logs read at part throttle: the Logger's "3 logs from R1"
+     * case) leave nothing to correct: the Changes plate lists no map and offers no write, where it used to
+     * offer "KFLDIMX · 0 cells" and "Write 1 map".
+     */
+    @Test
+    fun `551M logs with no WOT rows offer no map and no write button`() {
+        val pair = OptimizerW9.me7Pairs.single { "5120" in it.bin }
+        val globalState = GlobalTestStateSnapshot.capture()
+        var logs: File? = null
+        var session: ReplaySession? = null
+        try {
+            OptimizerW9Interactions.withDefaultParameters {
+                session = DraftSessions.open(ReplayFixtures.file(pair.xdf), ReplayFixtures.file(pair.bin), family = pair.platform)
+                applyProfile(pair)
+                val directory = OptimizerW9Interactions.logDirectory(
+                    listOf("log_typical_20190714_085416.csv", "log_typical_20200829_210803.csv", "log_typical_20200906_111205.csv")
+                        .map { File("example/me7/logs/me7/$it") }
+                ).also { logs = it }
+                OptimizerW9Interactions.openCarWithLogs(directory)
+                runComposeUiTest(testTimeout = 10.minutes) {
+                    setContent { OptimizerScreen() }
+                    waitForIdle()
+                    awaitAnalysis(0)
+                    // With no rows there is no analysis: the screen shows the chain and its plates without tabs.
+                    assertExists("opt-changes-title")
+                    assertTrue(offeredExports().isEmpty(), "no map is offered, got ${offeredExports()}")
+                    assertEquals(0, count("opt-export-write"), "no write button")
+                    assertEquals(0, count("opt-export-status"), "no write status")
+                }
+            }
+        } finally {
+            try {
+                session?.close()
+            } finally {
+                logs?.deleteRecursively()
+                globalState.restore()
+            }
+        }
+    }
+
     /** MED9 has the code's four links and the MAF check before any log is loaded; Motronic has no chain. */
     @Test
     fun `MED9 shows its chain without logs and Motronic says it has none`() {
