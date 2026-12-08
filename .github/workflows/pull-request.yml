@@ -14,17 +14,9 @@ permissions:
   contents: read
 
 jobs:
-  route:
-    uses: ./.github/workflows/select-runner.yml
-    secrets: inherit
-    with:
-      labels: '["self-hosted", "macOS"]'
-      hosted: macos-latest
-
   test:
-    needs: route
     name: Regression suite (${{ matrix.os }})
-    runs-on: ${{ matrix.os == 'macos-latest' && fromJSON(needs.route.outputs.runner) || matrix.os }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -150,6 +142,9 @@ jobs:
         uses: ./.github/actions/private-test-data
         with:
           ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
+      - name: Fetch hash-pinned public contributor fixtures
+        continue-on-error: true
+        run: python3 tools/fixtures/fetch_contributed.py
       - name: Run real-wiring replay suite
         run: |
           # With the private data installed (same-repo PRs, merge queue) the replay

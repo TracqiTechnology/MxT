@@ -37,32 +37,34 @@ done
 cd "$work"
 export MXT_REPLAY_STRICT=true
 gradle_args=()
-if ! ./gradlew --no-daemon -q compileTestKotlin > "$out/compile.log" 2>&1; then
+xml="build/test-results/test/TEST-$test_class.xml"
+# Fast path: compile and execute the single zoo test in one Gradle invocation
+# (avoids paying two cold JVM/Gradle startups per historical commit). If the
+# old tree's own tests fail to compile, no XML report is produced and we fall
+# back to stripping unrelated tests / injecting JUnit.
+./gradlew --no-daemon test --tests "$test_class" > "$out/test.log" 2>&1 || true
+if [[ ! -f "$xml" ]]; then
+  cp "$out/test.log" "$out/compile.log"
   # Some historical trees carry their own test files that never compiled on their
   # own. Keep only test support code and the overlay, and try once more.
   echo "Old tree's tests did not compile; retrying with only test support + overlay" | tee -a "$out/compile.log"
   find src/test/kotlin -name '*.kt' \
     ! -path 'src/test/kotlin/support/*' ! -path 'src/test/kotlin/replay/*' \
     ! -path 'src/test/kotlin/zoo/ZooSupport.kt' ! -path "$test_file" -delete
-  if ! ./gradlew --no-daemon -q compileTestKotlin >> "$out/compile.log" 2>&1; then
+  ./gradlew --no-daemon test --tests "$test_class" > "$out/test.log" 2>&1 || true
+  if [[ ! -f "$xml" ]]; then
     # Older still: the build had no JUnit on the test classpath at all.
     echo "Still no compile; retrying with JUnit added by an init script" | tee -a "$out/compile.log"
     gradle_args+=(--init-script "$repo/tools/bug-zoo/test-deps.init.gradle")
+    ./gradlew --no-daemon "${gradle_args[@]}" test --tests "$test_class" > "$out/test.log" 2>&1 || true
   fi
-  if ! ./gradlew --no-daemon -q ${gradle_args[@]+"${gradle_args[@]}"} compileTestKotlin >> "$out/compile.log" 2>&1; then
+  if [[ ! -f "$xml" ]]; then
+    cat "$out/test.log" >> "$out/compile.log"
     echo broken > "$out/status"
     echo "overlay did not compile at $commit" > "$out/reason"
     tail -40 "$out/compile.log"
     exit 0
   fi
-fi
-# bash 3.2 (macOS /bin/bash) treats an empty array as unbound under `set -u`
-./gradlew --no-daemon ${gradle_args[@]+"${gradle_args[@]}"} test --tests "$test_class" > "$out/test.log" 2>&1
-xml="build/test-results/test/TEST-$test_class.xml"
-if [[ ! -f "$xml" ]]; then
-  echo broken > "$out/status"
-  tail -40 "$out/test.log"
-  exit 0
 fi
 cp "$xml" "$out/"
 read -r tests failures errors skipped < <(python3 - "$xml" <<'PY'
