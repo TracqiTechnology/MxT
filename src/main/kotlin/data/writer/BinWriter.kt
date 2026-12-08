@@ -4,6 +4,7 @@ import data.parser.xdf.AxisDefinition
 import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
 import data.parser.bin.BinParser
+import data.parser.bin.EquationEvaluator
 import data.preferences.SharedAxisPreferences
 import data.project.draft.Drafts
 import domain.math.map.Map3d
@@ -26,7 +27,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
-import javax.script.*
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -42,7 +42,6 @@ class SharedAxisWriteRefusedException(
 
 object BinWriter {
     private const val INVALID_ADDRESS = 0
-    private val engine: ScriptEngine = ScriptEngineManager().getEngineByName("graal.js")
 
     private val _writeEvents = MutableSharedFlow<TableDefinition>(extraBufferCapacity = 1)
     val writeEvents: SharedFlow<TableDefinition> = _writeEvents.asSharedFlow()
@@ -824,31 +823,22 @@ object BinWriter {
         // decodes back to the requested value (see the snapping rule below).
         val rawValues = DoubleArray(values.size)
         val nearestDecodesToValue = BooleanArray(values.size)
-        synchronized(engine) {
-            val compiled = (engine as Compilable).compile(
-                "function func(X) { return $inverseEquation }\n" +
-                    "function fwd(X) { return $forwardEquation }"
-            )
-            compiled.eval(compiled.engine.getBindings(ScriptContext.ENGINE_SCOPE))
-            val inv = compiled.engine as Invocable
-            val step = if (axis.isFloat) 0.0 else abs(
-                (inv.invokeFunction("fwd", 1.0) as Number).toDouble() -
-                    (inv.invokeFunction("fwd", 0.0) as Number).toDouble()
-            )
-            for (index in values.indices) {
-                val value = values[index]
-                require(value.isFinite()) {
-                    "Cannot encode non-finite value $value for '${axis.id}'"
-                }
-                val raw = (inv.invokeFunction("func", value) as Number).toDouble()
-                require(raw.isFinite()) {
-                    "Inverse equation produced non-finite value for '${axis.id}'"
-                }
-                rawValues[index] = raw
-                if (!axis.isFloat && step > 0.0 && step.isFinite()) {
-                    val decoded = (inv.invokeFunction("fwd", Math.rint(raw)) as Number).toDouble()
-                    nearestDecodesToValue[index] = abs(decoded - value) <= step * 1e-6
-                }
+        val invFn = EquationEvaluator.compile(inverseEquation, "X")
+        val fwdFn = EquationEvaluator.compile(forwardEquation, "X")
+        val step = if (axis.isFloat) 0.0 else abs(fwdFn(1.0) - fwdFn(0.0))
+        for (index in values.indices) {
+            val value = values[index]
+            require(value.isFinite()) {
+                "Cannot encode non-finite value $value for '${axis.id}'"
+            }
+            val raw = invFn(value)
+            require(raw.isFinite()) {
+                "Inverse equation produced non-finite value for '${axis.id}'"
+            }
+            rawValues[index] = raw
+            if (!axis.isFloat && step > 0.0 && step.isFinite()) {
+                val decoded = fwdFn(Math.rint(raw))
+                nearestDecodesToValue[index] = abs(decoded - value) <= step * 1e-6
             }
         }
         val bb = ByteBuffer.allocate(values.size * stride).order(byteOrder)
@@ -999,16 +989,8 @@ object BinWriter {
             .replace(Regex("""\+\s*\+\s*"""), "+ ")
 
     private fun evaluateForwardEquation(equation: String, raw: Double): Double =
-        synchronized(engine) {
-            val compiled = (engine as Compilable).compile(
-                "function forward(X) { return $equation }"
-            )
-            compiled.eval(compiled.engine.getBindings(ScriptContext.ENGINE_SCOPE))
-            val value = (compiled.engine as Invocable).invokeFunction("forward", raw) as? Number
-                ?: throw IllegalArgumentException("Equation did not return a number: $equation")
-            value.toDouble().also {
-                require(it.isFinite()) { "Equation produced a non-finite value: $equation" }
-            }
+        EquationEvaluator.evaluate(raw, equation, "X").also {
+            require(it.isFinite()) { "Equation produced a non-finite value: $equation" }
         }
 
     private fun quantizationTolerance(axis: AxisDefinition, expected: Double): Double {

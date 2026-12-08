@@ -19,13 +19,14 @@ object SignatureScanner {
     fun scan(targetBin: ByteArray, database: SignatureDatabase): List<SniffResult> {
         val platform = database.platform
         val results = mutableListOf<SniffResult>()
+        val patternIndex = BinaryPatternIndex(targetBin)
 
         for ((varName, signatures) in database.signatures) {
             val candidateVotes = mutableMapOf<Long, Int>()
             var totalMatches = 0
 
             for (signature in signatures) {
-                val matches = findPatternMatches(targetBin, signature)
+                val matches = patternIndex.findMatches(signature)
                 for (matchOffset in matches) {
                     val addressBytes = extractAddressBytes(targetBin, matchOffset, signature)
                     val address = SignatureBuilder.decodeAddress(addressBytes, platform)
@@ -57,27 +58,6 @@ object SignatureScanner {
         }
 
         return results.sortedByDescending { it.confidence }
-    }
-
-    /**
-     * Find all positions where the signature pattern matches in the target binary.
-     * Returns the offset of the start of the pattern (not the address bytes).
-     */
-    private fun findPatternMatches(bin: ByteArray, pattern: SignaturePattern): List<Int> {
-        val results = mutableListOf<Int>()
-        val patLen = pattern.bytes.size
-        val limit = bin.size - patLen
-        if (limit < 0) return results
-
-        outer@ for (i in 0..limit) {
-            for (j in 0 until patLen) {
-                if (pattern.mask[j] != 0.toByte() && bin[i + j] != pattern.bytes[j]) {
-                    continue@outer
-                }
-            }
-            results.add(i)
-        }
-        return results
     }
 
     /**

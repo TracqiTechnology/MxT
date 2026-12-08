@@ -297,6 +297,23 @@ class ReplaySession internal constructor(
         awaitShownMatchesDisk(writes.map { it.first })
     }
 
+    /**
+     * Writes every table in [writes] back to back, collecting per-table failures
+     * without aborting the batch, then waits once for the background re-parse to
+     * reflect every table that succeeded.
+     */
+    fun writeAllCollectingFailures(writes: List<Pair<TableDefinition, Map3d>>): List<String> {
+        val failures = mutableListOf<String>()
+        val succeeded = mutableListOf<TableDefinition>()
+        for ((def, map) in writes) {
+            runCatching { withParseLock { BinWriter.write(binFile, def, map) } }
+                .onSuccess { succeeded += def }
+                .onFailure { failures += "'${def.tableName}': ${it.message}" }
+        }
+        if (succeeded.isNotEmpty()) awaitShownMatchesDisk(succeeded)
+        return failures
+    }
+
     private fun <T> withParseLock(block: () -> T): T {
         val mutex = ReplayHarness.parseMutex() ?: return block()
         return runBlocking { mutex.withLock { block() } }
