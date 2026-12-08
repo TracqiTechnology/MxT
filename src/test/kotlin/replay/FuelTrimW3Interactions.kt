@@ -251,8 +251,23 @@ fun ComposeUiTest.selectGridCell(row: Int, col: Int) {
         onNodeWithTag("fuel-trim-page").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, dy) }
         waitForIdle()
     }
+    // One click, no retry: the inspector's title must then name the cell that was clicked. A click that lands on
+    // another cell (the grid moved under it) or is wiped (a log read clears the selection) fails here, with both cells.
+    val clickedRpm = textOfTag("fuel-trim-grid-rpm-$row")
+    val clickedLoad = textOfTag("fuel-trim-grid-load-$col")
     cell.performClick()
     waitForIdle()
+    val title = textOfTag("fuel-trim-inspector-title")
+    val named = Regex("^([\\d,.]+) rpm · ([\\d,.]+) % load$").matchEntire(title.orEmpty())?.groupValues
+    fun near(header: String?, inspector: String?): Boolean {
+        val a = header?.replace(",", "")?.toDoubleOrNull() ?: return false
+        val b = inspector?.replace(",", "")?.toDoubleOrNull() ?: return false
+        return kotlin.math.abs(a - b) <= 0.06
+    }
+    kotlin.test.assertTrue(
+        named != null && near(clickedRpm, named[1]) && near(clickedLoad, named[2]),
+        "clicked grid cell ($row,$col) = $clickedRpm rpm · $clickedLoad % load, but the inspector names: ${title ?: "no cell (selection empty)"}"
+    )
 }
 
 /** The text of the grid cell ([row], [col]) in the view that is showing. */

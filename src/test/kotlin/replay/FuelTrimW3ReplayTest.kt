@@ -94,10 +94,11 @@ class FuelTrimW3ReplayTest {
                 setContent {
                     key(generation.value) { FuelTrimScreen() }
                 }
-                assertInputShows(stockRaws())
-                // The three logs are R0's: the screen reads them together before one is picked at a time.
+                // The three logs are R0's: the screen reads them together before one is picked at a time. Nothing
+                // is selected before that read is done: it clears the selection and shifts the grid under the click.
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 3 file(s)") || it.startsWith("Error") }
                 assertEquals("3 logs from R0", with(RevisionLogsInteractions) { toolLogsLabel() }, "R0's logs")
+                assertInputShows(stockRaws())
 
                 // ── 1. Load logs; the shown corrections against the hand oracle ──
                 loadLog(FuelTrimW3.file(FuelTrimW3.COLD_LOG))
