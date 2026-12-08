@@ -136,9 +136,12 @@ object Drafts {
         } catch (e: Exception) {
             return DraftState.Unreadable("Draft R${parsed.number} can't be read: bad createdAt '${parsed.createdAt}'")
         }
-        val revisions = projects.value.revisions(car.id)
         val bin = File(File(car.dir, DRAFT_DIR), "R${parsed.number}.bin")
-        if (!bin.isFile) {
+        val binThere = bin.isFile
+        // After the BIN check: Finish registers the revision before it deletes anything, so a list read now
+        // always holds the revision that explains a BIN Finish removed.
+        val revisions = projects.value.revisions(car.id)
+        if (!binThere) {
             // Finish registered the revision and is removing draft/ (draft.json goes first, so a reader that
             // saw it may find the BIN already gone): a leftover, not a lost draft.
             if (isFinishedLeftover(revisions, parsed)) return DraftState.None
@@ -184,8 +187,9 @@ object Drafts {
         if (!jsonFile.isFile) return
         val parsed = runCatching { json.decodeFromString<DraftJson>(readText(jsonFile)) }.getOrNull() ?: return
         val bin = File(dir, "R${parsed.number}.bin")
+        val binThere = bin.isFile
         val revisions = projects.value.revisions(car.id)
-        val finished = if (bin.isFile) isRegisteredCopy(revisions, parsed.parent, bin)
+        val finished = if (binThere) isRegisteredCopy(revisions, parsed.parent, bin)
         else isFinishedLeftover(revisions, parsed)
         if (finished) {
             removeDraftDir(dir)
