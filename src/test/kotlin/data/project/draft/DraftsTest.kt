@@ -6,6 +6,7 @@ import support.GlobalTestStateSnapshot
 import java.io.File
 import java.nio.file.Files
 import java.time.LocalDate
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import kotlin.test.AfterTest
@@ -400,5 +401,53 @@ class DraftsTest {
         assertEquals(registered.binFile, projects.workingBin(car.id))
         assertEquals(registered.binFile, BinFilePreferences.file.value)
         assertFalse(draftDir().exists())
+    }
+
+    /**
+     * A store whose next `revisions` call on the thread that armed it runs a whole Finish of the open draft
+     * (it registers the revision, then removes `draft/`) and returns the list as it was before. That is a
+     * Finish landing between the two reads of `stateOf`. Other threads (Drafts' own state flows compute on
+     * Dispatchers.Default) never take the armed call.
+     */
+    private class FinishDuringRevisions(
+        private val inner: FakeDraftProjects,
+        private val finish: () -> Unit,
+    ) : DraftProjects by inner {
+        private val armed = AtomicBoolean(false)
+        @Volatile private var armedOn: Thread? = null
+        @Volatile var fired = false
+            private set
+
+        fun arm() {
+            armedOn = Thread.currentThread()
+            armed.set(true)
+        }
+
+        override fun revisions(carId: String): List<DraftRevision> {
+            if (Thread.currentThread() === armedOn && armed.compareAndSet(true, false)) {
+                val snapshot = inner.revisions(carId)
+                fired = true
+                finish()
+                return snapshot
+            }
+            return inner.revisions(carId)
+        }
+    }
+
+    @Test
+    fun `stateOf while a finish removes the draft is never unreadable`() {
+        Drafts.create(car)
+        val opened = assertNotNull(Drafts.open(car))
+        val racing = FinishDuringRevisions(projects) { Drafts.finish(car, "First") }
+        Drafts.bind(racing)
+        racing.arm()
+        val seen = Drafts.stateOf(car)
+        assertTrue(racing.fired, "the finish never ran inside stateOf, so this proves nothing")
+        assertTrue(
+            seen == DraftState.None || seen == DraftState.Open(opened),
+            "a finish during stateOf must read as no draft or as the draft it was, not: $seen",
+        )
+        assertEquals(DraftState.None, Drafts.stateOf(car))
+        assertEquals(2, Drafts.create(car).number)
     }
 }
