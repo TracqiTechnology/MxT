@@ -316,7 +316,7 @@ class DraftsTest {
         val draft = Drafts.create(car)
         Drafts.open(car)
         draft.binFile.writeBytes(ByteArray(256) { 1 })
-        val reader = Files.newInputStream(draft.binFile.toPath())
+        val reader = java.io.FileInputStream(draft.binFile) // like File.readBytes: no FILE_SHARE_DELETE, so the delete fails while it is open
         val closer = closeAfter(200, reader)
         try {
             Drafts.finish(car, "First")
