@@ -474,7 +474,13 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             click("cl-mlhfm-write")
             mainClock.autoAdvance = false
             onNodeWithTag("cl-write-confirm-yes").performClick()
-            mainClock.advanceTimeByFrame()
+            // Fast re-parse can briefly drop correction to null while rememberFuelingCalculation
+            // recomputes on Dispatchers.Default; step frames until the tab settles back with status.
+            val deadline = System.currentTimeMillis() + WAIT_MS
+            while (!hasTextOnScreen("Written successfully") && System.currentTimeMillis() < deadline) {
+                mainClock.advanceTimeByFrame()
+                Thread.sleep(10)
+            }
             assertTrue(hasTextOnScreen("Written successfully"), "(a) the status text after the write")
             mainClock.autoAdvance = true
             waitForIdle()

@@ -73,10 +73,13 @@ dependencies {
 
 tasks.withType<Test> {
     useJUnitPlatform()
-    // The app uses process-wide singleton state and java.util.prefs. Keep tests
-    // deterministic and prevent them from reading or modifying the developer's
-    // real desktop preferences.
-    maxParallelForks = 1
+    // Each Gradle test fork is a separate OS JVM with its own singletons,
+    // InMemoryPreferencesFactory, and worker-scoped mxt.appDataDir (ProjectStore).
+    maxParallelForks = providers.gradleProperty("testForks")
+        .map { it.toInt().coerceAtLeast(1) }
+        .orElse((Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4))
+        .get()
+    maxHeapSize = "1536m"
     systemProperty("java.util.prefs.PreferencesFactory", "support.InMemoryPreferencesFactory")
     // Same reason for the project store (customers, cars, revisions): keep tests off the
     // developer's real MxT app data.
@@ -108,8 +111,9 @@ tasks.register<Test>("replayTest") {
     // here, shard 2 excludes the same list, so a new class always lands in shard 2.
     providers.gradleProperty("replayShard").orNull?.let { shard ->
         val slow = listOf(
-            "replay/ConfigurationW6ReplayTest", "replay/RamSnifferReplayTest",
-            "replay/ReplayInvariantsTest", "zoo/Bug02BulkTrimWritesIntoAxesTest",
+            "replay/ConfigurationW6ReplayTest", "replay/ClosedOpenLoopW8ReplayTest",
+            "replay/TunerSession404eTest", "replay/InjectionW7ReplayTest",
+            "replay/Me7SessionW5ReplayTest", "replay/LdrpidW4ReplayTest",
         ).flatMap { listOf("$it.class", "$it\$*.class") }
         when (shard) {
             "1" -> include(slow)
@@ -171,10 +175,24 @@ val installPrivateTestData = tasks.register("installPrivateTestData") {
     val required = requirePrivateTestData
     val manifestFile = layout.projectDirectory.file("tools/private-test-data/med17-test-data-v1.json").asFile
     val projectRoot = layout.projectDirectory.asFile
+    val stampFile = layout.buildDirectory.file("private-test-data-verified.stamp")
     inputs.file(manifestFile)
     inputs.property("root", rootPath)
     inputs.property("required", required)
-    outputs.upToDateWhen { false }
+    outputs.file(stampFile)
+    @Suppress("UNCHECKED_CAST")
+    val configuredManifest = if (manifestFile.isFile) {
+        groovy.json.JsonSlurper().parse(manifestFile) as Map<String, Any>
+    } else null
+    val configuredSource = configuredManifest?.let { File(rootPath.get(), it["source"] as String) }
+    if (configuredSource != null && configuredSource.isDirectory) {
+        @Suppress("UNCHECKED_CAST")
+        val configuredFiles = configuredManifest["files"] as List<Map<String, Any>>
+        inputs.files(configuredFiles.map { File(configuredSource, it["path"] as String) })
+        outputs.files(configuredFiles.map { File(projectRoot, it["path"] as String) })
+    } else {
+        outputs.upToDateWhen { false }
+    }
     doLast {
         fun sha256(f: File): String {
             val digest = MessageDigest.getInstance("SHA-256")
@@ -222,6 +240,10 @@ val installPrivateTestData = tasks.register("installPrivateTestData") {
                 from.copyTo(to, overwrite = true)
                 copied++
             }
+        }
+        stampFile.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText("${files.size}\n")
         }
         logger.lifecycle("Private MED17 test data: ${files.size} files verified, $copied copied into the checkout.")
     }

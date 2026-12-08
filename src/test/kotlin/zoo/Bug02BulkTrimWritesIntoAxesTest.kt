@@ -7,7 +7,10 @@ import replay.ReplayFixtures
 import replay.ReplayHarness
 import replay.ReplayOracles
 import kotlin.math.abs
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.TestInstance
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -19,7 +22,15 @@ import kotlin.test.assertTrue
  * flat +10 % trim to all of them, write.
  */
 @Tag("replay")
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class Bug02BulkTrimWritesIntoAxesTest {
+
+    private lateinit var session: replay.ReplaySession
+    private lateinit var all: List<TableDefinition>
+    private lateinit var before: List<Map3d>
+    private lateinit var after: List<Map3d>
+    private lateinit var writes: List<Pair<TableDefinition, Map3d>>
+    private lateinit var failures: List<String>
 
     private fun bulkApply(shown: List<Pair<TableDefinition, Map3d>>): List<Pair<TableDefinition, Map3d>> {
         val tables = FuelTrimBulkApply.enumerateRkwTables(shown)
@@ -31,33 +42,35 @@ class Bug02BulkTrimWritesIntoAxesTest {
         }
     }
 
+    @BeforeAll
+    fun runBulkApplySession() {
+        session = ReplayHarness.open(ReplayFixtures.MED17_404E_XDF, ReplayFixtures.MED17_404E_BIN)
+        all = session.shown.map { it.first }
+        before = session.decodeFromDisk(all)
+        writes = bulkApply(session.shown)
+        failures = session.writeAllCollectingFailures(writes)
+        after = session.decodeFromDisk(all)
+    }
+
+    @AfterAll
+    fun closeSession() {
+        if (::session.isInitialized) session.close()
+    }
+
     @Test
     fun `bulk fuel trim never moves any map's axes`() {
-        ReplayHarness.open(ReplayFixtures.MED17_404E_XDF, ReplayFixtures.MED17_404E_BIN).use { s ->
-            val all = s.shown.map { it.first }
-            val before = s.decodeFromDisk(all)
-            val failures = mutableListOf<String>()
-            val writes = bulkApply(s.shown)
-            for (w in writes) runCatching { s.write(w.first, w.second) }
-                .onFailure { failures += "'${w.first.tableName}': ${it.message}" }
-            val after = s.decodeFromDisk(all)
-            val moved = all.indices.filter {
-                !before[it].xAxis.contentEquals(after[it].xAxis) || !before[it].yAxis.contentEquals(after[it].yAxis)
-            }.map { all[it].tableName }
-            assertTrue(failures.isEmpty(), "Bulk apply write failures: ${failures.take(5)}")
-            assertTrue(moved.isEmpty(), "A fuel trim moved the axes of ${moved.size} map(s): ${moved.take(8)}")
-        }
+        val moved = all.indices.filter {
+            !before[it].xAxis.contentEquals(after[it].xAxis) || !before[it].yAxis.contentEquals(after[it].yAxis)
+        }.map { all[it].tableName }
+        assertTrue(failures.isEmpty(), "Bulk apply write failures: ${failures.take(5)}")
+        assertTrue(moved.isEmpty(), "A fuel trim moved the axes of ${moved.size} map(s): ${moved.take(8)}")
     }
 
     @Test
     fun `bulk fuel trim lands in every selected rk_w table`() {
-        ReplayHarness.open(ReplayFixtures.MED17_404E_XDF, ReplayFixtures.MED17_404E_BIN).use { s ->
-            val writes = bulkApply(s.shown)
-            for (w in writes) runCatching { s.write(w.first, w.second) }
-            val untouched = writes.filter { (def, typed) ->
-                ReplayOracles.typedEqualsShown(def.tableName, typed, s.shown(def)) { abs(it) * 0.005 + 1e-6 }.isNotEmpty()
-            }.map { it.first.tableName }
-            assertTrue(untouched.isEmpty(), "${untouched.size} of ${writes.size} rk_w tables do not show the applied trim: ${untouched.take(8)}")
-        }
+        val untouched = writes.filter { (def, typed) ->
+            ReplayOracles.typedEqualsShown(def.tableName, typed, session.shown(def)) { abs(it) * 0.005 + 1e-6 }.isNotEmpty()
+        }.map { it.first.tableName }
+        assertTrue(untouched.isEmpty(), "${untouched.size} of ${writes.size} rk_w tables do not show the applied trim: ${untouched.take(8)}")
     }
 }

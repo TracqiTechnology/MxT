@@ -126,8 +126,10 @@ fun ChooseCustomerScreen(navState: NavigationState) {
     if (adding) AddCustomerDialog(onDismiss = { adding = false }) { name, email ->
         val customer = store.addCustomer(name, email)
         adding = false
-        CurrentProject.openCustomer(customer.id)
-        navState.navigateToCustomerHome()
+        ui.screens.logger.RecordingGuard.request(ui.screens.logger.RecordingGuard.Reason.SWITCH) {
+            CurrentProject.openCustomer(customer.id)
+            navState.navigateToCustomerHome()
+        }
     }
 }
 
