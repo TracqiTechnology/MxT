@@ -343,4 +343,62 @@ class DraftsTest {
         assertFalse(draftDir().exists())
         assertEquals(2, Drafts.create(car).number)
     }
+
+    @Test
+    fun `recover and continue remove a leftover draft json whose BIN is gone and whose revision is registered`() {
+        registeredButBinGone()
+        Drafts.recover(car)
+        assertFalse(draftDir().exists(), "recover removes the finished leftover")
+        registeredButBinGoneAgain()
+        assertNull(Drafts.open(car), "a finished leftover is no draft to continue")
+        assertFalse(draftDir().exists(), "continue removes the finished leftover")
+    }
+
+    /** A second half-deleted leftover: the next draft is registered, its BIN removed, draft.json kept. */
+    private fun registeredButBinGoneAgain() {
+        val draft = Drafts.create(car)
+        projects.addRevision(car.id, "Next", draft.parent, draft.binFile)
+        assertTrue(draft.binFile.delete())
+        assertTrue(File(draftDir(), "draft.json").isFile)
+    }
+
+    @Test
+    fun `a BIN-less draft json is not explained by a later revision that has another parent`() {
+        Drafts.create(car)
+        assertEquals(1, Drafts.finish(car, "First").number)
+        val draft = Drafts.create(car)
+        assertEquals(1, draft.parent)
+        // An import numbered at the draft's number, but started from R0: not what this draft became.
+        val imported = projects.addRevision(car.id, "Imported", 0, File(root, "imported.bin").also { it.writeBytes(ByteArray(256) { 4 }) })
+        assertEquals(draft.number, imported.number)
+        val json = File(draftDir(), "draft.json")
+        val before = json.readText()
+        assertTrue(draft.binFile.delete())
+        val state = assertIs<DraftState.Unreadable>(Drafts.stateOf(car))
+        assertContains(state.reason, "its BIN is missing")
+        assertFailsWith<DraftRefused> { Drafts.create(car) }
+        Drafts.recover(car)
+        assertEquals(before, json.readText(), "draft.json is untouched")
+    }
+
+    @Test
+    fun `finish moves the working BIN and the open BIN to the revision while the draft folder is still whole`() {
+        val draft = Drafts.create(car)
+        Drafts.open(car)
+        var draftWholeAtRepoint: Boolean? = null
+        val recording = object : DraftProjects by projects {
+            override fun setWorkingBin(carId: String, bin: File) {
+                if (bin != draft.binFile) {
+                    draftWholeAtRepoint = File(draftDir(), "draft.json").isFile && draft.binFile.isFile
+                }
+                projects.setWorkingBin(carId, bin)
+            }
+        }
+        Drafts.bind(recording)
+        val registered = Drafts.finish(car, "First")
+        assertEquals(true, draftWholeAtRepoint, "the working BIN left the draft before draft/ was removed")
+        assertEquals(registered.binFile, projects.workingBin(car.id))
+        assertEquals(registered.binFile, BinFilePreferences.file.value)
+        assertFalse(draftDir().exists())
+    }
 }
