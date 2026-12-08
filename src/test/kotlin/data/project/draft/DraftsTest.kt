@@ -6,6 +6,8 @@ import support.GlobalTestStateSnapshot
 import java.io.File
 import java.nio.file.Files
 import java.time.LocalDate
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -247,5 +249,98 @@ class DraftsTest {
         projects.open("car-b")
         Drafts.open(other)
         assertEquals(draftB.binFile, BinFilePreferences.file.value)
+    }
+
+    private fun draftDir() = File(car.dir, "draft")
+
+    /** The disk state a Finish leaves when its delete of draft/ half-fails: revision registered, BIN gone, draft.json kept. */
+    private fun registeredButBinGone(bytes: Byte = 5): Draft {
+        val draft = Drafts.create(car)
+        draft.binFile.writeBytes(ByteArray(256) { bytes })
+        projects.addRevision(car.id, "First", draft.parent, draft.binFile)
+        assertTrue(draft.binFile.delete())
+        assertTrue(File(draftDir(), "draft.json").isFile)
+        return draft
+    }
+
+    @Test
+    fun `a leftover draft json whose BIN is gone and whose revision is registered is no draft and the next create succeeds`() {
+        val draft = registeredButBinGone()
+        assertEquals(DraftState.None, Drafts.stateOf(car))
+        assertEquals(WriteTarget.Refused("Create a draft from R1 to write"), Drafts.resolveWriteTarget())
+        val next = Drafts.create(car)
+        assertEquals(2, next.number)
+        assertEquals(1, next.parent)
+        assertContentEquals(ByteArray(256) { 5 }, next.binFile.readBytes())
+        assertTrue(draft.binFile != next.binFile)
+        assertTrue(File(draftDir(), "draft.json").readText().contains("\"number\": 2"), "the leftover is gone, the new draft took its place")
+    }
+
+    @Test
+    fun `a leftover whose draft number was passed by an import before finish is still recognised`() {
+        val draft = Drafts.create(car)
+        projects.addRevision(car.id, "Imported", 0, File(root, "imported.bin").also { it.writeBytes(ByteArray(256) { 4 }) })
+        assertEquals(2, Drafts.finish(car, "After import").number, "finish registers R2 although draft.json says 1")
+        // Rebuild the half-deleted state: draft.json (number 1) without any BIN.
+        draftDir().mkdirs()
+        File(draftDir(), "draft.json").writeText(
+            """{"number": ${draft.number}, "parent": 0, "createdAt": "${draft.createdAt}"}"""
+        )
+        assertEquals(DraftState.None, Drafts.stateOf(car))
+        val next = Drafts.create(car)
+        assertEquals(3, next.number)
+        assertEquals(2, next.parent)
+    }
+
+    @Test
+    fun `a draft json whose BIN is gone and that no revision explains stays unreadable and is not deleted`() {
+        val draft = Drafts.create(car)
+        val json = File(draftDir(), "draft.json")
+        val before = json.readText()
+        assertTrue(draft.binFile.delete())
+        val state = assertIs<DraftState.Unreadable>(Drafts.stateOf(car))
+        assertContains(state.reason, "its BIN is missing")
+        assertIs<WriteTarget.Refused>(Drafts.resolveWriteTarget())
+        assertFailsWith<DraftRefused> { Drafts.create(car) }
+        Drafts.recover(car)
+        assertEquals(before, json.readText(), "draft.json is untouched")
+        assertEquals(1, projects.revisions(car.id).size, "no revision was added")
+    }
+
+    private fun closeAfter(delayMs: Long, stream: java.io.Closeable): Thread =
+        Thread { Thread.sleep(delayMs); stream.close() }.also { it.start() }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `finish removes draft while a reader holds the draft BIN`() {
+        val draft = Drafts.create(car)
+        Drafts.open(car)
+        draft.binFile.writeBytes(ByteArray(256) { 1 })
+        val reader = Files.newInputStream(draft.binFile.toPath())
+        val closer = closeAfter(200, reader)
+        try {
+            Drafts.finish(car, "First")
+        } finally {
+            closer.join()
+        }
+        assertFalse(draftDir().exists())
+        assertEquals(2, Drafts.create(car).number)
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `finish removes draft while a reader holds draft json`() {
+        val draft = Drafts.create(car)
+        Drafts.open(car)
+        draft.binFile.writeBytes(ByteArray(256) { 1 })
+        val reader = java.io.FileInputStream(File(draftDir(), "draft.json"))
+        val closer = closeAfter(200, reader)
+        try {
+            Drafts.finish(car, "First")
+        } finally {
+            closer.join()
+        }
+        assertFalse(draftDir().exists())
+        assertEquals(2, Drafts.create(car).number)
     }
 }
