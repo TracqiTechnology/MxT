@@ -329,6 +329,24 @@ class LogDetailReplayTest : ReplayTestBase() {
         }
     }
 
+    @Test
+    fun `an import in the Change logs dialog into a hand pick in a car without a part number on record still ticks the MED9 log, which is not checked`() {
+        withHandPick(null) { car, chooser, _ ->
+            onNodeWithTag("tool-logs-change").performClick()
+            awaitTag("change-logs-import-0")
+            chooser.queueOpenMultiple(listOf(med9Log))
+            onNodeWithTag("change-logs-import-0").performClick()
+            waitForIdle()
+            waitUntil(timeoutMillis = 30_000) { ProjectAccess.logs().count(car.id, 0) == 3 }
+            val med9 = logNamed(car, med9Log)
+            awaitTag("change-logs-row-${med9.id}")
+            onNodeWithTag("change-logs-check-${med9.id}").assertIsOn()
+            assertTrue(!tagExists("change-logs-other-ecu-${med9.id}"), "a log that could not be checked carries no other-ECU reason")
+            onNodeWithTag("change-logs-apply").performClick()
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from R0" }
+        }
+    }
+
     /**
      * DS1 line 1 is `DS1 firmware, VIN, ECU id text, modified flag, Last flash:<path>`; the expected values are read from
      * the raw line here, never written down (private data). Two cars of the same BIN differ only in VIN and revisions.
