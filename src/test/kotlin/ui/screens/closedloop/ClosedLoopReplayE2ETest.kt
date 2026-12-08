@@ -54,9 +54,8 @@ import kotlin.test.fail
  * failing assertion is the displayed MLHFM value; the new filter UI (reports, flag,
  * dialog typed by test tag) is checked after the core checks.
  *
- * The only seam: the screen's Load Logs button opens an AWT FileDialog, which a
- * Compose test cannot drive, so the test calls what that dialog's OK handler calls —
- * ClosedLoopLogParser.loadDirectory(dir) — on a temp dir holding only the chosen log.
+ * The log is the one log of the open car's R0 (copied from a temp dir holding only the
+ * chosen log): the screen reads the car's revision logs with no dialog.
  *
  * Expected constants are hand-derived OFFLINE (Python, committed at
  * src/test/resources/closedloop/derive_closedloop_expected.py), never by running MxT
@@ -232,11 +231,9 @@ class ClosedLoopReplayE2ETest {
         ClosedLoopFuelingLogPreferences.minRpm = 0.0
         ClosedLoopFuelingLogPreferences.maxDerivative = 1000.0
 
+        // The log is the open car's R0 log: the screen reads it with no dialog.
+        replay.CarLogs.open(logDir.listFiles()!!.toList())
         setContent { ClosedLoopScreen() }
-
-        // The screen's only log-load path is an AWT FileDialog; call what its OK
-        // handler calls (the documented seam).
-        ClosedLoopLogParser.loadDirectory(logDir)
 
         // 12 MB log parse + correction run on IO/Default dispatchers; the MLHFM tab
         // enables once the correction lands.

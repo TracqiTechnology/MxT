@@ -88,8 +88,11 @@ fun CustomerHomeScreen(navState: NavigationState) {
                     trailing = { TierChip(family) },
                 )
                 CarGrid(cars.filter { it.family == family }) { car ->
-                    CurrentProject.openCar(car.id)
-                    navState.navigateToCar(CarSection.Revisions)
+                    val open = {
+                        CurrentProject.openCar(car.id)
+                        navState.navigateToCar(CarSection.Revisions)
+                    }
+                    if (CurrentProject.car.value?.id == car.id) open() else ui.screens.logger.RecordingGuard.request(ui.screens.logger.RecordingGuard.Reason.SWITCH, open)
                 }
             }
         }

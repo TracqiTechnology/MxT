@@ -8,6 +8,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import data.preferences.kfldimx.KfldimxPreferences
+import data.preferences.optimizer.OptimizerPreferences
 import org.junit.jupiter.api.Tag
 import replay.OptimizerW9Interactions.applyProfile
 import replay.OptimizerW9Interactions.assertBoostChannel
@@ -21,7 +22,8 @@ import replay.OptimizerW9Interactions.awaitAnalysis
 import replay.OptimizerW9Interactions.calibrationValues
 import replay.OptimizerW9Interactions.exportSelected
 import replay.OptimizerW9Interactions.kfldimxTexts
-import replay.OptimizerW9Interactions.loadLogDirectory
+import replay.OptimizerW9Interactions.assertLogsBar
+import replay.OptimizerW9Interactions.reloadLogs
 import replay.OptimizerW9Interactions.logDirectoryWithoutPvdg1
 import replay.OptimizerW9Interactions.offeredExports
 import replay.OptimizerW9Interactions.openTab
@@ -71,17 +73,17 @@ class OptimizerW9ReplayTest {
         var session: ReplaySession? = null
         try {
             OptimizerW9Interactions.withDefaultParameters {
-                val open = DraftSessions.open(file(pair.xdf), file(pair.bin)).also { session = it }
+                val open = DraftSessions.open(file(pair.xdf), file(pair.bin), family = pair.platform).also { session = it }
                 applyProfile(pair)
                 val log = file(pair.logs.single { it.endsWith(OptimizerW9.PVDG1_LOG) })
                 val directory = logDirectoryWithoutPvdg1(log).also { logs = it }
                 val stock = open.bytes()
-                val chooser = FakeFileChooser()
+                OptimizerW9Interactions.openCarWithLogs(directory)
                 runComposeUiTest(testTimeout = 5.minutes) {
-                    setContent { CompositionLocalProvider(LocalFileChooser provides chooser) { OptimizerScreen() } }
+                    setContent { OptimizerScreen() }
                     waitForIdle()
-                    loadLogDirectory(chooser, directory)
                     awaitAnalysis(OptimizerW9.PVDG1_LOG_WOT_ROWS)
+                    assertLogsBar(1, OptimizerW9.PVDG1_LOG_WOT_ROWS)
                     assertBoostChannel(OptimizerW9.BOOST_FROM_PSRG)
                     openTab("Boost Control")
                     val rowE = pair.copy(cells = pair.cells.filter { it.row == 10 && it.col == 6 })
@@ -122,7 +124,7 @@ class OptimizerW9ReplayTest {
         try {
             OptimizerW9Interactions.withDefaultParameters {
                 val xdf = file(pair.xdf)
-                var open = DraftSessions.open(xdf, file(pair.bin)).also { session = it }
+                var open = DraftSessions.open(xdf, file(pair.bin), family = pair.platform).also { session = it }
                 assertTrue(open.xdfLoaded, "the app must load ${xdf.name}")
                 applyProfile(pair)
                 assertEquals(pair.z, KfldimxPreferences.getSelectedMap()?.first?.zAxis?.address, "the profile's KFLDIMX")
@@ -130,20 +132,20 @@ class OptimizerW9ReplayTest {
                 assertStockWords(pair, stock)
 
                 val directory = OptimizerW9Interactions.logDirectory(pair.logs.map(file)).also { logs = it }
-                val chooser = FakeFileChooser()
+                OptimizerW9Interactions.openCarWithLogs(directory)
                 val generation = mutableStateOf(0)
+                // The screen reads the car's logs as soon as it shows: it starts with the overhead the test types.
+                OptimizerPreferences.kfldimxOverheadPercent = 0.0
                 runComposeUiTest(testTimeout = 10.minutes) {
                     setContent {
-                        CompositionLocalProvider(LocalFileChooser provides chooser) {
-                            key(generation.value) { OptimizerScreen() }
-                        }
+                        key(generation.value) { OptimizerScreen() }
                     }
                     waitForIdle()
 
                     // ── 1. Overhead 0: the suggestion is the logged steady-state duty ──
                     typeInto("KFLDIMX Overhead (%)", "0")
-                    loadLogDirectory(chooser, directory)
                     awaitAnalysis(pair.wotRows)
+                    assertLogsBar(pair.logs.size, pair.wotRows)
                     openTab("Boost Control")
                     assertNoKfldrlSuggestion()
                     assertKfldimxAxes("opt-kfldimx-current", pair)
@@ -168,7 +170,7 @@ class OptimizerW9ReplayTest {
                     // ── 3. Run again on the written BIN, with 8 % overhead ──
                     val before = kfldimxTexts("opt-kfldimx-suggested")
                     typeInto("KFLDIMX Overhead (%)", "8")
-                    loadLogDirectory(chooser, directory)
+                    reloadLogs()
                     waitUntil(timeoutMillis = 180_000) {
                         val now = kfldimxTexts("opt-kfldimx-suggested")
                         now.all { it != null } && now != before
@@ -186,7 +188,7 @@ class OptimizerW9ReplayTest {
                     // ── 4. The suggestion at 0 % again, written from the Export tab ──
                     val at8 = kfldimxTexts("opt-kfldimx-suggested")
                     typeInto("KFLDIMX Overhead (%)", "0")
-                    loadLogDirectory(chooser, directory)
+                    reloadLogs()
                     waitUntil(timeoutMillis = 180_000) {
                         val now = kfldimxTexts("opt-kfldimx-suggested")
                         now.all { it != null } && now != at8
@@ -210,11 +212,13 @@ class OptimizerW9ReplayTest {
                     for ((label, image, raw) in writes) {
                         val copy = File(snapshots, "$label-${File(pair.bin).name}").apply { writeBytes(image) }
                         open.close()
-                        open = DraftSessions.open(xdf, copy).also { session = it }
+                        open = DraftSessions.open(xdf, copy, family = pair.platform).also { session = it }
                         applyProfile(pair)
                         generation.value++
                         waitForIdle()
-                        loadLogDirectory(chooser, directory)
+                        // A fresh session is a new car: its R0 gets the same logs, read again with this BIN
+                        OptimizerW9Interactions.openCarWithLogs(directory)
+                        reloadLogs()
                         awaitAnalysis(pair.wotRows)
                         openTab("Boost Control")
                         assertShownRaws("$label reopened", pair, raw)

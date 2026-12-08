@@ -25,6 +25,9 @@ import ui.components.ChartSeries
 import ui.components.ColumnParameterField
 import ui.components.LineChart
 import ui.components.LocalFileChooser
+import ui.screens.logs.LogTool
+import ui.screens.logs.ToolLogsBar
+import ui.screens.logs.rememberToolLogs
 import ui.theme.ChartGreen
 import ui.theme.ChartRed
 import ui.theme.Primary
@@ -54,7 +57,6 @@ fun PlsolScreen(initialTab: Int = 0) {
     var parseDiagnostics by remember { mutableStateOf<Med17LogParser.ParseDiagnostics?>(null) }
 
     val scope = rememberCoroutineScope()
-    val fileChooser = LocalFileChooser.current
 
     // Calculate all chart data
     val chartData by remember(barometricPressure, intakeAirTemp, kfurl, displacement, maxRpm) {
@@ -86,6 +88,127 @@ fun PlsolScreen(initialTab: Int = 0) {
         }
     }
 
+    // Reads exactly [files] (a directory's logs, or the revision's chosen logs) and overlays their WOT points.
+    fun loadLogFiles(files: List<java.io.File>, label: String) {
+        logDirName = label
+        showProgress = true
+        progressValue = 0
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                val loadValues: List<Double>
+                val pressureValues: List<Double>
+                val baroValues: List<Double>
+                val throttleValues: List<Double>
+                var fupsrlsValues: List<Double> = emptyList()
+                var intakeTempValues: List<Double> = emptyList()
+
+                if (isMed17) {
+                    val parser = Med17LogParser()
+                    val values = parser.parseLogFiles(
+                        Med17LogParser.LogType.PLSOL, files
+                    ) { value, max ->
+                        progressValue = value
+                        progressMax = max
+                        showProgress = value < max - 1
+                    }
+                    parseDiagnostics = parser.lastDiagnostics
+                    loadValues = values[Med17LogFileContract.Header.ENGINE_LOAD_HEADER] ?: emptyList()
+                    pressureValues = values[Med17LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER] ?: emptyList()
+                    baroValues = values[Med17LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER] ?: emptyList()
+                    throttleValues = values[Med17LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER] ?: emptyList()
+                    fupsrlsValues = values[Med17LogFileContract.Header.FUPSRLS_HEADER] ?: emptyList()
+                    intakeTempValues = values[Med17LogFileContract.Header.INTAKE_TEMPERATURE_HEADER] ?: emptyList()
+                } else {
+                    val parser = Me7LogParser()
+                    val values = parser.parseLogFiles(
+                        Me7LogParser.LogType.PLSOL, files
+                    ) { value, max ->
+                        progressValue = value
+                        progressMax = max
+                        showProgress = value < max - 1
+                    }
+                    loadValues = values[Me7LogFileContract.Header.ENGINE_LOAD_HEADER] ?: emptyList()
+                    pressureValues = values[Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER] ?: emptyList()
+                    baroValues = values[Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER] ?: emptyList()
+                    throttleValues = values[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER] ?: emptyList()
+                }
+
+                // WOT filter: keep rows where throttle > 90%
+                val wotPoints = mutableListOf<Pair<Double, Double>>()
+                val wotPointsMbar = mutableListOf<Pair<Double, Double>>()
+                val wotLoads = mutableListOf<Double>()
+                val wotPressures = mutableListOf<Double>()
+                val wotBaros = mutableListOf<Double>()
+                val wotFupsrls = mutableListOf<Double>()
+                val wotIntakeTemps = mutableListOf<Double>()
+                for (i in loadValues.indices) {
+                    if (i < throttleValues.size && throttleValues[i] > 90.0) {
+                        if (i < pressureValues.size) {
+                            val pressurePsi = pressureValues[i] * 0.0145038
+                            wotPoints.add(Pair(loadValues[i], pressurePsi))
+                            wotPointsMbar.add(Pair(loadValues[i], pressureValues[i]))
+                            wotLoads.add(loadValues[i])
+                            wotPressures.add(pressureValues[i])
+                        }
+                        if (i < baroValues.size) {
+                            wotBaros.add(baroValues[i])
+                        }
+                        if (i < fupsrlsValues.size) {
+                            wotFupsrls.add(fupsrlsValues[i])
+                        }
+                        if (i < intakeTempValues.size) {
+                            wotIntakeTemps.add(intakeTempValues[i])
+                        }
+                    }
+                }
+
+                withContext(Dispatchers.Main) {
+                    loggedPoints = wotPoints
+                    loggedPointsMbar = wotPointsMbar
+                    showProgress = false
+
+                    // Auto-fill baro from mean of logged values. Like a typed value, each
+                    // auto-filled one is saved, so it is still there on return. They are
+                    // written with a decimal point, which is what the fields read.
+                    if (wotBaros.isNotEmpty()) {
+                        val meanBaro = wotBaros.average()
+                        barometricPressure = "%.1f".format(Locale.ROOT, meanBaro)
+                        PlsolPreferences.barometricPressure = barometricPressure.toDouble()
+                    }
+
+                    // Auto-fill intake temp from log data
+                    if (wotIntakeTemps.isNotEmpty()) {
+                        val meanTemp = wotIntakeTemps.average()
+                        intakeAirTemp = "%.1f".format(Locale.ROOT, meanTemp)
+                        PlsolPreferences.intakeAirTemperature = intakeAirTemp.toDouble()
+                    }
+
+                    // Auto-fill kfurl from log data
+                    val logKfurl = if (isMed17 && wotFupsrls.isNotEmpty()) {
+                        wotFupsrls.average()
+                    } else if (!isMed17 && wotLoads.isNotEmpty()) {
+                        KfurlSolver.solveFromActuals(wotLoads, wotPressures, wotBaros)
+                    } else {
+                        null
+                    }
+                    if (logKfurl != null) {
+                        kfurl = "%.4f".format(Locale.ROOT, logKfurl)
+                        PlsolPreferences.kfurl = kfurl.toDouble()
+                    }
+                }
+            }
+        }
+    }
+
+    // The open car's logs: its revision's logs are read as soon as the tab opens.
+    val toolLogs = rememberToolLogs(LogTool.PLSOL)
+    val logSignature = toolLogs?.signature
+    LaunchedEffect(logSignature) {
+        val logs = toolLogs ?: return@LaunchedEffect
+        if (logs.logs.isEmpty()) return@LaunchedEffect
+        loadLogFiles(logs.files, logs.label)
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         // Log loading row
         Surface(
@@ -97,136 +220,13 @@ fun PlsolScreen(initialTab: Int = 0) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(modifier = Modifier.testTag("plsol-load-logs"), onClick = {
-                    val selectedDir = fileChooser.openDirectory(
-                        "Select Log Directory",
-                        PlsolPreferences.lastDirectory.takeIf { it.isNotEmpty() }?.let(::File)
-                    )
-                    if (selectedDir != null) {
-                        PlsolPreferences.lastDirectory = selectedDir.parent ?: selectedDir.path
-                        logDirName = selectedDir.path
-                        showProgress = true
-                        progressValue = 0
-                        scope.launch {
-                            withContext(Dispatchers.IO) {
-                                val loadValues: List<Double>
-                                val pressureValues: List<Double>
-                                val baroValues: List<Double>
-                                val throttleValues: List<Double>
-                                var fupsrlsValues: List<Double> = emptyList()
-                                var intakeTempValues: List<Double> = emptyList()
-
-                                if (isMed17) {
-                                    val parser = Med17LogParser()
-                                    val values = parser.parseLogDirectory(
-                                        Med17LogParser.LogType.PLSOL, selectedDir
-                                    ) { value, max ->
-                                        progressValue = value
-                                        progressMax = max
-                                        showProgress = value < max - 1
-                                    }
-                                    parseDiagnostics = parser.lastDiagnostics
-                                    loadValues = values[Med17LogFileContract.Header.ENGINE_LOAD_HEADER] ?: emptyList()
-                                    pressureValues = values[Med17LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER] ?: emptyList()
-                                    baroValues = values[Med17LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER] ?: emptyList()
-                                    throttleValues = values[Med17LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER] ?: emptyList()
-                                    fupsrlsValues = values[Med17LogFileContract.Header.FUPSRLS_HEADER] ?: emptyList()
-                                    intakeTempValues = values[Med17LogFileContract.Header.INTAKE_TEMPERATURE_HEADER] ?: emptyList()
-                                } else {
-                                    val parser = Me7LogParser()
-                                    val values = parser.parseLogDirectory(
-                                        Me7LogParser.LogType.PLSOL, selectedDir
-                                    ) { value, max ->
-                                        progressValue = value
-                                        progressMax = max
-                                        showProgress = value < max - 1
-                                    }
-                                    loadValues = values[Me7LogFileContract.Header.ENGINE_LOAD_HEADER] ?: emptyList()
-                                    pressureValues = values[Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER] ?: emptyList()
-                                    baroValues = values[Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER] ?: emptyList()
-                                    throttleValues = values[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER] ?: emptyList()
-                                }
-
-                                // WOT filter: keep rows where throttle > 90%
-                                val wotPoints = mutableListOf<Pair<Double, Double>>()
-                                val wotPointsMbar = mutableListOf<Pair<Double, Double>>()
-                                val wotLoads = mutableListOf<Double>()
-                                val wotPressures = mutableListOf<Double>()
-                                val wotBaros = mutableListOf<Double>()
-                                val wotFupsrls = mutableListOf<Double>()
-                                val wotIntakeTemps = mutableListOf<Double>()
-                                for (i in loadValues.indices) {
-                                    if (i < throttleValues.size && throttleValues[i] > 90.0) {
-                                        if (i < pressureValues.size) {
-                                            val pressurePsi = pressureValues[i] * 0.0145038
-                                            wotPoints.add(Pair(loadValues[i], pressurePsi))
-                                            wotPointsMbar.add(Pair(loadValues[i], pressureValues[i]))
-                                            wotLoads.add(loadValues[i])
-                                            wotPressures.add(pressureValues[i])
-                                        }
-                                        if (i < baroValues.size) {
-                                            wotBaros.add(baroValues[i])
-                                        }
-                                        if (i < fupsrlsValues.size) {
-                                            wotFupsrls.add(fupsrlsValues[i])
-                                        }
-                                        if (i < intakeTempValues.size) {
-                                            wotIntakeTemps.add(intakeTempValues[i])
-                                        }
-                                    }
-                                }
-
-                                withContext(Dispatchers.Main) {
-                                    loggedPoints = wotPoints
-                                    loggedPointsMbar = wotPointsMbar
-                                    showProgress = false
-
-                                    // Auto-fill baro from mean of logged values. Like a typed value, each
-                                    // auto-filled one is saved, so it is still there on return. They are
-                                    // written with a decimal point, which is what the fields read.
-                                    if (wotBaros.isNotEmpty()) {
-                                        val meanBaro = wotBaros.average()
-                                        barometricPressure = "%.1f".format(Locale.ROOT, meanBaro)
-                                        PlsolPreferences.barometricPressure = barometricPressure.toDouble()
-                                    }
-
-                                    // Auto-fill intake temp from log data
-                                    if (wotIntakeTemps.isNotEmpty()) {
-                                        val meanTemp = wotIntakeTemps.average()
-                                        intakeAirTemp = "%.1f".format(Locale.ROOT, meanTemp)
-                                        PlsolPreferences.intakeAirTemperature = intakeAirTemp.toDouble()
-                                    }
-
-                                    // Auto-fill kfurl from log data
-                                    val logKfurl = if (isMed17 && wotFupsrls.isNotEmpty()) {
-                                        wotFupsrls.average()
-                                    } else if (!isMed17 && wotLoads.isNotEmpty()) {
-                                        KfurlSolver.solveFromActuals(wotLoads, wotPressures, wotBaros)
-                                    } else {
-                                        null
-                                    }
-                                    if (logKfurl != null) {
-                                        kfurl = "%.4f".format(Locale.ROOT, logKfurl)
-                                        PlsolPreferences.kfurl = kfurl.toDouble()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }) {
-                    Text(if (isMed17) "Load DS1 Logs" else "Load ME7 Logs")
-                }
+                toolLogs?.let { ToolLogsBar(it) }
                 if (showProgress) {
                     LinearProgressIndicator(
                         progress = { if (progressMax > 0) progressValue.toFloat() / progressMax.toFloat() else 0f },
                         modifier = Modifier.width(200.dp).height(6.dp)
                     )
                 }
-                Text(
-                    text = logDirName,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
                 parseDiagnostics?.let { diag ->
                     if (diag.missingHeaders.isNotEmpty()) {
                         Spacer(modifier = Modifier.width(12.dp))

@@ -32,6 +32,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ui.components.BinWriteStatus
 import ui.components.LocalFileChooser
+import ui.screens.logs.LogTool
+import ui.screens.logs.ToolLogsBar
+import ui.screens.logs.rememberToolLogs
 import ui.components.MapTable
 import ui.components.WriteStatusLine
 import ui.components.binWriteStatusOf
@@ -75,11 +78,10 @@ private fun findMap(
  * corrections → apply to rk_w → show corrected map (output) → write to BIN.
  */
 @Composable
-fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
+fun FuelTrimScreen() {
     val tq = TqTheme.colors
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
-    val fileChooser = LocalFileChooser.current
 
     // ── Map state ──
     val mapList by BinParser.mapList.collectAsState()
@@ -233,19 +235,22 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
     // ── Per-cell diagnostics state ──
     var selectedDiagCell by remember { mutableStateOf<FuelTrimCellDiagnostic?>(null) }
 
-    // Auto-load log data when preloadedLogFiles is provided (screenshot harness)
-    LaunchedEffect(preloadedLogFiles, inputRkw) {
-        if (preloadedLogFiles != null && preloadedLogFiles.isNotEmpty()) {
-            showProgress = true
-            loadedLogData = null
-            trimResult = null
-            diagnosticResult = null
-            selectedDiagCell = null
+    // Reads exactly [files] (picked in a dialog, or a revision's logs) and analyses them.
+    fun loadFuelTrimFiles(files: List<java.io.File>) {
+        showProgress = true
+        logStatus = "Loading ${files.size} file(s)..."
+        loadedLogData = null
+        trimResult = null
+        diagnosticResult = null
+        selectedDiagCell = null
+        scope.launch {
             withContext(Dispatchers.IO) {
                 try {
                     val parser = Med17LogParser()
-                    val parsedLogs = preloadedLogFiles.map { file ->
-                        parser.parseLogFile(Med17LogParser.LogType.FUEL_TRIM, file)
+                    val parsedLogs = files.map { file ->
+                        parser.parseLogFile(
+                            Med17LogParser.LogType.FUEL_TRIM, file
+                        )
                     }
                     val allLogData = FuelTrimAnalyzer.mergeAlignedLogs(parsedLogs)
                     val diagResult = analyzeLoadedData(allLogData, fuelTrimSettings)
@@ -255,7 +260,7 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                         trimResult = analyzed
                         diagnosticResult = diagResult
                         logStatus = analysisStatus(
-                            "✓ Loaded ${preloadedLogFiles.size} file(s)",
+                            "✓ Loaded ${files.size} file(s)",
                             diagResult,
                             fuelTrimSettings
                         )
@@ -273,6 +278,16 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                 }
             }
         }
+    }
+
+    // The open car's logs: the revision's logs are read as soon as the rk_w map is known.
+    val toolLogs = rememberToolLogs(LogTool.FUEL_TRIM)
+    val logSignature = toolLogs?.signature
+    val rkwKnown = rkwPair != null
+    LaunchedEffect(logSignature, rkwKnown) {
+        val logs = toolLogs ?: return@LaunchedEffect
+        if (logs.logs.isEmpty() || !rkwKnown) return@LaunchedEffect
+        loadFuelTrimFiles(logs.files)
     }
 
     // ── Bulk apply state ──
@@ -557,54 +572,7 @@ fun FuelTrimScreen(preloadedLogFiles: List<java.io.File>? = null) {
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Button(onClick = {
-                        val files = fileChooser.openMultiple("Select MED17 Fuel Trim Log")
-                        if (files.isNotEmpty()) {
-                            showProgress = true
-                            logStatus = "Loading ${files.size} file(s)..."
-                            loadedLogData = null
-                            trimResult = null
-                            diagnosticResult = null
-                            selectedDiagCell = null
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    try {
-                                        val parser = Med17LogParser()
-                                        val parsedLogs = files.map { file ->
-                                            parser.parseLogFile(
-                                                Med17LogParser.LogType.FUEL_TRIM, file
-                                            )
-                                        }
-                                        val allLogData = FuelTrimAnalyzer.mergeAlignedLogs(parsedLogs)
-                                        val diagResult = analyzeLoadedData(allLogData, fuelTrimSettings)
-                                        val analyzed = diagResult.toFuelTrimResult()
-                                        withContext(Dispatchers.Main) {
-                                            loadedLogData = allLogData
-                                            trimResult = analyzed
-                                            diagnosticResult = diagResult
-                                            logStatus = analysisStatus(
-                                                "✓ Loaded ${files.size} file(s)",
-                                                diagResult,
-                                                fuelTrimSettings
-                                            )
-                                            showProgress = false
-                                        }
-                                    } catch (e: Exception) {
-                                        withContext(Dispatchers.Main) {
-                                            loadedLogData = null
-                                            trimResult = null
-                                            diagnosticResult = null
-                                            selectedDiagCell = null
-                                            logStatus = "Error: ${e.message}"
-                                            showProgress = false
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }) {
-                        Text("Load Fuel Trim Logs")
-                    }
+                    toolLogs?.let { ToolLogsBar(it, facts = null, modifier = Modifier.weight(1f)) }
 
                     if (trimResult != null) {
                         OutlinedButton(onClick = {

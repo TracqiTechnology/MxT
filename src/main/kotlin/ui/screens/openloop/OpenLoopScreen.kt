@@ -37,6 +37,9 @@ import ui.screens.fueling.Med9MlhfmUnavailable
 import ui.screens.fueling.rememberMlhfmMap
 import ui.screens.fueling.rememberFuelingCalculation
 import ui.components.*
+import ui.screens.logs.LogTool
+import ui.screens.logs.ToolLogsBar
+import ui.screens.logs.rememberToolLogs
 import ui.theme.TqTheme
 import ui.theme.chartRed
 import ui.theme.chartBlue
@@ -196,7 +199,35 @@ private fun OpenLoopLogsTab(
     var showFilterDialog by remember { mutableStateOf(false) }
     var logSubTab by remember { mutableStateOf(initialLogSubTab) }
     val logSubTabs = listOf("Fueling", "Airflow")
-    val fileChooser = LocalFileChooser.current
+
+    // The open car's logs: the revision's one ME7 log and one Zeitronix log are read when the tab opens.
+    val me7Logs = rememberToolLogs(LogTool.OPEN_LOOP)
+    val afrLogs = rememberToolLogs(LogTool.OPEN_LOOP_AFR)
+    LaunchedEffect(me7Logs?.signature) {
+        val logs = me7Logs ?: return@LaunchedEffect
+        val log = logs.logs.singleOrNull() ?: run {
+            // Nothing (or several to pick from): the log read before is not the chosen one.
+            me7FileName = null
+            logProblem = null
+            OpenLoopLogParser.clear()
+            return@LaunchedEffect
+        }
+        me7FileName = log.name
+        logProblem = null
+        OpenLoopLogParser.loadFile(log.file) { logProblem = it }
+    }
+    LaunchedEffect(afrLogs?.signature) {
+        val logs = afrLogs ?: return@LaunchedEffect
+        val log = logs.logs.singleOrNull() ?: run {
+            afrFileName = null
+            afrProblem = null
+            AfrLogParser.clear()
+            return@LaunchedEffect
+        }
+        afrFileName = log.name
+        afrProblem = null
+        AfrLogParser.load(log.file) { afrProblem = it }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Sub-tab row
@@ -258,6 +289,14 @@ private fun OpenLoopLogsTab(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
+                // A car's logs: one line each for the ME7 log and the Zeitronix log.
+                if (me7Logs != null || afrLogs != null) {
+                    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        me7Logs?.let { ToolLogsBar(it) }
+                        afrLogs?.let { ToolLogsBar(it) }
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
@@ -265,30 +304,6 @@ private fun OpenLoopLogsTab(
                 ) {
                     OutlinedButton(onClick = { showFilterDialog = true }, modifier = Modifier.testTag("ol-configure-filter")) {
                         Text("Configure Filter")
-                    }
-
-                    Spacer(Modifier.width(24.dp))
-
-                    Button(modifier = Modifier.testTag("ol-load-me7-logs"), onClick = {
-                        fileChooser.open("Load ME7 Log", ::isCsv)?.let { selected ->
-                            me7FileName = selected.name
-                            logProblem = null
-                            OpenLoopLogParser.loadFile(selected) { logProblem = it }
-                        }
-                    }) {
-                        Text("Load ME7 Logs")
-                    }
-
-                    Spacer(Modifier.width(24.dp))
-
-                    Button(modifier = Modifier.testTag("ol-load-afr-logs"), onClick = {
-                        fileChooser.open("Load AFR Log", ::isCsv)?.let { selected ->
-                            afrFileName = selected.name
-                            afrProblem = null
-                            AfrLogParser.load(selected) { afrProblem = it }
-                        }
-                    }) {
-                        Text("Load Zeitronix Logs")
                     }
                 }
 

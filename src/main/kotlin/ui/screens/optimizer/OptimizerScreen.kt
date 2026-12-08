@@ -51,6 +51,9 @@ import ui.components.BinWriteStatus
 import ui.components.ChartSeries
 import ui.components.LineChart
 import ui.components.LocalFileChooser
+import ui.screens.logs.LogTool
+import ui.screens.logs.ToolLogsBar
+import ui.screens.logs.rememberToolLogs
 import ui.components.MapTable
 import ui.components.ParameterField
 import ui.components.WriteStatusLine
@@ -215,11 +218,10 @@ private fun TaggedMessageRow(
 }
 
 @Composable
-fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
+fun OptimizerScreen() {
     val mapList by BinParser.mapList.collectAsState()
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
-    val fileChooser = LocalFileChooser.current
 
     // Resolve current maps from preferences
     val kfldrlPair = remember(mapList) { findMap(mapList, KfldrlPreferences) }
@@ -258,35 +260,42 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
     var logFileName by remember { mutableStateOf("No Log Selected") }
     var parseDiagnostics by remember { mutableStateOf<Med17LogParser.ParseDiagnostics?>(null) }
 
-    // Auto-load log data when preloadedLogDir is provided (screenshot harness)
-    LaunchedEffect(preloadedLogDir, kfldrlPair, kfldimxPair, kfmiopPair, kfmirlPair) {
-        if (preloadedLogDir != null && kfldrlPair != null && kfldimxPair != null) {
+    var showProgress by remember { mutableStateOf(false) }
+    var selectedTab by remember { mutableStateOf(0) }
+
+    // Reads exactly [files] (a directory's logs, or the revision's chosen logs) and analyses them.
+    fun loadLogFiles(files: List<File>, label: String) {
+        logFileName = label
+        showProgress = true
+        scope.launch {
             withContext(Dispatchers.IO) {
-                val isMed17 = EcuPlatformPreference.platform == EcuPlatform.MED17
                 val minAngle = minThrottleAngle.toDoubleOrNull() ?: 80.0
+                val isMed17 = EcuPlatformPreference.platform == EcuPlatform.MED17
 
-                val logFiles = preloadedLogDir.listFiles()
-                    ?.filter { it.isFile && it.name.endsWith(".csv", ignoreCase = true) }
-                    ?: emptyList()
-                val summaries = mutableListOf<LogSummary>()
+                // Parse each file individually for per-log summaries
+                val logFiles = files
+                val summaries = mutableListOf<domain.model.optimizer.LogSummary>()
 
+                // Parse merged data for main analysis — platform-aware
                 var rawMed17Values: Map<data.contract.Med17LogFileContract.Header, List<Double>>? = null
                 var boostChannel: String? = null
                 val mergedValues = if (isMed17) {
                     val med17Parser = Med17LogParser()
-                    val med17Values = med17Parser.parseLogDirectory(
-                        Med17LogParser.LogType.OPTIMIZER, preloadedLogDir
+                    val med17Values = med17Parser.parseLogFiles(
+                        Med17LogParser.LogType.OPTIMIZER, files
                     ) { _, _ -> }
+                    parseDiagnostics = med17Parser.lastDiagnostics
                     rawMed17Values = med17Values
                     boostChannel = med17Parser.optimizerBoostChannel
                     Med17LogAdapter.toMe7OptimizerFormat(med17Values)
                 } else {
                     val parser = Me7LogParser()
-                    parser.parseLogDirectory(
-                        Me7LogParser.LogType.OPTIMIZER, preloadedLogDir
+                    parser.parseLogFiles(
+                        Me7LogParser.LogType.OPTIMIZER, files
                     ) { _, _ -> }
                 }
 
+                // Build per-log summaries — platform-aware
                 for (logFile in logFiles) {
                     try {
                         val fileValues = if (isMed17) {
@@ -299,21 +308,23 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                         }
                         val wotEntries = OptimizerCalculator.filterWotEntries(fileValues, minAngle)
                         if (wotEntries.isNotEmpty()) {
-                            summaries.add(LogSummary(
+                            val rpmRange = "${wotEntries.minOf { it.rpm }.toInt()} – ${wotEntries.maxOf { it.rpm }.toInt()}"
+                            val avgPressureError = wotEntries.map { it.requestedMap - it.actualMap }.average()
+                            summaries.add(domain.model.optimizer.LogSummary(
                                 fileName = logFile.name,
                                 wotSampleCount = wotEntries.size,
-                                rpmRange = "${wotEntries.minOf { it.rpm }.toInt()} – ${wotEntries.maxOf { it.rpm }.toInt()}",
-                                avgPressureError = wotEntries.map { it.requestedMap - it.actualMap }.average()
+                                rpmRange = rpmRange,
+                                avgPressureError = avgPressureError
                             ))
                         }
-                    } catch (_: Exception) { }
+                    } catch (_: Exception) { /* skip unparseable files */ }
                 }
 
                 val analysisResult = if (isMed17) {
                     OptimizerCalculator.analyzeMed17(
                         values = mergedValues,
-                        kfldrlMap = kfldrlPair.second,
-                        kfldimxMap = kfldimxPair.second,
+                        kfldrlMap = kfldrlPair?.second,
+                        kfldimxMap = kfldimxPair?.second,
                         kfldimxXUnit = kfldimxPair.xUnit(),
                         kfldrlXUnit = kfldrlPair.xUnit(),
                         kfmiopMap = kfmiopPair?.second,
@@ -331,8 +342,8 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
                 } else {
                     OptimizerCalculator.analyze(
                         values = mergedValues,
-                        kfldrlMap = kfldrlPair.second,
-                        kfldimxMap = kfldimxPair.second,
+                        kfldrlMap = kfldrlPair?.second,
+                        kfldimxMap = kfldimxPair?.second,
                         kfldimxXUnit = kfldimxPair.xUnit(),
                         kfldrlXUnit = kfldrlPair.xUnit(),
                         kfpbrkMap = kfpbrkPair?.second,
@@ -353,13 +364,22 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
 
                 withContext(Dispatchers.Main) {
                     result = analysisResult.copy(boostChannel = boostChannel)
-                    logFileName = preloadedLogDir.name
+                    showProgress = false
                 }
             }
         }
     }
-    var showProgress by remember { mutableStateOf(false) }
-    var selectedTab by remember { mutableStateOf(0) }
+
+    // The open car's logs: the revision's logs are read as soon as the maps they need are known.
+    val toolLogs = rememberToolLogs(LogTool.OPTIMIZER)
+    val logSignature = toolLogs?.signature
+    val mapsKnown = kfldrlPair != null && kfldimxPair != null
+    LaunchedEffect(logSignature, mapsKnown) {
+        val logs = toolLogs ?: return@LaunchedEffect
+        if (logs.logs.isEmpty() || !mapsKnown) return@LaunchedEffect
+        loadLogFiles(logs.files, logs.label)
+    }
+
 
     val isMed17 = EcuPlatformPreference.platform == EcuPlatform.MED17
     val hasKfpbrk = kfpbrkPair != null
@@ -455,167 +475,16 @@ fun OptimizerScreen(preloadedLogDir: java.io.File? = null) {
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
         ) {
-            Button(onClick = {
-                val selectedFile = fileChooser.open("Select ME7 Log File") { it.endsWith(".csv", ignoreCase = true) }
-                if (selectedFile != null) {
-                    OptimizerPreferences.lastDirectory = selectedFile.parent.orEmpty()
-                    logFileName = selectedFile.name
-                    showProgress = true
-
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            val parser = Me7LogParser()
-                            val values = parser.parseLogFile(Me7LogParser.LogType.OPTIMIZER, selectedFile)
-
-                            val analysisResult = OptimizerCalculator.analyze(
-                                values = values,
-                                kfldrlMap = kfldrlPair?.second,
-                                kfldimxMap = kfldimxPair?.second,
-                                kfldimxXUnit = kfldimxPair.xUnit(),
-                                kfldrlXUnit = kfldrlPair.xUnit(),
-                                kfpbrkMap = kfpbrkPair?.second,
-                                kfmiopMap = kfmiopPair?.second,
-                                kfmirlMap = kfmirlPair?.second,
-                                ldrxnTarget = ldrxnTarget.toDoubleOrNull() ?: 191.0,
-                                toleranceMbar = toleranceMbar.toDoubleOrNull() ?: 30.0,
-                                minThrottleAngle = minThrottleAngle.toDoubleOrNull() ?: 80.0,
-                                kfldimxOverheadPercent = kfldimxOverhead.toDoubleOrNull() ?: 8.0,
-                                kfurl = kfurl.toDoubleOrNull() ?: 0.106,
-                                kfurlMap = autoKfurlMap,  // Finding 2: RPM-dependent KFURL
-                                kfldrq0Map = kfldrq0Pair?.second,
-                                kfldrq1Map = kfldrq1Pair?.second,
-                                kfldrq2Map = kfldrq2Pair?.second
-                            )
-
-                            withContext(Dispatchers.Main) {
-                                result = analysisResult
-                                showProgress = false
-                            }
-                        }
-                    }
-                }
-            }) {
-                Text("Load ME7 Log File")
-            }
-
-            Button(modifier = Modifier.testTag("opt-load-dir"), onClick = {
-                val selectedDir = fileChooser.openDirectory(
-                    "Select Log Directory",
-                    initialDirectory = OptimizerPreferences.lastDirectory.takeIf { it.isNotEmpty() }?.let(::File)
+            if (toolLogs != null) {
+                val wot = result?.wotEntries.orEmpty()
+                ToolLogsBar(
+                    toolLogs,
+                    facts = wot.takeIf { it.isNotEmpty() }?.let { w ->
+                        "%,d WOT rows \u00B7 %,d\u2013%,d rpm".format(w.size, w.minOf { it.rpm }.toInt(), w.maxOf { it.rpm }.toInt())
+                    },
+                    modifier = Modifier.weight(1f),
                 )
-                if (selectedDir != null) {
-                    OptimizerPreferences.lastDirectory = selectedDir.parent ?: selectedDir.path
-                    logFileName = selectedDir.path
-                    showProgress = true
-
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            val minAngle = minThrottleAngle.toDoubleOrNull() ?: 80.0
-                            val isMed17 = EcuPlatformPreference.platform == EcuPlatform.MED17
-
-                            // Parse each file individually for per-log summaries
-                            val logFiles = selectedDir.listFiles()?.filter { it.isFile && it.name.endsWith(".csv", ignoreCase = true) } ?: emptyList()
-                            val summaries = mutableListOf<domain.model.optimizer.LogSummary>()
-
-                            // Parse merged data for main analysis — platform-aware
-                            var rawMed17Values: Map<data.contract.Med17LogFileContract.Header, List<Double>>? = null
-                            var boostChannel: String? = null
-                            val mergedValues = if (isMed17) {
-                                val med17Parser = Med17LogParser()
-                                val med17Values = med17Parser.parseLogDirectory(
-                                    Med17LogParser.LogType.OPTIMIZER, selectedDir
-                                ) { _, _ -> }
-                                parseDiagnostics = med17Parser.lastDiagnostics
-                                rawMed17Values = med17Values
-                                boostChannel = med17Parser.optimizerBoostChannel
-                                Med17LogAdapter.toMe7OptimizerFormat(med17Values)
-                            } else {
-                                val parser = Me7LogParser()
-                                parser.parseLogDirectory(
-                                    Me7LogParser.LogType.OPTIMIZER, selectedDir
-                                ) { _, _ -> }
-                            }
-
-                            // Build per-log summaries — platform-aware
-                            for (logFile in logFiles) {
-                                try {
-                                    val fileValues = if (isMed17) {
-                                        val fileParser = Med17LogParser()
-                                        val med17Values = fileParser.parseLogFile(Med17LogParser.LogType.OPTIMIZER, logFile)
-                                        Med17LogAdapter.toMe7OptimizerFormat(med17Values)
-                                    } else {
-                                        val fileParser = Me7LogParser()
-                                        fileParser.parseLogFile(Me7LogParser.LogType.OPTIMIZER, logFile)
-                                    }
-                                    val wotEntries = OptimizerCalculator.filterWotEntries(fileValues, minAngle)
-                                    if (wotEntries.isNotEmpty()) {
-                                        val rpmRange = "${wotEntries.minOf { it.rpm }.toInt()} – ${wotEntries.maxOf { it.rpm }.toInt()}"
-                                        val avgPressureError = wotEntries.map { it.requestedMap - it.actualMap }.average()
-                                        summaries.add(domain.model.optimizer.LogSummary(
-                                            fileName = logFile.name,
-                                            wotSampleCount = wotEntries.size,
-                                            rpmRange = rpmRange,
-                                            avgPressureError = avgPressureError
-                                        ))
-                                    }
-                                } catch (_: Exception) { /* skip unparseable files */ }
-                            }
-
-                            val analysisResult = if (isMed17) {
-                                OptimizerCalculator.analyzeMed17(
-                                    values = mergedValues,
-                                    kfldrlMap = kfldrlPair?.second,
-                                    kfldimxMap = kfldimxPair?.second,
-                                    kfldimxXUnit = kfldimxPair.xUnit(),
-                                    kfldrlXUnit = kfldrlPair.xUnit(),
-                                    kfmiopMap = kfmiopPair?.second,
-                                    kfmirlMap = kfmirlPair?.second,
-                                    ldrxnTarget = ldrxnTarget.toDoubleOrNull() ?: 191.0,
-                                    toleranceMbar = toleranceMbar.toDoubleOrNull() ?: 30.0,
-                                    minThrottleAngle = minAngle,
-                                    kfldimxOverheadPercent = kfldimxOverhead.toDoubleOrNull() ?: 8.0,
-                                    logSummaries = summaries,
-                                    kfldrq0Map = kfldrq0Pair?.second,
-                                    kfldrq1Map = kfldrq1Pair?.second,
-                                    kfldrq2Map = kfldrq2Pair?.second,
-                                    fupsrlsValues = rawMed17Values?.get(data.contract.Med17LogFileContract.Header.FUPSRLS_HEADER)
-                                )
-                            } else {
-                                OptimizerCalculator.analyze(
-                                    values = mergedValues,
-                                    kfldrlMap = kfldrlPair?.second,
-                                    kfldimxMap = kfldimxPair?.second,
-                                    kfldimxXUnit = kfldimxPair.xUnit(),
-                                    kfldrlXUnit = kfldrlPair.xUnit(),
-                                    kfpbrkMap = kfpbrkPair?.second,
-                                    kfmiopMap = kfmiopPair?.second,
-                                    kfmirlMap = kfmirlPair?.second,
-                                    ldrxnTarget = ldrxnTarget.toDoubleOrNull() ?: 191.0,
-                                    toleranceMbar = toleranceMbar.toDoubleOrNull() ?: 30.0,
-                                    minThrottleAngle = minAngle,
-                                    kfldimxOverheadPercent = kfldimxOverhead.toDoubleOrNull() ?: 8.0,
-                                    kfurl = kfurl.toDoubleOrNull() ?: 0.106,
-                                    kfurlMap = autoKfurlMap,
-                                    logSummaries = summaries,
-                                    kfldrq0Map = kfldrq0Pair?.second,
-                                    kfldrq1Map = kfldrq1Pair?.second,
-                                    kfldrq2Map = kfldrq2Pair?.second
-                                )
-                            }
-
-                            withContext(Dispatchers.Main) {
-                                result = analysisResult.copy(boostChannel = boostChannel)
-                                showProgress = false
-                            }
-                        }
-                    }
-                }
-            }) {
-                val buttonLabel = if (EcuPlatformPreference.platform == EcuPlatform.MED17) "Load DS1 Log Directory" else "Load ME7 Log Directory"
-                Text(buttonLabel)
             }
-
-            Text(logFileName, style = MaterialTheme.typography.bodySmall)
 
             parseDiagnostics?.let { diag ->
                 if (diag.missingHeaders.isNotEmpty()) {

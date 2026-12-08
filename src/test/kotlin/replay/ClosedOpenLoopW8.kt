@@ -45,6 +45,9 @@ object ClosedOpenLoopW8 {
 
     /** Both loops read this log: its trims for closed loop, its pulls (with [AFR_LOG]) for open loop. */
     const val ME7_LOG = "example/me7/logs/me7/log_typical_20190105_094614.csv"
+
+    /** A second public ME7Logger log: with [ME7_LOG] in one revision, Open Loop has two ME7 logs to choose from. */
+    const val ME7_LOG_2 = "example/me7/logs/me7/log_typical_20190120_150427.csv"
     const val AFR_LOG = "example/me7/logs/ziet/zeitronix.csv"
 
     /**
@@ -230,6 +233,18 @@ object ClosedOpenLoopW8 {
     }
 
     /** A private copy of [log] in its own directory, as a user's log folder holds it. */
+    /** A copy of the ME7Logger [log] whose names row calls [column] otherwise, so the log no longer carries it. */
+    fun logWithoutColumn(log: String, column: String): File {
+        val copy = logCopy(log)
+        val lines = copy.readLines(Charsets.ISO_8859_1).toMutableList()
+        val header = lines.indexOfFirst { it.startsWith("TimeStamp") }
+        lines[header] = lines[header].split(",").joinToString(",") { if (it.trim() == column) "${column}_x" else it }
+        val renamed = File(copy.parentFile, "no-$column-${copy.name}")
+        renamed.writeText(lines.joinToString("\n"), Charsets.ISO_8859_1)
+        renamed.deleteOnExit()
+        return renamed
+    }
+
     fun logCopy(log: String): File {
         val source = File(log)
         ReplayFixtures.require(source)

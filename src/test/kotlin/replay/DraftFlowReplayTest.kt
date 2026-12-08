@@ -467,8 +467,8 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             val draft = draftBin(store, car.id, 1)
             assertContentEquals(fixtureBytes, draft.readBytes(), "the draft starts as a byte copy of R0")
 
-            chooser.queueOpen(logDir)
-            click("cl-load-logs")
+            // Closed Loop reads its revision's logs: they are imported into R0, the draft's revision
+            with(RevisionLogsInteractions) { provideLogs(chooser, logDir.listFiles()!!.filter { it.isFile }) }
             openMlhfmTab("cl-tab-1")
             waitUntil(timeoutMillis = WAIT_MS) { runCatching { onNodeWithTag("cl-mlhfm-write").assertIsEnabled() }.isSuccess }
             click("cl-mlhfm-write")
@@ -499,10 +499,12 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             waitForIdle()
             openSection("Calibration")
             openTab("Open Loop")
-            chooser.queueOpen(ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG))
-            click("ol-load-me7-logs")
-            chooser.queueOpen(ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.AFR_LOG))
-            click("ol-load-afr-logs")
+            // Open Loop reads R0's ME7 log that Closed Loop imported; the AFR log is imported on its own bar
+            with(RevisionLogsInteractions) {
+                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "1 log from R0" }
+                importOnTool(chooser, listOf(ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.AFR_LOG)), prefix = "tool-logs-afr")
+                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs-afr") == "1 log from R0" }
+            }
             openMlhfmTab("ol-tab-1")
             waitUntil(timeoutMillis = WAIT_MS) { runCatching { onNodeWithTag("ol-mlhfm-write").assertIsEnabled() }.isSuccess }
             onNodeWithTag("ol-mlhfm-write").assertTextEquals("Write MLHFM to R1")

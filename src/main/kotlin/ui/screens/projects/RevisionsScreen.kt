@@ -31,10 +31,12 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import data.logs.ProjectAccess
 import data.project.Car
 import data.project.CurrentProject
 import data.project.Revision
 import ui.components.LocalFileChooser
+import ui.navigation.CarSection
 import ui.navigation.NavigationState
 import java.io.File
 import java.time.LocalDate
@@ -64,6 +66,10 @@ fun RevisionsScreen(navState: NavigationState) {
     val car = openCar ?: return
     var importing by remember { mutableStateOf<File?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    val logStore = ProjectAccess.logs()
+    val logChanges by logStore.changes.collectAsState()
+    val logCounts = remember(car, logChanges) { car.revisions.associate { it.number to logStore.count(car.id, it.number) } }
 
     val definition = (car.definitions.xdf ?: car.definitions.kp ?: car.definitions.a2l)?.let { File(it).name }
 
@@ -109,7 +115,11 @@ fun RevisionsScreen(navState: NavigationState) {
                         }
                         car.revisions.sortedByDescending { it.number }.forEach { revision ->
                             TqTableRowDivider()
-                            RevisionRow(revision) {
+                            RevisionRow(
+                                revision,
+                                logCount = logCounts[revision.number] ?: 0,
+                                onLogs = { navState.openCarSection(CarSection.RevisionLogs(revision.number)) },
+                            ) {
                                 runCatching { store.setOnTheCar(car.id, revision.number) }
                                     .onFailure { error = "Could not mark R${revision.number}: ${it.message}" }
                             }
@@ -135,7 +145,7 @@ fun RevisionsScreen(navState: NavigationState) {
 }
 
 @Composable
-private fun RevisionRow(revision: Revision, onMark: () -> Unit) {
+private fun RevisionRow(revision: Revision, logCount: Int, onLogs: () -> Unit, onMark: () -> Unit) {
     val c = projectColors()
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp).testTag("revision-row-${revision.number}"),
@@ -156,6 +166,10 @@ private fun RevisionRow(revision: Revision, onMark: () -> Unit) {
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("revision-detail-${revision.number}"),
             )
         }
+        LinkText(
+            "$logCount ${if (logCount == 1) "log" else "logs"}", onLogs,
+            Modifier.padding(end = 12.dp).testTag("revision-logs-${revision.number}"),
+        )
         if (revision.onTheCar) {
             Text("On the car", style = ProjectType.small(), color = c.onTheCar, modifier = Modifier.testTag("revision-on-car-${revision.number}"))
         } else {

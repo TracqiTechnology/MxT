@@ -130,7 +130,7 @@ class FuelTrimW3WriteDuringRereadTest {
             // Reopened in a fresh session, the app reads the same words.
             val copy = File.createTempFile("mxt-w3-reread-", ".bin").apply { writeBytes(written) }
             try {
-                DraftSessions.open(file(XDF), copy).use { reopened ->
+                DraftSessions.open(file(XDF), copy, family = EcuPlatform.MED17).use { reopened ->
                     val shown = reopened.shown(input)
                     for (cell in cells) {
                         assertEquals(word(written, cell.offset) * LSB, shown.zAxis[cell.row][cell.col], 1e-9)
@@ -194,7 +194,7 @@ class FuelTrimW3WriteDuringRereadTest {
         var session: ReplaySession? = null
         var reread: HeldReread? = null
         try {
-            val open = DraftSessions.open(file(XDF), file(BIN)).also { session = it }
+            val open = DraftSessions.open(file(XDF), file(BIN), family = EcuPlatform.MED17).also { session = it }
             assertTrue(open.xdfLoaded, "the app must load the 404E XDF")
             applyProfile()
             val tables = FuelTrimBulkApply.enumerateRkwTables(open.shown).map { it.tableDefinition }
@@ -203,9 +203,12 @@ class FuelTrimW3WriteDuringRereadTest {
             for (cell in cells) assertEquals(cell.stock, word(open.bytes(), cell.offset))
             val logs = listOf(file(LOG))
             val held = HeldReread().also { reread = it }
+            CarLogs.open(logs)
             runComposeUiTest(testTimeout = 5.minutes) {
-                setContent { FuelTrimScreen(preloadedLogFiles = logs) }
+                setContent { FuelTrimScreen() }
                 waitUntil(timeoutMillis = 120_000) { textOf("fuel-trim-status")?.startsWith("✓ Loaded") == true }
+                assertEquals("✓ Loaded 1 file(s)", textOf("fuel-trim-status")?.substringBefore(" —"), "the log R0 holds")
+                assertEquals("1 log from R0", with(RevisionLogsInteractions) { toolLogsLabel() }, "the logs the screen reads")
                 steps(open, input, tables, held)
                 // Nothing may be left waiting on the lock when the screen goes away.
                 held.release()

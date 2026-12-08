@@ -35,6 +35,7 @@ import data.model.EcuPlatform
 import data.project.Car
 import data.project.CurrentProject
 import ui.screens.projects.Avatar
+import ui.screens.logger.RecordingGuard
 import ui.screens.projects.ProjectType
 import ui.screens.projects.TierChip
 import ui.screens.projects.projectColors
@@ -98,8 +99,11 @@ fun ProjectRail(
             )
             for (car in cars.filter { it.family == family }) {
                 RailCar(car, open = openCar?.id == car.id) {
-                    CurrentProject.openCar(car.id)
-                    navState.navigateToCar(CarSection.Revisions)
+                    val open = {
+                        CurrentProject.openCar(car.id)
+                        navState.navigateToCar(CarSection.Revisions)
+                    }
+                    if (openCar?.id == car.id) open() else RecordingGuard.request(RecordingGuard.Reason.SWITCH, open)
                 }
                 if (openCar?.id == car.id) {
                     for (item in CarRailItem.entries) {

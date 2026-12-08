@@ -35,6 +35,9 @@ import kotlinx.coroutines.withContext
 import ui.components.BinWriteStatus
 import ui.components.BoundedWriteStatusLine
 import ui.components.LocalFileChooser
+import ui.screens.logs.LogTool
+import ui.screens.logs.ToolLogsBar
+import ui.screens.logs.rememberToolLogs
 import ui.components.MapAxis
 import ui.components.MapTable
 import ui.components.WriteTargetNote
@@ -80,10 +83,9 @@ private fun matchesBinaryShape(tableDefinition: TableDefinition, map: Map3d?): B
 }
 
 @Composable
-fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
+fun LdrpidScreen() {
     val mapList by BinParser.mapList.collectAsState()
     val scope = rememberCoroutineScope()
-    val fileChooser = LocalFileChooser.current
 
     val kfldrlPair = remember(mapList) { findMap(mapList, KfldrlPreferences) }
     val kfldimxPair = remember(mapList) { findMap(mapList, KfldimxPreferences) }
@@ -144,57 +146,6 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
     var showProgress by remember { mutableStateOf(false) }
     var logDirName by remember { mutableStateOf("No Directory Selected") }
     var consistencyWarning by remember { mutableStateOf<String?>(null) }
-
-    // Auto-load log data when preloadedLogDir is provided (screenshot harness)
-    LaunchedEffect(preloadedLogDir, kfldrlPair, kfldimxPair) {
-        if (preloadedLogDir != null && kfldrlPair != null && kfldimxPair != null) {
-            nonLinearMap = null
-            linearMap = null
-            kfldrlMap = null
-            kfldimxMap = null
-            nonLinearSampleCounts = null
-            kfldrlSampleCounts = null
-            kfldimxSampleCounts = null
-            logDiagnostics = emptyList()
-            rowOutcomes = emptyList()
-            showProgress = true
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                try {
-                    val med17Parser = Med17LogParser()
-                    val med17Values = med17Parser.parseLogDirectory(
-                        Med17LogParser.LogType.LDRPID, preloadedLogDir
-                    ) { _, _ -> }
-                    val values = Med17LogAdapter.toMe7LdrpidFormat(med17Values)
-                    val kfldimxPreloaded = kfldimxPair!!
-                    val result = LdrpidCalculator.calculateWithCounts(
-                        values,
-                        kfldrlPair!!.second,
-                        kfldimxPreloaded.second,
-                        storedLoad = { storedLoad(kfldimxPreloaded.first, it) }
-                    )
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        nonLinearMap = result.nonLinearOutput
-                        linearMap = result.linearOutput
-                        kfldrlMap = result.kfldrl
-                        kfldimxMap = result.kfldimx
-                        kfldimxXAxis = arrayOf(result.kfldimx.xAxis)
-                        nonLinearSampleCounts = result.nonLinearSampleCounts
-                        kfldrlSampleCounts = result.kfldrlSampleCounts
-                        kfldimxSampleCounts = result.kfldimxSampleCounts
-                        logDiagnostics = result.logDiagnostics
-                        rowOutcomes = result.rowOutcomes
-                        logDirName = preloadedLogDir.name
-                        showProgress = false
-                    }
-                } catch (e: Exception) {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        logDirName = "Error: ${e.message}"
-                        showProgress = false
-                    }
-                }
-            }
-        }
-    }
 
     // Write state
     val binFile by BinFilePreferences.file.collectAsState()
@@ -272,6 +223,107 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
         )
     }
 
+    // Loads exactly [files] (a directory's logs, or the revision's chosen logs): the one path both sources use.
+    fun loadLogFiles(files: List<File>, label: String, emptyMessage: String? = null) {
+        logDirName = label
+        showProgress = true
+        progressValue = 0
+        nonLinearMap = null
+        linearMap = null
+        kfldrlMap = null
+        kfldimxMap = null
+        kfldimxXAxis = null
+        nonLinearSampleCounts = null
+        kfldrlSampleCounts = null
+        kfldimxSampleCounts = null
+        logDiagnostics = emptyList()
+        rowOutcomes = emptyList()
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                try {
+                    val values = if (EcuPlatformPreference.platform == EcuPlatform.MED17) {
+                        // Parse each file individually for consistency check
+                        require(files.isNotEmpty()) { emptyMessage ?: "No CSV log files to read" }
+                        val perFileData = mutableListOf<Map<data.contract.Me7LogFileContract.Header, List<Double>>>()
+                        files.forEachIndexed { idx, csvFile ->
+                            val parser = Med17LogParser()
+                            val fileData = parser.parseLogFile(
+                                Med17LogParser.LogType.LDRPID,
+                                csvFile
+                            )
+                            perFileData.add(Med17LogAdapter.toMe7LdrpidFormat(fileData))
+                            withContext(Dispatchers.Main) {
+                                progressValue = idx + 1
+                                progressMax = files.size
+                            }
+                        }
+                        val warning = LdrpidCalculator.checkLogConsistency(perFileData)
+                        withContext(Dispatchers.Main) { consistencyWarning = warning }
+
+                        val med17Parser = Med17LogParser()
+                        val med17Values = med17Parser.parseLogFiles(
+                            Med17LogParser.LogType.LDRPID, files
+                        ) { _, _ -> }
+                        Med17LogAdapter.toMe7LdrpidFormat(med17Values)
+                    } else {
+                        withContext(Dispatchers.Main) { consistencyWarning = null }
+                        val parser = Me7LogParser()
+                        parser.parseLogFiles(
+                            Me7LogParser.LogType.LDRPID, files
+                        ) { value, max ->
+                            progressValue = value
+                            progressMax = max
+                        }
+                    }
+                    val kfldimxDef = KfldimxPreferences.getSelectedMap()
+                    val kfldrlDef = KfldrlPreferences.getSelectedMap()
+                    require(kfldimxDef != null && kfldrlDef != null) {
+                        "Select KFLDRL and KFLDIMX map definitions first"
+                    }
+                    val result = LdrpidCalculator.calculateWithCounts(
+                        values,
+                        kfldrlDef.second,
+                        kfldimxDef.second,
+                        storedLoad = { storedLoad(kfldimxDef.first, it) }
+                    )
+                    withContext(Dispatchers.Main) {
+                        nonLinearMap = result.nonLinearOutput
+                        linearMap = result.linearOutput
+                        kfldrlMap = result.kfldrl
+                        kfldimxMap = result.kfldimx
+                        kfldimxXAxis = arrayOf(result.kfldimx.xAxis)
+                        nonLinearSampleCounts = result.nonLinearSampleCounts
+                        kfldrlSampleCounts = result.kfldrlSampleCounts
+                        kfldimxSampleCounts = result.kfldimxSampleCounts
+                        logDiagnostics = result.logDiagnostics
+                        rowOutcomes = result.rowOutcomes
+                        showProgress = false
+                    }
+                } catch (e: Exception) {
+                    withContext(Dispatchers.Main) {
+                        logDirName = "Error: ${e.message}"
+                        showProgress = false
+                    }
+                }
+            }
+        }
+    }
+
+    val ldrpidFacts = logDiagnostics.takeIf { it.isNotEmpty() }?.sumOf { it.sampleCount }
+        ?.let { "%,d WOT rows".format(it) }
+
+    // The open car's logs: the revision's logs are read as soon as the maps they need are known.
+    val toolLogs = rememberToolLogs(LogTool.LDRPID)
+    val logSignature = toolLogs?.signature
+    // Keyed on whether the maps are known, not on their values: after its own write the screen drops the
+    // tables it built from the old BIN and waits (Reload) rather than reading the logs against the new one.
+    val mapsKnown = kfldrlPair != null && kfldimxPair != null
+    LaunchedEffect(logSignature, mapsKnown) {
+        val logs = toolLogs ?: return@LaunchedEffect
+        if (logs.logs.isEmpty() || !mapsKnown) return@LaunchedEffect
+        loadLogFiles(logs.files, logs.label)
+    }
+
     // ── Main layout ───────────────────────────────────────────────────
     Column(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -285,102 +337,7 @@ fun LdrpidScreen(preloadedLogDir: java.io.File? = null) {
             showProgress = showProgress,
             progressValue = progressValue,
             progressMax = progressMax,
-            onLoadLogs = {
-                val selectedDir = fileChooser.openDirectory(
-                    "Select Log Directory",
-                    LdrpidPreferences.lastDirectory.takeIf { it.isNotEmpty() }?.let(::File)
-                )
-                if (selectedDir != null) {
-                    LdrpidPreferences.lastDirectory = selectedDir.parent ?: selectedDir.path
-                    logDirName = selectedDir.path
-                    showProgress = true
-                    progressValue = 0
-                    nonLinearMap = null
-                    linearMap = null
-                    kfldrlMap = null
-                    kfldimxMap = null
-                    kfldimxXAxis = null
-                    nonLinearSampleCounts = null
-                    kfldrlSampleCounts = null
-                    kfldimxSampleCounts = null
-                    logDiagnostics = emptyList()
-                    rowOutcomes = emptyList()
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            try {
-                                val values = if (EcuPlatformPreference.platform == EcuPlatform.MED17) {
-                                    // Parse each file individually for consistency check
-                                    val csvFiles = selectedDir.listFiles()
-                                        ?.filter { it.isFile && it.name.endsWith(".csv", ignoreCase = true) }
-                                        ?: emptyList()
-                                    require(csvFiles.isNotEmpty()) {
-                                        "No CSV log files found in ${selectedDir.name}"
-                                    }
-                                    val perFileData = mutableListOf<Map<data.contract.Me7LogFileContract.Header, List<Double>>>()
-                                    csvFiles.forEachIndexed { idx, csvFile ->
-                                        val parser = Med17LogParser()
-                                        val fileData = parser.parseLogFile(
-                                            Med17LogParser.LogType.LDRPID,
-                                            csvFile
-                                        )
-                                        perFileData.add(Med17LogAdapter.toMe7LdrpidFormat(fileData))
-                                        withContext(Dispatchers.Main) {
-                                            progressValue = idx + 1
-                                            progressMax = csvFiles.size
-                                        }
-                                    }
-                                    val warning = LdrpidCalculator.checkLogConsistency(perFileData)
-                                    withContext(Dispatchers.Main) { consistencyWarning = warning }
-
-                                    val med17Parser = Med17LogParser()
-                                    val med17Values = med17Parser.parseLogDirectory(
-                                        Med17LogParser.LogType.LDRPID, selectedDir
-                                    ) { _, _ -> }
-                                    Med17LogAdapter.toMe7LdrpidFormat(med17Values)
-                                } else {
-                                    withContext(Dispatchers.Main) { consistencyWarning = null }
-                                    val parser = Me7LogParser()
-                                    parser.parseLogDirectory(
-                                        Me7LogParser.LogType.LDRPID, selectedDir
-                                    ) { value, max ->
-                                        progressValue = value
-                                        progressMax = max
-                                    }
-                                }
-                                val kfldimxDef = KfldimxPreferences.getSelectedMap()
-                                val kfldrlDef = KfldrlPreferences.getSelectedMap()
-                                require(kfldimxDef != null && kfldrlDef != null) {
-                                    "Select KFLDRL and KFLDIMX map definitions first"
-                                }
-                                val result = LdrpidCalculator.calculateWithCounts(
-                                    values,
-                                    kfldrlDef.second,
-                                    kfldimxDef.second,
-                                    storedLoad = { storedLoad(kfldimxDef.first, it) }
-                                )
-                                withContext(Dispatchers.Main) {
-                                    nonLinearMap = result.nonLinearOutput
-                                    linearMap = result.linearOutput
-                                    kfldrlMap = result.kfldrl
-                                    kfldimxMap = result.kfldimx
-                                    kfldimxXAxis = arrayOf(result.kfldimx.xAxis)
-                                    nonLinearSampleCounts = result.nonLinearSampleCounts
-                                    kfldrlSampleCounts = result.kfldrlSampleCounts
-                                    kfldimxSampleCounts = result.kfldimxSampleCounts
-                                    logDiagnostics = result.logDiagnostics
-                                    rowOutcomes = result.rowOutcomes
-                                    showProgress = false
-                                }
-                            } catch (e: Exception) {
-                                withContext(Dispatchers.Main) {
-                                    logDirName = "Error: ${e.message}"
-                                    showProgress = false
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            logLine = { toolLogs?.let { ToolLogsBar(it, facts = ldrpidFacts) } },
         )
 
         // ── Log Consistency Warning ───────────────────────────────────
@@ -493,7 +450,7 @@ private fun LdrpidConfigCard(
     showProgress: Boolean,
     progressValue: Int,
     progressMax: Int,
-    onLoadLogs: () -> Unit
+    logLine: @Composable () -> Unit,
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -530,13 +487,9 @@ private fun LdrpidConfigCard(
                     )
                 }
 
-                Column(horizontalAlignment = Alignment.End) {
-                    Button(onClick = onLoadLogs, modifier = Modifier.testTag("ldrpid-load-logs")) {
-                        Text(
-                            if (EcuPlatformPreference.platform == EcuPlatform.MED17)
-                                "Load DS1 Logs" else "Load ME7 Logs"
-                        )
-                    }
+                // The logs line sits where the old load button was, so the card is no taller than it was.
+                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                    logLine()
                     if (showProgress) {
                         Spacer(Modifier.height(4.dp))
                         LinearProgressIndicator(
@@ -545,7 +498,7 @@ private fun LdrpidConfigCard(
                         )
                     }
                     Spacer(Modifier.height(4.dp))
-                    Text(
+                    if (logDirName.startsWith("Error")) Text(
                         text = logDirName,
                         modifier = Modifier.testTag("ldrpid-log-status"),
                         style = MaterialTheme.typography.bodySmall,

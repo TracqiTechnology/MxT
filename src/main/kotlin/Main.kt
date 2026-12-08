@@ -122,9 +122,12 @@ fun main() {
 
         Window(
             onCloseRequest = {
-                // The car's record is the durable copy: persist the open car before the app exits.
-                CurrentProject.captureNow()
-                exitApplication()
+                // A recording is stopped and saved first, and every logger connection is closed.
+                ui.screens.logger.RecordingGuard.request(ui.screens.logger.RecordingGuard.Reason.QUIT) {
+                    // The car's record is the durable copy: persist the open car before the app exits.
+                    CurrentProject.captureNow()
+                    exitApplication()
+                }
             },
             title = title,
             state = rememberWindowState(width = 1480.dp, height = 1080.dp)

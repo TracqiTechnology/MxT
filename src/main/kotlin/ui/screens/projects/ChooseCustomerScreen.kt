@@ -102,8 +102,10 @@ fun ChooseCustomerScreen(navState: NavigationState) {
                     shown.forEachIndexed { index, customer ->
                         if (index > 0) TqTableRowDivider()
                         CustomerRow(customer, cars.filter { it.customerId == customer.id }) {
-                            CurrentProject.openCustomer(customer.id)
-                            navState.navigateToCustomerHome()
+                            ui.screens.logger.RecordingGuard.request(ui.screens.logger.RecordingGuard.Reason.SWITCH) {
+                                CurrentProject.openCustomer(customer.id)
+                                navState.navigateToCustomerHome()
+                            }
                         }
                     }
                 }

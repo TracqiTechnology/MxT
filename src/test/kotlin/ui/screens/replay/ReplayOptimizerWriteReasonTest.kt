@@ -81,7 +81,8 @@ class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
 
     private fun onOptimizerTab(tab: String, block: ComposeUiTest.() -> Unit) =
         runDesktopComposeUiTest(width = 1600, height = 1600) {
-            setContent { ui.screens.optimizer.OptimizerScreen(preloadedLogDir = logDir) }
+            replay.CarLogs.open(logDir.listFiles()!!.filter { it.isFile }.sortedBy { it.name })
+            setContent { ui.screens.optimizer.OptimizerScreen() }
             val tabMatcher = hasText(tab) and hasClickAction()
             waitUntil(timeoutMillis = 45_000) { onAllNodes(tabMatcher).fetchSemanticsNodes().isNotEmpty() }
             onNode(tabMatcher).performClick()

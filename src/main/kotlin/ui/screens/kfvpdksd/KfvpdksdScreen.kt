@@ -42,6 +42,10 @@ import ui.components.sharedAxisSiblingPairs
 import ui.theme.TqTheme
 import ui.theme.Primary
 import java.io.File
+import ui.screens.logs.LogTool
+import ui.screens.logs.ToolLogs
+import ui.screens.logs.ToolLogsBar
+import ui.screens.logs.rememberToolLogs
 import ui.components.WriteTargetNote
 import ui.components.binWriteStatusToDraft
 import ui.components.isWritable
@@ -75,7 +79,6 @@ fun KfvpdksdScreen() {
     val mapList by BinParser.mapList.collectAsState()
     val tableDefinitions = rememberTableDefinitions()
     val scope = rememberCoroutineScope()
-    val fileChooser = LocalFileChooser.current
 
     var showMapPicker by remember { mutableStateOf(false) }
 
@@ -96,6 +99,9 @@ fun KfvpdksdScreen() {
     var logFilePath by remember { mutableStateOf("No Directory Selected") }
     var isLoading by remember { mutableStateOf(false) }
     var loadProgress by remember { mutableStateOf(0f) }
+
+    // The open car's logs: its revision's logs are read as soon as the KFVPDKSD map is known.
+    val toolLogs = rememberToolLogs(LogTool.KFVPDKSD)
 
     // Collect log parser results
     LaunchedEffect(Unit) {
@@ -285,12 +291,30 @@ fun KfvpdksdScreen() {
             )
         }
 
+        KfvpdksdLogsEffect(toolLogs, kfvpdksdConfigured, onNoLogs = {
+            // The suggestion of logs no longer read is not this selection's.
+            maxPressure = null
+            logProblem = null
+            isLoading = false
+        }, onStart = { label ->
+            logFilePath = label
+            isLoading = true
+            logProblem = null
+        }, onFailure = { reason ->
+            maxPressure = null
+            logProblem = reason
+            isLoading = false
+        }, onProgress = { value, max ->
+            loadProgress = if (max > 0) value.toFloat() / max.toFloat() else 0f
+            if (value >= max - 1) isLoading = false
+        })
         // ── Action bar ────────────────────────────────────────────────
         KfvpdksdActionBar(
             kfvpdksdConfigured = kfvpdksdConfigured,
             kfvpdksdMapName = kfvpdksdMapName,
             binLoaded = binLoaded,
             binFileName = if (binLoaded) binFile.name else null,
+            toolLogs = toolLogs,
             isLoading = isLoading,
             loadProgress = loadProgress,
             logFilePath = logFilePath,
@@ -303,32 +327,6 @@ fun KfvpdksdScreen() {
             writeTarget = writeTarget,
             writeStatus = writeStatus,
             onSelectMap = { showMapPicker = true },
-            onLoadLogs = {
-                val lastDir = KfvpdksdPreferences.lastDirectory
-                val selectedDir = fileChooser.openDirectory(
-                    "Select Log Directory", lastDir.takeIf { it.isNotEmpty() }?.let(::File)
-                )
-                if (selectedDir != null) {
-                    logFilePath = selectedDir.path
-                    KfvpdksdPreferences.lastDirectory = selectedDir.parentFile?.absolutePath ?: ""
-                    isLoading = true
-                    logProblem = null
-                    scope.launch(Dispatchers.IO) {
-                        KfvpdksdLogParser.loadDirectory(
-                            selectedDir,
-                            onFailure = { reason ->
-                                // The suggestion from an earlier load is not this directory's.
-                                maxPressure = null
-                                logProblem = reason
-                                isLoading = false
-                            }
-                        ) { value, max ->
-                            loadProgress = if (max > 0) value.toFloat() / max.toFloat() else 0f
-                            if (value >= max - 1) isLoading = false
-                        }
-                    }
-                }
-            },
             onWrite = { showWriteConfirmation = true }
         )
     }
@@ -449,6 +447,28 @@ private fun KfvpdksdTableTab(
     }
 }
 
+/** Reads the open car's chosen logs whenever the choice changes and the map they are matched to is known. */
+@Composable
+private fun KfvpdksdLogsEffect(
+    toolLogs: ToolLogs?,
+    configured: Boolean,
+    onStart: (String) -> Unit,
+    onFailure: (String) -> Unit,
+    onProgress: (Int, Int) -> Unit,
+    onNoLogs: () -> Unit,
+) {
+    LaunchedEffect(toolLogs?.signature, configured) {
+        val logs = toolLogs ?: return@LaunchedEffect
+        if (!configured) return@LaunchedEffect
+        if (logs.logs.isEmpty()) return@LaunchedEffect onNoLogs()
+        onStart(logs.label)
+        KfvpdksdLogParser.loadFiles(logs.files, logs.label, onFailure) { value, max -> onProgress(value, max) }
+    }
+}
+
+/** The height of the loading line and its progress bar. */
+private val LOADING_ROOM = 24.dp
+
 // ── Action Bar ────────────────────────────────────────────────────────
 
 @Composable
@@ -457,6 +477,7 @@ private fun KfvpdksdActionBar(
     kfvpdksdMapName: String?,
     binLoaded: Boolean,
     binFileName: String?,
+    toolLogs: ToolLogs?,
     isLoading: Boolean,
     loadProgress: Float,
     logFilePath: String,
@@ -466,7 +487,6 @@ private fun KfvpdksdActionBar(
     writeTarget: WriteTarget,
     writeStatus: BinWriteStatus,
     onSelectMap: () -> Unit,
-    onLoadLogs: () -> Unit,
     onWrite: () -> Unit
 ) {
     Surface(
@@ -492,6 +512,11 @@ private fun KfvpdksdActionBar(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            if (toolLogs != null) {
+                ToolLogsBar(toolLogs)
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
             // Actions
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -500,16 +525,6 @@ private fun KfvpdksdActionBar(
             ) {
                 OutlinedButton(onClick = onSelectMap) {
                     Text("Select Map")
-                }
-
-                Spacer(Modifier.width(12.dp))
-
-                Button(
-                    onClick = onLoadLogs,
-                    enabled = !isLoading && kfvpdksdConfigured,
-                    modifier = Modifier.testTag("kfvpdksd-load-logs")
-                ) {
-                    Text("Load Logs")
                 }
 
                 Spacer(Modifier.width(12.dp))
@@ -530,13 +545,14 @@ private fun KfvpdksdActionBar(
             }
             WriteTargetNote(writeTarget)
 
-            // Loading progress
-            if (isLoading) {
-                Spacer(Modifier.height(8.dp))
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
+            // Loading progress. The bar sits at the bottom of the screen, so its room is kept while nothing
+            // loads: a bar that grows and shrinks moves "Change logs" and "Import" under the pointer.
+            Spacer(Modifier.height(8.dp))
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(min = LOADING_ROOM),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (isLoading) {
                     Text(
                         text = "Loading logs...",
                         style = MaterialTheme.typography.bodySmall,

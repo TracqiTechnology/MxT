@@ -1,16 +1,18 @@
 package replay
 
 import data.contract.Med17LogFileContract
+import data.logs.ImportResult
+import data.logs.ProjectAccess
+import data.parser.bin.BinParser
+import data.preferences.rkw.RkwPreferences
 import data.contract.Me7LogFileContract
 import data.model.EcuPlatform
 import data.parser.me7log.Me7LogParser
 import data.project.CarDefinitions
 import data.project.CurrentProject
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Tag
-import ui.components.LocalFileChooser
 import ui.screens.fueltrim.FuelTrimScreen
 import kotlin.time.Duration.Companion.minutes
 import support.PrivateTestData
@@ -170,13 +172,31 @@ class LogHeadersCarReopenReplayTest : ProjectReplayTest() {
         }
     }
 
-    /** The real Fuel Trim screen loads each log and shows exactly the hand-counted "Processed N samples". */
+    /**
+     * The DS1 logs go into the open car's R0, the revision its tools read; the real Fuel Trim screen reads each
+     * one alone (kept in "Change logs") and shows exactly the hand-counted "Processed N samples".
+     */
     private fun fuelTrimOnTheDs1Logs(expected: List<Pair<String, String>>) {
-        val chooser = FuelTrimLogChooser()
+        val car = CurrentProject.car.value ?: error("The 404E car is not open")
+        val revision = ProjectAccess.defaultRevision(car)?.number ?: error("The 404E car has no revision")
+        ProjectAccess.logs().import(car, revision, expected.map { PrivateTestData.file(it.first) }).forEach {
+            assertTrue(it is ImportResult.Imported, "the 404E car did not take a DS1 log: $it")
+        }
+        // Fuel Trim reads the revision's logs once its rk_w table is known. Select the table the bundled MED17
+        // profile selects, without applying the profile: that would also set the log column names under test.
+        val rkwTable = "Rel fuel mass fac inj type corr HO1 Gasoline 0"
+        val deadline = System.currentTimeMillis() + 60_000
+        while (BinParser.mapList.value.none { it.first.tableName == rkwTable } && System.currentTimeMillis() < deadline) {
+            Thread.sleep(100)
+        }
+        val rkw = BinParser.mapList.value.firstOrNull { it.first.tableName == rkwTable }
+            ?: error("the 404E car's maps have no '$rkwTable'")
+        RkwPreferences.setSelectedMap(rkw.first)
         runComposeUiTest(testTimeout = 5.minutes) {
-            setContent { CompositionLocalProvider(LocalFileChooser provides chooser) { FuelTrimScreen() } }
+            setContent { FuelTrimScreen() }
+            awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded ${expected.size} file(s)") || it.startsWith("Error") }
             for ((path, samples) in expected) {
-                loadLog(chooser, PrivateTestData.file(path))   // fails on "Error ...": no missing-header error
+                loadLog(PrivateTestData.file(path))   // fails on "Error ...": no missing-header error
                 waitUntil(timeoutMillis = 120_000) { hasTextOnScreen("Processed $samples samples") }
                 assertTrue(!hasTextOnScreen("headers were not found"), "$path: a missing-header error is shown")
             }

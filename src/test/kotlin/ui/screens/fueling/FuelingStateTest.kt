@@ -18,16 +18,19 @@ class FuelingStateTest : Me7TestBase() {
         val original = MlhfmPreferences.getSelectedMap()!!
         val invalid = Map3d(arrayOf(0.0, 0.0), emptyArray(), arrayOf(arrayOf(10.0, 20.0)))
         BinParser.setMapListForTesting(listOf(original.first to invalid))
+        replay.CarLogs.open(emptyList())
         setContent { ui.screens.closedloop.ClosedLoopScreen() }
         onNodeWithText("MLHFM voltage breakpoints must be finite and strictly increasing. Check for missing XDF labels.").assertExists()
-        onNodeWithText("Load Logs").assertIsNotEnabled()
+        assertEquals("No logs in R0 yet", with(replay.RevisionLogsInteractions) { toolLogsLabel() })
         onNodeWithText("Correction").assertIsNotEnabled()
     }
 
     @Test
     fun `closed loop opens with a configured map before logs are loaded`() = runComposeUiTest {
+        replay.CarLogs.open(emptyList())
         setContent { ui.screens.closedloop.ClosedLoopScreen() }
-        onNodeWithText("Load Logs").assertIsEnabled()
+        assertEquals("No logs in R0 yet", with(replay.RevisionLogsInteractions) { toolLogsLabel() })
+        onNodeWithTag("tool-logs-import").assertExists()
         onNodeWithText("Correction").assertIsNotEnabled()
     }
 
