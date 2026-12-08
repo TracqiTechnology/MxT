@@ -69,7 +69,8 @@ jobs:
 
   wiring:
     name: Sampled edits through the real wiring (${{ github.event_name == 'push' && 'full' || inputs.scope || 'quick' }})
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # Pull requests already run every @Tag("replay") class in quick scope inside pull-request.yml.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -117,7 +118,7 @@ jobs:
 
   throttle:
     name: WDKUGDN, KFVPDKSD and MLHFM sessions (${{ github.event_name == 'push' && 'full' || inputs.scope || 'quick' }})
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -149,7 +150,7 @@ jobs:
   closed-open-loop:
     # One BIN per platform, so quick and full run the same sessions.
     name: Closed loop and open loop sessions on MED9 and Motronic (${{ github.event_name == 'push' && 'full' || inputs.scope || 'quick' }})
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -180,7 +181,7 @@ jobs:
 
   optimizer:
     name: Optimizer sessions (${{ github.event_name == 'push' && 'full' || inputs.scope || 'quick' }})
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -211,7 +212,7 @@ jobs:
 
   injection:
     name: KFZWOP, PLSOL, KRKTE and Dual Injection sessions on MED17 (${{ github.event_name == 'push' && 'full' || inputs.scope || 'quick' }})
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -242,7 +243,7 @@ jobs:
 
   me7-session:
     name: ME7 551M KFMIOP, KFMIRL and KFZW session (${{ github.event_name == 'push' && 'full' || inputs.scope || 'quick' }})
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -273,7 +274,7 @@ jobs:
 
   tools:
     name: Logger, RAM sniffer, A2L to ECU and A2L to XDF on real files (${{ github.event_name == 'push' && 'full' || inputs.scope || 'quick' }})
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -312,7 +313,7 @@ jobs:
 
   configuration:
     name: Every pair from the Configuration screen (${{ github.event_name == 'push' && 'full' || inputs.scope || 'quick' }})
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -343,7 +344,7 @@ jobs:
 
   ldrpid:
     name: LDRPID sessions (${{ github.event_name == 'push' && 'full' || inputs.scope || 'quick' }})
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -374,7 +375,7 @@ jobs:
 
   damos:
     name: Every 551M 0002 map against the DAMOS and the Funktionsrahmen (${{ github.event_name == 'push' && 'full' || inputs.scope || 'quick' }})
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

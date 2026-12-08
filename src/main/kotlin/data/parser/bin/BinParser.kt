@@ -21,11 +21,9 @@ import java.io.*
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
-import javax.script.*
 
 object BinParser {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private val engine: ScriptEngine = ScriptEngineManager().getEngineByName("graal.js")
     private val parseMutex = Mutex()
 
     private val _mapList = MutableStateFlow<List<Pair<TableDefinition, Map3d>>>(emptyList())
@@ -269,27 +267,17 @@ object BinParser {
         if (axis.lsbFirst) ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN
 
     // ─────────────────────────────────────────────────────────────────────
-    // Equation compilation helper — caches nothing (GraalJS is fast enough
-    // for the map sizes used here)
+    // Equation evaluation — pure-Kotlin IEEE-754 fast path with cached
+    // GraalJS fallback for non-arithmetic formulas (see EquationEvaluator)
     // ─────────────────────────────────────────────────────────────────────
 
     private fun applyEquation(rawValues: DoubleArray, axis: AxisDefinition): DoubleArray {
         if (axis.equation.isBlank() || axis.equation == axis.varId) return rawValues
-        // GraalJS allows only one thread in the engine at a time, and the shared
-        // "func" binding is redefined per call — all evaluation must be serialized.
-        return synchronized(engine) {
-            try {
-                val compiled = (engine as Compilable)
-                    .compile("function func(${axis.varId}) { return ${axis.equation} }")
-                compiled.eval(compiled.engine.getBindings(ScriptContext.ENGINE_SCOPE))
-                val inv = compiled.engine as Invocable
-                DoubleArray(rawValues.size) { i ->
-                    (inv.invokeFunction("func", rawValues[i]) as Number).toDouble()
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-                rawValues
-            }
+        return try {
+            EquationEvaluator.evaluateArray(rawValues, axis.equation, axis.varId)
+        } catch (e: Exception) {
+            e.printStackTrace()
+            rawValues
         }
     }
 
