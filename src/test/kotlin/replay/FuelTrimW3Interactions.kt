@@ -1,5 +1,6 @@
 package replay
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
@@ -7,9 +8,11 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import data.model.EcuPlatform
 import data.preferences.fueltrim.FuelTrimPreferences
 import data.preferences.platform.EcuPlatformPreference
@@ -233,7 +236,22 @@ fun ComposeUiTest.showView(view: String) {
 /** Selects the grid cell ([row], [col]); the inspector then describes it. */
 @OptIn(ExperimentalTestApi::class)
 fun ComposeUiTest.selectGridCell(row: Int, col: Int) {
-    onNodeWithTag("fuel-trim-grid-cell-$row-$col").performScrollTo().performClick()
+    val cell = onNodeWithTag("fuel-trim-grid-cell-$row-$col")
+    // When the grid scrolls sideways, performScrollTo moves only that closest scroll container: a row below the
+    // window's fold stays below it and the click lands outside the window. Bring the cell into the page's view.
+    cell.performScrollTo()
+    val windowHeight = onRoot().fetchSemanticsNode().size.height
+    val bounds = cell.fetchSemanticsNode().boundsInRoot
+    val dy = when {
+        bounds.bottom > windowHeight -> bounds.bottom - windowHeight + 24f
+        bounds.top < 0f -> bounds.top - 24f
+        else -> 0f
+    }
+    if (dy != 0f) {
+        onNodeWithTag("fuel-trim-page").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, dy) }
+        waitForIdle()
+    }
+    cell.performClick()
     waitForIdle()
 }
 

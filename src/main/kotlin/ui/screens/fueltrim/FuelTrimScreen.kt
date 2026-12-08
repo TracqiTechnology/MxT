@@ -462,6 +462,7 @@ fun FuelTrimScreen() {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
+            .testTag("fuel-trim-page")
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
