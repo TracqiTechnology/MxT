@@ -5,12 +5,14 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.logger.LoggerStatus
 import data.logger.MockLoggerProcess
 import data.logs.LogOrigin
 import data.logs.ProjectAccess
 import data.model.EcuPlatform
+import data.project.CurrentProject
 import replay.RevisionLogsInteractions.tagExists
 import replay.RevisionLogsInteractions.textUnderTag
 import ui.navigation.CarSection
@@ -21,7 +23,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
-/** Quitting the app while the Logger records: the window's close request goes through [RecordingGuard]. */
+/**
+ * Leaving the open car while the Logger records goes through [RecordingGuard]: quitting the app (the window's close
+ * request) and opening another customer from Add customer on Choose customer.
+ */
 @OptIn(ExperimentalTestApi::class)
 class RecordingGuardReplayTest : ReplayTestBase() {
 
@@ -83,6 +88,63 @@ class RecordingGuardReplayTest : ReplayTestBase() {
             assertEquals(LogOrigin.RECORDED, saved.origin)
             assertTrue((saved.facts.rows ?: 0) in 1..39, "the samples recorded until Stop are in the log: ${saved.facts.rows}")
             assertEquals(LoggerStatus.DISCONNECTED, mock.status.value, "the logger connection is closed")
+        }
+    }
+
+    private fun SkikoComposeUiTest.addCustomerFromChooseCustomer(name: String, email: String) {
+        onNodeWithTag("add-customer").performClick()
+        onNodeWithTag("add-customer-name").performTextReplacement(name)
+        onNodeWithTag("add-customer-email").performTextReplacement(email)
+        onNodeWithTag("add-customer-confirm").performClick()
+        waitForIdle()
+    }
+
+    private fun customersNamed(name: String) = CurrentProject.store.value.customers.value.filter { it.name == name }
+
+    @Test
+    fun `adding a customer during a recording asks first, keeps the name, and saves the recording on stop`() {
+        val car = LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
+        val mock = MockLoggerProcess(replayDelayMs = 60, holdAfterSamples = 5)
+        val nav = NavigationState()
+        runSkikoComposeUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
+            showCarApp(FakeFileChooser(), nav, logger = mock)
+            onUi { nav.openCarSection(CarSection.Logger) }
+            startRecording()
+            onNodeWithTag("rail-customer").performClick()
+            waitUntil(timeoutMillis = 10_000) { tagExists("add-customer") }
+
+            addCustomerFromChooseCustomer("Customer B", "b@example.com")
+            assertTrue(tagExists("recording-guard"), "the dialog asks before the car closes")
+            assertEquals("Stop it and save it to R0 before opening another car?", textUnderTag("recording-guard-text"))
+            assertEquals(car.id, CurrentProject.car.value?.id, "the car is still open")
+            assertEquals("You", CurrentProject.customer.value?.name)
+            val b = customersNamed("Customer B").single()
+            assertEquals("b@example.com", b.email, "the customer is saved as soon as the dialog is confirmed")
+
+            // Keep recording: car and recording stay, the new customer is listed.
+            onNodeWithTag("recording-guard-keep").performClick()
+            waitForIdle()
+            assertTrue(!tagExists("recording-guard"))
+            assertEquals(car.id, CurrentProject.car.value?.id)
+            assertEquals(LoggerStatus.LOGGING, mock.status.value)
+            assertTrue(tagExists("add-customer"), "Choose customer is still showing")
+            assertEquals("Customer B", textUnderTag("customer-name-${b.id}"))
+            assertTrue(ProjectAccess.logs().list(car.id, 0).isEmpty(), "nothing is saved while it keeps recording")
+
+            // Stop and save: the log lands in the revision frozen at Start, then the new customer opens.
+            addCustomerFromChooseCustomer("Customer C", "c@example.com")
+            assertTrue(tagExists("recording-guard"))
+            onNodeWithTag("recording-guard-stop").performClick()
+            waitUntil(timeoutMillis = 30_000) { CurrentProject.customer.value?.name == "Customer C" }
+            waitForIdle()
+            assertEquals(null, CurrentProject.car.value, "the car closed after the save")
+            assertTrue(tagExists("customer-home-title"), "Customer home of the new customer")
+            val saved = ProjectAccess.logs().list(car.id, 0).single()
+            assertEquals(LogOrigin.RECORDED, saved.origin)
+            assertTrue((saved.facts.rows ?: 0) in 1..39, "the samples recorded until Stop are in the log: ${saved.facts.rows}")
+            assertEquals(LoggerStatus.DISCONNECTED, mock.status.value, "the logger connection is closed")
+            assertEquals(1, customersNamed("Customer B").size)
+            assertEquals(1, customersNamed("Customer C").size)
         }
     }
 

@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import data.parser.xdf.TableDefinition
 import domain.model.fueltrim.FuelTrimBulkApply
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Tag
 import support.GlobalTestStateSnapshot
 import support.RequiresPrivateTestData
@@ -103,22 +104,32 @@ class FuelTrimW3ReplayTest {
                 loadLog(FuelTrimW3.file(FuelTrimW3.REGRESSION_LOG))
                 assertOutputCells("2024-10-25", FuelTrimW3.REGRESSION_CELLS)
 
-                // ── 2. Apply to all ──
+                // ── 2. Apply to all, then apply again while the first re-read is still pending ──
+                // Hold BinParser's parse lock (like FuelTrimW3WriteDuringRereadTest) so "still
+                // re-reading" does not depend on parser speed.
                 onNodeWithText("Show (", substring = true).performScrollTo().performClick()
                 onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
                     .assertTextEquals("Apply to Selected (${FuelTrimW3.RKW_TABLES}) to R1 draft")
-                onNodeWithTag("fuel-trim-bulk-apply").performClick()
-                awaitBulkDone()
-                val first = open.bytes()
-                assertRawCells("first apply", first) { it.afterApply }
-                // Is the app still behind the disk? Taken before anything waits.
-                val behind = behindDisk(open, tables.last(), first)
-                // ── 3. Apply again at once, while that re-read is still running ──
-                onNodeWithTag("fuel-trim-bulk-apply").performClick()
-                assertTrue(behind, "the second apply must start before the app has shown the first one")
-                println("W3: $binPath: second apply clicked while '${tables.last().tableName}' on screen was behind the BIN")
-                awaitBulkDone()
-                val second = open.bytes()
+                val parseMutex = checkNotNull(ReplayHarness.parseMutex()) { "BinParser.parseMutex not found" }
+                val first: ByteArray
+                val second: ByteArray
+                runBlocking { parseMutex.lock() }
+                try {
+                    onNodeWithTag("fuel-trim-bulk-apply").performClick()
+                    awaitBulkDone()
+                    first = open.bytes()
+                    assertRawCells("first apply", first) { it.afterApply }
+                    // Is the app still behind the disk? Taken before anything waits.
+                    val behind = behindDisk(open, tables.last(), first)
+                    // ── 3. Apply again at once, while that re-read is still running ──
+                    onNodeWithTag("fuel-trim-bulk-apply").performClick()
+                    assertTrue(behind, "the second apply must start before the app has shown the first one")
+                    println("W3: $binPath: second apply clicked while '${tables.last().tableName}' on screen was behind the BIN")
+                    awaitBulkDone()
+                    second = open.bytes()
+                } finally {
+                    parseMutex.unlock()
+                }
 
                 assertOnlyRkwData("first apply", stock, first, tables)
                 assertRawCells("second apply", second) { it.afterSecondApply }

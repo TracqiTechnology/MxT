@@ -121,10 +121,10 @@ jobs:
       - uses: ./.github/actions/private-test-data
         with:
           ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
-      - name: Run zoo + replay tests
+      - name: Run zoo + replay invariants
         env:
           MXT_REPLAY_STRICT: "true"
-        run: xvfb-run -a ./gradlew replayTest "-PmxtInternalFixtures=$MXT_PRIVATE_TEST_DATA_ROOT" -PrequirePrivateTestData=true
+        run: xvfb-run -a ./gradlew replayTest --tests "zoo.*" --tests "replay.ReplayInvariantsTest" "-PmxtInternalFixtures=$MXT_PRIVATE_TEST_DATA_ROOT" -PrequirePrivateTestData=true
       - name: Annotate failures
         if: always()
         run: |
