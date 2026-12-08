@@ -839,7 +839,7 @@ private fun PidAnalysisTab(
                     modifier = Modifier.width(110.dp).testTag("ldrpid-diagnostic-$rpm-overshoot")
                 )
                 Text(
-                    within?.let { "%.0f%%".format(it) } ?: noError,
+                    within?.let { withinText(it) } ?: noError,
                     style = numbers, color = withinColor,
                     modifier = Modifier.width(96.dp).testTag("ldrpid-diagnostic-$rpm-within-tolerance")
                         .semantics { tone?.let { stateDescription = it.name.lowercase() } }
@@ -970,9 +970,20 @@ private fun PrerequisiteRow(label: String, detail: String, met: Boolean) {
 /** How the "Within ±50" share of an rpm row is shown (screens.md section 5). */
 internal enum class WithinTone { GOOD, MIXED, POOR }
 
-/** Lime ([WithinTone.GOOD]) from 50 %, amber ([WithinTone.POOR]) below 20 %, plain between. */
-internal fun withinTone(percent: Double): WithinTone = when {
-    percent >= 50.0 -> WithinTone.GOOD
-    percent < 20.0 -> WithinTone.POOR
-    else -> WithinTone.MIXED
+/** The share as the row shows it: a whole percent. */
+internal fun withinText(percent: Double): String = "${shownPercent(percent)}%"
+
+private fun shownPercent(percent: Double): Int = String.format(java.util.Locale.ROOT, "%.0f", percent).toInt()
+
+/**
+ * Lime ([WithinTone.GOOD]) from 50 %, amber ([WithinTone.POOR]) below 20 %, plain between. Decided on the percent
+ * the row shows ([withinText]), so a row that reads "50%" is lime and one that reads "20%" is plain.
+ */
+internal fun withinTone(percent: Double): WithinTone {
+    val shown = shownPercent(percent)
+    return when {
+        shown >= 50 -> WithinTone.GOOD
+        shown < 20 -> WithinTone.POOR
+        else -> WithinTone.MIXED
+    }
 }
