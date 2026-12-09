@@ -22,8 +22,24 @@ class Me7LogParser {
 
     private val unusableFiles = linkedMapOf<String, List<Me7LogFileContract.Header>>()
 
-    /** Files read for an open-loop, closed-loop or KFVPDKSD log that lack a column it needs, each with the headers it lacks. */
+    /** Files read for a log of any type that lack a column it needs, each with the headers it lacks. */
     val filesWithoutColumns: Map<String, List<Me7LogFileContract.Header>> get() = unusableFiles
+
+    companion object {
+        /**
+         * What a tool says when none of [source]'s logs gave it a row: which columns the files lack, else that no
+         * file has a data row that can be read. [lacking] is [filesWithoutColumns] of the parse.
+         */
+        fun noUsableDataReason(source: String, lacking: Map<String, List<Me7LogFileContract.Header>>): String {
+            if (lacking.isEmpty()) {
+                return "No usable log data in $source: no file there has a data row that can be read."
+            }
+            val detail = lacking.entries.take(3).joinToString(" ") { (file, missing) ->
+                "$file lacks ${missing.joinToString { it.header }}."
+            } + if (lacking.size > 3) " ${lacking.size - 3} more files lack columns." else ""
+            return "No usable log data in $source. $detail Column names are set in Setup → Log Headers."
+        }
+    }
 
     private var timeColumnIndex = -1
     private var rpmColumnIndex = -1
@@ -190,7 +206,9 @@ class Me7LogParser {
                         LogType.OPEN_LOOP -> openLoopColumns()
                         LogType.CLOSED_LOOP -> closedLoopColumns()
                         LogType.KFVPDKSD -> kfvpdksdColumns()
-                        else -> emptyList()
+                        LogType.LDRPID -> ldrpidColumns()
+                        LogType.OPTIMIZER -> optimizerColumns()
+                        LogType.PLSOL -> plsolColumns()
                     }
                     if (needed.isNotEmpty()) {
                         unusableFiles[file.name] = needed.filter { it.second == -1 }.map { it.first }
@@ -469,13 +487,43 @@ class Me7LogParser {
         Me7LogFileContract.Header.ENGINE_LOAD_HEADER to engineLoadIndex
     )
 
+    private fun ldrpidColumns() = listOf(
+        Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER to timeColumnIndex,
+        Me7LogFileContract.Header.RPM_COLUMN_HEADER to rpmColumnIndex,
+        Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER to throttlePlateAngleIndex,
+        Me7LogFileContract.Header.WASTEGATE_DUTY_CYCLE_HEADER to wastegateDutyCycleIndex,
+        Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER to barometricPressureIndex,
+        Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to absoluteBoostPressureActualIndex,
+        Me7LogFileContract.Header.SELECTED_GEAR_HEADER to selectedGearIndex
+    )
+
+    private fun optimizerColumns() = listOf(
+        Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER to timeColumnIndex,
+        Me7LogFileContract.Header.RPM_COLUMN_HEADER to rpmColumnIndex,
+        Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER to throttlePlateAngleIndex,
+        Me7LogFileContract.Header.WASTEGATE_DUTY_CYCLE_HEADER to wastegateDutyCycleIndex,
+        Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER to barometricPressureIndex,
+        Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to absoluteBoostPressureActualIndex,
+        Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER to requestedPressureIndex,
+        Me7LogFileContract.Header.REQUESTED_LOAD_HEADER to requestedLoadIndex,
+        Me7LogFileContract.Header.ENGINE_LOAD_HEADER to engineLoadIndex
+    )
+
+    private fun plsolColumns() = listOf(
+        Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER to timeColumnIndex,
+        Me7LogFileContract.Header.ENGINE_LOAD_HEADER to engineLoadIndex,
+        Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to absoluteBoostPressureActualIndex,
+        Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER to barometricPressureIndex,
+        Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER to throttlePlateAngleIndex
+    )
+
     private fun headersFound(logType: LogType): Boolean = when (logType) {
         LogType.OPEN_LOOP -> openLoopColumns().all { it.second != -1 }
         LogType.CLOSED_LOOP -> closedLoopColumns().all { it.second != -1 }
-        LogType.LDRPID -> timeColumnIndex != -1 && rpmColumnIndex != -1 && throttlePlateAngleIndex != -1 && wastegateDutyCycleIndex != -1 && barometricPressureIndex != -1 && absoluteBoostPressureActualIndex != -1 && selectedGearIndex != -1
+        LogType.LDRPID -> ldrpidColumns().all { it.second != -1 }
         LogType.KFVPDKSD -> kfvpdksdColumns().all { it.second != -1 }
-        LogType.OPTIMIZER -> timeColumnIndex != -1 && rpmColumnIndex != -1 && throttlePlateAngleIndex != -1 && wastegateDutyCycleIndex != -1 && barometricPressureIndex != -1 && absoluteBoostPressureActualIndex != -1 && requestedPressureIndex != -1 && requestedLoadIndex != -1 && engineLoadIndex != -1
-        LogType.PLSOL -> timeColumnIndex != -1 && engineLoadIndex != -1 && absoluteBoostPressureActualIndex != -1 && barometricPressureIndex != -1 && throttlePlateAngleIndex != -1
+        LogType.OPTIMIZER -> optimizerColumns().all { it.second != -1 }
+        LogType.PLSOL -> plsolColumns().all { it.second != -1 }
     }
 
     private fun generateMap(logType: LogType): Map<Me7LogFileContract.Header, MutableList<Double>> {
