@@ -22,6 +22,7 @@ import data.preferences.kfmiop.KfmiopPreferences
 import data.preferences.kfzw.KfzwPreferences
 import data.preferences.kfzw.KfzwSwitchMapPreferences
 import data.writer.BinWriter
+import java.io.File
 import domain.math.AxisRescaler
 import domain.math.RescaleAxis
 import domain.math.map.Map3d
@@ -161,12 +162,18 @@ private fun KfzwMultiSwitchScreen(
         mutableStateOf(kfmiopScalarValue.toString())
     }
 
-    // Per-map edited inputs keyed by switch index
+    // Per-map edited inputs keyed by switch index, with the BIN they were copied from (#199): the copies belong to
+    // that file, so they are dropped when the maps shown come from another one, whether or not a frame saw the list
+    // emptied in between (StateFlow conflates the empty list away when the new one follows at once).
     var editedInputMaps by remember { mutableStateOf(mapOf<Int, Map3d>()) }
+    var editedInputSource by remember { mutableStateOf<File?>(null) }
+    val mapSource by BinParser.mapSource.collectAsState()
 
     // Initialize/update edited maps when switch maps change
-    LaunchedEffect(switchMaps) {
-        val updated = editedInputMaps.toMutableMap()
+    LaunchedEffect(switchMaps, mapSource) {
+        val sourceChanged = mapSource != editedInputSource
+        val updated = if (sourceChanged) mutableMapOf() else editedInputMaps.toMutableMap()
+        editedInputSource = mapSource
         for ((idx, pair) in switchMaps) {
             if (pair != null && idx !in updated) {
                 updated[idx] = Map3d(pair.second)
@@ -736,15 +743,30 @@ private fun KfzwSingleMapScreen(
         val listedMapsResampled = remember(sharedAxisImpacts, outputKfzw, tableDef) {
             confirmResamplesListedMaps(sharedAxisImpacts, confirmBatch)
         }
+        // #193: another definition of these values that reads an axis this write changes from other storage.
+        val otherReaders = remember(mapList, tableDef, outputKfzw, kfzwPair) {
+            if (outputKfzw != null && tableDef != null) {
+                otherAxisReaders(mapList.map { it.first }, tableDef, outputKfzw, kfzwPair?.second)
+            } else emptyList()
+        }
         AlertDialog(
             onDismissRequest = { showWriteConfirmation = false },
             title = { Text(writeTarget.writeQuestion("KFZW")) },
             text = {
-                SharedAxisConfirmationText(
-                    baseText = "Are you sure you want to write KFZW to the binary?",
-                    impacts = sharedAxisImpacts,
-                    listedMapsResampled = listedMapsResampled
-                )
+                Column {
+                    SharedAxisConfirmationText(
+                        baseText = "Are you sure you want to write KFZW to the binary?",
+                        impacts = sharedAxisImpacts,
+                        listedMapsResampled = listedMapsResampled
+                    )
+                    if (otherReaders.isNotEmpty()) {
+                        Text(
+                            text = otherAxisWarning(otherReaders),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(top = 8.dp).testTag("kfzw-other-axis-warning")
+                        )
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
@@ -757,7 +779,7 @@ private fun KfzwSingleMapScreen(
                             }
                         }
                     }
-                ) { Text(if (sharedAxisImpacts.isEmpty()) "Yes" else "Write anyway") }
+                ) { Text(if (sharedAxisImpacts.isEmpty() && otherReaders.isEmpty()) "Yes" else "Write anyway") }
             },
             dismissButton = {
                 TextButton(onClick = { showWriteConfirmation = false }) { Text("No") }
@@ -824,6 +846,11 @@ private fun KfzwSingleMapScreen(
                 // size mismatch shows the KFMIOP axis as a read-only reference
                 // there. Other platforms keep the stretch (ME7 unchanged).
                 stretchLoadAxis = !isMed17,
+                // #138: a KP's "(AR …)" KFMIOP has axes MxT cannot yet read reliably; applying them would
+                // write breakpoints computed from misread values.
+                syncRefusal = if (kfmiopPair?.first?.kpAddressNote == true) {
+                    "Not applied: MxT can't yet read this KP's KFMIOP axes reliably; waits on #138"
+                } else null,
                 onApplySyncXAxis = { syncAxis ->
                     val native = inputKfzw?.xAxis
                     if (native == null || syncAxis.size == native.size) {
@@ -1029,7 +1056,8 @@ private fun ConfigurationCard(
     onApplySyncYAxis: (Array<Double>) -> Unit = {},
     syncXAxis: Array<Double>? = null,
     onApplySyncXAxis: (Array<Double>) -> Unit = {},
-    stretchLoadAxis: Boolean = false
+    stretchLoadAxis: Boolean = false,
+    syncRefusal: String? = null
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -1149,7 +1177,8 @@ private fun ConfigurationCard(
                 syncAxis = syncYAxis,
                 editedAxis = editedYAxis,
                 onApply = onApplySyncYAxis,
-                testTagPrefix = "kfzw-sync-y"
+                testTagPrefix = "kfzw-sync-y",
+                refusal = syncRefusal
             )
 
             // Sync banner from KFMIOP — Load axis. On MED17 the counts differ
@@ -1163,7 +1192,8 @@ private fun ConfigurationCard(
                 editedAxis = editedXAxis,
                 onApply = onApplySyncXAxis,
                 testTagPrefix = "kfzw-sync-x",
-                stretchWhenSizesDiffer = stretchLoadAxis
+                stretchWhenSizesDiffer = stretchLoadAxis,
+                refusal = syncRefusal
             )
         }
     }
@@ -1176,7 +1206,8 @@ private fun ConfigurationCard(
  * caller can stretch the native axis instead ([stretchWhenSizesDiffer]: the
  * load axis off MED17, unchanged from before bug #15); otherwise the KFMIOP
  * axis is shown as a read-only reference (MED17 load axis, and any RPM
- * mismatch, which the writer always refused).
+ * mismatch, which the writer always refused). A non-null [refusal] means the
+ * synced axis cannot be trusted: the banner gives that reason and no Apply.
  */
 @Composable
 internal fun AxisSyncBanner(
@@ -1186,14 +1217,15 @@ internal fun AxisSyncBanner(
     editedAxis: Array<Array<Double>>,
     onApply: (Array<Double>) -> Unit,
     testTagPrefix: String,
-    stretchWhenSizesDiffer: Boolean = false
+    stretchWhenSizesDiffer: Boolean = false,
+    refusal: String? = null
 ) {
     if (syncAxis == null || syncAxis.isEmpty() ||
         editedAxis.isEmpty() || editedAxis[0].isEmpty() ||
         syncAxis.contentEquals(editedAxis[0])
     ) return
 
-    val applicable = stretchWhenSizesDiffer || syncAxis.size == editedAxis[0].size
+    val applicable = refusal == null && (stretchWhenSizesDiffer || syncAxis.size == editedAxis[0].size)
     Spacer(modifier = Modifier.height(8.dp))
     Surface(
         color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -1217,7 +1249,14 @@ internal fun AxisSyncBanner(
                     }
                 }
             }
-            if (!applicable) {
+            if (refusal != null) {
+                Text(
+                    text = refusal,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.testTag("$testTagPrefix-kp-refused")
+                )
+            } else if (!applicable) {
                 Text(
                     text = "Reference only — KFMIOP has ${syncAxis.size} breakpoints but this " +
                         "ECU's $mapLabel keeps its own ${editedAxis[0].size}-point axis: " +

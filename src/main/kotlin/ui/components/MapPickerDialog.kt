@@ -213,7 +213,7 @@ fun MapPickerDialog(
                     if (filteredDefinitions.isEmpty()) {
                         item {
                             val message = if (tableDefinitions.isEmpty()) {
-                                "No table definitions available. Load an XDF file first (File \u2192 Select XDF...)."
+                                "No table definitions available. Load a definition file (XDF, KP, WinOLS CSV or A2L) first."
                             } else {
                                 "No matching definitions."
                             }

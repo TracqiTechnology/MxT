@@ -178,6 +178,21 @@ fun KfmirlScreen() {
             "check MDNORM or reduce the target max load."
     }
 
+    // #138: a KP map named "(AR …)" has axes MxT cannot yet read reliably. KFMIRL's output is calculated from
+    // KFMIOP's axes (the selected KFMIRL's own are misread alike), so nothing is written from them.
+    // Only said once both maps are selected: until then the screen asks for the missing selection.
+    val unreliableKpAxesRefusal: String? = remember(kfmiopPair, kfmirlPair, kfmiopIsScalar, kfmiopLabel, kfmirlLabel) {
+        if (kfmirlPair == null || !(kfmiopIsScalar || kfmiopPair != null)) return@remember null
+        val misread = buildList {
+            if (!kfmiopIsScalar && kfmiopPair?.first?.kpAddressNote == true) add(kfmiopLabel)
+            if (kfmirlPair?.first?.kpAddressNote == true) add(kfmirlLabel)
+        }
+        if (misread.isEmpty()) null
+        else "MxT can't yet read the axes of this KP's ${misread.joinToString(" and ")} reliably, and the " +
+            "$kfmirlLabel it would write is calculated from them; waits on #138"
+    }
+    val writeRefusal: String? = torqueAxisRefusal ?: unreliableKpAxesRefusal
+
     // Emit Y-axis edits for cross-screen sync
     LaunchedEffect(editedYAxis) {
         if (editedYAxis.isNotEmpty() && editedYAxis[0].isNotEmpty()) {
@@ -198,7 +213,7 @@ fun KfmirlScreen() {
     val kfmiopMapConfigured = kfmiopPair != null
     val kfmirlMapConfigured = kfmirlPair != null
     val canWrite = binLoaded && kfmirlMapConfigured && finalOutputKfmirl != null &&
-        (kfmiopIsScalar || kfmiopMapConfigured) && torqueAxisRefusal == null
+        (kfmiopIsScalar || kfmiopMapConfigured) && writeRefusal == null
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
     var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
@@ -417,8 +432,8 @@ fun KfmirlScreen() {
             kfmirlMapName = kfmirlPair?.first?.tableName,
             canWrite = canWrite,
             writeTarget = writeTarget,
-            writeStatus = if (torqueAxisRefusal != null) BinWriteStatus.Error(torqueAxisRefusal) else writeStatus,
-            refused = torqueAxisRefusal != null,
+            writeStatus = if (writeRefusal != null) BinWriteStatus.Error(writeRefusal) else writeStatus,
+            refused = writeRefusal != null,
             onWriteClick = { showWriteConfirmation = true }
         )
     }
