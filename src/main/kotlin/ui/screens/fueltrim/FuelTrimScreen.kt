@@ -513,13 +513,14 @@ fun FuelTrimScreen() {
                     enabled = canWrite && writeTarget.isWritable && cellCount != 0,
                     modifier = Modifier.testTag("fuel-trim-write")
                 )
-                if (canWrite && cellCount == 0) {
-                    Text(
-                        "Nothing to write",
-                        style = TqTheme.typography.bodySmall, color = tq.text3,
-                        modifier = Modifier.testTag("fuel-trim-no-cells")
-                    )
-                }
+                // The line is always laid out: it applies only with a finished analysis, and one that came and
+                // went with each log read moved the grid (#251). Empty, it still takes its line.
+                val nothingToWrite = canWrite && cellCount == 0
+                Text(
+                    if (nothingToWrite) "Nothing to write" else "",
+                    style = TqTheme.typography.bodySmall, color = tq.text3,
+                    modifier = if (nothingToWrite) Modifier.testTag("fuel-trim-no-cells") else Modifier
+                )
                 WriteTargetNote(writeTarget)
                 if (binReading) {
                     Text(

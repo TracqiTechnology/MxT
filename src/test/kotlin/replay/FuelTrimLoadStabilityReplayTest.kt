@@ -3,7 +3,11 @@ package replay
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
@@ -98,6 +102,42 @@ class FuelTrimLoadStabilityReplayTest {
             assertSame("cell (5,5) after the read", cell, boundsOf("fuel-trim-grid-cell-5-5"))
         }
     }
+
+    @Test
+    fun `the grid does not move when the logs are reloaded after a write left nothing to write`() = onStockCar {
+        setContent { FuelTrimScreen() }
+        awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") }
+        waitUntil(timeoutMillis = 120_000) { writeEnabled() }
+        onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
+        onNodeWithText("Yes").performClick()
+        waitForIdle()
+        waitUntil(timeoutMillis = 120_000) {
+            onAllNodesWithText("Written successfully", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        // The BIN is re-read and the draft holds every proposed cell: "Nothing to write" shows under the button.
+        waitUntil(timeoutMillis = 120_000) { onAllNodesWithTag("fuel-trim-no-cells").fetchSemanticsNodes().isNotEmpty() }
+
+        IoHold().use { hold ->
+            hold.engage()
+            onNodeWithTag("tool-logs-reload").performScrollTo()
+            waitForIdle()
+            val grid = boundsOf("fuel-trim-grid")
+            onNodeWithTag("tool-logs-reload").performClick()
+            awaitTag("fuel-trim-status", 120_000) { it == LOADING }
+            hold.assertStillLoading(this)
+            // The read has taken the analysis away, so the line that depends on it may go: the grid must stay.
+            assertSame("grid while the read runs", grid, boundsOf("fuel-trim-grid"))
+
+            hold.release()
+            awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") }
+            waitUntil(timeoutMillis = 120_000) { onAllNodesWithTag("fuel-trim-no-cells").fetchSemanticsNodes().isNotEmpty() }
+            assertSame("grid after the read", grid, boundsOf("fuel-trim-grid"))
+        }
+    }
+
+    private fun ComposeUiTest.writeEnabled(): Boolean =
+        onAllNodesWithTag("fuel-trim-write").fetchSemanticsNodes().singleOrNull()
+            ?.config?.contains(SemanticsProperties.Disabled) == false
 
     private fun ComposeUiTest.assertInspectorOnCell55() {
         assertEquals(TITLE, textOfTag("fuel-trim-inspector-title"), "the inspector must still name the picked cell")
