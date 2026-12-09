@@ -102,10 +102,13 @@ fun ChooseCustomerScreen(navState: NavigationState) {
                     shown.forEachIndexed { index, customer ->
                         if (index > 0) TqTableRowDivider()
                         CustomerRow(customer, cars.filter { it.customerId == customer.id }) {
-                            ui.screens.logger.RecordingGuard.request(ui.screens.logger.RecordingGuard.Reason.SWITCH) {
+                            val open = {
                                 CurrentProject.openCustomer(customer.id)
                                 navState.navigateToCustomerHome()
                             }
+                            // The customer already open keeps its car (and a recording on it): nothing to ask (#248).
+                            if (CurrentProject.customer.value?.id == customer.id) open()
+                            else ui.screens.logger.RecordingGuard.request(ui.screens.logger.RecordingGuard.Reason.SWITCH, open)
                         }
                     }
                 }

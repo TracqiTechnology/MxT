@@ -148,4 +148,52 @@ class RecordingGuardReplayTest : ReplayTestBase() {
         }
     }
 
+    @Test
+    fun `during a recording, the open customer's row on Choose customer goes back to Customer home without asking (#248)`() {
+        val car = LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf)
+        val mock = MockLoggerProcess(replayDelayMs = 60, holdAfterSamples = 5)
+        val nav = NavigationState()
+        runSkikoComposeUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
+            showCarApp(FakeFileChooser(), nav, logger = mock)
+            onUi { nav.openCarSection(CarSection.Logger) }
+            startRecording()
+            val open = CurrentProject.customer.value!!
+            onNodeWithTag("rail-customer").performClick()
+            waitUntil(timeoutMillis = 10_000) { tagExists("add-customer") }
+
+            // Unchanged: another customer's row still asks, and Keep recording leaves car and recording running.
+            addCustomerFromChooseCustomer("Customer B", "b@example.com")
+            assertTrue(tagExists("recording-guard"))
+            onNodeWithTag("recording-guard-keep").performClick()
+            waitForIdle()
+            assertTrue(!tagExists("recording-guard"))
+            val b = customersNamed("Customer B").single()
+            onNodeWithTag("customer-row-${b.id}").performClick()
+            waitForIdle()
+            assertTrue(tagExists("recording-guard"), "another customer's row asks before leaving the recording car")
+            onNodeWithTag("recording-guard-keep").performClick()
+            waitForIdle()
+            assertTrue(!tagExists("recording-guard") && tagExists("add-customer"), "still on Choose customer")
+            assertEquals(car.id, CurrentProject.car.value?.id)
+            assertEquals(LoggerStatus.LOGGING, mock.status.value)
+
+            // The way back: the customer already open goes to Customer home with no dialog, and the recording runs on.
+            onNodeWithTag("customer-row-${open.id}").performClick()
+            waitForIdle()
+            assertTrue(!tagExists("recording-guard"), "the open customer's row does not ask to stop the recording")
+            assertTrue(tagExists("customer-home-title"), "Customer home of the open customer")
+            assertEquals("You", textUnderTag("customer-home-title"))
+            assertTrue(tagExists("project-rail"), "the rail is back")
+            assertEquals(car.id, CurrentProject.car.value?.id, "the recording car stays open")
+            assertEquals(LoggerStatus.LOGGING, mock.status.value, "the recording was not stopped")
+            assertTrue(ProjectAccess.logs().list(car.id, 0).isEmpty(), "nothing was saved, so nothing was stopped")
+
+            // From Customer home the rail reaches the recording car without asking.
+            onNodeWithTag("rail-sub-Logger").performClick()
+            waitForIdle()
+            assertTrue(!tagExists("recording-guard"))
+            assertTrue(textUnderTag("logger-state")?.startsWith("Recording") == true, "the Logger still shows the recording")
+        }
+    }
+
 }
