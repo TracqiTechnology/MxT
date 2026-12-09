@@ -1,0 +1,404 @@
+package replay
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.runSkikoComposeUiTest
+import data.contract.Me7LogFileContract
+import data.model.EcuPlatform
+import data.preferences.logheaderdefinition.LogHeaderPreference
+import data.parser.bin.BinParser
+import data.parser.xdf.TableDefinition
+import data.preferences.SharedAxisPreferences
+import data.preferences.kfprg.KfprgPreferences
+import data.preferences.kfurl.KfurlPreferences
+import data.preferences.platform.EcuPlatformPreference
+import data.profile.ConfigurationProfile
+import data.profile.ProfileManager
+import kotlinx.serialization.json.Json
+import org.junit.jupiter.api.Tag
+import replay.AxisRescalerKfzwSession.grid
+import replay.AxisRescalerKfzwSession.openRail
+import replay.AxisRescalerKfzwSession.openTab
+import replay.AxisRescalerKfzwSession.tagText
+import replay.ComposeInteractions.clickWriteAndConfirm
+import ui.components.LocalFileChooser
+import ui.navigation.NavigationState
+import ui.screens.axisrescaler.InMemoryClipboard
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
+
+/**
+ * #161: WDKUGDN is the Funktionsrahmen's wdkugd (me7-raw.txt l.52965, l.52943, l.52995-53010, l.130380-130418), not the
+ * choked-flow model. Public data only: the stock 8D0907551M 0002 BIN, the 2019 XDF, and logs cut from a public ME7Logger log.
+ * Every expected value comes from `src/test/resources/wdkugdn/derive_wdkugdn_161.py` (the stock bytes and the DAMOS layout,
+ * no MxT code), through the equations of the definition file each test loads:
+ *
+ *   R1  2019 XDF, no logs (first cam row), KLAF isentropic
+ *   R2  the same with a KLAF definition at 0x14766 (test-only XDF)
+ *   R3  R1 with cam 20 at 4000 / 5000 / 6000 rpm
+ *
+ * The stock BIN holds 3308 ... 32899 (50.20 % at 6000 rpm) and the old model computed 53.73 % there.
+ */
+@Tag("replay")
+@OptIn(ExperimentalTestApi::class)
+class Wdkugdn161ReplayTest {
+
+    private companion object {
+        val WINDOW = Size(1800f, 2400f)
+        const val PROFILE = "/profiles/MBox.mxtprofile.json"
+        const val XDF = "example/me7/xdf/8D0907551M-20190711.xdf"
+        const val BIN = "example/me7/bin/8D0907551M-0002.bin"
+        const val KLAF_XDF = "src/test/resources/wdkugdn/8D0907551M-0002-wdkugdn-klaf.xdf"
+        const val LOG = "example/me7/logs/me7/log_typical_20200922_105012.csv"
+        const val WRITE = "Write WDKUGDN to R1"
+        const val QUESTION = "Are you sure you want to write WDKUGDN to the binary?"
+        const val WDKUGDN_Z = 0x14B56
+
+        val STOCK = intArrayOf(3308, 8412, 11924, 14680, 18565, 20900, 23322, 25166, 27105, 28705, 31523, 32899)
+        val RPM = listOf(240, 520, 760, 1000, 1520, 2000, 2520, 3000, 3520, 4000, 5000, 6000)
+
+        val R1 = listOf(7.7013, 13.7059, 17.9747, 24.1313, 30.1041, 34.2090, 38.1710, 41.5556, 44.7986, 48.1077, 58.3288, 64.0334)
+        val R1_WORDS = intArrayOf(5046, 8981, 11778, 15813, 19727, 22417, 25013, 27231, 29356, 31525, 38223, 41961)
+        val R2 = listOf(7.7632, 13.7891, 18.1759, 24.2729, 30.2493, 34.4174, 38.3514, 41.7158, 45.0129, 48.3459, 58.8077, 64.5672)
+        val R2_WORDS = intArrayOf(5087, 9036, 11910, 15906, 19822, 22554, 25131, 27336, 29497, 31681, 38537, 42311)
+        val R3 = R1.take(9) + listOf(46.904, 54.3458, 63.5076)
+        val R3_WORDS = R1_WORDS.take(9).toIntArray() + intArrayOf(30736, 35613, 41617)
+        val R5 = R1.take(9) + listOf(47.5021, R1[10], R1[11])
+    }
+
+    // ── the bug: the stock BIN through the app ────────────────────────────
+
+    @Test
+    fun `WDKUGDN is the Funktionsrahmen's, written to the BIN, re-read and written again unchanged`() = session(File(XDF)) { s ->
+        val stock = s.bytes()
+        assertContentEquals(STOCK, words(stock, WDKUGDN_Z), "the BIN is the stock 0002")
+        app {
+            openWdkugdn()
+            assertOutput("the FR's wdkugd, 2019 XDF scales, isentropic KLAF, no logs", R1)
+            // Where each input came from, on screen.
+            assertTrue("isentropic" in tagText("wdkugdn-klaf-source"), tagText("wdkugdn-klaf-source"))
+            assertTrue("0.4493" in tagText("wdkugdn-klaf-source"), tagText("wdkugdn-klaf-source"))
+            assertEquals("pspvdk 0.95, pvdk 1013 hPa, 0 °C (FR BGMSZS / FUEDK)", tagText("wdkugdn-reference"))
+            val kumsrl = tagText("wdkugdn-kumsrl")
+            assertTrue("0.001072" in kumsrl && "2.76 L" in kumsrl, kumsrl)
+            val fallback = tagText("wdkugdn-cam-fallback")
+            assertTrue(RPM.all { it.toString() in fallback } && "No log" in fallback, fallback)
+            assertTrue("first cam row" in tagText("wdkugdn-cam") && "wnwsrm_w" in tagText("wdkugdn-cam"), tagText("wdkugdn-cam"))
+
+            val first = write(s, stock)
+            assertContentEquals(R1_WORDS, words(first, WDKUGDN_Z), "the 24 bytes at 0x14B56 hold the FR's values")
+            assertFalse(STOCK.contentEquals(words(first, WDKUGDN_Z)), "the write changed the stock values")
+            assertChangedOnly(stock, first)
+            assertOutput("the output after the app re-read the BIN", R1)
+
+            // The result does not depend on what WDKUGDN holds now: a second write changes nothing.
+            mainClock.advanceTimeBy(3500)
+            waitForIdle()
+            val second = write(s, first)
+            assertContentEquals(first, second, "a second write")
+        }
+        // Reopen: a fresh session over the written BIN reads the same words and calculates the same row.
+        session(File(XDF), s.binFile) { fresh ->
+            assertContentEquals(R1_WORDS, words(fresh.bytes(), WDKUGDN_Z))
+            val z = fresh.shown(definition(fresh, WDKUGDN_Z)).zAxis[0]
+            R1_WORDS.forEachIndexed { i, w -> assertEquals(w * 0.001526, z[i], 1e-9, "WDKUGDN[$i] as the app reads it") }
+            app {
+                openWdkugdn()
+                assertOutput("the output over the written BIN", R1)
+            }
+        }
+    }
+
+    // ── KLAF from a definition ────────────────────────────────────────────
+
+    @Test
+    fun `a KLAF in the definition file is read at 0_95, named on screen, and changes the values`() = session(File(KLAF_XDF)) { s ->
+        val stock = s.bytes()
+        app {
+            openWdkugdn()
+            assertOutput("R2: KLAF from the definition (0.44501)", R2)
+            val source = tagText("wdkugdn-klaf-source")
+            assertTrue(source.startsWith("KLAF from KLAF") && "0.4450" in source, source)
+            val after = write(s, stock)
+            assertContentEquals(R2_WORDS, words(after, WDKUGDN_Z))
+            assertChangedOnly(stock, after)
+        }
+        session(File(KLAF_XDF), s.binFile) { fresh ->
+            assertContentEquals(R2_WORDS, words(fresh.bytes(), WDKUGDN_Z))
+            app {
+                openWdkugdn()
+                assertOutput("R2 over the written BIN", R2)
+            }
+        }
+    }
+
+    // ── cam angle from the logs ───────────────────────────────────────────
+
+    @Test
+    fun `two logs give the mean cam angle per breakpoint, part throttle is ignored, the rest uses the first cam row`() {
+        val a = log("a", listOf("wnwsrm_w"), wot(4000, 95, 10.0, 3) + wot(1000, 30, 40.0, 3))
+        val b = log("b", listOf("wnwsrm_w"), wot(4000, 95, 30.0, 3) + wot(5000, 95, 20.0, 3) + wot(6000, 95, 20.0, 3))
+        session(File(XDF), logs = listOf(a, b)) { s ->
+            val stock = s.bytes()
+            app {
+                openWdkugdn()
+                awaitScreen("cam 20.0 at 4000 rpm once the logs are read") { tagTextOrNull("wdkugdn-cam-9") == "4000: 20.0" }
+                assertEquals("5000: 20.0", tagText("wdkugdn-cam-10"))
+                assertEquals("6000: 20.0", tagText("wdkugdn-cam-11"))
+                assertTrue("wnwsrm_w" in tagText("wdkugdn-cam"), tagText("wdkugdn-cam"))
+                assertOutput("R3", R3)
+                val note = tagText("wdkugdn-cam-fallback")
+                assertTrue(
+                    "240, 520, 760, 1000, 1520, 2000, 2520, 3000, 3520 rpm" in note, "1000 rpm is in it: part throttle was ignored; $note"
+                )
+                assertTrue("4000" !in note, note)
+                val after = write(s, stock)
+                assertContentEquals(R3_WORDS, words(after, WDKUGDN_Z))
+                assertChangedOnly(stock, after)
+            }
+        }
+        // Control: log A alone gives its own 10 °KW (47.50 at 4000), so the two-log result is the mean across files.
+        session(File(XDF), logs = listOf(a)) {
+            app {
+                openWdkugdn()
+                awaitScreen("cam 10.0 at 4000 rpm") { tagTextOrNull("wdkugdn-cam-9") == "4000: 10.0" }
+                assertOutput("log A alone", R5)
+            }
+        }
+    }
+
+    @Test
+    fun `the cam column is the one Setup - Log Headers names, wnwsrm_w by default`() {
+        // wnwsrm_w holds 20, wnwi_w 40: the default reads 20 (R3), a header changed to wnwi_w reads 40.
+        val c = log("c", listOf("wnwsrm_w", "wnwi_w"), wot(4000, 95, 20.0, 3, second = 40.0) + wot(5000, 95, 20.0, 3, second = 40.0) + wot(6000, 95, 20.0, 3, second = 40.0))
+        session(File(XDF), logs = listOf(c)) { s ->
+            val stock = s.bytes()
+            app {
+                openWdkugdn()
+                awaitScreen("cam 20.0 at 4000 rpm") { tagTextOrNull("wdkugdn-cam-9") == "4000: 20.0" }
+                assertTrue(tagText("wdkugdn-cam").startsWith("cam: wnwsrm_w"), tagText("wdkugdn-cam"))
+                assertOutput("R3 from the default wnwsrm_w", R3)
+                assertContentEquals(R3_WORDS, words(write(s, stock), WDKUGDN_Z))
+            }
+        }
+        // By name: this file also compiles against the code before #161, where the header does not exist.
+        val header = Me7LogFileContract.Header.valueOf("INTAKE_CAM_ANGLE_HEADER")
+        val before = header.header
+        try {
+            LogHeaderPreference.setHeader(header, "wnwi_w") // what Setup -> Log Headers does
+            session(File(XDF), logs = listOf(c)) {
+                app {
+                    openWdkugdn()
+                    awaitScreen("cam 40.0 at 4000 rpm") { tagTextOrNull("wdkugdn-cam-9") == "4000: 40.0" }
+                    assertTrue(tagText("wdkugdn-cam").startsWith("cam: wnwi_w"), tagText("wdkugdn-cam"))
+                    // wnwi_w (40 °KW) lies 10.63 / 12.62 / 14.49 % below R3 at 4000 / 5000 / 6000 rpm.
+                    val shown = grid("wdkugdn-output", 1, 12)[0].map { it.toDouble() }
+                    assertTrue(shown[9] < R3[9] - 5 && shown[10] < R3[10] - 5 && shown[11] < R3[11] - 5, "wnwi_w gives a smaller angle: $shown")
+                }
+            }
+        } finally {
+            LogHeaderPreference.setHeader(header, before)
+        }
+    }
+
+    @Test
+    fun `a loaded log without the configured cam column refuses the calculation and names the file, the column and Setup`() {
+        val good = log("good", listOf("wnwsrm_w"), wot(4000, 95, 20.0, 3))
+        val bad = log("bad", listOf("wnwi_w"), wot(4000, 95, 10.0, 3))
+        session(File(XDF), logs = listOf(good, bad)) { s ->
+            val stock = s.bytes()
+            app {
+                openWdkugdn()
+                awaitScreen("the refusal") { tagTextOrNull("wdkugdn-refusal") != null }
+                val reason = tagText("wdkugdn-refusal")
+                assertTrue(bad.name in reason && "wnwsrm_w" in reason && "Setup → Log Headers" in reason, reason)
+                assertTrue(good.name !in reason, reason)
+                assertFalse(exists("wdkugdn-output-cell-0-0"), "no output is shown for a refused calculation")
+                onNodeWithText(WRITE).assertIsNotEnabled()
+            }
+            assertContentEquals(stock, s.bytes(), "nothing was written")
+        }
+    }
+
+    // ── KFURL defined twice ───────────────────────────────────────────────
+
+    @Test
+    fun `KFURL defined twice and not assigned is a choice, nothing is shown or writable until it is made`() = session(File(XDF), assignKfurl = false) { s ->
+        val stock = s.bytes()
+        app {
+            openWdkugdn()
+            awaitScreen("the KFURL picker") { exists("wdkugdn-kfurl-picker") }
+            assertFalse(exists("wdkugdn-output-cell-0-0"), "no output is shown while KFURL is undecided")
+            onNodeWithText(WRITE).assertIsNotEnabled()
+            val options = (0..1).map { tagText("wdkugdn-kfurl-option-$it") }
+            assertTrue(options.any { "2x value" in it } && options.any { "2x value" !in it }, options.toString())
+            assertTrue(options.all { "KFURL" in it && "%/hPa" in it && "X" in it }, "description, unit and equation: $options")
+            val plain = options.indexOfFirst { "2x value" !in it }
+            onNodeWithTag("wdkugdn-kfurl-option-$plain").performClick()
+            waitForIdle()
+            awaitScreen("the output once KFURL is chosen") { exists("wdkugdn-output-cell-0-11") }
+            assertFalse(exists("wdkugdn-kfurl-picker"))
+            assertTrue(KfurlPreferences.getSelectedMap()!!.first.zAxis.equation.startsWith("0.000005"), "the car's KFURL assignment")
+            assertOutput("R1 after choosing the 0.000005 KFURL", R1)
+            onNodeWithText(WRITE).assertIsEnabled()
+        }
+        assertContentEquals(stock, s.bytes(), "nothing was written")
+    }
+
+    // ── harness ───────────────────────────────────────────────────────────
+
+    /** A session on private copies of [xdf] and [bin], ME7, with the profile applied and KFURL / KFPRG assigned as the car's setup does. */
+    private fun session(
+        xdf: File, bin: File = File(BIN), logs: List<File> = emptyList(), assignKfurl: Boolean = true, test: (ReplaySession) -> Unit
+    ) {
+        val platformBefore = EcuPlatformPreference.platform
+        SharedAxisPreferences.clear()
+        EcuPlatformPreference.platform = EcuPlatform.ME7
+        KfurlPreferences.setSelectedMap(null)
+        KfprgPreferences.setSelectedMap(null)
+        try {
+            DraftSessions.open(xdf, bin).use { s ->
+                assertTrue(s.xdfLoaded, "the app never finished loading ${xdf.name}")
+                s.awaitShownMatchesDisk()
+                applyProfile()
+                // The car's setup: the 551M definitions hold KFURL and KFPRG twice, the plain ones suit the stock BIN.
+                val maps = BinParser.mapList.value.map { it.first }
+                if (assignKfurl) KfurlPreferences.setSelectedMap(plain(maps, "KFURL", "2x value"))
+                KfprgPreferences.setSelectedMap(plain(maps, "KFPRG", "1/2 value"))
+                if (logs.isNotEmpty()) CarLogs.open(logs)
+                test(s)
+            }
+        } finally {
+            KfurlPreferences.setSelectedMap(null)
+            KfprgPreferences.setSelectedMap(null)
+            EcuPlatformPreference.platform = platformBefore
+        }
+    }
+
+    /** The one table of [name] whose description does not say [variant] (null when the file defines it once). */
+    private fun plain(maps: List<TableDefinition>, name: String, variant: String): TableDefinition? =
+        maps.filter { it.tableName == name }.let { all -> if (all.size == 1) all.single() else all.single { variant !in it.tableDescription } }
+
+    private fun applyProfile() {
+        val stream = ProfileManager::class.java.getResourceAsStream(PROFILE) ?: error("Profile not found: $PROFILE")
+        ProfileManager.applyProfile(
+            Json { ignoreUnknownKeys = true }.decodeFromString(ConfigurationProfile.serializer(), stream.bufferedReader().readText())
+        )
+    }
+
+    private fun app(test: SkikoComposeUiTest.() -> Unit) {
+        val navState = NavigationState() // after the platform preference, which it reads once
+        runSkikoComposeUiTest(size = WINDOW, testTimeout = 10.minutes) {
+            setContent {
+                CompositionLocalProvider(
+                    LocalClipboardManager provides InMemoryClipboard(),
+                    LocalFileChooser provides FakeFileChooser()
+                ) { MxTAppWithCar(navState) }
+            }
+            waitForIdle()
+            test()
+        }
+    }
+
+    private fun ComposeUiTest.openWdkugdn() {
+        openRail("Calibration")
+        openTab("WDKUGDN")
+        waitForIdle()
+    }
+
+    /** Writes from the screen and returns the BIN after it; the app's re-parse is awaited. */
+    private fun ComposeUiTest.write(s: ReplaySession, before: ByteArray): ByteArray {
+        awaitScreen("the Write button to be enabled") { runCatching { onNodeWithText(WRITE).assertIsEnabled() }.isSuccess }
+        clickWriteAndConfirm(WRITE, QUESTION)
+        assertEquals("Written successfully", tagText("wdkugdn-write-status"))
+        val after = s.bytes()
+        s.awaitShownMatchesDisk(listOf(definition(s, WDKUGDN_Z)))
+        waitForIdle()
+        return after
+    }
+
+    /** The output row as the screen shows it, against the script's values to the two decimals the grid shows. */
+    private fun ComposeUiTest.assertOutput(what: String, expected: List<Double>) {
+        awaitScreen("the output table") { exists("wdkugdn-output-cell-0-11") }
+        val shown = grid("wdkugdn-output", 1, 12)[0].map { it.toDouble() }
+        expected.indices.forEach { assertEquals(expected[it], shown[it], 0.0051, "$what: ${RPM[it]} rpm (shown $shown)") }
+    }
+
+    private fun ComposeUiTest.exists(tag: String): Boolean =
+        onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    private fun ComposeUiTest.tagTextOrNull(tag: String): String? = if (exists(tag)) tagText(tag) else null
+
+    private fun ComposeUiTest.awaitScreen(what: String, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 120_000
+        while (System.currentTimeMillis() < deadline) {
+            waitForIdle()
+            if (condition()) return
+            Thread.sleep(50)
+        }
+        throw AssertionError("the screen never showed $what")
+    }
+
+    private fun assertChangedOnly(before: ByteArray, after: ByteArray) {
+        val outside = ReplayOracles.changedOffsets(before, after).filter { it !in WDKUGDN_Z until WDKUGDN_Z + 24 }
+        assertTrue(outside.isEmpty(), "the write changed ${outside.size} bytes outside WDKUGDN, first at 0x${outside.firstOrNull()?.toString(16)}")
+    }
+
+    private fun definition(s: ReplaySession, zAddress: Int): TableDefinition =
+        s.shown.firstOrNull { it.first.zAxis.address == zAddress }?.first
+            ?: throw AssertionError("no map with z at 0x${zAddress.toString(16)} in the app's map list")
+
+    private fun words(bytes: ByteArray, at: Int): IntArray =
+        IntArray(12) { (bytes[at + 2 * it].toInt() and 0xFF) or ((bytes[at + 2 * it + 1].toInt() and 0xFF) shl 8) }
+
+    // ── logs cut from the public ME7Logger log ────────────────────────────
+
+    /** [count] rows at [rpm] and wdkba [throttle]; [cam] is the first extra column, [second] the second. */
+    private class Row(val rpm: Int, val throttle: Int, val cam: Double?, val second: Double?)
+
+    private fun wot(rpm: Int, throttle: Int, cam: Double?, count: Int, second: Double? = null) =
+        List(count) { Row(rpm, throttle, cam, second) }
+
+    /**
+     * A log with the preamble, header, units and title rows of [LOG], the extra [columns] appended (wnwsrm_w, wnwi_w ...), and
+     * [rows] in place of its data: each is a data row of the original with nmot and wdkba replaced.
+     */
+    private fun log(name: String, columns: List<String>, rows: List<Row>): File {
+        val lines = File(LOG).readLines(Charsets.ISO_8859_1)
+        val names = lines.indexOfFirst { l -> l.split(',').map { it.trim() }.let { "nmot" in it && "wdkba" in it } }
+        val header = lines[names].split(',').map { it.trim() }
+        val rpmAt = header.indexOf("nmot")
+        val throttleAt = header.indexOf("wdkba")
+        val template = lines[names + 3].split(',').toMutableList()
+        val out = ArrayList<String>(lines.subList(0, names + 3))
+        out[names] = out[names] + columns.joinToString("") { ", $it" }
+        out[names + 1] = out[names + 1] + columns.joinToString("") { ", °KW" }
+        out[names + 2] = out[names + 2] + columns.joinToString("") { ", \"$it\"" }
+        rows.forEachIndexed { i, row ->
+            val cells = template.toMutableList()
+            cells[0] = String.format(java.util.Locale.ROOT, "%.3f", i * 0.05)
+            cells[rpmAt] = row.rpm.toString()
+            cells[throttleAt] = row.throttle.toString()
+            val extra = columns.indices.map { k -> (if (k == 0) row.cam else row.second) ?: 0.0 }
+            out.add((cells + extra.map { it.toString() }).joinToString(", "))
+        }
+        val dir = Files.createTempDirectory("mxt-wdkugdn-logs").toFile().also { it.deleteOnExit() }
+        return File(dir, "log_wdkugdn_$name.csv").also { it.writeText(out.joinToString("\n") + "\n", Charsets.ISO_8859_1); it.deleteOnExit() }
+    }
+}

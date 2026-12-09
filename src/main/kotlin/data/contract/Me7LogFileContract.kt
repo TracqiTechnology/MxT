@@ -45,6 +45,10 @@ object Me7LogFileContract {
     const val TRANSIENT_COMPENSATION_LABEL = "rkukg_w"   // additive transient-compensation fuel mass (ME7 FR 158187)
     const val FUEL_CUT_ACTIVE_LABEL = "B_sa"             // fuel cut active
 
+    // Intake cam angle (°KW) the ECU addresses KFURL and KFPRG by (ME7 FR: wnwsrm_w, the setpoint-corrected
+    // angle, me7-raw.txt l.52965); read by the WDKUGDN tool. A user who logs wnwi_w sets it in Setup -> Log Headers.
+    const val INTAKE_CAM_ANGLE_LABEL = "wnwsrm_w"
+
     enum class Header(var header: String, val title: String) {
         START_TIME_HEADER(START_TIME_LABEL, "Start Time"),
         TIME_STAMP_COLUMN_HEADER(TIME_COLUMN_LABEL, "Timestamp"),
@@ -76,7 +80,8 @@ object Me7LogFileContract {
         FULL_LOAD_ENRICHMENT_HEADER(FULL_LOAD_ENRICHMENT_LABEL, "Full Load Enrichment"),
         CATALYST_HEATING_HEADER(CATALYST_HEATING_LABEL, "Catalyst Heating"),
         TRANSIENT_COMPENSATION_HEADER(TRANSIENT_COMPENSATION_LABEL, "Transient Compensation"),
-        FUEL_CUT_ACTIVE_HEADER(FUEL_CUT_ACTIVE_LABEL, "Fuel Cut Active");
+        FUEL_CUT_ACTIVE_HEADER(FUEL_CUT_ACTIVE_LABEL, "Fuel Cut Active"),
+        INTAKE_CAM_ANGLE_HEADER(INTAKE_CAM_ANGLE_LABEL, "Intake Cam Angle");
 
         /** The column name the contract ships with; [header] is the user's current mapping. */
         val defaultHeader: String = header

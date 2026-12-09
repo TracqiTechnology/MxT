@@ -25,6 +25,9 @@ import data.parser.xdf.TableDefinition
 import data.preferences.SharedAxisPreferences
 import data.preferences.bin.BinFilePreferences
 import data.preferences.kfvpdksd.KfvpdksdPreferences
+import data.parser.bin.BinParser
+import data.preferences.kfprg.KfprgPreferences
+import data.preferences.kfurl.KfurlPreferences
 import data.preferences.kfwdkmsn.KfwdkmsnPreferences
 import data.preferences.kp.KpFilePreferences
 import data.preferences.mlhfm.MlhfmPreferences
@@ -65,7 +68,7 @@ import kotlin.test.fail
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * W10, the throttle and MAF maps as a tuner works them: WDKUGDN written for one displacement and then another,
+ * W10, the throttle and MAF maps as a tuner works them: WDKUGDN calculated from the Funktionsrahmen and written (#161),
  * KFVPDKSD calculated from WOT logs and written (with KFVPDKSE, which shares its ratio axis), the BIN reopened,
  * and MLHFM left as it was. Every step goes through the app shell ([MxTApp]) and its real wiring; the only seam
  * is the file picker's answer.
@@ -91,7 +94,7 @@ class ThrottleW10ReplayTest {
 
     // One plain test over the pairs in scope (not a factory): scripts/verify-test-catches-bug matches by method name.
     @Test
-    fun `ME7 session - WDKUGDN at two displacements, KFVPDKSD and KFVPDKSE from logs, write and reopen`() {
+    fun `ME7 session - WDKUGDN from the FR, KFVPDKSD and KFVPDKSE from logs, write and reopen`() {
         // KFVPDKSD's expectations: ratio = pvdks / pus (#162), open fill 1.0 and the PSPVDKUG note (#164), kept-row note (#165).
         val failures = ThrottleW10.me7InScope.mapNotNull { pair ->
             runCatching { me7Session(pair) }.exceptionOrNull()?.let { pair to it }
@@ -114,18 +117,18 @@ class ThrottleW10ReplayTest {
 
             val chooser = FakeFileChooser()
             app(chooser) {
-                // ── 1. WDKUGDN at the profile's 2.7 L ──
+                // ── 1. WDKUGDN from the FR (#161), written, re-read, and written again ──
+                // Public data only: the pairs over a private definition file or a tuned BIN have no WDKUGDN step (#161).
                 openRail("Calibration")
-                openTab("WDKUGDN")
-                onNodeWithTag("wdkugdn-displacement").assertTextContains("2.7")
-                val first = writeWdkugdn(pair, s, stock, ThrottleW10.WDK_27)
-
-                // ── 2. The tuner changes the displacement and writes again ──
-                mainClock.advanceTimeBy(3500) // the success text clears itself after 3 s
-                waitForIdle()
-                onNodeWithTag("wdkugdn-displacement").performTextReplacement(ThrottleW10.WDK_25.litres)
-                waitForIdle()
-                val second = writeWdkugdn(pair, s, first, ThrottleW10.WDK_25)
+                val second = if (pair.wdkugdn) {
+                    assignKfurlAndKfprg()
+                    openTab("WDKUGDN")
+                    val first = writeWdkugdn(pair, s, stock, ThrottleW10.WDK_FR)
+                    // ── 2. Nothing the tuner does in between changes the result: a second write changes no byte ──
+                    mainClock.advanceTimeBy(3500) // the success text clears itself after 3 s
+                    waitForIdle()
+                    writeWdkugdn(pair, s, first, ThrottleW10.WDK_FR).also { assertContentEquals(first, it, "a second WDKUGDN write") }
+                } else stock
 
                 // ── 3. KFVPDKSD from the WOT logs ──
                 openTab("KFVPDKSD/E")
@@ -189,7 +192,7 @@ class ThrottleW10ReplayTest {
                     showKfvpdkse(fresh)
                     assertRatioMap("KFVPDKSE after reopening", ThrottleW10.KFVPDK_X_NEW, ThrottleW10.KFVPDKSE_NEW, pair, "kfvpdksd-current")
                 }
-                assertStoredWdkugdn("after reopening", fresh, ThrottleW10.WDK_25)
+                if (pair.wdkugdn) assertStoredWdkugdn("after reopening", fresh, ThrottleW10.WDK_FR)
 
                 // MLHFM: no screen of this session writes it. The BIN keeps its bytes and the app reads the DAMOS kg/h.
                 assertContentEquals(
@@ -205,29 +208,48 @@ class ThrottleW10ReplayTest {
     }
 
     /**
-     * Writes WDKUGDN for [case] from the screen and checks the BIN against the hand derivation. The WDKUGDN screen
+     * Writes WDKUGDN for [case] from the screen and checks the BIN against the hand derivation (#161). The WDKUGDN screen
      * shows only the calculated output, never the stored map, so the re-read is checked on the maps the app parsed.
      * Returns the BIN after the write.
      */
     private fun ComposeUiTest.writeWdkugdn(
         pair: Me7Pair, s: ReplaySession, before: ByteArray, case: WdkCase, scale: Double = ThrottleW10.WDKUGDN_XDF_SCALE
     ): ByteArray {
-        val shown = grid("wdkugdn-output", 1, 12)[0]
-        assertEquals(case.shown, ThrottleW10.WDK_COLUMNS.map { shown[it] }, "${case.litres} L: WDKUGDN output on screen")
+        assertWdkugdnOutput("output on screen", case)
         clickWriteAndConfirm("Write WDKUGDN to R1", WDK_QUESTION)
-        assertEquals("Written successfully", tagText("wdkugdn-write-status"), "${case.litres} L: write status")
+        assertEquals("Written successfully", tagText("wdkugdn-write-status"), "write status")
         val after = s.bytes()
         val stored = words(after, ThrottleW10.WDKUGDN_Z, 12)
-        assertEquals(
-            case.words.toList(), ThrottleW10.WDK_COLUMNS.map { stored[it] }, "${case.litres} L: WDKUGDN words at 0x14b56"
-        )
-        assertChangedOnly("${case.litres} L WDKUGDN write", before, after, ThrottleW10.WDKUGDN_Z until ThrottleW10.WDKUGDN_Z + 24)
+        assertEquals(case.words.toList(), ThrottleW10.WDK_COLUMNS.map { stored[it] }, "WDKUGDN words at 0x14b56")
+        assertChangedOnly("WDKUGDN write", before, after, ThrottleW10.WDKUGDN_Z until ThrottleW10.WDKUGDN_Z + 24)
         s.awaitShownMatchesDisk(listOf(definition(s, ThrottleW10.WDKUGDN_Z)))
         waitForIdle()
-        assertStoredWdkugdn("${case.litres} L after re-parse", s, case, scale)
-        val again = grid("wdkugdn-output", 1, 12)[0]
-        assertEquals(case.shown, ThrottleW10.WDK_COLUMNS.map { again[it] }, "${case.litres} L: output after the re-parse")
+        assertStoredWdkugdn("after re-parse", s, case, scale)
+        assertWdkugdnOutput("output after the re-parse", case)
         return after
+    }
+
+    /** The output row against the derived percentages, to the two decimals the grid shows. */
+    private fun ComposeUiTest.assertWdkugdnOutput(what: String, case: WdkCase) {
+        val shown = grid("wdkugdn-output", 1, 12)[0]
+        ThrottleW10.WDK_COLUMNS.forEachIndexed { i, column ->
+            assertEquals(case.percent[i], shown[column].toDouble(), 0.0051, "$what: WDKUGDN[$column] (shown ${shown[column]})")
+        }
+    }
+
+    /**
+     * The car's setup names the KFURL and KFPRG tables, as the Optimizer needs (OptimizerW9Interactions.assignKfurl). The 551M
+     * definitions hold both twice; the plain tables (KFURL 0.000005 / 5.0E-6, KFPRG 0.039063) suit the stock BIN, the "2x value"
+     * and "1/2 value" ones the 5120 BINs. Picked by factor, which XDF and KP both carry in the equation.
+     */
+    private fun assignKfurlAndKfprg() {
+        fun factor(def: TableDefinition) = Regex("^[0-9.eE+-]+").find(def.zAxis.equation.trim())?.value?.toDouble()
+            ?: fail("no factor in ${def.zAxis.equation}")
+        val maps = BinParser.mapList.value.map { it.first }
+        val urls = maps.filter { it.tableName.startsWith("KFURL") }
+        val prgs = maps.filter { it.tableName.startsWith("KFPRG") }
+        KfurlPreferences.setSelectedMap(urls.maxByOrNull { factor(it) } ?: fail("no KFURL"))
+        KfprgPreferences.setSelectedMap(prgs.minByOrNull { factor(it) } ?: fail("no KFPRG"))
     }
 
     private fun assertStoredWdkugdn(
@@ -296,7 +318,7 @@ class ThrottleW10ReplayTest {
     // ── the KP on its own ─────────────────────────────────────────────────
 
     @Test
-    fun `ME7 session on the 2019 KP alone - WDKUGDN at two displacements, write and reopen`() =
+    fun `ME7 session on the 2019 KP alone - WDKUGDN from the FR, write and reopen`() =
         onPlatform(EcuPlatform.ME7) {
             ConfigurationW6.withOwnPreferences {
                 ReplayTestBase.startUnstoppableCollectorsOnce()
@@ -314,14 +336,13 @@ class ThrottleW10ReplayTest {
 
                     app(FakeFileChooser()) {
                         openRail("Calibration")
+                        assignKfurlAndKfprg()
                         openTab("WDKUGDN")
-                        onNodeWithTag("wdkugdn-displacement").assertTextContains("2.7")
-                        val first = writeWdkugdn(pair, s, stock, ThrottleW10.WDK_27_KP, scale)
+                        val first = writeWdkugdn(pair, s, stock, ThrottleW10.WDK_FR_KP, scale)
                         mainClock.advanceTimeBy(3500)
                         waitForIdle()
-                        onNodeWithTag("wdkugdn-displacement").performTextReplacement(ThrottleW10.WDK_25_KP.litres)
-                        waitForIdle()
-                        writeWdkugdn(pair, s, first, ThrottleW10.WDK_25_KP, scale)
+                        // #161: the result never depends on what WDKUGDN holds, so a second write changes no byte.
+                        assertContentEquals(first, writeWdkugdn(pair, s, first, ThrottleW10.WDK_FR_KP, scale), "a second WDKUGDN write")
                     }
 
                     val written = s.bytes()
@@ -334,7 +355,7 @@ class ThrottleW10ReplayTest {
                             openTab("WDKUGDN")
                             onNodeWithText("Write WDKUGDN to R1").assertIsEnabled()
                         }
-                        assertStoredWdkugdn("after reopening", fresh, ThrottleW10.WDK_25_KP, scale)
+                        assertStoredWdkugdn("after reopening", fresh, ThrottleW10.WDK_FR_KP, scale)
                     }
                 }
             }
@@ -630,6 +651,9 @@ class ThrottleW10ReplayTest {
         } finally {
             EcuPlatformPreference.platform = platformBefore
             KfvpdksdPreferences.lastDirectory = directoryBefore
+            // #161: the WDKUGDN steps assign KFURL and KFPRG as the car's setup does; no later test inherits them.
+            KfurlPreferences.setSelectedMap(null)
+            KfprgPreferences.setSelectedMap(null)
         }
     }
 
