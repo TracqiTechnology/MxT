@@ -265,11 +265,15 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
     }
 }
 
-/** Imports [files] into R[revision] and, when the user had picked logs by hand, adds the new ones to the pick, except other-ECU logs (the default set leaves those out too). */
+/**
+ * Imports [files] into R[revision] and, when the user had picked logs by hand on a tool that reads several, adds the
+ * new ones to the pick, except other-ECU logs (the default set leaves those out too). A single-log tool's pick is left
+ * as it is: a second id would leave the tool reading none.
+ */
 internal fun importInto(logs: ToolLogs, revision: Int, files: List<File>): List<ImportResult> {
     val results = ProjectAccess.logs().import(logs.car, revision, files)
     val choice = LogChoices.get(logs.car.id, logs.tool)
-    if (choice != null) {
+    if (choice != null && !logs.single) {
         val added = results.filterIsInstance<ImportResult.Imported>().filterNot { LogVerdicts.otherEcu(logs.car, it.log.facts) }.map { it.log.id }
         LogChoices.set(logs.car.id, logs.tool, choice.copy(ids = choice.ids + added))
     }
