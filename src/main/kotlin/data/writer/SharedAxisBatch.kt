@@ -72,8 +72,10 @@ object SharedAxisBatch {
                 return writtenAxes.firstOrNull { sameGeometry(it.axis, axis) }
             }
 
-            val newX = hit(def.xAxis)?.values?.takeIf { !it.contentEquals(current.xAxis) }
-            val newY = hit(def.yAxis)?.values?.takeIf { !it.contentEquals(current.yAxis) }
+            // #216: an axis is moved when the counts written to its storage change, not when its parsed values
+            // differ: the XDF and the KP can scale the same storage differently.
+            val newX = hit(def.xAxis)?.let { movedAxis(def, def.xAxis!!, it.axis, it.values, current.xAxis) }
+            val newY = hit(def.yAxis)?.let { movedAxis(def, def.yAxis!!, it.axis, it.values, current.yAxis) }
             if (newX == null && newY == null) continue
             if (current.zAxis.isEmpty() || current.xAxis.isEmpty()) {
                 System.err.println(
@@ -127,4 +129,63 @@ object SharedAxisBatch {
         }
         return result
     }
+
+    /**
+     * The values [sibling] reads on its [axis] after the primary writes [requested] over [written] (the same
+     * storage), or null when the written counts leave [current], the sibling's parsed axis, as the BIN holds it.
+     *
+     * The primary's definition decides the stored counts and every sibling reads those counts through its own
+     * definition (#216). A sibling whose definition encodes [requested] to the same counts keeps [requested]; one
+     * that would encode other counts (the KP's 0.0234375 per count against the XDF's 0.023438) takes the values
+     * those counts decode to under its own scale, so its own encoding stores exactly the primary's bytes.
+     * Refuses when the counts cannot be read through the sibling's definition (a different byte order or float-ness).
+     */
+    private fun movedAxis(
+        sibling: TableDefinition,
+        axis: data.parser.xdf.AxisDefinition,
+        written: data.parser.xdf.AxisDefinition,
+        requested: Array<Double>,
+        current: Array<Double>
+    ): Array<Double>? {
+        val sameEncoding = axis.equation.trim() == written.equation.trim() && axis.varId == written.varId &&
+            axis.sizeBits == written.sizeBits && axis.isSigned == written.isSigned &&
+            axis.lsbFirst == written.lsbFirst && axis.isFloat == written.isFloat
+        // What the sibling reads at each breakpoint once the primary has stored [requested].
+        val read: Array<Double>
+        val chosen: Array<Double>
+        if (sameEncoding) {
+            read = Array(requested.size) { BinWriter.storedValue(written, requested[it]) }
+            chosen = requested
+        } else {
+            if (written.isFloat || axis.isFloat || written.lsbFirst != axis.lsbFirst) {
+                throw SharedAxisWriteRefusedException(
+                    listOf(sibling),
+                    "Refusing shared-axis write: '${sibling.tableName}' reads the written axis at 0x" +
+                        "${written.address.toString(16)} with a different byte order or number format, so the " +
+                        "counts written for it cannot be carried over"
+                )
+            }
+            val zero = BinWriter.decodeRaw(written, 0)
+            val step = BinWriter.decodeRaw(written, 1) - zero
+            val counts = LongArray(requested.size) { i ->
+                val raw = Math.rint((BinWriter.storedValue(written, requested[i]) - zero) / step).toLong()
+                // The same bit pattern, read as the sibling's signedness (an 8-bit 0xFF is 255, or -1).
+                val span = 1L shl axis.sizeBits
+                val half = span shr 1
+                when {
+                    written.isSigned == axis.isSigned -> raw
+                    axis.isSigned && raw >= half -> raw - span
+                    !axis.isSigned && raw < 0 -> raw + span
+                    else -> raw
+                }
+            }
+            read = Array(requested.size) { BinWriter.decodeRaw(axis, counts[it]) }
+            val sameCounts = requested.indices.all { close(BinWriter.storedValue(axis, requested[it]), read[it]) }
+            chosen = if (sameCounts) requested else read
+        }
+        val unchanged = read.size == current.size && read.indices.all { close(read[it], current[it]) }
+        return if (unchanged) null else chosen
+    }
+
+    private fun close(a: Double, b: Double): Boolean = Math.abs(a - b) <= 1e-9 * maxOf(1.0, Math.abs(a), Math.abs(b))
 }
