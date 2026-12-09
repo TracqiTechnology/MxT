@@ -8,12 +8,14 @@ import androidx.compose.ui.test.runComposeUiTest
 import data.parser.bin.BinParser
 import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.XdfParser
+import data.preferences.bin.BinFilePreferences
 import data.writer.SharedAxisBatch
 import data.writer.SharedAxisWriteRefusedException
 import domain.math.map.Map3d
 import replay.ReplayFixtures
 import support.GlobalTestStateSnapshot
 import support.nodeText
+import java.io.File
 import java.io.FileInputStream
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -56,8 +58,22 @@ class SharedAxisConfirmationTextTest {
         ReplayFixtures.require(BIN)
     }
 
+    private lateinit var tempDir: File
+
     @AfterTest
-    fun tearDown() = state.restore()
+    fun tearDown() {
+        state.restore()
+        if (::tempDir.isInitialized) tempDir.deleteRecursively()
+    }
+
+    /**
+     * The BIN the screens write is the shown one, and the dialog only claims a resample for a batch the writer accepts
+     * on it (#217): a private copy of the stock BIN is shown, as the temp-copy rule has it.
+     */
+    private fun showBinCopy() {
+        tempDir = kotlin.io.path.createTempDirectory("mxt-shared-axis-confirmation").toFile()
+        BinFilePreferences.setFile(BIN.copyTo(File(tempDir, BIN.name)))
+    }
 
     private fun kfmiopWrite(): Triple<List<SharedAxisQuery.SharedAxisImpact>, Pair<data.parser.xdf.TableDefinition, Map3d>, List<Pair<data.parser.xdf.TableDefinition, Map3d>>> {
         val (_, defs) = XdfParser.parseToList(FileInputStream(XDF))
@@ -72,6 +88,7 @@ class SharedAxisConfirmationTextTest {
     @Test
     fun `a Confirm that builds the resampled batch resamples every listed map`() {
         val (impacts, primary, siblings) = kfmiopWrite()
+        showBinCopy()
         assertEquals(setOf("KFZWOP", "KFZWOP2"), impacts.flatMap { it.affectedTables }.toSet())
         assertTrue(confirmResamplesListedMaps(impacts) { SharedAxisBatch.build(primary, siblings) })
     }
@@ -79,6 +96,7 @@ class SharedAxisConfirmationTextTest {
     @Test
     fun `a refused, partial or absent Confirm does not resample the listed maps`() {
         val (impacts, primary, siblings) = kfmiopWrite()
+        showBinCopy()
         assertFalse(
             confirmResamplesListedMaps(impacts) {
                 throw SharedAxisWriteRefusedException(siblings.map { it.first }, "refused")

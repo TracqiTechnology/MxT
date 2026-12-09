@@ -317,59 +317,76 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
         xdfSession(withKp = true) { s, xdf -> assertRpmBreakpointWritten(s, xdf) }
 
     /**
-     * Pins what happens today on the BIN whose KFZW load axis is the 16-bit one at 0x10032, and is not what
-     * the tuner wants: the profile selects the XDF's 16-bit KFZW, the new check counts "KFZW 16" and "KFZW2 16"
-     * as written, and the batch is then refused on its own bytes. The primary writes its unchanged load axis, so
-     * SharedAxisBatch resamples the KP's "KFZW2 16" along load too: the KP reads that axis as 9.75... (scale
-     * 0.0234375), the XDF as 9.750208... (0.023438), and one cell of "KFZW2 16" encodes a count away from "KFZW2"'s
-     * (first difference at 0x11d33). The dialog says Confirm resamples the listed maps, as the batch builds.
-     * Expected to change to the written result when SharedAxisBatch stops resampling an axis whose bytes are
-     * unchanged. Nothing is written.
+     * The BIN whose KFZW load axis is the 16-bit one at 0x10032: the profile selects the XDF's 16-bit KFZW, and the
+     * KP's "KFZW 16" and "KFZW2 16" are counted as written with KFZW and KFZW2. The XDF reads that load axis at
+     * 0.023438 per count and the KP's "KFZW2 16" at 0.0234375, so the two read the same stock count as 9.750208 and
+     * 9.75. Changed for #216 (and #217, the dialog's claim now holds): the write was refused at 0x11d33 ('KFZW2' and
+     * 'KFZW2 16' encode conflicting bytes), because SharedAxisBatch took "KFZW2 16"'s load axis for moved on the
+     * strength of that value difference and resampled it along load too. The rpm write leaves the load axis's bytes
+     * alone, so only rpm breakpoint 12 and row 12 of the maps on it change, as with the 8-bit axis.
      */
     @Test
-    fun `XDF with the KP on the 16-bit KFZW BIN - a new KFZW rpm breakpoint is refused on KFZW2 16 and nothing is written`() =
+    fun `XDF with the KP on the 16-bit KFZW BIN - a new KFZW rpm breakpoint is written over KFZW2 16 and the load axis is left alone`() =
         xdfSession(withKp = true, bin = BIN_16BIT, loadAt = KFZW_X_16BIT) { s, xdf ->
             val stock = s.bytes()
             assertEquals(0x7D, stock.u8(RPM_12), "the BIN is not the one the expected values are derived from")
+            val want = stock.copyOf().also { image ->
+                image[RPM_12] = 0x77
+                for ((z, row) in ROW_12_AFTER) {
+                    row.split(" ").forEachIndexed { column, byte -> image[z + 12 * 12 + column] = byte.toInt(16).toByte() }
+                }
+            }
             app {
                 openRail("Calibration")
                 openTab("KFZW")
                 assertKfzwShown("-10.5", lastLoad = "191.23") // 1fdf = 8159 x 0.023438
                 writeNewRpmBreakpoint(RESAMPLES_LISTED)
 
-                assertEquals(
-                    "Write failed: Refusing batch write: 'KFZW2' and 'KFZW2 16' encode conflicting bytes at 0x11d33",
-                    tagText("kfzw-write-status"), "write status"
-                )
-                assertImage(stock, s.bytes())
+                assertEquals("Written successfully", tagText("kfzw-write-status"), "write status")
+                assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(KfzwPreferences)))
                 waitForIdle()
                 openTab("KFZW (Comparison)")
-                assertEquals("5000", tagText("kfzw-original-y-12"), "the rpm breakpoint the app holds")
-                assertRow12Stock()
+                assertEquals("4760", tagText("kfzw-original-y-12"), "the re-read rpm breakpoint 12")
+                assertRow12Written16Bit()
             }
             reopenedWithTheXdf(s, xdf, withKp = true) { fresh ->
                 app {
                     openRail("Calibration")
                     openTab("KFZW")
                     openTab("KFZW (Input)")
-                    assertEquals("5000", tagText("kfzw-input-y-12"), "rpm breakpoint 12 after reopening")
+                    assertEquals("4760", tagText("kfzw-input-y-12"), "rpm breakpoint 12 after reopening")
                 }
-                assertRow12Stock()
-                assertImage(stock, fresh.bytes())
+                assertRow12Written16Bit()
+                assertImage(want, fresh.bytes())
             }
         }
 
-    /** The parse of KFZW (the 16-bit variant the screen holds) and "KFZW 16": rpm 5000 and row 12 as the BIN has it. */
-    private fun assertRow12Stock() {
-        for ((name, map) in listOf("KFZW" to parsed("KFZW", KFZW_X_16BIT), "KFZW 16" to parsed("KFZW 16"))) {
-            assertEquals(5000.0, map.yAxis[12], 1e-9, "$name rpm breakpoint 12")
-            // KFZW row 12 at 0x11d02: 37 37 33 2e ... f8 (xxd, signed).
-            assertEquals(0x37 * 0.75, map.zAxis[12][0], 1e-9, "$name z[12][0]")
-            assertEquals(0x2E * 0.75, map.zAxis[12][3], 1e-9, "$name z[12][3]")
-            assertEquals(-8 * 0.75, map.zAxis[12][11], 1e-9, "$name z[12][11], f8")
-            assertEquals(416 * 0.023438, map.xAxis[0], 1e-3, "$name first load breakpoint, 01a0 on 0x10032")
+    /**
+     * What the app parsed from the written 16-bit BIN, for the XDF's KFZW and the KP's "KFZW 16" and "KFZW2 16": rpm
+     * 4760 and row 12 as the 8-bit axis's [assertRow12] has it (same z bytes), and the first load breakpoint still the
+     * stock count 416 (01a0 at 0x10032) on each map's own scale.
+     */
+    private fun assertRow12Written16Bit() {
+        val maps = listOf(
+            Triple("KFZW", parsed("KFZW", KFZW_X_16BIT), 0.023438),
+            Triple("KFZW 16", parsed("KFZW 16"), 0.023438),
+            Triple("KFZW2 16", parsed("KFZW2 16"), 0.0234375)
+        )
+        for ((name, map, scale) in maps) {
+            assertEquals(4760.0, map.yAxis[12], 1e-9, "$name rpm breakpoint 12")
+            assertEquals(416 * scale, map.xAxis[0], 1e-9, "$name first load breakpoint, 01a0 on 0x10032")
+            assertEquals(8159 * scale, map.xAxis[11], 1e-9, "$name last load breakpoint, 1fdf on 0x10048")
         }
+        for ((name, map, _) in maps.take(2)) {
+            assertEquals(0x37 * 0.75, map.zAxis[12][0], 1e-9, "$name z[12][0]")
+            assertEquals(0x2C * 0.75, map.zAxis[12][3], 1e-9, "$name z[12][3]")
+            assertEquals(-7 * 0.75, map.zAxis[12][11], 1e-9, "$name z[12][11], f9")
+        }
+        val kfzw2 = parsed("KFZW2 16")
+        assertEquals(0x3F * 0.75, kfzw2.zAxis[12][0], 1e-9, "KFZW2 16 z[12][0]")
+        assertEquals(0x2F * 0.75, kfzw2.zAxis[12][3], 1e-9, "KFZW2 16 z[12][3]")
+        assertEquals(-3 * 0.75, kfzw2.zAxis[12][11], 1e-9, "KFZW2 16 z[12][11], fd")
     }
 
     /**

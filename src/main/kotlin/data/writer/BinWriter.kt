@@ -106,6 +106,33 @@ object BinWriter {
         // Bug #13: capture the pre-write stamp so a successful commit can advance
         // workspace values derived from these exact BIN bytes.
         val preStamp = SharedAxisPreferences.WorkspaceStamp(file.length(), file.lastModified())
+        val staged = stageBatch(file, writes)
+
+        replaceAtomically(file, staged)
+        // Bug #13: advance matching workspace stamps synchronously, before any
+        // write event can trigger UI reactions, so a calculated KFMIOP survives
+        // MxT's own committed writes.
+        val postStamp = SharedAxisPreferences.WorkspaceStamp(file.length(), file.lastModified())
+        SharedAxisPreferences.onBinWriteCommitted(file, preStamp, postStamp)
+        _commitCount.update { it + 1 }
+        writes.forEach { (tableDefinition, _) -> _writeEvents.tryEmit(tableDefinition) }
+    }
+
+    /**
+     * Every check [writeBatch] makes on a batch before it commits it, run on [file]'s bytes as they are now and
+     * without changing anything: no write, no stamp, no count, no event. Throws what [writeBatch] would throw,
+     * except that a locked file ([Drafts.lockedReason]) is only [writeBatch]'s to refuse. Lets a caller tell, before
+     * the user confirms, whether the writer will accept [writes] (#217).
+     */
+    internal fun checkBatch(file: File, writes: List<Pair<TableDefinition, Map3d>>) {
+        stageBatch(file, writes)
+    }
+
+    /** The BIN image [writes] produce on [file], once every check on it has passed. Reads [file]; writes nothing. */
+    private fun stageBatch(file: File, writes: List<Pair<TableDefinition, Map3d>>): ByteArray {
+        require(writes.isNotEmpty()) { "At least one table is required for a BIN write" }
+        require(file.exists() && file.isFile) { "BIN file does not exist: ${file.path}" }
+
         val original = file.readBytes()
         val regions = mutableListOf<WriteRegion>()
         for ((tableDefinition, map) in writes) {
@@ -156,15 +183,7 @@ object BinWriter {
             val parsed = parsedMaps[index].second
             validateDecodedMap(tableDefinition, requestedMap, parsed)
         }
-
-        replaceAtomically(file, staged)
-        // Bug #13: advance matching workspace stamps synchronously, before any
-        // write event can trigger UI reactions, so a calculated KFMIOP survives
-        // MxT's own committed writes.
-        val postStamp = SharedAxisPreferences.WorkspaceStamp(file.length(), file.lastModified())
-        SharedAxisPreferences.onBinWriteCommitted(file, preStamp, postStamp)
-        _commitCount.update { it + 1 }
-        writes.forEach { (tableDefinition, _) -> _writeEvents.tryEmit(tableDefinition) }
+        return staged
     }
 
     /**
