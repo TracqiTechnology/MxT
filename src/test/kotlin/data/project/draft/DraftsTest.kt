@@ -42,6 +42,7 @@ class DraftsTest {
 
     @AfterTest
     fun tearDown() {
+        heldDir?.release()
         Drafts.unbind()
         root.deleteRecursively()
         snapshot.restore()
@@ -254,21 +255,43 @@ class DraftsTest {
 
     private fun draftDir() = File(car.dir, "draft")
 
-    /** The disk state a Finish leaves when its delete of draft/ half-fails: revision registered, BIN gone, draft.json kept. */
-    private fun registeredButBinGone(bytes: Byte = 5): Draft {
+    private var heldDir: HeldDraftDir? = null
+
+    /**
+     * #265: the disk state a Finish leaves when its delete of draft/ cannot finish: revision registered, the
+     * Finish marker written, the draft's BIN gone, draft.json kept (held). Made by a real `Drafts.finish` whose
+     * folder is held from just after the revision is registered; it was a hand-built "no marker" state, which is
+     * now what a lost draft looks like. The folder stays held until [releaseLeftover].
+     */
+    private fun finishedLeftover(bytes: Byte = 5, beforeFinish: () -> Unit = {}): Draft {
+        HeldDraftDir.assumeItHolds()
         val draft = Drafts.create(car)
         draft.binFile.writeBytes(ByteArray(256) { bytes })
-        projects.addRevision(car.id, "First", draft.parent, draft.binFile)
-        assertTrue(draft.binFile.delete())
+        beforeFinish()
+        val hold = HeldDraftDir(draftDir()).also { heldDir = it }
+        val hooked = RepointHook(projects)
+        hooked.onRepoint = { assertTrue(draft.binFile.delete()); hold.acquire() }
+        Drafts.bind(hooked)
+        Drafts.finish(car, "First")
         assertTrue(File(draftDir(), "draft.json").isFile)
+        assertFalse(draft.binFile.exists())
         return draft
+    }
+
+    private fun releaseLeftover() = heldDir!!.release()
+
+    /** Lets the background retry give up (about a second), then frees the folder: only [Drafts.recover] can remove it now. */
+    private fun releaseAfterTheRetryGaveUp() {
+        Thread.sleep(1_300)
+        releaseLeftover()
     }
 
     @Test
     fun `a leftover draft json whose BIN is gone and whose revision is registered is no draft and the next create succeeds`() {
-        val draft = registeredButBinGone()
+        val draft = finishedLeftover()
         assertEquals(DraftState.None, Drafts.stateOf(car))
         assertEquals(WriteTarget.Refused("Create a draft from R1 to write"), Drafts.resolveWriteTarget())
+        releaseLeftover()
         val next = Drafts.create(car)
         assertEquals(2, next.number)
         assertEquals(1, next.parent)
@@ -279,15 +302,11 @@ class DraftsTest {
 
     @Test
     fun `a leftover whose draft number was passed by an import before finish is still recognised`() {
-        val draft = Drafts.create(car)
-        projects.addRevision(car.id, "Imported", 0, File(root, "imported.bin").also { it.writeBytes(ByteArray(256) { 4 }) })
-        assertEquals(2, Drafts.finish(car, "After import").number, "finish registers R2 although draft.json says 1")
-        // Rebuild the half-deleted state: draft.json (number 1) without any BIN.
-        draftDir().mkdirs()
-        File(draftDir(), "draft.json").writeText(
-            """{"number": ${draft.number}, "parent": 0, "createdAt": "${draft.createdAt}"}"""
-        )
+        // #265: the finish is a real one (it leaves its marker) instead of a hand-written draft.json.
+        finishedLeftover { projects.addRevision(car.id, "Imported", 0, File(root, "imported.bin").also { it.writeBytes(ByteArray(256) { 4 }) }) }
+        assertEquals(setOf(0, 1, 2), projects.revisions(car.id).map { it.number }.toSet(), "finish registered R2 although draft.json says 1")
         assertEquals(DraftState.None, Drafts.stateOf(car))
+        releaseLeftover()
         val next = Drafts.create(car)
         assertEquals(3, next.number)
         assertEquals(2, next.parent)
@@ -324,7 +343,7 @@ class DraftsTest {
         } finally {
             closer.join()
         }
-        assertFalse(draftDir().exists())
+        awaitDraftDirGone() // #265: the retry runs off the caller, so the folder goes after finish returns
         assertEquals(2, Drafts.create(car).number)
     }
 
@@ -341,26 +360,27 @@ class DraftsTest {
         } finally {
             closer.join()
         }
-        assertFalse(draftDir().exists())
+        awaitDraftDirGone() // #265: the retry runs off the caller, so the folder goes after finish returns
         assertEquals(2, Drafts.create(car).number)
+    }
+
+    private fun awaitDraftDirGone() {
+        val deadline = System.nanoTime() + 3_000_000_000L
+        while (draftDir().exists() && System.nanoTime() < deadline) Thread.sleep(10)
+        assertFalse(draftDir().exists(), "the background retry removes draft/ once the reader lets go")
     }
 
     @Test
     fun `recover and continue remove a leftover draft json whose BIN is gone and whose revision is registered`() {
-        registeredButBinGone()
+        finishedLeftover()
+        releaseAfterTheRetryGaveUp()
         Drafts.recover(car)
         assertFalse(draftDir().exists(), "recover removes the finished leftover")
-        registeredButBinGoneAgain()
+        // #265: the second leftover is a real finish of the next draft too.
+        finishedLeftover(bytes = 6)
+        releaseAfterTheRetryGaveUp()
         assertNull(Drafts.open(car), "a finished leftover is no draft to continue")
         assertFalse(draftDir().exists(), "continue removes the finished leftover")
-    }
-
-    /** A second half-deleted leftover: the next draft is registered, its BIN removed, draft.json kept. */
-    private fun registeredButBinGoneAgain() {
-        val draft = Drafts.create(car)
-        projects.addRevision(car.id, "Next", draft.parent, draft.binFile)
-        assertTrue(draft.binFile.delete())
-        assertTrue(File(draftDir(), "draft.json").isFile)
     }
 
     @Test
@@ -489,14 +509,14 @@ class DraftsTest {
         assertSettled()
     }
 
-    /** A Finish whose delete of draft/ half-failed: the revision is registered and the BIN gone, draft.json kept. */
+    /**
+     * #265: a real Finish, which removes draft/ whole (draft.json first). It was a hand-built "revision
+     * registered, BIN gone, draft.json kept" state without the Finish marker, which now reads as a lost draft.
+     */
     private fun halfFinished(): () -> Unit {
         val draft = Drafts.create(car)
         draft.binFile.writeBytes(ByteArray(256) { 5 })
-        return {
-            projects.addRevision(car.id, "First", draft.parent, draft.binFile)
-            assertTrue(draft.binFile.delete())
-        }
+        return { Drafts.finish(car, "First") }
     }
 
     @Test

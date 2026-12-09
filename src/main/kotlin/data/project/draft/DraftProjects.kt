@@ -99,4 +99,10 @@ sealed interface DraftState {
     data class Open(val draft: Draft) : DraftState
     /** `draft.json` exists but cannot be read; it is never deleted or rewritten. */
     data class Unreadable(val reason: String) : DraftState
+    /**
+     * A draft whose BIN went missing outside the app, while a revision with its parent and a number at or above
+     * its own exists (an import after it was created) and Finish left no marker: not a finished draft. Creating
+     * a draft removes it; [reason] says so.
+     */
+    data class Lost(val reason: String) : DraftState
 }
