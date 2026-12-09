@@ -655,23 +655,37 @@ The correct fix is always to calibrate the maps that actually model airflow — 
 
 ### Algorithm
 
-See https://en.wikipedia.org/wiki/Choked_flow.
+MxT calculates WDKUGDN the way the Funktionsrahmen defines it (#161): `wdkugd` is the throttle angle at the pressure ratio `pspvdk = PSPVDKUG = 0.95` ("Oberhalb des Druckverhältnisses pspvdk=0.95 ... wdkugd (Drosselklappenwinkel bei pspvdk=0.95)", me7-raw.txt l.52965, l.130412-130418). At that ratio the engine takes a known mass flow (the load model KFURL/KFPRG/KUMSRL), the throttle passes `KLAF(0.95)` of its choked flow, and KFWDKMSN turns the resulting normalised mass flow into an angle. For each WDKUGDN rpm breakpoint `n`, at the FR's reference state (pvdk 1013 hPa, 0 °C, so the pressure and temperature factors are 1):
 
-The model assumes that a gas velocity will reach a maximum of the speed of sound at which point it is choked.
+```
+rl     = KFURL(cam, n) × (0.95 × 1013 − KFPRG(cam, n))     [%]        FR l.52943: rl = ms / (KUMSRL × nmot)
+msdk   = rl × KUMSRL × n                                    [kg/h]
+msndk  = msdk / KLAF(0.95)                                  [kg/h]     FR l.52995-53010
+wdkugd = KFWDKMSN(n, msndk)                                 [%]        FR l.130380-130418
+```
 
-Note that the mass flow rate can still be increased if the upstream pressure is increased as this increases the density of the gas entering the orifice, but the model assumes a fixed upstream pressure of 1013mbar (standard sea level).
+KFURL, KFPRG and KFWDKMSN are read bilinearly and clamped at their axis ends (the 551M's KFURL starts at 680 rpm, so 240 and 520 rpm read that column). The result depends only on these maps and on WDKUGDN's own rpm axis, never on the values WDKUGDN holds now, so writing it twice changes nothing the second time.
 
-Assuming ideal gas behaviour, steady-state choked flow occurs when the downstream pressure falls below a critical value which is '0.528 * upstreamPressure'. For example '0.528 * 1013mbar = 535mbar'. 535mbar on the intake manifold
-side of the throttle body would cause the velocity of the air moving through the throttle body to reach the speed of sound and become choked.
+Where each input comes from, and what MxT does when it is missing (the WDKUGDN tab says which source it used):
 
-The amount of air (or pressure assuming a constant density) an engine will consume for a given displacement and RPM can be calculated. How much air the throttle body will flow at a given throttle angle can be determined (KFWDKMSN/KFMSNWDK).
-Therefore, using the critical value of 0.528, the throttle angle at which choking occurs can be calculated to produce WDKUGDN.
+| Input | Source | When missing or ambiguous |
+|-------|--------|---------------------------|
+| KFURL, KFPRG | The table the car's setup assigns, or the only one the definitions hold | Two definitions (the 551M XDF and KP hold both twice, scaled differently): the tab asks you to choose, and the choice is the car's setup assignment. None: not calculated, the tab names it |
+| KUMSRL | The BIN, through the definition's kg/h constant (the second, litre view of the same byte is not used) | None, two, or a value of zero or less: not calculated |
+| KLAF | The curve of that name in the loaded definitions, read at 0.95 | None in the definitions: the isentropic curve of air (κ = 1.4, 1 below the critical ratio 0.528, 0.4493 at 0.95), named on screen. A curve whose axis does not reach 0.95, or whose value there is outside (0, 1]: not calculated |
+| Cam angle | The tool's logs, column *Intake Cam Angle* of Setup → Log Headers (default `wnwsrm_w`, °KW) | No log, or no full-throttle sample at a breakpoint: the first cam row of KFURL/KFPRG, and the tab lists the breakpoints. A log without the column: the tab refuses, naming the file |
 
-While this model can used to achieve a baseline WDKUGDN, it appears that it has been tuned empirically. Unless you have changed the throttle body or engine displacement WDKUDGN should not have to be modified.
+**Cam angle and WOT rule.** KFURL and KFPRG are addressed by the cam angle, which the ECU logs as `wnwsrm_w`. The column names come from Setup → Log Headers like every other log column (*Intake Cam Angle*, default `wnwsrm_w`): if you log `wnwi_w`, the actual angle, set it there; there is no automatic fallback. MxT reads every log of the WDKUGDN tool and keeps the full-throttle samples (`wdkba` at least 80, the same threshold as the Optimizer's default). Each sample belongs to the WDKUGDN breakpoint whose rpm bin holds it (bins end halfway between neighbouring breakpoints; the outer bins reach half a gap beyond the first and last), and a breakpoint's cam angle is the mean angle of its samples across all logs. KFURL and KFPRG are read at that mean angle. The tab shows the angle used at each breakpoint and the column it came from, and Write waits until the logs are read. If a loaded log lacks `nmot`, `wdkba` or the cam column, the tab does not calculate and names the file, the column and Setup → Log Headers.
+
+The calculation follows whatever the loaded definitions say. The bundled 551M definitions round KFURL (0.000005 against Bosch's 0.3/65536) and KUMSRL (0.000008 against 1/128000), so through them the 6000 rpm value is about 64 %; with Bosch's own scales the same BIN gives about 58.6 %. Correcting those scales is a definition-file matter (#192), not part of this calculation.
+
+The stock 0002 holds 50.2 % at 6000 rpm: that map was tuned empirically, and MxT does not reproduce it. The earlier choked-flow model (0.528 of the upstream pressure, from the displacement) matched neither the stock BIN nor the Funktionsrahmen, and is gone; the displacement field of the tab went with it, because the BIN's own KUMSRL fixes the mass flow (the tab shows the displacement it implies).
 
 ### Usage
 
-* Calculate WDKUGDN for your engine's displacement
+* Open the WDKUGDN tab with the car's logs imported (full-throttle pulls that carry `nmot`, `wdkba` and the cam angle column set in Setup → Log Headers, `wnwsrm_w` by default)
+* If the definitions hold KFURL or KFPRG twice, choose the one this car uses
+* Read the sources the tab names (KLAF, KUMSRL, cam angles), then **Write WDKUGDN**
 
 ---
 
