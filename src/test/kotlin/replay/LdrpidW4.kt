@@ -155,6 +155,9 @@ object LdrpidW4 {
         if (full()) pair(me7, "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin", "551M stock MAP 5120") else null
     )
 
+    /** One 551M BIN of the sweep by label, whatever the sweep scope (#173 opens the stock MAP 5120 BIN in every run). */
+    fun me7Pair(bin: String, label: String): Pair = pair(me7, bin, label)
+
     fun med17Pairs(): List<Pair> = listOf(
         pair(med17, "example/med17/404E/MED17_1_62_STOCK.bin", "404E stock"),
         pair(med17, "example/med17/404E/ots/ots-stage-1.bin", "404E OTS stage-1")
