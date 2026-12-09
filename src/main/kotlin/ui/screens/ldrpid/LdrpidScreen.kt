@@ -33,6 +33,7 @@ import data.writer.BinWriter
 import domain.math.map.Map3d
 import domain.model.ldrpid.LdrpidCalculator
 import domain.model.ldrpid.LdrpidOptimizerBridge
+import domain.model.ldrpid.kfldimxAxisConflicts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -100,6 +101,10 @@ fun LdrpidScreen() {
 
     val kfldrlPair = remember(mapList) { findMap(mapList, KfldrlPreferences) }
     val kfldimxPair = remember(mapList) { findMap(mapList, KfldimxPreferences) }
+    // #173: another definition of KFLDIMX's load axis storage that reads it at another scale
+    val kfldimxConflicts = remember(mapList, kfldimxPair) {
+        kfldimxPair?.let { kfldimxAxisConflicts(mapList, it) } ?: emptyList()
+    }
 
     // State for the 4 map tables
     var nonLinearMap by remember { mutableStateOf<Map3d?>(null) }
@@ -221,7 +226,18 @@ fun LdrpidScreen() {
         AlertDialog(
             onDismissRequest = { showWriteKfldimxConfirm = false },
             title = { Text(writeTarget.writeQuestion("KFLDIMX")) },
-            text = { Text("Are you sure you want to write KFLDIMX to the binary?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Are you sure you want to write KFLDIMX to the binary?")
+                    for (conflict in kfldimxConflicts) {
+                        Text(
+                            conflict.writeWarning(writesOther = false),
+                            modifier = Modifier.testTag("ldrpid-kfldimx-write-axis-warning"),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     showWriteKfldimxConfirm = false
@@ -395,6 +411,7 @@ fun LdrpidScreen() {
             kfldrlMap = kfldrlMap,
             kfldimxMap = kfldimxMap,
             kfldimxXAxis = kfldimxXAxis,
+            kfldimxAxisNotices = kfldimxConflicts.map { it.notice },
             onNonLinearChanged = { recomputeFromNonLinear(it) },
             nonLinearSampleCounts = nonLinearSampleCounts,
             kfldrlSampleCounts = kfldrlSampleCounts,
@@ -556,6 +573,7 @@ private fun LdrpidComparisonArea(
     kfldrlMap: Map3d?,
     kfldimxMap: Map3d?,
     kfldimxXAxis: Array<Array<Double>>?,
+    kfldimxAxisNotices: List<String> = emptyList(),
     onNonLinearChanged: (Map3d) -> Unit,
     nonLinearSampleCounts: Array<IntArray>? = null,
     kfldrlSampleCounts: Array<IntArray>? = null,
@@ -579,7 +597,7 @@ private fun LdrpidComparisonArea(
         when (selectedTab) {
             0 -> BoostTablesTab(nonLinearMap, linearMap, onNonLinearChanged, Modifier.fillMaxWidth().weight(1f), nonLinearSampleCounts)
             1 -> KfldrlTab(kfldrlMap, Modifier.fillMaxWidth().weight(1f), kfldrlSampleCounts, onExportToOptimizer)
-            2 -> KfldimxTab(kfldimxMap, kfldimxXAxis, Modifier.fillMaxWidth().weight(1f), kfldimxSampleCounts)
+            2 -> KfldimxTab(kfldimxMap, kfldimxXAxis, Modifier.fillMaxWidth().weight(1f), kfldimxSampleCounts, kfldimxAxisNotices)
             3 -> PidAnalysisTab(logDiagnostics, setpointLine, Modifier.fillMaxWidth().weight(1f))
         }
     }
@@ -696,10 +714,28 @@ private fun KfldimxTab(
     kfldimxMap: Map3d?,
     kfldimxXAxis: Array<Array<Double>>?,
     modifier: Modifier = Modifier,
-    sampleCounts: Array<IntArray>? = null
+    sampleCounts: Array<IntArray>? = null,
+    axisNotices: List<String> = emptyList()
 ) {
     val tq = TqTheme.colors
     Column(modifier = modifier) {
+        if (axisNotices.isNotEmpty()) {
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("ldrpid-kfldimx-axis-notice")
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    for (notice in axisNotices) {
+                        Text(
+                            notice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
+                }
+            }
+        }
         if (kfldimxXAxis != null) {
             Surface(
                 shape = MaterialTheme.shapes.small,
