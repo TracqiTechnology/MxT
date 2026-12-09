@@ -127,6 +127,7 @@ class PlsolMed17PbrintsReplayTest : ReplayTestBase() {
                 assertTrue(waitFor(10_000) { holds(value) }, "no field holds the WOT mean $value")
             }
             assertTrue(!exists("plsol-pbrints-note"), "pbrints_w was logged: no note about a missing one")
+            assertTrue(!exists("plsol-pbrints-chart-note"), "pbrints_w was logged: no chart note about a missing one")
             onNode(isToggleable()).performClick() // back to PSI, the unit a returning screen starts in
             waitForIdle()
             val curves = requestedCurves()
@@ -146,15 +147,25 @@ class PlsolMed17PbrintsReplayTest : ReplayTestBase() {
     }
 
     @Test
-    fun `a log without pbrints_w leaves the field at 0 with a note and the curve is rlsol over fupsrls_w (#220)`() {
+    fun `a log without pbrints_w leaves the field at 0 with a field note and a chart note, and a typed value replaces both (#220)`() {
         session(log("2025-01-02_00.00.00_log.csv", withPbrints = false)) {
             assertRequested("no pbrints_w, PSI", WITHOUT_PBRINTS, 1005.0, psi = true)
             assertTrue(waitFor(10_000) { holds("0.1050") }, "fupsrls_w mean not filled in")
             assertTrue(holds("0.0"), "the pbrints_w field is not at 0")
             assertTrue(exists("plsol-pbrints-note"), "no note that pbrints_w was not logged")
-            assertEquals(
-                "pbrints_w was not logged: using 0.0 hPa", textUnderTag("plsol-pbrints-note"), "the note under the field"
-            )
+            val missing = "pbrints_w is missing from the log: using 0.0 hPa, so the curve reads low by about pbrints_w " +
+                "(around 340 hPa at WOT on stock 404E). Log pbrints_w or enter it."
+            assertEquals(missing, textUnderTag("plsol-pbrints-note"), "the note under the field")
+            assertTrue(exists("plsol-pbrints-chart-note"), "no note on the chart")
+            assertEquals(missing, textUnderTag("plsol-pbrints-chart-note"), "the note on the chart")
+
+            // Typing a value replaces the warning with a statement that the entered value is in use, in both places.
+            fieldHolding("0.0").performTextReplacement("340")
+            waitForIdle()
+            assertRequested("pbrints typed 340", WITHOUT_PBRINTS.map { it + 340.0 }, 1005.0, psi = true)
+            val typed = "pbrints_w entered by hand: using 340.0 hPa"
+            assertEquals(typed, textUnderTag("plsol-pbrints-note"), "the note under the field after typing")
+            assertEquals(typed, textUnderTag("plsol-pbrints-chart-note"), "the note on the chart after typing")
         }
     }
 }

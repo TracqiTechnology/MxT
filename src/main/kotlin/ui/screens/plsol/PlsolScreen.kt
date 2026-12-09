@@ -34,6 +34,23 @@ import ui.theme.Primary
 import java.io.File
 import java.util.Locale
 
+/** Where the MED17 pbrints_w in use came from. */
+private enum class PbrintsSource { LOGGED, TYPED, MISSING }
+
+/**
+ * The note under the pbrints_w field and above the MED17 PLSOL chart when the value did not come from the log.
+ * psrs_w = rlsol / fupsrls_w + pbrints_w (MED17 FR BGRLSOL Bild PSRS), so a missing pbrints_w lowers the whole curve
+ * by its value; on stock 404E that is about 340 hPa at WOT.
+ */
+private fun pbrintsNote(source: PbrintsSource, pbrints: String): String {
+    val used = pbrints.toDoubleOrNull() ?: PlsolPreferences.DEFAULT_PBRINTS_HPA
+    return when (source) {
+        PbrintsSource.TYPED -> "pbrints_w entered by hand: using $used hPa"
+        else -> "pbrints_w is missing from the log: using $used hPa, so the curve reads low by about pbrints_w " +
+            "(around 340 hPa at WOT on stock 404E). Log pbrints_w or enter it."
+    }
+}
+
 @Composable
 fun PlsolScreen(initialTab: Int = 0) {
     var barometricPressure by remember { mutableStateOf(PlsolPreferences.barometricPressure.toString()) }
@@ -41,7 +58,8 @@ fun PlsolScreen(initialTab: Int = 0) {
     var kfurl by remember { mutableStateOf(PlsolPreferences.kfurl.toString()) }
     // MED17 only: pbrints_w (hPa), the residual-gas partial pressure psrs_w adds; 0 until a log or the user sets it.
     var pbrints by remember { mutableStateOf(PlsolPreferences.pbrints.toString()) }
-    var pbrintsLogged by remember { mutableStateOf(false) }
+    // Where the pbrints_w in use came from: only a logged or a typed value is real; otherwise the curve is missing it.
+    var pbrintsSource by remember { mutableStateOf(PbrintsSource.MISSING) }
     var displacement by remember { mutableStateOf(PlsolPreferences.displacement.toString()) }
     var maxRpm by remember { mutableStateOf(PlsolPreferences.rpm.toString()) }
 
@@ -210,10 +228,12 @@ fun PlsolScreen(initialTab: Int = 0) {
                     // MED17: auto-fill pbrints_w from the WOT mean. A log without it leaves the field as it was
                     // (0 by default) and the note under the field says so.
                     if (isMed17) {
-                        pbrintsLogged = wotPbrints.isNotEmpty()
                         if (wotPbrints.isNotEmpty()) {
                             pbrints = "%.1f".format(Locale.ROOT, wotPbrints.average())
                             PlsolPreferences.pbrints = pbrints.toDouble()
+                            pbrintsSource = PbrintsSource.LOGGED
+                        } else if (pbrintsSource != PbrintsSource.TYPED) {
+                            pbrintsSource = PbrintsSource.MISSING
                         }
                     }
                 }
@@ -348,12 +368,24 @@ fun PlsolScreen(initialTab: Int = 0) {
                                 )
                             )
                         }
-                        LineChart(
-                            series = series,
-                            title = "PLSOL",
-                            xAxisLabel = "Requested Load",
-                            yAxisLabel = unitLabel
-                        )
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (isMed17 && pbrintsSource != PbrintsSource.LOGGED) {
+                                Text(
+                                    text = pbrintsNote(pbrintsSource, pbrints),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.error.takeIf { pbrintsSource == PbrintsSource.MISSING }
+                                        ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(bottom = 4.dp).testTag("plsol-pbrints-chart-note")
+                                )
+                            }
+                            LineChart(
+                                series = series,
+                                title = "PLSOL",
+                                xAxisLabel = "Requested Load",
+                                yAxisLabel = unitLabel,
+                                modifier = Modifier.fillMaxWidth().weight(1f)
+                            )
+                        }
                     }
                     1 -> {
                         LineChart(
@@ -442,13 +474,14 @@ fun PlsolScreen(initialTab: Int = 0) {
                             tooltip = "MED17 target residual-gas partial pressure (BGLWM pbrints_w). The MED17 setpoint is psrs_w = rlsol / fupsrls_w + pbrints_w (BGRLSOL, Bild PSRS), so this offsets the whole curve. Filled from the WOT mean of the logged pbrints_w.",
                             onValueChange = {
                                 pbrints = it
+                                pbrintsSource = PbrintsSource.TYPED
                                 it.toDoubleOrNull()?.let { v -> PlsolPreferences.pbrints = v }
                             },
                             modifier = Modifier.fillMaxWidth()
                         )
-                        if (!pbrintsLogged) {
+                        if (pbrintsSource != PbrintsSource.LOGGED) {
                             Text(
-                                text = "pbrints_w was not logged: using ${pbrints.toDoubleOrNull() ?: PlsolPreferences.DEFAULT_PBRINTS_HPA} hPa",
+                                text = pbrintsNote(pbrintsSource, pbrints),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.testTag("plsol-pbrints-note")
