@@ -34,11 +34,41 @@ import ui.theme.Primary
 import java.io.File
 import java.util.Locale
 
+/**
+ * Where the MED17 pbrints_w in use came from. SAVED is a non-default value kept from an earlier entry or log while the
+ * current log has none; MISSING is the default (0), so nothing at all is in the curve.
+ */
+private enum class PbrintsSource { LOGGED, TYPED, SAVED, MISSING }
+
+/** The source of a pbrints_w that is not in the current log: the default means none was ever given. */
+private fun unloggedPbrintsSource(pbrints: Double) =
+    if (pbrints == PlsolPreferences.DEFAULT_PBRINTS_HPA) PbrintsSource.MISSING else PbrintsSource.SAVED
+
+/**
+ * The note under the pbrints_w field and above the MED17 PLSOL chart when the value did not come from the log.
+ * psrs_w = rlsol / fupsrls_w + pbrints_w (MED17 FR BGRLSOL Bild PSRS), so a missing pbrints_w lowers the whole curve
+ * by its value; on stock 404E that is about 340 hPa at WOT.
+ */
+private fun pbrintsNote(source: PbrintsSource, pbrints: String): String {
+    val used = pbrints.toDoubleOrNull() ?: PlsolPreferences.DEFAULT_PBRINTS_HPA
+    return when (source) {
+        PbrintsSource.TYPED -> "pbrints_w entered by hand: using $used hPa"
+        PbrintsSource.SAVED -> "pbrints_w is not in this log: using the saved $used hPa"
+        else -> "pbrints_w is missing from the log: using $used hPa, so the curve reads low by about pbrints_w " +
+            "(around 340 hPa at WOT on stock 404E). Log pbrints_w or enter it."
+    }
+}
+
 @Composable
 fun PlsolScreen(initialTab: Int = 0) {
     var barometricPressure by remember { mutableStateOf(PlsolPreferences.barometricPressure.toString()) }
     var intakeAirTemp by remember { mutableStateOf(PlsolPreferences.intakeAirTemperature.toString()) }
     var kfurl by remember { mutableStateOf(PlsolPreferences.kfurl.toString()) }
+    // MED17 only: pbrints_w (hPa), the residual-gas partial pressure psrs_w adds; 0 until a log or the user sets it.
+    var pbrints by remember { mutableStateOf(PlsolPreferences.pbrints.toString()) }
+    // Where the pbrints_w in use came from: only a logged or a typed value is real; otherwise the curve is missing it.
+    // The value is persisted, so a returning screen starts from it: a saved non-default value is not a missing one.
+    var pbrintsSource by remember { mutableStateOf(unloggedPbrintsSource(PlsolPreferences.pbrints)) }
     var displacement by remember { mutableStateOf(PlsolPreferences.displacement.toString()) }
     var maxRpm by remember { mutableStateOf(PlsolPreferences.rpm.toString()) }
 
@@ -61,7 +91,7 @@ fun PlsolScreen(initialTab: Int = 0) {
     val scope = rememberCoroutineScope()
 
     // Calculate all chart data
-    val chartData by remember(barometricPressure, intakeAirTemp, kfurl, displacement, maxRpm) {
+    val chartData by remember(barometricPressure, intakeAirTemp, kfurl, pbrints, displacement, maxRpm) {
         derivedStateOf {
             val pu = barometricPressure.toDoubleOrNull() ?: 1013.0
             val tans = intakeAirTemp.toDoubleOrNull() ?: 20.0
@@ -69,8 +99,10 @@ fun PlsolScreen(initialTab: Int = 0) {
             val dispVal = displacement.toDoubleOrNull() ?: 2.7
             val rpmVal = maxRpm.toIntOrNull() ?: 6000
 
-            // MED17 logs (and the field) hold fupsrl_w itself, which has no ME7 ftbr; ME7 holds the KFURL slope ftbr scales.
-            val plsol = Plsol(pu, tans, kfurlVal, fupsrlIsFinal = isMed17)
+            // MED17: psrs_w = rlsol / fupsrls_w + pbrints_w (MED17 FR BGRLSOL Bild PSRS), the fields hold the logged
+            // values themselves. ME7: the KFURL slope, scaled by ftbr, with pirg, fpbrkds and vpsspls.
+            val plsol = if (isMed17) Plsol.med17(kfurlVal, pbrints.toDoubleOrNull() ?: PlsolPreferences.DEFAULT_PBRINTS_HPA)
+            else Plsol(pu, tans, kfurlVal)
 
             // Pressure/Load chart: both PSI and mbar absolute
             val absolutePointsPsi = plsol.points.map { p -> Pair(p.x, p.y * 0.0145038) }
@@ -103,6 +135,7 @@ fun PlsolScreen(initialTab: Int = 0) {
                 val baroValues: List<Double>
                 val throttleValues: List<Double>
                 var fupsrlsValues: List<Double> = emptyList()
+                var pbrintsValues: List<Double> = emptyList()
                 var intakeTempValues: List<Double> = emptyList()
 
                 if (isMed17) {
@@ -120,6 +153,7 @@ fun PlsolScreen(initialTab: Int = 0) {
                     baroValues = values[Med17LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER] ?: emptyList()
                     throttleValues = values[Med17LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER] ?: emptyList()
                     fupsrlsValues = values[Med17LogFileContract.Header.FUPSRLS_HEADER] ?: emptyList()
+                    pbrintsValues = values[Med17LogFileContract.Header.PBRINTS_HEADER] ?: emptyList()
                     intakeTempValues = values[Med17LogFileContract.Header.INTAKE_TEMPERATURE_HEADER] ?: emptyList()
                 } else {
                     val parser = Me7LogParser()
@@ -148,6 +182,7 @@ fun PlsolScreen(initialTab: Int = 0) {
                 val wotPressures = mutableListOf<Double>()
                 val wotBaros = mutableListOf<Double>()
                 val wotFupsrls = mutableListOf<Double>()
+                val wotPbrints = mutableListOf<Double>()
                 val wotIntakeTemps = mutableListOf<Double>()
                 for (i in loadValues.indices) {
                     if (i < throttleValues.size && throttleValues[i] > 90.0) {
@@ -163,6 +198,9 @@ fun PlsolScreen(initialTab: Int = 0) {
                         }
                         if (i < fupsrlsValues.size) {
                             wotFupsrls.add(fupsrlsValues[i])
+                        }
+                        if (i < pbrintsValues.size && !pbrintsValues[i].isNaN()) {
+                            wotPbrints.add(pbrintsValues[i])
                         }
                         if (i < intakeTempValues.size) {
                             wotIntakeTemps.add(intakeTempValues[i])
@@ -202,6 +240,18 @@ fun PlsolScreen(initialTab: Int = 0) {
                     if (logKfurl != null) {
                         kfurl = "%.4f".format(Locale.ROOT, logKfurl)
                         PlsolPreferences.kfurl = kfurl.toDouble()
+                    }
+
+                    // MED17: auto-fill pbrints_w from the WOT mean. A log without it leaves the field as it was
+                    // (0 by default) and the note under the field says so.
+                    if (isMed17) {
+                        if (wotPbrints.isNotEmpty()) {
+                            pbrints = "%.1f".format(Locale.ROOT, wotPbrints.average())
+                            PlsolPreferences.pbrints = pbrints.toDouble()
+                            pbrintsSource = PbrintsSource.LOGGED
+                        } else if (pbrintsSource != PbrintsSource.TYPED) {
+                            pbrintsSource = unloggedPbrintsSource(pbrints.toDoubleOrNull() ?: PlsolPreferences.DEFAULT_PBRINTS_HPA)
+                        }
                     }
                 }
             }
@@ -344,12 +394,24 @@ fun PlsolScreen(initialTab: Int = 0) {
                                 )
                             )
                         }
-                        LineChart(
-                            series = series,
-                            title = "PLSOL",
-                            xAxisLabel = "Requested Load",
-                            yAxisLabel = unitLabel
-                        )
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (isMed17 && pbrintsSource != PbrintsSource.LOGGED) {
+                                Text(
+                                    text = pbrintsNote(pbrintsSource, pbrints),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.error.takeIf { pbrintsSource == PbrintsSource.MISSING }
+                                        ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(bottom = 4.dp).testTag("plsol-pbrints-chart-note")
+                                )
+                            }
+                            LineChart(
+                                series = series,
+                                title = "PLSOL",
+                                xAxisLabel = "Requested Load",
+                                yAxisLabel = unitLabel,
+                                modifier = Modifier.fillMaxWidth().weight(1f)
+                            )
+                        }
                     }
                     1 -> {
                         LineChart(
@@ -429,6 +491,30 @@ fun PlsolScreen(initialTab: Int = 0) {
                     },
                     modifier = Modifier.weight(1f)
                 )
+                if (isMed17) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        ColumnParameterField(
+                            label = "pbrints_w",
+                            value = pbrints,
+                            unit = "hPa",
+                            tooltip = "MED17 target residual-gas partial pressure (BGLWM pbrints_w). The MED17 setpoint is psrs_w = rlsol / fupsrls_w + pbrints_w (BGRLSOL, Bild PSRS), so this offsets the whole curve. Filled from the WOT mean of the logged pbrints_w.",
+                            onValueChange = {
+                                pbrints = it
+                                pbrintsSource = PbrintsSource.TYPED
+                                it.toDoubleOrNull()?.let { v -> PlsolPreferences.pbrints = v }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (pbrintsSource != PbrintsSource.LOGGED) {
+                            Text(
+                                text = pbrintsNote(pbrintsSource, pbrints),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("plsol-pbrints-note")
+                            )
+                        }
+                    }
+                }
                 ColumnParameterField(
                     label = "Displacement",
                     value = displacement,
