@@ -1,5 +1,6 @@
 package data.writer
 
+import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 
@@ -63,8 +64,22 @@ object SharedAxisBatch {
             )
         }
 
+        fun sameEncoding(a: data.parser.xdf.AxisDefinition, b: data.parser.xdf.AxisDefinition) =
+            a.equation.trim() == b.equation.trim() && a.varId == b.varId && a.sizeBits == b.sizeBits &&
+                a.isSigned == b.isSigned && a.lsbFirst == b.lsbFirst && a.isFloat == b.isFloat
+        // A sibling that reads the written storage through the primary's own definition goes first: when two
+        // siblings store the same z bytes, that one is the one resampled (below), so the bytes are the ones the
+        // primary's counts decode and encode to without a rounding step through another scale (#216).
+        val ordered = siblings.sortedBy { (def, _) ->
+            val identical = listOfNotNull(def.xAxis, def.yAxis).all { axis ->
+                writtenAxes.none { sameGeometry(it.axis, axis) } ||
+                    writtenAxes.filter { sameGeometry(it.axis, axis) }.all { sameEncoding(it.axis, axis) }
+            }
+            if (identical) 0 else 1
+        }
+
         val result = mutableListOf(primary)
-        for ((def, current) in siblings) {
+        for ((def, current) in ordered) {
             if (def.zAxis.address == primaryDef.zAxis.address) continue
 
             fun hit(axis: data.parser.xdf.AxisDefinition?): WrittenAxis? {
@@ -77,6 +92,16 @@ object SharedAxisBatch {
             val newX = hit(def.xAxis)?.let { movedAxis(def, def.xAxis!!, it.axis, it.values, current.xAxis) }
             val newY = hit(def.yAxis)?.let { movedAxis(def, def.yAxis!!, it.axis, it.values, current.yAxis) }
             if (newX == null && newY == null) continue
+            // #216: two siblings over the same z storage (KFZW2 and "KFZW2 16") are resampled against differently
+            // scaled axes, so their interpolation fractions differ and a cell near a count boundary truncates one
+            // count apart. The entry already in the batch writes those bytes (the writer's own rule), so this
+            // sibling adds nothing and is left out.
+            if (result.drop(1).any { (written, _) ->
+                    writtenAxes.any { w ->
+                        SharedAxisQuery.readsStorage(def, w.axis) && SharedAxisQuery.storesSameData(written, def, w.axis)
+                    }
+                }
+            ) continue
             if (current.zAxis.isEmpty() || current.xAxis.isEmpty()) {
                 System.err.println(
                     "WARNING: shared-axis sibling '${def.tableName}' could not be parsed " +

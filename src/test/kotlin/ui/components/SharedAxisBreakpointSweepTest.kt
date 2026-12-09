@@ -56,18 +56,30 @@ class SharedAxisBreakpointSweepTest {
         val refusals = mutableListOf<String>()
         var tried = 0
         for (i in 1 until axis.size - 1) {
-            for (k in 1..9) {
-                // A value the user could type: two decimals, strictly between the neighbouring breakpoints.
-                val raw = axis[i - 1] + (axis[i + 1] - axis[i - 1]) * k / 10.0
-                val value = Math.round(raw * 100.0) / 100.0
-                if (value <= axis[i - 1] || value >= axis[i + 1] || value == axis[i]) continue
+            // Every two-decimal value the user could type strictly between the neighbouring breakpoints, in steps of
+            // max(0.01, span / 400): a cell near a count boundary is where two siblings over the same z storage
+            // truncate one count apart (#216), so a handful of values per breakpoint misses it.
+            val low = axis[i - 1]
+            val high = axis[i + 1]
+            val step = maxOf(0.01, (high - low) / 400.0)
+            var v = low + step
+            while (v < high) {
+                val value = Math.round(v * 100.0) / 100.0
+                v += step
+                if (value <= low || value >= high || value == axis[i]) continue
                 val moved = axis.copyOf().also { it[i] = value }
                 val primary = def to if (loadAxis) Map3d(moved, current.yAxis, current.zAxis)
                     else Map3d(current.xAxis, moved, current.zAxis)
                 val impacts = SharedAxisQuery.affectedTables(merged, def, primary.second, current)
                 val batch = SharedAxisBatch.build(primary, sharedAxisSiblingPairs(impacts, parsed))
+                runCatching { BinWriter.checkBatch(copy, batch) }.onFailure {
+                    // A value that stores a neighbour's counts is refused by the writer's own strictly-increasing
+                    // rule, whatever the siblings do: not part of this bug.
+                    if (it.message?.contains("must be strictly increasing") != true) {
+                        refusals += "[$i]=$value: ${it.message}"
+                    }
+                }
                 tried++
-                runCatching { BinWriter.checkBatch(copy, batch) }.onFailure { refusals += "[$i]=$value: ${it.message}" }
             }
         }
         return tried to refusals
