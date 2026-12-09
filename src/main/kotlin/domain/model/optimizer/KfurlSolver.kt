@@ -84,9 +84,10 @@ object KfurlSolver {
             var totalSquaredError = 0.0
 
             for (entry in wotEntries) {
-                // plsol does not depend on ps without external EGR (FR: rfagr = psagr / ps, psagr = 0);
-                // requestedMap is passed only to keep the signature.
-                val simPssol = Plsol.plsol(
+                // requestedMap is the logged pssol_w (BRLPSSOL, me7-raw.txt l.130334-130337), so it is compared with
+                // the model's pssol, not plsol = pssol / vpsspls_w (#218). pssol does not depend on ps without
+                // external EGR (FR: rfagr = psagr / ps, psagr = 0); requestedMap is passed only to keep the signature.
+                val simPssol = Plsol.pssol(
                     entry.barometricPressure,
                     entry.requestedMap,
                     20.0, 96.0,
@@ -204,7 +205,7 @@ object KfurlSolver {
                 val kfurl = searchRange.start + (searchRange.endInclusive - searchRange.start) * i / steps
                 var sqError = 0.0
                 for (entry in binEntries) {
-                    val simPssol = Plsol.plsol(
+                    val simPssol = Plsol.pssol(
                         entry.barometricPressure, entry.requestedMap,
                         20.0, 96.0, kfurl, entry.requestedLoad
                     )
@@ -223,7 +224,7 @@ object KfurlSolver {
 
             // Scalar error for this bin
             for (entry in binEntries) {
-                val simPssol = Plsol.plsol(
+                val simPssol = Plsol.pssol(
                     entry.barometricPressure, entry.requestedMap,
                     20.0, 96.0, scalarResult.optimalKfurl, entry.requestedLoad
                 )
@@ -254,6 +255,9 @@ object KfurlSolver {
      * as the comparison pressure is a valid approximation for scalar KFURL fitting.
      *
      * Used for ME7 PLSOL log auto-fill where requestedLoad/requestedMap aren't logged.
+     *
+     * The model value here is plsol, the pre-throttle setpoint (pssol / vpsspls_w, me7-raw.txt l.130343), and
+     * pvdks_w is the pre-throttle pressure, so it compares like with like (unlike the pssol_w fits above, #218).
      */
     fun solveFromActuals(
         loadValues: List<Double>,

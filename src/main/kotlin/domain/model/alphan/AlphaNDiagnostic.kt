@@ -2,7 +2,7 @@ package domain.model.alphan
 
 import data.contract.Me7LogFileContract
 import domain.math.map.Map3d
-import domain.model.rlsol.Rlsol
+import domain.model.optimizer.KfprgSolver
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -400,7 +400,7 @@ object AlphaNDiagnostic {
                 kfurlSuggestion = solveKfurl(pressureSamples, currentKfurl, currentKfprg, kfpbrkMap, rpmBinWidth)
                 val bestKfurl = kfurlSuggestion?.optimalKfurl ?: currentKfurl
 
-                // KFPRG and KFPBRK also use Rlsol(pvdks), so they also need WOT filtering.
+                // KFPRG and KFPBRK also predict the load from pvdks, so they also need WOT filtering.
                 // Use the same WOT-filtered subset for consistency.
                 val wotForSolvers = pressureSamples.filter { it.wdkba >= 80.0 }
                 val solverSamples = if (wotForSolvers.size >= 20) wotForSolvers else {
@@ -462,7 +462,7 @@ object AlphaNDiagnostic {
 
     /**
      * Solve for optimal KFURL by grid search, minimizing RMSE between
-     * Rlsol-predicted load (from pvdks_w) and MAF-derived load (from mshfm_w).
+     * VE-model-predicted load (from pvdks_w, [KfprgSolver.rlFromManifoldPressure]) and MAF-derived load (from mshfm_w).
      *
      * **Critical:** KFURL is the slope of the rl(ps) line. At low loads (vacuum),
      * the residual gas offset (KFPRG) dominates and KFURL has minimal influence.
@@ -470,10 +470,12 @@ object AlphaNDiagnostic {
      * solver to minimize RMSE on the low-load majority, producing a KFURL that's
      * too low — even for engines with better-than-stock VE (bigger heads, cams).
      *
-     * Real ME7Logger data point, re-derived for the PLSOL FR fix (tans 20, tmot 96, kfprg 70, fpbrkds 1.016):
-     *   At rpm=3120, rl_w=82.4%, pvdks=1020mbar, pus=833mbar, rl = (1020 * 1.032256 - 70 * 833/1013) * kfurl * ftbr:
-     *   - Rlsol(kfurl=0.106) = 92.7% (overpredicts by 10%)
-     *   - Rlsol(kfurl=0.0942) = 82.4% (matches rl_w)
+     * Real ME7Logger data point, re-derived for the measured-pressure relation (FR l.54322, no vpsspls: #219;
+     * tans 20, tmot 96, kfprg 70, fpbrkds 1.016, ftbr 0.8789):
+     *   At rpm=3120, rl_w=82.4%, pvdks=1020mbar, pus=833mbar, rl = (1020 * 1.016 - 70 * 833/1013) * kfurl * ftbr
+     *   = 860.2 * kfurl:
+     *   - kfurl=0.106 gives 91.2% (overpredicts by 11%)
+     *   - kfurl=0.0958 gives 82.4% (matches rl_w)
      *   Without filtering, the solver is dominated by the low-load majority, where kfurl hardly matters.
      *
      * We filter to samples where pvdks > 0.85 × baro (near-atmospheric or boost),
@@ -492,7 +494,7 @@ object AlphaNDiagnostic {
         //
         // CRITICAL: pvdks_w is "Druck Vor DrosselKlappe" — pressure BEFORE the throttle,
         // i.e., compressor outlet pressure. It is ALWAYS >= atmospheric (typically 840–3000 mbar).
-        // The Rlsol formula expects MANIFOLD pressure (ps_w, after throttle).
+        // The load relation expects MANIFOLD pressure (ps_w, after throttle).
         //
         // At WOT (wdkba >= ~80°), the throttle is fully open, so pvdks ≈ ps and the
         // formula is valid. At part-throttle, pvdks >> ps, and the formula massively
@@ -550,10 +552,8 @@ object AlphaNDiagnostic {
         var totalSqError = 0.0
         for (s in samples) {
             val fpbrkds = kfpbrkMap?.lookup(s.mshfmLoad, s.rpm) ?: DEFAULT_KFPBRK
-            // Rlsol does not depend on ps without external EGR; pvdks is passed to keep the signature.
-            val predictedLoad = Rlsol.rlsol(
-                pu = s.pus, ps = s.pvdks, tans = 20.0, tmot = 96.0,
-                kfurl = kfurl, plsol = s.pvdks, kfprg = kfprg, fpbrkds = fpbrkds
+            val predictedLoad = KfprgSolver.rlFromManifoldPressure(
+                pu = s.pus, ps = s.pvdks, tans = 20.0, tmot = 96.0, kfurl = kfurl, kfprg = kfprg, fpbrkds = fpbrkds
             )
             val err = predictedLoad - s.mshfmLoad
             totalSqError += err * err
@@ -589,7 +589,7 @@ object AlphaNDiagnostic {
                     for (s in binSamples) {
                         val fpbrkds = kfpbrkMap?.lookup(s.mshfmLoad, s.rpm) ?: DEFAULT_KFPBRK
                         // Use pvdks as ps — WOT-filtered samples where pvdks ≈ manifold pressure
-                        val pred = Rlsol.rlsol(s.pus, s.pvdks, 20.0, 96.0, kfurl, s.pvdks, kfprg, fpbrkds)
+                        val pred = KfprgSolver.rlFromManifoldPressure(s.pus, s.pvdks, 20.0, 96.0, kfurl, kfprg, fpbrkds)
                         val e = pred - s.mshfmLoad
                         sqErr += e * e
                     }
@@ -604,6 +604,9 @@ object AlphaNDiagnostic {
 
     /**
      * Solve for optimal KFPRG by grid search, using the already-solved KFURL.
+     *
+     * The grid covers 0..400 hPa (FR l.54365-54367: 50 hPa at the smallest wnwue, 300 mbar at the largest; the stock
+     * 551M map holds 35..320). An optimum at either end of it is not a fit: no suggestion (#221).
      */
     private fun solveKfprg(
         samples: List<PressureSample>,
@@ -614,10 +617,11 @@ object AlphaNDiagnostic {
     ): KfprgSuggestion? {
         if (samples.size < 20) return null
 
-        val searchRange = 20.0..200.0
-        val steps = 180
+        val searchRange = 0.0..400.0
+        val steps = 400
 
         var bestKfprg = currentKfprg
+        var bestIndex = -1
         var bestRmse = Double.MAX_VALUE
 
         for (i in 0..steps) {
@@ -626,8 +630,10 @@ object AlphaNDiagnostic {
             if (rmse < bestRmse) {
                 bestRmse = rmse
                 bestKfprg = kfprg
+                bestIndex = i
             }
         }
+        if (bestIndex == 0 || bestIndex == steps) return null
 
         val currentRmse = computeKfprgRmse(samples, kfurl, currentKfprg, kfpbrkMap)
         val errorReduction = if (currentRmse > 0) ((currentRmse - bestRmse) / currentRmse) * 100.0 else 0.0
@@ -654,9 +660,8 @@ object AlphaNDiagnostic {
         for (s in samples) {
             val fpbrkds = kfpbrkMap?.lookup(s.mshfmLoad, s.rpm) ?: DEFAULT_KFPBRK
             // Use pvdks as ps — these are WOT-filtered samples where pvdks ≈ manifold pressure
-            val predictedLoad = Rlsol.rlsol(
-                pu = s.pus, ps = s.pvdks, tans = 20.0, tmot = 96.0,
-                kfurl = kfurl, plsol = s.pvdks, kfprg = kfprg, fpbrkds = fpbrkds
+            val predictedLoad = KfprgSolver.rlFromManifoldPressure(
+                pu = s.pus, ps = s.pvdks, tans = 20.0, tmot = 96.0, kfurl = kfurl, kfprg = kfprg, fpbrkds = fpbrkds
             )
             val err = predictedLoad - s.mshfmLoad
             totalSqError += err * err
@@ -685,19 +690,21 @@ object AlphaNDiagnostic {
                 perRpmValues.add(rc to fallbackKfprg)
             } else {
                 var best = fallbackKfprg
+                var bestIndex = -1
                 var bestSq = Double.MAX_VALUE
                 for (i in 0..steps) {
                     val kfprg = searchRange.start + (searchRange.endInclusive - searchRange.start) * i / steps
                     var sqErr = 0.0
                     for (s in binSamples) {
                         val fpbrkds = kfpbrkMap?.lookup(s.mshfmLoad, s.rpm) ?: DEFAULT_KFPBRK
-                        val pred = Rlsol.rlsol(s.pus, s.pus, 20.0, 96.0, kfurl, s.pvdks, kfprg, fpbrkds)
+                        val pred = KfprgSolver.rlFromManifoldPressure(s.pus, s.pvdks, 20.0, 96.0, kfurl, kfprg, fpbrkds)
                         val e = pred - s.mshfmLoad
                         sqErr += e * e
                     }
-                    if (sqErr < bestSq) { bestSq = sqErr; best = kfprg }
+                    if (sqErr < bestSq) { bestSq = sqErr; best = kfprg; bestIndex = i }
                 }
-                perRpmValues.add(rc to best)
+                // An optimum at an end of the search range is not a fit: the bin has no value (#221).
+                if (bestIndex != 0 && bestIndex != steps) perRpmValues.add(rc to best)
             }
             rc += rpmBinWidth
         }
@@ -728,8 +735,8 @@ object AlphaNDiagnostic {
             if (binSamples.size >= 3) {
                 val ratios = binSamples.mapNotNull { s ->
                     val fpbrkds = kfpbrkMap?.lookup(s.mshfmLoad, s.rpm) ?: DEFAULT_KFPBRK
-                    val predictedLoad = Rlsol.rlsol(
-                        s.pus, s.pus, 20.0, 96.0, kfurl, s.pvdks, kfprg, fpbrkds
+                    val predictedLoad = KfprgSolver.rlFromManifoldPressure(
+                        s.pus, s.pvdks, 20.0, 96.0, kfurl, kfprg, fpbrkds
                     )
                     if (predictedLoad > 1.0) s.mshfmLoad / predictedLoad else null
                 }

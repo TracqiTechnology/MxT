@@ -74,6 +74,46 @@ class Med17LogParserTest {
         }
     }
 
+    /** #220: pbrints_w feeds the MED17 PLSOL curve's offset (psrs_w = rlsol_w / fupsrls_w + pbrints_w). */
+    @Test
+    fun `PLSOL rows carry pbrints_w, NaN for an empty cell, and NaN for every row of a log without the column (#220)`() {
+        val with = File.createTempFile("mxt-pbrints-", ".csv")
+        val without = File.createTempFile("mxt-no-pbrints-", ".csv")
+        try {
+            val head = "Time(s),Load(rl_w) (%),Pressure(psrg_w) (hPa),Baro(pu_w) (hPa),Throttle(wdkba) (%),Ve(fupsrls_w) (-)"
+            with.writeText(
+                """
+                DS1 firmware:test,MED17
+                $head,Pbrints(pbrints_w) (hPa)
+                0.0,150,1500,1000,95,0.1000,32.5
+                0.1,160,1580,1010,95,0.1100,
+                """.trimIndent()
+            )
+            without.writeText(
+                """
+                DS1 firmware:test,MED17
+                $head
+                0.0,150,1500,1000,95,0.1000
+                """.trimIndent()
+            )
+
+            val withResult = parser.parseLogFile(Med17LogParser.LogType.PLSOL, with)
+            val pbrints = withResult[H.PBRINTS_HEADER]!!
+            assertEquals(2, pbrints.size, "one entry per accepted row")
+            assertEquals(32.5, pbrints[0], 1e-9)
+            assertTrue(pbrints[1].isNaN(), "an empty cell is NaN, not 0")
+
+            val withoutResult = parser.parseLogFile(Med17LogParser.LogType.PLSOL, without)
+            val none = withoutResult[H.PBRINTS_HEADER]!!
+            assertEquals(1, none.size, "aligned with the rows even when the log has no pbrints_w column")
+            assertTrue(none[0].isNaN())
+            assertEquals(1, withoutResult[H.ENGINE_LOAD_HEADER]!!.size)
+        } finally {
+            with.delete()
+            without.delete()
+        }
+    }
+
     // ── T1: Optimizer parsing — row counts ──────────────────────────
 
     @Test

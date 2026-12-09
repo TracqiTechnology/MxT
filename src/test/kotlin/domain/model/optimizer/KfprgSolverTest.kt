@@ -1,0 +1,182 @@
+package domain.model.optimizer
+
+import data.parser.me7log.Me7LogParser
+import domain.math.map.Map3d
+import domain.model.optimizer.OptimizerCalculator.WotLogEntry
+import org.junit.jupiter.api.Test
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * KFPRG solver against the ME7 Funktionsrahmen (FR = me7-internal me7/me7-raw.txt), for a MEASURED manifold
+ * pressure ps (#219) and for the search range (#221).
+ *
+ * FR l.53540-53580 (BGSRM block diagram): pbr_w = ps_w * fpbrkds_w. FR l.54322: rl_w is linear in ps_w with the
+ * offset KFPRG and the slope KFURL. For a measured ps that is
+ *
+ *     rl = (ps * fpbrkds - KFPRG * pu / 1013) * KFURL * ftbr
+ *
+ * There is no vpsspls here: FR l.130343 / l.142841-142843 put vpsspls_w only in plsol = pssol / vpsspls_w, the
+ * set-point chain.
+ *
+ * Both solvers hard-code tans 20 / tmot 96, so ftbr = 273 / (20 + 76 * 0.02 + 273) * (20 + 673.425) / 731.334.
+ *
+ * KFPRG defaults: FR l.54365-54369 (Vorbelegung): KFPRG 50 hPa at the smallest wnwue, 300 mbar at the largest;
+ * KFURL 0.105. The stock 8D0907551M 0002 BIN holds 35..320 hPa (see [STOCK_KFPRG_MAX]).
+ *
+ * Expected values come from these relations written out here, or from the closed-form least-squares optimum
+ * in [closedFormKfprg]. They never come from Rlsol, Plsol or a solver.
+ */
+class KfprgSolverTest {
+
+    private val ftbr = 273.0 / (20.0 + 76.0 * 0.02 + 273.0) * (20.0 + 673.425) / 731.334
+
+    private fun frLoad(ps: Double, pu: Double, kfprg: Double, kfurl: Double, fpbrkds: Double = 1.016): Double =
+        (ps * fpbrkds - kfprg * pu / 1013.0) * kfurl * ftbr
+
+    private fun entry(rpm: Double, ps: Double, pu: Double, rl: Double) = WotLogEntry(
+        rpm = rpm, requestedLoad = rl, actualLoad = rl, requestedMap = ps, actualMap = ps,
+        barometricPressure = pu, wgdc = 50.0, throttleAngle = 90.0
+    )
+
+    /** 48 WOT rows, rpm 2000..5900, ps 1000..2175, half at pu 1013 and half at 900, load from the FR relation. */
+    private fun frEntries(kfprgAt: (Double) -> Double = { 50.0 }, kfurl: Double = 0.105): List<WotLogEntry> =
+        (0 until 48).map { i ->
+            val rpm = 2000.0 + 83.0 * i
+            val ps = 1000.0 + 25.0 * i
+            val pu = if (i % 2 == 0) 1013.0 else 900.0
+            entry(rpm, ps, pu, frLoad(ps, pu, kfprgAt(rpm), kfurl))
+        }
+
+    @Test
+    fun `#219 measured ps recovers the FR default KFPRG without vpsspls`() {
+        val result = KfprgSolver.solve(frEntries(), kfurl = 0.105)
+        assertEquals(50.0, result?.optimalKfprg ?: Double.NaN, 0.5, "scalar KFPRG")
+        val perRpm = result?.perRpmKfprg?.rpmValues
+        assertNotNull(perRpm, "per-RPM values")
+        for ((rpm, value) in perRpm) assertEquals(50.0, value, 0.5, "KFPRG at $rpm rpm")
+    }
+
+    @Test
+    fun `#221 a KFPRG of 300 hPa, the FR value at the largest wnwue, is inside the search range`() {
+        val result = KfprgSolver.solve(frEntries({ 300.0 }), kfurl = 0.105)
+        assertEquals(300.0, result?.optimalKfprg ?: Double.NaN, 0.5)
+    }
+
+    @Test
+    fun `#221 an optimum outside the search range is not reported as a fit`() {
+        assertNull(KfprgSolver.solve(frEntries({ 600.0 }), kfurl = 0.105))
+    }
+
+    @Test
+    fun `#221 a per-RPM bin whose optimum is at a limit is left out`() {
+        // Bins 2000..3750 rpm at 60 hPa, the top bin (5650..5850 rpm) at 600 hPa. 12 rows a bin, 500 rpm wide.
+        val entries = (0 until 96).map { i ->
+            val center = 2250.0 + 500.0 * (i / 12)
+            val rpm = center - 110.0 + 20.0 * (i % 12)
+            val ps = 1000.0 + 12.0 * i
+            val pu = if (i % 2 == 0) 1013.0 else 900.0
+            val kfprg = if (center > 5500.0) 600.0 else 60.0
+            entry(rpm, ps, pu, frLoad(ps, pu, kfprg, 0.105))
+        }
+        val perRpm = KfprgSolver.solve(entries, kfurl = 0.105)?.perRpmKfprg?.rpmValues
+        assertNotNull(perRpm, "per-RPM values")
+        assertTrue(perRpm.none { it.first > 5500.0 }, "no entry for the 5750 rpm bin, got $perRpm")
+        assertTrue(perRpm.isNotEmpty())
+        for ((rpm, value) in perRpm) {
+            assertEquals(60.0, value, 0.5, "KFPRG at $rpm rpm")
+            assertTrue(value != 0.0 && value != 400.0, "a limit value at $rpm rpm")
+        }
+    }
+
+    // ── Real logs and the stock KFPBRK ──────────────────────────────────
+
+    /**
+     * Stock KFPBRK of 8D0907551M-0002.bin (identical in 8D0907551M-002_5120-stock_map-nyet.bin), decoded by hand:
+     * x = rl % at 0x1BB3A (u16 little-endian, x 0.023438), y = rpm at 0x1BB26 (x 0.25), z at 0x1BB4E (x 0.000031),
+     * one row per rpm. Every cell is 1.0158 except the rows below.
+     */
+    private fun stockKfpbrk(): Map3d {
+        val loads = arrayOf(40.0, 60.0, 80.0, 90.0, 100.0, 110.0, 120.0, 130.0, 140.0, 170.0)
+        val rpms = arrayOf(680.0, 1000.0, 1280.0, 1520.0, 2000.0, 2520.0, 3000.0, 3800.0, 5000.0, 6000.0)
+        val z = Array(10) { Array(10) { 1.0158 } }
+        z[5][8] = 1.0356; z[5][9] = 1.0356
+        z[6][4] = 1.0317; for (c in 5..9) z[6][c] = 1.0356
+        z[7][3] = 1.0277; for (c in 4..9) z[7][c] = 1.0396
+        return Map3d(loads, rpms, z)
+    }
+
+    /** Bilinear lookup, clamped to the axes, written out here. */
+    private fun bilinear(map: Map3d, x: Double, y: Double): Double {
+        fun cell(axis: Array<Double>, v: Double): Pair<Int, Double> {
+            val c = v.coerceIn(axis.first(), axis.last())
+            val i = (0 until axis.size - 1).first { c <= axis[it + 1] }
+            return i to (c - axis[i]) / (axis[i + 1] - axis[i])
+        }
+        val (xi, xf) = cell(map.xAxis, x)
+        val (yi, yf) = cell(map.yAxis, y)
+        val z = map.zAxis
+        val lo = z[yi][xi] + (z[yi][xi + 1] - z[yi][xi]) * xf
+        val hi = z[yi + 1][xi] + (z[yi + 1][xi + 1] - z[yi + 1][xi]) * xf
+        return lo + (hi - lo) * yf
+    }
+
+    /** The KFPRG minimizing sum((rl_pred - rl)^2) for a fixed KFURL: rl_pred is linear in KFPRG. */
+    private fun closedFormKfprg(entries: List<WotLogEntry>, kfurl: Double, kfpbrk: Map3d?): Double {
+        val c = kfurl * ftbr
+        var num = 0.0
+        var den = 0.0
+        for (e in entries) {
+            val fho = e.barometricPressure / 1013.0
+            val fp = if (kfpbrk == null) 1.016 else bilinear(kfpbrk, e.actualLoad, e.rpm)
+            num += fho * (e.actualMap * fp * c - e.actualLoad)
+            den += c * fho * fho
+        }
+        return num / den
+    }
+
+    private fun wotEntries(log: String): List<WotLogEntry> {
+        val file = File("example/me7/logs/me7/$log")
+        assertTrue(file.exists(), "the committed fixture ${file.path} must exist")
+        val values = Me7LogParser().parseLogFile(Me7LogParser.LogType.OPTIMIZER, file)
+        return OptimizerCalculator.filterWotEntries(values, 80.0)
+    }
+
+    @Test
+    fun `#221 log_typical_20200922_105012 with the stock KFPBRK fits past the old limit of 200`() {
+        val entries = wotEntries("log_typical_20200922_105012.csv")
+        assertTrue(entries.size > 500, "WOT rows: ${entries.size}")
+        val kfpbrk = stockKfpbrk()
+        val expected = closedFormKfprg(entries, 0.091, kfpbrk)
+        assertTrue(expected > 200.0 && expected < 400.0, "the oracle is past the old limit and inside the new range: $expected")
+        val result = KfprgSolver.solve(entries, kfurl = 0.091, kfpbrkMap = kfpbrk)
+        assertEquals(expected.roundToInt().toDouble(), result?.optimalKfprg ?: Double.NaN, 0.5)
+    }
+
+    @Test
+    fun `#219 log_typical_20180722_131032 with the stock KFPBRK fits the closed-form optimum`() {
+        val entries = wotEntries("log_typical_20180722_131032.csv")
+        assertTrue(entries.size > 500, "WOT rows: ${entries.size}")
+        val kfpbrk = stockKfpbrk()
+        val expected = closedFormKfprg(entries, 0.089, kfpbrk)
+        val result = KfprgSolver.solve(entries, kfurl = 0.089, kfpbrkMap = kfpbrk)
+        assertTrue(abs(expected - expected.roundToInt()) < 0.45, "the oracle is not at a grid tie: $expected")
+        assertEquals(expected.roundToInt().toDouble(), result?.optimalKfprg ?: Double.NaN, 0.5)
+    }
+
+    @Test
+    fun `#221 both 551M logs with the stock KFPBRK and KFURL 0_092 fit past the old limit of 200`() {
+        // The two logs the Optimizer chain session analyses together (1488 WOT rows).
+        val entries = wotEntries("log_typical_20180722_131032.csv") + wotEntries("log_typical_20200922_105012.csv")
+        val kfpbrk = stockKfpbrk()
+        val expected = closedFormKfprg(entries, 0.092, kfpbrk)
+        assertTrue(expected > 200.0 && expected < 400.0, "the oracle is past the old limit and inside the new range: $expected")
+        val result = KfprgSolver.solve(entries, kfurl = 0.092, kfpbrkMap = kfpbrk)
+        assertEquals(expected.roundToInt().toDouble(), result?.optimalKfprg ?: Double.NaN, 0.5)
+    }
+}

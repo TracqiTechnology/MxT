@@ -200,8 +200,9 @@ object Me7Simulator {
     // ── Forward path: rlsol → pssol ──────────────────────────────────
 
     /**
-     * Compute pssol from rlsol using the ME7 PLSOL algorithm.
-     * Delegates to [Plsol.plsol] which implements the exact ME7 math.
+     * Compute pssol (the logged pssol_w, BRLPSSOL) from rlsol using the ME7 PLSOL algorithm.
+     * Delegates to [Plsol.pssol]: the value before the division by vpsspls_w, so it is comparable with the
+     * logged pssol_w (#218).
      *
      * @see documentation/me7-boost-control.md §3
      */
@@ -212,7 +213,7 @@ object Me7Simulator {
         previousPressure: Double? = null
     ): Double {
         val ps = previousPressure ?: op.barometricPressure
-        return Plsol.plsol(
+        return Plsol.pssol(
             op.barometricPressure,
             ps,
             op.intakeAirTemp,
@@ -235,7 +236,7 @@ object Me7Simulator {
         previousPressure: Double? = null
     ): Double {
         val ps = previousPressure ?: op.barometricPressure
-        return Plsol.plsol(
+        return Plsol.pssol(
             op.barometricPressure,
             ps,
             op.intakeAirTemp,
