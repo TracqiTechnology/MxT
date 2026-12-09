@@ -289,6 +289,10 @@ fun LdrpidScreen() {
                             progressValue = value
                             progressMax = max
                         }
+                        // #180: a log the parser skipped for a missing column is a refusal to say, not a log of no WOT rows.
+                        require(!parsed[data.contract.Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER].isNullOrEmpty()) {
+                            Me7LogParser.noUsableDataReason(label, parser.filesWithoutColumns)
+                        }
                         val folders = files.associate { it.name to it.parentFile }
                         val line = SetpointSource.describe(parser.setpointSources) { folders[it.file] }
                         withContext(Dispatchers.Main) { setpointLine = line }

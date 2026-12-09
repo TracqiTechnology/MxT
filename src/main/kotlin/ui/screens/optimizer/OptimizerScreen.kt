@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import data.parser.bin.BinParser
+import data.contract.Me7LogFileContract
 import data.parser.me7log.Me7LogParser
 import data.parser.med17log.Med17LogAdapter
 import data.parser.med17log.Med17LogParser
@@ -269,6 +270,8 @@ fun OptimizerScreen() {
     // Result state
     var result by remember { mutableStateOf<OptimizerCalculator.OptimizerResult?>(null) }
     var logFileName by remember { mutableStateOf("No Log Selected") }
+    // Why the last logs gave no analysis (a log lacks a column), or null.
+    var logProblem by remember { mutableStateOf<String?>(null) }
     var parseDiagnostics by remember { mutableStateOf<Med17LogParser.ParseDiagnostics?>(null) }
 
     var showProgress by remember { mutableStateOf(false) }
@@ -290,6 +293,7 @@ fun OptimizerScreen() {
                 // Parse merged data for main analysis — platform-aware
                 var rawMed17Values: Map<data.contract.Med17LogFileContract.Header, List<Double>>? = null
                 var boostChannel: String? = null
+                var problem: String? = null
                 val mergedValues = if (isMed17) {
                     val med17Parser = Med17LogParser()
                     val med17Values = med17Parser.parseLogFiles(
@@ -303,7 +307,12 @@ fun OptimizerScreen() {
                     val parser = Me7LogParser()
                     parser.parseLogFiles(
                         Me7LogParser.LogType.OPTIMIZER, files
-                    ) { _, _ -> }
+                    ) { _, _ -> }.also {
+                        // #180: a log the parser skipped for a missing column is a refusal to say, not a log of no WOT rows.
+                        if (it[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER].isNullOrEmpty()) {
+                            problem = Me7LogParser.noUsableDataReason(label, parser.filesWithoutColumns)
+                        }
+                    }
                 }
 
                 // Build per-log summaries — platform-aware
@@ -374,7 +383,8 @@ fun OptimizerScreen() {
                 }
 
                 withContext(Dispatchers.Main) {
-                    result = analysisResult.copy(boostChannel = boostChannel)
+                    logProblem = problem
+                    result = if (problem != null) null else analysisResult.copy(boostChannel = boostChannel)
                     showProgress = false
                 }
             }
@@ -542,6 +552,15 @@ fun OptimizerScreen() {
             if (showProgress) {
                 CircularProgressIndicator(modifier = Modifier.size(24.dp))
             }
+        }
+
+        logProblem?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(bottom = 8.dp).testTag("opt-log-problem")
+            )
         }
 
         // ── Log header diagnostics (MED17 only) ──────────────────────

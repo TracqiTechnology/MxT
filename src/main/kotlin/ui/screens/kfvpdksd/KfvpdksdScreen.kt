@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import data.contract.Me7LogFileContract
 import data.parser.bin.BinParser
 import data.parser.me7log.KfvpdksdLogParser
 import data.parser.xdf.SharedAxisQuery
@@ -73,6 +74,9 @@ private fun missingAxisProblem(map: Map3d): String? =
     if (map.xAxis.isNotEmpty() && map.yAxis.isNotEmpty()) null
     else "Nothing can be calculated: this KFVPDKSD map's rpm or pressure ratio axis has no values."
 
+/** What the last log says about the map picked now: the boost for the chart, the achieved ratios, the rows with no WOT sample. */
+private class FromLog(val maxPressure: Array<Double>, val achievedRatio: Array<Double>, val unsampledRows: List<Int>)
+
 @Composable
 fun KfvpdksdScreen() {
     val tq = TqTheme.colors
@@ -82,20 +86,30 @@ fun KfvpdksdScreen() {
 
     var showMapPicker by remember { mutableStateOf(false) }
 
+    // The pick is a preference, not part of the map list: follow it as the other calibration screens do (#211).
+    var mapVersion by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        KfvpdksdPreferences.mapChanged.collect { mapVersion++ }
+    }
+
     // Find the KFVPDKSD map based on preference
-    val kfvpdksdPair = remember(mapList) { findMap(mapList, KfvpdksdPreferences) }
+    val kfvpdksdPair = remember(mapList, mapVersion) { findMap(mapList, KfvpdksdPreferences) }
     val inputKfvpdksd = kfvpdksdPair?.second
 
-    // Why the selected map cannot hold a KFVPDKSD; nothing is suggested for it then
-    val layoutProblem = remember(kfvpdksdPair) { kfvpdksdPair?.first?.let(Kfvpdksd::layoutProblem) }
+    // PSPVDKUG as the BIN holds it; read again whenever the map list is parsed again (after a write)
+    val pspvdkug = remember(mapList) { Kfvpdksd.readPspvdkug(mapList) }
+
+    // Why the selected map cannot hold a KFVPDKSD (or its fill values cannot be known); nothing is suggested then
+    val layoutProblem = remember(kfvpdksdPair, pspvdkug) {
+        kfvpdksdPair?.first?.let { Kfvpdksd.layoutProblem(it) ?: (pspvdkug as? Kfvpdksd.Companion.Pspvdkug.Unreadable)?.reason }
+    }
 
     // A definition can give the map without an axis (a misread one); nothing is calculated from such a map
     val missingAxis = remember(kfvpdksdPair) { inputKfvpdksd?.let(::missingAxisProblem) }
 
-    // Log-derived maximum pressure values
-    var maxPressure by remember { mutableStateOf<Array<Double>?>(null) }
+    // The last log read. What is derived from it follows the map picked now, not the one picked when it arrived.
+    var lastLog by remember { mutableStateOf<Map<Me7LogFileContract.Header, List<Double>>?>(null) }
     var logProblem by remember { mutableStateOf<String?>(null) }
-    var unsampledRows by remember { mutableStateOf<List<Int>>(emptyList()) }
     var logFilePath by remember { mutableStateOf("No Directory Selected") }
     var isLoading by remember { mutableStateOf(false) }
     var loadProgress by remember { mutableStateOf(0f) }
@@ -105,49 +119,59 @@ fun KfvpdksdScreen() {
 
     // Collect log parser results
     LaunchedEffect(Unit) {
-        KfvpdksdLogParser.logs.collect { log ->
-            if (inputKfvpdksd != null && missingAxisProblem(inputKfvpdksd) == null) {
-                unsampledRows = Kfvpdksd.rowsWithoutWotSamples(log, inputKfvpdksd.yAxis)
-                maxPressure = Kfvpdksd.parsePressure(log, inputKfvpdksd.yAxis)
-            }
-        }
+        KfvpdksdLogParser.logs.collect { log -> lastLog = log }
     }
 
+    val fromLog = remember(lastLog, kfvpdksdPair, missingAxis) {
+        val log = lastLog
+        val rpmAxis = inputKfvpdksd?.yAxis
+        if (log != null && rpmAxis != null && missingAxis == null) {
+            FromLog(
+                Kfvpdksd.parsePressure(log, rpmAxis),
+                Kfvpdksd.parseRatio(log, rpmAxis),
+                Kfvpdksd.rowsWithoutWotSamples(log, rpmAxis)
+            )
+        } else null
+    }
+    val maxPressure = fromLog?.maxPressure
+    val unsampledRows = fromLog?.unsampledRows ?: emptyList()
+
     // Why the loaded logs give no ratio axis to rescale to
-    val axisProblem = remember(maxPressure, kfvpdksdPair, layoutProblem, missingAxis) {
-        val pressure = maxPressure
+    val axisProblem = remember(fromLog, kfvpdksdPair, layoutProblem, missingAxis) {
         val kfvpdksdMap = inputKfvpdksd
-        if (pressure != null && kfvpdksdMap != null && layoutProblem == null && missingAxis == null) {
-            Kfvpdksd.ratioAxisProblem(pressure, kfvpdksdMap.xAxis)
+        if (fromLog != null && kfvpdksdMap != null && layoutProblem == null && missingAxis == null) {
+            Kfvpdksd.ratioAxisProblem(fromLog.achievedRatio, kfvpdksdMap.xAxis)
         } else null
     }
 
-    // Compute the KFVPDKSD output from max pressure data
-    val kfvpdksdResult = remember(maxPressure, unsampledRows, kfvpdksdPair, layoutProblem, missingAxis, axisProblem) {
-        val pressure = maxPressure
+    // The ratio axis rescaled to end at the highest ratio the logs reached
+    val rescaledPressureRatio = remember(fromLog, kfvpdksdPair, layoutProblem, missingAxis, axisProblem) {
+        val kfvpdksdMap = inputKfvpdksd
+        if (fromLog != null && kfvpdksdMap != null && layoutProblem == null && missingAxis == null && axisProblem == null) {
+            RescaleAxis.rescaleAxis(kfvpdksdMap.xAxis, fromLog.achievedRatio.max())
+        } else null
+    }
+
+    // Compute the KFVPDKSD output from the achieved ratios
+    val kfvpdksdResult = remember(fromLog, rescaledPressureRatio, kfvpdksdPair, pspvdkug) {
         val pair = kfvpdksdPair
-        if (pressure != null && pair != null && layoutProblem == null && missingAxis == null && axisProblem == null) {
+        if (fromLog != null && rescaledPressureRatio != null && pair != null) {
             val (definition, kfvpdksdMap) = pair
-            val maxVal = pressure.maxOrNull() ?: 0.0
-            val rescaledPressureRatio = RescaleAxis.rescaleAxis(kfvpdksdMap.xAxis, (1000 + maxVal) / 1000.0)
             val suggestion = Kfvpdksd.generate(
-                pressure, kfvpdksdMap.yAxis, rescaledPressureRatio,
-                throttled = BinWriter.decodeRaw(definition.zAxis, Kfvpdksd.THROTTLED_COUNTS.toLong()),
+                fromLog.achievedRatio, kfvpdksdMap.yAxis, rescaledPressureRatio,
+                throttled = BinWriter.decodeRaw(definition.zAxis, Kfvpdksd.throttledCounts(pspvdkug).toLong()),
                 open = BinWriter.decodeRaw(definition.zAxis, Kfvpdksd.OPEN_COUNTS.toLong())
             )
             // Nothing is invented for an rpm the logs never reached at full throttle
-            Kfvpdksd.keepCurrentRows(definition, kfvpdksdMap, rescaledPressureRatio, suggestion, unsampledRows)
+            Kfvpdksd.keepCurrentRows(definition, kfvpdksdMap, rescaledPressureRatio, suggestion, fromLog.unsampledRows)
         } else null
     }
 
     // Build the output Map3d for display
-    val outputMap = remember(kfvpdksdResult, maxPressure, inputKfvpdksd) {
+    val outputMap = remember(kfvpdksdResult, rescaledPressureRatio, inputKfvpdksd) {
         val result = kfvpdksdResult
-        val pressure = maxPressure
         val kfvpdksdMap = inputKfvpdksd
-        if (result != null && pressure != null && kfvpdksdMap != null) {
-            val maxVal = pressure.maxOrNull() ?: 0.0
-            val rescaledPressureRatio = RescaleAxis.rescaleAxis(kfvpdksdMap.xAxis, (1000 + maxVal) / 1000.0)
+        if (result != null && rescaledPressureRatio != null && kfvpdksdMap != null) {
             Map3d(rescaledPressureRatio, kfvpdksdMap.yAxis, result.kfvpdksd)
         } else inputKfvpdksd
     }
@@ -293,7 +317,7 @@ fun KfvpdksdScreen() {
 
         KfvpdksdLogsEffect(toolLogs, kfvpdksdConfigured, onNoLogs = {
             // The suggestion of logs no longer read is not this selection's.
-            maxPressure = null
+            lastLog = null
             logProblem = null
             isLoading = false
         }, onStart = { label ->
@@ -301,7 +325,7 @@ fun KfvpdksdScreen() {
             isLoading = true
             logProblem = null
         }, onFailure = { reason ->
-            maxPressure = null
+            lastLog = null
             logProblem = reason
             isLoading = false
         }, onProgress = { value, max ->
@@ -321,8 +345,13 @@ fun KfvpdksdScreen() {
             problem = layoutProblem ?: missingAxis ?: logProblem ?: axisProblem,
             note = unsampledRows.takeIf { kfvpdksdResult != null && it.isNotEmpty() }?.let { rows ->
                 val rpm = inputKfvpdksd?.yAxis ?: return@let null
-                "rpm rows ${rows.joinToString { rpm[it].toInt().toString() }}: no WOT samples, left unchanged"
+                // Their values are kept, but resampled onto the new ratio axis, so their stored words can change (#165).
+                "rpm rows ${rows.joinToString { rpm[it].toInt().toString() }}: no WOT samples, " +
+                    "current values kept and resampled onto the new ratio axis"
             },
+            fillNote = if (kfvpdksdResult != null && pspvdkug is Kfvpdksd.Companion.Pspvdkug.Missing) {
+                "PSPVDKUG is not in these definitions: the FR's 0.95 is assumed (stored ${Kfvpdksd.FR_THROTTLED_COUNTS})."
+            } else null,
             canWrite = binLoaded && kfvpdksdConfigured && outputMap != null && kfvpdksdResult != null,
             writeTarget = writeTarget,
             writeStatus = writeStatus,
@@ -483,6 +512,7 @@ private fun KfvpdksdActionBar(
     logFilePath: String,
     problem: String?,
     note: String?,
+    fillNote: String?,
     canWrite: Boolean,
     writeTarget: WriteTarget,
     writeStatus: BinWriteStatus,
@@ -587,6 +617,15 @@ private fun KfvpdksdActionBar(
             if (note != null) {
                 Text(
                     text = note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+
+            if (fillNote != null) {
+                Text(
+                    text = fillNote,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(top = 8.dp)
