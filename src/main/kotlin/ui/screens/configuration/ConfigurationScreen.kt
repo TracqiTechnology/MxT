@@ -159,6 +159,7 @@ private val defaultHeaderValues = mapOf(
     Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER to Me7LogFileContract.REQUESTED_PRESSURE_LABEL,
     Me7LogFileContract.Header.REQUESTED_LOAD_HEADER to Me7LogFileContract.REQUESTED_LOAD_LABEL,
     Me7LogFileContract.Header.ACTUAL_LOAD_HEADER to Me7LogFileContract.ACTUAL_LOAD_LABEL,
+    Me7LogFileContract.Header.INTAKE_CAM_ANGLE_HEADER to Me7LogFileContract.INTAKE_CAM_ANGLE_LABEL,
 )
 
 @Composable
@@ -936,6 +937,7 @@ private fun LogHeaderRow(header: Me7LogFileContract.Header, onChanged: () -> Uni
         Me7LogFileContract.Header.CATALYST_HEATING_HEADER -> "Catalyst heating flag column header (B_kh). Optional — when logged, closed-loop correction samples during cat heating are excluded."
         Me7LogFileContract.Header.TRANSIENT_COMPENSATION_HEADER -> "Transient fuelling compensation column header (rkukg_w). Optional — when logged, samples with non-zero transient compensation are excluded."
         Me7LogFileContract.Header.FUEL_CUT_ACTIVE_HEADER -> "Fuel cut (overrun) flag column header (B_sa). Optional — when logged, samples during a fuel cut and the settle time after it are excluded."
+        Me7LogFileContract.Header.INTAKE_CAM_ANGLE_HEADER -> "Intake cam angle column header (wnwsrm_w, in °KW): the variable the ECU addresses KFURL and KFPRG by. Read by the WDKUGDN tool from its logs; name wnwi_w here if that is the one you log."
     }
 
     Row(

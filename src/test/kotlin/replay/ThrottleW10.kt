@@ -70,7 +70,9 @@ object ThrottleW10 {
         val xdfPath: String,
         val binPath: String,
         val kfvpdkFactor: Double,
-        val quick: Boolean
+        val quick: Boolean,
+        /** The WDKUGDN steps run: public definitions over the stock 0002 only (#161). */
+        val wdkugdn: Boolean = false
     ) {
         override fun toString() = label
     }
@@ -78,7 +80,7 @@ object ThrottleW10 {
     // The 2017 pair comes first: its KFVPDKSD scale is right on master, so what fails there is the write itself.
     private val ME7_PAIRS = listOf(
         Me7Pair("S4 2017 XDF + 0002", S4_2017, STOCK, 0.000031, quick = true),
-        Me7Pair("2019 XDF + 0002", ME7_XDF, STOCK, 0.003053, quick = true),
+        Me7Pair("2019 XDF + 0002", ME7_XDF, STOCK, 0.003053, quick = true, wdkugdn = true),
         Me7Pair("2019 XDF + nyet 5120 (tuned)", ME7_XDF, NYET, 0.003053, quick = true),
         Me7Pair("2019 XDF + stock MAP 5120", ME7_XDF, MAP5120, 0.003053, quick = false),
         Me7Pair("newest 2019 XDF + 0002", NEWEST_2019, STOCK, 0.003053, quick = false),
@@ -89,7 +91,7 @@ object ThrottleW10 {
      * The 2019 WinOLS KP on its own. Only its WDKUGDN steps run: it reads the KFVPDKSD/E axes and MLHFM wrongly
      * until #138, so it is not in [ME7_PAIRS].
      */
-    val KP_PAIR = Me7Pair("2019 KP + 0002", ME7_KP, STOCK, 0.003053, quick = true)
+    val KP_PAIR = Me7Pair("2019 KP + 0002", ME7_KP, STOCK, 0.003053, quick = true, wdkugdn = true)
 
     val me7InScope: List<Me7Pair> get() = if (BinSweepPairs.full) ME7_PAIRS else ME7_PAIRS.filter { it.quick }
 
@@ -146,57 +148,36 @@ object ThrottleW10 {
 
     // ── WDKUGDN ──────────────────────────────────────────────────────────────────────────
     //
-    // These check MxT's implemented model, NOT the ECU's FR definition (FR me7-raw.txt:52965 and
-    // :130412-130418 define wdkugd as the angle at pspvdk = PSPVDKUG = 0.95). The model (the in-app
-    // guide's "Algorithm"): choked airflow ml = 1.184 kg/m3 x V/2 x n/60 x 3.6 / 0.528 kg/h, looked up
-    // in KFWDKMSN, linear between the two bracketing kg/h rows. Only the six WDKUGDN rpm breakpoints
-    // that are also KFWDKMSN columns are derived, so no rpm interpolation is involved.
-    //
-    // KFWDKMSN from the bytes: `xxd -s 0x1bec6 -l 4` = 10 00 06 00 (16 x 6); kg/h axis (x 0.1) 0, 10, 17.8,
-    // 39.2, 66, 95, 130, 165, 200, 300, 485, 625, 780, 1000, 1490, 1760; rpm (x 0.25) 1000 .. 6000.
-    // % = word x 0.001526; stored word = % / 0.001526, truncated (BinWriter truncates a value between two steps:
+    // #161: WDKUGDN is the Funktionsrahmen's wdkugd (me7-raw.txt:52965 "wdkugd (Drosselklappenwinkel bei pspvdk=0.95)",
+    // :52943 rl = ms / (KUMSRL x nmot), :52995-53010, :130380-130418), not the old choked-flow model (these constants held
+    // that model's 2.7 L / 2.5 L values, 53.73 % at 6000 rpm, while the stock BIN holds 50.20 %). Per WDKUGDN breakpoint n,
+    // at pvdk 1013 hPa and 0 degC (fpvdk = ftvdk = 1), with the first cam row (no logs in this session):
+    //     rl = KFURL(cam, n) x (0.95 x 1013 - KFPRG(cam, n));  msndk = rl x KUMSRL x n / KLAF(0.95);  wdkugd = KFWDKMSN(n, msndk)
+    // The values are derived from the stock bytes by src/test/resources/wdkugdn/derive_wdkugdn_161.py (no MxT code),
+    // through the equations of the definition file each pair loads (KLAF is not in either, so the isentropic curve, 0.4493):
+    //   2019 XDF  KFURL 0.000005 (not the "2x value"), KFPRG 0.039063 (3 rows, not the "1/2 value"), KUMSRL 0.000008, % 0.001526
+    //   2019 KP   KFURL 5.0E-6, KFPRG 0.039063 (3 rows), KUMSRL 7.8125E-6, KFWDKMSN 0.001526, WDKUGDN 0.00152587890625
+    // The pairs over a private definition file or a tuned BIN have no WDKUGDN step (#161): new constants come from public
+    // data only. % = word x scale; the stored word is % / scale truncated (BinWriter truncates a value between two steps:
     // BinWriterRoundTripRulesTest "values between two steps still truncate").
-    //
-    //  2.7 L                  rows kg/h   words           %         / 0.001526
-    //  1000  181.636 kg/h     165..200    11796, 14956    20.29279  13298.03
-    //  2000  363.273          300..485    17511, 23242    29.71288  19471.09
-    //  3000  544.909          485..625    23051, 26220    37.24521  24407.09
-    //  4000  726.545          625..780    26396, 28923    42.80662  28051.52
-    //  5000  908.182          780..1000   28861, 32768    47.51566  31137.39
-    //  6000 1089.818          1000..1490  32768, 46083    53.72843  35208.67
-    //  2.5 L
-    //  1000  168.182          165..200    11796, 14956    18.43907  12083.27
-    //  2000  336.364          300..485    17511, 23242    28.44080  18637.49
-    //  3000  504.545          485..625    23051, 26220    35.85097  23493.43
-    //  4000  672.727          625..780    26396, 28923    41.46769  27174.11
-    //  5000  840.909          780..1000   28861, 32768    45.69255  29942.69
-    //  6000 1009.091          1000..1490  32768, 46083    50.38094  33015.03
 
     /** Indices of 1000, 2000, 3000, 4000, 5000, 6000 rpm in the WDKUGDN axis. */
     val WDK_COLUMNS = intArrayOf(3, 5, 7, 9, 10, 11)
 
-    class WdkCase(val litres: String, val shown: List<String>, val words: IntArray)
+    /** [percent] to 4 decimals (the screen shows two), [words] as the BIN stores them. */
+    class WdkCase(val percent: List<Double>, val words: IntArray)
 
-    val WDK_27 = WdkCase(
-        "2.7",
-        listOf("20.29", "29.71", "37.25", "42.81", "47.52", "53.73"), intArrayOf(13298, 19471, 24407, 28051, 31137, 35208)
-    )
-    val WDK_25 = WdkCase(
-        "2.5",
-        listOf("18.44", "28.44", "35.85", "41.47", "45.69", "50.38"), intArrayOf(12083, 18637, 23493, 27174, 29942, 33015)
-    )
+    /** 2019 XDF + stock 0002, no logs: 24.1313 ... 64.0334 %. */
+    val WDK_FR = WdkCase(listOf(24.1313, 34.2090, 41.5556, 48.1077, 58.3288, 64.0334), intArrayOf(15813, 22417, 27231, 31525, 38223, 41961))
+
+    /** 2019 KP + stock 0002, no logs. */
+    val WDK_FR_KP = WdkCase(listOf(23.7863, 33.7012, 41.1650, 47.5270, 57.1618, 62.7327), intArrayOf(15588, 22086, 26977, 31147, 37461, 41112))
 
     /** WDKUGDN's scale: `0.001526 * X` in the XDFs. */
     const val WDKUGDN_XDF_SCALE = 0.001526
 
     /** The KP's CSV export, row "WDKUGDN": scale 0.00152587890625, which is DAMOS /SPW 259's 100/65536. */
     const val WDKUGDN_KP_SCALE = 0.00152587890625
-
-    // The same percentages as above (KFWDKMSN is 0.001526 in the KP too), stored at 100/65536 per count, truncated:
-    //  2.7 L  13299.08  19472.63  24409.02  28053.74  31139.86  35211.47
-    //  2.5 L  12084.23  18638.97  23495.29  27176.27  29945.07  33017.65
-    val WDK_27_KP = WdkCase("2.7", WDK_27.shown, intArrayOf(13299, 19472, 24409, 28053, 31139, 35211))
-    val WDK_25_KP = WdkCase("2.5", WDK_25.shown, intArrayOf(12084, 18638, 23495, 27176, 29945, 33017))
 
     // ── KFVPDKSD / KFVPDKSE after the write from [ME7_LOGS] ──────────────────────────────
     //

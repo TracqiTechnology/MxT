@@ -2,7 +2,6 @@ package domain.model.optimizer
 
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
-import domain.model.rlsol.Rlsol
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -11,22 +10,28 @@ import kotlin.math.sqrt
  *
  * KFPRG is the internal exhaust partial pressure offset (hPa) in the BGSRM VE model.
  * It represents the manifold pressure at which cylinder filling (rl) = 0.
- * The BGSRM formula (me7-raw.txt line 54297–54327):
+ * The BGSRM formula (me7-raw.txt line 54297–54327): rl_w is linear in the manifold pressure ps_w, with the
+ * offset pirg_w and the slope fupsrl_w, after the combustion chamber pressure correction pbr_w = ps_w × FPBRKDS
+ * (block diagram, l.53540-53580):
  *
- *   plsol = (rlsol / fupsrl_w + pirg_w) / FPBRKDS / VPSSPLS   (no external EGR; l.130334-130343)
- *   i.e. rl = (plsol × VPSSPLS × FPBRKDS − pirg_w) × fupsrl_w
- *   where pirg_w = KFPRG(nmot, wnw) × fho_w
+ *   rl = (ps × FPBRKDS − pirg_w) × fupsrl_w
+ *   where pirg_w = KFPRG(nmot, wnw) × fho_w and fupsrl_w = KFURL × ftbr_w
+ *
+ * VPSSPLS belongs only to the set-point chain, plsol = pssol / VPSSPLS (l.130343, l.142841-142843); a MEASURED
+ * pressure does not get it. [rlFromManifoldPressure] is this relation (#219).
  *
  * Calibration method (me7-raw.txt line 54393):
  *   "ps-Offset KFPRG (bei rl = 0) und Geradensteigung KFURL ermitteln."
  *   (At rl = 0, determine ps-offset KFPRG, then determine slope KFURL.)
  *
  * The solver minimizes the RMSE between actual load (rl_w from MAF) and
- * VE-model-predicted load (from measured pressure via Rlsol) by searching
+ * VE-model-predicted load (from the measured pressure, [rlFromManifoldPressure]) by searching
  * for the KFPRG value that best fits the data.
  *
  * XDF: "Internal exhaust partial pressure dependent on cam adjustment when sumode=0"
- * Typical range: 30–150 hPa, varies with RPM and cam angle.
+ * FR l.54365-54367: 50 hPa at the smallest wnwue, 300 mbar at the largest. The stock 8D0907551M 0002 BIN holds
+ * 35..320 hPa, varying with RPM and cam angle. The search range is 0..400 hPa; an optimum at either end of the
+ * range is not a fit and is not reported (#221).
  *
  * @see documentation/me7-alpha-n-calibration.md §Priority 2
  * @see documentation/me7-boost-control.md §3
@@ -35,6 +40,51 @@ object KfprgSolver {
 
     /** Default KFPRG when no data is available (stock 1.8T typical value) */
     const val DEFAULT_KFPRG = 70.0
+
+    /** KFPRG search range (hPa): covers the FR values (50..300) and the stock 551M map (35..320). */
+    private val DEFAULT_SEARCH_RANGE = 0.0..400.0
+    private const val DEFAULT_STEPS = 400
+
+    /**
+     * Relative load rl (%) predicted from a MEASURED or estimated manifold pressure [ps], from the ME7
+     * Funktionsrahmen (me7-internal me7/me7-raw.txt): pbr_w = ps_w * fpbrkds_w (BGSRM block diagram,
+     * l.53540-53580) and the linear rl_w-ps_w relation with offset KFPRG and slope KFURL (l.54322):
+     *
+     *     rl = (ps * fpbrkds - KFPRG * fho) * KFURL * ftbr,   fho = pu / 1013
+     *
+     * [ps] is not a set point: it gets no VPSSPLS. VPSSPLS (1.016) is only in plsol = pssol / vpsspls_w
+     * (l.130343, l.142841-142843), which is why [domain.model.rlsol.Rlsol.rlsol], the inverse of that chain,
+     * must not be fed a measured pressure (#219). No external EGR. Linear in [ps], not clamped.
+     *
+     * @param pu Barometric pressure (mbar)
+     * @param ps Measured (or estimated) manifold pressure (mbar)
+     * @param tans Intake air temperature (°C)
+     * @param tmot Coolant temperature (°C)
+     * @param kfurl VE slope constant (%/hPa)
+     * @param kfprg Internal residual gas partial pressure (hPa) at 1013 hPa
+     * @param fpbrkds Combustion chamber pressure correction factor (KFPBRK, default 1.016)
+     */
+    fun rlFromManifoldPressure(
+        pu: Double, ps: Double, tans: Double, tmot: Double, kfurl: Double, kfprg: Double, fpbrkds: Double = 1.016
+    ): Double {
+        val kffwtbr = 0.02
+        val fho = pu / 1013.0
+        val pirg = fho * kfprg
+        val evtmod = tans + (tmot - tans) * kffwtbr
+        val fwft = (tans + 673.425) / 731.334
+        val ftbr = 273.0 / (evtmod + 273.0) * fwft
+        return (ps * fpbrkds - pirg) * (kfurl * ftbr)
+    }
+
+    private fun rlOf(
+        entry: OptimizerCalculator.WotLogEntry, kfurl: Double, kfprg: Double, kfpbrkMap: Map3d?
+    ): Double {
+        val kfpbrkValue = kfpbrkMap?.lookup(entry.actualLoad, entry.rpm) ?: 1.016
+        return rlFromManifoldPressure(
+            pu = entry.barometricPressure, ps = entry.actualMap, tans = 20.0, tmot = 96.0,
+            kfurl = kfurl, kfprg = kfprg, fpbrkds = kfpbrkValue
+        )
+    }
 
     /**
      * Auto-read KFPRG from the BIN/XDF map list.
@@ -95,15 +145,16 @@ object KfprgSolver {
      * @param kfpbrkMap Optional KFPBRK map for per-cell VE correction
      * @param searchRange KFPRG search range in hPa
      * @param steps Number of grid points to evaluate
-     * @return SolverResult with optimal KFPRG, RMSE, and sensitivity data
+     * @return SolverResult with optimal KFPRG, RMSE, and sensitivity data, or null when the optimum is at either
+     *   end of [searchRange]: that is the range's limit, not a fit (#221)
      */
     fun solve(
         wotEntries: List<OptimizerCalculator.WotLogEntry>,
         kfurl: Double = 0.106,
         kfpbrkMap: Map3d? = null,
-        searchRange: ClosedFloatingPointRange<Double> = 20.0..200.0,
-        steps: Int = 180
-    ): SolverResult {
+        searchRange: ClosedFloatingPointRange<Double> = DEFAULT_SEARCH_RANGE,
+        steps: Int = DEFAULT_STEPS
+    ): SolverResult? {
         if (wotEntries.isEmpty()) {
             return SolverResult(
                 optimalKfprg = DEFAULT_KFPRG,
@@ -115,6 +166,7 @@ object KfprgSolver {
         }
 
         val scalar = solveScalar(wotEntries, kfurl, kfpbrkMap, searchRange, steps)
+        if (scalar.atLimit) return null
 
         // Also solve per-RPM if enough data
         val perRpmResult = solvePerRpm(wotEntries, kfurl, kfpbrkMap, searchRange, steps)
@@ -132,7 +184,9 @@ object KfprgSolver {
         val optimalKfprg: Double,
         val rmse: Double,
         val errorReductionPercent: Double,
-        val sensitivityCurve: List<Pair<Double, Double>>
+        val sensitivityCurve: List<Pair<Double, Double>>,
+        /** The best grid point is the first or the last: the optimum is at (or past) the search limit. */
+        val atLimit: Boolean
     )
 
     private fun solveScalar(
@@ -143,6 +197,7 @@ object KfprgSolver {
         steps: Int
     ): ScalarSolveResult {
         var bestKfprg = DEFAULT_KFPRG
+        var bestIndex = -1
         var bestRmse = Double.MAX_VALUE
         val sensitivityData = mutableListOf<Pair<Double, Double>>()
 
@@ -154,6 +209,7 @@ object KfprgSolver {
             if (rmse < bestRmse) {
                 bestRmse = rmse
                 bestKfprg = kfprg
+                bestIndex = i
             }
         }
 
@@ -163,7 +219,7 @@ object KfprgSolver {
             ((defaultRmse - bestRmse) / defaultRmse) * 100.0
         } else 0.0
 
-        return ScalarSolveResult(bestKfprg, bestRmse, errorReduction, sensitivityData)
+        return ScalarSolveResult(bestKfprg, bestRmse, errorReduction, sensitivityData, bestIndex == 0 || bestIndex == steps)
     }
 
     /**
@@ -173,14 +229,17 @@ object KfprgSolver {
      * means potentially more residual gas → higher KFPRG. At low RPM with more
      * valve overlap, residual gas is also high.
      *
+     * A bin whose optimum is at either end of [searchRange] is not a fit: it is left out of the values and of
+     * both error totals (#221).
+     *
      * @return PerRpmKfprgResult with per-breakpoint values, or null if insufficient data.
      */
     fun solvePerRpm(
         wotEntries: List<OptimizerCalculator.WotLogEntry>,
         kfurl: Double = 0.106,
         kfpbrkMap: Map3d? = null,
-        searchRange: ClosedFloatingPointRange<Double> = 20.0..200.0,
-        steps: Int = 180,
+        searchRange: ClosedFloatingPointRange<Double> = DEFAULT_SEARCH_RANGE,
+        steps: Int = DEFAULT_STEPS,
         rpmBinWidth: Double = 500.0
     ): PerRpmKfprgResult? {
         if (wotEntries.size < 20) return null
@@ -211,36 +270,30 @@ object KfprgSolver {
                 abs(it.rpm - rpmCenter) < rpmBinWidth / 2
             }
             if (binEntries.size < 3) {
-                perRpmValues.add(rpmCenter to scalarResult.optimalKfprg)
+                if (!scalarResult.atLimit) perRpmValues.add(rpmCenter to scalarResult.optimalKfprg)
                 continue
             }
 
             var bestKfprg = scalarResult.optimalKfprg
+            var bestIndex = -1
             var bestSqError = Double.MAX_VALUE
 
             for (i in 0..steps) {
                 val kfprg = searchRange.start + (searchRange.endInclusive - searchRange.start) * i / steps
                 var sqError = 0.0
                 for (entry in binEntries) {
-                    val kfpbrkValue = kfpbrkMap?.lookup(entry.actualLoad, entry.rpm) ?: 1.016
-                    val predictedRl = Rlsol.rlsol(
-                        pu = entry.barometricPressure,
-                        ps = entry.actualMap,
-                        tans = 20.0,
-                        tmot = 96.0,
-                        kfurl = kfurl,
-                        plsol = entry.actualMap,
-                        kfprg = kfprg,
-                        fpbrkds = kfpbrkValue
-                    )
-                    val err = predictedRl - entry.actualLoad
+                    val err = rlOf(entry, kfurl, kfprg, kfpbrkMap) - entry.actualLoad
                     sqError += err * err
                 }
                 if (sqError < bestSqError) {
                     bestSqError = sqError
                     bestKfprg = kfprg
+                    bestIndex = i
                 }
             }
+
+            // The optimum is the end of the search range: not a fit, so the bin has no value.
+            if (bestIndex == 0 || bestIndex == steps) continue
 
             perRpmValues.add(rpmCenter to bestKfprg)
             totalPerRpmSqError += bestSqError
@@ -248,22 +301,12 @@ object KfprgSolver {
 
             // Scalar error for this bin
             for (entry in binEntries) {
-                val kfpbrkValue = kfpbrkMap?.lookup(entry.actualLoad, entry.rpm) ?: 1.016
-                val predictedRl = Rlsol.rlsol(
-                    pu = entry.barometricPressure,
-                    ps = entry.actualMap,
-                    tans = 20.0,
-                    tmot = 96.0,
-                    kfurl = kfurl,
-                    plsol = entry.actualMap,
-                    kfprg = scalarResult.optimalKfprg,
-                    fpbrkds = kfpbrkValue
-                )
-                val err = predictedRl - entry.actualLoad
+                val err = rlOf(entry, kfurl, scalarResult.optimalKfprg, kfpbrkMap) - entry.actualLoad
                 totalScalarSqError += err * err
             }
         }
 
+        if (perRpmValues.size < 2) return null
         if (totalSamples == 0) return null
 
         val perRpmRmse = sqrt(totalPerRpmSqError / totalSamples)
@@ -293,19 +336,7 @@ object KfprgSolver {
 
         var totalSquaredError = 0.0
         for (entry in wotEntries) {
-            val kfpbrkValue = kfpbrkMap?.lookup(entry.actualLoad, entry.rpm) ?: 1.016
-            // Rlsol does not depend on ps without external EGR; actualMap is passed to keep the signature.
-            val predictedRl = Rlsol.rlsol(
-                pu = entry.barometricPressure,
-                ps = entry.actualMap,
-                tans = 20.0,
-                tmot = 96.0,
-                kfurl = kfurl,
-                plsol = entry.actualMap,
-                kfprg = kfprg,
-                fpbrkds = kfpbrkValue
-            )
-            val err = predictedRl - entry.actualLoad
+            val err = rlOf(entry, kfurl, kfprg, kfpbrkMap) - entry.actualLoad
             totalSquaredError += err * err
         }
         return sqrt(totalSquaredError / wotEntries.size)

@@ -26,7 +26,17 @@ import data.preferences.wdkugdn.WdkugdnPreferences
 import data.writer.BinWriter
 import domain.math.map.Map3d
 import domain.model.alphan.AlphaNDiagnostic
+import data.preferences.kfprg.KfprgPreferences
+import data.preferences.kfurl.KfurlPreferences
+import domain.model.optimizer.KfurlSelection
 import domain.model.wdkugdn.Wdkugdn
+import domain.model.wdkugdn.WdkugdnCam
+import domain.model.wdkugdn.WdkugdnInputs
+import data.parser.me7log.WdkugdnLogParser
+import data.contract.Me7LogFileContract
+import domain.model.wdkugdn.WdkugdnSetup
+import java.util.Locale
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -52,49 +62,64 @@ import ui.theme.TqTheme
 fun WdkugdnScreen() {
     val mapList by BinParser.mapList.collectAsState()
 
-    var displacementText by remember { mutableStateOf(WdkugdnPreferences.displacement.toString()) }
-
     // Track map preference changes
     var wdkugdnVersion by remember { mutableStateOf(0) }
     var kfwdkmsnVersion by remember { mutableStateOf(0) }
+    var setupVersion by remember { mutableStateOf(0) }
 
-    LaunchedEffect(Unit) {
-        WdkugdnPreferences.mapChanged.collect {
-            wdkugdnVersion++
-        }
+    LaunchedEffect(Unit) { WdkugdnPreferences.mapChanged.collect { wdkugdnVersion++ } }
+    LaunchedEffect(Unit) { KfwdkmsnPreferences.mapChanged.collect { kfwdkmsnVersion++ } }
+    // KFURL and KFPRG are the car's setup assignments: choosing one here is the same assignment the setup stores.
+    LaunchedEffect(Unit) { KfurlPreferences.mapChanged.collect { setupVersion++ } }
+    LaunchedEffect(Unit) { KfprgPreferences.mapChanged.collect { setupVersion++ } }
+
+    val wdkugdnPair = remember(mapList, wdkugdnVersion) { WdkugdnPreferences.getSelectedMap() }
+    val kfwdkmsnPair = remember(mapList, kfwdkmsnVersion) { KfwdkmsnPreferences.getSelectedMap() }
+    val setup = remember(mapList, setupVersion) {
+        WdkugdnSetup.resolve(mapList, KfurlPreferences.getSelectedMap(), KfprgPreferences.getSelectedMap())
     }
+    val definitionTitle = wdkugdnPair?.first?.tableName
+    val breakpoints = wdkugdnPair?.second?.xAxis?.toList().orEmpty()
 
-    LaunchedEffect(Unit) {
-        KfwdkmsnPreferences.mapChanged.collect {
-            kfwdkmsnVersion++
+    // The cam angle of every breakpoint comes from the logs of this tool, through the column Setup -> Log Headers names;
+    // the output is shown at once with the first cam row and recomputed when the logs have been read. Write waits for that.
+    // A log without one of the columns refuses the calculation.
+    val toolLogs = rememberToolLogs(LogTool.WDKUGDN)
+    val camColumn = Me7LogFileContract.Header.INTAKE_CAM_ANGLE_HEADER.header
+    var parsedLogs by remember { mutableStateOf<WdkugdnLogParser.Parsed?>(null) }
+    var parsedKey by remember { mutableStateOf<String?>(null) }
+    val logsKey = toolLogs?.let { "${it.signature}|$camColumn|${Me7LogFileContract.Header.RPM_COLUMN_HEADER.header}|${Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER.header}" }
+    LaunchedEffect(logsKey) {
+        val logs = toolLogs
+        if (logs == null || logs.logs.isEmpty()) {
+            parsedLogs = null
+            parsedKey = logsKey
+            return@LaunchedEffect
         }
+        val parsed = withContext(Dispatchers.IO) { WdkugdnLogParser.parse(logs.files) }
+        parsedLogs = parsed
+        parsedKey = logsKey
     }
+    val logsLoading = toolLogs != null && toolLogs.logs.isNotEmpty() && parsedKey != logsKey
+    val logRefusal = if (logsLoading) null else parsedLogs?.refusal
+    val cam = remember(breakpoints, parsedLogs, camColumn) { WdkugdnCam.bin(breakpoints, parsedLogs?.logs.orEmpty(), camColumn) }
+    val noLogs = toolLogs == null || toolLogs.logs.isEmpty()
 
-    // Calculate the WDKUGDN output map
-    val wdkugdnResult: Pair<String?, Map3d?> = remember(mapList, wdkugdnVersion, kfwdkmsnVersion, displacementText) {
-        val wdkugdnPair = WdkugdnPreferences.getSelectedMap()
-        val kfwdkmsnPair = KfwdkmsnPreferences.getSelectedMap()
-        val disp = displacementText.toDoubleOrNull() ?: WdkugdnPreferences.displacement
-
-        val title = wdkugdnPair?.first?.tableName
-
-        if (wdkugdnPair != null && kfwdkmsnPair != null) {
-            val result = Wdkugdn.calculateWdkugdn(wdkugdnPair.second, kfwdkmsnPair.second, disp)
-            title to result
-        } else {
-            title to null
-        }
+    val calculation: Wdkugdn.Calculation? = remember(wdkugdnPair, kfwdkmsnPair, setup, cam, logRefusal) {
+        val inputs = if (wdkugdnPair != null && kfwdkmsnPair != null && logRefusal == null) setup.inputs(wdkugdnPair.second, kfwdkmsnPair.second) else null
+        inputs?.let { Wdkugdn.calculate(it, cam.angles) }
     }
-
-    val definitionTitle = wdkugdnResult.first
-    val outputMap = wdkugdnResult.second
+    val outputMap = (calculation as? Wdkugdn.Calculation.Done)?.map
+    val refusal = (setup.refusals + listOfNotNull(logRefusal, (calculation as? Wdkugdn.Calculation.Refused)?.reason))
+        .takeIf { it.isNotEmpty() && wdkugdnPair != null && kfwdkmsnPair != null }?.joinToString(" ")
 
     // Write state
     val binFile by BinFilePreferences.file.collectAsState()
     val writeTarget = rememberWriteTarget()
     val binLoaded = binFile.exists() && binFile.isFile
-    val wdkugdnConfigured = WdkugdnPreferences.getSelectedMap() != null
-    val kfwdkmsnConfigured = KfwdkmsnPreferences.getSelectedMap() != null
+    val wdkugdnConfigured = wdkugdnPair != null
+    val kfwdkmsnConfigured = kfwdkmsnPair != null
+    val canWrite = outputMap != null && !logsLoading
 
     var showWriteConfirmation by remember { mutableStateOf(false) }
     var writeStatus by remember { mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle) }
@@ -116,14 +141,9 @@ fun WdkugdnScreen() {
                 TextButton(
                     onClick = {
                         showWriteConfirmation = false
-                        val wdkugdnPair = WdkugdnPreferences.getSelectedMap()
-                        if (wdkugdnPair != null && outputMap != null) {
+                        if (wdkugdnPair != null && outputMap != null && canWrite) {
                             writeStatus = binWriteStatusToDraft { draftBin ->
-                                BinWriter.write(
-                                    draftBin,
-                                    wdkugdnPair.first,
-                                    outputMap
-                                )
+                                BinWriter.write(draftBin, wdkugdnPair.first, outputMap)
                             }
                         }
                     }
@@ -154,12 +174,18 @@ fun WdkugdnScreen() {
             0 -> WdkugdnTab(
                 outputMap = outputMap,
                 definitionTitle = definitionTitle,
-                displacementText = displacementText,
-                onDisplacementChange = { displacementText = it },
+                setup = setup,
+                refusal = refusal,
+                breakpoints = breakpoints,
+                camUsed = (calculation as? Wdkugdn.Calculation.Done)?.cam,
+                cam = cam,
+                noLogs = noLogs,
+                logsLoading = logsLoading,
                 wdkugdnConfigured = wdkugdnConfigured,
                 kfwdkmsnConfigured = kfwdkmsnConfigured,
                 binLoaded = binLoaded,
                 binFileName = if (binLoaded) binFile.name else "Not loaded",
+                canWrite = canWrite,
                 onWriteClick = { showWriteConfirmation = true },
                 writeTarget = writeTarget,
                 writeStatus = writeStatus
@@ -171,28 +197,39 @@ fun WdkugdnScreen() {
 
 // ── Tab 1: WDKUGDN ───────────────────────────────────────────────────
 
+private fun trimmed(v: Double): String = String.format(Locale.ROOT, "%.1f", v)
+
 @Composable
 private fun WdkugdnTab(
     outputMap: Map3d?,
     definitionTitle: String?,
-    displacementText: String,
-    onDisplacementChange: (String) -> Unit,
+    setup: WdkugdnSetup,
+    refusal: String?,
+    breakpoints: List<Double>,
+    camUsed: List<Double>?,
+    cam: WdkugdnCam.Result,
+    noLogs: Boolean,
+    logsLoading: Boolean,
     wdkugdnConfigured: Boolean,
     kfwdkmsnConfigured: Boolean,
     binLoaded: Boolean,
     binFileName: String,
+    canWrite: Boolean,
     onWriteClick: () -> Unit,
     writeTarget: WriteTarget,
     writeStatus: BinWriteStatus
 ) {
+    val muted = TqTheme.colors.text2
+    val pickNeeded = setup.kfurlNeedsChoice || setup.kfprgNeedsChoice
     Column(modifier = Modifier.fillMaxSize()) {
         // ── WDKUGDN table fills available space ───────────────────────
         Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
                 text = "WDKUGDN (Output)",
@@ -200,11 +237,35 @@ private fun WdkugdnTab(
                 modifier = Modifier.padding(bottom = 4.dp)
             )
 
+            if (wdkugdnConfigured && kfwdkmsnConfigured && setup.kfurlNeedsChoice) {
+                TablePicker("KFURL", "kfurl", setup.kfurlCandidates.map { it.first }) { KfurlPreferences.setSelectedMap(it) }
+            }
+            if (wdkugdnConfigured && kfwdkmsnConfigured && setup.kfprgNeedsChoice) {
+                TablePicker("KFPRG", "kfprg", setup.kfprgCandidates.map { it.first }) { KfprgPreferences.setSelectedMap(it) }
+            }
+            if (refusal != null) {
+                Text(
+                    text = "Not calculated: $refusal",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TqTheme.colors.coral,
+                    modifier = Modifier.testTag("wdkugdn-refusal")
+                )
+            }
+
             if (outputMap != null && outputMap.zAxis.isNotEmpty()) {
-                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                Box(modifier = Modifier.fillMaxWidth().height(110.dp)) {
                     MapTable(map = outputMap, editable = false, testTagPrefix = "wdkugdn-output")
                 }
-            } else {
+                CamRow(breakpoints, camUsed, cam, noLogs, logsLoading, muted)
+                Text(
+                    text = "pspvdk 0.95, pvdk 1013 hPa, 0 °C (FR BGMSZS / FUEDK)",
+                    style = MaterialTheme.typography.bodySmall, color = muted,
+                    modifier = Modifier.testTag("wdkugdn-reference")
+                )
+                setup.klafUse?.let {
+                    Text(it.text, style = MaterialTheme.typography.bodySmall, color = muted, modifier = Modifier.testTag("wdkugdn-klaf-source"))
+                }
+            } else if (!pickNeeded) {
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     tonalElevation = 1.dp,
@@ -233,35 +294,17 @@ private fun WdkugdnTab(
                 .padding(8.dp)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
-                // Engine displacement input
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Engine Displacement:",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = displacementText,
-                        onValueChange = { newValue ->
-                            onDisplacementChange(newValue)
-                            newValue.toDoubleOrNull()?.let {
-                                WdkugdnPreferences.displacement = it
-                            }
-                        },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.width(120.dp).height(48.dp).testTag("wdkugdn-displacement")
-                    )
-                    Text(
-                        text = "Liters",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 8.dp)
-                    )
-                }
+                val kumsrl = setup.kumsrl
+                Text(
+                    text = when (kumsrl) {
+                        is WdkugdnInputs.Kumsrl.Found ->
+                            "KUMSRL ${String.format(Locale.ROOT, "%.6f", kumsrl.value)} (${kumsrl.definition.zAxis.unit}), read from the BIN: " +
+                                "implies ${WdkugdnInputs.litres(kumsrl.litres)} L"
+                        is WdkugdnInputs.Kumsrl.Refused -> "KUMSRL: ${kumsrl.reason}"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("wdkugdn-kumsrl")
+                )
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
 
@@ -276,6 +319,16 @@ private fun WdkugdnTab(
                     label = "KFWDKMSN map",
                     detail = if (kfwdkmsnConfigured) "Configured" else "Not configured",
                     met = kfwdkmsnConfigured
+                )
+
+                PrerequisiteRow(
+                    label = "KFURL / KFPRG",
+                    detail = when {
+                        setup.kfurl is KfurlSelection.NoneDefined || setup.kfprg is KfurlSelection.NoneDefined -> "Not defined"
+                        pickNeeded -> "Choose one of each pair above"
+                        else -> "Configured"
+                    },
+                    met = !pickNeeded && setup.kfurl !is KfurlSelection.NoneDefined && setup.kfprg !is KfurlSelection.NoneDefined
                 )
 
                 PrerequisiteRow(
@@ -294,7 +347,7 @@ private fun WdkugdnTab(
                 ) {
                     Button(
                         onClick = onWriteClick,
-                        enabled = binLoaded && wdkugdnConfigured && kfwdkmsnConfigured && outputMap != null && writeTarget.isWritable
+                        enabled = binLoaded && wdkugdnConfigured && kfwdkmsnConfigured && canWrite && writeTarget.isWritable
                     ) {
                         Text(writeTarget.writeLabel("WDKUGDN"))
                     }
@@ -315,6 +368,72 @@ private fun WdkugdnTab(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 8.dp)
                     )
+                }
+                if (logsLoading) {
+                    Text(
+                        text = "Reading the logs for the cam angle: Write is available once they are read.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp).testTag("wdkugdn-logs-loading")
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The cam angle each breakpoint was calculated at, the column it came from, and the breakpoints that had none. */
+@Composable
+private fun CamRow(
+    breakpoints: List<Double>,
+    used: List<Double>?,
+    cam: WdkugdnCam.Result,
+    noLogs: Boolean,
+    loading: Boolean,
+    muted: Color,
+) {
+    Text(
+        text = if (noLogs) "cam: first cam row; no log of this car to read ${cam.column} from"
+        else "cam: ${cam.column} (°KW, mean of the WOT samples, wdkba ≥ ${WdkugdnCam.WOT_MIN_THROTTLE.toInt()})",
+        style = MaterialTheme.typography.bodySmall, color = muted,
+        modifier = Modifier.testTag("wdkugdn-cam")
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        breakpoints.forEachIndexed { i, rpm ->
+            val angle = used?.getOrNull(i)
+            Text(
+                text = "${rpm.toInt()}: ${if (angle == null) "-" else trimmed(angle)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (cam.angles.getOrNull(i) == null) TqTheme.colors.text3 else TqTheme.colors.text,
+                modifier = Modifier.testTag("wdkugdn-cam-$i")
+            )
+        }
+    }
+    val uncovered = cam.uncovered
+    if (uncovered.isNotEmpty() && !loading) {
+        val first = used?.firstOrNull()?.let { trimmed(it) } ?: "-"
+        val rpms = uncovered.joinToString(", ") { breakpoints[it].toInt().toString() }
+        Text(
+            text = if (noLogs) "No log of this car to read ${cam.column} from: first cam row ($first °KW) used at $rpms rpm"
+            else "No WOT sample with ${cam.column} at $rpms rpm: first cam row ($first °KW) used",
+            style = MaterialTheme.typography.bodySmall, color = TqTheme.colors.warn,
+            modifier = Modifier.testTag("wdkugdn-cam-fallback")
+        )
+    }
+}
+
+/** The definition file holds this table more than once: the user names the one this car uses (the setup assignment). */
+@Composable
+private fun TablePicker(name: String, tag: String, candidates: List<TableDefinition>, onPick: (TableDefinition) -> Unit) {
+    Surface(shape = MaterialTheme.shapes.medium, tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth().testTag("wdkugdn-$tag-picker")) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                "The definitions hold $name ${candidates.size} times. Choose the one this car uses; WDKUGDN is not calculated until you do.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface
+            )
+            candidates.forEachIndexed { i, def ->
+                TextButton(onClick = { onPick(def) }, modifier = Modifier.testTag("wdkugdn-$tag-option-$i")) {
+                    Text(WdkugdnInputs.describe(def), style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
