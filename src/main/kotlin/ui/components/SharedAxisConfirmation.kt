@@ -15,8 +15,11 @@ import androidx.compose.ui.unit.dp
 import data.parser.bin.BinParser
 import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
+import data.preferences.bin.BinFilePreferences
+import data.writer.BinWriter
 import domain.math.map.Map3d
 import ui.theme.TqTheme
+import java.io.File
 
 /**
  * Resolves the prompt's affected tables to their currently parsed
@@ -135,15 +138,25 @@ private fun quotedNames(definitions: List<TableDefinition>): String =
 
 /**
  * True when the batch Confirm submits ([confirmBatch], the same call the Yes
- * button makes) writes every listed map. Every sibling SharedAxisBatch.build
- * returns is resampled onto the new breakpoints, so this is exactly when the
- * dialog may say so. A listed map the build leaves out because a batch entry
- * stores the same data ([SharedAxisQuery.storesSameData], the writer's own
- * rule) is written with that entry. False when the path refuses (build throws),
- * leaves any other listed map out, or writes nothing ([confirmBatch] null).
+ * button makes) writes every listed map and the writer accepts it. Every
+ * sibling SharedAxisBatch.build returns is resampled onto the new breakpoints,
+ * so this is exactly when the dialog may say so. A listed map the build leaves
+ * out because a batch entry stores the same data ([SharedAxisQuery.storesSameData],
+ * the writer's own rule) is written with that entry. False when the path refuses
+ * (build throws), leaves any other listed map out, writes nothing
+ * ([confirmBatch] null), or holds a batch the writer would refuse (#217): the
+ * writer's own checks run on [binFile], the BIN the screens write (the shown
+ * one), without writing it. No such file means no write, so no claim.
  */
 internal fun confirmResamplesListedMaps(
     impacts: List<SharedAxisQuery.SharedAxisImpact>,
+    confirmBatch: (() -> List<Pair<TableDefinition, Map3d>>)?
+): Boolean = confirmResamplesListedMaps(impacts, BinFilePreferences.file.value, confirmBatch)
+
+/** [confirmResamplesListedMaps] with the writer's checks run on [binFile] (the shown BIN, by default). */
+internal fun confirmResamplesListedMaps(
+    impacts: List<SharedAxisQuery.SharedAxisImpact>,
+    binFile: File?,
     confirmBatch: (() -> List<Pair<TableDefinition, Map3d>>)?
 ): Boolean {
     val listed = impacts.flatMap { it.affectedTables }.distinct()
@@ -159,8 +172,12 @@ internal fun confirmResamplesListedMaps(
     val siblings = impacts.flatMap { impact -> sharedAxisSiblingPairs(listOf(impact)).map { impact to it.first } }
     val inBatch = batch.mapTo(HashSet()) { it.first.tableName }
     // A listed title is written when the batch holds it, or when it resolves to maps that are all written.
-    return listed.all { title -> title in inBatch || siblings.any { (_, def) -> def.tableName == title } } &&
-        siblings.all { (impact, def) -> written(impact, def) }
+    val everyListedMapWritten =
+        listed.all { title -> title in inBatch || siblings.any { (_, def) -> def.tableName == title } } &&
+            siblings.all { (impact, def) -> written(impact, def) }
+    if (!everyListedMapWritten) return false
+    // The writer refuses a batch whose bytes conflict even when every listed map is in it (#216): ask it.
+    return binFile != null && binFile.isFile && runCatching { BinWriter.checkBatch(binFile, batch) }.isSuccess
 }
 
 /**
@@ -168,7 +185,8 @@ internal fun confirmResamplesListedMaps(
  * maps share, the affected map names are listed so the user can decide
  * whether to proceed (bug #15). [listedMapsResampled] says what Confirm does
  * to them on the caller's path (see [confirmResamplesListedMaps]); the text
- * claims resampling only when it is true.
+ * claims resampling only when it is true, which includes the writer accepting
+ * the batch.
  */
 @Composable
 internal fun SharedAxisConfirmationText(
