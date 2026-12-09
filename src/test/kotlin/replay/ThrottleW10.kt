@@ -25,7 +25,10 @@ object ThrottleW10 {
     private const val ME7_KP = "example/me7/kp/8D0907551M-20190711.kp"
     private const val S4_2017 = "example/me7/s4/8D0907551M-20170411.xdf"
     private const val NEWEST_2019 = "example/me7/s4/8D0907551M-20190711-kfldhbn16.xdf"
-    private const val STOCK = "example/me7/bin/8D0907551M-0002.bin"
+    const val STOCK = "example/me7/bin/8D0907551M-0002.bin"
+
+    /** Public definitions that name PSPVDKUG (0x1BE42, `0.000031*X`) and KFVPDKSD/E at the 0002 addresses. */
+    const val PSPVDKUG_XDF = "example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf"
     private const val NYET = "example/me7/bin/8D0907551M-002_5120-stock_map-nyet.bin"
     private const val MAP5120 = "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin"
 
@@ -197,36 +200,33 @@ object ThrottleW10 {
 
     // ── KFVPDKSD / KFVPDKSE after the write from [ME7_LOGS] ──────────────────────────────
     //
-    // The ratio AXIS expectations are a hand derivation of MxT's own formula, not of the FR (the FR's axis
-    // input is a different pressure ratio; see the PR's "Left unfixed"). From the raw rows with wdkba > 80:
-    //   achieved ratio = 1 + (pvdks_w - pus_w) / 1000, binned to the nearest KFVPDKSD rpm breakpoint,
-    //   per bin the mean of the largest max(1, floor(5 %)) values.
-    //     800/1000/1250: no WOT sample. 1500: 1.0897  1750: 1.1395  2000: 1.2137  2500: 1.4815  3500: 2.0306
-    //     4000: 2.9739  5000: 3.4536  6000: 3.4478  6500: 3.4424
-    //   Largest: 5000 rpm, 42 WOT rows, 2 largest boosts (me7logger.csv lines 882, 885)
-    //     3296.17 - 838.984 = 2457.186 and 3288.91 - 838.984 = 2449.926 -> M = 1 + 2453.556/1000 = 3.453556.
+    // #162: the ECU reads KFVPDKSD over vpssplg_w = pssol / plgru (DAMOS C22mb31g.dam :18223 KFVPDKSD /SPY -> axis
+    // 3129 SVP12LDUW :25076 -> source 146 vpssplg_w :37510; FR me7-raw.txt ABK LDRPLS 2.50 Source-Y of KFVPDKSD/E).
+    // MxT takes the achieved ratio as pvdks_w / pus_w (plgru is about pu in these logs). From the raw rows with
+    // wdkba > 80, binned to the nearest KFVPDKSD rpm breakpoint, per bin the mean of the largest
+    // max(1, floor(5 %)) ratios:
+    //     800/1000/1250: no WOT sample. 1500: 1.10834  1750: 1.16851  2000: 1.25692  2500: 1.57471
+    //     3500: 2.22659  4000: 3.38787  5000: 3.92444  6000: 3.91760  6500: 3.91117
+    //   Largest: 5000 rpm, 42 WOT rows, 2 largest ratios (me7logger.csv lines 882, 885)
+    //     3296.17 / 838.984 = 3.928764 and 3288.91 / 838.984 = 3.920111 -> M = 3.924437.
+    //   (The old formula 1 + (pvdks - pus) / 1000 gave 3.4536 there, 12 % low: it assumes pu = 1000 mbar.)
     //   New axis: a0 + (a_i - a0) / (a11 - a0) x (M - a0), a_i = stock word x 0.000061; stored word = a / 0.000061, truncated.
-    //     1.05, 1.2244, 1.4429, 1.5739, 1.7052, 1.9237, 2.0550, 2.2297, 2.4045, 2.5795, 3.0165, 3.4536
+    //     1.0494, 1.2587, 1.5200, 1.6767, 1.8336, 2.0949, 2.2519, 2.4609, 2.6699, 2.8792, 3.4018, 3.9244
 
-    val KFVPDK_X_NEW = intArrayOf(17203, 20072, 23654, 25801, 27953, 31536, 33688, 36552, 39417, 42286, 49451, 56615)
-    val KFVPDK_X_SUGGESTED = listOf("1.05", "1.22", "1.44", "1.57", "1.71", "1.92", "2.05", "2.23", "2.4", "2.58", "3.02", "3.45")
+    val KFVPDK_X_NEW = intArrayOf(17203, 20634, 24917, 27486, 30059, 34343, 36916, 40342, 43768, 47199, 55767, 64335)
+    val KFVPDK_X_SUGGESTED = listOf("1.05", "1.26", "1.52", "1.68", "1.83", "2.09", "2.25", "2.46", "2.67", "2.88", "3.4", "3.92")
 
     /**
      * KFVPDKSD z. Raw counts, whatever the definition displays, because the ECU stores 2/65536 per count:
-     *  - [THROTTLED] 31129 = 0.949982, the largest count below PSPVDKUG (31130 = 0.950012). FR me7-raw.txt:142847
-     *    forbids exceeding PSPVDKUG below the base boost ratio, and :142854 fills that block with 0.949999.
-     *    0.949999 x 32768 = 31129.57 would round UP to PSPVDKUG itself. S4 2017: 31129 x 0.000031 = 0.964999, so
-     *    the old fill value 0.965 already stored this count there (the control). 2019: 31129 x 0.003053 = 95.0368,
-     *    where 0.965 / 0.003053 = 316.1 would be stored as 316.
-     *  - [OPEN] 32774 = 1.00018, what the unchanged 1.016 step stores on the DAMOS-scaled 2017 XDF
-     *    (1.016 / 0.000031 = 32774.19); 2019: 32774 x 0.003053 = 100.06, where 1.016 / 0.003053 = 332.8 would be
-     *    stored as 332.
-     *
-     * The 2019 scale fault never reached a file through the screen: the write was refused first (KFVPDKSE shares
-     * the ratio axis).
+     *  - [THROTTLED] 31129 = 0.949982, the largest count below PSPVDKUG. S4 2017 defines PSPVDKUG (stock 31130 =
+     *    0.950012, DAMOS /SPW 77 :22772), so the fill is that word - 1. The 2019 XDF has no PSPVDKUG: the FR's
+     *    0.95 (me7-raw.txt ~:142861 "PSPVDKUG (i.d. R. 0.95)") x 32768 = 31129.6, so the largest count below it is
+     *    31129 again. FR ~:142847: below the base boost ratio KFVPDKSD must not exceed PSPVDKUG.
+     *  - [OPEN] 32768 = 1.0 (#164 / D3): the transition runs from PSPVDKUG "auf 1" (FR ~:142849) and every stock
+     *    0002 KFVPDKSD row ends in 32768. It was 32774 (1.00018).
      */
     const val THROTTLED = 31129
-    const val OPEN = 32774
+    const val OPEN = 32768
 
     /**
      * Rows 800, 1000 and 1250 rpm have no WOT sample in these logs, so nothing is calculated for them: they keep
@@ -234,41 +234,36 @@ object ThrottleW10 {
      * range 1.05 .. 1.6, edge value outside it, truncated). Stock rows (`xxd -s 0x1546a -l 72`):
      *   800 and 1000: 31128, 31293, 31785, then 32768 from old point 3 (1.1693) on.
      *   1250:         31128, 31128, 31128, 31293, 31785, then 32768 from old point 5 (1.2493) on.
-     * New point 0 is old point 0 (31128). Every other new point is at least 1.22441, past old point 3, and new
-     * points 2 up are past old point 5:
-     *   800, 1000: point 1 lies between old points 4 and 5, both 32768. So the row is 31128 then 32768.
-     *   (Stock's 31293 at 1.09 and 31785 at 1.14 fall between new points 0 and 1.)
-     *   1250: point 1, t = (1.22441 - 1.19932) / (1.24928 - 1.19932) = 0.50213:
-     *         31785 + 0.50213 x (32768 - 31785) = 32278.6 -> 32278.
+     * New point 0 is old point 0 (31128). New point 1 = 1.2587 lies past old point 5 (1.2493), and every later new
+     * point is past it too, so all three rows are 31128 then 32768. (#162 moved the axis: before it, 1250 rpm held
+     * 32278, between two counts.)
      */
-    private val UNSAMPLED_ROWS: List<IntArray> = listOf(row(31128), row(31128), row(31128, 32278))
+    private val UNSAMPLED_ROWS: List<IntArray> = listOf(row(31128), row(31128), row(31128))
 
-    /**
-     * The suggestion shows the value before the writer truncates it. Only [1250 rpm][1] lies visibly between two
-     * counts: 32278.59, which is 98.55 on the percent definitions (the stored 32278 reads back as 98.54).
-     */
-    fun suggestedText(row: Int, column: Int, factor: Double): String {
-        val counts = if (row == 2 && column == 1) 32278.59 else KFVPDKSD_NEW[row][column].toDouble()
-        return shownText(counts * factor)
-    }
+    /** The suggestion shows the value before the writer truncates it; every one is an exact count here. */
+    fun suggestedText(row: Int, column: Int, factor: Double): String =
+        shownText(KFVPDKSD_NEW[row][column].toDouble() * factor)
 
-    /** What the screen says about those rows. */
-    const val UNSAMPLED_NOTE = "rpm rows 800, 1000, 1250: no WOT samples, left unchanged"
+    /** What the screen says about those rows (#165: they are kept and resampled, not left alone). */
+    const val UNSAMPLED_NOTE = "rpm rows 800, 1000, 1250: no WOT samples, current values kept and resampled onto the new ratio axis"
+
+    /** The screen's note when the definitions have no PSPVDKUG (#164): the FR's 0.95 is used. */
+    const val NO_PSPVDKUG_NOTE = "PSPVDKUG is not in these definitions: the FR's 0.95 is assumed (stored 31129)."
 
     /**
      * The rows with samples (1500 rpm up): T where the new axis point is not above that rpm's achieved ratio
      * (column 0 always).
      */
     val KFVPDKSD_PATTERN = listOf(
-        "TOOOOOOOOOOO", // 1500  1.0897 < 1.2244
-        "TOOOOOOOOOOO", // 1750  1.1395
-        "TOOOOOOOOOOO", // 2000  1.2137
-        "TTTOOOOOOOOO", // 2500  1.4815 between 1.4429 and 1.5739
-        "TTTTTTOOOOOO", // 3500  2.0306 between 1.9237 and 2.0550
-        "TTTTTTTTTTOO", // 4000  2.9739 between 2.5795 and 3.0165
-        "TTTTTTTTTTTT", // 5000  3.4536 = M
-        "TTTTTTTTTTTO", // 6000  3.4478
-        "TTTTTTTTTTTO"  // 6500  3.4424
+        "TOOOOOOOOOOO", // 1500  1.1083 < 1.2587
+        "TOOOOOOOOOOO", // 1750  1.1685
+        "TOOOOOOOOOOO", // 2000  1.2569
+        "TTTOOOOOOOOO", // 2500  1.5747 between 1.5200 and 1.6767
+        "TTTTTTOOOOOO", // 3500  2.2266 between 2.0949 and 2.2519
+        "TTTTTTTTTTOO", // 4000  3.3879 between 2.8792 and 3.4018
+        "TTTTTTTTTTTT", // 5000  3.9244 = M
+        "TTTTTTTTTTTO", // 6000  3.9176
+        "TTTTTTTTTTTO"  // 6500  3.9112
     )
 
     val KFVPDKSD_NEW: List<IntArray> =
@@ -280,39 +275,32 @@ object ThrottleW10 {
      * maximum open.
      */
     val ACHIEVED: Map<Int, Pair<Double, Double>> = mapOf(
-        3 to (1.07078 to 1.08969), 4 to (1.10289 to 1.14117), 5 to (1.17336 to 1.21688), 6 to (1.30067 to 1.50454),
-        7 to (1.66543 to 2.07282), 8 to (2.48461 to 2.97391), 9 to (3.26961 to 3.45719), 10 to (3.38211 to 3.44782),
-        11 to (3.36586 to 3.44243)
+        3 to (1.08550 to 1.10834), 4 to (1.12278 to 1.17053), 5 to (1.20820 to 1.25811), 6 to (1.35942 to 1.60047),
+        7 to (1.79785 to 2.27681), 8 to (2.76690 to 3.38787), 9 to (3.74625 to 3.92876), 10 to (3.84320 to 3.91760),
+        11 to (3.81991 to 3.91117)
     )
 
     /**
      * KFVPDKSE after "Write anyway": SharedAxisBatch resamples it onto the new breakpoints, linearly inside the
-     * old axis range (1.05 .. 1.6) and holding the edge value outside it; the writer truncates. New points 4..11
-     * are past 1.6 and take old column 11 (32768 in every row); point 0 is unchanged. Points 1..3 fall inside:
-     *   point 1 = 1.22441, between old x4 = 1.199321 and x5 = 1.249280: t = 0.50213
-     *   point 2 = 1.44292, between old x9 = 1.399218 and x10 = 1.499136: t = 0.43738
-     *   point 3 = 1.57392, between old x10 = 1.499136 and x11 = 1.599054: t = 0.74848
-     *   row 1, point 1: 32113 + 0.50213 x (32768 - 32113) = 32441.9 -> 32441
-     *   row 4, point 2: 31261 + 0.43738 x (31785 - 31261) = 31490.2 -> 31490
-     *   row 4, point 3: 31785 + 0.74848 x (32768 - 31785) = 32520.7 -> 32520
-     *   row 8, point 2: 31213 + 0.43738 x (31473 - 31213) = 31326.7 -> 31326
-     *   row 8, point 3: 31473 + 0.74848 x (32768 - 31473) = 32442.2 -> 32442
-     * SharedAxisBatch is given the calculated points, not the truncated words stored for them; interpolating at
-     * the stored words instead would differ by one count in that last cell.
+     * old axis range (1.05 .. 1.6) and holding the edge value outside it; the writer truncates. Point 0 is
+     * unchanged. Point 1 = 1.258687 lies between old x5 = 1.249280 and x6 = 1.279292,
+     * t = 0.31343; point 2 = 1.519997 between old x10 = 1.499136 and x11 = 1.599054,
+     * t = 0.20878; points 3 up are past 1.6 and take old column 11 (32768 in every row).
+     * SharedAxisBatch is given the calculated points, not the truncated words stored for them.
      */
     val KFVPDKSE_NEW: List<IntArray> = listOf(
-        row(31128, 32768, 32768, 32768),
-        row(31128, 32441, 32768, 32768),
-        row(31128, 31293, 32768, 32768),
-        row(31128, 31128, 32399, 32768),
-        row(31128, 31128, 31490, 32520),
-        row(31128, 31128, 31520, 32526),
-        row(31128, 31128, 31492, 32529),
-        row(31128, 31128, 31418, 32487),
-        row(31128, 31128, 31326, 32442),
-        row(31128, 31128, 31757, 32593),
-        row(31128, 31128, 32768, 32768),
-        row(31128, 31293, 32768, 32768)
+        row(31128, 32768),
+        row(31128, 32768),
+        row(31128, 31559),
+        row(31128, 31149),
+        row(31128, 31128, 31990),
+        row(31128, 31128, 32009),
+        row(31128, 31128, 32018),
+        row(31128, 31128, 31885),
+        row(31128, 31128, 31743),
+        row(31128, 31128, 32218),
+        row(31128, 31231),
+        row(31128, 31662)
     )
 
     // ── on-screen texts ──────────────────────────────────────────────────────────────────

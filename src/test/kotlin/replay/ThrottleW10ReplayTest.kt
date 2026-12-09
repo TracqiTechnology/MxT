@@ -139,6 +139,7 @@ class ThrottleW10ReplayTest {
                 // Read now, checked after the BIN: a wrong fill value is reported as the words that reach the file.
                 val suggested = grid("kfvpdksd-suggested", 12, 12)
                 val note = textsContaining("no WOT samples")
+                val pspvdkugNote = textsContaining("PSPVDKUG is not in")
 
                 // ── 4. Write: KFVPDKSE reads the same ratio axis, so both maps go in one write ──
                 onNodeWithText("Write KFVPDKSD to R1").performClick()
@@ -159,6 +160,12 @@ class ThrottleW10ReplayTest {
                     suggested
                 )
                 assertEquals(listOf(ThrottleW10.UNSAMPLED_NOTE), note, "the screen must name the rows it did not calculate")
+                // #164: the S4 2017 definitions hold PSPVDKUG (0.000031 scale); the 2019 ones do not, so the FR's 0.95 is said to be used.
+                val noPspvdkug = pair.kfvpdkFactor > 0.001
+                assertEquals(
+                    if (noPspvdkug) listOf(ThrottleW10.NO_PSPVDKUG_NOTE) else emptyList(), pspvdkugNote,
+                    "the screen must say where its throttled fill value comes from"
+                )
 
                 // ── 5. The app's own re-parse: both maps on screen as the BIN holds them ──
                 s.awaitShownMatchesDisk(listOf(definition(s, ThrottleW10.KFVPDKSD_Z), definition(s, ThrottleW10.KFVPDKSE_Z)))
@@ -417,7 +424,9 @@ class ThrottleW10ReplayTest {
                     importOnTool(chooser, partLoad.listFiles()!!.toList())
                     keepOnly(partLoad.listFiles()!!.single().name)
                     assertRefusedLogs(ThrottleW10.NO_WOT_REASON)
-                    assertEquals(emptyList(), textsContaining("no WOT samples, left unchanged"))
+                    // #165: the old wording is gone, and the kept rows are not named once nothing is calculated
+                    assertEquals(emptyList(), textsContaining("resampled onto the new ratio axis"))
+                    assertEquals(emptyList(), textsContaining("left unchanged"))
                 }
                 assertContentEquals(stock, s.bytes(), "nothing was written")
             }
@@ -447,6 +456,122 @@ class ThrottleW10ReplayTest {
         val dir = logDirectory(emptyList())
         File(dir, "part-throttle-${log.name}").apply { writeText(kept.joinToString("\n"), Charsets.ISO_8859_1) }.deleteOnExit()
         return dir
+    }
+
+    // ── the map picked on the screen (#211) ───────────────────────────────
+
+    @Test
+    fun `KFVPDKSD screen follows a map picked on it without re-entering the tab and reads the logs for it`() {
+        onPlatform(EcuPlatform.ME7) {
+            val pair = ThrottleW10.me7InScope.first { it.xdfPath == ThrottleW10.ME7_XDF }
+            val logs = logDirectory(ThrottleW10.ME7_LOGS.map(::File))
+            openMe7(pair, PrivateTestData.file(pair.xdfPath), PrivateTestData.file(pair.binPath)).use { s ->
+                val stock = s.bytes()
+                KfvpdksdPreferences.setSelectedMap(null) // the screen opens with nothing selected
+                val chooser = FakeFileChooser()
+                app(chooser) {
+                    openRail("Calibration")
+                    openTab("KFVPDKSD/E")
+                    openTab("KFVPDKSD Table")
+                    assertTrue(textExists("Not configured"), "nothing is selected yet")
+                    assertTrue(!exists("kfvpdksd-current-cell-1-1"), "no current table without a map")
+
+                    // KFVPDKSE: a valid layout with other values (row 1 column 1: 31228, KFVPDKSD's is 31293).
+                    pickOnScreen(definition(s, ThrottleW10.KFVPDKSE_Z), "KFVPDKSE")
+                    assertTrue(!textExists("Not configured"), "the screen counts the picked map as configured")
+                    assertTrue(textExists("KFVPDKSE"), "the prerequisite row names the picked map")
+                    openTab("KFVPDKSD Table") // disabled while no map is picked; the screen itself is not re-entered
+                    assertEquals(shownText(31228 * pair.kfvpdkFactor), tagText("kfvpdksd-current-cell-1-1"), "KFVPDKSE's table")
+
+                    // The logs imported after the pick are read for the picked map.
+                    importOnTool(chooser, logs.listFiles()!!.toList())
+                    awaitScreen("a suggestion for the picked map") { exists("kfvpdksd-suggested-cell-11-11") }
+
+                    // Back to KFVPDKSD: the table follows, the suggestion is calculated for the same axes again.
+                    pickOnScreen(definition(s, ThrottleW10.KFVPDKSD_Z), "KFVPDKSD")
+                    assertEquals(shownText(31293 * pair.kfvpdkFactor), tagText("kfvpdksd-current-cell-1-1"), "KFVPDKSD's table")
+                    assertTrue(exists("kfvpdksd-suggested-cell-11-11"), "the suggestion stays")
+                }
+                assertContentEquals(stock, s.bytes(), "nothing was written")
+            }
+        }
+    }
+
+    // ── fill values (#164) ────────────────────────────────────────────────
+
+    @Test
+    fun `KFVPDKSD refuses a 16-bit map whose count is not 2 over 65536 and writes nothing`() {
+        onPlatform(EcuPlatform.ME7) {
+            val pair = ThrottleW10.me7InScope.first { it.xdfPath == ThrottleW10.ME7_XDF }
+            val logs = logDirectory(ThrottleW10.ME7_LOGS.map(::File))
+            openMe7(pair, PrivateTestData.file(pair.xdfPath), PrivateTestData.file(pair.binPath)).use { s ->
+                val stock = s.bytes()
+                // KFMIOP: unsigned 16-bit, 16 x 11 at 0x16186, `0.001526 * X` in the 2019 XDF. It passes a storage-only check.
+                val kfmiop = definition(s, 0x16186)
+                assertEquals("KFMIOP", kfmiop.tableName)
+                val chooser = FakeFileChooser()
+                app(chooser) {
+                    openRail("Calibration")
+                    openTab("KFVPDKSD/E")
+                    openTab("KFVPDKSD Table")
+                    pickOnScreen(kfmiop, "KFMIOP")
+                    importOnTool(chooser, logs.listFiles()!!.toList())
+                    awaitScreen("the end of the log load") { !textExists("Loading logs...") }
+                    Thread.sleep(2000) // time for a suggestion to appear, if the screen were still to make one
+                    val refusal = textsContaining("'KFMIOP' is not a KFVPDKSD layout: one count is 0.001526")
+                    assertEquals(1, refusal.size, "the screen must refuse the map and name its count")
+                    assertTrue(refusal.single().endsWith("nothing is written."), refusal.single())
+                    assertTrue(!exists("kfvpdksd-suggested-cell-0-0"), "no suggestion for a map that is not KFVPDKSD")
+                    onNodeWithText("Write KFVPDKSD to R1").assertIsNotEnabled()
+                }
+                assertContentEquals(stock, s.bytes(), "nothing was written")
+            }
+        }
+    }
+
+    /** PSPVDKUG patched to 0.940002 (30802): the FR forbids exceeding it, so the fill is 30801 (an old constant 31129 overshoots). */
+    @Test
+    fun `KFVPDKSD throttled fill value is one below a PSPVDKUG the BIN holds`() = fillFollowsPspvdkug(30802, 30801)
+
+    /** The control: stock PSPVDKUG 31130 (0.950012) gives 31129. */
+    @Test
+    fun `KFVPDKSD throttled fill value is 31129 for the stock PSPVDKUG`() = fillFollowsPspvdkug(ThrottleW10.PSPVDKUG_RAW, 31129)
+
+    private fun fillFollowsPspvdkug(pspvdkug: Int, throttled: Int) = onPlatform(EcuPlatform.ME7) {
+        val logs = logDirectory(ThrottleW10.ME7_LOGS.map(::File))
+        val bin = Files.createTempFile("mxt-w10-pspvdkug", ".bin").toFile().also { it.deleteOnExit() }
+        val patched = PrivateTestData.file(ThrottleW10.STOCK).readBytes()
+        patched[ThrottleW10.PSPVDKUG] = (pspvdkug and 0xff).toByte()
+        patched[ThrottleW10.PSPVDKUG + 1] = (pspvdkug shr 8).toByte()
+        bin.writeBytes(patched)
+        // The premise: only PSPVDKUG differs from the stock bytes the other expected values are derived from.
+        val differs = ThrottleW10.premise(patched)
+        assertEquals(if (pspvdkug == ThrottleW10.PSPVDKUG_RAW) emptyList() else listOf("premise: PSPVDKUG differs from the stock 0002 bytes"), differs)
+        val pair = Me7Pair("PSPVDKUG $pspvdkug", ThrottleW10.PSPVDKUG_XDF, bin.path, 0.000031, quick = true)
+        openMe7(pair, PrivateTestData.file(pair.xdfPath), bin).use { s ->
+            val chooser = FakeFileChooser()
+            app(chooser) {
+                openRail("Calibration")
+                openTab("KFVPDKSD/E")
+                openTab("KFVPDKSD Table")
+                importOnTool(chooser, logs.listFiles()!!.toList())
+                awaitScreen("a suggestion") { exists("kfvpdksd-suggested-cell-11-11") }
+                assertEquals(emptyList(), textsContaining("PSPVDKUG is not in"), "this definition has PSPVDKUG")
+                onNodeWithText("Write KFVPDKSD to R1").performClick()
+                waitForIdle()
+                onNodeWithText(SD_QUESTION).assertExists()
+                onNode(hasText("Write anyway") and hasClickAction()).performClick()
+                waitForIdle()
+                assertEquals("Written successfully", tagText("kfvpdksd-write-status"))
+            }
+            val after = s.bytes()
+            assertEquals(pspvdkug, u16(after, ThrottleW10.PSPVDKUG), "PSPVDKUG is read, never written")
+            val sd = ThrottleW10.grid(after, ThrottleW10.KFVPDKSD_Z)
+            ThrottleW10.KFVPDKSD_PATTERN.forEachIndexed { i, pattern ->
+                val expected = pattern.map { if (it == 'T') throttled else ThrottleW10.OPEN }
+                assertEquals(expected, sd[i + 3].toList(), "KFVPDKSD row ${i + 3} with PSPVDKUG $pspvdkug")
+            }
+        }
     }
 
     // ── MED9 ──────────────────────────────────────────────────────────────
@@ -600,19 +725,18 @@ class ThrottleW10ReplayTest {
         assertEquals(x.map { shownText(it * 0.000061) }, axisTexts("$prefix-x", 12), "$what: ratio axis")
     }
 
-    /** Selects KFVPDKSE in the screen's own map picker, then re-enters the tab so the table reads it. */
-    private fun ComposeUiTest.showKfvpdkse(s: ReplaySession) {
-        val def = definition(s, ThrottleW10.KFVPDKSE_Z)
+    /** Selects KFVPDKSE in the screen's own map picker; the table follows without re-entering the tab (#211). */
+    private fun ComposeUiTest.showKfvpdkse(s: ReplaySession) = pickOnScreen(definition(s, ThrottleW10.KFVPDKSE_Z), "KFVPDKSE")
+
+    /** Selects [def] in the KFVPDKSD screen's own map picker. */
+    private fun ComposeUiTest.pickOnScreen(def: TableDefinition, filter: String) {
         onNode(hasText("Select Map") and hasClickAction()).performClick()
         waitForIdle()
-        onNode(hasSetTextAction() and hasText("Filter")).performTextReplacement("KFVPDKSE")
+        onNode(hasSetTextAction() and hasText("Filter")).performTextReplacement(filter)
         waitForIdle()
         onNode(hasText(def.toString()) and hasClickAction()).performClick()
         onNode(hasText("Set") and hasClickAction()).performClick()
         waitForIdle()
-        openTab("WDKUGDN")
-        openTab("KFVPDKSD/E")
-        openTab("KFVPDKSD Table")
     }
 
     private fun assertChangedOnly(what: String, before: ByteArray, after: ByteArray, vararg allowed: IntRange) {
