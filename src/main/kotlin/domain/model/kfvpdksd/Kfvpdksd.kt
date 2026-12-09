@@ -2,9 +2,13 @@ package domain.model.kfvpdksd
 
 import data.contract.Me7LogFileContract
 import data.parser.xdf.TableDefinition
+import data.parser.xdf.AxisDefinition
+import data.writer.BinWriter
 import data.writer.SharedAxisBatch
 import domain.math.Index
 import domain.math.map.Map3d
+import kotlin.math.abs
+import kotlin.math.roundToLong
 import java.text.DecimalFormat
 import java.util.Collections
 
@@ -19,36 +23,112 @@ data class Kfvpdksd(val kfvpdksd: Array<Array<Double>>) {
     override fun hashCode(): Int = kfvpdksd.contentDeepHashCode()
 
     companion object {
+        /** The ECU stores KFVPDKSD and PSPVDKUG at 2/65536 per count (DAMOS /SPW 77). */
+        const val RATIO_PER_COUNT = 2.0 / 65536
+
+        /** The count 1.0 is stored as: the open end of KFVPDKSD (FR %LDRPLS: the transition runs from PSPVDKUG "auf 1"). */
+        const val OPEN_COUNTS = 32768
+
         /**
-         * The two pressure ratios this table is filled with, as the counts the ECU stores (2/65536 per count);
-         * a definition may show them as a ratio or in percent, so a caller converts them with its z equation.
-         *
-         * [THROTTLED_COUNTS] = 0.949982 is the largest count below PSPVDKUG (31130 = 0.950012): below the base
-         * boost ratio KFVPDKSD must not exceed PSPVDKUG (FR %LDRPLS). [OPEN_COUNTS] = 1.00018 leaves the
-         * throttle open.
+         * The largest count strictly below the FR's PSPVDKUG of 0.95 (0.95 x 32768 = 31129.6), used when the
+         * definitions do not name PSPVDKUG.
          */
-        const val THROTTLED_COUNTS = 31129
-        const val OPEN_COUNTS = 32774
+        const val FR_THROTTLED_COUNTS = 31129
+
+        /** How far a definition's per-count factor may be from the ECU's: 0.000031 is 1.6 % from 2/65536. */
+        private const val FACTOR_TOLERANCE = 0.02
+
+        /**
+         * What a count of [axis] is in units of the ECU's 2/65536 ratio: 1.0 where the definition shows the ratio,
+         * 100.0 where it shows percent, or null where the conversion is not understood. Understood means linear
+         * through 0 (a count is a fixed step) and within [FACTOR_TOLERANCE] of one of those two steps; the
+         * definition's factor is rounded (S4 2017: 0.000031), so it only recognises the unit and never converts
+         * a ratio to counts.
+         */
+        private fun unitOf(axis: AxisDefinition): Double? {
+            val (at0, at1, at2) = runCatching {
+                Triple(BinWriter.decodeRaw(axis, 0), BinWriter.decodeRaw(axis, 1), BinWriter.decodeRaw(axis, 2))
+            }.getOrNull() ?: return null
+            if (!(abs(at0) <= 1e-12 && abs(at2 - 2 * at1) <= 1e-12 && at1 > 0)) return null
+            return listOf(1.0, 100.0).firstOrNull { abs(at1 / (RATIO_PER_COUNT * it) - 1) <= FACTOR_TOLERANCE }
+        }
+
+        private fun countOf(axis: AxisDefinition): Double =
+            BinWriter.decodeRaw(axis, 1) - BinWriter.decodeRaw(axis, 0)
 
         /** Why [definition] cannot hold a KFVPDKSD, or null when it can. */
         fun layoutProblem(definition: TableDefinition): String? {
             val z = definition.zAxis
-            if (z.sizeBits == 16 && !z.isSigned && !z.isFloat) return null
-            val stored = when {
-                z.isFloat -> "floating point values"
-                z.isSigned -> "signed ${z.sizeBits}-bit values"
-                else -> "${z.sizeBits}-bit values"
+            if (z.sizeBits != 16 || z.isSigned || z.isFloat) {
+                val stored = when {
+                    z.isFloat -> "floating point values"
+                    z.isSigned -> "signed ${z.sizeBits}-bit values"
+                    else -> "${z.sizeBits}-bit values"
+                }
+                return "'${definition.tableName}' is not a KFVPDKSD layout: it stores $stored, " +
+                    "KFVPDKSD stores unsigned 16-bit pressure ratios. No suggestion is calculated and nothing is written."
             }
-            return "'${definition.tableName}' is not a KFVPDKSD layout: it stores $stored, " +
-                "KFVPDKSD stores unsigned 16-bit pressure ratios. No suggestion is calculated and nothing is written."
+            if (unitOf(z) != null) return null
+            return "'${definition.tableName}' is not a KFVPDKSD layout: one count is ${countText(z)} here, " +
+                "KFVPDKSD stores 2/65536 (a ratio) or 200/65536 (percent) per count. " +
+                "No suggestion is calculated and nothing is written."
         }
 
-        /** Boost (pvdks - pus) of every full-throttle sample, binned to the nearest [rpmAxis] breakpoint. */
-        private fun wotBoost(
+        private fun countText(axis: AxisDefinition): String {
+            val perCount = runCatching { countOf(axis) }.getOrNull()?.takeIf { it.isFinite() }
+                ?: return "not a fixed step"
+            return DecimalFormat("0.######", java.text.DecimalFormatSymbols(java.util.Locale.ROOT)).format(perCount)
+        }
+
+        /** What the loaded definitions say about PSPVDKUG, the ratio KFVPDKSD must not exceed below the base boost ratio. */
+        sealed interface Pspvdkug {
+            /** No definition is titled PSPVDKUG. */
+            data object Missing : Pspvdkug
+
+            /** The stored word of PSPVDKUG in the BIN. */
+            data class Found(val counts: Int) : Pspvdkug
+
+            /** PSPVDKUG is defined, but cannot be read as the ECU stores it. */
+            data class Unreadable(val reason: String) : Pspvdkug
+        }
+
+        /** PSPVDKUG as the BIN holds it, read from the definition titled exactly `PSPVDKUG` in [mapList]. */
+        fun readPspvdkug(mapList: List<Pair<TableDefinition, Map3d>>): Pspvdkug {
+            val (definition, map) = mapList.firstOrNull { it.first.tableName == "PSPVDKUG" } ?: return Pspvdkug.Missing
+            val z = definition.zAxis
+            val value = map.zAxis.singleOrNull()?.singleOrNull()
+            val problem = when {
+                z.sizeBits != 16 || z.isSigned || z.isFloat -> "it is not an unsigned 16-bit value"
+                unitOf(z) == null -> "one count is ${countText(z)} there, the ECU stores 2/65536 (a ratio) or 200/65536 (percent)"
+                value == null -> "it is not a single value"
+                else -> null
+            }
+            if (problem != null) {
+                return Pspvdkug.Unreadable(
+                    "PSPVDKUG cannot be read: $problem. No suggestion is calculated and nothing is written."
+                )
+            }
+            val counts = (value!! / countOf(z)).roundToLong()
+            if (counts < 1 || counts > 65535) {
+                return Pspvdkug.Unreadable("PSPVDKUG cannot be read: its value ($value) is not a stored count. No suggestion is calculated and nothing is written.")
+            }
+            return Pspvdkug.Found(counts.toInt())
+        }
+
+        /** The stored count of the throttled cells: one below [pspvdkug] (FR: never above it), 0.95 when it is unknown. */
+        fun throttledCounts(pspvdkug: Pspvdkug): Int = when (pspvdkug) {
+            is Pspvdkug.Found -> pspvdkug.counts - 1
+            else -> FR_THROTTLED_COUNTS
+        }
+
+        /** The WOT samples of [log] in bins of the nearest [rpmAxis] breakpoint. */
+        private class Sample(val boost: Double, val ratio: Double)
+
+        private fun wotSamples(
             log: Map<Me7LogFileContract.Header, List<Double>>,
             rpmAxis: Array<Double>
-        ): List<MutableList<Double>> {
-            val boostValues = List(rpmAxis.size) { mutableListOf<Double>() }
+        ): List<MutableList<Sample>> {
+            val bins = List(rpmAxis.size) { mutableListOf<Sample>() }
 
             val timestamps = log[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]!!
             val throttleAngle = log[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER]!!
@@ -57,24 +137,27 @@ data class Kfvpdksd(val kfvpdksd: Array<Array<Double>>) {
             val absolutePressure = log[Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER]!!
 
             for (i in timestamps.indices) {
-                if (throttleAngle[i] > 80) {
+                // A pus_w of 0 or less is a broken row: it has no ratio.
+                if (throttleAngle[i] > 80 && barometricPressure[i] > 0) {
                     val index = Index.getInsertIndex(rpmAxis.toList(), rpm[i])
-                    boostValues[index].add(absolutePressure[i] - barometricPressure[i])
+                    bins[index].add(
+                        Sample(absolutePressure[i] - barometricPressure[i], absolutePressure[i] / barometricPressure[i])
+                    )
                 }
             }
-            return boostValues
+            return bins
         }
 
         /** The rows of [rpmAxis] for which [log] holds no full-throttle sample. */
         fun rowsWithoutWotSamples(log: Map<Me7LogFileContract.Header, List<Double>>, rpmAxis: Array<Double>): List<Int> =
-            wotBoost(log, rpmAxis).withIndex().filter { it.value.isEmpty() }.map { it.index }
+            wotSamples(log, rpmAxis).withIndex().filter { it.value.isEmpty() }.map { it.index }
 
         /**
-         * Why no ratio axis can be derived from [maxPressure], or null when one can: the axis is rescaled to end
+         * Why no ratio axis can be derived from [achievedRatio], or null when one can: the axis is rescaled to end
          * at the highest achieved ratio, which has to lie above its first breakpoint.
          */
-        fun ratioAxisProblem(maxPressure: Array<Double>, ratioAxis: Array<Double>): String? {
-            val highest = (1000 + (maxPressure.maxOrNull() ?: 0.0)) / 1000
+        fun ratioAxisProblem(achievedRatio: Array<Double>, ratioAxis: Array<Double>): String? {
+            val highest = achievedRatio.maxOrNull() ?: 0.0
             if (highest > ratioAxis.first()) return null
             return "No suggestion: these logs hold no WOT sample " +
                 "(${Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER.header} above 80) with a pressure ratio above " +
@@ -102,43 +185,47 @@ data class Kfvpdksd(val kfvpdksd: Array<Array<Double>>) {
             })
         }
 
-        fun parsePressure(log: Map<Me7LogFileContract.Header, List<Double>>, rpmAxis: Array<Double>): Array<Double> {
-            val boostValues = wotBoost(log, rpmAxis)
-
-            return Array(rpmAxis.size) { i ->
-                Collections.sort(boostValues[i])
-                boostValues[i].reverse()
-
-                val numElements = if (boostValues[i].isNotEmpty()) maxOf(1, (boostValues[i].size * 0.05).toInt()) else 0
-
-                if (numElements > 0) {
-                    var sum = 0.0
-                    for (j in 0 until numElements) {
-                        sum += boostValues[i][j]
-                    }
-                    sum / numElements
-                } else {
-                    0.0
-                }
-            }
+        /** The mean of the largest max(1, floor(5 %)) of [values] (0 for none). */
+        private fun topFiveMean(values: List<Double>): Double {
+            if (values.isEmpty()) return 0.0
+            val top = values.sortedDescending().take(maxOf(1, (values.size * 0.05).toInt()))
+            return top.sum() / top.size
         }
 
-        private const val RATIO_PER_COUNT = 2.0 / 65536
+        /** Boost (pvdks - pus, mbar) per [rpmAxis] row: the mean of the largest 5 % of its WOT samples. For the chart. */
+        fun parsePressure(log: Map<Me7LogFileContract.Header, List<Double>>, rpmAxis: Array<Double>): Array<Double> {
+            val bins = wotSamples(log, rpmAxis)
+            return Array(rpmAxis.size) { i -> topFiveMean(bins[i].map { it.boost }) }
+        }
 
         /**
-         * [throttled] and [open] are [THROTTLED_COUNTS] and [OPEN_COUNTS] in the unit of the definition that
-         * will be written; without one they are plain pressure ratios.
+         * The pressure ratio achieved per [rpmAxis] row, pvdks / pus: the mean of the largest 5 % of its WOT samples
+         * by ratio.
+         *
+         * The ECU reads KFVPDKSD over vpssplg_w = pssol / plgru (DAMOS C22mb31g.dam: KFVPDKSD /SPY axis 3129
+         * SVP12LDUW, whose source 146 is vpssplg_w "Druckverhaeltnis Saugrohrsolldruck zu Grundladedruck"; FR
+         * ABK LDRPLS 2.50, Source-Y of KFVPDKSD/E). The logs carry pus_w, not plgru, so the achieved ratio is
+         * taken as pvdks / pus, which is the same where plgru is about the ambient pressure (it is in the public
+         * logs). Dividing by the real ambient, not 1000 mbar, is what the ratio needs (#162).
+         */
+        fun parseRatio(log: Map<Me7LogFileContract.Header, List<Double>>, rpmAxis: Array<Double>): Array<Double> {
+            val bins = wotSamples(log, rpmAxis)
+            return Array(rpmAxis.size) { i -> topFiveMean(bins[i].map { it.ratio }) }
+        }
+
+        /**
+         * [throttled] and [open] are the fill counts in the unit of the definition that will be written
+         * (see [throttledCounts], [OPEN_COUNTS]); without one they are plain pressure ratios.
          */
         fun generate(
-            maxPressure: Array<Double>,
+            achievedRatio: Array<Double>,
             rpmAxis: Array<Double>,
             pressureRatioAxis: Array<Double>,
-            throttled: Double = THROTTLED_COUNTS * RATIO_PER_COUNT,
+            throttled: Double = FR_THROTTLED_COUNTS * RATIO_PER_COUNT,
             open: Double = OPEN_COUNTS * RATIO_PER_COUNT
         ): Kfvpdksd {
-            val pressureRatio = Array(maxPressure.size) { i ->
-                val ratio = (maxPressure[i] + 1000) / 1000
-                if (ratio.isNaN()) 0.0 else ratio
+            val pressureRatio = Array(achievedRatio.size) { i ->
+                if (achievedRatio[i].isNaN()) 0.0 else achievedRatio[i]
             }
 
             val kfvpdksd = Array(rpmAxis.size) { rpmIndex ->

@@ -652,10 +652,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             pick(0, "Select KFVPDKSD Map", "KFVPDKSD")
             // CSV row "KFVPDKSD (AR 1565C, RS4 15704)": z 0x1546a.
             assertSelected(KfvpdksdPreferences, "KFVPDKSD", 0x1546A)
-            // This screen reads a newly picked map when the tab is entered again, with an XDF too.
-            openTab("WDKUGDN")
-            openTab("KFVPDKSD/E")
-            openTab("KFVPDKSD Table")
+            // #211: the screen follows the pick without re-entering the tab (it used to read it only on re-entry).
             assertEquals(0, count("Not configured"), "the screen counts the map as configured")
             assertTrue(count("KFVPDKSD") > 0, "the screen names the map")
         }
