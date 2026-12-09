@@ -73,9 +73,9 @@ class InjectionW7ReplayTest {
         val GDI = InjectionW7.KRKTE_GDI
 
         /** Requested absolute pressure (hPa) at load 50 / 100 / 150, from the FR arithmetic in the PLSOL test's KDoc. */
-        val PROFILE_HPA = listOf(534.906, 1002.000, 1469.093)
-        val MEANS_HPA = listOf(530.621, 994.138, 1457.656)
-        val TYPED_HPA = listOf(506.615, 946.957, 1387.298)
+        val PROFILE_HPA = listOf(482.160, 964.320, 1446.480)
+        val MEANS_HPA = listOf(814.569, 1293.038, 1771.507)
+        val TYPED_HPA = listOf(504.545, 959.091, 1413.636)
     }
 
     // ── KFZWOP ────────────────────────────────────────────────────────────
@@ -374,19 +374,20 @@ class InjectionW7ReplayTest {
 
     /**
      * The file picker, the log auto-fill, the logged overlay and the saved inputs, whether the logs or the tuner
-     * set them. PLSOL writes nothing. The requested-pressure curve is asserted against the ME7 Funktionsrahmen
-     * (me7-internal me7/me7-raw.txt l.54322, l.130334-130337, l.130343; no external EGR on any supported platform,
-     * so psagr = rfagr = 0), applied to the MED17 field as the fupsrl_w the logs hold (no ftbr, MED17 FR BGLWM
-     * l.48508-48510):
+     * set them. PLSOL writes nothing. The requested-pressure curve is asserted against the MED17 Funktionsrahmen
+     * (me7-internal med17/Funktionsrahmen_MED17.1.62_audiR5TFSI_EA855EVOSPORT.txt, BGRLSOL Bild PSRS l.181930-181948;
+     * rlrints_w = 0 at lambda <= 1, BGLWM l.48038; pbrints_w BGLWM l.48352; fupsrls_w without ftbr, l.48508-48510):
      *
-     *     plsol = (rlsol / fupsrl + pirg) / fpbrkds / vpsspls,   pirg = 70 * pu / 1013, fpbrkds = vpsspls = 1.016
+     *     psrs_w = rlsol_w / fupsrls_w + pbrints_w
      *
-     * Hand arithmetic for the three loads (hPa absolute), re-derived for the PLSOL FR fix:
-     *  - profile 1013 / 20 / 0.1037: pirg 70.000; load 50  -> (50/0.1037 + 70)/1.032256 = (482.160 + 70)/1.032256 = 534.906;
-     *    load 100 -> (964.320 + 70)/1.032256 = 1002.000; load 150 -> (1446.480 + 70)/1.032256 = 1469.093.
-     *  - log means 1002.4 / 30.2 / 0.1045: pirg 70 * 1002.4 / 1013 = 69.269; load 100 -> (956.938 + 69.269)/1.032256 = 994.138.
-     *    Had the ME7 ftbr (30.2 degC, 96 degC coolant: 0.8643) been applied to the logged value, load 100 would read 1141.9.
-     *  - typed 990 / 35 / 0.11: pirg 68.401; load 100 -> (909.091 + 68.401)/1.032256 = 946.957.
+     * Hand arithmetic for the three loads (hPa absolute), re-derived for #220 (the curve had used ME7's pirg = 70 *
+     * fho and two divisions by 1.016):
+     *  - profile 1013 / 20 / 0.1037 with no pbrints_w yet (0): load 50 -> 482.160; load 100 -> 964.320; load 150 -> 1446.480.
+     *  - log means 1002.4 / 30.2 / 0.1045 / 336.1 (the fields hold the means as written, the last the WOT mean of
+     *    pbrints_w): load 50 -> 478.469 + 336.1 = 814.569; load 100 -> 956.938 + 336.1 = 1293.038;
+     *    load 150 -> 1435.407 + 336.1 = 1771.507.
+     *  - typed 990 / 35 / 0.11 / 50: load 50 -> 454.545 + 50 = 504.545; load 100 -> 909.091 + 50 = 959.091;
+     *    load 150 -> 1363.636 + 50 = 1413.636.
      */
     @Test
     fun `404E PLSOL session - load DS1 logs, auto-fill, overlay the WOT points and keep typed inputs`() = eachPair { pair, s ->
@@ -395,22 +396,22 @@ class InjectionW7ReplayTest {
         val rows = InjectionW7.wotRows(logs.listFiles()!!.sortedBy { it.name })
         assertEquals(InjectionW7.WOT_COUNT, rows.size, "WOT rows in the logs")
         assertEquals(
-            listOf(InjectionW7.MEAN_BARO, InjectionW7.MEAN_TANS, InjectionW7.MEAN_FUPSRL),
+            listOf(InjectionW7.MEAN_BARO, InjectionW7.MEAN_TANS, InjectionW7.MEAN_FUPSRL, InjectionW7.MEAN_PBRINTS),
             listOf(
                 "%.1f".format(rows.map { it.baroHpa }.average()), "%.1f".format(rows.map { it.tans }.average()),
-                "%.4f".format(rows.map { it.fupsrl }.average())
+                "%.4f".format(rows.map { it.fupsrl }.average()), "%.1f".format(rows.map { it.pbrints }.average())
             ),
             "the means the literals claim"
         )
         val requested = listOf("Requested Absolute", "Requested Relative (Boost)")
-        val means = listOf(InjectionW7.MEAN_BARO, InjectionW7.MEAN_TANS, InjectionW7.MEAN_FUPSRL)
+        val means = listOf(InjectionW7.MEAN_BARO, InjectionW7.MEAN_TANS, InjectionW7.MEAN_FUPSRL, InjectionW7.MEAN_PBRINTS)
         val chooser = FakeFileChooser()
         var filledCurves: List<List<Pair<Double, Double>>> = emptyList()
         var typedCurves: List<List<Pair<Double, Double>>> = emptyList()
         app(chooser) {
             openRail("Calibration")
             openTab("PLSOL")
-            for (value in listOf("1013.0", "20.0", "0.1037", "2.48", "7000")) fieldHolding(value).assertExists()
+            for (value in listOf("1013.0", "20.0", "0.1037", "0.0", "2.48", "7000")) fieldHolding(value).assertExists()
             assertEquals(requested, chartSeries().map { it.name }, "series before any log")
             // A car's PLSOL reads its revision's logs: the hidden "Load DS1 Logs" is an import link now.
             assertTrue(!exists("plsol-load-logs"), "a car's PLSOL has no log directory button")
@@ -454,7 +455,7 @@ class InjectionW7ReplayTest {
         }
         assertContentEquals(stock, s.bytes(), "PLSOL writes nothing")
         // ── And in a fresh session, without applying a profile over the saved inputs ──
-        val typed = listOf("990.0", "35.0", "0.11")
+        val typed = listOf("990.0", "35.0", "0.11", "50.0")
         freshPlsol(s) {
             assertInputs("a new session after the logs", means, filledCurves)
             assertEquals(requested, chartSeries().map { it.name }, "${pair.label}: logs are not kept")
@@ -463,6 +464,7 @@ class InjectionW7ReplayTest {
             fieldHolding(InjectionW7.MEAN_BARO).performTextReplacement("990")
             fieldHolding(InjectionW7.MEAN_TANS).performTextReplacement("35")
             fieldHolding(InjectionW7.MEAN_FUPSRL).performTextReplacement("0.11")
+            fieldHolding(InjectionW7.MEAN_PBRINTS).performTextReplacement("50")
             waitForIdle()
             typedCurves = requestedCurves()
             assertRequested("the typed inputs, PSI", TYPED_HPA, 990.0, psi = true)
@@ -557,11 +559,15 @@ class InjectionW7ReplayTest {
     private fun onMed17(block: () -> Unit) {
         val platformBefore = EcuPlatformPreference.platform
         val directoryBefore = PlsolPreferences.lastDirectory
+        val pbrintsBefore = PlsolPreferences.pbrints
         try {
+            // A profile sets no pbrints_w: every pair starts from the 0 of a car that never logged it (#220).
+            PlsolPreferences.pbrints = 0.0
             ClosedOpenLoopW8.onPlatform(EcuPlatform.MED17, block)
         } finally {
             EcuPlatformPreference.platform = platformBefore
             PlsolPreferences.lastDirectory = directoryBefore
+            PlsolPreferences.pbrints = pbrintsBefore
         }
     }
 

@@ -52,8 +52,11 @@ package replay
  *   bounded here to 1.0 .. 1.06 (the BIN's map is 1.0158 .. 1.036). Over all 1488 rows:
  *     VE    : rl_w / ((pvdks_w * 1.016 * fpbrkds - pus_w / 1013 * 70) * KFURL * ftbr) is more than
  *             3 % from 1 on every row for every fpbrkds in 1.0 .. 1.06                  -> 0 / 1488 -> 0
- *     PLSOL : |(rlsol_w / (KFURL * ftbr) + 70) / (1.016 * fpbrkds) - pssol_w| is at least 149.2 mbar
+ *     PLSOL : |(rlsol_w / (KFURL * ftbr) + 70) / fpbrkds - pssol_w| is at least 138.4 mbar
  *             on every row for every fpbrkds in 1.0 .. 1.06 (limit 30)                 -> 0 / 1488 -> 0
+ *             (#218: pssol_w is the manifold setpoint before vpsspls_w, so the model's pssol is not divided by
+ *             1.016; with that divisor the bound was 149.2. Re-derived with a script over the logs and the
+ *             XDF/BIN above, fpbrkds in steps of 0.001.)
  *   (With the other table, 0.000005 * X, the nearest row is 391.3 mbar off and no row passes VE either.)
  *   Before the KFURL lookup read the rpm on the cam axis it returned 0 on those rows (the cam rows above
  *   43 deg hold 0), the VE model gave no load, and the VE card had nothing to check.

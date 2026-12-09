@@ -446,6 +446,9 @@ class Med17LogParser {
         if (H.FUPSRLS_HEADER in columnIndices) {
             map[H.FUPSRLS_HEADER]?.add(getDouble(record, H.FUPSRLS_HEADER) ?: Double.NaN)
         }
+        // pbrints_w (target residual-gas partial pressure, psrs_w's offset): optional. One entry per row, NaN when
+        // the cell or the whole column is missing, so a log without it cannot shift another log's values.
+        map[H.PBRINTS_HEADER]?.add(getDouble(record, H.PBRINTS_HEADER) ?: Double.NaN)
         if (H.INTAKE_TEMPERATURE_HEADER in columnIndices) {
             map[H.INTAKE_TEMPERATURE_HEADER]?.add(
                 getDouble(record, H.INTAKE_TEMPERATURE_HEADER) ?: Double.NaN
@@ -681,6 +684,7 @@ class Med17LogParser {
                 map[H.BAROMETRIC_PRESSURE_HEADER] = mutableListOf()
                 map[H.THROTTLE_PLATE_ANGLE_HEADER] = mutableListOf()
                 map[H.FUPSRLS_HEADER] = mutableListOf()
+                map[H.PBRINTS_HEADER] = mutableListOf()
                 map[H.INTAKE_TEMPERATURE_HEADER] = mutableListOf()
             }
         }
