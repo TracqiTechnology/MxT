@@ -199,7 +199,7 @@ class OptimizerW9ReplayTest {
                     val exported = if (pair.platform == EcuPlatform.MED17) export404E(pair, open)
                     else export551M(pair, open)
                     assertWrittenWords("export", pair, exported) { it.raw0 }
-                    assertOnlyKfldimx("stock to export", pair, stock, exported)
+                    assertOnlyKfldimxAndTorque("stock to export", pair, stock, exported)
                     open.awaitShownMatchesDisk()
                     waitForIdle()
                     openTab("Boost Control")
@@ -240,65 +240,65 @@ class OptimizerW9ReplayTest {
     }
 
     /**
-     * 404E: everything checked is refused as a whole because the scaled KFMIOP rows do not fit
-     * their u16 words; without KFMIOP and KFMIRL the rest is written.
+     * 404E, #170 (private data, not run locally): a KFMIOP row the logs scale is offered only when its words times
+     * the factor stay within u16; a row whose largest word times even the smallest factor 1.005 passes 65535 is
+     * never scaled (stock 7000 rpm 65441; every OTS row 65535), so the OTS BINs offer neither KFMIOP nor KFMIRL.
+     * The rows left as they are are named on the Details tab. It was a refusal of the whole batch before.
      */
     private fun ComposeUiTest.export404E(pair: OptimizerW9.Pair, open: ReplaySession): ByteArray {
         val before = open.bytes()
         val kfmiop = OptimizerW9.MED17_KFMIOP
-        openTab("Calibration")
-        val scaled = calibrationValues(kfmiop, "delta").mapIndexedNotNull { row, delta ->
-            row.takeIf { delta.any { it != 0.0 } }
+        val stuck = (0 until kfmiop.rows).filter {
+            rowMaximum(before, kfmiop, it).second * OptimizerW9.KFMIOP_MIN_FACTOR > 65535
         }
-        val maxima = scaled.associateWith { row -> rowMaximum(before, kfmiop, row).second }
-        assertTrue(
-            maxima.values.any { it * OptimizerW9.KFMIOP_MIN_FACTOR > 65535 },
-            "no KFMIOP row the logs scale overflows u16, so no refusal is due: row maxima $maxima"
-        )
+        assertTrue(stuck.isNotEmpty(), "the BIN has a KFMIOP row no scale can raise")
+        openTab("Calibration")
+        val delta = calibrationValues(kfmiop, "delta")
+        for (row in stuck) assertTrue(delta[row].all { it == 0.0 }, "KFMIOP row $row cannot be raised and shows ${delta[row]}")
+        val named = with(OptimizerKfmiopWrites) { rowsNamedUnchanged() }
+        assertTrue(named.isNotEmpty(), "the logs ask to scale a row that does not fit: the Details tab names none")
+        for ((rpm, line) in named) {
+            val reach = Regex("to ([0-9.]+) %, above the maximum encodable ([0-9.]+) %").find(line)
+            assertTrue(reach != null && reach.groupValues[1].toDouble() > reach.groupValues[2].toDouble(), "$rpm rpm: $line")
+        }
 
         openTab("Signal chain")
-        assertEquals(listOf("kfmiop", "kfmirl", "kfldimx"), offeredExports(), "maps Export offers")
-        assertRefusal(exportSelected(3), OptimizerW9.KFMIOP_REFUSAL, OptimizerW9.MED17_KFMIOP_MAXIMUM)
-        assertTrue(before.contentEquals(open.bytes()), "a refused batch must leave the BIN byte-identical")
-
-        uncheckExport("kfmiop")
-        uncheckExport("kfmirl")
-        assertEquals(OptimizerW9.written(1), exportSelected(1), "Export status")
+        val offered = offeredExports()
+        val raised = (0 until kfmiop.rows).filter { row -> delta[row].any { it != 0.0 } }
+        assertEquals(raised.isNotEmpty(), "kfmiop" in offered, "KFMIOP is offered exactly when a row is raised: $offered")
+        assertEquals("kfmiop" in offered, "kfmirl" in offered, "KFMIRL follows KFMIOP: $offered")
+        assertTrue("kfldimx" in offered, "maps Export offers: $offered")
+        assertEquals(OptimizerW9.written(offered.size), exportSelected(offered.size), "Export status")
         val after = open.bytes()
-        assertOnlyKfldimx("export", pair, before, after)
+        for (row in 0 until kfmiop.rows) {
+            val words = (0 until kfmiop.cols).map { OptimizerW9.u16(after, kfmiop.z + (row * kfmiop.cols + it) * 2) }
+            val was = (0 until kfmiop.cols).map { OptimizerW9.u16(before, kfmiop.z + (row * kfmiop.cols + it) * 2) }
+            if (row !in raised) assertEquals(was, words, "KFMIOP row $row was not raised and must keep its words")
+            else assertTrue(words.indices.all { words[it] >= was[it] }, "KFMIOP row $row was raised: $words, the BIN had $was")
+        }
+        assertOnlyKfldimxAndTorque("export", pair, before, after)
         return after
     }
 
     /**
-     * 551M: KFPBRK unchecked. The rest is refused as a whole because the offered KFMIOP
-     * does not fit its u16 words; without KFMIOP and KFMIRL, KFLDIMX is written.
+     * 551M: KFPBRK unchecked. #170: KFMIOP rows the logs scale and whose words times the factor stay within
+     * u16 are offered and written; the rows that would not fit stay as the BIN has them and the Details tab
+     * names them, so the batch is no longer refused (it was, with "Refusing to write 'KFMIOP' ... 100.00641").
      */
     private fun ComposeUiTest.export551M(pair: OptimizerW9.Pair, open: ReplaySession): ByteArray {
         val before = open.bytes()
-        val kfmiop = OptimizerW9.ME7_KFMIOP
-        openTab("Calibration")
-        val raised = calibrationValues(kfmiop, "delta").mapIndexedNotNull { row, delta ->
-            if (delta.all { it == 0.0 }) return@mapIndexedNotNull null
-            val (col, word) = rowMaximum(before, kfmiop, row)
-            val stockValue = word * kfmiop.factor
-            row to stockValue * (1.0 + delta[col] / stockValue)
-        }.toMap()
-        assertTrue(
-            raised.values.any { it > 65535 * kfmiop.factor },
-            "no KFMIOP row the screen scales overflows u16, so no refusal is due: row maxima as scaled $raised"
-        )
+        assertTrue(OptimizerKfmiopWrites.scaledAndFit.isNotEmpty(), "the oracle scales a KFMIOP row that fits")
+        assertTrue(OptimizerKfmiopWrites.scaledNotFit.isNotEmpty(), "the oracle scales a KFMIOP row that does not fit")
+        with(OptimizerKfmiopWrites) { assertNamedRowsAreTheOnesThatDoNotFit() }
 
         openTab("Signal chain")
         assertEquals(listOf("kfmiop", "kfmirl", "kfpbrk", "kfldimx"), offeredExports(), "maps Export offers")
         uncheckExport("kfpbrk")
-        assertRefusal(exportSelected(3), OptimizerW9.ME7_KFMIOP_REFUSAL, OptimizerW9.ME7_KFMIOP_MAXIMUM)
-        assertTrue(before.contentEquals(open.bytes()), "a refused batch must leave the BIN byte-identical")
-
-        uncheckExport("kfmiop")
-        uncheckExport("kfmirl")
-        assertEquals(OptimizerW9.written(1), exportSelected(1), "Export status")
+        assertEquals(OptimizerW9.written(3), exportSelected(3), "Export status")
         val after = open.bytes()
-        assertOnlyKfldimx("export", pair, before, after)
+        OptimizerKfmiopWrites.assertMe7KfmiopWords("KFMIOP words after the export", after)
+        OptimizerKfmiopWrites.assertMe7KfmirlWords("KFMIRL words after the export", before, after)
+        assertOnlyKfldimxAndTorque("export", pair, before, after)
         return after
     }
 
@@ -351,6 +351,22 @@ class OptimizerW9ReplayTest {
         assertTrue(
             outside.isEmpty(),
             "$what changed ${outside.size} bytes outside KFLDIMX z, first at " +
+                outside.take(5).joinToString { "0x" + it.toString(16) }
+        )
+    }
+
+    /** #170: an export may write KFMIOP and KFMIRL too (551M); nothing else but KFLDIMX z changes. */
+    private fun assertOnlyKfldimxAndTorque(what: String, pair: OptimizerW9.Pair, before: ByteArray, after: ByteArray) {
+        val torque = if (pair.platform == EcuPlatform.MED17) OptimizerKfmiopWrites.torqueRegions()
+        else listOf(
+            OptimizerKfmiopWrites.region(OptimizerW9.ME7_KFMIOP),
+            OptimizerKfmiopWrites.region(OptimizerKfmiopWrites.ME7_KFMIRL)
+        )
+        val allowed = listOf(pair.z until pair.z + OptimizerW9.Z_BYTES) + torque
+        val outside = ReplayOracles.changedOffsets(before, after).filter { at -> allowed.none { at in it } }
+        assertTrue(
+            outside.isEmpty(),
+            "$what changed ${outside.size} bytes outside KFLDIMX, KFMIOP and KFMIRL z, first at " +
                 outside.take(5).joinToString { "0x" + it.toString(16) }
         )
     }

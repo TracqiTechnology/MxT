@@ -4,6 +4,7 @@ import data.contract.Me7LogFileContract
 import domain.math.Index
 import domain.math.MonotoneCubicInterpolator
 import domain.math.map.Map3d
+import domain.model.ldrpid.KfldimxAxisConflict
 import domain.model.simulator.Me7Simulator
 import domain.model.simulator.MechanicalLimitDetector
 import domain.model.simulator.PidSimulator
@@ -104,7 +105,12 @@ object OptimizerCalculator {
         /** LDRXN the analysis judged the logs against (%). */
         val ldrxnTarget: Double = 191.0,
         /** MAP tolerance the analysis judged MED17 boost tracking by (mbar). */
-        val toleranceMbar: Double = 30.0
+        val toleranceMbar: Double = 30.0,
+        /**
+         * #317: the other definition of KFLDIMX's load axis whose scale this result was binned and is to be
+         * written on, or null for KFLDIMX's own axis. A KFLDIMX write encodes through [scaledKfldimx] of this.
+         */
+        val kfldimxAxis: KfldimxAxisConflict? = null
     )
 
     // ── Helpers ────────────────────────────────────────────────────────

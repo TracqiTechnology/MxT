@@ -45,7 +45,11 @@ import data.writer.BinWriter
 import domain.math.map.Map3d
 import domain.model.optimizer.*
 import domain.model.simulator.Me7Simulator
+import domain.model.ldrpid.KfldimxAxisConflict
 import domain.model.ldrpid.LdrpidOptimizerBridge
+import domain.model.ldrpid.kfldimxAxisConflicts
+import domain.model.ldrpid.scaledKfldimx
+import ui.components.tq.TqSegmented
 import data.writer.XdfPatchWriter
 import data.writer.ReportExporter
 import kotlinx.coroutines.Dispatchers
@@ -237,6 +241,14 @@ fun OptimizerScreen() {
     // Resolve current maps from preferences
     val kfldrlPair = remember(mapList) { findMap(mapList, KfldrlPreferences) }
     val kfldimxPair = remember(mapList) { findMap(mapList, KfldimxPreferences) }
+    // #317: another definition of KFLDIMX's load axis storage that reads it at another scale, and which reading
+    // the tuner chose: 0 is KFLDIMX's own axis, i + 1 the i-th other definition's. The analysis bins by it.
+    val kfldimxConflicts = remember(mapList, kfldimxPair) {
+        kfldimxPair?.let { kfldimxAxisConflicts(mapList, it) } ?: emptyList()
+    }
+    var kfldimxAxisChoice by remember { mutableStateOf(0) }
+    val kfldimxChosen = kfldimxConflicts.getOrNull(kfldimxAxisChoice - 1)
+    val kfldimxScaled = remember(kfldimxPair, kfldimxChosen) { kfldimxPair?.let { scaledKfldimx(it, kfldimxChosen) } }
     val kfpbrkPair = remember(mapList) { findMap(mapList, KfpbrkPreferences) }
     val kfpbrknwPair = remember(mapList) { findMap(mapList, KfpbrknwPreferences) }
     val kfmiopPair = remember(mapList) { findMap(mapList, KfmiopPreferences) }
@@ -279,6 +291,8 @@ fun OptimizerScreen() {
 
     // Reads exactly [files] (a directory's logs, or the revision's chosen logs) and analyses them.
     fun loadLogFiles(files: List<File>, label: String) {
+        // #170: the most KFMIOP's z can store; a row scaled past it is left as it is and named.
+        val kfmiopMaxEncodable = kfmiopPair?.first?.let { BinWriter.encodableRange(it.zAxis)?.endInclusive }
         logFileName = label
         showProgress = true
         scope.launch {
@@ -344,9 +358,7 @@ fun OptimizerScreen() {
                     OptimizerCalculator.analyzeMed17(
                         values = mergedValues,
                         kfldrlMap = kfldrlPair?.second,
-                        kfldimxMap = kfldimxPair?.second,
-                        kfldimxXUnit = kfldimxPair.xUnit(),
-                        kfldrlXUnit = kfldrlPair.xUnit(),
+                        kfldimxMap = kfldimxScaled?.second,
                         kfmiopMap = kfmiopPair?.second,
                         kfmirlMap = kfmirlPair?.second,
                         ldrxnTarget = ldrxnTarget.toDoubleOrNull() ?: 191.0,
@@ -357,15 +369,14 @@ fun OptimizerScreen() {
                         kfldrq0Map = kfldrq0Pair?.second,
                         kfldrq1Map = kfldrq1Pair?.second,
                         kfldrq2Map = kfldrq2Pair?.second,
-                        fupsrlsValues = rawMed17Values?.get(data.contract.Med17LogFileContract.Header.FUPSRLS_HEADER)
+                        fupsrlsValues = rawMed17Values?.get(data.contract.Med17LogFileContract.Header.FUPSRLS_HEADER),
+                        kfmiopMaxEncodable = kfmiopMaxEncodable
                     )
                 } else {
                     OptimizerCalculator.analyze(
                         values = mergedValues,
                         kfldrlMap = kfldrlPair?.second,
-                        kfldimxMap = kfldimxPair?.second,
-                        kfldimxXUnit = kfldimxPair.xUnit(),
-                        kfldrlXUnit = kfldrlPair.xUnit(),
+                        kfldimxMap = kfldimxScaled?.second,
                         kfpbrkMap = kfpbrkPair?.second,
                         kfmiopMap = kfmiopPair?.second,
                         kfmirlMap = kfmirlPair?.second,
@@ -378,13 +389,14 @@ fun OptimizerScreen() {
                         logSummaries = summaries,
                         kfldrq0Map = kfldrq0Pair?.second,
                         kfldrq1Map = kfldrq1Pair?.second,
-                        kfldrq2Map = kfldrq2Pair?.second
+                        kfldrq2Map = kfldrq2Pair?.second,
+                        kfmiopMaxEncodable = kfmiopMaxEncodable
                     )
                 }
 
                 withContext(Dispatchers.Main) {
                     logProblem = problem
-                    result = if (problem != null) null else analysisResult.copy(boostChannel = boostChannel)
+                    result = if (problem != null) null else analysisResult.copy(boostChannel = boostChannel, kfldimxAxis = kfldimxChosen)
                     showProgress = false
                 }
             }
@@ -395,7 +407,7 @@ fun OptimizerScreen() {
     val toolLogs = rememberToolLogs(LogTool.OPTIMIZER)
     val logSignature = toolLogs?.signature
     val mapsKnown = kfldrlPair != null && kfldimxPair != null
-    LaunchedEffect(logSignature, mapsKnown) {
+    LaunchedEffect(logSignature, mapsKnown, kfldimxAxisChoice) {
         val logs = toolLogs ?: return@LaunchedEffect
         if (logs.logs.isEmpty() || !mapsKnown) return@LaunchedEffect
         loadLogFiles(logs.files, logs.label)
@@ -623,7 +635,7 @@ fun OptimizerScreen() {
             when (selectedTab) {
                 0 -> SignalChainTab(result, family, hasKfpbrk, ::openTab, kfurlDefinedTwice = kfurlSelection.definedTwice)
                 1 -> OverviewTab(result!!, isMed17)
-                2 -> BoostControlTab(result!!, kfldrlPair, kfldimxPair)
+                2 -> BoostControlTab(result!!, kfldrlPair, kfldimxPair, kfldimxConflicts, kfldimxAxisChoice) { kfldimxAxisChoice = it }
                 3 -> if (hasKfpbrk) VeModelTab(result!!, kfpbrkPair, kfpbrknwPair) else CalibrationTab(result!!, kfpbrkPair, kfmirlPair)
                 4 -> if (hasKfpbrk) CalibrationTab(result!!, kfpbrkPair, kfmirlPair) else PredictionTab(result!!, isMed17)
                 5 -> if (hasKfpbrk) PredictionTab(result!!, isMed17) else PullsTab(result!!)
@@ -696,9 +708,14 @@ private fun LegendItem(color: Color, label: String) {
 private fun BoostControlTab(
     result: OptimizerCalculator.OptimizerResult,
     kfldrlPair: Pair<TableDefinition, Map3d>?,
-    kfldimxPair: Pair<TableDefinition, Map3d>?
+    kfldimxPair: Pair<TableDefinition, Map3d>?,
+    kfldimxConflicts: List<KfldimxAxisConflict> = emptyList(),
+    kfldimxAxisChoice: Int = 0,
+    onKfldimxAxisChoice: (Int) -> Unit = {}
 ) {
     val tq = TqTheme.colors
+    // #317: KFLDIMX on the scale this result was binned on, which is the scale it is written on
+    val kfldimxScaled = kfldimxPair?.let { scaledKfldimx(it, result.kfldimxAxis) }
     var kfldrlWriteStatus by rememberBinWriteStatus()
     var kfldimxWriteStatus by rememberBinWriteStatus()
     val writeTarget = rememberWriteTarget()
@@ -809,6 +826,10 @@ private fun BoostControlTab(
 
         Spacer(Modifier.height(16.dp))
 
+        if (kfldimxConflicts.isNotEmpty()) {
+            KfldimxAxisChoice(kfldimxConflicts, kfldimxAxisChoice, onKfldimxAxisChoice)
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -819,9 +840,9 @@ private fun BoostControlTab(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text("Current KFLDIMX", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
-                if (kfldimxPair != null) {
+                if (kfldimxScaled != null) {
                     Box(modifier = Modifier.heightIn(max = 400.dp)) {
-                        MapTable(map = kfldimxPair.second, editable = false, testTagPrefix = "opt-kfldimx-current")
+                        MapTable(map = kfldimxScaled.second, editable = false, testTagPrefix = "opt-kfldimx-current")
                     }
                 } else {
                     Text("KFLDIMX not configured", style = MaterialTheme.typography.bodySmall)
@@ -857,9 +878,16 @@ private fun BoostControlTab(
                         enabled = writeTarget.isWritable,
                         onClick = {
                             kfldimxWriteStatus =
-                                writeSuggestedMap("KFLDIMX", KfldimxPreferences.getSelectedMap()?.first, result.suggestedKfldimx)
+                                writeSuggestedMap("KFLDIMX", kfldimxScaled?.first, result.suggestedKfldimx)
                         }
                     )
+                    kfldimxConflicts.forEach { conflict ->
+                        Text(
+                            conflict.writeWarning(writesOther = result.kfldimxAxis == conflict),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(top = 4.dp).testTag("opt-kfldimx-axis-warning")
+                        )
+                    }
                     WriteStatusLine(kfldimxWriteStatus, Modifier.testTag("opt-kfldimx-write-status"))
                     WriteTargetNote(writeTarget)
                 } else {
@@ -873,8 +901,47 @@ private fun BoostControlTab(
     }
 }
 
-/** The XDF units of a map's x axis: the unit its breakpoints are binned in. */
-private fun Pair<TableDefinition, Map3d>?.xUnit(): String = this?.first?.xAxis?.unit.orEmpty()
+/**
+ * #317: what the definitions say about KFLDIMX's load axis when another definition reads its words at another
+ * scale, and the tuner's choice of the reading the analysis bins by and the write stores the breakpoints on.
+ */
+@Composable
+private fun KfldimxAxisChoice(
+    conflicts: List<KfldimxAxisConflict>,
+    choice: Int,
+    onChoice: (Int) -> Unit
+) {
+    val options = listOf("KFLDIMX's own axis") + conflicts.map { "'${it.other.tableName}'" }
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.errorContainer,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("opt-kfldimx-axis-notice")
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            for (conflict in conflicts) {
+                Text(
+                    conflict.notice,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Read the load axis as",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+            TqSegmented(
+                options = options.indices.toList(),
+                selected = choice,
+                onSelect = onChoice,
+                label = { options[it] },
+                optionTag = { "opt-kfldimx-axis-choice-$it" },
+                modifier = Modifier.testTag("opt-kfldimx-axis-choice")
+            )
+        }
+    }
+}
 
 /** Writes an Optimizer suggestion to [definition]; any refusal comes back as the status. */
 private fun writeSuggestedMap(name: String, definition: TableDefinition?, map: Map3d): BinWriteStatus =
@@ -1932,7 +1999,9 @@ private fun ExportTab(
                                 sm.kfmirl?.let { d -> kfmirlPair?.first?.let { corrections.add(it to d) } }
                                 sm.kfpbrk?.let { d -> kfpbrkPair?.first?.let { corrections.add(it to d) } }
                                 sm.kfldrl?.let { d -> kfldrlPair?.first?.let { corrections.add(it to d) } }
-                                sm.kfldimx?.let { d -> kfldimxPair?.first?.let { corrections.add(it to d) } }
+                                sm.kfldimx?.let { d ->
+                                    kfldimxPair?.let { scaledKfldimx(it, result.kfldimxAxis).first }?.let { corrections.add(it to d) }
+                                }
                                 XdfPatchWriter.write(target, corrections)
                                 exportStatus = "OK: XDF patch exported (${corrections.size} maps)"
                             } catch (e: Exception) {
