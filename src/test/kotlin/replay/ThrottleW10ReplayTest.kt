@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runSkikoComposeUiTest
+import androidx.compose.ui.test.waitUntilExactlyOneExists
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import data.preferences.SharedAxisPreferences
@@ -317,46 +318,38 @@ class ThrottleW10ReplayTest {
 
     // ── the KP on its own ─────────────────────────────────────────────────
 
+    /**
+     * #161: the 2019 KP names its KFURL "KFURL (RS4 1C2C2)" and its KFPRG "KFPRG (RS4 1C226)". MxT offers a KP map only under a
+     * plain or an "(AR ...)" name, so with the KP alone neither is defined and WDKUGDN is refused: the tab says which maps
+     * are missing and nothing is written. KUMSRL ("(AR 10D97)") and KFWDKMSN are there; KLAF is not and falls back to the
+     * isentropic curve.
+     */
     @Test
-    fun `ME7 session on the 2019 KP alone - WDKUGDN from the FR, write and reopen`() =
+    fun `ME7 session on the 2019 KP alone - WDKUGDN is refused for the KFURL and KFPRG the KP does not offer`() =
         onPlatform(EcuPlatform.ME7) {
             ConfigurationW6.withOwnPreferences {
                 ReplayTestBase.startUnstoppableCollectorsOnce()
                 val pair = ThrottleW10.KP_PAIR
                 val kp = ReplayFixtures.file(pair.xdfPath)
-                val scale = ThrottleW10.WDKUGDN_KP_SCALE
                 ConfigurationW6.openKp(kp, PrivateTestData.file(pair.binPath)).use { s ->
                     applyProfile(ME7_PROFILE)
                     val stock = s.bytes()
                     assertEquals(emptyList(), ThrottleW10.premise(stock), "the BIN is not the one the expected values are derived from")
                     val wdkugdn = ThrottleW10.damos(PrivateTestData.file(ThrottleW10.DAMOS), "WDKUGDN")
                     assertEquals(wdkugdn.offset, selected(WdkugdnPreferences.getSelectedMap()?.first, "WDKUGDN").zAxis.address)
-                    assertEquals(wdkugdn.perCount, scale, 1e-8, "WDKUGDN: the KP's scale is the DAMOS one")
                     assertEquals(0x1BEF6, selected(KfwdkmsnPreferences.getSelectedMap()?.first, "KFWDKMSN").zAxis.address)
 
                     app(FakeFileChooser()) {
                         openRail("Calibration")
-                        assignKfurlAndKfprg()
                         openTab("WDKUGDN")
-                        val first = writeWdkugdn(pair, s, stock, ThrottleW10.WDK_FR_KP, scale)
-                        mainClock.advanceTimeBy(3500)
-                        waitForIdle()
-                        // #161: the result never depends on what WDKUGDN holds, so a second write changes no byte.
-                        assertContentEquals(first, writeWdkugdn(pair, s, first, ThrottleW10.WDK_FR_KP, scale), "a second WDKUGDN write")
+                        waitUntilExactlyOneExists(hasTestTag("wdkugdn-refusal"), 20_000)
+                        val reason = tagText("wdkugdn-refusal")
+                        assertTrue("KFURL is not defined" in reason, reason)
+                        assertTrue("KFPRG is not defined" in reason, reason)
+                        assertTrue("KUMSRL" !in reason, reason)
+                        onNodeWithText("Write WDKUGDN to R1").assertIsNotEnabled()
                     }
-
-                    val written = s.bytes()
-                    BinFilePreferences.clear()
-                    KpFilePreferences.clear()
-                    ConfigurationW6.openKp(kp, s.binFile).use { fresh ->
-                        assertContentEquals(written, fresh.bytes(), "the reopened BIN is the written one")
-                        app(FakeFileChooser()) {
-                            openRail("Calibration")
-                            openTab("WDKUGDN")
-                            onNodeWithText("Write WDKUGDN to R1").assertIsEnabled()
-                        }
-                        assertStoredWdkugdn("after reopening", fresh, ThrottleW10.WDK_FR_KP, scale)
-                    }
+                    assertContentEquals(stock, s.bytes(), "nothing was written")
                 }
             }
         }
