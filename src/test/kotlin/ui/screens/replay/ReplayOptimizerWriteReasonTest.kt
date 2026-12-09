@@ -36,7 +36,7 @@ class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
 
     private lateinit var logDir: File
     private var savedTolerance = 0.0
-    private var savedKfurl: data.parser.xdf.TableDefinition? = null
+    private var savedKfurl: data.preferences.MapPreference.State? = null
 
     @BeforeTest
     fun prepareLog() {
@@ -50,7 +50,7 @@ class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
         OptimizerPreferences.mapToleranceMbar = 500.0
         // #253: the 551M XDF holds KFURL twice; with none assigned the Optimizer withholds KFPBRK. The stock BIN
         // (not the 5120 hPa one) takes the table that is not the "2x value" one.
-        savedKfurl = data.preferences.kfurl.KfurlPreferences.getSelectedMap()?.first
+        savedKfurl = data.preferences.kfurl.KfurlPreferences.snapshotState()
         data.preferences.kfurl.KfurlPreferences.setSelectedMap(
             data.parser.bin.BinParser.mapList.value.map { it.first }
                 .single { it.tableName == "KFURL" && "2x value" !in it.tableDescription }
@@ -60,7 +60,8 @@ class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
     @AfterTest
     fun restore() {
         OptimizerPreferences.mapToleranceMbar = savedTolerance
-        savedKfurl?.let { data.preferences.kfurl.KfurlPreferences.setSelectedMap(it) }
+        // Restore the exact prior assignment, including none: a KFURL left selected leaks into the next test (#315).
+        savedKfurl?.let { data.preferences.kfurl.KfurlPreferences.restoreState(it) }
         if (::logDir.isInitialized) logDir.deleteRecursively()
     }
 
