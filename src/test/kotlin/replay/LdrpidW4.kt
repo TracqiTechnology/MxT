@@ -32,6 +32,8 @@ import data.model.EcuPlatform
  *   The nyet and (stock MAP 5120) BINs store the KFLDIMX x words for a 5120 hPa sensor; the
  *   20190711 XDF is the one with KFLDRL and KFLDIMX, so values here are in its units (the ECU reads
  *   those columns as twice that; see [OptimizerW9]).
+ *   #173: this session reads and writes those 5120 pairs at KFLDIMX's own scale (125..500 hPa), the default the
+ *   screen offers; [LdrpidKfldimxScaleReplayTest] has the tuner choose SPL08LDUW's scale (250..1000 hPa).
  * 404E_normal.xdf (BASEOFFSET 0x980000 subtracted):
  *   "KF to linearize boost pressure = fTV" z 0x4D7B8 (16 x 10), x 0x4EBD2 (10), y 0x520F0
  *   "LDR I controller limitation map"      z 0x4D3E2 (16 x 8),  x 0x4EBBC (8, 0.0390625 * X), y 0x520F0
@@ -154,6 +156,9 @@ object LdrpidW4 {
         pair(me7, "example/me7/bin/8D0907551M-002_5120-stock_map-nyet.bin", "551M nyet 5120"),
         if (full()) pair(me7, "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin", "551M stock MAP 5120") else null
     )
+
+    /** One 551M BIN of the sweep by label, whatever the sweep scope (#173 opens the stock MAP 5120 BIN in every run). */
+    fun me7Pair(bin: String, label: String): Pair = pair(me7, bin, label)
 
     fun med17Pairs(): List<Pair> = listOf(
         pair(med17, "example/med17/404E/MED17_1_62_STOCK.bin", "404E stock"),
