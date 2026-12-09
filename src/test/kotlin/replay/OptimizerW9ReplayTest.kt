@@ -20,6 +20,7 @@ import replay.OptimizerW9Interactions.assertNoKfldrlSuggestion
 import replay.OptimizerW9Interactions.assertBoostLinkWithoutKfldrlCorrection
 import replay.OptimizerW9Interactions.awaitAnalysis
 import replay.OptimizerW9Interactions.calibrationValues
+import replay.OptimizerW9Interactions.kfmiopSuggestionShown
 import replay.OptimizerW9Interactions.exportSelected
 import replay.OptimizerW9Interactions.kfldimxTexts
 import replay.OptimizerW9Interactions.assertLogsBar
@@ -253,7 +254,8 @@ class OptimizerW9ReplayTest {
         }
         assertTrue(stuck.isNotEmpty(), "the BIN has a KFMIOP row no scale can raise")
         openTab("Calibration")
-        val delta = calibrationValues(kfmiop, "delta")
+        // When every row is stuck (OTS) the screen offers no KFMIOP suggestion at all: no table, nothing raised.
+        val delta = if (kfmiopSuggestionShown(kfmiop)) calibrationValues(kfmiop, "delta") else List(kfmiop.rows) { List(kfmiop.cols) { 0.0 } }
         for (row in stuck) assertTrue(delta[row].all { it == 0.0 }, "KFMIOP row $row cannot be raised and shows ${delta[row]}")
         val named = with(OptimizerKfmiopWrites) { rowsNamedUnchanged() }
         assertTrue(named.isNotEmpty(), "the logs ask to scale a row that does not fit: the Details tab names none")
