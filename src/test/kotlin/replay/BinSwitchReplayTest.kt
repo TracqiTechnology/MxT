@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.model.EcuPlatform
+import data.parser.bin.BinParser
 import data.parser.xdf.XdfParser
 import data.preferences.bin.BinFilePreferences
 import data.preferences.kfzw.KfzwPreferences
@@ -231,6 +232,46 @@ class BinSwitchReplayTest : ReplayTestBase() {
                 files.session(files.second).awaitShownMatchesDisk()
                 await("KFZW of ${files.second.name}") { onAllNodesWithTag(MED9_CELL).fetchSemanticsNodes().isNotEmpty() }
                 assertEquals("-3", tagText(MED9_CELL), "KFZW z[0][4] of ${files.second.name}")
+            }
+            assertContentEquals(original, files.first.readBytes(), "the first file")
+            assertContentEquals(chosen, files.second.readBytes(), "nothing was written")
+        }
+
+    /**
+     * #199: the switch-map screen keeps its own editable copy of each switch map. When the new file's maps are
+     * published before any frame has seen the emptied list, the copies must still be dropped: they belong to the file
+     * they were made from. The UI clock is held while the file is read, so the empty list is never composed.
+     */
+    @Test
+    fun `a switch-map list replaced before a frame saw it empty replaces the previous file's switch maps`() =
+        withFiles(MED9_XDF, MED9_BIN, MED9_OFFSET, 0xFD, 0xFC, family = EcuPlatform.MED9) { files ->
+            val original = files.first.readBytes()
+            val chosen = files.second.readBytes()
+            app(FakeFileChooser(openAnswers = listOf(files.xdf, files.first))) {
+                openFirst(files, EcuPlatform.MED9) {
+                    KfzwSwitchMapPreferences.getAllSelectedMaps().any { it.second != null }
+                }
+                openKfzw()
+                assertEquals("-2.25", tagText(MED9_CELL), "KFZW z[0][4] of ${files.first.name}")
+
+                mainClock.autoAdvance = false
+                try {
+                    BinFilePreferences.setFile(files.second)
+                    // The app's parser reads the file on its own threads; no frame is composed meanwhile.
+                    val deadline = System.currentTimeMillis() + 120_000
+                    while (!(BinParser.mapSource.value == files.second &&
+                            BinParser.mapList.value.any { it.second.zAxis.getOrNull(0)?.getOrNull(4) == -3.0 })
+                    ) {
+                        assertTrue(System.currentTimeMillis() < deadline, "the app never published ${files.second.name}'s maps")
+                        Thread.sleep(20)
+                    }
+                } finally {
+                    mainClock.autoAdvance = true
+                }
+                waitForIdle()
+                files.session(files.second).awaitShownMatchesDisk()
+                await("KFZW of ${files.second.name}") { onAllNodesWithTag(MED9_CELL).fetchSemanticsNodes().isNotEmpty() }
+                assertEquals("-3", tagText(MED9_CELL), "KFZW z[0][4] of ${files.second.name}, not the previous file's copy")
             }
             assertContentEquals(original, files.first.readBytes(), "the first file")
             assertContentEquals(chosen, files.second.readBytes(), "nothing was written")
