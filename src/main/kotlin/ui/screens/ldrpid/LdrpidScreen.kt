@@ -34,6 +34,7 @@ import domain.math.map.Map3d
 import domain.model.ldrpid.LdrpidCalculator
 import domain.model.ldrpid.LdrpidOptimizerBridge
 import domain.model.ldrpid.kfldimxAxisConflicts
+import domain.model.ldrpid.scaledKfldimx
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -101,10 +102,15 @@ fun LdrpidScreen() {
 
     val kfldrlPair = remember(mapList) { findMap(mapList, KfldrlPreferences) }
     val kfldimxPair = remember(mapList) { findMap(mapList, KfldimxPreferences) }
-    // #173: another definition of KFLDIMX's load axis storage that reads it at another scale
+    // #173: another definition of KFLDIMX's load axis storage that reads it at another scale, and which reading
+    // the tuner chose: 0 is KFLDIMX's own axis, i + 1 the i-th other definition's.
     val kfldimxConflicts = remember(mapList, kfldimxPair) {
         kfldimxPair?.let { kfldimxAxisConflicts(mapList, it) } ?: emptyList()
     }
+    var kfldimxAxisChoice by remember { mutableStateOf(0) }
+    val kfldimxChosen = kfldimxConflicts.getOrNull(kfldimxAxisChoice - 1)
+    // KFLDIMX as the tuner reads its load axis: what the derivation bins by and the write encodes through
+    val kfldimxScaled = remember(kfldimxPair, kfldimxChosen) { kfldimxPair?.let { scaledKfldimx(it, kfldimxChosen) } }
 
     // State for the 4 map tables
     var nonLinearMap by remember { mutableStateOf<Map3d?>(null) }
@@ -125,6 +131,7 @@ fun LdrpidScreen() {
 
     // A definition/BIN change invalidates all outputs derived from the old inputs.
     LaunchedEffect(kfldrlPair, kfldimxPair) {
+        kfldimxAxisChoice = 0
         nonLinearMap = null
         linearMap = null
         kfldrlMap = null
@@ -138,9 +145,9 @@ fun LdrpidScreen() {
         setpointLine = null
     }
 
-    fun recomputeFromNonLinear(editedNonLinear: Map3d) {
+    fun recomputeFromNonLinear(editedNonLinear: Map3d, kfldimxDef: Pair<TableDefinition, Map3d>? = kfldimxScaled) {
         val kfldrlDef = kfldrlPair ?: return
-        val kfldimxDef = kfldimxPair ?: return
+        kfldimxDef ?: return
         val result = LdrpidCalculator.recompute(
             previous = nonLinearMap ?: return,
             edited = editedNonLinear,
@@ -157,6 +164,14 @@ fun LdrpidScreen() {
         kfldrlSampleCounts = result.kfldrlSampleCounts
         kfldimxSampleCounts = result.kfldimxSampleCounts
         rowOutcomes = result.rowOutcomes
+    }
+
+    // Choosing the other reading of KFLDIMX's load axis re-derives the tables from the boost on screen (edits stay).
+    fun chooseKfldimxAxis(choice: Int) {
+        kfldimxAxisChoice = choice
+        val current = nonLinearMap ?: return
+        val pair = kfldimxPair ?: return
+        recomputeFromNonLinear(current, scaledKfldimx(pair, kfldimxConflicts.getOrNull(choice - 1)))
     }
 
     // Progress & log state
@@ -229,9 +244,9 @@ fun LdrpidScreen() {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Are you sure you want to write KFLDIMX to the binary?")
-                    for (conflict in kfldimxConflicts) {
+                    kfldimxConflicts.forEachIndexed { index, conflict ->
                         Text(
-                            conflict.writeWarning(writesOther = false),
+                            conflict.writeWarning(writesOther = kfldimxAxisChoice == index + 1),
                             modifier = Modifier.testTag("ldrpid-kfldimx-write-axis-warning"),
                             style = MaterialTheme.typography.bodySmall
                         )
@@ -241,7 +256,7 @@ fun LdrpidScreen() {
             confirmButton = {
                 TextButton(onClick = {
                     showWriteKfldimxConfirm = false
-                    val tableDef = kfldimxPair?.first
+                    val tableDef = kfldimxScaled?.first
                     if (tableDef != null && kfldimxMap != null) {
                         writeKfldimxStatus = binWriteStatusToDraft { draftBin ->
                             BinWriter.write(draftBin, tableDef, kfldimxMap!!)
@@ -255,6 +270,7 @@ fun LdrpidScreen() {
 
     // Loads exactly [files] (a directory's logs, or the revision's chosen logs): the one path both sources use.
     fun loadLogFiles(files: List<File>, label: String, emptyMessage: String? = null) {
+        val chosenAxis = kfldimxChosen
         logDirName = label
         showProgress = true
         progressValue = 0
@@ -310,7 +326,7 @@ fun LdrpidScreen() {
                         withContext(Dispatchers.Main) { setpointLine = line }
                         parsed
                     }
-                    val kfldimxDef = KfldimxPreferences.getSelectedMap()
+                    val kfldimxDef = KfldimxPreferences.getSelectedMap()?.let { scaledKfldimx(it, chosenAxis) }
                     val kfldrlDef = KfldrlPreferences.getSelectedMap()
                     require(kfldimxDef != null && kfldrlDef != null) {
                         "Select KFLDRL and KFLDIMX map definitions first"
@@ -412,6 +428,9 @@ fun LdrpidScreen() {
             kfldimxMap = kfldimxMap,
             kfldimxXAxis = kfldimxXAxis,
             kfldimxAxisNotices = kfldimxConflicts.map { it.notice },
+            kfldimxAxisOptions = listOf("KFLDIMX's own axis") + kfldimxConflicts.map { "'${it.other.tableName}'" },
+            kfldimxAxisChoice = kfldimxAxisChoice,
+            onKfldimxAxisChoice = { chooseKfldimxAxis(it) },
             onNonLinearChanged = { recomputeFromNonLinear(it) },
             nonLinearSampleCounts = nonLinearSampleCounts,
             kfldrlSampleCounts = kfldrlSampleCounts,
@@ -574,6 +593,9 @@ private fun LdrpidComparisonArea(
     kfldimxMap: Map3d?,
     kfldimxXAxis: Array<Array<Double>>?,
     kfldimxAxisNotices: List<String> = emptyList(),
+    kfldimxAxisOptions: List<String> = emptyList(),
+    kfldimxAxisChoice: Int = 0,
+    onKfldimxAxisChoice: (Int) -> Unit = {},
     onNonLinearChanged: (Map3d) -> Unit,
     nonLinearSampleCounts: Array<IntArray>? = null,
     kfldrlSampleCounts: Array<IntArray>? = null,
@@ -597,7 +619,10 @@ private fun LdrpidComparisonArea(
         when (selectedTab) {
             0 -> BoostTablesTab(nonLinearMap, linearMap, onNonLinearChanged, Modifier.fillMaxWidth().weight(1f), nonLinearSampleCounts)
             1 -> KfldrlTab(kfldrlMap, Modifier.fillMaxWidth().weight(1f), kfldrlSampleCounts, onExportToOptimizer)
-            2 -> KfldimxTab(kfldimxMap, kfldimxXAxis, Modifier.fillMaxWidth().weight(1f), kfldimxSampleCounts, kfldimxAxisNotices)
+            2 -> KfldimxTab(
+                kfldimxMap, kfldimxXAxis, Modifier.fillMaxWidth().weight(1f), kfldimxSampleCounts,
+                kfldimxAxisNotices, kfldimxAxisOptions, kfldimxAxisChoice, onKfldimxAxisChoice
+            )
             3 -> PidAnalysisTab(logDiagnostics, setpointLine, Modifier.fillMaxWidth().weight(1f))
         }
     }
@@ -715,7 +740,10 @@ private fun KfldimxTab(
     kfldimxXAxis: Array<Array<Double>>?,
     modifier: Modifier = Modifier,
     sampleCounts: Array<IntArray>? = null,
-    axisNotices: List<String> = emptyList()
+    axisNotices: List<String> = emptyList(),
+    axisOptions: List<String> = emptyList(),
+    axisChoice: Int = 0,
+    onAxisChoice: (Int) -> Unit = {}
 ) {
     val tq = TqTheme.colors
     Column(modifier = modifier) {
@@ -733,6 +761,20 @@ private fun KfldimxTab(
                             color = MaterialTheme.colorScheme.onErrorContainer
                         )
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Read the load axis as",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    TqSegmented(
+                        options = axisOptions.indices.toList(),
+                        selected = axisChoice,
+                        onSelect = onAxisChoice,
+                        label = { axisOptions[it] },
+                        optionTag = { "ldrpid-kfldimx-axis-choice-$it" },
+                        modifier = Modifier.testTag("ldrpid-kfldimx-axis-choice")
+                    )
                 }
             }
         }

@@ -20,8 +20,9 @@ import kotlin.math.abs
 data class KfldimxAxisConflict(
     /** The other definition. */
     val other: TableDefinition,
-    /** Where it reads the words from. */
+    /** Where it reads the words from, and the axis of [other] that reads them. */
     val address: Int,
+    val readsAxis: AxisDefinition,
     /** The words as KFLDIMX's own axis reads them, and as [other] does. */
     val ownReading: List<Double>,
     val otherReading: List<Double>,
@@ -67,16 +68,18 @@ fun kfldimxAxisConflicts(
     return mapList.mapNotNull { (definition, map) ->
         if (definition.sameAs(kfldimx.first)) return@mapNotNull null
         val reading = storageReading(definition, map, axis, own.size) ?: return@mapNotNull null
-        if (reading.indices.all { abs(reading[it] - own[it]) < 1e-9 }) return@mapNotNull null
-        KfldimxAxisConflict(definition, axis.address, own, reading, axis.unit)
+        if (own.indices.all { abs(reading.values[it] - own[it]) < 1e-9 }) return@mapNotNull null
+        KfldimxAxisConflict(definition, axis.address, reading.axis, own, reading.values, axis.unit)
     }.distinctBy { it.other.tableName to it.other.tableDescription }
 }
 
 private fun TableDefinition.sameAs(other: TableDefinition) =
     tableName == other.tableName && tableDescription == other.tableDescription && zAxis.address == other.zAxis.address
 
+private class StorageReading(val axis: AxisDefinition, val values: List<Double>)
+
 /** The first [count] values [definition] reads from [axis]'s storage, or null when it reads other storage. */
-private fun storageReading(definition: TableDefinition, map: Map3d, axis: AxisDefinition, count: Int): List<Double>? {
+private fun storageReading(definition: TableDefinition, map: Map3d, axis: AxisDefinition, count: Int): StorageReading? {
     val candidates = listOf(
         definition.xAxis to map.xAxis.toList(),
         definition.yAxis to map.yAxis.toList(),
@@ -88,7 +91,25 @@ private fun storageReading(definition: TableDefinition, map: Map3d, axis: AxisDe
         if (axis.sizeBits > 8 && candidate.lsbFirst != axis.lsbFirst) continue
         if (candidate.isFloat != axis.isFloat || candidate.isSigned != axis.isSigned) continue
         if (values.size < count) continue
-        return values.take(count)
+        return StorageReading(candidate, values.take(count))
     }
     return null
+}
+
+/**
+ * [kfldimx] with its load axis read through [conflict]'s equation: the definition for the calculator's envelope
+ * clamp and the writer's encoding, and the map with the axis the words give at that scale. Same address, count and
+ * element size, so the writer's overlap rules treat it as KFLDIMX still. [kfldimx] itself for a null [conflict].
+ */
+fun scaledKfldimx(
+    kfldimx: Pair<TableDefinition, Map3d>,
+    conflict: KfldimxAxisConflict?
+): Pair<TableDefinition, Map3d> {
+    val axis = kfldimx.first.xAxis
+    if (conflict == null || axis == null) return kfldimx
+    val definition = kfldimx.first.copy(
+        xAxis = axis.copy(equation = conflict.readsAxis.equation, varId = conflict.readsAxis.varId)
+    )
+    val map = Map3d(conflict.otherReading.toTypedArray(), kfldimx.second.yAxis, kfldimx.second.zAxis)
+    return definition to map
 }

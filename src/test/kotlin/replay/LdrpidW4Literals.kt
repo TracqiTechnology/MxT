@@ -414,6 +414,13 @@ object LdrpidW4Literals {
             15 to row("0 183 367 551 734 918 1102 1285"),
         )
 
+    private val newImxX4 =
+        // 250.0032 357.1139 464.2247 571.4136 678.5243 785.7132 892.8239 1000.0128 hPa
+        listOf(3200, 4571, 5942, 7314, 8685, 10057, 11428, 12800)
+
+    private val literalImx4 =
+        listOf(Word(9, 2, 4801), Word(9, 3, 14670))
+
     val all: List<LdrpidW4.Literals> = listOf(
         // 551M stock: 8D0907551M-0002.bin, 1488 WOT samples. KFLDRL z 0x1D7AE, x 0x1D9BC, y 0x12AE2; KFLDIMX z 0x1D65C, x 0x12B26 (0.039063 * X), y 0x12AE2
         LdrpidW4.Literals(
@@ -630,6 +637,24 @@ object LdrpidW4Literals {
             newImxX = newImxX3,
             keptImx = keptImx5,
             literalImx = literalImx3,
+        ),
+        // 551M stock MAP 5120 at SPL08LDUW scale: 8D0907551M-0002 (stock MAP 5120).bin, 1488 WOT samples. KFLDRL z 0x1D7AE, x 0x1D9BC, y 0x12AE2; KFLDIMX z 0x1D65C, x 0x12B26 (0.078126 * X), y 0x12AE2
+        LdrpidW4.Literals(
+            label = "551M stock MAP 5120 at SPL08LDUW scale",
+            rpm = rpm1,
+            tvWords = tvWords1,
+            stockDrl = stockDrl1,
+            stockImx = stockImx1,
+            stockImxX = stockImxX2,
+            measured = measured1,
+            computed = computed1,
+            notRising = notRising1,
+            noData = noData1,
+            edits = edits1,
+            lineStartBelowHpa = lineStartBelowHpa1,
+            newImxX = newImxX4,
+            keptImx = keptImx2,
+            literalImx = literalImx4,
         ),
     )
 }

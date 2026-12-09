@@ -28,6 +28,9 @@ import data.model.EcuPlatform
  *                         scales them for 2550 hPa, so the ECU reads them as twice
  *                         that, 250 .. 1000 hPa (the 20190711 XDF's standalone table
  *                         SPL08LDUW reads the same address as 0.078126 * X).
+ *                         #173: the Optimizer still bins KFLDIMX by that linked axis, so
+ *                         what it shows here is read at 2550 scale; LDRPID now offers
+ *                         SPL08LDUW's reading ([LdrpidKfldimxScaleReplayTest]).
  * The 256 z bytes are identical in the three BINs.
  *
  * ── KFLDIMX, 404E (404E_normal.xdf, BASEOFFSET 0x980000 subtracted) ─────────

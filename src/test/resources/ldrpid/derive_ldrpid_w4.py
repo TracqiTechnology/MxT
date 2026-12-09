@@ -142,7 +142,8 @@ def lookup(xs, row, x):
 
 
 def derive(pair, files):
-    label, platform, xdf_name, bin_name, edits = pair
+    label, platform, xdf_name, bin_name, edits = pair[:5]
+    x_scale = pair[5] if len(pair) > 5 else None
     image = files(bin_name).read_bytes()
     xdf = files(xdf_name)
     if platform == "ME7":
@@ -159,6 +160,9 @@ def derive(pair, files):
     drl_words = [drl["z"].words(image[:], 160)[r * 10:(r + 1) * 10] for r in range(16)]
     imx_words = [imx["z"].words(image, 128)[r * 8:(r + 1) * 8] for r in range(16)]
     imx_x_words = imx["x"].words(image, 8)
+    if x_scale is not None:
+        # #173: the same words read through SPL08LDUW's equation, the other definition of 0x12B26
+        imx["x"].factor = x_scale
 
     cells = {}
     wot = 0
@@ -323,7 +327,12 @@ def pairs():
         path.stem for path in (ROOT / "example/med17/404E/ots").glob("ots-stage-*.bin") if path.stem != "ots-stage-1")
     med17 = [("404E stock", "example/med17/404E/MED17_1_62_STOCK.bin")] + [
         ("404E OTS " + stem[4:], "example/med17/404E/ots/%s.bin" % stem) for stem in ots]
-    return me7 + [(label, "MED17", MED17_XDF, name, [(10, 4, "7.25"), (10, 5, "8.7")]) for label, name in med17]
+    # Appended last so the numbering of every other generated block stays as it is.
+    # #173: the 5120 BIN's x words mean 250..1000 hPa to its ECU: SPL08LDUW's scale, 0.078126 * X, not KFLDIMX's own.
+    at_spl08lduw = ("551M stock MAP 5120 at SPL08LDUW scale", "ME7", ME7_XDF,
+                    "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin", [(12, 8, "31.62")], 0.078126)
+    return me7 + [(label, "MED17", MED17_XDF, name, [(10, 4, "7.25"), (10, 5, "8.7")]) for label, name in med17] + [
+        at_spl08lduw]
 
 
 def main():

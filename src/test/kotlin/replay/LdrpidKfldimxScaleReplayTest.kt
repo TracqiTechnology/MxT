@@ -8,6 +8,11 @@ import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.preferences.ldrpid.LdrpidPreferences
 import org.junit.jupiter.api.Tag
 import replay.LdrpidW4Interactions.applyProfile
+import replay.ComposeInteractions.editCell
+import replay.LdrpidW4.IMX_COLS
+import replay.LdrpidW4.ROWS
+import replay.LdrpidW4Interactions.awaitCleared
+import replay.LdrpidW4Interactions.cells
 import replay.LdrpidW4Interactions.exists
 import replay.LdrpidW4Interactions.loadLogs
 import replay.LdrpidW4Interactions.openLdrpid
@@ -23,6 +28,9 @@ import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.GlobalTestStateSnapshot
 import java.io.File
+import java.nio.file.Files
+import java.text.DecimalFormat
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -100,6 +108,128 @@ class LdrpidKfldimxScaleReplayTest {
             assertTrue(!exists(NOTICE), "the 404E definitions give its KFLDIMX load axis one reading: ${textUnder(NOTICE)}")
         }
     }
+
+    /**
+     * The words at 0x12B26 mean 250..1000 hPa to the 5120 BIN's ECU (DSLGRAD at 0x13DEC is halved with them), so
+     * the tuner reads KFLDIMX's load axis as SPL08LDUW does. The logs and the z of KFLDRL and KFLDIMX are those of
+     * `8D0907551M-0002.bin`:
+     *   cmp -l -i 0x1D65C:0x1D65C -n 256 "...0002.bin" "...(stock MAP 5120).bin"   (no difference)
+     * so the breakpoints are the stock pair's (250.0032 + k * 750.0096 / 7 hPa), stored as words of 0.078126 hPa.
+     * Expected words: `derive_ldrpid_w4.py`, the pair "551M stock MAP 5120 at SPL08LDUW scale". Written at
+     * KFLDIMX's own 0.039063 the computed row 9 would sit on 125..500 hPa instead (words 3161 and 8096 in
+     * columns 6 and 7, [LdrpidW4Literals] "551M stock MAP 5120"), 2 x off in pressure.
+     */
+    @Test
+    fun `KFLDIMX written on the 5120 BIN after choosing SPL08LDUW's scale lands in the columns the ECU reads`() {
+        val pair = LdrpidW4.me7Pair("example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin", "551M stock MAP 5120")
+        val expected = LdrpidW4.me7Pair(
+            "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin", "551M stock MAP 5120 at SPL08LDUW scale"
+        ).expected
+        val globalState = GlobalTestStateSnapshot.capture()
+        val lastDirectory = LdrpidPreferences.lastDirectory
+        val snapshots = Files.createTempDirectory("mxt-173").toFile()
+        var logs: File? = null
+        var session: ReplaySession? = null
+        try {
+            val xdf = ReplayFixtures.file(pair.platform.xdf)
+            var open = DraftSessions.open(xdf, ReplayFixtures.file(pair.bin), family = pair.platform.ecu).also { session = it }
+            assertTrue(open.xdfLoaded, "the app must load ${xdf.name}")
+            applyProfile(pair)
+            val stock = open.bytes()
+            assertEquals(expected.stockImxX, words(stock, pair.platform.imxX, IMX_COLS), "the BIN's own x words")
+            val directory = LdrpidW4Interactions.logDirectory(pair.platform.logs.map(ReplayFixtures::file)).also { logs = it }
+            LdrpidPreferences.lastDirectory = ""
+            val chooser = FakeFileChooser()
+            val generation = mutableStateOf(0)
+            val axisHpa = expected.newImxX.map { DecimalFormat("#.00").format(it * 0.078126) }
+
+            runSkikoComposeUiTest(size = WINDOW, testTimeout = 15.minutes) {
+                showApp(chooser, generation)
+                openLdrpid()
+                loadLogs(chooser, directory, pair.platform.loadButton)
+
+                // Choose SPL08LDUW's reading of the load axis, then fix the outlier.
+                openTab("KFLDIMX")
+                onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
+                waitForIdle()
+                // The choice itself re-derives the tables from the logs as loaded (the edit does not move the axis).
+                assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis right after the choice")
+                openTab("Boost tables")
+                for (edit in expected.edits) editCell("ldrpid-nonlinear-cell-${edit.row}-${edit.col}", edit.text)
+                openTab("KFLDIMX")
+                assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis shown at SPL08LDUW's scale")
+                val shown = cells("ldrpid-kfldimx", ROWS, IMX_COLS)
+
+                assertEquals("Written", with(LdrpidW4Interactions) { write("KFLDIMX") }, "KFLDIMX write status")
+                val written = open.bytes()
+                assertEquals(expected.newImxX, words(written, pair.platform.imxX, IMX_COLS), "x words written")
+                for (word in expected.literalImx) {
+                    assertEquals(
+                        word.word, words(written, pair.platform.imxZ + 2 * (word.row * IMX_COLS), IMX_COLS)[word.col],
+                        "KFLDIMX z row ${word.row} column ${word.col}"
+                    )
+                }
+                for ((row, kept) in expected.keptImx) {
+                    assertEquals(kept, words(written, pair.platform.imxZ + 2 * (row * IMX_COLS), IMX_COLS), "kept row $row")
+                }
+                val changed = stock.indices.filter { stock[it] != written[it] }
+                val allowed = listOf(pair.platform.imxX until pair.platform.imxX + 2 * IMX_COLS,
+                    pair.platform.imxZ until pair.platform.imxZ + 2 * IMX_COLS * ROWS)
+                assertTrue(
+                    changed.all { at -> allowed.any { at in it } },
+                    "KFLDIMX write changed bytes outside its x axis and z: ${changed.filter { at -> allowed.none { at in it } }.take(8)}"
+                )
+                open.awaitShownMatchesDisk()
+                awaitCleared()
+
+                // The written BIN in a fresh session: the same choice and fix show the same table.
+                val image = open.bytes()
+                val copy = File(snapshots, "written.bin").apply { writeBytes(image) }
+                open.close()
+                open = DraftSessions.open(xdf, copy, family = pair.platform.ecu).also { session = it }
+                applyProfile(pair)
+                generation.value++
+                waitForIdle()
+                openLdrpid()
+                loadLogs(chooser, directory, pair.platform.loadButton)
+                openTab("KFLDIMX")
+                onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
+                waitForIdle()
+                openTab("Boost tables")
+                for (edit in expected.edits) editCell("ldrpid-nonlinear-cell-${edit.row}-${edit.col}", edit.text)
+                openTab("KFLDIMX")
+                assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis reopened")
+                val reopened = cells("ldrpid-kfldimx", ROWS, IMX_COLS)
+                for (row in 0 until ROWS) {
+                    if (row in expected.computedAfterEdit) {
+                        assertEquals(shown[row], reopened[row], "KFLDIMX row $row reopened (computed)")
+                    } else {
+                        // A row kept from the BIN shows the written words, 0.005 % each, at two decimals.
+                        val wordsOnDisk = words(image, pair.platform.imxZ + 2 * (row * IMX_COLS), IMX_COLS)
+                        for (col in 0 until IMX_COLS) {
+                            assertTrue(
+                                abs(reopened[row][col].toDouble() - wordsOnDisk[col] * 0.005) <= 0.0101,
+                                "KFLDIMX row $row column $col reopened shows ${reopened[row][col]}, the BIN holds ${wordsOnDisk[col]}"
+                            )
+                        }
+                    }
+                }
+            }
+        } finally {
+            try {
+                session?.close()
+            } finally {
+                logs?.deleteRecursively()
+                snapshots.deleteRecursively()
+                LdrpidPreferences.lastDirectory = lastDirectory
+                globalState.restore()
+            }
+        }
+    }
+
+    /** [count] little-endian words at [at]. */
+    private fun words(image: ByteArray, at: Int, count: Int): List<Int> =
+        List(count) { (image[at + 2 * it].toInt() and 0xFF) or ((image[at + 2 * it + 1].toInt() and 0xFF) shl 8) }
 
     private fun withSession(
         pair: LdrpidW4.Pair,
