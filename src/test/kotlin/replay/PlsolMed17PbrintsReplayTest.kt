@@ -190,4 +190,33 @@ class PlsolMed17PbrintsReplayTest : ReplayTestBase() {
             assertEquals(saved, textUnderTag("plsol-pbrints-chart-note"), "the note on the chart after returning")
         }
     }
+
+    @Test
+    fun `a typed pbrints_w is not reported as missing on return when no log is loaded (#220)`() {
+        ClosedOpenLoopW8.onPlatform(EcuPlatform.MED17) {
+            resetSavedInputs()
+            LogsCar.install(EcuPlatform.MED17, bin, xdf)
+            val chooser = FakeFileChooser()
+            val nav = NavigationState()
+            runSkikoComposeUiTest(size = Size(1800f, 1400f), testTimeout = 5.minutes) {
+                showCarApp(chooser, nav)
+                runOnUiThread { nav.navigateToCalibration(CalibrationTab.PLSOL) }
+                waitForIdle()
+                fieldHolding("0.0").performTextReplacement("340")
+                waitForIdle()
+                assertEquals("pbrints_w entered by hand: using 340.0 hPa", textUnderTag("plsol-pbrints-note"))
+
+                openRail("Calibration")
+                openTab("KFZWOP")
+                openTab("PLSOL")
+                waitForIdle()
+                assertTrue(holds("340.0"), "the typed pbrints_w is kept")
+                assertEquals(
+                    "pbrints_w is not in this log: using the saved 340.0 hPa",
+                    textUnderTag("plsol-pbrints-note"),
+                    "the note under the field after returning with no log loaded",
+                )
+            }
+        }
+    }
 }
