@@ -1,5 +1,6 @@
 package domain.model.optimizer
 
+import data.contract.Me7LogFileContract
 import domain.math.map.Map3d
 import domain.model.simulator.Me7Simulator
 import kotlin.test.Test
@@ -91,5 +92,44 @@ class OptimizerKfmiopRangeTest {
         val delta = OptimizerCalculator.suggestKfmiopDelta(listOf(sim(3000.0, 150.0)), kfmiop(), 191.0)
         assertNotNull(delta)
         assertEquals(104.0 * 191.0 / 150.0, delta.suggested.zAxis[2][3], 1e-9)
+    }
+
+    /** 20 WOT rows at 4000 rpm, rlsol 152.8 (0.8 * 191): torque-capped, factor 191 / 152.8 = 1.25. */
+    private fun cappedLog(): Map<Me7LogFileContract.Header, List<Double>> {
+        fun col(v: Double) = List(20) { v }
+        return mapOf(
+            Me7LogFileContract.Header.RPM_COLUMN_HEADER to col(4000.0),
+            Me7LogFileContract.Header.REQUESTED_LOAD_HEADER to col(152.8),
+            Me7LogFileContract.Header.ENGINE_LOAD_HEADER to col(152.8),
+            Me7LogFileContract.Header.REQUESTED_PRESSURE_HEADER to col(2000.0),
+            Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to col(2000.0),
+            Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER to col(1013.0),
+            Me7LogFileContract.Header.WASTEGATE_DUTY_CYCLE_HEADER to col(50.0),
+            Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER to col(90.0)
+        )
+    }
+
+    // The bound reaches the suggestion through the analysis entry point, and the row is named in the result.
+    @Test
+    fun `analyzeMed17 leaves a KFMIOP row past the encodable maximum unchanged and names it in the warnings`() {
+        // The 4000 rpm row peaks at 90 %: 90 * 1.25 = 112.5 %, above 65535 * 0.001526 = 100.006 %.
+        val kfmiop = Map3d(
+            arrayOf(50.0, 100.0, 191.0), arrayOf(2000.0, 4000.0),
+            arrayOf(arrayOf(30.0, 60.0, 88.0), arrayOf(30.0, 60.0, 90.0))
+        )
+        val kfmirl = Map3d(
+            arrayOf(0.0, 30.0, 60.0, 90.0), arrayOf(2000.0, 4000.0),
+            arrayOf(arrayOf(5.0, 50.0, 100.0, 191.0), arrayOf(5.0, 50.0, 100.0, 191.0))
+        )
+        val result = OptimizerCalculator.analyzeMed17(
+            values = cappedLog(), kfldrlMap = null, kfldimxMap = null, kfmiopMap = kfmiop, kfmirlMap = kfmirl,
+            ldrxnTarget = 191.0, minThrottleAngle = 80.0, kfmiopMaxEncodable = 100.006
+        )
+        assertNull(result.suggestedMaps.kfmiop, "no KFMIOP is offered when its only scaled row does not fit")
+        assertNull(result.suggestedMaps.kfmirl, "no KFMIRL without a KFMIOP change")
+        val named = result.warnings.filter { "KFMIOP" in it && "4000" in it }
+        assertEquals(1, named.size, "the row left unchanged is named once: ${result.warnings}")
+        assertTrue("112.5" in named.single(), "the peak the row would reach: $named")
+        assertTrue("100.006" in named.single(), "the maximum encodable value: $named")
     }
 }
