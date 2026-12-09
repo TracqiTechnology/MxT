@@ -72,7 +72,7 @@ fun PlsolScreen(initialTab: Int = 0) {
 
             // MED17: psrs_w = rlsol / fupsrls_w + pbrints_w (MED17 FR BGRLSOL Bild PSRS), the fields hold the logged
             // values themselves. ME7: the KFURL slope, scaled by ftbr, with pirg, fpbrkds and vpsspls.
-            val plsol = if (isMed17) Plsol.med17(kfurlVal, pbrints.toDoubleOrNull() ?: 0.0)
+            val plsol = if (isMed17) Plsol.med17(kfurlVal, pbrints.toDoubleOrNull() ?: PlsolPreferences.DEFAULT_PBRINTS_HPA)
             else Plsol(pu, tans, kfurlVal)
 
             // Pressure/Load chart: both PSI and mbar absolute
@@ -448,7 +448,7 @@ fun PlsolScreen(initialTab: Int = 0) {
                         )
                         if (!pbrintsLogged) {
                             Text(
-                                text = "pbrints_w was not logged: using ${pbrints.toDoubleOrNull() ?: 0.0} hPa",
+                                text = "pbrints_w was not logged: using ${pbrints.toDoubleOrNull() ?: PlsolPreferences.DEFAULT_PBRINTS_HPA} hPa",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.testTag("plsol-pbrints-note")
