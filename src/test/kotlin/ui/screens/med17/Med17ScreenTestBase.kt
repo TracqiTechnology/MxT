@@ -76,7 +76,6 @@ abstract class Med17ScreenTestBase {
 
         // Populate singletons so screens can collect from them
         XdfParser.setTableDefinitionsForTesting(tableDefs)
-        BinParser.setMapListForTesting(allMaps)
 
         // Create a temp BIN copy for write verification and a stock copy for diffing
         val source = File.createTempFile("med17_test_", ".bin")
@@ -84,6 +83,9 @@ abstract class Med17ScreenTestBase {
         draftCar = DraftTestCar.start(source)
         source.delete()
         tempBinFile = draftCar!!.draftBin
+        // After the draft's BIN is the selected one: the app publishes a BIN's maps only while it is the selected
+        // BIN (BinParser.mapSource), and the Fuel trim screen holds Write until then (#160).
+        BinParser.setMapListForTesting(allMaps)
         r0Bin = draftCar!!.r0
         XdfFilePreferences.setFile(XDF_FILE)
 

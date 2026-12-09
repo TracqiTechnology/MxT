@@ -234,7 +234,8 @@ fun FuelTrimScreen() {
     }
     val gridParent: Map3d? = if (baseProblem == null) parentRkw else null
 
-    // Cells the tuner keeps at the base value; they and the selection belong to one analysis.
+    // Cells the tuner keeps at the base value belong to one analysis. The selection belongs to the grid, which
+    // does not depend on the analysis: it survives a log read and goes only with the grid's revision (below).
     var keptCells by remember { mutableStateOf<Set<FuelTrimCell>>(emptySet()) }
     var selectedCell by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var gridView by remember { mutableStateOf(FuelTrimView.DRAFT) }
@@ -263,12 +264,16 @@ fun FuelTrimScreen() {
     // ── Write state ──
     val binFile by BinFilePreferences.file.collectAsState()
     val binLoaded = binFile.exists() && binFile.isFile
+    // The map list is the selected BIN's only once the parser has published it (#160): from the choice of
+    // another BIN until then it is empty or the previous file's, and a write would take the wrong table.
+    val mapSource by BinParser.mapSource.collectAsState()
+    val binReading = binLoaded && mapSource != binFile
     // The grid is computed from the map list, which is behind the BIN from a committed write until the
     // app has re-read it. Writing then would take that write back.
     val commits by BinWriter.commitCount.collectAsState()
     val readCommit by BinParser.readCommit.collectAsState()
     val rereadPending = readCommit < commits
-    val canWrite = binLoaded && rkwPair != null && proposedZ != null && trimResult != null &&
+    val canWrite = binLoaded && !binReading && rkwPair != null && proposedZ != null && trimResult != null &&
         baseProblem == null && !rereadPending
     // The cells the write would change: the proposed z is encoded as a write encodes it and compared
     // with the draft BIN's bytes now (re-counted after every committed write).
@@ -295,7 +300,6 @@ fun FuelTrimScreen() {
         loadedLogData = null
         trimResult = null
         diagnosticResult = null
-        selectedCell = null
         keptCells = emptySet()
         analysisVersion++
         scope.launch {
@@ -327,7 +331,6 @@ fun FuelTrimScreen() {
                         loadedLogData = null
                         trimResult = null
                         diagnosticResult = null
-                        selectedCell = null
                         keptCells = emptySet()
                         analysisVersion++
                         logStatus = "Error: ${e.message}"
@@ -518,6 +521,13 @@ fun FuelTrimScreen() {
                     )
                 }
                 WriteTargetNote(writeTarget)
+                if (binReading) {
+                    Text(
+                        "Reading ${binFile.name}; write waits until its maps are read",
+                        style = TqTheme.typography.bodySmall, color = tq.text3,
+                        modifier = Modifier.testTag("fuel-trim-bin-reading")
+                    )
+                }
                 if (binLoaded && rereadPending) {
                     Text(WAITING_FOR_REREAD, style = TqTheme.typography.bodySmall, color = tq.text3)
                 }
@@ -558,7 +568,8 @@ fun FuelTrimScreen() {
                 style = TqTheme.typography.bodyMedium, color = tq.coral,
                 modifier = Modifier.fillMaxWidth().testTag("fuel-trim-base-refused")
             )
-        } else if (baseLabel != null && trimResult != null) {
+        } else if (baseLabel != null) {
+            // Shown before the read too: a line that appeared when the read ended pushed the grid down.
             Text(
                 "Corrections are computed on $baseLabel, the map the car ran when these logs were taken.",
                 style = TqTheme.typography.bodySmall, color = tq.text3,
@@ -621,7 +632,7 @@ fun FuelTrimScreen() {
                     }
                 }
             }
-        } else if (inputRkw == null) {
+        } else if (inputRkw == null && !binReading) {
             Text(
                 "Not configured — select rk_w map in Configuration",
                 style = MaterialTheme.typography.bodySmall,
