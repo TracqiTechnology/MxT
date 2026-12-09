@@ -168,4 +168,26 @@ class PlsolMed17PbrintsReplayTest : ReplayTestBase() {
             assertEquals(typed, textUnderTag("plsol-pbrints-chart-note"), "the note on the chart after typing")
         }
     }
+
+    @Test
+    fun `a typed pbrints_w is not reported as missing after leaving the screen and returning (#220)`() {
+        session(log("2025-01-03_00.00.00_log.csv", withPbrints = false)) {
+            assertTrue(waitFor(10_000) { holds("0.1050") }, "fupsrls_w mean not filled in")
+            fieldHolding("0.0").performTextReplacement("340")
+            waitForIdle()
+            assertEquals("pbrints_w entered by hand: using 340.0 hPa", textUnderTag("plsol-pbrints-chart-note"))
+
+            openRail("Calibration")
+            openTab("KFZWOP")
+            openTab("PLSOL")
+            assertTrue(waitFor(30_000) { chartSeries().size == 3 }, "the logged series never came back")
+            waitForIdle()
+            assertTrue(holds("340.0"), "the typed pbrints_w is kept")
+            // 340 hPa is in the curve, so no note may say the curve reads low or ask for the value.
+            assertRequested("typed 340, after returning", WITHOUT_PBRINTS.map { it + 340.0 }, 1005.0, psi = true)
+            val saved = "pbrints_w is not in this log: using the saved 340.0 hPa"
+            assertEquals(saved, textUnderTag("plsol-pbrints-note"), "the note under the field after returning")
+            assertEquals(saved, textUnderTag("plsol-pbrints-chart-note"), "the note on the chart after returning")
+        }
+    }
 }

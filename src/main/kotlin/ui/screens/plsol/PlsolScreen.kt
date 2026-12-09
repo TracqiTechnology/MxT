@@ -34,8 +34,15 @@ import ui.theme.Primary
 import java.io.File
 import java.util.Locale
 
-/** Where the MED17 pbrints_w in use came from. */
-private enum class PbrintsSource { LOGGED, TYPED, MISSING }
+/**
+ * Where the MED17 pbrints_w in use came from. SAVED is a non-default value kept from an earlier entry or log while the
+ * current log has none; MISSING is the default (0), so nothing at all is in the curve.
+ */
+private enum class PbrintsSource { LOGGED, TYPED, SAVED, MISSING }
+
+/** The source of a pbrints_w that is not in the current log: the default means none was ever given. */
+private fun unloggedPbrintsSource(pbrints: Double) =
+    if (pbrints == PlsolPreferences.DEFAULT_PBRINTS_HPA) PbrintsSource.MISSING else PbrintsSource.SAVED
 
 /**
  * The note under the pbrints_w field and above the MED17 PLSOL chart when the value did not come from the log.
@@ -46,6 +53,7 @@ private fun pbrintsNote(source: PbrintsSource, pbrints: String): String {
     val used = pbrints.toDoubleOrNull() ?: PlsolPreferences.DEFAULT_PBRINTS_HPA
     return when (source) {
         PbrintsSource.TYPED -> "pbrints_w entered by hand: using $used hPa"
+        PbrintsSource.SAVED -> "pbrints_w is not in this log: using the saved $used hPa"
         else -> "pbrints_w is missing from the log: using $used hPa, so the curve reads low by about pbrints_w " +
             "(around 340 hPa at WOT on stock 404E). Log pbrints_w or enter it."
     }
@@ -59,7 +67,8 @@ fun PlsolScreen(initialTab: Int = 0) {
     // MED17 only: pbrints_w (hPa), the residual-gas partial pressure psrs_w adds; 0 until a log or the user sets it.
     var pbrints by remember { mutableStateOf(PlsolPreferences.pbrints.toString()) }
     // Where the pbrints_w in use came from: only a logged or a typed value is real; otherwise the curve is missing it.
-    var pbrintsSource by remember { mutableStateOf(PbrintsSource.MISSING) }
+    // The value is persisted, so a returning screen starts from it: a saved non-default value is not a missing one.
+    var pbrintsSource by remember { mutableStateOf(unloggedPbrintsSource(PlsolPreferences.pbrints)) }
     var displacement by remember { mutableStateOf(PlsolPreferences.displacement.toString()) }
     var maxRpm by remember { mutableStateOf(PlsolPreferences.rpm.toString()) }
 
@@ -233,7 +242,7 @@ fun PlsolScreen(initialTab: Int = 0) {
                             PlsolPreferences.pbrints = pbrints.toDouble()
                             pbrintsSource = PbrintsSource.LOGGED
                         } else if (pbrintsSource != PbrintsSource.TYPED) {
-                            pbrintsSource = PbrintsSource.MISSING
+                            pbrintsSource = unloggedPbrintsSource(pbrints.toDoubleOrNull() ?: PlsolPreferences.DEFAULT_PBRINTS_HPA)
                         }
                     }
                 }
