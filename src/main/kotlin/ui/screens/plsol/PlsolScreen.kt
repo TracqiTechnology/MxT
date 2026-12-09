@@ -84,6 +84,8 @@ fun PlsolScreen(initialTab: Int = 0) {
     var progressMax by remember { mutableStateOf(1) }
     var showProgress by remember { mutableStateOf(false) }
     var logDirName by remember { mutableStateOf("No Directory Selected") }
+    // Why the last logs gave nothing (a log lacks a column), or null.
+    var logProblem by remember { mutableStateOf<String?>(null) }
     var parseDiagnostics by remember { mutableStateOf<Med17LogParser.ParseDiagnostics?>(null) }
 
     val scope = rememberCoroutineScope()
@@ -123,6 +125,7 @@ fun PlsolScreen(initialTab: Int = 0) {
     // Reads exactly [files] (a directory's logs, or the revision's chosen logs) and overlays their WOT points.
     fun loadLogFiles(files: List<java.io.File>, label: String) {
         logDirName = label
+        logProblem = null
         showProgress = true
         progressValue = 0
         scope.launch {
@@ -165,6 +168,11 @@ fun PlsolScreen(initialTab: Int = 0) {
                     pressureValues = values[Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER] ?: emptyList()
                     baroValues = values[Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER] ?: emptyList()
                     throttleValues = values[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER] ?: emptyList()
+                    // #180: a log the parser skipped for a missing column is a refusal to say, not a log of no WOT rows.
+                    if (values[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER].isNullOrEmpty()) {
+                        val reason = Me7LogParser.noUsableDataReason(label, parser.filesWithoutColumns)
+                        withContext(Dispatchers.Main) { logProblem = reason }
+                    }
                 }
 
                 // WOT filter: keep rows where throttle > 90%
@@ -288,6 +296,15 @@ fun PlsolScreen(initialTab: Int = 0) {
                     }
                 }
             }
+        }
+
+        logProblem?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp).testTag("plsol-log-problem")
+            )
         }
 
         // Missing header diagnostics detail

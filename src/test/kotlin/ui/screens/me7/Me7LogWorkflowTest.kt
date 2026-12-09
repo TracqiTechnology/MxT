@@ -238,12 +238,15 @@ class Me7LogWorkflowTest : Me7TestBase() {
         assertNotNull(rpm, "Log should contain RPM data")
         assertTrue(rpm.isNotEmpty(), "RPM should not be empty")
 
-        // Parse max pressure per RPM bin
-        val maxPressure = Kfvpdksd.parsePressure(logData, kfvpdksdMap.yAxis)
-        assertTrue(maxPressure.isNotEmpty(), "Max pressure array should not be empty")
+        // One achieved pressure ratio (pvdks / pus, #162: the ambient is the log's, not 1000 mbar) for every RPM bin.
+        // The per-bin statistic is pinned by ThrottleW10ReplayTest; this test checks the write path.
+        val pvdks = logData[Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER]!!
+        val pus = logData[Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER]!!
+        val achievedRatio = Array(kfvpdksdMap.yAxis.size) { pvdks.max() / pus.average() }
+        assertTrue(achievedRatio.all { it > 1.0 }, "A boosted log reaches a ratio above 1")
 
         // Generate KFVPDKSD output table
-        val result = Kfvpdksd.generate(maxPressure, kfvpdksdMap.yAxis, kfvpdksdMap.xAxis)
+        val result = Kfvpdksd.generate(achievedRatio, kfvpdksdMap.yAxis, kfvpdksdMap.xAxis)
         assertTrue(result.kfvpdksd.isNotEmpty(), "KFVPDKSD output should not be empty")
 
         // Wrap into Map3d for writing
