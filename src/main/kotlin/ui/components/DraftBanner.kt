@@ -38,8 +38,8 @@ import ui.screens.draft.FinishDraftDialog
  *
  * - draft open: `R<n> DRAFT · From R<p>` (+ the parent's log count when the logs feature can read it),
  *   `View R<p>` when [onViewRevision] is given, and `Finish R<n>`;
- * - otherwise a slim bar with the reason nothing can be written and the way to start writing:
- *   `Continue R<n>` or `Create draft from R<latest>`, and `Mark R<n> flashed` for the latest
+ * - otherwise a slim bar with the reason nothing can be written (a lost draft says so) and the way to start
+ *   writing: `Continue R<n>` or `Create draft from R<latest>`, and `Mark R<n> flashed` for the latest
  *   finished revision that is not on the car.
  *
  * Nothing shows while no car is open.
@@ -129,7 +129,7 @@ private fun NoDraftBar(car: DraftCar, state: DraftState, reason: String?, modifi
             when (state) {
                 is DraftState.Open ->
                     DraftPrimaryAction("Continue R${state.draft.number}", "draft-continue") { failure = null; Drafts.open(car) }
-                DraftState.None -> if (latest != null) {
+                DraftState.None, is DraftState.Lost -> if (latest != null) {
                     DraftPrimaryAction("Create draft from R${latest.number}", "draft-create") {
                         failure = try { Drafts.create(car); null } catch (e: DraftRefused) { e.reason }
                     }
