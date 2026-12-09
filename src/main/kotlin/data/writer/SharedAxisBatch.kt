@@ -180,8 +180,17 @@ object SharedAxisBatch {
                 }
             }
             read = Array(requested.size) { BinWriter.decodeRaw(axis, counts[it]) }
-            val sameCounts = requested.indices.all { close(BinWriter.storedValue(axis, requested[it]), read[it]) }
-            chosen = if (sameCounts) requested else read
+            // Per breakpoint: a breakpoint whose counts did not change keeps the value the sibling already has (the
+            // primary's scale would resample the sibling along it), one whose counts changed takes [requested] when
+            // the sibling's scale encodes it to the same counts (so siblings over the same z storage resample at the
+            // same point) and otherwise its own reading of the counts.
+            chosen = Array(requested.size) { i ->
+                when {
+                    i < current.size && close(read[i], current[i]) -> current[i]
+                    close(BinWriter.storedValue(axis, requested[i]), read[i]) -> requested[i]
+                    else -> read[i]
+                }
+            }
         }
         val unchanged = read.size == current.size && read.indices.all { close(read[it], current[it]) }
         return if (unchanged) null else chosen
