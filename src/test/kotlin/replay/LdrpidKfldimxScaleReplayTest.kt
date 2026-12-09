@@ -227,6 +227,37 @@ class LdrpidKfldimxScaleReplayTest {
         }
     }
 
+    /**
+     * The scale chosen while "Reload" is still reading the logs applies to the tables that load delivers, not
+     * just to the write: the axis shown and the words written are SPL08LDUW's (250..1000 hPa, words of
+     * `derive_ldrpid_w4.py` "551M stock MAP 5120 at SPL08LDUW scale"), not the 125..500 hPa of the scale the
+     * load started with. The click must land while the tables are gone; the test fails if it did not.
+     */
+    @Test
+    fun `scale chosen while the logs reload is the scale of the tables and of the write`() {
+        val pair = LdrpidW4.me7Pair("example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin", "551M stock MAP 5120")
+        val expected = LdrpidW4.me7Pair(
+            "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin", "551M stock MAP 5120 at SPL08LDUW scale"
+        ).expected
+        val axisHpa = expected.newImxX.map { DecimalFormat("#.00").format(it * 0.078126) }
+        withSession(pair) { open ->
+            openTab("KFLDIMX")
+            onNodeWithTag("tool-logs-reload").performClick()
+            // no waitForIdle: the log read runs off the UI thread and the tables are dropped until it lands
+            onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
+            assertTrue(
+                !exists("ldrpid-kfldimx-x_cell_0_0"),
+                "the choice must be made while the logs are still loading (the tables must be gone)"
+            )
+            waitUntil(timeoutMillis = 120_000) { exists("ldrpid-kfldimx-x_cell_0_0") }
+            waitForIdle()
+            assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis once the reload lands")
+            assertEquals("Written", with(LdrpidW4Interactions) { write("KFLDIMX") }, "KFLDIMX write status")
+            val written = open.bytes()
+            assertEquals(expected.newImxX, words(written, pair.platform.imxX, IMX_COLS), "x words written")
+        }
+    }
+
     /** [count] little-endian words at [at]. */
     private fun words(image: ByteArray, at: Int, count: Int): List<Int> =
         List(count) { (image[at + 2 * it].toInt() and 0xFF) or ((image[at + 2 * it + 1].toInt() and 0xFF) shl 8) }
@@ -234,7 +265,7 @@ class LdrpidKfldimxScaleReplayTest {
     private fun withSession(
         pair: LdrpidW4.Pair,
         file: (String) -> File = ReplayFixtures::file,
-        body: ComposeUiTest.() -> Unit
+        body: ComposeUiTest.(ReplaySession) -> Unit
     ) {
         val globalState = GlobalTestStateSnapshot.capture()
         val lastDirectory = LdrpidPreferences.lastDirectory
@@ -252,7 +283,7 @@ class LdrpidKfldimxScaleReplayTest {
                 showApp(chooser, mutableStateOf(0))
                 openLdrpid()
                 loadLogs(chooser, directory, pair.platform.loadButton)
-                body()
+                body(session!!)
             }
         } finally {
             try {

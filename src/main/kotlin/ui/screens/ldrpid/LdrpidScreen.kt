@@ -271,6 +271,7 @@ fun LdrpidScreen() {
     // Loads exactly [files] (a directory's logs, or the revision's chosen logs): the one path both sources use.
     fun loadLogFiles(files: List<File>, label: String, emptyMessage: String? = null) {
         val chosenAxis = kfldimxChosen
+        val derivedChoice = kfldimxAxisChoice
         logDirName = label
         showProgress = true
         progressValue = 0
@@ -349,6 +350,9 @@ fun LdrpidScreen() {
                         logDiagnostics = result.logDiagnostics
                         rowOutcomes = result.rowOutcomes
                         showProgress = false
+                        // The scale may have been chosen while the logs were read: the tables follow the choice
+                        // on screen, which is the one the write and its confirmation use.
+                        if (kfldimxAxisChoice != derivedChoice) chooseKfldimxAxis(kfldimxAxisChoice)
                     }
                 } catch (e: Exception) {
                     withContext(Dispatchers.Main) {
