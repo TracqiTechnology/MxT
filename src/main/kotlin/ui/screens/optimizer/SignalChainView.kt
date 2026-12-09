@@ -97,8 +97,56 @@ internal fun mapLabelsFor(platform: EcuPlatform): (SignalChain.MapKey) -> String
 }
 
 /**
+ * The message of a definition file that holds KFURL twice while the car's setup assigns neither. One text for every
+ * place that says it (the notice above the tabs, the Details warning, the VE Model card, the exports, the report).
+ */
+internal const val KFURL_MUST_BE_ASSIGNED =
+    "KFURL is defined twice in the definition file and no table is assigned in Setup. Assign one in Setup. " +
+        "Until then KFPBRK is not suggested, and the PLSOL and VE figures and the prediction use the scalar KFURL setting, " +
+        "not a table from the BIN."
+
+/**
+ * [this] with what depends on a KFURL table taken out: KFPBRK is fitted through the VE model, which reads KFURL, so
+ * it is neither suggested nor offered to write or export while KFURL is defined twice and none is assigned. The
+ * message is the first warning, so the report and the Details tab carry it too.
+ */
+internal fun OptimizerCalculator.OptimizerResult.withoutKfurlDependents(): OptimizerCalculator.OptimizerResult = copy(
+    kfpbrkMultipliers = null,
+    suggestedMaps = suggestedMaps.copy(kfpbrk = null),
+    warnings = listOf("WARNING: $KFURL_MUST_BE_ASSIGNED") + warnings
+)
+
+/** "KFMIOP is not assigned in Setup." / "KFMIOP and KFPBRK are not assigned in Setup." */
+internal fun unassignedSentence(maps: List<String>): String = when (maps.size) {
+    0 -> ""
+    1 -> "${maps[0]} is not assigned in Setup."
+    else -> "${maps.dropLast(1).joinToString(", ")} and ${maps.last()} are not assigned in Setup."
+}
+
+/**
+ * Why the Changes plate has no map to offer: the logs have no WOT rows, a map it covers is not assigned in Setup
+ * (named), or no map's suggestion changes a cell. [unassigned] holds the maps Setup could assign that are not.
+ */
+internal fun emptyChangesReason(
+    result: OptimizerCalculator.OptimizerResult?,
+    unassigned: List<String>,
+    kfurlDefinedTwice: Boolean,
+    offersKfpbrk: Boolean
+): String = when {
+    result != null && result.wotEntries.isEmpty() -> "No corrections to write: these logs have no WOT rows."
+    unassigned.isNotEmpty() -> "No corrections to write: ${unassignedSentence(unassigned)}"
+    kfurlDefinedTwice && offersKfpbrk ->
+        "No corrections to write: no map's suggestion changes a cell. KFPBRK is not suggested until a KFURL is assigned in Setup."
+    else -> "No corrections to write: no map's suggestion changes a cell."
+}
+
+/**
  * The first Optimizer tab: the headline result, the chain with a card per checked link, the selected
  * link's chart, finding and fix, and the changes to write into the draft.
+ *
+ * [unassigned] names the maps Setup does not have assigned (the labels the car's family uses): with logs but no
+ * analysis ([result] null, [logsPresent]) they are why there is none, and with a result they are why the Changes
+ * plate can be empty.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -107,12 +155,17 @@ internal fun SignalChainTab(
     platform: EcuPlatform,
     hasVeTab: Boolean,
     onOpenTab: (String) -> Unit,
-    kfurlDefinedTwice: Boolean = false
+    kfurlDefinedTwice: Boolean = false,
+    unassigned: List<SignalChain.MapKey> = emptyList(),
+    logsPresent: Boolean = false
 ) {
     val labels = remember(platform) { mapLabelsFor(platform) }
     val outcome = remember(result, platform, kfurlDefinedTwice) {
         if (result == null) null else SignalChain.build(result, platform, labels, kfurlDefinedTwice)
     }
+    val unassignedLabels = remember(unassigned, labels) { unassigned.map(labels) }
+    // Logs the screen has but did not analyse because a map the analysis needs is not assigned.
+    val notAnalysed = result == null && logsPresent && unassignedLabels.isNotEmpty() && platform != EcuPlatform.MOTRONIC
 
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         when {
@@ -121,12 +174,22 @@ internal fun SignalChainTab(
             outcome is SignalChain.Outcome.Ready -> ReadyChain(outcome.chain, result!!, hasVeTab, onOpenTab)
             else -> {
                 SignalChain.structure(platform, labels)?.let { shape ->
-                    ChainPlate(shape, selected = null, onSelect = {}, empty = if (outcome == null) NO_LOGS else NO_WOT)
+                    val empty = when {
+                        outcome != null -> NO_WOT
+                        notAnalysed -> "Logs are loaded but not analysed: ${unassignedSentence(unassignedLabels)}"
+                        else -> NO_LOGS
+                    }
+                    ChainPlate(shape, selected = null, onSelect = {}, empty = empty)
                 }
             }
         }
-        if (result != null) {
-            ChangesPlate(SignalChain.changes(result, labels, kfurlDefinedTwice))
+        if (result != null || notAnalysed) {
+            ChangesPlate(
+                result?.let { SignalChain.changes(it, labels, kfurlDefinedTwice) }.orEmpty(),
+                emptyReason = emptyChangesReason(
+                    result, unassignedLabels, kfurlDefinedTwice, offersKfpbrk = platform == EcuPlatform.ME7 && hasVeTab
+                )
+            )
         }
     }
 }
@@ -373,7 +436,7 @@ internal fun fixText(fix: SignalChain.Fix): String {
 
 /** The maps the analysis offers, checked to write into the open BIN; a refusal shows as the writer's own reason. */
 @Composable
-private fun ChangesPlate(changes: List<SignalChain.Change>) {
+private fun ChangesPlate(changes: List<SignalChain.Change>, emptyReason: String) {
     val checked = remember(changes) { mutableStateMapOf<SignalChain.MapKey, Boolean>() }
     var writeStatus by remember { mutableStateOf("") }
     val writeTarget = rememberWriteTarget()
@@ -390,8 +453,7 @@ private fun ChangesPlate(changes: List<SignalChain.Change>) {
             Text("Changes for $plate", style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.testTag("opt-changes-title"))
             if (changes.isEmpty()) {
-                Text("No corrections to write. Ensure maps are configured in Configuration tab.",
-                    style = MaterialTheme.typography.bodyMedium)
+                Text(emptyReason, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("opt-changes-empty"))
             }
             changes.forEach { change ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
