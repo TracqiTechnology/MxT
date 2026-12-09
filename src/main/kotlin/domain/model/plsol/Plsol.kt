@@ -2,25 +2,23 @@ package domain.model.plsol
 
 import domain.math.Point
 
-class Plsol {
-    val points: Array<Point>
+/**
+ * The requested manifold pressure over load: [points] are (rlsol %, hPa absolute).
+ *
+ * ME7 curves come from the public constructors ([plsol]); MED17 curves from [med17], which follows the MED17
+ * Funktionsrahmen's psrs_w ([psrs]) and shares nothing of ME7's pirg, fpbrkds and vpsspls constants (#220).
+ */
+class Plsol private constructor(val points: Array<Point>) {
 
-    /**
-     * @param fupsrlIsFinal [kfurl] already is the fupsrl_w the ECU computes (MED17 logs fupsrls_w; its function
-     *   applies only the fresh-gas temperature, BGLWM in the MED17 Funktionsrahmen), so the ME7 ftbr is not applied.
-     */
-    constructor(pu: Double, tans: Double, kfurl: Double, fupsrlIsFinal: Boolean = false) {
-        points = Array(400) { i ->
-            val x = i.toDouble()
-            Point(x, plsol(pu, pu, tans, 96.0, kfurl, x, fupsrlIsFinal = fupsrlIsFinal))
-        }
-    }
+    /** ME7: 400 points, rlsol 0..399 %. */
+    constructor(pu: Double, tans: Double, kfurl: Double) : this(
+        Array(400) { i -> Point(i.toDouble(), plsol(pu, pu, tans, 96.0, kfurl, i.toDouble())) }
+    )
 
-    constructor(pu: Double, tans: Double, kfurl: Double, load: List<Double>, fupsrlIsFinal: Boolean = false) {
-        points = Array(load.size) { i ->
-            Point(load[i], plsol(pu, pu, tans, 96.0, kfurl, load[i], fupsrlIsFinal = fupsrlIsFinal))
-        }
-    }
+    /** ME7: one point per entry of [load]. */
+    constructor(pu: Double, tans: Double, kfurl: Double, load: List<Double>) : this(
+        Array(load.size) { i -> Point(load[i], plsol(pu, pu, tans, 96.0, kfurl, load[i])) }
+    )
 
     companion object {
         /**
@@ -45,21 +43,19 @@ class Plsol {
          * @param ps Manifold pressure estimate (mbar). Unused: only external EGR (rfagr = psagr / ps) depends on it.
          * @param tans Intake air temperature (°C)
          * @param tmot Coolant temperature (°C)
-         * @param kfurl Slope KFURL (%/hPa), or fupsrl_w itself when [fupsrlIsFinal]
+         * @param kfurl Slope KFURL (%/hPa)
          * @param rlsol Target relative load (%)
          * @param kfprg Internal residual gas partial pressure (hPa) at 1013 hPa — from KFPRG or default 70.0
          * @param fpbrkds Combustion chamber pressure correction factor — from KFPBRK or default 1.016
-         * @param fupsrlIsFinal [kfurl] is fupsrl_w as the ECU computes it, so ftbr is not applied (MED17)
          */
         @Suppress("UNUSED_PARAMETER")
         fun plsol(
             pu: Double, ps: Double, tans: Double, tmot: Double, kfurl: Double, rlsol: Double,
             kfprg: Double = 70.0,
-            fpbrkds: Double = 1.016,
-            fupsrlIsFinal: Boolean = false
+            fpbrkds: Double = 1.016
         ): Double {
             // Guard: if fupsrl is zero/near-zero, the VE model can't invert — return baro
-            val pssol = unclampedPssol(pu, tans, tmot, kfurl, rlsol, kfprg, fpbrkds, fupsrlIsFinal) ?: return pu
+            val pssol = unclampedPssol(pu, tans, tmot, kfurl, rlsol, kfprg, fpbrkds) ?: return pu
             // Clamp to physically reasonable range (0 to 6000 mBar ≈ 87 PSI abs)
             return (pssol / VPSSPLS).coerceIn(0.0, 6000.0)
         }
@@ -77,25 +73,57 @@ class Plsol {
         fun pssol(
             pu: Double, ps: Double, tans: Double, tmot: Double, kfurl: Double, rlsol: Double,
             kfprg: Double = 70.0,
-            fpbrkds: Double = 1.016,
-            fupsrlIsFinal: Boolean = false
+            fpbrkds: Double = 1.016
         ): Double {
-            val pssol = unclampedPssol(pu, tans, tmot, kfurl, rlsol, kfprg, fpbrkds, fupsrlIsFinal) ?: return pu
+            val pssol = unclampedPssol(pu, tans, tmot, kfurl, rlsol, kfprg, fpbrkds) ?: return pu
             // Clamp to physically reasonable range (0 to 6000 mBar ≈ 87 PSI abs)
             return pssol.coerceIn(0.0, 6000.0)
+        }
+
+        /**
+         * MED17 curve: [psrs] over rlsol 0..399 % (400 points), or over [load] when given.
+         *
+         * @param fupsrls fupsrls_w (the logged value; MED17 has no ME7 KFURL map or ftbr)
+         * @param pbrints pbrints_w (hPa), the target residual-gas partial pressure
+         */
+        fun med17(fupsrls: Double, pbrints: Double, load: List<Double>? = null): Plsol {
+            val loads = load ?: List(400) { it.toDouble() }
+            return Plsol(Array(loads.size) { i -> Point(loads[i], psrs(loads[i], fupsrls, pbrints)) })
+        }
+
+        /**
+         * MED17 manifold setpoint psrs_w (hPa absolute) for a target load rlsol, from the MED17 Funktionsrahmen
+         * (me7-internal med17/Funktionsrahmen_MED17.1.62_audiR5TFSI_EA855EVOSPORT.txt):
+         *  - l.181930-181948 (BGRLSOL, Bild PSRS): `psrs_w = rl2psrs(rlsol_w, rlrints_w, fupsrls_w, pbrints_w)`;
+         *  - l.48038 (BGLWM): rlrints_w, the air share of the internal residual gas, is split by lambda and is 0 at
+         *    lambda <= 1 (full load);
+         *  - l.48352 (BGLWM, Sollwerte): pbrints_w, the target residual-gas partial pressure.
+         *
+         * So at full load psrs_w = rlsol_w / fupsrls_w + pbrints_w. fpbrkds, KFPRG and KFURL do not occur anywhere
+         * in the MED17 FR, and the PSRS path has no fho scaling and no division by vpsspls_w: vpsspls_w is
+         * the throttle ratio the LDR computes from vpsrsbas_w and psrs_w / pvds_w (l.113746), not a constant. The
+         * boost controller's pvds_w = psrsk_w / vpsrsbas_w (LDRPLS, l.113566-113567) divides psrs_w (times the
+         * runtime adaptation fkpsrs_w, l.113590) by a ratio of 0.95 .. 1.0 that is not known here, so the curve is
+         * psrs_w, the quantity the logged psrg_w (manifold pressure) is compared with.
+         *
+         * @param fupsrls fupsrls_w (the logged value, already temperature corrected: BGLWM l.48508-48510)
+         * @param pbrints pbrints_w (hPa); 0 when the log has none
+         * @return hPa absolute clamped to 0..6000; 0 for a zero/near-zero [fupsrls], which can't be inverted
+         */
+        fun psrs(rlsol: Double, fupsrls: Double, pbrints: Double): Double {
+            if (fupsrls < 1e-6) return 0.0
+            return (rlsol / fupsrls + pbrints).coerceIn(0.0, 6000.0)
         }
 
         /** (rlsol / fupsrl + pirg) / fpbrkds, or null when fupsrl is zero/near-zero (the VE model can't invert). */
         private fun unclampedPssol(
             pu: Double, tans: Double, tmot: Double, kfurl: Double, rlsol: Double,
-            kfprg: Double, fpbrkds: Double, fupsrlIsFinal: Boolean
+            kfprg: Double, fpbrkds: Double
         ): Double? {
             val pirg = pu / 1013.0 * kfprg
-            val fupsrl = if (fupsrlIsFinal) kfurl else {
-                val evtmod = tans + (tmot - tans) * KFFWTBR
-                val fwft = (tans + 673.425) / 731.334
-                kfurl * (273.0 / (evtmod + 273.0) * fwft)
-            }
+            val evtmod = tans + (tmot - tans) * KFFWTBR
+            val fwft = (tans + 673.425) / 731.334
+            val fupsrl = kfurl * (273.0 / (evtmod + 273.0) * fwft)
             if (fupsrl < 1e-6) return null
             return (rlsol / fupsrl + pirg) / maxOf(fpbrkds, 0.001)
         }

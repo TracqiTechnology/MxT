@@ -17,6 +17,11 @@ object PlsolPreferences {
         get() = prefs.get("kfurl_preference", "0.1037").toDouble()
         set(value) = prefs.put("kfurl_preference", value.toString())
 
+    /** MED17: pbrints_w (hPa), the target residual-gas partial pressure the curve adds (psrs_w). 0 when never logged. */
+    var pbrints: Double
+        get() = prefs.get("pbrints_preference", "0").toDouble()
+        set(value) = prefs.put("pbrints_preference", value.toString())
+
     var displacement: Double
         get() = prefs.get("displacement_preference", "2.7").toDouble()
         set(value) = prefs.put("displacement_preference", value.toString())
