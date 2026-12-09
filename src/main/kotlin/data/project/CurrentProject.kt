@@ -60,7 +60,8 @@ object CurrentProject {
 
     private val lock = Any()
     @Volatile private var capturing = true
-    private var observersStarted = false
+    private var processHooksRegistered = false
+    private var observers: Observers? = null
     private var storeJob: Job? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
 
@@ -81,7 +82,7 @@ object CurrentProject {
 
     /** Persists the outgoing car (prefs → car), applies the incoming (car → prefs) and opens it. */
     fun openCar(id: String): Unit = synchronized(lock) {
-        ensureObservers()
+        attachObservers()
         val store = _store.value
         if (store.cars.value.none { it.id == id }) throw NoSuchElementException("No car $id")
         // Capture first, then read: re-opening the open car must apply what was just captured,
@@ -100,6 +101,7 @@ object CurrentProject {
     fun closeCar(): Unit = synchronized(lock) {
         if (_car.value == null) return
         captureNow()
+        detachObservers()
         _car.value = null
         _ecuFamily.value = null
         _store.value.lastCarId = null
@@ -111,7 +113,6 @@ object CurrentProject {
      * Runs before any screen reads the preferences.
      */
     fun startup(store: ProjectStore): Unit = synchronized(lock) {
-        ensureObservers()
         useStore(store)
         _car.value = null
         _ecuFamily.value = null
@@ -123,6 +124,7 @@ object CurrentProject {
         if (!hadCars && store.lastCarId == null) store.cars.value.singleOrNull()?.let { store.lastCarId = it.id }
         val last = store.lastCarId?.let { id -> store.cars.value.firstOrNull { it.id == id } }
         if (last != null) {
+            attachObservers()
             applyToPrefs(last)
             _customer.value = store.customers.value.firstOrNull { it.id == last.customerId }
             _car.value = last
@@ -135,6 +137,7 @@ object CurrentProject {
      * it): no customer and no car is open afterwards.
      */
     fun useStore(store: ProjectStore): Unit = synchronized(lock) {
+        detachObservers()
         _store.value = store
         _car.value = null
         _ecuFamily.value = null
@@ -148,8 +151,12 @@ object CurrentProject {
         }
     }
 
-    /** Shows nothing open and stops recording, without touching the preferences or any store (test teardown). */
+    /**
+     * Shows nothing open and stops recording, without touching the preferences or any store (test teardown):
+     * no preference listener and no observer of this object remains afterwards.
+     */
     internal fun resetForTesting(): Unit = synchronized(lock) {
+        detachObservers()
         _car.value = null
         _ecuFamily.value = null
         _customer.value = null
@@ -189,6 +196,11 @@ object CurrentProject {
      * check that the car is still open and that no car was being applied meanwhile, and calls the store
      * with the lock released: publishing the new record resumes UI collectors, which can wait on the UI
      * dispatcher, while a thread inside that dispatcher asks for this lock (applyProfile -> captureNow).
+     *
+     * Captures are ordered by when they read: each takes a stamp before its first preference read, and the
+     * store, under its own lock, drops a capture older than the last one it wrote for the car. A change is
+     * always followed by a capture that reads it, so a capture that read before the change can arrive last
+     * (a settings capture queued on the AWT thread behind a Setup change) without overwriting it.
      */
     fun captureNow() {
         val epoch = prefsEpoch
@@ -201,15 +213,27 @@ object CurrentProject {
             store = _store.value
         }
         if (store.cars.value.none { it.id == car.id }) return
+        val stamp = captureStamps.incrementAndGet()
         val files = PrefsBridge.captureFiles()
         val setup = PrefsBridge.captureSetup(car.name)
         synchronized(lock) {
             if (!capturing || prefsEpoch != epoch || _car.value?.id != car.id || _store.value !== store) return
         }
         store.updateCar(car.id) { current ->
-            current.copy(workingBin = files.workingBin, definitions = files.definitions, setup = setup)
+            // Runs under the store's lock: checking and recording the stamp is atomic with the write.
+            if (stamp < (lastWrittenStamp[car.id] ?: 0L)) current
+            else {
+                lastWrittenStamp[car.id] = stamp
+                current.copy(workingBin = files.workingBin, definitions = files.definitions, setup = setup)
+            }
         }
     }
+
+    /** Source of capture stamps: a larger stamp read the preferences later. */
+    private val captureStamps = java.util.concurrent.atomic.AtomicLong()
+
+    /** The stamp of the newest capture the store accepted, per car id. */
+    private val lastWrittenStamp = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /** Odd while [applyToPrefs] is running: a capture that read the preferences meanwhile is discarded. */
     @Volatile private var prefsEpoch = 0L
@@ -225,36 +249,63 @@ object CurrentProject {
         }
     }
 
+    /** What [attachObservers] registered, kept so that [detachObservers] can remove all of it. */
+    private class Observers(
+        val settingsListener: java.util.prefs.PreferenceChangeListener,
+        val settingsNodes: List<java.util.prefs.Preferences>,
+        val mapListener: () -> Unit,
+        val fileJobs: List<Job>,
+    )
+
     /** Every settings object registers its node on first use; touch them all, then listen on each node. */
-    private fun watchSettingsNodes() {
+    private fun watchSettingsNodes(): Pair<java.util.prefs.PreferenceChangeListener, List<java.util.prefs.Preferences>> {
         ProfileManager.exportSettings("")
         // The prefs event thread must not take the project lock itself: persisting the car resumes
         // collectors that need the UI dispatcher, which the UI thread holds while it waits for this
         // lock (a map assignment calls captureNow there). Capturing on the UI thread keeps one order.
         val listener = java.util.prefs.PreferenceChangeListener { java.awt.EventQueue.invokeLater { captureNow() } }
+        val nodes = mutableListOf<java.util.prefs.Preferences>()
         fun watch(node: java.util.prefs.Preferences) {
             node.addPreferenceChangeListener(listener)
+            nodes += node
             node.childrenNames().forEach { watch(node.node(it)) }
         }
         watch(java.util.prefs.Preferences.userRoot().node("data/preferences"))
+        return listener to nodes
     }
 
-    private fun ensureObservers() {
-        if (observersStarted) return
-        observersStarted = true
+    /** Observes the preferences while a car is open; a no-op when already attached. Call under [lock]. */
+    private fun attachObservers() {
+        if (observers != null) return
         PrefsBridge.registerAllMapPreferences()
-        MapPreferenceManager.addChangeListener { captureNow() }
-        for (flow in listOf(
+        val mapListener: () -> Unit = { captureNow() }
+        MapPreferenceManager.addChangeListener(mapListener)
+        val jobs = listOf(
             BinFilePreferences.file, XdfFilePreferences.file, KpFilePreferences.file,
             A2lFilePreferences.file, WinOlsCsvFilePreferences.file,
-        )) {
+        ).map { flow ->
             scope.launch(start = CoroutineStart.UNDISPATCHED) { flow.drop(1).collect { captureNow() } }
         }
         // Numeric settings (max boost, PLSOL, fuel trim, ...) live in preference nodes under
         // data/preferences, not in a map or file flow: a change must reach the car's record when it
         // is made, because a crash, a force-quit or Cmd+Q never runs the window's close handler.
-        watchSettingsNodes()
-        Runtime.getRuntime().addShutdownHook(Thread { runCatching { captureNow() } })
+        val (listener, nodes) = watchSettingsNodes()
+        observers = Observers(listener, nodes, mapListener, jobs)
+        if (!processHooksRegistered) {
+            processHooksRegistered = true
+            Runtime.getRuntime().addShutdownHook(Thread { runCatching { captureNow() } })
+        }
+    }
+
+    /** Removes everything [attachObservers] registered, so nothing of this object stays on the preferences. Call under [lock]. */
+    private fun detachObservers() {
+        val attached = observers ?: return
+        observers = null
+        attached.fileJobs.forEach { it.cancel() }
+        MapPreferenceManager.removeChangeListener(attached.mapListener)
+        attached.settingsNodes.forEach { node ->
+            runCatching { if (node.nodeExists("")) node.removePreferenceChangeListener(attached.settingsListener) }
+        }
     }
 }
 
