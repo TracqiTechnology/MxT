@@ -92,6 +92,7 @@ class ThrottleW10ReplayTest {
     // One plain test over the pairs in scope (not a factory): scripts/verify-test-catches-bug matches by method name.
     @Test
     fun `ME7 session - WDKUGDN at two displacements, KFVPDKSD and KFVPDKSE from logs, write and reopen`() {
+        // KFVPDKSD's expectations: ratio = pvdks / pus (#162), open fill 1.0 and the PSPVDKUG note (#164), kept-row note (#165).
         val failures = ThrottleW10.me7InScope.mapNotNull { pair ->
             runCatching { me7Session(pair) }.exceptionOrNull()?.let { pair to it }
         }
