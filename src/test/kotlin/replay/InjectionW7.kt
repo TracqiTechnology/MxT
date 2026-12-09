@@ -209,7 +209,10 @@ object InjectionW7 {
         "example/med17/logs/stock-moderate/2024-10-25_17.50.39_log.csv"
     )
 
-    class WotRow(val load: Double, val manifoldHpa: Double, val baroHpa: Double, val fupsrl: Double, val tans: Double)
+    class WotRow(
+        val load: Double, val manifoldHpa: Double, val baroHpa: Double, val fupsrl: Double, val tans: Double,
+        val pbrints: Double
+    )
 
     /**
      * The rows with throttle `wdkba` > 90 %, which is MxT's wide-open-throttle rule (not an FR one), read by
@@ -223,23 +226,25 @@ object InjectionW7 {
         }
         fun column(name: String) = signals.indexOf(name).also { assertTrue(it >= 0, "${file.name} has no $name") }
         val throttle = column("wdkba")
-        val wanted = listOf("rl_w", "psrg_w", "pu_w", "fupsrls_w", "tans").map(::column)
+        val wanted = listOf("rl_w", "psrg_w", "pu_w", "fupsrls_w", "tans", "pbrints_w").map(::column)
         lines.drop(2).mapNotNull { line ->
             val cells = line.split(',')
             if ((cells.getOrNull(throttle)?.toDoubleOrNull() ?: 0.0) <= 90.0) return@mapNotNull null
             val v = wanted.map { cells[it].toDouble() }
-            WotRow(v[0], v[1], v[2], v[3], v[4])
+            WotRow(v[0], v[1], v[2], v[3], v[4], v[5])
         }
     }
 
     /*
      * Means of those rows (581 of them), worked with Python's csv module as well:
-     *   pu_w 1002.3924 hPa -> "1002.4"; tans 30.1811 degC -> "30.2"; fupsrls_w 0.1045319 %/hPa -> "0.1045".
+     *   pu_w 1002.3924 hPa -> "1002.4"; tans 30.1811 degC -> "30.2"; fupsrls_w 0.1045319 %/hPa -> "0.1045";
+     *   pbrints_w 336.0673 hPa -> "336.1" (#220).
      */
     const val WOT_COUNT = 581
     const val MEAN_BARO = "1002.4"
     const val MEAN_TANS = "30.2"
     const val MEAN_FUPSRL = "0.1045"
+    const val MEAN_PBRINTS = "336.1"
 
     /** 1 psi = 68.94757293 hPa. The app's rounded factor 0.0145038 is within 2e-6 of this (< 1e-4 psi here). */
     const val PSI_PER_HPA = 1.0 / 68.94757293
