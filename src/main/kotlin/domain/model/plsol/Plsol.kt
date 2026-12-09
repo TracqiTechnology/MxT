@@ -58,24 +58,49 @@ class Plsol {
             fpbrkds: Double = 1.016,
             fupsrlIsFinal: Boolean = false
         ): Double {
-            val KFFWTBR = 0.02
-            val VPSSPLS = 1.016
+            // Guard: if fupsrl is zero/near-zero, the VE model can't invert — return baro
+            val pssol = unclampedPssol(pu, tans, tmot, kfurl, rlsol, kfprg, fpbrkds, fupsrlIsFinal) ?: return pu
+            // Clamp to physically reasonable range (0 to 6000 mBar ≈ 87 PSI abs)
+            return (pssol / VPSSPLS).coerceIn(0.0, 6000.0)
+        }
 
-            val fho = pu / 1013.0
-            val pirg = fho * kfprg
+        /**
+         * Manifold setpoint pssol (hPa absolute) BRLPSSOL computes from rlsol (me7-raw.txt l.130334-130337), the
+         * quantity ME7Logger logs as pssol_w ("Sollsaugrohrdruck"), before the division by vpsspls_w that gives
+         * plsol (l.130343):
+         *
+         *     pssol = (rlsol / fupsrl + pirg) / fpbrkds
+         *
+         * Compare this, not [plsol], with the logged pssol_w (#218). Parameters as in [plsol].
+         */
+        @Suppress("UNUSED_PARAMETER")
+        fun pssol(
+            pu: Double, ps: Double, tans: Double, tmot: Double, kfurl: Double, rlsol: Double,
+            kfprg: Double = 70.0,
+            fpbrkds: Double = 1.016,
+            fupsrlIsFinal: Boolean = false
+        ): Double {
+            val pssol = unclampedPssol(pu, tans, tmot, kfurl, rlsol, kfprg, fpbrkds, fupsrlIsFinal) ?: return pu
+            // Clamp to physically reasonable range (0 to 6000 mBar ≈ 87 PSI abs)
+            return pssol.coerceIn(0.0, 6000.0)
+        }
 
+        /** (rlsol / fupsrl + pirg) / fpbrkds, or null when fupsrl is zero/near-zero (the VE model can't invert). */
+        private fun unclampedPssol(
+            pu: Double, tans: Double, tmot: Double, kfurl: Double, rlsol: Double,
+            kfprg: Double, fpbrkds: Double, fupsrlIsFinal: Boolean
+        ): Double? {
+            val pirg = pu / 1013.0 * kfprg
             val fupsrl = if (fupsrlIsFinal) kfurl else {
                 val evtmod = tans + (tmot - tans) * KFFWTBR
                 val fwft = (tans + 673.425) / 731.334
                 kfurl * (273.0 / (evtmod + 273.0) * fwft)
             }
-            // Guard: if fupsrl is zero/near-zero, the VE model can't invert — return baro
-            if (fupsrl < 1e-6) return pu
-
-            val pssol = (rlsol / fupsrl + pirg) / maxOf(fpbrkds, 0.001)
-
-            // Clamp to physically reasonable range (0 to 6000 mBar ≈ 87 PSI abs)
-            return (pssol / VPSSPLS).coerceIn(0.0, 6000.0)
+            if (fupsrl < 1e-6) return null
+            return (rlsol / fupsrl + pirg) / maxOf(fpbrkds, 0.001)
         }
+
+        private const val KFFWTBR = 0.02
+        private const val VPSSPLS = 1.016
     }
 }

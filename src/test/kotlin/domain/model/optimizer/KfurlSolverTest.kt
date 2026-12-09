@@ -49,4 +49,35 @@ class KfurlSolverTest {
         )
         assertTrue(solved in 0.050..0.200)
     }
+
+    /**
+     * #218: the logged channel the optimizer calls requestedMap is pssol_w (Me7LogFileContract
+     * REQUESTED_PRESSURE_LABEL; ME7Logger "pssol_w {Sollsaugrohrdruck}"), the manifold setpoint BRLPSSOL computes
+     * (me7-raw.txt l.130334-130337). plsol_w is pssol_w / vpsspls_w (l.130343) and is a separate channel. The fit
+     * must therefore compare the model's pssol, (rlsol / fupsrl + pirg) / fpbrkds, with it, not pssol / vpsspls.
+     *
+     * Hand values: KFURL 0.110, ftbr(tans 20, tmot 96) = 0.878884, pirg 70 (pu 1013), fpbrkds 1.016:
+     * rlsol 150 -> 1596.018 hPa, rlsol 200 -> 2105.058 hPa.
+     */
+    private fun pssolLog(): List<OptimizerCalculator.WotLogEntry> = (0 until 30).map { i ->
+        val rl = 120.0 + i * 80.0 / 29.0
+        val pssol = (rl / (0.110 * 0.878884) + 70.0) / 1.016
+        OptimizerCalculator.WotLogEntry(
+            rpm = 2000.0 + i * 130.0, requestedLoad = rl, actualLoad = rl,
+            requestedMap = pssol, actualMap = pssol, barometricPressure = 1013.0,
+            wgdc = 50.0, throttleAngle = 90.0
+        )
+    }
+
+    @Test
+    fun `solve recovers the KFURL that generated the logged pssol_w (#218)`() {
+        val result = KfurlSolver.solve(pssolLog())
+
+        assertEquals(0.110, result.optimalKfurl, 0.0005, "scalar KFURL")
+        val perRpm = result.perRpmKfurl
+        assertNotNull(perRpm, "30 rows over 2000..5800 rpm are enough for the per-rpm fit")
+        for ((rpm, value) in perRpm!!.rpmValues) {
+            assertEquals(0.110, value, 0.0005, "per-rpm KFURL at $rpm rpm")
+        }
+    }
 }
