@@ -141,7 +141,8 @@ class LdrpidKfldimxScaleReplayTest {
             LdrpidPreferences.lastDirectory = ""
             val chooser = FakeFileChooser()
             val generation = mutableStateOf(0)
-            val axisHpa = expected.newImxX.map { DecimalFormat("#.00").format(it * 0.078126) }
+            // #187: "0.00" pattern, "#.00" showed a zero breakpoint as ".00".
+            val axisHpa = expected.newImxX.map { DecimalFormat("0.00").format(it * 0.078126) }
 
             runSkikoComposeUiTest(size = WINDOW, testTimeout = 15.minutes) {
                 showApp(chooser, generation)
@@ -239,7 +240,8 @@ class LdrpidKfldimxScaleReplayTest {
         val expected = LdrpidW4.me7Pair(
             "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin", "551M stock MAP 5120 at SPL08LDUW scale"
         ).expected
-        val axisHpa = expected.newImxX.map { DecimalFormat("#.00").format(it * 0.078126) }
+        // #187: "0.00" pattern, "#.00" showed a zero breakpoint as ".00".
+        val axisHpa = expected.newImxX.map { DecimalFormat("0.00").format(it * 0.078126) }
         withSession(pair) { open ->
             openTab("KFLDIMX")
             onNodeWithTag("tool-logs-reload").performClick()

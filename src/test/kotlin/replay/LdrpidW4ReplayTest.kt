@@ -442,7 +442,8 @@ class LdrpidW4ReplayTest {
     private fun ComposeUiTest.kfldimxAxis() = texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS)
 
     private fun imxAxisTexts(pair: LdrpidW4.Pair): List<String> =
-        pair.expected.newImxX.map { DecimalFormat("#.00").format(it * pair.platform.imxXFactor) }
+        // #187: a zero breakpoint reads "0.00", the old "#.00" pattern showed it as ".00".
+        pair.expected.newImxX.map { DecimalFormat("0.00").format(it * pair.platform.imxXFactor) }
 
     private fun ComposeUiTest.assertShownKfldimx(
         what: String,
