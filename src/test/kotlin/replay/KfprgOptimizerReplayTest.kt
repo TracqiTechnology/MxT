@@ -39,8 +39,9 @@ import kotlin.time.Duration.Companion.minutes
  * about 0.091 the optimum is past the old 200 hPa search limit (#221).
  *
  * Stock KFPBRK of 8D0907551M-002_5120-stock_map-nyet.bin (identical in 8D0907551M-0002.bin), decoded by hand:
- * x = rl % at 0x1BB3A (u16 little-endian, x 0.023438), y = rpm at 0x1BB26 (x 0.25), z at 0x1BB4E (x 0.000031),
- * 1.0158 in every cell except the three rows set in [stockKfpbrk].
+ * x = rl % at 0x1BB3A (u16 little-endian, x 0.023438), y = rpm at 0x1BB26 (x 0.25), z at 0x1BB4E (x 0.000030517578125 =
+ * 1/32768, Bosch's DAMOS factor since #192; it was 0.000031 and read every cell 1.6 % high): word 32768 = 1.0 in every cell
+ * except the three rows set in [stockKfpbrk] (words 33152, 33280, 33408 and 33536).
  */
 @Tag("replay")
 @OptIn(ExperimentalTestApi::class)
@@ -51,10 +52,11 @@ class KfprgOptimizerReplayTest {
     private fun stockKfpbrk(): Map3d {
         val loads = arrayOf(40.0, 60.0, 80.0, 90.0, 100.0, 110.0, 120.0, 130.0, 140.0, 170.0)
         val rpms = arrayOf(680.0, 1000.0, 1280.0, 1520.0, 2000.0, 2520.0, 3000.0, 3800.0, 5000.0, 6000.0)
-        val z = Array(10) { Array(10) { 1.0158 } }
-        z[5][8] = 1.0356; z[5][9] = 1.0356
-        z[6][4] = 1.0317; for (c in 5..9) z[6][c] = 1.0356
-        z[7][3] = 1.0277; for (c in 4..9) z[7][c] = 1.0396
+        // word / 32768: 32768 = 1.0, 33152 = 1.01171875, 33280 = 1.015625, 33408 = 1.01953125, 33536 = 1.0234375
+        val z = Array(10) { Array(10) { 1.0 } }
+        z[5][8] = 1.01953125; z[5][9] = 1.01953125
+        z[6][4] = 1.015625; for (c in 5..9) z[6][c] = 1.01953125
+        z[7][3] = 1.01171875; for (c in 4..9) z[7][c] = 1.0234375
         return Map3d(loads, rpms, z)
     }
 

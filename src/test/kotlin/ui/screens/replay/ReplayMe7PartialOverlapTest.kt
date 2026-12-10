@@ -1,7 +1,8 @@
 package ui.screens.replay
 
 import org.junit.jupiter.api.Tag
-import support.Me7RealWiringTestBase
+import data.model.EcuPlatform
+import support.RealWiringTestBase
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -16,12 +17,24 @@ import kotlin.test.assertTrue
  * naming KFWPLGTA and the overlapping byte range, and leave the BIN
  * byte-identical.
  *
- * Addresses from 8D0907551M-20190711.xdf (no baseoffset): KFLDIMX y
+ * Addresses from 8D0907551M-20170411-16bit-kfzw.xdf (no baseoffset): KFLDIMX y
  * mmedaddress 0x12AE2, indexcount 16, 16-bit; KFWPLGTA y mmedaddress
  * 0x12AE2, indexcount 8, 16-bit.
+ *
+ * #192: the 2019 XDF no longer has this overlap. Bosch's DAMOS puts KFWPLGTA's rpm
+ * axis at 0x12AB6, so the corrected 2019 definition has none, and its KFLDIMX y axis
+ * is shared exactly with KFLDRL (the confirmable shared-axis refusal). The 2017
+ * 16-bit-KFZW XDF keeps the old KFWPLGTA address and still carries the overlap, so
+ * the rule is pinned there.
  */
 @Tag("replay")
-class ReplayMe7PartialOverlapTest : Me7RealWiringTestBase() {
+class ReplayMe7PartialOverlapTest : RealWiringTestBase(
+    EcuPlatform.ME7,
+    "example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf",
+    RealWiringTestBase.ME7_BIN,
+    RealWiringTestBase.ME7_PROFILE,
+    probeTable = "KFZWOP"
+) {
 
     @Test
     fun kfldimxYAxisEditRefusedBecauseItOverlapsKfwplgta() {

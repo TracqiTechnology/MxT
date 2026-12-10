@@ -55,6 +55,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
         private const val KFMIOP_Z = 0x16186
         private const val KFZWOP_Z = 0x1140E
         private const val KFZWOP2_Z = 0x114BE
+        private const val KFMDS_Z = 0x1E302 // #184: the bundled XDF defines KFMDS on KFMIOP's axes; the write resamples it
         private const val LOAD_SCALE = 0.023438
         private const val Z_SCALE = 0.75
 
@@ -154,6 +155,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
             add(LOAD_AXIS_ADDR until LOAD_AXIS_ADDR + 22)
             add(KFZWOP_Z until KFZWOP_Z + 176)
             add(KFZWOP2_Z until KFZWOP2_Z + 176)
+            add(KFMDS_Z until KFMDS_Z + 352)
             if (allowKfmiopZ) add(KFMIOP_Z until KFMIOP_Z + 352)
         }
         val illegal = stock.indices.filter { i -> stock[i] != after[i] && allowed.none { i in it } }
@@ -188,7 +190,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
             waitForIdle()
             // #133's single write confirmation lists exactly the tables sharing the
             // storage; confirming writes them in the same batch, resampled.
-            assertEquals(setOf("KFZWOP", "KFZWOP2"), sharedAxisListed(), "sharers listed by the KFMIOP write dialog")
+            assertEquals(setOf("KFMDS", "KFZWOP", "KFZWOP2"), sharedAxisListed(), "sharers listed by the KFMIOP write dialog")
             // This confirmation resamples the sharers (SharedAxisBatch.build), and
             // the dialog must say so — not #133's "kept unchanged (not resampled)".
             val warning = nodeText("shared-axis-warning")
@@ -329,7 +331,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
 
             onNodeWithTag("kfzwop-write-button").performClick()
             waitForIdle()
-            assertEquals(setOf("KFMIOP", "KFZWOP2"), sharedAxisListed(), "sharers listed by the KFZWOP write dialog")
+            assertEquals(setOf("KFMDS", "KFMIOP", "KFZWOP2"), sharedAxisListed(), "sharers listed by the KFZWOP write dialog")
             onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
             onNodeWithTag("kfzwop-order-refusal").assertDoesNotExist()
@@ -357,6 +359,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
             LOAD_AXIS_ADDR until LOAD_AXIS_ADDR + 22,
             KFZWOP_Z until KFZWOP_Z + 176,
             KFZWOP2_Z until KFZWOP2_Z + 176,
+            KFMDS_Z until KFMDS_Z + 352,
             KFMIOP_Z until KFMIOP_Z + 352
         )
         val illegal = forward.indices.filter { i -> forward[i] != after[i] && allowed.none { i in it } }

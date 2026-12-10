@@ -231,7 +231,8 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
         writeThroughScreen("kfmiop-write-button") {
             if (kfmiopAxesShared) {
                 val listed = nodeText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-                assertEquals(setOf("KFZWOP", "KFZWOP2"), listed, "sharers listed by the KFMIOP write dialog")
+                // #184: KFMDS is on the same axes in the bundled XDF
+        assertEquals(setOf("KFMDS", "KFZWOP", "KFZWOP2"), listed, "sharers listed by the KFMIOP write dialog")
             } else {
                 onNodeWithTag("shared-axis-affected-list").assertDoesNotExist()
             }
