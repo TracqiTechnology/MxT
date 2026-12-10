@@ -430,6 +430,10 @@ internal object DamosW2Known {
             "the XDF declares 3 of the map's rows", XDF_2019_NEW, XDF_2017, copy = "u16 0.039063 * X"),
         known("KFPRG", 0x1BD2E, Claim.FirstRows(3),
             "the XDF declares 3 of the map's rows", XDF_2019_NEW, copy = "u16 0.078126 * X"),
+        known("KFPRG", 0x1BD2E, Claim.AxisConv('y', 0.001953),
+            "the KP's axis factor, as its WinOLS CSV export prints it, is 0.001953 (#309)", KP_2019),
+        known("KFPRG", 0x1BD2E, Claim.FirstRows(3),
+            "the KP declares 3 of the map's rows (10x3 in its WinOLS CSV export) (#309)", KP_2019),
     )
 
     private fun part5(): List<DamosW2.Known> = listOf(
@@ -475,6 +479,10 @@ internal object DamosW2Known {
             "the XDF's equation is 0.000003 * X", XDF_2019, copy = "u16 0.000003 * X"),
         known("KFURL", 0x1BDCA, Claim.ZConv(5e-6),
             "the XDF's equation is 0.000005 * X", XDF_2019_NEW, XDF_2017, copy = "u16 0.000005 * X"),
+        known("KFURL", 0x1BDCA, Claim.AxisConv('y', 0.001953),
+            "the KP's axis factor, as its WinOLS CSV export prints it, is 0.001953 (#309)", KP_2019),
+        known("KFURL", 0x1BDCA, Claim.ZConv(5e-6),
+            "the KP's factor, as its WinOLS CSV export prints it, is 5.0E-6 (#309)", KP_2019),
         known("KFVPDKLD", 0x19957, Claim.AxisUnread('x', 0x40000),
             "MxT's reader of this KP gets it wrong; open PR #138 changes that reading, and this entry is revisited with it", KP_2019),
         known("KFVPDKLD", 0x19957, Claim.AxisUnread('y', 0x1994F),
