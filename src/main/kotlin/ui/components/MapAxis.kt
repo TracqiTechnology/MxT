@@ -3,6 +3,8 @@ package ui.components
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,7 +32,7 @@ import java.text.DecimalFormat
 
 private val AXIS_CELL_WIDTH = 58.dp
 private val AXIS_CELL_HEIGHT = 24.dp
-private val axisFormatter = DecimalFormat("#.00")
+private val axisFormatter = DecimalFormat("0.00")
 
 private fun axisHsbColor(value: Double): Color {
     val h = (value * 0.4).toFloat()
@@ -202,9 +204,14 @@ fun MapAxis(
                     else -> axisHsbColor(norm)
                 }
 
+                // #159: a row wider than its window scrolls; the selected cell (Tab, click) is brought fully into view.
+                val bringIntoView = remember { BringIntoViewRequester() }
+                LaunchedEffect(isSelected) { if (isSelected) bringIntoView.bringIntoView() }
+
                 Box(
                     modifier = Modifier
                         .size(AXIS_CELL_WIDTH, AXIS_CELL_HEIGHT)
+                        .bringIntoViewRequester(bringIntoView)
                         .testTag("${testTagPrefix}_cell_${r}_${c}")
                         .drawBehind { drawRect(bgColor) }
                         .border(0.5.dp, TqTheme.colors.bg)
@@ -262,6 +269,17 @@ fun MapAxis(
                 }
                 }
             }
+        }
+        // #159: shown only when the row overflows, so the hidden breakpoints are visible and can be dragged to.
+        if (horizontalScroll.canScrollForward || horizontalScroll.canScrollBackward) {
+            HorizontalScrollbar(
+                adapter = rememberScrollbarAdapter(horizontalScroll),
+                modifier = Modifier.fillMaxWidth().testTag("${testTagPrefix}_scrollbar"),
+                style = LocalScrollbarStyle.current.copy(
+                    unhoverColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    hoverColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            )
         }
         validationError?.let { error ->
             Text(

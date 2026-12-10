@@ -95,7 +95,7 @@ object AxisRescalerKfzwSession {
 
     private val symbols = DecimalFormatSymbols(Locale.ROOT)
     private val tableFormat = DecimalFormat("#.##", symbols)   // MapTable cells, Axis Rescaler copy
-    private val axisFormat = DecimalFormat("#.00", symbols)    // MapAxis cells
+    private val axisFormat = DecimalFormat("0.00", symbols)    // MapAxis cells (#187: "0.00", "#.00" showed zero as ".00")
 
     fun table(v: Double): String = tableFormat.format(v)
     fun axis(v: Double): String = axisFormat.format(v)
