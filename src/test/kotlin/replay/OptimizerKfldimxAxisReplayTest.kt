@@ -1,0 +1,218 @@
+package replay
+
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.runComposeUiTest
+import org.junit.jupiter.api.Tag
+import replay.LdrpidW4Interactions.exists
+import replay.LdrpidW4Interactions.textUnder
+import replay.OptimizerW9Interactions.applyProfile
+import replay.OptimizerW9Interactions.assertKfldimxAxes
+import replay.OptimizerW9Interactions.assertKfldimxCells
+import replay.OptimizerW9Interactions.awaitAnalysis
+import replay.OptimizerW9Interactions.offeredExports
+import replay.OptimizerW9Interactions.openSettings
+import replay.OptimizerW9Interactions.openTab
+import replay.OptimizerW9Interactions.suggestedDuty
+import replay.OptimizerW9Interactions.uncheckExport
+import replay.OptimizerW9Interactions.writeKfldimx
+import support.GlobalTestStateSnapshot
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
+
+/**
+ * #317: every 551M XDF reads the words at 0x12B26 twice: as KFLDIMX's own load axis (0.039063 * X) and as the
+ * table SPL08LDUW (0.078126 * X). The Optimizer must detect that like LDRPID does (#173), bin and write by the
+ * scale the tuner chose, KFLDIMX's own being the default, and name the choice in the write confirmation.
+ *
+ * `8D0907551M-0002 (stock MAP 5120).bin` holds words 3200 3840 4480 5120 7040 8960 10880 12800 there
+ * (xxd; exactly half the stock BIN's 6400 .. 25600). Hand: 3200 * 0.039063 = 125.0, 12800 * 0.039063 = 500.0;
+ * 3200 * 0.078126 = 250.0, 12800 * 0.078126 = 1000.0. `derive_ldrpid_w4.py` ("at_spl08lduw") puts the same
+ * words at 250..1000 hPa for the 5120 sensor. The logs and the 256 KFLDIMX z bytes are the stock BIN's
+ * (`cmp -l -i 0x1D65C:0x1D65C -n 256` shows no difference), so at 250..1000 hPa the cells are the stock pair's
+ * W9 oracle cells ([OptimizerW9] ME7_STOCK_CELLS: same duties and words in the same columns); at 125..500 hPa
+ * they are ME7_5120_CELLS.
+ */
+@Tag("replay")
+@OptIn(ExperimentalTestApi::class)
+class OptimizerKfldimxAxisReplayTest {
+
+    private val stockPair get() = OptimizerW9.me7Pairs.first { it.label == "551M stock" }
+
+    /** The 5120-sensor stock BIN read at KFLDIMX's own scale (125..500 hPa): the nyet pair's words and cells. */
+    private val ownScale
+        get() = OptimizerW9.me7Pairs.first { it.label == "551M nyet 5120" }
+            .copy(label = "551M stock MAP 5120", bin = "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin")
+
+    /** The same BIN read at SPL08LDUW's scale (250..1000 hPa): the stock pair's cells at 0.078126 hPa per word. */
+    private val spl08lduwScale get() = ownScale.copy(cells = stockPair.cells, xFactor = 0.078126)
+
+    private fun session(block: ComposeUiTest.(ReplaySession) -> Unit) {
+        val globalState = GlobalTestStateSnapshot.capture()
+        var logs: File? = null
+        var open: ReplaySession? = null
+        try {
+            OptimizerW9Interactions.withDefaultParameters {
+                val pair = ownScale
+                open = DraftSessions.open(
+                    ReplayFixtures.file(pair.xdf), ReplayFixtures.file(pair.bin), null, family = pair.platform
+                )
+                applyProfile(pair)
+                val directory = OptimizerW9Interactions.logDirectory(pair.logs.map { ReplayFixtures.file(it) })
+                    .also { logs = it }
+                OptimizerW9Interactions.openCarWithLogs(directory)
+                data.preferences.optimizer.OptimizerPreferences.kfldimxOverheadPercent = 0.0
+                runComposeUiTest(testTimeout = 10.minutes) {
+                    setContent { ui.screens.optimizer.OptimizerScreen() }
+                    waitForIdle()
+                    openSettings()
+                    typeInto("KFLDIMX Overhead (%)", "0")
+                    awaitAnalysis(pair.wotRows)
+                    block(open!!)
+                }
+            }
+        } finally {
+            try {
+                open?.close()
+            } finally {
+                logs?.deleteRecursively()
+                globalState.restore()
+            }
+        }
+    }
+
+    /** SPL08LDUW's reading of the load axis: the second choice. */
+    private fun ComposeUiTest.chooseSpl08lduw() {
+        onNodeWithTag("opt-kfldimx-axis-choice-1", useUnmergedTree = true).performScrollTo().performClick()
+        waitForIdle()
+        // The analysis runs again with the chosen scale (its summary line reads the same): wait for its table
+        waitUntil(timeoutMillis = 180_000) {
+            textUnder("opt-kfldimx-suggested-x-0")?.toDoubleOrNull()?.let { kotlin.math.abs(it - 250.0) < 0.1 } == true
+        }
+        awaitAnalysis(ownScale.wotRows)
+    }
+
+    private fun words(image: ByteArray, at: Int, count: Int) = List(count) { OptimizerW9.u16(image, at + 2 * it) }
+
+    @Test
+    fun `Boost Control on the 5120 BIN says SPL08LDUW reads the load axis twice as large and bins by KFLDIMX's own axis`() {
+        session {
+            openTab("Boost Control")
+            val notice = textUnder(NOTICE)
+            assertTrue(notice != null, "Boost Control must say that SPL08LDUW reads the same words at another scale")
+            for (part in listOf("0x12B26", "'SPL08LDUW'", "125–500 hPa", "250–1000 hPa")) {
+                assertTrue(part in notice, "the notice must contain $part, it reads: $notice")
+            }
+            assertKfldimxAxes("opt-kfldimx-suggested", ownScale)
+            assertKfldimxCells("suggested at 0 % overhead, KFLDIMX's own axis", "opt-kfldimx-suggested", ownScale) {
+                suggestedDuty(it, 0.0)
+            }
+        }
+    }
+
+    @Test
+    fun `choosing SPL08LDUW's scale bins the suggestion on 250 to 1000 hPa`() {
+        session {
+            openTab("Boost Control")
+            chooseSpl08lduw()
+            assertKfldimxAxes("opt-kfldimx-suggested", spl08lduwScale)
+            assertKfldimxCells("suggested at 0 % overhead, SPL08LDUW's scale", "opt-kfldimx-suggested", spl08lduwScale) {
+                suggestedDuty(it, 0.0)
+            }
+        }
+    }
+
+    @Test
+    fun `Signal chain write on SPL08LDUW's scale names it and leaves the x axis words as they are`() {
+        session { open ->
+            openTab("Boost Control")
+            chooseSpl08lduw()
+            val before = open.bytes()
+            val pair = spl08lduwScale
+            openTab("Signal chain")
+            val offered = offeredExports()
+            assertTrue("kfldimx" in offered, "maps Export offers: $offered")
+            for (map in offered - "kfldimx") uncheckExport(map)
+            onNodeWithTag("opt-export-write").performScrollTo().performClick()
+            waitForIdle()
+            val warning = textUnder("opt-export-kfldimx-axis-warning")
+            assertTrue(warning != null, "the confirmation must name the other definition of the load axis")
+            for (part in listOf("'SPL08LDUW'", "0x12B26", "breakpoints on 'SPL08LDUW' scale (250–1000 hPa)")) {
+                assertTrue(part in warning, "the confirmation must contain $part, it reads: $warning")
+            }
+            onNodeWithTag("opt-export-confirm").performClick()
+            waitForIdle()
+            waitUntil(timeoutMillis = 30_000) { textUnder("opt-export-status")?.contains("written") == true }
+            assertEquals(OptimizerW9.written(1), textUnder("opt-export-status"), "Export status")
+            assertWrittenAs(pair, before, open.bytes())
+        }
+    }
+
+    @Test
+    fun `Boost Control write on SPL08LDUW's scale writes the same bytes`() {
+        session { open ->
+            openTab("Boost Control")
+            chooseSpl08lduw()
+            val before = open.bytes()
+            assertTrue(exists("opt-kfldimx-axis-warning"), "Boost Control names the scale it writes")
+            val warning = textUnder("opt-kfldimx-axis-warning")!!
+            assertTrue("breakpoints on 'SPL08LDUW' scale (250–1000 hPa)" in warning, "Boost Control warns: $warning")
+            writeKfldimx()
+            assertWrittenAs(spl08lduwScale, before, open.bytes())
+        }
+    }
+
+    @Test
+    fun `the default write names KFLDIMX's own axis scale and writes the cells of the 125 to 500 hPa columns`() {
+        session { open ->
+            val before = open.bytes()
+            openTab("Signal chain")
+            val offered = offeredExports()
+            for (map in offered - "kfldimx") uncheckExport(map)
+            onNodeWithTag("opt-export-write").performScrollTo().performClick()
+            waitForIdle()
+            val warning = textUnder("opt-export-kfldimx-axis-warning")
+            assertTrue(warning != null, "the confirmation must name the other definition of the load axis")
+            assertTrue("KFLDIMX's own axis scale (125–500 hPa)" in warning, "the confirmation reads: $warning")
+            onNodeWithTag("opt-export-confirm").performClick()
+            waitForIdle()
+            waitUntil(timeoutMillis = 30_000) { textUnder("opt-export-status")?.contains("written") == true }
+            val after = open.bytes()
+            val pair = ownScale
+            assertEquals(pair.xWords, words(after, pair.xAxisAt, OptimizerW9.COLS), "x words stay as the BIN has them")
+            for (cell in pair.cells) {
+                assertEquals(
+                    cell.raw0, OptimizerW9.u16(after, OptimizerW9.cellAddress(pair, cell.row, cell.col)),
+                    "KFLDIMX (${cell.row},${cell.col})"
+                )
+            }
+            val outside = ReplayOracles.changedOffsets(before, after)
+                .filter { it !in pair.z until pair.z + OptimizerW9.Z_BYTES }
+            assertTrue(outside.isEmpty(), "bytes changed outside KFLDIMX z, first at ${outside.take(5)}")
+        }
+    }
+
+    /** The cells of [pair] hold their 0 %-overhead words, the load axis words are the BIN's, nothing else moved. */
+    private fun assertWrittenAs(pair: OptimizerW9.Pair, before: ByteArray, after: ByteArray) {
+        assertEquals(pair.xWords, words(after, pair.xAxisAt, OptimizerW9.COLS), "x words at 0x12B26 stay as the BIN has them")
+        for (cell in pair.cells) {
+            assertEquals(
+                cell.raw0, OptimizerW9.u16(after, OptimizerW9.cellAddress(pair, cell.row, cell.col)),
+                "KFLDIMX (${cell.row},${cell.col}) at ${pair.rpm[cell.row]} rpm"
+            )
+        }
+        val outside = ReplayOracles.changedOffsets(before, after)
+            .filter { it !in pair.z until pair.z + OptimizerW9.Z_BYTES }
+        assertTrue(outside.isEmpty(), "bytes changed outside KFLDIMX z, first at ${outside.take(5)}")
+    }
+
+    private companion object {
+        const val NOTICE = "opt-kfldimx-axis-notice"
+    }
+}

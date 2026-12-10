@@ -64,6 +64,43 @@ class MotronicFixtureTest {
         assertEquals(List(256) { it * 0.01953125 }, volts)
     }
 
+    /**
+     * #176: the KP (me7-internal m_3_5/06A906018CG.kp, member `intern`) holds no record named MLOFS
+     * (`grep -c MLOFS` = 0); the HFM5 reverse-flow offset is the -200 inside MLHFM's own conversion
+     * ("Luftmassen-Durchsatzes, 16 Bit, mit Offset"). The ME7 Funktionsrahmen (me7-internal me7/me7-raw.txt
+     * l.50174-50179, l.50214) describes MLOFS as a separate 200 kg/h constant that is subtracted in the
+     * MLHFM calculation, which this ECU does not have. The XDF's MLOFS read MLHFM's first word at 0x7554.
+     */
+    @Test
+    fun `XDF defines only MLHFM, the one record the KP names`() {
+        val titles = XdfParser.parseToList(XDF_FILE.inputStream()).second.map { it.tableName }
+        assertEquals(listOf("MLHFM"), titles)
+    }
+
+    @Test
+    fun `no two XDF definitions read the same bytes`() {
+        val defs = XdfParser.parseToList(XDF_FILE.inputStream()).second
+        fun ranges(d: data.parser.xdf.TableDefinition): List<IntRange> {
+            fun range(address: Int, count: Int, bits: Int) = address until address + maxOf(count, 1) * maxOf(bits / 8, 1)
+            val z = d.zAxis
+            return listOfNotNull(
+                range(z.address, maxOf(z.rowCount, 1) * maxOf(z.columnCount, 1), z.sizeBits),
+                d.xAxis?.takeIf { it.address > 0 }?.let { range(it.address, it.indexCount, it.sizeBits) },
+                d.yAxis?.takeIf { it.address > 0 }?.let { range(it.address, it.indexCount, it.sizeBits) }
+            )
+        }
+        val overlaps = mutableListOf<String>()
+        for (i in defs.indices) for (j in i + 1 until defs.size) {
+            for (a in ranges(defs[i])) for (b in ranges(defs[j])) {
+                if (a.first <= b.last && b.first <= a.last) {
+                    overlaps += "${defs[i].tableName} 0x${a.first.toString(16)}..0x${a.last.toString(16)} overlaps " +
+                        "${defs[j].tableName} 0x${b.first.toString(16)}..0x${b.last.toString(16)}"
+                }
+            }
+        }
+        assertTrue(overlaps.isEmpty(), overlaps.joinToString("; "))
+    }
+
     @Test
     fun `MLHFM data is monotonically non-decreasing`() {
         val values = mlhfmWords()

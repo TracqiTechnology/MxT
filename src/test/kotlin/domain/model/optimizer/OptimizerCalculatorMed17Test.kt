@@ -204,66 +204,21 @@ class OptimizerCalculatorMed17Test {
         return domain.math.map.Map3d(pressureAxis, rpmAxis, zAxis)
     }
 
+    // #174: KFLDRL's x axis is the controller duty ldtvr_w whatever the XDF labels it, so no KFLDRL is
+    // suggested and the boost-only prediction (which needs a KFLDRL suggestion) is not produced.
     @Test
-    fun `analyzeMed17 with KFLDRL map produces non-null prediction`() {
+    fun `analyzeMed17 with KFLDRL map refuses it and gives no prediction (174)`() {
         val me7Data = parseAndAdapt("2025-01-21_16.24.32_log(1).csv")
-        val kfldrl = buildTestKfldrl()
 
         val result = OptimizerCalculator.analyzeMed17(
             values = me7Data,
-            kfldrlMap = kfldrl,
+            kfldrlMap = buildTestKfldrl(),
             kfldimxMap = null
         )
 
-        assertNotNull(result.prediction, "MED17 prediction should be non-null when KFLDRL is configured")
-    }
-
-    @Test
-    fun `MED17 prediction has pressure series matching WOT entry count`() {
-        val me7Data = parseAndAdapt("2025-01-21_16.24.32_log(1).csv")
-        val kfldrl = buildTestKfldrl()
-
-        val result = OptimizerCalculator.analyzeMed17(
-            values = me7Data,
-            kfldrlMap = kfldrl,
-            kfldimxMap = null
-        )
-
-        val pred = result.prediction!!
-        assertEquals(result.wotEntries.size, pred.predictedPressureSeries.size,
-            "Predicted pressure series should have one entry per WOT sample")
-    }
-
-    @Test
-    fun `MED17 prediction shows reduced pressure error`() {
-        val me7Data = parseAndAdapt("2025-01-21_16.24.32_log(1).csv")
-        val kfldrl = buildTestKfldrl()
-
-        val result = OptimizerCalculator.analyzeMed17(
-            values = me7Data,
-            kfldrlMap = kfldrl,
-            kfldimxMap = null
-        )
-
-        val pred = result.prediction!!
-        assertTrue(pred.predictedAvgPressureError <= pred.currentAvgPressureError,
-            "Predicted pressure error (${pred.predictedAvgPressureError}) should be <= current (${pred.currentAvgPressureError})")
-    }
-
-    @Test
-    fun `MED17 prediction convergenceImprovement is between 0 and 100`() {
-        val me7Data = parseAndAdapt("2025-01-21_16.24.32_log(1).csv")
-        val kfldrl = buildTestKfldrl()
-
-        val result = OptimizerCalculator.analyzeMed17(
-            values = me7Data,
-            kfldrlMap = kfldrl,
-            kfldimxMap = null
-        )
-
-        val pred = result.prediction!!
-        assertTrue(pred.convergenceImprovement in 0.0..100.0,
-            "Convergence improvement should be 0-100%, got ${pred.convergenceImprovement}")
+        assertNull(result.suggestedKfldrl, "KFLDRL is a duty-axis map: no suggestion")
+        assertEquals(OptimizerCalculator.KFLDRL_DUTY_AXIS_REFUSAL, result.kfldrlRefusal)
+        assertNull(result.prediction, "no KFLDRL suggestion, so no prediction")
     }
 
     @Test
@@ -277,24 +232,6 @@ class OptimizerCalculatorMed17Test {
         )
 
         assertNull(result.prediction, "Prediction should be null when KFLDRL is not configured")
-    }
-
-    @Test
-    fun `MED17 prediction predicted chain health has zero VE mismatch`() {
-        val me7Data = parseAndAdapt("2025-01-21_16.24.32_log(1).csv")
-        val kfldrl = buildTestKfldrl()
-
-        val result = OptimizerCalculator.analyzeMed17(
-            values = me7Data,
-            kfldrlMap = kfldrl,
-            kfldimxMap = null
-        )
-
-        val pred = result.prediction!!
-        assertEquals(0.0, pred.predictedChainHealth.pssolErrorPercent,
-            "MED17 predicted chain should have 0% pssol error (no VE model)")
-        assertEquals(0.0, pred.predictedChainHealth.veMismatchPercent,
-            "MED17 predicted chain should have 0% VE mismatch (no VE model)")
     }
 
     // ── MED17 Chain Diagnosis DS1 Context ────────────────────────────

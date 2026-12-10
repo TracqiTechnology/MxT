@@ -38,9 +38,17 @@ import data.preferences.rkw.RkwPreferences
 import data.preferences.tvub.TvubPfiPreferences
 import data.preferences.dualinjection.DualInjectionPreferences
 import data.preferences.wdkugdn.WdkugdnPreferences
+import data.project.Car
+import data.project.CurrentProject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.serialization.json.Json
 import java.io.File
 
@@ -67,8 +75,44 @@ object ProfileManager {
     private val _userProfiles = MutableStateFlow<List<ConfigurationProfile>>(emptyList())
     val userProfiles: StateFlow<List<ConfigurationProfile>> = _userProfiles.asStateFlow()
 
-    private val _unresolvedRefs = MutableStateFlow(UnresolvedRefs())
-    val unresolvedRefs: StateFlow<UnresolvedRefs> = _unresolvedRefs.asStateFlow()
+    /** What the last [applyProfile] could not match; used while no car is open. */
+    private val applied = MutableStateFlow(UnresolvedRefs())
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+
+    /**
+     * The map references of the profile that did not match, for the Configuration screen (which keeps those whose
+     * slot is empty and whose table the loaded definitions lack). With a car open they are those of the car's own
+     * profile (#206): the result of an earlier [applyProfile] is lost with the process, but the car's record is not,
+     * and after a restart nothing applies the profile again once any slot is set. With no car open, the last
+     * [applyProfile]'s. Built on first use, so that the project store is not touched before a screen asks.
+     */
+    val unresolvedRefs: StateFlow<UnresolvedRefs> by lazy {
+        combine(applied, CurrentProject.car, _defaultProfiles, _userProfiles) { last, car, defaults, users ->
+            if (car == null) last else refsOf(profileOf(car, defaults, users))
+        }.stateIn(scope, SharingStarted.Eagerly, UnresolvedRefs())
+    }
+
+    /**
+     * The profile [car] applies: the one it recorded; a car with none recorded gets the first bundled profile of
+     * its family ([Car.profileName]); "No profile" has none. The Configuration screen applies it by the same rule.
+     */
+    private fun profileOf(car: Car, defaults: List<ConfigurationProfile>, users: List<ConfigurationProfile>): ConfigurationProfile? =
+        when (val name = car.profileName) {
+            null -> defaults.firstOrNull { it.ecuPlatform == car.family.name }
+            Car.NO_PROFILE -> null
+            else -> (defaults + users).firstOrNull { it.name == name && it.ecuPlatform == car.family.name }
+        }
+
+    private fun refsOf(profile: ConfigurationProfile?): UnresolvedRefs {
+        if (profile == null) return UnresolvedRefs()
+        val maps = mutableMapOf<MapPreference, MapDefinitionRef>()
+        for ((key, ref) in profile.mapDefinitions) {
+            val pref = mapPreferencesByKey[key] ?: continue
+            maps[pref] = ref
+        }
+        return UnresolvedRefs(maps, profile.multiMapDefinitions["KFZW_SWITCH"].orEmpty())
+    }
 
     private val mapPreferencesByKey: Map<String, MapPreference> = mapOf(
         "KRKTE" to KrktePreferences,
@@ -305,15 +349,27 @@ object ProfileManager {
                 }
             }
         }
-        _unresolvedRefs.value = UnresolvedRefs(unresolved, unresolvedSwitch)
+        applied.value = UnresolvedRefs(unresolved, unresolvedSwitch)
     }
+
+    /**
+     * The per-cylinder figures the bundled profiles stored before #152 made `primaryFueling.displacement` the total
+     * (litres, dm3): 0.4496 (ME7 2.7T), 0.45 (ME7 1.8T), 0.496 (RS3, DAZA, MED9 2.0 TFSI), 0.4453 (Motronic 1.8T).
+     * A car, a saved profile or stored preferences recorded then still hold one of them. None of the totals they
+     * become (2.6976, 1.8, 2.48, 1.984, 1.7812) is in this set, so the migration runs once.
+     */
+    private val legacyPerCylinderDisplacements = setOf(0.4496, 0.45, 0.496, 0.4453)
+
+    /** #183: [displacement] as the total; a legacy per-cylinder figure is multiplied by [cylinders], any other value is kept. */
+    private fun totalDisplacement(displacement: Double, cylinders: Int): Double =
+        if (cylinders >= 1 && displacement in legacyPerCylinderDisplacements) displacement * cylinders else displacement
 
     /** Sets the numeric settings and log headers of [profile]; the maps are left as they are. */
     internal fun applySettings(profile: ConfigurationProfile) {
         // Apply primary fueling
         profile.primaryFueling.let {
             PrimaryFuelingPreferences.airDensity = it.airDensity
-            PrimaryFuelingPreferences.displacement = it.displacement
+            PrimaryFuelingPreferences.displacement = totalDisplacement(it.displacement, it.numCylinders)
             PrimaryFuelingPreferences.numCylinders = it.numCylinders
             PrimaryFuelingPreferences.stoichiometricAfr = it.stoichiometricAfr
             PrimaryFuelingPreferences.gasolineGramsPerCubicCentimeter = it.gasolineGramsPerCcm

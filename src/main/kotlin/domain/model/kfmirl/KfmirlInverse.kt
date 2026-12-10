@@ -30,7 +30,8 @@ import domain.math.map.Map3d
  *    (MDRLMX, FR 1847936/1846455). On stock data every preserved cell already
  *    exceeds the in-range values, so this is a no-op there.
  *
- * [domain.math.Inverse] remains in use by the optimizer only.
+ * The KFMIRL screen and the Optimizer's KFMIRL suggestion (#171) both use this inverse;
+ * [domain.math.Inverse] has no production caller left.
  */
 object KfmirlInverse {
 

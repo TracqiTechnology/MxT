@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -97,6 +99,14 @@ internal fun OptPlate(
         verticalArrangement = verticalArrangement,
         content = content
     )
+}
+
+/** A notice that holds above every tab (a plate, its text in the warning tone); [modifier] goes on the text. */
+@Composable
+internal fun OptNotice(text: String, modifier: Modifier = Modifier) {
+    OptPlate(highlighted = true) {
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = optToneColor(OptTone.Warn), modifier = modifier)
+    }
 }
 
 /** A short label with a tone, drawn as a design-system chip. */

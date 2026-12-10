@@ -5,8 +5,8 @@ package domain.model.kfmirl
  *
  * KFMIRL is computed as the ECU-style inverse of KFMIOP via
  * [KfmirlInverse.calculate] in KfmirlScreen (linear, rpm-paired, preserving
- * base KFMIRL where KFMIOP has no data). OptimizerCalculator still uses
- * [domain.math.Inverse.calculateInverse] for delta suggestions. The legacy
+ * base KFMIRL where KFMIOP has no data), and by OptimizerCalculator for its
+ * KFMIRL suggestion (#171). The legacy
  * stock map data has been removed as it had zero production callers.
  */
 object Kfmirl
