@@ -181,4 +181,17 @@ class LegacyDisplacementTest {
         if (PrimaryFuelingPreferences.displacement != 2.48) failures += "2.48 became ${PrimaryFuelingPreferences.displacement}"
         assertTrue(failures.isEmpty(), failures.joinToString("\n"))
     }
+
+    @Test
+    fun `a small total that is not a pre-152 figure survives a restart unchanged`() {
+        // #183 names four figures (0.4496, 0.45, 0.496, 0.4453). Any other value is the user's own, also below 1 dm3:
+        // 0.999 dm3 over 3 cylinders (a 1.0 l three-cylinder) and 0.5 dm3 over 4 are not per-cylinder leftovers.
+        val failures = mutableListOf<String>()
+        for ((disp, cyl) in listOf(0.999 to 3, 0.5 to 4, 0.449 to 6)) {
+            freshRoot()
+            restartOverCarWith(EcuPlatform.ME7, settings(disp, cyl))
+            if (PrimaryFuelingPreferences.displacement != disp) failures += "$disp x $cyl became ${PrimaryFuelingPreferences.displacement}"
+        }
+        assertTrue(failures.isEmpty(), failures.joinToString("\n"))
+    }
 }
