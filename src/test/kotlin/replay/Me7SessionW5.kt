@@ -64,25 +64,39 @@ object Me7SessionW5 {
     const val ZW_Y_LAST = 0x100D1
 
     /**
-     * DAMOS maps on the axes this session moves that no 551M definition describes: KFMDS $81E302 (16 x 11,
-     * 2 bytes) on KFMIOP's, KFDZK $81A1B3 and KFSWKFZK $81A273 (16 x 12, 1 byte) on KFZW's.
+     * DAMOS maps on the axes this session moves: KFMDS $81E302 (16 x 11, u16, 100/65536) on KFMIOP's, KFDZK
+     * $81A1B3 (signed, 0.75) and KFSWKFZK $81A273 (-0.75), both 16 x 12 x 1 byte, on KFZW's 8-bit axes.
+     * #184: the bundled XDFs define them; the private S4 XDFs ([definesDamosOnlyMaps] false) still do not.
      */
+    val MDS = Grid(16, 11, Region(0x1E302, 176, 2, MDS_SCALE), IOP.x, IOP.y)
     val DAMOS_ONLY_MAPS: Map<String, IntRange> = mapOf(
         "KFMDS" to (0x1E302 until 0x1E302 + 352),
         "KFDZK" to (0x1A1B3 until 0x1A1B3 + 192),
         "KFSWKFZK" to (0x1A273 until 0x1A273 + 192)
     )
 
+    /** KFMDS: the DAMOS /SPW 100/65536, as the bundled XDFs carry it (0.00152587890625 * X). */
+    private const val MDS_SCALE = 0.00152587890625
+
     /** What a definition file calls the two KFZW maps. */
-    class Titles(val kfzw: String, val kfzw2: String) {
+    class Titles(val kfzw: String, val kfzw2: String, val damosOnlyMaps: Boolean) {
         /** KFZW's write dialog: every other map that reads its load or rpm storage and is in the XDF. */
-        val kfzwSharers: List<String> get() = listOf(kfzw2, "KFZWMS").sorted()
+        val kfzwSharers: List<String>
+            get() = (listOf(kfzw2, "KFZWMS") + if (damosOnlyMaps) listOf("KFDZK", "KFSWKFZK") else emptyList()).sorted()
+
+        /** KFMIOP's write dialog: KFZWOP and KFZWOP2, and KFMDS where the XDF defines it (#184). */
+        val kfmiopSharers: List<String>
+            get() = (listOf("KFZWOP", "KFZWOP2") + if (damosOnlyMaps) listOf("KFMDS") else emptyList()).sorted()
     }
 
+    /** True for the definition files in the repository, which define KFMDS, KFDZK and KFSWKFZK (#184); the private S4 ones do not. */
+    fun definesDamosOnlyMaps(xdfPath: String): Boolean = "/s4/" !in xdfPath
+
     fun titlesOf(pair: BinPair): Titles = when (pair.xdfPath.substringAfterLast('/')) {
-        "8D0907551M-20190711.xdf", "8D0907551M-20190711-kfldhbn16.xdf" -> Titles("KFZW", "KFZW2")
-        "8D0907551M-20170411-16bit-kfzw.xdf", "8D0907551M-20170411.xdf" ->
-            Titles("KFZW (16-bit load)", "KFZW2 (16-bit load)")
+        "8D0907551M-20190711.xdf" -> Titles("KFZW", "KFZW2", damosOnlyMaps = true)
+        "8D0907551M-20190711-kfldhbn16.xdf" -> Titles("KFZW", "KFZW2", damosOnlyMaps = false)
+        "8D0907551M-20170411-16bit-kfzw.xdf" -> Titles("KFZW (16-bit load)", "KFZW2 (16-bit load)", damosOnlyMaps = true)
+        "8D0907551M-20170411.xdf" -> Titles("KFZW (16-bit load)", "KFZW2 (16-bit load)", damosOnlyMaps = false)
         else -> fail("$pair: no hand-derived KFZW titles for this definition")
     }
 
@@ -158,6 +172,40 @@ object Me7SessionW5 {
         "a50b3c152e23093d004e0f5ee57d999b8aafb9c050d45d0c07156623843e764e395fad7da89b67ae02c007d0" +
         "880c07159f231c3e544d6c5f877cfa9ab0ac8dbeaacdb10c0715fb20b83c274c2b5f0f7c0f9a94a772b909cd"
 
+    // KFMDS z, stock (#184)
+    private const val MDS_Z_STOCK =
+        "55121712b8117411d0102010970f1f0fe20eb50ead0e4511e11078101c10910fbe0e560eca0d560d2f0d1f0d" +
+        "2611c3101d10d90f500f8d0ef60d510dd10cad0c9d0c2611c3101d10d90f500f8d0ef60d510dbd0c8d0c750c" +
+        "8711e3102610ea0f5c0f980ee50d7d0dd00c880c6c0cba11261178103d10ad0f110f780ef00d710d3a0d000d" +
+        "ec115811d210a1101110930f0e0f680eff0dce0db60dee129a125012f0115b11d6103810c90f790f6f0f6b0f" +
+        "ce137b1349131013b1124c12ce116d110f11f210fa10c314c314ab146e143814f113a9134f13f512c712c712" +
+        "c315c315b5158c15741541152915f714d114cb14cf14e516e516e116ea16e616f91613170d17191723172d17" +
+        "4318491865186918a218ba18091956190e1a741a741afb191f1a591a5d1a8c1a261bbb1b121c4c1d201e201e" +
+        "0e1c0e1c6e1c611cad1c791d5d1e101fb620d621d6210e1c0e1c6e1c611cad1c791d5d1e101fb620d621d621"
+    // KFMDS z, after the KFMIOP write (#184: it shares KFMIOP's axes, so the write resamples it)
+    private const val MDS_Z_WRITTEN =
+        "5512fe11a911d5100e10b30f1a0fd20eaf0ead0ead0e4511c5106410950fb00e6b0ec00d480d240d1f0d1f0d" +
+        "261197100e10540f790e150e460dc40ca20c9d0c9d0c261197100e10540f790e150e450dac0c7d0c750c750c" +
+        "8711b1101910600f800e090e6f0db70c750c6c0c6c0cba11f8106b10b10ffd0e970ee60d5e0d130d000d000d" +
+        "ec113411c7101510810f290f5f0eee0dbe0db60db60dee1286123b125f11c1105810c20f750f6c0f6b0f6b0f" +
+        "ce136d133c13b4123b12e71165110511f710fa10fa10c314bc149e143914e713b7134713e512c712c712c712" +
+        "c315bf15ac1574153d152d15f414ce14cd14cf14cf14e516e316e216e616fc160d170d171c1729172d172d17" +
+        "431850186518a018c418f8186419301a741a741a741afb192e1a591a8a1a391b9c1b2a1c921d201e201e201e" +
+        "0e1c271c6b1caa1c961d2e1e311f1621d621d621d6210e1c271c6b1caa1c961d2e1e311f1621d621d621d621"
+    // KFDZK z, stock (#184)
+    private const val DZK_Z_STOCK =
+        "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" +
+        "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" +
+        "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" +
+        "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" +
+        "00000000000000000000000000000000"
+    // KFSWKFZK z, stock (#184)
+    private const val SWKFZK_Z_STOCK =
+        "8080808080808080808080808080808080808080808080808080808080808080808080808080808080808080" +
+        "8080808080808080808080808080808080808080808080808080808080808080808080808080808080808080" +
+        "8080808080808080808080808080808080808080808080808080808080808080808080808080808080808080" +
+        "8080808080808080808080808080808080808080808080808080808080808080808080808080808080808080" +
+        "80808080808080808080808080808080"
     // KFZWOP z, stock
     private const val ZWOP_Z_STOCK =
         "22221a1513110d0907040326261f181615110d0c08072827241c191714110f0b09292726211e191714130f0c" +
@@ -278,6 +326,9 @@ object Me7SessionW5 {
         assertBytes("$what KFMIOP load axis", image, IOP.x.at, IOP_X_STOCK)
         assertBytes("$what KFMIOP rpm axis", image, IOP.y.at, IOP_Y_STOCK)
         assertBytes("$what KFMIOP", image, IOP.z.at, IOP_Z_STOCK)
+        assertBytes("$what KFMDS", image, MDS.z.at, MDS_Z_STOCK)
+        assertBytes("$what KFDZK", image, DAMOS_ONLY_MAPS.getValue("KFDZK").first, DZK_Z_STOCK)
+        assertBytes("$what KFSWKFZK", image, DAMOS_ONLY_MAPS.getValue("KFSWKFZK").first, SWKFZK_Z_STOCK)
         assertBytes("$what KFZWOP", image, ZWOP.z.at, ZWOP_Z_STOCK)
         assertBytes("$what KFZWOP2", image, ZWOP2.z.at, ZWOP2_Z_STOCK)
         assertBytes("$what KFMIRL counts and axes", image, IRL.y.at - 4, IRL_HEAD)
@@ -296,17 +347,18 @@ object Me7SessionW5 {
      * axis, rpm[15] = 7000 / 0.25 = 28000 = "60 6d", the rescaled torque, and KFZWOP and KFZWOP2 looked up
      * on the new breakpoints (rows past 6520 rpm and columns past 191.25 % hold the old edge).
      */
-    fun kfmiopWritten(pre: ByteArray): ByteArray = pre.copyOf()
+    fun kfmiopWritten(pre: ByteArray, damosOnlyMaps: Boolean): ByteArray = pre.copyOf()
         .with(IOP.x.at, IOP_X_WRITTEN)
         .with(IOP.y.at, IOP_Y_WRITTEN)
         .with(IOP.z.at, IOP_Z_WRITTEN)
         .with(ZWOP.z.at, ZWOP_Z_WRITTEN)
         .with(ZWOP2.z.at, ZWOP2_Z_WRITTEN)
+        .also { if (damosOnlyMaps) it.with(MDS.z.at, MDS_Z_WRITTEN) } // #184: only where the XDF defines KFMDS
 
     /**
      * The BIN the KFZW write on a 16-bit load axis must leave: [pre] with the axis stretched to rl(2500),
-     * rpm[15] = 7000 / 40 = 175 = "af", KFZW and KFZW2 on the new axis. KFZWMS reads the 8-bit load axis,
-     * which does not move, and its new rpm breakpoint lies past the old end: its bytes stay.
+     * rpm[15] = 7000 / 40 = 175 = "af", KFZW and KFZW2 on the new axis. KFZWMS, KFDZK and KFSWKFZK read the 8-bit
+     * load axis, which does not move, and their new rpm breakpoint lies past the old end: their bytes stay.
      */
     fun kfzw16Written(pre: ByteArray): ByteArray = pre.copyOf()
         .with(ZW_X16.at - 2, ZW_X16_WRITTEN)

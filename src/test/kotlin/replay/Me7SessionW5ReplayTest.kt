@@ -221,10 +221,15 @@ class Me7SessionW5ReplayTest {
                 if (sixteenBit) kfzw16Step(pair, s, afterIrl) else kfzw8Step(pair, s, afterIrl)
             }
             val written = s.bytes()
+            // #184: KFMDS is defined in the bundled XDFs and resampled by the KFMIOP write (assertImage holds its bytes);
+            // KFDZK and KFSWKFZK read KFZW's 8-bit axes and rpm[15] moves past the old end, so they keep every byte.
+            // In the private S4 definitions none of the three is defined, so none changes.
+            val damosOnly = Me7SessionW5.titlesOf(pair).damosOnlyMaps
             for ((name, bytes) in Me7SessionW5.DAMOS_ONLY_MAPS) {
+                if (damosOnly && name == "KFMDS") continue
                 assertContentEquals(
                     stock.copyOfRange(bytes.first, bytes.last + 1), written.copyOfRange(bytes.first, bytes.last + 1),
-                    "$pair: $name is in no definition, so its bytes must not change"
+                    "$pair: $name's bytes must not change" + if (damosOnly) " (held past the old rpm end)" else " (it is in no definition)"
                 )
             }
             // The same car after a restart: the draft is open again and shows what was written
@@ -295,20 +300,21 @@ class Me7SessionW5ReplayTest {
             allTexts().any { it == "Are you sure you want to write KFMIOP to the binary?" },
             "$pair: KFMIOP confirmation text"
         )
-        assertEquals(listOf("KFZWOP", "KFZWOP2"), listedSharers().sorted(), "$pair: maps that share KFMIOP's axes")
+        assertEquals(Me7SessionW5.titlesOf(pair).kfmiopSharers, listedSharers().sorted(), "$pair: maps that share KFMIOP's axes")
         val warning = textUnder("shared-axis-warning")
         assertTrue("resampled onto the new breakpoints" in warning, "$pair: the dialog says what it does: $warning")
         confirm("Write anyway")
         assertWritten(pair, "kfmiop-write-status")
 
         val after = s.bytes()
-        assertImage("$pair after the KFMIOP write", Me7SessionW5.kfmiopWritten(pre), after)
+        assertImage("$pair after the KFMIOP write", Me7SessionW5.kfmiopWritten(pre, Me7SessionW5.titlesOf(pair).damosOnlyMaps), after)
         // What was shown before Write is what the BIN now holds, to one torque / load count and 2 decimals.
         val disk = iop.rows(after)
         for (r in 0 until 16) assertClose("$pair: KFMIOP (Rescaled) row $r", disk[r], shownZ[r], 0.001526 + 0.005)
         assertClose("$pair: rescaled load axis", iop.x.decode(after), shownX, 0.023438 + 0.005)
 
-        s.awaitShownMatchesDisk(listOf("KFMIOP", "KFZWOP", "KFZWOP2").map { name -> s.shownAt(name, after).first })
+        val resampled = listOf("KFMIOP", "KFZWOP", "KFZWOP2") + if (Me7SessionW5.titlesOf(pair).damosOnlyMaps) listOf("KFMDS") else emptyList()
+        s.awaitShownMatchesDisk(resampled.map { name -> s.shownAt(name, after).first })
         waitForIdle()
         assertEquals("2500", fieldText("kfmiop-target-boost-pressure").removeSuffix(".0"), "$pair: target boost")
         assertCurrentKfmiop("$pair after re-parse", after)
@@ -616,7 +622,7 @@ class Me7SessionW5ReplayTest {
         for (xdf in me7.map { it.xdfPath }.distinct()) assertDefinition(xdf)
     }
 
-    /** The XDF's own text: every session map at its DAMOS address, and none of the DAMOS-only sharers. */
+    /** The XDF's own text: every session map at its DAMOS address, and the DAMOS-only sharers where it defines them (#184). */
     private fun assertDefinition(path: String) {
         val text = ReplayFixtures.file(path).readText(Charsets.ISO_8859_1)
         class Table(val title: String, val addresses: Map<String, Int>)
@@ -649,9 +655,20 @@ class Me7SessionW5ReplayTest {
         val kfzwLoads = setOf(Me7SessionW5.kfzwLoad(false).at, Me7SessionW5.kfzwLoad(true).at)
         check("KFZW", Me7SessionW5.ZW_Z.at, kfzwLoads, Me7SessionW5.ZW_Y.at)
         check("KFZW2", Me7SessionW5.ZW2_Z.at, kfzwLoads, Me7SessionW5.ZW_Y.at)
+        // #184: the bundled XDFs define KFMDS (on KFMIOP's axes) and KFDZK and KFSWKFZK (on KFZW's 8-bit axes) at their
+        // DAMOS addresses; the private S4 ones define none of the three.
+        val bundled = Me7SessionW5.definesDamosOnlyMaps(path)
         for ((name, bytes) in Me7SessionW5.DAMOS_ONLY_MAPS) {
             val there = tables.filter { it.title.substringBefore(' ') == name || it.addresses["z"] == bytes.first }
-            assertEquals(emptyList(), there.map { it.title }, "$path: $name")
+            if (!bundled) {
+                assertEquals(emptyList(), there.map { it.title }, "$path: $name")
+                continue
+            }
+            val (x, y) = if (name == "KFMDS") iop.x.at to iop.y.at else Me7SessionW5.kfzwLoad(false).at to Me7SessionW5.ZW_Y.at
+            assertEquals(listOf(name), there.map { it.title }, "$path: $name")
+            assertEquals(bytes.first, there.single().addresses["z"], "$path: $name values")
+            assertEquals(x, there.single().addresses["x"], "$path: $name x axis")
+            assertEquals(y, there.single().addresses["y"], "$path: $name y axis")
         }
     }
 }

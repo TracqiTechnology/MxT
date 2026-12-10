@@ -54,6 +54,9 @@ SCALES = {
     # 2019 XDF (example/me7/xdf/8D0907551M-20190711.xdf): KFURL 0.000005 (not "2x"), KFPRG 0.039063 (3 of 6 rows),
     # KUMSRL 0.000008, % 0.001526
     'XDF': dict(cam=0.001953, url=0.000005, prg=0.039063, kum=0.000008, pct=0.001526, prg_rows=3),
+    # 2019 XDF after #192 (the bundled definitions as shipped): KFURL 0.3/65536, KUMSRL 1/128000, cam 1/512, % 100/65536,
+    # KFPRG 0.039063 (the plain copy, now all 6 rows); KLAF is read from the BIN
+    'XDF192': dict(cam=0.001953125, url=0.00000457763671875, prg=0.039063, kum=0.0000078125, pct=0.00152587890625, prg_rows=6),
     # 2019 WinOLS KP (example/me7/kp/8D0907551M-20190711.csv): KFURL "5.0E-6" (not the "2x value" 2.5E-6), KFPRG 0.039063
     # (3 rows, not "1/2 value"), KUMSRL 7.8125E-6, KFWDKMSN 0.001526, WDKUGDN 0.00152587890625 (= DAMOS 100/65536)
     'KP': dict(cam=0.001953, url=5.0e-6, prg=0.039063, kum=7.8125e-6, pct=0.001526, pct_out=0.00152587890625, prg_rows=3),
@@ -90,15 +93,18 @@ if __name__ == '__main__':
     kb = KLAF_RAW[450] / 65536; ki = isentropic(0.95)
     print("KLAF(0.95): BIN 0x14766[450] = %d -> %.5f ; isentropic k=1.4 -> %.5f" % (KLAF_RAW[450], kb, ki))
     print("stock WDKUGDN words", WDK_RAW, "rpm", WDK_RPM)
-    print("KUMSRL raw %d -> XDF %.8f, DAMOS %.8f" % (KUMSRL_RAW, KUMSRL_RAW * 0.000008, KUMSRL_RAW * SCALES['DAMOS']['kum']))
+    print("KUMSRL raw %d -> XDF(before #192) %.8f, DAMOS = XDF since #192 %.8f" % (KUMSRL_RAW, KUMSRL_RAW * 0.000008, KUMSRL_RAW * SCALES['DAMOS']['kum']))
     cases = {
+        'N1 bundled XDF (#192), KLAF BIN, no logs (cam row 0)  [= Wdkugdn161ReplayTest R1]': ('XDF192', kb, [None] * 12),
+        'N3 bundled XDF (#192), KLAF BIN, 4000/5000/6000 at cam 20  [= R3]': ('XDF192', kb, [None] * 9 + [20.0] * 3),
+        'N5 bundled XDF (#192), KLAF BIN, 4000 at cam 10 alone  [= R5]': ('XDF192', kb, [None] * 9 + [10.0] + [None] * 2),
         'R1 2019 XDF, no logs (cam row 0), KLAF isentropic': ('XDF', ki, [None] * 12),
         'R2 XDF + KLAF definition, no logs (cam row 0), KLAF BIN': ('XDF', kb, [None] * 12),
         'R3 2019 XDF, 4000/5000/6000 at cam 20, rest row 0, KLAF isentropic': ('XDF', ki, [None] * 9 + [20.0] * 3),
         'R4 2019 XDF, cam 20 everywhere, KLAF isentropic': ('XDF', ki, [20.0] * 12),
         'R5 2019 XDF, 4000 at cam 10 alone (rest row 0), KLAF isentropic': ('XDF', ki, [None] * 9 + [10.0] + [None] * 2),
         'K1 2019 KP, no logs (cam row 0), KLAF isentropic': ('KP', ki, [None] * 12),
-        'D1 DAMOS scales, KLAF BIN, cam row 0 (evidence only)': ('DAMOS', kb, [None] * 12),
+        'D1 DAMOS scales, KLAF BIN, cam row 0 (the bundled XDF since #192: N1 must equal it)': ('DAMOS', kb, [None] * 12),
         'D2 DAMOS scales, KLAF BIN, cam 20 all (evidence only)': ('DAMOS', kb, [20.0] * 12),
     }
     for name, (sc, k, c) in cases.items():

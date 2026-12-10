@@ -49,8 +49,9 @@ import kotlin.time.Duration.Companion.minutes
  * Every expected value comes from `src/test/resources/wdkugdn/derive_wdkugdn_161.py` (the stock bytes and the DAMOS layout,
  * no MxT code), through the equations of the definition file each test loads:
  *
- *   R1  2019 XDF, no logs (first cam row), KLAF isentropic
- *   R2  the same with a KLAF definition at 0x14766 (test-only XDF)
+ *   R1  2019 XDF, no logs (first cam row), KLAF read from the BIN (#192: the bundled XDF has Bosch's KFURL, KUMSRL, KFPRG
+ *       and KLAF, so it gives the DAMOS reading, 58.63 % at 6000 rpm; before #192 it gave 64.03 % with the isentropic curve)
+ *   R2  the old rounded 2019 scales with a KLAF definition at 0x14766 (test-only XDF, unchanged by #192)
  *   R3  R1 with cam 20 at 4000 / 5000 / 6000 rpm
  *
  * The stock BIN holds 3308 ... 32899 (50.20 % at 6000 rpm) and the old model computed 53.73 % there.
@@ -73,13 +74,15 @@ class Wdkugdn161ReplayTest {
         val STOCK = intArrayOf(3308, 8412, 11924, 14680, 18565, 20900, 23322, 25166, 27105, 28705, 31523, 32899)
         val RPM = listOf(240, 520, 760, 1000, 1520, 2000, 2520, 3000, 3520, 4000, 5000, 6000)
 
-        val R1 = listOf(7.7013, 13.7059, 17.9747, 24.1313, 30.1041, 34.2090, 38.1710, 41.5556, 44.7986, 48.1077, 58.3288, 64.0334)
-        val R1_WORDS = intArrayOf(5046, 8981, 11778, 15813, 19727, 22417, 25013, 27231, 29356, 31525, 38223, 41961)
+        // #192: R1, R3 and R5 are derive_wdkugdn_161.py's N1, N3 and N5 (the bundled XDF as shipped, KLAF from the BIN);
+        // N1 equals the oracle's D1 (the DAMOS scales).
+        val R1 = listOf(7.0744, 12.8631, 16.6378, 22.5654, 28.6325, 32.0974, 36.3423, 39.8973, 42.7682, 45.6927, 53.4783, 58.6272)
+        val R1_WORDS = intArrayOf(4636, 8429, 10903, 14788, 18764, 21035, 23817, 26147, 28028, 29945, 35047, 38421)
         val R2 = listOf(7.7632, 13.7891, 18.1759, 24.2729, 30.2493, 34.4174, 38.3514, 41.7158, 45.0129, 48.3459, 58.8077, 64.5672)
         val R2_WORDS = intArrayOf(5087, 9036, 11910, 15906, 19822, 22554, 25131, 27336, 29497, 31681, 38537, 42311)
-        val R3 = R1.take(9) + listOf(46.904, 54.3458, 63.5076)
-        val R3_WORDS = R1_WORDS.take(9).toIntArray() + intArrayOf(30736, 35613, 41617)
-        val R5 = R1.take(9) + listOf(47.5021, R1[10], R1[11])
+        val R3 = R1.take(9) + listOf(44.6063, 49.9237, 58.1526)
+        val R3_WORDS = R1_WORDS.take(9).toIntArray() + intArrayOf(29233, 32718, 38110)
+        val R5 = R1.take(9) + listOf(45.1462, R1[10], R1[11])
     }
 
     // ── the bug: the stock BIN through the app ────────────────────────────
@@ -90,13 +93,15 @@ class Wdkugdn161ReplayTest {
         assertContentEquals(STOCK, words(stock, WDKUGDN_Z), "the BIN is the stock 0002")
         app {
             openWdkugdn()
-            assertOutput("the FR's wdkugd, 2019 XDF scales, isentropic KLAF, no logs", R1)
-            // Where each input came from, on screen.
-            assertTrue("isentropic" in tagText("wdkugdn-klaf-source"), tagText("wdkugdn-klaf-source"))
-            assertTrue("0.4493" in tagText("wdkugdn-klaf-source"), tagText("wdkugdn-klaf-source"))
+            assertOutput("the FR's wdkugd, the bundled XDF's scales, KLAF from the BIN, no logs", R1)
+            // Where each input came from, on screen. #192: the bundled XDF defines KLAF, so it is not the isentropic curve (0.4493).
+            val klafSource = tagText("wdkugdn-klaf-source")
+            assertTrue(klafSource.startsWith("KLAF from KLAF") && "0.4450" in klafSource, klafSource)
+            assertFalse("isentropic" in klafSource, klafSource)
             assertEquals("pspvdk 0.95, pvdk 1013 hPa, 0 °C (FR BGMSZS / FUEDK)", tagText("wdkugdn-reference"))
             val kumsrl = tagText("wdkugdn-kumsrl")
-            assertTrue("0.001072" in kumsrl && "2.76 L" in kumsrl, kumsrl)
+            // #192: KUMSRL is Bosch's 1/128000 now: 134 / 128000 = 0.001047, / (1.293e-3 * 0.3) = 2.70 L
+            assertTrue("0.001047" in kumsrl && "2.70 L" in kumsrl, kumsrl)
             val fallback = tagText("wdkugdn-cam-fallback")
             assertTrue(RPM.all { it.toString() in fallback } && "No log" in fallback, fallback)
             assertTrue("first cam row" in tagText("wdkugdn-cam") && "wnwsrm_w" in tagText("wdkugdn-cam"), tagText("wdkugdn-cam"))
@@ -117,7 +122,8 @@ class Wdkugdn161ReplayTest {
         session(File(XDF), s.binFile) { fresh ->
             assertContentEquals(R1_WORDS, words(fresh.bytes(), WDKUGDN_Z))
             val z = fresh.shown(definition(fresh, WDKUGDN_Z)).zAxis[0]
-            R1_WORDS.forEachIndexed { i, w -> assertEquals(w * 0.001526, z[i], 1e-9, "WDKUGDN[$i] as the app reads it") }
+            // #192: the XDF's WDKUGDN scale is 100/65536
+            R1_WORDS.forEachIndexed { i, w -> assertEquals(w * 0.00152587890625, z[i], 1e-9, "WDKUGDN[$i] as the app reads it") }
             app {
                 openWdkugdn()
                 assertOutput("the output over the written BIN", R1)
@@ -207,7 +213,7 @@ class Wdkugdn161ReplayTest {
                     openWdkugdn()
                     awaitScreen("cam 40.0 at 4000 rpm") { tagTextOrNull("wdkugdn-cam-9") == "4000: 40.0" }
                     assertTrue(tagText("wdkugdn-cam").startsWith("cam: wnwi_w"), tagText("wdkugdn-cam"))
-                    // wnwi_w (40 °KW) lies 10.63 / 12.62 / 14.49 % below R3 at 4000 / 5000 / 6000 rpm.
+                    // wnwi_w (40 °KW) gives 10.37 / 12.33 / 14.13 % at 4000 / 5000 / 6000 rpm (derive_wdkugdn_161.py, N-series at cam 40; #192).
                     val shown = grid("wdkugdn-output", 1, 12)[0].map { it.toDouble() }
                     assertTrue(shown[9] < R3[9] - 5 && shown[10] < R3[10] - 5 && shown[11] < R3[11] - 5, "wnwi_w gives a smaller angle: $shown")
                 }
@@ -254,8 +260,9 @@ class Wdkugdn161ReplayTest {
             waitForIdle()
             awaitScreen("the output once KFURL is chosen") { exists("wdkugdn-output-cell-0-11") }
             assertFalse(exists("wdkugdn-kfurl-picker"))
-            assertTrue(KfurlPreferences.getSelectedMap()!!.first.zAxis.equation.startsWith("0.000005"), "the car's KFURL assignment")
-            assertOutput("R1 after choosing the 0.000005 KFURL", R1)
+            // #192: the plain KFURL is Bosch's 0.3/65536 (0.00000457763671875), not the rounded 0.000005
+            assertTrue(KfurlPreferences.getSelectedMap()!!.first.zAxis.equation.startsWith("0.0000045776"), "the car's KFURL assignment")
+            assertOutput("R1 after choosing the plain KFURL", R1)
             onNodeWithText(WRITE).assertIsEnabled()
         }
         assertContentEquals(stock, s.bytes(), "nothing was written")

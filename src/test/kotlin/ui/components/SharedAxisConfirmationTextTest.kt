@@ -89,7 +89,8 @@ class SharedAxisConfirmationTextTest {
     fun `a Confirm that builds the resampled batch resamples every listed map`() {
         val (impacts, primary, siblings) = kfmiopWrite()
         showBinCopy()
-        assertEquals(setOf("KFZWOP", "KFZWOP2"), impacts.flatMap { it.affectedTables }.toSet())
+        // #184: KFMDS (DAMOS 0x1E302) is now defined on KFMIOP's axes, so it is listed and resampled too.
+        assertEquals(setOf("KFMDS", "KFZWOP", "KFZWOP2"), impacts.flatMap { it.affectedTables }.toSet())
         assertTrue(confirmResamplesListedMaps(impacts) { SharedAxisBatch.build(primary, siblings) })
     }
 
