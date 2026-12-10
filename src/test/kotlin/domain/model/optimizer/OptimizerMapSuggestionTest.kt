@@ -601,7 +601,7 @@ class OptimizerMapSuggestionTest {
     // ═══════════════════════════════════════════════════════════════════
 
     @Test
-    fun `analyzeMed17 with KFLDRL and KFLDIMX maps produces non-null suggestions`() {
+    fun `analyzeMed17 with KFLDRL and KFLDIMX maps refuses KFLDRL and suggests KFLDIMX`() {
         val me7Data = parseAndAdapt("2025-01-21_16.24.32_log(1).csv")
 
         // Axes matching typical RS3 MED17 boost ranges
@@ -619,14 +619,15 @@ class OptimizerMapSuggestionTest {
             kfldimxMap = kfldimxMap
         )
 
-        assertNotNull(result.suggestedMaps.kfldrl, "KFLDRL suggestion should be non-null")
+        // #174: KFLDRL's x axis is the controller duty, so it is refused whatever its XDF unit says
+        // (this call passes none). It used to be suggested here.
+        assertNull(result.suggestedMaps.kfldrl, "KFLDRL must not be suggested from boost pressure")
+        assertNotNull(result.kfldrlRefusal, "the refusal must be reported")
         assertNotNull(result.suggestedMaps.kfldimx, "KFLDIMX suggestion should be non-null")
-        assertTrue(result.suggestedMaps.kfldrl!!.cellsWithData > 0,
-            "KFLDRL should have cells with data")
     }
 
     @Test
-    fun `analyzeMed17 KFLDRL suggestions are in sane WGDC range`() {
+    fun `analyzeMed17 KFLDIMX suggestions are in sane duty range`() {
         val me7Data = parseAndAdapt("2025-01-21_16.24.32_log(1).csv")
 
         val pressureAxis = arrayOf(0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0)
@@ -641,12 +642,14 @@ class OptimizerMapSuggestionTest {
             kfldimxMap = kfldimxMap
         )
 
-        val kfldrl = result.suggestedMaps.kfldrl!!
-        for (r in kfldrl.suggested.zAxis.indices) {
-            for (c in kfldrl.suggested.zAxis[r].indices) {
-                val v = kfldrl.suggested.zAxis[r][c]
+        // #174: this used to read the KFLDRL suggestion, which is now refused.
+        assertNull(result.suggestedMaps.kfldrl)
+        val kfldimx = result.suggestedMaps.kfldimx!!
+        for (r in kfldimx.suggested.zAxis.indices) {
+            for (c in kfldimx.suggested.zAxis[r].indices) {
+                val v = kfldimx.suggested.zAxis[r][c]
                 assertTrue(v in 0.0..100.0,
-                    "KFLDRL suggested value $v at [$r][$c] should be in 0-100% WGDC range")
+                    "KFLDIMX suggested value $v at [$r][$c] should be in 0-100% duty range")
             }
         }
     }
@@ -706,7 +709,7 @@ class OptimizerMapSuggestionTest {
     }
 
     @Test
-    fun `analyzeMed17 with cruise log produces no KFLDRL changes`() {
+    fun `analyzeMed17 with cruise log produces no KFLDIMX changes and no KFLDRL`() {
         val me7Data = parseAndAdapt("2023-05-19_21.08.33_log.csv")
 
         val pressureAxis = arrayOf(0.0, 4.0, 8.0, 12.0)
@@ -722,11 +725,12 @@ class OptimizerMapSuggestionTest {
             kfldimxMap = kfldimxMap
         )
 
-        // No WOT entries → KFLDRL delta should have zero cells modified
-        val kfldrl = result.suggestedMaps.kfldrl
+        // No WOT entries → KFLDIMX delta should have zero cells modified (#174: KFLDRL is refused)
+        assertNull(result.suggestedMaps.kfldrl)
+        val kfldrl = result.suggestedMaps.kfldimx
         assertNotNull(kfldrl)
         assertEquals(0, kfldrl.cellsWithData,
-            "Cruise log should not produce any KFLDRL data")
+            "Cruise log should not produce any KFLDIMX data")
         assertEquals(0, kfldrl.cellsModified,
             "Cruise log should not modify any KFLDRL cells")
     }
@@ -802,10 +806,10 @@ class OptimizerMapSuggestionTest {
 
         assertTrue(result.wotEntries.isNotEmpty(),
             "2023-21h31 log should have WOT entries")
-        val kfldrl = result.suggestedMaps.kfldrl
-        assertNotNull(kfldrl)
-        assertTrue(kfldrl.cellsWithData > 0,
-            "Should have KFLDRL cells with data from 2023-21h31 log")
+        // #174: KFLDRL is refused (controller-duty axis); the log's rows still feed KFLDIMX
+        assertNull(result.suggestedMaps.kfldrl)
+        assertNotNull(result.kfldrlRefusal)
+        assertNotNull(result.suggestedMaps.kfldimx)
     }
 
     @Test

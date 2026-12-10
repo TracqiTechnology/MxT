@@ -1,6 +1,18 @@
 package replay
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.filter
+import androidx.compose.ui.test.onAncestors
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasClickAction
@@ -71,6 +83,7 @@ class TunerSession404eTest {
     private companion object {
         val QUICK = setOf("404E stock", "404E OTS stage-1")
         val SURFACE = Size(1800f, 2600f)
+        const val LAST_RPM_CELL = "kfmirl-output-y_cell_0_15"
 
         val med17: List<BinPair> get() = BinSweepPairs.all.filter { it.platform == "MED17" && it.label.startsWith("404") }
         val quickPairs: List<BinPair> get() = med17.filter { it.label in QUICK }.also { assertEquals(2, it.size) }
@@ -700,4 +713,115 @@ class TunerSession404eTest {
                 assertEquals(sha256(pre), sha256(s.bytes()), "$pair: a refused write leaves the BIN as it was")
             }
         }
+
+    // ── KFLMIRL RPM axis at 1024 x 768, font scale 1.15 (#159) ────────────
+
+    /**
+     * #159. 404E stock KFLMIRL rpm axis: 16 words at 0x4FEBE (XDF 0x9CFEBE), X * 0.25 rpm. The last word is 28000
+     * (the same value [assertPremise] pins for KFZW's rpm[19]), 28000 * 0.25 = 7000 rpm; 7200 rpm is word 28800.
+     * 16 cells of 58 dp are wider than the 1024 dp window's content, so the last cells start out past the edge.
+     */
+    private fun ComposeUiTest.lastRpmCellState(): Pair<Boolean, String> {
+        val host = onNodeWithTag(TunerSession404e.HOST_TAG).fetchSemanticsNode().boundsInRoot
+        val node = onNodeWithTag(LAST_RPM_CELL).fetchSemanticsNode()
+        val shown = node.boundsInRoot
+        val whole = shown.width >= node.size.width - 0.5f && shown.height > 0 &&
+            shown.left >= host.left && shown.right <= host.right
+        return whole to "visible bounds $shown, laid out ${node.size}, window $host"
+    }
+
+    private fun ComposeUiTest.openSmallKflmirl(window: Window, variant: Variant, bin: ByteArray) {
+        openRail("Calibration")
+        openKflmiopWithTargets(variant, bin)
+        useKflmiopOnSmallKflmirl(window)
+        // The calculator card scrolls vertically. The cell's nearest scrollable ancestor is the axis row itself, so
+        // performScrollTo on the cell would only scroll that row sideways: scroll the label (outside the row) into view,
+        // then the card's own scroll action down until the row is on screen (a mouse wheel is not delivered under xvfb).
+        val label = onNode(hasText("RPM Axis (Editable)", substring = true))
+        label.performScrollTo()
+        waitForIdle()
+        val card = label.onAncestors()
+            .filter(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+            .onFirst()
+        var tries = 0
+        while (onNodeWithTag("kfmirl-output-y_cell_0_0").fetchSemanticsNode().boundsInRoot.width <= 0f && tries++ < 20) {
+            card.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 60f) }
+            waitForIdle()
+        }
+        val first = onNodeWithTag("kfmirl-output-y_cell_0_0").fetchSemanticsNode()
+        assertTrue(first.boundsInRoot.width > 0, "the rpm axis' first cell must be on screen: ${first.boundsInRoot}")
+    }
+
+    @Test
+    fun `KFLMIRL rpm axis in a small window - Tab reaches the last breakpoint, it can be edited and written`() {
+        val pair = quickPairs.first { it.label == "404E stock" }
+        val variant = TunerSession404e.variantOf(pair)
+        TunerSession404e.session(pair) { s ->
+            val pre = s.bytes()
+            assertEquals(28000, variant.irl.y.raw(pre, 15), "$pair: stock KFLMIRL rpm[15] word (7000 rpm)")
+            app { window ->
+                openSmallKflmirl(window, variant, pre)
+                onNodeWithTag("kfmirl-output-y_cell_0_0").performClick()
+                waitForIdle()
+                repeat(15) {
+                    onNodeWithTag("kfmirl-output-y_root").performKeyInput { pressKey(Key.Tab) }
+                    waitForIdle()
+                }
+                val (whole, detail) = lastRpmCellState()
+                assertTrue(whole, "$pair: after Tab to rpm[15] the cell must be fully visible: $detail")
+                assertEquals(
+                    "7000.00", textUnder(LAST_RPM_CELL), "$pair: KFLMIRL rpm[15] (stock word 28000 * 0.25)"
+                )
+
+                editCell(LAST_RPM_CELL, "7200")
+                clickWrite("kfmirl-write-button")
+                confirm("Yes")
+                assertWritten(pair, "kfmirl-write-status")
+                val after = s.bytes()
+                assertEquals(28800, variant.irl.y.raw(after, 15), "$pair: rpm[15] written as 7200 / 0.25")
+                for (i in 0 until 15) assertEquals(variant.irl.y.raw(pre, i), variant.irl.y.raw(after, i), "$pair: rpm[$i]")
+                assertImage(
+                    "$pair after the KFLMIRL write",
+                    TunerSession404e.withRegions(pre, after, variant.irl.z, variant.irl.y), after
+                )
+
+                window.large()
+                waitForIdle()
+                s.awaitShownMatchesDisk(listOf(KfmirlPreferences.getSelectedMap()!!.first))
+                waitForIdle()
+                openTab("KFLMIRL (Comparison)")
+                assertEquals(
+                    variant.irl.y.decode(after).map(::table), headers("kfmirl-original-y-", 16),
+                    "$pair: re-parsed rpm axis"
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `KFLMIRL rpm axis in a small window - its scrollbar brings the last breakpoint into view`() {
+        val pair = quickPairs.first { it.label == "404E stock" }
+        val variant = TunerSession404e.variantOf(pair)
+        TunerSession404e.session(pair) { s ->
+            app { window ->
+                openSmallKflmirl(window, variant, s.bytes())
+                val (before, detail) = lastRpmCellState()
+                println("#159 before scrolling: rpm[15] whole=$before, $detail")
+                assertTrue(
+                    onAllNodes(hasTestTag("kfmirl-output-y_scrollbar")).fetchSemanticsNodes().isNotEmpty(),
+                    "$pair: the rpm axis needs a scrollbar, rpm[15] is ${if (before) "visible" else "cut off"}: $detail"
+                )
+                onNodeWithTag("kfmirl-output-y_scrollbar").performMouseInput {
+                    moveTo(Offset(4f, center.y))
+                    press()
+                    moveTo(Offset(width - 1f, center.y))
+                    release()
+                }
+                waitForIdle()
+                val (after, afterDetail) = lastRpmCellState()
+                assertTrue(after, "$pair: dragging the scrollbar to the end must show rpm[15] whole: $afterDetail")
+            }
+        }
+    }
+
 }

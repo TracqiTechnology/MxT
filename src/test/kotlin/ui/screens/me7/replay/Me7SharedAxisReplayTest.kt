@@ -72,7 +72,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
         // Encoded raw u16 (value / 0.023438, snap-or-truncate):
         private val NEW_AXIS_RAW = intArrayOf(416, 868, 1362, 2638, 3297, 3956, 5232, 6508, 7825, 9101, 10377)
 
-        // What MapAxis (DecimalFormat "#.00") must display for the computed axis.
+        // What MapAxis (DecimalFormat "0.00", #187) must display for the computed axis.
         private val NEW_AXIS_DISPLAY =
             arrayOf("9.75", "20.36", "31.94", "61.85", "77.29", "92.72", "122.63", "152.54", "183.41", "213.32", "243.23")
 

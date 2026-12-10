@@ -91,7 +91,7 @@ class EcuDetectorTest {
 
     @Test
     fun motronicWithNoMatchingPartNumberGivesTheHonestResult() {
-        // 06A906018CG is in no profile's part numbers; its XDF only defines MLHFM and MLOFS.
+        // 06A906018CG is in no profile's part numbers; its XDF defines MLHFM only (#176).
         val dir = folderWith(File(root, "example/motronic/06A906018CG.bin"), File(root, "example/motronic/06A906018CG.xdf"))
         val d = EcuDetector.detect(File(dir, "06A906018CG.bin"), profiles)
 

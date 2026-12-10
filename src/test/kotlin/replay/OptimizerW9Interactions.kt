@@ -149,6 +149,11 @@ object OptimizerW9Interactions {
             }
         }
 
+    /** Whether the Calibration tab draws a "delta" table for [table] (none when the logs offer no suggestion). */
+    @OptIn(ExperimentalTestApi::class)
+    fun ComposeUiTest.kfmiopSuggestionShown(table: OptimizerW9.Table): Boolean =
+        number("opt-cal-${table.map}-delta-cell-0-0") != null
+
     /** The maps the Signal chain tab's "Changes for draft" offers a checkbox for. */
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.offeredExports(): List<String> =

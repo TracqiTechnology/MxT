@@ -400,7 +400,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
     }
 
     /**
-     * Motronic M3.8.3 (06A906018CG): its definition has MLHFM and MLOFS only, so the fuel write is the Closed
+     * Motronic M3.8.3 (06A906018CG): its definition has MLHFM only (#176), so the fuel write is the Closed
      * Loop MLHFM correction. Expected words are [ClosedOpenLoopW8.CLOSED_WRITE]'s, derived there with no MxT
      * code: 256 x u16 LSB first at 0x7554, rows 31..87 rewritten, every other row keeps its stock word
      * (`xxd -s 0x7554 -l 512 example/motronic/06A906018CG.bin`); kg/h = 0.125 x word - 200.
