@@ -154,9 +154,11 @@ object ThrottleW10 {
     // at pvdk 1013 hPa and 0 degC (fpvdk = ftvdk = 1), with the first cam row (no logs in this session):
     //     rl = KFURL(cam, n) x (0.95 x 1013 - KFPRG(cam, n));  msndk = rl x KUMSRL x n / KLAF(0.95);  wdkugd = KFWDKMSN(n, msndk)
     // The values are derived from the stock bytes by src/test/resources/wdkugdn/derive_wdkugdn_161.py (no MxT code),
-    // through the equations of the definition file each pair loads (KLAF is not in either, so the isentropic curve, 0.4493):
-    //   2019 XDF  KFURL 0.000005 (not the "2x value"), KFPRG 0.039063 (3 rows, not the "1/2 value"), KUMSRL 0.000008, % 0.001526
-    //   2019 KP   KFURL 5.0E-6, KFPRG 0.039063 (3 rows), KUMSRL 7.8125E-6, KFWDKMSN 0.001526, WDKUGDN 0.00152587890625
+    // through the equations of the definition file each pair loads:
+    //   2019 XDF  (#192: Bosch's values) KFURL 0.3/65536 (not the "2x value"), KFPRG 0.039063 (all 6 rows, not the "1/2 value"),
+    //             KUMSRL 1/128000, % 100/65536, and KLAF read from the BIN at 0x14766 (0.4450 at 0.95), as the oracle's D1 case
+    //   2019 KP   (not corrected by #192) KFURL 5.0E-6, KFPRG 0.039063 (3 rows), KUMSRL 7.8125E-6, KFWDKMSN 0.001526,
+    //             WDKUGDN 0.00152587890625; no KLAF, so the isentropic curve (0.4493)
     // The pairs over a private definition file or a tuned BIN have no WDKUGDN step (#161): new constants come from public
     // data only. % = word x scale; the stored word is % / scale truncated (BinWriter truncates a value between two steps:
     // BinWriterRoundTripRulesTest "values between two steps still truncate").
@@ -167,14 +169,14 @@ object ThrottleW10 {
     /** [percent] to 4 decimals (the screen shows two), [words] as the BIN stores them. */
     class WdkCase(val percent: List<Double>, val words: IntArray)
 
-    /** 2019 XDF + stock 0002, no logs: 24.1313 ... 64.0334 %. */
-    val WDK_FR = WdkCase(listOf(24.1313, 34.2090, 41.5556, 48.1077, 58.3288, 64.0334), intArrayOf(15813, 22417, 27231, 31525, 38223, 41961))
+    /** 2019 XDF + stock 0002, no logs: derive_wdkugdn_161.py D1 / N1 at 1000 ... 6000 rpm, 22.5654 ... 58.6273 % (#192: was 64.0334). */
+    val WDK_FR = WdkCase(listOf(22.5654, 32.0974, 39.8973, 45.6928, 53.4783, 58.6273), intArrayOf(14788, 21035, 26147, 29945, 35047, 38421))
 
     /** 2019 KP + stock 0002, no logs. */
     val WDK_FR_KP = WdkCase(listOf(23.7863, 33.7012, 41.1650, 47.5270, 57.1618, 62.7327), intArrayOf(15588, 22086, 26977, 31147, 37461, 41112))
 
-    /** WDKUGDN's scale: `0.001526 * X` in the XDFs. */
-    const val WDKUGDN_XDF_SCALE = 0.001526
+    /** WDKUGDN's scale in the 2019 XDF since #192: `0.00152587890625 * X` (DAMOS /SPW 259's 100/65536; it was `0.001526`). */
+    const val WDKUGDN_XDF_SCALE = 0.00152587890625
 
     /** The KP's CSV export, row "WDKUGDN": scale 0.00152587890625, which is DAMOS /SPW 259's 100/65536. */
     const val WDKUGDN_KP_SCALE = 0.00152587890625

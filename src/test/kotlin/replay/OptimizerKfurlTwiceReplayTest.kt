@@ -136,7 +136,8 @@ class OptimizerKfurlTwiceReplayTest {
                     val items = allNodes("map-picker-item-KFURL").map { allText(it) }
                     assertEquals(2, items.size, "the picker lists the two KFURL tables, got $items")
                     assertTrue(items.all { "0x1BDCA" in it }, "both show the address: $items")
-                    assertEquals(1, items.count { "0.000005" in it }, "one is scaled 0.000005: $items")
+                    // #192: the plain table is Bosch's 0.3/65536 (0.00000457763671875), not the rounded 0.000005
+                    assertEquals(1, items.count { "0.0000045776" in it }, "one is scaled 0.0000045776: $items")
                     assertEquals(1, items.count { "0.000003" in it }, "one is scaled 0.000003: $items")
                     onNode(
                         hasTestTag("map-picker-item-KFURL") and hasText("2x value", substring = true)

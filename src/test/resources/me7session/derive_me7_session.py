@@ -11,6 +11,9 @@ Layout: the Bosch DAMOS me7/C22mb31g.dam of this software (flash base 0x800000):
   KFZWOP  z $81140E, KFZWOP2 $8114BE: KFMIOP's axes
   KFZW    z $811C72, KFZW2 $811D32, KFZWMS $811BB0: axes SRL12ZUUB (data 0x100FF, 12 x u8)
           / SNM16ZUUB (data 0x100C2, 16 x u8)
+  KFMDS   z $81E302 (16 x 11 u16, 100/65536): KFMIOP's axes. KFDZK $81A1B3 (s8, 0.75) and KFSWKFZK
+          $81A273 (u8, -0.75), both 16 x 12: KFZW's 8-bit axes. #184: the bundled XDFs define all three
+          (the private S4 XDFs do not).
   The 16-bit KFZW load axis (count word 0x10030, 12 x u16 at 0x10032) is a tuner's code
   patch; it is not in the DAMOS. Its layout is the XDF's.
 Equations are the ones each definition file carries (asserted below).
@@ -60,6 +63,8 @@ IRL_Y, IRL_X, IRL_Z = 0x14BB6, 0x14BD6, 0x14BEE
 ZWOP_Z, ZWOP2_Z = 0x1140E, 0x114BE
 ZW_Z, ZW2_Z, ZWMS_Z = 0x11C72, 0x11D32, 0x11BB0
 ZW_X8, ZW_Y = 0x100FF, 0x100C2
+MDS_Z, DZK_Z, SWKFZK_Z = 0x1E302, 0x1A1B3, 0x1A273
+MDS_SCALE = 100.0 / 65536
 ZW_X16 = 0x10032
 
 LOAD_XDF, TORQUE_XDF, RPM16, DEG, RPM8, LOAD8 = 0.023438, 0.001526, 0.25, 0.75, 40.0, 0.75
@@ -198,8 +203,40 @@ def xdf_tables(path):
     return out
 
 
+def check_damos_only_definitions():
+    """#184: the bundled XDFs (the first two) define KFMDS, KFDZK and KFSWKFZK at the DAMOS addresses with the
+    DAMOS equations on the sharing axes; the private S4 XDFs define none of them."""
+    want = {"KFMDS": (MDS_Z, 16, "0.00152587890625", (IOP_X, 16), (IOP_Y, 16)),
+            "KFDZK": (DZK_Z, 8, "0.75", (ZW_X8, 8), (ZW_Y, 8)),
+            "KFSWKFZK": (SWKFZK_Z, 8, "-0.75", (ZW_X8, 8), (ZW_Y, 8))}
+    for i, path in enumerate(XDFS):
+        text = open(path, encoding="latin-1").read()
+        found = {}
+        for t in re.findall(r"<XDFTABLE.*?</XDFTABLE>", text, re.S):
+            title = re.search(r"<title>(.*?)</title>", t, re.S).group(1)
+            if title not in want:
+                continue
+            ax = {}
+            for a in "xyz":
+                block = re.search(rf'<XDFAXIS id="{a}".*?</XDFAXIS>', t, re.S).group(0)
+                emb = dict(re.findall(r'(mmed\w+)="([^"]*)"', re.search(r"<EMBEDDEDDATA[^>]*>", block).group(0)))
+                eq = re.search(r'equation="([^"]*)"', block).group(1).replace(" ", "")
+                ax[a] = (int(emb["mmedaddress"], 16), int(emb["mmedelementsizebits"]), eq)
+            found[title] = ax
+        if i >= 2:
+            assert not found, (path, list(found))
+            continue
+        assert set(found) == set(want), (path, list(found))
+        for name, (z, bits, factor, x, y) in want.items():
+            ax = found[name]
+            assert ax["z"][:2] == (z, bits) and ax["z"][2].startswith(factor.split(".")[0]) and ax["z"][2].endswith("*X"), (path, name, ax["z"])
+            assert float(ax["z"][2][:-2]) == float(factor), (path, name, ax["z"])
+            assert ax["x"][:2] == x and ax["y"][:2] == y, (path, name, ax)
+
+
 def check_definitions():
     """Every XDF in scope puts the maps at the DAMOS addresses and encodes them with these factors."""
+    check_damos_only_definitions()
     for path in XDFS:
         tables = xdf_tables(path)
         seen = set()
@@ -255,6 +292,9 @@ def session(b):
         old = rows([r * DEG for r in s8(b, at, 176)], 11)
         new = resample(old, x, y, x_new, y_new)
         put8(out, at, [store(v, DEG, f"z 0x{at:x}") for row in new for v in row])
+    # #184: KFMDS only shares KFMIOP's axes, so it is resampled the same way (u16, 100/65536).
+    old = rows([r * MDS_SCALE for r in u16(b, MDS_Z, 176)], 11)
+    put16(out, MDS_Z, [store(v, MDS_SCALE, "KFMDS z") for row in resample(old, x, y, x_new, y_new) for v in row])
     return out
 
 
@@ -335,7 +375,8 @@ def main():
         images[label] = open(path, "rb").read()
     stock = images["stock"]
     shared = [(IOP_X, 22), (IOP_Y, 32), (IOP_Z, 352), (IRL_Y - 4, 4 + 32 + 24 + 384), (ZWOP_Z, 176),
-              (ZWOP2_Z, 176), (ZW_Z, 192), (ZW2_Z, 192), (ZWMS_Z, 192), (ZW_X8 - 1, 13), (ZW_Y - 1, 17)]
+              (ZWOP2_Z, 176), (ZW_Z, 192), (ZW2_Z, 192), (ZWMS_Z, 192), (ZW_X8 - 1, 13), (ZW_Y - 1, 17),
+              (MDS_Z, 352), (DZK_Z, 192), (SWKFZK_Z, 192)]
     for label, b in images.items():
         for at, n in shared:
             assert b[at:at + n] == stock[at:at + n], (label, hex(at))
@@ -365,6 +406,8 @@ def main():
         print("KFZWOP row 0", [v * DEG for v in s8(after_iop, ZWOP_Z, 11)])
         print("KFZWOP row 15", [v * DEG for v in s8(after_iop, ZWOP_Z + 165, 11)])
         print("KFZWOP2 row 0", [v * DEG for v in s8(after_iop, ZWOP2_Z, 11)])
+        print("KFMDS row 0 before", [round(v * MDS_SCALE, 5) for v in u16(stock, MDS_Z, 11)])
+        print("KFMDS row 0 after ", [round(v * MDS_SCALE, 5) for v in u16(after_iop, MDS_Z, 11)])
         print("KFMIRL cells reachable on the written KFMIOP:", kfmirl_checked_cells(after_iop))
         for label in ("stock", "16-bit KFZW"):
             old, new = kfzw_stretched(images[label])
@@ -380,6 +423,8 @@ def main():
         print("KFZW row 15 after", [v * DEG for v in s8(zw, ZW_Z + 180, 12)])
         print("KFZW2 row 0 after", [v * DEG for v in s8(zw, ZW2_Z, 12)])
         assert zw[ZWMS_Z:ZWMS_Z + 192] == tuned[ZWMS_Z:ZWMS_Z + 192]
+        for at in (DZK_Z, SWKFZK_Z):  # #184: on KFZW's 8-bit axes with a new rpm[15] past the old end: held
+            assert zw[at:at + 192] == tuned[at:at + 192], hex(at)
         before = session(tuned)
         changed = [i for i in range(len(stock)) if zw[i] != before[i]]
         print(f"KFZW write changes {len(changed)} bytes; y byte 0x{ZW_Y + 15:x}: "
@@ -392,7 +437,7 @@ def main():
     for label, name, at, n in (
         ("KFMIOP load axis", "IOP_X", IOP_X, 22), ("KFMIOP rpm axis", "IOP_Y", IOP_Y, 32),
         ("KFMIOP z", "IOP_Z", IOP_Z, 352), ("KFZWOP z", "ZWOP_Z", ZWOP_Z, 176),
-        ("KFZWOP2 z", "ZWOP2_Z", ZWOP2_Z, 176),
+        ("KFZWOP2 z", "ZWOP2_Z", ZWOP2_Z, 176), ("KFMDS z", "MDS_Z", MDS_Z, 352),
     ):
         print(f"    // {label}, stock")
         kotlin_hex(f"{name}_STOCK", hexs(stock, at, n))
@@ -401,7 +446,8 @@ def main():
     for label, name, at, n in (
         ("KFMIRL counts, rpm and torque axes", "IRL_HEAD", IRL_Y - 4, 60), ("KFMIRL z, stock", "IRL_Z_STOCK", IRL_Z, 384),
         ("KFZW z, stock", "ZW_Z_STOCK", ZW_Z, 192), ("KFZW2 z, stock", "ZW2_Z_STOCK", ZW2_Z, 192),
-        ("KFZWMS z, stock", "ZWMS_Z_STOCK", ZWMS_Z, 192), ("8-bit KFZW load axis behind its count", "ZW_X8_STOCK", ZW_X8 - 1, 13),
+        ("KFZWMS z, stock", "ZWMS_Z_STOCK", ZWMS_Z, 192), ("KFDZK z, stock", "DZK_Z_STOCK", DZK_Z, 192),
+        ("KFSWKFZK z, stock", "SWKFZK_Z_STOCK", SWKFZK_Z, 192), ("8-bit KFZW load axis behind its count", "ZW_X8_STOCK", ZW_X8 - 1, 13),
         ("KFZW rpm axis behind its count, stock", "ZW_Y_STOCK", ZW_Y - 1, 17),
     ):
         print(f"    // {label}")

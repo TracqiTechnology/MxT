@@ -47,6 +47,7 @@ class SharedAxisWriteRefusalTest {
         private const val KFMIOP_Z = 0x16186
         private const val KFZWOP_Z = 0x1140E
         private const val KFZWOP2_Z = 0x114BE
+        private const val KFMDS_Z = 0x1E302
         private const val LOAD_SCALE = 0.023438
         private const val Z_SCALE = 0.75
 
@@ -137,7 +138,8 @@ class SharedAxisWriteRefusalTest {
         val error = assertFailsWith<SharedAxisWriteRefusedException> {
             BinWriter.writeBatch(tmpBin, listOf(kfmiopPrimary()))
         }
-        assertEquals(setOf("KFZWOP", "KFZWOP2"), error.missing.map { it.tableName }.toSet())
+        // #184: the bundled XDF now defines KFMDS (DAMOS 0x1E302) on KFMIOP's axes, so it is a sharer too.
+        assertEquals(setOf("KFMDS", "KFZWOP", "KFZWOP2"), error.missing.map { it.tableName }.toSet())
         // The refusal lists exactly the contracted detection's load-axis sharers.
         val kfmiopDef = kfmiop.first
         val loadAxis = kfmiopDef.xAxis!!
@@ -179,12 +181,25 @@ class SharedAxisWriteRefusalTest {
             assertContentEquals(expectedKfzwop[r], writtenZ(after, KFZWOP_Z)[r], "KFZWOP z row $r")
             assertContentEquals(expectedKfzwop2[r], writtenZ(after, KFZWOP2_Z)[r], "KFZWOP2 z row $r")
         }
-        // Nothing outside {shared load axis, KFMIOP z, KFZWOP z, KFZWOP2 z} changed.
+        // #184: KFMDS (16 x 11 u16, DAMOS 0x1E302) is on the same axes: its last two columns lie past the old end
+        // (191.25 %), so they hold the old edge column; column 0 is the kept first breakpoint.
+        fun kfmdsWord(image: ByteArray, r: Int, c: Int): Int {
+            val at = KFMDS_Z + 2 * (r * 11 + c)
+            return (image[at].toInt() and 0xFF) or ((image[at + 1].toInt() and 0xFF) shl 8)
+        }
+        for (r in 0 until 16) {
+            assertEquals(kfmdsWord(stock, r, 0), kfmdsWord(after, r, 0), "KFMDS row $r column 0 keeps its first breakpoint's value")
+            assertEquals(kfmdsWord(stock, r, 10), kfmdsWord(after, r, 10), "KFMDS row $r column 10 holds the old edge value")
+            assertEquals(kfmdsWord(stock, r, 10), kfmdsWord(after, r, 9), "KFMDS row $r column 9 holds the old edge value")
+        }
+        assertTrue((0 until 16).any { kfmdsWord(stock, it, 5) != kfmdsWord(after, it, 5) }, "KFMDS was resampled in the middle")
+        // Nothing outside {shared load axis, KFMIOP z, KFZWOP z, KFZWOP2 z, KFMDS z} changed.
         val allowed = listOf(
             LOAD_AXIS_ADDR until LOAD_AXIS_ADDR + 22,
             KFMIOP_Z until KFMIOP_Z + 352,
             KFZWOP_Z until KFZWOP_Z + 176,
-            KFZWOP2_Z until KFZWOP2_Z + 176
+            KFZWOP2_Z until KFZWOP2_Z + 176,
+            KFMDS_Z until KFMDS_Z + 352
         )
         val illegal = stock.indices.filter { i -> stock[i] != after[i] && allowed.none { i in it } }
         assertTrue(illegal.isEmpty(), "unexpected bytes changed: " +
@@ -203,8 +218,9 @@ class SharedAxisWriteRefusalTest {
      * -1.2578581. A sibling's parsed values are encodable and the resample stays
      * between them, so a parsed BIN can no longer reach the saturation; it remains
      * for a sibling handed to build with a value its z storage cannot encode. Here
-     * KFZWOP's current z[0][10] is -1.5 (unsigned 8-bit 0.75 * X encodes 0 .. 191.25):
-     * held at 300 % it saturates at 0; row 15 holds its stock 23.25 (raw 31).
+     * KFZWOP's current z[0][10] is -200 (#192: the bundled XDF now has KFZWOP as DAMOS
+     * has it, signed 8-bit 0.75 * X, which encodes -96 .. 95.25): held at 300 % it
+     * saturates at -96; row 15 holds its stock 23.25 (raw 31).
      */
     @Test
     fun `SharedAxisBatch build saturates a sibling at its encodable z range`() {
@@ -218,21 +234,21 @@ class SharedAxisWriteRefusalTest {
         val siblings = BinParser.parseToList(FileInputStream(tmpBin), missing).map { (d, m) ->
             if (d.zAxis.address != KFZWOP_Z) d to m
             else d to Map3d(m.xAxis, m.yAxis, Array(m.zAxis.size) { r ->
-                Array(m.zAxis[r].size) { c -> if (r == 0 && c == 10) -1.5 else m.zAxis[r][c] }
+                Array(m.zAxis[r].size) { c -> if (r == 0 && c == 10) -200.0 else m.zAxis[r][c] }
             })
         }
         val range = BinWriter.encodableRange(siblings.single { it.first.zAxis.address == KFZWOP_Z }.first.zAxis)!!
-        assertEquals(0.0, range.start, 1e-12, "precondition: KFZWOP z encodes from 0")
+        assertEquals(-96.0, range.start, 1e-12, "precondition: KFZWOP z encodes from -96 (signed 8 bit, #192)")
 
         val batch = SharedAxisBatch.build(primary, siblings)
         val kfzwop = batch.single { it.first.zAxis.address == KFZWOP_Z }.second
-        assertEquals(0.0, kfzwop.zAxis[0][10], "row 0 holds -1.5 past the old end and saturates at the encodable minimum")
+        assertEquals(-96.0, kfzwop.zAxis[0][10], "row 0 holds -200 past the old end and saturates at the encodable minimum")
         assertEquals(23.25, kfzwop.zAxis[15][10], 1e-9, "row 15 holds its old edge value")
 
         // And the saturated batch is writable as one atomic commit.
         BinWriter.writeBatch(tmpBin, batch)
         val after = tmpBin.readBytes()
-        assertEquals(0, after[KFZWOP_Z + 10].toInt() and 0xFF, "KFZWOP z[0][10] byte")
+        assertEquals(0x80, after[KFZWOP_Z + 10].toInt() and 0xFF, "KFZWOP z[0][10] byte (-96 / 0.75 = -128)")
         assertEquals(31, after[KFZWOP_Z + 15 * 11 + 10].toInt() and 0xFF, "KFZWOP z[15][10] byte (23.25 / 0.75)")
     }
 
