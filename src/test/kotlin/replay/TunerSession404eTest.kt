@@ -727,15 +727,10 @@ class TunerSession404eTest {
         openRail("Calibration")
         openKflmiopWithTargets(variant, bin)
         useKflmiopOnSmallKflmirl(window)
-        // The calculator card scrolls vertically; bring the rpm axis row into the screen's viewport.
-        onNode(hasText("RPM Axis (Editable)", substring = true)).performScrollTo()
+        // The calculator card scrolls vertically; scroll the first rpm cell itself into the viewport (a mouse wheel
+        // is not delivered reliably under xvfb).
+        onNodeWithTag("kfmirl-output-y_cell_0_0").performScrollTo()
         waitForIdle()
-        // performScrollTo stops when the label touches the viewport's edge, the row is just below it: wheel on down.
-        var tries = 0
-        while (onNodeWithTag("kfmirl-output-y_cell_0_0").fetchSemanticsNode().boundsInRoot.width <= 0f && tries++ < 10) {
-            onNode(hasText("RPM Axis (Editable)", substring = true)).performMouseInput { scroll(40f) }
-            waitForIdle()
-        }
         val first = onNodeWithTag("kfmirl-output-y_cell_0_0").fetchSemanticsNode()
         assertTrue(first.boundsInRoot.width > 0, "the rpm axis' first cell must be on screen: ${first.boundsInRoot}")
     }
