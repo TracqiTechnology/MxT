@@ -72,7 +72,7 @@ class RefuseUnreliableKpResampleTest {
         }
         assertEquals(
             "Refusing to write 'KFZW': it would resample 'KFZWMS' onto the new breakpoints. " +
-                "MxT can't yet read this KP map's layout reliably; waits on #138",
+                "MxT reads that KP map only by guessing its layout (the KP stores no counted record for it), so its axes can't be trusted",
             refusal.message
         )
     }

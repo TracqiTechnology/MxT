@@ -129,7 +129,7 @@ internal fun refuseUnreliableKpResample(
         .filter { it.kpAddressNote && (it.tableName to it.zAxis.address) !in own }
     require(unreliable.isEmpty()) {
         "Refusing to write ${quotedNames(written)}: it would resample ${quotedNames(unreliable)} onto the new " +
-            "breakpoints. MxT can't yet read this KP map's layout reliably; waits on #138"
+            "breakpoints. MxT reads that KP map only by guessing its layout (the KP stores no counted record for it), so its axes can't be trusted"
     }
     return batch
 }

@@ -119,7 +119,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
         const val KFZW_X_16BIT = 0x10032
         const val BIN_16BIT = "example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin"
 
-        const val REFUSAL = "MxT can't yet read this KP map's layout reliably; waits on #138"
+        const val REFUSAL = "MxT reads that KP map only by guessing its layout (the KP stores no counted record for it), so its axes can't be trusted"
 
         /** KFZW rpm[12]: 0x100C2 + 12 = 0x100CE = 7d = 125 x 40 = 5000; 4760 / 40 = 119 = 77. */
         const val RPM_12 = 0x100CE

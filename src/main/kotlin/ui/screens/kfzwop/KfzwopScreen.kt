@@ -319,7 +319,7 @@ fun KfzwopScreen() {
             stretchLoadAxis = !isMed17,
             // #281: a legacy-read KP KFMIOP has axes MxT cannot read reliably (#138); refuse applying them, as KFZW does.
             syncRefusal = if (kfmiopPair?.first?.kpAddressNote == true) {
-                "Not applied: MxT can't yet read this KP's KFMIOP axes reliably; waits on #138"
+                "Not applied: MxT reads this KP's KFMIOP only by guessing its layout (the KP stores no counted record for it), so its axes can't be trusted"
             } else null,
             onApplySyncXAxis = { syncAxis ->
                 val native = inputKfzwop?.xAxis

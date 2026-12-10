@@ -100,8 +100,9 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         const val KFZW_X_16BIT = 0x10032
         const val BIN_16BIT = "example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin"
 
-        const val REFUSAL = "MxT can't yet read this KP map's layout reliably; waits on #138"
-        const val SYNC_REFUSAL = "Not applied: MxT can't yet read this KP's KFMIOP axes reliably; waits on #138"
+        const val REFUSAL = "MxT reads that KP map only by guessing its layout (the KP stores no counted record for it), so its axes can't be trusted"
+        const val SYNC_REFUSAL =
+            "Not applied: MxT reads this KP's KFMIOP only by guessing its layout (the KP stores no counted record for it), so its axes can't be trusted"
 
         const val LOAD_2 = KFZW_X + 2
         val COLUMN_2_AFTER = mapOf(
@@ -223,8 +224,9 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 assertFalse(selected(KfmirlPreferences).kpAddressNote, "counted KFMIRL clears kpAddressNote")
                 onNodeWithTag("kfmirl-write-button").assertIsNotEnabled()
                 assertEquals(
-                    "Write failed: MxT can't yet read the axes of this KP's KFMIOP reliably, and the KFMIRL it would " +
-                        "write is calculated from them; waits on #138",
+                    "Write failed: MxT reads this KP's KFMIOP only by guessing its layout (the KP stores no counted " +
+                        "record for it), so its axes can't be trusted, and the KFMIRL it would write is " +
+                        "calculated from them",
                     tagText("kfmirl-write-status"),
                     "refusal names KFMIOP alone"
                 )
@@ -246,8 +248,9 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 assertTrue(selected(KfmirlPreferences).kpAddressNote, "legacy-scanned KFMIRL carries kpAddressNote")
                 onNodeWithTag("kfmirl-write-button").assertIsNotEnabled()
                 assertEquals(
-                    "Write failed: MxT can't yet read the axes of this KP's KFMIRL reliably, and the KFMIRL it would " +
-                        "write is calculated from them; waits on #138",
+                    "Write failed: MxT reads this KP's KFMIRL only by guessing its layout (the KP stores no counted " +
+                        "record for it), so its axes can't be trusted, and the KFMIRL it would write is " +
+                        "calculated from them",
                     tagText("kfmirl-write-status"),
                     "refusal names KFMIRL alone"
                 )
