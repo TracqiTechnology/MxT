@@ -40,15 +40,30 @@ object WinOlsCsvParser {
     private val _definitions = MutableStateFlow<List<WinOlsCsvMapDefinition>>(emptyList())
     val definitions: StateFlow<List<WinOlsCsvMapDefinition>> = _definitions.asStateFlow()
 
+    /** [definitions] with the CSV they were parsed from; see [WinOlsCsvDefinitions]. */
+    private val _definitionsWithSource = MutableStateFlow(WinOlsCsvDefinitions(null, emptyList()))
+    internal val definitionsWithSource: StateFlow<WinOlsCsvDefinitions> = _definitionsWithSource.asStateFlow()
+
+    /**
+     * The maps of the CSV [file] was parsed from, [file] being the one [WinOlsCsvFilePreferences] held when the
+     * parse was started. It is null while nothing has been parsed, and a reader then takes the maps as they are.
+     * Otherwise a reader compares it with the selection now: the maps stay until the next parse ends, so they can
+     * be the previous CSV's (#258).
+     */
+    internal data class WinOlsCsvDefinitions(val file: File?, val definitions: List<WinOlsCsvMapDefinition>)
+
     /** Re-parse whenever the stored CSV file preference changes. */
     fun init() {
         scope.launch {
             WinOlsCsvFilePreferences.file.collect { file ->
-                _definitions.value = if (file.exists() && file.extension.equals("csv", ignoreCase = true)) {
+                val parsed = if (file.exists() && file.extension.equals("csv", ignoreCase = true)) {
                     runCatching { parseFile(file) }.getOrElse { emptyList() }
                 } else {
                     emptyList()
                 }
+                // One value holds both, so no reader sees one CSV's maps under another's name.
+                _definitionsWithSource.value = WinOlsCsvDefinitions(file, parsed)
+                _definitions.value = parsed
             }
         }
     }

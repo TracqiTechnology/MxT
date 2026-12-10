@@ -10,7 +10,10 @@ import data.parser.kp.KpMapDefinition
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
+import data.preferences.a2l.A2lFilePreferences
 import data.preferences.bin.BinFilePreferences
+import data.preferences.csv.WinOlsCsvFilePreferences
+import data.preferences.kp.KpFilePreferences
 import data.preferences.xdf.XdfFilePreferences
 import data.writer.BinWriter
 import domain.math.map.Map3d
@@ -40,91 +43,173 @@ object BinParser {
     /** The BIN [mapList] was read from; null when it holds no file's maps. */
     val mapSource: StateFlow<File?> = _mapSource.asStateFlow()
 
-    /** Guards [mapList] and [mapSource], so that only the selected BIN's maps are ever published. */
+    private val _xdfSource = MutableStateFlow<File?>(null)
+
+    /**
+     * The XDF whose tables [mapList] was decoded with; null when it holds no list, or one decoded without an XDF's
+     * tables (no XDF parsed, or tables that did not come from a file).
+     */
+    internal val xdfSource: StateFlow<File?> = _xdfSource.asStateFlow()
+
+    private val _parseError = MutableStateFlow<String?>(null)
+
+    /**
+     * Why the selected BIN could not be read with the selected definitions (any exception of the parse, not only an
+     * IOException), or null. Cleared by the next selection and by the next read that publishes (#202).
+     */
+    val parseError: StateFlow<String?> = _parseError.asStateFlow()
+
+    /** Guards [mapList], [mapSource], [xdfSource] and [parseError], so that only the selected files' maps are ever published. */
     private val publishLock = Any()
 
+    /** The definition files a list was decoded with; a null file means that source had not been parsed from a file. */
+    private data class DefinitionSources(val xdf: File?, val csv: File?, val kp: File?, val a2l: File?) {
+        /** True unless a source that did come from a file is no longer the one selected. */
+        fun selected(): Boolean =
+            (xdf == null || xdf == XdfFilePreferences.file.value) &&
+                (csv == null || csv == WinOlsCsvFilePreferences.file.value) &&
+                (kp == null || kp == KpFilePreferences.file.value) &&
+                (a2l == null || a2l == A2lFilePreferences.file.value)
+    }
+
+    /** What the BIN selection and the definition files were when [mapList] (or [parseError]) was produced. */
+    private data class Basis(val selection: BinFilePreferences.Selection, val sources: DefinitionSources) {
+        fun current(): Boolean = selection == BinFilePreferences.selection.value && sources.selected()
+    }
+
+    private var publishedBasis: Basis? = null
+    private var failedBasis: Basis? = null
+
+    /** The BIN the combine collector last took up; tests (RealWiringTestBase) read it to see the parser has adopted a file. */
     private var binaryFile = File("")
     private val collectorJobs = mutableListOf<Job>()
 
     fun init() {
-        // Unconfined and apart from the parse below: another BIN (or none) chosen takes the previous
-        // file's maps off the screens before setFile returns, however long a read in progress takes
-        // and even if the new file cannot be read.
+        // Unconfined and apart from the parse below: another BIN (or none), or another definition file, chosen takes
+        // the previous files' maps off the screens before setFile returns, however long a read in progress takes and
+        // even if the new file cannot be read (#196, #200). The BIN is a selection: the same path chosen again is one too.
         collectorJobs += scope.launch(Dispatchers.Unconfined) {
-            BinFilePreferences.file.collect { dropMapsOfOtherFiles() }
+            BinFilePreferences.selection.collect { dropMapsOfOtherFiles() }
+        }
+        collectorJobs += scope.launch(Dispatchers.Unconfined) {
+            XdfFilePreferences.file.collect { dropMapsOfOtherFiles() }
+        }
+        collectorJobs += scope.launch(Dispatchers.Unconfined) {
+            WinOlsCsvFilePreferences.file.collect { dropMapsOfOtherFiles() }
+        }
+        collectorJobs += scope.launch(Dispatchers.Unconfined) {
+            KpFilePreferences.file.collect { dropMapsOfOtherFiles() }
+        }
+        collectorJobs += scope.launch(Dispatchers.Unconfined) {
+            A2lFilePreferences.file.collect { dropMapsOfOtherFiles() }
         }
         collectorJobs += scope.launch {
             combine(
-                BinFilePreferences.file,
+                BinFilePreferences.selection,
                 XdfParser.definitionsWithSource,
-                WinOlsCsvParser.definitions,
-                KpHintParser.definitions,
-                A2lCalibrationParser.tableDefinitions
-            ) { file, xdf, csvDefs, kpDefs, a2lDefs ->
-                arrayOf(file, xdf, csvDefs, kpDefs, a2lDefs)
+                WinOlsCsvParser.definitionsWithSource,
+                KpHintParser.definitionsWithSource,
+                A2lCalibrationParser.definitionsWithSource
+            ) { selection, xdf, csv, kp, a2l ->
+                arrayOf(selection, xdf, csv, kp, a2l)
             }.collect { args ->
-                @Suppress("UNCHECKED_CAST")
-                val file    = args[0] as File
+                val selection = args[0] as BinFilePreferences.Selection
                 val xdf     = args[1] as XdfParser.XdfDefinitions
-                val csvDefs = args[2] as List<WinOlsCsvMapDefinition>
-                val kpDefs  = args[3] as List<KpMapDefinition>
-                val a2lDefs = args[4] as List<TableDefinition>
+                val csv     = args[2] as WinOlsCsvParser.WinOlsCsvDefinitions
+                val kp      = args[3] as KpHintParser.KpDefinitions
+                val a2l     = args[4] as A2lCalibrationParser.A2lDefinitions
+                val sources = DefinitionSources(xdf.file, csv.file, kp.file, a2l.file)
+                val file = selection.file
                 binaryFile = file
-                val merged = mergeDefinitions(xdf.definitions, csvDefs, kpDefs, a2lDefs)
-                if (file.exists() && file.isFile) {
-                    try { reread(file, merged, xdf.file) }
-                    catch (e: IOException) { e.printStackTrace() }
+                // A parse that throws must not end this collector: nothing would read a BIN or definition again (#202).
+                try {
+                    val merged = mergeDefinitions(xdf.definitions, csv.definitions, kp.definitions, a2l.definitions)
+                    if (file.exists() && file.isFile) reread(selection, merged, sources)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                    publishFailure(Basis(selection, sources), e)
                 }
             }
         }
         collectorJobs += scope.launch {
             BinWriter.writeEvents.collect {
-                if (binaryFile.exists() && binaryFile.isFile) {
+                val selection = BinFilePreferences.selection.value
+                val file = selection.file
+                if (file.exists() && file.isFile) {
                     val xdf = XdfParser.definitionsWithSource.value
-                    val merged = mergeDefinitions(
-                        xdf.definitions,
-                        WinOlsCsvParser.definitions.value,
-                        KpHintParser.definitions.value,
-                        A2lCalibrationParser.tableDefinitions.value
-                    )
-                    try { reread(binaryFile, merged, xdf.file) }
-                    catch (e: IOException) { e.printStackTrace() }
+                    val csv = WinOlsCsvParser.definitionsWithSource.value
+                    val kp = KpHintParser.definitionsWithSource.value
+                    val a2l = A2lCalibrationParser.definitionsWithSource.value
+                    val sources = DefinitionSources(xdf.file, csv.file, kp.file, a2l.file)
+                    try {
+                        val merged = mergeDefinitions(xdf.definitions, csv.definitions, kp.definitions, a2l.definitions)
+                        reread(selection, merged, sources)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                        publishFailure(Basis(selection, sources), e)
+                    }
                 }
             }
         }
     }
 
     /**
-     * Reads and publishes the BIN. A read that fails leaves [readCommit] behind. [xdfFile] is the XDF that
-     * [definitions] were parsed from, or null when not known.
+     * Reads and publishes the BIN. A read that fails leaves [readCommit] behind. [sources] are the definition files
+     * that [definitions] were parsed from (a null file: not known).
      */
-    private suspend fun reread(file: File, definitions: List<TableDefinition>, xdfFile: File?) = parseMutex.withLock {
-        // Taken before the read: a write committed during the parse is not in it.
-        val commit = BinWriter.commitCount.value
-        val maps = parseToList(readImage(file), definitions)
-        if (publish(file, xdfFile, maps)) _readCommit.value = commit
-    }
+    private suspend fun reread(selection: BinFilePreferences.Selection, definitions: List<TableDefinition>, sources: DefinitionSources) =
+        parseMutex.withLock {
+            // Taken before the read: a write committed during the parse is not in it.
+            val commit = BinWriter.commitCount.value
+            val maps = parseToList(readImage(selection.file), definitions)
+            if (publish(selection, sources, maps)) _readCommit.value = commit
+        }
 
     /**
-     * Publishes [maps], unless another BIN was chosen while [file] was being read, or they were decoded with the
-     * tables of an XDF other than the selected one ([xdfFile]; the selected XDF's parse has not ended yet and
-     * its tables follow). Publishing them would show [file] with the other XDF's addresses and equations.
+     * Publishes [maps], unless another BIN was chosen (or the same one again) while the file was being read, or they
+     * were decoded with the tables of a definition file other than the selected one ([sources]; the selected file's
+     * parse has not ended yet and its tables follow). Publishing them would show the BIN with the other file's
+     * addresses and equations.
      */
-    private fun publish(file: File, xdfFile: File?, maps: List<Pair<TableDefinition, Map3d>>): Boolean = synchronized(publishLock) {
-        if (file != BinFilePreferences.file.value) return false
-        if (xdfFile != null && xdfFile != XdfFilePreferences.file.value) return false
-        // The source never names a file other than the list's: cleared first, set after the list.
-        if (_mapSource.value != file) _mapSource.value = null
-        _mapList.value = maps
-        _mapSource.value = file
-        true
+    private fun publish(selection: BinFilePreferences.Selection, sources: DefinitionSources, maps: List<Pair<TableDefinition, Map3d>>): Boolean =
+        synchronized(publishLock) {
+            val basis = Basis(selection, sources)
+            if (!basis.current()) return false
+            // A source never names a file other than the list's: cleared first, set after the list.
+            _xdfSource.value = null
+            if (_mapSource.value != selection.file) _mapSource.value = null
+            _mapList.value = maps
+            _xdfSource.value = sources.xdf
+            _mapSource.value = selection.file
+            publishedBasis = basis
+            _parseError.value = null
+            failedBasis = null
+            true
+        }
+
+    private fun publishFailure(basis: Basis, e: Exception) = synchronized(publishLock) {
+        if (!basis.current()) return@synchronized
+        _parseError.value = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+        failedBasis = basis
     }
 
+    /** Takes the maps (and the error) of files that are no longer the selected ones off the screens. */
     private fun dropMapsOfOtherFiles() = synchronized(publishLock) {
         val source = _mapSource.value
-        if (source != null && source != BinFilePreferences.file.value) {
+        val basis = publishedBasis
+        if (source != null && (source != BinFilePreferences.file.value || (basis != null && !basis.current()))) {
             _mapSource.value = null
+            _xdfSource.value = null
             _mapList.value = emptyList()
+            publishedBasis = null
+        }
+        if (failedBasis?.current() == false) {
+            _parseError.value = null
+            failedBasis = null
         }
     }
 
@@ -201,6 +286,10 @@ object BinParser {
         synchronized(publishLock) {
             _mapList.value = list
             _mapSource.value = BinFilePreferences.file.value.takeIf { list.isNotEmpty() }
+            _xdfSource.value = null
+            _parseError.value = null
+            publishedBasis = null
+            failedBasis = null
         }
         _readCommit.value = BinWriter.commitCount.value
     }

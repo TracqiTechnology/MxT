@@ -4,6 +4,7 @@ import data.preferences.a2l.A2lFilePreferences
 import data.parser.xdf.TableDefinition
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import java.io.File
 
 /**
  * Singleton that watches [A2lFilePreferences] and publishes a
@@ -21,6 +22,24 @@ object A2lCalibrationParser {
     private val _tableDefinitions = MutableStateFlow<List<TableDefinition>>(emptyList())
     val tableDefinitions: StateFlow<List<TableDefinition>> = _tableDefinitions.asStateFlow()
 
+    /** [tableDefinitions] with the A2L they were parsed from; see [A2lDefinitions]. */
+    private val _definitionsWithSource = MutableStateFlow(A2lDefinitions(null, emptyList()))
+    internal val definitionsWithSource: StateFlow<A2lDefinitions> = _definitionsWithSource.asStateFlow()
+
+    /**
+     * The tables of the A2L [file] was parsed from, [file] being the one [A2lFilePreferences] held when the parse
+     * was started. It is null while nothing has been parsed, and a reader then takes the tables as they are.
+     * Otherwise a reader compares it with the selection now: the tables stay until the next parse ends, so they
+     * can be the previous A2L's (#258).
+     */
+    internal data class A2lDefinitions(val file: File?, val definitions: List<TableDefinition>)
+
+    private fun publishDefinitions(file: File, definitions: List<TableDefinition>) {
+        // One value holds both, so no reader sees one A2L's tables under another's name.
+        _definitionsWithSource.value = A2lDefinitions(file, definitions)
+        _tableDefinitions.value = definitions
+    }
+
     /** Non-null when the last A2L parse attempt failed. */
     private val _parseError = MutableStateFlow<String?>(null)
     val parseError: StateFlow<String?> = _parseError.asStateFlow()
@@ -33,7 +52,7 @@ object A2lCalibrationParser {
         scope.launch {
             A2lFilePreferences.file.collect { file ->
                 if (!file.exists() || !file.isFile) {
-                    _tableDefinitions.value = emptyList()
+                    publishDefinitions(file, emptyList())
                     _characteristicCount.value = 0
                     _parseError.value = null
                     return@collect
@@ -42,12 +61,12 @@ object A2lCalibrationParser {
                     _parseError.value = null
                     val result = A2lParser.parse(file)
                     val defs = result.toTableDefinitions()
-                    _tableDefinitions.value = defs
+                    publishDefinitions(file, defs)
                     _characteristicCount.value = result.characteristics.size
                 } catch (e: Exception) {
                     e.printStackTrace()
                     _parseError.value = e.message ?: "Unknown error parsing A2L"
-                    _tableDefinitions.value = emptyList()
+                    publishDefinitions(file, emptyList())
                     _characteristicCount.value = 0
                 }
             }

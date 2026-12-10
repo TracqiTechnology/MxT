@@ -119,6 +119,28 @@ object ReplayHarness {
         BinParser::class.java.getMethod("getMapSource").invoke(BinParser) as StateFlow<File?>
     }.getOrNull()
 
+    /**
+     * The XDF [XdfParser] parsed the shown tables from, and the tables, or null on commits that do not tag them.
+     * Read from the private flow by name, so this file keeps compiling where the bug zoo overlays it.
+     */
+    internal fun xdfDefinitionsWithSource(): Pair<File?, List<TableDefinition>>? = runCatching {
+        val field = XdfParser::class.java.getDeclaredField("_definitionsWithSource")
+        field.isAccessible = true
+        val value = (field.get(XdfParser) as StateFlow<*>).value!!
+        val getFile = value.javaClass.getMethod("getFile")
+        val getDefinitions = value.javaClass.getMethod("getDefinitions")
+        @Suppress("UNCHECKED_CAST")
+        (getFile.invoke(value) as File?) to (getDefinitions.invoke(value) as List<TableDefinition>)
+    }.getOrNull()
+
+    /** The XDF the app's map list was decoded with, or null on commits whose BinParser does not say. */
+    @Suppress("UNCHECKED_CAST")
+    internal fun xdfSource(): StateFlow<File?>? = runCatching {
+        val field = BinParser::class.java.getDeclaredField("_xdfSource")
+        field.isAccessible = true
+        field.get(BinParser) as StateFlow<File?>
+    }.getOrNull()
+
     private fun snapshotPrefs() {
         for (node in prefNodes) {
             val p = Preferences.userRoot().node(node)
@@ -209,7 +231,14 @@ class ReplaySession internal constructor(
 
     internal fun load() {
         XdfFilePreferences.setFile(xdfFile)
-        xdfLoaded = waitUntil(timeoutMs) { definitions.map { it.tableName } == expectedNames }
+        val wantedXdf = xdfFile.canonicalFile
+        xdfLoaded = waitUntil(timeoutMs) {
+            // Two XDFs of one family have the same table names, so the names alone are also satisfied by the
+            // previous XDF's tables: they must have been parsed from the selected XDF (#259).
+            val tagged = ReplayHarness.xdfDefinitionsWithSource()
+            if (tagged != null) tagged.first?.canonicalFile == wantedXdf && tagged.second.map { it.tableName } == expectedNames
+            else definitions.map { it.tableName } == expectedNames
+        }
         if (!xdfLoaded) return
         BinFilePreferences.setFile(binFile)
         awaitShownMatchesDisk()
@@ -233,6 +262,11 @@ class ReplaySession internal constructor(
         var lastProblem = "the map list stayed empty"
         val source = ReplayHarness.mapSource()
         val wanted = binFile.canonicalFile
+        // A list decoded with another XDF's tables holds the same names (#259); only for a session on an XDF.
+        val xdfSource = ReplayHarness.xdfSource().takeIf {
+            xdfFile.extension.equals("xdf", ignoreCase = true) && XdfFilePreferences.file.value.canonicalFile == xdfFile.canonicalFile
+        }
+        val wantedXdf = xdfFile.canonicalFile
         while (System.currentTimeMillis() < deadline) {
             val readFrom = source?.value
             val current = shown
@@ -241,7 +275,12 @@ class ReplaySession internal constructor(
             if (!ours && current.isNotEmpty()) {
                 lastProblem = "the map list (${current.size} shown) is not from $binFile but from ${readFrom ?: "no file"}"
             }
-            if (ours && current !== lastChecked && current.isNotEmpty()) {
+            val decodedWith = xdfSource?.value
+            val xdfOurs = xdfSource == null || decodedWith == null || decodedWith.canonicalFile == wantedXdf
+            if (ours && !xdfOurs && current.isNotEmpty()) {
+                lastProblem = "the map list (${current.size} shown) was decoded with the tables of $decodedWith, not of $xdfFile"
+            }
+            if (ours && xdfOurs && current !== lastChecked && current.isNotEmpty()) {
                 lastChecked = current
                 // The app keeps one table per name, ignoring case (BinParser.mergeDefinitions),
                 // so an XDF that repeats a name in another case shows it once.
