@@ -166,6 +166,9 @@ fun MapAxis(
     val horizontalScroll = rememberScrollState()
 
     Column {
+        // The scrollbar overlays the row's bottom edge instead of adding height, so screens that fit their cards
+        // to the axis row's height (KFZW at 1100 x 800, 1024 x 768) lay out as they did.
+        Box {
         Row(
             modifier = Modifier
                 .horizontalScroll(horizontalScroll)
@@ -274,12 +277,13 @@ fun MapAxis(
         if (horizontalScroll.canScrollForward || horizontalScroll.canScrollBackward) {
             HorizontalScrollbar(
                 adapter = rememberScrollbarAdapter(horizontalScroll),
-                modifier = Modifier.fillMaxWidth().testTag("${testTagPrefix}_scrollbar"),
+                modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().testTag("${testTagPrefix}_scrollbar"),
                 style = LocalScrollbarStyle.current.copy(
                     unhoverColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                     hoverColor = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             )
+        }
         }
         validationError?.let { error ->
             Text(

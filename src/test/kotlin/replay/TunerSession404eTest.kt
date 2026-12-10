@@ -785,6 +785,8 @@ class TunerSession404eTest {
                     TunerSession404e.withRegions(pre, after, variant.irl.z, variant.irl.y), after
                 )
 
+                window.large()
+                waitForIdle()
                 s.awaitShownMatchesDisk(listOf(KfmirlPreferences.getSelectedMap()!!.first))
                 waitForIdle()
                 openTab("KFLMIRL (Comparison)")
