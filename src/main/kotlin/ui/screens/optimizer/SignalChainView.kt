@@ -62,7 +62,11 @@ import data.preferences.kfldrl.KfldrlPreferences
 import data.preferences.kfmiop.KfmiopPreferences
 import data.preferences.kfmirl.KfmirlPreferences
 import data.preferences.kfpbrk.KfpbrkPreferences
+import data.parser.bin.BinParser
 import data.writer.BinWriter
+import domain.model.ldrpid.KfldimxAxisConflict
+import domain.model.ldrpid.kfldimxAxisConflicts
+import domain.model.ldrpid.scaledKfldimx
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.optimizer.SignalChain
 import ui.components.ChartSeries
@@ -184,11 +188,18 @@ internal fun SignalChainTab(
             }
         }
         if (result != null || notAnalysed) {
+            // #317: the definitions that read KFLDIMX's load axis words at another scale, named in the confirmation
+            val mapList by BinParser.mapList.collectAsState()
+            val kfldimxConflicts = remember(mapList) {
+                KfldimxPreferences.getSelectedMap()?.let { kfldimxAxisConflicts(mapList, it) }.orEmpty()
+            }
             ChangesPlate(
                 result?.let { SignalChain.changes(it, labels, kfurlDefinedTwice) }.orEmpty(),
                 emptyReason = emptyChangesReason(
                     result, unassignedLabels, kfurlDefinedTwice, offersKfpbrk = platform == EcuPlatform.ME7 && hasVeTab
-                )
+                ),
+                kfldimxAxis = result?.kfldimxAxis,
+                kfldimxConflicts = kfldimxConflicts
             )
         }
     }
@@ -436,7 +447,12 @@ internal fun fixText(fix: SignalChain.Fix): String {
 
 /** The maps the analysis offers, checked to write into the open BIN; a refusal shows as the writer's own reason. */
 @Composable
-private fun ChangesPlate(changes: List<SignalChain.Change>, emptyReason: String) {
+private fun ChangesPlate(
+    changes: List<SignalChain.Change>,
+    emptyReason: String,
+    kfldimxAxis: KfldimxAxisConflict? = null,
+    kfldimxConflicts: List<KfldimxAxisConflict> = emptyList()
+) {
     val checked = remember(changes) { mutableStateMapOf<SignalChain.MapKey, Boolean>() }
     var writeStatus by remember { mutableStateOf("") }
     val writeTarget = rememberWriteTarget()
@@ -488,6 +504,16 @@ private fun ChangesPlate(changes: List<SignalChain.Change>, emptyReason: String)
                             Text("$totalCells total cells will be modified.")
                             Spacer(Modifier.height(8.dp))
                             selected.forEach { Text("• ${it.name}: ${it.delta.cellsModified} cells") }
+                            if (selected.any { it.key == SignalChain.MapKey.KFLDIMX }) {
+                                kfldimxConflicts.forEach { conflict ->
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        conflict.writeWarning(writesOther = kfldimxAxis == conflict),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.testTag("opt-export-kfldimx-axis-warning")
+                                    )
+                                }
+                            }
                             Spacer(Modifier.height(8.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Filled.Warning, contentDescription = null,
@@ -500,7 +526,7 @@ private fun ChangesPlate(changes: List<SignalChain.Change>, emptyReason: String)
                     confirmButton = {
                         OptPrimaryButton(text = "Confirm Write", modifier = Modifier.testTag("opt-export-confirm"), onClick = {
                             showConfirm = false
-                            writeStatus = writeChanges(selected)
+                            writeStatus = writeChanges(selected, kfldimxAxis)
                         })
                     },
                     dismissButton = { TqOutlineButton(text = "Cancel", onClick = { showConfirm = false }) }
@@ -523,7 +549,7 @@ private fun ChangesPlate(changes: List<SignalChain.Change>, emptyReason: String)
  * Writes [selected] into the open car's draft as one batch (the target is read again now: the draft may
  * have been finished or the car switched while the dialog was open); the status is what the screen shows.
  */
-private fun writeChanges(selected: List<SignalChain.Change>): String {
+private fun writeChanges(selected: List<SignalChain.Change>, kfldimxAxis: KfldimxAxisConflict? = null): String {
     val target = Drafts.resolveWriteTarget()
     if (target !is WriteTarget.ToDraft) return "ERROR: No maps written — " + (target as WriteTarget.Refused).reason
     val binFile = target.draft.binFile
@@ -535,7 +561,8 @@ private fun writeChanges(selected: List<SignalChain.Change>): String {
                 SignalChain.MapKey.KFMIRL -> KfmirlPreferences.getSelectedMap()
                 SignalChain.MapKey.KFPBRK -> KfpbrkPreferences.getSelectedMap()
                 SignalChain.MapKey.KFLDRL -> KfldrlPreferences.getSelectedMap()
-                SignalChain.MapKey.KFLDIMX -> KfldimxPreferences.getSelectedMap()
+                // #317: the load axis words are written too, through the reading the result was binned on
+                SignalChain.MapKey.KFLDIMX -> KfldimxPreferences.getSelectedMap()?.let { scaledKfldimx(it, kfldimxAxis) }
             }
             map?.let { it.first to change.delta.suggested }
         }

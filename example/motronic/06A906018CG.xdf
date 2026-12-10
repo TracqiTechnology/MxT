@@ -313,16 +313,4 @@
       </MATH>
     </XDFAXIS>
   </XDFTABLE>
-  <XDFCONSTANT uniqueid="0x0">
-    <title>MLOFS</title>
-    <description>MAF sensor offset (Heissfilm-Offset)</description>
-    <CATEGORYMEM index="0" category="0" />
-    <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x7554" mmedelementsizebits="16" />
-    <units>kg/h</units>
-    <decimalpl>1</decimalpl>
-    <outputtype>1</outputtype>
-    <MATH equation="0.125 * X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
 </XDFFORMAT>
