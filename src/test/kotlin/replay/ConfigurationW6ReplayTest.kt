@@ -372,7 +372,10 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
 
     // ── the map definitions and the picker ────────────────────────────────
 
-    private fun ComposeUiTest.rowNames(): List<String> = textsByTag(ROW_NAME).values.toList()
+    /** The map definition rows. #253's KFURL row (shown only when a definition file holds KFURL twice) is a choice
+     *  of its own, not one of the "N of M configured" definitions, so it is left out. */
+    private fun ComposeUiTest.rowNames(): List<String> =
+        textsByTag(ROW_NAME).filterKeys { it != "${ROW_NAME}KFURL" }.values.toList()
 
     private fun ComposeUiTest.assertKfzwRow(name: String, unit: String) {
         waitFor(10_000) { tagText("${ROW_NAME}KFZW") == name }
