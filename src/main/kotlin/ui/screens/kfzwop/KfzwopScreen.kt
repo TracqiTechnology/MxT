@@ -115,8 +115,10 @@ fun KfzwopScreen() {
     // Reactive map selection — recompose when user picks a new map
     var mapVersion by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) { KfzwopPreferences.mapChanged.collect { mapVersion++ } }
+    LaunchedEffect(Unit) { KfmiopPreferences.mapChanged.collect { mapVersion++ } }
 
     val kfzwopPair = remember(mapList, mapVersion) { findMap(mapList, KfzwopPreferences) }
+    val kfmiopPair = remember(mapList, mapVersion) { findMap(mapList, KfmiopPreferences) }
 
     val inputKfzwop = kfzwopPair?.second
 
@@ -315,6 +317,10 @@ fun KfzwopScreen() {
             // reference there. Same-size axes are copied directly (ME7 551M
             // shared storage); other platforms keep the stretch unchanged.
             stretchLoadAxis = !isMed17,
+            // #281: a legacy-read KP KFMIOP has axes MxT cannot read reliably (#138); refuse applying them, as KFZW does.
+            syncRefusal = if (kfmiopPair?.first?.kpAddressNote == true) {
+                "Not applied: MxT can't yet read this KP's KFMIOP axes reliably; waits on #138"
+            } else null,
             onApplySyncXAxis = { syncAxis ->
                 val native = inputKfzwop?.xAxis
                 if (native == null || syncAxis.size == native.size) {
@@ -363,7 +369,8 @@ private fun ConfigurationCard(
     onApplySyncYAxis: (Array<Double>) -> Unit = {},
     syncXAxis: Array<Double>? = null,
     onApplySyncXAxis: (Array<Double>) -> Unit = {},
-    stretchLoadAxis: Boolean = false
+    stretchLoadAxis: Boolean = false,
+    syncRefusal: String? = null
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -475,7 +482,8 @@ private fun ConfigurationCard(
                 syncAxis = syncYAxis,
                 editedAxis = editedYAxis,
                 onApply = onApplySyncYAxis,
-                testTagPrefix = "kfzwop-sync-y"
+                testTagPrefix = "kfzwop-sync-y",
+                refusal = syncRefusal
             )
 
             AxisSyncBanner(
@@ -485,7 +493,8 @@ private fun ConfigurationCard(
                 editedAxis = editedXAxis,
                 onApply = onApplySyncXAxis,
                 testTagPrefix = "kfzwop-sync-x",
-                stretchWhenSizesDiffer = stretchLoadAxis
+                stretchWhenSizesDiffer = stretchLoadAxis,
+                refusal = syncRefusal
             )
         }
     }

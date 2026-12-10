@@ -88,8 +88,9 @@ object ThrottleW10 {
     )
 
     /**
-     * The 2019 WinOLS KP on its own. Only its WDKUGDN steps run: it reads the KFVPDKSD/E axes and MLHFM wrongly
-     * until #138, so it is not in [ME7_PAIRS].
+     * The 2019 WinOLS KP on its own. Only its WDKUGDN steps run here: #138 fixed its KFVPDKSD/E axes (covered on the
+     * KP-only pair in [KpOnlyCalibrationScreensReplayTest] and [KpOnlyWriteGuardsReplayTest]), while WinOLS does not
+     * store MLHFM's voltage axis in the KP (`MLHFM (AR 13974)` remains a hint), so it is not in [ME7_PAIRS].
      */
     val KP_PAIR = Me7Pair("2019 KP + 0002", ME7_KP, STOCK, 0.003053, quick = true, wdkugdn = true)
 

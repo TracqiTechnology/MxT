@@ -42,6 +42,8 @@ object KpHintParser {
     private val NAME_WITH_ADDR_RE = Regex("""([A-Z][A-Z0-9_]{1,24}) \(AR ([0-9A-F]{4,6})""")
     // Regex: plain name without address — at least 2 uppercase chars, ends at null
     private val PLAIN_NAME_RE = Regex("""^([A-Z][A-Z0-9_]{1,24})$""")
+    // The start of a counted-reading name carrying an AR note, as the legacy scan matches it.
+    private val ANNOTATED_PREFIX_RE = Regex("""^([A-Z][A-Z0-9_]{1,24}) \(AR [0-9A-F]{4,6}""")
     // A plain name as the counted v2 reading gives it: may carry a space, as in "KFZW 16",
     // but never an "(AR …)" note, which the legacy scan already handles.
     private val PLAIN_COUNTED_NAME_RE = Regex("""^[A-Z][A-Z0-9_]{1,24}( [A-Z0-9_]{1,8})*$""")
@@ -108,10 +110,65 @@ object KpHintParser {
         if (legacy.first.isNotEmpty()) {
             if (!isV2) return legacy
             val entries = runCatching { KpV2Parser.entries(internBytes) }.getOrNull() ?: return legacy
-            return withRs4NamedMaps(withPlainNamedMaps(legacy, KpV2Parser.summarize(entries)), entries)
+            return withRs4NamedMaps(
+                withPlainNamedMaps(withCountedArLayouts(legacy, entries), KpV2Parser.summarize(entries)),
+                entries
+            )
         }
         if (isV2) return KpV2Parser.parse(internBytes)
         return legacy
+    }
+
+    private fun firstCountedByPrefix(
+        entries: List<KpV2Parser.Entry>,
+        prefix: Regex,
+    ): LinkedHashMap<String, KpV2Parser.Entry> {
+        val firstOfName = LinkedHashMap<String, KpV2Parser.Entry>()
+        for (entry in entries) {
+            val name = prefix.find(entry.hint.name)?.groupValues?.get(1) ?: continue
+            firstOfName.putIfAbsent(name, entry)
+        }
+        return firstOfName
+    }
+
+    private fun asCountedDefinition(
+        entry: KpV2Parser.Entry,
+        name: String,
+        arAddress: Int = entry.definition?.zAddress ?: -1,
+    ): KpMapDefinition? {
+        val counted = entry.definition ?: return null
+        return counted.copy(
+            name = name,
+            arAddress = arAddress,
+            tableDefinition = counted.tableDefinition?.copy(tableName = name, kpAddressNote = false),
+            addressNote = false
+        )
+    }
+
+    /**
+     * The legacy scan finds the axes of a map named like `KFMIOP (AR 167FE)` by looking
+     * for unit strings near its record, and gives every axis the values' bit width. In the
+     * ME7 551M KP that puts 29 of its 93 maps' axes in the wrong place (KFMIOP's load axis
+     * at 0x10000 instead of 0x162E8) and reads 8-bit axes as 16-bit (KFLDRQ2's rpm axis),
+     * so those maps showed wrong breakpoints and were refused for editing (#138).
+     *
+     * When the same file reads cleanly as a counted v2 container, each such map takes the
+     * counted reading of its first record of that name — the record the legacy scan also
+     * read — under the legacy name, with `addressNote = false`. Where the counted reading
+     * has that record but cannot describe its layout (an axis WinOLS computes rather than
+     * stores), the map stays a hint, since the legacy layout cannot be trusted either. A
+     * map the counted reading does not have keeps its legacy definition (`addressNote = true`).
+     */
+    private fun withCountedArLayouts(
+        legacy: Pair<List<KpMapHint>, List<KpMapDefinition>>,
+        entries: List<KpV2Parser.Entry>,
+    ): Pair<List<KpMapHint>, List<KpMapDefinition>> {
+        val firstByName = firstCountedByPrefix(entries, ANNOTATED_PREFIX_RE)
+        val definitions = legacy.second.mapNotNull { def ->
+            val entry = firstByName[def.name] ?: return@mapNotNull def
+            asCountedDefinition(entry, def.name, def.arAddress)
+        }
+        return legacy.first to definitions
     }
 
     /**
@@ -157,19 +214,8 @@ object KpHintParser {
     ): Pair<List<KpMapHint>, List<KpMapDefinition>> {
         val (hints, defs) = base
         val defined = defs.mapTo(mutableSetOf()) { it.name }
-        val firstOfName = LinkedHashMap<String, KpV2Parser.Entry>()
-        for (entry in entries) {
-            val name = RS4_ANNOTATED_RE.find(entry.hint.name)?.groupValues?.get(1) ?: continue
-            firstOfName.putIfAbsent(name, entry)
-        }
-        val added = firstOfName.mapNotNull { (name, entry) ->
-            if (name in defined) return@mapNotNull null
-            val def = entry.definition ?: return@mapNotNull null
-            def.copy(
-                name = name,
-                tableDefinition = def.tableDefinition?.copy(tableName = name),
-                addressNote = false
-            )
+        val added = firstCountedByPrefix(entries, RS4_ANNOTATED_RE).mapNotNull { (name, entry) ->
+            if (name in defined) null else asCountedDefinition(entry, name)
         }
         if (added.isEmpty()) return base
         val addressOf = added.associate { it.name to it.zAddress }

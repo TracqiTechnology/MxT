@@ -112,10 +112,11 @@ internal fun batchWithSharedAxisSiblings(
 }
 
 /**
- * [batch] as it is, unless it resamples a KP map that the KP names with an "(AR …)" note: MxT does not read every
- * such map's layout reliably (#138), so its resampled cells could be wrong and nothing may be written. [written]
- * are the maps the screen itself writes; every other entry of a built batch is a sharer it resamples. XDF, CSV and
- * A2L definitions never carry the note.
+ * [batch] as it is, unless it resamples a KP map whose layout still came from the legacy heuristic scan
+ * ([TableDefinition.kpAddressNote]): MxT cannot trust that scan's guessed axes (#138, #197), so its resampled cells
+ * could be wrong and nothing may be written. Counted v2 KP records (plain, RS4, and AR-annotated) as well as XDF, CSV
+ * and A2L definitions do not carry the note. [written] are the maps the screen itself writes; every other entry of a
+ * built batch is a sharer it resamples.
  *
  * Call it on the batch handed to [data.writer.BinWriter], not while listing the sharers: the dialog names them all.
  */

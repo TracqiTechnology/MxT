@@ -84,8 +84,10 @@ object BinSweepPairs {
         add(BinPair("ME7", "551M nyet 5120, nyet XDF", "$S4/8D0907551M-002_5120-nyet.xdf", "example/me7/bin/8D0907551M-002_5120-stock_map-nyet.bin"))
         // KP files loaded on their own. Their KFZW maps have plain names (no "(AR ...)" note).
         val kfzwKp16 = listOf("KFZW 16", "KFZW2 16")
-        add(BinPair("ME7", "551M 0002, 2019 KP", ME7_KP, "example/me7/bin/8D0907551M-0002.bin", quick = true, mustEdit = kfzw8))
-        add(BinPair("ME7", "551M stock MAP 5120, 2019 KP", ME7_KP, "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin", mustEdit = kfzw8))
+        // KFMIOP, KFMIRL, KFPBRK and KFLDRQ2 are named with an "(AR ...)" note (#138).
+        val kpAnnotated = listOf("KFMIOP", "KFMIRL", "KFPBRK", "KFLDRQ2")
+        add(BinPair("ME7", "551M 0002, 2019 KP", ME7_KP, "example/me7/bin/8D0907551M-0002.bin", quick = true, mustEdit = kfzw8 + kpAnnotated))
+        add(BinPair("ME7", "551M stock MAP 5120, 2019 KP", ME7_KP, "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin", mustEdit = kfzw8 + kpAnnotated))
         add(BinPair("ME7", "551M 16-bit KFZW, 2019 KP", ME7_KP, "example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin", mustEdit = kfzwKp16))
         add(BinPair("ME7", "551M 16-bit KFZW, S4 16-bit KFZW KP", "$S4/8D0907551M-0002 (16Bit KFZW).kp", "example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin", mustEdit = kfzwKp16))
         add(BinPair("ME7", "551M nyet 5120, nyet KP", "$S4/8D0907551M-002_5120-nyet.kp", "example/me7/bin/8D0907551M-002_5120-stock_map-nyet.bin"))

@@ -11,17 +11,19 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runSkikoComposeUiTest
-import data.diagnostics.DiagnosticCollector
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import data.parser.kp.KpHintParser
+import data.parser.kp.LegacyKpFixtures
 import data.parser.xdf.XdfParser
 import data.preferences.MapPreference
 import data.preferences.bin.BinFilePreferences
@@ -34,37 +36,40 @@ import data.preferences.kp.KpFilePreferences
 import data.preferences.platform.EcuPlatformPreference
 import data.preferences.xdf.XdfFilePreferences
 import org.junit.jupiter.api.Tag
-import replay.AxisRescalerKfzwSession.axisTexts
 import replay.AxisRescalerKfzwSession.openRail
 import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ComposeInteractions.editCell
-import support.PrivateTestData
-import support.RequiresPrivateTestData
+import replay.RevisionLogsInteractions.importOnTool
+import replay.TunerSession404e.withRegions
 import ui.components.LocalFileChooser
 import ui.navigation.NavigationState
 import ui.screens.axisrescaler.InMemoryClipboard
 import java.io.File
 import java.nio.file.Files
-import replay.RevisionLogsInteractions.importOnTool
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * KP-only and XDF-only write guards on the KFZW and KFMIRL screens, with the same real wiring as
- * [KpOnlyCalibrationScreensReplayTest] (its own helpers are private, so the few needed are repeated here):
- *  - #210: Write on KFMIRL, and Apply on KFZW's KFMIOP sync banners, while the KP's "(AR …)" KFMIOP axes are misread (#138);
+ * KP-only and XDF-only write guards across the calibration screens, on the real app wiring and using only public
+ * committed fixtures under `example/me7/` so the entire suite runs in fork view without private test data (#284):
+ *  - #138 / #210 / #284: KFMIRL writes when both KFMIOP and KFMIRL come from counted KP records, and is refused
+ *    naming only the misread map when either KFMIOP alone or KFMIRL alone comes from the legacy heuristic scan;
+ *  - #138 / #210 / #281: KFZW and KFZWOP sync banners hide Apply and show the refusal when the selected KFMIOP
+ *    carries `kpAddressNote`, and offer Apply when KFMIOP is counted-read;
+ *  - #209: every shared-axis write path through `refuseUnreliableKpResample` (single-map KFZW, KFZW switch-map batch,
+ *    KFMIOP, KFMIRL, KFVPDKSD, KFZWOP) is covered end to end — allowed with disk bytes verified after reopen on the
+ *    counted-read 2019 KP, and refused naming the legacy-scanned sharer with the BIN unchanged;
  *  - #212: the empty map picker's message;
  *  - #193: a load write through one of two KFZW definitions over the same values names the other.
- * Expected values come from the BIN bytes (`xxd`) and the 2019 XDF/KP CSV, as in that class.
  */
 @Tag("replay")
-@RequiresPrivateTestData
 @OptIn(ExperimentalTestApi::class)
 class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
     private companion object {
@@ -81,51 +86,23 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         /** z[0][8]: 0x11C7A = f2 -> (242 - 256) x 0.75 = -10.5; the edit stores f3 = -9.75. */
         const val CELL = 0x11C7A
 
-        /** KFZW rpm[15]: 0x100C2 + 15 = a3 = 163 x 40 = 6520; 7000 / 40 = 175 = af. */
-        const val RPM_LAST = 0x100D1
-
-        /**
-         * Every other row of the KP's CSV export whose "X Address" or "Y Address" is 0x100c2:
-         * "KFZWMS (AR 12147)" (listed without the address note), "KFZW 16", "KFZW2", "KFZW2 16".
-         */
-        val KFZW_RPM_SHARERS = listOf("KFZW 16", "KFZW2", "KFZW2 16", "KFZWMS")
-
         /** The other maps on KFZW's load axis 0x100ff: CSV rows "KFZW2" and "KFZWMS (AR 12147)". */
         val KFZW_LOAD_SHARERS = listOf("KFZW2", "KFZWMS")
-
-        /** KFZWMS: 16 x 12 signed bytes x 0.75 (DAMOS C22mb31g; this KP's CSV minimum -95.25 is byte 0x81). */
-        val KFZWMS_BYTES = 0x11BB0 until 0x11C70
 
         /** KFZWMS z[7][2] = 0x81 and z[7][3] = 0x01, on load breakpoints 27 and 39. */
         const val KFZWMS_CELL = 0x11C06
 
         /** The dialog's sentence when Confirm rewrites the listed maps; else it says "Confirming does not resample the listed maps:". */
         const val RESAMPLES_LISTED = "Confirming includes the listed maps in the same write, resampled onto the new breakpoints:"
+        const val DOES_NOT_RESAMPLE = "Confirming does not resample the listed maps:"
 
         /** The 16-bit KFZW load axis: count word 0x10030, 12 x u16 LoHi from 0x10032. */
         const val KFZW_X_16BIT = 0x10032
         const val BIN_16BIT = "example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin"
 
         const val REFUSAL = "MxT can't yet read this KP map's layout reliably; waits on #138"
+        const val SYNC_REFUSAL = "Not applied: MxT can't yet read this KP's KFMIOP axes reliably; waits on #138"
 
-        /** KFZW rpm[12]: 0x100C2 + 12 = 0x100CE = 7d = 125 x 40 = 5000; 4760 / 40 = 119 = 77. */
-        const val RPM_12 = 0x100CE
-
-        /** KFZWMS z[12][3]: the signed cell of row 12 (see [ROW_12_AFTER]). */
-        const val KFZWMS_ROW_12_CELL = 0x11C43
-
-        /**
-         * KFZW's third load breakpoint moved from 27 (0x100ff + 2 = 24 = 36 x 0.75) to 33 (44 = 2c), half way to the
-         * fourth, 39 (34 = 52). Every other breakpoint stays, so on each map on this axis only column 2 changes, to
-         * the mean of the stock counts of columns 2 and 3, taken from `xxd` as signed bytes. A mean between two
-         * counts is stored truncated toward zero, as the writer stores any value between two steps.
-         *
-         * KFZWMS (0x11bb0): column 2 is 81 = -127 in every row; column 3 is f8 f5 f5 f7 f7 f7 f7 01 08 08 07 ff 04 07
-         * 0e 16, so row 7 is (-127 + 1) / 2 = -63 = c1. Reading the bytes as unsigned would give (129 + 1) / 2 = 65 = 41.
-         * KFZW (0x11c72): columns 2 | 3 are 1a 1f 24 26 26 26 26 2d 31 31 2e 2d 33 34 34 35 | 14 18 1d 20 22 22 24
-         * 28 2c 2e 2a 2b 2e 2e 31 31. KFZW2 (0x11d32): 28 2a 2d 31 32 33 34 34 35 36 36 36 37 37 37 37 | 1d 23 25 27
-         * 28 28 29 2a 2c 31 31 2f 2f 31 32 33.
-         */
         const val LOAD_2 = KFZW_X + 2
         val COLUMN_2_AFTER = mapOf(
             0x11BB0 to "bd bb bb bc bc bc bc c1 c5 c5 c4 c0 c3 c4 c8 cc",
@@ -134,71 +111,551 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         )
 
         /**
-         * KFZW's rpm breakpoint 12 moved from 5000 (7d) to 4760 (77), half way back to breakpoint 11, 4520 (71 = 113).
-         * Every other breakpoint stays, so on each map on this axis only row 12 changes, to the mean of the stock
-         * counts of rows 11 and 12, taken from `xxd` as signed bytes and truncated toward zero. Rows 11 | 12 at z + 132
-         * and z + 144:
-         *
-         * KFZWMS (0x11bb0): 81 81 81 ff ff ff 00 00 ff 01 fe f4 | 81 81 81 04 03 05 04 05 03 02 fd f4. Column 3 is
-         * (-1 + 4) / 2 = 1; read as unsigned it would be (255 + 4) / 2 = 129 = 81. Columns 4, 5, 8 and 10 differ the
-         * same way.
-         * KFZW (0x11c72): 37 34 2d 2b 29 22 1d 15 10 0e 02 f9 | 37 37 33 2e 2a 20 1b 14 0f 0e 01 f8.
-         * KFZW2 (0x11d32): 3f 3d 36 2f 2a 22 1b 14 11 0d 07 fd | 3f 3e 37 2f 2b 24 1c 16 11 0d 05 fc.
+         * KFZW switch-map batch rescale to target max load `100.5 %` on `0x100ff` (`12 x u8 * 0.75`):
+         * stock counts `13 .. 255` (`9.75 .. 191.25 %`, span `242` counts = `181.5 %`).
+         * `100.5 %` = `134 * 0.75`, so `(100.5 - 9.75) / (191.25 - 9.75) = 121 / 242 = 0.5` exact:
+         *  - new `0x100ff` counts = `trunc(13 + 0.5 * (raw[i] - 13))` = `0d 12 18 20 28 30 38 47 57 67 76 86`.
+         *  - In `KFZWMS` (`0x11bb0`, signed bytes * 0.75), row 7 stock cols 2 | 3 are `0x81 (-127)` at `27 %` and
+         *    `0x01 (+1)` at `39 %`. New col 4 is `40 * 0.75 = 30 %` (`t = 0.25`): `-127 + 0.25 * 128 = -95 = 0xa1`
+         *    (unsigned misread would give `129 - 32 = +97 = 0x61`); new col 5 is `48 * 0.75 = 36 %` (`t = 0.75`):
+         *    `-127 + 0.75 * 128 = -31 = 0xe1` (unsigned misread would give `0x21`).
          */
-        val ROW_12_AFTER = mapOf(
-            0x11BB0 to "81 81 81 01 01 02 02 02 01 01 fe f4",
-            KFZW_Z to "37 35 30 2c 29 21 1c 14 0f 0e 01 f9",
-            0x11D32 to "3f 3d 36 2f 2a 23 1b 15 11 0d 06 fd"
+        const val SWITCH_X8_WRITTEN = "0d1218202830384757677686"
+        val SWITCH_TABLES_WRITTEN = mapOf(
+            0x11BB0 to
+                "818181819fdbf8f5f2f1f1f0818181819ed8f4f1eeebebec818181819ed8f5f2f1efeff0818181819fdaf7f5f3efeff0" +
+                "818181819fdaf7f5f3efeff0818181819fdaf7f5f3efeff0818181819fdaf7f5f4f3f3f281818181a1e100f9f5f5f5f5" +
+                "81818181a3e7050001f5f5f681818181a3e704fbfcf6f6f781818181a3e604fcfdfdfdfc81818181a1e0ffff00000000" +
+                "81818181a2e403030404040481818181a3e607080807070681818181a5eb0e0f0f0e0e0d81818181a7f115131414110e",
+            KFZW_Z to
+                "2222211c1815130f070000ff262625211d1916110a04020028282725221e1b16110a07042727262624211e1915110d08" +
+                "272726262523201c1a15110d2b2b2a272523201d1b16120e2b2b2a27252423201d1814103635342f2b292724211c1814" +
+                "393836322f2d2a25221e1a1637363532302e2c28221d1915373635302d2b2926221d18143735332f2c2b2a27201b1714" +
+                "37373634312f2c271e1a161337373634322f2c271f1a17153737363433312f29251f1b183737363534322f2c2924211f",
+            0x11D32 to
+                "2d2d2c29251f1a1004fcf8f52f2f2e2b282420140700fffe3333322e2b2722180d090604353534322e29251c120e0c0a" +
+                "373736332f2a261f18130f0c39393834302a26211c15110e3a3a3935312b27231e1613113d3c3a36312c2824201b1714" +
+                "3e3d3b37322e2b27211c17133f3e3c3834322f29241e1a173f3e3c3834322e27221c18153f3e3c3834302d27201a1613" +
+                "3f3e3d3935312d29221b18153f3f3e3935322f2a231d19153f3f3e393533312d261f1c1a3f3f3e393634322e2823201d"
         )
+
+        /**
+         * KFMIRL (`z = 0x14bee`, `x = 0x14bd6`, `y = 0x14bb6`):
+         * stock `y[11] = 18080 -> 4520 rpm`, `y[12]` at `0x14BCE` = `20000 -> 5000 rpm`.
+         * Moving `y[12]` to `4760 rpm` (`19040 = 0x4A60`) sets row 12 (`0x14D0E`) to the midpoint of inverted rows 11
+         * and 12: col 0 (`0 %` torque, kept from stock `173` and `188`) becomes `floor((173 + 188) / 2) = 180`
+         * (`4.21884 %` -> `"4.22"`); col 1 (`10.0014 %` torque, inverted from stock KFMIOP `17.6029 %` and `17.7870 %`)
+         * becomes `floor(17.69495 / 0.023438) = 754` (`17.67225 %` -> `"17.67"`).
+         */
+        const val KFMIRL_RPM_12 = 0x14BB6 + 12 * 2
+        const val KFMIRL_ROW_12_COL_0 = 0x14BEE + 12 * 24
+    }
+
+    // ── KFMIRL write & split legacy-note refusals (#138, #210, #284) ──────
+
+    /**
+     * Changed by #138 (and #209): before #138 both `"KFMIOP (AR 167FE)"` and `"KFMIRL (AR 14A1C)"` came from the
+     * legacy heuristic scan (`kpAddressNote = true`) and this test asserted that Write on KFMIRL was refused (those
+     * two refusal conditions are now pinned individually below for #284). On the counted-read 2019 KP neither map
+     * carries `kpAddressNote`, so editing KFMIRL's rpm breakpoint 12 (`5000 -> 4760`) writes KFMIRL to disk and
+     * persists after reopen.
+     */
+    @Test
+    fun `KP only - Write on the KFMIRL screen writes KFMIRL from the counted KP's KFMIOP and KFMIRL, and reopens`() =
+        kpOnly { s ->
+            val stock = s.bytes()
+            assertEquals(20000, ThrottleW10.u16(stock, KFMIRL_RPM_12), "stock KFMIRL rpm[12] = 5000 / 0.25")
+            app {
+                openRail("Calibration")
+                openTab("KFMIRL")
+                pick(0, "Select KFMIOP Map", "KFMIOP")
+                pick(1, "Select KFMIRL Map", "KFMIRL")
+                assertFalse(selected(KfmiopPreferences).kpAddressNote, "counted KFMIOP clears kpAddressNote")
+                assertFalse(selected(KfmirlPreferences).kpAddressNote, "counted KFMIRL clears kpAddressNote")
+                assertEquals("5000.00", tagText("kfmirl-output-y_cell_0_12"), "stock KFMIRL rpm[12]")
+
+                editCell("kfmirl-output-y_cell_0_12", "4760")
+                onNodeWithTag("kfmirl-write-button").assertIsEnabled().performClick()
+                waitForIdle()
+                assertTrue(!exists("shared-axis-warning"), "KFMIRL's inline 0x14bb6 rpm axis has no sharers")
+                onNodeWithTag("write-confirm-yes").performClick()
+                waitForIdle()
+
+                assertEquals("Written successfully", tagText("kfmirl-write-status"), "write status")
+                val after = s.bytes()
+                assertImage(withRegions(stock, after, Me7SessionW5.IRL.y, Me7SessionW5.IRL.z), after)
+                assertEquals(19040, ThrottleW10.u16(after, KFMIRL_RPM_12), "KFMIRL rpm[12] = 4760 / 0.25")
+                assertEquals(180, ThrottleW10.u16(after, KFMIRL_ROW_12_COL_0), "KFMIRL z[12][0] = floor((173+188)/2)")
+                assertEquals(754, ThrottleW10.u16(after, KFMIRL_ROW_12_COL_0 + 2), "KFMIRL z[12][1] @ 10% torque")
+
+                s.awaitShownMatchesDisk(listOf(selected(KfmirlPreferences)))
+                waitForIdle()
+                openTab("KFMIRL (Comparison)")
+                assertEquals("4760", tagText("kfmirl-original-y-12"), "re-read KFMIRL rpm[12]")
+                assertEquals("4.22", tagText("kfmirl-original-cell-12-0"), "re-read KFMIRL z[12][0] = 180 x 0.023438")
+                assertEquals("17.67", tagText("kfmirl-original-cell-12-1"), "re-read KFMIRL z[12][1] = 754 x 0.023438")
+            }
+            val written = s.bytes()
+            reopened(s) { fresh ->
+                app {
+                    openRail("Calibration")
+                    openTab("KFMIRL")
+                    openTab("KFMIRL (Comparison)")
+                    assertEquals("4760", tagText("kfmirl-original-y-12"), "KFMIRL rpm[12] after reopening")
+                    assertEquals("4.22", tagText("kfmirl-original-cell-12-0"), "KFMIRL z[12][0] after reopening")
+                    assertEquals("17.67", tagText("kfmirl-original-cell-12-1"), "KFMIRL z[12][1] after reopening")
+                }
+                assertImage(written, fresh.bytes())
+            }
+        }
+
+    /** #284: pin the KFMIOP-noted branch of `KfmirlScreen.unreliableKpAxesRefusal` in isolation (KFMIRL counted-read). */
+    @Test
+    fun `KP only - Write on the KFMIRL screen is refused naming KFMIOP alone when only KFMIOP carries the legacy address note`() =
+        kpOnly(kp = LegacyKpFixtures.legacyKfmiopOnly(publicFixture(KP))) { s ->
+            val stock = s.bytes()
+            app {
+                openRail("Calibration")
+                openTab("KFMIRL")
+                pick(0, "Select KFMIOP Map", "KFMIOP")
+                pick(1, "Select KFMIRL Map", "KFMIRL")
+                assertTrue(selected(KfmiopPreferences).kpAddressNote, "legacy-scanned KFMIOP carries kpAddressNote")
+                assertFalse(selected(KfmirlPreferences).kpAddressNote, "counted KFMIRL clears kpAddressNote")
+                onNodeWithTag("kfmirl-write-button").assertIsNotEnabled()
+                assertEquals(
+                    "Write failed: MxT can't yet read the axes of this KP's KFMIOP reliably, and the KFMIRL it would " +
+                        "write is calculated from them; waits on #138",
+                    tagText("kfmirl-write-status"),
+                    "refusal names KFMIOP alone"
+                )
+            }
+            assertImage(stock, s.bytes())
+        }
+
+    /** #284: pin the KFMIRL-noted branch of `KfmirlScreen.unreliableKpAxesRefusal` in isolation (KFMIOP counted-read). */
+    @Test
+    fun `KP only - Write on the KFMIRL screen is refused naming KFMIRL alone when only KFMIRL carries the legacy address note`() =
+        kpOnly(kp = LegacyKpFixtures.legacyKfmirlOnly(publicFixture(KP))) { s ->
+            val stock = s.bytes()
+            app {
+                openRail("Calibration")
+                openTab("KFMIRL")
+                pick(0, "Select KFMIOP Map", "KFMIOP")
+                pick(1, "Select KFMIRL Map", "KFMIRL")
+                assertFalse(selected(KfmiopPreferences).kpAddressNote, "counted KFMIOP clears kpAddressNote")
+                assertTrue(selected(KfmirlPreferences).kpAddressNote, "legacy-scanned KFMIRL carries kpAddressNote")
+                onNodeWithTag("kfmirl-write-button").assertIsNotEnabled()
+                assertEquals(
+                    "Write failed: MxT can't yet read the axes of this KP's KFMIRL reliably, and the KFMIRL it would " +
+                        "write is calculated from them; waits on #138",
+                    tagText("kfmirl-write-status"),
+                    "refusal names KFMIRL alone"
+                )
+            }
+            assertImage(stock, s.bytes())
+        }
+
+    // ── KFZW and KFZWOP sync banners (#138, #210, #281) ───────────────────
+
+    /**
+     * Changed by #138: on `legacyKfmiopOnly` (`KFMIOP.kpAddressNote == true`), KFZW's sync banners hide Apply and
+     * explain the refusal while KFZW's own cell edit still writes; on the counted-read 2019 KP
+     * (`KFMIOP.kpAddressNote == false`), editing KFMIOP's load and rpm axes now offers Apply on both KFZW sync banners.
+     */
+    @Test
+    fun `KP only - KFZW refuses sync from a legacy-scanned KFMIOP, and offers Apply when KFMIOP is counted-read`() {
+        kpOnly(kp = LegacyKpFixtures.legacyKfmiopOnly(publicFixture(KP))) { s ->
+            val stock = s.bytes()
+            val want = stock.copyOf().also { it[CELL] = 0xF3.toByte() }
+            app {
+                openKfzwAndSelect()
+                assertTrue(selected(KfmiopPreferences).kpAddressNote, "legacy-scanned KFMIOP carries kpAddressNote")
+                openTab("KFMIOP")
+                waitForIdle()
+                openTab("KFZW")
+                waitForIdle()
+                assertTrue(!exists("kfzw-sync-x-apply"), "no Apply for load axis from legacy-scanned KFMIOP")
+                assertTrue(!exists("kfzw-sync-y-apply"), "no Apply for rpm axis from legacy-scanned KFMIOP")
+                assertTrue(
+                    exists("kfzw-sync-x-kp-refused") || exists("kfzw-sync-y-kp-refused"),
+                    "KFZW explains why it refuses the legacy KFMIOP axes"
+                )
+                editCell("kfzw-input-cell-0-8", "-9.75")
+                onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
+                waitForIdle()
+                onNodeWithTag("write-confirm-yes").performClick()
+                waitForIdle()
+                assertEquals("Written successfully", tagText("kfzw-write-status"))
+            }
+            assertImage(want, s.bytes())
+        }
+
+        kpOnly { s ->
+            val stock = s.bytes()
+            app {
+                openKfzwAndSelect()
+                assertFalse(selected(KfmiopPreferences).kpAddressNote, "counted KFMIOP clears kpAddressNote")
+                openTab("KFMIOP")
+                waitForIdle()
+                onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
+                onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
+                waitForIdle()
+                editCell("kfmiop-output-y_cell_0_15", "7000")
+                openTab("KFZW")
+                waitForIdle()
+                assertTrue(exists("kfzw-sync-x-apply"), "counted KFMIOP offers load-axis Apply on KFZW")
+                assertTrue(exists("kfzw-sync-y-apply"), "counted KFMIOP offers rpm-axis Apply on KFZW")
+                assertTrue(!exists("kfzw-sync-x-kp-refused") && !exists("kfzw-sync-y-kp-refused"), "no KP refusal shown")
+            }
+            assertImage(stock, s.bytes())
+        }
     }
 
     /**
-     * #210: the KP's "KFMIOP (AR 167FE)" and "KFMIRL (AR 14A1C)" carry the address note: MxT cannot yet read their
-     * axes (#138). KFMIRL is calculated from KFMIOP's axes, so Write is refused with that reason; nothing is written.
+     * #281: KFZWOP's `kfzwop-sync-x` and `kfzwop-sync-y` banners pass the same refusal as KFZW when the selected
+     * KFMIOP carries `kpAddressNote`, and offer Apply when the selected KFMIOP is counted-read (#138).
      */
     @Test
-    fun `KP only - Write on the KFMIRL screen is refused while the KP's KFMIOP axes are misread`() = kpOnly { s ->
-        val stock = s.bytes()
-        app {
-            openRail("Calibration")
-            openTab("KFMIRL")
-            pick(0, "Select KFMIOP Map", "KFMIOP")
-            pick(1, "Select KFMIRL Map", "KFMIRL")
-            assertTrue(selected(KfmiopPreferences).kpAddressNote, "the KP's KFMIOP row carries '(AR 167FE)'")
-            assertTrue(selected(KfmirlPreferences).kpAddressNote, "the KP's KFMIRL row carries '(AR 14A1C)'")
-            onNodeWithTag("kfmirl-write-button").assertIsNotEnabled()
-            val said = tagText("kfmirl-write-status")
-            assertTrue("#138" in said, "Write says why it is refused; it said '$said'")
+    fun `KP only - KFZWOP refuses sync from a legacy-scanned KFMIOP, and offers Apply when KFMIOP is counted-read`() {
+        kpOnly(kp = LegacyKpFixtures.legacyKfmiopOnly(publicFixture(KP))) { s ->
+            val stock = s.bytes()
+            app {
+                openRail("Calibration")
+                openTab("KFZWOP")
+                pick(0, "Select KFZWOP Map", "KFZWOP")
+                assertFalse(selected(KfzwopPreferences).kpAddressNote, "counted KFZWOP clears kpAddressNote")
+                openTab("KFMIOP")
+                pick(0, "Select KFMIOP Map", "KFMIOP")
+                assertTrue(selected(KfmiopPreferences).kpAddressNote, "legacy-scanned KFMIOP carries kpAddressNote")
+                waitForIdle()
+                openTab("KFZWOP")
+                waitForIdle()
+                assertTrue(!exists("kfzwop-sync-x-apply"), "no Apply for load axis from legacy-scanned KFMIOP")
+                assertTrue(!exists("kfzwop-sync-y-apply"), "no Apply for rpm axis from legacy-scanned KFMIOP")
+                assertTrue(
+                    exists("kfzwop-sync-x-kp-refused") || exists("kfzwop-sync-y-kp-refused"),
+                    "KFZWOP shows KP sync refusal banner"
+                )
+                val refusalTag = if (exists("kfzwop-sync-x-kp-refused")) "kfzwop-sync-x-kp-refused" else "kfzwop-sync-y-kp-refused"
+                assertEquals(SYNC_REFUSAL, tagText(refusalTag), "KFZWOP banner gives the exact KFZW refusal message")
+                editCell("kfzwop-input-cell-0-0", "24.75")
+                onNodeWithTag("kfzwop-write-button").assertIsEnabled()
+            }
+            assertImage(stock, s.bytes())
         }
-        assertImage(stock, s.bytes())
+
+        kpOnly { s ->
+            val stock = s.bytes()
+            app {
+                openRail("Calibration")
+                openTab("KFZWOP")
+                pick(0, "Select KFZWOP Map", "KFZWOP")
+                openTab("KFMIOP")
+                pick(0, "Select KFMIOP Map", "KFMIOP")
+                assertFalse(selected(KfmiopPreferences).kpAddressNote, "counted KFMIOP clears kpAddressNote")
+                onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
+                onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
+                waitForIdle()
+                editCell("kfmiop-output-y_cell_0_15", "7000")
+                openTab("KFZWOP")
+                waitForIdle()
+                assertTrue(exists("kfzwop-sync-x-apply"), "counted KFMIOP offers load-axis Apply on KFZWOP")
+                assertTrue(exists("kfzwop-sync-y-apply"), "counted KFMIOP offers rpm-axis Apply on KFZWOP")
+                assertTrue(!exists("kfzwop-sync-x-kp-refused") && !exists("kfzwop-sync-y-kp-refused"), "no KP refusal shown")
+            }
+            assertImage(stock, s.bytes())
+        }
     }
 
+    // ── #209: every write path through refuseUnreliableKpResample ─────────
+
     /**
-     * #210: on a KP-only load KFZW reaches KFMIOP's axes only through the sync banners, which would apply breakpoints
-     * misread from the KP's "KFMIOP (AR 167FE)". They give the reason and no Apply; KFZW's own cell edits still write.
+     * #209 (single-map KFZW refusal; allowed + reopen is in [KpOnlyCalibrationScreensReplayTest]): when `KFZWMS`
+     * falls back to the legacy heuristic scan ([LegacyKpFixtures.legacyKfzwms]), moving a KFZW load breakpoint lists
+     * `KFZW2` and `KFZWMS` without claiming resampling, and clicking Write anyway refuses naming `'KFZWMS'`.
      */
     @Test
-    fun `KP only - KFZW offers no sync from the KFMIOP the KP misreads, and still writes its own edit`() = kpOnly { s ->
-        val stock = s.bytes()
-        app {
-            openKfzwAndSelect()
-            assertTrue(selected(KfmiopPreferences).kpAddressNote, "the KP's KFMIOP row carries '(AR 167FE)'")
-            // The KFMIOP screen publishes its axes as soon as it computes them.
-            openTab("KFMIOP")
-            waitForIdle()
-            openTab("KFZW")
-            waitForIdle()
-            assertTrue(!exists("kfzw-sync-x-apply"), "no Apply for the load axis recalculated from the KP's KFMIOP")
-            assertTrue(!exists("kfzw-sync-y-apply"), "no Apply for the rpm axis from the KP's KFMIOP")
-            assertTrue(
-                exists("kfzw-sync-x-kp-refused") || exists("kfzw-sync-y-kp-refused"),
-                "the KFZW screen says it will not take the KFMIOP axes from this KP"
-            )
-            editCell("kfzw-input-cell-0-8", "-9.75")
-            onNodeWithTag("kfzw-write-button").assertIsEnabled()
+    fun `KP only - single-map KFZW load write is refused naming KFZWMS when KFZWMS is legacy-scanned`() =
+        kpOnly(kp = LegacyKpFixtures.legacyKfzwms(publicFixture(KP))) { s ->
+            val stock = s.bytes()
+            assertLoadBreakpointPremise(stock)
+            app {
+                openKfzwAndSelect()
+                assertKfzwShown("-10.5")
+                editCell("kfzw-input-x_cell_0_2", "33")
+                onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
+                waitForIdle()
+                assertEquals(KFZW_LOAD_SHARERS, listedMaps().sorted(), "maps sharing 0x100ff")
+                assertTrue(DOES_NOT_RESAMPLE in tagText("shared-axis-warning"), "dialog does not claim resampling")
+                onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
+                waitForIdle()
+                val status = tagText("kfzw-write-status")
+                assertTrue("'KFZWMS'" in status && REFUSAL in status, "refused naming KFZWMS; got '$status'")
+            }
+            assertImage(stock, s.bytes())
         }
-        assertImage(stock, s.bytes())
-    }
+
+    /**
+     * #209 (KFZW switch-map batch allowed + reopen): on `EcuPlatform.MED17` with scalar `KVB` selected for KFMIOP on
+     * screen so `KfzwScreen` enters multi-switch-map mode through real UI, adding `KFZW` and `KFZW2` and rescaling to
+     * `100.5 %` load writes `0x100ff`, resamples `KFZW`, `KFZW2` and counted `KFZWMS` (as signed bytes: `0xA1` and
+     * `0xE1` at `0x11C08..0x11C09`), and persists after reopen.
+     */
+    @Test
+    fun `KP only - KFZW switch-map batch rescales KFZW and KFZW2, resamples counted KFZWMS as signed and reopens`() =
+        kpOnly(platform = EcuPlatform.MED17) { s ->
+            val stock = s.bytes()
+            assertLoadBreakpointPremise(stock)
+            val want = stock.copyOf().also { image ->
+                image.putHex(KFZW_X, SWITCH_X8_WRITTEN)
+                for ((z, hex) in SWITCH_TABLES_WRITTEN) image.putHex(z, hex)
+            }
+            app {
+                openSwitchMapsAndAddKfzwPair()
+                onNode(hasSetTextAction() and hasText("%")).performTextReplacement("100.5")
+                waitForIdle()
+                onNodeWithTag("kfzw-switch-write-button").assertIsEnabled().performClick()
+                waitForIdle()
+                assertEquals(listOf("KFZWMS"), listedMaps(), "KFZWMS is the remaining sharer outside the switch batch")
+                assertTrue(RESAMPLES_LISTED in tagText("shared-axis-warning"), "dialog confirms resampling")
+                onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
+                waitForIdle()
+
+                assertEquals("Written successfully", tagText("kfzw-switch-write-status"), "write status")
+                assertEquals(0xA1 to 0xE1, s.bytes().u8(0x11C08) to s.bytes().u8(0x11C09), "signed KFZWMS z[7][4..5]")
+                assertImage(want, s.bytes())
+                s.awaitShownMatchesDisk()
+                waitForIdle()
+                openTab("KFZW (Comparison)")
+                assertEquals("100.5", tagText("kfzw-original-x-11"), "re-read top load breakpoint")
+            }
+            reopened(s, platform = EcuPlatform.MED17) { fresh ->
+                app {
+                    openRail("Calibration")
+                    openTab("KFZW")
+                    openTab("KFZW (Comparison)")
+                    assertEquals("100.5", tagText("kfzw-original-x-11"), "top load breakpoint after reopening")
+                }
+                assertEquals(-95 * 0.75, parsed("KFZWMS").zAxis[7][4], 1e-9, "KFZWMS z[7][4] signed after reopening")
+                assertImage(want, fresh.bytes())
+            }
+        }
+
+    /**
+     * #209 (KFZW switch-map batch refused): when `KFZWMS` is legacy-scanned ([LegacyKpFixtures.legacyKfzwms]),
+     * rescaling the `KFZW + KFZW2` switch-map batch lists `KFZWMS`, does not claim resampling, and refuses naming
+     * `'KFZWMS'` with the BIN untouched.
+     */
+    @Test
+    fun `KP only - KFZW switch-map batch is refused naming KFZWMS when KFZWMS is legacy-scanned`() =
+        kpOnly(kp = LegacyKpFixtures.legacyKfzwms(publicFixture(KP)), platform = EcuPlatform.MED17) { s ->
+            val stock = s.bytes()
+            app {
+                openSwitchMapsAndAddKfzwPair()
+                onNode(hasSetTextAction() and hasText("%")).performTextReplacement("100.5")
+                waitForIdle()
+                onNodeWithTag("kfzw-switch-write-button").assertIsEnabled().performClick()
+                waitForIdle()
+                assertEquals(listOf("KFZWMS"), listedMaps(), "KFZWMS listed as affected sharer")
+                assertTrue(DOES_NOT_RESAMPLE in tagText("shared-axis-warning"), "dialog does not claim resampling")
+                onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
+                waitForIdle()
+                val status = tagText("kfzw-switch-write-status")
+                assertTrue(
+                    "Refusing to write 'KFZW', 'KFZW2': it would resample 'KFZWMS' onto the new breakpoints." in status &&
+                        REFUSAL in status,
+                    "switch-map refusal names KFZW, KFZW2 and KFZWMS; got '$status'"
+                )
+            }
+            assertImage(stock, s.bytes())
+        }
+
+    /**
+     * #209 (KFMIOP allowed + reopen): on the counted-read 2019 KP, rescaling KFMIOP for a 3000 mbar MAP sensor,
+     * 2500 mbar boost, and 7000 rpm top breakpoint writes `0x162e8`, `0x12b04`, `KFMIOP`, and resampled `KFZWOP` and
+     * `KFZWOP2` matching [Me7SessionW5.kfmiopWritten], and persists after reopen.
+     */
+    @Test
+    fun `KP only - KFMIOP writes rescaled axes and cells resampling counted KFZWOP and KFZWOP2, and reopens`() =
+        kpOnly { s ->
+            val stock = s.bytes()
+            Me7SessionW5.assertStockBytes("2019 KP + 0002", stock, sixteenBit = false)
+            val want = Me7SessionW5.kfmiopWritten(stock, damosOnlyMaps = false)
+            app {
+                openRail("Calibration")
+                openTab("KFMIOP")
+                pick(0, "Select KFMIOP Map", "KFMIOP")
+                assertFalse(selected(KfmiopPreferences).kpAddressNote, "counted KFMIOP clears kpAddressNote")
+
+                onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
+                onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
+                waitForIdle()
+                editCell("kfmiop-output-y_cell_0_15", "7000")
+                onNodeWithTag("kfmiop-write-button").assertIsEnabled().performClick()
+                waitForIdle()
+                assertEquals(listOf("KFZWOP", "KFZWOP2"), listedMaps().sorted(), "KFZWOP and KFZWOP2 share KFMIOP's axes")
+                assertTrue(RESAMPLES_LISTED in tagText("shared-axis-warning"), "dialog confirms resampling")
+                onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
+                waitForIdle()
+
+                assertEquals("Written successfully", tagText("kfmiop-write-status"), "write status")
+                assertImage(want, s.bytes())
+                s.awaitShownMatchesDisk(listOf(selected(KfmiopPreferences)))
+                waitForIdle()
+                assertEquals("7000", tagText("kfmiop-input-y-15"), "re-read KFMIOP rpm[15]")
+                assertEquals("243.22", tagText("kfmiop-input-x-10"), "re-read KFMIOP load[10] = 10377 x 0.023438")
+            }
+            reopened(s) { fresh ->
+                app {
+                    openRail("Calibration")
+                    openTab("KFMIOP")
+                    assertEquals("7000", tagText("kfmiop-input-y-15"), "KFMIOP rpm[15] after reopening")
+                    assertEquals("243.22", tagText("kfmiop-input-x-10"), "KFMIOP load[10] after reopening")
+                }
+                assertImage(want, fresh.bytes())
+            }
+        }
+
+    /**
+     * #209 (KFMIOP refused): when a legacy-scanned 16-bit sharer (`KFLDIMX` via
+     * [LegacyKpFixtures.legacy16BitRpmSharer]) shares KFMIOP's `0x12b04` rpm axis, moving a KFMIOP rpm breakpoint
+     * lists `KFLDIMX, KFZWOP, KFZWOP2`, does not claim resampling, and refuses naming `'KFLDIMX'`.
+     */
+    @Test
+    fun `KP only - KFMIOP rpm write is refused naming legacy-scanned KFLDIMX when it shares the rpm axis`() =
+        kpOnly(kp = LegacyKpFixtures.legacy16BitRpmSharer(0x12B04, publicFixture(KP))) { s ->
+            val stock = s.bytes()
+            app {
+                openRail("Calibration")
+                openTab("KFMIOP")
+                pick(0, "Select KFMIOP Map", "KFMIOP")
+                assertFalse(selected(KfmiopPreferences).kpAddressNote, "KFMIOP itself is counted-read")
+                editCell("kfmiop-output-y_cell_0_15", "7000")
+                onNodeWithTag("kfmiop-write-button").assertIsEnabled().performClick()
+                waitForIdle()
+                assertEquals(listOf("KFLDIMX", "KFZWOP", "KFZWOP2"), listedMaps().sorted(), "maps sharing 0x12b04")
+                assertTrue(DOES_NOT_RESAMPLE in tagText("shared-axis-warning"), "dialog does not claim resampling")
+                onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
+                waitForIdle()
+                val status = tagText("kfmiop-write-status")
+                assertTrue(
+                    "Refusing to write 'KFMIOP': it would resample 'KFLDIMX' onto the new breakpoints." in status &&
+                        REFUSAL in status,
+                    "KFMIOP refusal names KFLDIMX only; got '$status'"
+                )
+            }
+            assertImage(stock, s.bytes())
+        }
+
+    /**
+     * #209 (KFMIRL refused; allowed + reopen is covered above): when a legacy-scanned 16-bit sharer (`KFLDIMX` via
+     * [LegacyKpFixtures.legacy16BitRpmSharer]) shares KFMIRL's `0x14bb6` rpm axis, moving a KFMIRL rpm breakpoint
+     * lists `KFLDIMX` and refuses naming `'KFLDIMX'`.
+     */
+    @Test
+    fun `KP only - KFMIRL rpm write is refused naming legacy-scanned KFLDIMX when it shares KFMIRL's rpm axis`() =
+        kpOnly(kp = LegacyKpFixtures.legacy16BitRpmSharer(0x14BB6, publicFixture(KP))) { s ->
+            val stock = s.bytes()
+            app {
+                openRail("Calibration")
+                openTab("KFMIRL")
+                pick(0, "Select KFMIOP Map", "KFMIOP")
+                pick(1, "Select KFMIRL Map", "KFMIRL")
+                assertFalse(selected(KfmiopPreferences).kpAddressNote)
+                assertFalse(selected(KfmirlPreferences).kpAddressNote)
+                editCell("kfmirl-output-y_cell_0_12", "4760")
+                onNodeWithTag("kfmirl-write-button").assertIsEnabled().performClick()
+                waitForIdle()
+                assertEquals(listOf("KFLDIMX"), listedMaps(), "KFLDIMX shares 0x14bb6")
+                assertTrue(DOES_NOT_RESAMPLE in tagText("shared-axis-warning"), "dialog does not claim resampling")
+                onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
+                waitForIdle()
+                val status = tagText("kfmirl-write-status")
+                assertTrue(
+                    "Refusing to write 'KFMIRL': it would resample 'KFLDIMX' onto the new breakpoints." in status &&
+                        REFUSAL in status,
+                    "KFMIRL refusal names KFLDIMX; got '$status'"
+                )
+            }
+            assertImage(stock, s.bytes())
+        }
+
+    /**
+     * #209 (KFVPDKSD refused; allowed + reopen is in [KpOnlyCalibrationScreensReplayTest]): when `KFVPDKSE` falls back
+     * to the legacy heuristic scan on `0x12b42` ([LegacyKpFixtures.legacyKfvpdksdSharer]), writing KFVPDKSD from
+     * [ThrottleW10.ME7_LOGS] lists `KFVPDKSE` and refuses naming `'KFVPDKSE'`.
+     */
+    @Test
+    fun `KP only - KFVPDKSD write is refused naming KFVPDKSE when KFVPDKSE is legacy-scanned`() =
+        kpOnly(kp = LegacyKpFixtures.legacyKfvpdksdSharer(publicFixture(KP))) { s ->
+            val stock = s.bytes()
+            val logs = Files.createTempDirectory("mxt-kp-guard-logs").toFile().also { it.deleteOnExit() }
+            ThrottleW10.ME7_LOGS.map(::publicFixture).forEach { it.copyTo(File(logs, it.name)).deleteOnExit() }
+            val chooser = FakeFileChooser()
+            app(chooser = chooser) {
+                openRail("Calibration")
+                openTab("KFVPDKSD/E")
+                pick(0, "Select KFVPDKSD Map", "KFVPDKSD")
+                assertFalse(selected(KfvpdksdPreferences).kpAddressNote, "KFVPDKSD itself is counted-read")
+                importOnTool(chooser, logs.listFiles()!!.toList())
+                val deadline = System.currentTimeMillis() + ReplayHarness.DEFAULT_TIMEOUT_MS
+                while (count("Loading logs...") > 0) {
+                    assertTrue(System.currentTimeMillis() < deadline, "the logs never finished loading")
+                    waitForIdle()
+                    Thread.sleep(50)
+                }
+                Thread.sleep(500)
+                waitForIdle()
+
+                onNode(hasText("Write KFVPDKSD to R1") and hasClickAction()).assertIsEnabled().performClick()
+                waitForIdle()
+                assertEquals(listOf("KFVPDKSE"), listedMaps(), "KFVPDKSE shares 0x12b42")
+                assertTrue(DOES_NOT_RESAMPLE in tagText("shared-axis-warning"), "dialog does not claim resampling")
+                onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
+                waitForIdle()
+                val status = tagText("kfvpdksd-write-status")
+                assertTrue(
+                    "Refusing to write 'KFVPDKSD': it would resample 'KFVPDKSE' onto the new breakpoints." in status &&
+                        REFUSAL in status,
+                    "KFVPDKSD refusal names KFVPDKSE; got '$status'"
+                )
+            }
+            assertImage(stock, s.bytes())
+        }
+
+    /**
+     * #209 (KFZWOP refused; allowed + reopen is in [KpOnlyCalibrationScreensReplayTest]): when a legacy-scanned
+     * 16-bit sharer (`KFLDIMX` via [LegacyKpFixtures.legacy16BitRpmSharer]) shares KFZWOP's `0x12b04` rpm axis (with
+     * no pending KFMIOP edit), moving a KFZWOP rpm breakpoint lists `KFLDIMX, KFMIOP, KFZWOP2` and refuses naming
+     * `'KFLDIMX'`.
+     */
+    @Test
+    fun `KP only - KFZWOP rpm write is refused naming legacy-scanned KFLDIMX when it shares the rpm axis`() =
+        kpOnly(kp = LegacyKpFixtures.legacy16BitRpmSharer(0x12B04, publicFixture(KP))) { s ->
+            val stock = s.bytes()
+            app {
+                openRail("Calibration")
+                openTab("KFZWOP")
+                pick(0, "Select KFZWOP Map", "KFZWOP")
+                assertFalse(selected(KfzwopPreferences).kpAddressNote, "KFZWOP itself is counted-read")
+                editCell("kfzwop-output-y_cell_0_12", "4760")
+                onNodeWithTag("kfzwop-write-button").assertIsEnabled().performClick()
+                waitForIdle()
+                assertEquals(listOf("KFLDIMX", "KFMIOP", "KFZWOP2"), listedMaps().sorted(), "maps sharing 0x12b04")
+                assertTrue(DOES_NOT_RESAMPLE in tagText("shared-axis-warning"), "dialog does not claim resampling")
+                onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
+                waitForIdle()
+                val status = tagText("kfzwop-write-status")
+                assertTrue(
+                    "Refusing to write 'KFZWOP': it would resample 'KFLDIMX' onto the new breakpoints." in status &&
+                        REFUSAL in status,
+                    "KFZWOP refusal names KFLDIMX only; got '$status'"
+                )
+            }
+            assertImage(stock, s.bytes())
+        }
+
+    // ── #212: empty map picker ────────────────────────────────────────────
 
     /**
      * #212: Calibration opens only with a BIN and a definition source, so the picker is empty when the source holds no
@@ -242,7 +699,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
      */
     @Test
     fun `XDF on the 16-bit KFZW BIN - a load write through the 8-bit KFZW names the 16-bit KFZW before it resamples`() =
-        xdfSession(withKp = false, bin = BIN_16BIT, loadAt = KFZW_X_16BIT) { s, xdf ->
+        xdfSession(withKp = false, bin = BIN_16BIT, loadAt = KFZW_X_16BIT) { s, _ ->
             val stock = s.bytes()
             assertLoadBreakpointPremise(stock)
             assertEquals(0x0C to 0xA0, stock.u8(KFZW_X_16BIT - 2) to stock.u8(KFZW_X_16BIT), "16-bit load axis: count and first u16")
@@ -333,6 +790,41 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
             assertImage(stock, s.bytes())
         }
 
+    // ── helpers ───────────────────────────────────────────────────────────
+
+    private fun publicFixture(relative: String): File =
+        ReplayFixtures.file(relative).also { assertTrue(it.isFile, "Public fixture missing: ${it.path}") }
+
+    private fun ComposeUiTest.openSwitchMapsAndAddKfzwPair() {
+        openRail("Calibration")
+        openTab("KFZW")
+        // Select scalar 1x1 KVB for KFMIOP on MED17 to enter multi-switch-map mode through real UI.
+        onAllNodes(hasText("Select Map") and hasClickAction())[1].performClick()
+        waitForIdle()
+        onNodeWithText("Select KFMIOP Map").assertExists()
+        onNode(hasSetTextAction() and hasText("Filter")).performTextReplacement("KVB")
+        waitForIdle()
+        onNodeWithTag("map-picker-item-KVB").performClick()
+        onNodeWithTag("map-picker-set").performClick()
+        waitForIdle()
+        addSwitchMap("KFZW")
+        addSwitchMap("KFZW2")
+    }
+
+    private fun ComposeUiTest.addSwitchMap(table: String) {
+        onNode(hasText("+ Add Switch Map") and hasClickAction()).performClick()
+        waitForIdle()
+        onNodeWithText("Add Switch Map").assertExists()
+        onNode(hasSetTextAction() and hasText("Filter")).performTextReplacement(table)
+        waitForIdle()
+        val row = hasTestTag("map-picker-item-$table")
+        runCatching { onNodeWithTag("map-picker-list").performScrollToNode(row) }
+        waitForIdle()
+        onNode(row).performClick()
+        onNodeWithTag("map-picker-set").performClick()
+        waitForIdle()
+    }
+
     /** Picks the 8-bit "KFZW: Ignition angle map" in the KFZW picker, not the 16-bit variants listed beside it. */
     private fun ComposeUiTest.pickKfzw8Bit() {
         onAllNodes(hasText("Select Map") and hasClickAction())[0].performClick()
@@ -352,13 +844,12 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         onAllNodes(hasText("", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
             .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }.filter { it.length > 20 }
 
-
     /** The 2019 XDF and the BIN, the MBox profile applied, and with [withKp] a copy of the KP beside them. */
     private fun xdfSession(
         withKp: Boolean, bin: String = BIN, loadAt: Int = KFZW_X, block: (ReplaySession, File) -> Unit
     ) = ConfigurationW6.withOwnPreferences {
-        val xdf = PrivateTestData.file(XDF)
-        AxisRescalerKfzwSession.open(AxisRescalerKfzwSession.ME7, xdf, PrivateTestData.file(bin)).use { s ->
+        val xdf = publicFixture(XDF)
+        AxisRescalerKfzwSession.open(AxisRescalerKfzwSession.ME7, xdf, publicFixture(bin)).use { s ->
             assertTrue(s.xdfLoaded, "the app never finished loading ${xdf.name}")
             if (withKp) addKp(s) else awaitNoKp(s)
             val kfzw = AxisRescalerKfzwSession.kfzwDefinition()
@@ -375,7 +866,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
 
     /** Loads a private copy of the KP beside the open XDF and waits for a map only the KP adds. */
     private fun addKp(s: ReplaySession) {
-        val kp = ReplayFixtures.file(KP)
+        val kp = publicFixture(KP)
         KpFilePreferences.setFile(kp.copyTo(File(s.binFile.parentFile, kp.name), overwrite = true))
         ConfigurationW6.awaitKpDefinitions(kp)
         awaitMapList("the app never added the KP's maps") { names -> "KFZW 16" in names }
@@ -403,9 +894,13 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
     }
 
     /** The KP and the BIN through their file preferences, no XDF, and no map selected. */
-    private fun kpOnly(block: (ReplaySession) -> Unit) = ConfigurationW6.withOwnPreferences {
-        EcuPlatformPreference.platform = EcuPlatform.ME7
-        ConfigurationW6.openKp(ReplayFixtures.file(KP), ReplayFixtures.file(BIN)).use { s ->
+    private fun kpOnly(
+        kp: File = publicFixture(KP),
+        platform: EcuPlatform = EcuPlatform.ME7,
+        block: (ReplaySession) -> Unit
+    ) = ConfigurationW6.withOwnPreferences {
+        EcuPlatformPreference.platform = platform
+        ConfigurationW6.openKp(kp, publicFixture(BIN)).use { s ->
             assertTrue(XdfParser.tableDefinitions.value.isEmpty(), "no XDF is open")
             awaitKpMapListOnly(s)
             assertNull(KfzwPreferences.getSelectedMap(), "no map is selected before the user picks one")
@@ -413,12 +908,36 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         }
     }
 
+    private fun reopened(
+        s: ReplaySession,
+        kp: File = publicFixture(KP),
+        platform: EcuPlatform = EcuPlatform.ME7,
+        block: (ReplaySession) -> Unit
+    ) {
+        val blank = File(s.binFile.parentFile, "blank.bin")
+        blank.writeBytes(ByteArray(s.bytes().size))
+        val held = s.shown
+        BinFilePreferences.setFile(blank)
+        val deadline = System.currentTimeMillis() + ReplayHarness.DEFAULT_TIMEOUT_MS
+        while (s.shown === held) {
+            assertTrue(System.currentTimeMillis() < deadline, "the app never read the blank BIN")
+            Thread.sleep(50)
+        }
+        BinFilePreferences.clear()
+        KpFilePreferences.clear()
+        EcuPlatformPreference.platform = platform
+        ConfigurationW6.openKp(kp, s.binFile).use { fresh ->
+            awaitKpMapListOnly(fresh)
+            block(fresh)
+        }
+    }
+
+    private fun parsed(name: String) = BinParser.mapList.value.first { (def, _) -> def.tableName == name }.second
+
     private fun app(
         onConfiguration: Boolean = false, chooser: FakeFileChooser = FakeFileChooser(), test: ComposeUiTest.() -> Unit
     ) {
-        val navState = NavigationState() // after the platform preference, which it reads once
-        // The default profile selects every map by itself on Setup, which the user now opens from the car (the app
-        // opens on its Revisions). The sessions about picking on the calibration screens come up on Calibration.
+        val navState = NavigationState()
         if (!onConfiguration) navState.navigateToCalibration()
         runSkikoComposeUiTest(size = WINDOW, testTimeout = 10.minutes) {
             setContent {
@@ -438,7 +957,6 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         openTab("KFZW")
         assertEquals(2, count(NOTHING_SELECTED), "nothing is selected yet")
         pick(0, "Select KFZW Map", "KFZW")
-        // KFMIOP only has to be configured for Write to be enabled; its values are not read here.
         pick(1, "Select KFMIOP Map", "KFMIOP")
         val kfzw = selected(KfzwPreferences)
         assertEquals(KFZW_Z to KFZW_X, kfzw.zAxis.address to kfzw.xAxis?.address, "the 8-bit KFZW is selected")
@@ -477,12 +995,18 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
     private fun selected(preference: MapPreference) =
         assertNotNull(preference.getSelectedMap(), "no map is selected").first
 
-
     private fun ComposeUiTest.count(text: String): Int =
         onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().size
 
     private fun ComposeUiTest.exists(tag: String): Boolean =
         onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    private fun ComposeUiTest.listedMaps(): List<String> {
+        fun texts(node: SemanticsNode): List<String> =
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + node.children.flatMap(::texts)
+        val list = onNodeWithTag("shared-axis-affected-list", useUnmergedTree = true).fetchSemanticsNode()
+        return texts(list).joinToString("\n").split("•").map { it.trim() }.filter { it.isNotEmpty() }
+    }
 
     private fun assertImage(want: ByteArray, got: ByteArray) {
         assertEquals(
@@ -494,4 +1018,9 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
 
     private fun ByteArray.u8(at: Int) = this[at].toInt() and 0xFF
 
+    private fun ByteArray.putHex(at: Int, hex: String) {
+        for (i in 0 until hex.length / 2) {
+            this[at + i] = hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+        }
+    }
 }

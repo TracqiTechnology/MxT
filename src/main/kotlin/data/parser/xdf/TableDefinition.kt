@@ -6,7 +6,10 @@ data class TableDefinition(
     val xAxis: AxisDefinition?,
     val yAxis: AxisDefinition?,
     val zAxis: AxisDefinition,
-    /** Set only for a WinOLS KP map whose own name carries an "(AR …)" note; see [data.parser.kp.KpMapDefinition]. */
+    /**
+     * True only for a WinOLS KP map whose layout came from the legacy heuristic scan rather than a counted v2 record;
+     * false for counted KP definitions and for XDF, CSV, and A2L definitions. See [data.parser.kp.KpMapDefinition.addressNote].
+     */
     val kpAddressNote: Boolean = false
 ) {
     override fun toString(): String {

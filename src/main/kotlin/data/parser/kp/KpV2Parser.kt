@@ -117,7 +117,7 @@ internal object KpV2Parser {
                 name, description, address, cols, rows, width * 8, value.factor, value.unit, address,
                 xa?.address ?: -1, ya?.address ?: -1, x.value.factor, y.value.factor, x.value.unit, y.value.unit,
                 TableDefinition(name, description, xa, ya, z),
-                addressNote = "(AR " in name
+                addressNote = false
             ))
         }
         require(r.position == blob.size) { "Trailing or unparsed KP records" }

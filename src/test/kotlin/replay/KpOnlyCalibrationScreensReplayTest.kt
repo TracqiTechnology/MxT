@@ -22,6 +22,7 @@ import data.diagnostics.DiagnosticCollector
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import data.parser.kp.KpHintParser
+import data.parser.kp.LegacyKpFixtures
 import data.parser.xdf.XdfParser
 import data.preferences.MapPreference
 import data.preferences.bin.BinFilePreferences
@@ -62,9 +63,10 @@ import kotlin.time.Duration.Companion.minutes
  * maps for the user.
  *
  * Expected values come from the BIN bytes (`xxd` of 8D0907551M-0002.bin, scales and addresses as Bosch's DAMOS
- * C22mb31g gives them, derived in [ConfigurationW6] and [Me7SessionW5]) and from WinOLS's CSV export of the KP
- * (`example/me7/kp/8D0907551M-20190711.csv`). On this KP only KFZW and KFZW2 are read as the DAMOS has them; the
- * KFMIOP, KFMIRL, KFVPDKSD and KFZWOP tests therefore only select the map and pin none of its values (#138).
+ * C22mb31g gives them, derived in [ConfigurationW6], [Me7SessionW5] and [ThrottleW10]) and from WinOLS's CSV export
+ * of the KP (`example/me7/kp/8D0907551M-20190711.csv`). Since #138 the KP's "(AR …)" records read their stored axes
+ * from the counted v2 stream, so KP-only KFZW axis writes (resampling signed KFZWMS), KFZWOP axis writes (resampling
+ * KFMIOP and KFZWOP2) and KFVPDKSD log-driven writes (resampling KFVPDKSE) now go through and persist on reopen.
  */
 @Tag("replay")
 @RequiresPrivateTestData
@@ -161,6 +163,24 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             KFZW_Z to "37 35 30 2c 29 21 1c 14 0f 0e 01 f9",
             0x11D32 to "3f 3d 36 2f 2a 23 1b 15 11 0d 06 fd"
         )
+
+        /**
+         * KFZWOP / KFZWOP2 / KFMIOP shared RPM axis at 0x12b04 (16 x u16 LE, 0.25 * X):
+         * stock y[11] = 18080 -> 4520 rpm, y[12] at 0x12B1C = 20000 (`20 4e`) -> 5000 rpm.
+         * Moving y[12] to 4760 rpm (exact midpoint, raw 19040 = 0x4A60 = `60 4a`) leaves every other breakpoint
+         * untouched, so on KFZWOP (0x1140e, 11 x u8 * 0.75), KFZWOP2 (0x114be, 11 x u8 * 0.75), and KFMIOP (0x16186,
+         * 11 x u16 LE * 0.001526) only row 12 changes, to floor((row11 + row12) / 2):
+         *  - KFZWOP  row 11 | 12: 60 56 49 43 40 37 35 34 33 32 30 | 61 56 49 43 41 38 36 35 34 32 30
+         *  - KFZWOP2 row 11 | 12: 63 61 55 46 42 41 38 37 35 34 33 | 63 62 55 48 42 41 38 37 35 34 33
+         *  - KFMIOP  row 11 | 12: 3966 6685 10420 17652 22151 26286 34821 43409 48732 53669 58631 |
+         *                         4106 6619 10486 17484 22151 26557 35292 43428 48845 53514 58859
+         */
+        const val KFZWOP_RPM_12 = 0x12B04 + 12 * 2
+        val KFZWOP_ROW_12_U8 = mapOf(
+            0x1140E to intArrayOf(60, 56, 49, 43, 40, 37, 35, 34, 33, 32, 30),
+            0x114BE to intArrayOf(63, 61, 55, 47, 42, 41, 38, 37, 35, 34, 33)
+        )
+        val KFMIOP_ROW_12_U16 = intArrayOf(4036, 6652, 10453, 17568, 22151, 26421, 35056, 43418, 48788, 53591, 58745)
     }
 
     // ── KFZW: select and write ────────────────────────────────────────────
@@ -228,39 +248,46 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
     // ── KFZW: a new load breakpoint ───────────────────────────────────────
 
     /**
-     * MxT reads the KP's "KFZWMS (AR 12147)" as unsigned bytes where the DAMOS has it signed (DamosW2Known, pending
-     * #138), so resampling it onto a new load breakpoint would store wrong cells. The confirmation still names it;
-     * confirming is refused for that reason and nothing is written.
-     *
-     * Since the writer counts "KFZW 16" as the same data as KFZW, this refusal alone keeps KFZWMS from being
-     * written. Expected to change when #138 lands.
+     * Changed by #138: before #138 MxT read the KP's "KFZWMS (AR 12147)" via the legacy heuristic scan (unsigned
+     * bytes, `kpAddressNote = true`) and this test asserted the refusal naming `'KFZWMS'` (that refusal stays pinned
+     * on a legacy-scanned record in [KpOnlyWriteGuardsReplayTest]). Counted v2 parsing now reads KFZWMS as signed
+     * bytes on `0x100ff / 0x100c2` (`kpAddressNote = false`), so the KP-only load write goes through and resamples
+     * KFZWMS as signed (`0xC1` at `0x11C06`, not `0x41`).
      */
     @Test
-    fun `KP only - a new KFZW load breakpoint that would resample KFZWMS is refused and nothing is written`() =
+    fun `KP only - a new KFZW load breakpoint is written and KFZWMS is resampled as signed`() =
         kpOnly { s ->
             val stock = s.bytes()
             assertLoadBreakpointPremise(stock)
+            val want = stock.copyOf().also { image ->
+                image[LOAD_2] = 0x2C
+                for ((z, column) in COLUMN_2_AFTER) {
+                    column.split(" ").forEachIndexed { row, byte -> image[z + row * 12 + 2] = byte.toInt(16).toByte() }
+                }
+            }
             app {
                 openKfzwAndSelect()
                 assertKfzwShown("-10.5")
-                writeNewLoadBreakpoint()
+                writeNewLoadBreakpoint(RESAMPLES_LISTED, KFZW_LOAD_SHARERS)
 
-                val status = tagText("kfzw-write-status")
-                assertTrue(
-                    status.contains("'KFZWMS'") && status.contains(REFUSAL),
-                    "the write must be refused naming KFZWMS; status '$status'"
-                )
-                assertImage(stock, s.bytes())
-                assertStockLoadAxisHeld(s)
+                assertEquals("Written successfully", tagText("kfzw-write-status"), "write status")
+                assertEquals(0xC1, s.bytes().u8(KFZWMS_CELL), "KFZWMS z[7][2], resampled from signed bytes")
+                assertImage(want, s.bytes())
+                s.awaitShownMatchesDisk(listOf(selected(KfzwPreferences)))
+                waitForIdle()
+                openTab("KFZW (Comparison)")
+                assertEquals("33", tagText("kfzw-original-x-2"), "the re-read third load breakpoint")
+                assertEquals(33.0, parsed("KFZW 16").xAxis[2], 1e-9, "the re-read third load breakpoint of KFZW 16")
             }
             reopened(s) { fresh ->
                 app {
                     openRail("Calibration")
                     openTab("KFZW")
-                    assertKfzwShown("-10.5")
-                    assertEquals("27", tagText("kfzw-input-x-2"), "the third load breakpoint after reopening")
+                    openTab("KFZW (Input)")
+                    assertEquals("33", tagText("kfzw-input-x-2"), "the third load breakpoint after reopening")
                 }
-                assertImage(stock, fresh.bytes())
+                assertEquals(33.0, parsed("KFZW 16").xAxis[2], 1e-9, "KFZW 16's third load breakpoint after reopening")
+                assertImage(want, fresh.bytes())
             }
         }
 
@@ -397,26 +424,46 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
     }
 
     /**
-     * Without the XDF the screen refuses before the writer, naming KFZWMS (unreadable until #138): the writer's
-     * new rule does not open this path. Nothing is written.
+     * Changed by #138: before #138 this test asserted the refusal naming `'KFZWMS'` because the KP's
+     * `"KFZWMS (AR 12147)"` came from the legacy heuristic scan. Counted v2 parsing now reads KFZWMS as signed on
+     * `0x100ff / 0x100c2`, so the KP-only rpm write goes through over `"KFZW 16"` / `"KFZW2 16"` and resamples
+     * KFZWMS as signed (`0x01` at `0x11C43`, not `0x81`).
      */
     @Test
-    fun `KP only - a new KFZW rpm breakpoint that would resample KFZWMS is refused and nothing is written`() =
+    fun `KP only - a new KFZW rpm breakpoint is written and KFZWMS is resampled as signed`() =
         kpOnly { s ->
             val stock = s.bytes()
             assertEquals(0x7D, stock.u8(RPM_12), "the BIN is not the one the expected values are derived from")
+            val want = stock.copyOf().also { image ->
+                image[RPM_12] = 0x77
+                for ((z, row) in ROW_12_AFTER) {
+                    row.split(" ").forEachIndexed { column, byte -> image[z + 12 * 12 + column] = byte.toInt(16).toByte() }
+                }
+            }
             app {
                 openKfzwAndSelect()
-                writeNewRpmBreakpoint()
+                assertKfzwShown("-10.5")
+                writeNewRpmBreakpoint(RESAMPLES_LISTED, KFZW_RPM_SHARERS)
 
-                val status = tagText("kfzw-write-status")
-                assertTrue(
-                    status.contains("'KFZWMS'") && status.contains(REFUSAL),
-                    "the write must be refused naming KFZWMS; status '$status'"
-                )
-                assertImage(stock, s.bytes())
+                assertEquals("Written successfully", tagText("kfzw-write-status"), "write status")
+                assertEquals(0x01, s.bytes().u8(KFZWMS_ROW_12_CELL), "KFZWMS z[12][3], resampled from signed bytes")
+                assertImage(want, s.bytes())
+                s.awaitShownMatchesDisk(listOf(selected(KfzwPreferences)))
+                waitForIdle()
+                openTab("KFZW (Comparison)")
+                assertEquals("4760", tagText("kfzw-original-y-12"), "the re-read rpm breakpoint 12")
+                assertRow12()
             }
-            reopened(s) { fresh -> assertImage(stock, fresh.bytes()) }
+            reopened(s) { fresh ->
+                app {
+                    openRail("Calibration")
+                    openTab("KFZW")
+                    openTab("KFZW (Input)")
+                    assertEquals("4760", tagText("kfzw-input-y-12"), "rpm breakpoint 12 after reopening")
+                }
+                assertRow12()
+                assertImage(want, fresh.bytes())
+            }
         }
 
     private fun assertRpmBreakpointWritten(s: ReplaySession, xdf: File) {
@@ -678,59 +725,171 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
         }
     }
 
-    // ── a map the screen cannot calculate from ────────────────────────────
+    // ── profile-selected KFZWOP and KFVPDKSD (#138, Dec 6 list) ───────────
 
     /**
-     * The app as it starts: on Configuration, whose default profile selects KFZWOP from the KP. The KP reader
-     * does not give this map strictly increasing axes (DamosW2Known, KFZWOP AxisType x and y, pending #138).
-     * Expected to change when #138 lands: once the axes read right the guard no longer fires. The guard itself
-     * stays covered by [KfzwopUnusableAxisReplayTest]. No axis or cell value of the map is asserted.
+     * Changed by #138: before #138 the legacy heuristic scan misread KFZWOP's 16-bit axes (`0x162e8 / 0x12b04`) as
+     * 8-bit, so this test asserted `"axes are not strictly increasing"` with Write disabled (the unusable-axis guard
+     * itself stays covered by [KfzwopUnusableAxisReplayTest]). Counted v2 parsing now reads KFZWOP's stored axes, so
+     * editing rpm breakpoint 12 (`5000 -> 4760`) writes `0x12B1C = 0x4A60`, resamples KFMIOP and KFZWOP2, and
+     * persists after reopen.
      */
     @Test
-    fun `KP only - the KFZWOP screen opens on the profile's map, says why it cannot calculate and writes nothing`() =
+    fun `KP only - the KFZWOP screen opens on the profile's map, writes a new rpm breakpoint resampling KFMIOP and KFZWOP2 and reopens`() =
         kpOnly { s ->
             val stock = s.bytes()
+            assertEquals(20000, ThrottleW10.u16(stock, KFZWOP_RPM_12), "stock KFZWOP rpm[12] = 5000 / 0.25")
+            val want = stock.copyOf().also { image ->
+                image.putU16Le(KFZWOP_RPM_12, 19040)
+                for ((z, row) in KFZWOP_ROW_12_U8) {
+                    row.forEachIndexed { col, byte -> image[z + 12 * 11 + col] = byte.toByte() }
+                }
+                KFMIOP_ROW_12_U16.forEachIndexed { col, word -> image.putU16Le(0x16186 + 12 * 22 + col * 2, word) }
+            }
             app(onConfiguration = true) {
                 awaitProfileSelection(KfzwopPreferences, "KFZWOP")
                 openRail("Calibration")
                 openTab("KFZWOP")
-                onNodeWithText("axes are not strictly increasing", substring = true).assertExists()
-                onNodeWithTag("kfzwop-write-button").assertIsNotEnabled()
+                openTab("KFZWOP (Input)")
+                assertEquals("9.75", tagText("kfzwop-input-x-0"), "KFZWOP first load breakpoint")
+                assertEquals("440", tagText("kfzwop-input-y-0"), "KFZWOP first rpm breakpoint")
+                assertEquals("25.5", tagText("kfzwop-input-cell-0-0"), "KFZWOP z[0][0] = 34 x 0.75")
+                assertEquals("5000.00", tagText("kfzwop-output-y_cell_0_12"), "stock KFZWOP rpm[12]")
+
+                editCell("kfzwop-output-y_cell_0_12", "4760")
+                onNodeWithTag("kfzwop-write-button").assertIsEnabled().performClick()
+                waitForIdle()
+                assertEquals(
+                    listOf("KFMIOP", "KFZWOP2"),
+                    if (exists("shared-axis-affected-list")) listedMaps().sorted() else emptyList(),
+                    "maps sharing KFZWOP's 0x12b04 rpm axis"
+                )
+                assertTrue(RESAMPLES_LISTED in tagText("shared-axis-warning"), "dialog confirms resampling")
+                onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
+                waitForIdle()
+
+                assertEquals("Written successfully", tagText("kfzwop-write-status"), "write status")
+                assertImage(want, s.bytes())
+                s.awaitShownMatchesDisk(listOf(selected(KfzwopPreferences)))
+                waitForIdle()
+                openTab("KFZWOP (Comparison)")
+                assertEquals("4760", tagText("kfzwop-original-y-12"), "re-read KFZWOP rpm[12]")
+                assertEquals("45", tagText("kfzwop-original-cell-12-0"), "re-read KFZWOP z[12][0] = 60 x 0.75")
             }
-            assertImage(stock, s.bytes())
+            reopened(s) { fresh ->
+                app {
+                    openRail("Calibration")
+                    openTab("KFZWOP")
+                    openTab("KFZWOP (Input)")
+                    assertEquals("4760", tagText("kfzwop-input-y-12"), "KFZWOP rpm[12] after reopening")
+                    assertEquals("45", tagText("kfzwop-input-cell-12-0"), "KFZWOP z[12][0] after reopening")
+                }
+                assertImage(want, fresh.bytes())
+            }
         }
 
     /**
-     * The app as it starts, as above: the default profile selects KFVPDKSD from the KP, which is read without
-     * usable axes (DamosW2Known, KFVPDKSD AxisUnread x and y, pending #138). Loading logs used to throw. Expected
-     * to change when #138 lands: once the axes read, the guard no longer fires. No value of the map is asserted.
+     * Changed by #138: before #138 the legacy heuristic scan gave KFVPDKSD unusable axes (`0x100 / 0x2000000`), so
+     * this test asserted `"axis has no values"` with Write disabled (that guard is now pinned on a legacy-scanned
+     * KFVPDKSD below). Counted v2 parsing reads KFVPDKSD and KFVPDKSE on `0x12b42 / 0x12ac8`, so loading
+     * [ThrottleW10.ME7_LOGS] calculates KFVPDKSD, writes the rescaled ratio axis and both maps, and persists on reopen.
      */
     @Test
-    fun `KP only - the KFVPDKSD screen loads logs on the profile's map, says why it cannot calculate and writes nothing`() =
+    fun `KP only - the KFVPDKSD screen loads logs on the profile's map, writes KFVPDKSD resampling KFVPDKSE and reopens`() =
         kpOnly { s ->
             val stock = s.bytes()
+            assertEquals(emptyList(), ThrottleW10.premise(stock), "stock 0002 premise for KFVPDKSD/E")
+            val want = stock.copyOf().also { image ->
+                ThrottleW10.KFVPDK_X_NEW.forEachIndexed { col, word -> image.putU16Le(ThrottleW10.KFVPDK_X + col * 2, word) }
+                ThrottleW10.KFVPDKSD_NEW.forEachIndexed { r, row ->
+                    row.forEachIndexed { c, word -> image.putU16Le(ThrottleW10.KFVPDKSD_Z + (r * 12 + c) * 2, word) }
+                }
+                ThrottleW10.KFVPDKSE_NEW.forEachIndexed { r, row ->
+                    row.forEachIndexed { c, word -> image.putU16Le(ThrottleW10.KFVPDKSE_Z + (r * 12 + c) * 2, word) }
+                }
+            }
             val logs = Files.createTempDirectory("mxt-kp-logs").toFile().also { it.deleteOnExit() }
-            ThrottleW10.ME7_LOGS.map { PrivateTestData.file(it) }.forEach { it.copyTo(File(logs, it.name)).deleteOnExit() }
+            ThrottleW10.ME7_LOGS.map { ReplayFixtures.file(it).also { f -> assertTrue(f.isFile, "Missing log ${f.path}") } }
+                .forEach { it.copyTo(File(logs, it.name)).deleteOnExit() }
             val chooser = FakeFileChooser()
             app(onConfiguration = true, chooser = chooser) {
                 awaitProfileSelection(KfvpdksdPreferences, "KFVPDKSD")
                 openRail("Calibration")
                 openTab("KFVPDKSD/E")
                 importOnTool(chooser, logs.listFiles()!!.toList())
-                val deadline = System.currentTimeMillis() + ReplayHarness.DEFAULT_TIMEOUT_MS
-                while (count("Loading logs...") > 0) {
-                    assertTrue(System.currentTimeMillis() < deadline, "the logs never finished loading")
-                    waitForIdle()
-                    Thread.sleep(50)
-                }
-                Thread.sleep(500) // the parsed log reaches the screen after the progress bar is gone
+                awaitLogsLoaded()
+                assertEquals(listOf("Import logs into R0"), chooser.openTitles)
+                onNodeWithText(ThrottleW10.NO_PSPVDKUG_NOTE).assertExists()
+                onNodeWithText(ThrottleW10.UNSAMPLED_NOTE).assertExists()
+
+                onNode(hasText("Write KFVPDKSD to R1") and hasClickAction()).assertIsEnabled().performClick()
                 waitForIdle()
+                assertEquals(listOf("KFVPDKSE"), listedMaps(), "KFVPDKSE shares 0x12b42")
+                assertEquals(ThrottleW10.SHARED_AXIS_WARNING, tagText("shared-axis-warning"))
+                onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
+                waitForIdle()
+
+                assertEquals("Written successfully", tagText("kfvpdksd-write-status"), "write status")
+                assertImage(want, s.bytes())
+                s.awaitShownMatchesDisk(listOf(selected(KfvpdksdPreferences)))
+                waitForIdle()
+                openTab("KFVPDKSD Table")
+                assertEquals("1.05", tagText("kfvpdksd-current-x-0"), "re-read first ratio breakpoint")
+                assertEquals("3.92", tagText("kfvpdksd-current-x-11"), "re-read top ratio breakpoint")
+            }
+            reopened(s) { fresh ->
+                app {
+                    openRail("Calibration")
+                    openTab("KFVPDKSD/E")
+                    openTab("KFVPDKSD Table")
+                    assertEquals("1.05", tagText("kfvpdksd-current-x-0"), "first ratio breakpoint after reopening")
+                    assertEquals("3.92", tagText("kfvpdksd-current-x-11"), "top ratio breakpoint after reopening")
+                    assertEquals(
+                        ThrottleW10.suggestedText(9, 11, 0.003053),
+                        tagText("kfvpdksd-current-cell-9-11"),
+                        "5000 rpm top ratio cell after reopening"
+                    )
+                }
+                assertImage(want, fresh.bytes())
+            }
+        }
+
+    /**
+     * Dec 6 guard fixture: when a KP record for KFVPDKSD still falls back to the legacy heuristic scan
+     * ([LegacyKpFixtures.legacyKfvpdksdOnly]), its misread axes (`x = 0x100, y = 0x2000000`) have no usable values;
+     * loading logs reports `"axis has no values"`, keeps Write disabled, and leaves the BIN untouched.
+     */
+    @Test
+    fun `KP only - a legacy-scanned KFVPDKSD with misread axes says why it cannot calculate from logs and writes nothing`() =
+        kpOnly(kp = LegacyKpFixtures.legacyKfvpdksdOnly(ReplayFixtures.file(KP))) { s ->
+            val stock = s.bytes()
+            val logs = Files.createTempDirectory("mxt-kp-logs-legacy").toFile().also { it.deleteOnExit() }
+            ThrottleW10.ME7_LOGS.map { ReplayFixtures.file(it).also { f -> assertTrue(f.isFile, "Missing log ${f.path}") } }
+                .forEach { it.copyTo(File(logs, it.name)).deleteOnExit() }
+            val chooser = FakeFileChooser()
+            app(onConfiguration = true, chooser = chooser) {
+                awaitProfileSelection(KfvpdksdPreferences, "KFVPDKSD")
+                openRail("Calibration")
+                openTab("KFVPDKSD/E")
+                importOnTool(chooser, logs.listFiles()!!.toList())
+                awaitLogsLoaded()
                 assertEquals(listOf("Import logs into R0"), chooser.openTitles)
                 onNodeWithText("axis has no values", substring = true).assertExists()
                 onNode(hasText("Write KFVPDKSD to R1") and hasClickAction()).assertIsNotEnabled()
             }
             assertImage(stock, s.bytes())
         }
+
+    private fun ComposeUiTest.awaitLogsLoaded() {
+        val deadline = System.currentTimeMillis() + ReplayHarness.DEFAULT_TIMEOUT_MS
+        while (count("Loading logs...") > 0) {
+            assertTrue(System.currentTimeMillis() < deadline, "the logs never finished loading")
+            waitForIdle()
+            Thread.sleep(50)
+        }
+        Thread.sleep(500) // the parsed log reaches the screen after the progress bar is gone
+        waitForIdle()
+    }
 
     // ── the bug report ────────────────────────────────────────────────────
 
@@ -761,15 +920,16 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
     // ── opening and driving the app ───────────────────────────────────────
 
     /** The KP and the BIN through their file preferences, no XDF, and no map selected. */
-    private fun kpOnly(block: (ReplaySession) -> Unit) = ConfigurationW6.withOwnPreferences {
-        EcuPlatformPreference.platform = EcuPlatform.ME7
-        ConfigurationW6.openKp(ReplayFixtures.file(KP), ReplayFixtures.file(BIN)).use { s ->
-            assertTrue(XdfParser.tableDefinitions.value.isEmpty(), "no XDF is open")
-            awaitKpMapListOnly(s)
-            assertNull(KfzwPreferences.getSelectedMap(), "no map is selected before the user picks one")
-            block(s)
+    private fun kpOnly(kp: File = ReplayFixtures.file(KP), block: (ReplaySession) -> Unit) =
+        ConfigurationW6.withOwnPreferences {
+            EcuPlatformPreference.platform = EcuPlatform.ME7
+            ConfigurationW6.openKp(kp, ReplayFixtures.file(BIN)).use { s ->
+                assertTrue(XdfParser.tableDefinitions.value.isEmpty(), "no XDF is open")
+                awaitKpMapListOnly(s)
+                assertNull(KfzwPreferences.getSelectedMap(), "no map is selected before the user picks one")
+                block(s)
+            }
         }
-    }
 
     /**
      * The app closed and the written BIN opened again with the KP. The parsers live as long as the test JVM, so
@@ -899,4 +1059,9 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
     }
 
     private fun ByteArray.u8(at: Int) = this[at].toInt() and 0xFF
+
+    private fun ByteArray.putU16Le(at: Int, word: Int) {
+        this[at] = (word and 0xFF).toByte()
+        this[at + 1] = ((word ushr 8) and 0xFF).toByte()
+    }
 }

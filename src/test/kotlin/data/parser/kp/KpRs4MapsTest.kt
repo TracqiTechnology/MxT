@@ -91,4 +91,36 @@ class KpRs4MapsTest {
         assertTrue(hints.any { it.name == "KFURL" && it.arAddress == 0x1BDCA }, "KFURL hint carries the z address")
         assertTrue(hints.any { it.name == "KFPRG" && it.arAddress == 0x1BD2E }, "KFPRG hint carries the z address")
     }
+
+    /**
+     * #340: the 2019 KP names KFFLLDE "KFFLLDE (RS4 1E0F2, AR 280A6)", carrying both notes. Its layout comes from the
+     * counted v2 record (`z = 0x1da52`, `x = 0x12b5c` @ 0.1875, `y = 0x15fd8` @ 0.25, 8x8 16-bit LoHi — matching the
+     * WinOLS CSV export), so neither [KpV2Parser.entries] nor [KpHintParser.parseFileDefinitions] marks it with
+     * `addressNote` / `kpAddressNote`.
+     */
+    @Test
+    fun `KFFLLDE with both RS4 and AR notes takes its counted layout and clears addressNote`() {
+        val intern = assertNotNull(KpHintParser.extractInternBlob(kp.readBytes()))
+        val rawEntry = KpV2Parser.entries(intern).first { it.hint.name == "KFFLLDE (RS4 1E0F2, AR 280A6)" }
+        val rawDef = assertNotNull(rawEntry.definition, "KFFLLDE counted record has a supported layout")
+        assertFalse(rawDef.addressNote, "counted v2 entries never carry the legacy addressNote")
+
+        val offered = assertNotNull(defs.singleOrNull { it.name == "KFFLLDE" }, "offered under plain name KFFLLDE")
+        val csvRow = WinOlsCsvParser.parseFile(csv).single { it.rawId == "KFFLLDE (RS4 1E0F2, AR 280A6)" }
+        assertEquals(0x1DA52, offered.zAddress)
+        assertEquals(csvRow.address, offered.zAddress)
+        assertEquals(0x12B5C, offered.xAddress)
+        assertEquals(csvRow.xAddress, offered.xAddress)
+        assertEquals(0x15FD8, offered.yAddress)
+        assertEquals(csvRow.yAddress, offered.yAddress)
+        assertEquals(8, offered.columns)
+        assertEquals(8, offered.rows)
+        assertEquals(16, offered.sizeBits)
+        assertFalse(offered.addressNote, "counted layout clears addressNote")
+
+        val tableDef = KpDefinitionAdapter.toTableDefinition(offered)
+        assertEquals("KFFLLDE", tableDef.tableName)
+        assertTrue(tableDef.zAxis.lsbFirst, "16 Bit (LoHi)")
+        assertFalse(tableDef.kpAddressNote, "TableDefinition clears kpAddressNote")
+    }
 }
