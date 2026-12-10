@@ -3,6 +3,13 @@ package replay
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.filter
+import androidx.compose.ui.test.onAncestors
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.pressKey
@@ -727,10 +734,20 @@ class TunerSession404eTest {
         openRail("Calibration")
         openKflmiopWithTargets(variant, bin)
         useKflmiopOnSmallKflmirl(window)
-        // The calculator card scrolls vertically; scroll the first rpm cell itself into the viewport (a mouse wheel
-        // is not delivered reliably under xvfb).
-        onNodeWithTag("kfmirl-output-y_cell_0_0").performScrollTo()
+        // The calculator card scrolls vertically. The cell's nearest scrollable ancestor is the axis row itself, so
+        // performScrollTo on the cell would only scroll that row sideways: scroll the label (outside the row) into view,
+        // then the card's own scroll action down until the row is on screen (a mouse wheel is not delivered under xvfb).
+        val label = onNode(hasText("RPM Axis (Editable)", substring = true))
+        label.performScrollTo()
         waitForIdle()
+        val card = label.onAncestors()
+            .filter(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+            .onFirst()
+        var tries = 0
+        while (onNodeWithTag("kfmirl-output-y_cell_0_0").fetchSemanticsNode().boundsInRoot.width <= 0f && tries++ < 20) {
+            card.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 60f) }
+            waitForIdle()
+        }
         val first = onNodeWithTag("kfmirl-output-y_cell_0_0").fetchSemanticsNode()
         assertTrue(first.boundsInRoot.width > 0, "the rpm axis' first cell must be on screen: ${first.boundsInRoot}")
     }
