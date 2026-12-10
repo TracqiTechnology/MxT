@@ -235,7 +235,94 @@ class KpHintParserFullTest {
         val (hints, defs) = KpHintParser.parseFileFull(kpFile)
         assertEquals(0x11c72, hints.single { it.name == "KFZW" }.arAddress)
         assertEquals(0x1E3B0, hints.single { it.name == "KFPBRK" }.arAddress)
-        assertTrue(defs.none { it.name.contains("(AR") }, "annotated names stay with the legacy reading")
+        assertTrue(defs.none { it.name.contains("(AR") }, "annotated names stay under the plain name")
         assertEquals(defs.size, defs.map { it.name }.distinct().size, "one definition per name")
+    }
+
+    // ── Maps named with an "(AR ...)" note (#138, #340) ─────────────────
+
+    @Test
+    fun `annotated maps take their layout from the counted reading`() {
+        val (hints, defs) = KpHintParser.parseFileFull(kpFile)
+        val byName = defs.associateBy { it.name }
+        val kfmiop = assertNotNull(byName["KFMIOP"])
+        assertEquals(0x16186, kfmiop.zAddress)
+        assertEquals(0x162e8, kfmiop.xAddress)
+        assertEquals(0x12b04, kfmiop.yAddress)
+        assertEquals(0x167FE, kfmiop.arAddress, "the AR number from the name stays")
+        assertEquals("KFMIOP", kfmiop.tableDefinition?.tableName)
+        assertFalse(kfmiop.addressNote, "counted-read AR map does not carry legacy addressNote")
+        assertEquals(false, kfmiop.tableDefinition?.kpAddressNote)
+        val kfldrq2 = assertNotNull(byName["KFLDRQ2"]?.tableDefinition)
+        assertEquals(8, kfldrq2.yAxis!!.sizeBits, "KFLDRQ2's rpm axis is 8-bit")
+        assertEquals(16, kfldrq2.zAxis.sizeBits)
+        // MLHFM, NMAXDVG, and KFWKSTAB have axes WinOLS computes rather than stores, so they stay hints.
+        for (unstored in listOf("MLHFM", "NMAXDVG", "KFWKSTAB")) {
+            assertNull(byName[unstored], "$unstored has no stored axis in the counted record")
+            assertNotNull(hints.singleOrNull { it.name == unstored }, "$unstored remains a hint")
+        }
+        assertEquals(0x1E3B0, hints.single { it.name == "KFPBRK" }.arAddress)
+    }
+
+    @Test
+    fun `every counted-read AR map matches the CSV export on axes and clears addressNote while legacy-only records keep it`() {
+        val defs = KpHintParser.parseFileDefinitions(kpFile).associateBy { it.name }
+        val arPrefix = Regex("""^([A-Z][A-Z0-9_]{1,24}) \(AR [0-9A-F]{4,6}""")
+        val intern = assertNotNull(KpHintParser.extractInternBlob(kpFile.readBytes()))
+        val countedArNames = KpV2Parser.entries(intern).mapNotNullTo(LinkedHashSet()) {
+            arPrefix.find(it.hint.name)?.groupValues?.get(1)
+        }
+        val offeredAr = countedArNames.mapNotNull { defs[it] }
+        assertEquals(90, offeredAr.size, "90 of the 93 legacy AR maps in the 2019 KP have stored counted layouts")
+        for (kpDef in offeredAr) {
+            assertFalse(kpDef.addressNote, "${kpDef.name} counted layout clears addressNote")
+            assertEquals(false, kpDef.tableDefinition?.kpAddressNote, "${kpDef.name} TableDefinition clears kpAddressNote")
+        }
+
+        val arCsvFirstByName = LinkedHashMap<String, data.parser.csv.WinOlsCsvMapDefinition>()
+        for (row in WinOlsCsvParser.parseFile(csvFile)) {
+            if (arPrefix.containsMatchIn(row.rawId)) {
+                arCsvFirstByName.putIfAbsent(row.id, row)
+            }
+        }
+        var checked = 0
+        for ((name, csvRow) in arCsvFirstByName) {
+            val kpDef = defs[name] ?: continue
+            checked++
+            assertEquals(csvRow.address, kpDef.zAddress, "$name zAddress")
+            assertEquals(csvRow.columns, kpDef.columns, "$name columns")
+            assertEquals(csvRow.rows, kpDef.rows, "$name rows")
+            if (kpDef.columns > 1) assertEquals(csvRow.xAddress, kpDef.xAddress, "$name xAddress")
+            if (kpDef.rows > 1) assertEquals(csvRow.yAddress, kpDef.yAddress, "$name yAddress")
+        }
+        assertTrue(checked >= 80, "Expected at least 80 CSV-parsed AR maps to cross-check, got $checked")
+
+        // Single-record legacy-only fixture: only the targeted map falls back to the heuristic scan (addressNote = true).
+        val legacyKfmiopDefs = KpHintParser.parseFileDefinitions(LegacyKpFixtures.legacyKfmiopOnly(kpFile)).associateBy { it.name }
+        val legacyKfmiop = assertNotNull(legacyKfmiopDefs["KFMIOP"])
+        assertTrue(legacyKfmiop.addressNote, "legacy-scanned KFMIOP keeps addressNote = true")
+        assertNull(legacyKfmiop.tableDefinition, "legacy-scanned KFMIOP has no counted TableDefinition")
+        assertEquals(0x10000, legacyKfmiop.xAddress, "legacy heuristic scan misreads KFMIOP load axis at 0x10000")
+        assertFalse(assertNotNull(legacyKfmiopDefs["KFMIRL"]).addressNote, "KFMIRL stays counted-read")
+        assertFalse(assertNotNull(legacyKfmiopDefs["KFZWMS"]).addressNote, "KFZWMS stays counted-read")
+
+        // Verify KFVPDKSE legacy sharer and KFLDIMX 16-bit RPM sharer fixtures match target shared-axis geometry.
+        val kfvpdksdSharerDefs = KpDefinitionAdapter.toTableDefinitions(
+            KpHintParser.parseFileDefinitions(LegacyKpFixtures.legacyKfvpdksdSharer(kpFile))
+        ).associateBy { it.tableName }
+        val legacyKse = assertNotNull(kfvpdksdSharerDefs["KFVPDKSE"])
+        assertTrue(legacyKse.kpAddressNote, "legacy KFVPDKSE carries kpAddressNote")
+        assertEquals(0x12B42, legacyKse.xAxis?.address)
+        assertEquals(16, legacyKse.xAxis?.sizeBits)
+        assertEquals(12, legacyKse.xAxis?.indexCount)
+
+        val rpmSharerDefs = KpDefinitionAdapter.toTableDefinitions(
+            KpHintParser.parseFileDefinitions(LegacyKpFixtures.legacy16BitRpmSharer(0x12B04, kpFile))
+        ).associateBy { it.tableName }
+        val legacyImx = assertNotNull(rpmSharerDefs["KFLDIMX"])
+        assertTrue(legacyImx.kpAddressNote, "legacy KFLDIMX carries kpAddressNote")
+        assertEquals(0x12B04, legacyImx.yAxis?.address)
+        assertEquals(16, legacyImx.yAxis?.sizeBits)
+        assertEquals(16, legacyImx.yAxis?.indexCount)
     }
 }

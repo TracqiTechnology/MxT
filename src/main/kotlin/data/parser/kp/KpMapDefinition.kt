@@ -65,8 +65,10 @@ data class KpMapDefinition(
     /** Exact encoding metadata from a recognized layout; absent for the legacy heuristic reader. */
     val tableDefinition: data.parser.xdf.TableDefinition? = null,
     /**
-     * True when the KP's own name for the map carries an "(AR …)" note. MxT does not read every such map's
-     * layout reliably (#138). [arAddress] cannot say this: a plain-named map's hint is given an address too.
+     * True only when this definition's layout came from the legacy heuristic scan (matched by an "(AR …)" note when
+     * the counted v2 stream did not supply the record), whose guessed axes cannot be trusted (#138, #197). False for
+     * every layout read from a counted v2 record (plain, "(RS4 …)", or "(AR …)"), where WinOLS's stored axes match
+     * its CSV export (#138, #340). [arAddress] cannot say this: a plain-named map's hint is given an address too.
      */
     val addressNote: Boolean = false
 ) {

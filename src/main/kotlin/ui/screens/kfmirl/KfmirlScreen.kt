@@ -178,8 +178,8 @@ fun KfmirlScreen() {
             "check MDNORM or reduce the target max load."
     }
 
-    // #138: a KP map named "(AR …)" has axes MxT cannot yet read reliably. KFMIRL's output is calculated from
-    // KFMIOP's axes (the selected KFMIRL's own are misread alike), so nothing is written from them.
+    // #138: a KP map with no counted record (kpAddressNote) has axes MxT only guesses. KFMIRL's output is calculated
+    // from KFMIOP's axes and the selected KFMIRL's own, so nothing is written from guessed ones.
     // Only said once both maps are selected: until then the screen asks for the missing selection.
     val unreliableKpAxesRefusal: String? = remember(kfmiopPair, kfmirlPair, kfmiopIsScalar, kfmiopLabel, kfmirlLabel) {
         if (kfmirlPair == null || !(kfmiopIsScalar || kfmiopPair != null)) return@remember null
@@ -188,8 +188,12 @@ fun KfmirlScreen() {
             if (kfmirlPair?.first?.kpAddressNote == true) add(kfmirlLabel)
         }
         if (misread.isEmpty()) null
-        else "MxT can't yet read the axes of this KP's ${misread.joinToString(" and ")} reliably, and the " +
-            "$kfmirlLabel it would write is calculated from them; waits on #138"
+        else if (misread.size == 1) "MxT reads this KP's ${misread.single()} only by guessing its layout (the KP " +
+            "stores no counted record for it), so its axes can't be trusted, and the $kfmirlLabel it would write " +
+            "is calculated from them"
+        else "MxT reads this KP's ${misread.joinToString(" and ")} only by guessing their layout (the KP stores no " +
+            "counted record for them), so their axes can't be trusted, and the $kfmirlLabel it would write is " +
+            "calculated from them"
     }
     val writeRefusal: String? = torqueAxisRefusal ?: unreliableKpAxesRefusal
 

@@ -846,10 +846,10 @@ private fun KfzwSingleMapScreen(
                 // size mismatch shows the KFMIOP axis as a read-only reference
                 // there. Other platforms keep the stretch (ME7 unchanged).
                 stretchLoadAxis = !isMed17,
-                // #138: a KP's "(AR …)" KFMIOP has axes MxT cannot yet read reliably; applying them would
+                // #138: a KP KFMIOP with no counted record (kpAddressNote) has guessed axes; applying them would
                 // write breakpoints computed from misread values.
                 syncRefusal = if (kfmiopPair?.first?.kpAddressNote == true) {
-                    "Not applied: MxT can't yet read this KP's KFMIOP axes reliably; waits on #138"
+                    "Not applied: MxT reads this KP's KFMIOP only by guessing its layout (the KP stores no counted record for it), so its axes can't be trusted"
                 } else null,
                 onApplySyncXAxis = { syncAxis ->
                     val native = inputKfzw?.xAxis

@@ -62,7 +62,7 @@ internal object ConfigurationW6 {
         val keepAxisMaxLoad: String? = null,
         /** The definition has no KFZW: its KFMIRL is checked instead. */
         val nyet: Boolean = false,
-        /** KFMIRL's axes are only checked in an XDF: a KP's "(AR ...)" map comes without usable axes (#138). */
+        /** KFMIRL's axes are checked in both the nyet XDF and the nyet KP (#138: counted KP records store KFMIRL's axes). */
         val kfmirlAxes: Boolean = false
     ) {
         /** The table KFZW ends up on. */
@@ -192,7 +192,7 @@ internal object ConfigurationW6 {
         if (pair.xdfPath.contains("nyet")) {
             return Plan(
                 EcuPlatform.ME7, "Undefined", "-", reason = noKfzwTable("KFZW"), refusal = NO_KFZW, nyet = true,
-                kfmirlAxes = !pair.isKp
+                kfmirlAxes = true
             )
         }
         val patched = pair.binPath.contains("16Bit")
@@ -298,6 +298,8 @@ internal object ConfigurationW6 {
         // "(AR ...)" IDs that MxT reads no layout for.
         ids("CWLAMKH (AR 10EBB)|CW_NOROMCHKRESET (AR 11F6B)|KFZW_UM  (AR 140D6)|KRFKLN or KRFKN (AR 19e03 or 19e13)")
         ids("VMAXTM (AR27F58)")
+        // #138: "(AR ...)" maps whose axes WinOLS computes rather than stores in the KP, so they remain hints only.
+        ids("MLHFM (AR 13974)|NMAXDVG (AR 27F06, RS4 1ECC6, 1ECB6)|KFWKSTAB (AR 14E42)")
         // Mixed-case names of patch code added to the file.
         ids("SpeedThreshold|LaunchRPM|IgnitionCutDuration|RPMThreshold|AccPedalThreshold|KFLDHBN_mBar|JumpToALNLS")
     }
