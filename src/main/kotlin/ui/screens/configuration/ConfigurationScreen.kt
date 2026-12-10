@@ -45,7 +45,9 @@ import data.preferences.kfprg.KfprgPreferences
 import data.preferences.kfvpdksd.KfvpdksdPreferences
 import data.preferences.kfwdkmsn.KfwdkmsnPreferences
 import data.preferences.kfzw.KfzwPreferences
+import data.preferences.kfurl.KfurlPreferences
 import data.preferences.kfzw.KfzwSwitchMapPreferences
+import domain.model.optimizer.KfurlSolver
 import data.preferences.kfzwop.KfzwopPreferences
 import data.preferences.kp.KpFileChooserPreferences
 import data.preferences.kp.KpFilePreferences
@@ -661,12 +663,22 @@ private fun MapDefinitionsSection(navState: NavigationState, modifier: Modifier 
     }
 
     var pickerDialogEntry by remember { mutableStateOf<MapDefinitionEntry?>(null) }
+    var kfurlPickerOpen by remember { mutableStateOf(false) }
 
     // Force recomposition when maps change by collecting mapChanged for each preference
     var version by remember { mutableStateOf(0) }
 
     LaunchedEffect(Unit) {
         KfzwSwitchMapPreferences.switchMapsChanged.onSubscription { version++ }.collect { version++ }
+    }
+    LaunchedEffect(Unit) {
+        KfurlPreferences.mapChanged.onSubscription { version++ }.collect { version++ }
+    }
+
+    // KFURL has no row of its own: the Optimizer reads the one table a definition file holds. A file with two
+    // (the 551M XDF's, at one address) needs the car's setup to name one, so Setup offers the choice then.
+    val kfurlTables = remember(mapList, platform) {
+        if (platform == EcuPlatform.MED17) emptyList() else KfurlSolver.kfurlCandidates(mapList).map { it.first }
     }
 
     for (entry in mapDefinitions) {
@@ -734,8 +746,36 @@ private fun MapDefinitionsSection(navState: NavigationState, modifier: Modifier 
                         }
                     }
                 }
+
+                if (kfurlTables.size > 1) {
+                    val selectedKfurl = remember(version, tableDefinitions, mapList) { KfurlPreferences.getSelectedMap() }
+                    MapDefinitionRow(
+                        title = "KFURL",
+                        isConfigured = selectedKfurl != null,
+                        selectedName = selectedKfurl?.first?.tableName ?: "Undefined",
+                        selectedUnit = selectedKfurl?.first?.zAxis?.unit ?: "-",
+                        reason = if (selectedKfurl == null) {
+                            "This definition file holds KFURL ${kfurlTables.size} times: select the table this BIN uses. " +
+                                "Until then the Optimizer does not suggest KFPBRK."
+                        } else null,
+                        onSelect = { kfurlPickerOpen = true }
+                    )
+                }
             }
         }
+    }
+
+    if (kfurlPickerOpen) {
+        val current = remember { KfurlPreferences.getSelectedMap()?.first }
+        MapPickerDialog(
+            title = "Select KFURL",
+            tableDefinitions = kfurlTables,
+            initialValue = current,
+            onSelected = { KfurlPreferences.setSelectedMap(it) },
+            onDismiss = { kfurlPickerOpen = false },
+            // The tables of one file can share a title and an address: the scale tells them apart.
+            subtitleProvider = { "@ 0x${it.zAxis.address.toString(16).uppercase()} \u00B7 ${it.zAxis.equation}" }
+        )
     }
 
     if (pickerDialogEntry != null) {
