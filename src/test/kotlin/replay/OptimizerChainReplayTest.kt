@@ -271,32 +271,35 @@ class OptimizerChainReplayTest {
                     assertFixAndChanges(pair, problems)
                     assertTrue(problems.isEmpty(), problems.joinToString("\n"))
 
+                    // #170: a KFMIOP row whose scaled words would pass u16 stays as the BIN has it (the Details tab
+                    // names it), so the batch is written, not refused ("Refusing to write 'KFMIOP' ... 100.00641").
                     val offered = offeredExports()
                     if (pair.platform == EcuPlatform.ME7) {
                         assertEquals(listOf("kfmiop", "kfmirl", "kfpbrk", "kfldimx"), offered, "maps offered")
                         uncheckExport("kfpbrk")
+                        assertEquals(OptimizerW9.written(3), exportSelected(3), "status of the write of KFMIOP, KFMIRL and KFLDIMX")
                     } else {
-                        assertEquals(listOf("kfmiop", "kfmirl", "kfldimx"), offered, "maps offered")
+                        assertTrue("kfldimx" in offered, "maps offered: $offered")
+                        assertEquals(OptimizerW9.written(offered.size), exportSelected(offered.size), "status of the write")
                     }
-                    val refusal = exportSelected(3)
-                    val prefix = if (pair.platform == EcuPlatform.ME7) OptimizerW9.ME7_KFMIOP_REFUSAL else OptimizerW9.KFMIOP_REFUSAL
-                    assertTrue(refusal.startsWith(prefix), "the refusal shows the writer's reason: $refusal")
-                    assertTrue("outside 16-bit unsigned range" in refusal, "the refusal gives the u16 range: $refusal")
-                    assertTrue(stock.contentEquals(open.bytes()), "a refused batch must leave the draft's BIN byte-identical")
-
-                    uncheckExport("kfmiop")
-                    uncheckExport("kfmirl")
-                    assertEquals(OptimizerW9.written(1), exportSelected(1), "status of the write of KFLDIMX")
                     val written = open.bytes()
+                    if (pair.platform == EcuPlatform.ME7) {
+                        OptimizerKfmiopWrites.assertMe7KfmiopWords("KFMIOP words after the write", written)
+                        OptimizerKfmiopWrites.assertMe7KfmirlWords("KFMIRL words after the write", stock, written)
+                    }
                     val wrong = pair.cells.mapNotNull { cell ->
                         val at = OptimizerW9.cellAddress(pair, cell.row, cell.col)
                         val word = OptimizerW9.u16(written, at)
                         if (word == cell.raw8) null else "0x${at.toString(16)} (${cell.row},${cell.col}) holds $word, expected ${cell.raw8}"
                     }
                     assertTrue(wrong.isEmpty(), "KFLDIMX words after the write:\n${wrong.joinToString("\n")}")
+                    val torque = if (pair.platform == EcuPlatform.ME7) listOf(
+                        OptimizerKfmiopWrites.region(OptimizerW9.ME7_KFMIOP),
+                        OptimizerKfmiopWrites.region(OptimizerKfmiopWrites.ME7_KFMIRL)
+                    ) else OptimizerKfmiopWrites.torqueRegions()
                     val outside = ReplayOracles.changedOffsets(stock, written)
-                        .filter { it !in pair.z until pair.z + OptimizerW9.Z_BYTES }
-                    assertTrue(outside.isEmpty(), "the write changed ${outside.size} bytes outside KFLDIMX z")
+                        .filter { at -> at !in pair.z until pair.z + OptimizerW9.Z_BYTES && torque.none { at in it } }
+                    assertTrue(outside.isEmpty(), "the write changed ${outside.size} bytes outside KFLDIMX, KFMIOP and KFMIRL z")
                     assertTrue(ReplayOracles.changedOffsets(stock, written).isNotEmpty(), "the write changed nothing")
 
                     // ── The app re-parses the draft's BIN and shows the written words ──
