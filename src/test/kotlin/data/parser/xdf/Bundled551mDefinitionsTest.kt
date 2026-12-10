@@ -116,7 +116,8 @@ class Bundled551mDefinitionsTest {
                 assertEquals(6, map.zAxis.size, "$what z rows")
                 assertEquals(6, map.yAxis.size, "$what cam axis")
                 for (i in 0 until 6) assertClose(word(0x1BD0E + 2 * i) / 512.0, map.yAxis[i], 1e-9, "$what cam[$i]")
-                assertClose(word(0x1BD2E + 20 * 2) * (if (def.tableDescription.contains("1/2 value")) 0.078126 else 0.039063),
+                // The plain copy is Bosch's exact 1/25.6 (#192); the "1/2 value" copy keeps the 5120-sensor 0.078126.
+                assertClose(word(0x1BD2E + 20 * 2) * (if (def.tableDescription.contains("1/2 value")) 0.078126 else 0.0390625),
                     map.zAxis[2][0], 1e-6, "$what [2][0]")
             }
         }

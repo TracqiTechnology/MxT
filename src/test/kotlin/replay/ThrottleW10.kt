@@ -169,8 +169,8 @@ object ThrottleW10 {
     /** [percent] to 4 decimals (the screen shows two), [words] as the BIN stores them. */
     class WdkCase(val percent: List<Double>, val words: IntArray)
 
-    /** 2019 XDF + stock 0002, no logs: derive_wdkugdn_161.py D1 / N1 at 1000 ... 6000 rpm, 22.5654 ... 58.6272 % (#192: was 64.0334). */
-    val WDK_FR = WdkCase(listOf(22.5654, 32.0974, 39.8973, 45.6927, 53.4783, 58.6272), intArrayOf(14788, 21035, 26147, 29945, 35047, 38421))
+    /** 2019 XDF + stock 0002, no logs: derive_wdkugdn_161.py D1 / N1 at 1000 ... 6000 rpm, 22.5654 ... 58.6273 % (#192: was 64.0334). */
+    val WDK_FR = WdkCase(listOf(22.5654, 32.0974, 39.8973, 45.6928, 53.4783, 58.6273), intArrayOf(14788, 21035, 26147, 29945, 35047, 38421))
 
     /** 2019 KP + stock 0002, no logs. */
     val WDK_FR_KP = WdkCase(listOf(23.7863, 33.7012, 41.1650, 47.5270, 57.1618, 62.7327), intArrayOf(15588, 22086, 26977, 31147, 37461, 41112))

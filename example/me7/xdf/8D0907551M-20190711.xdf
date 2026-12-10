@@ -12217,7 +12217,7 @@
       <min>0.000000</min>
       <max>255.000000</max>
       <outputtype>1</outputtype>
-      <MATH equation="0.039063 * X">
+      <MATH equation="0.0390625 * X">
         <VAR id="X" />
       </MATH>
     </XDFAXIS>
