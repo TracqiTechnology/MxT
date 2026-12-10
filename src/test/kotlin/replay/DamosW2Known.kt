@@ -790,7 +790,7 @@ internal object DamosW2Known {
         known("SPS08LDUW", 0x156AE, Claim.ZConv(0.078126),
             "5120-sensor scale (2x Bosch's 1/25.6 hPa); the bundled XDF also serves 5120-converted BINs (#173)", XDF_2019, XDF_2019_NEW),
         known("SPU08LDUB", 0x100D3, Claim.ZConv(10.0),
-            "the XDF's equation is 10.000000 * X", XDF_2019, XDF_2019_NEW),
+            "5120-sensor scale (2x Bosch's 1/25.6 hPa); the bundled XDF also serves 5120-converted BINs (#173)", XDF_2019, XDF_2019_NEW),
         known("TABGSS", 0x1C514, Claim.ZConv(0.019531, -50.0),
             "the XDF's equation is 0.019531 * X+ -50.000000", XDF_2019, XDF_2019_NEW, XDF_2017),
         known("TABGSS", 0x1C514, Claim.ZConv(0.019531, -50.0),
