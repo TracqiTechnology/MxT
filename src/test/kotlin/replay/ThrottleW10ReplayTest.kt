@@ -319,37 +319,60 @@ class ThrottleW10ReplayTest {
     // ── the KP on its own ─────────────────────────────────────────────────
 
     /**
-     * #161: the 2019 KP names its KFURL "KFURL (RS4 1C2C2)" and its KFPRG "KFPRG (RS4 1C226)". MxT offers a KP map only under a
-     * plain or an "(AR ...)" name, so with the KP alone neither is defined and WDKUGDN is refused: the tab says which maps
-     * are missing and nothing is written. KUMSRL ("(AR 10D97)") and KFWDKMSN are there; KLAF is not and falls back to the
-     * isentropic curve.
+     * #309 (was: #161's refusal). The 2019 KP names its KFURL "KFURL (RS4 1C2C2)" and its KFPRG "KFPRG (RS4 1C226)"; MxT now offers
+     * both under the plain name, at the addresses the DAMOS gives (KFURL z 0x1BDCA, KFPRG z 0x1BD2E: C22mb31g.dam), so with the KP
+     * alone WDKUGDN is computed, written and read back. KUMSRL ("(AR 10D97)") and KFWDKMSN are there; KLAF is not and falls back to
+     * the isentropic curve. Expected words: derive_wdkugdn_161.py's 2019 KP case ([ThrottleW10.WDK_FR_KP], from the stock bytes and
+     * the KP's equations: KFURL 5.0E-6, KFPRG 0.039063), no MxT code.
      */
     @Test
-    fun `ME7 session on the 2019 KP alone - WDKUGDN is refused for the KFURL and KFPRG the KP does not offer`() =
+    fun `ME7 session on the 2019 KP alone - WDKUGDN is computed from the KFURL and KFPRG the KP offers, written and reopened`() =
         onPlatform(EcuPlatform.ME7) {
             ConfigurationW6.withOwnPreferences {
                 ReplayTestBase.startUnstoppableCollectorsOnce()
                 val pair = ThrottleW10.KP_PAIR
                 val kp = ReplayFixtures.file(pair.xdfPath)
+                val dam = PrivateTestData.file(ThrottleW10.DAMOS)
                 ConfigurationW6.openKp(kp, PrivateTestData.file(pair.binPath)).use { s ->
                     applyProfile(ME7_PROFILE)
                     val stock = s.bytes()
                     assertEquals(emptyList(), ThrottleW10.premise(stock), "the BIN is not the one the expected values are derived from")
-                    val wdkugdn = ThrottleW10.damos(PrivateTestData.file(ThrottleW10.DAMOS), "WDKUGDN")
+                    val wdkugdn = ThrottleW10.damos(dam, "WDKUGDN")
                     assertEquals(wdkugdn.offset, selected(WdkugdnPreferences.getSelectedMap()?.first, "WDKUGDN").zAxis.address)
                     assertEquals(0x1BEF6, selected(KfwdkmsnPreferences.getSelectedMap()?.first, "KFWDKMSN").zAxis.address)
+                    // The RS4-noted maps, at the DAMOS's addresses and the stock scales (the 5120 copies of the names are not offered).
+                    val kfurl = s.shown.map { it.first }.single { it.tableName == "KFURL" }
+                    val kfprg = s.shown.map { it.first }.single { it.tableName == "KFPRG" }
+                    // The DAMOS's /SPZ address is the start of the stored structure: two count words, the y axis, the x axis, then the
+                    // cells (KFURL 0x1BDA6, KFPRG 0x1BD0A; the stock BIN holds 6 y and 10 x points at both). The KP's z is after those.
+                    fun damosZ(name: String): Int {
+                        val start = ThrottleW10.damos(dam, name).offset
+                        return start + 4 + 2 * (u16(stock, start) + u16(stock, start + 2))
+                    }
+                    assertEquals(damosZ("KFURL"), kfurl.zAxis.address, "KFURL: cells in the KP vs DAMOS")
+                    assertEquals(damosZ("KFPRG"), kfprg.zAxis.address, "KFPRG: cells in the KP vs DAMOS")
+                    assertEquals(0x1BDCA, kfurl.zAxis.address)
+                    assertEquals(0x1BD2E, kfprg.zAxis.address)
 
+                    var written = stock
                     app(FakeFileChooser()) {
+                        assignKfurlAndKfprg()
                         openRail("Calibration")
                         openTab("WDKUGDN")
-                        waitUntilExactlyOneExists(hasTestTag("wdkugdn-refusal"), 20_000)
-                        val reason = tagText("wdkugdn-refusal")
-                        assertTrue("KFURL is not defined" in reason, reason)
-                        assertTrue("KFPRG is not defined" in reason, reason)
-                        assertTrue("KUMSRL" !in reason, reason)
-                        onNodeWithText("Write WDKUGDN to R1").assertIsNotEnabled()
+                        assertTrue(!exists("wdkugdn-refusal"), "WDKUGDN is refused although the KP offers KFURL and KFPRG")
+                        val first = writeWdkugdn(pair, s, stock, ThrottleW10.WDK_FR_KP, ThrottleW10.WDKUGDN_KP_SCALE)
+                        // Nothing the tuner does in between changes the result: a second write changes no byte.
+                        mainClock.advanceTimeBy(3500) // the success text clears itself after 3 s
+                        waitForIdle()
+                        written = writeWdkugdn(pair, s, first, ThrottleW10.WDK_FR_KP, ThrottleW10.WDKUGDN_KP_SCALE)
+                            .also { assertContentEquals(first, it, "a second WDKUGDN write") }
                     }
-                    assertContentEquals(stock, s.bytes(), "nothing was written")
+
+                    // Reopened on the KP alone: the written words are what the app reads, and the tab computes the same.
+                    ConfigurationW6.openKp(kp, s.binFile).use { fresh ->
+                        assertContentEquals(written, fresh.bytes(), "the reopened BIN is the written one")
+                        assertStoredWdkugdn("after reopening", fresh, ThrottleW10.WDK_FR_KP, ThrottleW10.WDKUGDN_KP_SCALE)
+                    }
                 }
             }
         }

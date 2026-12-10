@@ -57,8 +57,9 @@ object XdfParser {
     /**
      * The tables of the XDF [file] was parsed from. [file] is null when the tables did not come from a
      * file ([setTableDefinitionsForTesting]) or nothing has been parsed yet; a reader then takes them as they are.
-     * Otherwise it is the XDF selected in [XdfFilePreferences] when the parse ended, which a reader compares with
-     * the selection now: the tables stay until the next parse ends, so they can be those of the previous XDF.
+     * Otherwise it is the XDF the parse was started on (the file this parser's collector received from
+     * [XdfFilePreferences], not the selection when the parse ended), which a reader compares with the selection now:
+     * the tables stay until the next parse ends, so they can be those of the previous XDF.
      */
     internal data class XdfDefinitions(val file: File?, val definitions: List<TableDefinition>)
 

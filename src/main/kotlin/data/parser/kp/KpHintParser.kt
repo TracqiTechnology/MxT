@@ -46,6 +46,9 @@ object KpHintParser {
     // but never an "(AR …)" note, which the legacy scan already handles.
     private val PLAIN_COUNTED_NAME_RE = Regex("""^[A-Z][A-Z0-9_]{1,24}( [A-Z0-9_]{1,8})*$""")
 
+    // A map the KP names with an "(RS4 …)" note, as in "KFURL (RS4 1C2C2)": offered under the plain name (#309).
+    private val RS4_ANNOTATED_RE = Regex("""^([A-Z][A-Z0-9_]{1,24}) \(RS4 ([0-9A-F]{4,6})\b""")
+
     // ZIP magic embedded somewhere inside the KP file
     private val ZIP_MAGIC = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
 
@@ -57,17 +60,34 @@ object KpHintParser {
     private val _definitions = MutableStateFlow<List<KpMapDefinition>>(emptyList())
     val definitions: StateFlow<List<KpMapDefinition>> = _definitions.asStateFlow()
 
+    /** [definitions] with the KP they were parsed from; see [KpDefinitions]. */
+    private val _definitionsWithSource = MutableStateFlow(KpDefinitions(null, emptyList()))
+    internal val definitionsWithSource: StateFlow<KpDefinitions> = _definitionsWithSource.asStateFlow()
+
+    /**
+     * The maps of the KP [file] was parsed from, [file] being the one [KpFilePreferences] held when the parse was
+     * started. It is null while nothing has been parsed, and a reader then takes the maps as they are. Otherwise a
+     * reader compares it with the selection now: the maps stay until the next parse ends, so they can be the
+     * previous KP's (#258).
+     */
+    internal data class KpDefinitions(val file: File?, val definitions: List<KpMapDefinition>)
+
+    private fun publish(file: File, hints: List<KpMapHint>, definitions: List<KpMapDefinition>) {
+        _hints.value = hints
+        // One value holds both, so no reader sees one KP's maps under another's name.
+        _definitionsWithSource.value = KpDefinitions(file, definitions)
+        _definitions.value = definitions
+    }
+
     /** Initialise: re-parse whenever the stored KP file preference changes. */
     fun init() {
         scope.launch {
             KpFilePreferences.file.collect { file ->
                 if (file.exists() && file.extension.equals("kp", ignoreCase = true)) {
                     val result = runCatching { parseFileFull(file) }.getOrElse { Pair(emptyList(), emptyList()) }
-                    _hints.value = result.first
-                    _definitions.value = result.second
+                    publish(file, result.first, result.second)
                 } else {
-                    _hints.value = emptyList()
-                    _definitions.value = emptyList()
+                    publish(file, emptyList(), emptyList())
                 }
             }
         }
@@ -87,8 +107,8 @@ object KpHintParser {
         val isV2 = raw.size >= 24 && readU32(raw, 16) in setOf(0x124, 0x149)
         if (legacy.first.isNotEmpty()) {
             if (!isV2) return legacy
-            val counted = runCatching { KpV2Parser.parse(internBytes) }.getOrNull() ?: return legacy
-            return withPlainNamedMaps(legacy, counted)
+            val entries = runCatching { KpV2Parser.entries(internBytes) }.getOrNull() ?: return legacy
+            return withRs4NamedMaps(withPlainNamedMaps(legacy, KpV2Parser.summarize(entries)), entries)
         }
         if (isV2) return KpV2Parser.parse(internBytes)
         return legacy
@@ -120,6 +140,46 @@ object KpHintParser {
         val hinted = hints.mapTo(mutableSetOf()) { it.name }
         val newHints = added.filter { it.name !in hinted }.map { KpMapHint(it.name, it.description, it.zAddress) }
         return (hints + newHints).sortedBy { it.name } to (legacyDefs + added).sortedBy { it.name }
+    }
+
+    /**
+     * The 2019 KP names KFURL "KFURL (RS4 1C2C2)" and KFPRG "KFPRG (RS4 1C226)". The note is a cross-reference to
+     * the RS4 variant, not part of the name, and not the map's address: the counted record holds that (KFURL z
+     * 0x1BDCA, KFPRG z 0x1BD2E, as in the DAMOS). The legacy reader cannot take these records: it strips the `°` of
+     * the axis unit "°KW" and so reads the y axis one byte off. Every map with an "(RS4 …)" note that the legacy
+     * scan left without a definition is therefore taken from the counted reading, under its plain name and with the
+     * counted layout. The stock map is the first of the stream: later copies of the name, in the 5120 folder, scale
+     * differently and are left out, as the duplicates of a plain-named map are. `(AR …)` maps are not touched.
+     */
+    private fun withRs4NamedMaps(
+        base: Pair<List<KpMapHint>, List<KpMapDefinition>>,
+        entries: List<KpV2Parser.Entry>,
+    ): Pair<List<KpMapHint>, List<KpMapDefinition>> {
+        val (hints, defs) = base
+        val defined = defs.mapTo(mutableSetOf()) { it.name }
+        val firstOfName = LinkedHashMap<String, KpV2Parser.Entry>()
+        for (entry in entries) {
+            val name = RS4_ANNOTATED_RE.find(entry.hint.name)?.groupValues?.get(1) ?: continue
+            firstOfName.putIfAbsent(name, entry)
+        }
+        val added = firstOfName.mapNotNull { (name, entry) ->
+            if (name in defined) return@mapNotNull null
+            val def = entry.definition ?: return@mapNotNull null
+            def.copy(
+                name = name,
+                tableDefinition = def.tableDefinition?.copy(tableName = name),
+                addressNote = false
+            )
+        }
+        if (added.isEmpty()) return base
+        val addressOf = added.associate { it.name to it.zAddress }
+        val updated = hints.map { hint ->
+            val address = addressOf[hint.name]
+            if (hint.arAddress < 0 && address != null) hint.copy(arAddress = address) else hint
+        }
+        val hinted = updated.mapTo(mutableSetOf()) { it.name }
+        val newHints = added.filter { it.name !in hinted }.map { KpMapHint(it.name, it.description, it.zAddress) }
+        return (updated + newHints).sortedBy { it.name } to (defs + added).sortedBy { it.name }
     }
 
     // ── Internal helpers ──────────────────────────────────────────────────

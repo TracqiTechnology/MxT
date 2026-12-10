@@ -52,19 +52,48 @@ object RevisionLogsInteractions {
     /** "3 logs from R0" / "No logs in R0 yet" as the open tool shows it. */
     fun ComposeUiTest.toolLogsLabel(prefix: String = "tool-logs"): String? = textUnderTag("$prefix-label")
 
+    /** The result lines the tool under [prefix] shows now, in screen order. */
+    private fun ComposeUiTest.importResultTexts(prefix: String): List<String> =
+        onAllNodes(hasTestTag("$prefix-import-result"), useUnmergedTree = true).fetchSemanticsNodes().map { it.allText() }
+
+    /** True when [results] has one line per file and names each of them (every kind of import result names its file). */
+    private fun namesEach(results: List<String>, files: List<File>): Boolean =
+        results.size == files.size && files.all { f -> results.any { f.name in it } }
+
     /**
      * Presses "Import logs into R<revision>…" on the open tool, answers the dialog with [files], and returns
-     * the result lines the screen shows. The dialog's title is asserted.
+     * the result lines the screen shows for them. The dialog's title is asserted.
+     *
+     * The import's lines replace the previous import's some time after the click, off the UI thread's idle
+     * point, so [waitForIdle] is no proof that the lines on screen are this import's (#283): this waits until the
+     * dialog was opened and there is one line per file, each naming its file. Importing a file again answers with
+     * another line ("<name> is already in R0"), so lines that were already accepted as an import's are not
+     * taken for the next one's when that import left a file imported.
      */
     fun ComposeUiTest.importOnTool(
         chooser: FakeFileChooser, files: List<File>, revision: Int = 0, prefix: String = "tool-logs"
     ): List<String> {
+        val titlesBefore = chooser.openTitles.size
+        val before = importResultTexts(prefix)
+        val beforeNamedThese = files.isNotEmpty() && namesEach(before, files)
         chooser.queueOpenMultiple(files)
         onNodeWithTag("$prefix-import").performClick()
         waitForIdle()
+        var results = emptyList<String>()
+        try {
+            waitUntil(timeoutMillis = 30_000) {
+                results = importResultTexts(prefix)
+                chooser.openTitles.size > titlesBefore &&
+                    (files.isEmpty() || (namesEach(results, files) && !(beforeNamedThese && results == before && results.any { it.startsWith("Imported ") })))
+            }
+        } catch (e: Throwable) {
+            throw AssertionError(
+                "the import of ${files.map { it.name }} never showed its own results; the lines before it were $before, " +
+                    "now $results (dialogs opened: ${chooser.openTitles.size - titlesBefore})", e
+            )
+        }
         assertEquals("Import logs into R$revision", chooser.openTitles.last(), "the dialog the import link opens")
-        return onAllNodes(hasTestTag("$prefix-import-result"), useUnmergedTree = true)
-            .fetchSemanticsNodes().map { it.allText() }
+        return results
     }
 
     /** Reads the revision's logs of the open tool again. */
