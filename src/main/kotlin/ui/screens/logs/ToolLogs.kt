@@ -250,17 +250,19 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
                 LinkText("Change logs", { changing = true }, Modifier.testTag("$tag-change"))
             }
             if (revision != null) {
-                LinkText(
-                    "Import logs into R$revision…",
-                    {
-                        val picked = chooser.openMultiple("Import logs into R$revision")
-                        if (picked.isNotEmpty()) {
-                            val results = importInto(logs, revision, picked, logLibrary)
-                            importMessages = results.map { it.summary(revision) }
-                        }
-                    },
-                    Modifier.testTag("$tag-import"),
-                )
+                val import = {
+                    val picked = chooser.openMultiple("Import logs into R$revision")
+                    if (picked.isNotEmpty()) {
+                        val results = importInto(logs, revision, picked, logLibrary)
+                        importMessages = results.map { it.summary(revision) }
+                    }
+                }
+                // With nothing to read yet, importing is the one thing to do here: the bar's filled action.
+                if (logs.logs.isEmpty() && logs.available.values.all { it.isEmpty() }) {
+                    TqPrimaryButton("Import logs into R$revision…", onClick = import, small = true, modifier = Modifier.testTag("$tag-import"))
+                } else {
+                    LinkText("Import logs into R$revision…", import, Modifier.testTag("$tag-import"))
+                }
             }
             if (logs.logs.isNotEmpty()) {
                 LinkText("Reload", { logs.reload() }, Modifier.testTag("$tag-reload"))

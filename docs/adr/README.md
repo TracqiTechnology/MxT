@@ -24,3 +24,4 @@ MxT has no architecture document. The decisions below are reconstructed from the
 | [0005](0005-mxtprofile-json-configuration-profiles.md)  | Accepted (recorded retroactively 2026-12-14)    | Configuration profiles are `.mxtprofile.json` files that reference maps by name, not address      |
 | [0006](0006-packaging-and-release.md)                   | Accepted (recorded retroactively 2026-12-14)    | Native installers plus an uber JAR; stable releases are manual, master-only, gated drafts         |
 | [0007](0007-ecu-modules-and-koin-store-backed-di.md)    | Accepted                                        | Plug-in `:ecu-*` ServiceLoader modules, pure `ProjectStore` persistence (zero legacy singletons), and Koin `AppScope`/`CarScope` DI |
+| [0008](0008-unfiled-is-a-reserved-customer.md)         | Accepted                                        | Cars started without a customer belong to a reserved customer, `unfiled`, not to a nullable `Car.customerId` |

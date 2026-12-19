@@ -285,3 +285,10 @@ fun mxTStoreAppModule(
         registerCarViewModels()
     }
 }
+
+/** The app's [UiPreferencesStore] (last-used folders), for screens that remember one. */
+@androidx.compose.runtime.Composable
+fun rememberUiPreferences(): UiPreferencesStore {
+    val koin = LocalMxTKoin.current
+    return androidx.compose.runtime.remember(koin) { koin.get() }
+}

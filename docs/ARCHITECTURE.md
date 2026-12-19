@@ -40,6 +40,16 @@ ProjectStore (car.json) ──► AppProjectController ──► StoreCalibratio
 - **Writes:** All BIN mutations route through `BinWriteGateway` -> `BinWriter.writeBatch` ([ADR 0004](adr/0004-staged-validated-atomic-bin-writes.md)), refusing locked files (R0 and finished revisions), partial overlaps, and unsafe shared-axis edits, updating ME7 checksums atomically in-memory during staging, and returning `ChecksumWriteStatus` directly to the gateway.
 - **Headless Agent & CLI:** `MxTAgentEngine` owns its own isolated `ProjectStore`, `DraftService`, `RevisionLogStore`, and `FileBinWriteGateway` and enforces the same `SharedAxisWritePlanner` + `EcuModule.writeTargetPolicy` rules as the desktop UI. `MxTCli` is a thin instance-scoped (`CliContext`) frontend over `MxTAgentEngine`.
 
+### Starting without a customer
+
+A car can start from a BIN or a log with no customer chosen first (`ui/screens/projects/QuickStart.kt`: the picker's "Without a customer" rows, and one file dropped on the window). Every start still makes a car:
+
+- **Unfiled** is a reserved customer, id `unfiled` (`ProjectStore.UNFILED_CUSTOMER_ID`; real ids are UUIDs), written to `customers/unfiled.json` the first time it is needed and never at startup. `car.json` is unchanged; the picker hides the record from the customer list and shows it as its own row. "File under a customer…" is `ProjectStore.moveCar`, one atomic rewrite that changes `customerId` only. See [ADR 0008](adr/0008-unfiled-is-a-reserved-customer.md).
+- **From a BIN**, `AppProjectController.startCarFromBin` copies the file to R0 (`ProjectStore.copyVerified`), records the car's own R0 as its working BIN (the user's file is only read), starts the R1 draft (`DraftService.create`) and removes the car again if any step fails. `Car.copyNoticePending` carries the one-time "MxT copied … into this car as R0" notice.
+- **From a log**, `startCarFromLog` makes a car with no BIN and imports the log as a car log (`RevisionLogStore` revision -1); the family comes from `LogFamilyDetector`, which asks only when the log fits several.
+- **Export R<n>…** (`exportRevisionBin`) saves a verified copy of a revision's or the draft's BIN outside the project store and remembers the folder (`PickerIds.EXPORT_BIN`). It refuses a target in the store, the exported file itself, and any file a revision came from (`Revision.sourcePath`, also through a link): the user's own BIN is never replaced. The copy is staged in an exclusively created file of its own beside the target, so no file the user keeps there is touched.
+- **Delete** (`deleteCar`) moves the car's folder, draft included, into `trash/` in one rename and then clears it; when the rename fails it throws and the car stays whole and listed.
+
 ## ECU Communication
 
 | Path | Chain |

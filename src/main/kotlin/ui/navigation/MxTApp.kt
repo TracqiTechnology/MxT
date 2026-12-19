@@ -16,10 +16,19 @@ import ui.components.tq.ScreenGround
 import ui.theme.TqTheme
 import ui.screens.projects.ChooseCustomerScreen
 import ui.screens.projects.CustomerHomeScreen
+import ui.screens.projects.LocalQuickStart
 import ui.screens.projects.NewCarScreen
+import ui.screens.projects.QuickStart
+import ui.screens.projects.QuickStartHost
+import ui.screens.projects.quickStartDropTarget
+import ui.screens.projects.rememberQuickStart
 
 @Composable
-fun MxTApp(navState: NavigationState = remember { NavigationState() }) {
+fun MxTApp(
+    navState: NavigationState = remember { NavigationState() },
+    /** Starts a car from a BIN or a log (the picker's rows and a file dropped on the window); a test may bring its own. */
+    quickStart: QuickStart = rememberQuickStart(navState),
+) {
     val projectRepo = rememberAppProjectRepository()
     val workspaceRepo = rememberProjectWorkspace()
     val calibrationRepo = rememberCalibrationRepository()
@@ -50,10 +59,11 @@ fun MxTApp(navState: NavigationState = remember { NavigationState() }) {
 
     CompositionLocalProvider(
         LocalNavigationState provides navState,
-        LocalCarContext provides appCarContext
+        LocalCarContext provides appCarContext,
+        LocalQuickStart provides quickStart,
     ) {
         ui.screens.logger.RecordingGuardDialog()
-        ScreenGround(modifier = Modifier.fillMaxSize()) {
+        ScreenGround(modifier = Modifier.fillMaxSize().quickStartDropTarget(quickStart)) {
             Row(modifier = Modifier.fillMaxSize()) {
                 if (screen.hasRail) {
                     ProjectRail(navState = navState, screen = screen, isConfigured = isConfigured)
@@ -80,6 +90,8 @@ fun MxTApp(navState: NavigationState = remember { NavigationState() }) {
                 }
             }
         }
+        // Over the screens: the drag prompt, the questions and the refusals are not hidden by them.
+        QuickStartHost(quickStart)
     }
 }
 

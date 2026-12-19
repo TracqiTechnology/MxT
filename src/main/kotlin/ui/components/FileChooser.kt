@@ -38,6 +38,12 @@ interface FileChooser {
     fun save(title: String, suggestedName: String? = null): File?
 
     /**
+     * Shows a save dialog starting in [initialDirectory]. A chooser that cannot preset a directory
+     * ignores it.
+     */
+    fun save(title: String, suggestedName: String?, initialDirectory: File?): File? = save(title, suggestedName)
+
+    /**
      * Shows a dialog that picks a directory, starting in [initialDirectory]; returns it, or
      * null when the user cancelled. A chooser without a directory mode uses [open].
      */
@@ -85,9 +91,12 @@ class AwtFileChooser(
         }
     }
 
-    override fun save(title: String, suggestedName: String?): File? {
+    override fun save(title: String, suggestedName: String?): File? = save(title, suggestedName, null)
+
+    override fun save(title: String, suggestedName: String?, initialDirectory: File?): File? {
         val dialog = FileDialog(ownerProvider(), title, FileDialog.SAVE)
         try {
+            if (initialDirectory != null) dialog.directory = initialDirectory.path
             if (suggestedName != null) dialog.file = suggestedName
             dialog.isVisible = true
             return pick(dialog)

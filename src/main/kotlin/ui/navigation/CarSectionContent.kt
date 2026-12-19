@@ -18,6 +18,7 @@ import ui.screens.logs.LogDetailScreen
 import ui.screens.logs.RevisionLogsScreen
 import ui.screens.optimizer.OptimizerScreen
 import ui.screens.plotter.LogPlotterScreen
+import ui.screens.projects.CopyNotice
 import ui.screens.projects.RevisionsScreen
 import ui.screens.simulator.SimulatorScreen
 
@@ -40,11 +41,15 @@ fun CarSectionContent(section: CarSection, car: Car, nav: NavigationState) {
             onOpenPlotter = { logId -> nav.openCarSection(CarSection.Plotter(logId)) },
         )
         is CarSection.Plotter -> LogPlotterScreen(car, section.initialLogId)
-        CarSection.Calibration ->
-            if (isConfigured) {
-                AutoApplyProfile(navState = nav, onlyWhenRecorded = true)
-                WithDraftBanner(nav) { CalibrationContent(navState = nav) }
-            } else ConfigurationRequiredPlaceholder()
+        CarSection.Calibration -> Column(modifier = Modifier.fillMaxSize()) {
+            CopyNotice(car)
+            Box(modifier = Modifier.weight(1f)) {
+                if (isConfigured) {
+                    AutoApplyProfile(navState = nav, onlyWhenRecorded = true)
+                    WithDraftBanner(nav) { CalibrationContent(navState = nav) }
+                } else ConfigurationRequiredPlaceholder()
+            }
+        }
         CarSection.Optimizer ->
             if (isConfigured) {
                 AutoApplyProfile(navState = nav, onlyWhenRecorded = true)

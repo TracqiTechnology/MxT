@@ -1,6 +1,11 @@
 package data.repository
 
+import data.logs.ImportResult
+import data.logs.LogDetector
+import data.logs.LogFamilyDetector
+import data.logs.LogPolicy
 import data.logs.RevisionLogStore
+import data.logs.summary
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import data.profile.ConfigurationProfile
@@ -26,6 +31,9 @@ import domain.math.map.Map3d
 import domain.port.AppProjectRepository
 import domain.port.DefaultDispatcherProvider
 import domain.port.DispatcherProvider
+import domain.port.LogGuess
+import domain.port.QuickLogCar
+import domain.port.QuickStartRefused
 import ecu.api.CalibrationStrategy
 import ecu.registry.EcuModules
 import kotlinx.coroutines.CoroutineScope
@@ -273,6 +281,7 @@ class AppProjectController(
         } else {
             loaded
         }
+        if (car.customerId == ProjectStore.UNFILED_CUSTOMER_ID) store.ensureUnfiledCustomer()
         _openCustomer.value = store.customers.value.firstOrNull { it.id == car.customerId }
         _openCar.value = car
         _activeCarId.value = car.id
@@ -591,6 +600,139 @@ class AppProjectController(
 
     override fun detectEcuForBin(bin: File): Detection =
         EcuDetector.detect(bin, profileCatalog.allProfiles)
+
+    override fun openUnfiled() {
+        store.ensureUnfiledCustomer()
+        openCustomer(ProjectStore.UNFILED_CUSTOMER_ID)
+    }
+
+    override fun startCarFromBin(
+        bin: File,
+        name: String,
+        family: EcuPlatform,
+        definitions: CarDefinitions,
+        profileName: String?,
+        partNumber: String?,
+        setup: CarSetup,
+    ): Car {
+        val unfiled = store.ensureUnfiledCustomer()
+        val car = try {
+            // The car's working BIN is its own R0 from the start: the user's file is only ever read.
+            store.createCar(
+                customerId = unfiled.id, name = name, family = family, stockBin = bin,
+                definitions = definitions, profileName = profileName, partNumber = partNumber,
+                workingBin = bin, workingBinIsR0 = true, setup = setup, copyNoticePending = true,
+            )
+        } catch (e: Exception) {
+            throw QuickStartRefused("Could not copy ${bin.name} into a new car: ${e.message ?: e.javaClass.simpleName}")
+        }
+        try {
+            draftService.create(DraftCar(car.id, store.carDir(car.id)))
+        } catch (e: Exception) {
+            removeCarCompletely(car.id)
+            throw QuickStartRefused("Could not start R1 for ${bin.name}: ${(e as? data.project.draft.DraftRefused)?.reason ?: e.message ?: e.javaClass.simpleName}")
+        }
+        return store.cars.value.firstOrNull { it.id == car.id } ?: car
+    }
+
+    override fun inspectLog(log: File): LogGuess {
+        val facts = LogDetector.inspect(log)
+        if (LogPolicy.unusableText(log.name, facts) != null) return LogGuess(facts, emptyList())
+        return LogGuess(facts, LogFamilyDetector.candidates(facts, profileCatalog.allProfiles))
+    }
+
+    override fun startCarFromLog(log: File, name: String, family: EcuPlatform): QuickLogCar {
+        val facts = LogDetector.inspect(log)
+        LogPolicy.unusableText(log.name, facts)?.let { throw QuickStartRefused(it) }
+        val unfiled = store.ensureUnfiledCustomer()
+        val car = try {
+            store.createCarWithoutBin(
+                customerId = unfiled.id, name = name, family = family, workingBin = null,
+                definitions = CarDefinitions(), profileName = Car.NO_PROFILE, partNumber = null,
+            )
+        } catch (e: Exception) {
+            throw QuickStartRefused("Could not create a car for ${log.name}: ${e.message ?: e.javaClass.simpleName}")
+        }
+        val stored = when (val result = logStore.importOne(car, RevisionLogStore.UNASSIGNED_REVISION, log)) {
+            is ImportResult.Imported -> result.log
+            else -> {
+                removeCarCompletely(car.id)
+                throw QuickStartRefused(result.summary(RevisionLogStore.UNASSIGNED_REVISION))
+            }
+        }
+        return QuickLogCar(car, stored.id)
+    }
+
+    override fun fileCarUnderCustomer(carId: String, customerId: String) {
+        store.moveCar(carId, customerId)
+        if (_openCar.value?.id == carId) {
+            _openCustomer.value = store.customers.value.firstOrNull { it.id == customerId }
+            store.lastCustomerId = customerId
+        }
+    }
+
+    override fun deleteCar(carId: String) {
+        if (_openCar.value?.id == carId) closeCar()
+        removeCarCompletely(carId)
+    }
+
+    override fun dismissCopyNotice(carId: String) {
+        store.updateCar(carId) { it.copy(copyNoticePending = false) }
+    }
+
+    override fun exportRevisionBin(carId: String, revision: Int, target: File): File {
+        val car = store.cars.value.firstOrNull { it.id == carId } ?: throw QuickStartRefused("No such car")
+        val draft = draftService.draftOf(DraftCar(carId, store.carDir(carId)))
+        val source = when {
+            draft != null && draft.number == revision -> draft.binFile
+            car.revisions.any { it.number == revision } -> store.revisionBin(carId, revision)
+            else -> throw QuickStartRefused("${car.name} has no R$revision")
+        }
+        if (!source.isFile) throw QuickStartRefused("R$revision's BIN is missing: ${source.name}")
+        val canonicalTarget = runCatching { target.absoluteFile.canonicalFile }.getOrDefault(target.absoluteFile)
+        val canonicalRoot = runCatching { store.root.absoluteFile.canonicalFile }.getOrDefault(store.root.absoluteFile)
+        if (canonicalTarget.path.startsWith(canonicalRoot.path + File.separator)) {
+            throw QuickStartRefused("Choose a folder outside MxT's project folder: exporting there could replace a revision.")
+        }
+        if (canonicalTarget == runCatching { source.canonicalFile }.getOrDefault(source)) {
+            throw QuickStartRefused("That is the file being exported.")
+        }
+        // The user's own BIN, from which a revision was made, is never replaced: not by a path that names it,
+        // and not by a link or a second name for it.
+        // That holds for every car in the store, not only this one: a second quick car's original is as much
+        // the user's file as this car's.
+        val original = store.cars.value.asSequence().flatMap { it.revisions.asSequence() }.firstNotNullOfOrNull { rev ->
+            rev.sourcePath?.let(::File)?.takeIf { sameFile(it, target) }
+        }
+        if (original != null) {
+            throw QuickStartRefused("That is ${original.name}, a file a car here was made from. MxT never writes to your own files: pick another name or folder.")
+        }
+        try {
+            ProjectStore.copyVerified(source, target)
+        } catch (e: Exception) {
+            throw QuickStartRefused("Could not export R$revision: ${e.message ?: e.javaClass.simpleName}")
+        }
+        return target
+    }
+
+    /** True when [a] and [b] are the same file: one path, a link to it or a second name for it. */
+    private fun sameFile(a: File, b: File): Boolean {
+        if (a.absoluteFile.normalize() == b.absoluteFile.normalize()) return true
+        val ca = runCatching { a.canonicalFile }.getOrNull()
+        val cb = runCatching { b.canonicalFile }.getOrNull()
+        if (ca != null && ca == cb) return true
+        return runCatching { b.exists() && a.exists() && java.nio.file.Files.isSameFile(a.toPath(), b.toPath()) }.getOrDefault(false)
+    }
+
+    /**
+     * Removes the car's folder with its draft in one checked move. Nothing is touched beforehand: when the
+     * folder cannot be moved this throws with the car, its draft and its edits exactly as they were, and a car
+     * that is still on disk is never reported as deleted. The folder holds the draft, so no separate draft
+     * discard is needed (and one run first would delete the user's edits before the move could fail).
+     */
+    private fun removeCarCompletely(carId: String) {
+        store.deleteCar(carId, includeDraft = true)
+    }
 
     override fun revisionBin(carId: String, revisionNumber: Int): File =
         store.revisionBin(carId, revisionNumber)

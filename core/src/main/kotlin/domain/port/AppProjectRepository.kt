@@ -11,6 +11,7 @@ import data.project.DefinitionEntry
 import data.project.Detection
 import data.project.Revision
 import data.project.UnreadableCar
+import data.logs.LogFacts
 import ecu.api.CalibrationStrategy
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
@@ -109,6 +110,56 @@ interface AppProjectRepository {
     fun detectEcuForBin(bin: File): Detection
     fun setCalibrationStrategy(carId: String, strategy: CalibrationStrategy)
 
+    // ── Start without a customer ────────────────────────────────────────────────────────────────
+    // Defaults refuse, so a minimal fake of this port keeps compiling; the real controller overrides all.
+
+    /** Opens the reserved Unfiled customer (created on first use). */
+    fun openUnfiled() { throw UnsupportedOperationException("Unfiled is not available") }
+
+    /**
+     * Starts an unfiled car from the user's BIN: R0 is a verified copy, the working BIN is R1, a draft on R0.
+     * The user's file is only read. Nothing remains when a step fails ([QuickStartRefused] says why). Does not
+     * open the car.
+     */
+    fun startCarFromBin(
+        bin: File,
+        name: String,
+        family: EcuPlatform,
+        definitions: CarDefinitions,
+        profileName: String?,
+        partNumber: String?,
+        setup: CarSetup = CarSetup(),
+    ): Car = throw UnsupportedOperationException("Unfiled is not available")
+
+    /** What a log says about itself and the families it can belong to (none when it is not a log MxT reads). */
+    fun inspectLog(log: File): LogGuess = throw UnsupportedOperationException("Unfiled is not available")
+
+    /**
+     * Starts an unfiled car with no BIN and imports [log] as a car log. Nothing remains when a step fails
+     * ([QuickStartRefused] says why). Does not open the car.
+     */
+    fun startCarFromLog(log: File, name: String, family: EcuPlatform): QuickLogCar =
+        throw UnsupportedOperationException("Unfiled is not available")
+
+    /** Files [carId] under [customerId]; only the car's customer changes. */
+    fun fileCarUnderCustomer(carId: String, customerId: String) {
+        throw UnsupportedOperationException("Unfiled is not available")
+    }
+
+    /** Deletes [carId] with everything in its folder, its draft included; closes it first when open. */
+    fun deleteCar(carId: String) { throw UnsupportedOperationException("Unfiled is not available") }
+
+    /** Clears the one-time "MxT copied <file> into this car as R0" notice of [carId]. */
+    fun dismissCopyNotice(carId: String) { throw UnsupportedOperationException("Unfiled is not available") }
+
+    /**
+     * Copies R[revision]'s BIN of [carId] (the open draft's BIN when [revision] is the draft) to [target] with a
+     * verified copy. Refuses a target inside the project store or equal to the source; on any failure no file
+     * is left at [target]. Throws [QuickStartRefused] with the reason.
+     */
+    fun exportRevisionBin(carId: String, revision: Int, target: File): File =
+        throw UnsupportedOperationException("Export is not available")
+
     fun revisionBin(carId: String, revisionNumber: Int): File
     fun carDir(carId: String): File
 
@@ -118,3 +169,12 @@ interface AppProjectRepository {
     /** Flush any pending state before process exit (no-op on synchronous store-backed controller). */
     fun flushOnExit() {}
 }
+
+/** What a log file says about itself, and the families that could own it ([candidates] empty = not a log MxT reads). */
+data class LogGuess(val facts: LogFacts, val candidates: List<EcuPlatform>)
+
+/** An unfiled car started from a log, and the id of the log in it (`CarSection.Plotter(initialLogId)`). */
+data class QuickLogCar(val car: Car, val logId: String)
+
+/** A refusal with the reason a screen shows as it is. */
+class QuickStartRefused(val reason: String) : Exception(reason)

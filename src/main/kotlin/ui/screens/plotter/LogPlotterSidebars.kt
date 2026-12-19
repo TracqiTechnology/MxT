@@ -350,7 +350,7 @@ private fun PullsPanelBody(
     ) {
         if (logsByRevision.isEmpty() && externalLogs.isEmpty()) {
             Text(
-                text = "No logs stored on this car yet. Import logs into a revision or click + Add CSV… below.",
+                text = noLogsText(hasRevisions = revisionCreatedAt.isNotEmpty()),
                 fontSize = 12.sp,
                 color = tq.text3,
                 modifier = Modifier.padding(vertical = 12.dp),
@@ -744,7 +744,7 @@ private fun FullLogPanelBody(
     ) {
         if (logsByRevision.isEmpty() && externalLogs.isEmpty()) {
             Text(
-                text = "No logs stored on this car yet. Import logs into a revision or click + Add CSV… below.",
+                text = noLogsText(hasRevisions = revisionCreatedAt.isNotEmpty()),
                 fontSize = 12.sp,
                 color = tq.text3,
                 modifier = Modifier.padding(vertical = 10.dp),
@@ -858,3 +858,8 @@ private fun FullLogPanelBody(
         MutedLink("‹ Hide", "plotter-panel-toggle", onClick = onToggleExpanded, tq = tq)
     }
 }
+
+/** A car started from a log has no revision to import into, so its empty state points at the CSV button only. */
+internal fun noLogsText(hasRevisions: Boolean): String =
+    if (hasRevisions) "No logs stored on this car yet. Import logs into a revision or click + Add CSV… below."
+    else "No logs stored on this car yet. Click + Add CSV… below."

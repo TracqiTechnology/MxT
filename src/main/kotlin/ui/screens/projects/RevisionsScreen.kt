@@ -78,6 +78,7 @@ private val COL_NUMBER = 56.dp
 private val COL_DEFINITION = 230.dp
 private val COL_LOGS = 64.dp
 private val COL_OPEN = 48.dp
+private val COL_EXPORT = 104.dp
 private val COL_CAR_ACTION = 188.dp
 
 /** Car · Revisions: the car's definition library, the table of R0..Rn (newest first) and Import BIN. */
@@ -97,6 +98,7 @@ fun RevisionsScreen(navState: NavigationState) {
     var importing by remember { mutableStateOf<File?>(null) }
     var pickingDefForRev by remember { mutableStateOf<Revision?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    val export = rememberRevisionExport()
 
     val logChanges by logLibrary.changes.collectAsState()
     val logCounts = remember(car, logChanges) { car.revisions.associate { it.number to logLibrary.count(car.id, it.number) } }
@@ -191,6 +193,12 @@ fun RevisionsScreen(navState: NavigationState) {
                         }, modifier = Modifier.testTag("revisions-import"))
                     }
                     error?.let { Text(it, style = ProjectType.small(), color = c.bad, modifier = Modifier.testTag("revisions-error")) }
+                    export.message?.let {
+                        Text(
+                            it, style = ProjectType.small(), color = if (export.failed) c.bad else c.text2,
+                            modifier = Modifier.testTag("export-status"),
+                        )
+                    }
 
                     if (car.revisions.isEmpty()) {
                         Text(
@@ -220,6 +228,7 @@ fun RevisionsScreen(navState: NavigationState) {
                                 TqTableHeaderCell("Logs")
                             }
                             Box(Modifier.width(COL_OPEN))
+                            Box(Modifier.width(COL_EXPORT))
                             Box(Modifier.width(COL_CAR_ACTION))
                         }
                         car.revisions.sortedByDescending { it.number }.forEach { revision ->
@@ -233,6 +242,7 @@ fun RevisionsScreen(navState: NavigationState) {
                                 logCount = logCounts[revision.number] ?: 0,
                                 onPickDefinition = { pickingDefForRev = revision },
                                 onLogs = { navState.openCarSection(CarSection.RevisionLogs(revision.number)) },
+                                onExport = { export.export(car.id, car.name, revision.number) },
                                 onOpen = {
                                     runCatching { projectRepo.openRevision(revision.number) }
                                         .onFailure { error = "Could not open R${revision.number}: ${it.message}" }
@@ -317,6 +327,7 @@ private fun RevisionRow(
     logCount: Int,
     onPickDefinition: () -> Unit,
     onLogs: () -> Unit,
+    onExport: () -> Unit,
     onOpen: () -> Unit,
     onMark: () -> Unit,
 ) {
@@ -380,6 +391,14 @@ private fun RevisionRow(
                     modifier = Modifier.testTag("revision-open-${revision.number}"),
                 )
             }
+        }
+        Box(Modifier.width(COL_EXPORT), contentAlignment = Alignment.Center) {
+            LinkText(
+                text = "Export R${revision.number}…",
+                onClick = onExport,
+                maxLines = 1,
+                modifier = Modifier.testTag("revision-export-${revision.number}"),
+            )
         }
         Box(Modifier.width(COL_CAR_ACTION), contentAlignment = Alignment.Center) {
             if (revision.onTheCar) {

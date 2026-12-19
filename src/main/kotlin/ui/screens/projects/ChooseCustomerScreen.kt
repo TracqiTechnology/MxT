@@ -37,6 +37,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import data.project.Car
 import data.project.Customer
+import data.project.isUnfiled
+import ui.components.LocalFileChooser
 import di.rememberAppProjectRepository
 import di.rememberRecordingCoordinator
 import domain.port.RecordingCoordinator
@@ -62,8 +64,13 @@ fun ChooseCustomerScreen(navState: NavigationState) {
     val c = projectColors()
     val projectRepo = rememberAppProjectRepository()
     val recordingCoordinator = rememberRecordingCoordinator()
-    val customers by projectRepo.customers.collectAsState()
+    val allCustomers by projectRepo.customers.collectAsState()
+    // Unfiled is a reserved record: it has its own row below, never a place in the customer list.
+    val customers = allCustomers.filter { !it.isUnfiled }
     val cars by projectRepo.cars.collectAsState()
+    val unfiledCars = cars.filter { it.isUnfiled }
+    val quickStart = LocalQuickStart.current
+    val chooser = LocalFileChooser.current
     val unreadable by projectRepo.unreadableCars.collectAsState()
     val migrationError by projectRepo.migrationError.collectAsState()
     var query by remember { mutableStateOf("") }
@@ -119,6 +126,35 @@ fun ChooseCustomerScreen(navState: NavigationState) {
 
             TqOutlineButton("Add customer", onClick = { adding = true }, modifier = Modifier.testTag("add-customer"))
 
+            Kicker("Without a customer", Modifier.padding(top = 8.dp))
+            Plate(Modifier.fillMaxWidth().testTag("without-customer"), contentPadding = PaddingValues(0.dp)) {
+                Column {
+                    QuickRow(
+                        "quick-open-bin", "Open a BIN", "Starts a car with no customer. File it later.",
+                    ) { quickStart?.pickBin(chooser) }
+                    TqTableRowDivider()
+                    QuickRow(
+                        "quick-open-log", "Open a log", "Opens in the Plotter as a car with no BIN. Add the BIN later.",
+                    ) { quickStart?.pickLog(chooser) }
+                    TqTableRowDivider()
+                    QuickRow(
+                        "quick-unfiled", "Unfiled", unfiledSummary(unfiledCars),
+                        chips = familyOrder.filter { f -> unfiledCars.any { it.family == f } },
+                    ) {
+                        val open = {
+                            projectRepo.openUnfiled()
+                            navState.navigateToCustomerHome()
+                        }
+                        if (projectRepo.openCustomer.value?.isUnfiled == true) open()
+                        else recordingCoordinator.request(RecordingCoordinator.Reason.SWITCH, open)
+                    }
+                }
+            }
+            Text(
+                "Or drop a BIN or a log anywhere on this window.",
+                style = ProjectType.small(), color = c.text2, modifier = Modifier.testTag("quick-drop-hint"),
+            )
+
             migrationError?.let { Text(it, style = ProjectType.small(), color = c.bad, modifier = Modifier.testTag("migration-error")) }
             unreadable.forEach {
                 Text(
@@ -135,6 +171,45 @@ fun ChooseCustomerScreen(navState: NavigationState) {
         recordingCoordinator.request(RecordingCoordinator.Reason.SWITCH) {
             projectRepo.openCustomer(customer.id)
             navState.navigateToCustomerHome()
+        }
+    }
+}
+
+/** "2 cars · A and B", "5 cars · A, B and 3 more", or "No cars yet". */
+internal fun unfiledSummary(cars: List<Car>): String = when {
+    cars.isEmpty() -> "No cars yet"
+    else -> {
+        val count = if (cars.size == 1) "1 car" else "${cars.size} cars"
+        val names = cars.take(2).joinToString(", ") { it.name }
+        val more = cars.size - 2
+        "$count · " + if (more > 0) "$names and $more more" else names
+    }
+}
+
+@Composable
+private fun QuickRow(
+    tag: String, title: String, subtitle: String,
+    chips: List<data.model.EcuPlatform> = emptyList(), onClick: () -> Unit,
+) {
+    val c = projectColors()
+    Row(
+        modifier = Modifier.fillMaxWidth().height(64.dp).clickable(onClick = onClick)
+            .padding(horizontal = 16.dp).testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                title, style = ProjectType.body().copy(fontWeight = FontWeight.SemiBold),
+                color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                subtitle, style = ProjectType.small(), color = c.text2, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("$tag-sub"),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (family in chips) TqChip(family.shortName, ChipKind.Neutral, small = true)
         }
     }
 }
@@ -168,7 +243,7 @@ private fun CustomerRow(customer: Customer, cars: List<Car>, onClick: () -> Unit
 }
 
 @Composable
-private fun AddCustomerDialog(onDismiss: () -> Unit, onAdd: (name: String, email: String?) -> Unit) {
+internal fun AddCustomerDialog(onDismiss: () -> Unit, onAdd: (name: String, email: String?) -> Unit) {
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     AlertDialog(

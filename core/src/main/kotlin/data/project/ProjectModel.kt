@@ -93,6 +93,11 @@ data class Revision(
     val createdAt: String,
     /** ID of the [DefinitionEntry] in [Car.definitionLibrary] used by this binary; null = car default. */
     val definitionId: String? = null,
+    /**
+     * Where the user's file was when it came in (absolute). Only used to refuse an export onto it: the user's
+     * own BIN is never overwritten. null for revisions made before this was recorded.
+     */
+    val sourcePath: String? = null,
 ) {
     val locked: Boolean get() = number == 0
 }
@@ -125,6 +130,11 @@ data class Car(
     val activeRevision: Int? = null,
     /** ME7 5120-hack mode: ECU operates on halved pressure space (1 ECU hPa = 2 physical hPa). */
     val hack5120: Boolean = false,
+    /**
+     * True on a car started from a user's BIN or log until the user dismisses the "MxT copied <file> into this
+     * car as R0" notice. Per-car state, so it lives here (D6) and survives a restart.
+     */
+    val copyNoticePending: Boolean = false,
 ) {
     companion object {
         /** [profileName] of a car whose user chose "No profile". */
@@ -174,3 +184,9 @@ data class Car(
 
 /** A car folder whose `car.json` could not be read; listed, never silently dropped. */
 data class UnreadableCar(val directoryName: String, val reason: String)
+
+/** True for the reserved Unfiled customer, which holds the cars started without one. */
+val Customer.isUnfiled: Boolean get() = id == ProjectStore.UNFILED_CUSTOMER_ID
+
+/** True when the car has not been filed under a customer yet. */
+val Car.isUnfiled: Boolean get() = customerId == ProjectStore.UNFILED_CUSTOMER_ID

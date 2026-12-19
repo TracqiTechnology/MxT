@@ -34,6 +34,14 @@ import androidx.compose.ui.unit.dp
 import data.model.EcuPlatform
 import data.model.StabilityLevel
 import data.project.Car
+import data.project.isUnfiled
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import ui.components.LocalFileChooser
+import ui.screens.projects.FileUnderCustomerDialog
+import ui.screens.projects.LinkText
+import ui.screens.projects.LocalQuickStart
 import di.rememberAppProjectRepository
 import di.rememberRecordingCoordinator
 import domain.port.RecordingCoordinator
@@ -64,6 +72,10 @@ fun ProjectRail(
     val openCar by projectRepo.openCar.collectAsState()
     val allCars by projectRepo.cars.collectAsState()
     val cars = allCars.filter { it.customerId == customer?.id }
+    val unfiled = customer?.isUnfiled == true
+    val quickStart = LocalQuickStart.current
+    val chooser = LocalFileChooser.current
+    var filing by remember { mutableStateOf<Car?>(null) }
 
     Column(
         modifier = modifier.fillMaxHeight().width(TqNavDefaults.Width).background(TqTheme.colors.nav.copy(alpha = 0.92f))
@@ -110,6 +122,12 @@ fun ProjectRail(
                     if (openCar?.id == car.id) open() else recordingCoordinator.request(RecordingCoordinator.Reason.SWITCH, open)
                 }
                 if (openCar?.id == car.id) {
+                    if (car.isUnfiled) {
+                        LinkText(
+                            "File under a customer…", onClick = { filing = car }, maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 18.dp).testTag("rail-file-under"),
+                        )
+                    }
                     for (item in CarRailItem.entries) {
                         val enabled = when (item) {
                             CarRailItem.CALIBRATION, CarRailItem.OPTIMIZER, CarRailItem.SIMULATE -> isConfigured
@@ -131,11 +149,21 @@ fun ProjectRail(
         }
 
         Spacer(Modifier.height(8.dp))
-        NavRailItem(
-            "+ New car", selected = screen == AppScreen.NewCar, onClick = { navState.navigateToNewCar() },
-            modifier = Modifier.testTag("rail-new-car"),
-        )
+        if (unfiled) {
+            NavRailItem(
+                "+ Open a BIN", selected = false, onClick = { quickStart?.pickBin(chooser) },
+                modifier = Modifier.testTag("rail-open-bin"),
+            )
+        } else {
+            NavRailItem(
+                "+ New car", selected = screen == AppScreen.NewCar, onClick = { navState.navigateToNewCar() },
+                modifier = Modifier.testTag("rail-new-car"),
+            )
+        }
     }
+
+    // The open car stays open: filing moves it, and the rail follows it to its new customer.
+    filing?.let { car -> FileUnderCustomerDialog(car, onDismiss = { filing = null }) }
 }
 
 @Composable

@@ -11,9 +11,14 @@ import java.io.IOException
 import java.nio.file.AccessDeniedException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileSystemException
+import java.nio.file.FileVisitResult
+import java.nio.file.LinkOption
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
@@ -98,7 +103,7 @@ class ProjectStore(val root: File) {
         writeIndex()
     }
 
-    init { reload() }
+    init { reload(); purgeTrash() }
 
     /** Re-reads everything from disk. */
     fun reload() = locked {
@@ -135,6 +140,29 @@ class ProjectStore(val root: File) {
     }
 
     /**
+     * The reserved customer that holds cars started without one. Its id is [UNFILED_CUSTOMER_ID] (real
+     * customers have UUIDs), written on first use and never at startup. Idempotent.
+     */
+    fun ensureUnfiledCustomer(): Customer = locked {
+        _customers.value.firstOrNull { it.id == UNFILED_CUSTOMER_ID }?.let { return@locked it }
+        val customer = Customer(id = UNFILED_CUSTOMER_ID, name = UNFILED_CUSTOMER_NAME, createdAt = Instant.now().toString())
+        writeAtomic(File(customersDir, "${customer.id}.json"), json.encodeToString(Customer.serializer(), customer))
+        _customers.value = _customers.value + customer
+        customer
+    }
+
+    /**
+     * Files [carId] under [customerId]: one atomic rewrite of `car.json` that changes `customerId` and
+     * nothing else. Refuses an unknown car, an unknown customer and the Unfiled customer as a target.
+     */
+    fun moveCar(carId: String, customerId: String): Car = locked {
+        val car = requireCar(carId)
+        require(customerId != UNFILED_CUSTOMER_ID) { "A car is filed under a customer, not under Unfiled" }
+        require(_customers.value.any { it.id == customerId }) { "No customer $customerId" }
+        if (car.customerId == customerId) car else persistCar(car.copy(customerId = customerId))
+    }
+
+    /**
      * Makes a car from [stockBin]: copies it in as R0 (verified, read-only), and records the car.
      * [workingBin] is the file Calibration writes to; it defaults to [stockBin] itself, so R0 is a
      * copy and never the write target.
@@ -150,6 +178,9 @@ class ProjectStore(val root: File) {
         workingBin: File = stockBin,
         r0Name: String = "Stock",
         setup: CarSetup = CarSetup(),
+        /** Record the car's own R0 as the working BIN instead of [workingBin] (the caller's file is never kept). */
+        workingBinIsR0: Boolean = false,
+        copyNoticePending: Boolean = false,
     ): Car = locked {
         val id = newCarId(customerId, name)
         val now = Instant.now().toString()
@@ -168,10 +199,11 @@ class ProjectStore(val root: File) {
             } else null
             val car = Car(
                 id = id, customerId = customerId, name = name.trim(), family = family,
-                workingBin = workingBin.absolutePath, definitions = definitions, profileName = profileName,
-                partNumber = partNumber, setup = setup, createdAt = now,
+                workingBin = (if (workingBinIsR0) revisionBin(id, 0) else workingBin).absolutePath,
+                definitions = definitions, profileName = profileName,
+                partNumber = partNumber, setup = setup, createdAt = now, copyNoticePending = copyNoticePending,
                 revisions = listOf(
-                    Revision(0, r0Name, null, "R0.bin", stockBin.name, null, false, now, definitionId = initialDef?.id)
+                    Revision(0, r0Name, null, "R0.bin", stockBin.name, null, false, now, definitionId = initialDef?.id, sourcePath = stockBin.absolutePath)
                 ),
                 definitionLibrary = listOfNotNull(initialDef),
             )
@@ -261,6 +293,7 @@ class ProjectStore(val root: File) {
                 parent = resolvedParent,
                 binFileName = "R$number.bin",
                 sourceFileName = bin.name,
+                sourcePath = bin.absolutePath,
                 flashedOn = flashedOn?.toString(),
                 onTheCar = onTheCar,
                 createdAt = Instant.now().toString(),
@@ -400,9 +433,16 @@ class ProjectStore(val root: File) {
         if (number < 0) unassignedLogDir(carId)
         else File(File(File(carDir(carId), "revisions"), "R$number"), "logs")
 
-    /** Removes a car and its folder (migration rollback). */
-    fun deleteCar(carId: String) = locked {
-        discardCarDir(carId)
+    /**
+     * Removes a car and its folder. `draft/` is left alone unless [includeDraft] (migration rollback: the
+     * caller that owns the draft has discarded it).
+     *
+     * With [includeDraft] the removal is for good and is checked: the folder is moved out of `cars/` in one
+     * step, and when that cannot be done (read-only parent, a Windows lock) this throws and the car is neither
+     * touched nor unpublished. A car is therefore never half deleted and still listed as removed.
+     */
+    fun deleteCar(carId: String, includeDraft: Boolean = false) = locked {
+        if (includeDraft) removeCarFolder(carId) else discardCarDir(carId, includeDraft)
         published.value = published.value.filter { it.id != carId }
         if (index.lastCarId == carId) { index = index.copy(lastCarId = null); writeIndex() }
     }
@@ -450,18 +490,68 @@ class ProjectStore(val root: File) {
 
     private fun writeIndex() = writeAtomic(indexFile, json.encodeToString(Index.serializer(), index))
 
+    /** Moves the car's folder (draft included) into `trash/` in one rename, then clears it out; throws if the rename fails. */
+    private fun removeCarFolder(carId: String) {
+        val dir = carDir(carId)
+        if (!dir.exists()) return
+        val trash = File(root, TRASH_DIR)
+        val parked = File(trash, "$carId-${UUID.randomUUID()}")
+        try {
+            Files.createDirectories(trash.toPath())
+            Files.move(dir.toPath(), parked.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        } catch (e: Exception) {
+            throw IOException("Could not remove the car's folder (${e.message ?: e.javaClass.simpleName}); nothing was deleted", e)
+        }
+        purgeTrash()
+    }
+
+    /**
+     * Best effort: whatever is left of removed cars is not a car and is never read; a later start clears it.
+     * Links are removed as links and never followed, so nothing outside `trash/` is touched.
+     */
+    private fun purgeTrash() {
+        val trash = File(root, TRASH_DIR).toPath()
+        if (!Files.isDirectory(trash, LinkOption.NOFOLLOW_LINKS)) return
+        runCatching {
+            Files.walkFileTree(trash, object : SimpleFileVisitor<Path>() {
+                override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    dir.toFile().setWritable(true)
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    if (!attrs.isSymbolicLink && !attrs.isOther) file.toFile().setWritable(true)
+                    runCatching { Files.deleteIfExists(file) }
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult = FileVisitResult.CONTINUE
+
+                override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
+                    if (dir != trash) runCatching { Files.deleteIfExists(dir) }
+                    return FileVisitResult.CONTINUE
+                }
+            })
+        }
+    }
+
     /** Removes everything of a car except `draft/`, which is not this store's to touch. */
-    private fun discardCarDir(carId: String) {
+    private fun discardCarDir(carId: String, includeDraft: Boolean = false) {
         val dir = carDir(carId)
         val draft = File(dir, DRAFT_DIR)
         dir.walkBottomUp()
-            .filter { it != draft && !it.startsWith(draft) }
+            .filter { includeDraft || (it != draft && !it.startsWith(draft)) }
             .forEach { it.setWritable(true); it.delete() }   // a directory holding draft/ stays: delete() fails on it
     }
 
     companion object {
         private const val CAR_FILE = "car.json"
+
+        /** Id of the reserved customer that holds cars without one; real customer ids are UUIDs. */
+        const val UNFILED_CUSTOMER_ID = "unfiled"
+        const val UNFILED_CUSTOMER_NAME = "Unfiled"
         private const val DRAFT_DIR = "draft"
+        private const val TRASH_DIR = "trash"
 
         private val json = Json {
             prettyPrint = true
@@ -552,21 +642,31 @@ class ProjectStore(val root: File) {
             }
         }
 
-        /** Copies [source] to [target] through a `.tmp` file whose SHA-256 must equal the source's. */
+        /**
+         * Copies [source] to [target] through a staging file whose SHA-256 must equal the source's.
+         * The staging file is created exclusively with a name of its own beside [target], so no other
+         * file (a `<target>.tmp` the user keeps, a link to a BIN) is ever opened or replaced by it.
+         */
         fun copyVerified(source: File, target: File) {
             val dir = target.absoluteFile.parentFile
             Files.createDirectories(dir.toPath())
-            val tmp = File(dir, target.name + ".tmp")
+            val tmp = File(dir, ".${target.name}.${UUID.randomUUID()}.tmp")
+            var staged = false
             try {
                 val expected = sha256(source)
-                source.inputStream().use { input -> tmp.outputStream().use { output -> input.copyTo(output) } }
+                source.inputStream().use { input ->
+                    Files.newOutputStream(tmp.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { output ->
+                        staged = true
+                        input.copyTo(output)
+                    }
+                }
                 val actual = sha256(tmp)
                 if (actual != expected) {
                     throw IOException("The copy of ${source.name} does not match the original (checksum differs)")
                 }
                 moveOver(tmp, target)
             } catch (e: Exception) {
-                tmp.delete()
+                if (staged) tmp.delete()
                 throw if (e is IOException) e else IOException("Could not copy ${source.name}: ${e.message}", e)
             }
         }

@@ -33,6 +33,8 @@ object PickerIds {
     const val LDRPID = "ldrpid"
     const val PLSOL = "plsol"
     const val OPTIMIZER = "optimizer"
+    /** The folder "Export R<n>…" last saved to. */
+    const val EXPORT_BIN = "export_bin"
 }
 
 /**
