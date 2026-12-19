@@ -45,6 +45,7 @@ import domain.model.logplotter.LogChannelCategory
 import domain.model.logplotter.PlotPaneConfig
 import domain.model.logplotter.PlotParameterDescriptor
 import ui.theme.MxTTheme
+import javax.swing.SwingUtilities
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -76,7 +77,14 @@ class CommandBarChannelDropdownTest {
 
     private class Calls {
         val toggles = mutableListOf<Pair<String, ChannelTargetAxis>>()
+        val callbacksOffUiThread = mutableListOf<String>()
         var opened = 0
+
+        fun recordCallback(name: String) {
+            if (!SwingUtilities.isEventDispatchThread()) {
+                callbacksOffUiThread += "$name on ${Thread.currentThread().name}"
+            }
+        }
     }
 
     /**
@@ -115,10 +123,14 @@ class CommandBarChannelDropdownTest {
                         catalogById = byId,
                         paneConfigs = panes,
                         onToggleFromSearch = { descriptor, target ->
+                            calls.recordCallback("onToggleFromSearch")
                             calls.toggles += descriptor.id to target
                             panes = applyToggle(panes, descriptor.id, target)
                         },
-                        onOpened = { calls.opened++ },
+                        onOpened = {
+                            calls.recordCallback("onOpened")
+                            calls.opened++
+                        },
                     )
                 }
                 Box(Modifier.width(300.dp).height(44.dp).testTag("outside"))
@@ -132,8 +144,15 @@ class CommandBarChannelDropdownTest {
         calls: Calls = Calls(),
         block: SkikoComposeUiTest.(Calls) -> Unit,
     ) = runSkikoComposeUiTest(size = Size(1100f, 800f)) {
-        setContent { Harness(channels, panes, calls) }
-        block(calls)
+        runOnUiThread { setContent { Harness(channels, panes, calls) } }
+        waitForIdle()
+        // Skiko dispatches injected input on the calling thread. Use the AWT event thread
+        // so input and snapshot notifications cannot enter the same composition concurrently (#357).
+        runOnUiThread { block(calls) }
+        assertTrue(
+            calls.callbacksOffUiThread.isEmpty(),
+            "Dropdown callbacks must run on the AWT event dispatch thread: ${calls.callbacksOffUiThread}",
+        )
     }
 
     private fun SemanticsNodeInteractionsProvider.item(id: String) =
