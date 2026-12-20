@@ -2,8 +2,6 @@ package support
 
 import domain.port.CalibrationMapSlot
 import ecu.api.CalibrationStrategy
-import java.io.PrintWriter
-import java.io.StringWriter
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
@@ -40,7 +38,32 @@ object PackagedReplay {
             )
         }
 
-        fun trace(failure: Throwable) = line(StringWriter().also { failure.printStackTrace(PrintWriter(it)) }.toString().trimEnd())
+        /**
+         * Logs each throwable's class and stack frames, with its causes and suppressed
+         * exceptions, but never its message: an assertion over stock BIN bytes or a log file
+         * puts the whole payload in the message, and the job prints and uploads this file.
+         */
+        fun trace(failure: Throwable) = line(render(failure))
+
+        companion object {
+            internal fun render(failure: Throwable): String {
+                val out = StringBuilder()
+                val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
+
+                fun walk(current: Throwable, label: String, indent: String) {
+                    if (!seen.add(current)) {
+                        out.append(indent).append(label).append("[CIRCULAR ").append(current.javaClass.name).append("]\n")
+                        return
+                    }
+                    out.append(indent).append(label).append(current.javaClass.name).append('\n')
+                    current.stackTrace.forEach { out.append(indent).append("\tat ").append(it).append('\n') }
+                    current.suppressed.forEach { walk(it, "Suppressed: ", "$indent\t") }
+                    current.cause?.let { walk(it, "Caused by: ", indent) }
+                }
+                walk(failure, "", "")
+                return out.toString().trimEnd()
+            }
+        }
     }
 
     // Only a packaged run keeps the two projects alive between processes. The
@@ -171,10 +194,10 @@ object PackagedReplay {
             override fun executionSkipped(testIdentifier: TestIdentifier, reason: String) {
                 if (testIdentifier.isTest) {
                     val case = caseOf(testIdentifier)
-                    log.line("[SKIPPED] $case: $reason")
+                    log.line("[SKIPPED] $case")
                     record("SKIPPED", case)
                 } else {
-                    log.line("[CONTAINER_SKIPPED] ${testIdentifier.displayName}: $reason")
+                    log.line("[CONTAINER_SKIPPED] ${testIdentifier.displayName}")
                 }
             }
         }

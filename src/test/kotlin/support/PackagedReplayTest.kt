@@ -19,6 +19,8 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
  * of which workflow failed. The fixtures below run through the same launcher code as the 53
  * packaged workflows. Their tag keeps the Gradle test task from running them directly: it only reaches them through the nested launcher.
  */
+private const val SECRET = "S3CRET-PAYLOAD"
+
 class PackagedReplayTest {
     @TempDir
     lateinit var dir: Path
@@ -56,7 +58,7 @@ class PackagedReplayTest {
 
         val text = logText()
         assertTrue("[FAILED] ${Failing::class.java.name}\tbreaks" in text, text)
-        assertTrue("java.lang.IllegalStateException: draft-finish never settled" in text, text)
+        assertTrue("java.lang.IllegalStateException\n" in text, text)
         assertTrue("PackagedReplayTest\$Failing.breaks" in text, "stack frame missing:\n$text")
         assertEquals(
             setOf("FAILED\t${Failing::class.java.name}\tbreaks", "PASSED\t${Passing::class.java.name}\tfirst"),
@@ -87,8 +89,23 @@ class PackagedReplayTest {
 
         val text = logText()
         assertTrue("[CONTAINER_FAILED]" in text, text)
-        assertTrue("setup exploded" in text, text)
+        assertTrue("AssertionFailedError" in text, text)
         assertFalse(Files.exists(dir.resolve("passed.tsv")))
+    }
+
+    @Test
+    fun `a failed byte array comparison logs the frames but none of the bytes or messages`() {
+        assertFailsWith<IllegalStateException> { run(Mismatch::class.java to "stock bytes") }
+
+        val text = logText()
+        assertTrue("[FAILED] ${Mismatch::class.java.name}\tstock bytes" in text, text)
+        assertTrue("PackagedReplayTest\$Mismatch.stock bytes" in text, "stack frame missing:\n$text")
+        assertTrue("Caused by: java.lang.IllegalArgumentException" in text, text)
+        assertTrue("Suppressed: java.lang.UnsupportedOperationException" in text, text)
+        for (leak in listOf(SECRET, "4d 78 54", "77, 120, 84", "private-customer")) {
+            assertFalse(leak in text, "log leaked '$leak':\n$text")
+        }
+        assertFalse(SECRET in Files.readString(dir.resolve("results.tsv")))
     }
 
     @Test
@@ -102,6 +119,19 @@ class PackagedReplayTest {
 
         assertTrue(logText().startsWith(first), logText())
         assertTrue("[START] ${Passing::class.java.name}\tsecond" in logText())
+    }
+
+    @Tag("packaged-fixture") internal class Mismatch {
+        @Test fun `stock bytes`() {
+            val stock = byteArrayOf(0x4d, 0x78, 0x54, 0x01)
+            val finished = byteArrayOf(0x4d, 0x78, 0x54, 0x02)
+            try {
+                kotlin.test.assertContentEquals(stock, finished, SECRET)
+            } catch (mismatch: AssertionError) {
+                mismatch.addSuppressed(UnsupportedOperationException("private-customer $SECRET"))
+                throw IllegalStateException("private-customer $SECRET", IllegalArgumentException(mismatch.message, mismatch))
+            }
+        }
     }
 
     @Tag("packaged-fixture") internal class Passing {
