@@ -5,7 +5,7 @@ import unittest
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
-from verify import application_jar, check_reports, required_cases
+from verify import application_jar, check_reports, required_cases, unpassed_cases
 
 
 class AcceptanceChecks(unittest.TestCase):
@@ -73,3 +73,37 @@ class AcceptanceChecks(unittest.TestCase):
         self.assertEqual(jar, application_jar(self.folder, Path("MxT-1.0.0.msi")))
         with self.assertRaises(ValueError):
             application_jar(self.folder, Path("MxT-2.1.7-beta.311.msi"))
+
+
+class UnpassedCaseReport(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.results = Path(temp.name) / "results.tsv"
+        self.cases = ["replay.A\tfuel", "replay.A\ttiming", "replay.B\tidle with spaces"]
+
+    def write(self, *lines):
+        self.results.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+
+    def test_every_case_passed(self):
+        self.write(*(f"PASSED\t{case}" for case in self.cases))
+        self.assertEqual([], unpassed_cases(self.cases, self.results))
+
+    def test_failed_skipped_and_aborted_are_named_with_their_status(self):
+        self.write("PASSED\treplay.A\tfuel", "FAILED\treplay.A\ttiming", "SKIPPED\treplay.B\tidle with spaces")
+        self.assertEqual([("replay.A\ttiming", "FAILED"), ("replay.B\tidle with spaces", "SKIPPED")],
+                         unpassed_cases(self.cases, self.results))
+        self.write("ABORTED\treplay.A\tfuel", "PASSED\treplay.A\ttiming", "PASSED\treplay.B\tidle with spaces")
+        self.assertEqual([("replay.A\tfuel", "ABORTED")], unpassed_cases(self.cases, self.results))
+
+    def test_a_crash_leaves_the_unfinished_cases_not_run(self):
+        self.write("PASSED\treplay.A\tfuel")
+        self.assertEqual([("replay.A\ttiming", "NOT_RUN"), ("replay.B\tidle with spaces", "NOT_RUN")],
+                         unpassed_cases(self.cases, self.results))
+
+    def test_no_results_file_means_nothing_ran(self):
+        self.assertEqual([(case, "NOT_RUN") for case in self.cases], unpassed_cases(self.cases, self.results))
+
+    def test_a_case_reported_twice_is_not_a_clean_pass(self):
+        self.write(*(f"PASSED\t{case}" for case in self.cases), "PASSED\treplay.A\tfuel")
+        self.assertEqual([("replay.A\tfuel", "PASSED/PASSED")], unpassed_cases(self.cases, self.results))

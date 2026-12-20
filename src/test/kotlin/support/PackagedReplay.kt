@@ -2,12 +2,15 @@ package support
 
 import domain.port.CalibrationMapSlot
 import ecu.api.CalibrationStrategy
+import java.io.PrintWriter
+import java.io.StringWriter
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.text.DecimalFormatSymbols
 import java.util.Locale
 import kotlin.system.exitProcess
+import org.junit.platform.engine.TestExecutionResult
 import org.junit.platform.engine.discovery.DiscoverySelectors.selectMethod
 import org.junit.platform.engine.support.descriptor.MethodSource
 import org.junit.platform.launcher.TestExecutionListener
@@ -23,6 +26,23 @@ import replay.TunerSession404e.sha256
  * Compose shell with temporary stores and scripted file choices.
  */
 object PackagedReplay {
+    /** Append-only UTF-8 log. Each line is written and closed at once so a crash loses nothing. */
+    internal class RunLog(private val file: Path) {
+        init {
+            file.parent?.let(Files::createDirectories)
+        }
+
+        @Synchronized
+        fun line(text: String) {
+            Files.writeString(
+                file, text + "\n", Charsets.UTF_8,
+                StandardOpenOption.CREATE, StandardOpenOption.APPEND, StandardOpenOption.WRITE,
+            )
+        }
+
+        fun trace(failure: Throwable) = line(StringWriter().also { failure.printStackTrace(PrintWriter(it)) }.toString().trimEnd())
+    }
+
     // Only a packaged run keeps the two projects alive between processes. The
     // parent owns this temporary directory and deletes it even on failure.
     private var work: Path? = null
@@ -34,8 +54,9 @@ object PackagedReplay {
         Files.write(dir.resolve("$profile.sha256"), listOf(sha256(stock), sha256(finished)), StandardOpenOption.CREATE_NEW)
     }
 
-    private fun reopen(dir: Path) {
+    private fun reopen(dir: Path, log: RunLog) {
         for (profile in listOf("DAZA", "DNWA")) {
+            log.line("[REOPEN START] $profile")
             val hashes = Files.readAllLines(dir.resolve("$profile.sha256"))
             TestCarFixture(root = dir.resolve(profile).toFile(), deleteRootOnClose = false).use { fixture ->
                 fixture.controller.startup()
@@ -51,22 +72,33 @@ object PackagedReplay {
                 check(r2.number == 2 && sha256(r2.binFile.readBytes()) == hashes[1])
                 check(listOf(sha256(r0.readBytes()), sha256(r1.readBytes())) == hashes)
             }
+            log.line("[REOPEN PASS] $profile")
         }
         Files.createFile(dir.resolve("reopened"))
     }
 
     @JvmStatic
     fun premain(options: String?) {
+        // The jpackage launcher is a GUI process on Windows, so stdout and stderr go nowhere.
+        // The log file is the only record the job can print and upload.
+        var log: RunLog? = null
         try {
-            runCases(Path.of(requireNotNull(options)))
+            val dir = Path.of(requireNotNull(options))
+            log = RunLog(System.getenv("MXT_PACKAGED_LOG")?.let(Path::of) ?: dir.resolve("packaged.log"))
+            runCases(dir, log)
+            log.line("[EXIT] 0")
             exitProcess(0)
         } catch (failure: Throwable) {
+            runCatching { log?.line("[FATAL] ${failure.javaClass.name}"); log?.trace(failure) }
             failure.printStackTrace()
             exitProcess(1)
         }
     }
 
-    private fun runCases(dir: Path) {
+    private fun runCases(dir: Path, log: RunLog) {
+        val locale = Locale.getDefault(Locale.Category.FORMAT).toLanguageTag()
+        val reopen = System.getenv("MXT_REOPEN") == "true"
+        log.line("[PHASE] ${if (reopen) "reopen" else "run"} locale=$locale")
         val app = Path.of(System.getenv("MXT_PACKAGE_ROOT")).toRealPath()
         check(Path.of(System.getProperty("java.home")).toRealPath().startsWith(app.resolve("runtime")))
         for (name in listOf("MainKt", "data.project.ProjectStore", "domain.math.map.Map3d", "ecu.med17.Med17Module")) {
@@ -75,32 +107,84 @@ object PackagedReplay {
                 "$name did not load from the package"
             }
         }
-        val locale = Locale.getDefault(Locale.Category.FORMAT).toLanguageTag()
         check(locale == System.getenv("MXT_EXPECTED_LOCALE")) { "Unexpected format locale $locale" }
         check(DecimalFormatSymbols.getInstance().decimalSeparator == if (locale == "sv-SE") ',' else '.')
         check(PrivateTestData.required && PrivateTestData.installed)
         check(System.getProperty("mxt.sweep.scope") == "full" && System.getenv("MXT_REPLAY_STRICT") == "true")
         check(System.getProperty("java.util.prefs.PreferencesFactory") == InMemoryPreferencesFactory::class.java.name)
 
-        if (System.getenv("MXT_REOPEN") == "true") return reopen(dir)
+        if (reopen) return reopen(dir, log)
         work = dir
-        val cases = Files.readAllLines(dir.resolve("cases.tsv"))
+        executeCases(Files.readAllLines(dir.resolve("cases.tsv")), dir, log)
+    }
+
+    /**
+     * Runs each "class<TAB>method" case through the JUnit launcher. Every start and result is
+     * appended to [log] and to `results.tsv` as it happens, so a crash or a timeout leaves the
+     * case that was running on disk. Only case ids, statuses, timings and stack traces are
+     * logged, never test output. `passed.tsv` exists only when every case passed.
+     */
+    internal fun executeCases(cases: List<String>, dir: Path, log: RunLog) {
         val request = LauncherDiscoveryRequestBuilder.request().selectors(cases.map { line ->
             selectMethod(line.substringBefore('\t'), line.substringAfter('\t'))
         }).build()
         val summary = SummaryGeneratingListener()
         val started = mutableListOf<String>()
+        val results = dir.resolve("results.tsv")
         val recorder = object : TestExecutionListener {
+            private val startNanos = mutableMapOf<String, Long>()
+
+            private fun caseOf(id: TestIdentifier): String {
+                val source = id.source.orElseThrow() as MethodSource
+                return "${source.className}\t${source.methodName}"
+            }
+
+            private fun record(status: String, case: String) = Files.writeString(
+                results, "$status\t$case\n", Charsets.UTF_8,
+                StandardOpenOption.CREATE, StandardOpenOption.APPEND, StandardOpenOption.WRITE,
+            )
+
             override fun executionStarted(testIdentifier: TestIdentifier) {
+                if (!testIdentifier.isTest) return
+                val case = caseOf(testIdentifier)
+                startNanos[testIdentifier.uniqueId] = System.nanoTime()
+                log.line("[START] $case")
+                println("Running ${case.replace('\t', '.')}")
+                started += case
+            }
+
+            override fun executionFinished(testIdentifier: TestIdentifier, result: TestExecutionResult) {
+                val outcome = if (result.status == TestExecutionResult.Status.SUCCESSFUL) "PASSED" else result.status.name
                 if (testIdentifier.isTest) {
-                    val source = testIdentifier.source.orElseThrow() as MethodSource
-                    println("Running ${source.className}.${source.methodName}")
-                    started += "${source.className}\t${source.methodName}"
+                    val case = caseOf(testIdentifier)
+                    val ms = (System.nanoTime() - (startNanos.remove(testIdentifier.uniqueId) ?: System.nanoTime())) / 1_000_000
+                    log.line("[$outcome] $case (${ms} ms)")
+                    result.throwable.ifPresent(log::trace)
+                    record(outcome, case)
+                } else if (result.status != TestExecutionResult.Status.SUCCESSFUL) {
+                    // A failed @BeforeAll, class initialiser or engine error never reaches a case.
+                    log.line("[CONTAINER_$outcome] ${testIdentifier.displayName}")
+                    result.throwable.ifPresent(log::trace)
+                }
+            }
+
+            override fun executionSkipped(testIdentifier: TestIdentifier, reason: String) {
+                if (testIdentifier.isTest) {
+                    val case = caseOf(testIdentifier)
+                    log.line("[SKIPPED] $case: $reason")
+                    record("SKIPPED", case)
+                } else {
+                    log.line("[CONTAINER_SKIPPED] ${testIdentifier.displayName}: $reason")
                 }
             }
         }
+        log.line("[RUN] expected=${cases.size}")
         LauncherFactory.create().execute(request, summary, recorder)
         with(summary.summary) {
+            log.line(
+                "[SUMMARY] expected=${cases.size} succeeded=$testsSucceededCount failed=$testsFailedCount " +
+                    "skipped=$testsSkippedCount aborted=$testsAbortedCount containerFailures=$containersFailedCount",
+            )
             failures.forEach { it.exception.printStackTrace() }
             check(totalFailureCount == 0L && testsSkippedCount == 0L && testsAbortedCount == 0L &&
                 testsSucceededCount == cases.size.toLong() && started.sorted() == cases.sorted()) {

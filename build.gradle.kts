@@ -136,7 +136,7 @@ pitest {
     targetTests.set(pitestScope("pitest.tests", "$pitestScopeDefault,zoo.*"))
     // The same tag exclusions as the `test` task; replay, bin-sweep and fixture tests need their
     // own tasks (own JVM, --add-opens, private data) and would not pass beside the fast suite.
-    excludedGroups.set(setOf("internal-fixture", "contributed-fixture", "replay", "bin-sweep"))
+    excludedGroups.set(setOf("internal-fixture", "contributed-fixture", "replay", "bin-sweep", "packaged-fixture"))
     threads.set(providers.gradleProperty("pitest.threads").map { it.toInt() }.orElse(2))
     verbose.set(providers.gradleProperty("pitest.verbose").map { it.toBoolean() }.orElse(false))
     // Kotlin null-check intrinsics give survivors no test should pin.
@@ -157,7 +157,7 @@ pitest {
 
 tasks.named<Test>("test") {
     useJUnitPlatform {
-        excludeTags("internal-fixture", "contributed-fixture", "replay", "bin-sweep")
+        excludeTags("internal-fixture", "contributed-fixture", "replay", "bin-sweep", "packaged-fixture")
     }
 }
 
