@@ -148,9 +148,9 @@ object PackagedReplay {
                 if (!testIdentifier.isTest) return
                 val case = caseOf(testIdentifier)
                 startNanos[testIdentifier.uniqueId] = System.nanoTime()
+                started += case
                 log.line("[START] $case")
                 println("Running ${case.replace('\t', '.')}")
-                started += case
             }
 
             override fun executionFinished(testIdentifier: TestIdentifier, result: TestExecutionResult) {
