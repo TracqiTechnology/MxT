@@ -5,7 +5,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.logger.MockLoggerProcess
 import data.logs.RevisionLogStore
 import data.model.EcuPlatform
@@ -21,6 +20,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * Verifies the log-first / BIN-optional workflow:
@@ -45,7 +45,7 @@ class NewCarWithoutBinLogReplayTest : ProjectReplayTest() {
         val mock = MockLoggerProcess(replayDelayMs = 5)
         val nav = NavigationState()
 
-        runSkikoComposeUiTest(size = Size(1480f, 1080f), testTimeout = 5.minutes) {
+        runReplayUiTest(size = Size(1480f, 1080f), testTimeout = 5.minutes) {
             showCarApp(chooser, nav, logger = mock)
 
             addCustomer("Kaleb")

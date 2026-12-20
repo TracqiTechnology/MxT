@@ -6,7 +6,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onChild
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.runComposeUiTest
 import data.parser.xdf.XdfParser
 import domain.port.CalibrationMapSlot
 import java.io.File
@@ -27,6 +26,7 @@ import ui.screens.me7.replay.Me7ReplayWorkspace.Companion.STOCK_XDF
 import ui.screens.me7.replay.Me7ReplayWorkspace.Companion.XDF_16BIT
 import ui.screens.me7.replay.Me7ReplayWorkspace.Companion.STOCK_BIN
 import ui.screens.me7.replay.Me7ReplayWorkspace.Companion.BIN_16BIT
+import support.runReplayUiTest
 
 /**
  * Reproduction (bug: the MBox profile's KFZW reference named "KFZW (16-bit load)",
@@ -82,7 +82,7 @@ class Me7KfzwVariantResolutionReplayTest : ReplayTestBase() {
     }
 
     /** Opens the KFZW screen and checks the load axis its input table shows. */
-    private fun assertKfzwScreenShowsLoadAxis(expected: List<String>, what: String) = runComposeUiTest {
+    private fun assertKfzwScreenShowsLoadAxis(expected: List<String>, what: String) = runReplayUiTest {
         setContent { workspace.fixture.ProvideKoin { KfzwScreen() } }
         waitForIdle()
         val shown: List<String?> = expected.indices.map { c ->

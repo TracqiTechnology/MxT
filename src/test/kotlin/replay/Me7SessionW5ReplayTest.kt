@@ -8,7 +8,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.assertGrid
@@ -42,6 +41,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import support.runReplayUiTest
 
 /**
  * A tuner's ME7 551M session for a 3 bar MAP sensor in the real app
@@ -128,7 +128,7 @@ class Me7SessionW5ReplayTest {
 
     private fun app(test: ComposeUiTest.() -> Unit) {
         val navState = NavigationState() // after the platform preference, which it reads once
-        runSkikoComposeUiTest(size = SURFACE) {
+        runReplayUiTest(size = SURFACE) {
             showApp(Window(), navState)
             test()
         }

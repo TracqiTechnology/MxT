@@ -5,7 +5,6 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import replay.ComposeInteractions.editCell
 import org.junit.jupiter.api.Tag
@@ -16,6 +15,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import support.runReplayUiTest
 
 /**
  * Real-wiring end-to-end example: ME7 551M, KFMIOP screen. Mirror of [Med17KfmiopReplayTest].
@@ -77,7 +77,7 @@ class Me7KfmiopReplayTest : ReplayTestBase() {
             "Stock bytes at y[$EDIT_INDEX] before the edit"
         )
 
-        runComposeUiTest {
+        runReplayUiTest {
             setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
 
             onNodeWithTag(CELL_TAG).assertTextEquals("5000.00")

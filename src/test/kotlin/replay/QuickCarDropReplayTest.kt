@@ -4,7 +4,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.model.EcuPlatform
 import data.project.ProjectStore
 import org.junit.jupiter.api.Tag
@@ -19,6 +18,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * A file dropped on the window. A real OS drag cannot be injected into a Compose test, so these call the
@@ -32,7 +32,7 @@ class QuickCarDropReplayTest : QuickCarBase() {
         val active = projectFixture ?: ReplayHarness.currentFixture()
         val navState = NavigationState()
         lateinit var quickStart: QuickStart
-        runSkikoComposeUiTest(size = WINDOW, testTimeout = 10.minutes) {
+        runReplayUiTest(size = WINDOW, testTimeout = 10.minutes) {
             setContent {
                 active.ProvideKoin {
                     CompositionLocalProvider(LocalFileChooser provides FakeFileChooser()) {

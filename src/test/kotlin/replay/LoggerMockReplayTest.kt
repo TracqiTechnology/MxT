@@ -1,7 +1,6 @@
 package replay
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.runComposeUiTest
 import data.logger.MockLoggerProcess
 import data.model.EcuPlatform
 import ui.screens.logger.LoggerScreen
@@ -9,6 +8,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import support.runReplayUiTest
 
 /**
  * Logger screen against [MockLoggerProcess] and the offline "Open Log File" path, on real
@@ -103,7 +103,7 @@ class LoggerMockReplayTest : ReplayTestBase() {
         val ecu = tempCopy(ecuSource, ".ecu")
         for (c in cases) {
             val log = logOf(c)
-            runComposeUiTest {
+            runReplayUiTest {
                 setContentWithChooser(FakeFileChooser()) {
                     LoggerScreen(EcuPlatform.ME7, loggerManager = MockLoggerProcess(replayDelayMs = 5))
                 }
@@ -118,7 +118,7 @@ class LoggerMockReplayTest : ReplayTestBase() {
     fun openLogFileShowsTheLastRowOfARealLog() {
         for (c in cases) {
             val log = logOf(c)
-            runComposeUiTest {
+            runReplayUiTest {
                 setContentWithChooser(FakeFileChooser(openAnswers = listOf(log))) {
                     LoggerScreen(EcuPlatform.ME7)
                 }
@@ -143,7 +143,7 @@ class LoggerMockReplayTest : ReplayTestBase() {
             val outDir = File.createTempFile("mxt-w12-", "").also { it.delete(); it.mkdirs(); temps += it }
             val exported = File(outDir, "mxt_log_${c.file}")
             val chooser = FakeFileChooser(saveAnswers = listOf(exported))
-            runComposeUiTest {
+            runReplayUiTest {
                 setContentWithChooser(chooser) {
                     LoggerScreen(EcuPlatform.ME7, loggerManager = MockLoggerProcess(replayDelayMs = 5))
                 }
@@ -166,7 +166,7 @@ class LoggerMockReplayTest : ReplayTestBase() {
             assertEquals(c.samples, lines.drop(namesRow + 3).count { it.isNotBlank() }, "data rows in ${exported.name}")
 
             // The exported file opens in the app like any ME7-Logger log.
-            runComposeUiTest {
+            runReplayUiTest {
                 setContentWithChooser(FakeFileChooser(openAnswers = listOf(exported))) { LoggerScreen(EcuPlatform.ME7) }
                 click("Open Log File")
                 awaitText("Signal")
@@ -180,7 +180,7 @@ class LoggerMockReplayTest : ReplayTestBase() {
         val ecu = tempCopy(ecuSource, ".ecu")
         val missing = File(ecu.parentFile, "mxt-w12-no-such-log.csv")
         assertTrue(!missing.exists(), "$missing must not exist")
-        runComposeUiTest {
+        runReplayUiTest {
             setContentWithChooser(FakeFileChooser()) {
                 LoggerScreen(EcuPlatform.ME7, loggerManager = MockLoggerProcess(replayDelayMs = 5))
             }

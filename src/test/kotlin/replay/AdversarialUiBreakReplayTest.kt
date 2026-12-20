@@ -18,7 +18,6 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.kfmiop.Kfmiop
@@ -42,6 +41,7 @@ import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import support.runReplayUiTest
 
 /**
  * Full-wiring UI adversarial break-it tests covering real bugs uncovered during red-team testing:
@@ -109,7 +109,7 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
                     arrayOf(7.25, 8.5, 9.75)
                 )
             )
-            runSkikoComposeUiTest(size = Size(1400f, 1600f)) {
+            runReplayUiTest(size = Size(1400f, 1600f)) {
                 val clipboard = InMemoryClipboard()
                 setContent {
                     CompositionLocalProvider(LocalClipboardManager provides clipboard) {

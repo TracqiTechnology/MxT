@@ -16,7 +16,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.parser.xdf.XdfParser
 import data.project.Car
 import data.project.CarDefinitions
@@ -35,6 +34,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * #206: on 404H the bundled MED17 profile leaves KFZW Undefined (the XDF has no "GDI (MAIN)" table), and the
@@ -80,7 +80,7 @@ class ProfileReasonAfterRestartReplayTest : ReplayTestBase() {
     private fun app(answers: List<File> = emptyList(), test: SkikoComposeUiTest.() -> Unit) {
         val navState = NavigationState()
         val chooser = FakeFileChooser(openAnswers = answers)
-        runSkikoComposeUiTest(size = WINDOW, testTimeout = 10.minutes) {
+        runReplayUiTest(size = WINDOW, testTimeout = 10.minutes) {
             setContent {
                 CompositionLocalProvider(
                     LocalClipboardManager provides InMemoryClipboard(),

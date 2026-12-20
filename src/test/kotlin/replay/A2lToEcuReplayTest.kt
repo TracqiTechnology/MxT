@@ -1,7 +1,6 @@
 package replay
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.runComposeUiTest
 import data.fixtures.ContributedFixtures
 import data.model.EcuPlatform
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -15,6 +14,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * A2L → ECU on the MED9 DAMOS A2L `example/med9/a2l/D915A_N43J050.A2L` (0261S02469, private
@@ -75,7 +75,7 @@ class A2lToEcuReplayTest : ReplayTestBase() {
     @Test
     fun loadingTheA2lListsEverySignalWithItsAddressAndConversion() {
         val a2l = tempCopy(a2lSource, ".A2L")
-        runComposeUiTest(testTimeout = 5.minutes) {
+        runReplayUiTest(testTimeout = 5.minutes) {
             setContentWithChooser(FakeFileChooser(openAnswers = listOf(a2l))) { A2lToEcuScreen() }
             loadA2l()
             assertShows("OK: Generated 14971 .ecu entries (filtered to 1-2 byte variables)")
@@ -109,7 +109,7 @@ class A2lToEcuReplayTest : ReplayTestBase() {
         val outDir = tempDir()
         val ecuOut = File(outDir, "MED9_0261S02469.ecu")
         val chooser = FakeFileChooser(openAnswers = listOf(a2l), saveAnswers = listOf(ecuOut))
-        runComposeUiTest(testTimeout = 5.minutes) {
+        runReplayUiTest(testTimeout = 5.minutes) {
             setContentWithChooser(chooser) { A2lToEcuScreen() }
             loadA2l()
             click("Save .ecu + .cfg")
@@ -138,7 +138,7 @@ class A2lToEcuReplayTest : ReplayTestBase() {
         assertEquals(18, cfgNames.size, "variables in the generated _basic.cfg")
         assertTrue("nmot_w" in cfgNames && "rl_w" in cfgNames, "basic.cfg names: $cfgNames")
 
-        runComposeUiTest {
+        runReplayUiTest {
             setContentWithChooser(FakeFileChooser()) { LoggerScreen(EcuPlatform.MED9) }
             typeInto(".ecu File", ecuOut.absolutePath)
             typeInto(".cfg File", cfg.absolutePath)
@@ -156,7 +156,7 @@ class A2lToEcuReplayTest : ReplayTestBase() {
         // = 0x0B 00 00 00 "WinOLS File" 00 — what the contributed D915C_N46A510.a2l also is.
         val kp = File(PROJECT_ROOT, "example/me7/kp/8D0907551M-20190711.kp")
         val disguised = tempCopy(kp, ".a2l")
-        runComposeUiTest {
+        runReplayUiTest {
             setContentWithChooser(FakeFileChooser(openAnswers = listOf(disguised))) { A2lToEcuScreen() }
             click("Load A2L")
             awaitText("ERROR: This is a WinOLS KP file, not an A2L. Import it through the KP map-pack workflow.")
@@ -184,7 +184,7 @@ class A2lToEcuReplayTest : ReplayTestBase() {
             val stem = "MED9_" + File(c.file).nameWithoutExtension
             val outDir = tempDir()
             val ecuOut = File(outDir, "$stem.ecu")
-            runComposeUiTest(testTimeout = 5.minutes) {
+            runReplayUiTest(testTimeout = 5.minutes) {
                 setContentWithChooser(FakeFileChooser(openAnswers = listOf(a2l), saveAnswers = listOf(ecuOut))) { A2lToEcuScreen() }
                 click("Load A2L")
                 awaitText("OK: Parsed ${c.compu} COMPU_METHODs, ${c.meas} MEASUREMENTs", timeoutMs = 120_000)
@@ -213,7 +213,7 @@ class A2lToEcuReplayTest : ReplayTestBase() {
             assertTrue(cfgNames.isNotEmpty() && "nmot_w" in cfgNames, "${cfg.name} names: $cfgNames")
 
             // Generate, then open it in the app.
-            runComposeUiTest {
+            runReplayUiTest {
                 setContentWithChooser(FakeFileChooser()) { LoggerScreen(EcuPlatform.MED9) }
                 typeInto(".ecu File", ecuOut.absolutePath)
                 typeInto(".cfg File", cfg.absolutePath)
@@ -230,7 +230,7 @@ class A2lToEcuReplayTest : ReplayTestBase() {
     fun theContributedKpDisguisedAsAnA2lIsRefused() {
         assumeTrue(BinSweepPairs.full, "full scope only (-PsweepScope=full)")
         val disguised = tempCopy(contributedA2l("med9/D915C_N46A510.a2l"), ".a2l")
-        runComposeUiTest {
+        runReplayUiTest {
             setContentWithChooser(FakeFileChooser(openAnswers = listOf(disguised))) { A2lToEcuScreen() }
             click("Load A2L")
             awaitText("ERROR: This is a WinOLS KP file, not an A2L. Import it through the KP map-pack workflow.")

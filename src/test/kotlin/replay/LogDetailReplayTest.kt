@@ -7,7 +7,6 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.model.EcuPlatform
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.keepOnly
@@ -25,6 +24,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * Log detail on real ME7Logger logs of 8D0907551M cars (`example/me7/logs/me7`): what the log is linked to as
@@ -48,7 +48,7 @@ class LogDetailReplayTest : ReplayTestBase() {
     private fun SkikoComposeUiTest.awaitTag(tag: String) = waitUntil(timeoutMillis = 30_000) { tagExists(tag) }
 
     private fun run(chooser: FakeFileChooser, nav: NavigationState, test: SkikoComposeUiTest.() -> Unit) =
-        runSkikoComposeUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
+        runReplayUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
             showCarApp(chooser, nav)
             test()
         }

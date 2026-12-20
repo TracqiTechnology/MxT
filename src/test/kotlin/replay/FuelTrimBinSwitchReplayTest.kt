@@ -9,7 +9,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import domain.model.fueltrim.FuelTrimBulkApply
 import kotlinx.coroutines.runBlocking
@@ -24,6 +23,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * #160: after another BIN is chosen, Write rk_w waits, and says why, until that BIN's map list is published.
@@ -62,7 +62,7 @@ class FuelTrimBinSwitchReplayTest {
             val before = open.bytes()
             CarLogs.open(listOf(FuelTrimW3.file(FuelTrimW3.REGRESSION_LOG)))
 
-            runComposeUiTest(testTimeout = 5.minutes) {
+            runReplayUiTest(testTimeout = 5.minutes) {
                 setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") }
                 waitUntil(timeoutMillis = 120_000) { writeButtonCount() != null && isWriteEnabled() }

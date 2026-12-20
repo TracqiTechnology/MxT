@@ -7,7 +7,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.runComposeUiTest
 import domain.model.fueltrim.FuelTrimBulkApply
 import org.junit.jupiter.api.Tag
 import support.Med17RealWiringTestBase
@@ -17,6 +16,7 @@ import java.io.File
 import java.io.RandomAccessFile
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import support.runReplayUiTest
 
 /**
  * Bug #15 / A2 (404E): the fuel-trim bulk apply must list EVERY failed table
@@ -40,7 +40,7 @@ class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
         val selected = rkwTables.take(4)
 
         replay.CarLogs.open(listOf(logFile), fixture = fixture)
-        runComposeUiTest {
+        runReplayUiTest {
             setFixtureContent { ui.screens.fueltrim.FuelTrimScreen() }
             // Log parsing + diagnostics run on Dispatchers.IO; the bulk list
             // is behind the "Show (N tables)" toggle.
@@ -92,7 +92,7 @@ class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
         val preHash = sha256(tempBinFile)
 
         replay.CarLogs.open(listOf(logFile), fixture = fixture)
-        runComposeUiTest {
+        runReplayUiTest {
             setFixtureContent { ui.screens.fueltrim.FuelTrimScreen() }
             waitUntil(timeoutMillis = 45_000) {
                 onAllNodesWithText("Show (", substring = true).fetchSemanticsNodes().isNotEmpty()

@@ -4,7 +4,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import domain.model.optimizer.OptimizerCalculator
 import domain.port.CalibrationMapSlot
@@ -44,6 +43,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * Workflow 9, the Optimizer, as a tuner runs it: load a directory of WOT logs, read
@@ -81,7 +81,7 @@ class OptimizerW9ReplayTest {
                 val directory = logDirectoryWithoutPvdg1(log).also { logs = it }
                 val stock = open.bytes()
                 OptimizerW9Interactions.openCarWithLogs(directory)
-                runComposeUiTest(testTimeout = 5.minutes) {
+                runReplayUiTest(testTimeout = 5.minutes) {
                     setContent { open.fixture.ProvideKoin { OptimizerScreen() } }
                     waitForIdle()
                     awaitAnalysis(OptimizerW9.PVDG1_LOG_WOT_ROWS)
@@ -149,7 +149,7 @@ class OptimizerW9ReplayTest {
                 val generation = mutableStateOf(0)
                 val activeFixture = mutableStateOf<TestCarFixture?>(open.fixture)
 
-                runComposeUiTest(testTimeout = 10.minutes) {
+                runReplayUiTest(testTimeout = 10.minutes) {
                     setContent {
                         activeFixture.value?.let { f ->
                             key(generation.value) { f.ProvideKoin { OptimizerScreen() } }
@@ -220,7 +220,7 @@ class OptimizerW9ReplayTest {
                 open.fixture.settings.saveOptimizerSettings(
                     open.fixture.settings.optimizerSettings.value.copy(kfldimxOverheadPercent = 0.0)
                 )
-                runComposeUiTest(testTimeout = 10.minutes) {
+                runReplayUiTest(testTimeout = 10.minutes) {
                     setContent {
                         activeFixture.value?.let { f ->
                             key(generation.value) { f.ProvideKoin { OptimizerScreen() } }

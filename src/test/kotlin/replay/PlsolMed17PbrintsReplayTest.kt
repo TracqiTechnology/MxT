@@ -6,7 +6,6 @@ import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.model.EcuPlatform
 import replay.AxisRescalerKfzwSession.openRail
 import replay.AxisRescalerKfzwSession.openTab
@@ -26,6 +25,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * #220: the MED17 PLSOL curve is the manifold setpoint psrs_w the MED17 Funktionsrahmen (MED17.1.62) computes in
@@ -75,7 +75,7 @@ class PlsolMed17PbrintsReplayTest : ReplayTestBase() {
             LogsCar.install(EcuPlatform.MED17, bin, xdf).use { car ->
                 val chooser = FakeFileChooser()
                 val nav = NavigationState()
-                runSkikoComposeUiTest(size = Size(1800f, 1400f), testTimeout = 5.minutes) {
+                runReplayUiTest(size = Size(1800f, 1400f), testTimeout = 5.minutes) {
                     showCarApp(chooser, nav, fixture = car.fixture)
                     runOnUiThread { nav.navigateToCalibration(CalibrationTab.PLSOL) }
                     waitForIdle()
@@ -188,7 +188,7 @@ class PlsolMed17PbrintsReplayTest : ReplayTestBase() {
             LogsCar.install(EcuPlatform.MED17, bin, xdf).use { car ->
                 val chooser = FakeFileChooser()
                 val nav = NavigationState()
-                runSkikoComposeUiTest(size = Size(1800f, 1400f), testTimeout = 5.minutes) {
+                runReplayUiTest(size = Size(1800f, 1400f), testTimeout = 5.minutes) {
                     showCarApp(chooser, nav, fixture = car.fixture)
                     runOnUiThread { nav.navigateToCalibration(CalibrationTab.PLSOL) }
                     waitForIdle()

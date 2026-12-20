@@ -24,7 +24,6 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.text.AnnotatedString
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
@@ -67,6 +66,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * Dedicated end-to-end regression suite covering every scenario reported in Balazs's
@@ -701,7 +701,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
     @Test
     fun `Axis Rescaler steps cleanly across multiple beyond-range columns on 404E KFZW and monotonically increasing maps without repeating one flat value`() =
         TestCarFixture().use { fx ->
-            runSkikoComposeUiTest(size = Size(1600f, 6000f), testTimeout = 5.minutes) {
+            runReplayUiTest(size = Size(1600f, 6000f), testTimeout = 5.minutes) {
                 val clipboard = InMemoryClipboard()
                 setContent {
                     fx.ProvideKoin {

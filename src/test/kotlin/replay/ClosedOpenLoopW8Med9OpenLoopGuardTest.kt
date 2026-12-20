@@ -7,7 +7,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.model.EcuPlatform
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
@@ -27,6 +26,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * MED9 Open Loop with the MLHFM slot pointed at MSHFMTPH (a shared profile can do that) and a log that
@@ -45,7 +45,7 @@ class ClosedOpenLoopW8Med9OpenLoopGuardTest {
                 s.fixture.selectMap(CalibrationMapSlot.MLHFM, s.shown(ClosedOpenLoopW8.MSHFMTPH).first)
                 val chooser = FakeFileChooser()
                 val navState = NavigationState()
-                runSkikoComposeUiTest(size = Size(1800f, 2000f), testTimeout = 10.minutes) {
+                runReplayUiTest(size = Size(1800f, 2000f), testTimeout = 10.minutes) {
                     setContent {
                         CompositionLocalProvider(
                             LocalClipboardManager provides InMemoryClipboard(),

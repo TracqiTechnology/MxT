@@ -20,7 +20,6 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.port.CalibrationMapSlot
@@ -38,6 +37,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import support.runReplayUiTest
 
 /**
  * Round 2 adversarial break-it suite executed entirely through the real Compose UI (`MxTApp`,
@@ -619,7 +619,7 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
                 arrayOf(7.0, 8.0, 9.0)
             )
         )
-        runSkikoComposeUiTest(size = Size(1400f, 1800f)) {
+        runReplayUiTest(size = Size(1400f, 1800f)) {
             val clipboard = InMemoryClipboard()
             setContent {
                 CompositionLocalProvider(LocalClipboardManager provides clipboard) {

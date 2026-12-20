@@ -5,7 +5,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Tag
 import replay.LdrpidW4Interactions.exists
 import replay.LdrpidW4Interactions.textUnder
@@ -24,6 +23,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * #317: every 551M XDF reads the words at 0x12B26 twice: as KFLDIMX's own load axis (0.039063 * X) and as the
@@ -67,7 +67,7 @@ class OptimizerKfldimxAxisReplayTest {
                 OptimizerW9Interactions.openCarWithLogs(directory)
                 val settings = session.fixture.settings
                 settings.saveOptimizerSettings(settings.optimizerSettings.value.copy(kfldimxOverheadPercent = 0.0))
-                runComposeUiTest(testTimeout = 10.minutes) {
+                runReplayUiTest(testTimeout = 10.minutes) {
                     setContent { session.fixture.ProvideKoin { ui.screens.optimizer.OptimizerScreen() } }
                     waitForIdle()
                     openSettings()

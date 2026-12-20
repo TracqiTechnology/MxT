@@ -13,7 +13,6 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import data.writer.BinWriter
@@ -34,6 +33,7 @@ import ui.screens.me7.replay.Me7ReplayWorkspace
 import org.junit.jupiter.api.Tag
 import support.nodeText
 import replay.ReplayTestBase
+import support.runReplayUiTest
 
 /**
  * MED17 404E counterpart of the ME7 shared-axis reproduction. The 404E XDF stores
@@ -145,7 +145,7 @@ class Med17KfzwopSharedAxisReplayTest : ReplayTestBase() {
                 family.filter { it.xAxis?.address != LOAD_AXIS }.map { it.tableName }
         )
 
-        runComposeUiTest {
+        runReplayUiTest {
             setContent { workspace.fixture.ProvideKoin { KfzwopScreen() } }
             waitForIdle()
             val last = onNodeWithTag("kfzwop-output-x_cell_0_${COLS - 1}")
@@ -228,7 +228,7 @@ class Med17KfzwopSharedAxisReplayTest : ReplayTestBase() {
         assertTrue(illegal.isEmpty(), "unexpected bytes changed: " + illegal.take(8).joinToString { "0x${it.toString(16)}" })
 
         // Reopen the screen after the app's own re-parse: it shows the resampled values.
-        runComposeUiTest {
+        runReplayUiTest {
             setContent { workspace.fixture.ProvideKoin { KfzwopScreen() } }
             waitForIdle()
             onNodeWithTag("kfzwop-input-cell-0-${COLS - 1}").assertTextEquals(ROW0_LAST_DISPLAY)

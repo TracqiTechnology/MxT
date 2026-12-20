@@ -17,7 +17,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runComposeUiTest
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -32,6 +31,7 @@ import support.nodeText
 import replay.ReplayTestBase
 import ui.screens.me7.replay.Me7ReplayWorkspace.Companion.STOCK_XDF
 import ui.screens.me7.replay.Me7ReplayWorkspace.Companion.STOCK_BIN
+import support.runReplayUiTest
 
 /**
  * Reproduction (bug: KFZWOP/KFZWOP2 never resampled when KFMIOP's shared load axis
@@ -202,7 +202,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
         nodeText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 
     /** Drives the KFMIOP screen: type pressures, optionally verify the shown axis, write. */
-    private fun driveKfmiopScreen(write: Boolean, verifyDisplayedAxis: Boolean = false) = runComposeUiTest {
+    private fun driveKfmiopScreen(write: Boolean, verifyDisplayedAxis: Boolean = false) = runReplayUiTest {
         setContent { ProvideSharedCar { KfmiopScreen() } }
         onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement(MAX_MAP_PRESSURE)
         onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement(MAX_BOOST_PRESSURE)
@@ -250,7 +250,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
 
         // Open KFZWOP after the app's own re-parse: the input table shows the
         // resampled values; an immediate write is an identity rewrite.
-        runComposeUiTest {
+        runReplayUiTest {
             setContent { ProvideSharedCar { KfzwopScreen() } }
             onNodeWithTag("kfzwop-input-cell-0-1").assertTextEquals("23.25")
             onNodeWithTag("kfzwop-input-cell-0-2").assertTextEquals("18")
@@ -265,7 +265,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
 
         // And the screen still shows the same values after the app re-parses again.
         awaitReparsedNewAxis()
-        runComposeUiTest {
+        runReplayUiTest {
             setContent { ProvideSharedCar { KfzwopScreen() } }
             onNodeWithTag("kfzwop-input-cell-0-1").assertTextEquals("23.25")
             onNodeWithTag("kfzwop-input-cell-15-10").assertTextEquals("23.25")
@@ -283,7 +283,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
         //    Everything up to the refusal is driven through texts and tags that are
         //    already on master (sync banner, Comparison tab, Write/Yes), so without the
         //    fix this test fails at the missing refusal, not at a test tag this fix added.
-        runComposeUiTest {
+        runReplayUiTest {
             setContent { ProvideSharedCar { KfzwopScreen() } }
             waitForIdle()
             onNodeWithText("KFMIOP load axis was recalculated.").assertExists()
@@ -344,7 +344,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
         val forwardAxis = DoubleArray(11) { i -> u16(forward, LOAD_AXIS_ADDR + 2 * i) * LOAD_SCALE }
         val editedAxis = forwardAxis.copyOf().also { it[10] = 220.0 }
 
-        runComposeUiTest {
+        runReplayUiTest {
             setContent { ProvideSharedCar { KfzwopScreen() } }
             waitForIdle()
             val last = onNodeWithTag("kfzwop-output-x_cell_0_10")

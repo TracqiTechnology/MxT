@@ -3,7 +3,6 @@ package replay
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import org.junit.jupiter.api.Tag
 import replay.LdrpidW4Interactions.applyProfile
 import replay.LdrpidW4Interactions.loadLogs
@@ -17,6 +16,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * #187: the KFLDIMX load axis is formatted with a pattern that drops a zero integer part, so the 404E's
@@ -43,7 +43,7 @@ class KfldimxAxisZeroReplayTest {
             applyProfile(pair)
             logs = LdrpidW4Interactions.logDirectory(pair.platform.logs.map(PrivateTestData::file))
             val chooser = FakeFileChooser()
-            runSkikoComposeUiTest(size = Size(2200f, 1500f), testTimeout = 15.minutes) {
+            runReplayUiTest(size = Size(2200f, 1500f), testTimeout = 15.minutes) {
                 showApp(chooser, mutableStateOf(0))
                 openLdrpid()
                 loadLogs(chooser, logs!!, pair.platform.loadButton)

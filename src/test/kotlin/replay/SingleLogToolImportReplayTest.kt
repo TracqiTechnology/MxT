@@ -7,7 +7,6 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.model.EcuPlatform
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.keepOnly
@@ -22,6 +21,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * #247: on a single-log tool (Open loop) with one log picked by hand, "Import logs into R0…" on the tool's log
@@ -47,7 +47,7 @@ class SingleLogToolImportReplayTest : ReplayTestBase() {
             val chooser = FakeFileChooser()
             val nav = NavigationState()
             val (a, b, c) = logs
-            runSkikoComposeUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
+            runReplayUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
                 showCarApp(chooser, nav, fixture = car.fixture)
                 onUi { nav.openCarSection(CarSection.RevisionLogs(0)) }
                 awaitTag("revision-logs-import")

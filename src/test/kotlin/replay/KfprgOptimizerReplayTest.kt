@@ -3,7 +3,6 @@ package replay
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import data.parser.me7log.Me7LogParser
@@ -21,6 +20,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * The Optimizer screen's "KFPRG solver suggests N hPa" on the two committed public 551M logs, through the
@@ -127,7 +127,7 @@ class KfprgOptimizerReplayTest {
                 val entries = OptimizerCalculator.filterWotEntries(values, 80.0)
                 assertEquals(pair.wotRows, entries.size, "WOT rows")
 
-                runComposeUiTest(testTimeout = 10.minutes) {
+                runReplayUiTest(testTimeout = 10.minutes) {
                     setContent { activeSession.fixture.ProvideKoin { OptimizerScreen() } }
                     waitForIdle()
                     awaitAnalysis(pair.wotRows)

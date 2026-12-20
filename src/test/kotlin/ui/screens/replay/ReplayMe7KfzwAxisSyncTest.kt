@@ -8,7 +8,6 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runComposeUiTest
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import support.Me7RealWiringTestBase
@@ -18,6 +17,7 @@ import support.typeKfmiopTargetBoost
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import support.runReplayUiTest
 
 /**
  * Bug #15 on ME7 551M (KFZW screen), through the app's real wiring.
@@ -45,7 +45,7 @@ class ReplayMe7KfzwAxisSyncTest : Me7RealWiringTestBase() {
         assertEquals(12, x.indexCount)
         val preWriteHash = sha256(tempBinFile)
 
-        runComposeUiTest {
+        runReplayUiTest {
             var screen by mutableStateOf(0)
             setFixtureContent {
                 di.ProvideCarScope(ui.navigation.currentCarContext(), scopeKey = "test-car") {

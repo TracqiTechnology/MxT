@@ -24,7 +24,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.assertGrid
@@ -60,6 +59,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import support.runReplayUiTest
 
 /**
  * The tuner's MED17 404E session in the real app: rescale
@@ -132,7 +132,7 @@ class TunerSession404eTest {
     private fun app(test: ComposeUiTest.(Window) -> Unit) {
         val navState = NavigationState() // after the platform preference, which it reads once
         val window = Window()
-        runSkikoComposeUiTest(size = SURFACE) {
+        runReplayUiTest(size = SURFACE) {
             showApp(window, navState)
             test(window)
         }

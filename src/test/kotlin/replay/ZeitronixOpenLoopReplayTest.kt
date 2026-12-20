@@ -9,7 +9,6 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.logs.LogKind
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
@@ -33,6 +32,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * End-to-end UI replay tests for Zeitronix wideband log auto-detection, pairing, Open Loop
@@ -124,7 +124,7 @@ class ZeitronixOpenLoopReplayTest : ReplayTestBase() {
                 val chooser = FakeFileChooser()
                 val nav = NavigationState()
 
-                runSkikoComposeUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
+                runReplayUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
                     showCarApp(chooser, nav, fixture = car.fixture)
 
                     // Import ME7 log + unquoted/reordered Zeitronix CSV together in one action on R0.
@@ -223,7 +223,7 @@ class ZeitronixOpenLoopReplayTest : ReplayTestBase() {
                 val chooser = FakeFileChooser()
                 val nav = NavigationState()
 
-                runSkikoComposeUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
+                runReplayUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
                     showCarApp(chooser, nav, fixture = car.fixture)
 
                     // Import 2 ME7 logs + 1 Zeitronix CSV (just like R315 on Kaleb's S4).
@@ -269,7 +269,7 @@ class ZeitronixOpenLoopReplayTest : ReplayTestBase() {
                 val chooser = FakeFileChooser()
                 val nav = NavigationState()
 
-                runSkikoComposeUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
+                runReplayUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
                     showCarApp(chooser, nav, fixture = car.fixture)
                     onUi { nav.openCarSection(CarSection.RevisionLogs(0)) }
                     awaitTag("revision-logs-import")

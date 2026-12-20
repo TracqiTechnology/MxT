@@ -2,7 +2,6 @@ package replay
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.runComposeUiTest
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.OptimizerW9Interactions.applyProfile
@@ -13,6 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * #254: the empty Changes plate gives the actual reason, and it names Setup (the rail's name), not "Configuration tab".
@@ -30,7 +30,7 @@ class OptimizerChangesReasonReplayTest {
             .map { File("example/me7/logs/me7/$it") },
         unassignKfldimx = false
     ) { open ->
-        runComposeUiTest(testTimeout = 10.minutes) {
+        runReplayUiTest(testTimeout = 10.minutes) {
             setContent { open.fixture.ProvideKoin { OptimizerScreen() } }
             waitForIdle()
             awaitAnalysis(0)
@@ -45,7 +45,7 @@ class OptimizerChangesReasonReplayTest {
     fun `logs with KFLDIMX not assigned name KFLDIMX and Setup instead of saying there are no logs`() = session(
         pair.logs.map { ReplayFixtures.file(it) }, unassignKfldimx = true
     ) { open ->
-        runComposeUiTest(testTimeout = 10.minutes) {
+        runReplayUiTest(testTimeout = 10.minutes) {
             setContent { open.fixture.ProvideKoin { OptimizerScreen() } }
             waitForIdle()
             try {

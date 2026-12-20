@@ -8,7 +8,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Tag
 import support.Me7RealWiringTestBase
 import support.nodeText
@@ -19,6 +18,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import support.runReplayUiTest
 
 /**
  * Bug #15 / B1 (ME7 551M) + B3(ii): the KFMIOP 5200 mbar workflow on ME7.
@@ -72,7 +72,7 @@ class ReplayMe7Kfmiop5200Test : Me7RealWiringTestBase() {
         assertEquals(2550.0, fixture.settings.loadKfmiopSettings().maxMapPressure, "premise: the MBox profile's MAP sensor max")
         val preWriteHash = sha256(tempBinFile)
 
-        runComposeUiTest {
+        runReplayUiTest {
             setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
             waitForIdle()
             typeKfmiopTargetBoost("5200")
@@ -95,7 +95,7 @@ class ReplayMe7Kfmiop5200Test : Me7RealWiringTestBase() {
     fun me7Kfmiop5200PromptsWithSharersAndWrites() {
         val preWriteHash = sha256(tempBinFile)
 
-        runComposeUiTest {
+        runReplayUiTest {
             setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
             waitForIdle()
             // Bug #15 follow-up: with the MAP sensor max also at 5200 the

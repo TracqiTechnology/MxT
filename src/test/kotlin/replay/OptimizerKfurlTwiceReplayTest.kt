@@ -15,7 +15,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.parser.xdf.XdfParser
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
@@ -35,6 +34,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * #253: the 551M XDF holds KFURL twice (both at 0x1BDCA, 6 cam rows x 10 rpm columns, u16: "..." scaled
@@ -75,7 +75,7 @@ class OptimizerKfurlTwiceReplayTest {
                         File(out, "assigned.xdf"), File(out, "assigned.html")
                     )
                 )
-                runSkikoComposeUiTest(size = WINDOW, testTimeout = 20.minutes) {
+                runReplayUiTest(size = WINDOW, testTimeout = 20.minutes) {
                     setContent {
                         CompositionLocalProvider(
                             LocalClipboardManager provides InMemoryClipboard(),

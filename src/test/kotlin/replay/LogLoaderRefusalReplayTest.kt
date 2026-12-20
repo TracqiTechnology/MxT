@@ -7,7 +7,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.model.EcuPlatform
 import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.openRail
@@ -28,6 +27,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * #180: the LDRPID, PLSOL and Optimizer screens say why an ME7-family log (here MED9) gave them nothing,
@@ -269,7 +269,7 @@ class LogLoaderRefusalReplayTest {
 
     private fun app(chooser: FakeFileChooser, test: SkikoComposeUiTest.() -> Unit) {
         val navState = NavigationState() // after the platform preference, which it reads once
-        runSkikoComposeUiTest(size = WINDOW, testTimeout = 10.minutes) {
+        runReplayUiTest(size = WINDOW, testTimeout = 10.minutes) {
             setContent {
                 CompositionLocalProvider(
                     LocalClipboardManager provides InMemoryClipboard(),

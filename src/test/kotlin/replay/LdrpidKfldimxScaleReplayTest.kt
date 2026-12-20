@@ -4,7 +4,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import org.junit.jupiter.api.Tag
 import replay.LdrpidW4Interactions.applyProfile
 import replay.ComposeInteractions.editCell
@@ -33,6 +32,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * #173: the 551M XDFs define 0x12B26 twice, as KFLDIMX's load axis (0.039063 * X) and as the table SPL08LDUW
@@ -139,7 +139,7 @@ class LdrpidKfldimxScaleReplayTest {
             // #187: "0.00" pattern, "#.00" showed a zero breakpoint as ".00".
             val axisHpa = expected.newImxX.map { DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.ROOT)).format(it * 0.078126) }
 
-            runSkikoComposeUiTest(size = WINDOW, testTimeout = 15.minutes) {
+            runReplayUiTest(size = WINDOW, testTimeout = 15.minutes) {
                 showApp(chooser, generation)
                 openLdrpid()
                 loadLogs(chooser, directory, pair.platform.loadButton)
@@ -272,7 +272,7 @@ class LdrpidKfldimxScaleReplayTest {
             applyProfile(pair)
             val directory = LdrpidW4Interactions.logDirectory(pair.platform.logs.map(file)).also { logs = it }
             val chooser = FakeFileChooser()
-            runSkikoComposeUiTest(size = WINDOW, testTimeout = 15.minutes) {
+            runReplayUiTest(size = WINDOW, testTimeout = 15.minutes) {
                 showApp(chooser, mutableStateOf(0))
                 openLdrpid()
                 loadLogs(chooser, directory, pair.platform.loadButton)

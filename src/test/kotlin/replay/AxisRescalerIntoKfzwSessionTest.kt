@@ -6,7 +6,6 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import replay.AxisRescalerKfzwSession.ME7
@@ -36,6 +35,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import support.runReplayUiTest
 
 /**
  * W11, Axis Rescaler into a map: the stock KFZW is copied the way TunerPro copies it, rescaled on the
@@ -284,7 +284,7 @@ class AxisRescalerIntoKfzwSessionTest {
     }
 
     private fun appUnder(navState: NavigationState, clipboard: InMemoryClipboard, test: ComposeUiTest.() -> Unit) =
-        runSkikoComposeUiTest(size = WINDOW) {
+        runReplayUiTest(size = WINDOW) {
             setContent { CompositionLocalProvider(LocalClipboardManager provides clipboard) { MxTAppWithCar(navState) } }
             waitForIdle()
             test()

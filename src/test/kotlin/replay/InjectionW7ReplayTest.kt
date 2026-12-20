@@ -13,7 +13,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.model.EcuPlatform
 import data.writer.BinWriter
 import domain.port.CalibrationMapSlot
@@ -48,6 +47,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * W7 sessions through the app shell ([MxTApp]) and its real wiring on MED17 404E, stock and tuned; the only seam
@@ -566,7 +566,7 @@ class InjectionW7ReplayTest {
 
     private fun app(chooser: FakeFileChooser = FakeFileChooser(), test: SkikoComposeUiTest.() -> Unit) {
         val navState = NavigationState() // after the platform preference, which it reads once
-        runSkikoComposeUiTest(size = WINDOW, testTimeout = 10.minutes) {
+        runReplayUiTest(size = WINDOW, testTimeout = 10.minutes) {
             setContent {
                 CompositionLocalProvider(
                     LocalClipboardManager provides InMemoryClipboard(),

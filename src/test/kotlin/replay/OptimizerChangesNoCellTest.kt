@@ -1,7 +1,6 @@
 package replay
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import domain.math.map.Map3d
 import domain.model.optimizer.MapDelta
@@ -12,6 +11,7 @@ import support.TestCarFixture
 import ui.screens.optimizer.SignalChainTab
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import support.runReplayUiTest
 
 /**
  * #254, the third reason of the empty Changes plate: the logs have WOT rows, every map is assigned, and no map's
@@ -43,7 +43,7 @@ class OptimizerChangesNoCellTest {
 
     @Test
     fun `a result no map of which changes a cell says so`() = TestCarFixture().use { fixture ->
-        runComposeUiTest {
+        runReplayUiTest {
             setContent { fixture.ProvideKoin { SignalChainTab(result, EcuPlatform.ME7, hasVeTab = true, onOpenTab = {}) } }
             waitForIdle()
             assertEquals("No corrections to write: no map's suggestion changes a cell.", textOfTag("opt-changes-empty"))
@@ -52,7 +52,7 @@ class OptimizerChangesNoCellTest {
 
     @Test
     fun `with KFURL defined twice the plate says KFPBRK waits for an assignment in Setup`() = TestCarFixture().use { fixture ->
-        runComposeUiTest {
+        runReplayUiTest {
             setContent { fixture.ProvideKoin { SignalChainTab(result, EcuPlatform.ME7, hasVeTab = true, onOpenTab = {}, kfurlDefinedTwice = true) } }
             waitForIdle()
             assertEquals(

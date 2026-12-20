@@ -12,7 +12,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.model.EcuPlatform
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
@@ -40,6 +39,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * W2: every map MxT reads from the 551M 0002, against Bosch's DAMOS for that software and the Funktionsrahmen's
@@ -150,7 +150,7 @@ class DamosW2ReplayTest : ReplayTestBase() {
             run.defs += def
             val problems = ArrayList<String>()
             val chooser = FakeFileChooser(openAnswers = listOf(definition, bin))
-            runSkikoComposeUiTest(size = WINDOW, testTimeout = 10.minutes) {
+            runReplayUiTest(size = WINDOW, testTimeout = 10.minutes) {
                 setContent {
                     CompositionLocalProvider(
                         LocalClipboardManager provides InMemoryClipboard(),
