@@ -2,8 +2,8 @@
 <XDFFORMAT version="1.50">
   <XDFHEADER>
     <fileversion>Version 1</fileversion>
-    <deftitle>8D0907551M</deftitle>
-    <description>Original</description>
+    <deftitle>8D0907551M-0002 (5120 Hack + 16-bit KFZW)</deftitle>
+    <description>DAMOS-verified Bosch ME7.1 definition for 8D0907551M-0002 with 5120 pressure scaling and 16-bit KFZW/KFZW2 load axis.</description>
     <author>mesim translator</author>
     <baseoffset>0</baseoffset>
     <DEFAULTS datasizeinbits="8" sigdigits="2" outputtype="1" signed="0" lsbfirst="1" float="0" />
@@ -26,7 +26,7 @@
     <CATEGORY index="0xF" name="Boost rlmax" />
     <CATEGORY index="0x10" name="Brake booster" />
     <CATEGORY index="0x11" name="CAN" />
-    <CATEGORY index="0x12" name="ESUKA: 13.40     Adaptive &#220;bergangskompensation (basierend auf Zweipunkt-Regelung)" />
+    <CATEGORY index="0x12" name="ESUKA: 13.40     Adaptive Übergangskompensation (basierend auf Zweipunkt-Regelung)" />
     <CATEGORY index="0x13" name="Emissions" />
     <CATEGORY index="0x14" name="Emissions DTCs" />
     <CATEGORY index="0x15" name="Engine speed (idle)" />
@@ -37,16 +37,16 @@
     <CATEGORY index="0x1A" name="Exhaust gas temperature DTCs" />
     <CATEGORY index="0x1B" name="Fuel consumption indication" />
     <CATEGORY index="0x1C" name="Fueling" />
-    <CATEGORY index="0x1D" name="GGCASR: 1.10      Geberg&#246;&#223;e CAN-Signale f&#252;r ASR/MSR" />
-    <CATEGORY index="0x1E" name="GGTFM: 44.30     Gebergr&#246;&#223;e TFM Temperaturf&#252;hler Motor (/-K&#252;hlmittel)" />
+    <CATEGORY index="0x1D" name="GGCASR: 1.10      Gebergöße CAN-Signale für ASR/MSR" />
+    <CATEGORY index="0x1E" name="GGTFM: 44.30     Gebergröße TFM Temperaturfühler Motor (/-Kühlmittel)" />
     <CATEGORY index="0x1F" name="Hexdump" />
     <CATEGORY index="0x20" name="KDIAG" />
     <CATEGORY index="0x21" name="KOS: 128.10    AC Compressor  - Control" />
     <CATEGORY index="0x22" name="Knock regulation" />
     <CATEGORY index="0x23" name="MAF" />
-    <CATEGORY index="0x24" name="MDKOG: 14.50     Drehmomentenkoordination f&#252;r Gesamteingriffe" />
+    <CATEGORY index="0x24" name="MDKOG: 14.50     Drehmomentenkoordination für Gesamteingriffe" />
     <CATEGORY index="0x25" name="MDWAN: 6.70      Drehmomentaufnahme des Wandlers" />
-    <CATEGORY index="0x26" name="MDZUL: 4.21      Maximal zul&#228;ssiges Moment" />
+    <CATEGORY index="0x26" name="MDZUL: 4.21      Maximal zulässiges Moment" />
     <CATEGORY index="0x27" name="Misfire recognition" />
     <CATEGORY index="0x28" name="Mono lambda" />
     <CATEGORY index="0x29" name="PROKON: 4.20      Projektkonfiguration" />
@@ -157,7 +157,9 @@
   </XDFTABLE>
   <XDFTABLE uniqueid="0x0" flags="0x0">
     <title>Axis: Load (KFZW, 16bit) (HEX)</title>
-    <description>000C&#013;&#010;01A0 0300 0480 0680 0860 0A60&#013;&#010;0C5F 103F 141F 181F 1C00 1FDF</description>
+    <description>000C
+01A0 0300 0480 0680 0860 0A60
+0C5F 103F 141F 181F 1C00 1FDF</description>
     <CATEGORYMEM index="0" category="2" />
     <XDFAXIS id="x" uniqueid="0x0">
       <EMBEDDEDDATA mmedelementsizebits="16" mmedmajorstridebits="-32" />
@@ -260,69 +262,15 @@
       <min>0.000000</min>
       <max>255.000000</max>
       <outputtype>1</outputtype>
-      <MATH equation="0.023438 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-  </XDFTABLE>
-  <XDFTABLE uniqueid="0x0" flags="0x0">
-    <title>Axis: Load (KFZW, 16bit)</title>
-    <description>0C 00 A0 01 00 03 80 04 80 06 60 08 60 0A 5F 0C 3F 10 1F 14 1F 18 00 1C DF 1F</description>
-    <CATEGORYMEM index="0" category="2" />
-    <XDFAXIS id="x" uniqueid="0x0">
-      <EMBEDDEDDATA mmedelementsizebits="16" mmedmajorstridebits="-32" />
-      <units>-</units>
-      <indexcount>12</indexcount>
-      <decimalpl>0</decimalpl>
-      <outputtype>2</outputtype>
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <LABEL index="0" value="" />
-      <LABEL index="1" value="1" />
-      <LABEL index="2" value="2" />
-      <LABEL index="3" value="3" />
-      <LABEL index="4" value="4" />
-      <LABEL index="5" value="5" />
-      <LABEL index="6" value="6" />
-      <LABEL index="7" value="7" />
-      <LABEL index="8" value="8" />
-      <LABEL index="9" value="9" />
-      <LABEL index="10" value="10" />
-      <LABEL index="11" value="11" />
-      <MATH equation="X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="y" uniqueid="0x0">
-      <EMBEDDEDDATA mmedelementsizebits="16" mmedmajorstridebits="-32" />
-      <units>-</units>
-      <indexcount>1</indexcount>
-      <decimalpl>0</decimalpl>
-      <outputtype>2</outputtype>
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <LABEL index="0" value="" />
-      <MATH equation="X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="z">
-      <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x10032" mmedelementsizebits="16" mmedrowcount="1" mmedcolcount="12" />
-      <units>-</units>
-      <decimalpl>2</decimalpl>
-      <min>0.000000</min>
-      <max>255.000000</max>
-      <outputtype>1</outputtype>
-      <MATH equation="0.023440 * X">
+      <MATH equation="0.0234375 * X">
         <VAR id="X" />
       </MATH>
     </XDFAXIS>
   </XDFTABLE>
   <XDFTABLE uniqueid="0x0" flags="0x0">
     <title>SLD04LDUB</title>
-    <description>Axis: hPa (KFLDRQ2)&#013;&#010;1/2</description>
+    <description>Axis: hPa (KFLDRQ2)
+1/2</description>
     <CATEGORYMEM index="0" category="5" />
     <XDFAXIS id="x" uniqueid="0x0">
       <EMBEDDEDDATA mmedelementsizebits="16" mmedmajorstridebits="-32" />
@@ -362,7 +310,7 @@
       <min>0.000000</min>
       <max>255.000000</max>
       <outputtype>1</outputtype>
-      <MATH equation="10.000000 * X">
+      <MATH equation="20.000000 * X">
         <VAR id="X" />
       </MATH>
     </XDFAXIS>
@@ -477,7 +425,8 @@
   </XDFTABLE>
   <XDFTABLE uniqueid="0x0" flags="0x0">
     <title>SPU08LDUB</title>
-    <description>Axis: hPa (KFLDIOPU)&#013;&#010;1/2</description>
+    <description>Axis: hPa (KFLDIOPU)
+1/2</description>
     <CATEGORYMEM index="0" category="5" />
     <XDFAXIS id="x" uniqueid="0x0">
       <EMBEDDEDDATA mmedelementsizebits="16" mmedmajorstridebits="-32" />
@@ -1588,7 +1537,18 @@
   </XDFTABLE>
   <XDFTABLE uniqueid="0x0" flags="0x0">
     <title>ESKONF</title>
-    <description>Byte0  EV6    EV3     EV4     EV1&#013;&#010;Byte1  XX     N205    N335    N80&#013;&#010;Byte2  XX     J17     V144    XX&#013;&#010;Byte3  XX     XX      XX      J299&#013;&#010;Byte4  EV5    N112    XX      N208&#013;&#010;Byte5  HSH2   N249    EV2     N75&#013;&#010;Byte6  XX     BKV     HSH     XX&#013;&#010;Byte7  XX     XX      XX      XX&#013;&#010;Byte8  ZUE    ZUE     ZUE     ZUE&#013;&#010;Byte10 ZUE    ZUE     ZUE     ZUE&#013;&#010;Byte11 XX     XX      XX      XX&#013;&#010;Byte12 XX     XX      XX      XX</description>
+    <description>Byte0  EV6    EV3     EV4     EV1
+Byte1  XX     N205    N335    N80
+Byte2  XX     J17     V144    XX
+Byte3  XX     XX      XX      J299
+Byte4  EV5    N112    XX      N208
+Byte5  HSH2   N249    EV2     N75
+Byte6  XX     BKV     HSH     XX
+Byte7  XX     XX      XX      XX
+Byte8  ZUE    ZUE     ZUE     ZUE
+Byte10 ZUE    ZUE     ZUE     ZUE
+Byte11 XX     XX      XX      XX
+Byte12 XX     XX      XX      XX</description>
     <CATEGORYMEM index="0" category="42" />
     <XDFAXIS id="x" uniqueid="0x0">
       <EMBEDDEDDATA mmedelementsizebits="16" mmedmajorstridebits="-32" />
@@ -1725,7 +1685,8 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>KVLAD</title>
-    <description>Constant for calculation from pressure in air mass&#013;&#010;2x</description>
+    <description>Constant for calculation from pressure in air mass
+2x</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedaddress="0x10D6D" mmedelementsizebits="8" />
     <units>%</units>
@@ -1733,13 +1694,14 @@
     <datatype>0</datatype>
     <unittype>0</unittype>
     <DALINK index="0" />
-    <MATH equation="0.003907 * X">
+    <MATH equation="0.00390625 * X">
       <VAR id="X" />
     </MATH>
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>LADFIL</title>
-    <description>Boost pressure filtering&#013;&#010;2x</description>
+    <description>Boost pressure filtering
+2x</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedaddress="0x10D6E" mmedelementsizebits="8" />
     <units>-</units>
@@ -1747,7 +1709,7 @@
     <datatype>0</datatype>
     <unittype>0</unittype>
     <DALINK index="0" />
-    <MATH equation="0.001953 * X">
+    <MATH equation="0.001953125 * X">
       <VAR id="X" />
     </MATH>
   </XDFCONSTANT>
@@ -1775,7 +1737,7 @@
     <datatype>0</datatype>
     <unittype>0</unittype>
     <DALINK index="0" />
-    <MATH equation="10.000000 * X">
+    <MATH equation="20.000000 * X">
       <VAR id="X" />
     </MATH>
   </XDFCONSTANT>
@@ -2021,7 +1983,8 @@
   </XDFTABLE>
   <XDFTABLE uniqueid="0x0" flags="0x0">
     <title>SDLDSUA</title>
-    <description>Threshhold for dynamic bypass valve control active&#013;&#010;1/2 map, axis hacked in asm</description>
+    <description>Threshhold for dynamic bypass valve control active
+1/2 map, axis hacked in asm</description>
     <CATEGORYMEM index="0" category="7" />
     <XDFAXIS id="x" uniqueid="0x0">
       <EMBEDDEDDATA mmedelementsizebits="16" mmedmajorstridebits="-32" />
@@ -2079,7 +2042,8 @@
   </XDFTABLE>
   <XDFTABLE uniqueid="0x0" flags="0x0">
     <title>KFVPLGU</title>
-    <description>Basic boost pressure ratio&#013;&#010;hPa axis data is odd because it is unused, since CWPLGU bit 0 disables this path</description>
+    <description>Basic boost pressure ratio
+hPa axis data is odd because it is unused, since CWPLGU bit 0 disables this path</description>
     <CATEGORYMEM index="0" category="15" />
     <XDFAXIS id="x" uniqueid="0x0">
       <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x156AE" mmedelementsizebits="16" mmedmajorstridebits="16" />
@@ -2397,7 +2361,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>CWMSRCAN</title>
-    <description>Codewort f&#252;r MSR/ASR &#252;ber CAN</description>
+    <description>Codewort für MSR/ASR über CAN</description>
     <CATEGORYMEM index="0" category="30" />
     <EMBEDDEDDATA mmedaddress="0x11585" mmedelementsizebits="8" />
     <datatype>0</datatype>
@@ -2409,7 +2373,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>DBZ_MN</title>
-    <description>kleinstes zul&#228;ssiges Delta des Botschaftsz&#228;hlers in der Funktion</description>
+    <description>kleinstes zulässiges Delta des Botschaftszählers in der Funktion</description>
     <CATEGORYMEM index="0" category="30" />
     <EMBEDDEDDATA mmedaddress="0x11586" mmedelementsizebits="8" />
     <datatype>0</datatype>
@@ -2421,7 +2385,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>DBZ_MX</title>
-    <description>Gr&#246;&#223;tes zul&#228;ssiges Delta des Botschaftsz&#228;hlers in der Funktion</description>
+    <description>Größtes zulässiges Delta des Botschaftszählers in der Funktion</description>
     <CATEGORYMEM index="0" category="30" />
     <EMBEDDEDDATA mmedaddress="0x11587" mmedelementsizebits="8" />
     <datatype>0</datatype>
@@ -2476,7 +2440,7 @@
   </XDFTABLE>
   <XDFCONSTANT uniqueid="0x0">
     <title>NOASR</title>
-    <description>Wert f&#252;r inaktiver ASR-Botschaft</description>
+    <description>Wert für inaktiver ASR-Botschaft</description>
     <CATEGORYMEM index="0" category="30" />
     <EMBEDDEDDATA mmedaddress="0x11593" mmedelementsizebits="8" />
     <units>%</units>
@@ -2490,7 +2454,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>TMSRCERR</title>
-    <description>Entprellzeit f&#252;r irreversible ASR/MSR-Abschaltung bei Botschaftsfehler</description>
+    <description>Entprellzeit für irreversible ASR/MSR-Abschaltung bei Botschaftsfehler</description>
     <CATEGORYMEM index="0" category="30" />
     <EMBEDDEDDATA mmedaddress="0x11594" mmedelementsizebits="8" />
     <units>s</units>
@@ -2504,7 +2468,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>TMSRCNU</title>
-    <description>Entprellzeit zur Ber&#252;cksichtigung von Rastervers&#228;tzen im Botschaftsz&#228;hler</description>
+    <description>Entprellzeit zur Berücksichtigung von Rasterversätzen im Botschaftszähler</description>
     <CATEGORYMEM index="0" category="30" />
     <EMBEDDEDDATA mmedaddress="0x11595" mmedelementsizebits="8" />
     <units>s</units>
@@ -2546,7 +2510,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>T_NOMBR3</title>
-    <description>CAN : Timeoutzeit f&#252;r Botschaft Bremse 3</description>
+    <description>CAN : Timeoutzeit für Botschaft Bremse 3</description>
     <CATEGORYMEM index="0" category="30" />
     <EMBEDDEDDATA mmedaddress="0x11598" mmedelementsizebits="8" />
     <units>s</units>
@@ -2864,48 +2828,6 @@
   </XDFTABLE>
   <XDFTABLE uniqueid="0x0" flags="0x0">
     <title>KFZW</title>
-    <description>Ignition angle map</description>
-    <CATEGORYMEM index="0" category="46" />
-    <XDFAXIS id="x" uniqueid="0x0">
-      <EMBEDDEDDATA mmedaddress="0x100FF" mmedelementsizebits="8" mmedmajorstridebits="8" />
-      <units>%</units>
-      <indexcount>12</indexcount>
-      <decimalpl>3</decimalpl>
-      <embedinfo type="1" />
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <MATH equation="0.750000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="y" uniqueid="0x0">
-      <EMBEDDEDDATA mmedaddress="0x100C2" mmedelementsizebits="8" mmedmajorstridebits="8" />
-      <units>U/min</units>
-      <indexcount>16</indexcount>
-      <decimalpl>1</decimalpl>
-      <embedinfo type="1" />
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <MATH equation="40.000000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="z">
-      <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x11C72" mmedelementsizebits="8" mmedrowcount="16" mmedcolcount="12" />
-      <units>grad KW</units>
-      <decimalpl>2</decimalpl>
-      <min>0.000000</min>
-      <max>255.000000</max>
-      <outputtype>1</outputtype>
-      <MATH equation="0.750000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-  </XDFTABLE>
-  <XDFTABLE uniqueid="0x0" flags="0x0">
-    <title>KFZW</title>
     <description>Ignition angle map, 16 bit load</description>
     <CATEGORYMEM index="0" category="46" />
     <XDFAXIS id="x" uniqueid="0x0">
@@ -2946,133 +2868,9 @@
     </XDFAXIS>
   </XDFTABLE>
   <XDFTABLE uniqueid="0x0" flags="0x0">
-    <title>KFZW</title>
-    <description>Ignition angle map, 16 bit load</description>
-    <CATEGORYMEM index="0" category="4" />
-    <XDFAXIS id="x" uniqueid="0x0">
-      <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x10032" mmedelementsizebits="16" mmedmajorstridebits="16" />
-      <units>%</units>
-      <indexcount>12</indexcount>
-      <embedinfo type="1" />
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <MATH equation="0.023438 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="y" uniqueid="0x0">
-      <EMBEDDEDDATA mmedaddress="0x100C2" mmedelementsizebits="8" mmedmajorstridebits="8" />
-      <units>U/min</units>
-      <indexcount>16</indexcount>
-      <decimalpl>1</decimalpl>
-      <embedinfo type="1" />
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <MATH equation="40.000000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="z">
-      <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x11C72" mmedelementsizebits="8" mmedrowcount="16" mmedcolcount="12" />
-      <units>grad KW</units>
-      <decimalpl>2</decimalpl>
-      <min>0.000000</min>
-      <max>255.000000</max>
-      <outputtype>1</outputtype>
-      <MATH equation="0.750000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-  </XDFTABLE>
-  <XDFTABLE uniqueid="0x0" flags="0x0">
-    <title>KFZW2</title>
-    <description>Ignition angle map (fnwue=1)</description>
-    <CATEGORYMEM index="0" category="46" />
-    <XDFAXIS id="x" uniqueid="0x0">
-      <EMBEDDEDDATA mmedaddress="0x100FF" mmedelementsizebits="8" mmedmajorstridebits="8" />
-      <units>%</units>
-      <indexcount>12</indexcount>
-      <decimalpl>3</decimalpl>
-      <embedinfo type="1" />
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <MATH equation="0.750000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="y" uniqueid="0x0">
-      <EMBEDDEDDATA mmedaddress="0x100C2" mmedelementsizebits="8" mmedmajorstridebits="8" />
-      <units>U/min</units>
-      <indexcount>16</indexcount>
-      <decimalpl>1</decimalpl>
-      <embedinfo type="1" />
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <MATH equation="40.000000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="z">
-      <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x11D32" mmedelementsizebits="8" mmedrowcount="16" mmedcolcount="12" />
-      <units>grad KW</units>
-      <decimalpl>2</decimalpl>
-      <min>0.000000</min>
-      <max>255.000000</max>
-      <outputtype>1</outputtype>
-      <MATH equation="0.750000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-  </XDFTABLE>
-  <XDFTABLE uniqueid="0x0" flags="0x0">
     <title>KFZW2</title>
     <description>Ignition angle map (fnwue=1), 16 bit load</description>
     <CATEGORYMEM index="0" category="46" />
-    <XDFAXIS id="x" uniqueid="0x0">
-      <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x10032" mmedelementsizebits="16" mmedmajorstridebits="16" />
-      <units>%</units>
-      <indexcount>12</indexcount>
-      <embedinfo type="1" />
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <MATH equation="0.023438 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="y" uniqueid="0x0">
-      <EMBEDDEDDATA mmedaddress="0x100C2" mmedelementsizebits="8" mmedmajorstridebits="8" />
-      <units>U/min</units>
-      <indexcount>16</indexcount>
-      <decimalpl>1</decimalpl>
-      <embedinfo type="1" />
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <MATH equation="40.000000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="z">
-      <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x11D32" mmedelementsizebits="8" mmedrowcount="16" mmedcolcount="12" />
-      <units>grad KW</units>
-      <decimalpl>2</decimalpl>
-      <min>0.000000</min>
-      <max>255.000000</max>
-      <outputtype>1</outputtype>
-      <MATH equation="0.750000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-  </XDFTABLE>
-  <XDFTABLE uniqueid="0x0" flags="0x0">
-    <title>KFZW2</title>
-    <description>Ignition angle map (fnwue=1), 16 bit load</description>
-    <CATEGORYMEM index="0" category="4" />
     <XDFAXIS id="x" uniqueid="0x0">
       <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x10032" mmedelementsizebits="16" mmedmajorstridebits="16" />
       <units>%</units>
@@ -3153,7 +2951,8 @@
   </XDFTABLE>
   <XDFCONSTANT uniqueid="0x0">
     <title>FHOKOB</title>
-    <description>Altitude threshold for compressor shutdown during acceleration&#013;&#010;Unchanged?</description>
+    <description>Altitude threshold for compressor shutdown during acceleration
+Unchanged?</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedaddress="0x11F25" mmedelementsizebits="8" />
     <units>-</units>
@@ -3338,18 +3137,6 @@
     </MATH>
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
-    <title>CWGGPBKV</title>
-    <description>Codewode for brake booster function GGPBKV&#013;&#010;Unchanged.</description>
-    <CATEGORYMEM index="0" category="8" />
-    <EMBEDDEDDATA mmedaddress="0x11FA1" mmedelementsizebits="8" />
-    <datatype>0</datatype>
-    <unittype>0</unittype>
-    <DALINK index="0" />
-    <MATH equation="X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
-  <XDFCONSTANT uniqueid="0x0">
     <title>AIMVM</title>
     <description>Number of speed pulses per m for signal normalization v</description>
     <CATEGORYMEM index="0" category="43" />
@@ -3481,7 +3268,8 @@
   </XDFTABLE>
   <XDFTABLE uniqueid="0x0" flags="0x0">
     <title>SPL08LDUW</title>
-    <description>Axis: hPa (KFLDIMX)&#013;&#010;1/2</description>
+    <description>Axis: hPa (KFLDIMX)
+1/2</description>
     <CATEGORYMEM index="0" category="5" />
     <XDFAXIS id="x" uniqueid="0x0">
       <EMBEDDEDDATA mmedelementsizebits="16" mmedmajorstridebits="-32" />
@@ -3525,7 +3313,7 @@
       <min>0.000000</min>
       <max>255.000000</max>
       <outputtype>1</outputtype>
-      <MATH equation="0.078126 * X">
+      <MATH equation="0.078125 * X">
         <VAR id="X" />
       </MATH>
     </XDFAXIS>
@@ -3586,7 +3374,23 @@
   </XDFTABLE>
   <XDFCONSTANT uniqueid="0x0">
     <title>CW_CAN_R0</title>
-    <description>CAN bus receive enable (06611)&#013;&#010;15 Not assigned&#013;&#010;14 Not assigned&#013;&#010;13 % CANSEN&#013;&#010;12 BSG_Last&#013;&#010;11 Botschaft ZAS&#013;&#010;10 Botschaft Fahrwerk (Chassis)&#013;&#010;9 Botschaft Clima 1&#013;&#010;8 Bothschaft Niveau 1&#013;&#010;7 Botschaft Bremse 3&#013;&#010;6 Botschaft Allrad 1&#013;&#010;5 Kombi 1, 2 ,3&#013;&#010;4 Botschaft LWS&#013;&#010;3 Botschaft Airbag&#013;&#010;2 Botschaft Brake 1&#013;&#010;1 Botschaft Gearbox 2&#013;&#010;0 Botschaft Gearbox 1</description>
+    <description>CAN bus receive enable (06611)
+15 Not assigned
+14 Not assigned
+13 % CANSEN
+12 BSG_Last
+11 Botschaft ZAS
+10 Botschaft Fahrwerk (Chassis)
+9 Botschaft Clima 1
+8 Bothschaft Niveau 1
+7 Botschaft Bremse 3
+6 Botschaft Allrad 1
+5 Kombi 1, 2 ,3
+4 Botschaft LWS
+3 Botschaft Airbag
+2 Botschaft Brake 1
+1 Botschaft Gearbox 2
+0 Botschaft Gearbox 1</description>
     <CATEGORYMEM index="0" category="18" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x12C7A" mmedelementsizebits="16" />
     <units>-</units>
@@ -3601,7 +3405,23 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>CW_CAN_R1</title>
-    <description>CAN bus receive enable (06711)&#013;&#010;15 Not assigned&#013;&#010;14 Not assigned&#013;&#010;13 % CANSEN&#013;&#010;12 BSG_Last&#013;&#010;11 Botschaft ZAS&#013;&#010;10 Botschaft Fahrwerk (Chassis)&#013;&#010;9 Botschaft Clima 1&#013;&#010;8 Bothschaft Niveau 1&#013;&#010;7 Botschaft Bremse 3&#013;&#010;6 Botschaft Allrad 1&#013;&#010;5 Kombi 1, 2 ,3&#013;&#010;4 Botschaft LWS&#013;&#010;3 Botschaft Airbag&#013;&#010;2 Botschaft Brake 1&#013;&#010;1 Botschaft Gearbox 2&#013;&#010;0 Botschaft Gearbox 1</description>
+    <description>CAN bus receive enable (06711)
+15 Not assigned
+14 Not assigned
+13 % CANSEN
+12 BSG_Last
+11 Botschaft ZAS
+10 Botschaft Fahrwerk (Chassis)
+9 Botschaft Clima 1
+8 Bothschaft Niveau 1
+7 Botschaft Bremse 3
+6 Botschaft Allrad 1
+5 Kombi 1, 2 ,3
+4 Botschaft LWS
+3 Botschaft Airbag
+2 Botschaft Brake 1
+1 Botschaft Gearbox 2
+0 Botschaft Gearbox 1</description>
     <CATEGORYMEM index="0" category="18" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x12C7C" mmedelementsizebits="16" />
     <units>-</units>
@@ -4072,7 +3892,8 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>KISRM</title>
-    <description>Integrator coefficient for intake model (Dynamic)&#013;&#010;1/2</description>
+    <description>Integrator coefficient for intake model (Dynamic)
+1/2</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x13DEA" mmedelementsizebits="16" />
     <units>-</units>
@@ -4080,13 +3901,14 @@
     <datatype>0</datatype>
     <unittype>0</unittype>
     <DALINK index="0" />
-    <MATH equation="0.000030 * X">
+    <MATH equation="0.000030517578125 * X">
       <VAR id="X" />
     </MATH>
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>DSLGRAD</title>
-    <description>Slope of MAP sensor pressure&#013;&#010;1/2</description>
+    <description>Slope of MAP sensor pressure
+1/2</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x13DEC" mmedelementsizebits="16" />
     <units>hPa/V</units>
@@ -4098,41 +3920,16 @@
     </MATH>
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
-    <title>DSLGRAD</title>
-    <description>Slope of MAP sensor pressure</description>
-    <CATEGORYMEM index="0" category="11" />
-    <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x13DEC" mmedelementsizebits="16" />
-    <units>hPa/V</units>
-    <datatype>0</datatype>
-    <unittype>0</unittype>
-    <DALINK index="0" />
-    <MATH equation="0.015625 * X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
-  <XDFCONSTANT uniqueid="0x0">
     <title>DSLOFS</title>
-    <description>Offset MAP sensor pressure</description>
-    <CATEGORYMEM index="0" category="11" />
-    <EMBEDDEDDATA mmedtypeflags="0x03" mmedaddress="0x13DEE" mmedelementsizebits="16" />
-    <units>hPa</units>
-    <datatype>0</datatype>
-    <unittype>0</unittype>
-    <DALINK index="0" />
-    <MATH equation="0.039063 * X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
-  <XDFCONSTANT uniqueid="0x0">
-    <title>DSLOFS</title>
-    <description>Offset of MAP sensor pressure&#013;&#010;1/2</description>
+    <description>Offset of MAP sensor pressure
+1/2</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x03" mmedaddress="0x13DEE" mmedelementsizebits="16" />
     <units>hPa</units>
     <datatype>0</datatype>
     <unittype>0</unittype>
     <DALINK index="0" />
-    <MATH equation="0.078126 * X">
+    <MATH equation="0.078125 * X">
       <VAR id="X" />
     </MATH>
   </XDFCONSTANT>
@@ -5553,7 +5350,8 @@
   </XDFTABLE>
   <XDFCONSTANT uniqueid="0x0">
     <title>PSSOLNGRD</title>
-    <description>Negative pssol gradient threshhold&#013;&#010;1/2</description>
+    <description>Negative pssol gradient threshhold
+1/2</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x03" mmedaddress="0x14B52" mmedelementsizebits="16" />
     <datatype>0</datatype>
@@ -5565,7 +5363,8 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>PSSOLPGRD</title>
-    <description>Positive pssol gradient threshhold&#013;&#010;1/2</description>
+    <description>Positive pssol gradient threshhold
+1/2</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x03" mmedaddress="0x14B54" mmedelementsizebits="16" />
     <datatype>0</datatype>
@@ -6401,7 +6200,7 @@
   </XDFTABLE>
   <XDFTABLE uniqueid="0x0" flags="0x0">
     <title>FBSTABGM</title>
-    <description>Faktor Bauteileschutz abh&#228;ngig von model. Abgastemperatur</description>
+    <description>Faktor Bauteileschutz abhängig von model. Abgastemperatur</description>
     <CATEGORYMEM index="0" category="29" />
     <XDFAXIS id="x" uniqueid="0x0">
       <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x150BA" mmedelementsizebits="16" mmedmajorstridebits="16" />
@@ -6499,7 +6298,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>RKUKKUKA</title>
-    <description>Schwelle f&#252;r Erkennung UK-Aktivit&#228;t (Kurzzeitanteil) in UK-Adaption</description>
+    <description>Schwelle für Erkennung UK-Aktivität (Kurzzeitanteil) in UK-Adaption</description>
     <CATEGORYMEM index="0" category="19" />
     <EMBEDDEDDATA mmedtypeflags="0x03" mmedaddress="0x150D2" mmedelementsizebits="16" />
     <units>%</units>
@@ -6512,7 +6311,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>TMNUUKA</title>
-    <description>Minimalzeit zwischen 2 Adaptionsvorg&#228;ngen (&#220;K-Adaption)</description>
+    <description>Minimalzeit zwischen 2 Adaptionsvorgängen (ÜK-Adaption)</description>
     <CATEGORYMEM index="0" category="19" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x150D4" mmedelementsizebits="16" />
     <units>s</units>
@@ -6526,7 +6325,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>TNSUUKA</title>
-    <description>Verbotszeit &#220;K-Adaption im Nachstart</description>
+    <description>Verbotszeit ÜK-Adaption im Nachstart</description>
     <CATEGORYMEM index="0" category="19" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x150D6" mmedelementsizebits="16" />
     <units>s</units>
@@ -6540,7 +6339,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>TDTMMA</title>
-    <description>Verz&#246;gerungszeit Anfangswert Motortemperaturmodell</description>
+    <description>Verzögerungszeit Anfangswert Motortemperaturmodell</description>
     <CATEGORYMEM index="0" category="31" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x150D8" mmedelementsizebits="16" />
     <units>s</units>
@@ -6553,7 +6352,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>TDTMNP</title>
-    <description>Entprellzeit Fehlererkennung Unplausibilit&#228;t Signal TMOT</description>
+    <description>Entprellzeit Fehlererkennung Unplausibilität Signal TMOT</description>
     <CATEGORYMEM index="0" category="31" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x150DA" mmedelementsizebits="16" />
     <units>s</units>
@@ -6800,7 +6599,10 @@
   </XDFCONSTANT>
   <XDFTABLE uniqueid="0x0" flags="0x0">
     <title>SPS08LDUW</title>
-    <description>Axis: hPa (KFVPLGU)&#013;&#010;leave alone.&#013;&#010;&#013;&#010;hPa axis data is odd because it is unused, since CWPLGU bit 0 disables this path</description>
+    <description>Axis: hPa (KFVPLGU)
+leave alone.
+
+hPa axis data is odd because it is unused, since CWPLGU bit 0 disables this path</description>
     <CATEGORYMEM index="0" category="5" />
     <XDFAXIS id="x" uniqueid="0x0">
       <EMBEDDEDDATA mmedelementsizebits="16" mmedmajorstridebits="-32" />
@@ -6844,7 +6646,7 @@
       <min>0.000000</min>
       <max>255.000000</max>
       <outputtype>1</outputtype>
-      <MATH equation="0.078126 * X">
+      <MATH equation="0.0390625 * X">
         <VAR id="X" />
       </MATH>
     </XDFAXIS>
@@ -6930,50 +6732,7 @@
       <min>0.000000</min>
       <max>255.000000</max>
       <outputtype>1</outputtype>
-      <MATH equation="0.039063 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-  </XDFTABLE>
-  <XDFTABLE uniqueid="0x0" flags="0x0">
-    <title>DPVDKDWG</title>
-    <description>Min. delta pressure before throttle plate for wastegate diagnosis&#013;&#010;1/2? (TODO)</description>
-    <CATEGORYMEM index="0" category="7" />
-    <XDFAXIS id="x" uniqueid="0x0">
-      <EMBEDDEDDATA mmedaddress="0x156E9" mmedelementsizebits="8" mmedmajorstridebits="8" />
-      <units>Upm</units>
-      <indexcount>8</indexcount>
-      <decimalpl>1</decimalpl>
-      <embedinfo type="1" />
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <MATH equation="40.0 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="y" uniqueid="0x0">
-      <EMBEDDEDDATA mmedelementsizebits="16" mmedmajorstridebits="-32" />
-      <units>-</units>
-      <indexcount>1</indexcount>
-      <decimalpl>0</decimalpl>
-      <outputtype>2</outputtype>
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <LABEL index="0" value="" />
-      <MATH equation="X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="z">
-      <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x156F2" mmedelementsizebits="16" mmedrowcount="1" mmedcolcount="8" />
-      <units>hPa</units>
-      <decimalpl>2</decimalpl>
-      <min>0.000000</min>
-      <max>255.000000</max>
-      <outputtype>1</outputtype>
-      <MATH equation="0.078126 * X">
+      <MATH equation="0.0390625 * X">
         <VAR id="X" />
       </MATH>
     </XDFAXIS>
@@ -7471,20 +7230,6 @@
     </MATH>
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
-    <title>RAMPASR</title>
-    <description>Rampensteilheit bei Aufregelung des ASR-Moments</description>
-    <CATEGORYMEM index="0" category="30" />
-    <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1631E" mmedelementsizebits="16" />
-    <units>s</units>
-    <decimalpl>1</decimalpl>
-    <datatype>0</datatype>
-    <unittype>0</unittype>
-    <DALINK index="0" />
-    <MATH equation="X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
-  <XDFCONSTANT uniqueid="0x0">
     <title>TVCAMSR</title>
     <description>Entprellzeit nach Start Startende bei ASR/MSR-Fehler</description>
     <CATEGORYMEM index="0" category="30" />
@@ -7500,7 +7245,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>VMINAMSR</title>
-    <description>Geschwindigkeitschwelle f&#252;r plausiblen MSR-Eingriff</description>
+    <description>Geschwindigkeitschwelle für plausiblen MSR-Eingriff</description>
     <CATEGORYMEM index="0" category="30" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x16322" mmedelementsizebits="16" />
     <units>km/h</units>
@@ -7514,7 +7259,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>TFMIZU</title>
-    <description>Filterzeitkonstante zur Filterung des zul&#228;ssigen Moments</description>
+    <description>Filterzeitkonstante zur Filterung des zulässigen Moments</description>
     <CATEGORYMEM index="0" category="39" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x16324" mmedelementsizebits="16" />
     <units>s</units>
@@ -7528,7 +7273,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>TNSC</title>
-    <description>Nachstart&#252;berwachungszeit</description>
+    <description>Nachstartüberwachungszeit</description>
     <CATEGORYMEM index="0" category="39" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x16326" mmedelementsizebits="16" />
     <units>s</units>
@@ -7548,20 +7293,7 @@
     <datatype>0</datatype>
     <unittype>0</unittype>
     <DALINK index="0" />
-    <MATH equation="0.039063 * X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
-  <XDFCONSTANT uniqueid="0x0">
-    <title>DIFFMAX</title>
-    <description>Max. permissible pressure change during 100ms&#013;&#010;1/2? (TODO)</description>
-    <CATEGORYMEM index="0" category="8" />
-    <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x168DC" mmedelementsizebits="16" />
-    <units>hPa</units>
-    <datatype>0</datatype>
-    <unittype>0</unittype>
-    <DALINK index="0" />
-    <MATH equation="0.078126 * X">
+    <MATH equation="0.0390625 * X">
       <VAR id="X" />
     </MATH>
   </XDFCONSTANT>
@@ -7574,20 +7306,7 @@
     <datatype>0</datatype>
     <unittype>0</unittype>
     <DALINK index="0" />
-    <MATH equation="0.039063 * X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
-  <XDFCONSTANT uniqueid="0x0">
-    <title>PUSMAX</title>
-    <description>Maximal plausible ambent pressure threshhold&#013;&#010;1/2? TODO</description>
-    <CATEGORYMEM index="0" category="8" />
-    <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x168DE" mmedelementsizebits="16" />
-    <units>hPa</units>
-    <datatype>0</datatype>
-    <unittype>0</unittype>
-    <DALINK index="0" />
-    <MATH equation="0.078126 * X">
+    <MATH equation="0.0390625 * X">
       <VAR id="X" />
     </MATH>
   </XDFCONSTANT>
@@ -7600,26 +7319,14 @@
     <datatype>0</datatype>
     <unittype>0</unittype>
     <DALINK index="0" />
-    <MATH equation="0.039063 * X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
-  <XDFCONSTANT uniqueid="0x0">
-    <title>PUSMIN</title>
-    <description>Minimal plausible ambent pressure threshhold&#013;&#010;1/2? TODO</description>
-    <CATEGORYMEM index="0" category="8" />
-    <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x168E0" mmedelementsizebits="16" />
-    <units>hPa</units>
-    <datatype>0</datatype>
-    <unittype>0</unittype>
-    <DALINK index="0" />
-    <MATH equation="0.078126 * X">
+    <MATH equation="0.0390625 * X">
       <VAR id="X" />
     </MATH>
   </XDFCONSTANT>
   <XDFTABLE uniqueid="0x0" flags="0x0">
     <title>DPVLMS</title>
-    <description>Pressure drop over air filter for calculating tank ventilation behind compressor&#013;&#010;1/2 value</description>
+    <description>Pressure drop over air filter for calculating tank ventilation behind compressor
+1/2 value</description>
     <CATEGORYMEM index="0" category="7" />
     <XDFAXIS id="x" uniqueid="0x0">
       <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x168E4" mmedelementsizebits="16" mmedmajorstridebits="16" />
@@ -7654,49 +7361,7 @@
       <min>0.000000</min>
       <max>255.000000</max>
       <outputtype>1</outputtype>
-      <MATH equation="0.078126 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-  </XDFTABLE>
-  <XDFTABLE uniqueid="0x0" flags="0x0">
-    <title>DPVLMS</title>
-    <description>Pressure drop over air filter for calculating tank ventilation behind compressor</description>
-    <CATEGORYMEM index="0" category="20" />
-    <XDFAXIS id="x" uniqueid="0x0">
-      <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x168E4" mmedelementsizebits="16" mmedmajorstridebits="16" />
-      <units>kg/h</units>
-      <indexcount>6</indexcount>
-      <embedinfo type="1" />
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <MATH equation="0.100000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="y" uniqueid="0x0">
-      <EMBEDDEDDATA mmedelementsizebits="16" mmedmajorstridebits="-32" />
-      <units>-</units>
-      <indexcount>1</indexcount>
-      <decimalpl>0</decimalpl>
-      <outputtype>2</outputtype>
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <LABEL index="0" value="" />
-      <MATH equation="X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="z">
-      <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x168F0" mmedelementsizebits="16" mmedrowcount="1" mmedcolcount="6" />
-      <units>hPa</units>
-      <decimalpl>2</decimalpl>
-      <min>0.000000</min>
-      <max>255.000000</max>
-      <outputtype>1</outputtype>
-      <MATH equation="0.039063 * X">
+      <MATH equation="0.078125 * X">
         <VAR id="X" />
       </MATH>
     </XDFAXIS>
@@ -8289,7 +7954,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>CWADRES</title>
-    <description>Codewort f&#252;r Adaptionswerte l&#246;schen bei FSP l&#246;schen</description>
+    <description>Codewort für Adaptionswerte löschen bei FSP löschen</description>
     <CATEGORYMEM index="0" category="42" />
     <EMBEDDEDDATA mmedaddress="0x181B4" mmedelementsizebits="8" />
     <datatype>0</datatype>
@@ -8301,7 +7966,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>CWDLSU</title>
-    <description>Codewort f&#252;r DLSU</description>
+    <description>Codewort für DLSU</description>
     <CATEGORYMEM index="0" category="42" />
     <EMBEDDEDDATA mmedaddress="0x181B5" mmedelementsizebits="8" />
     <datatype>0</datatype>
@@ -8313,7 +7978,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>CWERFIL</title>
-    <description>Codewort zur Auswahl Filtervar. f&#252;r die Ausgabe von AS.-Fehler an das Scan Tool</description>
+    <description>Codewort zur Auswahl Filtervar. für die Ausgabe von AS.-Fehler an das Scan Tool</description>
     <CATEGORYMEM index="0" category="42" />
     <EMBEDDEDDATA mmedaddress="0x181B6" mmedelementsizebits="8" />
     <datatype>0</datatype>
@@ -8325,7 +7990,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>CWGRABH</title>
-    <description>Codewort f&#252;r GRA-Bedienhebel</description>
+    <description>Codewort für GRA-Bedienhebel</description>
     <CATEGORYMEM index="0" category="42" />
     <EMBEDDEDDATA mmedaddress="0x181B7" mmedelementsizebits="8" />
     <datatype>0</datatype>
@@ -8337,7 +8002,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>CWKMMILSCT</title>
-    <description>Ausgabe &quot;Km bei MIL on&quot;  f&#252;r Scan Tool abschalten (0 = keine Ausgabe in PID $21)</description>
+    <description>Ausgabe "Km bei MIL on"  für Scan Tool abschalten (0 = keine Ausgabe in PID $21)</description>
     <CATEGORYMEM index="0" category="42" />
     <EMBEDDEDDATA mmedaddress="0x181B8" mmedelementsizebits="8" />
     <datatype>0</datatype>
@@ -8349,7 +8014,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>CWKONABG</title>
-    <description>Codewort f&#252;r Konfiguration Abgasbehandlung</description>
+    <description>Codewort für Konfiguration Abgasbehandlung</description>
     <CATEGORYMEM index="0" category="42" />
     <EMBEDDEDDATA mmedaddress="0x181B9" mmedelementsizebits="8" />
     <datatype>0</datatype>
@@ -8373,7 +8038,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>CWKONLS</title>
-    <description>Codewort f&#252;r Konfiguration Lambda Sonden</description>
+    <description>Codewort für Konfiguration Lambda Sonden</description>
     <CATEGORYMEM index="0" category="42" />
     <EMBEDDEDDATA mmedaddress="0x181BB" mmedelementsizebits="8" />
     <datatype>0</datatype>
@@ -8385,7 +8050,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>CWLSHA</title>
-    <description>Codewort f&#252;r Lambdasonden hinter KAT Alterung in %DLSAHK</description>
+    <description>Codewort für Lambdasonden hinter KAT Alterung in %DLSAHK</description>
     <CATEGORYMEM index="0" category="42" />
     <EMBEDDEDDATA mmedaddress="0x181BC" mmedelementsizebits="8" />
     <datatype>0</datatype>
@@ -8409,7 +8074,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>CWOBD</title>
-    <description>Codewort f&#252;r Konfiguration OBD Zertifikationsnachweis</description>
+    <description>Codewort für Konfiguration OBD Zertifikationsnachweis</description>
     <CATEGORYMEM index="0" category="42" />
     <EMBEDDEDDATA mmedaddress="0x181BE" mmedelementsizebits="8" />
     <datatype>0</datatype>
@@ -8433,7 +8098,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>CWSLS</title>
-    <description>Codewort f&#252;r Sekund&#228;rluftsystem</description>
+    <description>Codewort für Sekundärluftsystem</description>
     <CATEGORYMEM index="0" category="42" />
     <EMBEDDEDDATA mmedaddress="0x181C0" mmedelementsizebits="8" />
     <datatype>0</datatype>
@@ -8445,7 +8110,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>CWTF</title>
-    <description>Codewort f&#252;r Konfiguration Temperaturf&#252;hler</description>
+    <description>Codewort für Konfiguration Temperaturfühler</description>
     <CATEGORYMEM index="0" category="42" />
     <EMBEDDEDDATA mmedaddress="0x181C1" mmedelementsizebits="8" />
     <datatype>0</datatype>
@@ -8457,7 +8122,7 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>CWUHR</title>
-    <description>Codewort f&#252;r Uhr</description>
+    <description>Codewort für Uhr</description>
     <CATEGORYMEM index="0" category="42" />
     <EMBEDDEDDATA mmedaddress="0x181C2" mmedelementsizebits="8" />
     <datatype>0</datatype>
@@ -8815,7 +8480,8 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>FHOE</title>
-    <description>Replacement value for alititude&#013;&#010;Unchanged?</description>
+    <description>Replacement value for alititude
+Unchanged?</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedaddress="0x18815" mmedelementsizebits="8" />
     <units>-</units>
@@ -8885,7 +8551,8 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>ZDSU</title>
-    <description>Time constant for filtering from pu and fho in GGDSU&#013;&#010;sqrt(2) * 2 or no change?</description>
+    <description>Time constant for filtering from pu and fho in GGDSU
+sqrt(2) * 2 or no change?</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedaddress="0x1882F" mmedelementsizebits="8" />
     <units>s</units>
@@ -9953,7 +9620,7 @@
       <datatype>0</datatype>
       <unittype>0</unittype>
       <DALINK index="0" />
-      <MATH equation="5.000000 * X">
+      <MATH equation="10.000000 * X">
         <VAR id="X" />
       </MATH>
     </XDFAXIS>
@@ -10025,21 +9692,8 @@
   </XDFTABLE>
   <XDFCONSTANT uniqueid="0x0">
     <title>LDEIAO</title>
-    <description>Upper regulation deviation threshold for negative adjustment</description>
-    <CATEGORYMEM index="0" category="13" />
-    <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x19789" mmedelementsizebits="8" />
-    <units>hPa</units>
-    <decimalpl>1</decimalpl>
-    <datatype>0</datatype>
-    <unittype>0</unittype>
-    <DALINK index="0" />
-    <MATH equation="10.000000 * X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
-  <XDFCONSTANT uniqueid="0x0">
-    <title>LDEIAO</title>
-    <description>Upper regulation deviation threshold for negative adjustment&#013;&#010;1/2</description>
+    <description>Upper regulation deviation threshold for negative adjustment
+1/2</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x19789" mmedelementsizebits="8" />
     <units>hPa</units>
@@ -10053,21 +9707,8 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>LDEIAP</title>
-    <description>Regulation deviation threshold for positive adaption I-Regulation</description>
-    <CATEGORYMEM index="0" category="13" />
-    <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x1978A" mmedelementsizebits="8" />
-    <units>hPa</units>
-    <decimalpl>1</decimalpl>
-    <datatype>0</datatype>
-    <unittype>0</unittype>
-    <DALINK index="0" />
-    <MATH equation="10.000000 * X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
-  <XDFCONSTANT uniqueid="0x0">
-    <title>LDEIAP</title>
-    <description>Regulation deviation threshold for positive adaption I-Regulation&#013;&#010;1/2</description>
+    <description>Regulation deviation threshold for positive adaption I-Regulation
+1/2</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x1978A" mmedelementsizebits="8" />
     <units>hPa</units>
@@ -10081,21 +9722,8 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>LDEIAPS</title>
-    <description>Regulation deviation threshold for rapid positive set point tracing</description>
-    <CATEGORYMEM index="0" category="13" />
-    <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x1978B" mmedelementsizebits="8" />
-    <units>hPa</units>
-    <decimalpl>1</decimalpl>
-    <datatype>0</datatype>
-    <unittype>0</unittype>
-    <DALINK index="0" />
-    <MATH equation="10.000000 * X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
-  <XDFCONSTANT uniqueid="0x0">
-    <title>LDEIAPS</title>
-    <description>Regulation deviation threshold for rapid positive set point tracing&#013;&#010;1/2</description>
+    <description>Regulation deviation threshold for rapid positive set point tracing
+1/2</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x1978B" mmedelementsizebits="8" />
     <units>hPa</units>
@@ -10109,21 +9737,8 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>LDEIAU</title>
-    <description>Lower regulation deviation threshold for negative adjustment</description>
-    <CATEGORYMEM index="0" category="13" />
-    <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x1978C" mmedelementsizebits="8" />
-    <units>hPa</units>
-    <decimalpl>1</decimalpl>
-    <datatype>0</datatype>
-    <unittype>0</unittype>
-    <DALINK index="0" />
-    <MATH equation="10.000000 * X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
-  <XDFCONSTANT uniqueid="0x0">
-    <title>LDEIAU</title>
-    <description>Lower regulation deviation threshold for negative adjustment&#013;&#010;1/2</description>
+    <description>Lower regulation deviation threshold for negative adjustment
+1/2</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x1978C" mmedelementsizebits="8" />
     <units>hPa</units>
@@ -10138,20 +9753,6 @@
   <XDFCONSTANT uniqueid="0x0">
     <title>LDHIA</title>
     <description>Hysteresis for LDR I-Adaption curve</description>
-    <CATEGORYMEM index="0" category="13" />
-    <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x1978D" mmedelementsizebits="8" />
-    <units>Upm</units>
-    <decimalpl>1</decimalpl>
-    <datatype>0</datatype>
-    <unittype>0</unittype>
-    <DALINK index="0" />
-    <MATH equation="40.000000 * X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
-  <XDFCONSTANT uniqueid="0x0">
-    <title>LDHIA</title>
-    <description>Hysteresis for I-Adaptation characteristic</description>
     <CATEGORYMEM index="0" category="13" />
     <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x1978D" mmedelementsizebits="8" />
     <units>Upm</units>
@@ -10206,8 +9807,9 @@
     </XDFAXIS>
   </XDFTABLE>
   <XDFTABLE uniqueid="0x0" flags="0x0">
-    <title>NLDIAPU</title>
-    <description>Axis: hPa (NLDIAPU)&#013;&#010;1/2</description>
+    <title>Axis: hPa (NLDIAPU)</title>
+    <description>Axis: hPa (NLDIAPU)
+1/2</description>
     <CATEGORYMEM index="0" category="5" />
     <XDFAXIS id="x" uniqueid="0x0">
       <EMBEDDEDDATA mmedelementsizebits="16" mmedmajorstridebits="-32" />
@@ -10245,7 +9847,7 @@
       <min>0.000000</min>
       <max>255.000000</max>
       <outputtype>2</outputtype>
-      <MATH equation="10.000000 * X">
+      <MATH equation="5.000000 * X">
         <VAR id="X" />
       </MATH>
     </XDFAXIS>
@@ -10398,21 +10000,8 @@
   </XDFTABLE>
   <XDFCONSTANT uniqueid="0x0">
     <title>UMDYLDR</title>
-    <description>Changeover deviation threshold for dynamic LDR</description>
-    <CATEGORYMEM index="0" category="13" />
-    <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x197A9" mmedelementsizebits="8" />
-    <units>hPa</units>
-    <decimalpl>1</decimalpl>
-    <datatype>0</datatype>
-    <unittype>0</unittype>
-    <DALINK index="0" />
-    <MATH equation="10.000000 * X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
-  <XDFCONSTANT uniqueid="0x0">
-    <title>UMDYLDR</title>
-    <description>Changeover deviation threshold for dynamic LDR&#013;&#010;Divide by 2</description>
+    <description>Changeover deviation threshold for dynamic LDR
+Divide by 2</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x197A9" mmedelementsizebits="8" />
     <units>hPa</units>
@@ -10818,49 +10407,6 @@
     </XDFAXIS>
   </XDFTABLE>
   <XDFTABLE uniqueid="0x0" flags="0x0">
-    <title>LDPBN</title>
-    <description>LDR pressure limit at too high a temperature engine&#013;&#010;Leave alone?</description>
-    <CATEGORYMEM index="0" category="7" />
-    <XDFAXIS id="x" uniqueid="0x0">
-      <EMBEDDEDDATA mmedaddress="0x10085" mmedelementsizebits="8" mmedmajorstridebits="8" />
-      <units>Upm</units>
-      <indexcount>8</indexcount>
-      <decimalpl>1</decimalpl>
-      <embedinfo type="1" />
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <MATH equation="40.000000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="y" uniqueid="0x0">
-      <EMBEDDEDDATA mmedelementsizebits="16" mmedmajorstridebits="-32" />
-      <units>-</units>
-      <indexcount>1</indexcount>
-      <decimalpl>0</decimalpl>
-      <outputtype>2</outputtype>
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <LABEL index="0" value="" />
-      <MATH equation="X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="z">
-      <EMBEDDEDDATA mmedaddress="0x1985E" mmedelementsizebits="8" mmedrowcount="1" mmedcolcount="8" />
-      <units>hPa</units>
-      <decimalpl>1</decimalpl>
-      <min>0.000000</min>
-      <max>255.000000</max>
-      <outputtype>1</outputtype>
-      <MATH equation="20.000000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-  </XDFTABLE>
-  <XDFTABLE uniqueid="0x0" flags="0x0">
     <title>RLKRLDA</title>
     <description>rl threshold for slow LDR-intervention (adaptation)</description>
     <CATEGORYMEM index="0" category="11" />
@@ -10947,21 +10493,8 @@
   </XDFTABLE>
   <XDFCONSTANT uniqueid="0x0">
     <title>DLUL</title>
-    <description>Delta pressure for overboost protection reset</description>
-    <CATEGORYMEM index="0" category="12" />
-    <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x198F1" mmedelementsizebits="8" />
-    <units>hPa</units>
-    <decimalpl>1</decimalpl>
-    <datatype>0</datatype>
-    <unittype>0</unittype>
-    <DALINK index="0" />
-    <MATH equation="10.000000 * X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
-  <XDFCONSTANT uniqueid="0x0">
-    <title>DLUL</title>
-    <description>Delta pressure for overboost protection reset&#013;&#010;1/2</description>
+    <description>Delta pressure for overboost protection reset
+1/2</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x198F1" mmedelementsizebits="8" />
     <units>hPa</units>
@@ -10975,21 +10508,8 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>EDLDRP</title>
-    <description>Control deviation threshold for LDR-positive deviation diagnosis</description>
-    <CATEGORYMEM index="0" category="12" />
-    <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x198F2" mmedelementsizebits="8" />
-    <units>hPa</units>
-    <decimalpl>1</decimalpl>
-    <datatype>0</datatype>
-    <unittype>0</unittype>
-    <DALINK index="0" />
-    <MATH equation="10.000000 * X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
-  <XDFCONSTANT uniqueid="0x0">
-    <title>EDLDRP</title>
-    <description>Control deviation threshold for LDR-positive deviation diagnosis&#013;&#010;1/2</description>
+    <description>Control deviation threshold for LDR-positive deviation diagnosis
+1/2</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x01" mmedaddress="0x198F2" mmedelementsizebits="8" />
     <units>hPa</units>
@@ -11003,49 +10523,9 @@
   </XDFCONSTANT>
   <XDFTABLE uniqueid="0x0" flags="0x0">
     <title>KFDLULS</title>
-    <description>Delta pressure for overboost protection diagnosis</description>
-    <CATEGORYMEM index="0" category="12" />
-    <XDFAXIS id="x" uniqueid="0x0">
-      <EMBEDDEDDATA mmedaddress="0x198FD" mmedelementsizebits="8" mmedmajorstridebits="8" />
-      <units>hPa</units>
-      <indexcount>8</indexcount>
-      <decimalpl>1</decimalpl>
-      <embedinfo type="1" />
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <MATH equation="10.000000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="y" uniqueid="0x0">
-      <EMBEDDEDDATA mmedaddress="0x198F5" mmedelementsizebits="8" mmedmajorstridebits="8" />
-      <units>RPM</units>
-      <indexcount>8</indexcount>
-      <decimalpl>1</decimalpl>
-      <embedinfo type="1" />
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <MATH equation="40.000000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="z">
-      <EMBEDDEDDATA mmedaddress="0x19905" mmedelementsizebits="8" mmedrowcount="8" mmedcolcount="8" />
-      <units>hPa</units>
-      <decimalpl>2</decimalpl>
-      <min>0.000000</min>
-      <max>255.000000</max>
-      <outputtype>1</outputtype>
-      <MATH equation="5.000000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-  </XDFTABLE>
-  <XDFTABLE uniqueid="0x0" flags="0x0">
-    <title>KFDLULS</title>
-    <description>Delta pressure for overboost protection diagnosis&#013;&#010;1/2 axis&#013;&#010;1/2 value</description>
+    <description>Delta pressure for overboost protection diagnosis
+1/2 axis
+1/2 value</description>
     <CATEGORYMEM index="0" category="7" />
     <XDFAXIS id="x" uniqueid="0x0">
       <EMBEDDEDDATA mmedaddress="0x198FD" mmedelementsizebits="8" mmedmajorstridebits="8" />
@@ -11056,7 +10536,7 @@
       <datatype>0</datatype>
       <unittype>0</unittype>
       <DALINK index="0" />
-      <MATH equation="10.000000 * X">
+      <MATH equation="20.000000 * X">
         <VAR id="X" />
       </MATH>
     </XDFAXIS>
@@ -11591,7 +11071,7 @@
   </XDFTABLE>
   <XDFTABLE uniqueid="0x0" flags="0x0">
     <title>NASNOTKL</title>
-    <description>Kennlinie f&#252;r Drehzahlschwelle f&#252;r Abw&#252;rgeschutz</description>
+    <description>Kennlinie für Drehzahlschwelle für Abwürgeschutz</description>
     <CATEGORYMEM index="0" category="37" />
     <XDFAXIS id="x" uniqueid="0x0">
       <EMBEDDEDDATA mmedaddress="0x19C10" mmedelementsizebits="8" mmedmajorstridebits="8" />
@@ -11839,7 +11319,8 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>FHODSL</title>
-    <description>Minimum altitude factor for DSLS&#013;&#010;Unchanged?</description>
+    <description>Minimum altitude factor for DSLS
+Unchanged?</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1A6DE" mmedelementsizebits="16" />
     <units>-</units>
@@ -12182,8 +11663,9 @@
   </XDFTABLE>
   <XDFTABLE uniqueid="0x0" flags="0x0">
     <title>KFPRG</title>
-    <description>Internal exhaust partial pressure dependent on cam adjustment when sumode=0</description>
-    <CATEGORYMEM index="0" category="15" />
+    <description>Internal exhaust partial pressure dependent on cam adjustment when sumode=0
+1/2 value</description>
+    <CATEGORYMEM index="0" category="7" />
     <XDFAXIS id="x" uniqueid="0x0">
       <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1BD1A" mmedelementsizebits="16" mmedmajorstridebits="16" />
       <units>U/min</units>
@@ -12199,7 +11681,7 @@
     </XDFAXIS>
     <XDFAXIS id="y" uniqueid="0x0">
       <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1BD0E" mmedelementsizebits="16" mmedmajorstridebits="16" />
-      <units>&#176;KW</units>
+      <units>°KW</units>
       <indexcount>6</indexcount>
       <decimalpl>3</decimalpl>
       <embedinfo type="1" />
@@ -12217,57 +11699,16 @@
       <min>0.000000</min>
       <max>255.000000</max>
       <outputtype>1</outputtype>
-      <MATH equation="0.0390625 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-  </XDFTABLE>
-  <XDFTABLE uniqueid="0x0" flags="0x0">
-    <title>KFPRG</title>
-    <description>Internal exhaust partial pressure dependent on cam adjustment when sumode=0&#013;&#010;1/2 value</description>
-    <CATEGORYMEM index="0" category="7" />
-    <XDFAXIS id="x" uniqueid="0x0">
-      <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1BD1A" mmedelementsizebits="16" mmedmajorstridebits="16" />
-      <units>U/min</units>
-      <indexcount>10</indexcount>
-      <decimalpl>1</decimalpl>
-      <embedinfo type="1" />
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <MATH equation="0.250000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="y" uniqueid="0x0">
-      <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1BD0E" mmedelementsizebits="16" mmedmajorstridebits="16" />
-      <units>&#176;KW</units>
-      <indexcount>6</indexcount>
-      <decimalpl>3</decimalpl>
-      <embedinfo type="1" />
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <MATH equation="0.001953125 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="z">
-      <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1BD2E" mmedelementsizebits="16" mmedrowcount="6" mmedcolcount="10" />
-      <units>hPa</units>
-      <decimalpl>2</decimalpl>
-      <min>0.000000</min>
-      <max>255.000000</max>
-      <outputtype>1</outputtype>
-      <MATH equation="0.078126 * X">
+      <MATH equation="0.078125 * X">
         <VAR id="X" />
       </MATH>
     </XDFAXIS>
   </XDFTABLE>
   <XDFTABLE uniqueid="0x0" flags="0x0">
     <title>KFURL</title>
-    <description>Conversion constant for ps-&gt;rl dependent on cam adjustment when sumode=0</description>
-    <CATEGORYMEM index="0" category="15" />
+    <description>Conversion constant for ps-&gt;rl dependent on cam adjustment when sumode=0
+2x value</description>
+    <CATEGORYMEM index="0" category="7" />
     <XDFAXIS id="x" uniqueid="0x0">
       <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1BDB6" mmedelementsizebits="16" mmedmajorstridebits="16" />
       <units>U/min</units>
@@ -12283,7 +11724,7 @@
     </XDFAXIS>
     <XDFAXIS id="y" uniqueid="0x0">
       <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1BDAA" mmedelementsizebits="16" mmedmajorstridebits="16" />
-      <units>&#176;KW</units>
+      <units>°KW</units>
       <indexcount>6</indexcount>
       <decimalpl>3</decimalpl>
       <embedinfo type="1" />
@@ -12301,82 +11742,29 @@
       <min>0.000000</min>
       <max>255.000000</max>
       <outputtype>1</outputtype>
-      <MATH equation="0.00000457763671875 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-  </XDFTABLE>
-  <XDFTABLE uniqueid="0x0" flags="0x0">
-    <title>KFURL</title>
-    <description>Conversion constant for ps-&gt;rl dependent on cam adjustment when sumode=0&#013;&#010;2x value</description>
-    <CATEGORYMEM index="0" category="7" />
-    <XDFAXIS id="x" uniqueid="0x0">
-      <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1BDB6" mmedelementsizebits="16" mmedmajorstridebits="16" />
-      <units>U/min</units>
-      <indexcount>10</indexcount>
-      <decimalpl>1</decimalpl>
-      <embedinfo type="1" />
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <MATH equation="0.250000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="y" uniqueid="0x0">
-      <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1BDAA" mmedelementsizebits="16" mmedmajorstridebits="16" />
-      <units>&#176;KW</units>
-      <indexcount>6</indexcount>
-      <decimalpl>3</decimalpl>
-      <embedinfo type="1" />
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <MATH equation="0.001953125 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="z">
-      <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1BDCA" mmedelementsizebits="16" mmedrowcount="6" mmedcolcount="10" />
-      <units>%/hPa</units>
-      <decimalpl>6</decimalpl>
-      <min>0.000000</min>
-      <max>255.000000</max>
-      <outputtype>1</outputtype>
-      <MATH equation="0.000003 * X">
+      <MATH equation="0.000002288818359375 * X">
         <VAR id="X" />
       </MATH>
     </XDFAXIS>
   </XDFTABLE>
   <XDFCONSTANT uniqueid="0x0">
     <title>DPDSVLU</title>
-    <description>Delta pressure value for signal comparison of pressure sensor with ambient pressure</description>
-    <CATEGORYMEM index="0" category="15" />
-    <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1BE44" mmedelementsizebits="16" />
-    <units>hPa</units>
-    <datatype>0</datatype>
-    <unittype>0</unittype>
-    <DALINK index="0" />
-    <MATH equation="0.039063 * X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
-  <XDFCONSTANT uniqueid="0x0">
-    <title>DPDSVLU</title>
-    <description>Delta pressure value for signal comparison of pressure sensor with ambient pressure&#013;&#010;1/2</description>
+    <description>Delta pressure value for signal comparison of pressure sensor with ambient pressure
+1/2</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1BE44" mmedelementsizebits="16" />
     <units>hPa</units>
     <datatype>0</datatype>
     <unittype>0</unittype>
     <DALINK index="0" />
-    <MATH equation="0.078126 * X">
+    <MATH equation="0.078125 * X">
       <VAR id="X" />
     </MATH>
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>DSUGRAD</title>
-    <description>Slope for ambient pressure sensor&#013;&#010;1/2</description>
+    <description>Slope for ambient pressure sensor
+1/2</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1BE68" mmedelementsizebits="16" />
     <units>hPa/V</units>
@@ -12389,7 +11777,8 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>DSUOFS</title>
-    <description>Offset for ambient pressure sensor&#013;&#010;Unchanged, zero stock</description>
+    <description>Offset for ambient pressure sensor
+Unchanged, zero stock</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x03" mmedaddress="0x1BE6A" mmedelementsizebits="16" />
     <units>hPa</units>
@@ -12402,59 +11791,50 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>PUE</title>
-    <description>Substitute value for ambient pressure&#013;&#010;1/2</description>
+    <description>Substitute value for ambient pressure
+1/2</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1BE6C" mmedelementsizebits="16" />
     <units>hPa</units>
     <datatype>0</datatype>
     <unittype>0</unittype>
     <DALINK index="0" />
-    <MATH equation="0.078126 * X">
+    <MATH equation="0.078125 * X">
       <VAR id="X" />
     </MATH>
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>PUMN</title>
-    <description>Ambient pressure boundary (minimal)&#013;&#010;1/2</description>
+    <description>Ambient pressure boundary (minimal)
+1/2</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1BE6E" mmedelementsizebits="16" />
     <units>hPa</units>
     <datatype>0</datatype>
     <unittype>0</unittype>
     <DALINK index="0" />
-    <MATH equation="0.078126 * X">
+    <MATH equation="0.078125 * X">
       <VAR id="X" />
     </MATH>
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>PUMX</title>
-    <description>Ambient pressure boundary (maximal)&#013;&#010;1/2</description>
+    <description>Ambient pressure boundary (maximal)
+1/2</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1BE70" mmedelementsizebits="16" />
     <units>hPa</units>
     <datatype>0</datatype>
     <unittype>0</unittype>
     <DALINK index="0" />
-    <MATH equation="0.078126 * X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
-  <XDFCONSTANT uniqueid="0x0">
-    <title>PUMX</title>
-    <description>Ambient pressure boundary (maximal)&#013;&#010;1/2</description>
-    <CATEGORYMEM index="0" category="11" />
-    <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1BE70" mmedelementsizebits="16" />
-    <units>hPa</units>
-    <datatype>0</datatype>
-    <unittype>0</unittype>
-    <DALINK index="0" />
-    <MATH equation="0.039063 * X">
+    <MATH equation="0.078125 * X">
       <VAR id="X" />
     </MATH>
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>PUSPSMX</title>
-    <description>Max deviation between ambient pressure and intake pressure&#013;&#010;Unchanged?</description>
+    <description>Max deviation between ambient pressure and intake pressure
+Unchanged?</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1BE72" mmedelementsizebits="16" />
     <units>hPa</units>
@@ -12467,14 +11847,15 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>PVDKMN</title>
-    <description>pvdk min. Schwelle f&#252;r Fehlererkennung Ladedrucksensor&#013;&#010;1/2</description>
+    <description>pvdk min. Schwelle für Fehlererkennung Ladedrucksensor
+1/2</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1BE74" mmedelementsizebits="16" />
     <units>hPa</units>
     <datatype>0</datatype>
     <unittype>0</unittype>
     <DALINK index="0" />
-    <MATH equation="0.078126 * X">
+    <MATH equation="0.078125 * X">
       <VAR id="X" />
     </MATH>
   </XDFCONSTANT>
@@ -12644,8 +12025,9 @@
     </XDFAXIS>
   </XDFTABLE>
   <XDFTABLE uniqueid="0x0" flags="0x0">
-    <title>FRLFSDP</title>
-    <description>Axis: hPa (FRLFSDP)&#013;&#010;1/2</description>
+    <title>Axis: hPa (FRLFSDP)</title>
+    <description>Axis: hPa (FRLFSDP)
+1/2</description>
     <CATEGORYMEM index="0" category="5" />
     <XDFAXIS id="x" uniqueid="0x0">
       <EMBEDDEDDATA mmedelementsizebits="16" mmedmajorstridebits="-32" />
@@ -12709,7 +12091,7 @@
       <datatype>0</datatype>
       <unittype>0</unittype>
       <DALINK index="0" />
-      <MATH equation="0.078125 * X">
+      <MATH equation="0.156250 * X">
         <VAR id="X" />
       </MATH>
     </XDFAXIS>
@@ -12777,20 +12159,7 @@
     <datatype>0</datatype>
     <unittype>0</unittype>
     <DALINK index="0" />
-    <MATH equation="0.039063 * X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
-  <XDFCONSTANT uniqueid="0x0">
-    <title>PSAPES</title>
-    <description>Intake manifold pressure for injection application&#013;&#010;1/2? (TODO)</description>
-    <CATEGORYMEM index="0" category="8" />
-    <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1C2BE" mmedelementsizebits="16" />
-    <units>hPa</units>
-    <datatype>0</datatype>
-    <unittype>0</unittype>
-    <DALINK index="0" />
-    <MATH equation="0.078126 * X">
+    <MATH equation="0.0390625 * X">
       <VAR id="X" />
     </MATH>
   </XDFCONSTANT>
@@ -13083,7 +12452,8 @@
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
     <title>FHOKH</title>
-    <description>Minimum altitude factor for cat heating&#013;&#010;leave alone or 0  to disable cat heating</description>
+    <description>Minimum altitude factor for cat heating
+leave alone or 0  to disable cat heating</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1C682" mmedelementsizebits="16" />
     <units>-</units>
@@ -13091,7 +12461,7 @@
     <datatype>0</datatype>
     <unittype>0</unittype>
     <DALINK index="0" />
-    <MATH equation="0.000122 * X">
+    <MATH equation="0.0001220703125 * X">
       <VAR id="X" />
     </MATH>
   </XDFCONSTANT>
@@ -13217,7 +12587,7 @@
       <datatype>0</datatype>
       <unittype>0</unittype>
       <DALINK index="0" />
-      <MATH equation="0.039063 * X">
+      <MATH equation="0.078125 * X">
         <VAR id="X" />
       </MATH>
     </XDFAXIS>
@@ -13293,49 +12663,9 @@
   </XDFTABLE>
   <XDFTABLE uniqueid="0x0" flags="0x0">
     <title>KFLDRQ2</title>
-    <description>LDR-control parameter Q2</description>
-    <CATEGORYMEM index="0" category="13" />
-    <XDFAXIS id="x" uniqueid="0x0">
-      <EMBEDDEDDATA mmedaddress="0x10070" mmedelementsizebits="8" mmedmajorstridebits="8" />
-      <units>hPa</units>
-      <indexcount>4</indexcount>
-      <decimalpl>1</decimalpl>
-      <embedinfo type="1" />
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <MATH equation="10.000000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="y" uniqueid="0x0">
-      <EMBEDDEDDATA mmedaddress="0x10085" mmedelementsizebits="8" mmedmajorstridebits="8" />
-      <units>Upm</units>
-      <indexcount>8</indexcount>
-      <decimalpl>1</decimalpl>
-      <embedinfo type="1" />
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <MATH equation="40.000000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="z">
-      <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1D8EE" mmedelementsizebits="16" mmedrowcount="8" mmedcolcount="4" />
-      <units>%/100hPa</units>
-      <decimalpl>2</decimalpl>
-      <min>0.000000</min>
-      <max>255.000000</max>
-      <outputtype>1</outputtype>
-      <MATH equation="0.050000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-  </XDFTABLE>
-  <XDFTABLE uniqueid="0x0" flags="0x0">
-    <title>KFLDRQ2</title>
-    <description>LDR-control parameter Q2&#013;&#010;1/2 axis&#013;&#010;2x value</description>
+    <description>LDR-control parameter Q2
+1/2 axis
+2x value</description>
     <CATEGORYMEM index="0" category="7" />
     <XDFAXIS id="x" uniqueid="0x0">
       <EMBEDDEDDATA mmedaddress="0x10070" mmedelementsizebits="8" mmedmajorstridebits="8" />
@@ -13346,7 +12676,7 @@
       <datatype>0</datatype>
       <unittype>0</unittype>
       <DALINK index="0" />
-      <MATH equation="10.000000 * X">
+      <MATH equation="20.000000 * X">
         <VAR id="X" />
       </MATH>
     </XDFAXIS>
@@ -13377,50 +12707,8 @@
   </XDFTABLE>
   <XDFTABLE uniqueid="0x0" flags="0x0">
     <title>LDRQ0DY</title>
-    <description>LDR-control parameter Q0</description>
-    <CATEGORYMEM index="0" category="13" />
-    <XDFAXIS id="x" uniqueid="0x0">
-      <EMBEDDEDDATA mmedaddress="0x100B1" mmedelementsizebits="8" mmedmajorstridebits="8" />
-      <units>Upm</units>
-      <indexcount>16</indexcount>
-      <decimalpl>1</decimalpl>
-      <embedinfo type="1" />
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <MATH equation="40.000000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="y" uniqueid="0x0">
-      <EMBEDDEDDATA mmedelementsizebits="16" mmedmajorstridebits="-32" />
-      <units>-</units>
-      <indexcount>1</indexcount>
-      <decimalpl>0</decimalpl>
-      <outputtype>2</outputtype>
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <LABEL index="0" value="" />
-      <MATH equation="X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="z">
-      <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1D958" mmedelementsizebits="16" mmedrowcount="1" mmedcolcount="16" />
-      <units>%/100hPa</units>
-      <decimalpl>2</decimalpl>
-      <min>0.000000</min>
-      <max>255.000000</max>
-      <outputtype>1</outputtype>
-      <MATH equation="0.050000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-  </XDFTABLE>
-  <XDFTABLE uniqueid="0x0" flags="0x0">
-    <title>LDRQ0DY</title>
-    <description>LDR-control parameter Q0&#013;&#010;2x value</description>
+    <description>LDR-control parameter Q0
+2x value</description>
     <CATEGORYMEM index="0" category="7" />
     <XDFAXIS id="x" uniqueid="0x0">
       <EMBEDDEDDATA mmedaddress="0x100B1" mmedelementsizebits="8" mmedmajorstridebits="8" />
@@ -13463,20 +12751,8 @@
   </XDFTABLE>
   <XDFCONSTANT uniqueid="0x0">
     <title>LDRQ0S</title>
-    <description>LDR-control parameter Q0 in stationary operation</description>
-    <CATEGORYMEM index="0" category="13" />
-    <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1D978" mmedelementsizebits="16" />
-    <units>%/100hPa</units>
-    <datatype>0</datatype>
-    <unittype>0</unittype>
-    <DALINK index="0" />
-    <MATH equation="0.050000 * X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
-  <XDFCONSTANT uniqueid="0x0">
-    <title>LDRQ0S</title>
-    <description>LDR-control parameter Q0 in stationary operation&#013;&#010;2x value</description>
+    <description>LDR-control parameter Q0 in stationary operation
+2x value</description>
     <CATEGORYMEM index="0" category="7" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1D978" mmedelementsizebits="16" />
     <units>%/100hPa</units>
@@ -13489,50 +12765,8 @@
   </XDFCONSTANT>
   <XDFTABLE uniqueid="0x0" flags="0x0">
     <title>LDRQ1DY</title>
-    <description>LDR-control parameter Q1 in dynamic operation (integration coefficient)</description>
-    <CATEGORYMEM index="0" category="13" />
-    <XDFAXIS id="x" uniqueid="0x0">
-      <EMBEDDEDDATA mmedaddress="0x100B1" mmedelementsizebits="8" mmedmajorstridebits="8" />
-      <units>Upm</units>
-      <indexcount>16</indexcount>
-      <decimalpl>1</decimalpl>
-      <embedinfo type="1" />
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <MATH equation="40.000000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="y" uniqueid="0x0">
-      <EMBEDDEDDATA mmedelementsizebits="16" mmedmajorstridebits="-32" />
-      <units>-</units>
-      <indexcount>1</indexcount>
-      <decimalpl>0</decimalpl>
-      <outputtype>2</outputtype>
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <LABEL index="0" value="" />
-      <MATH equation="X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="z">
-      <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1D97A" mmedelementsizebits="16" mmedrowcount="1" mmedcolcount="16" />
-      <units>%/100hPa</units>
-      <decimalpl>2</decimalpl>
-      <min>0.000000</min>
-      <max>255.000000</max>
-      <outputtype>1</outputtype>
-      <MATH equation="0.050000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-  </XDFTABLE>
-  <XDFTABLE uniqueid="0x0" flags="0x0">
-    <title>LDRQ1DY</title>
-    <description>LDR-control parameter Q1 in dynamic operation (integration coefficient)&#013;&#010;2x value</description>
+    <description>LDR-control parameter Q1 in dynamic operation (integration coefficient)
+2x value</description>
     <CATEGORYMEM index="0" category="7" />
     <XDFAXIS id="x" uniqueid="0x0">
       <EMBEDDEDDATA mmedaddress="0x100B1" mmedelementsizebits="8" mmedmajorstridebits="8" />
@@ -13575,50 +12809,8 @@
   </XDFTABLE>
   <XDFTABLE uniqueid="0x0" flags="0x0">
     <title>LDRQ1ST</title>
-    <description>LDR-control parameter Q1 in stationary operation (integration coefficient)</description>
-    <CATEGORYMEM index="0" category="13" />
-    <XDFAXIS id="x" uniqueid="0x0">
-      <EMBEDDEDDATA mmedaddress="0x100B1" mmedelementsizebits="8" mmedmajorstridebits="8" />
-      <units>Upm</units>
-      <indexcount>16</indexcount>
-      <decimalpl>1</decimalpl>
-      <embedinfo type="1" />
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <MATH equation="40.000000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="y" uniqueid="0x0">
-      <EMBEDDEDDATA mmedelementsizebits="16" mmedmajorstridebits="-32" />
-      <units>-</units>
-      <indexcount>1</indexcount>
-      <decimalpl>0</decimalpl>
-      <outputtype>2</outputtype>
-      <datatype>0</datatype>
-      <unittype>0</unittype>
-      <DALINK index="0" />
-      <LABEL index="0" value="" />
-      <MATH equation="X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-    <XDFAXIS id="z">
-      <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1D99A" mmedelementsizebits="16" mmedrowcount="1" mmedcolcount="16" />
-      <units>%/100hPa</units>
-      <decimalpl>2</decimalpl>
-      <min>0.000000</min>
-      <max>255.000000</max>
-      <outputtype>1</outputtype>
-      <MATH equation="0.050000 * X">
-        <VAR id="X" />
-      </MATH>
-    </XDFAXIS>
-  </XDFTABLE>
-  <XDFTABLE uniqueid="0x0" flags="0x0">
-    <title>LDRQ1ST</title>
-    <description>LDR-control parameter Q1 in stationary operation (integration coefficient)&#013;&#010;2x value</description>
+    <description>LDR-control parameter Q1 in stationary operation (integration coefficient)
+2x value</description>
     <CATEGORYMEM index="0" category="7" />
     <XDFAXIS id="x" uniqueid="0x0">
       <EMBEDDEDDATA mmedaddress="0x100B1" mmedelementsizebits="8" mmedmajorstridebits="8" />
@@ -14376,7 +13568,8 @@
   </XDFTABLE>
   <XDFCONSTANT uniqueid="0x0">
     <title>FHODTEA</title>
-    <description>Lower altitude threshhold for DTEV active&#013;&#010;Unchanged?</description>
+    <description>Lower altitude threshhold for DTEV active
+Unchanged?</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1EC10" mmedelementsizebits="16" />
     <units>-</units>
@@ -14445,20 +13638,6 @@
     </MATH>
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
-    <title>DPBKVEVKEP</title>
-    <description>Pressure gradient factor during evacuation of the brake booster via electrical pump&#013;&#010;Unchanged?</description>
-    <CATEGORYMEM index="0" category="8" />
-    <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1F374" mmedelementsizebits="16" />
-    <units>-</units>
-    <decimalpl>4</decimalpl>
-    <datatype>0</datatype>
-    <unittype>0</unittype>
-    <DALINK index="0" />
-    <MATH equation="0.000244 * X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
-  <XDFCONSTANT uniqueid="0x0">
     <title>FBKVP</title>
     <description>Factor for calculating min. pump pressure dependent on ambient pressure</description>
     <CATEGORYMEM index="0" category="17" />
@@ -14473,42 +13652,16 @@
     </MATH>
   </XDFCONSTANT>
   <XDFCONSTANT uniqueid="0x0">
-    <title>FBKVP</title>
-    <description>Factor for calculating min. pump pressure dependent on ambient pressure&#013;&#010;unchanged?</description>
-    <CATEGORYMEM index="0" category="8" />
-    <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1F37E" mmedelementsizebits="16" />
-    <units>-</units>
-    <decimalpl>5</decimalpl>
-    <datatype>0</datatype>
-    <unittype>0</unittype>
-    <DALINK index="0" />
-    <MATH equation="0.000030517578125 * X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
-  <XDFCONSTANT uniqueid="0x0">
     <title>PUEBKV</title>
-    <description>Substitute value for ambient pressure for BKV&#013;&#010;1/2</description>
+    <description>Substitute value for ambient pressure for BKV
+1/2</description>
     <CATEGORYMEM index="0" category="8" />
     <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1F3AC" mmedelementsizebits="16" />
     <units>hPa</units>
     <datatype>0</datatype>
     <unittype>0</unittype>
     <DALINK index="0" />
-    <MATH equation="0.078126 * X">
-      <VAR id="X" />
-    </MATH>
-  </XDFCONSTANT>
-  <XDFCONSTANT uniqueid="0x0">
-    <title>PUEBKV</title>
-    <description>Substitute value for ambient pressure for BKV</description>
-    <CATEGORYMEM index="0" category="17" />
-    <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x1F3AC" mmedelementsizebits="16" />
-    <units>hPa</units>
-    <datatype>0</datatype>
-    <unittype>0</unittype>
-    <DALINK index="0" />
-    <MATH equation="0.039063 * X">
+    <MATH equation="0.078125 * X">
       <VAR id="X" />
     </MATH>
   </XDFCONSTANT>
@@ -14811,7 +13964,17 @@
   </XDFCONSTANT>
   <XDFTABLE uniqueid="0x0" flags="0x0">
     <title>SDLDSUA axis calculation</title>
-    <description>http://nefariousmotorsports.com/forum/index.php?topic=3027.msg63154#msg63154&#013;&#010;&#013;&#010;Interesting! Since we don&apos;t actually need SDLDSUA to be full range, can&apos;t we change that to ashr 3h and a compare (to cap it)? Then you only need to cut the data in half.&#013;&#010;&#013;&#010;Assuming that your boost target is around the MAP limit or that you were just going to replicate the last value above 2560 mbar?&#013;&#010;&#013;&#010;Yes.&#013;&#010;&#013;&#010;The offset is already capped at 16 members in the code with a compare.&#013;&#010;&#013;&#010;The code is located at 0x6EDF4 in both versions of M box. Change BC 4F to BC 3F if you want to go that route.</description>
+    <description>http://nefariousmotorsports.com/forum/index.php?topic=3027.msg63154#msg63154
+
+Interesting! Since we don't actually need SDLDSUA to be full range, can't we change that to ashr 3h and a compare (to cap it)? Then you only need to cut the data in half.
+
+Assuming that your boost target is around the MAP limit or that you were just going to replicate the last value above 2560 mbar?
+
+Yes.
+
+The offset is already capped at 16 members in the code with a compare.
+
+The code is located at 0x6EDF4 in both versions of M box. Change BC 4F to BC 3F if you want to go that route.</description>
     <CATEGORYMEM index="0" category="6" />
     <XDFAXIS id="x" uniqueid="0x0">
       <EMBEDDEDDATA mmedelementsizebits="16" mmedmajorstridebits="-32" />

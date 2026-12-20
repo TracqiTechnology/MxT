@@ -11,8 +11,9 @@ Bosch ME7.1 — Audi B5 S4 2.7T (`8D0907551M-0002`, 1024 KB).
 | File | Description | SHA-256 |
 |---|---|---|
 | `8D0907551M-0002.bin` | Pure stock `8D0907551M-0002` binary (ME7 checksums: 68/68 valid) | `630841ee0f26224d5e7e25e786e5071ba9cd88f063b1c16d74ed50a95fb26c13` |
+| `8D0907551M-0002.xdf` | Dedicated DAMOS-verified stock definition (189 tables, 241 constants — exact 1× Bosch conversions, 8-bit `KFZW`/`KFZW2` at `0x100FF`, `KFMDS`/`KFDZK`/`KFSWKFZK`/`KLAF`, zero duplicate 5120/16-bit collisions) | `6e28dc95547651856ce40ee71152cbfceb9d376db29346a7cc0fd889c441906f` |
 | `8D0907551M-0002-5120-16bit-kfzw.bin` | Stock MAP 5120 conversion (including `DLUL`, `EDLDRP`, `UMDYLDR`, exact `DSLGRAD`) + 16-bit `KFZW`/`KFZW2` load-axis patch; checksums verified 68/68 valid via `bin/mxt-me7sum` | `caae1ebed68f3736c3788401e1cf6a2190d509778cf1c90a33abfa3c9cbf8ab3` |
-| `8D0907551M-20190711.xdf` | DAMOS-corrected 551M definition (209 tables, 271 constants — exact `KFURL`/`KFPBRK`/`KFPRG`/`KUMSRL` conversions, signed flags, fixed axes, `KFMDS`/`KFDZK`/`KFSWKFZK`/`KLAF`, plus both 8-bit and 16-bit `KFZW`/`KFZW2` and stock/5120 views) | `6c1a66e3340d58d6167aa4516f5c5e1b05d7972a8f21ff50b94a46306ebed2c6` |
+| `8D0907551M-0002-5120-16bit-kfzw.xdf` | Dedicated DAMOS-verified 5120 + 16-bit KFZW definition (194 tables, 249 constants — 16-bit `KFZW`/`KFZW2` at `0x10032`, exact power-of-2 5120 equations on every rescaled map & axis including `KFURL` `0.15/65536`, `KFPRG`, `KFLDIMX`, `KFLDIOPU`, `KFLDRQ2`, `KFDLULS`, `FRLFSDP`, `DPUPS`, `KVLAD`, `LADFIL`, `KISRM`, `FHOKH`, `DSLGRAD`/`DSLOFS`, zero duplicates) | `6ae88459ed3cd0afa3bfa18ff70a373fbec6799f68f0b4aa9f48b3814db67fde` |
 
 ### `med9/` (tracked in git)
 
