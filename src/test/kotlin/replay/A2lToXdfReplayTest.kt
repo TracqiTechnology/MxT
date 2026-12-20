@@ -5,7 +5,6 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runComposeUiTest
-import data.fixtures.ContributedFixtures
 import data.model.EcuPlatform
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import support.PrivateTestData
@@ -213,7 +212,7 @@ class A2lToXdfReplayTest : ReplayTestBase() {
         )
         for (k in cases) {
             try {
-                generateAndReopen(k, tempCopy(ContributedFixtures.file("med9/${k.file}")))
+                generateAndReopen(k, tempCopy(contributedA2l("med9/${k.file}")))
             } finally {
                 releaseA2l()
             }
@@ -224,7 +223,7 @@ class A2lToXdfReplayTest : ReplayTestBase() {
     @Test
     fun theContributedKpDisguisedAsAnA2lIsRefused() {
         assumeTrue(BinSweepPairs.full, "full scope only (-PsweepScope=full)")
-        val f = openA2lFixture(tempCopy(ContributedFixtures.file("med9/D915C_N46A510.a2l")))
+        val f = openA2lFixture(tempCopy(contributedA2l("med9/D915C_N46A510.a2l")))
         awaitFlow(f.calibration.state, "parse error of D915C_N46A510.a2l") { it.a2lParseError != null }
         runComposeUiTest {
             setContentWithChooser(FakeFileChooser()) { A2lToXdfScreen() }

@@ -180,7 +180,7 @@ class A2lToEcuReplayTest : ReplayTestBase() {
             Case("med9/D915E_1K8907115F_0040.A2L", 688, 16716, 16395, "0x7FD9A6", "0x7FC7F0", "0x7FC76C"),
         )
         for (c in cases) {
-            val a2l = tempCopy(ContributedFixtures.file(c.file), ".a2l")
+            val a2l = tempCopy(contributedA2l(c.file), ".a2l")
             val stem = "MED9_" + File(c.file).nameWithoutExtension
             val outDir = tempDir()
             val ecuOut = File(outDir, "$stem.ecu")
@@ -229,7 +229,7 @@ class A2lToEcuReplayTest : ReplayTestBase() {
     @Test
     fun theContributedKpDisguisedAsAnA2lIsRefused() {
         assumeTrue(BinSweepPairs.full, "full scope only (-PsweepScope=full)")
-        val disguised = tempCopy(ContributedFixtures.file("med9/D915C_N46A510.a2l"), ".a2l")
+        val disguised = tempCopy(contributedA2l("med9/D915C_N46A510.a2l"), ".a2l")
         runComposeUiTest {
             setContentWithChooser(FakeFileChooser(openAnswers = listOf(disguised))) { A2lToEcuScreen() }
             click("Load A2L")
@@ -237,4 +237,21 @@ class A2lToEcuReplayTest : ReplayTestBase() {
             assertNotShown("OK: Parsed")
         }
     }
+}
+
+/**
+ * A contributed fixture by its manifest path (`med9/...`), checksum-verified. A file that is not there fails with the
+ * way to supply it instead of a bare FileNotFoundException; a file that is there with other bytes still fails on its
+ * checksum ([ContributedFixtures.file]).
+ */
+internal fun contributedA2l(path: String): File {
+    val root = System.getenv("MXT_CONTRIBUTED_FIXTURES") ?: "build/contributed-fixtures"
+    val expected = File(root, path)
+    if (!expected.isFile) {
+        throw AssertionError(
+            "Contributed fixture $path is missing at ${expected.path}. Fetch the hash-pinned public fixtures with " +
+                "`python tools/fixtures/fetch_contributed.py`, or point MXT_CONTRIBUTED_FIXTURES at a directory that holds $path.",
+        )
+    }
+    return ContributedFixtures.file(path)
 }
