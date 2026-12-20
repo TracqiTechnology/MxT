@@ -8,6 +8,20 @@ This guide tells you *how* to calibrate — step by step, with screenshots, algo
 
 ---
 
+## Before You Start: The Car, the Draft and the Logs
+
+The calibration tools in this guide are tabs of **Calibration** on a car's rail. If you have not made the car yet, the [README](../README.md#the-workflow-step-by-step) walks through it: add a customer, create the car from its stock BIN, and import your logs.
+
+The tools share the same car, draft and logs:
+
+* **Setup holds the definitions.** The map each tool reads and writes, and the log column names, are assigned in **Setup** under Map Definitions and Log Headers. **Quick Setup** applies the assignments bundled in a profile.
+* **Tools write only into a draft.** The stock BIN is R0 and stays locked. Choose **Create draft from R0**, and write buttons name the draft, for example **Write KRKTE to R1**. Without a draft the tool disables writes and tells you to create one. MxT updates supported ME7 checksums on each write. The draft bar shows their state, for example **CS 68/68 OK**.
+* **Tools read the revision's logs.** Logs are filed on the revision that was on the car when they were recorded. A tool that uses logs shows a logs bar that names them, for example *3 logs from R0*. **Import logs into R0…** adds more, **Change logs** picks which ones are read, and **Open Logger** takes you to the Logger when no logs are selected.
+
+When the draft is ready, choose **Finish R1**, then **Export R1…** to flash. You do not need a second editor to apply a result.
+
+---
+
 ## Do I Need Calibration? (ME7 Hardware Reference)
 
 MxT has two major workflows — **Calibration** and **Optimization** — and who needs each is different.
@@ -79,7 +93,8 @@ Note that a stock M-box has a maximum load request of 191%, but can be increased
 10. [WDKUGDN (Throttle Body Choke Point)](#wdkugdn-throttle-body-choke-point)
 11. [Alpha-N Calibration & Diagnostic Tool](#alpha-n-calibration--diagnostic-tool)
 12. [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
-13. [Optimizer](#optimizer)
+13. [Limits & MAP (Beta)](#limits--map-beta)
+14. [Optimizer](#optimizer)
 
 ---
 
@@ -146,7 +161,7 @@ KFLF (Lambdakennfeld bei Teillast — "Lambda map at partial load") is **misname
 3. Enter the new injector flow rate, fuel pressure, and dead time
 4. Optionally provide a TVUB voltage table (voltage:deadtime pairs) from the injector data sheet
 5. Click **Calculate** to get the KRKTE scale factor and TVUB table
-6. Apply the results to your BIN
+6. Write the results into the draft
 
 #### Important Notes
 
@@ -211,7 +226,7 @@ Log the following parameters:
 
 * You don't have to stop and start logging between driving styles — MxT filters the data for you. But you still want as much steady-state data as possible. The more consistent your throttle position at any given moment, the better.
 
-Save your log and put it into a directory (along with other closed-loop logs from the same tune if desired).
+Import the log into the revision it was recorded on (along with other closed-loop logs from the same tune if desired).
 
 #### In MxT
 
@@ -219,7 +234,7 @@ Navigate to the **Closed Loop** calibration tab.
 
 <img src="/documentation/images/closed_loop_mlhfm.png" width="800">
 
-Click **Load Logs** at the bottom of the **ME7 Logs** tab and select the directory containing your closed loop logs. The derivative (dMAFv/dt) of the logged MAF voltages will plot on screen. Those vertical clusters represent data at different rates of change for a given MAF voltage. You want to select data under the smallest derivative possible while still covering the widest voltage range. A derivative of 1 is usually a good starting point.
+The **ME7 Logs** tab reads the revision's logs by itself, and the logs bar at the bottom names them. Use **Import logs into R0…** to add your closed loop logs, or **Change logs** to pick which ones are read. The derivative (dMAFv/dt) of the logged MAF voltages will plot on screen. Those vertical clusters represent data at different rates of change for a given MAF voltage. You want to select data under the smallest derivative possible while still covering the widest voltage range. A derivative of 1 is usually a good starting point.
 
 * Green samples are included by the filter
 * Red samples are excluded by the filter
@@ -228,7 +243,7 @@ Click **Load Logs** at the bottom of the **ME7 Logs** tab and select the directo
 
 Click **Configure Filter** to adjust the filter parameters — minimum throttle angle, minimum RPM, maximum derivative (start with 1).
 
-Click the **Correction** tab and select the **MLHFM** sub-tab. You'll see the current MLHFM in blue and the corrected MLHFM in red. The corrected curve is also displayed in a table on the right that can be copied directly into TunerPro. Use **Write MLHFM** to write the corrected values back to the binary.
+Click the **Correction** tab and select the **MLHFM** sub-tab. You'll see the current MLHFM in blue and the corrected MLHFM in red. The corrected curve is also displayed in a table on the right. Use **Write MLHFM to R1** to write the corrected values into the draft.
 
 <img src="/documentation/images/closed_loop_mlhfm_corrected.png" width="800">
 
@@ -297,7 +312,7 @@ Log the following parameters:
 
 Start both ME7Logger and the Zeitronix Logger. Do as many WOT pulls as possible — 2nd and 3rd gear from 2000 RPM gives the best RPM sweep. More pulls means more data points across the voltage range, and more data means better corrections. Stop both loggers when finished.
 
-Save your logs and put them into a directory.
+Import both logs into the revision they were recorded on.
 
 #### In MxT
 
@@ -305,9 +320,7 @@ Navigate to the **Open Loop** calibration tab.
 
 <img src="/documentation/images/open_loop_mlhfm.png" width="800">
 
-On the **ME7 Logs** tab, use the buttons at the bottom to load your log files:
-* **Load ME7 Logs** — select the ME7Logger .csv file
-* **Load Zeitronix Logs** — select the Zeitronix .csv file
+The **ME7 Logs** tab reads the revision's logs by itself and shows which **ME7 log** and which **Zeitronix log** it is using. Import both kinds with **Import logs into R0…**; **Change logs** picks a different pair.
 
 On the **Fueling** sub-tab, you should see the requested AFR from ME7 plotted in blue and the actual AFR from Zeitronix in red. *If the requested AFR doesn't match the actual AFR, the MAF scaling is incorrect.* That's the whole point — you're here to fix that.
 
@@ -319,7 +332,7 @@ The **Airflow** sub-tab shows MAF-measured airflow in blue and estimated airflow
 
 Click **Configure Filter** to adjust the filter — minimum throttle angle, minimum RPM, minimum points per pull for ME7Logger and Zeitronix, and maximum AFR. Note that Zeitronix logs at 40Hz while ME7Logger typically runs at 20Hz, so adjust your point thresholds accordingly.
 
-Click the **Correction** tab. The **MLHFM** sub-tab shows the current MLHFM in blue and the corrected MLHFM in red. The table on the right can be copied directly into TunerPro. Use **Write MLHFM** to write the corrected values back to the binary.
+Click the **Correction** tab. The **MLHFM** sub-tab shows the current MLHFM in blue and the corrected MLHFM in red. Use **Write MLHFM to R1** to write the corrected values into the draft.
 
 <img src="/documentation/images/open_loop_mlhfm_correction.png" width="800">
 
@@ -550,8 +563,9 @@ If you extrapolate ignition timing and flash it without checking, you deserve wh
 
 ### Usage
 
-* Copy and paste your KFZWOP and the x-axis load range generated from KFMIOP
-* Copy and paste the output KFZWOP directly into TunerPro
+* The tab reads KFZWOP from the BIN and takes its new load axis from the KFMIOP tab; edit the load and RPM axes if you need other breakpoints
+* Check the rescaled map on **KFZWOP (Comparison)** and **Charts**. MxT says how many cells were extrapolated past the original axis range
+* **Write KFZWOP to R1**. Write KFMIOP first: KFZWOP shares its load axis
 
 ---
 
@@ -569,8 +583,9 @@ The input KFZW/2 is extrapolated to the input KFZW/2 x-axis range (engine load f
 
 ### Usage
 
-* Copy and paste your KFZW/2 and the x-axis load range generated from KFMIOP
-* Copy and paste the output KFZW/2 directly into TunerPro
+* The tab reads KFZW/2 from the BIN and takes its new load axis from the KFMIOP tab; edit the load and RPM axes if you need other breakpoints
+* Check the rescaled map on **KFZW (Comparison)** and **Charts**. MxT says how many cells were extrapolated past the original axis range
+* **Write KFZW to R1**
 
 ---
 
@@ -601,7 +616,7 @@ Required Logged Parameters:
 
 In MxT:
 
-* Load a directory of logs using the **Load Logs** button
+* Import the logs into the revision; the logs bar names the logs the tab reads, and **Change logs** picks others
 * Wait for MxT to finish the parse and calculations
 * KFVPDKSD will be produced on the right side
 
@@ -685,7 +700,7 @@ The stock 0002 holds 50.2 % at 6000 rpm: that map was tuned empirically, and MxT
 
 * Open the WDKUGDN tab with the car's logs imported (full-throttle pulls that carry `nmot`, `wdkba` and the cam angle column set in Setup → Log Headers, `wnwsrm_w` by default)
 * If the definitions hold KFURL or KFPRG twice, choose the one this car uses
-* Read the sources the tab names (KLAF, KUMSRL, cam angles), then **Write WDKUGDN**
+* Read the sources the tab names (KLAF, KUMSRL, cam angles), then **Write WDKUGDN to R1**
 
 ---
 
@@ -799,7 +814,7 @@ Log these channels simultaneously across various RPM and load conditions (idle, 
 #### Step 2: Load and Analyze
 
 1. Go to the **WDKUGDN** tab and select the **Alpha-N Diagnostic** sub-tab
-2. Click **"Load Log File"** for a single log, or **"Load Log Directory"** for multiple logs
+2. The sub-tab reads the revision's logs; use **Import logs into R0…** or **Change logs** in the logs bar to choose them
 3. Review the results
 
 #### Step 3: Interpret Results
@@ -841,7 +856,7 @@ Log the following parameters:
 
 Do as many WOT pulls as possible, starting from the lowest RPM you can manage to the highest. You want a mix of pulls at fixed N75 duty cycles (for building the base linearization curve) and "real world" duty cycles (for validating the result). Different gears, different conditions — more data, better fit.
 
-Put all of your logs in a single directory and select it in MxT with "Load ME7 Logs."
+Import all of your logs into the revision they were recorded on with **Import logs into R0…**. LDRPID reads the revision's WOT logs.
 
 Then wait. Parsing thousands of WOT data points and fitting the polynomial takes time — especially if you've been thorough about logging. Go make coffee. Come back. If you logged 40+ files, make a second cup.
 
@@ -853,6 +868,20 @@ One practical tip: at RPM ranges where the turbo can't produce enough boost to c
 
 ---
 
+## Limits & MAP (Beta)
+
+Open **Limits & MAP** from **Calibration** on an ME7 car with a draft. The screen reads the
+values in the draft BIN and resolves maps against the car's active definition.
+
+<img src="/documentation/images/me7_limits_and_map.png" alt="ME7 Limits & MAP on draft R1, with the MAP Sensor, Boost & Protection, and WOT Fueling tabs">
+
+- **MAP Sensor** calculates DSLGRAD and DSLOFS from two voltage and pressure points. Review the calculated
+  linearization against the current values before writing the pair.
+- **Boost & Protection** groups boost ceilings and protection tables such as LDRXN and KFLDHBN. Select a
+  defined table to inspect its current axes and values.
+- **WOT Fueling** groups full-load fueling and enrichment tables such as LAMFA and KFLBTS. Select a defined
+  table to inspect it or edit the draft.
+
 ## Optimizer
 
 The Optimizer is where MxT goes from "useful calculator" to "how did we live without this."
@@ -861,7 +890,7 @@ It's a suggestion engine that analyzes WOT (Wide Open Throttle) logs and recomme
 
 The core philosophy is that ME7's internal physical model — converting between pressure and load via KFURL and KFPBRK — is mathematically sound. If the base maps are calibrated correctly, the ECU's requested values should match reality. When there is a discrepancy, the Optimizer identifies exactly *where* the error is and suggests specific map changes to fix it.
 
-The Optimizer's three-phase algorithm (boost control → VE model → intervention check) is described in full below. The [README](../README.md#stage-3-optimization) provides a high-level overview if you want the short version first.
+The Optimizer's three-phase algorithm (boost control → VE model → intervention check) is described in full below. The [README](../README.md#how-the-optimizer-works) provides a high-level overview if you want the short version first.
 
 ### Prerequisites
 
@@ -874,11 +903,11 @@ Before using the Optimizer, you should have already:
 
 The Optimizer refines the boost control and VE model *after* these foundations are in place. Garbage in, garbage out — but at least the Optimizer will now tell you exactly what flavor of garbage you're dealing with.
 
-### Configuration
+### Setup
 
 #### Map Definitions
 
-In the **Configuration** tab, you must select map definitions for the following maps. The Optimizer uses these to read the current map values from the BIN and to write corrections back:
+In **Setup** under Map Definitions, you must select map definitions for the following maps. The Optimizer uses these to read the current map values from the BIN and to write corrections back:
 
 | Map | Purpose | Required? |
 |-----|---------|-----------|
@@ -895,7 +924,7 @@ Unit assumptions:
 
 #### Log Headers
 
-In the **Configuration** tab under Log Headers, ensure the following headers are defined correctly. These must match the column names in your ME7Logger CSV files:
+In **Setup** under Log Headers, ensure the following headers are defined correctly. These must match the column names in your ME7Logger CSV files:
 
 | Parameter | Default Header | Description |
 |-----------|---------------|-------------|
@@ -946,14 +975,14 @@ Sometimes LDRXN won't be reached because a torque monitor or intervention is sec
 **Algorithm:**
 
 1. Compare `rlsol_w` (the final load request) against the configured LDRXN target
-2. If `rlsol_w < LDRXN × 0.95` during WOT, flag a **Torque Intervention Warning**
+2. If `rlsol_w < LDRXN × 0.95` during WOT, flag **Torque Intervention Detected**
 3. If `pvdks_w` consistently falls more than 50 mbar below `pssol_w`, flag a **Boost Target Not Reached** warning
 
 ### Usage
 
 #### Step 1: Configure Maps and Parameters
 
-1. Go to the **Configuration** tab
+1. Open **Setup**
 2. Select map definitions for KFLDRL, KFLDIMX, KFPBRK (and optionally KFPBRKNW)
 3. Ensure the log header definitions include `pssol_w`, `rlsol_w`, and `rl_w`
 
@@ -974,43 +1003,58 @@ Get WOT pulls across the full RPM range. More data points produce better suggest
 
 #### Step 3: Load and Analyze
 
-1. Go to the **Optimizer** tab
-2. Adjust the parameters if needed:
+1. Open **Optimizer** on the car's rail
+2. Open **Settings** and adjust the parameters if needed:
    * **MAP Tolerance (mbar):** How close actual boost must be to requested boost for a data point to count as "on-target" (default: 30 mbar)
    * **LDRXN Target (%):** Your maximum specified load target for the intervention check (default: 191%)
    * **KFLDIMX Overhead (%):** How much headroom above KFLDRL to give the PID I-limiter (default: 8%)
    * **Min Throttle Angle:** Minimum throttle angle to qualify as WOT data (default: 80°)
-3. Click **"Load ME7 Log File"** for a single log, or **"Load ME7 Log Directory"** to process multiple logs at once
+3. The Optimizer reads the revision's WOT logs by itself. The logs bar names them, for example *3 logs from R0 · 1,660 WOT rows*; use **Import logs into R0…** or **Change logs** to choose others
 
 #### Step 4: Review Results
 
-##### Boost Control Tab
+<img src="/documentation/images/optimizer_me7.png" width="800">
 
-Shows the current KFLDRL and KFLDIMX maps side-by-side with the suggested corrections. If the suggestions look reasonable, click **"Write KFLDRL"** or **"Write KFLDIMX"** to write directly to the BIN file.
+##### Signal chain
 
-##### VE Model Tab
+The first tab draws the chain the ECU follows, LDRXN → rlsol → pssol → pvdks_w → rl_w, with the maps behind each link: Torque (KFMIOP · KFMIRL), PLSOL (KFURL), Boost (KFLDRL · KFLDIMX) and VE (KFPBRK). Each link says how many WOT rows were on target, and the link to work on is marked **Fix first**. **Limits** underneath shows what the hardware was doing in the logs: MAF sensor, MAF voltage, injectors, turbo, MAP sensor and throttle body. A chart of requested against actual boost follows.
 
-Shows the current KFPBRK map alongside the suggested KFPBRK with load ratio corrections applied. Click **"Write KFPBRK"** to write to the BIN.
+##### Details
+
+The diagnosis in words (for example *BOOST_SHORTFALL — apply KFLDRL corrections*), mechanical limits, sensor saturation, environmental conditions, transient and safety-mode events, and the KFURL solver.
+
+##### Boost Control
+
+Shows the current KFLDRL and KFLDIMX maps side-by-side with the suggested corrections. If the suggestions look reasonable, write them into the draft with **Write KFLDRL to R1** and **Write KFLDIMX to R1**.
+
+##### VE Model
+
+Shows the current KFPBRK map alongside the suggested KFPBRK with load ratio corrections applied. **Write KFPBRK to R1** writes it into the draft.
 
 KFPBRKNW (variable cam timing active) is displayed for reference. The Optimizer currently applies corrections to KFPBRK only because cam state (`nw_w`) is not typically logged. If your vehicle has active variable cam timing, the same ratio approach can be applied manually to KFPBRKNW.
 
-##### Charts Tab
+##### Calibration
 
-Visual comparison of requested vs. actual values:
+Every suggested map with the link of the chain it belongs to, how many cells it changes, its coverage, and the current, suggested and delta tables.
 
-* **Pressure vs RPM:** Scatter plot of pssol (requested) and pvdks_w (actual) over RPM — shows how well the boost controller is tracking
-* **Pressure Error vs RPM:** Shows `pssol − pvdks_w` at each data point — positive values mean the ECU is requesting more boost than is being delivered
-* **Load vs RPM:** Scatter plot of rlsol (requested) and rl_w (actual) over RPM — shows how well the VE model is tracking
-* **Load Ratio vs RPM:** Shows `rlsol / rl_w` at each data point — 1.0 is perfect, values above 1.0 mean the ECU expected more load than was achieved
+##### Prediction
 
-##### Warnings Tab
+What the corrections are expected to do: predicted boost pressure and load against their targets, and the predicted health of each link.
 
-Displays any detected issues:
+##### Pulls
+
+Every WOT pull found in the logs, judged Good, Noisy, Short or Incomplete, with its RPM range, average pressure error and load deficit.
+
+##### Export
+
+**Export XDF Patch** saves the corrections as an XDF; **Export HTML Report** saves the analysis.
+
+##### Result warnings
+
+The Optimizer lists any detected issues with the results:
 
 * **Torque Intervention Detected:** `rlsol_w` is significantly below the LDRXN target, meaning a torque limiter (KFMIOP, KFMIZUFIL, etc.) is capping the load request before it reaches the boost controller. You need to scale your torque maps higher.
 * **Boost Target Not Reached:** Actual pressure is consistently below requested pressure. This may indicate a mechanical limitation (turbo spool, wastegate, boost leak) or an incorrect KFLDRL base duty cycle.
-
-A summary statistics panel shows data point counts, RPM range, average/max pressure error, average load ratio, and average WGDC.
 
 #### Step 5: Iterate
 

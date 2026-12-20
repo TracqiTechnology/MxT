@@ -11,7 +11,7 @@ TracQi MxT exposes its full headless ECU calibration, Virtual Dyno, aggregate co
 
 Every agent write passes through the exact same safety rails as the MxT desktop UI:
 
-- **Base and flashed revisions are immutable.** Any write attempt against `R0`, a finished revision, a flashed ("on the car") revision, or a standalone BIN file is refused with `draft_required` unless an editable draft is open (via `mxt_project(action="create_draft")`).
+- **Base and flashed revisions are immutable.** Calibration writes require an editable draft. Open one with `mxt_project(action="create_draft")`, or create a standalone draft copy with `mxt_load_ecu(create_draft=true)`. Both direct calibration writes to the draft copy.
 - **Dry-run preview before mutation.** Every calibrator (`mxt_calibrate_me7`, `mxt_calibrate_med17`, `mxt_optimize`) and raw map writer (`mxt_write_map`) defaults to read-only calculation (`apply_to_draft=false`) or supports `dry_run=true`, running full `BinWriter.checkBatch` encoding + round-trip verification without touching disk.
 - **Atomic shared-axis sibling resampling.** Modifying a shared load or RPM axis (e.g. `KFMIOP` load axis shared with `KFZWOP`, `KFZWOP2`, `KFMDS`) automatically uses `SharedAxisBatch` so sibling maps are resampled and written together in one verified batch.
 - **Automatic Bosch ME7 checksum updates.** Every `BinWriter.write` / `BinWriter.writeBatch` that modifies a supported 512 KB / 1 MB Bosch ME7 binary automatically recalculates all calibration IEEE 802.3 CRC32 blocks, the Main ROM 32-bit word-sum + complement, and all 16 KB Multipoint checksums atomically before committing to disk (fail-closed on RSA-signed ME7.5 / ME7.1.1 images).
@@ -29,7 +29,7 @@ After installing MxT, point your MCP client at the installed executable with `--
 - **Windows:** `C:\Program Files\MxT\MxT.exe`
 - **Linux:** `/opt/mxt/bin/MxT`
 
-Optional flag: `--store=/custom/path/to/mxt-store` overrides the default local project store (`~/.mxt` / OS app data directory).
+Optional flag: `--store=/custom/path/to/mxt-store` overrides the default local project store, which is the app's own data folder: `~/Library/Application Support/MxT` on macOS, `%APPDATA%\MxT` on Windows and `$XDG_DATA_HOME/mxt` on Linux (`~/.local/share/mxt` by default).
 
 ### Option B: From a Source Checkout
 
@@ -115,9 +115,9 @@ Copy [`documentation/skills/mxt-ecu-tuner/SKILL.md`](skills/mxt-ecu-tuner/SKILL.
 | `mxt_calibrate_med17` | Run MED17 calibrators: `fuel_trim` (closed-loop + WOT wideband + bulk RKW apply), `dual_injection` (PFI/GDI scaling, rail droop check, reverse PFI split → `PFI_SPLIT_WARM`), `kfmiop`, `kfmirl`, `kfzw`, `kfzwop`, `plsol`. Supports `dry_run` and `apply_to_draft`. |
 | `mxt_optimize` | Run the 6-phase boost & load optimizer (`WOT detection → pressure error → KFLDRL → KFLDIMX → KFPBRK/KFURL/KFPRG → mechanical limits & chain diagnosis`). Supports `dry_run` and `apply_to_draft`. |
 | `mxt_simulate` | Run the **50 Hz closed-loop plant simulator** (`mode="plant"`, comparing Base vs Draft BIN calibrated to a real pull log), the **4-link static chain** (`mode="static"`), or the **PID boost transient simulator** (`mode="pid"`). |
-| `mxt_write_map` | Write explicit `z_values`, `x_axis`, `y_axis`, or individual `cell_edits` to the open draft BIN (or stage a calculated preview). Enforces draft-only safety, shared-axis sibling resampling, automatic ME7 checksum updates, and `BinWriter` round-trip verification. |
+| `mxt_write_map` | Write explicit `z_values`, `x_axis`, `y_axis`, or individual cell `edits` to the open draft BIN (or stage a calculated preview). Enforces draft-only safety, shared-axis sibling resampling, automatic ME7 checksum updates, and `BinWriter` round-trip verification. |
 | `mxt_checksum` | Verify or fix Bosch ME7.1/ME7.5 flash checksums natively (`verify` or `fix`: calibration CRC32s, Main ROM word-sum + complement, and all 16 KB Multipoint blocks). Refuses in-place overwrite of immutable `revisions/` BINs; fail-closed on RSA-signed images. |
-| `mxt_export` | Export any loaded or calculated map to CSV, or export an aggregate cohort comparison CSV. |
+| `mxt_export` | Export any loaded or calculated map to CSV, export a dyno CSV, or generate an XDF patch. |
 
 ### 4 Live Resources
 
@@ -131,7 +131,7 @@ Copy [`documentation/skills/mxt-ecu-tuner/SKILL.md`](skills/mxt-ecu-tuner/SKILL.
 ### 3 Built-In Prompts
 
 - `tune-me7-workflow` — Structured Bosch ME7.1/ME7.5 log audit, fueling/load/boost/timing calibration order, and 50 Hz plant simulation verification.
-- `tune-med17-workflow` — Structured MED17.1/17.1.6 (EA855 EVO RS3/TTRS) DS1 fuel trim, dual-injection rail-droop, load scaling, and knock review.
+- `tune-med17-workflow` — Structured MED17.1.62 (EA855 EVO RS3/TTRS) DS1 fuel trim, dual-injection rail-droop, load scaling, and knock review.
 - `compare-log-cohorts` — Multi-log cohort A/B benchmark workflow with SAE J1349 gating, custom ET splits, and Welch's t-test significance checks.
 
 ---
@@ -154,11 +154,13 @@ bin/mxtcli
 /Applications/MxT.app/Contents/MacOS/MxT --cli
 
 # One-shot CLI examples
-bin/mxtcli load-ecu example/me7/xdf/8D0907551M.xdf example/me7/bin/8D0907551M.bin
-bin/mxtcli dyno example/me7/logs/me7/log_typical_20190105_094614.csv --preset "B5 S4" --et 60-90mph --json
-bin/mxtcli aggregate --set "2.7T=/path/to/27t_logs" --set "2.8T=/path/to/28t_logs" --sae SAE_J1349 --et 60-90mph --json
-bin/mxtcli tool mxt_status '{}'
+./gradlew -q cli --args='load-ecu example/me7/xdf/8D0907551M-20190711.xdf example/me7/bin/8D0907551M-0002.bin'
+./gradlew -q cli --args='dyno example/me7/logs/me7/log_typical_20190105_094614.csv --preset "B5 S4" --et 60-90mph --json'
+./gradlew -q cli --args='aggregate --set "2.7T=/path/to/27t_logs" --set "2.8T=/path/to/28t_logs" --sae SAE_J1349 --et 60-90mph --json'
+./gradlew -q cli --args='tool mxt_status "{}"'
 ```
+
+Each one-shot command starts a new session. Use the REPL or `batch` when several commands share a loaded BIN or logs.
 
 ### Unified CLI Commands
 
@@ -172,7 +174,7 @@ bin/mxtcli tool mxt_status '{}'
 - `aggregate --set "Name=/path" --set "Name2=/path2" [--sae ...] [--et ...] [--json]` — Calls `mxt_aggregate_sets`.
 - `calibrate-me7 <calculator> [--key value ...] [--dry-run] [--apply]` — Calls `mxt_calibrate_me7`.
 - `calibrate-med17 <calculator> [--key value ...] [--dry-run] [--apply]` — Calls `mxt_calibrate_med17`.
-- `optimize [--ldrxn 191] [--targets KFLDRL,KFLDIMX] [--dry-run] [--apply]` — Calls `mxt_optimize`.
+- `optimize [--ldrxn-target 191] [--targets KFLDRL,KFLDIMX] [--dry-run] [--apply]` — Calls `mxt_optimize`.
 - `simulate [plant|static|pid] [--rpm 5500] [--load 180] [--target 2300] [--gear 3] [--json]` (or `plant-sim`) — Calls `mxt_simulate`.
 - `write-map <name> [--scalar <v>] [--scale <f>] [--offset <d>] [--dry-run] [--json]` — Calls `mxt_write_map`.
 - `checksum <verify|fix> [in.bin] [out.bin] [--out <out.bin>] [--json]` — Native Bosch ME7.1/ME7.5 checksum verifier & fixer (also callable directly via `bin/mxt-me7sum`).
