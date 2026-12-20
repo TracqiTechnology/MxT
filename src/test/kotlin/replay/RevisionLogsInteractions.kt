@@ -1,5 +1,7 @@
 package replay
 
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -152,6 +154,43 @@ object RevisionLogsInteractions {
         waitForIdle()
     }
 
+    /** Whether anything on screen shows progress (a progress indicator is in the semantics tree). */
+    fun ComposeUiTest.loading(): Boolean =
+        onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    /**
+     * Waits until [tag] is one control on screen that is enabled, clickable, wholly visible and has not moved since the
+     * previous frame, and (with [noProgress]) until nothing on screen is loading any more. A click is a press and a
+     * release 60 ms of test time apart: a control that the screen lays out again in between (the result of a
+     * background load arrives) is no longer under the pointer at the release, which then is no click (#365, #362).
+     */
+    fun ComposeUiTest.awaitSettledControl(tag: String, noProgress: Boolean) {
+        var previous: Rect? = null
+        var seen = "no node"
+        try {
+            waitUntil(timeoutMillis = CHANGE_LOGS_WAIT_MS) {
+                val nodes = onAllNodes(hasTestTag(tag)).fetchSemanticsNodes()
+                val node = nodes.singleOrNull()
+                if (node == null) {
+                    previous = null
+                    seen = "${nodes.size} nodes"
+                    return@waitUntil false
+                }
+                val bounds = node.boundsInWindow
+                val enabled = SemanticsProperties.Disabled !in node.config
+                val clickable = SemanticsActions.OnClick in node.config
+                val whole = bounds.width >= node.size.width - 1 && bounds.height >= node.size.height - 1
+                val quiet = !noProgress || !loading()
+                val still = previous == bounds
+                seen = "bounds $bounds enabled=$enabled clickable=$clickable whole=$whole loading=${!quiet} still=$still"
+                previous = bounds
+                enabled && clickable && whole && quiet && still
+            }
+        } catch (e: Throwable) {
+            throw AssertionError("$tag never became a settled control to click ($seen)", e)
+        }
+    }
+
     /** A log row of the open Change logs dialog: the id in its tags and everything it says. */
     private class DialogRow(val id: String, val text: String) {
         override fun toString() = "$id ($text)"
@@ -187,6 +226,10 @@ object RevisionLogsInteractions {
     private fun ComposeUiTest.tickOnly(vararg names: String): DialogRow? {
         // A tool screen that scrolls (Fuel Trim) may have its logs bar out of view.
         runCatching { onNodeWithTag("tool-logs-change").performScrollTo() }
+        // The Optimizer puts its analysis result in front of the link when it ends, which moves the link between the
+        // press and the release of a click that was made while it was still loading (#365): wait for the bar to be the
+        // settled one, then click the control as it is now.
+        awaitSettledControl("tool-logs-change", noProgress = tagExists("opt-title"))
         onNodeWithTag("tool-logs-change").performClick()
         waitForIdle()
         var rows = emptyList<DialogRow>()

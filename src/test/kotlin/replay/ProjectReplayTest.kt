@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -19,6 +20,10 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.project.Car
 import data.project.ProjectStore
+import di.SwingDispatcherProvider
+import domain.port.DispatcherProvider
+import support.PointerHooks
+import support.PointerProbe
 import support.TestCarFixture
 import ui.components.FileChooser
 import ui.components.LocalFileChooser
@@ -52,6 +57,12 @@ abstract class ProjectReplayTest : ReplayTestBase() {
 
     protected var projectFixture: TestCarFixture? = null
         private set
+
+    /**
+     * The dispatchers the next [restart] gives the real Koin graph: the app's own unless a test that controls
+     * when background work finishes (the lost-click regressions) sets them first.
+     */
+    protected var fixtureDispatchers: DispatcherProvider = SwingDispatcherProvider
 
     protected fun tempDir(prefix: String = "mxt-project"): File =
         Files.createTempDirectory(prefix).toFile().also { temps += it }
@@ -87,20 +98,28 @@ abstract class ProjectReplayTest : ReplayTestBase() {
         projectFixture?.let { prev ->
             runCatching { prev.koinApp.close() }
         }
-        val fresh = TestCarFixture(root = root, deleteRootOnClose = false)
+        val fresh = TestCarFixture(root = root, dispatchers = fixtureDispatchers, deleteRootOnClose = false)
         projectFixture = fresh
         ReplayHarness.setActiveFixture(fresh)
         fresh.controller.startup(legacyPrefsRoot = legacyPrefsRoot)
         return fresh.store
     }
 
-    protected fun app(chooser: FileChooser, window: Size = WINDOW, test: SkikoComposeUiTest.() -> Unit) {
+    protected fun app(
+        chooser: FileChooser,
+        window: Size = WINDOW,
+        pointer: PointerHooks? = null,
+        test: SkikoComposeUiTest.() -> Unit,
+    ) {
         val active = projectFixture ?: ReplayHarness.currentFixture()
         val navState = NavigationState()
         runSkikoComposeUiTest(size = window, testTimeout = 10.minutes) {
             setContent {
                 active.ProvideKoin {
-                    CompositionLocalProvider(LocalFileChooser provides chooser) { MxTApp(navState) }
+                    CompositionLocalProvider(LocalFileChooser provides chooser) {
+                        if (pointer == null) MxTApp(navState)
+                        else PointerProbe(pointer) { MxTApp(navState) }
+                    }
                 }
             }
             waitForIdle()
@@ -150,6 +169,17 @@ abstract class ProjectReplayTest : ReplayTestBase() {
 
     protected fun SkikoComposeUiTest.openSection(label: String) {
         click("rail-sub-$label")
+        // The click only selects the section: the Optimizer is on screen (or its "Setup Required" placeholder) and the
+        // section it replaced is gone some frames later, and until then a click lands on the outgoing screen's
+        // controls (#365).
+        if (label == "Optimizer") {
+            waitUntil(timeoutMillis = WAIT_MS) {
+                (exists("opt-title") || onAllNodes(hasText("Setup Required")).fetchSemanticsNodes().isNotEmpty()) &&
+                    onAllNodes(SemanticsMatcher("an LDRPID control") {
+                        it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("ldrpid-") == true
+                    }, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+            }
+        }
     }
 
     protected fun SkikoComposeUiTest.openTab(label: String) {
