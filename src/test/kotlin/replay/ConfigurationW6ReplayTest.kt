@@ -26,7 +26,6 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import data.model.EcuPlatform
 import data.parser.xdf.AxisDefinition
@@ -76,6 +75,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * W6, the Configuration screen: every real definition and BIN pair is opened from its file cards (a WinOLS KP with
@@ -403,7 +403,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
 
     private fun app(chooser: FakeFileChooser, test: SkikoComposeUiTest.() -> Unit) {
         val navState = NavigationState()
-        runSkikoComposeUiTest(size = WINDOW, testTimeout = 10.minutes) {
+        runReplayUiTest(size = WINDOW, testTimeout = 10.minutes) {
             setContent {
                 CompositionLocalProvider(
                     LocalClipboardManager provides InMemoryClipboard(),

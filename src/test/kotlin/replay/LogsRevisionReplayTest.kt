@@ -3,7 +3,6 @@ package replay
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.model.EcuPlatform
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.keepOnly
@@ -18,6 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * Logs belong to revisions, end to end on real files: a car's tools read "N logs from R0" with no file dialog,
@@ -51,7 +51,7 @@ class LogsRevisionReplayTest : ReplayTestBase() {
     }
 
     private fun run(chooser: FakeFileChooser, nav: NavigationState, test: SkikoComposeUiTest.() -> Unit) =
-        runSkikoComposeUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
+        runReplayUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
             showCarApp(chooser, nav)
             test()
         }

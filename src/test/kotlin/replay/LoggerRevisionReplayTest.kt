@@ -6,7 +6,6 @@ import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.logger.MockLoggerProcess
 import data.logs.LogKind
 import data.logs.LogOrigin
@@ -27,6 +26,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * The Logger of an open car, on the public ME7 logs of 8D0907551M cars replayed through [MockLoggerProcess]
@@ -67,7 +67,7 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
     private fun run(
         nav: NavigationState, replayDelayMs: Long = 5, mock: MockLoggerProcess = MockLoggerProcess(replayDelayMs = replayDelayMs),
         test: SkikoComposeUiTest.() -> Unit,
-    ) = runSkikoComposeUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
+    ) = runReplayUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
         showCarApp(FakeFileChooser(), nav, logger = mock)
         test()
     }

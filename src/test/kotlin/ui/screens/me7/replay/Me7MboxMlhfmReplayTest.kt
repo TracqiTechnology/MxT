@@ -3,7 +3,6 @@ package ui.screens.me7.replay
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.runComposeUiTest
 import domain.port.CalibrationMapSlot
 import kotlin.math.abs
 import kotlin.test.Test
@@ -15,6 +14,7 @@ import ui.screens.mlhfm.MlhfmScreen
 import replay.ReplayTestBase
 import ui.screens.me7.replay.Me7ReplayWorkspace.Companion.STOCK_XDF
 import ui.screens.me7.replay.Me7ReplayWorkspace.Companion.STOCK_BIN
+import support.runReplayUiTest
 
 /**
  * Reproduction (MBox MLHFM, found with the KFZW variant fix): the 551M 2019 XDF
@@ -46,7 +46,7 @@ class Me7MboxMlhfmReplayTest : ReplayTestBase() {
         workspace.awaitMapList(what = "2019 XDF parse with an MLHFM") { maps -> maps.any { it.first.tableName == "MLHFM" } }
         workspace.applyMBoxProfile()
 
-        runComposeUiTest {
+        runReplayUiTest {
             setContent { workspace.fixture.ProvideKoin { MlhfmScreen() } }
             waitForIdle()
             // The status line shows "<title> <description>" of the selected table.

@@ -68,6 +68,44 @@ def application_jar(root, installer):
     return jars[0]
 
 
+def parse_results(path):
+    """Status per case from the results.tsv the packaged run appends to as each case ends."""
+    results = {}
+    if not path.is_file():
+        return results
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        status, _, case = line.partition("\t")
+        if case:
+            results.setdefault(case, []).append(status)
+    return results
+
+
+def unpassed_cases(cases, results_path):
+    """(case, status) for every required case that did not pass; NOT_RUN if it never finished."""
+    results = parse_results(results_path)
+    unpassed = []
+    for case in cases:
+        statuses = results.get(case, [])
+        if statuses != ["PASSED"]:
+            unpassed.append((case, "/".join(statuses) if statuses else "NOT_RUN"))
+    return unpassed
+
+
+def report_unpassed(args, cases, results_path, log_path):
+    """Name the failing workflows on stderr while the temporary work directory still exists."""
+    unpassed = unpassed_cases(cases, results_path)
+    out = sys.stderr
+    print(f"{args.phase} {args.locale}: {len(cases) - len(unpassed)} of {len(cases)} workflows passed",
+          file=out)
+    for case, status in unpassed:
+        print(f"  {status}: {case.replace(chr(9), '.')}", file=out)
+    if log_path.is_file() and log_path.stat().st_size:
+        print(f"Packaged run log: {log_path}", file=out)
+    else:
+        print(f"No packaged run log at {log_path}: the JVM exited before PackagedReplay wrote one", file=out)
+    out.flush()
+
+
 def run_package(args):
     windows = sys.platform == "win32"
     cases = required_cases(windows)
@@ -88,6 +126,9 @@ def run_package(args):
     receipt = ROOT / f"build/acceptance/results/{args.phase}-{args.locale}.json"
     receipt.parent.mkdir(parents=True, exist_ok=True)
     receipt.unlink(missing_ok=True)
+    log_path = (args.log or receipt.with_suffix(".log")).resolve()
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_path.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix="mxt-packaged-") as tmp:
         work = Path(tmp)
         home = work / "home"
@@ -102,15 +143,20 @@ def run_package(args):
         ]
         env = dict(os.environ, APPDATA=str(home), MXT_REPLAY_STRICT="true",
                    MXT_REOPEN="false", MXT_PACKAGE_ROOT=str(root), MXT_EXPECTED_LOCALE=args.locale,
+                   MXT_PACKAGED_LOG=str(log_path),
                    JAVA_TOOL_OPTIONS=" ".join(f'"{o}"' for o in options))
-        # If the agent is missing, run smoke and exit instead of opening the desktop.
-        # A zero exit alone cannot satisfy the fresh per-method receipt.
-        subprocess.run([exe, "--smoke-test"], cwd=ROOT, env=env, check=True, timeout=3600)
-        passed = (work / "passed.tsv").read_text(encoding="utf-8").splitlines()
-        require(sorted(passed) == sorted(cases), "Incomplete packaged workflow results")
-        subprocess.run([exe, "--smoke-test"], cwd=ROOT, env=dict(env, MXT_REOPEN="true"),
-                       check=True, timeout=240)
-        require((work / "reopened").is_file(), "Second process did not reopen both R1 projects")
+        try:
+            # If the agent is missing, run smoke and exit instead of opening the desktop.
+            # A zero exit alone cannot satisfy the fresh per-method receipt.
+            subprocess.run([exe, "--smoke-test"], cwd=ROOT, env=env, check=True, timeout=3600)
+            passed = (work / "passed.tsv").read_text(encoding="utf-8").splitlines()
+            require(sorted(passed) == sorted(cases), "Incomplete packaged workflow results")
+            subprocess.run([exe, "--smoke-test"], cwd=ROOT, env=dict(env, MXT_REOPEN="true"),
+                           check=True, timeout=240)
+            require((work / "reopened").is_file(), "Second process did not reopen both R1 projects")
+        except BaseException:
+            report_unpassed(args, cases, work / "results.tsv", log_path)
+            raise
     receipt.write_text(json.dumps({
         "reopened_from_disk": ["DAZA", "DNWA"],
         "app_jar_sha256": sha256(app),
@@ -135,6 +181,7 @@ def main():
     package.add_argument("--locale", required=True, choices=["en-US", "sv-SE"])
     package.add_argument("--phase", default="rehearsal", choices=["rehearsal", "clean", "upgrade"])
     package.add_argument("--msi", type=Path)
+    package.add_argument("--log", type=Path, help="Packaged run log; default beside the receipt")
     args = cli.parse_args()
     if args.command == "reports":
         cases = [c for c in required_cases(True) if c.startswith(("replay.", "ui.screens."))]

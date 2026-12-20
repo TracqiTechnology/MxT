@@ -13,7 +13,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.openRail
@@ -31,6 +30,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * #216: the 16-bit KFZW load axis at 0x10032 is read by the 2019 XDF at 0.023438 per count and by the 2019 KP
@@ -188,7 +188,7 @@ class SharedAxisScaleConflictReplayTest : ReplayTestBase() {
     private fun app(s: ReplaySession, test: ComposeUiTest.() -> Unit) {
         val navState = NavigationState()
         navState.navigateToCalibration()
-        runSkikoComposeUiTest(size = WINDOW, testTimeout = 10.minutes) {
+        runReplayUiTest(size = WINDOW, testTimeout = 10.minutes) {
             setContent {
                 CompositionLocalProvider(
                     LocalClipboardManager provides InMemoryClipboard(),

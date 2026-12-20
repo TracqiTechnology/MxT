@@ -8,7 +8,6 @@ import data.parser.me7log.Me7LogParser
 import data.project.CarDefinitions
 import domain.port.CalibrationMapSlot
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Tag
 import ui.screens.fueltrim.FuelTrimScreen
 import kotlin.time.Duration.Companion.minutes
@@ -18,6 +17,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import support.runReplayUiTest
 
 /**
  * An ME7 car is opened, the app records its settings into the car (the capture every settings change
@@ -180,7 +180,7 @@ class LogHeadersCarReopenReplayTest : ProjectReplayTest() {
         ) { state -> state.tables.any { it.first.tableName == rkwTable } }
             .tables.first { it.first.tableName == rkwTable }
         fx.selectMap(CalibrationMapSlot.RKW, rkw.first)
-        runComposeUiTest(testTimeout = 5.minutes) {
+        runReplayUiTest(testTimeout = 5.minutes) {
             setContent { fx.ProvideKoin { FuelTrimScreen() } }
             awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded ${expected.size} file(s)") || it.startsWith("Error") }
             for ((path, samples) in expected) {

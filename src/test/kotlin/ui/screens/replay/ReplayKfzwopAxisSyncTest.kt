@@ -13,7 +13,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Tag
 import support.Med17RealWiringTestBase
 import support.nodeText
@@ -23,6 +22,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import support.runReplayUiTest
 
 /**
  * Bug #15 / B2 + B4 (404E): the MED17 KFZW/KFZWOP screens must no longer take
@@ -51,7 +51,7 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
         val stockKfzwopAxis = readBinBytes(stockBinCopy, kfzwopAxisAddr, 12 * 2)
         val stockKfzwAxis = readBinBytes(stockBinCopy, kfzwAxisAddr, 16 * 2)
 
-        runComposeUiTest {
+        runReplayUiTest {
             var screen by mutableStateOf(0)
             setFixtureContent {
                 di.ProvideCarScope(ui.navigation.currentCarContext(), scopeKey = "test-car") {
@@ -117,7 +117,7 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
     fun rpmAxisSyncStillAppliesWhereLengthsMatch() {
         // 404E: KFMIOP and KFZWOP both have 16 RPM breakpoints (KFZW has 20,
         // so its RPM banner is reference-only by design).
-        runComposeUiTest {
+        runReplayUiTest {
             var screen by mutableStateOf(0)
             setFixtureContent {
                 di.ProvideCarScope(ui.navigation.currentCarContext(), scopeKey = "test-car") {

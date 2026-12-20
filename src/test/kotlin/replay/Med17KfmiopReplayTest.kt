@@ -3,7 +3,6 @@ package replay
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import replay.ComposeInteractions.clickWriteAndConfirm
 import replay.ComposeInteractions.editCell
@@ -15,6 +14,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import support.runReplayUiTest
 
 /**
  * Real-wiring end-to-end example: MED17 404E, KFMIOP (KFLMIOP) screen.
@@ -82,7 +82,7 @@ class Med17KfmiopReplayTest : ReplayTestBase() {
             "Stock bytes at y[$EDIT_INDEX] before the edit"
         )
 
-        runComposeUiTest {
+        runReplayUiTest {
             setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
 
             // 1. Shown output comes from the real parse.

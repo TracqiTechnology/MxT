@@ -16,7 +16,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.AnnotatedString
 import data.parser.bin.BinParser
@@ -42,6 +41,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * Round 3B: Seeded non-linear stateful UI fuzzer + async mid-parse interruption race torture.
@@ -76,7 +76,7 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
     ) {
         val active = projectFixture ?: ReplayHarness.currentFixture()
         val navState = NavigationState()
-        runSkikoComposeUiTest(size = window, testTimeout = 10.minutes) {
+        runReplayUiTest(size = window, testTimeout = 10.minutes) {
             setContent {
                 active.ProvideKoin {
                     CompositionLocalProvider(

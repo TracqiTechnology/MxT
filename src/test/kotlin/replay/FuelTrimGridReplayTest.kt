@@ -15,7 +15,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import domain.model.fueltrim.FuelTrimSettings
 import org.junit.jupiter.api.Tag
@@ -26,6 +25,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * The Fuel trim grid (screens.md section 8) on the real 404E: the three views, the inspector's old to new,
@@ -70,7 +70,7 @@ class FuelTrimGridReplayTest {
             CarLogs.open(listOf(FuelTrimW3.file(FuelTrimW3.REGRESSION_LOG)))
 
             val activeFixture = mutableStateOf(open.fixture)
-            runComposeUiTest(testTimeout = 10.minutes) {
+            runReplayUiTest(testTimeout = 10.minutes) {
                 setContent {
                     val f = activeFixture.value
                     key(f) { f.ProvideKoin { FuelTrimScreen() } }
@@ -230,7 +230,7 @@ class FuelTrimGridReplayTest {
             )) {
                 FuelTrimW3.applyProfile()
                 open.fixture.settings.saveFuelTrimSettings(settings)
-                runComposeUiTest(testTimeout = 10.minutes) {
+                runReplayUiTest(testTimeout = 10.minutes) {
                     setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
                     awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") || it.startsWith("Error") || it.startsWith("Reanalyzed") }
                     selectGridCell(5, 5)
@@ -272,7 +272,7 @@ class FuelTrimGridReplayTest {
             }
             open.fixture.drafts.open(origin.car)
 
-            runComposeUiTest(testTimeout = 10.minutes) {
+            runReplayUiTest(testTimeout = 10.minutes) {
                 setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
                 waitForIdle()
                 awaitTag("fuel-trim-base-refused", 120_000) { it.isNotEmpty() }
@@ -308,7 +308,7 @@ class FuelTrimGridReplayTest {
 
             // First pass, default threshold: (5,5) and (6,3) are corrected and written.
             var written = 0
-            runComposeUiTest(testTimeout = 10.minutes) {
+            runReplayUiTest(testTimeout = 10.minutes) {
                 setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") || it.startsWith("Error") }
                 written = writeButtonCount() ?: error("no write count: ${textOfTag("fuel-trim-write")}")
@@ -324,7 +324,7 @@ class FuelTrimGridReplayTest {
             // Second pass, threshold 25 %: nothing is corrected. The draft's corrected cells are no longer this
             // pass's, so the grid says "No change" against R0 and the write puts R0's words back.
             open.fixture.settings.saveFuelTrimSettings(FuelTrimSettings(trimThresholdPercent = 25.0))
-            runComposeUiTest(testTimeout = 10.minutes) {
+            runReplayUiTest(testTimeout = 10.minutes) {
                 setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") || it.startsWith("Error") || it.startsWith("Reanalyzed") }
                 showView("draft")
@@ -362,7 +362,7 @@ class FuelTrimGridReplayTest {
             val stock = open.bytes()
             CarLogs.open(listOf(FuelTrimW3.file(FuelTrimW3.REGRESSION_LOG)))
 
-            fun applyToAll() = runComposeUiTest(testTimeout = 10.minutes) {
+            fun applyToAll() = runReplayUiTest(testTimeout = 10.minutes) {
                 setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") || it.startsWith("Error") || it.startsWith("Reanalyzed") }
                 onNodeWithText("Show (", substring = true).performScrollTo().performClick()
@@ -412,7 +412,7 @@ class FuelTrimGridReplayTest {
             }
             open.fixture.drafts.open(origin.car)
 
-            runComposeUiTest(testTimeout = 10.minutes) {
+            runReplayUiTest(testTimeout = 10.minutes) {
                 setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") || it.startsWith("Error") }
                 // The tool opens on the revision the car shows (R1, whose log is not the draft's parent's): tick the

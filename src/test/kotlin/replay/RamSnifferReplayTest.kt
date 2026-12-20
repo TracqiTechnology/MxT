@@ -3,7 +3,6 @@ package replay
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import support.PrivateTestData
 import support.RequiresPrivateTestData
@@ -15,6 +14,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * RAM sniffer on the ME7 8D0907551M 0002 (551M) image, against the Bosch DAMOS for that same
@@ -108,7 +108,7 @@ class RamSnifferReplayTest : ReplayTestBase() {
         val dam = tempCopy(damosSource, ".dam")
         val bin = tempCopy(stockBin, ".bin")
         val chooser = FakeFileChooser(openAnswers = listOf(dam, bin, bin))
-        runComposeUiTest(testTimeout = 6.minutes) {
+        runReplayUiTest(testTimeout = 6.minutes) {
             setContentWithChooser(chooser) { RamSnifferScreen() }
             loadReferenceAndBuild(chooser)
 
@@ -134,7 +134,7 @@ class RamSnifferReplayTest : ReplayTestBase() {
         val outDir = File.createTempFile("mxt-w12-", "").also { it.delete(); it.mkdirs(); temps += it }
         val ecuOut = File(outDir, "sniffed_551M.ecu")
         val chooser = FakeFileChooser(openAnswers = listOf(dam, bin, bin), saveAnswers = listOf(ecuOut))
-        runComposeUiTest(testTimeout = 6.minutes) {
+        runReplayUiTest(testTimeout = 6.minutes) {
             setContentWithChooser(chooser) { RamSnifferScreen() }
             loadReferenceAndBuild(chooser)
             click("Load Target BIN")
@@ -183,7 +183,7 @@ class RamSnifferReplayTest : ReplayTestBase() {
 
     /** Generate, then open it in the app: the Logger's Variables tab lists the sniffed address. */
     private fun assertOpensInTheLogger(ecuOut: File) {
-        runComposeUiTest {
+        runReplayUiTest {
             setContentWithChooser(FakeFileChooser()) { LoggerScreen(EcuPlatform.ME7) }
             typeInto(".ecu File", ecuOut.absolutePath)
             click("Variables")
@@ -216,7 +216,7 @@ class RamSnifferReplayTest : ReplayTestBase() {
             val outDir = File.createTempFile("mxt-w12-", "").also { it.delete(); it.mkdirs(); temps += it }
             val ecuOut = File(outDir, "sniffed_tuned.ecu")
             val chooser = FakeFileChooser(openAnswers = listOf(dam, bin, tuned), saveAnswers = listOf(ecuOut))
-            runComposeUiTest(testTimeout = 6.minutes) {
+            runReplayUiTest(testTimeout = 6.minutes) {
                 setContentWithChooser(chooser) { RamSnifferScreen() }
                 loadReferenceAndBuild(chooser)
                 click("Load Target BIN")
@@ -248,7 +248,7 @@ class RamSnifferReplayTest : ReplayTestBase() {
         val empty = File.createTempFile("mxt-w12-", ".bin").also { temps += it }
         assertEquals(0L, empty.length())
         val chooser = FakeFileChooser(openAnswers = listOf(unsupported, bin, dam, empty, bin))
-        runComposeUiTest(testTimeout = 6.minutes) {
+        runReplayUiTest(testTimeout = 6.minutes) {
             setContentWithChooser(chooser) { RamSnifferScreen() }
             click("Load Reference")
             click("Load Ref BIN/HEX")

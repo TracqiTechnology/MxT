@@ -15,7 +15,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.runComposeUiTest
 import data.parser.xdf.TableDefinition
 import domain.model.fueltrim.FuelTrimBulkApply
 import kotlinx.coroutines.runBlocking
@@ -31,6 +30,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * Workflow 3, Fuel Trim (MED17), as a tuner runs it on the 404E: load DS1 logs,
@@ -90,7 +90,7 @@ class FuelTrimW3ReplayTest {
             val logs = listOf(FuelTrimW3.COLD_LOG, FuelTrimW3.WARM_LOG, FuelTrimW3.REGRESSION_LOG).map(FuelTrimW3::file)
             CarLogs.open(logs)
             // Several whole-BIN re-reads and three reopens: more than the default minute on CI.
-            runComposeUiTest(testTimeout = 10.minutes) {
+            runReplayUiTest(testTimeout = 10.minutes) {
                 setContent {
                     key(generation.value) {
                         activeFixture.value.ProvideKoin { FuelTrimScreen() }

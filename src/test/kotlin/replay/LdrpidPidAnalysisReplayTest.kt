@@ -9,7 +9,6 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Tag
 import replay.LdrpidW4Interactions.applyProfile
 import replay.LdrpidW4Interactions.exists
@@ -23,6 +22,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * The LDRPID "PID analysis" table (screens.md section 5) on the real 551M (ME7) and 404E (MED17) logs, read through
@@ -66,7 +66,7 @@ class LdrpidPidAnalysisReplayTest {
                 }
             )
             CarLogs.open(listOf(log))
-            runComposeUiTest(testTimeout = 10.minutes) {
+            runReplayUiTest(testTimeout = 10.minutes) {
                 setContent { active.fixture.ProvideKoin { LdrpidScreen() } }
                 openPid()
                 assertEquals("No setpoint column in these logs", textUnder("ldrpid-setpoint-source"))
@@ -118,7 +118,7 @@ class LdrpidPidAnalysisReplayTest {
             // The app keeps the log in the revision's logs folder; the definition goes beside that copy, as it
             // would beside a log the tuner keeps with its definition.
             definition.copyTo(File(origin.store.revisionLogDir(origin.car.id, 0), definition.name))
-            runComposeUiTest(testTimeout = 10.minutes) {
+            runReplayUiTest(testTimeout = 10.minutes) {
                 setContent { active.fixture.ProvideKoin { LdrpidScreen() } }
                 openPid()
                 assertEquals("Setpoint from plsol on 1 of 1 log (20 hPa steps)", textUnder("ldrpid-setpoint-source"))
@@ -151,7 +151,7 @@ class LdrpidPidAnalysisReplayTest {
             applyProfile(pair)
             CarLogs.open(pair.platform.logs.map(file))
             val rows = LdrpidPidLiterals.all.getValue(pair.expected.label)
-            runComposeUiTest(testTimeout = 10.minutes) {
+            runReplayUiTest(testTimeout = 10.minutes) {
                 setContent { active.fixture.ProvideKoin { LdrpidScreen() } }
                 openPid()
                 val wrong = rows.flatMap { row ->

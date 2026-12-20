@@ -19,7 +19,6 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.AnnotatedString
 import data.parser.bin.BinParser
@@ -48,6 +47,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * Round 3A: Displayed-UI vs. Written-BIN equivalence across every editable ME7 & MED17 table.
@@ -78,7 +78,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
     ) {
         val active = projectFixture ?: ReplayHarness.currentFixture()
         val navState = NavigationState()
-        runSkikoComposeUiTest(size = window, testTimeout = 10.minutes) {
+        runReplayUiTest(size = window, testTimeout = 10.minutes) {
             setContent {
                 active.ProvideKoin {
                     CompositionLocalProvider(

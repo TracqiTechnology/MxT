@@ -7,7 +7,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.unit.dp
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
@@ -39,6 +38,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * Workflow 4, LDRPID, as a tuner runs it: load a directory of WOT logs, fix an outlier in the
@@ -72,7 +72,7 @@ class LdrpidW4ReplayTest {
             val directory = LdrpidW4Interactions.logDirectory(pair.platform.logs.map(PrivateTestData::file))
                 .also { logs = it }
             val chooser = FakeFileChooser()
-            runSkikoComposeUiTest(size = APP_WINDOW, testTimeout = 5.minutes) {
+            runReplayUiTest(size = APP_WINDOW, testTimeout = 5.minutes) {
                 showApp(chooser, mutableStateOf(0))
                 openLdrpid()
                 loadLogs(chooser, directory, pair.platform.loadButton)
@@ -137,7 +137,7 @@ class LdrpidW4ReplayTest {
             val generation = mutableStateOf(0)
             val button = pair.platform.loadButton
 
-            runSkikoComposeUiTest(size = WINDOW, testTimeout = 15.minutes) {
+            runReplayUiTest(size = WINDOW, testTimeout = 15.minutes) {
                 showApp(chooser, generation)
                 openLdrpid()
 

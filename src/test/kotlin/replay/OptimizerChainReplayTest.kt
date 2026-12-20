@@ -8,7 +8,6 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import domain.model.optimizer.OptimizerCalculator
 import domain.port.CalibrationMapSlot
@@ -37,6 +36,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * The Optimizer's Signal chain tab on real logs and BINs, through the project flow: a car with a
@@ -79,7 +79,7 @@ class OptimizerChainReplayTest {
                 val log = PrivateTestData.file(pair.logs.single { it.endsWith(OptimizerW9.PVDG1_LOG) })
                 val directory = logDirectoryWithoutPvdg1(log).also { logs = it }
                 OptimizerW9Interactions.openCarWithLogs(directory)
-                runComposeUiTest(testTimeout = 5.minutes) {
+                runReplayUiTest(testTimeout = 5.minutes) {
                     setContent { open.fixture.ProvideKoin { OptimizerScreen() } }
                     waitForIdle()
                     awaitAnalysis(OptimizerChain.MED17_PSRG.wotRows)
@@ -115,7 +115,7 @@ class OptimizerChainReplayTest {
                 applyProfile(pair, assignKfurl = false)
                 val directory = OptimizerW9Interactions.logDirectory(pair.logs.map { ReplayFixtures.file(it) }).also { logs = it }
                 OptimizerW9Interactions.openCarWithLogs(directory)
-                runComposeUiTest(testTimeout = 10.minutes) {
+                runReplayUiTest(testTimeout = 10.minutes) {
                     setContent { open.fixture.ProvideKoin { OptimizerScreen() } }
                     waitForIdle()
                     awaitAnalysis(pair.wotRows)
@@ -168,7 +168,7 @@ class OptimizerChainReplayTest {
                         .map { File("example/me7/logs/me7/$it") }
                 ).also { logs = it }
                 OptimizerW9Interactions.openCarWithLogs(directory)
-                runComposeUiTest(testTimeout = 10.minutes) {
+                runReplayUiTest(testTimeout = 10.minutes) {
                     setContent { open.fixture.ProvideKoin { OptimizerScreen() } }
                     waitForIdle()
                     awaitAnalysis(0)
@@ -195,7 +195,7 @@ class OptimizerChainReplayTest {
             ReplayHarness.setActiveFixture(null)
             CarLogs.open(emptyList(), EcuPlatform.MED9)
             val med9Fixture = ReplayHarness.currentFixture()
-            runComposeUiTest {
+            runReplayUiTest {
                 setContent { med9Fixture.ProvideKoin { OptimizerScreen() } }
                 waitForIdle()
                 assertEquals(OptimizerChain.ME7.nodes, nodes(), "MED9 chain nodes")
@@ -210,7 +210,7 @@ class OptimizerChainReplayTest {
             ReplayHarness.setActiveFixture(null)
             CarLogs.open(emptyList(), EcuPlatform.MOTRONIC)
             val motronicFixture = ReplayHarness.currentFixture()
-            runComposeUiTest {
+            runReplayUiTest {
                 setContent { motronicFixture.ProvideKoin { OptimizerScreen() } }
                 waitForIdle()
                 assertEquals(OptimizerChain.MOTRONIC, textOfTag("opt-chain-unsupported"), "Motronic message")
@@ -266,7 +266,7 @@ class OptimizerChainReplayTest {
                 val activeFixture = mutableStateOf<TestCarFixture?>(open.fixture)
 
                 OptimizerW9Interactions.openCarWithLogs(directory)
-                runComposeUiTest(testTimeout = 10.minutes) {
+                runReplayUiTest(testTimeout = 10.minutes) {
                     setContent {
                         activeFixture.value?.let { f ->
                             key(generation.value) { f.ProvideKoin { OptimizerScreen() } }
@@ -343,7 +343,7 @@ class OptimizerChainReplayTest {
                 val activeFixture = mutableStateOf<TestCarFixture?>(open.fixture)
 
                 // ── The chain before any log: its shape, no counts ──
-                runComposeUiTest(testTimeout = 10.minutes) {
+                runReplayUiTest(testTimeout = 10.minutes) {
                     setContent {
                         activeFixture.value?.let { f ->
                             key(generation.value) { f.ProvideKoin { OptimizerScreen() } }
@@ -356,7 +356,7 @@ class OptimizerChainReplayTest {
 
                 // ── The chain on the car's logs (imported into R0) ──
                 OptimizerW9Interactions.openCarWithLogs(directory)
-                runComposeUiTest(testTimeout = 10.minutes) {
+                runReplayUiTest(testTimeout = 10.minutes) {
                     setContent {
                         activeFixture.value?.let { f ->
                             key(generation.value) { f.ProvideKoin { OptimizerScreen() } }

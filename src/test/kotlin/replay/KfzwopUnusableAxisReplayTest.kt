@@ -7,7 +7,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.model.EcuPlatform
 import domain.port.CalibrationMapSlot
 import replay.AxisRescalerKfzwSession.openRail
@@ -20,6 +19,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * A definition can give KFZWOP breakpoints that no ECU map has. The screen then has nothing to calculate: it must
@@ -80,7 +80,7 @@ class KfzwopUnusableAxisReplayTest : ReplayTestBase() {
                 assertTrue(s.xdfLoaded, "the app never loaded the hand-written XDF")
                 s.fixture.selectMap(CalibrationMapSlot.KFZWOP, s.shown("KFZWOP").first)
                 val navState = NavigationState().also { it.navigateToCalibration() }
-                runSkikoComposeUiTest(size = Size(1800f, 2000f), testTimeout = 10.minutes) {
+                runReplayUiTest(size = Size(1800f, 2000f), testTimeout = 10.minutes) {
                     setContent {
                         CompositionLocalProvider(
                             LocalClipboardManager provides InMemoryClipboard(),

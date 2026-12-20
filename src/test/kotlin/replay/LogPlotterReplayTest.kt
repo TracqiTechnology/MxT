@@ -26,7 +26,6 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.logger.MockLoggerProcess
 import data.logs.RevisionLogStore
 import data.model.EcuPlatform
@@ -49,6 +48,7 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * Comprehensive end-to-end Compose UI replay tests for:
@@ -98,7 +98,7 @@ class LogPlotterReplayTest : ProjectReplayTest() {
 
         val mockLogger = MockLoggerProcess(replayDelayMs = 2L)
         val nav = NavigationState()
-        runSkikoComposeUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes) {
+        runReplayUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes) {
             setContent {
                 fx.ProvideKoin {
                     MxTTheme {
@@ -150,7 +150,7 @@ class LogPlotterReplayTest : ProjectReplayTest() {
         projectFixture!!.logLibrary.import(car, 0, listOf(multiPullCsv))
 
         val nav = NavigationState()
-        runSkikoComposeUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes) {
+        runReplayUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes) {
             mountApp(nav, FakeFileChooser())
 
             click("rail-sub-Plotter")
@@ -208,7 +208,7 @@ class LogPlotterReplayTest : ProjectReplayTest() {
         projectFixture!!.logLibrary.import(car, 0, listOf(csv))
 
         val nav = NavigationState()
-        runSkikoComposeUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes) {
+        runReplayUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes) {
             mountApp(nav, FakeFileChooser())
 
             click("rail-sub-Plotter")
@@ -270,7 +270,7 @@ class LogPlotterReplayTest : ProjectReplayTest() {
         projectFixture!!.logLibrary.import(car, 0, listOf(shiftCsv))
 
         val nav = NavigationState()
-        runSkikoComposeUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes) {
+        runReplayUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes) {
             mountApp(nav, FakeFileChooser())
 
             click("rail-sub-Plotter")
@@ -343,7 +343,7 @@ class LogPlotterReplayTest : ProjectReplayTest() {
         projectFixture!!.logLibrary.import(car, 0, listOf(withBaroCsv, noBaroCsv))
 
         val nav = NavigationState()
-        runSkikoComposeUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes) {
+        runReplayUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes) {
             mountApp(nav, FakeFileChooser())
 
             click("rail-sub-Plotter")
@@ -416,7 +416,7 @@ class LogPlotterReplayTest : ProjectReplayTest() {
         val chooser = FakeFileChooser(saveAnswers = listOf(csvOut, pngOut))
 
         val nav = NavigationState()
-        runSkikoComposeUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes) {
+        runReplayUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes) {
             mountApp(nav, chooser)
 
             // Navigate via left rail "Plotter"
@@ -516,7 +516,7 @@ class LogPlotterReplayTest : ProjectReplayTest() {
         )
 
         val nav = NavigationState()
-        runSkikoComposeUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes) {
+        runReplayUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes) {
             mountApp(nav, chooser)
 
             click("rail-sub-Plotter")
@@ -640,7 +640,7 @@ class LogPlotterReplayTest : ProjectReplayTest() {
         projectFixture!!.logLibrary.import(car, 0, listOf(me7Fixture))
 
         val nav = NavigationState()
-        runSkikoComposeUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes) {
+        runReplayUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes) {
             mountApp(nav, FakeFileChooser())
 
             click("rail-sub-Plotter")

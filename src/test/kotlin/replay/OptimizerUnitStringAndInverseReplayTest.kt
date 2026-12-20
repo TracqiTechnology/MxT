@@ -2,7 +2,6 @@ package replay
 
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Tag
 import replay.OptimizerW9Interactions.applyProfile
 import replay.OptimizerW9Interactions.assertCalibrationWithoutKfldrl
@@ -23,6 +22,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * Optimizer decisions that must not depend on what the XDF's axis unit text says (#174), and the KFMIRL it
@@ -72,7 +72,7 @@ class OptimizerUnitStringAndInverseReplayTest {
                 OptimizerW9Interactions.openCarWithLogs(directory)
                 val settings = session.fixture.settings
                 settings.saveOptimizerSettings(settings.optimizerSettings.value.copy(kfldimxOverheadPercent = 0.0))
-                runComposeUiTest(testTimeout = 10.minutes) {
+                runReplayUiTest(testTimeout = 10.minutes) {
                     setContent { session.fixture.ProvideKoin { ui.screens.optimizer.OptimizerScreen() } }
                     waitForIdle()
                     openSettings()

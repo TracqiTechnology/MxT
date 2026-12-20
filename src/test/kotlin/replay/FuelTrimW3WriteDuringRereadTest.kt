@@ -15,7 +15,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
@@ -31,6 +30,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * Workflow 3, the single "Write rk_w" while the app is still re-reading the BIN:
@@ -203,7 +203,7 @@ class FuelTrimW3WriteDuringRereadTest {
             val logs = listOf(file(LOG))
             val held = HeldReread().also { reread = it }
             CarLogs.open(logs)
-            runComposeUiTest(testTimeout = 5.minutes) {
+            runReplayUiTest(testTimeout = 5.minutes) {
                 setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
                 waitUntil(timeoutMillis = 120_000) { textOf("fuel-trim-status")?.startsWith("✓ Loaded") == true }
                 assertEquals("✓ Loaded 1 file(s)", textOf("fuel-trim-status")?.substringBefore(" —"), "the log R0 holds")

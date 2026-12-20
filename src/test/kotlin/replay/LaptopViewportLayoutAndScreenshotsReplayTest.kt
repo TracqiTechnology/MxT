@@ -15,7 +15,6 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import ui.components.FileChooser
 import ui.components.LocalFileChooser
 import ui.navigation.MxTApp
@@ -32,6 +31,7 @@ import java.io.File
 import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import support.runReplayUiTest
 
 /**
  * Round 3C: Realistic laptop viewport (`1280x800`) layout sanity & visual verification screenshots
@@ -85,7 +85,7 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
     ) {
         val active = projectFixture ?: ReplayHarness.currentFixture()
         val navState = NavigationState()
-        runSkikoComposeUiTest(size = window, testTimeout = 10.minutes) {
+        runReplayUiTest(size = window, testTimeout = 10.minutes) {
             setContent {
                 active.ProvideKoin {
                     MxTTheme(darkTheme = darkTheme) {

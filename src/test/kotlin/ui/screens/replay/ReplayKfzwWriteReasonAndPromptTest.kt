@@ -13,13 +13,13 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import org.junit.jupiter.api.Tag
-import androidx.compose.ui.test.runComposeUiTest
 import support.Med17RealWiringTestBase
 import support.nodeText
 import support.textsContaining
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import support.runReplayUiTest
 
 /**
  * Bug #15 / A1 + B3(i) on the 404E KFZW screen, through the app's real wiring.
@@ -109,7 +109,7 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
     fun refusedWriteShowsRealReasonPersistsAndLeavesBinUntouched() {
         val preWriteHash = sha256(tempBinFile)
 
-        runComposeUiTest {
+        runReplayUiTest {
             setFixtureContent { ui.screens.kfzw.KfzwScreen() }
             waitForIdle()
 
@@ -181,7 +181,7 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
             readBinBytes(stockBinCopy, z.address.toLong(), z.rowCount * z.columnCount * (z.sizeBits / 8))
         }
 
-        runComposeUiTest {
+        runReplayUiTest {
             setFixtureContent { ui.screens.kfzw.KfzwScreen() }
             waitForIdle()
 
@@ -243,7 +243,7 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
         }
         assertEquals(preWriteHash, sha256(tempBinFile), "cancelling the shared-axis prompt must not write")
 
-        runComposeUiTest {
+        runReplayUiTest {
             setFixtureContent { ui.screens.kfzw.KfzwScreen() }
             waitForIdle()
             val cell = onNodeWithTag("kfzw-input-x_cell_0_15")

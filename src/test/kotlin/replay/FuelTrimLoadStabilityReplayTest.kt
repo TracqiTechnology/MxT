@@ -10,7 +10,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +28,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * #251: the Fuel trim grid is stable while the revision's logs load.
@@ -204,7 +204,7 @@ class FuelTrimLoadStabilityReplayTest {
             assertTrue(open.xdfLoaded, "the app must load the 404E XDF")
             FuelTrimW3.applyProfile()
             CarLogs.open(listOf(FuelTrimW3.file(FuelTrimW3.REGRESSION_LOG)))
-            runComposeUiTest(testTimeout = 5.minutes) {
+            runReplayUiTest(testTimeout = 5.minutes) {
                 steps()
                 assertEquals("1 log from R0", toolLogsLabel(), "the logs the screen reads")
             }

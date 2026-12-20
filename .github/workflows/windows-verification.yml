@@ -491,6 +491,20 @@ jobs:
           python tools/acceptance/verify.py package $exe --locale "${{ matrix.locale }}" --phase "${{ matrix.phase }}" --msi $msi
           if ($LASTEXITCODE -ne 0) { throw "Installed customer workflow failed" }
 
+      - name: Print packaged workflow log
+        if: failure()
+        shell: pwsh
+        run: |
+          $log = "build/acceptance/results/${{ matrix.phase }}-${{ matrix.locale }}.log"
+          if (Test-Path $log) { Get-Content $log -Encoding utf8 } else { "No packaged workflow log was written" }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: installed-log-${{ matrix.phase }}-${{ matrix.locale }}-${{ github.run_attempt }}
+          path: build/acceptance/results/${{ matrix.phase }}-${{ matrix.locale }}.log
+          if-no-files-found: warn
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installed-${{ matrix.phase }}-${{ matrix.locale }}-${{ github.run_attempt }}

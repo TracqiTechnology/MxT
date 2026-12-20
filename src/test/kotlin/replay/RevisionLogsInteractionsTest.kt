@@ -9,12 +9,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.runComposeUiTest
 import replay.RevisionLogsInteractions.importOnTool
 import java.io.File
 import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import support.runReplayUiTest
 
 /**
  * [importOnTool] must return the result lines of the import it started, not whatever the tool showed before (#283).
@@ -48,7 +48,7 @@ class RevisionLogsInteractionsTest {
 
     private fun run(initial: List<String>, files: List<String>, prepare: (SlowTool) -> Unit = {}): List<String> {
         var returned = emptyList<String>()
-        runComposeUiTest {
+        runReplayUiTest {
             val chooser = FakeFileChooser()
             val tool = SlowTool(chooser, initial)
             prepare(tool)

@@ -5,7 +5,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.runComposeUiTest
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Tag
 import replay.OptimizerW9Interactions.applyProfile
@@ -21,6 +20,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * #201: the Optimizer's results belong to the BIN they were made from. File > Open Bin on the Optimizer screen
@@ -42,7 +42,7 @@ class OptimizerOpenBinReplayTest {
     /** The UI clock is held while the new file is read: no frame is composed with the emptied list. */
     @Test
     fun `File Open Bin replaces the previous BIN's results when no frame saw the map list empty`() = session { open, second ->
-        runComposeUiTest(testTimeout = 15.minutes) {
+        runReplayUiTest(testTimeout = 15.minutes) {
             showStockResult(open)
             val before = open.fixture.tables
             mainClock.autoAdvance = false
@@ -62,7 +62,7 @@ class OptimizerOpenBinReplayTest {
     /** While the new file is read the screen shows no analysis of the old one. */
     @Test
     fun `File Open Bin shows no results while the new BIN is read and then the new BIN's`() = session { open, second ->
-        runComposeUiTest(testTimeout = 15.minutes) {
+        runReplayUiTest(testTimeout = 15.minutes) {
             showStockResult(open)
             val mutex = assertNotNull(ReplayHarness.parseMutex(), "StoreCalibrationRepository's parse lock")
             runBlocking { mutex.lock() }

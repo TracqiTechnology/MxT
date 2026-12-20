@@ -13,7 +13,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.model.EcuPlatform
 import data.parser.xdf.XdfParser
 import domain.port.CalibrationMapSlot
@@ -36,6 +35,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * Switching from one BIN to another with the app open, from the BIN card on Configuration and from File > Open Bin.
@@ -320,7 +320,7 @@ class BinSwitchReplayTest : ReplayTestBase() {
 
     private fun app(chooser: FakeFileChooser, test: SkikoComposeUiTest.() -> Unit) {
         val navState = NavigationState()
-        runSkikoComposeUiTest(size = WINDOW, testTimeout = 10.minutes) {
+        runReplayUiTest(size = WINDOW, testTimeout = 10.minutes) {
             setContent {
                 CompositionLocalProvider(
                     LocalClipboardManager provides InMemoryClipboard(),

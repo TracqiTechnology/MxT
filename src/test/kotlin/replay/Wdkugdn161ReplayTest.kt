@@ -12,7 +12,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.contract.Me7LogFileContract
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
@@ -34,6 +33,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * #161: WDKUGDN is the Funktionsrahmen's wdkugd (me7-raw.txt l.52965, l.52943, l.52995-53010, l.130380-130418), not the
@@ -309,7 +309,7 @@ class Wdkugdn161ReplayTest {
 
     private fun app(s: ReplaySession, test: SkikoComposeUiTest.() -> Unit) {
         val navState = NavigationState()
-        runSkikoComposeUiTest(size = WINDOW, testTimeout = 10.minutes) {
+        runReplayUiTest(size = WINDOW, testTimeout = 10.minutes) {
             setContent {
                 CompositionLocalProvider(
                     LocalClipboardManager provides InMemoryClipboard(),

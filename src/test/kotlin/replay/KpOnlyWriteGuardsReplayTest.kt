@@ -19,7 +19,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.model.EcuPlatform
 import data.parser.kp.LegacyKpFixtures
 import domain.port.CalibrationMapSlot
@@ -43,6 +42,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * KP-only and XDF-only write guards across the calibration screens, on the real app wiring and using only public
@@ -919,7 +919,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
     ) {
         val navState = NavigationState()
         if (!onConfiguration) navState.navigateToCalibration()
-        runSkikoComposeUiTest(size = WINDOW, testTimeout = 10.minutes) {
+        runReplayUiTest(size = WINDOW, testTimeout = 10.minutes) {
             setContent {
                 CompositionLocalProvider(
                     LocalClipboardManager provides InMemoryClipboard(),

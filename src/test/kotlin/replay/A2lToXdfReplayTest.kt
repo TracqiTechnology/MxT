@@ -4,7 +4,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import support.PrivateTestData
@@ -19,6 +18,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * A2L → XDF on the MED9 DAMOS A2L `example/med9/a2l/D915A_N43J050.A2L` (0261S02469, private).
@@ -154,7 +154,7 @@ class A2lToXdfReplayTest : ReplayTestBase() {
             state.a2lDefinitions.any { it.tableName == "KFMIOP" }
         }
 
-        runComposeUiTest(testTimeout = 5.minutes) {
+        runReplayUiTest(testTimeout = 5.minutes) {
             setContentWithChooser(chooser) { A2lToXdfScreen() }
             assertShows("${k.characteristics} CHARACTERISTICs → ${k.maps} calibration maps")
             click("Generate & Save XDF")
@@ -225,7 +225,7 @@ class A2lToXdfReplayTest : ReplayTestBase() {
         assumeTrue(BinSweepPairs.full, "full scope only (-PsweepScope=full)")
         val f = openA2lFixture(tempCopy(contributedA2l("med9/D915C_N46A510.a2l")))
         awaitFlow(f.calibration.state, "parse error of D915C_N46A510.a2l") { it.a2lParseError != null }
-        runComposeUiTest {
+        runReplayUiTest {
             setContentWithChooser(FakeFileChooser()) { A2lToXdfScreen() }
             assertShows("Parse error: This is a WinOLS KP file, not an A2L. Import it through the KP map-pack workflow.")
             onNodeWithText("Generate & Save XDF").assertIsNotEnabled()
@@ -281,7 +281,7 @@ class A2lToXdfReplayTest : ReplayTestBase() {
         val f = openA2lFixture(disguised)
         awaitFlow(f.calibration.state, "parse error of ${disguised.name}") { it.a2lParseError != null }
 
-        runComposeUiTest {
+        runReplayUiTest {
             setContentWithChooser(FakeFileChooser()) { A2lToXdfScreen() }
             assertShows("Parse error: This is a WinOLS KP file, not an A2L. Import it through the KP map-pack workflow.")
             onNodeWithText("Generate & Save XDF").assertIsNotEnabled()

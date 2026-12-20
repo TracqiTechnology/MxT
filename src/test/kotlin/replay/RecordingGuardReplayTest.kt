@@ -6,7 +6,6 @@ import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.logger.LoggerStatus
 import data.logger.MockLoggerProcess
 import data.logs.LogOrigin
@@ -21,6 +20,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * Leaving the open car while the Logger records goes through [RecordingCoordinator]: quitting the app (the window's
@@ -56,7 +56,7 @@ class RecordingGuardReplayTest : ReplayTestBase() {
             val mock = MockLoggerProcess(replayDelayMs = 60, holdAfterSamples = 5)
             val nav = NavigationState()
             var quit = false
-            runSkikoComposeUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
+            runReplayUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
                 showCarApp(FakeFileChooser(), nav, logger = mock, fixture = car.fixture)
                 onUi { nav.openCarSection(CarSection.Logger) }
                 startRecording()
@@ -97,7 +97,7 @@ class RecordingGuardReplayTest : ReplayTestBase() {
         LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf).use { car ->
             val mock = MockLoggerProcess(replayDelayMs = 60, holdAfterSamples = 5)
             val nav = NavigationState()
-            runSkikoComposeUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
+            runReplayUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
                 showCarApp(FakeFileChooser(), nav, logger = mock, fixture = car.fixture)
                 onUi { nav.openCarSection(CarSection.Logger) }
                 startRecording()
@@ -145,7 +145,7 @@ class RecordingGuardReplayTest : ReplayTestBase() {
         LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf).use { car ->
             val mock = MockLoggerProcess(replayDelayMs = 60, holdAfterSamples = 5)
             val nav = NavigationState()
-            runSkikoComposeUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
+            runReplayUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
                 showCarApp(FakeFileChooser(), nav, logger = mock, fixture = car.fixture)
                 onUi { nav.openCarSection(CarSection.Logger) }
                 startRecording()

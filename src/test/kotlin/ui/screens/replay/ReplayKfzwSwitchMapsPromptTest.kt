@@ -9,7 +9,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runComposeUiTest
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import support.Med17RealWiringTestBase
@@ -20,6 +19,7 @@ import java.nio.ByteOrder
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import support.runReplayUiTest
 
 /**
  * Bug #15 / B3 on the KFZW screen's DS1 multi-switch mode (404E), through the
@@ -80,7 +80,7 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
         val stockSiblingZ = readBinBytes(stockBinCopy, siblingDef.zAxis.address.toLong(), siblingZBytes)
         val preWriteHash = sha256(tempBinFile)
 
-        runComposeUiTest {
+        runReplayUiTest {
             setFixtureContent { ui.screens.kfzw.KfzwScreen() }
             waitForIdle()
             requestSwitchWrite("300")
@@ -111,7 +111,7 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
         }
         assertEquals(preWriteHash, sha256(tempBinFile), "cancelling the shared-axis prompt must not write")
 
-        runComposeUiTest {
+        runReplayUiTest {
             setFixtureContent { ui.screens.kfzw.KfzwScreen() }
             waitForIdle()
             requestSwitchWrite("300")

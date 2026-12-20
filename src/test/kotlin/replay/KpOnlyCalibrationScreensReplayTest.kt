@@ -17,7 +17,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.diagnostics.DiagnosticCollector
 import data.model.EcuPlatform
 import data.parser.kp.LegacyKpFixtures
@@ -43,6 +42,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * The calibration screens with a BIN and a WinOLS KP and no XDF: their own map pickers must offer the KP's maps,
@@ -945,7 +945,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
         // The default profile selects every map by itself on Setup, which the user now opens from the car (the app
         // opens on its Revisions). The sessions about picking on the calibration screens come up on Calibration.
         if (!onConfiguration) navState.navigateToCalibration()
-        runSkikoComposeUiTest(size = WINDOW, testTimeout = 10.minutes) {
+        runReplayUiTest(size = WINDOW, testTimeout = 10.minutes) {
             setContent {
                 CompositionLocalProvider(
                     LocalClipboardManager provides InMemoryClipboard(),

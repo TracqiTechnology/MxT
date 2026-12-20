@@ -10,7 +10,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
-import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.logs.LogKind
 import data.logs.LogVerdicts
 import data.model.EcuPlatform
@@ -33,6 +32,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.runReplayUiTest
 
 /**
  * End-to-end UI replay tests for real-world file quirks discovered by auditing the full
@@ -92,7 +92,7 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
                 val chooser = FakeFileChooser()
                 val nav = NavigationState()
 
-                runSkikoComposeUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
+                runReplayUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
                     showCarApp(chooser, nav)
 
                     onUi { nav.openCarSection(CarSection.RevisionLogs(0)) }
@@ -182,7 +182,7 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
                 val chooser = FakeFileChooser()
                 val nav = NavigationState()
 
-                runSkikoComposeUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
+                runReplayUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
                     showCarApp(chooser, nav)
 
                     waitUntil(timeoutMillis = 30_000) { car.fixture.tables.size > 500 }
@@ -220,7 +220,7 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
             val chooser = FakeFileChooser()
             val nav = NavigationState()
 
-            runSkikoComposeUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
+            runReplayUiTest(size = Size(1700f, 1300f), testTimeout = 5.minutes) {
                 showCarApp(chooser, nav)
 
                 onUi { nav.openCarSection(CarSection.RevisionLogs(0)) }
