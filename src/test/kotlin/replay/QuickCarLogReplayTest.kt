@@ -14,8 +14,9 @@ import kotlin.test.assertTrue
 
 /**
  * Open a log from the customer picker: an unfiled car with no BIN and one car log, the Plotter showing it.
- * The log's hash and part number are the committed fixture's (`shasum -a 256`, the `PartNumber = 8D0907551M`
- * header line), not MxT's.
+ * The expected hash is the SHA-256 of the file as it sits on disk before the pick (JDK digest in [DraftSessions]),
+ * not MxT's and not a literal: a Windows checkout turns the CSV's LF into CRLF, so a literal from an LF checkout
+ * would not match the bytes the user actually picked. The part number is the `PartNumber = 8D0907551M` header line.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
@@ -26,6 +27,7 @@ class QuickCarLogReplayTest : QuickCarBase() {
         val root = tempDir("mxt-store")
         val store = firstStart(root)
         val chooser = FakeFileChooser()
+        val me7LogSha = DraftSessions.sha256(me7Log)
 
         app(chooser) {
             openLog(chooser, me7Log)

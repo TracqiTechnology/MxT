@@ -113,21 +113,21 @@ class ConfigurationViewModel(
     val uiState: StateFlow<ConfigurationUiState> = _uiState.asStateFlow()
 
     init {
-        recomputeState(session.workspace.state.value, session.calibration.state.value)
+        recomputeState()
 
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
-            session.workspace.state.collect { ws ->
-                recomputeState(ws, session.calibration.state.value)
+            session.workspace.state.collect {
+                recomputeState()
             }
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
-            session.calibration.state.collect { cal ->
-                recomputeState(session.workspace.state.value, cal)
+            session.calibration.state.collect {
+                recomputeState()
             }
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.settings.profileVersion.collect {
-                recomputeState(session.workspace.state.value, session.calibration.state.value)
+                recomputeState()
             }
         }
     }
@@ -137,7 +137,7 @@ class ConfigurationViewModel(
             if (activePlatform == platform) return
             activePlatform = platform
         }
-        recomputeState(session.workspace.state.value, session.calibration.state.value)
+        recomputeState()
     }
 
     fun lastXdfDirectory(): String = session.workspace.lastXdfDirectory()
@@ -224,7 +224,7 @@ class ConfigurationViewModel(
     fun selectMapForActivePicker(definition: TableDefinition) {
         val slotId = synchronized(stateLock) { _uiState.value.pickerSlotId } ?: return
         session.workspace.selectSetupMap(slotId, definition)
-        recomputeState(session.workspace.state.value, session.calibration.state.value)
+        recomputeState()
     }
 
     fun openKfurlPicker() {
@@ -241,7 +241,7 @@ class ConfigurationViewModel(
 
     fun selectKfurlMap(definition: TableDefinition) {
         session.calibration.selectMap(CalibrationMapSlot.KFURL, definition)
-        recomputeState(session.workspace.state.value, session.calibration.state.value)
+        recomputeState()
     }
 
     fun toggleLogHeadersExpanded() {
@@ -258,8 +258,15 @@ class ConfigurationViewModel(
         viewModelScope.cancel()
     }
 
-    private fun recomputeState(ws: ProjectWorkspaceState, cal: CalibrationState) {
+    /**
+     * Rebuilds the screen's state from the workspace and the calibration as they are now. The inputs are read once the
+     * lock is held, not by the collector that called: a collector that took its inputs and then waited here would
+     * otherwise write older rows over those a newer call had already built, and nothing would correct them.
+     */
+    private fun recomputeState() {
         synchronized(stateLock) {
+            val ws = session.workspace.state.value
+            val cal = session.calibration.state.value
             if (ws.openCarId != lastCarId) {
                 lastCarId = ws.openCarId
                 vinDraft = ws.openCarVin.orEmpty()
