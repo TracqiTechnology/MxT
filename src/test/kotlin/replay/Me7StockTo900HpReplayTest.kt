@@ -131,6 +131,92 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
         assertTrue(series != null && series.any { it.points.size >= 5 }, "Chart '$tag' must have >= 5 points")
     }
 
+    /** One click on "Configure Filter" of the open Closed Loop tab, then the dialog's fields. */
+    private fun SkikoComposeUiTest.openClosedLoopFilter() {
+        click("cl-configure-filter")
+        waitForTag("cl-filter-tps")
+    }
+
+    /**
+     * #362: the "Configure Filter" click on Closed Loop was lost after a four-log import. The tab shows "Loading log
+     * n of 4…" and a progress bar in the same centred row as the button, so the button moves when the load ends.
+     * This holds the app's real background work until the press lands on the button, lets it finish before the
+     * release, and then runs the exact step of the long test ([openClosedLoopFilter]).
+     */
+    @Test
+    fun replayRaceClosedLoopFilter() = closedLoopFilterRace(workFinishesBeforeTheClick = false)
+
+    /** The control of [replayRaceClosedLoopFilter]: the same load finishes before anyone clicks, so the layout is still. */
+    @Test
+    fun replayRaceClosedLoopFilterSettledControl() = closedLoopFilterRace(workFinishesBeforeTheClick = true)
+
+    private fun closedLoopFilterRace(workFinishesBeforeTheClick: Boolean) {
+        val carDir = tempDir("mxt-me7-race-car")
+        val binSrc = File(PROJECT_ROOT, "example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin")
+        val xdfSrc = File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20190711.xdf")
+        val stockBin = binSrc.copyTo(File(carDir, binSrc.name))
+        xdfSrc.copyTo(File(carDir, xdfSrc.name))
+        val logsDir = tempDir("mxt-me7-race-logs")
+        val logMe7 = File(PROJECT_ROOT, "example/me7/logs/me7/me7logger.csv").copyTo(File(logsDir, "me7logger.csv"))
+        val logWot1 = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20180722_131032.csv").copyTo(File(logsDir, "log_typical_20180722_131032.csv"))
+        val logWot2 = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20190623_172212.csv").copyTo(File(logsDir, "log_typical_20190623_172212.csv"))
+        val logWot3 = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20200922_105012.csv").copyTo(File(logsDir, "log_typical_20200922_105012.csv"))
+
+        val dispatchers = support.GatedDispatchers(gateDefault = false)
+        val gate = dispatchers.gate
+        val probe = support.LostClickProbe(gate, "cl-configure-filter")
+        fixtureDispatchers = dispatchers
+        firstStart(tempDir("mxt-me7-race-store"))
+        val chooser = FakeFileChooser()
+        try {
+            OptimizerW9Interactions.withDefaultParameters {
+                app(chooser, window = WINDOW, pointer = probe.hooks) {
+                    probe.scope = this
+                    addCustomer("Race Build")
+                    createCar(chooser, stockBin, "Race S4")
+                    openSection("Setup")
+                    awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.MLHFM) != null && projectFixture!!.findMap(CalibrationMapSlot.KFZW) != null }
+                    openSection("Calibration")
+                    openTab("Closed Loop")
+
+                    // The four logs are imported for real; the parse the import starts is held until the click.
+                    gate.hold()
+                    gate.releaseAfter(15_000) // only so that a waiter that needs the result can finish: never what the red run relies on
+                    importOnTool(chooser, listOf(logMe7, logWot1, logWot2, logWot3))
+                    waitUntil(timeoutMillis = 60_000L) { toolLogsLabel() == "4 logs from R0" }
+                    probe.note("before the click")
+                    probe.arm()
+                    if (workFinishesBeforeTheClick) {
+                        gate.release()
+                        gate.awaitQuiescent()
+                        waitForIdle()
+                    }
+                    try {
+                        openClosedLoopFilter()
+                    } catch (e: Throwable) {
+                        println("LOST CLICK TRACE (ME7 Configure Filter):\n${probe.dump()}")
+                        throw e
+                    }
+                    probe.note("after the click")
+                    println("CLICK TRACE (ME7 Configure Filter):\n${probe.dump()}")
+                    if (!workFinishesBeforeTheClick) {
+                        assertTrue(probe.releasedByClick, "the load was meant to finish between press and release")
+                    }
+                    typeInto("cl-filter-tps", "2.0")
+                    typeInto("cl-filter-rpm", "1000")
+                    typeInto("cl-filter-maxdt", "40")
+                    click("cl-filter-apply")
+                    waitUntil(timeoutMillis = WAIT_MS) { !exists("cl-filter-tps") }
+                    waitUntil(timeoutMillis = 60_000L) {
+                        onAllNodes(hasTestTag("cl-tab-2") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+                    }
+                }
+            }
+        } finally {
+            gate.release()
+        }
+    }
+
     @Test
     fun `ME7 Stock to 900 HP complete multi-revision build exercises every calibration, optimizer, axis rescaler, and simulator step with full disk verification`() {
         val carDir = tempDir("mxt-me7-900hp-car")
@@ -242,8 +328,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 importOnTool(chooser, listOf(logMe7, logWot1, logWot2, logWot3))
                 waitUntil(timeoutMillis = 60_000L) { toolLogsLabel() == "4 logs from R0" }
 
-                click("cl-configure-filter")
-                waitForTag("cl-filter-tps")
+                openClosedLoopFilter()
                 typeInto("cl-filter-tps", "2.0")
                 typeInto("cl-filter-rpm", "1000")
                 typeInto("cl-filter-maxdt", "40")

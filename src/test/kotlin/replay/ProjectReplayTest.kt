@@ -19,6 +19,10 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.project.Car
 import data.project.ProjectStore
+import di.SwingDispatcherProvider
+import domain.port.DispatcherProvider
+import support.PointerHooks
+import support.PointerProbe
 import support.TestCarFixture
 import ui.components.FileChooser
 import ui.components.LocalFileChooser
@@ -52,6 +56,12 @@ abstract class ProjectReplayTest : ReplayTestBase() {
 
     protected var projectFixture: TestCarFixture? = null
         private set
+
+    /**
+     * The dispatchers the next [restart] gives the real Koin graph: the app's own unless a test that controls
+     * when background work finishes (the lost-click regressions) sets them first.
+     */
+    protected var fixtureDispatchers: DispatcherProvider = SwingDispatcherProvider
 
     protected fun tempDir(prefix: String = "mxt-project"): File =
         Files.createTempDirectory(prefix).toFile().also { temps += it }
@@ -87,20 +97,28 @@ abstract class ProjectReplayTest : ReplayTestBase() {
         projectFixture?.let { prev ->
             runCatching { prev.koinApp.close() }
         }
-        val fresh = TestCarFixture(root = root, deleteRootOnClose = false)
+        val fresh = TestCarFixture(root = root, dispatchers = fixtureDispatchers, deleteRootOnClose = false)
         projectFixture = fresh
         ReplayHarness.setActiveFixture(fresh)
         fresh.controller.startup(legacyPrefsRoot = legacyPrefsRoot)
         return fresh.store
     }
 
-    protected fun app(chooser: FileChooser, window: Size = WINDOW, test: SkikoComposeUiTest.() -> Unit) {
+    protected fun app(
+        chooser: FileChooser,
+        window: Size = WINDOW,
+        pointer: PointerHooks? = null,
+        test: SkikoComposeUiTest.() -> Unit,
+    ) {
         val active = projectFixture ?: ReplayHarness.currentFixture()
         val navState = NavigationState()
         runSkikoComposeUiTest(size = window, testTimeout = 10.minutes) {
             setContent {
                 active.ProvideKoin {
-                    CompositionLocalProvider(LocalFileChooser provides chooser) { MxTApp(navState) }
+                    CompositionLocalProvider(LocalFileChooser provides chooser) {
+                        if (pointer == null) MxTApp(navState)
+                        else PointerProbe(pointer) { MxTApp(navState) }
+                    }
                 }
             }
             waitForIdle()

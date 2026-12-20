@@ -51,6 +51,8 @@ import replay.TunerSession404e.clickWrite
 import replay.TunerSession404e.confirm
 import replay.TunerSession404e.listedSharers
 import replay.TunerSession404e.textUnder
+import support.GatedDispatchers
+import support.LostClickProbe
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import ui.components.ChartSeriesKey
@@ -190,6 +192,140 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
 
     private fun extractCorrectedBinCount(status: String): Int =
         Regex("""(\d+) bins with corrections""").find(status)?.groupValues?.get(1)?.toInt() ?: 0
+
+    /**
+     * #365 / #359: the Optimizer's "Change logs" click never opened the dialog. The Optimizer analyses its logs in
+     * the background and adds the result ("· 8,000 WOT rows · …") to the label in front of the link, so the link moves
+     * when the analysis ends. This holds the app's real background work until the press lands on the link, lets it
+     * finish before the release, and then runs the exact step of the long test (openSection + keepOnly).
+     */
+    @Test
+    fun replayRaceChangeLogs() = changeLogsRace(workFinishesBeforeTheClick = false)
+
+    /** The control of [replayRaceChangeLogs]: the same work finishes before anyone clicks, so the layout is still. */
+    @Test
+    fun replayRaceChangeLogsSettledControl() = changeLogsRace(workFinishesBeforeTheClick = true)
+
+    /** The dialog opened while the analysis was still held stays open when the late result arrives. */
+    @Test
+    fun replayRaceChangeLogsLateResult() {
+        val carDir = tempDir("mxt-med17-race-car")
+        val binSrc = PrivateTestData.file(BIN_404E_STOCK)
+        val xdfSrc = PrivateTestData.file(XDF_404E)
+        val stockBin = binSrc.copyTo(File(carDir, binSrc.name))
+        xdfSrc.copyTo(File(carDir, xdfSrc.name))
+        val logsDir = tempDir("mxt-med17-race-logs")
+        val all6Logs = ALL_6_DS1_LOGS.map { rel -> PrivateTestData.file(rel).let { it.copyTo(File(logsDir, it.name)) } }
+        val dispatchers = GatedDispatchers()
+        val gate = dispatchers.gate
+        fixtureDispatchers = dispatchers
+        firstStart(tempDir("mxt-med17-race-store"))
+        val chooser = FakeFileChooser()
+        try {
+            OptimizerW9Interactions.withDefaultParameters {
+                app(chooser, window = WINDOW) {
+                    addCustomer("Race Build")
+                    createCar(chooser, stockBin, "Race RS3", chooseProfileOption = 0)
+                    openSection("Setup")
+                    waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null && projectFixture!!.findMap(CalibrationMapSlot.KFLDIMX) != null }
+                    waitForIdle()
+                    openSection("Calibration")
+                    waitForTag("draft-bar")
+                    openTab("LDRPID")
+                    importOnTool(chooser, all6Logs)
+                    waitUntil(timeoutMillis = 120_000L) {
+                        toolLogsLabel()?.startsWith("6 logs from R0 · ") == true &&
+                            onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+                    }
+                    gate.hold()
+                    openSection("Optimizer")
+                    waitForTag("tool-logs-change")
+                    onNodeWithTag("tool-logs-change").performClick()
+                    waitForIdle()
+                    waitForTag("change-logs-apply")
+                    gate.release()
+                    gate.awaitQuiescent()
+                    waitForIdle()
+                    println("LATE RESULT: held=${gate.events} dialogOpen=${exists("change-logs-apply")} label=${toolLogsLabel()}")
+                    assertTrue(exists("change-logs-apply"), "the Change logs dialog survives the Optimizer's late result")
+                }
+            }
+        } finally {
+            gate.release()
+        }
+    }
+
+    private fun changeLogsRace(workFinishesBeforeTheClick: Boolean) {
+        val carDir = tempDir("mxt-med17-race-car")
+        val binSrc = PrivateTestData.file(BIN_404E_STOCK)
+        val xdfSrc = PrivateTestData.file(XDF_404E)
+        val stockBin = binSrc.copyTo(File(carDir, binSrc.name))
+        xdfSrc.copyTo(File(carDir, xdfSrc.name))
+        val logsDir = tempDir("mxt-med17-race-logs")
+        val all6Logs = ALL_6_DS1_LOGS.map { rel -> PrivateTestData.file(rel).let { it.copyTo(File(logsDir, it.name)) } }
+        val picks = listOf(all6Logs[1], all6Logs[3], all6Logs[2], all6Logs[4]).map { it.name }
+
+        val dispatchers = GatedDispatchers()
+        val gate = dispatchers.gate
+        val probe = LostClickProbe(gate, "tool-logs-change")
+        fixtureDispatchers = dispatchers
+        val store = firstStart(tempDir("mxt-med17-race-store"))
+        val chooser = FakeFileChooser()
+        try {
+            OptimizerW9Interactions.withDefaultParameters {
+                app(chooser, window = WINDOW, pointer = probe.hooks) {
+                    probe.scope = this
+                    addCustomer("Race Build")
+                    val car = createCar(chooser, stockBin, "Race RS3", chooseProfileOption = 0)
+                    openSection("Setup")
+                    waitUntil(timeoutMillis = WAIT_MS) {
+                        projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null &&
+                            projectFixture!!.findMap(CalibrationMapSlot.KFMIRL) != null &&
+                            projectFixture!!.findMap(CalibrationMapSlot.KFLDIMX) != null
+                    }
+                    waitForIdle()
+                    // LDRPID reads the car's logs first, as in the long test.
+                    openSection("Calibration")
+                    waitForTag("draft-bar")
+                    openTab("LDRPID")
+                    importOnTool(chooser, all6Logs)
+                    waitUntil(timeoutMillis = 120_000L) {
+                        toolLogsLabel()?.startsWith("6 logs from R0 · ") == true && // LDRPID's analysis has put its facts on the bar
+                            onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+                    }
+
+                    // From here the Optimizer's own analysis is held until the click lands on its link.
+                    gate.hold()
+                    gate.releaseAfter(15_000) // only so that a waiter that needs the result can finish: never what the red run relies on
+                    openSection("Optimizer")
+                    probe.note("before the click")
+                    probe.arm()
+                    if (workFinishesBeforeTheClick) {
+                        gate.release()
+                        gate.awaitQuiescent()
+                        waitForIdle()
+                    }
+                    try {
+                        keepOnly(*picks.toTypedArray())
+                    } catch (e: Throwable) {
+                        println("LOST CLICK TRACE (MED17 Change logs):\n${probe.dump()}")
+                        throw e
+                    }
+                    println("CLICK TRACE (MED17 Change logs):\n${probe.dump()}")
+                    if (!workFinishesBeforeTheClick) {
+                        assertTrue(probe.releasedByClick, "the analysis was meant to finish between press and release")
+                    }
+                    waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel()?.startsWith("4 logs from R0") == true }
+                    val chosen = projectFixture!!.logLibrary.getChoice(car.id, ui.screens.logs.LogTool.OPTIMIZER.key)
+                    val chosenNames = projectFixture!!.logLibrary.list(car.id, 0).filter { it.id in chosen!!.ids }.map { it.name }
+                    assertEquals(picks.sorted(), chosenNames.sorted(), "the Optimizer reads exactly the four picked logs")
+                    waitUntil(timeoutMillis = 60_000L) { exists("opt-analysis-summary") && "WOT" in tagText("opt-analysis-summary") }
+                }
+            }
+        } finally {
+            gate.release()
+        }
+    }
 
     @Test
     fun `MED17 Stock to 900 HP RS3 complete multi-revision build exercises every calibration, optimizer, axis rescaler, and simulator step with full disk verification`() {
