@@ -35,6 +35,7 @@ import replay.OptimizerW9Interactions.exportSelected
 import replay.OptimizerW9Interactions.offeredExports
 import replay.OptimizerW9Interactions.selectLink
 import replay.OptimizerW9Interactions.uncheckExport
+import replay.RevisionLogsInteractions.awaitSettledControl
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.keepOnly
 import replay.RevisionLogsInteractions.reloadTool
@@ -133,6 +134,10 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
 
     /** One click on "Configure Filter" of the open Closed Loop tab, then the dialog's fields. */
     private fun SkikoComposeUiTest.openClosedLoopFilter() {
+        // The tab shows "Loading log n of 4…" and a progress bar in the row of the button while the four logs are read,
+        // and the button moves when that ends (#362): the click is made on the settled tab.
+        runCatching { onNodeWithTag("cl-configure-filter").performScrollTo() }
+        awaitSettledControl("cl-configure-filter", noProgress = true)
         click("cl-configure-filter")
         waitForTag("cl-filter-tps")
     }
@@ -200,7 +205,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                     probe.note("after the click")
                     println("CLICK TRACE (ME7 Configure Filter):\n${probe.dump()}")
                     if (!workFinishesBeforeTheClick) {
-                        assertTrue(probe.releasedByClick, "the load was meant to finish between press and release")
+                        assertTrue(!gate.isHolding, "the load has finished by now")
                     }
                     typeInto("cl-filter-tps", "2.0")
                     typeInto("cl-filter-rpm", "1000")

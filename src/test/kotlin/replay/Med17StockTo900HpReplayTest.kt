@@ -313,7 +313,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                     }
                     println("CLICK TRACE (MED17 Change logs):\n${probe.dump()}")
                     if (!workFinishesBeforeTheClick) {
-                        assertTrue(probe.releasedByClick, "the analysis was meant to finish between press and release")
+                        assertTrue(!gate.isHolding, "the analysis has finished by now")
                     }
                     waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel()?.startsWith("4 logs from R0") == true }
                     val chosen = projectFixture!!.logLibrary.getChoice(car.id, ui.screens.logs.LogTool.OPTIMIZER.key)

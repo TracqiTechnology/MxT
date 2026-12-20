@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -168,6 +169,17 @@ abstract class ProjectReplayTest : ReplayTestBase() {
 
     protected fun SkikoComposeUiTest.openSection(label: String) {
         click("rail-sub-$label")
+        // The click only selects the section: the Optimizer is on screen (or its "Setup Required" placeholder) and the
+        // section it replaced is gone some frames later, and until then a click lands on the outgoing screen's
+        // controls (#365).
+        if (label == "Optimizer") {
+            waitUntil(timeoutMillis = WAIT_MS) {
+                (exists("opt-title") || onAllNodes(hasText("Setup Required")).fetchSemanticsNodes().isNotEmpty()) &&
+                    onAllNodes(SemanticsMatcher("an LDRPID control") {
+                        it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("ldrpid-") == true
+                    }, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+            }
+        }
     }
 
     protected fun SkikoComposeUiTest.openTab(label: String) {
