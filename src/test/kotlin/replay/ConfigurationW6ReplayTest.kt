@@ -29,6 +29,30 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import data.model.EcuPlatform
+import data.parser.xdf.AxisDefinition
+import data.project.CarContext
+import di.FakeBinWriteGateway
+import di.FakeCalibrationExportGateway
+import di.FakeCalibrationRepository
+import di.FakeCarSettingsRepository
+import di.FakeLogPlotterRepository
+import di.FakeLogSessionRepository
+import di.FakeLoggerGateway
+import di.FakeProjectWorkspaceRepository
+import di.FakeSharedAxisWorkspace
+import di.FakeSimulationGateway
+import domain.math.map.Map3d
+import domain.port.CalibrationState
+import domain.port.DispatcherProvider
+import domain.port.ProjectWorkspaceState
+import domain.session.CarSession
+import ecu.registry.EcuModules
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
+import ui.screens.configuration.ConfigurationViewModel
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import domain.port.CalibrationMapSlot
@@ -84,6 +108,84 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
     /** A definition file and a BIN, copied under their own names, and the session that watches them. */
     private class Opened(val def: File, val bin: File, val session: ReplaySession) {
         val kind = def.extension.lowercase()
+    }
+
+    /**
+     * #368: on Windows every row of a reopened car stayed Undefined for good. The screen's state is recomputed from the
+     * workspace and the calibration by collectors on whatever thread publishes; one that took its inputs and was then
+     * overtaken by a newer recomputation used to write last, leaving the older (empty) rows with nothing to correct them.
+     * Here the workspace's recomputation reads the still-empty calibration and is held; the BIN's tables are then
+     * published and shown; the held recomputation is let go. The rows must stay the tables' rows.
+     */
+    @Test
+    fun `a recomputation overtaken by newer data does not put the older rows back on the screen`() {
+        fun axis(address: Int, count: Int) = AxisDefinition(
+            id = "0", type = 0, address = address, indexCount = count, sizeBits = 16, rowCount = 1, columnCount = count,
+            unit = "grad KW", equation = "X", varId = "X", axisValues = emptyList()
+        )
+        val kfzw = TableDefinition("KFZW", "ignition", axis(0x2000, 3), axis(0x3000, 3), axis(0x4000, 9))
+        val slot = EcuModules.forPlatform(EcuPlatform.ME7).mapCatalog.setupSlots
+            .single { it.slot == CalibrationMapSlot.KFZW }.slot.storageKey
+        val tables = listOf(kfzw to Map3d(arrayOf(1.0, 2.0, 3.0), arrayOf(1.0), arrayOf(arrayOf(1.0, 2.0, 3.0))))
+
+        val workspace = FakeProjectWorkspaceRepository(ProjectWorkspaceState(openCarId = "car", openCarFamily = EcuPlatform.ME7))
+        workspace.assignedSetupMaps[slot] = kfzw
+        val inner = FakeCalibrationRepository(CalibrationState())
+
+        val reading = CountDownLatch(1)
+        val letGo = CountDownLatch(1)
+        val held = java.util.concurrent.atomic.AtomicReference<Thread?>(null)
+        val gated = object : StateFlow<CalibrationState> by inner.state {
+            override val value: CalibrationState
+                get() {
+                    val v = inner.state.value
+                    if (Thread.currentThread() === held.get()) {
+                        held.set(null)
+                        reading.countDown()
+                        letGo.await(20, TimeUnit.SECONDS)
+                    }
+                    return v
+                }
+        }
+        val calibration = object : domain.port.CalibrationRepository by inner {
+            override val state: StateFlow<CalibrationState> get() = gated
+        }
+        val dispatchers = object : DispatcherProvider {
+            override val main: CoroutineDispatcher = Dispatchers.Unconfined
+            override val io: CoroutineDispatcher = Dispatchers.Unconfined
+            override val default: CoroutineDispatcher = Dispatchers.Unconfined
+        }
+        val session = CarSession(
+            context = CarContext.forPlatform(EcuPlatform.ME7), calibration = calibration, binWriter = FakeBinWriteGateway(),
+            settings = FakeCarSettingsRepository(), logs = FakeLogSessionRepository(), sharedAxes = FakeSharedAxisWorkspace(),
+            workspace = workspace, simulator = FakeSimulationGateway(), plotter = FakeLogPlotterRepository(),
+            loggerGateway = FakeLoggerGateway(), exporter = FakeCalibrationExportGateway(), dispatchers = dispatchers
+        )
+        val vm = ConfigurationViewModel(session)
+        try {
+            fun kfzwRow() = vm.uiState.value.mapRows.single { it.slotId == slot }
+            assertEquals("Undefined", kfzwRow().selectedName, "nothing is read yet")
+
+            val workspaceUpdate = Thread { workspace.updateState { it.copy(openCarVin = "WAUZZZ8D01A000001") } }
+            held.set(workspaceUpdate)
+            workspaceUpdate.start()
+            assertTrue(reading.await(10, TimeUnit.SECONDS), "the workspace's recomputation never read the calibration")
+
+            val publish = Thread { inner.updateState { it.copy(tables = tables, tableDefinitions = listOf(kfzw), readCommit = 1L) } }
+            publish.start()
+            val shown = System.currentTimeMillis() + 2_000
+            while (kfzwRow().selectedName != "KFZW" && System.currentTimeMillis() < shown) Thread.sleep(10)
+
+            letGo.countDown()
+            workspaceUpdate.join(10_000)
+            publish.join(10_000)
+            assertEquals(listOf(kfzw), vm.uiState.value.tableDefinitions, "the tables the BIN was read into")
+            assertEquals("KFZW", kfzwRow().selectedName, "the assigned map, found in those tables")
+            assertEquals(1, vm.uiState.value.configuredMapCount)
+        } finally {
+            letGo.countDown()
+            vm.close()
+        }
     }
 
     // ── every pair ────────────────────────────────────────────────────────

@@ -29,7 +29,6 @@ abstract class QuickCarBase : ProjectReplayTest() {
     // Hashes taken from the committed files with `shasum -a 256`, not from MxT.
     protected val me7BinSha = "630841ee0f26224d5e7e25e786e5071ba9cd88f063b1c16d74ed50a95fb26c13"
     protected val med9BinSha = "7f2480ddbb0398386d3122192f64736afb9285207f76843c1809a16f0bea818c"
-    protected val me7LogSha = "710781b56d213886228e7ed0d9ae14dc0182b5a70b41bc2cbfc7c9aa4dcdff46"
 
     /** The user's own folder: the BIN, with its XDF beside it when asked. */
     protected fun userFolder(bin: File = me7Bin, withXdf: Boolean = true): File {

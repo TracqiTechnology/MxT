@@ -1,5 +1,7 @@
 package replay
 
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -134,8 +136,12 @@ object RevisionLogsInteractions {
      * [names] (none ticked when empty), then applies.
      */
     fun ComposeUiTest.keepOnly(vararg names: String) {
-        tickOnly(*names)
-        onNodeWithTag("change-logs-apply").performClick()
+        val last = tickOnly(*names)
+        try {
+            onNodeWithTag("change-logs-apply").performClick()
+        } catch (e: Throwable) {
+            throw AssertionError("Change logs: Apply could not be pressed; ${lastActionText(last)}", e)
+        }
         waitForIdle()
     }
 
@@ -148,24 +154,135 @@ object RevisionLogsInteractions {
         waitForIdle()
     }
 
-    private fun ComposeUiTest.tickOnly(vararg names: String) {
+    /** Whether anything on screen shows progress (a progress indicator is in the semantics tree). */
+    fun ComposeUiTest.loading(): Boolean =
+        onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    /**
+     * Waits until [tag] is one control on screen that is enabled, clickable, wholly visible and has not moved since the
+     * previous frame, and (with [noProgress]) until nothing on screen is loading any more. A click is a press and a
+     * release 60 ms of test time apart: a control that the screen lays out again in between (the result of a
+     * background load arrives) is no longer under the pointer at the release, which then is no click (#365, #362).
+     */
+    fun ComposeUiTest.awaitSettledControl(tag: String, noProgress: Boolean) {
+        var previous: Rect? = null
+        var seen = "no node"
+        try {
+            waitUntil(timeoutMillis = CHANGE_LOGS_WAIT_MS) {
+                val nodes = onAllNodes(hasTestTag(tag)).fetchSemanticsNodes()
+                val node = nodes.singleOrNull()
+                if (node == null) {
+                    previous = null
+                    seen = "${nodes.size} nodes"
+                    return@waitUntil false
+                }
+                val bounds = node.boundsInWindow
+                val enabled = SemanticsProperties.Disabled !in node.config
+                val clickable = SemanticsActions.OnClick in node.config
+                val whole = bounds.width >= node.size.width - 1 && bounds.height >= node.size.height - 1
+                val quiet = !noProgress || !loading()
+                val still = previous == bounds
+                seen = "bounds $bounds enabled=$enabled clickable=$clickable whole=$whole loading=${!quiet} still=$still"
+                previous = bounds
+                enabled && clickable && whole && quiet && still
+            }
+        } catch (e: Throwable) {
+            throw AssertionError("$tag never became a settled control to click ($seen)", e)
+        }
+    }
+
+    /** A log row of the open Change logs dialog: the id in its tags and everything it says. */
+    private class DialogRow(val id: String, val text: String) {
+        override fun toString() = "$id ($text)"
+    }
+
+    private const val CHANGE_LOGS_WAIT_MS = 30_000L
+
+    private val changeLogsRow = SemanticsMatcher("a Change logs row") {
+        it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("change-logs-row-") == true
+    }
+
+    private fun ComposeUiTest.dialogRows(): List<DialogRow> =
+        onAllNodes(changeLogsRow, useUnmergedTree = true).fetchSemanticsNodes().map {
+            DialogRow(it.config.getOrNull(SemanticsProperties.TestTag)!!.removePrefix("change-logs-row-"), it.allText())
+        }
+
+    /** Whether the checkbox of row [id] is ticked now, or null when the dialog has no such row. */
+    private fun ComposeUiTest.isTicked(id: String): Boolean? =
+        onAllNodes(hasTestTag("change-logs-check-$id"), useUnmergedTree = true).fetchSemanticsNodes().singleOrNull()
+            ?.config?.getOrNull(SemanticsProperties.ToggleableState)
+            ?.let { it == androidx.compose.ui.state.ToggleableState.On }
+
+    private fun lastActionText(last: DialogRow?) =
+        if (last == null) "no log needed toggling, so the dialog was gone before any row was touched"
+        else "the last row toggled was change-logs-row-${last.id} ${last.text}"
+
+    /**
+     * Opens "Change logs", waits until the dialog has composed (Apply and every row with its checkbox, naming each
+     * of [names]), ticks exactly the logs naming one of [names], and returns the last row it toggled (null when
+     * none needed it). The dialog opens some time after the click, off the idle point, so [waitForIdle] is no proof
+     * that its rows are there (#359). Apply is only required to exist: it is off when nothing is ticked.
+     */
+    private fun ComposeUiTest.tickOnly(vararg names: String): DialogRow? {
         // A tool screen that scrolls (Fuel Trim) may have its logs bar out of view.
         runCatching { onNodeWithTag("tool-logs-change").performScrollTo() }
+        // The Optimizer puts its analysis result in front of the link when it ends, which moves the link between the
+        // press and the release of a click that was made while it was still loading (#365): wait for the bar to be the
+        // settled one, then click the control as it is now.
+        awaitSettledControl("tool-logs-change", noProgress = tagExists("opt-title"))
         onNodeWithTag("tool-logs-change").performClick()
         waitForIdle()
-        val rows = onAllNodes(
-            SemanticsMatcher("a Change logs row") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("change-logs-row-") == true },
-            useUnmergedTree = true
-        ).fetchSemanticsNodes()
+        var rows = emptyList<DialogRow>()
+        try {
+            waitUntil(timeoutMillis = CHANGE_LOGS_WAIT_MS) {
+                rows = dialogRows()
+                tagExists("change-logs-apply") && rows.isNotEmpty() &&
+                    rows.all { tagExists("change-logs-check-${it.id}") } &&
+                    names.all { n -> rows.any { it.text.contains(n) } }
+            }
+        } catch (e: Throwable) {
+            throw AssertionError(
+                "Change logs never showed Apply and a row for each of ${names.toList()}: rows now $rows, " +
+                    "Apply present: ${tagExists("change-logs-apply")}", e
+            )
+        }
+        var last: DialogRow? = null
         for (row in rows) {
-            val id = row.config.getOrNull(SemanticsProperties.TestTag)!!.removePrefix("change-logs-row-")
-            val want = names.any { row.allText().contains(it) }
-            val box = onNodeWithTag("change-logs-check-$id", useUnmergedTree = true)
-            val on = box.fetchSemanticsNode().config.getOrNull(SemanticsProperties.ToggleableState) == androidx.compose.ui.state.ToggleableState.On
-            // A row below the dialog's scroll area is scrolled to first: a click at its clipped position lands on
-            // the scrim and dismisses the dialog.
-            if (on != want) { box.performScrollTo(); box.performClick() }
+            val want = names.any { row.text.contains(it) }
+            val before = isTicked(row.id)
+                ?: throw AssertionError("Change logs lost change-logs-row-${row.id} ${row.text} before it was toggled; ${lastActionText(last)}")
+            if (before == want) continue
+            last = row
+            toggleRow(row, want)
         }
         waitForIdle()
+        if (!tagExists("change-logs-apply")) {
+            throw AssertionError("Change logs closed before Apply; ${lastActionText(last)}")
+        }
+        return last
+    }
+
+    /** Scrolls [row] fully into view, presses its checkbox once, and checks the dialog is still open with it [want]ed. */
+    private fun ComposeUiTest.toggleRow(row: DialogRow, want: Boolean) {
+        val tag = "change-logs-check-${row.id}"
+        try {
+            // A row below the dialog's scroll area is scrolled to first: a click at its clipped position lands on
+            // the scrim and dismisses the dialog.
+            onNodeWithTag(tag, useUnmergedTree = true).performScrollTo()
+            waitForIdle()
+            waitUntil(timeoutMillis = CHANGE_LOGS_WAIT_MS) {
+                onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().singleOrNull()
+                    ?.let { n -> n.boundsInWindow.width >= n.size.width - 1 && n.boundsInWindow.height >= n.size.height - 1 } == true
+            }
+            onNodeWithTag(tag, useUnmergedTree = true).performClick()
+            var now: Boolean? = null
+            waitUntil(timeoutMillis = CHANGE_LOGS_WAIT_MS) { now = isTicked(row.id); now == null || now == want }
+            check(now != null) { "the dialog closed when it was pressed" }
+        } catch (e: Throwable) {
+            throw AssertionError(
+                "Change logs: toggling change-logs-row-${row.id} ${row.text} to ${if (want) "ticked" else "unticked"} failed " +
+                    "(Apply present: ${tagExists("change-logs-apply")})", e
+            )
+        }
     }
 }
