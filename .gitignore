@@ -55,6 +55,7 @@ example/C22mb31g.*
 # TracqiTechnology/me7-internal and ./gradlew installPrivateTestData copies it here.
 /example/med17/404*/
 /example/med17/logs/
+/binaries/med17/
 /example/me7/s4/
 /example/me7/damos/
 /example/med9/a2l/
