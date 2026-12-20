@@ -1,12 +1,12 @@
 # ME7 Tuning Protocol — Agent Decision Framework
 
-This document defines the structured workflow for AI-driven ECU calibration of ME7.x ECUs. It is the decision framework for `me7-tune-copilot` and any agent performing calibration work.
+This document defines the structured workflow for AI-driven ECU calibration of ME7.x ECUs. Use the standalone tools and MxT CLI commands below. The `me7-tune-copilot` and `me7-tune-analyze` wrappers still call retired MxT CLI commands.
 
 ## Tool Inventory
 
 | Tool | Purpose | Input | Output |
 |------|---------|-------|--------|
-| `bin/me7-tune-copilot` | Master orchestrator | XDF + BIN + logs | Analysis + corrections |
+| `bin/me7-tune-copilot` | Legacy orchestrator | XDF + BIN + logs | Analysis + corrections |
 | `bin/me7-safety-check` | Safety validator | XDF + BIN | Pass/fail + findings |
 | `bin/me7-log-ingest` | Log → DuckDB | CSV log dir | DuckDB database |
 | `bin/me7-knowledge-graph` | Causal graph | Tune dir + XDF | Kùzu database |
@@ -14,8 +14,8 @@ This document defines the structured workflow for AI-driven ECU calibration of M
 | `bin/me7-query` | Unified queries | SQL/Cypher | Structured results |
 | `bin/me7-bin-write` | Binary writer | XDF + BIN + changes | New BIN |
 | `bin/me7-bin-compare` | Binary diff | Two BINs + XDF | Map-level changes |
-| `bin/me7-tune-analyze` | 8-phase analysis | XDF + BIN + logs | Text report |
-| `bin/me7-knock-analyze` | Knock analysis | XDF + BIN + logs | Per-cylinder report |
+| `bin/me7-tune-analyze` | Standalone checks and legacy CLI phases | XDF + BIN + logs | Text report |
+| `bin/me7-knock-analyze` | Knock analysis | ME7Logger log directory | Per-cylinder report |
 | MxT CLI (`./gradlew cli`) | Optimizer + MLHFM + KRKTE | XDF + BIN + logs | Structured output |
 | ecuxPlot CLI | SAE correction + trends | Logs | Analysis |
 
@@ -25,10 +25,10 @@ This document defines the structured workflow for AI-driven ECU calibration of M
 
 ```bash
 # Binary safety
-bin/me7-safety-check --xdf $XDF --bin $BIN --all --format json
+bin/me7-safety-check --xdf "$XDF" --bin "$BIN" --all --format json
 
 # Log data quality
-bin/me7-safety-check --xdf $XDF --bin $BIN --preflight --logs $LOGS --format json
+bin/me7-safety-check --xdf "$XDF" --bin "$BIN" --preflight --logs "$LOGS" --format json
 ```
 
 ### Decision Gates
@@ -47,24 +47,28 @@ bin/me7-safety-check --xdf $XDF --bin $BIN --preflight --logs $LOGS --format jso
 
 ```bash
 # MxT optimizer (boost/load/VE corrections)
-echo 'load-ecu $XDF $BIN
-load-logs $LOGS
+./gradlew -q cli --console=plain <<EOF
+load-ecu "$XDF" "$BIN"
+logs load "$LOGS"
 optimize --json
-limits --json
-summary --json
-quit' | ./gradlew -q cli --console=plain
+logs limits --json
+status --json
+quit
+EOF
 
 # If MLHFM correction needed
-echo 'load-ecu $XDF $BIN
-load-logs $LOGS
-mlhfm-correct --mode closed
-quit' | ./gradlew -q cli --console=plain
+./gradlew -q cli --console=plain <<EOF
+load-ecu "$XDF" "$BIN"
+logs load "$LOGS"
+calibrate-me7 mlhfm --dry-run
+quit
+EOF
 
-# Full analysis pipeline
-bin/me7-tune-analyze --xdf $XDF --bin $BIN --logs $LOGS
+# Standalone phases (the wrapper still calls retired MxT CLI commands)
+bin/me7-tune-analyze --xdf "$XDF" --bin "$BIN" --logs "$LOGS"
 
 # Per-cylinder knock
-bin/me7-knock-analyze --xdf $XDF --bin $BIN --logs $LOGS --format json
+bin/me7-knock-analyze "$LOGS" --json
 ```
 
 ### Key Metrics to Extract
@@ -113,7 +117,7 @@ IF maf_error > 5%:
 IF ltft > ±8%:
   → Priority 5: FUELING
   → Check KRKTE calculation
-  → Check injector sizing (cmdKrkte in CLI)
+  → Check injector sizing (`calibrate-me7 krkte` in the CLI)
   → Verify fuel system hardware
 ```
 
@@ -136,19 +140,26 @@ bin/me7-query graph "MATCH p=(a:Map {name:'LDRXN'})-[:FEEDS_INTO*1..4]->(b:Map) 
 
 ```bash
 # Simulate a single operating point
-echo 'load-ecu $XDF $BIN
-simulate --rpm 5500 --load 280 --baro 1013
-quit' | ./gradlew -q cli
+./gradlew -q cli --console=plain <<EOF
+load-ecu "$XDF" "$BIN"
+simulate static --rpm 5500 --load 280 --baro-mbar 1013
+quit
+EOF
 
 # PID simulation for boost transient
-echo 'load-ecu $XDF $BIN
-pid-sim --target 2500 --start 1013 --rpm 4000
-quit' | ./gradlew -q cli
+./gradlew -q cli --console=plain <<EOF
+load-ecu "$XDF" "$BIN"
+simulate pid --target 2500 --start-mbar 1013 --rpm 4000
+quit
+EOF
 
-# What-if analysis for timing change
-echo 'load-ecu $XDF $BIN
-what-if KFZWOP --cell 5500,282 --from 15.0 --to 12.0
-quit' | ./gradlew -q cli
+# Log-calibrated comparison of the base and candidate BINs
+./gradlew -q cli --console=plain <<EOF
+load-ecu "$XDF" "$BIN"
+logs load "$LOGS"
+simulate plant --candidate-bin "$PROPOSED_BIN" --json
+quit
+EOF
 ```
 
 ### Simulation Decision Rules
@@ -164,10 +175,10 @@ quit' | ./gradlew -q cli
 
 ```bash
 # Safety check proposed binary
-bin/me7-safety-check --xdf $XDF --bin $PROPOSED_BIN --reference $CURRENT_BIN --all --format json
+bin/me7-safety-check --xdf "$XDF" --bin "$PROPOSED_BIN" --reference "$CURRENT_BIN" --all --format json
 
 # Cross-map coherence
-bin/me7-safety-check --xdf $XDF --bin $PROPOSED_BIN --coherence --format json
+bin/me7-safety-check --xdf "$XDF" --bin "$PROPOSED_BIN" --coherence --format json
 ```
 
 ### Safety Constraints
@@ -187,26 +198,26 @@ bin/me7-safety-check --xdf $XDF --bin $PROPOSED_BIN --coherence --format json
 **Goal:** Write the corrected binary with full traceability.
 
 ```bash
-# Write with safety check and verification
-bin/me7-bin-write --xdf $XDF --bin $CURRENT --out $NEXT \
-  --apply-optimizer $OPTIMIZER_OUTPUT \
+# Write a reviewed changes file with validation and readback
+bin/me7-bin-write --xdf "$XDF" --bin "$CURRENT" --out "$NEXT" \
+  --apply-changes "$CHANGES" \
   --safety-check --verify
 
 # Compare what changed
-bin/me7-bin-compare --xdf $XDF --old $CURRENT --new $NEXT --format json
+bin/me7-bin-compare --xdf "$XDF" --base "$CURRENT" --target "$NEXT" --json
 ```
 
 ### Write Traceability
 
 ```bash
 # Record version
-bin/me7-registry register --db $DB \
-  --version $NEW_VERSION --bin $NEXT --xdf $XDF \
-  --parent $CURRENT_VERSION --notes "Applied optimizer KFLDRL/KFLDIMX + KFZWOP timing"
+bin/me7-registry register --db "$DB" \
+  --version "$NEW_VERSION" --bin "$NEXT" --xdf "$XDF" \
+  --parent "$CURRENT_VERSION" --notes "Applied optimizer KFLDRL/KFLDIMX + KFZWOP timing"
 
 # Record decisions
-bin/me7-registry record --db $DB \
-  --version $NEW_VERSION --map KFLDRL \
+bin/me7-registry record --db "$DB" \
+  --version "$NEW_VERSION" --map KFLDRL \
   --action "apply_optimizer" --reason "Pressure error 12% → target <10%" \
   --confidence 85 --agent copilot
 ```
@@ -217,13 +228,13 @@ bin/me7-registry record --db $DB \
 
 ```bash
 # Record metrics after analysis
-bin/me7-registry converge --db $DB --version $NEW_VERSION \
-  --knock $KNOCK --pressure-error $PERR --ltft $LTFT \
-  --torque-intervention $TORQUE --wot-lambda-min $LAMBDA \
-  --boost-stability $STABILITY --maf-error $MAF
+bin/me7-registry converge --db "$DB" --version "$NEW_VERSION" \
+  --knock "$KNOCK" --pressure-error "$PERR" --ltft "$LTFT" \
+  --torque-intervention "$TORQUE" --wot-lambda-min "$LAMBDA" \
+  --boost-stability "$STABILITY" --maf-error "$MAF"
 
 # Check status
-bin/me7-registry status --db $DB --format json
+bin/me7-registry status --db "$DB" --format json
 ```
 
 ### Convergence Criteria

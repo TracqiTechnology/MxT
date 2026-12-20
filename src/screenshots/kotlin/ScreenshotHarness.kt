@@ -12,6 +12,11 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -30,6 +35,9 @@ import di.CarScopeOwner
 import di.LocalMxTKoin
 import di.MxTKoin
 import di.mxTStoreAppModule
+import domain.math.map.Map3d
+import domain.port.BinWriteGateway
+import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationRepository
 import domain.port.CarLogLibraryRepository
@@ -47,6 +55,7 @@ import ui.components.FileChooser
 import ui.components.LocalFileChooser
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.jetbrains.skia.EncodedImageFormat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
@@ -789,11 +798,136 @@ fun main() {
     }
     captureFuelTrimGrid()
     captureLdrpidPid("med17/ldrpid_pid_404e.png", Ldrpid.med17Logs, Ldrpid.pidPill)
+    harnessController.closeCar()
+    harnessKoinApp.close()
+
+    // Keep each walkthrough car in its own store, away from the earlier demo cars and logs.
+    initProjectStore(File(ProjectStore.appDataDir(), "readme-me7"))
+    captureReadmeWorkflow()
+    harnessController.closeCar()
+    harnessKoinApp.close()
+
+    initProjectStore(File(ProjectStore.appDataDir(), "readme-med17"))
+    captureReadmeMed17Calibration(med17Bin, med17Xdf)
+
     // Close open car & Koin container cleanly
     harnessController.closeCar()
     harnessKoinApp.close()
 
     println("All screenshots generated in $outputRoot/")
+}
+
+/** The README follows a fresh 551M car from its stock files to a finished R1. */
+private fun captureReadmeWorkflow() {
+    val carName = "2000 Audi S4 551M"
+    val bin = File("example/me7/bin/8D0907551M-0002.bin")
+    val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
+    openCarWithFiles(
+        customerName = ProjectMigration.CUSTOMER_NAME,
+        carName = carName,
+        family = EcuPlatform.ME7,
+        bin = bin,
+        xdf = xdf,
+        partNumber = "8D0907551M",
+    )
+    captureNewCarDetected("workflow/me7-new-car.png", carName)
+
+    val car = checkNotNull(harnessController.openCar.value)
+    // These logs belong to the stock calibration currently on the example car.
+    harnessController.markRevisionOnTheCar(0)
+    awaitWorkflowBin(projectStore.revisionBin(car.id, 0))
+    harnessWorkspace.setLogHeader(Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER, "ti_b1")
+    val tables = harnessCalibration.state.value.tables.map { it.first }
+    for (slot in listOf(
+        CalibrationMapSlot.MLHFM, CalibrationMapSlot.KFMIOP,
+        CalibrationMapSlot.KFMIRL, CalibrationMapSlot.KFZWOP, CalibrationMapSlot.KFZW,
+        CalibrationMapSlot.KFLDRL, CalibrationMapSlot.KFLDIMX, CalibrationMapSlot.KFPBRK,
+        CalibrationMapSlot.KFPBRKNW,
+    )) {
+        harnessCalibration.selectMap(slot, tables.first { it.tableName == slot.name })
+    }
+    // The XDF also gives the same KRKTE address a cc/min display definition.
+    harnessCalibration.selectMap(
+        CalibrationMapSlot.KRKTE,
+        tables.first { it.tableName == "KRKTE" && it.zAxis.unit == "ms/%" },
+    )
+    harnessCalibration.selectMap(
+        CalibrationMapSlot.KFURL,
+        tables.first { it.tableName == "KFURL" && "2x value" !in it.tableDescription },
+    )
+    val logDir = File("example/me7/logs/me7")
+    val logs = listOf("log_typical_20200922_105012.csv", "log_typical_20180722_131032.csv", "me7logger.csv")
+    check(harnessLogs.defaultRevision(car)?.number == 0)
+    useLogs(logs.map { File(logDir, it) })
+    check(harnessLogs.list(car.id, 0).size == logs.size)
+    captureScreen("workflow/me7-logs.png") {
+        MxTApp(NavigationState().also { it.navigateToCar(CarSection.RevisionLogs(0)) })
+    }
+    captureScreenWithLogData(
+        "workflow/me7-plotter.png",
+        readyTags = setOf("plotter-kpi-strip", "plotter-pane-canvas-2"),
+    ) {
+        MxTApp(NavigationState().also { it.navigateToPlotter() })
+    }
+
+    val draft = openDraft()
+    captureScreen("workflow/me7-calibration.png") { AppBehindDialog(CalibrationTab.KFMIOP) }
+    captureScreen("me7_limits_and_map.png") { AppBehindDialog(CalibrationTab.ME7_MAPS) }
+    captureScreenWithLogData("workflow/me7-closed-loop.png") {
+        AppBehindDialog(CalibrationTab.CLOSED_LOOP)
+    }
+    captureScreenWithLogData("workflow/me7-optimizer.png") {
+        MxTApp(NavigationState().also { it.navigateToOptimizer() })
+    }
+
+    val (definition, stock) = checkNotNull(harnessCalibration.findMap(CalibrationMapSlot.KFMIOP))
+    val row = stock.yAxis.size / 2
+    val column = stock.xAxis.size / 2
+    val edited = Map3d(stock).apply { zAxis[row][column] -= 0.75 }
+    val writer = harnessKoinApp.koin.get<BinWriteGateway>()
+    val result = writer.writeToDraft(definition, edited)
+    check(result == BinWriteOutcome.Success) { "Could not write the example's R1: $result" }
+    runBlocking {
+        withTimeout(15_000) { harnessCalibration.state.first { it.readCommit >= writer.commitCount.value } }
+    }
+    captureScreenWithLogData(
+        "workflow/me7-simulate.png",
+        readyTags = setOf("sim-plant-status", "sim-changed-maps", "sim-chart-boost"),
+    ) {
+        MxTApp(NavigationState().also { it.navigateToSimulate() })
+    }
+    captureScreen("workflow/me7-finish.png") {
+        AppBehindDialog(CalibrationTab.KFMIOP)
+        FinishDraftDialog(draft, onFinished = {}, onDismiss = {})
+    }
+    val finished = harnessDrafts.finish(draft, "Example calibration")
+    check(finished.number == 1)
+    captureScreen("workflow/me7-revisions.png") {
+        MxTApp(NavigationState().also { it.navigateToCar(CarSection.Revisions) })
+    }
+}
+
+/** Use a separate car with only the stock 404E BIN and its definition, with no logs imported. */
+private fun captureReadmeMed17Calibration(bin: File, xdf: File) {
+    openCarWithFiles(
+        customerName = ProjectMigration.CUSTOMER_NAME,
+        carName = "MED17 404E",
+        family = EcuPlatform.MED17,
+        bin = bin,
+        xdf = xdf,
+    )
+    awaitWorkflowBin(bin)
+    autoSelectMap(CalibrationMapSlot.KFMIOP, "KFMIOP")
+    val car = checkNotNull(harnessController.openCar.value)
+    check(harnessLogs.list(car.id, 0).isEmpty())
+    openDraft()
+    captureScreen("workflow/med17-calibration.png") { AppBehindDialog(CalibrationTab.KFMIOP) }
+}
+
+private fun awaitWorkflowBin(bin: File) = runBlocking {
+    withTimeout(15_000) {
+        harnessCalibration.state.first { it.mapSource == bin.absoluteFile && it.tables.isNotEmpty() }
+    }
 }
 
 
@@ -1123,8 +1257,8 @@ private fun openDraft(): DraftCar {
 }
 
 /** A store of its own under `mxt.appDataDir`, with customer "You" and "Customer B". */
-private fun initProjectStore() {
-    val root = ProjectStore.appDataDir().also { deleteTreeWindowsSafe(it) }
+private fun initProjectStore(root: File = ProjectStore.appDataDir()) {
+    deleteTreeWindowsSafe(root)
     projectStore = ProjectStore(root)
     harnessController = AppProjectController(projectStore)
     val sharedAxisOverride = module {
@@ -1156,6 +1290,7 @@ private fun openCarWithFiles(
     bin: File?,
     xdf: File?,
     importTune: Boolean = false,
+    partNumber: String? = null,
 ) {
     val customer = projectStore.customers.value.first { it.name == customerName }
     val defs = CarDefinitions(xdf = xdf?.absolutePath)
@@ -1167,7 +1302,7 @@ private fun openCarWithFiles(
             stockBin = bin,
             definitions = defs,
             profileName = null,
-            partNumber = null,
+            partNumber = partNumber,
             workingBin = bin,
         )
     } else {
@@ -1194,7 +1329,7 @@ private fun openCarWithFiles(
  * New car after a BIN is chosen: the scene's own file chooser answers with a stock BIN beside its XDF and
  * the "Choose BIN" button is pressed, so what the image shows is what the detection concluded.
  */
-private fun captureNewCarDetected(filename: String) {
+private fun captureNewCarDetected(filename: String, carName: String? = null) {
     print("Capturing $filename (BIN chosen)...")
     val folder = File(ProjectStore.appDataDir(), "user-folder").also { it.mkdirs() }
     val bin = File("example/me7/bin/8D0907551M-0002.bin").copyTo(File(folder, "8D0907551M-0002.bin"), overwrite = true)
@@ -1215,6 +1350,11 @@ private fun captureNewCarDetected(filename: String) {
     scene.sendPointerEvent(PointerEventType.Release, press)
     Thread.sleep(2500)   // the detection reads the BIN off the UI thread
     repeat(30) { scene.render((it + 10) * 16_000_000L) }
+    if (carName != null) {
+        val nameField = scene.taggedNodes().getValue("new-car-name")
+        val setText = checkNotNull(nameField.config.getOrNull(SemanticsActions.SetText)?.action)
+        check(setText(AnnotatedString(carName))) { "Could not enter the example car's name" }
+    }
     val image = scene.render(600_000_000L)
     val data = image.encodeToData(EncodedImageFormat.PNG) ?: error("Failed to encode $filename to PNG")
     writeImage(filename, data.bytes)
@@ -1264,7 +1404,8 @@ private fun captureScreenWithLogData(
     width: Int = 1480,
     height: Int = 1080,
     fontScale: Float = 1f,
-    loadData: () -> Unit,
+    loadData: () -> Unit = {},
+    readyTags: Set<String> = emptySet(),
     content: @Composable () -> Unit
 ) {
     print("Capturing $filename (with log data)...")
@@ -1277,7 +1418,14 @@ private fun captureScreenWithLogData(
     }
     // Frames are drawn while the logs are parsed in the background, so state reaches the compose tree.
     var frame = 0
-    renderFor(scene, 4500) { frame++ }
+    if (readyTags.isEmpty()) {
+        renderFor(scene, 4500) { frame++ }
+    } else {
+        check(waitFor(timeoutMs = 15_000) {
+            scene.render((frame++) * 16_000_000L)
+            scene.taggedNodes().keys.containsAll(readyTags)
+        }) { "$filename is missing ${readyTags - scene.taggedNodes().keys}" }
+    }
     repeat(40) { scene.render((frame++) * 16_000_000L) }
     val image = scene.render(800_000_000L + frame * 16_000_000L)
     val data = image.encodeToData(EncodedImageFormat.PNG)
@@ -1286,6 +1434,11 @@ private fun captureScreenWithLogData(
     scene.close()
     println(" done")
 }
+
+private fun ImageComposeScene.taggedNodes() =
+    semanticsOwners.flatMap { it.getAllSemanticsNodes(mergingEnabled = false) }
+        .mapNotNull { node -> node.config.getOrNull(SemanticsProperties.TestTag)?.let { it to node } }
+        .toMap()
 
 /** Draws frames for [millis] of wall time; [next] gives the frame counter. */
 private fun renderFor(scene: ImageComposeScene, millis: Long, next: () -> Int) {

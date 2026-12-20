@@ -18,8 +18,12 @@ The harness chains five tools:
 
 ## Quick Start
 
+The current `me7-tune-analyze` wrapper still calls retired MxT CLI commands. Its report can
+omit the affected CLI phases. Use the [MxT CLI](#mxt-cli) directly for optimizer, fueling and
+limits results. The examples below show the wrapper's arguments.
+
 ```bash
-# Full analysis
+# Analyze with the wrapper
 bin/me7-tune-analyze \
   --xdf /path/to/definition.xdf \
   --bin /path/to/current.bin \
@@ -48,6 +52,8 @@ Loads XDF + BIN via MxT CLI, exports 13 key maps as CSV files.
 If `--baseline-bin` is provided, extracts the same maps from the baseline and produces a unified diff showing exactly what changed.
 
 ### Phase 2: MxT Optimizer
+
+The wrapper’s CLI integration needs updating. Use `optimize` directly for this phase.
 Runs the 6-phase boost/load optimizer on all WOT data:
 1. WOT detection and filtering
 2. Pressure error analysis (pssol vs pvdks)
@@ -171,39 +177,39 @@ The tune is "converged" when:
 | MLHFM scaling | 2-3 | Fuel trims guide correction, but each correction shifts operating point |
 | KFLDIMX limits | 1-2 | Typically set alongside KFLDRL |
 
-### End-to-End Example (sea-level adaptation)
+### Example with a Known-Good Reference BIN
 
 ```bash
-# 1. Analyze current tune against logs
+# 1. Run the standalone analysis phases against the logs
 bin/me7-tune-analyze \
-  --xdf ~/Dropbox/S4/8D0907551M-latest/8D0907551M-20190711.xdf \
-  --bin ~/Dropbox/S4/tunes/kaleb/v3.2.1/mmodified_v321.bin \
-  --logs ~/Dropbox/S4/ME7Logger/logs/ \
-  --baseline-bin ~/Dropbox/S4/tunes/kaleb/v2.7.4/mmodified_v274.bin
+  --xdf "<xdf>/8D0907551M-20190711.xdf" \
+  --bin "<tunes>/v3.2.1/mmodified_v321.bin" \
+  --logs "<logs>/" \
+  --baseline-bin "<tunes>/v2.7.4/mmodified_v274.bin"
 
-# 2. Compare Denver (known good) vs Washington (current)
+# 2. Compare the known-good and current BINs
 python3 bin/me7-bin-compare \
-  --xdf ~/Dropbox/S4/8D0907551M-latest/8D0907551M-20190711.xdf \
-  --base ~/Dropbox/S4/tunes/kaleb/v2.7.4/mmodified_v274.bin \
-  --target ~/Dropbox/S4/tunes/kaleb/v3.2.1/mmodified_v321.bin \
+  --xdf "<xdf>/8D0907551M-20190711.xdf" \
+  --base "<tunes>/v2.7.4/mmodified_v274.bin" \
+  --target "<tunes>/v3.2.1/mmodified_v321.bin" \
   --cells
 
 # 3. Write corrected binary
 python3 bin/me7-bin-write \
-  --xdf ~/Dropbox/S4/8D0907551M-latest/8D0907551M-20190711.xdf \
-  --bin ~/Dropbox/S4/tunes/kaleb/v3.2.1/mmodified_v321.bin \
-  --out ~/Dropbox/S4/tunes/kaleb/v3.2.2/mmodified_v322.bin \
+  --xdf "<xdf>/8D0907551M-20190711.xdf" \
+  --bin "<tunes>/v3.2.1/mmodified_v321.bin" \
+  --out "<tunes>/v3.2.2/mmodified_v322.bin" \
   --verify \
-  --restore KFLAMKRL --from ~/Dropbox/S4/tunes/kaleb/v2.7.4/mmodified_v274.bin \
-  --restore KFZWWLNM --from ~/Dropbox/S4/tunes/kaleb/v2.7.4/mmodified_v274.bin \
-  --apply-optimizer /tmp/me7-analysis/*/phase2_optimizer.txt \
+  --restore KFLAMKRL --from "<tunes>/v2.7.4/mmodified_v274.bin" \
+  --restore KFZWWLNM --from "<tunes>/v2.7.4/mmodified_v274.bin" \
+  --apply-optimizer /path/to/optimizer-report.txt \
   --iat-taper KFTARX --profile 1.02,1.02,0.97,0.97,0.92,0.75,0.75,0.60
 
 # 4. Verify output
 python3 bin/me7-bin-compare \
-  --xdf ~/Dropbox/S4/8D0907551M-latest/8D0907551M-20190711.xdf \
-  --base ~/Dropbox/S4/tunes/kaleb/v3.2.1/mmodified_v321.bin \
-  --target ~/Dropbox/S4/tunes/kaleb/v3.2.2/mmodified_v322.bin \
+  --xdf "<xdf>/8D0907551M-20190711.xdf" \
+  --base "<tunes>/v3.2.1/mmodified_v321.bin" \
+  --target "<tunes>/v3.2.2/mmodified_v322.bin" \
   --cells
 
 # 5. Flash, log, repeat from step 1 with new logs
@@ -223,31 +229,35 @@ Vehicles with the 5180 MAP sensor modification have extended load ranges (up to 
 
 ```bash
 # REPL mode
-cd ~/Projects/ME7Tuner && ./gradlew -q cli
+cd /path/to/MxT && ./gradlew -q cli
 
-# One-shot
-echo 'load-ecu x.xdf x.bin
+# Inspect a public example in one CLI session
+./gradlew -q cli --console=plain <<'EOF'
+load-ecu example/me7/xdf/8D0907551M-20190711.xdf example/me7/bin/8D0907551M-0002.bin
 map KFZWOP
-quit' | ./gradlew -q cli
+quit
+EOF
 
 # Available commands
-load-ecu <xdf> <bin>          # Load ECU files
-load-logs <dir> [--type T]    # Load logs (optimizer|closed|open|ldrpid)
-maps [filter]                 # List maps
-map <name>                    # Show map values
-optimize                      # Run optimizer
-mlhfm-correct [--mode M]     # MAF correction (closed|open)
-krkte [--displacement N]      # Injection constant
-limits                        # Mechanical limits
-summary                       # Session overview
-export <map> <file.csv>       # Export map to CSV
+status                                  # Open car, BIN, draft, logs, dyno profile
+load-ecu <def> <bin> [--5120] [--draft] # Load ECU files
+maps [filter] [--limit N]               # List maps
+map <name> [--no-values]                # Show map values
+logs load <paths...>                    # Load log files or folders
+logs limits                             # Mechanical limits and safety checks
+optimize [--dry-run] [--apply]          # Run optimizer
+calibrate-me7 <calc> [--key val ...]    # ME7 calculators: krkte, mlhfm, kfmiop, kfmirl, ldrpid, ...
+write-map <name> [--scalar V] [--dry-run]
+checksum <verify|fix> [in.bin] [out.bin]
+export <map_csv|dyno_csv|xdf_patch> <out_path> [--map name]
+help                                    # The full list; see also agent-mcp-guide.md
 ```
 
 ### ecuxPlot CLI
 
 ```bash
 # REPL mode
-cd ~/Projects/ecuxplot && java -cp "build/classes:lib/*" org.nyet.ecuxplot.ECUxCLI
+cd /path/to/ecuxplot && java -cp "build/classes:lib/*" org.nyet.ecuxplot.ECUxCLI
 
 # Available commands
 load <name> <dir>             # Load log directory as named group
@@ -283,6 +293,10 @@ python3 bin/me7-knock-analyze /path/to/logs/ --rpm-min 2000 --rpm-max 7000
 
 ### Binary Writer
 
+`--apply-optimizer` reads legacy formatted tables. For suggestions produced by the current CLI,
+review them and either write them into an MxT draft with `optimize --apply` or provide explicit
+map values with `--set-map` or `--apply-changes`.
+
 ```bash
 # Restore maps from a reference binary
 python3 bin/me7-bin-write \
@@ -290,15 +304,15 @@ python3 bin/me7-bin-write \
   --restore KFLAMKRL --from reference.bin \
   --restore KFZWWLNM --from reference.bin
 
-# Apply MxT optimizer suggestions
+# Apply suggestions from a legacy formatted optimizer report
 python3 bin/me7-bin-write \
   --xdf def.xdf --bin current.bin --out corrected.bin \
-  --apply-optimizer /tmp/me7-analysis/*/phase2_optimizer.txt
+  --apply-optimizer /path/to/optimizer-report.txt
 
 # Apply knock analysis timing reductions
 python3 bin/me7-bin-write \
   --xdf def.xdf --bin current.bin --out corrected.bin \
-  --apply-knock /tmp/me7-analysis/*/phase7_knock.json
+  --apply-knock /path/to/knock-report.json
 
 # Write IAT load taper (one factor per IAT axis breakpoint, cold→hot)
 python3 bin/me7-bin-write \
@@ -314,7 +328,7 @@ python3 bin/me7-bin-write \
 python3 bin/me7-bin-write \
   --xdf def.xdf --bin current.bin --out corrected.bin --verify \
   --restore KFLAMKRL --from reference.bin \
-  --apply-optimizer /tmp/me7-analysis/*/phase2_optimizer.txt \
+  --apply-optimizer /path/to/optimizer-report.txt \
   --iat-taper KFTARX --profile 1.02,1.02,0.97,0.97,0.92,0.75,0.75,0.60
 
 # Batch changes from JSON spec
@@ -364,13 +378,13 @@ For AI agents using this harness, here is the complete tuning workflow:
 
 ### Step-by-Step Agent Protocol
 
-1. **Run `me7-tune-analyze`** with the current XDF, BIN, and log directory
+1. Run `me7-tune-analyze` for its standalone analysis and run the current [MxT CLI](#mxt-cli) commands directly for the affected phases
 2. **Read `REPORT.md`** in the analysis output directory
 3. **Interpret each phase** — extract actionable corrections:
-   - `phase2_optimizer.txt` → KFLDRL/KFLDIMX values (boost control)
+   - `optimize` in MxT CLI → KFLDRL/KFLDIMX values (boost control)
    - `phase7_knock.json` → KFZWOP timing reductions (knock safety)
-   - `phase4_mlhfm.txt` → MLHFM corrections (MAF scaling)
-   - `phase5_limits.txt` → Hardware limit warnings
+   - `calibrate-me7 mlhfm` in MxT CLI → MLHFM corrections (MAF scaling)
+   - `logs limits` in MxT CLI → hardware limit warnings
    - `phase6_ecuxplot.txt` → Overall power/efficiency assessment
 4. **Compare against baseline** using `me7-bin-compare` if a known-good binary exists
 5. **Write corrected binary** using `me7-bin-write`:
@@ -399,7 +413,7 @@ For AI agents using this harness, here is the complete tuning workflow:
 ### Version Management
 
 When writing new binaries, follow the versioning convention:
-- Binaries live at `~/Dropbox/S4/tunes/kaleb/v{major}.{minor}.{patch}/`
+- Binaries live at `<tunes>/v{major}.{minor}.{patch}/`
 - Increment the patch version for each iteration (v3.2.1 → v3.2.2 → v3.2.3)
 - Each version directory should contain the BIN file and a `.log` changelog
 - The changelog is automatically generated by `me7-bin-write`

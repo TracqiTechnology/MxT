@@ -4,6 +4,9 @@ How to audit MxT's documentation against the app, regenerate its screenshots and
 The source of truth flows **app, then screenshots, then docs**. Never edit a screenshot by hand to match
 a document; change the app or the harness and regenerate.
 
+The README is a guide to using the app first. Its reference material sits under **Details**, one collapsed
+section per topic; keep new reference text there and keep the guide short.
+
 ## Generating screenshots
 
 ```bash
@@ -31,7 +34,7 @@ In order, each platform loading its own example XDF and BIN:
 
 1. **ME7**: `example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf` with
    `example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin`. It auto-selects the maps, then captures the banner, the customer,
-   car and revision screens, every ME7 calibration screen, the log-driven screens (Closed Loop, Open Loop,
+   car and revision screens, the ME7 calibration screens, the log-driven screens (Closed Loop, Open Loop,
    PLSOL), the Optimizer, dialogs and status lines, the narrow window, the tools, the logs and logger
    screens, and the draft workflow. Output: `documentation/images/`, plus `dialogs/`, `narrow/`, `tools/`,
    `components/` (the component gallery), `logs/` and `draft/`.
@@ -42,6 +45,10 @@ In order, each platform loading its own example XDF and BIN:
    platforms is captured without a harness change.
 3. **MED17**: `example/med17/404E/404E_normal.xdf` with `MED17_1_62_STOCK.bin`. Output:
    `documentation/images/med17/`, and the 404E draft-workflow scenes in `draft/`.
+4. **README workflow**: `documentation/images/workflow/` follows a fresh ME7 car using the public
+   551M stock BIN, matching XDF and three ME7Logger CSVs. The companion MED17 capture uses the
+   404E stock BIN and its XDF on a separate car with no logs. For the ME7 guide the same 551M
+   car supplies `documentation/images/me7_limits_and_map.png`.
 
 The task depends on `installPrivateTestData`, which copies the private MED17 test data from
 `TracqiTechnology/me7-internal` (cloned next to MxT, or `-PmxtInternalFixtures=/path/to/me7-internal`) into
@@ -57,7 +64,7 @@ The harness does not produce `documentation/images/charts/` (written by `scripts
 
 In `src/screenshots/kotlin/ScreenshotHarness.kt`:
 
-1. If the screen needs a new map preference, add `autoSelectMap(XxxPreferences, "MAP_NAME")` to the setup for
+1. If the screen needs a new map preference, add `autoSelectMap(CalibrationMapSlot.X, "MAP_NAME")` to the setup for
    its platform (the ME7 block is near the top of `main`; the MED17 block follows the `404E` load).
 2. Add a `captureScreen("filename.png") { ... }` block that navigates to the target with
    `NavigationState().navigateToCalibration(CalibrationTab.X)` (or `navigateToTools`, `navigateToCar`) and
@@ -72,13 +79,19 @@ In `src/screenshots/kotlin/ScreenshotHarness.kt`:
 When auditing the documentation against the current app:
 
 1. **Enumerate the tabs.** Read `src/main/kotlin/ui/navigation/CalibrationTab.kt` and `ToolsTab.kt` for the
-   authoritative lists and their platform assignments. `EcuPlatform` (`src/main/kotlin/data/model/EcuPlatform.kt`)
+   authoritative lists and their platform assignments. `EcuPlatform` (`core/src/main/kotlin/data/model/EcuPlatform.kt`)
    defines the platforms: `ME7`, `MED17`, `MED9`, `MOTRONIC`. A tab's label and tooltip can differ per
    platform (`labelOverrides`, `tooltipOverrides`: `KFMIOP` is `KFLMIOP` on MED17 and `KFMDOPT` on Motronic).
 2. **Cross-reference `README.md`.** Every tab and tool needs, as applicable to its platforms:
+   - its name in the table under "What you get for your ECU" (the lists come from each ECU module's
+     `calibrationWorkflows` and `toolsWorkflows`, and the labels from its nomenclature);
    - an entry in the Tool Catalog, and a Platform Differences row wherever behaviour differs between platforms;
-   - a section with a description, usage and a screenshot;
+   - for a tool, a section under Details with a description and usage;
    - the stability tier shown in Feature Maturity (`EcuPlatform.stability`, `StabilityLevel`).
+
+   Then read "The workflow, step by step" against the app and check each control label against the source.
+   The app's own Help buttons open `README.md#closed-loop-mlhfm` and `README.md#open-loop`; the README keeps
+   those two anchors above step 4.
 3. **Cross-reference `documentation/me7-calibration-guide.md`.** Every ME7 tab needs a Table of Contents entry,
    an algorithm description and usage instructions with ME7 screenshots.
 4. **Cross-reference `documentation/med17-calibration-guide.md`.** Every MED17 tab needs a Table of Contents
@@ -119,11 +132,12 @@ When auditing the documentation against the current app:
 | `src/screenshots/kotlin/ScreenshotHarness.kt` | Headless screenshot generator |
 | `src/main/kotlin/ui/navigation/CalibrationTab.kt` | Authoritative calibration tab list and platform assignments |
 | `src/main/kotlin/ui/navigation/ToolsTab.kt` | Authoritative tools tab list and platform assignments |
-| `src/main/kotlin/data/model/EcuPlatform.kt` | Platforms, display names and stability tiers |
-| `README.md` | User-facing feature documentation (landing page) |
+| `core/src/main/kotlin/data/model/EcuPlatform.kt` | Platforms, display names and stability tiers |
+| `README.md` | How to use the app, then the reference under Details (landing page) |
 | `documentation/me7-calibration-guide.md` | ME7 step-by-step calibration guide |
 | `documentation/med17-calibration-guide.md` | MED17 step-by-step calibration guide |
 | `documentation/images/` | ME7 screenshots; subdirectories `med17/`, `med9/`, `motronic/`, `tools/`, `dialogs/`, `narrow/`, `components/`, `charts/`, `compressor_maps/` |
+| `documentation/images/workflow/` | Harness-generated README walkthrough and 404E companion screenshot |
 
 ## When something is wrong
 
