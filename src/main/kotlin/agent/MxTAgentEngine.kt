@@ -215,12 +215,14 @@ class MxTAgentEngine(
         currentPrimary: Map3d?,
         dryRun: Boolean,
         confirmSharedAxes: Boolean = true,
-    ): JsonObject = AgentMapWriteService.commitOrPreviewBatch(this, primary, currentPrimary, dryRun, confirmSharedAxes)
+        postProcessSibling: ((TableDefinition, Map3d, Map3d) -> Map3d)? = null,
+    ): JsonObject = AgentMapWriteService.commitOrPreviewBatch(this, primary, currentPrimary, dryRun, confirmSharedAxes, postProcessSibling)
 
     internal fun commitMultiTableBatch(
         writes: List<Pair<TableDefinition, Map3d>>,
         dryRun: Boolean,
-    ): JsonObject = AgentMapWriteService.commitMultiTableBatch(this, writes, dryRun)
+        postProcessSibling: ((TableDefinition, Map3d, Map3d) -> Map3d)? = null,
+    ): JsonObject = AgentMapWriteService.commitMultiTableBatch(this, writes, dryRun, postProcessSibling)
 
     internal fun summarizeMapDelta(before: Map3d?, after: Map3d): AgentMapWriteService.CellDeltaSummary =
         AgentMapWriteService.summarizeMapDelta(before, after)
@@ -238,17 +240,7 @@ class MxTAgentEngine(
             return d == "x axis" || d == "y axis" ||
                 n.startsWith("axis:") || n.endsWith(" axis") || n.contains(" addr")
         }
-        fun isDisplayAlias(def: TableDefinition): Boolean {
-            val combined = "${def.tableName} ${def.tableDescription} ${def.zAxis.unit}".lowercase(java.util.Locale.ROOT)
-            return combined.contains("(psi)") || combined.contains(" psi") ||
-                def.zAxis.unit.contains("psi", ignoreCase = true) ||
-                combined.contains("(afr)") || def.zAxis.unit.equals("afr", ignoreCase = true) ||
-                combined.contains("(bar)") || def.zAxis.unit.equals("bar", ignoreCase = true) ||
-                combined.contains("g/sec")
-        }
-        val queryLower = name.trim().lowercase(java.util.Locale.ROOT)
-        val queryWantsAlias = queryLower.contains("psi") || queryLower.contains("bar") ||
-            queryLower.contains("afr") || queryLower.contains("g/s")
+        val queryWantsAlias = queryWantsDisplayAlias(name)
         fun pickPreferred(candidates: List<Pair<TableDefinition, Map3d>>): Pair<TableDefinition, Map3d>? {
             if (candidates.size <= 1 || queryWantsAlias) return candidates.firstOrNull()
             return candidates.firstOrNull { !isDisplayAlias(it.first) } ?: candidates.firstOrNull()
@@ -330,5 +322,18 @@ class MxTAgentEngine(
     override fun close() {
         if (draftServiceLazy.isInitialized()) runCatching { draftService.close() }
         if (draftProjectsLazy.isInitialized()) runCatching { draftProjects.close() }
+    }
+
+    companion object {
+        private val DISPLAY_ALIAS_REGEX = Regex(
+            """(?<![a-z])(psi|afr|bar|mbar|g/sec|g/s|cc/min)(?![a-z])""",
+            RegexOption.IGNORE_CASE
+        )
+
+        internal fun isDisplayAlias(def: TableDefinition): Boolean =
+            DISPLAY_ALIAS_REGEX.containsMatchIn("${def.tableName} ${def.tableDescription} ${def.zAxis.unit}")
+
+        internal fun queryWantsDisplayAlias(query: String): Boolean =
+            DISPLAY_ALIAS_REGEX.containsMatchIn(query)
     }
 }

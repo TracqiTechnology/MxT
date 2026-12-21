@@ -60,14 +60,21 @@ object Kfzw {
         kfzwNew: Array<Array<Double>>,
         minLoadPct: Double = 80.0,
         quantizeStepDeg: Double = 0.75,
-        minFloorDeg: Double = -13.5
+        minFloorDeg: Double = -13.5,
+        quantizeOffsetDeg: Double = 0.0
     ): Array<Array<Double>> {
         if (kfzwOld.isEmpty() || kfzwNew.isEmpty() || xAxisOld.isEmpty() || xAxisNew.isEmpty()) {
             return kfzwNew
         }
         val step = quantizeStepDeg.takeIf { it.isFinite() && it > 0.0 } ?: 0.75
+        val offset = quantizeOffsetDeg.takeIf { it.isFinite() } ?: 0.0
         val oldColsMax = xAxisOld.size
         val newColsMax = xAxisNew.size
+
+        fun floorToGrid(v: Double): Double {
+            val q = kotlin.math.floor((v - offset) / step + 1e-9) * step + offset
+            return maxOf(q, minFloorDeg)
+        }
 
         fun evalPiecewiseFlatTop(xs: Array<Double>, zs: Array<Double>, len: Int, xq: Double): Double {
             if (len <= 0) return minFloorDeg
@@ -98,17 +105,22 @@ object Kfzw {
             if (oldLen == 0 || newLen == 0) return@Array outRow
 
             val oldTop = xAxisOld[oldLen - 1]
-            // Pass 1: Clamp breakpoints at or above minLoadPct directly to flat-top base curve
+            // Pass 1: Clamp breakpoints at or above minLoadPct to flat-top base curve and floor
+            // to the quantization grid so signed truncation toward zero in BinWriter never advances
+            // timing upward on writeback. Also floor a negative boundary column straddling minLoadPct.
             for (c in 0 until newLen) {
                 val xq = xAxisNew[c]
-                if (!xq.isFinite() || xq < minLoadPct || !outRow[c].isFinite()) continue
-                val baseVal = evalPiecewiseFlatTop(xAxisOld, oldRow, oldLen, xq)
-                if (outRow[c] > baseVal) {
-                    outRow[c] = maxOf(baseVal, minFloorDeg)
+                if (!xq.isFinite() || !outRow[c].isFinite()) continue
+                if (xq >= minLoadPct) {
+                    val baseVal = evalPiecewiseFlatTop(xAxisOld, oldRow, oldLen, xq)
+                    outRow[c] = floorToGrid(minOf(outRow[c], baseVal))
+                } else if (c + 1 < newLen && xAxisNew[c + 1].isFinite() && xAxisNew[c + 1] >= minLoadPct && outRow[c] < 0.0) {
+                    outRow[c] = floorToGrid(outRow[c])
                 }
             }
 
-            // Pass 2: Pull endpoints of any wider chord spanning concave base breakpoints
+            // Pass 2: Pull the higher-weight endpoint (leverage <= 2x) of any wider chord spanning
+            // concave base breakpoints, floored to the quantization grid.
             for (iter in 0 until 40) {
                 var changed = false
                 for (xq in checkLoads) {
@@ -124,26 +136,38 @@ object Kfzw {
                                 break
                             }
                         }
-                        val pullCol = if (seg >= newLen - 1) {
-                            newLen - 1
+                        val pullCol: Int
+                        val chosenWeight: Double
+                        if (seg >= newLen - 1) {
+                            pullCol = newLen - 1
+                            chosenWeight = 1.0
                         } else {
                             val leftX = xAxisNew[seg]
                             val rightX = xAxisNew[seg + 1]
-                            val rightWeight = if (rightX > leftX) (xq - leftX) / (rightX - leftX) else 1.0
-                            when {
-                                leftX < minLoadPct -> seg + 1
-                                rightWeight >= 0.5 -> seg + 1
-                                else -> seg
+                            val rightWeight = if (rightX > leftX) ((xq - leftX) / (rightX - leftX)).coerceIn(0.0, 1.0) else 1.0
+                            if (rightWeight >= 0.5) {
+                                pullCol = seg + 1
+                                chosenWeight = rightWeight
+                            } else {
+                                pullCol = seg
+                                chosenWeight = 1.0 - rightWeight
                             }
                         }
-                        val pullAmt = kotlin.math.ceil(excess / step - 1e-9) * step
+                        val requiredDrop = excess / chosenWeight.coerceAtLeast(0.5)
                         var targetCol = pullCol
-                        var nextVal = maxOf(outRow[targetCol] - pullAmt, minFloorDeg)
+                        var nextVal = floorToGrid(outRow[targetCol] - requiredDrop)
                         if (nextVal >= outRow[targetCol] - 1e-9 && seg < newLen - 1) {
                             val altCol = if (pullCol == seg + 1) seg else seg + 1
-                            if (xAxisNew[altCol] >= minLoadPct) {
+                            val altWeight = if (altCol == seg + 1) {
+                                val span = xAxisNew[seg + 1] - xAxisNew[seg]
+                                if (span > 0.0) ((xq - xAxisNew[seg]) / span).coerceIn(0.0, 1.0) else 1.0
+                            } else {
+                                val span = xAxisNew[seg + 1] - xAxisNew[seg]
+                                if (span > 0.0) ((xAxisNew[seg + 1] - xq) / span).coerceIn(0.0, 1.0) else 1.0
+                            }
+                            if (altWeight > 1e-3 && (xAxisNew[altCol] >= minLoadPct || xAxisNew[seg + 1] >= minLoadPct)) {
                                 targetCol = altCol
-                                nextVal = maxOf(outRow[targetCol] - pullAmt, minFloorDeg)
+                                nextVal = floorToGrid(outRow[targetCol] - excess / altWeight)
                             }
                         }
                         if (nextVal < outRow[targetCol] - 1e-9) {
@@ -152,10 +176,10 @@ object Kfzw {
                         }
                     }
                 }
-                // Keep extrapolated columns past oldTop non-increasing
+                // Keep extrapolated columns past oldTop (in boost) non-increasing
                 for (c in 1 until newLen) {
-                    if (xAxisNew[c] > oldTop + 1e-6 && outRow[c] > outRow[c - 1] + 1e-9) {
-                        outRow[c] = maxOf(outRow[c - 1], minFloorDeg)
+                    if (xAxisNew[c] >= minLoadPct && xAxisNew[c] > oldTop + 1e-6 && outRow[c] > outRow[c - 1] + 1e-9) {
+                        outRow[c] = floorToGrid(outRow[c - 1])
                         changed = true
                     }
                 }

@@ -758,26 +758,38 @@ object Me7MapCatalog : EcuMapCatalog {
             ?: fallbackTier.firstOrNull()
     }
 
+    private val DISPLAY_ALIAS_QUERY_REGEX = Regex(
+        """(?<![a-z])(psi|afr|bar|mbar|g/sec|g/s|cc/min)(?![a-z])""",
+        RegexOption.IGNORE_CASE
+    )
+
     override fun resolveCanonicalMap(
         name: String,
         mapList: List<Pair<TableDefinition, Map3d>>,
         hack5120: Boolean
     ): Pair<TableDefinition, Map3d>? {
-        val key = name.trim().uppercase(Locale.ROOT)
-        val asksDisplayAlias = key.contains("PSI") || key.contains("BAR") || key.contains("AFR") || key.contains("G/S")
+        val trimmed = name.trim()
+        val key = trimmed.uppercase(Locale.ROOT)
+        val asksDisplayAlias = DISPLAY_ALIAS_QUERY_REGEX.containsMatchIn(key)
         if (!asksDisplayAlias) {
-            val matchedSpec = Me7ProtectionMaps.Me7MapSpec.entries.firstOrNull { it.key == key }
-                ?: when {
-                    key.startsWith("LDRXN_") && !key.startsWith("LDRXNZK") -> Me7ProtectionMaps.Me7MapSpec.LDRXN
-                    key.startsWith("LDRXNZK_") -> Me7ProtectionMaps.Me7MapSpec.LDRXNZK
-                    key.startsWith("LAMFA_") && !key.startsWith("LAMFA_W") -> Me7ProtectionMaps.Me7MapSpec.LAMFA
-                    key.startsWith("KFLDHBN_") -> Me7ProtectionMaps.Me7MapSpec.KFLDHBN
-                    key.startsWith("KFLBTS_") -> Me7ProtectionMaps.Me7MapSpec.KFLBTS
-                    key.startsWith("KFDLULS_") -> Me7ProtectionMaps.Me7MapSpec.KFDLULS
-                    else -> null
+            val exactSpec = Me7ProtectionMaps.Me7MapSpec.entries.firstOrNull { it.key == key }
+            if (exactSpec != null) {
+                return Me7ProtectionMaps.resolve(mapList, exactSpec, hack5120 = hack5120)
+            }
+            val prefixSpec = when {
+                key.startsWith("LDRXN_") && !key.startsWith("LDRXNZK") -> Me7ProtectionMaps.Me7MapSpec.LDRXN
+                key.startsWith("LDRXNZK_") -> Me7ProtectionMaps.Me7MapSpec.LDRXNZK
+                key.startsWith("LAMFA_") && !key.startsWith("LAMFA_W") -> Me7ProtectionMaps.Me7MapSpec.LAMFA
+                key.startsWith("KFLDHBN_") -> Me7ProtectionMaps.Me7MapSpec.KFLDHBN
+                key.startsWith("KFLBTS_") -> Me7ProtectionMaps.Me7MapSpec.KFLBTS
+                key.startsWith("KFDLULS_") -> Me7ProtectionMaps.Me7MapSpec.KFDLULS
+                else -> null
+            }
+            if (prefixSpec != null) {
+                val exactNamed = mapList.filter { (d, _) -> d.tableName.trim().equals(trimmed, ignoreCase = true) }
+                if (exactNamed.isNotEmpty()) {
+                    return Me7ProtectionMaps.resolve(exactNamed, prefixSpec, hack5120 = hack5120)
                 }
-            matchedSpec?.let { spec ->
-                return Me7ProtectionMaps.resolve(mapList, spec, hack5120 = hack5120)
             }
         }
         return when (key) {

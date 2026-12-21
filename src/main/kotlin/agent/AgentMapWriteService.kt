@@ -251,6 +251,7 @@ internal object AgentMapWriteService {
         currentPrimary: Map3d?,
         dryRun: Boolean,
         confirmSharedAxes: Boolean = true,
+        postProcessSibling: ((TableDefinition, Map3d, Map3d) -> Map3d)? = null,
     ): JsonObject {
         val (def, newMap) = primary
         val draftBin = engine.writableDraftBin()
@@ -281,7 +282,20 @@ internal object AgentMapWriteService {
             )
         }
 
-        val batch = plan.buildBatch()
+        val rawBatch = plan.buildBatch()
+        val batch = if (postProcessSibling == null) rawBatch else {
+            val primaryKey = def.tableName to def.zAxis.address
+            rawBatch.mapIndexed { idx, (entryDef, entryMap) ->
+                if (idx == 0 && (entryDef.tableName to entryDef.zAxis.address) == primaryKey) {
+                    entryDef to entryMap
+                } else {
+                    val orig = engine.mapList.firstOrNull { (d, _) ->
+                        d.tableName == entryDef.tableName && d.zAxis.address == entryDef.zAxis.address
+                    }?.second
+                    if (orig != null) entryDef to postProcessSibling(entryDef, orig, entryMap) else entryDef to entryMap
+                }
+            }
+        }
 
         // Always validate encode + round-trip via gateway BEFORE touching disk.
         val beforeBytes = targetFile.readBytes()
@@ -331,6 +345,7 @@ internal object AgentMapWriteService {
         engine: MxTAgentEngine,
         writes: List<Pair<TableDefinition, Map3d>>,
         dryRun: Boolean,
+        postProcessSibling: ((TableDefinition, Map3d, Map3d) -> Map3d)? = null,
     ): JsonObject {
         val draftBin = engine.writableDraftBin()
         if (!dryRun && draftBin == null) {
@@ -347,7 +362,20 @@ internal object AgentMapWriteService {
             writes = writes,
             checkBatch = engine.binWriteGateway::checkBatch,
         )
-        val fullBatch = plan.buildBatch()
+        val rawBatch = plan.buildBatch()
+        val fullBatch = if (postProcessSibling == null) rawBatch else {
+            val primaryKeys = writes.mapTo(HashSet()) { it.first.tableName to it.first.zAxis.address }
+            rawBatch.map { (entryDef, entryMap) ->
+                if ((entryDef.tableName to entryDef.zAxis.address) in primaryKeys) {
+                    entryDef to entryMap
+                } else {
+                    val orig = engine.mapList.firstOrNull { (d, _) ->
+                        d.tableName == entryDef.tableName && d.zAxis.address == entryDef.zAxis.address
+                    }?.second
+                    if (orig != null) entryDef to postProcessSibling(entryDef, orig, entryMap) else entryDef to entryMap
+                }
+            }
+        }
         val beforeBytes = targetFile.readBytes()
         engine.binWriteGateway.checkBatch(targetFile, fullBatch)
         if (dryRun) {

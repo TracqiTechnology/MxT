@@ -226,6 +226,12 @@ internal object AgentProjectService {
                     ?: throw IllegalArgumentException(
                         "finish_draft requires an open project car; standalone drafts are already saved at ${engine.standaloneDraftBin?.absolutePath}"
                     )
+                if (engine.activeDraft == null) {
+                    return errorObj(
+                        "No active draft attached in this session. Open the draft first before calling finish_draft.",
+                        code = "no_draft",
+                    )
+                }
                 val car = engine.store.cars.value.firstOrNull { it.id == carId }
                     ?: throw IllegalArgumentException("Active car not found: $carId")
                 val dc = DraftCar(car.id, engine.store.carDir(car.id))
@@ -306,15 +312,7 @@ internal object AgentProjectService {
             return desc == "x axis" || desc == "y axis" ||
                 n.startsWith("axis:") || n.endsWith(" axis") || n.contains(" addr")
         }
-        fun isAliasView(d: TableDefinition): Boolean {
-            val combined = "${d.tableName} ${d.tableDescription} ${d.zAxis.unit}".lowercase(Locale.ROOT)
-            return combined.contains("(psi)") || combined.contains(" psi") ||
-                d.zAxis.unit.contains("psi", ignoreCase = true) ||
-                combined.contains("(afr)") || d.zAxis.unit.equals("afr", ignoreCase = true) ||
-                combined.contains("(bar)") || d.zAxis.unit.equals("bar", ignoreCase = true) ||
-                combined.contains("g/sec")
-        }
-        data class StorageKey(val zAddr: Int, val xAddr: Int?, val yAddr: Int?, val rows: Int, val cols: Int)
+        data class StorageKey(val zAddr: Int, val cellCount: Int)
         data class TableDiffEntry(
             val def: TableDefinition,
             val cellsChanged: Int,
@@ -324,31 +322,17 @@ internal object AgentProjectService {
             val meanSignedDelta: Double
         )
 
-        val byStorage = LinkedHashMap<StorageKey, MutableList<Pair<Pair<TableDefinition, domain.math.map.Map3d>, domain.math.map.Map3d>>>()
-        val pairCount = minOf(baseMaps.size, candMaps.size)
-        for (i in 0 until pairCount) {
-            val (def, bMap) = baseMaps[i]
-            val cMap = candMaps[i].second
-            if (isAxisHelper(def)) continue
-            val key = StorageKey(
-                zAddr = def.zAxis.address,
-                xAddr = def.xAxis?.address,
-                yAddr = def.yAxis?.address,
-                rows = bMap.zAxis.size,
-                cols = bMap.zAxis.firstOrNull()?.size ?: 0
-            )
-            byStorage.getOrPut(key) { mutableListOf() }.add((def to bMap) to cMap)
-        }
-
-        val allChanges = mutableListOf<TableDiffEntry>()
-        for ((_, group) in byStorage) {
-            val chosen = group.firstOrNull { !isAliasView(it.first.first) } ?: group.first()
-            val (def, bMap) = chosen.first
-            val cMap = chosen.second
+        fun computeDiffEntry(
+            def: TableDefinition,
+            bMap: domain.math.map.Map3d,
+            cMap: domain.math.map.Map3d
+        ): TableDiffEntry? {
             val rows = minOf(bMap.zAxis.size, cMap.zAxis.size)
             val cols = minOf(bMap.zAxis.firstOrNull()?.size ?: 0, cMap.zAxis.firstOrNull()?.size ?: 0)
-            if (rows == 0 || cols == 0) continue
-            val tol = if (rows == 1 && cols == 1) 1e-6 else 1e-5
+            if (rows == 0 || cols == 0) return null
+            // Base and candidate decode identical bytes through the same TableDefinition equation,
+            // so unchanged cells have exact 0.0 delta; 1e-9 catches fine-LSB tables like KFURL (2.29e-6).
+            val tol = 1e-9
             var changedCells = 0
             var totalCells = 0
             var maxSignedDelta = 0.0
@@ -368,20 +352,40 @@ internal object AgentProjectService {
                 }
             }
             val xAxisChanged = bMap.xAxis.size == cMap.xAxis.size &&
-                bMap.xAxis.indices.any { abs(cMap.xAxis[it] - bMap.xAxis[it]) > 1e-4 }
+                bMap.xAxis.indices.any { abs(cMap.xAxis[it] - bMap.xAxis[it]) > 1e-6 }
             val yAxisChanged = bMap.yAxis.size == cMap.yAxis.size &&
-                bMap.yAxis.indices.any { abs(cMap.yAxis[it] - bMap.yAxis[it]) > 1e-4 }
-            if (changedCells > 0 || xAxisChanged || yAxisChanged) {
-                val meanDelta = if (changedCells > 0) sumDelta / changedCells else 0.0
-                allChanges += TableDiffEntry(
-                    def = def,
-                    cellsChanged = changedCells,
-                    totalCells = totalCells,
-                    axesChanged = xAxisChanged || yAxisChanged,
-                    maxSignedDelta = maxSignedDelta,
-                    meanSignedDelta = meanDelta
-                )
+                bMap.yAxis.indices.any { abs(cMap.yAxis[it] - bMap.yAxis[it]) > 1e-6 }
+            if (changedCells == 0 && !xAxisChanged && !yAxisChanged) return null
+            val meanDelta = if (changedCells > 0) sumDelta / changedCells else 0.0
+            return TableDiffEntry(
+                def = def,
+                cellsChanged = changedCells,
+                totalCells = totalCells,
+                axesChanged = xAxisChanged || yAxisChanged,
+                maxSignedDelta = maxSignedDelta,
+                meanSignedDelta = meanDelta
+            )
+        }
+
+        val byStorage = LinkedHashMap<StorageKey, MutableList<Pair<Pair<TableDefinition, domain.math.map.Map3d>, domain.math.map.Map3d>>>()
+        val pairCount = minOf(baseMaps.size, candMaps.size)
+        for (i in 0 until pairCount) {
+            val (def, bMap) = baseMaps[i]
+            val cMap = candMaps[i].second
+            if (isAxisHelper(def)) continue
+            val rows = bMap.zAxis.size
+            val cols = bMap.zAxis.firstOrNull()?.size ?: 0
+            val key = StorageKey(zAddr = def.zAxis.address, cellCount = rows * cols)
+            byStorage.getOrPut(key) { mutableListOf() }.add((def to bMap) to cMap)
+        }
+
+        val allChanges = mutableListOf<TableDiffEntry>()
+        for ((_, group) in byStorage) {
+            val canonical = group.filterNot { MxTAgentEngine.isDisplayAlias(it.first.first) }.ifEmpty { group }
+            val entry = canonical.firstNotNullOfOrNull { (defAndBase, cMap) ->
+                computeDiffEntry(defAndBase.first, defAndBase.second, cMap)
             }
+            if (entry != null) allChanges += entry
         }
         allChanges.sortBy { it.def.zAxis.address }
 

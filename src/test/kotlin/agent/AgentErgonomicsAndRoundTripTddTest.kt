@@ -1,10 +1,15 @@
 package agent
 
 import data.model.EcuPlatform
+import data.parser.xdf.AxisDefinition
+import data.parser.xdf.TableDefinition
 import data.project.Car
 import data.project.CarDefinitions
 import data.project.ProjectStore
+import domain.math.map.Map3d
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
@@ -20,6 +25,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 class AgentErgonomicsAndRoundTripTddTest {
 
@@ -28,19 +35,26 @@ class AgentErgonomicsAndRoundTripTddTest {
 
     private fun setupProjectCar(dir: File): Pair<MxTAgentEngine, String> {
         assertTrue(me7Bin.isFile && me7Xdf.isFile, "Missing canonical ME7 5120+16bit fixtures")
-        val store = ProjectStore(dir)
+        val fixturesDir = File(dir, "fixtures").apply { mkdirs() }
+        val tmpBin = File(fixturesDir, me7Bin.name)
+        val tmpXdf = File(fixturesDir, me7Xdf.name)
+        Files.copy(me7Bin.toPath(), tmpBin.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        Files.copy(me7Xdf.toPath(), tmpXdf.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        tmpBin.setWritable(true)
+
+        val store = ProjectStore(File(dir, "store"))
         val customer = store.addCustomer("Test Customer")
         val car = store.createCar(
             customerId = customer.id,
             name = "Test B5 S4",
             family = EcuPlatform.ME7,
-            stockBin = me7Bin,
-            definitions = CarDefinitions(xdf = me7Xdf.absolutePath),
+            stockBin = tmpBin,
+            definitions = CarDefinitions(xdf = tmpXdf.absolutePath),
             profileName = Car.NO_PROFILE,
             partNumber = "8D0907551M"
         )
         store.setHack5120(car.id, true)
-        val eng = MxTAgentEngine(storeRoot = dir)
+        val eng = MxTAgentEngine(storeRoot = File(dir, "store"))
         return eng to car.id
     }
 
@@ -66,18 +80,49 @@ class AgentErgonomicsAndRoundTripTddTest {
             })
             assertTrue(wr["ok"]!!.jsonPrimitive.boolean && wr["written"]!!.jsonPrimitive.boolean)
 
-            // Explicitly opening revision=0 must read R0 (6800), NOT silently serve draft R1 (7500)!
+            // Explicitly opening revision=0 must read R0 (baseNmax), NOT silently attach draft R1 (7500),
+            // and must report existing_draft="R1" while refusing finish_draft while detached.
             val reopenR0 = eng.callTool("mxt_project", buildJsonObject {
                 put("action", "open_car"); put("car_id", carId); put("revision", 0); put("load_logs", false)
             })
             assertTrue(reopenR0["ok"]!!.jsonPrimitive.boolean)
-            assertNull(reopenR0["open_draft"]?.takeIf { it !is kotlinx.serialization.json.JsonNull }, "Explicit revision=0 must not attach draft")
+            assertNull(reopenR0["open_draft"]?.takeIf { it !is JsonNull }, "Explicit revision=0 must not attach draft")
+            assertEquals("R1", reopenR0["existing_draft"]!!.jsonPrimitive.content, "existing_draft must report R1 on disk")
             val r0Nmax = eng.callTool("mxt_inspect_map", buildJsonObject {
                 put("action", "get"); put("map_name", "NMAX")
             })["z_values"]!!.jsonArray[0].jsonArray[0].jsonPrimitive.double
             assertEquals(baseNmax, r0Nmax, 1.0, "Explicit revision=0 must read base R0 NMAX, not draft's 7500")
 
-            // Omitting revision still auto-attaches the open draft R1 (7500)
+            val detachedFinish = eng.callTool("mxt_project", buildJsonObject {
+                put("action", "finish_draft"); put("name", "Detached Finish Attempt")
+            })
+            assertFalse(detachedFinish["ok"]!!.jsonPrimitive.boolean, "finish_draft must refuse when draft is detached")
+            assertEquals("no_draft", detachedFinish["code"]!!.jsonPrimitive.content)
+
+            // Explicit open_draft=true alongside revision=0 attaches draft R1
+            val explicitAttach = eng.callTool("mxt_project", buildJsonObject {
+                put("action", "open_car"); put("car_id", carId); put("revision", 0); put("open_draft", true); put("load_logs", false)
+            })
+            assertTrue(explicitAttach["ok"]!!.jsonPrimitive.boolean)
+            assertEquals("R1", explicitAttach["open_draft"]!!.jsonPrimitive.content)
+            val attachedNmax = eng.callTool("mxt_inspect_map", buildJsonObject {
+                put("action", "get"); put("map_name", "NMAX")
+            })["z_values"]!!.jsonArray[0].jsonArray[0].jsonPrimitive.double
+            assertEquals(7500.0, attachedNmax, 1.0)
+
+            // Explicit open_draft=false with omitted revision loads R0 instead of auto-attaching draft
+            val explicitNoDraft = eng.callTool("mxt_project", buildJsonObject {
+                put("action", "open_car"); put("car_id", carId); put("open_draft", false); put("load_logs", false)
+            })
+            assertTrue(explicitNoDraft["ok"]!!.jsonPrimitive.boolean)
+            assertNull(explicitNoDraft["open_draft"]?.takeIf { it !is JsonNull })
+            assertEquals("R1", explicitNoDraft["existing_draft"]!!.jsonPrimitive.content)
+            val noDraftNmax = eng.callTool("mxt_inspect_map", buildJsonObject {
+                put("action", "get"); put("map_name", "NMAX")
+            })["z_values"]!!.jsonArray[0].jsonArray[0].jsonPrimitive.double
+            assertEquals(baseNmax, noDraftNmax, 1.0)
+
+            // Omitting revision and open_draft still auto-attaches open draft R1 (7500)
             val reopenDraft = eng.callTool("mxt_project", buildJsonObject {
                 put("action", "open_car"); put("car_id", carId); put("load_logs", false)
             })
@@ -93,7 +138,7 @@ class AgentErgonomicsAndRoundTripTddTest {
     }
 
     @Test
-    fun `diff_draft reports all modified XDF tables including non-snapshot maps without duplicates`(@TempDir dir: File) {
+    fun `diff_draft reports all modified XDF tables including aliases, fine-LSB KFURL, and axis-only edits without duplicates`(@TempDir dir: File) {
         val (eng, carId) = setupProjectCar(dir)
         try {
             eng.callTool("mxt_project", buildJsonObject {
@@ -103,7 +148,9 @@ class AgentErgonomicsAndRoundTripTddTest {
                 put("action", "create_draft"); put("from_revision", 0)
             })
 
-            // Modify three maps outside the core simulator snapshot (NMAX, KFSZT, FKKVS)
+            // Modify maps outside the simulator snapshot (NMAX, KFSZT, FKKVS), duplicate-alias maps
+            // (LAMFA @ 0x1c38e, LDRXN_1_A @ 0x1dcf4), a fine-LSB 1-count edit on KFURL (~2.29e-6),
+            // and an axis-only edit on LAMFA's X axis.
             assertTrue(eng.callTool("mxt_write_map", buildJsonObject {
                 put("map_name", "NMAX"); put("scalar_value", 7500.0)
             })["written"]!!.jsonPrimitive.boolean)
@@ -113,16 +160,60 @@ class AgentErgonomicsAndRoundTripTddTest {
             assertTrue(eng.callTool("mxt_write_map", buildJsonObject {
                 put("map_name", "KFSZT"); put("add_offset", 0.2)
             })["written"]!!.jsonPrimitive.boolean)
+            assertTrue(eng.callTool("mxt_write_map", buildJsonObject {
+                put("map_name", "LAMFA")
+                put("edits", buildJsonArray { add(buildJsonObject { put("row", 0); put("col", 5); put("value", 0.82) }) })
+            })["written"]!!.jsonPrimitive.boolean)
+            assertTrue(eng.callTool("mxt_write_map", buildJsonObject {
+                put("map_name", "LDRXN_1_A")
+                put("edits", buildJsonArray { add(buildJsonObject { put("row", 0); put("col", 8); put("value", 180.0) }) })
+            })["written"]!!.jsonPrimitive.boolean)
+            val kfurl00 = eng.callTool("mxt_inspect_map", buildJsonObject {
+                put("action", "get"); put("map_name", "KFURL")
+            })["z_values"]!!.jsonArray[0].jsonArray[0].jsonPrimitive.double
+            assertTrue(eng.callTool("mxt_write_map", buildJsonObject {
+                put("map_name", "KFURL")
+                put("edits", buildJsonArray { add(buildJsonObject { put("row", 0); put("col", 0); put("value", kfurl00 + 2.5e-6) }) })
+            })["written"]!!.jsonPrimitive.boolean)
+
+            // Axis-only edit on KFKHFM (0 changed Z cells, axis_changed = true)
+            val kfkhfmX = eng.callTool("mxt_inspect_map", buildJsonObject {
+                put("action", "axis"); put("map_name", "KFKHFM")
+            })["x_axis"]!!.jsonArray.map { it.jsonPrimitive.double }.toMutableList()
+            kfkhfmX[0] = kfkhfmX[0] + 0.75
+            assertTrue(eng.callTool("mxt_write_map", buildJsonObject {
+                put("map_name", "KFKHFM")
+                put("x_axis", buildJsonArray { kfkhfmX.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } })
+            })["written"]!!.jsonPrimitive.boolean)
 
             val diff = eng.callTool("mxt_project", buildJsonObject { put("action", "diff_draft") })
             assertTrue(diff["ok"]!!.jsonPrimitive.boolean, "diff_draft failed: $diff")
             val mapChanges = diff["map_changes"]!!.jsonArray.map { it.jsonObject }
-            val names = mapChanges.map { it["map"]!!.jsonPrimitive.content }
-            assertTrue(names.any { it.equals("NMAX", ignoreCase = true) }, "diff_draft must include NMAX; got $names")
-            assertTrue(names.any { it.equals("FKKVS", ignoreCase = true) }, "diff_draft must include FKKVS; got $names")
-            assertTrue(names.any { it.equals("KFSZT", ignoreCase = true) }, "diff_draft must include KFSZT; got $names")
+            val byName = mapChanges.associateBy { it["map"]!!.jsonPrimitive.content.uppercase() }
 
-            // Ensure duplicate XDF alias entries sharing the exact same storage address are not double-counted
+            assertTrue("NMAX" in byName, "diff_draft must include NMAX; got ${byName.keys}")
+            assertEquals(1, byName["NMAX"]!!["changed_cells"]!!.jsonPrimitive.int)
+            assertTrue("FKKVS" in byName, "diff_draft must include FKKVS; got ${byName.keys}")
+            assertTrue(byName["FKKVS"]!!["changed_cells"]!!.jsonPrimitive.int >= 200)
+            assertTrue("KFSZT" in byName, "diff_draft must include KFSZT; got ${byName.keys}")
+            assertTrue("KFURL" in byName, "diff_draft must include 1-count KFURL edit (~2.29e-6); got ${byName.keys}")
+            assertEquals(1, byName["KFURL"]!!["changed_cells"]!!.jsonPrimitive.int)
+            val kfkhfmDiff = byName["KFKHFM"] ?: error("diff_draft must report axis-only edit on KFKHFM; got ${byName.keys}")
+            assertTrue(kfkhfmDiff["axis_changed"]!!.jsonPrimitive.boolean, "KFKHFM must flag axis_changed=true: $kfkhfmDiff")
+            assertEquals(0, kfkhfmDiff["changed_cells"]!!.jsonPrimitive.int, "KFKHFM Z cells were untouched: $kfkhfmDiff")
+
+            // Canonical non-alias views must be chosen for duplicate-address LAMFA and LDRXN_1_A
+            val lamfaDiff = byName["LAMFA"] ?: error("diff_draft missing LAMFA; got ${byName.keys}")
+            assertEquals(1, lamfaDiff["changed_cells"]!!.jsonPrimitive.int)
+            assertTrue(
+                kotlin.math.abs(lamfaDiff["max_signed_delta"]!!.jsonPrimitive.double) < 0.5,
+                "LAMFA diff must report Lambda delta (~-0.18), not AFR (~-2.6): $lamfaDiff"
+            )
+            val ldrxnDiff = byName["LDRXN_1_A"] ?: error("diff_draft missing LDRXN_1_A; got ${byName.keys}")
+            assertEquals("%", ldrxnDiff["unit"]!!.jsonPrimitive.content, "LDRXN_1_A diff must prefer % load over PSI")
+            assertEquals(1, ldrxnDiff["changed_cells"]!!.jsonPrimitive.int)
+
+            // Zero duplicate storage addresses across all diff entries
             val addrs = mapChanges.mapNotNull { it["address_hex"]?.jsonPrimitive?.content }
             assertEquals(addrs.distinct().size, addrs.size, "diff_draft must not emit duplicate storage addresses: $addrs")
         } finally {
@@ -131,20 +222,93 @@ class AgentErgonomicsAndRoundTripTddTest {
     }
 
     @Test
-    fun `findMap resolves canonical percent load LDRXN_1_A over PSI display alias`(@TempDir dir: File) {
+    fun `findMap prefers canonical native views over display aliases, refuses missing coding variants, and honors address_hex`(@TempDir dir: File) {
         val (eng, carId) = setupProjectCar(dir)
         try {
             eng.callTool("mxt_project", buildJsonObject {
                 put("action", "open_car"); put("car_id", carId); put("load_logs", false)
             })
-            val res = eng.callTool("mxt_inspect_map", buildJsonObject {
+            eng.callTool("mxt_project", buildJsonObject {
+                put("action", "create_draft"); put("from_revision", 0)
+            })
+
+            // 1) Duplicate-title catalog prefix variants resolve canonical non-alias views
+            val ldrxn = eng.callTool("mxt_inspect_map", buildJsonObject {
                 put("action", "get"); put("map_name", "LDRXN_1_A")
             })
-            assertTrue(res["ok"]!!.jsonPrimitive.boolean, "inspect failed: $res")
-            val desc = res["description"]!!.jsonPrimitive.content
-            val zVals = res["z_values"]!!.jsonArray[0].jsonArray.map { it.jsonPrimitive.double }
-            assertFalse(desc.contains("PSI", ignoreCase = true), "LDRXN_1_A must resolve % load table, not PSI alias: desc=$desc")
-            assertTrue(zVals.max() > 100.0, "Stock LDRXN_1_A peak load should be ~145%, not ~13 PSI: max=${zVals.max()}")
+            assertTrue(ldrxn["ok"]!!.jsonPrimitive.boolean)
+            assertFalse(ldrxn["description"]!!.jsonPrimitive.content.contains("PSI", ignoreCase = true))
+            assertTrue(ldrxn["z_values"]!!.jsonArray[0].jsonArray.maxOf { it.jsonPrimitive.double } > 100.0)
+
+            val kflbts = eng.callTool("mxt_inspect_map", buildJsonObject {
+                put("action", "get"); put("map_name", "KFLBTS_0_A")
+            })
+            assertTrue(kflbts["ok"]!!.jsonPrimitive.boolean)
+            assertFalse(kflbts["description"]!!.jsonPrimitive.content.contains("AFR", ignoreCase = true))
+            assertTrue(kflbts["z_values"]!!.jsonArray[0].jsonArray.maxOf { it.jsonPrimitive.double } < 2.0)
+
+            // 2) Non-catalog duplicate title where (AFR) sorts FIRST in 551M XDF must resolve native Lambda view
+            val kflamkrl = eng.callTool("mxt_inspect_map", buildJsonObject {
+                put("action", "get"); put("map_name", "KFLAMKRL")
+            })
+            assertTrue(kflamkrl["ok"]!!.jsonPrimitive.boolean)
+            assertFalse(
+                kflamkrl["description"]!!.jsonPrimitive.content.contains("AFR", ignoreCase = true),
+                "KFLAMKRL must prefer non-(AFR) native Lambda view: $kflamkrl"
+            )
+            assertTrue(kflamkrl["z_values"]!!.jsonArray[0].jsonArray.maxOf { it.jsonPrimitive.double } < 2.0)
+
+            // 3) Missing coding variant LDRXN_0_A must NOT silently hijack/overwrite LDRXN_1_A!
+            val missingRead = eng.callTool("mxt_inspect_map", buildJsonObject {
+                put("action", "get"); put("map_name", "LDRXN_0_A")
+            })
+            assertFalse(missingRead["ok"]!!.jsonPrimitive.boolean, "Missing LDRXN_0_A must not hijack LDRXN_1_A: $missingRead")
+            val missingWrite = eng.callTool("mxt_write_map", buildJsonObject {
+                put("map_name", "LDRXN_0_A"); put("scale_factor", 1.05); put("dry_run", false)
+            })
+            assertFalse(missingWrite["ok"]!!.jsonPrimitive.boolean, "mxt_write_map('LDRXN_0_A') must fail, never overwrite LDRXN_1_A")
+
+            // 4) Explicit alias opt-in still resolves the requested display alias
+            val hbnPsi = eng.callTool("mxt_inspect_map", buildJsonObject {
+                put("action", "get"); put("map_name", "KFLDHBN_PSI")
+            })
+            assertTrue(hbnPsi["ok"]!!.jsonPrimitive.boolean)
+            assertTrue(hbnPsi["unit"]!!.jsonPrimitive.content.contains("PSI", ignoreCase = true))
+
+            val hbnMbar = eng.callTool("mxt_inspect_map", buildJsonObject {
+                put("action", "get"); put("map_name", "KFLDHBN_mBar")
+            })
+            assertTrue(hbnMbar["ok"]!!.jsonPrimitive.boolean)
+            assertTrue(hbnMbar["unit"]!!.jsonPrimitive.content.contains("mBar", ignoreCase = true))
+
+            // 5) Explicit address_hex disambiguation on get, cell, axis, write_map + invalid hex error
+            val byAddr = eng.callTool("mxt_inspect_map", buildJsonObject {
+                put("action", "get"); put("map_name", "LDRXN_1_A"); put("address_hex", "0x1dcf4")
+            })
+            assertTrue(byAddr["ok"]!!.jsonPrimitive.boolean)
+            assertEquals("0x1dcf4", byAddr["address_hex"]!!.jsonPrimitive.content)
+            assertFalse(byAddr["description"]!!.jsonPrimitive.content.contains("PSI", ignoreCase = true))
+
+            val cellByAddr = eng.callTool("mxt_inspect_map", buildJsonObject {
+                put("action", "cell"); put("map_name", "LDRXN_1_A"); put("address_hex", "0x1dcf4"); put("x", 4000.0)
+            })
+            assertTrue(cellByAddr["ok"]!!.jsonPrimitive.boolean)
+            assertTrue(cellByAddr["value"]!!.jsonPrimitive.double > 100.0)
+
+            val writeByAddr = eng.callTool("mxt_write_map", buildJsonObject {
+                put("map_name", "LDRXN_1_A")
+                put("address_hex", "0x1dcf4")
+                put("edits", buildJsonArray { add(buildJsonObject { put("row", 0); put("col", 4); put("value", 165.0) }) })
+                put("dry_run", true)
+            })
+            assertTrue(writeByAddr["ok"]!!.jsonPrimitive.boolean)
+            assertEquals("LDRXN_1_A", writeByAddr["primary_map"]!!.jsonPrimitive.content)
+
+            val badHex = eng.callTool("mxt_inspect_map", buildJsonObject {
+                put("action", "get"); put("map_name", "LDRXN_1_A"); put("address_hex", "not_hex")
+            })
+            assertFalse(badHex["ok"]!!.jsonPrimitive.boolean)
+            assertTrue(badHex["error"]!!.jsonPrimitive.content.contains("Invalid address_hex"))
         } finally {
             eng.close()
         }
@@ -167,6 +331,25 @@ class AgentErgonomicsAndRoundTripTddTest {
             })
             assertTrue(inspected["ok"]!!.jsonPrimitive.boolean)
             val zMatrix = inspected["z_values"]!!.jsonArray
+            val row7Col0 = zMatrix[7].jsonArray[0].jsonPrimitive.double
+            assertEquals(99.609375, row7Col0, 1e-9, "inspect_map(get) must emit exact 99.609375, not rounded 99.6094")
+
+            // Verify action='cell' and action='axis' also emit exact unrounded values
+            val cellRes = eng.callTool("mxt_inspect_map", buildJsonObject {
+                put("action", "cell"); put("map_name", "KFMIZUFIL"); put("x", 1000.0); put("y", 60.0)
+            })
+            assertTrue(cellRes["ok"]!!.jsonPrimitive.boolean)
+            assertEquals(99.609375, cellRes["value"]!!.jsonPrimitive.double, 1e-9)
+
+            val axisRes = eng.callTool("mxt_inspect_map", buildJsonObject {
+                put("action", "axis"); put("map_name", "KFZW")
+            })
+            assertTrue(axisRes["ok"]!!.jsonPrimitive.boolean)
+            val xAxisVals = axisRes["x_axis"]!!.jsonArray.map { it.jsonPrimitive.double }
+            assertTrue(
+                xAxisVals.any { kotlin.math.abs(it - kotlin.math.round(it * 1000.0) / 1000.0) > 1e-5 },
+                "inspect_map(axis) must preserve >3 decimal places on 16-bit KFZW load breakpoints: $xAxisVals"
+            )
 
             val writeBack = eng.callTool("mxt_write_map", buildJsonObject {
                 put("map_name", "KFMIZUFIL")
@@ -180,13 +363,103 @@ class AgentErgonomicsAndRoundTripTddTest {
             // BinWriter W5 must still strictly refuse genuine out-of-range values!
             val bad = eng.callTool("mxt_write_map", buildJsonObject {
                 put("map_name", "KFMIZUFIL")
-                put("edits", kotlinx.serialization.json.buildJsonArray {
+                put("edits", buildJsonArray {
                     add(buildJsonObject { put("row", 0); put("col", 0); put("value", 105.0) })
                 })
                 put("dry_run", true)
             })
             assertFalse(bad["ok"]!!.jsonPrimitive.boolean, "Genuine overflow 105% must still be refused by W5")
             assertNotEquals("ok", bad["code"]?.jsonPrimitive?.content)
+            assertTrue(
+                bad["error"]!!.jsonPrimitive.content.contains("outside", ignoreCase = true) ||
+                    bad["error"]!!.jsonPrimitive.content.contains("KFMIZUFIL", ignoreCase = true),
+                "W5 refusal must explain out-of-range encoding error: $bad"
+            )
+        } finally {
+            eng.close()
+        }
+    }
+
+    @Test
+    fun `calcKfzw clamps upward-sloping tail past oldTop, bypasses KFZWOP, syncs mismatched Y, and refuses kpAddressNote KFMIOP`(@TempDir dir: File) {
+        val eng = MxTAgentEngine(storeRoot = dir)
+        try {
+            fun makeDef(name: String, rows: Int, cols: Int, kpNote: Boolean = false) = TableDefinition(
+                tableName = name,
+                tableDescription = name,
+                xAxis = AxisDefinition("x", 0, 0x1000, cols, 16, 1, cols, "%", "0.0234375 * X", "X", emptyList()),
+                yAxis = AxisDefinition("y", 0, 0x1100, rows, 16, rows, 1, "RPM", "0.25 * X", "X", emptyList()),
+                zAxis = AxisDefinition("z", 1, 0x2000, rows * cols, 8, rows, cols, "Grad KW", "0.75 * X", "X", emptyList()),
+                kpAddressNote = kpNote,
+            )
+
+            // Upward-sloping tail [20, 40, 60, 80, 100, 120] -> [30, 25.5, 21, 15, 9, 12] (positive +3° tail slope!)
+            val kfzwDef = makeDef("KFZW", rows = 3, cols = 6)
+            val kfzwMap = Map3d(
+                xAxis = arrayOf(20.0, 40.0, 60.0, 80.0, 100.0, 120.0),
+                yAxis = arrayOf(2000.0, 4000.0, 6000.0),
+                zAxis = arrayOf(
+                    arrayOf(30.0, 25.5, 21.0, 15.0, 9.0, 12.0),
+                    arrayOf(30.0, 25.5, 21.0, 15.0, 9.0, 12.0),
+                    arrayOf(30.0, 25.5, 21.0, 15.0, 9.0, 12.0),
+                )
+            )
+            val kfzwopDef = makeDef("KFZWOP", rows = 3, cols = 6)
+            val kfzwopMap = Map3d(kfzwMap)
+            // Mismatched KFMIOP: 2 rows (max 7500 RPM) x 3 cols (max 200% load)
+            val kfmiopDef = makeDef("KFMIOP", rows = 2, cols = 3, kpNote = false)
+            val kfmiopMap = Map3d(
+                xAxis = arrayOf(20.0, 100.0, 200.0),
+                yAxis = arrayOf(2000.0, 7500.0),
+                zAxis = arrayOf(arrayOf(20.0, 60.0, 90.0), arrayOf(20.0, 60.0, 90.0))
+            )
+            eng.platform = EcuPlatform.ME7
+            eng.tableDefs = listOf(kfzwDef, kfzwopDef, kfmiopDef)
+            eng.mapList = listOf(kfzwDef to kfzwMap, kfzwopDef to kfzwopMap, kfmiopDef to kfmiopMap)
+
+            // 1) KFZW sync_x + sync_y across mismatched dimensions: rescales X -> 200%, Y -> 7500,
+            //    and clamps upward-sloping tail past 120% flat to <= 12.0° (instead of +24° linear extrapolation!)
+            val zwRes = eng.callTool("mxt_calibrate_me7", buildJsonObject {
+                put("calculator", "kfzw")
+                put("sync_x_from_kfmiop", true)
+                put("sync_y_from_kfmiop", true)
+            })
+            assertTrue(zwRes["ok"]!!.jsonPrimitive.boolean, "calcKfzw failed: $zwRes")
+            val stagedZw = eng.pendingProposals["KFZW"]!!.second
+            assertEquals(200.0, stagedZw.xAxis.last(), 0.1, "Mismatched sync_x must rescale top load to 200%")
+            assertEquals(7500.0, stagedZw.yAxis.last(), 1.0, "Mismatched sync_y must rescale top RPM to 7500")
+            assertEquals(30.0, stagedZw.zAxis[1][0], 1e-6, "Cruise column below 80% load (20%) must stay preserved")
+            assertTrue(
+                stagedZw.zAxis[1].last() <= 12.0 + 1e-6,
+                "Upward-sloping tail past oldTop (120% -> 200%) must clamp <= 12.0°, got ${stagedZw.zAxis[1].last()}"
+            )
+
+            // 2) KFZWOP bypasses clampNoAdvanceOverBase (preserves linear extrapolation > 15°)
+            val zwopRes = eng.callTool("mxt_calibrate_me7", buildJsonObject {
+                put("calculator", "kfzwop")
+                put("sync_x_from_kfmiop", true)
+            })
+            assertTrue(zwopRes["ok"]!!.jsonPrimitive.boolean, "calcKfzwop failed: $zwopRes")
+            val stagedZwop = eng.pendingProposals["KFZWOP"]!!.second
+            assertTrue(
+                stagedZwop.zAxis[1].last() > 15.0,
+                "KFZWOP must bypass no-advance clamp and preserve linear extrapolation (>15°), got ${stagedZwop.zAxis[1].last()}"
+            )
+
+            // 3) ADR 0003 / 0004: kpAddressNote=true on KFMIOP must refuse sync_x_from_kfmiop / sync_y_from_kfmiop
+            val guessedIopDef = makeDef("KFMIOP", rows = 2, cols = 3, kpNote = true)
+            eng.tableDefs = listOf(kfzwDef, guessedIopDef)
+            eng.mapList = listOf(kfzwDef to kfzwMap, guessedIopDef to kfmiopMap)
+            eng.pendingProposals.clear()
+            val refused = eng.callTool("mxt_calibrate_me7", buildJsonObject {
+                put("calculator", "kfzw")
+                put("sync_x_from_kfmiop", true)
+            })
+            assertFalse(refused["ok"]!!.jsonPrimitive.boolean, "kpAddressNote=true KFMIOP must refuse axis sync: $refused")
+            assertTrue(
+                refused["error"]!!.jsonPrimitive.content.contains("guessing its layout", ignoreCase = true),
+                "Refusal must cite guessed KP layout (ADR 0003/0004): $refused"
+            )
         } finally {
             eng.close()
         }
