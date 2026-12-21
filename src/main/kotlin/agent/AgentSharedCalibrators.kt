@@ -242,10 +242,10 @@ internal object AgentSharedCalibrators {
             }
         if (targets.isEmpty()) throw IllegalArgumentException("$defaultName map not found")
 
-        val normalizedKfmiop by lazy {
-            engine.pendingProposals["KFMIOP"]?.second
+        val normalizedKfmiopPair by lazy {
+            engine.pendingProposals["KFMIOP"]
                 ?: engine.findMap("KFMIOP")?.let { (iopDef, iopMap) ->
-                    ecuModule.physics.normalizeKfmiop(iopMap, iopDef)
+                    iopDef to ecuModule.physics.normalizeKfmiop(iopMap, iopDef)
                 }
         }
 
@@ -260,30 +260,94 @@ internal object AgentSharedCalibrators {
         val knockThreshold = args.dbl("knock_threshold_deg") ?: 1.5
         val knockSafety = args.dbl("knock_safety_factor") ?: 1.0
 
+        // ADR 0003 / 0004 (#138): match KfzwViewModel refusal when KFMIOP is a heuristic-scanned legacy KP record.
+        if (syncX || syncY) {
+            if (normalizedKfmiopPair?.first?.kpAddressNote == true) {
+                throw IllegalStateException(
+                    "Not applied: MxT reads this KP's KFMIOP only by guessing its layout " +
+                        "(the KP stores no counted record for it), so its axes can't be trusted"
+                )
+            }
+        }
+        val normalizedKfmiop = normalizedKfmiopPair?.second
+
         data class ComputedKfzwTarget(
             val def: data.parser.xdf.TableDefinition,
             val base: Map3d,
             val result: Map3d,
             val axesChanged: Boolean,
+            val loadAxisChanged: Boolean,
             val knockPulled: Int
         )
+
+        fun axisStep(axis: data.parser.xdf.AxisDefinition): Double? = runCatching {
+            val s = kotlin.math.abs(engine.binWriteGateway.decodeRaw(axis, 1) - engine.binWriteGateway.decodeRaw(axis, 0))
+            if (s.isFinite() && s > 0.0) s else null
+        }.getOrNull()
+
+        fun snapAxisToStored(axisDef: data.parser.xdf.AxisDefinition?, values: Array<Double>): Array<Double> {
+            axisDef ?: return values
+            return Array(values.size) { i ->
+                runCatching { engine.binWriteGateway.storedValue(axisDef, values[i]) }
+                    .getOrNull()?.takeIf { it.isFinite() } ?: values[i]
+            }
+        }
 
         val computedTargets = targets.map { (def, baseMap) ->
             var res = Map3d(baseMap)
             var axesChanged = false
-            val newLoadAxis = explicitX
+            var loadAxisChanged = false
+            val zStep = axisStep(def.zAxis) ?: 0.75
+            val rawLoadAxis = explicitX
                 ?: targetMaxLoad?.let { RescaleAxis.rescaleAxis(baseMap.xAxis, it) }
-                ?: if (syncX) normalizedKfmiop?.xAxis else null
+                ?: if (syncX) normalizedKfmiop?.xAxis?.let { iopX ->
+                    if (iopX.size == baseMap.xAxis.size) {
+                        iopX
+                    } else {
+                        iopX.lastOrNull()?.let { top -> RescaleAxis.rescaleAxis(baseMap.xAxis, top) }
+                    }
+                } else null
+            val newLoadAxis = rawLoadAxis?.let { if (!isKfzwop) snapAxisToStored(def.xAxis, it) else it }
             if (newLoadAxis != null && newLoadAxis.size == baseMap.xAxis.size) {
-                val newZ = Kfzw.generateKfzw(baseMap.xAxis, baseMap.zAxis, newLoadAxis)
+                val rawNewZ = Kfzw.generateKfzw(baseMap.xAxis, baseMap.zAxis, newLoadAxis)
+                val newZ = if (!isKfzwop) {
+                    Kfzw.clampNoAdvanceOverBase(
+                        xAxisOld = baseMap.xAxis,
+                        kfzwOld = baseMap.zAxis,
+                        xAxisNew = newLoadAxis,
+                        kfzwNew = rawNewZ,
+                        quantizeStepDeg = zStep,
+                    )
+                } else {
+                    rawNewZ
+                }
                 res = Map3d(newLoadAxis, res.yAxis, newZ)
                 axesChanged = true
+                loadAxisChanged = true
             }
-            val newRpmAxis = explicitY
+            val rawRpmAxis = explicitY
                 ?: targetMaxRpm?.let { RescaleAxis.rescaleAxis(res.yAxis, it) }
-                ?: if (syncY) normalizedKfmiop?.yAxis else null
+                ?: if (syncY) normalizedKfmiop?.yAxis?.let { iopY ->
+                    if (iopY.size == res.yAxis.size) {
+                        iopY
+                    } else {
+                        iopY.lastOrNull()?.let { top -> RescaleAxis.rescaleAxis(res.yAxis, top) }
+                    }
+                } else null
+            val newRpmAxis = rawRpmAxis?.let { if (!isKfzwop) snapAxisToStored(def.yAxis, it) else it }
             if (newRpmAxis != null && newRpmAxis.size == res.yAxis.size) {
                 res = AxisRescaler.rescaleYAxis(res, newRpmAxis).rescaledMap
+                if (!isKfzwop && loadAxisChanged) {
+                    val yAlignedBase = AxisRescaler.rescaleYAxis(baseMap, newRpmAxis).rescaledMap
+                    val clampedZ = Kfzw.clampNoAdvanceOverBase(
+                        xAxisOld = yAlignedBase.xAxis,
+                        kfzwOld = yAlignedBase.zAxis,
+                        xAxisNew = res.xAxis,
+                        kfzwNew = res.zAxis,
+                        quantizeStepDeg = zStep,
+                    )
+                    res = Map3d(res.xAxis, res.yAxis, clampedZ)
+                }
                 axesChanged = true
             }
             var targetKnockPulled = 0
@@ -298,8 +362,62 @@ internal object AgentSharedCalibrators {
                 res = KfzwKnockOverlay.applySafeKnockRetard(res, overlay)
                 targetKnockPulled = overlay.affectedCellCount
             }
-            ComputedKfzwTarget(def, baseMap, res, axesChanged, targetKnockPulled)
+            ComputedKfzwTarget(def, baseMap, res, axesChanged, loadAxisChanged, targetKnockPulled)
         }
+
+        // Clamp shared-axis ignition advance siblings (e.g. ME7 KFZW2, MED17 shared-axis ignition tables)
+        // resampled by SharedAxisBatch so no active cam/variant ignition map advances over stock on writeback.
+        val siblingClamper: ((data.parser.xdf.TableDefinition, Map3d, Map3d) -> Map3d)? =
+            if (!isKfzwop && computedTargets.any { it.loadAxisChanged }) {
+                { sibDef, sibBase, resampledSib ->
+                    val tn = sibDef.tableName.trim().uppercase(Locale.ROOT)
+                    val isExcluded = tn.contains("KFZWOP") || tn.contains("KFZWMS") ||
+                        tn.contains("KFZWMN") || tn.contains("KFDZW") || tn.contains("KFDZK") ||
+                        tn.contains("KFSWKFZK") || tn.contains("OPTIMAL")
+                    val isIgnAdvance = !isExcluded && (
+                        tn.startsWith("KFZW") ||
+                            sibDef.tableDescription.contains("ignition", ignoreCase = true) ||
+                            sibDef.zAxis.unit.contains("grad", ignoreCase = true) ||
+                            sibDef.zAxis.unit.contains("deg", ignoreCase = true) ||
+                            sibDef.zAxis.unit.contains("°")
+                        )
+                    val storedSibX = snapAxisToStored(sibDef.xAxis, resampledSib.xAxis)
+                    val storedSibY = snapAxisToStored(sibDef.yAxis, resampledSib.yAxis)
+                    val xAxisMoved = sibBase.xAxis.size == storedSibX.size &&
+                        sibBase.xAxis.indices.any { kotlin.math.abs(storedSibX[it] - sibBase.xAxis[it]) > 1e-6 }
+                    if (isIgnAdvance && xAxisMoved && sibBase.zAxis.isNotEmpty() && resampledSib.zAxis.isNotEmpty()) {
+                        val yAxisMoved = sibBase.yAxis.size == storedSibY.size &&
+                            sibBase.yAxis.indices.any { kotlin.math.abs(storedSibY[it] - sibBase.yAxis[it]) > 1e-6 }
+                        val alignedBase = if (yAxisMoved) {
+                            AxisRescaler.rescaleYAxis(sibBase, storedSibY).rescaledMap
+                        } else {
+                            sibBase
+                        }
+                        val sibStep = axisStep(sibDef.zAxis) ?: 0.75
+                        val sibMinBase = alignedBase.zAxis.flatMap { it.asList() }.filter { it.isFinite() }.minOrNull() ?: -13.5
+                        val sibBounds = engine.binWriteGateway.encodableRange(sibDef.zAxis)
+                        val floorDeg = minOf(-13.5, sibMinBase).let { f ->
+                            sibBounds?.let { f.coerceAtLeast(it.start) } ?: f
+                        }
+                        val clampedZ = Kfzw.clampNoAdvanceOverBase(
+                            xAxisOld = alignedBase.xAxis,
+                            kfzwOld = alignedBase.zAxis,
+                            xAxisNew = storedSibX,
+                            kfzwNew = resampledSib.zAxis,
+                            quantizeStepDeg = sibStep,
+                            minFloorDeg = floorDeg,
+                        )
+                        val boundedZ = if (sibBounds == null) clampedZ else {
+                            Array(clampedZ.size) { r ->
+                                Array(clampedZ[r].size) { c -> clampedZ[r][c].coerceIn(sibBounds.start, sibBounds.endInclusive) }
+                            }
+                        }
+                        Map3d(resampledSib.xAxis, resampledSib.yAxis, boundedZ)
+                    } else {
+                        resampledSib
+                    }
+                }
+            } else null
 
         val primary = computedTargets.first()
         val def = primary.def
@@ -309,13 +427,13 @@ internal object AgentSharedCalibrators {
         val writeRes = if (apply || dryRun) {
             if (computedTargets.size == 1) {
                 val writePayload = if (primary.axesChanged) result else Map3d(emptyArray(), emptyArray(), result.zAxis)
-                engine.commitOrPreviewBatch(def to writePayload, baseMap, dryRun = dryRun)
+                engine.commitOrPreviewBatch(def to writePayload, baseMap, dryRun = dryRun, postProcessSibling = siblingClamper)
             } else {
                 val writes = computedTargets.map { t ->
                     val payload = if (t.axesChanged) t.result else Map3d(emptyArray(), emptyArray(), t.result.zAxis)
                     t.def to payload
                 }
-                engine.commitMultiTableBatch(writes, dryRun = dryRun)
+                engine.commitMultiTableBatch(writes, dryRun = dryRun, postProcessSibling = siblingClamper)
             }
         } else null
         if (writeRes == null || writeRes["ok"]?.jsonPrimitive?.booleanOrNull == true) {

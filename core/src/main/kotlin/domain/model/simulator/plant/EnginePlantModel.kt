@@ -281,12 +281,14 @@ data class FuelingPlantModel(
             base.krkteGdi != null && candidate.krkteGdi != null &&
             base.krktePfi > 1e-6 && base.krkteGdi > 1e-6
         val refKrkteForTe: Double?
+        val candKrkteForTe: Double?
         if (hasMed17Dual) {
             val pfiShare = pfiShareAt(rpm, loadPct, candidate)
             val pfiRatio = candidate.krktePfi!! / base.krktePfi!!
             val gdiRatio = candidate.krkteGdi!! / base.krkteGdi!!
             ratio *= (pfiShare * pfiRatio + (1.0 - pfiShare) * gdiRatio)
             refKrkteForTe = base.krktePfi
+            candKrkteForTe = candidate.krktePfi
         } else {
             val baseKrkte = base.effectiveKrkte
             val candKrkte = candidate.effectiveKrkte
@@ -294,20 +296,42 @@ data class FuelingPlantModel(
                 ratio *= (candKrkte / baseKrkte)
             }
             refKrkteForTe = baseKrkte
+            candKrkteForTe = candKrkte
         }
 
         // 2) TVUB dead-time change: ti_delivered = te + (TVUB_cand - TVUB_base)
         val tvubBase = base.tvubAt(batteryVolts)
         val tvubCand = candidate.tvubAt(batteryVolts)
-        if (tvubBase != null && tvubCand != null && abs(tvubCand - tvubBase) > 1e-4 && refKrkteForTe != null && refKrkteForTe > 1e-6) {
+        val teBaseMs = if (refKrkteForTe != null && refKrkteForTe > 1e-6) {
+            (loadPct * refKrkteForTe / targetLambda.coerceIn(0.65, 1.1)).coerceAtLeast(0.5)
+        } else null
+        val teCandMs = if (candKrkteForTe != null && candKrkteForTe > 1e-6) {
+            (loadPct * candKrkteForTe / targetLambda.coerceIn(0.65, 1.1)).coerceAtLeast(0.5)
+        } else teBaseMs
+        if (tvubBase != null && tvubCand != null && abs(tvubCand - tvubBase) > 1e-4 && teBaseMs != null) {
             val pfiWeight = if (hasMed17Dual) pfiShareAt(rpm, loadPct, candidate) else 1.0
-            val teBaseMs = (loadPct * refKrkteForTe / targetLambda.coerceIn(0.65, 1.1)).coerceAtLeast(0.5)
             val pfiTvubRatio = ((teBaseMs + (tvubCand - tvubBase)) / teBaseMs).coerceIn(0.5, 2.0)
             ratio *= (pfiWeight * pfiTvubRatio + (1.0 - pfiWeight))
         }
 
         // 3) MLHFM curve ratio (MAF-based ECUs: same physical airflow hits the same MAF voltage V)
         ratio *= mlhfmAirflowRatio(base, candidate, trueAirflowKgH)
+
+        // 3b) Single-injection ME7 FKKVS (RPM × injection-time ms) and KFKHFM (RPM × load %) multiplicative fueling maps
+        if (!hasMed17Dual) {
+            val tiBaseMs = teBaseMs?.let { it + (tvubBase ?: 0.7) }
+            val tiCandMs = teCandMs?.let { it + (tvubCand ?: tvubBase ?: 0.7) }
+            val fkkvsBase = tiBaseMs?.let { base.fkkvsAt(rpm, it) }
+            val fkkvsCand = tiCandMs?.let { candidate.fkkvsAt(rpm, it) }
+            if (fkkvsBase != null && fkkvsCand != null && fkkvsBase > 0.1 && fkkvsCand > 0.1) {
+                ratio *= (fkkvsCand / fkkvsBase)
+            }
+        }
+        val kfkhfmBase = base.kfkhfmAt(rpm, loadPct)
+        val kfkhfmCand = candidate.kfkhfmAt(rpm, loadPct)
+        if (kfkhfmBase != null && kfkhfmCand != null && kfkhfmBase > 0.1 && kfkhfmCand > 0.1) {
+            ratio *= (kfkhfmCand / kfkhfmBase)
+        }
 
         // 4) MED17 RKW multiplicative trim map ratio
         val rkwBase = base.rkwAt(rpm, loadPct)

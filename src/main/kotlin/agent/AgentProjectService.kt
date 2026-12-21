@@ -92,16 +92,18 @@ internal object AgentProjectService {
                     else -> engine.store.cars.value.firstOrNull()
                 } ?: throw IllegalArgumentException("Car not found (car_id=$carId, car_name=$carName)")
 
-                val revNum = args.int("revision")
+                val explicitRev = args.int("revision")
+                val revNum = explicitRev
                     ?: car.activeRevision
                     ?: car.revisions.firstOrNull { it.onTheCar }?.number
                     ?: car.revisions.maxOfOrNull { it.number }
                 val dc = DraftCar(car.id, engine.store.carDir(car.id))
                 val existingDraft = engine.draftService.draftOf(dc)
 
+                val openDraftRequested = args.bool("open_draft", default = (explicitRev == null))
                 val defFile = resolveCarDefinitionFile(car, revNum)
                 val binToLoad = when {
-                    args.bool("open_draft", default = true) && existingDraft != null -> existingDraft.binFile
+                    openDraftRequested && existingDraft != null -> existingDraft.binFile
                     revNum != null -> engine.store.revisionBin(car.id, revNum)
                     car.workingBin != null -> File(car.workingBin)
                     else -> null
@@ -136,6 +138,7 @@ internal object AgentProjectService {
                     put("family", car.family.name)
                     put("revision", revNum)
                     put("open_draft", engine.activeDraft?.let { "R${it.number}" })
+                    put("existing_draft", existingDraft?.let { "R${it.number}" })
                     put("definition", defFile?.name)
                     put("maps_loaded", engine.mapList.size)
                     put("logs_loaded", engine.loadedLogFiles.size)
@@ -223,6 +226,12 @@ internal object AgentProjectService {
                     ?: throw IllegalArgumentException(
                         "finish_draft requires an open project car; standalone drafts are already saved at ${engine.standaloneDraftBin?.absolutePath}"
                     )
+                if (engine.activeDraft == null) {
+                    return errorObj(
+                        "No active draft attached in this session. Open the draft first before calling finish_draft.",
+                        code = "no_draft",
+                    )
+                }
                 val car = engine.store.cars.value.firstOrNull { it.id == carId }
                     ?: throw IllegalArgumentException("Active car not found: $carId")
                 val dc = DraftCar(car.id, engine.store.carDir(car.id))
@@ -294,21 +303,104 @@ internal object AgentProjectService {
         for (i in 0 until minLen) if (bBytes[i] != cBytes[i]) diffCount++
         diffCount += abs(bBytes.size - cBytes.size)
 
-        val selectedMaps = engine.activeCar()?.setup?.maps.orEmpty()
-        val baseSnap = EcuCalibrationSnapshot.fromBin(base, engine.tableDefs, engine.platform, label = base.name, hack5120 = engine.hack5120, selectedMaps = selectedMaps)
-        val candSnap = EcuCalibrationSnapshot.fromBin(cand, engine.tableDefs, engine.platform, label = cand.name, hack5120 = engine.hack5120, selectedMaps = selectedMaps)
-        val changes = baseSnap.diffAgainst(candSnap)
+        val baseMaps = java.io.FileInputStream(base).use { BinParser.parseToList(it, engine.tableDefs) }
+        val candMaps = java.io.FileInputStream(cand).use { BinParser.parseToList(it, engine.tableDefs) }
+
+        fun isAxisHelper(d: TableDefinition): Boolean {
+            val n = d.tableName.trim().lowercase(Locale.ROOT)
+            val desc = d.tableDescription.trim().lowercase(Locale.ROOT)
+            return desc == "x axis" || desc == "y axis" ||
+                n.startsWith("axis:") || n.endsWith(" axis") || n.contains(" addr")
+        }
+        data class StorageKey(val zAddr: Int, val cellCount: Int)
+        data class TableDiffEntry(
+            val def: TableDefinition,
+            val cellsChanged: Int,
+            val totalCells: Int,
+            val axesChanged: Boolean,
+            val maxSignedDelta: Double,
+            val meanSignedDelta: Double
+        )
+
+        fun computeDiffEntry(
+            def: TableDefinition,
+            bMap: domain.math.map.Map3d,
+            cMap: domain.math.map.Map3d
+        ): TableDiffEntry? {
+            val rows = minOf(bMap.zAxis.size, cMap.zAxis.size)
+            val cols = minOf(bMap.zAxis.firstOrNull()?.size ?: 0, cMap.zAxis.firstOrNull()?.size ?: 0)
+            if (rows == 0 || cols == 0) return null
+            // Base and candidate decode identical bytes through the same TableDefinition equation,
+            // so unchanged cells have exact 0.0 delta; 1e-9 catches fine-LSB tables like KFURL (2.29e-6).
+            val tol = 1e-9
+            var changedCells = 0
+            var totalCells = 0
+            var maxSignedDelta = 0.0
+            var sumDelta = 0.0
+            for (r in 0 until rows) {
+                for (c in 0 until cols) {
+                    val va = bMap.zAxis[r][c]
+                    val vb = cMap.zAxis[r][c]
+                    if (!va.isFinite() || !vb.isFinite()) continue
+                    totalCells++
+                    val d = vb - va
+                    if (abs(d) > tol) {
+                        changedCells++
+                        sumDelta += d
+                        if (abs(d) > abs(maxSignedDelta)) maxSignedDelta = d
+                    }
+                }
+            }
+            val xAxisChanged = bMap.xAxis.size == cMap.xAxis.size &&
+                bMap.xAxis.indices.any { abs(cMap.xAxis[it] - bMap.xAxis[it]) > 1e-6 }
+            val yAxisChanged = bMap.yAxis.size == cMap.yAxis.size &&
+                bMap.yAxis.indices.any { abs(cMap.yAxis[it] - bMap.yAxis[it]) > 1e-6 }
+            if (changedCells == 0 && !xAxisChanged && !yAxisChanged) return null
+            val meanDelta = if (changedCells > 0) sumDelta / changedCells else 0.0
+            return TableDiffEntry(
+                def = def,
+                cellsChanged = changedCells,
+                totalCells = totalCells,
+                axesChanged = xAxisChanged || yAxisChanged,
+                maxSignedDelta = maxSignedDelta,
+                meanSignedDelta = meanDelta
+            )
+        }
+
+        val byStorage = LinkedHashMap<StorageKey, MutableList<Pair<Pair<TableDefinition, domain.math.map.Map3d>, domain.math.map.Map3d>>>()
+        val pairCount = minOf(baseMaps.size, candMaps.size)
+        for (i in 0 until pairCount) {
+            val (def, bMap) = baseMaps[i]
+            val cMap = candMaps[i].second
+            if (isAxisHelper(def)) continue
+            val rows = bMap.zAxis.size
+            val cols = bMap.zAxis.firstOrNull()?.size ?: 0
+            val key = StorageKey(zAddr = def.zAxis.address, cellCount = rows * cols)
+            byStorage.getOrPut(key) { mutableListOf() }.add((def to bMap) to cMap)
+        }
+
+        val allChanges = mutableListOf<TableDiffEntry>()
+        for ((_, group) in byStorage) {
+            val canonical = group.filterNot { MxTAgentEngine.isDisplayAlias(it.first.first) }.ifEmpty { group }
+            val entries = canonical.mapNotNull { (defAndBase, cMap) ->
+                computeDiffEntry(defAndBase.first, defAndBase.second, cMap)
+            }
+            val chosen = entries.firstOrNull { it.axesChanged } ?: entries.firstOrNull()
+            if (chosen != null) allChanges += chosen
+        }
+        allChanges.sortBy { it.def.zAxis.address }
 
         return okObj {
             put("base_bin", base.absolutePath)
             put("draft_bin", cand.absolutePath)
             put("changed_bytes", diffCount)
-            put("changed_maps_count", changes.size)
+            put("changed_maps_count", allChanges.size)
             putJsonArray("map_changes") {
-                for (ch in changes) {
+                for (ch in allChanges) {
                     addJsonObject {
-                        put("map", ch.mapName)
-                        put("unit", ch.unit)
+                        put("map", ch.def.tableName)
+                        put("unit", ch.def.zAxis.unit)
+                        put("address_hex", "0x${ch.def.zAxis.address.toString(16)}")
                         put("changed_cells", ch.cellsChanged)
                         put("total_cells", ch.totalCells)
                         put("axis_changed", ch.axesChanged)

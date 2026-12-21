@@ -260,11 +260,21 @@ val installPrivateTestData = tasks.register("installPrivateTestData") {
         groovy.json.JsonSlurper().parse(manifestFile) as Map<String, Any>
     } else null
     val configuredSource = configuredManifest?.let { File(rootPath.get(), it["source"] as String) }
+    fun canonicalMed17Target(manifestPath: String): String? {
+        if (!manifestPath.startsWith("example/med17/") || manifestPath.contains("/ots/")) return null
+        val name = manifestPath.substringAfterLast('/')
+        return if (name.endsWith("_normal.xdf") || name.contains("STOCK", ignoreCase = true)) {
+            "binaries/" + manifestPath.removePrefix("example/")
+        } else null
+    }
     if (configuredSource != null && configuredSource.isDirectory) {
         @Suppress("UNCHECKED_CAST")
         val configuredFiles = configuredManifest["files"] as List<Map<String, Any>>
         inputs.files(configuredFiles.map { File(configuredSource, it["path"] as String) })
-        outputs.files(configuredFiles.map { File(projectRoot, it["path"] as String) })
+        outputs.files(configuredFiles.flatMap { entry ->
+            val p = entry["path"] as String
+            listOfNotNull(File(projectRoot, p), canonicalMed17Target(p)?.let { File(projectRoot, it) })
+        })
     } else {
         outputs.upToDateWhen { false }
     }
@@ -314,6 +324,14 @@ val installPrivateTestData = tasks.register("installPrivateTestData") {
                 to.parentFile.mkdirs()
                 from.copyTo(to, overwrite = true)
                 copied++
+            }
+            canonicalMed17Target(path)?.let { canonicalRel ->
+                val canonicalTo = File(projectRoot, canonicalRel)
+                if (!canonicalTo.isFile || sha256(canonicalTo) != expected) {
+                    canonicalTo.parentFile.mkdirs()
+                    from.copyTo(canonicalTo, overwrite = true)
+                    copied++
+                }
             }
         }
         stampFile.get().asFile.apply {

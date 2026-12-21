@@ -215,12 +215,14 @@ class MxTAgentEngine(
         currentPrimary: Map3d?,
         dryRun: Boolean,
         confirmSharedAxes: Boolean = true,
-    ): JsonObject = AgentMapWriteService.commitOrPreviewBatch(this, primary, currentPrimary, dryRun, confirmSharedAxes)
+        postProcessSibling: ((TableDefinition, Map3d, Map3d) -> Map3d)? = null,
+    ): JsonObject = AgentMapWriteService.commitOrPreviewBatch(this, primary, currentPrimary, dryRun, confirmSharedAxes, postProcessSibling)
 
     internal fun commitMultiTableBatch(
         writes: List<Pair<TableDefinition, Map3d>>,
         dryRun: Boolean,
-    ): JsonObject = AgentMapWriteService.commitMultiTableBatch(this, writes, dryRun)
+        postProcessSibling: ((TableDefinition, Map3d, Map3d) -> Map3d)? = null,
+    ): JsonObject = AgentMapWriteService.commitMultiTableBatch(this, writes, dryRun, postProcessSibling)
 
     internal fun summarizeMapDelta(before: Map3d?, after: Map3d): AgentMapWriteService.CellDeltaSummary =
         AgentMapWriteService.summarizeMapDelta(before, after)
@@ -231,31 +233,47 @@ class MxTAgentEngine(
         activeDraft?.binFile?.takeIf { it.isFile }
             ?: standaloneDraftBin?.takeIf { it.isFile }
 
-    internal fun findMap(name: String): Pair<TableDefinition, Map3d>? {
-        ecu.registry.EcuModules.forPlatform(platform).mapCatalog.resolveCanonicalMap(
-            name = name,
-            mapList = mapList,
-            hack5120 = hack5120
-        )?.let { return it }
+    internal fun findMap(name: String, addressHex: String? = null): Pair<TableDefinition, Map3d>? {
         fun isAxisView(def: TableDefinition): Boolean {
             val n = def.tableName.trim().lowercase(java.util.Locale.ROOT)
             val d = def.tableDescription.trim().lowercase(java.util.Locale.ROOT)
             return d == "x axis" || d == "y axis" ||
                 n.startsWith("axis:") || n.endsWith(" axis") || n.contains(" addr")
         }
+        val queryWantsAlias = queryWantsDisplayAlias(name)
+        fun pickPreferred(candidates: List<Pair<TableDefinition, Map3d>>): Pair<TableDefinition, Map3d>? {
+            if (candidates.size <= 1 || queryWantsAlias) return candidates.firstOrNull()
+            return candidates.firstOrNull { !isDisplayAlias(it.first) } ?: candidates.firstOrNull()
+        }
+
         val primary = mapList.filterNot { isAxisView(it.first) }
-        return primary.firstOrNull { it.first.tableName == name }
-            ?: primary.firstOrNull { it.first.tableName.equals(name, ignoreCase = true) }
-            ?: primary.firstOrNull { it.first.tableDescription.trim().equals(name, ignoreCase = true) }
-            ?: primary.firstOrNull {
+        if (!addressHex.isNullOrBlank()) {
+            val parsedAddr = addressHex.trim().removePrefix("0x").removePrefix("0X").toIntOrNull(16)
+                ?: throw IllegalArgumentException("Invalid address_hex: '$addressHex'")
+            val atAddr = primary.filter { it.first.zAxis.address == parsedAddr }
+                .ifEmpty { mapList.filter { it.first.zAxis.address == parsedAddr } }
+            val byNameAtAddr = atAddr.filter { it.first.tableName.equals(name, ignoreCase = true) }.ifEmpty { atAddr }
+            return pickPreferred(byNameAtAddr)
+        }
+
+        ecu.registry.EcuModules.forPlatform(platform).mapCatalog.resolveCanonicalMap(
+            name = name,
+            mapList = mapList,
+            hack5120 = hack5120
+        )?.let { return it }
+
+        return pickPreferred(primary.filter { it.first.tableName == name })
+            ?: pickPreferred(primary.filter { it.first.tableName.equals(name, ignoreCase = true) })
+            ?: pickPreferred(primary.filter { it.first.tableDescription.trim().equals(name, ignoreCase = true) })
+            ?: pickPreferred(primary.filter {
                 val desc = it.first.tableDescription.trimStart()
                 desc.startsWith(name, ignoreCase = true) &&
                     (desc.length == name.length || (!desc[name.length].isLetterOrDigit() && desc[name.length] != '_'))
-            }
-            ?: primary.firstOrNull { it.first.tableName.contains(name, ignoreCase = true) }
-            ?: primary.firstOrNull { it.first.tableDescription.contains(name, ignoreCase = true) }
-            ?: mapList.firstOrNull { it.first.tableName == name }
-            ?: mapList.firstOrNull { it.first.tableName.equals(name, ignoreCase = true) }
+            })
+            ?: pickPreferred(primary.filter { it.first.tableName.contains(name, ignoreCase = true) })
+            ?: pickPreferred(primary.filter { it.first.tableDescription.contains(name, ignoreCase = true) })
+            ?: pickPreferred(mapList.filter { it.first.tableName == name })
+            ?: pickPreferred(mapList.filter { it.first.tableName.equals(name, ignoreCase = true) })
     }
 
     internal fun currentLogHeaderConfig(): LogHeaderConfig {
@@ -304,5 +322,18 @@ class MxTAgentEngine(
     override fun close() {
         if (draftServiceLazy.isInitialized()) runCatching { draftService.close() }
         if (draftProjectsLazy.isInitialized()) runCatching { draftProjects.close() }
+    }
+
+    companion object {
+        private val DISPLAY_ALIAS_REGEX = Regex(
+            """(?<![a-z])(psi|afr|bar|mbar|g/sec|g/s|cc/min)(?![a-z])""",
+            RegexOption.IGNORE_CASE
+        )
+
+        internal fun isDisplayAlias(def: TableDefinition): Boolean =
+            DISPLAY_ALIAS_REGEX.containsMatchIn("${def.tableName} ${def.tableDescription} ${def.zAxis.unit}")
+
+        internal fun queryWantsDisplayAlias(query: String): Boolean =
+            DISPLAY_ALIAS_REGEX.containsMatchIn(query)
     }
 }

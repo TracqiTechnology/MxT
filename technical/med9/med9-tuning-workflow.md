@@ -31,6 +31,8 @@ The labels on MED9: the KFVPDKSD tab reads **KFVPDKLD**, KFMIOP and KFMIRL keep 
 
 ## Setting up a MED9 car
 
+<img src="/documentation/images/med9/configuration_med9.png" alt="Setup on a MED9 car with the Golf V GTI profile applied" width="800">
+
 MxT works per car. You start a car from its **stock BIN**; MxT keeps that file untouched, and every write goes to the car's draft revision (the write buttons read *Write … to R<n>*).
 
 1. **New car.** Pick the stock BIN. MxT looks for a bundled profile's part number as ASCII text in the BIN (the MED9 profile lists `1K0907115` and `0261S02469`) and otherwise matches the table names in an XDF next to the BIN. File size is never used as evidence. If it cannot tell, you choose the ECU family yourself. A MED9 car is a 2 MB image; `example/med9/MED9_STOCK.bin` is 2,097,152 bytes.
@@ -78,6 +80,8 @@ The profile names the columns MxT expects. They are ME7Logger names: RPM is `nmo
 
 ## Fueling (KRKATE and injector scaling)
 
+<img src="/documentation/images/med9/fueling_med9.png" alt="MED9 Fueling: the KRKATE calculator" width="800">
+
 MED9 injects directly, so injection time is `te = rk_w × KRKATE + TVUB(ubat)`. KRKATE is a scalar in ms/% and plays the role of ME7's KRKTE. In the XDF it is *Conversion of Relative Fuel Mass into Effective Injection time (KRKATE)*, a 1×1 map.
 
 **KRKTE sub-tab** (the calculator for KRKATE; the tab keeps the ME7 label):
@@ -95,6 +99,8 @@ The HPFP is the limit for power on larger-turbo builds, because direct-injector 
 
 ## Closed Loop and Open Loop (not available)
 
+<img src="/documentation/images/med9/closed_loop_med9.png" alt="Closed Loop on MED9: the notice that no MLHFM correction is available" width="800">
+
 Both tabs exist on MED9 but calculate nothing. They show this notice:
 
 > MLHFM correction is not available on MED9. This ECU linearises its air mass meter with MSHFMTPH, a mass flow curve over the sensor's signal period, not an MLHFM curve over voltage, so MxT cannot calculate or write a correction here.
@@ -110,6 +116,8 @@ PLSOL converts between manifold pressure and relative load. Inputs: barometric p
 The bundled profile sets KFURL to 0.1037; change it if your engine's measured value differs.
 
 ## KFMIOP (optimal torque)
+
+<img src="/documentation/images/med9/kfmiop_med9.png" alt="KFMIOP on a MED9 car" width="800">
 
 MED9.1 stores KFMIOP with **RPM on the x axis and load on the y axis**, the reverse of the convention the calculation uses. The KFMIOP tab reads the stored orientation from the axes (their unit or identifier; only an unlabeled map falls back to the platform) and converts to load-on-x before it calculates or displays. It converts back before it writes.
 
@@ -132,6 +140,8 @@ KFMIRL is the inverse of KFMIOP. The KFMIRL tab computes it automatically from t
 In the example XDF, KFMIRL has 16 RPM columns and 12 torque rows. Keep KFMIRL's load ceiling at or above KFMIOP's top load, or the ECU never requests the extra load.
 
 ## KFZWOP and KFZW (ignition)
+
+<img src="/documentation/images/med9/kfzw_med9.png" alt="KFZW on a MED9 car" width="800">
 
 The example XDF carries these ignition tables:
 
@@ -163,6 +173,8 @@ The WDKUGDN sub-tab calculates *Throttle Angle No-Restriction (WDKUGDN)* from KF
 The **Alpha-N Diagnostic** sub-tab does not need them. It compares `mshfm_w` with the throttle-model `msdk_w` from a log (columns `nmot`, `mshfm_w`, `msdk_w`) and works on MED9. It can suggest a KFURL or KFPBRK correction; MED9 has no KFPBRK slot, so treat that output as information only.
 
 ## LDRPID (boost control linearization)
+
+<img src="/documentation/images/med9/ldrpid_med9.png" alt="LDRPID on a MED9 car" width="800">
 
 LDRPID turns WOT logs into a linearized wastegate duty map. In the example XDF the maps are *Boost Linearization (KFLDRL)* (x engine speed, y duty cycle from controller; 16 by 10) and *Boost I-Regulator Limit (KFLDIMX)* (x engine speed, y relative pressure; 16 by 8).
 

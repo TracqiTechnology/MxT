@@ -63,6 +63,8 @@ data class EcuCalibrationSnapshot(
     val krktePfi: Double? = null,
     val krkteGdi: Double? = null,
     val tvub: Map3d? = null,
+    val fkkvs: Map3d? = null,
+    val kfkhfm: Map3d? = null,
     val pfiSplitWarm: Map3d? = null,
     val rkw: Map3d? = null,
     val rkwTables: Map<String, Map3d> = emptyMap(),
@@ -354,6 +356,20 @@ data class EcuCalibrationSnapshot(
         return lookupByRpmAndSecondary(map, rpm, loadPct).takeIf { it.isFinite() && it > 0.0 }
     }
 
+    /** Look up ME7 FKKVS fuel-system correction factor at [rpm] and injection time [tiMs] (ms). */
+    fun fkkvsAt(rpm: Double, tiMs: Double): Double? {
+        val map = fkkvs ?: return null
+        if (map.zAxis.isEmpty() || map.zAxis[0].isEmpty()) return null
+        return lookupByRpmAndSecondary(map, rpm, tiMs).takeIf { it.isFinite() && it in 0.5..1.5 }
+    }
+
+    /** Look up ME7 KFKHFM MAF-sensor correction factor at [rpm] and [loadPct]. */
+    fun kfkhfmAt(rpm: Double, loadPct: Double): Double? {
+        val map = kfkhfm ?: return null
+        if (map.zAxis.isEmpty() || map.zAxis[0].isEmpty()) return null
+        return lookupByRpmAndSecondary(map, rpm, loadPct).takeIf { it.isFinite() && it in 0.5..1.5 }
+    }
+
     /** Converts this snapshot into the [Me7Simulator.CalibrationSet] used by PLSOL/RLSOL. */
     fun toMe7CalibrationSet(defaultLdrxn: Double = 191.0): Me7Simulator.CalibrationSet =
         Me7Simulator.CalibrationSet(
@@ -484,6 +500,8 @@ data class EcuCalibrationSnapshot(
         compareScalar("KRKTE_PFI", "ms/%", krktePfi, candidate.krktePfi)
         compareScalar("KRKTE_GDI", "ms/%", krkteGdi, candidate.krkteGdi)
         compareMap("TVUB", "ms", tvub, candidate.tvub)
+        compareMap("FKKVS", "", fkkvs, candidate.fkkvs)
+        compareMap("KFKHFM", "", kfkhfm, candidate.kfkhfm)
         compareMap("PFI_SPLIT_WARM", "", pfiSplitWarm, candidate.pfiSplitWarm)
         compareMap("RKW", "", rkw, candidate.rkw)
         compareMap("KFLBTS", "λ", kflbts, candidate.kflbts)
@@ -790,6 +808,8 @@ data class EcuCalibrationSnapshot(
             val krktePfiMap = bySlot(CalibrationMapSlot.KRKTE_PFI)?.second ?: byProfile("KRKTE_PFI") ?: byScalar("KRKTE_PFI", "KRKATEPFI", preferUnitContains = "ms")
             val krkteGdiMap = bySlot(CalibrationMapSlot.KRKTE_GDI)?.second ?: byProfile("KRKTE_GDI") ?: byScalar("KRKTE_GDI", "KRKATE", preferUnitContains = "ms", excludeContains = "KRKATEPFI")
             val tvub = bySlot(CalibrationMapSlot.TVUB_PFI)?.second ?: byProfile("TVUB_PFI") ?: byNameAny("TVUB", "TVUBAT")
+            val fkkvs = byBoschSymbol("FKKVS", require2d = true)
+            val kfkhfm = byBoschSymbol("KFKHFM", require2d = true) ?: byName2d("KFKHFM")
             val fallbackLamfa = byBoschSymbol("LAMFA", require2d = true)
             val kfzwop = bySlot(CalibrationMapSlot.KFZWOP)?.second ?: byProfile("KFZWOP") ?: byName2d("KFZWOP", "TrqMod_agOpt_GM")
 
@@ -881,6 +901,8 @@ data class EcuCalibrationSnapshot(
                 krktePfi = if (extras.krkteAuthoritative) extras.krktePfi else (extras.krktePfi ?: scalar(krktePfiMap)),
                 krkteGdi = if (extras.krkteAuthoritative) extras.krkteGdi else (extras.krkteGdi ?: scalar(krkteGdiMap)),
                 tvub = tvub,
+                fkkvs = fkkvs,
+                kfkhfm = kfkhfm,
                 pfiSplitWarm = pfiSplitWarm,
                 rkw = rkw,
                 kflbts = kflbts,

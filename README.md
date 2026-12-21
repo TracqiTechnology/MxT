@@ -59,6 +59,19 @@ You need the car's stock BIN. A definition file for it (XDF, WinOLS KP or A2L) i
 4. Work through the tools in **Calibration**. Write buttons such as **Write KFMIOP to R1** target the draft.
 5. **Finish R1**, then **Export R1…** to get the BIN to flash. After flashing, choose **Mark R1 flashed** so that new recordings are filed on R1.
 
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="/documentation/images/workflow/start.png" alt="Start screen: the customer list, and Open a BIN, Open a log and Unfiled under Without a customer"><br>
+      <sub>The start screen</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="/documentation/images/workflow/quick-car.png" alt="A car started from a dropped BIN: Calibration open on draft R1, filed under Unfiled"><br>
+      <sub>A moment after dropping a BIN</sub>
+    </td>
+  </tr>
+</table>
+
 Only want to read a log? Drop the log instead, or choose **Open a log**. It opens in the **Plotter** as a car with no BIN; you can import the BIN later from **Revisions**.
 
 Cars started this way are kept under **Unfiled**. Choose **File under a customer…** when one is worth keeping. If MxT cannot tell the ECU family from the file it asks **Which ECU is this?** before it makes the car.
@@ -99,6 +112,9 @@ On **Revisions**, click the log count in the R0 row, then **Import logs into R0�
 - **Pulls**, **Sets** and **Full log** change what you compare: single pulls; sets of logs, such as one set per revision, averaged and compared against a baseline; or whole logs over time.
 - **Dyno**, **Boost**, **Fueling** and **Ignition** are ready-made views. Traces with different ranges get their own pane, so each one stays readable.
 - **Channels** lists every channel in the logs. Filter by symbol, name, unit or category, tick a channel, and choose the pane and axis it goes on.
+
+  <img src="/documentation/images/workflow/me7-plotter-channels.png" alt="Plotter with the Channels list open, showing where a channel can be added">
+
 - The readout chip (for example *Wheel · Uncorrected · Imperial*) opens **Dyno setup**: vehicle, tyres and gearing, and smoothing, saved with the car.
 - **EXPORT** offers **Export summary CSV** and **Export chart PNG**. **+ Add CSV…** plots a log that is not filed on the car.
 
@@ -233,6 +249,8 @@ Before you change a map, read [How ME7 Actually Works](#how-me7-actually-works-r
 2. Choose the files and the port the mode asks for, then **Connect**.
 3. Pick what to record on the **Variables** tab.
 4. **Start Logging**. **Live Data** shows current values and **Chart** plots them; **Stop** saves the recording.
+
+<img src="/documentation/images/workflow/me7-logger.png" alt="Logger recording into R0, with live values">
 
 Mark the flashed revision from **Revisions** before recording. When a recording is saved the Logger lists the pulls it found and offers to plot them. [Data Logger](#data-logger) has the setup in full.
 
@@ -449,7 +467,7 @@ MxT makes the following assumptions about units:
 
 The definition picker filters as you type. A profile made for another ECU family is refused: the car carries its ECU.
 
-<img src="/documentation/images/configuration.png" width="800">
+<img src="/documentation/images/configuration.png" alt="Setup: the car's files, Quick Setup and the map definitions" width="800">
 
 </details>
 
@@ -481,7 +499,7 @@ MED17 cars typically use Dyno Spectrum (DS1) for logging. The signal names diffe
 
 MxT detects DS1 logs and matches these names from the CSV headers by itself. No log header setup is needed for them.
 
-<img src="/documentation/images/med17/configuration_med17.png" width="800">
+<img src="/documentation/images/med17/configuration_med17.png" alt="Setup on a MED17 car" width="800">
 
 </details>
 

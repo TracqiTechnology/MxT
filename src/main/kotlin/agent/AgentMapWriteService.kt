@@ -76,7 +76,8 @@ internal object AgentMapWriteService {
 
             "get", "read" -> {
                 val name = args.reqStr("map_name")
-                val (def, map) = engine.findMap(name) ?: throw IllegalArgumentException("Map not found: $name")
+                val addressHex = args.str("address_hex")
+                val (def, map) = engine.findMap(name, addressHex) ?: throw IllegalArgumentException("Map not found: $name")
                 val includeValues = args.bool("include_values", default = true)
                 val maxRows = args.int("max_rows") ?: 64
                 val sharedNames = listOfNotNull(def.xAxis, def.yAxis)
@@ -94,10 +95,10 @@ internal object AgentMapWriteService {
                     put("cols", map.zAxis.firstOrNull()?.size ?: 0)
                     put("x_unit", def.xAxis?.unit ?: "")
                     put("y_unit", def.yAxis?.unit ?: "")
-                    put("x_axis", doubleArrayJson(map.xAxis, 4))
-                    put("y_axis", doubleArrayJson(map.yAxis, 4))
+                    put("x_axis", doubleArrayJson(map.xAxis, null))
+                    put("y_axis", doubleArrayJson(map.yAxis, null))
                     if (includeValues) {
-                        put("z_values", matrixJson(map.zAxis, 4, maxRows = maxRows))
+                        put("z_values", matrixJson(map.zAxis, null, maxRows = maxRows))
                         if (map.zAxis.size > maxRows) {
                             put("truncated_rows", map.zAxis.size - maxRows)
                         }
@@ -110,9 +111,10 @@ internal object AgentMapWriteService {
 
             "cell" -> {
                 val name = args.reqStr("map_name")
+                val addressHex = args.str("address_hex")
                 val x = args.reqDbl("x")
                 val y = args.dbl("y") ?: 0.0
-                val (def, map) = engine.findMap(name) ?: throw IllegalArgumentException("Map not found: $name")
+                val (def, map) = engine.findMap(name, addressHex) ?: throw IllegalArgumentException("Map not found: $name")
                 val col = nearestIdx(map.xAxis, x)
                 val row = nearestIdx(map.yAxis, y)
                 val v = map.zAxis.getOrNull(row)?.getOrNull(col)
@@ -121,18 +123,19 @@ internal object AgentMapWriteService {
                     put("map", def.tableName)
                     put("row", row)
                     put("col", col)
-                    put("x_breakpoint", num(map.xAxis.getOrNull(col), 4))
-                    put("y_breakpoint", num(map.yAxis.getOrNull(row), 4))
-                    put("value", num(v, 5))
+                    put("x_breakpoint", num(map.xAxis.getOrNull(col), null))
+                    put("y_breakpoint", num(map.yAxis.getOrNull(row), null))
+                    put("value", num(v, null))
                     put("unit", def.zAxis.unit)
                 }
             }
 
             "lookup" -> {
                 val name = args.reqStr("map_name")
+                val addressHex = args.str("address_hex")
                 val x = args.reqDbl("x")
                 val y = args.dbl("y") ?: 0.0
-                val (def, map) = engine.findMap(name) ?: throw IllegalArgumentException("Map not found: $name")
+                val (def, map) = engine.findMap(name, addressHex) ?: throw IllegalArgumentException("Map not found: $name")
                 val v = map.lookup(x, y)
                 okObj {
                     put("map", def.tableName)
@@ -145,17 +148,18 @@ internal object AgentMapWriteService {
 
             "axis" -> {
                 val name = args.reqStr("map_name")
-                val (def, map) = engine.findMap(name) ?: throw IllegalArgumentException("Map not found: $name")
+                val addressHex = args.str("address_hex")
+                val (def, map) = engine.findMap(name, addressHex) ?: throw IllegalArgumentException("Map not found: $name")
                 okObj {
                     put("map", def.tableName)
                     put("x_unit", def.xAxis?.unit ?: "")
                     put("x_address_hex", def.xAxis?.let { "0x${it.address.toString(16)}" })
                     put("x_size_bits", def.xAxis?.sizeBits)
-                    put("x_axis", doubleArrayJson(map.xAxis, 4))
+                    put("x_axis", doubleArrayJson(map.xAxis, null))
                     put("y_unit", def.yAxis?.unit ?: "")
                     put("y_address_hex", def.yAxis?.let { "0x${it.address.toString(16)}" })
                     put("y_size_bits", def.yAxis?.sizeBits)
-                    put("y_axis", doubleArrayJson(map.yAxis, 4))
+                    put("y_axis", doubleArrayJson(map.yAxis, null))
                 }
             }
 
@@ -166,10 +170,11 @@ internal object AgentMapWriteService {
     fun writeMap(engine: MxTAgentEngine, args: JsonObject): JsonObject {
         require(engine.mapList.isNotEmpty()) { "No ECU maps loaded." }
         val mapName = args.reqStr("map_name")
+        val addressHex = args.str("address_hex")
         val dryRun = args.bool("dry_run", default = false)
         val allowSharedAxis = args.bool("confirm_shared_axes", default = true)
 
-        val (def, currentMap) = engine.findMap(mapName)
+        val (def, currentMap) = engine.findMap(mapName, addressHex)
             ?: throw IllegalArgumentException("Map not found: $mapName")
         val updated = Map3d(currentMap)
 
@@ -246,6 +251,7 @@ internal object AgentMapWriteService {
         currentPrimary: Map3d?,
         dryRun: Boolean,
         confirmSharedAxes: Boolean = true,
+        postProcessSibling: ((TableDefinition, Map3d, Map3d) -> Map3d)? = null,
     ): JsonObject {
         val (def, newMap) = primary
         val draftBin = engine.writableDraftBin()
@@ -276,7 +282,17 @@ internal object AgentMapWriteService {
             )
         }
 
-        val batch = plan.buildBatch()
+        val rawBatch = plan.buildBatch()
+        val batch = if (postProcessSibling == null) rawBatch else {
+            rawBatch.mapIndexed { idx, (entryDef, entryMap) ->
+                if (idx == 0 && entryDef == def) {
+                    entryDef to entryMap
+                } else {
+                    val orig = engine.mapList.firstOrNull { (d, _) -> d == entryDef }?.second
+                    if (orig != null) entryDef to postProcessSibling(entryDef, orig, entryMap) else entryDef to entryMap
+                }
+            }
+        }
 
         // Always validate encode + round-trip via gateway BEFORE touching disk.
         val beforeBytes = targetFile.readBytes()
@@ -326,6 +342,7 @@ internal object AgentMapWriteService {
         engine: MxTAgentEngine,
         writes: List<Pair<TableDefinition, Map3d>>,
         dryRun: Boolean,
+        postProcessSibling: ((TableDefinition, Map3d, Map3d) -> Map3d)? = null,
     ): JsonObject {
         val draftBin = engine.writableDraftBin()
         if (!dryRun && draftBin == null) {
@@ -342,7 +359,18 @@ internal object AgentMapWriteService {
             writes = writes,
             checkBatch = engine.binWriteGateway::checkBatch,
         )
-        val fullBatch = plan.buildBatch()
+        val rawBatch = plan.buildBatch()
+        val fullBatch = if (postProcessSibling == null) rawBatch else {
+            val primaryDefs = writes.mapTo(HashSet()) { it.first }
+            rawBatch.map { (entryDef, entryMap) ->
+                if (entryDef in primaryDefs) {
+                    entryDef to entryMap
+                } else {
+                    val orig = engine.mapList.firstOrNull { (d, _) -> d == entryDef }?.second
+                    if (orig != null) entryDef to postProcessSibling(entryDef, orig, entryMap) else entryDef to entryMap
+                }
+            }
+        }
         val beforeBytes = targetFile.readBytes()
         engine.binWriteGateway.checkBatch(targetFile, fullBatch)
         if (dryRun) {

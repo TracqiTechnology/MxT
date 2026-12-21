@@ -56,9 +56,31 @@ the checkout after checking each file's SHA-256 against `tools/private-test-data
 Without that data the MED17 step stops with an error asking for it. Those files are git-ignored; never
 commit them or quote their contents.
 
-The harness does not produce `documentation/images/charts/` (written by `scripts/generate_charts.py`) or
-`documentation/images/compressor_maps/` (static images). `scripts/generate_banner.py` also writes
+The harness does not produce `documentation/images/charts/` or `documentation/images/compressor_maps/`.
+The charts are drawn by `python3 scripts/generate_charts.py` (needs matplotlib) from the numbers at the top of
+that script, in the design system's colours and the app's bundled fonts. The compressor maps are scans of
+KKK's own sheets and are kept as they are. `scripts/generate_banner.py` also writes
 `banner.png`; the harness rewrites it.
+
+### What a documentation screenshot shows
+
+A reader should see the screen as it looks in the middle of real work, and the same car from one picture to
+the next.
+
+- **One car per ECU family.** Every screenshot a document shows uses that family's example car, so the rail
+  reads the same customer and car throughout: *2000 Audi S4 551M* for ME7, *MED17 404E* for MED17, and the
+  example cars of MED9 and Motronic.
+- **A draft is open** on every Calibration screen, so the draft bar shows and each write button names the
+  revision (*Write KFMIOP to R1*).
+- **The logs are read** on every screen that uses logs: data in the charts and tables, and the logs bar
+  naming the logs. An empty state is shown only where the document is about that state.
+- **One subject per picture.** A dialog is open only when the dialog is the subject.
+- **1480 x 1080**, dark theme.
+- **Alt text** on every picture, saying what the reader should see in it.
+
+Pictures the harness takes to check a layout or a state (`narrow/`, `logs/`, `draft/`, `components/` and the
+files `scripts/check_doc_images.py` lists as `TEST_CAPTURES`) are test captures, not documentation. Everything
+else under `documentation/images/` is shown by some document; the check below fails when a file is not.
 
 ### Adding a capture
 
@@ -104,16 +126,16 @@ When auditing the documentation against the current app:
    and a section in the workflow guide, and each guide's status table must match what the code does (tabs that
    refuse a platform are listed as refusing). `technical/` is git-ignored except for the allow-list in
    `.gitignore`: add a `!` rule there for any new file you put under it.
-6. **Verify the image references.** Every `<img src="...">` in the README and the guides must name a file
-   that exists (the paths start with `/documentation/images/`):
+6. **Verify the pictures.** Every picture a document shows must exist, every file under
+   `documentation/images/` must be shown by a document or be a test capture, and every picture needs alt text:
 
    ```bash
-   grep -hoE 'src="[^"]+"' README.md documentation/*.md | sed -E 's/^src="//; s/"$//' \
-     | grep -v '^http' | sort -u \
-     | while read -r p; do [ -f "${p#/}" ] || echo "missing: $p"; done
+   python3 scripts/check_doc_images.py
+   python3 scripts/check_doc_images.py --older-than 2026-12-08    # screenshots a UI change left behind
    ```
 
-   No output means every reference resolves.
+   The second form lists the screenshots last committed before a date. After a change to the navigation or
+   to a shared bar, give it the date of that change: anything it lists still shows the old screen.
 
    Then check every Markdown link and anchor in the README, `documentation/`, `docs/` and `technical/`:
 
@@ -137,6 +159,8 @@ When auditing the documentation against the current app:
 | `documentation/me7-calibration-guide.md` | ME7 step-by-step calibration guide |
 | `documentation/med17-calibration-guide.md` | MED17 step-by-step calibration guide |
 | `documentation/images/` | ME7 screenshots; subdirectories `med17/`, `med9/`, `motronic/`, `tools/`, `dialogs/`, `narrow/`, `components/`, `charts/`, `compressor_maps/` |
+| `scripts/check_doc_images.py` | Checks pictures against documents: missing, unused, without alt text, left behind by a UI change |
+| `scripts/generate_charts.py` | Draws `documentation/images/charts/` |
 | `documentation/images/workflow/` | Harness-generated README walkthrough and 404E companion screenshot |
 
 ## When something is wrong
@@ -146,4 +170,5 @@ When auditing the documentation against the current app:
 - **A blank screenshot.** Usually the map was not auto-selected or the BIN does not contain the expected map.
   Verify that the XDF and BIN belong together.
 - **The MED17 step fails.** The private test data is missing; see above.
-- **A broken image reference.** Run the check in step 6 and fix the reference or regenerate the image.
+- **A broken image reference, or a picture nothing shows.** Run the check in step 6; fix the reference, regenerate the
+  image, or delete the file.

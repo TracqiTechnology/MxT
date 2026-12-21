@@ -3,29 +3,41 @@
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import data.contract.Me7LogFileContract
 import data.logger.MockLoggerProcess
 import data.model.EcuPlatform
+import data.model.StabilityLevel
+import data.parser.xdf.SharedAxisQuery
 import data.preferences.InMemoryUiPreferencesStore
+import data.profile.ProfileCatalog
 import data.project.Car
 import data.project.CarDefinitions
+import data.project.CarSetup
 import data.project.ProjectMigration
 import data.project.ProjectStore
 import data.project.draft.DraftCar
@@ -45,27 +57,23 @@ import domain.port.DraftRepository
 import domain.port.ProjectWorkspaceRepository
 import domain.port.RecordingCoordinator
 import domain.port.SharedAxisWorkspace
-import org.koin.core.KoinApplication
-import org.koin.dsl.module
-import ui.screens.draft.FinishDraftDialog
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.pointer.PointerEventType
-import ui.components.FileChooser
-import ui.components.LocalFileChooser
+import ecu.api.CalibrationStrategy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.jetbrains.skia.EncodedImageFormat
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
-import data.model.StabilityLevel
-import data.parser.xdf.SharedAxisQuery
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import org.koin.core.KoinApplication
+import org.koin.dsl.module
+import ui.components.AlphaBetaDisclaimer
+import ui.components.BinWriteStatus
+import ui.components.BoundedWriteStatusLine
+import ui.components.EulaDialog
+import ui.components.FileChooser
+import ui.components.LocalFileChooser
+import ui.components.MapPickerDialog
+import ui.components.SharedAxisConfirmationText
+import ui.components.StabilityBadge
+import ui.components.WriteStatusLine
 import ui.components.tq.ChipKind
 import ui.components.tq.Kicker
 import ui.components.tq.NavRailItem
@@ -87,21 +95,14 @@ import ui.components.tq.TqTabStrip
 import ui.components.tq.TqTableCell
 import ui.components.tq.TqTableHeaderCell
 import ui.components.tq.TqTableRowDivider
-import ui.theme.TqTheme
-import ui.components.AlphaBetaDisclaimer
-import ui.components.BinWriteStatus
-import ui.components.BoundedWriteStatusLine
-import ui.components.EulaDialog
-import ui.components.MapPickerDialog
-import ui.components.SharedAxisConfirmationText
-import ui.components.StabilityBadge
-import ui.components.WriteStatusLine
 import ui.navigation.CalibrationTab
+import ui.navigation.CarSection
 import ui.navigation.MxTApp
 import ui.navigation.NavigationState
-import ui.navigation.CarSection
 import ui.navigation.ToolsTab
+import ui.screens.draft.FinishDraftDialog
 import ui.theme.MxTTheme
+import ui.theme.TqTheme
 import java.io.File
 import java.util.Locale
 
@@ -119,61 +120,10 @@ private fun writeImage(filename: String, bytes: ByteArray) {
 
 fun main() {
     Locale.setDefault(Locale.ENGLISH)
-
-    // A store of its own (never the user's); "Customer B" holds the car without files for the placeholder.
-    initProjectStore()
-
-    // "Configuration Required" placeholder: a car whose files are not there.
-    openCarWithFiles(
-        customerName = "Customer B",
-        carName = "Test car (no files)",
-        family = EcuPlatform.ME7,
-        bin = null,
-        xdf = null,
-    )
-    captureScreen("configuration_required.png") {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.FUELING)
-        MxTApp(navState)
-    }
-    harnessController.closeCar()
-
-    // Load example ME7 car
-    openCarWithFiles(
-        customerName = ProjectMigration.CUSTOMER_NAME,
-        carName = "Test car 551M",
-        family = EcuPlatform.ME7,
-        bin = File("example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin"),
-        xdf = File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf"),
-        importTune = true,
-    )
-    // The example ME7 logs name the injector time ti_b1; the profile asks for ti_w (Configuration → Log Headers).
-    harnessWorkspace.setLogHeader(Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER, "ti_b1")
-
-    // Wait for BIN parsing to complete
-    println("Waiting for BIN parsing...")
-    runBlocking {
-        harnessCalibration.state.first { it.tables.isNotEmpty() }
-    }
-    println("BIN parsed: ${harnessCalibration.state.value.tables.size} maps loaded")
-
-    // Auto-select maps
-    autoSelectMap(CalibrationMapSlot.KRKTE, "KRKTE")
-    autoSelectMap(CalibrationMapSlot.MLHFM, "MLHFM")
-    autoSelectMap(CalibrationMapSlot.KFMIOP, "KFMIOP")
-    autoSelectMap(CalibrationMapSlot.KFMIRL, "KFMIRL")
-    autoSelectMap(CalibrationMapSlot.KFZWOP, "KFZWOP")
-    autoSelectMap(CalibrationMapSlot.KFZW, "KFZW")
-    autoSelectMap(CalibrationMapSlot.KFVPDKSD, "KFVPDKSD")
-    autoSelectMap(CalibrationMapSlot.WDKUGDN, "WDKUGDN")
-    autoSelectMap(CalibrationMapSlot.KFLDRL, "KFLDRL")
-    autoSelectMap(CalibrationMapSlot.KFLDIMX, "KFLDIMX")
-    autoSelectMap(CalibrationMapSlot.KFPBRK, "KFPBRK")
-    autoSelectMap(CalibrationMapSlot.KFPBRKNW, "KFPBRKNW")
-
     outputRoot.mkdirs()
 
     // --- Brand banner ---
+    initProjectStore(File(ProjectStore.appDataDir(), "banner"))
     @Suppress("DEPRECATION")
     captureScreen("banner.png", width = 420, height = 100) {
         val wordmarkRes = if (TqTheme.colors.isDark) "brand/mxt-wordmark.svg" else "brand/mxt-wordmark-light.svg"
@@ -188,637 +138,124 @@ fun main() {
             )
         }
     }
+    harnessKoinApp.close()
 
-    // --- Customer, car and revision screens ---
-    captureScreen("project-choose-customer.png") { MxTApp(NavigationState().also { it.navigateToChooseCustomer() }) }
-    captureScreen("project-customer-home.png") { MxTApp(NavigationState().also { it.navigateToCustomerHome() }) }
-    captureScreen("project-revisions.png") { MxTApp(NavigationState().also { it.navigateToCar(CarSection.Revisions) }) }
-    captureScreen("project-new-car.png") { MxTApp(NavigationState().also { it.navigateToNewCar() }) }
-    captureNewCarDetected("project-new-car-detected.png")
+    // --- Quick car from a dropped / chosen BIN (Unfiled, draft R1 open) ---
+    initProjectStore(File(ProjectStore.appDataDir(), "readme-quick"))
+    captureQuickCar()
+    harnessController.closeCar()
+    harnessKoinApp.close()
 
-    // --- Static screens (no log data needed) ---
+    // --- Unified ME7 documentation screenshots (2000 Audi S4 551M under You) ---
+    initProjectStore(File(ProjectStore.appDataDir(), "readme-me7"))
+    captureMe7Documentation()
+    harnessController.closeCar()
+    harnessKoinApp.close()
 
-    // Hero shot / KRKTE
-    captureScreen("me7Tuner.png") {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.FUELING)
-        MxTApp(navState)
-    }
+    // --- ME7 test captures (dialogs, gallery, narrow viewports, KFURL duplicate check, logs & draft audits) ---
+    initProjectStore(File(ProjectStore.appDataDir(), "test-me7"))
+    captureMe7TestSuite()
+    harnessController.closeCar()
+    harnessKoinApp.close()
 
-    captureScreen("krkte.png") {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.FUELING)
-        MxTApp(navState)
-    }
-
-    // Configuration
-    captureScreen("configuration.png") {
-        val navState = NavigationState()
-        navState.navigateToCar(CarSection.Setup)
-        MxTApp(navState)
-    }
-
-    // PLSOL
-    captureScreen("plsol.png") {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.PLSOL)
-        MxTApp(navState)
-    }
-
-    // KFMIOP
-    captureScreen("kfmiop.png") {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.KFMIOP)
-        MxTApp(navState)
-    }
-
-    // KFMIRL
-    captureScreen("kfmirl.png") {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.KFMIRL)
-        MxTApp(navState)
-    }
-
-    // KFZWOP
-    captureScreen("kfzwop.png") {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.KFZWOP)
-        MxTApp(navState)
-    }
-
-    // KFZW
-    captureScreen("kfzw.png") {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.KFZW)
-        MxTApp(navState)
-    }
-
-    // WDKUGDN
-    captureScreen("wdkugdn.png") {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.WDKUGDN)
-        MxTApp(navState)
-    }
-
-    // LDRPID (no log data — renders in ready state)
-    captureScreen("ldrpid.png") {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.LDRPID)
-        MxTApp(navState)
-    }
-
-    // --- Log-dependent screens ---
-
-    // Closed Loop: empty state (no log data)
-    captureScreen("closed_loop_mlhfm.png") {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.CLOSED_LOOP)
-        MxTApp(navState)
-    }
-
-    // Open Loop: empty state (no log data)
-    captureScreen("open_loop_mlhfm.png") {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.OPEN_LOOP)
-        MxTApp(navState)
-    }
-
-    // KFVPDKSD: load logs
-    captureScreenWithLogData(
-        filename = "kfvpdksd.png",
-        loadData = {
-            useLogs(logFiles("example/me7/logs/me7"))
-        }
-    ) {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.KFVPDKSD)
-        MxTApp(navState)
-    }
-
-    // --- Closed Loop sub-tab screenshots (all need log data) ---
-
-    captureScreenWithLogData(
-        filename = "closed_loop_mlhfm_filter.png",
-        loadData = { useLogs(logFiles("example/me7/logs/me7")) }
-    ) {
-        val navState = NavigationState()
-        navState.closedLoopTab = 0
-        navState.navigateToCalibration(CalibrationTab.CLOSED_LOOP)
-        MxTApp(navState)
-    }
-
-    captureScreenWithLogData(
-        filename = "closed_loop_mlhfm_corrected_percentage.png",
-        loadData = { useLogs(logFiles("example/me7/logs/me7")) }
-    ) {
-        val navState = NavigationState()
-        navState.closedLoopTab = 2
-        navState.closedLoopCorrectionSubTab = 0
-        navState.navigateToCalibration(CalibrationTab.CLOSED_LOOP)
-        MxTApp(navState)
-    }
-
-    captureScreenWithLogData(
-        filename = "closed_loop_mlhfm_derivative.png",
-        loadData = { useLogs(logFiles("example/me7/logs/me7")) }
-    ) {
-        val navState = NavigationState()
-        navState.closedLoopTab = 2
-        navState.closedLoopCorrectionSubTab = 1
-        navState.navigateToCalibration(CalibrationTab.CLOSED_LOOP)
-        MxTApp(navState)
-    }
-
-    captureScreenWithLogData(
-        filename = "closed_loop_mlhfm_corrected.png",
-        loadData = { useLogs(logFiles("example/me7/logs/me7")) }
-    ) {
-        val navState = NavigationState()
-        navState.closedLoopTab = 2
-        navState.closedLoopCorrectionSubTab = 2
-        navState.navigateToCalibration(CalibrationTab.CLOSED_LOOP)
-        MxTApp(navState)
-    }
-
-    captureScreenWithLogData(
-        filename = "closed_loop_mlhfm_corrected_best_fit.png",
-        loadData = { useLogs(logFiles("example/me7/logs/me7")) }
-    ) {
-        val navState = NavigationState()
-        navState.closedLoopTab = 2
-        navState.closedLoopCorrectionSubTab = 2
-        navState.autoFitDegree = 6
-        navState.navigateToCalibration(CalibrationTab.CLOSED_LOOP)
-        MxTApp(navState)
-    }
-
-    // --- Open Loop sub-tab screenshots (all need log data) ---
-
-    captureScreenWithLogData(
-        filename = "open_loop_mlhfm_logs.png",
-        loadData = {
-            useLogs(listOf(File("example/me7/logs/me7/log_typical_20190105_094614.csv"), File("example/me7/logs/ziet/zeitronix.csv")))
-        }
-    ) {
-        val navState = NavigationState()
-        navState.openLoopTab = 0
-        navState.openLoopLogSubTab = 0
-        navState.navigateToCalibration(CalibrationTab.OPEN_LOOP)
-        MxTApp(navState)
-    }
-
-    captureScreenWithLogData(
-        filename = "open_loop_mlhfm_airflow.png",
-        loadData = {
-            useLogs(listOf(File("example/me7/logs/me7/log_typical_20190105_094614.csv"), File("example/me7/logs/ziet/zeitronix.csv")))
-        }
-    ) {
-        val navState = NavigationState()
-        navState.openLoopTab = 0
-        navState.openLoopLogSubTab = 1
-        navState.navigateToCalibration(CalibrationTab.OPEN_LOOP)
-        MxTApp(navState)
-    }
-
-    captureScreenWithTwoPhaseLogData(
-        filename = "open_loop_mlhfm_correction.png",
-        loadPhase1 = { useLogs(listOf(File("example/me7/logs/me7/log_typical_20190105_094614.csv"), File("example/me7/logs/ziet/zeitronix.csv"))) },
-        loadPhase2 = { }
-    ) {
-        val navState = NavigationState()
-        navState.openLoopTab = 2
-        navState.openLoopCorrectionSubTab = 0
-        navState.navigateToCalibration(CalibrationTab.OPEN_LOOP)
-        MxTApp(navState)
-    }
-
-    captureScreenWithTwoPhaseLogData(
-        filename = "open_loop_mlhfm_correction_percentage.png",
-        loadPhase1 = { useLogs(listOf(File("example/me7/logs/me7/log_typical_20190105_094614.csv"), File("example/me7/logs/ziet/zeitronix.csv"))) },
-        loadPhase2 = { }
-    ) {
-        val navState = NavigationState()
-        navState.openLoopTab = 2
-        navState.openLoopCorrectionSubTab = 1
-        navState.navigateToCalibration(CalibrationTab.OPEN_LOOP)
-        MxTApp(navState)
-    }
-
-    captureScreenWithTwoPhaseLogData(
-        filename = "open_loop_mlhfm_correction_best_fit.png",
-        loadPhase1 = { useLogs(listOf(File("example/me7/logs/me7/log_typical_20190105_094614.csv"), File("example/me7/logs/ziet/zeitronix.csv"))) },
-        loadPhase2 = { }
-    ) {
-        val navState = NavigationState()
-        navState.openLoopTab = 2
-        navState.openLoopCorrectionSubTab = 0
-        navState.autoFitDegree = 6
-        navState.navigateToCalibration(CalibrationTab.OPEN_LOOP)
-        MxTApp(navState)
-    }
-
-    // --- PLSOL sub-tab screenshots (no log data needed) ---
-
-    captureScreen("plsol_airflow.png") {
-        val navState = NavigationState()
-        navState.plsolTab = 1
-        navState.navigateToCalibration(CalibrationTab.PLSOL)
-        MxTApp(navState)
-    }
-
-    captureScreen("plsol_power.png") {
-        val navState = NavigationState()
-        navState.plsolTab = 2
-        navState.navigateToCalibration(CalibrationTab.PLSOL)
-        MxTApp(navState)
-    }
-
-    // --- ME7 optimizer, dialogs, status lines, narrow window ---
-
-    captureScreenWithLogData(
-        filename = "optimizer_me7.png",
-        height = 1400,
-        loadData = { useLogs(logFiles("example/me7/logs/me7")) }
-    ) {
-        val navState = NavigationState()
-        navState.navigateToOptimizer()
-        MxTApp(navState)
-    }
-
-    // The 20190711 XDF holds KFURL twice (two tables at one address). The car names none: PLSOL and VE are not
-    // judged; then the setup names the table the stock BIN's words are scaled for, and the chain judges them.
-    // The narrow capture shows the link cards wrapping.
-    val stockXdf = harnessWorkspace.state.value.xdfFile
-    fun awaitKfurlTables(count: Int) = runBlocking {
-        harnessCalibration.state.first { s -> s.tables.count { it.first.tableName == "KFURL" } == count }
-    }
-    harnessController.switchDefinitionFile(xdf = File("example/me7/8D0907551M-20190711/8D0907551M-20190711.xdf"), clearMapsOnNew = false)
-    awaitKfurlTables(2)
-    val optimizerLogs = { useLogs(logFiles("example/me7/logs/me7")) }
-    captureScreenWithLogData("optimizer_me7_kfurl_twice.png", height = 1400, loadData = optimizerLogs) {
-        val navState = NavigationState()
-        navState.navigateToOptimizer()
-        MxTApp(navState)
-    }
-    harnessCalibration.selectMap(
-        CalibrationMapSlot.KFURL,
-        harnessCalibration.state.value.tables.map { it.first }.first { it.tableName == "KFURL" && "2x value" !in it.tableDescription }
-    )
-    captureScreenWithLogData("optimizer_me7_kfurl_assigned.png", height = 1400, loadData = optimizerLogs) {
-        val navState = NavigationState()
-        navState.navigateToOptimizer()
-        MxTApp(navState)
-    }
-    captureScreenWithLogData("narrow/optimizer_me7_1100x1400.png", width = 1100, height = 1400, loadData = optimizerLogs) {
-        val navState = NavigationState()
-        navState.navigateToOptimizer()
-        MxTApp(navState)
-    }
-    harnessController.openCar.value?.let { open ->
-        harnessController.updateCarSetup(open.id) { it.copy(maps = it.maps - CalibrationMapSlot.KFURL.storageKey) }
-    }
-    harnessController.switchDefinitionFile(xdf = stockXdf, clearMapsOnNew = false)
-    awaitKfurlTables(1)
-
-    captureScreen("dialogs/eula.png") { EulaDialog(onAccept = {}, onDecline = {}) }
-    captureScreen("dialogs/alpha_beta_disclaimer.png") {
-        AlphaBetaDisclaimer(onAccept = {}, onStickToME7 = {})
-    }
-    captureDialogs()
-    captureScreen("components/gallery.png", width = 1180, height = 1180) { ComponentGallery() }
-
-    captureScreen("narrow/configuration_1100x800.png", width = 1100, height = 800) {
-        val navState = NavigationState()
-        navState.navigateToCar(CarSection.Setup)
-        MxTApp(navState)
-    }
-    captureScreen("narrow/kfzw_1100x800.png", width = 1100, height = 800) {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.KFZW)
-        MxTApp(navState)
-    }
-
-    // The same window with the calculator's "Apply to KFZW" bar showing (a KFMIOP axis edit) and no draft
-    // open: the table must still show its first data row.
-    val kfmiopForApplyBar = harnessCalibration.state.value.tables.firstOrNull { it.first.tableName == "KFMIOP" }?.second
-    if (kfmiopForApplyBar != null) {
-        captureScreenWithLogData(
-            filename = "narrow/kfzw_no_draft_apply_1100x800.png",
-            width = 1100,
-            height = 800,
-            loadData = {
-                harnessSharedAxis.setKfmiopEditedXAxis(
-                    kfmiopForApplyBar.xAxis.copyOf().also { it[it.lastIndex] += 5.0 }
-                )
-            }
-        ) {
-            val navState = NavigationState()
-            navState.navigateToCalibration(CalibrationTab.KFZW)
-            MxTApp(navState)
-        }
-        harnessSharedAxis.setKfmiopEditedXAxis(null)
-    }
-
-    println("All ME7 screenshots generated.\n")
-
-    // --- Tools Screenshots (platform-independent) ---
-    println("\n--- Tools Screenshots ---")
-
-    // A2L → ECU Generator (empty state — shows UI layout)
-    captureScreen("tools/a2l_generator.png") {
-        val navState = NavigationState()
-        navState.navigateToTools(ToolsTab.A2L_GENERATOR)
-        MxTApp(navState)
-    }
-
-    // Data Logger — Connection tab (empty state)
-    captureScreen("tools/logger_connection.png") {
-        val navState = NavigationState()
-        navState.openCarSection(CarSection.Logger)
-        MxTApp(navState)
-    }
-
-    captureScreen("tools/ram_sniffer.png") {
-        val navState = NavigationState()
-        navState.navigateToTools(ToolsTab.RAM_SNIFFER)
-        MxTApp(navState)
-    }
-
-    // Axis Rescaler — preload with KFLDRL map data from BIN (2D with proper axes)
-    val rescalerMap = harnessCalibration.state.value.tables.firstOrNull {
-        it.first.tableName.contains("KFLDRL", ignoreCase = true) ||
-            it.first.tableDescription.contains("KFLDRL", ignoreCase = true)
-    }?.second
-    captureScreen("tools/axis_rescaler.png", height = 1400) {
-        val navState = NavigationState()
-        navState.axisRescalerPreloadMap = rescalerMap
-        navState.navigateToTools(ToolsTab.AXIS_RESCALER)
-        MxTApp(navState)
-    }
-
-    println("All Tools screenshots generated.\n")
-
-    captureLogsAndLogger()
-
-    // --- Draft workflow on the 551M car: the bar with no draft, then the draft's banner, Finish ---
-    captureScreen("draft/kfzw_no_draft.png") {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.KFZW)
-        MxTApp(navState)
-    }
-    val me7Draft = openDraft()
-    captureLdrpidPid("draft/ldrpid_pid_551m.png", Ldrpid.me7Logs, Ldrpid.pidPill)
-    captureScreen("draft/ldrpid_draft.png") {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.LDRPID)
-        MxTApp(navState)
-    }
-    captureScreenWithLogData(
-        filename = "draft/optimizer_me7_draft.png",
-        height = 1400,
-        loadData = { useLogs(logFiles("example/me7/logs/me7")) }
-    ) {
-        val navState = NavigationState()
-        navState.navigateToOptimizer()
-        MxTApp(navState)
-    }
-    captureScreen("draft/finish_dialog.png") {
-        AppBehindDialog(CalibrationTab.LDRPID)
-        FinishDraftDialog(me7Draft, onFinished = {}, onDismiss = {})
-    }
-
-    // A 1280 px window, the draft started from a revision with a 60+ character name: the banner still holds
-    // "R3 DRAFT · From R2", View R2 and Finish R3 on one line
-    harnessDrafts.finish(me7Draft, "Finished after the road test, with every change the customer asked for in place")
-    openDraft()
-    captureScreen("draft/ldrpid_draft_1280.png", width = 1280) {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.LDRPID)
-        MxTApp(navState)
-    }
-
-    // --- MED9 and Motronic (public example files) ---
+    // --- MED9 and Motronic documentation screenshots (public example files, draft R1 open) ---
+    initProjectStore(File(ProjectStore.appDataDir(), "docs-med9"))
     captureOtherPlatform(
-        EcuPlatform.MED9, "med9",
-        xdf = File("example/med9/1K090711S.xdf"), bin = File("example/med9/MED9_STOCK.bin"),
-        extraTools = listOf(ToolsTab.XDF_GENERATOR)
-    )
-    captureOtherPlatform(
-        EcuPlatform.MOTRONIC, "motronic",
-        xdf = File("example/motronic/06A906018CG.xdf"), bin = File("example/motronic/06A906018CG.bin"),
-        extraTools = emptyList()
+        platform = EcuPlatform.MED9,
+        dir = "med9",
+        carName = "Golf V GTI 2.0 TFSI",
+        xdf = File("example/med9/1K090711S.xdf"),
+        bin = File("example/med9/MED9_STOCK.bin"),
+        profileName = "VW Golf V GTI 2.0 TFSI — MED9.1",
+        calibrationTabs = listOf(
+            CalibrationTab.FUELING,
+            CalibrationTab.CLOSED_LOOP,
+            CalibrationTab.KFMIOP,
+            CalibrationTab.KFZW,
+            CalibrationTab.LDRPID,
+        ),
+        toolsTabs = listOf(ToolsTab.XDF_GENERATOR),
     )
     harnessController.closeCar()
+    harnessKoinApp.close()
 
-    // --- MED17 Screenshots ---
-    println("\n--- MED17 Screenshots ---")
+    initProjectStore(File(ProjectStore.appDataDir(), "docs-motronic"))
+    captureOtherPlatform(
+        platform = EcuPlatform.MOTRONIC,
+        dir = "motronic",
+        carName = "1.8T AGU",
+        xdf = File("example/motronic/06A906018CG.xdf"),
+        bin = File("example/motronic/06A906018CG.bin"),
+        profileName = "VW/Audi 1.8T AGU — Motronic 3.8.3",
+        calibrationTabs = listOf(
+            CalibrationTab.FUELING,
+            CalibrationTab.CLOSED_LOOP,
+            CalibrationTab.KFMIOP,
+            CalibrationTab.WDKUGDN,
+            CalibrationTab.LDRPID,
+        ),
+        toolsTabs = emptyList(),
+    )
+    harnessController.closeCar()
+    harnessKoinApp.close()
 
-    // Load MED17 XDF+BIN (404E has proper map descriptions for auto-select).
-    // These files are private; `./gradlew screenshots` installs them from me7-internal.
+    // --- Unified MED17 documentation & test screenshots (MED17 404E under You) ---
     val med17Xdf = File("example/med17/404E/404E_normal.xdf")
     val med17Bin = File("example/med17/404E/MED17_1_62_STOCK.bin")
-    check(med17Xdf.isFile) {
+    check(med17Xdf.isFile && med17Bin.isFile) {
         "MED17 screenshots need the private test data in example/med17. Clone " +
             "TracqiTechnology/me7-internal next to mxt and run ./gradlew screenshots."
     }
-    File(outputRoot, "med17").mkdirs()
-    openCarWithFiles(
-        customerName = "Customer B",
-        carName = "Test car 404E",
-        family = EcuPlatform.MED17,
-        bin = med17Bin,
-        xdf = med17Xdf,
-    )
-
-    // Wait for 404E XDF to parse and BIN to re-parse (look for a 404E-specific table title)
-    println("Waiting for MED17 BIN parsing...")
-    runBlocking {
-        harnessCalibration.state.first { s ->
-            s.tables.any { it.first.tableName == "Opt eng tq" }
-        }
-    }
-    println("MED17 BIN parsed: ${harnessCalibration.state.value.tables.size} maps loaded")
-
-    // Auto-select MED17 maps (searches tableName + tableDescription)
-    autoSelectMap(CalibrationMapSlot.KRKTE, "KRKTE")
-    autoSelectMap(CalibrationMapSlot.KFMIOP, "KFMIOP")
-    autoSelectMap(CalibrationMapSlot.KFMIRL, "KFMIRL")
-    autoSelectMap(CalibrationMapSlot.KFZWOP, "KFZWOP")
-    autoSelectMap(CalibrationMapSlot.KFZW, "KFZW")
-    autoSelectMap(CalibrationMapSlot.KFLDRL, "KFLDRL")
-    autoSelectMap(CalibrationMapSlot.KFLDIMX, "KFLDIMX plsolr")
-    autoSelectMap(CalibrationMapSlot.RKW, "InjSys_RelMCorHom1_MAP Gasoline 0")
-
-    val med17LogDir = File("example/med17/logs/aggressive-tune")
-    captureDs1LogDetail(med17LogDir)
-
-    // MED17 hero shot / overview
-    captureScreen("med17/me7Tuner_med17.png") {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.FUELING)
-        MxTApp(navState)
-    }
-
-    // MED17 Configuration
-    captureScreen("med17/configuration_med17.png") {
-        val navState = NavigationState()
-        navState.navigateToCar(CarSection.Setup)
-        MxTApp(navState)
-    }
-
-    // Dual Injection — Split Calculator tab with RPM sweep computed
-    captureScreen("med17/dual_injection.png", height = 1400) {
-        val navState = NavigationState()
-        navState.dualInjectionTab = 2
-        navState.dualInjectionKrktePfi = "0.066"
-        navState.dualInjectionKrkteGdi = "0.045"
-        navState.navigateToCalibration(CalibrationTab.DUAL_INJECTION)
-        MxTApp(navState)
-    }
-
-    // KFMIOP in MED17 mode
-    captureScreen("med17/kfmiop_med17.png") {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.KFMIOP)
-        MxTApp(navState)
-    }
-
-    // KFMIRL in MED17 mode
-    captureScreen("med17/kfmirl_med17.png") {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.KFMIRL)
-        MxTApp(navState)
-    }
-
-    // LDRPID in MED17 mode — with WOT log data loaded
-    captureScreenWithLogData(
-        filename = "med17/ldrpid_med17.png",
-        height = 1200,
-        // None of the example MED17 logs carries the LDRPID headers (nmot, pus_w): the car's R0 stays empty.
-        loadData = { useLogs(emptyList()) }
-    ) {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.LDRPID)
-        MxTApp(navState)
-    }
-
-    // PLSOL in MED17 mode
-    captureScreen("med17/plsol_med17.png") {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.PLSOL)
-        MxTApp(navState)
-    }
-
-    // Optimizer in MED17 mode — with WOT log data loaded
-    captureScreenWithLogData(
-        filename = "med17/optimizer_med17.png",
-        height = 1400,
-        loadData = { useLogs(logFiles(med17LogDir.path)) }
-    ) {
-        val navState = NavigationState()
-        navState.navigateToOptimizer()
-        MxTApp(navState)
-    }
-
-    // Fuel Trim (MED17-only) — with fuel trim log data loaded
-    val fuelTrimLogs = File("example/med17/logs").listFiles()
-        ?.filter { it.isFile && it.name.endsWith(".csv", ignoreCase = true) }
-        ?.take(3)
-        ?: emptyList()
-    captureScreenWithLogData(
-        filename = "med17/fuel_trim_med17.png",
-        height = 1800,
-        loadData = { useLogs(fuelTrimLogs) }
-    ) {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.FUEL_TRIM)
-        MxTApp(navState)
-    }
-
-    // Fuel trim grid at the sizes the redesign is checked at: 1440 x 1000, 1280 x 800, and 1280 x 800 at a 1.5x font
-    for ((name, size, scale) in listOf(
-        Triple("1440x1000", 1440 to 1000, 1f),
-        Triple("1280x800", 1280 to 800, 1f),
-        Triple("1280x800_font1.5", 1280 to 800, 1.5f),
-    )) {
-        captureScreenWithLogData(
-            filename = "med17/fuel_trim_$name.png",
-            width = size.first,
-            height = size.second,
-            fontScale = scale,
-            loadData = { useLogs(fuelTrimLogs) }
-        ) {
-            val navState = NavigationState()
-            navState.navigateToCalibration(CalibrationTab.FUEL_TRIM)
-            MxTApp(navState)
-        }
-    }
-
-    // KFZWOP in MED17 mode
-    captureScreen("med17/kfzwop_med17.png") {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.KFZWOP)
-        MxTApp(navState)
-    }
-
-    // KFZW in MED17 mode
-    captureScreen("med17/kfzw_med17.png") {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.KFZW)
-        MxTApp(navState)
-    }
-
-    // Fueling in MED17 mode (KRKTE with dual presets)
-    captureScreen("med17/fueling_med17.png") {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.FUELING)
-        MxTApp(navState)
-    }
-
-    // --- Draft workflow on the 404E car: Fuel trim and Optimizer with the draft's banner ---
-    openDraft()
-    captureScreenWithLogData(
-        filename = "draft/optimizer_med17_draft.png",
-        height = 1400,
-        loadData = { useLogs(logFiles(med17LogDir.path)) }
-    ) {
-        val navState = NavigationState()
-        navState.navigateToOptimizer()
-        MxTApp(navState)
-    }
-
-    captureScreenWithLogData(
-        filename = "draft/fuel_trim_med17_draft.png",
-        height = 1800,
-        loadData = { useLogs(fuelTrimLogs) }
-    ) {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.FUEL_TRIM)
-        MxTApp(navState)
-    }
-    captureFuelTrimGrid()
-    captureLdrpidPid("med17/ldrpid_pid_404e.png", Ldrpid.med17Logs, Ldrpid.pidPill)
-    harnessController.closeCar()
-    harnessKoinApp.close()
-
-    // Keep each walkthrough car in its own store, away from the earlier demo cars and logs.
-    initProjectStore(File(ProjectStore.appDataDir(), "readme-me7"))
-    captureReadmeWorkflow()
-    harnessController.closeCar()
-    harnessKoinApp.close()
-
     initProjectStore(File(ProjectStore.appDataDir(), "readme-med17"))
-    captureReadmeMed17Calibration(med17Bin, med17Xdf)
-
-    // Close open car & Koin container cleanly
+    captureMed17Documentation(med17Bin, med17Xdf)
     harnessController.closeCar()
     harnessKoinApp.close()
 
     println("All screenshots generated in $outputRoot/")
 }
 
-/** The README follows a fresh 551M car from its stock files to a finished R1. */
-private fun captureReadmeWorkflow() {
+/** Quick start: choose the stock 551M BIN from the start screen -> Unfiled car open on Calibration draft R1. */
+private fun captureQuickCar() {
+    print("Capturing workflow/quick-car.png (Open a BIN -> Unfiled)...")
+    val folder = File(ProjectStore.appDataDir(), "quick-folder").also { it.mkdirs() }
+    val bin = File("example/me7/bin/8D0907551M-0002.bin").copyTo(File(folder, "8D0907551M-0002.bin"), overwrite = true)
+    File("example/me7/xdf/8D0907551M-20190711.xdf").copyTo(File(folder, "8D0907551M-20190711.xdf"), overwrite = true)
+    val chooser = object : FileChooser {
+        override fun open(title: String, filter: ((name: String) -> Boolean)?): File? = bin
+        override fun save(title: String, suggestedName: String?): File? = null
+    }
+    val navState = NavigationState().also { it.navigateToChooseCustomer() }
+    val scene = ImageComposeScene(1480, 1080, density = Density(1f)) {
+        CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
+            MxTTheme(darkTheme = darkTheme) {
+                CompositionLocalProvider(LocalFileChooser provides chooser) { MxTApp(navState) }
+            }
+        }
+    }
+    val frame = intArrayOf(0)
+    repeat(20) { scene.render((frame[0]++) * 16_000_000L) }
+    scene.clickTag("quick-open-bin", frame)
+    check(waitFor(timeoutMs = 20_000) {
+        scene.render((frame[0]++) * 16_000_000L)
+        val openCar = harnessController.openCar.value
+        val draftOpen = openCar != null && harnessCalibration.state.value.tables.isNotEmpty()
+        draftOpen && navState.carSection == CarSection.Calibration
+    }) { "Quick car did not open Calibration with parsed tables" }
+    renderFor(scene, 800) { frame[0]++ }
+    val image = scene.render(800_000_000L + frame[0] * 16_000_000L)
+    val data = image.encodeToData(EncodedImageFormat.PNG) ?: error("Failed to encode workflow/quick-car.png")
+    writeImage("workflow/quick-car.png", data.bytes)
+    scene.close()
+    println(" done")
+}
+
+/**
+ * Every ME7 documentation screenshot (README walkthrough + ME7 Calibration Guide + Setup + Tools)
+ * uses the single ME7 example car ("2000 Audi S4 551M" under "You"), with draft R1 open for every
+ * Calibration and Optimizer capture and R0's logs read wherever a tool uses logs.
+ */
+private fun captureMe7Documentation() {
+    println("\n--- ME7 Documentation Screenshots ---")
     val carName = "2000 Audi S4 551M"
     val bin = File("example/me7/bin/8D0907551M-0002.bin")
     val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
@@ -830,23 +267,36 @@ private fun captureReadmeWorkflow() {
         xdf = xdf,
         partNumber = "8D0907551M",
     )
+
+    // Start screen: customer list with "You" (1 car · ME7) and "Without a customer"
+    captureScreen("workflow/start.png") {
+        MxTApp(NavigationState().also { it.navigateToChooseCustomer() })
+    }
     captureNewCarDetected("workflow/me7-new-car.png", carName)
 
     val car = checkNotNull(harnessController.openCar.value)
-    // These logs belong to the stock calibration currently on the example car.
     harnessController.markRevisionOnTheCar(0)
     awaitWorkflowBin(projectStore.revisionBin(car.id, 0))
+    applyProfile("Audi B5 S4 2.7T — MBox")
+    // The example ME7 logs name the injector time ti_b1; the profile asks for ti_w.
     harnessWorkspace.setLogHeader(Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER, "ti_b1")
     val tables = harnessCalibration.state.value.tables.map { it.first }
     for (slot in listOf(
-        CalibrationMapSlot.MLHFM, CalibrationMapSlot.KFMIOP,
-        CalibrationMapSlot.KFMIRL, CalibrationMapSlot.KFZWOP, CalibrationMapSlot.KFZW,
+        CalibrationMapSlot.KFMIOP, CalibrationMapSlot.KFMIRL, CalibrationMapSlot.KFZWOP,
+        CalibrationMapSlot.KFVPDKSD, CalibrationMapSlot.WDKUGDN, CalibrationMapSlot.KFWDKMSN,
         CalibrationMapSlot.KFLDRL, CalibrationMapSlot.KFLDIMX, CalibrationMapSlot.KFPBRK,
         CalibrationMapSlot.KFPBRKNW,
     )) {
         harnessCalibration.selectMap(slot, tables.first { it.tableName == slot.name })
     }
-    // The XDF also gives the same KRKTE address a cc/min display definition.
+    harnessCalibration.selectMap(
+        CalibrationMapSlot.MLHFM,
+        tables.first { it.tableName == "MLHFM" && it.zAxis.unit.equals("kg/h", ignoreCase = true) },
+    )
+    harnessCalibration.selectMap(
+        CalibrationMapSlot.KFZW,
+        tables.first { it.tableName == "KFZW" && "16 bit" !in it.tableDescription },
+    )
     harnessCalibration.selectMap(
         CalibrationMapSlot.KRKTE,
         tables.first { it.tableName == "KRKTE" && it.zAxis.unit == "ms/%" },
@@ -855,11 +305,19 @@ private fun captureReadmeWorkflow() {
         CalibrationMapSlot.KFURL,
         tables.first { it.tableName == "KFURL" && "2x value" !in it.tableDescription },
     )
+    harnessCalibration.selectMap(
+        CalibrationMapSlot.KFPRG,
+        tables.first { it.tableName == "KFPRG" && "1/2 value" !in it.tableDescription },
+    )
+
     val logDir = File("example/me7/logs/me7")
-    val logs = listOf("log_typical_20200922_105012.csv", "log_typical_20180722_131032.csv", "me7logger.csv")
+    val workflowLogs = listOf("log_typical_20200922_105012.csv", "log_typical_20180722_131032.csv", "me7logger.csv")
+        .map { File(logDir, it) }
     check(harnessLogs.defaultRevision(car)?.number == 0)
-    useLogs(logs.map { File(logDir, it) })
-    check(harnessLogs.list(car.id, 0).size == logs.size)
+    useLogs(workflowLogs)
+    check(harnessLogs.list(car.id, 0).size == workflowLogs.size)
+
+    // Pre-draft screens on 2000 Audi S4 551M
     captureScreen("workflow/me7-logs.png") {
         MxTApp(NavigationState().also { it.navigateToCar(CarSection.RevisionLogs(0)) })
     }
@@ -869,17 +327,370 @@ private fun captureReadmeWorkflow() {
     ) {
         MxTApp(NavigationState().also { it.navigateToPlotter() })
     }
+    captureInteractive(
+        filename = "workflow/me7-plotter-channels.png",
+        readyTags = setOf("plotter-kpi-strip", "plotter-pane-canvas-2", "plotter-channel-dropdown"),
+        interact = { scene, frame ->
+            scene.clickTag("plotter-channel-dropdown", frame)
+            renderFor(scene, 600) { frame[0]++ }
+        },
+    ) {
+        MxTApp(NavigationState().also { it.navigateToPlotter() })
+    }
 
+    // Logger recording into R0 with live values (replays into mock, then removes the recorded file from R0)
+    captureWorkflowLogger(car.id, workflowLogs)
+
+    // Setup and Tools screens on 2000 Audi S4 551M
+    captureScreen("configuration.png") {
+        MxTApp(NavigationState().also { it.navigateToCar(CarSection.Setup) })
+    }
+    captureScreen("tools/logger_connection.png") {
+        MxTApp(NavigationState().also { it.openCarSection(CarSection.Logger) })
+    }
+    captureScreen("tools/a2l_generator.png") {
+        MxTApp(NavigationState().also { it.navigateToTools(ToolsTab.A2L_GENERATOR) })
+    }
+    captureScreen("tools/ram_sniffer.png") {
+        MxTApp(NavigationState().also { it.navigateToTools(ToolsTab.RAM_SNIFFER) })
+    }
+    val rescalerMap = harnessCalibration.state.value.tables.firstOrNull {
+        it.first.tableName.equals("KFLDRL", ignoreCase = true)
+    }?.second
+    captureScreen("tools/axis_rescaler.png") {
+        val navState = NavigationState()
+        navState.axisRescalerPreloadMap = rescalerMap
+        navState.navigateToTools(ToolsTab.AXIS_RESCALER)
+        MxTApp(navState)
+    }
+
+    // --- Open draft R1: every Calibration & Optimizer capture shows R1 DRAFT and Write ... to R1 ---
     val draft = openDraft()
-    captureScreen("workflow/me7-calibration.png") { AppBehindDialog(CalibrationTab.KFMIOP) }
-    captureScreen("me7_limits_and_map.png") { AppBehindDialog(CalibrationTab.ME7_MAPS) }
+
+    // Fueling: KRKTE (550 cc/min on 2.7 L V6), Injector Scaling (calculated), FKKVS (with R0's logs)
+    captureInteractive(
+        filename = "krkte.png",
+        waitMs = 600,
+        interact = { scene, frame ->
+            // ParameterField for Injector Size sits after air density, displacement, cylinders, gas density, stoich AFR
+            scene.setEditableFieldByLabel("Injector Size", "550", frame)
+            renderFor(scene, 400) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationTab.FUELING)
+    }
+    captureInteractive(
+        filename = "injector_scaling.png",
+        waitMs = 600,
+        interact = { scene, frame ->
+            scene.clickTag("fueling-tab-injector-scaling", frame)
+            renderFor(scene, 400) { frame[0]++ }
+            // Stock Injector (4 fields) + New Injector (4 fields)
+            scene.setEditableField(0, "349", frame)
+            scene.setEditableField(1, "4.0", frame)
+            scene.setEditableField(2, "4.0", frame)
+            scene.setEditableField(3, "0.78", frame)
+            scene.setEditableField(4, "550", frame)
+            scene.setEditableField(5, "3.0", frame)
+            scene.setEditableField(6, "4.0", frame)
+            scene.setEditableField(7, "1.15", frame)
+            scene.clickText("Calculate", frame)
+            renderFor(scene, 500) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationTab.FUELING)
+    }
+    captureInteractive(
+        filename = "fkkvs.png",
+        waitMs = 1000,
+        interact = { scene, frame ->
+            scene.clickTag("fueling-tab-fkkvs", frame)
+            check(waitFor(timeoutMs = 15_000) {
+                scene.render((frame[0]++) * 16_000_000L)
+                "fkkvs-summary" in scene.taggedNodes()
+            }) { "fkkvs.png did not populate fkkvs-summary" }
+            renderFor(scene, 600) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationTab.FUELING)
+    }
+
+    // Closed Loop MLHFM (all with R0's 3 logs)
     captureScreenWithLogData("workflow/me7-closed-loop.png") {
         AppBehindDialog(CalibrationTab.CLOSED_LOOP)
     }
+    captureInteractive(
+        filename = "closed_loop_mlhfm_filter.png",
+        waitMs = 3500,
+        interact = { scene, frame ->
+            scene.clickText("Configure Filter", frame)
+            renderFor(scene, 500) { frame[0]++ }
+        },
+    ) {
+        val navState = NavigationState()
+        navState.closedLoopTab = 0
+        navState.navigateToCalibration(CalibrationTab.CLOSED_LOOP)
+        MxTApp(navState)
+    }
+    captureScreenWithLogData("closed_loop_mlhfm_corrected_percentage.png") {
+        val navState = NavigationState()
+        navState.closedLoopTab = 2
+        navState.closedLoopCorrectionSubTab = 0
+        navState.navigateToCalibration(CalibrationTab.CLOSED_LOOP)
+        MxTApp(navState)
+    }
+    captureScreenWithLogData("closed_loop_mlhfm_derivative.png") {
+        val navState = NavigationState()
+        navState.closedLoopTab = 2
+        navState.closedLoopCorrectionSubTab = 1
+        navState.navigateToCalibration(CalibrationTab.CLOSED_LOOP)
+        MxTApp(navState)
+    }
+    captureScreenWithLogData("closed_loop_mlhfm_corrected.png") {
+        val navState = NavigationState()
+        navState.closedLoopTab = 2
+        navState.closedLoopCorrectionSubTab = 2
+        navState.navigateToCalibration(CalibrationTab.CLOSED_LOOP)
+        MxTApp(navState)
+    }
+    captureScreenWithLogData("closed_loop_mlhfm_corrected_best_fit.png") {
+        val navState = NavigationState()
+        navState.closedLoopTab = 2
+        navState.closedLoopCorrectionSubTab = 2
+        navState.autoFitDegree = 6
+        navState.navigateToCalibration(CalibrationTab.CLOSED_LOOP)
+        MxTApp(navState)
+    }
+
+    // Open Loop MLHFM (needs paired ME7 + Zeitronix wideband logs; restore workflow logs immediately after)
+    val openLoopLogs = listOf(
+        File("example/me7/logs/me7/log_typical_20190105_094614.csv"),
+        File("example/me7/logs/ziet/zeitronix.csv"),
+    )
+    useLogs(openLoopLogs)
+    captureScreenWithLogData("open_loop_mlhfm.png") {
+        val navState = NavigationState()
+        navState.openLoopTab = 0
+        navState.openLoopLogSubTab = 0
+        navState.navigateToCalibration(CalibrationTab.OPEN_LOOP)
+        MxTApp(navState)
+    }
+    captureScreenWithLogData("open_loop_mlhfm_airflow.png") {
+        val navState = NavigationState()
+        navState.openLoopTab = 0
+        navState.openLoopLogSubTab = 1
+        navState.navigateToCalibration(CalibrationTab.OPEN_LOOP)
+        MxTApp(navState)
+    }
+    captureScreenWithTwoPhaseLogData(
+        filename = "open_loop_mlhfm_correction.png",
+        loadPhase1 = { },
+        loadPhase2 = { },
+    ) {
+        val navState = NavigationState()
+        navState.openLoopTab = 2
+        navState.openLoopCorrectionSubTab = 0
+        navState.navigateToCalibration(CalibrationTab.OPEN_LOOP)
+        MxTApp(navState)
+    }
+    captureScreenWithTwoPhaseLogData(
+        filename = "open_loop_mlhfm_correction_percentage.png",
+        loadPhase1 = { },
+        loadPhase2 = { },
+    ) {
+        val navState = NavigationState()
+        navState.openLoopTab = 2
+        navState.openLoopCorrectionSubTab = 1
+        navState.navigateToCalibration(CalibrationTab.OPEN_LOOP)
+        MxTApp(navState)
+    }
+    captureScreenWithTwoPhaseLogData(
+        filename = "open_loop_mlhfm_correction_best_fit.png",
+        loadPhase1 = { },
+        loadPhase2 = { },
+    ) {
+        val navState = NavigationState()
+        navState.openLoopTab = 2
+        navState.openLoopCorrectionSubTab = 0
+        navState.autoFitDegree = 6
+        navState.navigateToCalibration(CalibrationTab.OPEN_LOOP)
+        MxTApp(navState)
+    }
+    useLogs(workflowLogs)
+
+    // PLSOL (with R0's logged WOT points on Load tab)
+    captureScreenWithLogData("plsol.png") {
+        val navState = NavigationState()
+        navState.plsolTab = 0
+        navState.navigateToCalibration(CalibrationTab.PLSOL)
+        MxTApp(navState)
+    }
+    captureScreen("plsol_airflow.png") {
+        val navState = NavigationState()
+        navState.plsolTab = 1
+        navState.navigateToCalibration(CalibrationTab.PLSOL)
+        MxTApp(navState)
+    }
+    captureScreen("plsol_power.png") {
+        val navState = NavigationState()
+        navState.plsolTab = 2
+        navState.navigateToCalibration(CalibrationTab.PLSOL)
+        MxTApp(navState)
+    }
+
+    // KFMIOP + Boost Comparison + Write Confirmation dialog for KFMIOP on draft R1
+    captureScreen("workflow/me7-calibration.png") { AppBehindDialog(CalibrationTab.KFMIOP) }
+    captureInteractive(
+        filename = "kfmiop_boost.png",
+        waitMs = 600,
+        interact = { scene, frame ->
+            scene.clickText("Boost Comparison", frame)
+            renderFor(scene, 600) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationTab.KFMIOP)
+    }
+    captureInteractive(
+        filename = "dialogs/write_confirmation.png",
+        waitMs = 600,
+        interact = { scene, frame ->
+            scene.clickTag("kfmiop-write-button", frame)
+            renderFor(scene, 500) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationTab.KFMIOP)
+    }
+
+    // KFMIRL, KFZWOP, KFZW (Comparison sub-tabs show original beside rescaled/inverted) + Knock overlay
+    captureInteractive(
+        filename = "kfmirl.png",
+        waitMs = 600,
+        interact = { scene, frame ->
+            scene.clickText("KFMIRL (Comparison)", frame)
+            renderFor(scene, 500) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationTab.KFMIRL)
+    }
+    captureInteractive(
+        filename = "kfzwop.png",
+        waitMs = 600,
+        interact = { scene, frame ->
+            scene.clickText("KFZWOP (Comparison)", frame)
+            renderFor(scene, 500) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationTab.KFZWOP)
+    }
+    captureInteractive(
+        filename = "kfzw.png",
+        waitMs = 600,
+        interact = { scene, frame ->
+            scene.clickText("KFZW (Comparison)", frame)
+            renderFor(scene, 500) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationTab.KFZW)
+    }
+    captureInteractive(
+        filename = "kfzw_knock.png",
+        waitMs = 3500,
+        interact = { scene, frame ->
+            scene.clickTag("kfzw-tab-knock-overlay", frame)
+            renderFor(scene, 1000) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationTab.KFZW)
+    }
+
+    // KFVPDKSD (Boost Chart + KFVPDKSD Table with R0's logs)
+    captureScreenWithLogData("kfvpdksd.png") { AppBehindDialog(CalibrationTab.KFVPDKSD) }
+    captureInteractive(
+        filename = "kfvpdksd_table.png",
+        waitMs = 3500,
+        interact = { scene, frame ->
+            scene.clickText("KFVPDKSD Table", frame)
+            renderFor(scene, 600) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationTab.KFVPDKSD)
+    }
+
+    // WDKUGDN + Alpha-N Diagnostic (with R0's logs)
+    captureScreen("wdkugdn.png") { AppBehindDialog(CalibrationTab.WDKUGDN) }
+    captureInteractive(
+        filename = "alpha_n.png",
+        waitMs = 1000,
+        interact = { scene, frame ->
+            scene.clickText("Alpha-N Diagnostic", frame)
+            renderFor(scene, 3500) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationTab.WDKUGDN)
+    }
+
+    // LDRPID (Boost tables, KFLDRL, PID analysis — all with R0's logs)
+    captureScreenWithLogData("ldrpid.png") { AppBehindDialog(CalibrationTab.LDRPID) }
+    captureInteractive(
+        filename = "ldrpid_kfldrl.png",
+        waitMs = 3500,
+        interact = { scene, frame ->
+            scene.clickTextInTag("ldrpid-views", "KFLDRL", frame)
+            renderFor(scene, 600) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationTab.LDRPID)
+    }
+    captureInteractive(
+        filename = "ldrpid_pid.png",
+        waitMs = 3500,
+        interact = { scene, frame ->
+            scene.clickTextInTag("ldrpid-views", "PID analysis", frame)
+            renderFor(scene, 600) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationTab.LDRPID)
+    }
+
+    // Limits & MAP (Beta)
+    captureScreen("me7_limits_and_map.png") { AppBehindDialog(CalibrationTab.ME7_MAPS) }
+
+    // Optimizer (Signal chain, Boost Control, VE Model, Pulls — all with R0's logs)
     captureScreenWithLogData("workflow/me7-optimizer.png") {
         MxTApp(NavigationState().also { it.navigateToOptimizer() })
     }
+    captureInteractive(
+        filename = "optimizer_me7_boost.png",
+        waitMs = 4500,
+        interact = { scene, frame ->
+            scene.clickText("Boost Control", frame)
+            renderFor(scene, 600) { frame[0]++ }
+        },
+    ) {
+        MxTApp(NavigationState().also { it.navigateToOptimizer() })
+    }
+    captureInteractive(
+        filename = "optimizer_me7_ve.png",
+        waitMs = 4500,
+        interact = { scene, frame ->
+            scene.clickText("VE Model", frame)
+            renderFor(scene, 600) { frame[0]++ }
+        },
+    ) {
+        MxTApp(NavigationState().also { it.navigateToOptimizer() })
+    }
+    captureInteractive(
+        filename = "optimizer_me7_pulls.png",
+        waitMs = 4500,
+        interact = { scene, frame ->
+            scene.clickText("Pulls", frame)
+            renderFor(scene, 600) { frame[0]++ }
+        },
+    ) {
+        MxTApp(NavigationState().also { it.navigateToOptimizer() })
+    }
 
+    // Write a KFMIOP edit into draft R1 -> Simulate -> Finish R1 -> Revisions
     val (definition, stock) = checkNotNull(harnessCalibration.findMap(CalibrationMapSlot.KFMIOP))
     val row = stock.yAxis.size / 2
     val column = stock.xAxis.size / 2
@@ -905,23 +716,374 @@ private fun captureReadmeWorkflow() {
     captureScreen("workflow/me7-revisions.png") {
         MxTApp(NavigationState().also { it.navigateToCar(CarSection.Revisions) })
     }
+    println("All ME7 documentation screenshots generated.\n")
 }
 
-/** Use a separate car with only the stock 404E BIN and its definition, with no logs imported. */
-private fun captureReadmeMed17Calibration(bin: File, xdf: File) {
+/** Records briefly with MockLoggerProcess into R0 on the open 551M car, then restores R0's exact log list. */
+private fun captureWorkflowLogger(carId: String, restoreLogs: List<File>) {
+    print("Capturing workflow/me7-logger.png (live recording)...")
+    val log = pullsLog(File("example/me7/logs/me7/log_typical_20201016_211141.csv"))
+    val mock = MockLoggerProcess(replayDelayMs = 40)
+    runBlocking { mock.connectWithFile(log) }
+    val scene = ImageComposeScene(1480, 1080, density = Density(1f)) {
+        CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
+            MxTTheme(darkTheme = darkTheme) {
+                CompositionLocalProvider(ui.screens.logger.LocalLoggerManager provides mock) {
+                    MxTApp(NavigationState().also { it.openCarSection(CarSection.Logger) })
+                }
+            }
+        }
+    }
+    val frame = intArrayOf(0)
+    repeat(20) { scene.render((frame[0]++) * 16_000_000L) }
+    runBlocking { mock.startLogging() }
+    renderFor(scene, 1400) { frame[0]++ }
+    val image = scene.render(800_000_000L + frame[0] * 16_000_000L)
+    val data = image.encodeToData(EncodedImageFormat.PNG) ?: error("Failed to encode workflow/me7-logger.png")
+    writeImage("workflow/me7-logger.png", data.bytes)
+    scene.close()
+    runBlocking { mock.disconnect() }
+    harnessRecorder.reset()
+    // Keep R0 strictly at the 3 workflow logs.
+    useLogs(restoreLogs)
+    check(harnessLogs.list(carId, 0).size == restoreLogs.size)
+    println(" done")
+}
+
+/**
+ * Test captures allowed by scripts/check_doc_images.py TEST_CAPTURES:
+ * configuration_required, KFURL-twice vs KFURL-assigned, dialogs, component gallery,
+ * narrow viewports, logs/ and draft/ audit captures.
+ */
+private fun captureMe7TestSuite() {
+    println("\n--- ME7 Test Captures ---")
+    openCarWithFiles(
+        customerName = "Customer B",
+        carName = "Test car (no files)",
+        family = EcuPlatform.ME7,
+        bin = null,
+        xdf = null,
+    )
+    captureScreen("configuration_required.png") {
+        MxTApp(NavigationState().also { it.navigateToCalibration(CalibrationTab.FUELING) })
+    }
+    harnessController.closeCar()
+
+    openCarWithFiles(
+        customerName = ProjectMigration.CUSTOMER_NAME,
+        carName = "Test car 551M",
+        family = EcuPlatform.ME7,
+        bin = File("example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin"),
+        xdf = File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf"),
+        importTune = true,
+    )
+    harnessWorkspace.setLogHeader(Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER, "ti_b1")
+    runBlocking { harnessCalibration.state.first { it.tables.isNotEmpty() } }
+    for ((slot, kw) in listOf(
+        CalibrationMapSlot.KRKTE to "KRKTE",
+        CalibrationMapSlot.MLHFM to "MLHFM",
+        CalibrationMapSlot.KFMIOP to "KFMIOP",
+        CalibrationMapSlot.KFMIRL to "KFMIRL",
+        CalibrationMapSlot.KFZWOP to "KFZWOP",
+        CalibrationMapSlot.KFZW to "KFZW",
+        CalibrationMapSlot.KFVPDKSD to "KFVPDKSD",
+        CalibrationMapSlot.WDKUGDN to "WDKUGDN",
+        CalibrationMapSlot.KFLDRL to "KFLDRL",
+        CalibrationMapSlot.KFLDIMX to "KFLDIMX",
+        CalibrationMapSlot.KFPBRK to "KFPBRK",
+        CalibrationMapSlot.KFPBRKNW to "KFPBRKNW",
+    )) autoSelectMap(slot, kw)
+
+    val stockXdf = harnessWorkspace.state.value.xdfFile
+    fun awaitKfurlTables(count: Int) = runBlocking {
+        harnessCalibration.state.first { s -> s.tables.count { it.first.tableName == "KFURL" } == count }
+    }
+    harnessController.switchDefinitionFile(xdf = File("example/me7/8D0907551M-20190711/8D0907551M-20190711.xdf"), clearMapsOnNew = false)
+    awaitKfurlTables(2)
+    val optimizerLogs = { useLogs(logFiles("example/me7/logs/me7")) }
+    captureScreenWithLogData("optimizer_me7_kfurl_twice.png", height = 1400, loadData = optimizerLogs) {
+        MxTApp(NavigationState().also { it.navigateToOptimizer() })
+    }
+    harnessCalibration.selectMap(
+        CalibrationMapSlot.KFURL,
+        harnessCalibration.state.value.tables.map { it.first }.first { it.tableName == "KFURL" && "2x value" !in it.tableDescription }
+    )
+    captureScreenWithLogData("optimizer_me7_kfurl_assigned.png", height = 1400, loadData = optimizerLogs) {
+        MxTApp(NavigationState().also { it.navigateToOptimizer() })
+    }
+    captureScreenWithLogData("narrow/optimizer_me7_1100x1400.png", width = 1100, height = 1400, loadData = optimizerLogs) {
+        MxTApp(NavigationState().also { it.navigateToOptimizer() })
+    }
+    harnessController.openCar.value?.let { open ->
+        harnessController.updateCarSetup(open.id) { it.copy(maps = it.maps - CalibrationMapSlot.KFURL.storageKey) }
+    }
+    harnessController.switchDefinitionFile(xdf = stockXdf, clearMapsOnNew = false)
+    awaitKfurlTables(1)
+
+    captureScreen("dialogs/eula.png") { EulaDialog(onAccept = {}, onDecline = {}) }
+    captureScreen("dialogs/alpha_beta_disclaimer.png") { AlphaBetaDisclaimer(onAccept = {}, onStickToME7 = {}) }
+    captureTestDialogs()
+    captureScreen("components/gallery.png", width = 1180, height = 1180) { ComponentGallery() }
+
+    captureScreen("narrow/configuration_1100x800.png", width = 1100, height = 800) {
+        MxTApp(NavigationState().also { it.navigateToCar(CarSection.Setup) })
+    }
+    captureScreen("narrow/kfzw_1100x800.png", width = 1100, height = 800) {
+        MxTApp(NavigationState().also { it.navigateToCalibration(CalibrationTab.KFZW) })
+    }
+    val kfmiopForApplyBar = harnessCalibration.state.value.tables.firstOrNull { it.first.tableName == "KFMIOP" }?.second
+    if (kfmiopForApplyBar != null) {
+        captureScreenWithLogData(
+            filename = "narrow/kfzw_no_draft_apply_1100x800.png",
+            width = 1100,
+            height = 800,
+            loadData = {
+                harnessSharedAxis.setKfmiopEditedXAxis(
+                    kfmiopForApplyBar.xAxis.copyOf().also { it[it.lastIndex] += 5.0 }
+                )
+            }
+        ) {
+            MxTApp(NavigationState().also { it.navigateToCalibration(CalibrationTab.KFZW) })
+        }
+        harnessSharedAxis.setKfmiopEditedXAxis(null)
+    }
+
+    captureLogsAndLogger()
+
+    captureScreen("draft/kfzw_no_draft.png") {
+        MxTApp(NavigationState().also { it.navigateToCalibration(CalibrationTab.KFZW) })
+    }
+    val me7Draft = openDraft()
+    captureLdrpidPid("draft/ldrpid_pid_551m.png", Ldrpid.me7Logs)
+    captureScreen("draft/ldrpid_draft.png") {
+        MxTApp(NavigationState().also { it.navigateToCalibration(CalibrationTab.LDRPID) })
+    }
+    captureScreenWithLogData(
+        filename = "draft/optimizer_me7_draft.png",
+        height = 1400,
+        loadData = { useLogs(logFiles("example/me7/logs/me7")) }
+    ) {
+        MxTApp(NavigationState().also { it.navigateToOptimizer() })
+    }
+    captureScreen("draft/finish_dialog.png") {
+        AppBehindDialog(CalibrationTab.LDRPID)
+        FinishDraftDialog(me7Draft, onFinished = {}, onDismiss = {})
+    }
+    harnessDrafts.finish(me7Draft, "Finished after the road test, with every change the customer asked for in place")
+    openDraft()
+    captureScreen("draft/ldrpid_draft_1280.png", width = 1280) {
+        MxTApp(NavigationState().also { it.navigateToCalibration(CalibrationTab.LDRPID) })
+    }
+}
+
+/**
+ * Every MED17 documentation screenshot uses the single MED17 example car ("MED17 404E" under "You"),
+ * with DS1 calibration strategy confirmed and draft R1 open for every Calibration and Optimizer capture.
+ */
+private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
+    println("\n--- MED17 Screenshots ---")
+    File(outputRoot, "med17").mkdirs()
+
+    // New car strategy picker for MED17 404E (before creating the car)
+    captureMed17NewCarStrategy("med17/strategy_med17.png", med17Bin, med17Xdf, "MED17 404E")
+
     openCarWithFiles(
         customerName = ProjectMigration.CUSTOMER_NAME,
         carName = "MED17 404E",
         family = EcuPlatform.MED17,
-        bin = bin,
-        xdf = xdf,
+        bin = med17Bin,
+        xdf = med17Xdf,
+        setup = CarSetup(calibrationStrategy = CalibrationStrategy.DS1),
     )
-    awaitWorkflowBin(bin)
-    autoSelectMap(CalibrationMapSlot.KFMIOP, "KFMIOP")
+    runBlocking {
+        withTimeout(20_000) {
+            harnessCalibration.state.first { s -> s.tables.any { it.first.tableName == "Opt eng tq" } }
+        }
+    }
+    println("MED17 BIN parsed: ${harnessCalibration.state.value.tables.size} maps loaded")
+
+    applyProfile("Audi RS3 / TTRS 2.5T DAZA — MED17.1.62 (DS1)")
+
+    captureScreen("med17/configuration_med17.png") {
+        MxTApp(NavigationState().also { it.navigateToCar(CarSection.Setup) })
+    }
+
+    // Draft R1 open with NO logs imported yet: workflow/med17-calibration.png + static MED17 screens
     val car = checkNotNull(harnessController.openCar.value)
     check(harnessLogs.list(car.id, 0).isEmpty())
     openDraft()
+
     captureScreen("workflow/med17-calibration.png") { AppBehindDialog(CalibrationTab.KFMIOP) }
+    captureScreen("med17/fueling_med17.png") { AppBehindDialog(CalibrationTab.FUELING) }
+
+    // Dual Injection: Port Injector tab (scaled constant computed)
+    captureInteractive(
+        filename = "med17/dual_injection_port.png",
+        waitMs = 600,
+        interact = { scene, frame ->
+            // Stock Port Injector has 3 fields (already populated from preset/defaults); New Port Injector has fields 3, 4, 5
+            scene.setEditableField(3, "980", frame)
+            scene.setEditableField(4, "4.0", frame)
+            scene.setEditableField(5, "0.85", frame)
+            scene.clickText("Calculate Port KRKATE Scale Factor", frame)
+            renderFor(scene, 500) { frame[0]++ }
+        },
+    ) {
+        val navState = NavigationState()
+        navState.dualInjectionTab = 0
+        navState.navigateToCalibration(CalibrationTab.DUAL_INJECTION)
+        MxTApp(navState)
+    }
+
+    captureInteractive(
+        filename = "med17/kfmirl_med17.png",
+        waitMs = 600,
+        interact = { scene, frame ->
+            scene.clickText("KFLMIRL (Comparison)", frame)
+            renderFor(scene, 500) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationTab.KFMIRL)
+    }
+    captureInteractive(
+        filename = "med17/kfzwop_med17.png",
+        waitMs = 600,
+        interact = { scene, frame ->
+            scene.clickText("KFZWOP (Comparison)", frame)
+            renderFor(scene, 500) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationTab.KFZWOP)
+    }
+    captureInteractive(
+        filename = "med17/kfzw_med17.png",
+        waitMs = 800,
+        interact = { scene, frame ->
+            if ("kfzw-mode-multi-switch" in scene.taggedNodes()) {
+                scene.clickTag("kfzw-mode-multi-switch", frame)
+                renderFor(scene, 600) { frame[0]++ }
+            }
+        },
+    ) {
+        AppBehindDialog(CalibrationTab.KFZW)
+    }
+
+    // WOT DS1 logs: Dual Injection Split Calculator + PLSOL (Load, Airflow, Power) + Optimizer (Signal chain & Boost Control)
+    val med17LogDir = File("example/med17/logs/aggressive-tune")
+    val med17WotLogs = logFiles(med17LogDir.path)
+    useLogs(med17WotLogs)
+    captureScreenWithLogData("med17/dual_injection.png", height = 1400) {
+        val navState = NavigationState()
+        navState.dualInjectionTab = 2
+        navState.dualInjectionKrktePfi = "0.066"
+        navState.dualInjectionKrkteGdi = "0.045"
+        navState.navigateToCalibration(CalibrationTab.DUAL_INJECTION)
+        MxTApp(navState)
+    }
+    captureScreenWithLogData("med17/plsol_med17.png") {
+        val navState = NavigationState()
+        navState.plsolTab = 0
+        navState.navigateToCalibration(CalibrationTab.PLSOL)
+        MxTApp(navState)
+    }
+    captureScreen("med17/plsol_airflow_med17.png") {
+        val navState = NavigationState()
+        navState.plsolTab = 1
+        navState.navigateToCalibration(CalibrationTab.PLSOL)
+        MxTApp(navState)
+    }
+    captureScreen("med17/plsol_power_med17.png") {
+        val navState = NavigationState()
+        navState.plsolTab = 2
+        navState.navigateToCalibration(CalibrationTab.PLSOL)
+        MxTApp(navState)
+    }
+    captureScreenWithLogData("med17/optimizer_med17.png") {
+        MxTApp(NavigationState().also { it.navigateToOptimizer() })
+    }
+    captureInteractive(
+        filename = "med17/optimizer_med17_boost.png",
+        waitMs = 4500,
+        interact = { scene, frame ->
+            scene.clickText("Boost Control", frame)
+            renderFor(scene, 600) { frame[0]++ }
+        },
+    ) {
+        MxTApp(NavigationState().also { it.navigateToOptimizer() })
+    }
+    captureScreenWithLogData("draft/optimizer_med17_draft.png", height = 1400) {
+        MxTApp(NavigationState().also { it.navigateToOptimizer() })
+    }
+
+    // LDRPID with MED17 WOT logs (Boost tables + test PID capture under draft/)
+    useLogs(Ldrpid.med17Logs)
+    captureScreenWithLogData("med17/ldrpid_med17.png") { AppBehindDialog(CalibrationTab.LDRPID) }
+    captureLdrpidPid("draft/ldrpid_pid_404e.png", Ldrpid.med17Logs)
+
+    // Fuel Trim with DS1 fuel trim logs (doc shot + layout test captures under narrow/ and draft/)
+    val fuelTrimLogs = File("example/med17/logs").listFiles()
+        ?.filter { it.isFile && it.name.endsWith(".csv", ignoreCase = true) }
+        ?.sortedBy { it.name }
+        ?.take(3)
+        ?: emptyList()
+    useLogs(fuelTrimLogs)
+    captureScreenWithLogData("med17/fuel_trim_med17.png") { AppBehindDialog(CalibrationTab.FUEL_TRIM) }
+    captureScreenWithLogData("draft/fuel_trim_med17_draft.png", height = 1800) {
+        AppBehindDialog(CalibrationTab.FUEL_TRIM)
+    }
+    for ((name, size, scale) in listOf(
+        Triple("1440x1000", 1440 to 1000, 1f),
+        Triple("1280x800", 1280 to 800, 1f),
+        Triple("1280x800_font1.5", 1280 to 800, 1.5f),
+    )) {
+        captureScreenWithLogData(
+            filename = "narrow/med17_fuel_trim_$name.png",
+            width = size.first,
+            height = size.second,
+            fontScale = scale,
+        ) {
+            AppBehindDialog(CalibrationTab.FUEL_TRIM)
+        }
+    }
+    captureFuelTrimGrid()
+    captureDs1LogDetail(med17LogDir)
+}
+
+/** New car on MED17: stock 404E BIN beside 404E_normal.xdf, showing the DS1 vs OEM Bosch strategy picker. */
+private fun captureMed17NewCarStrategy(filename: String, med17Bin: File, med17Xdf: File, carName: String) {
+    print("Capturing $filename (MED17 strategy picker)...")
+    val customer = projectStore.customers.value.first { it.name == ProjectMigration.CUSTOMER_NAME }
+    harnessController.openCustomer(customer.id)
+    val folder = File(ProjectStore.appDataDir(), "med17-user-folder").also { it.mkdirs() }
+    val binCopy = med17Bin.copyTo(File(folder, med17Bin.name), overwrite = true)
+    med17Xdf.copyTo(File(folder, med17Xdf.name), overwrite = true)
+    val chooser = object : FileChooser {
+        override fun open(title: String, filter: ((name: String) -> Boolean)?): File? = binCopy
+        override fun save(title: String, suggestedName: String?): File? = null
+    }
+    val navState = NavigationState().also { it.navigateToNewCar() }
+    val scene = ImageComposeScene(1480, 1080, density = Density(1f)) {
+        CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
+            MxTTheme(darkTheme = darkTheme) {
+                CompositionLocalProvider(LocalFileChooser provides chooser) { MxTApp(navState) }
+            }
+        }
+    }
+    val frame = intArrayOf(0)
+    repeat(15) { scene.render((frame[0]++) * 16_000_000L) }
+    scene.clickTag("new-car-choose-bin", frame)
+    check(waitFor(timeoutMs = 15_000) {
+        scene.render((frame[0]++) * 16_000_000L)
+        "new-car-detection" in scene.taggedNodes() && "new-car-name" in scene.taggedNodes()
+    }) { "$filename did not finish MED17 BIN detection" }
+    renderFor(scene, 1200) { frame[0]++ }
+    scene.setTagText("new-car-name", carName, frame)
+    renderFor(scene, 400) { frame[0]++ }
+    val image = scene.render(800_000_000L + frame[0] * 16_000_000L)
+    val data = image.encodeToData(EncodedImageFormat.PNG) ?: error("Failed to encode $filename")
+    writeImage(filename, data.bytes)
+    scene.close()
+    println(" done")
 }
 
 private fun awaitWorkflowBin(bin: File) = runBlocking {
@@ -930,6 +1092,114 @@ private fun awaitWorkflowBin(bin: File) = runBlocking {
     }
 }
 
+private fun applyProfile(profileName: String) {
+    val profile = ProfileCatalog.loadBundledProfiles().firstOrNull { it.name == profileName }
+        ?: error("Bundled profile not found: $profileName")
+    val refusal = harnessWorkspace.applyProfileToCar(profile)
+    check(refusal == null) { "Profile '$profileName' refused: $refusal" }
+}
+
+// --- Semantics interaction helpers ---
+
+private fun ImageComposeScene.allNodes(): List<SemanticsNode> =
+    semanticsOwners.flatMap { it.getAllSemanticsNodes(mergingEnabled = false) }
+
+private fun ImageComposeScene.taggedNodes(): Map<String, SemanticsNode> =
+    allNodes().mapNotNull { node -> node.config.getOrNull(SemanticsProperties.TestTag)?.let { it to node } }.toMap()
+
+private fun SemanticsNode.nodeTexts(): List<String> = buildList {
+    config.getOrNull(SemanticsProperties.Text)?.forEach { add(it.text) }
+    config.getOrNull(SemanticsProperties.ContentDescription)?.forEach { add(it) }
+}
+
+private fun ImageComposeScene.invokeClick(node: SemanticsNode, frame: IntArray) {
+    val onClick = node.config.getOrNull(SemanticsActions.OnClick)?.action
+    if (onClick != null) {
+        onClick()
+        repeat(15) { render((frame[0]++) * 16_000_000L); Thread.sleep(16) }
+    } else {
+        val center = node.boundsInRoot.center
+        tap(this, center.x, center.y, frame)
+    }
+}
+
+private fun ImageComposeScene.clickTag(tag: String, frame: IntArray) {
+    val node = taggedNodes()[tag]
+        ?: error("No semantics node with tag '$tag' (available: ${taggedNodes().keys.sorted().take(30)})")
+    invokeClick(node, frame)
+}
+
+private fun SemanticsNode.descendants(): List<SemanticsNode> = buildList {
+    fun walk(n: SemanticsNode) {
+        add(n)
+        n.children.forEach(::walk)
+    }
+    walk(this@descendants)
+}
+
+private fun ImageComposeScene.clickTextInTag(containerTag: String, label: String, frame: IntArray, exact: Boolean = true) {
+    val root = taggedNodes()[containerTag]
+        ?: error("No container node with tag '$containerTag'")
+    val match = root.descendants().firstOrNull { node ->
+        node.nodeTexts().any { t ->
+            if (exact) t.equals(label, ignoreCase = false) else t.contains(label, ignoreCase = true)
+        }
+    } ?: error("No text '$label' inside '$containerTag'")
+    var target: SemanticsNode? = match
+    while (target != null && target.config.getOrNull(SemanticsActions.OnClick) == null) {
+        target = target.parent
+    }
+    invokeClick(target ?: match, frame)
+}
+
+private fun ImageComposeScene.clickText(label: String, frame: IntArray, exact: Boolean = true, occurrence: Int = 0) {
+    val matches = allNodes().filter { node ->
+        node.nodeTexts().any { t ->
+            if (exact) t.equals(label, ignoreCase = false) else t.contains(label, ignoreCase = true)
+        }
+    }
+    check(matches.size > occurrence) {
+        "No semantics node matching text '$label' (exact=$exact, occurrence=$occurrence)"
+    }
+    var target: SemanticsNode? = matches[occurrence]
+    while (target != null && target.config.getOrNull(SemanticsActions.OnClick) == null) {
+        target = target.parent
+    }
+    invokeClick(target ?: matches[occurrence], frame)
+}
+
+private fun ImageComposeScene.setTagText(tag: String, text: String, frame: IntArray) {
+    val node = taggedNodes()[tag] ?: error("No semantics node with tag '$tag'")
+    val setText = checkNotNull(node.config.getOrNull(SemanticsActions.SetText)?.action) {
+        "Node '$tag' has no SetText semantics action"
+    }
+    check(setText(AnnotatedString(text))) { "SetText failed for '$tag'" }
+    repeat(10) { render((frame[0]++) * 16_000_000L) }
+}
+
+private fun ImageComposeScene.editableFieldsInOrder(): List<SemanticsNode> =
+    allNodes()
+        .filter { it.config.getOrNull(SemanticsActions.SetText) != null }
+        .sortedWith(compareBy({ (it.boundsInRoot.top / 20f).toInt() }, { it.boundsInRoot.left }))
+
+private fun ImageComposeScene.setEditableField(index: Int, text: String, frame: IntArray) {
+    val fields = editableFieldsInOrder()
+    check(index in fields.indices) { "Editable field index $index out of range (${fields.size} fields)" }
+    val setText = checkNotNull(fields[index].config.getOrNull(SemanticsActions.SetText)?.action)
+    check(setText(AnnotatedString(text))) { "SetText failed at editable field #$index" }
+    repeat(8) { render((frame[0]++) * 16_000_000L) }
+}
+
+private fun ImageComposeScene.setEditableFieldByLabel(label: String, text: String, frame: IntArray) {
+    val field = editableFieldsInOrder().firstOrNull { node ->
+        node.nodeTexts().any { it.contains(label, ignoreCase = true) } ||
+            node.children.any { ch -> ch.nodeTexts().any { it.contains(label, ignoreCase = true) } } ||
+            (node.parent?.let { p -> p.children.any { ch -> ch.nodeTexts().any { it.contains(label, ignoreCase = true) } } } == true)
+    } ?: error("No editable field found near label '$label'")
+    val setText = checkNotNull(field.config.getOrNull(SemanticsActions.SetText)?.action)
+    check(setText(AnnotatedString(text))) { "SetText failed for label '$label'" }
+    repeat(10) { render((frame[0]++) * 16_000_000L) }
+}
 
 /** A pointer press and release at ([x], [y]) of an [ImageComposeScene] drawn at density 1 (px = dp). */
 private fun tap(scene: ImageComposeScene, x: Float, y: Float, frame: IntArray) {
@@ -940,10 +1210,42 @@ private fun tap(scene: ImageComposeScene, x: Float, y: Float, frame: IntArray) {
     repeat(12) { scene.render((frame[0]++) * 16_000_000L); Thread.sleep(16) }
 }
 
-/**
- * A scene the harness clicks through: the screen settles with the logs read, then each of [taps] is pressed in
- * order (a cell, a view, a pill), then the picture is taken. The positions are those of the layout at this size.
- */
+/** Renders [content], waits for [readyTags] or [waitMs], runs [interact], settles, and writes [filename]. */
+private fun captureInteractive(
+    filename: String,
+    width: Int = 1480,
+    height: Int = 1080,
+    waitMs: Long = 2000,
+    readyTags: Set<String> = emptySet(),
+    loadData: () -> Unit = {},
+    interact: (ImageComposeScene, IntArray) -> Unit = { _, _ -> },
+    content: @Composable () -> Unit,
+) {
+    print("Capturing $filename...")
+    loadData()
+    val scene = ImageComposeScene(width, height, density = Density(1f)) {
+        CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
+            MxTTheme(darkTheme = darkTheme) { content() }
+        }
+    }
+    val frame = intArrayOf(0)
+    if (readyTags.isNotEmpty()) {
+        check(waitFor(timeoutMs = 15_000) {
+            scene.render((frame[0]++) * 16_000_000L)
+            scene.taggedNodes().keys.containsAll(readyTags)
+        }) { "$filename is missing ${readyTags - scene.taggedNodes().keys}" }
+    } else {
+        renderFor(scene, waitMs) { frame[0]++ }
+    }
+    interact(scene, frame)
+    repeat(30) { scene.render((frame[0]++) * 16_000_000L) }
+    val image = scene.render(800_000_000L + frame[0] * 16_000_000L)
+    val data = image.encodeToData(EncodedImageFormat.PNG) ?: error("Failed to encode $filename to PNG")
+    writeImage(filename, data.bytes)
+    scene.close()
+    println(" done")
+}
+
 private fun captureAfterTaps(
     filename: String,
     width: Int,
@@ -971,41 +1273,37 @@ private fun captureAfterTaps(
     println(" done")
 }
 
-/** The 404E car with a draft open: Fuel trim on the 2024-10-25 log in each view, with the inspector on two cells. */
+/** The 404E car with a draft open: Fuel trim grid test captures filed under narrow/. */
 private fun captureFuelTrimGrid() {
-    println("\n--- Fuel trim grid ---")
+    println("\n--- Fuel trim grid (narrow/ test captures) ---")
     val log = File("example/med17/logs/2024-10-25_17.50.39_log.csv")
     fun scene(name: String, width: Int, height: Int, fontScale: Float, vararg taps: Pair<Float, Float>) =
-        captureAfterTaps("med17/fuel_trim_$name.png", width, height, taps.toList(), fontScale, loadData = { useLogs(listOf(log)) }) {
+        captureAfterTaps("narrow/med17_fuel_trim_$name.png", width, height, taps.toList(), fontScale, loadData = { useLogs(listOf(log)) }) {
             val navState = NavigationState()
             navState.navigateToCalibration(CalibrationTab.FUEL_TRIM)
             MxTApp(navState)
         }
     with(FuelTrimTaps) {
-        // (5,5): corrected from 23 samples; the inspector sits under the grid
         for ((view, tapView) in listOf("r0" to normal.r0, "draft" to normal.draft, "change" to normal.change)) {
             scene("grid_${view}_corrected", 1440, 1000, 1f, tapView, normal.cell(5, 5))
         }
-        // (5,6): 13 rows reach it with 1.05 of weight: too few consistent samples
         scene("grid_change_too_few", 1440, 1000, 1f, normal.change, normal.cell(5, 6))
-        // The smallest desktop, and its inspector at a 1.5x font where the reason wraps (a taller window shows it)
         scene("grid_1280x800", 1280, 800, 1f, normal.change)
         scene("inspector_1280_font1.5", 1280, 1250, 1.5f, font15.change, font15.cell(5, 6))
     }
 }
 
-/** The logs of the LDRPID pairs the replay tests derive by hand (W4), and the "PID analysis" pill. */
 private object Ldrpid {
     val me7Logs = listOf(
-        File("example/me7/logs/me7/log_typical_20180722_131032.csv"), File("example/me7/logs/me7/log_typical_20200922_105012.csv")
+        File("example/me7/logs/me7/log_typical_20180722_131032.csv"),
+        File("example/me7/logs/me7/log_typical_20200922_105012.csv"),
     )
     val med17Logs = listOf(
-        File("example/med17/logs/2023-05-19_21.31.12_log.csv"), File("example/med17/logs/2024-10-25_17.50.39_log.csv")
+        File("example/med17/logs/2023-05-19_21.31.12_log.csv"),
+        File("example/med17/logs/2024-10-25_17.50.39_log.csv"),
     )
-    val pidPill = 598f to 275f
 }
 
-/** Pixel positions in the Fuel trim grid scenes (calibrated on a capture of this layout at 1440 and 1280 wide). */
 private object FuelTrimTaps {
     class Layout(val r0: Pair<Float, Float>, val draft: Pair<Float, Float>, val change: Pair<Float, Float>, val firstCell: Pair<Float, Float>)
 
@@ -1015,15 +1313,22 @@ private object FuelTrimTaps {
     fun Layout.cell(row: Int, col: Int): Pair<Float, Float> = (firstCell.first + 56f * col) to (firstCell.second + 32f * row)
 }
 
-/** LDRPID on the open car's draft with the logs of [logs]: the result pills with "PID analysis" pressed. */
-private fun captureLdrpidPid(filename: String, logs: List<File>, pill: Pair<Float, Float>) {
-    captureAfterTaps(filename, 1440, 1400, listOf(pill), loadData = { useLogs(logs) }) {
-        val navState = NavigationState()
-        navState.navigateToCalibration(CalibrationTab.LDRPID)
-        MxTApp(navState)
+/** LDRPID on the open car's draft with [logs]: clicks "PID analysis". */
+private fun captureLdrpidPid(filename: String, logs: List<File>) {
+    captureInteractive(
+        filename = filename,
+        width = 1440,
+        height = 1400,
+        waitMs = 4500,
+        loadData = { useLogs(logs) },
+        interact = { scene, frame ->
+            scene.clickTextInTag("ldrpid-views", "PID analysis", frame)
+            renderFor(scene, 600) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationTab.LDRPID)
     }
 }
-
 
 private lateinit var projectStore: ProjectStore
 private lateinit var harnessController: AppProjectController
@@ -1033,37 +1338,29 @@ private lateinit var harnessDrafts: DraftRepository
 private lateinit var harnessLogs: CarLogLibraryRepository
 private lateinit var harnessWorkspace: ProjectWorkspaceRepository
 private lateinit var harnessRecorder: RecordingCoordinator
-private val harnessSharedAxis = CarSharedAxisWorkspace()
+private var harnessSharedAxis = CarSharedAxisWorkspace()
 
-/** The two window sizes the log screens are checked at (width x height). */
 private val logViewports = listOf(1440 to 900, 1280 to 800)
 
-/**
- * The logs of the open car's revision and the Logger, at both [logViewports]: the revision's log list, Log
- * detail of an imported log and of the Logger's own recording, the tools reading "3 logs from R1", the Change
- * logs dialog and the Logger recording and saving. The logs are the public ME7 logs of 8D0907551M cars; the
- * DS1 Log detail (which has a VIN and a flash file name) is [captureDs1LogDetail].
- */
 private fun captureLogsAndLogger() {
-    println("\n--- Logs and Logger Screenshots ---")
+    println("\n--- Logs and Logger Screenshots (logs/ test captures) ---")
     val car = harnessController.openCar.value ?: error("A car must be open")
     val revision = harnessLogs.defaultRevision(car)?.number ?: error("The car has no revision")
     File(outputRoot, "logs").mkdirs()
-    // Recordings go to the revision on the car: this revision.
     projectStore.setOnTheCar(car.id, revision)
-    check(waitFor { harnessController.openCar.value?.let { harnessLogs.onTheCar(it) } != null }) { "The car did not take the revision on the car" }
+    check(waitFor { harnessController.openCar.value?.let { harnessLogs.onTheCar(it) } != null })
     useLogs(emptyList())
-    // The car's part number is on record, so the Car row of Log detail and the Logger's ECU line check against it.
     projectStore.updateCar(car.id) { it.copy(partNumber = "8D0907551M") }
-    check(waitFor { harnessController.openCar.value?.partNumber == "8D0907551M" }) { "The car did not take its part number" }
+    check(waitFor { harnessController.openCar.value?.partNumber == "8D0907551M" })
 
     for ((w, h) in logViewports) {
-        captureScreen("logs/logger_before_recording_${w}x$h.png", w, h) { MxTApp(NavigationState().also { it.openCarSection(CarSection.Logger) }) }
+        captureScreen("logs/logger_before_recording_${w}x$h.png", w, h) {
+            MxTApp(NavigationState().also { it.openCarSection(CarSection.Logger) })
+        }
     }
 
     val files = listOf("log_typical_20190714_085416.csv", "log_typical_20200829_210803.csv", "log_typical_20200906_111205.csv")
         .map { File("example/me7/logs/me7/$it") }
-    // A MED9 ME7Logger log (1K0907115S) is the same kind as the 551M logs: imported, coral, and not read by default.
     val med9Log = File("example/med9/logs/ldrpid_log.csv")
     harnessLogs.import(car, revision, files + med9Log)
     val first = harnessLogs.list(car.id, revision).first { it.name == files[0].name }
@@ -1085,16 +1382,12 @@ private fun captureLogsAndLogger() {
         }
         captureScreen("logs/change_logs_dialog_$size.png", w, h) {
             MxTApp(NavigationState().also { it.navigateToOptimizer() })
-            androidx.compose.runtime.CompositionLocalProvider(
-                ui.navigation.LocalNavigationState provides null
-            ) {
+            CompositionLocalProvider(ui.navigation.LocalNavigationState provides null) {
                 ui.screens.logs.ChangeLogsDialog(ui.screens.logs.resolveToolLogs(harnessController.openCar.value!!, ui.screens.logs.LogTool.OPTIMIZER, harnessLogs)) {}
             }
         }
     }
 
-    // The Logger replaying a public log: connected, mid-recording, then saved into the revision.
-    // The log is the public one with its rows replaced by four WOT pulls (two good, one short, one incomplete).
     val log = pullsLog(File("example/me7/logs/me7/log_typical_20201016_211141.csv"))
     for ((w, h) in logViewports) {
         val size = "${w}x$h"
@@ -1103,7 +1396,7 @@ private fun captureLogsAndLogger() {
         val scene = ImageComposeScene(w, h, density = Density(1f)) {
             CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
                 MxTTheme(darkTheme = darkTheme) {
-                    androidx.compose.runtime.CompositionLocalProvider(ui.screens.logger.LocalLoggerManager provides mock) {
+                    CompositionLocalProvider(ui.screens.logger.LocalLoggerManager provides mock) {
                         MxTApp(NavigationState().also { it.openCarSection(CarSection.Logger) })
                     }
                 }
@@ -1126,20 +1419,19 @@ private fun captureLogsAndLogger() {
         harnessRecorder.reset()
     }
 
-    // Log detail of the Logger's own recording: MxT made the facts, so they carry a dot.
     val recorded = harnessLogs.list(car.id, revision).last { it.origin == data.logs.LogOrigin.RECORDED }
     for ((w, h) in logViewports) {
-        captureScreen("logs/log_detail_recording_${w}x$h.png", w, h) { MxTApp(NavigationState().also { it.openCarSection(CarSection.LogDetail(recorded.id)) }) }
+        captureScreen("logs/log_detail_recording_${w}x$h.png", w, h) {
+            MxTApp(NavigationState().also { it.openCarSection(CarSection.LogDetail(recorded.id)) })
+        }
     }
 }
 
-/** [log] with 80 rows of its last row, `nmot`, `wdkba` and `gangi` set to four WOT pulls: 2 good, 1 short, 1 incomplete. */
 private fun pullsLog(log: File): File {
     val lines = log.readLines(Charsets.ISO_8859_1)
     val namesAt = lines.indexOfFirst { it.startsWith("TimeStamp") }
     val names = lines[namesAt].split(",").map { it.trim() }
     val template = lines.last { it.isNotBlank() }.split(",")
-    // rows, first rpm, rpm step, throttle %
     val runs = listOf(listOf(20, 2000, 150, 90), listOf(5, 4000, 0, 0), listOf(20, 2500, 150, 85), listOf(12, 3000, 50, 100), listOf(15, 2000, 60, 80), listOf(8, 2000, 60, 95))
     val out = lines.take(namesAt + 3).toMutableList()
     var i = 0
@@ -1154,13 +1446,12 @@ private fun pullsLog(log: File): File {
     return File.createTempFile("pulls", ".csv").also { it.deleteOnExit(); it.writeText(out.joinToString("\n") + "\n", Charsets.ISO_8859_1) }
 }
 
-/** Log detail of a DS1 log in the 404E car, with its VIN and last-flash file name masked (both are private). */
 private fun captureDs1LogDetail(dir: File) {
-    println("\n--- DS1 Log detail ---")
+    println("\n--- DS1 Log detail (logs/ test captures) ---")
     val car = harnessController.openCar.value ?: error("A car must be open")
     val revision = harnessLogs.defaultRevision(car)?.number ?: error("The car has no revision")
     projectStore.setOnTheCar(car.id, revision)
-    check(waitFor { harnessController.openCar.value?.let { harnessLogs.onTheCar(it) } != null }) { "The car did not take the revision on the car" }
+    check(waitFor { harnessController.openCar.value?.let { harnessLogs.onTheCar(it) } != null })
     val ds1 = logFiles(dir.path).firstOrNull() ?: error("No DS1 log in ${dir.path}")
     useLogs(listOf(ds1))
     val log = harnessLogs.list(car.id, revision).single()
@@ -1169,18 +1460,16 @@ private fun captureDs1LogDetail(dir: File) {
     val flashName = fields[4].trim().removePrefix("Last flash:").trim().replace('\\', '/').substringAfterLast('/')
     ui.screens.logs.LogPrivacy.maskPrivateValues = true
     try {
-        // No VIN on the car and no revision of that file name: amber "not checked", and "Unknown" with the banner.
         for ((w, h) in logViewports) {
             captureScreen("logs/log_detail_ds1_masked_${w}x$h.png", w, h) { MxTApp(NavigationState().also { it.openCarSection(CarSection.LogDetail(log.id)) }) }
         }
-        // The car's VIN is the log's and R-revision's file has the name of the last-flashed file: lime and lime.
         projectStore.updateCar(car.id) { c ->
             c.copy(
                 vin = Car.normalizeVin(rawVin),
                 revisions = c.revisions.map { if (it.number == revision) it.copy(sourceFileName = flashName) else it },
             )
         }
-        check(waitFor { harnessController.openCar.value?.vin == Car.normalizeVin(rawVin) }) { "The car did not take its VIN" }
+        check(waitFor { harnessController.openCar.value?.vin == Car.normalizeVin(rawVin) })
         for ((w, h) in logViewports) {
             captureScreen("logs/log_detail_ds1_matched_${w}x$h.png", w, h) { MxTApp(NavigationState().also { it.openCarSection(CarSection.LogDetail(log.id)) }) }
         }
@@ -1205,7 +1494,6 @@ private fun deleteFileWindowsSafe(file: File): Boolean {
         try {
             if (java.nio.file.Files.deleteIfExists(file.toPath()) || !file.exists()) return true
         } catch (_: Exception) {
-            // Windows holds handles briefly while background parsers unwind; retry.
         }
         if (attempt == 2) System.gc()
         Thread.sleep(200)
@@ -1222,10 +1510,6 @@ private fun deleteTreeWindowsSafe(root: File) {
     }
 }
 
-/**
- * Puts [files] into the logs of the open car's default revision (the one its tools read), first emptying that
- * folder unless [replace] is false, and fails on a file the car refuses: the tools then read them with no dialog.
- */
 private fun useLogs(files: List<File>, replace: Boolean = true) {
     val car = harnessController.openCar.value ?: error("A car must be open")
     val revision = harnessLogs.defaultRevision(car)?.number ?: error("The car has no revision")
@@ -1242,7 +1526,6 @@ private fun useLogs(files: List<File>, replace: Boolean = true) {
 private fun logFiles(dir: String): List<File> =
     File(dir).listFiles()?.filter { it.isFile && it.name.endsWith(".csv", ignoreCase = true) }?.sortedBy { it.name }.orEmpty()
 
-/** Creates and opens the draft of the open car (from its latest revision) and waits until its BIN is what the screens show. */
 private fun openDraft(): DraftCar {
     val car = harnessController.openCar.value ?: error("No car is open for the draft scenes")
     val draftCar = DraftCar(car.id, projectStore.carDir(car.id))
@@ -1256,11 +1539,11 @@ private fun openDraft(): DraftCar {
     return draftCar
 }
 
-/** A store of its own under `mxt.appDataDir`, with customer "You" and "Customer B". */
 private fun initProjectStore(root: File = ProjectStore.appDataDir()) {
     deleteTreeWindowsSafe(root)
     projectStore = ProjectStore(root)
     harnessController = AppProjectController(projectStore)
+    harnessSharedAxis = CarSharedAxisWorkspace()
     val sharedAxisOverride = module {
         scope<CarScopeOwner> {
             scoped<SharedAxisWorkspace> { harnessSharedAxis }
@@ -1282,7 +1565,6 @@ private fun initProjectStore(root: File = ProjectStore.appDataDir()) {
     harnessController.addCustomer("Customer B")
 }
 
-/** Creates and opens a car under [customerName] directly in [projectStore]. */
 private fun openCarWithFiles(
     customerName: String,
     carName: String,
@@ -1291,6 +1573,7 @@ private fun openCarWithFiles(
     xdf: File?,
     importTune: Boolean = false,
     partNumber: String? = null,
+    setup: CarSetup = CarSetup(),
 ) {
     val customer = projectStore.customers.value.first { it.name == customerName }
     val defs = CarDefinitions(xdf = xdf?.absolutePath)
@@ -1304,6 +1587,7 @@ private fun openCarWithFiles(
             profileName = null,
             partNumber = partNumber,
             workingBin = bin,
+            setup = setup,
         )
     } else {
         harnessController.createCarWithoutBin(
@@ -1314,6 +1598,7 @@ private fun openCarWithFiles(
             definitions = defs,
             profileName = null,
             partNumber = null,
+            setup = setup,
         )
     }
     if (importTune) {
@@ -1325,10 +1610,6 @@ private fun openCarWithFiles(
     harnessController.openCar(car.id)
 }
 
-/**
- * New car after a BIN is chosen: the scene's own file chooser answers with a stock BIN beside its XDF and
- * the "Choose BIN" button is pressed, so what the image shows is what the detection concluded.
- */
 private fun captureNewCarDetected(filename: String, carName: String? = null) {
     print("Capturing $filename (BIN chosen)...")
     val folder = File(ProjectStore.appDataDir(), "user-folder").also { it.mkdirs() }
@@ -1344,18 +1625,18 @@ private fun captureNewCarDetected(filename: String, carName: String? = null) {
             MxTTheme(darkTheme = darkTheme) { CompositionLocalProvider(LocalFileChooser provides chooser) { MxTApp(navState) } }
         }
     }
-    repeat(10) { scene.render(it * 16_000_000L) }
-    val press = Offset(975f, 217f)
-    scene.sendPointerEvent(PointerEventType.Press, press)
-    scene.sendPointerEvent(PointerEventType.Release, press)
-    Thread.sleep(2500)   // the detection reads the BIN off the UI thread
-    repeat(30) { scene.render((it + 10) * 16_000_000L) }
+    val frame = intArrayOf(0)
+    repeat(15) { scene.render((frame[0]++) * 16_000_000L) }
+    scene.clickTag("new-car-choose-bin", frame)
+    check(waitFor(timeoutMs = 15_000) {
+        scene.render((frame[0]++) * 16_000_000L)
+        "new-car-detection" in scene.taggedNodes() && "new-car-name" in scene.taggedNodes()
+    }) { "$filename did not finish BIN detection" }
+    renderFor(scene, 500) { frame[0]++ }
     if (carName != null) {
-        val nameField = scene.taggedNodes().getValue("new-car-name")
-        val setText = checkNotNull(nameField.config.getOrNull(SemanticsActions.SetText)?.action)
-        check(setText(AnnotatedString(carName))) { "Could not enter the example car's name" }
+        scene.setTagText("new-car-name", carName, frame)
     }
-    val image = scene.render(600_000_000L)
+    val image = scene.render(600_000_000L + frame[0] * 16_000_000L)
     val data = image.encodeToData(EncodedImageFormat.PNG) ?: error("Failed to encode $filename to PNG")
     writeImage(filename, data.bytes)
     scene.close()
@@ -1389,7 +1670,6 @@ private fun captureScreen(
             MxTTheme(darkTheme = darkTheme) { content() }
         }
     }
-    // Render multiple frames to settle LaunchedEffects and collectAsState
     repeat(20) { scene.render(it * 16_000_000L) }
     val image = scene.render(320_000_000L)
     val data = image.encodeToData(EncodedImageFormat.PNG)
@@ -1409,14 +1689,12 @@ private fun captureScreenWithLogData(
     content: @Composable () -> Unit
 ) {
     print("Capturing $filename (with log data)...")
-    // The logs are the open car's: put there before the screen shows, it reads them as it opens.
     loadData()
     val scene = ImageComposeScene(width, height, density = Density(1f, fontScale)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
             MxTTheme(darkTheme = darkTheme) { content() }
         }
     }
-    // Frames are drawn while the logs are parsed in the background, so state reaches the compose tree.
     var frame = 0
     if (readyTags.isEmpty()) {
         renderFor(scene, 4500) { frame++ }
@@ -1435,12 +1713,6 @@ private fun captureScreenWithLogData(
     println(" done")
 }
 
-private fun ImageComposeScene.taggedNodes() =
-    semanticsOwners.flatMap { it.getAllSemanticsNodes(mergingEnabled = false) }
-        .mapNotNull { node -> node.config.getOrNull(SemanticsProperties.TestTag)?.let { it to node } }
-        .toMap()
-
-/** Draws frames for [millis] of wall time; [next] gives the frame counter. */
 private fun renderFor(scene: ImageComposeScene, millis: Long, next: () -> Int) {
     val end = System.currentTimeMillis() + millis
     while (System.currentTimeMillis() < end) {
@@ -1449,10 +1721,6 @@ private fun renderFor(scene: ImageComposeScene, millis: Long, next: () -> Int) {
     }
 }
 
-/**
- * Two-phase variant for screens where correction depends on ME7 logs being
- * collected before AFR logs emit (e.g. OpenLoopScreen).
- */
 private fun captureScreenWithTwoPhaseLogData(
     filename: String,
     width: Int = 1480,
@@ -1462,7 +1730,6 @@ private fun captureScreenWithTwoPhaseLogData(
     content: @Composable () -> Unit
 ) {
     print("Capturing $filename (with log data)...")
-    // Phase 1: the ME7 log is the car's before the screen shows
     loadPhase1()
     val scene = ImageComposeScene(width, height, density = Density(1f)) {
         CompositionLocalProvider(LocalMxTKoin provides harnessKoinApp.koin) {
@@ -1471,11 +1738,8 @@ private fun captureScreenWithTwoPhaseLogData(
     }
     var frame = 0
     renderFor(scene, 2500) { frame++ }
-
-    // Phase 2: the Zeitronix log joins it; me7LogMap is set, so the correction is computed
     loadPhase2()
     renderFor(scene, 3500) { frame++ }
-
     val image = scene.render(720_000_000L + frame * 16_000_000L)
     val data = image.encodeToData(EncodedImageFormat.PNG)
         ?: error("Failed to encode $filename to PNG")
@@ -1484,7 +1748,6 @@ private fun captureScreenWithTwoPhaseLogData(
     println(" done")
 }
 
-/** Blocks until the calibration repository has produced a map list that stops changing. */
 private fun awaitParsed() {
     runBlocking { harnessCalibration.state.first { it.tables.isNotEmpty() } }
     var size = -1
@@ -1500,46 +1763,45 @@ private fun awaitParsed() {
 private fun captureOtherPlatform(
     platform: EcuPlatform,
     dir: String,
+    carName: String,
     xdf: File,
     bin: File,
-    extraTools: List<ToolsTab>,
+    profileName: String,
+    calibrationTabs: List<CalibrationTab>,
+    toolsTabs: List<ToolsTab>,
 ) {
     println("\n--- ${platform.name} Screenshots ---")
     check(xdf.isFile && bin.isFile) { "Example files for ${platform.name} are missing: $xdf, $bin" }
     harnessController.closeCar()
     openCarWithFiles(
-        customerName = "Customer B",
-        carName = "Test car ${platform.name}",
+        customerName = ProjectMigration.CUSTOMER_NAME,
+        carName = carName,
         family = platform,
         bin = bin,
         xdf = xdf,
     )
     awaitParsed()
     println("${platform.name} BIN parsed: ${harnessCalibration.state.value.tables.size} maps loaded")
+    applyProfile(profileName)
 
     captureScreen("$dir/configuration_$dir.png") {
-        val navState = NavigationState()
-        navState.navigateToCar(CarSection.Setup)
-        MxTApp(navState)
+        MxTApp(NavigationState().also { it.navigateToCar(CarSection.Setup) })
     }
-    CalibrationTab.entries.filter { platform in it.platforms }.forEach { tab ->
+    openDraft()
+    calibrationTabs.forEach { tab ->
         captureScreen("$dir/${tab.name.lowercase()}_$dir.png") {
-            val navState = NavigationState()
-            navState.navigateToCalibration(tab)
-            MxTApp(navState)
+            MxTApp(NavigationState().also { it.navigateToCalibration(tab) })
         }
     }
-    (ToolsTab.entries.filter { platform in it.platforms } + extraTools).distinct().forEach { tab ->
+    toolsTabs.forEach { tab ->
         captureScreen("$dir/tools_${tab.name.lowercase()}_$dir.png") {
-            val navState = NavigationState()
-            navState.navigateToTools(tab)
-            MxTApp(navState)
+            MxTApp(NavigationState().also { it.navigateToTools(tab) })
         }
     }
 }
 
-/** Dialogs and status lines, composed from the real components over the loaded ME7 maps. */
-private fun captureDialogs() {
+/** Dialogs and status-line test captures (dialogs/write_confirmation.png is captured live from KFMIOP on draft R1). */
+private fun captureTestDialogs() {
     val defs = harnessCalibration.state.value.tables.map { it.first }
         .filter { !it.tableName.startsWith("Axis:", ignoreCase = true) }
     check(defs.isNotEmpty()) { "ME7 definitions are not loaded" }
@@ -1555,30 +1817,6 @@ private fun captureDialogs() {
             onDismiss = {}
         )
     }
-
-    val impacts = listOf(
-        SharedAxisQuery.SharedAxisImpact(
-            axisLabel = "x",
-            address = krkte?.xAxis?.address ?: 0,
-            affectedTables = defs.map { it.tableName }.filter { it != krkte?.tableName }.take(6)
-        )
-    )
-    captureScreen("dialogs/write_confirmation.png") {
-        AppBehindDialog(CalibrationTab.KFZW)
-        AlertDialog(
-            onDismissRequest = {},
-            title = { Text("Write KFZW Switch Maps") },
-            text = {
-                SharedAxisConfirmationText(
-                    baseText = "Write 2 switch map(s) to the binary?",
-                    impacts = impacts,
-                    listedMapsResampled = true
-                )
-            },
-            confirmButton = { TextButton(onClick = {}) { Text("Write anyway") } },
-            dismissButton = { TextButton(onClick = {}) { Text("No") } }
-        )
-    }
     captureScreen("dialogs/write_confirmation_plain.png") {
         AppBehindDialog(CalibrationTab.KFZW)
         AlertDialog(
@@ -1589,7 +1827,6 @@ private fun captureDialogs() {
             dismissButton = { TextButton(onClick = {}) { Text("No") } }
         )
     }
-
     captureScreen("dialogs/write_status.png", width = 900, height = 420) {
         Column(
             modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp),
@@ -1617,7 +1854,6 @@ private fun captureDialogs() {
     }
 }
 
-/** The real app on [tab], so a dialog composed over it shows the scrim over real content. */
 @Composable
 private fun AppBehindDialog(tab: CalibrationTab) {
     val navState = NavigationState()
@@ -1625,7 +1861,6 @@ private fun AppBehindDialog(tab: CalibrationTab) {
     MxTApp(navState)
 }
 
-/** Every TracQi component and variant with placeholder labels, for the people building on them. */
 @Composable
 private fun ComponentGallery() {
     var tab by remember { mutableStateOf(0) }
