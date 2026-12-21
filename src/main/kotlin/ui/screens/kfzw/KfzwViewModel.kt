@@ -322,20 +322,33 @@ class KfzwViewModel(
         rebuildState()
     }
 
+    private fun rescaleOrCopySyncAxis(
+        native: Array<Double>?,
+        syncAxis: Array<Double>,
+        allowLengthRescale: Boolean = true
+    ): Array<Double>? {
+        if (syncAxis.isEmpty()) return null
+        if (native == null || syncAxis.size == native.size) return syncAxis.copyOf()
+        if (allowLengthRescale && native.size >= 2 && native.last() > native.first() &&
+            syncAxis.last().isFinite() && syncAxis.last() > native.first()
+        ) {
+            return RescaleAxis.rescaleAxis(native, syncAxis.last())
+        }
+        return null
+    }
+
     fun applySyncYAxisToSingle(syncAxis: Array<Double>) {
-        editedYAxis = arrayOf(syncAxis.copyOf())
-        rebuildState()
+        val native = _uiState.value.originalKfzw?.yAxis
+        rescaleOrCopySyncAxis(native, syncAxis)?.let {
+            editedYAxis = arrayOf(it)
+            rebuildState()
+        }
     }
 
     fun applySyncXAxisToSingle(syncAxis: Array<Double>) {
         val native = _uiState.value.originalKfzw?.xAxis
-        if (native == null || syncAxis.size == native.size) {
-            editedXAxis = arrayOf(syncAxis.copyOf())
-            rebuildState()
-        } else if (!isDs1MapSwitch && syncAxis.isNotEmpty() && native.size >= 2 &&
-            native.last() > native.first() && syncAxis.last().isFinite() && syncAxis.last() > native.first()
-        ) {
-            editedXAxis = arrayOf(RescaleAxis.rescaleAxis(native, syncAxis.last()))
+        rescaleOrCopySyncAxis(native, syncAxis, allowLengthRescale = !isDs1MapSwitch)?.let {
+            editedXAxis = arrayOf(it)
             rebuildState()
         }
     }
@@ -422,17 +435,20 @@ class KfzwViewModel(
 
     fun applySyncXAxisToSwitch(syncAxis: Array<Double>) {
         val native = lastFirstSwitchMap?.xAxis
-        if (native != null && syncAxis.size == native.size) {
-            editedSwitchXAxis = arrayOf(syncAxis.copyOf())
+        rescaleOrCopySyncAxis(native, syncAxis)?.let {
+            editedSwitchXAxis = arrayOf(it)
             useCustomSwitchAxes = true
-            switchTargetMaxLoad = syncAxis.last().toString()
+            switchTargetMaxLoad = it.last().toString()
             rebuildState()
         }
     }
 
     fun applySyncYAxisToSwitch(syncAxis: Array<Double>) {
-        editedSwitchYAxis = arrayOf(syncAxis.copyOf())
-        rebuildState()
+        val native = lastFirstSwitchMap?.yAxis
+        rescaleOrCopySyncAxis(native, syncAxis)?.let {
+            editedSwitchYAxis = arrayOf(it)
+            rebuildState()
+        }
     }
 
     fun applyToAllSwitchMaps() {
@@ -694,7 +710,9 @@ class KfzwViewModel(
             val input = editedInputMap ?: return@run null
             val xRescaledMap = if (kfmiopIsScalar) {
                 val newMax = singleTargetMaxLoad.parseDecimalOrNull() ?: return@run null
-                KfzwUiMapper.computeRescaledOutput(input, newMax)
+                if (input.xAxis.size < 2 || newMax <= input.xAxis.first()) return@run null
+                val rescaledX = RescaleAxis.rescaleAxis(input.xAxis, newMax)
+                Map3d(rescaledX, input.yAxis, Kfzw.generateKfzw(input.xAxis, input.zAxis, rescaledX))
             } else {
                 if (editedXAxis.isNotEmpty() && editedXAxis[0].isNotEmpty()) {
                     val newXAxis = editedXAxis[0]
@@ -802,7 +820,10 @@ class KfzwViewModel(
                         .getOrElse { withX }
                 } else withX
             } else if (newSwitchMax != null) {
-                val base = KfzwUiMapper.computeRescaledOutput(input, newSwitchMax)
+                val base = if (input.xAxis.size >= 2 && newSwitchMax > input.xAxis.first()) {
+                    val rescaledX = RescaleAxis.rescaleAxis(input.xAxis, newSwitchMax)
+                    Map3d(rescaledX, input.yAxis.copyOf(), Kfzw.generateKfzw(input.xAxis, input.zAxis, rescaledX))
+                } else null
                 if (base != null && editedSwitchYAxis.isNotEmpty() && editedSwitchYAxis[0].size == base.yAxis.size &&
                     !editedSwitchYAxis[0].contentEquals(base.yAxis)
                 ) {

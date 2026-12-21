@@ -19,9 +19,11 @@ object Med9PhysicsModel : EcuPhysicsModel {
     override val supportsNativeChecksums: Boolean = false
     override val defaultKfmiopRpmOnX: Boolean = true
 
-    override val defaultDisplacementLiters: Double = 2.7
-    override val defaultCylinders: Int = 6
-    override val defaultGearRatios: DoubleArray = BoschPidLaws.B5_S4_01E_GEAR_RATIOS
+    private val GOLF_R_S3_02Q_GEAR_RATIOS = doubleArrayOf(3.400, 2.050, 1.333, 0.950, 0.737, 0.595)
+
+    override val defaultDisplacementLiters: Double = 1.984
+    override val defaultCylinders: Int = 4
+    override val defaultGearRatios: DoubleArray = GOLF_R_S3_02Q_GEAR_RATIOS
 
     override fun computePidStep(
         mode: PidSimulator.PidMode,

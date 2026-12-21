@@ -62,6 +62,20 @@ object BinSweepPairs {
         }
         val kfzw8 = listOf("KFZW", "KFZW2")
         val kfzw16 = listOf("KFZW (16-bit load)", "KFZW2 (16-bit load)")
+        add(BinPair("ME7", "canonical 551M stock", "binaries/me7/8D0907551M-0002.xdf", "binaries/me7/8D0907551M-0002.bin", quick = true, mustEdit = kfzw8))
+        add(
+            BinPair(
+                "ME7", "canonical 551M 5120 16-bit KFZW", "binaries/me7/8D0907551M-0002-5120-16bit-kfzw.xdf",
+                "binaries/me7/8D0907551M-0002-5120-16bit-kfzw.bin", quick = true, mustEdit = kfzw8
+            )
+        )
+        add(
+            BinPair(
+                "MED9", "canonical 1K0907115S stock", "binaries/med9/1K0907115S.xdf",
+                "binaries/med9/1K0907115S_STOCK.bin", quick = true,
+                mustEdit = listOf("Ignition Timing KFZW_0_A", "Optimal Ignition Angle (KFZWOP)", "Throttle Angle No-Restriction (WDKUGDN)")
+            )
+        )
         add(BinPair("ME7", "551M 0002", ME7_XDF, "example/me7/bin/8D0907551M-0002.bin", quick = true, mustEdit = kfzw8))
         add(BinPair("ME7", "551M stock MAP 5120", ME7_XDF, "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin", mustEdit = kfzw8))
         add(BinPair("ME7", "551M nyet 5120", ME7_XDF, "example/me7/bin/8D0907551M-002_5120-stock_map-nyet.bin", mustEdit = kfzw8))

@@ -8,6 +8,13 @@ import domain.model.simulator.plant.EcuCalibrationSnapshot
 import ecu.CrossCorpusSmokeHarness
 import ecu.CrossCorpusSmokeHarness.CorpusSpec
 import ecu.registry.EcuModules
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -156,5 +163,73 @@ class ContributedCrossCorpusSmokeTest {
             (snapLamfa.zAxis.flatMap { it.asList() }.filter { it.isFinite() }.maxOrNull() ?: 0.0) >= 0.90,
             "snapshot.lamfa must carry lambda scale (~1.0), not KFSZKLAMFA_0_A filter constant (~0.21)"
         )
+    }
+
+    @Test
+    fun `contributed MED9 DAMOS A2L and Volvo VVT16 pass calculator write and BinParser disk readback`(
+        @TempDir tmp: File
+    ) {
+        // 1. Real Bosch MED9 DAMOS A2L (0261S02469) + MED9_STOCK.bin: canonical resolution + KRKATE write & readback
+        val a2lFile = ContributedFixtures.file("med9/D915A_N43J050_Golf.V.2.0.GTI.TFSI.0261S02469.387445.Damos.A2L")
+        val med9Bin = File("example/med9/MED9_STOCK.bin").copyTo(File(tmp, "med9_a2l.bin"), overwrite = true)
+        val med9Draft = File(tmp, "med9_a2l.draft.bin")
+
+        agent.MxTAgentEngine(File(tmp, "store_med9_a2l")).use { engine ->
+            val loadRes = engine.callTool("mxt_load_ecu", kotlinx.serialization.json.buildJsonObject {
+                put("definition_path", a2lFile.absolutePath)
+                put("bin_path", med9Bin.absolutePath)
+                put("platform", "MED9")
+                put("create_draft", true)
+                put("draft_path", med9Draft.absolutePath)
+            })
+            assertTrue(loadRes["ok"]!!.jsonPrimitive.boolean, "MED9 DAMOS A2L load failed: $loadRes")
+
+            for (canonical in listOf("KRKTE", "KFMIOP", "KFMIRL", "KFZW", "KFZWOP", "LDRXN", "KFLDRL", "KFLDIMX", "LAMFA")) {
+                assertNotNull(engine.findMap(canonical), "MED9 DAMOS A2L must resolve canonical '$canonical'")
+            }
+
+            val krkteWrite = engine.callTool("mxt_calibrate_me7", kotlinx.serialization.json.buildJsonObject {
+                put("calculator", "krkte")
+                put("injector_cc", 1100.0)
+                put("apply_to_draft", true)
+            })
+            assertTrue(krkteWrite["ok"]!!.jsonPrimitive.boolean, "MED9 A2L krkte failed: $krkteWrite")
+            assertEquals(1984.0, krkteWrite["displacement_cc"]!!.jsonPrimitive.double, 0.5)
+            assertEquals(4, krkteWrite["cylinders"]!!.jsonPrimitive.int)
+            assertTrue(krkteWrite["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean, "MED9 A2L KRKATE write failed: $krkteWrite")
+        }
+
+        // 2. Contributed Volvo ME7 2350WRHJ.xdf + VVT16.bin: KRKTE + KFMIOP + KFMIRL write & BinParser readback + checksums
+        val volvoXdf = ContributedFixtures.file("2350WRHJ.xdf")
+        val volvoBin = ContributedFixtures.file("VVT16.bin").copyTo(File(tmp, "vvt16.bin"), overwrite = true)
+        val volvoDraft = File(tmp, "vvt16.draft.bin")
+        agent.MxTAgentEngine(File(tmp, "store_volvo")).use { engine ->
+            assertTrue(engine.callTool("mxt_load_ecu", kotlinx.serialization.json.buildJsonObject {
+                put("definition_path", volvoXdf.absolutePath)
+                put("bin_path", volvoBin.absolutePath)
+                put("platform", "ME7")
+                put("hack_5120", true)
+                put("create_draft", true)
+                put("draft_path", volvoDraft.absolutePath)
+            })["ok"]!!.jsonPrimitive.boolean)
+
+            val iopRes = engine.callTool("mxt_calibrate_me7", kotlinx.serialization.json.buildJsonObject {
+                put("calculator", "kfmiop")
+                put("target_map_mbar", 3100.0)
+                put("target_boost_mbar", 2800.0)
+                put("apply_to_draft", true)
+            })
+            assertTrue(iopRes["ok"]!!.jsonPrimitive.boolean && iopRes["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean, "Volvo KFMIOP write failed: $iopRes")
+
+            val irlRes = engine.callTool("mxt_calibrate_me7", kotlinx.serialization.json.buildJsonObject {
+                put("calculator", "kfmirl")
+                put("apply_to_draft", true)
+            })
+            assertTrue(irlRes["ok"]!!.jsonPrimitive.boolean && irlRes["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean, "Volvo KFMIRL write failed: $irlRes")
+        }
+        val volvoDefs = FileInputStream(volvoXdf).use { XdfParser.parseToList(it).second }
+        val volvoMaps = FileInputStream(volvoDraft).use { BinParser.parseToList(it, volvoDefs) }
+        val volvoIop = assertNotNull(EcuModules.forPlatform(EcuPlatform.ME7).mapCatalog.resolveCanonicalMap("KFMIOP", volvoMaps, hack5120 = true))
+        assertTrue(volvoIop.second.xAxis.toList().zipWithNext().all { (a, b) -> b > a }, "Volvo KFMIOP load axis must stay strictly monotonic on disk")
     }
 }

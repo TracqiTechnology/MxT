@@ -811,6 +811,13 @@ object Me7MapCatalog : EcuMapCatalog {
                 }
             }
             "KRKTE", "KRKATE" -> resolveKrkte(mapList)
+            "KFMIOP" -> resolvePrimarySymbolMap(mapList, "KFMIOP", require2d = true, excludeTokens = listOf("KFMIOPS"))
+            "KFMIRL" -> resolvePrimarySymbolMap(mapList, "KFMIRL", require2d = true, excludeTokens = listOf("KFMIRLS"))
+            "KFZWOP" -> resolvePrimarySymbolMap(mapList, "KFZWOP", require2d = true, excludeTokens = listOf("KFZWOP2"))
+            "KFVPDKSD" -> resolvePrimarySymbolMap(mapList, "KFVPDKSD", require2d = true, excludeTokens = listOf("KFVPDKSDU"))
+            "WDKUGDN" -> resolvePrimarySymbolMap(mapList, "WDKUGDN", require2d = false)
+            "KFPBRK" -> resolvePrimarySymbolMap(mapList, "KFPBRK", require2d = true, excludeTokens = listOf("KFPBRKNW"))
+            "KFPBRKNW" -> resolvePrimarySymbolMap(mapList, "KFPBRKNW", require2d = true)
             "KFLDRL" -> resolveKfldrl(mapList)
             "KFZW" -> resolveKfzw(mapList)
             "KFLDIMX" -> resolveKfldimx(mapList, hack5120 = hack5120)
@@ -818,5 +825,29 @@ object Me7MapCatalog : EcuMapCatalog {
             "KFPRG" -> resolveNativeKfprg(mapList)
             else -> null
         }
+    }
+
+    private fun resolvePrimarySymbolMap(
+        mapList: List<Pair<TableDefinition, Map3d>>,
+        symbol: String,
+        require2d: Boolean,
+        excludeTokens: List<String> = emptyList(),
+    ): Pair<TableDefinition, Map3d>? {
+        val wordRe = Regex("""(?<![A-Za-z0-9_])${Regex.escape(symbol)}(?![A-Za-z0-9])""", RegexOption.IGNORE_CASE)
+        val descPrefixRe = Regex("""^\[?${Regex.escape(symbol)}(?![A-Za-z0-9])""", RegexOption.IGNORE_CASE)
+        val cands = mapList.filter { (d, m) ->
+            if (Me7ProtectionMaps.isAxisOrPointerTable(d) || isAlternateMapSwitchVariant(d) || m.zAxis.isEmpty()) return@filter false
+            if (require2d && !is2d(m)) return@filter false
+            val combined = "${d.tableName} ${d.tableDescription}"
+            if (excludeTokens.any { ex -> combined.contains(ex, ignoreCase = true) }) return@filter false
+            matchesSymbolOrExactDescription(d, symbol) ||
+                wordRe.containsMatchIn(d.tableName) ||
+                descPrefixRe.containsMatchIn(d.tableDescription.trim())
+        }
+        if (cands.isEmpty()) return null
+        val calibrated = cands.filter { (_, m) -> isNonConstant(m) }.ifEmpty { cands }
+        return calibrated.firstOrNull { (d, _) -> d.tableName.trim().equals(symbol, ignoreCase = true) }
+            ?: calibrated.firstOrNull { (d, _) -> matchesSymbolOrExactDescription(d, symbol) }
+            ?: calibrated.first()
     }
 }

@@ -70,6 +70,7 @@ class Med17LogParser(
         val FUEL_TRIM_OPTIONAL_HEADERS: List<Med17LogFileContract.Header> = listOf(
             H.ADDITIVE_ADAPTATION_HEADER,
             H.MAP_SWITCH_HEADER,
+            H.ETHANOL_CONTENT_HEADER,
             H.ENGINE_TEMPERATURE_HEADER,
             H.LAMBDA_CONTROL_CONTINUOUS_HEADER,
             H.FUEL_CUT_HEADER,
@@ -269,8 +270,12 @@ class Med17LogParser(
                                 columnIndices[H.FUPSRLS_HEADER] = i
                             }
 
-                            // Special case: Time column is just "Time(s)" → signal = "s" but we want the column
-                            if (raw.startsWith("Time(") || raw == "Time") {
+                            // Special case: Time column is "Time(s)" / "Time" / "TIME" / "TimeStamp"
+                            if (H.TIME_STAMP_COLUMN_HEADER !in columnIndices &&
+                                (raw.startsWith("Time(", ignoreCase = true) ||
+                                    raw.equals("Time", ignoreCase = true) ||
+                                    raw.equals("TimeStamp", ignoreCase = true))
+                            ) {
                                 columnIndices[H.TIME_STAMP_COLUMN_HEADER] = i
                             }
                         }

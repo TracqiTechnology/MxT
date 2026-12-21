@@ -55,6 +55,9 @@ interface EcuPhysicsModel {
     /** Fallback KFMIOP storage convention when XDF axes carry no identifying metadata (true on MED9). */
     val defaultKfmiopRpmOnX: Boolean get() = false
 
+    /** Fallback KFMIRL storage convention when XDF axes carry no identifying metadata (true on MED9). */
+    val defaultKfmirlRpmOnX: Boolean get() = defaultKfmiopRpmOnX
+
     /** Default physical engine specs when no profile/car overrides them. */
     val defaultDisplacementLiters: Double
     val defaultCylinders: Int
@@ -116,6 +119,21 @@ interface EcuPhysicsModel {
     /** Restore canonical `KFMIOP` back to its binary layout (`x = RPM`, `y = Load %` on MED9) before BIN write. */
     fun denormalizeKfmiopForWrite(map: Map3d, tableDefinition: TableDefinition?): Map3d =
         KfmiopAxisOrientation.denormalize(map, isKfmiopStoredRpmOnX(tableDefinition))
+
+    /**
+     * True when the BIN stores `KFMIRL` with RPM on the X axis and Torque % on the Y axis
+     * (transposed relative to MxT's canonical `x = Torque %, y = RPM`, e.g. Bosch MED9).
+     */
+    fun isKfmirlStoredRpmOnX(tableDefinition: TableDefinition?): Boolean =
+        KfmiopAxisOrientation.resolveStoredRpmOnX(tableDefinition, defaultKfmirlRpmOnX)
+
+    /** Normalize raw BIN-layout `KFMIRL` to canonical algorithm layout (`x = Torque %`, `y = RPM`). */
+    fun normalizeKfmirl(map: Map3d, tableDefinition: TableDefinition?): Map3d =
+        KfmiopAxisOrientation.normalize(map, isKfmirlStoredRpmOnX(tableDefinition))
+
+    /** Restore canonical `KFMIRL` back to its binary layout (`x = RPM`, `y = Torque %` on MED9) before BIN write. */
+    fun denormalizeKfmirlForWrite(map: Map3d, tableDefinition: TableDefinition?): Map3d =
+        KfmiopAxisOrientation.denormalize(map, isKfmirlStoredRpmOnX(tableDefinition))
 }
 
 /**
@@ -131,8 +149,8 @@ interface EcuPhysicsModel {
 object KfmiopAxisOrientation {
     private val RPM_UNIT = Regex("""rpm|1\s*/\s*min|/\s*min|min-1|min\^-1|u/min""", RegexOption.IGNORE_CASE)
     private val RPM_ID = Regex("""nmot|drehz|rpm""", RegexOption.IGNORE_CASE)
-    private val LOAD_UNIT = Regex("""%|mg|load""", RegexOption.IGNORE_CASE)
-    private val LOAD_ID = Regex("""\brl\b|rl_w|load""", RegexOption.IGNORE_CASE)
+    private val LOAD_UNIT = Regex("""%|mg|load|trq|torque|rl_w|miopt|mifa""", RegexOption.IGNORE_CASE)
+    private val LOAD_ID = Regex("""\brl\b|rl_w|load|mifa|miopt|\bmi\b|trq|torque""", RegexOption.IGNORE_CASE)
 
     fun isRpmAxis(axis: AxisDefinition?): Boolean {
         if (axis == null) return false

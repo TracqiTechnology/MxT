@@ -59,6 +59,8 @@ data class KfmirlUiState(
     val tableDefinitions: List<TableDefinition> = emptyList(),
     val kfmiopPair: Pair<TableDefinition, Map3d>? = null,
     val kfmirlPair: Pair<TableDefinition, Map3d>? = null,
+    val rawKfmirlPair: Pair<TableDefinition, Map3d>? = null,
+    val kfmirlStoredRpmOnX: Boolean = false,
     val inputKfmiop: Map3d? = null,
     val kfmiopIsScalar: Boolean = false,
     val kfmiopScalarValue: Double = 0.0,
@@ -306,14 +308,16 @@ class KfmirlViewModel(
         val state = _uiState.value
         val tableDef = state.kfmirlPair?.first ?: return
         val output = state.finalOutputKfmirl ?: return
+        val writableOutput = KfmiopAxisConvention.denormalize(output, state.kfmirlStoredRpmOnX)
+        val currentRawPrimary = state.rawKfmirlPair?.second ?: state.kfmirlPair.second
 
         val cal = session.calibration.state.value
         val plan = SharedAxisWritePlanner.planSingleWithSiblings(
             tableDefinitions = cal.tableDefinitions,
             tables = cal.tables,
             binFile = cal.binFile,
-            primary = tableDef to output,
-            currentPrimary = state.kfmirlPair.second,
+            primary = tableDef to writableOutput,
+            currentPrimary = currentRawPrimary,
             checkBatch = { file, batch -> session.binWriter.checkBatch(file, batch) }
         )
         _uiState.update {
@@ -360,7 +364,11 @@ class KfmirlViewModel(
     private fun rebuildStateLocked(mutate: (KfmirlUiState) -> KfmirlUiState): Array<Double>? {
         val cal: CalibrationState = session.calibration.state.value
         val kfmiopPair = session.calibration.findMap(CalibrationMapSlot.KFMIOP)
-        val kfmirlPair = session.calibration.findMap(CalibrationMapSlot.KFMIRL)
+        val rawKfmirlPair = session.calibration.findMap(CalibrationMapSlot.KFMIRL)
+        val kfmirlStoredRpmOnX = rawKfmirlPair?.first?.let { session.ecuModule.physics.isKfmirlStoredRpmOnX(it) } ?: false
+        val kfmirlPair = rawKfmirlPair?.let { (def, map) ->
+            def to KfmiopAxisConvention.normalize(map, kfmirlStoredRpmOnX)
+        }
 
         val storedRpmOnX = kfmiopPair?.first?.let { KfmiopAxisConvention.storedRpmOnX(it, platform) } ?: false
         val inputKfmiop = kfmiopPair?.second?.let { KfmiopAxisConvention.normalize(it, storedRpmOnX) }
@@ -381,7 +389,8 @@ class KfmirlViewModel(
         lastScalarValue = kfmiopScalarValue
         lastWorkspaceResetKey = workspaceKey
 
-        val kfmirlXEncodableMax = kfmirlPair?.first?.xAxis?.let { session.binWriter.encodableRange(it)?.endInclusive }
+        val kfmirlTorqueAxisDef = rawKfmirlPair?.first?.let { if (kfmirlStoredRpmOnX) it.yAxis else it.xAxis }
+        val kfmirlXEncodableMax = kfmirlTorqueAxisDef?.let { session.binWriter.encodableRange(it)?.endInclusive }
         val platformNote = workflow.kfmirlPlatformNote(kfmiopIsScalar)
 
         var yAxisToPublish: Array<Double>? = null
@@ -447,6 +456,8 @@ class KfmirlViewModel(
                 tableDefinitions = cal.tableDefinitions,
                 kfmiopPair = kfmiopPair,
                 kfmirlPair = kfmirlPair,
+                rawKfmirlPair = rawKfmirlPair,
+                kfmirlStoredRpmOnX = kfmirlStoredRpmOnX,
                 inputKfmiop = inputKfmiop,
                 kfmiopIsScalar = kfmiopIsScalar,
                 kfmiopScalarValue = kfmiopScalarValue,

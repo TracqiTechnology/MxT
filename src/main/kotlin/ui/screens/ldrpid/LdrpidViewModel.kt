@@ -282,7 +282,10 @@ class LdrpidViewModel(
             return
         }
         val def = state.kfldrlPair?.first ?: return
-        val map = state.kfldrlMap ?: return
+        val rawMap = state.kfldrlMap ?: return
+        val map = if (domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(state.kfldrlPair.second)) {
+            Map3d.transpose(rawMap)
+        } else rawMap
         _uiState.update {
             it.copy(
                 pendingWrite = LdrpidPendingWrite.Kfldrl(
@@ -305,8 +308,12 @@ class LdrpidViewModel(
             _uiState.update { it.copy(writeKfldimxOutcome = BinWriteOutcome.Error(LDRPID_NOTHING_TO_WRITE)) }
             return
         }
-        val def = state.kfldimxScaled?.first ?: return
-        val map = state.kfldimxMap ?: return
+        val scaledPair = state.kfldimxScaled ?: return
+        val def = scaledPair.first
+        val rawMap = state.kfldimxMap ?: return
+        val map = if (domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(scaledPair.second)) {
+            Map3d.transpose(rawMap)
+        } else rawMap
         val warnings = state.kfldimxConflicts.mapIndexed { index, conflict ->
             conflict.writeWarning(writesOther = state.kfldimxAxisChoice == index + 1)
         }
@@ -555,7 +562,10 @@ class LdrpidViewModel(
     private fun launchLogLoad(req: LoadRequest) {
         loadJob = viewModelScope.launch {
             try {
-                val kfldimxSlope = Hack5120Mode.linearSlope(req.kfldimxScaled.first.xAxis)
+                val imxRpmOnX = domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(req.kfldimxScaled.second)
+                val drlRpmOnX = domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(req.kfldrlPair.second)
+                val imxPressureAxis = if (imxRpmOnX) req.kfldimxScaled.first.yAxis else req.kfldimxScaled.first.xAxis
+                val kfldimxSlope = Hack5120Mode.linearSlope(imxPressureAxis)
                 val parsedLogs = session.logs.parseLdrpidLogs(
                     ecuModule = session.ecuModule,
                     files = req.files,
@@ -580,12 +590,19 @@ class LdrpidViewModel(
 
                 val computed = withContext(session.dispatchers.default) {
                     val normalizedValues = parsedLogs.me7FormatValues
-                    val maxEncX = req.kfldimxScaled.first.xAxis?.let { session.binWriter.encodableRange(it)?.endInclusive }
+                    val maxEncX = imxPressureAxis?.let { session.binWriter.encodableRange(it)?.endInclusive }
+                    val drlWorking = if (drlRpmOnX) Map3d.transpose(req.kfldrlPair.second) else req.kfldrlPair.second
+                    val imxWorking = if (imxRpmOnX) Map3d.transpose(req.kfldimxScaled.second) else req.kfldimxScaled.second
                     val result = LdrpidCalculator.calculateWithCounts(
                         normalizedValues,
-                        req.kfldrlPair.second,
-                        req.kfldimxScaled.second,
-                        storedLoad = { storedLoad(req.kfldimxScaled.first, it) },
+                        drlWorking,
+                        imxWorking,
+                        storedLoad = { v ->
+                            if (imxPressureAxis != null && imxPressureAxis.address != 0 && imxPressureAxis.sizeBits > 0) {
+                                runCatching { session.binWriter.storedValue(imxPressureAxis, v) }
+                                    .getOrNull()?.takeIf { it.isFinite() } ?: v
+                            } else v
+                        },
                         wastegateSpringPsi = req.parsedSpringPsi,
                         filterTransients = req.filterSpoolTransients,
                         allowExpandPastNative = req.allowExpandKfldimxAxis,

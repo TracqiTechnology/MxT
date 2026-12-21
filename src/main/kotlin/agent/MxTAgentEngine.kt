@@ -277,10 +277,18 @@ class MxTAgentEngine(
     }
 
     internal fun currentLogHeaderConfig(): LogHeaderConfig {
-        val settings = activeCar()?.setup?.settings
+        val car = activeCar()
+        val settings = car?.setup?.settings
+        val explicitProfile = if (
+            car != null &&
+            !car.profileName.isNullOrBlank() &&
+            car.profileName != data.project.Car.NO_PROFILE
+        ) {
+            bundledProfiles.firstOrNull { it.name == car.profileName && it.ecuPlatform == car.family.name }
+        } else null
         return LogHeaderConfig.fromMaps(
-            me7Overrides = settings?.logHeaders.orEmpty(),
-            med17Overrides = settings?.med17LogHeaders.orEmpty(),
+            me7Overrides = explicitProfile?.logHeaders.orEmpty() + settings?.logHeaders.orEmpty(),
+            med17Overrides = explicitProfile?.med17LogHeaders.orEmpty() + settings?.med17LogHeaders.orEmpty(),
         )
     }
 
@@ -325,6 +333,8 @@ class MxTAgentEngine(
     }
 
     companion object {
+        private val bundledProfiles by lazy { data.profile.ProfileCatalog.loadBundledProfiles() }
+
         private val DISPLAY_ALIAS_REGEX = Regex(
             """(?<![a-z])(psi|afr|bar|mbar|g/sec|g/s|cc/min)(?![a-z])""",
             RegexOption.IGNORE_CASE

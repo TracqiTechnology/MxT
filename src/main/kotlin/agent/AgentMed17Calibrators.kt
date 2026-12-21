@@ -66,6 +66,8 @@ internal object AgentMed17Calibrators {
     private fun med17FuelTrim(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
         val logData = engine.ensureMed17LogMap(Med17LogParser.LogType.FUEL_TRIM)
         val activeSwitch = FuelTrimAnalyzer.detectActiveMapSwitchDetailed(logData)
+        val ethDetection = FuelTrimAnalyzer.detectLoggedEthanol(logData)
+        val autoEthanolPct = ethDetection?.takeIf { it.maxPercent - it.minPercent <= 25.0 }?.medianPercent
         val policy = EcuModules.forPlatform(engine.platform).writeTargetPolicy
         val rkwCatalog = policy.discoverTargets(CalibrationMapFamily.RKW_TRIM, engine.mapList)
         val nativeWarning = policy.nativeWriteOverwriteWarning(CalibrationMapFamily.RKW_TRIM, engine.mapList)
@@ -75,7 +77,7 @@ internal object AgentMed17Calibrators {
         val ethanolArg = args.dbl("ethanol_pct") ?: when (fuelFilter) {
             "ETHANOL" -> 85.0
             "GASOLINE" -> 0.0
-            else -> null
+            else -> autoEthanolPct
         }
         val selectedRkw = policy.resolveActiveTargets(
             family = CalibrationMapFamily.RKW_TRIM,
@@ -124,6 +126,7 @@ internal object AgentMed17Calibrators {
             put("calculator", "med17.fuel_trim")
             put("include_wot_wideband", settings.includeWotWideband)
             put("detected_map_switch", activeSwitch?.index)
+            ethDetection?.let { put("detected_ethanol_pct", num(it.medianPercent, 1)) }
             put("rkw_tables_found", rkwCatalog.nativeTables.size + rkwCatalog.totalSwitchSlots)
             put("rkw_tables_selected", selectedRkw.size)
             putJsonArray("rkw_targets") { selectedRkw.forEach { (def, _) -> add(def.tableName) } }

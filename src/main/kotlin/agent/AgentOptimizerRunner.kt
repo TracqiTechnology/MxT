@@ -87,6 +87,7 @@ internal object AgentOptimizerRunner {
                     kfmiopMap = kfmiopPair?.second,
                     kfmiopDefinition = kfmiopPair?.first,
                     kfmirlMap = kfmirlPair?.second,
+                    kfmirlDefinition = kfmirlPair?.first,
                     ldrxnTarget = args.dbl("ldrxn_target") ?: 191.0,
                     toleranceMbar = args.dbl("tolerance_mbar") ?: 30.0,
                     minThrottleAngle = minThrottleAngle,
@@ -120,10 +121,11 @@ internal object AgentOptimizerRunner {
             stagedDeltas[name] = pair.first to delta
             val writeMap = when (name) {
                 "KFMIOP" -> ecuModule.physics.denormalizeKfmiopForWrite(delta.suggested, pair.first)
+                "KFMIRL" -> ecuModule.physics.denormalizeKfmirlForWrite(delta.suggested, pair.first)
                 "KFLDIMX" -> norm.kfldimxWriteDenormalize(delta.suggested)
                 else -> delta.suggested
             }
-            stagedProposals[name] = pair.first to if (name == "KFLDIMX") writeMap else delta.suggested
+            stagedProposals[name] = pair.first to if (name == "KFLDIMX" || name == "KFMIRL") writeMap else delta.suggested
             if (wantedTargets.isEmpty() || name in wantedTargets) {
                 proposedWrites += pair.first to writeMap
             }

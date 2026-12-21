@@ -933,6 +933,33 @@ java.util.Locale.ROOT,                     sampleCount,
         return MapSwitchDetection(mode, histogram.keys.toSet())
     }
 
+    data class EthanolDetection(
+        val medianPercent: Double,
+        val minPercent: Double,
+        val maxPercent: Double,
+    )
+
+    /**
+     * Detect logged ethanol percentage from [Med17LogFileContract.Header.ETHANOL_CONTENT_HEADER]
+     * (`ethanolpercent`) across finite samples in `0..100%`.
+     */
+    fun detectLoggedEthanol(
+        logData: Map<Med17LogFileContract.Header, List<Double>>
+    ): EthanolDetection? {
+        val sorted = logData[H.ETHANOL_CONTENT_HEADER]
+            ?.filter { it.isFinite() && it in 0.0..100.0 }
+            ?.sorted()
+            ?.takeIf { it.isNotEmpty() }
+            ?: return null
+        val mid = sorted.size / 2
+        val median = if (sorted.size % 2 == 1) sorted[mid] else 0.5 * (sorted[mid - 1] + sorted[mid])
+        return EthanolDetection(
+            medianPercent = median,
+            minPercent = sorted.first(),
+            maxPercent = sorted.last(),
+        )
+    }
+
     /**
      * Detects the MAP marker only. Native rk_w tables can also have this marker.
      * Use [RkwTableMetadata.parse] to classify an actual table.

@@ -358,10 +358,10 @@ class OptimizerViewModel(
                     ?.let { scaledKfldimx(it, kfldimxAxis) }
             }
             map?.let { (def, _) ->
-                val toWrite = if (change.key == SignalChain.MapKey.KFMIOP) {
-                    physics.denormalizeKfmiopForWrite(change.delta.suggested, def)
-                } else {
-                    change.delta.suggested
+                val toWrite = when (change.key) {
+                    SignalChain.MapKey.KFMIOP -> physics.denormalizeKfmiopForWrite(change.delta.suggested, def)
+                    SignalChain.MapKey.KFMIRL -> physics.denormalizeKfmirlForWrite(change.delta.suggested, def)
+                    else -> change.delta.suggested
                 }
                 def to toWrite
             }
@@ -711,6 +711,7 @@ class OptimizerViewModel(
                             kfmiopMap = launch.kfmiopPair?.second,
                             kfmiopDefinition = launch.kfmiopPair?.first,
                             kfmirlMap = launch.kfmirlPair?.second,
+                            kfmirlDefinition = launch.kfmirlPair?.first,
                             kfldrq0Map = norm.kfldrq0.forAnalysis,
                             kfldrq1Map = norm.kfldrq1.forAnalysis,
                             kfldrq2Map = norm.kfldrq2.forAnalysis,
@@ -743,16 +744,24 @@ class OptimizerViewModel(
                             val denormCurr = norm.kfldimxWriteDenormalize(d.current)
                             val denormSug = norm.kfldimxWriteDenormalize(d.suggested)
                             val denormDiff = norm.kfldimxWriteDenormalize(d.delta)
-                            val denormPct = Map3d(
-                                denormCurr.xAxis.copyOf(),
-                                denormCurr.yAxis.copyOf(),
-                                Array(d.deltaPercent.zAxis.size) { r -> d.deltaPercent.zAxis[r].copyOf() }
-                            )
+                            val denormPct = norm.kfldimxWriteDenormalize(d.deltaPercent)
+                            val denormCounts = if (
+                                denormCurr.zAxis.size != d.current.zAxis.size &&
+                                d.sampleCounts.isNotEmpty() &&
+                                d.sampleCounts[0].isNotEmpty()
+                            ) {
+                                Array(d.sampleCounts[0].size) { r ->
+                                    IntArray(d.sampleCounts.size) { c -> d.sampleCounts[c][r] }
+                                }
+                            } else {
+                                d.sampleCounts
+                            }
                             d.copy(
                                 current = denormCurr,
                                 suggested = denormSug,
                                 delta = denormDiff,
-                                deltaPercent = denormPct
+                                deltaPercent = denormPct,
+                                sampleCounts = denormCounts
                             )
                         }
                         val denormPid = raw.pidOptimization?.let { pid ->

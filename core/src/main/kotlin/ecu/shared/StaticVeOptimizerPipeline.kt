@@ -47,7 +47,7 @@ open class StaticVeOptimizerPipeline(
         val kfpbrkMap = request.kfpbrkMap
         val physics = EcuModules.forPlatform(pidPlatform).physics
         val kfmiopMap = request.kfmiopMap?.let { physics.normalizeKfmiop(it, request.kfmiopDefinition) }
-        val kfmirlMap = request.kfmirlMap
+        val kfmirlMap = request.kfmirlMap?.let { physics.normalizeKfmirl(it, request.kfmirlDefinition) }
         val ldrxnTarget = request.ldrxnTarget
         val toleranceMbar = request.toleranceMbar
         val minThrottleAngle = request.minThrottleAngle

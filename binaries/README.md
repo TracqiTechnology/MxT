@@ -22,7 +22,7 @@ Bosch MED9.1 — VW Golf V GTI 2.0 TFSI EA113 (`1K0907115S` / `0261S02509`, 2048
 | File | Description | SHA-256 |
 |---|---|---|
 | `1K0907115S_STOCK.bin` | Stock MED9.1 binary (`1K0907115S`, `D915A_44D000`) | `7f2480ddbb0398386d3122192f64736afb9285207f76843c1809a16f0bea818c` |
-| `1K0907115S.xdf` | DAMOS-enhanced definition (81 tables covering `KRKATE`, `MSHFMTPH`, `KFKHFM`, `KFMIOP`, `KFMIRL`, `KFZW`/`KFZW2` switch maps, `KFZWOP`/`KFZWOP2`, `KFVPDKLD`, `WDKUGDN`, `KFLDRL`, `KFLDIMX`, `KFLDHBN`, `LAMFA`, `LDXRN`, HPFP/LPFP, and rev limits) | `dd0473789abad7650124a231875e0fdbdb7ca1067360e6e5d1909c54ad4ba845` |
+| `1K0907115S.xdf` | DAMOS-enhanced definition (81 tables covering `KRKATE`, `MSHFMTPH`, `KFKHFM`, `KFMIOP`, `KFMIRL`, `KFZW`/`KFZW2` switch maps, `KFZWOP`/`KFZWOP2`, `KFVPDKLD`, `WDKUGDN`, `KFLDRL`, `KFLDIMX`, `KFLDHBN`, `LAMFA`, `LDXRN`, HPFP/LPFP, and rev limits) | `24e654636b253d05eda088134db987c5468d6cb839a51f423b604e885ca3d95b` |
 
 ### `med17/` (git-ignored, synced from private `me7-internal`)
 

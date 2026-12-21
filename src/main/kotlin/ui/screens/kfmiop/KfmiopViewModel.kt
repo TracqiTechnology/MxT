@@ -416,11 +416,12 @@ class KfmiopViewModel(
             KfmiopAxisConvention.denormalize(outputMap, state.storedRpmOnX)
         } else outputMap
 
+        val cal = session.calibration.state.value
         val extraWrites = if (state.mdnormChanged && state.mdnormPair != null && state.targetMdnormNm != null) {
-            listOf(state.mdnormPair.first to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(state.targetMdnormNm))))
+            val allMdnorm = Kfmiop.findAllMdnormMaps(cal.tables).ifEmpty { listOf(state.mdnormPair) }
+            allMdnorm.map { (mDef, _) -> mDef to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(state.targetMdnormNm))) }
         } else emptyList()
 
-        val cal = session.calibration.state.value
         val plan = SharedAxisWritePlanner.planSingleWithSiblings(
             tableDefinitions = cal.tableDefinitions,
             tables = cal.tables,
@@ -544,11 +545,14 @@ class KfmiopViewModel(
             normalizedKfmiop!!.zAxis.firstOrNull()?.firstOrNull() ?: 0.0
         } else 0.0
 
-        val mdnormPair = if (physics.supportsMdnormScaling && !isScalar) {
-            Kfmiop.findMdnormMap(cal.tables)
-        } else null
+        val allMdnormPairs = if (physics.supportsMdnormScaling && !isScalar) {
+            Kfmiop.findAllMdnormMaps(cal.tables)
+        } else emptyList()
+        val mdnormPair = allMdnormPairs.firstOrNull()
         val currentMdnormNm = mdnormPair?.second?.zAxis?.firstOrNull()?.firstOrNull()
-        val mdnormEncodableRange = mdnormPair?.first?.zAxis?.let { session.binWriter.encodableRange(it) }
+        val mdnormEncodableRange = allMdnormPairs
+            .mapNotNull { session.binWriter.encodableRange(it.first.zAxis) }
+            .minByOrNull { it.endInclusive }
 
         val zEncoding = kfmiopPair?.first?.zAxis?.let { z ->
             session.binWriter.encodableRange(z)?.let { range -> TorqueEncoding(range.endInclusive, z.sizeBits) }

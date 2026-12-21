@@ -24,6 +24,7 @@ interface EcuOptimizerAdapter {
         val kfmiopMap: Map3d? = null,
         val kfmiopDefinition: TableDefinition? = null,
         val kfmirlMap: Map3d? = null,
+        val kfmirlDefinition: TableDefinition? = null,
         val kfldrq0Map: Map3d? = null,
         val kfldrq1Map: Map3d? = null,
         val kfldrq2Map: Map3d? = null,

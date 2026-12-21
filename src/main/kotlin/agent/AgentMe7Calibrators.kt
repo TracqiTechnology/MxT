@@ -73,18 +73,29 @@ internal object AgentMe7Calibrators {
     }
 
     private fun me7Krkte(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
+        val ecuModule = ecu.registry.EcuModules.forPlatform(engine.platform)
+        val defaultDispCc = if (engine.platform == data.model.EcuPlatform.ME7) {
+            2671.0
+        } else {
+            ecuModule.physics.defaultDisplacementLiters * 1000.0
+        }
         val airDensity = args.dbl("air_density_g_dm3") ?: 1.2929
         val displacement = args.dbl("displacement_cc")
             ?: args.dbl("displacement_l")?.let { it * 1000.0 }
-            ?: 2671.0
-        val cylinders = args.int("cylinders") ?: 6
+            ?: defaultDispCc
+        val cylinders = args.int("cylinders") ?: ecuModule.physics.defaultCylinders
         val injectorCc = args.dbl("injector_cc") ?: 349.0
         val fuelDensity = args.dbl("fuel_density_g_cc") ?: 0.755
         val stoich = args.dbl("stoich_afr") ?: 14.7
         val cylDm3 = (displacement / cylinders.toDouble()) / 1000.0
         val krkte = KrkteCalculator.calculateKrkte(airDensity, cylDm3, injectorCc, fuelDensity, stoich)
 
-        val krktePair = engine.findMap(args.str("map_name") ?: "KRKTE")
+        val explicitMapName = args.str("map_name")
+        val krktePair = if (explicitMapName != null) {
+            engine.findMap(explicitMapName)
+        } else {
+            engine.findMap("KRKTE") ?: engine.findMap("KRKATE")
+        }
         val currentVal = krktePair?.second?.zAxis?.firstOrNull()?.firstOrNull()
 
         var writeRes: JsonObject? = null
@@ -205,7 +216,11 @@ internal object AgentMe7Calibrators {
         val throttleCol = engine.currentLogHeaderConfig().me7[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER]
             ?: Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER.defaultHeader
         Kfvpdksd.ratioAxisProblem(achievedRatio, baseMap.xAxis, throttleCol)?.let { return errorObj(it, code = "no_wot_ratio") }
-        val rescaledX = RescaleAxis.rescaleAxis(baseMap.xAxis, achievedRatio.max())
+        val rescaledX = AgentSharedCalibrators.snapAxisToStored(
+            engine,
+            def.xAxis,
+            RescaleAxis.rescaleAxis(baseMap.xAxis, achievedRatio.max())
+        )
         val unsampled = Kfvpdksd.rowsWithoutWotSamples(log, baseMap.yAxis, maxWgdc)
 
         val rawSuggestion = Kfvpdksd.generate(
@@ -299,7 +314,13 @@ internal object AgentMe7Calibrators {
             throw IllegalStateException(it)
         }
         require(engine.loadedLogFiles.isNotEmpty()) { "No ME7 log files loaded." }
-        val kfldimxSlope = domain.model.me7.Hack5120Mode.linearSlope(kfldimxPair.first.xAxis)
+        val drlStoredRpmOnX = domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(kfldrlPair.second)
+        val imxStoredRpmOnX = domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(kfldimxPair.second)
+        val kfldrlWorking = if (drlStoredRpmOnX) Map3d.transpose(kfldrlPair.second) else kfldrlPair.second
+        val kfldimxWorking = if (imxStoredRpmOnX) Map3d.transpose(kfldimxPair.second) else kfldimxPair.second
+        val imxPressureAxis = if (imxStoredRpmOnX) kfldimxPair.first.yAxis else kfldimxPair.first.xAxis
+
+        val kfldimxSlope = domain.model.me7.Hack5120Mode.linearSlope(imxPressureAxis)
         val log = ecuModule.logs.parseLdrpidLogs(
             files = engine.loadedLogFiles,
             label = engine.loadedLogFiles.joinToString(", ") { it.name },
@@ -307,26 +328,43 @@ internal object AgentMe7Calibrators {
             carIs5120 = engine.hack5120,
             headers = engine.currentLogHeaderConfig(),
         ).me7FormatValues
-        val res = LdrpidCalculator.calculateLdrpid(log, kfldrlPair.second, kfldimxPair.second)
+        val maxEncX = imxPressureAxis?.let { engine.binWriteGateway.encodableRange(it)?.endInclusive }
+        val res = LdrpidCalculator.calculateWithCounts(
+            log,
+            kfldrlWorking,
+            kfldimxWorking,
+            storedLoad = { v ->
+                if (imxPressureAxis != null && imxPressureAxis.address != 0 && imxPressureAxis.sizeBits > 0) {
+                    runCatching { engine.binWriteGateway.storedValue(imxPressureAxis, v) }
+                        .getOrNull()?.takeIf { it.isFinite() } ?: v
+                } else v
+            },
+            wastegateSpringPsi = args.dbl("wastegate_spring_psi"),
+            filterTransients = args.bool("filter_transients", default = true),
+            allowExpandPastNative = args.bool("allow_expand_kfldimx_axis", default = true),
+            maxEncodableX = maxEncX,
+        )
         val diag = LdrpidCalculator.analyzeLogDiagnostics(log, res.kfldrl.yAxis, res.nonLinearSampleCounts)
+        val outKfldrl = if (drlStoredRpmOnX) Map3d.transpose(res.kfldrl) else res.kfldrl
+        val outKfldimx = if (imxStoredRpmOnX) Map3d.transpose(res.kfldimx) else res.kfldimx
 
         val writes = mutableListOf<Pair<TableDefinition, Map3d>>()
         val targets = args.strList("targets").map { it.uppercase(Locale.ROOT) }.ifEmpty { listOf("KFLDRL", "KFLDIMX") }
-        if ("KFLDRL" in targets) writes += kfldrlPair.first to res.kfldrl
-        if ("KFLDIMX" in targets) writes += kfldimxPair.first to res.kfldimx
+        if ("KFLDRL" in targets) writes += kfldrlPair.first to outKfldrl
+        if ("KFLDIMX" in targets) writes += kfldimxPair.first to outKfldimx
 
         val writeRes = if (apply || dryRun) {
             engine.commitMultiTableBatch(writes, dryRun = dryRun)
         } else null
         if (writeRes == null || writeRes["ok"]?.jsonPrimitive?.booleanOrNull == true) {
-            engine.pendingProposals["KFLDRL"] = kfldrlPair.first to res.kfldrl
-            engine.pendingProposals["KFLDIMX"] = kfldimxPair.first to res.kfldimx
+            engine.pendingProposals["KFLDRL"] = kfldrlPair.first to outKfldrl
+            engine.pendingProposals["KFLDIMX"] = kfldimxPair.first to outKfldimx
         }
 
         return okObj {
             put("calculator", "me7.ldrpid")
-            put("kfldrl_changed_cells", engine.summarizeMapDelta(kfldrlPair.second, res.kfldrl).changedCells)
-            put("kfldimx_changed_cells", engine.summarizeMapDelta(kfldimxPair.second, res.kfldimx).changedCells)
+            put("kfldrl_changed_cells", engine.summarizeMapDelta(kfldrlPair.second, outKfldrl).changedCells)
+            put("kfldimx_changed_cells", engine.summarizeMapDelta(kfldimxPair.second, outKfldimx).changedCells)
             put("kfldimx_x_axis", doubleArrayJson(res.kfldimx.xAxis, 1))
             putJsonArray("diagnostics") {
                 diag.take(12).forEach { row ->
