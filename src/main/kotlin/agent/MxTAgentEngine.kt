@@ -231,31 +231,57 @@ class MxTAgentEngine(
         activeDraft?.binFile?.takeIf { it.isFile }
             ?: standaloneDraftBin?.takeIf { it.isFile }
 
-    internal fun findMap(name: String): Pair<TableDefinition, Map3d>? {
-        ecu.registry.EcuModules.forPlatform(platform).mapCatalog.resolveCanonicalMap(
-            name = name,
-            mapList = mapList,
-            hack5120 = hack5120
-        )?.let { return it }
+    internal fun findMap(name: String, addressHex: String? = null): Pair<TableDefinition, Map3d>? {
         fun isAxisView(def: TableDefinition): Boolean {
             val n = def.tableName.trim().lowercase(java.util.Locale.ROOT)
             val d = def.tableDescription.trim().lowercase(java.util.Locale.ROOT)
             return d == "x axis" || d == "y axis" ||
                 n.startsWith("axis:") || n.endsWith(" axis") || n.contains(" addr")
         }
+        fun isDisplayAlias(def: TableDefinition): Boolean {
+            val combined = "${def.tableName} ${def.tableDescription} ${def.zAxis.unit}".lowercase(java.util.Locale.ROOT)
+            return combined.contains("(psi)") || combined.contains(" psi") ||
+                def.zAxis.unit.contains("psi", ignoreCase = true) ||
+                combined.contains("(afr)") || def.zAxis.unit.equals("afr", ignoreCase = true) ||
+                combined.contains("(bar)") || def.zAxis.unit.equals("bar", ignoreCase = true) ||
+                combined.contains("g/sec")
+        }
+        val queryLower = name.trim().lowercase(java.util.Locale.ROOT)
+        val queryWantsAlias = queryLower.contains("psi") || queryLower.contains("bar") ||
+            queryLower.contains("afr") || queryLower.contains("g/s")
+        fun pickPreferred(candidates: List<Pair<TableDefinition, Map3d>>): Pair<TableDefinition, Map3d>? {
+            if (candidates.size <= 1 || queryWantsAlias) return candidates.firstOrNull()
+            return candidates.firstOrNull { !isDisplayAlias(it.first) } ?: candidates.firstOrNull()
+        }
+
         val primary = mapList.filterNot { isAxisView(it.first) }
-        return primary.firstOrNull { it.first.tableName == name }
-            ?: primary.firstOrNull { it.first.tableName.equals(name, ignoreCase = true) }
-            ?: primary.firstOrNull { it.first.tableDescription.trim().equals(name, ignoreCase = true) }
-            ?: primary.firstOrNull {
+        if (!addressHex.isNullOrBlank()) {
+            val parsedAddr = addressHex.trim().removePrefix("0x").removePrefix("0X").toIntOrNull(16)
+                ?: throw IllegalArgumentException("Invalid address_hex: '$addressHex'")
+            val atAddr = primary.filter { it.first.zAxis.address == parsedAddr }
+                .ifEmpty { mapList.filter { it.first.zAxis.address == parsedAddr } }
+            val byNameAtAddr = atAddr.filter { it.first.tableName.equals(name, ignoreCase = true) }.ifEmpty { atAddr }
+            return pickPreferred(byNameAtAddr)
+        }
+
+        ecu.registry.EcuModules.forPlatform(platform).mapCatalog.resolveCanonicalMap(
+            name = name,
+            mapList = mapList,
+            hack5120 = hack5120
+        )?.let { return it }
+
+        return pickPreferred(primary.filter { it.first.tableName == name })
+            ?: pickPreferred(primary.filter { it.first.tableName.equals(name, ignoreCase = true) })
+            ?: pickPreferred(primary.filter { it.first.tableDescription.trim().equals(name, ignoreCase = true) })
+            ?: pickPreferred(primary.filter {
                 val desc = it.first.tableDescription.trimStart()
                 desc.startsWith(name, ignoreCase = true) &&
                     (desc.length == name.length || (!desc[name.length].isLetterOrDigit() && desc[name.length] != '_'))
-            }
-            ?: primary.firstOrNull { it.first.tableName.contains(name, ignoreCase = true) }
-            ?: primary.firstOrNull { it.first.tableDescription.contains(name, ignoreCase = true) }
-            ?: mapList.firstOrNull { it.first.tableName == name }
-            ?: mapList.firstOrNull { it.first.tableName.equals(name, ignoreCase = true) }
+            })
+            ?: pickPreferred(primary.filter { it.first.tableName.contains(name, ignoreCase = true) })
+            ?: pickPreferred(primary.filter { it.first.tableDescription.contains(name, ignoreCase = true) })
+            ?: pickPreferred(mapList.filter { it.first.tableName == name })
+            ?: pickPreferred(mapList.filter { it.first.tableName.equals(name, ignoreCase = true) })
     }
 
     internal fun currentLogHeaderConfig(): LogHeaderConfig {

@@ -266,7 +266,8 @@ class MxTMcpServer(
                 prop("action", "string", "One of: list_cars, open_car, create_draft, diff_draft, finish_draft, discard_draft")
                 prop("car_id", "string", "Car ID (for open_car / create_draft)")
                 prop("car_name", "string", "Car name substring match (for open_car)")
-                prop("revision", "integer", "Revision number to open (default: active/on-the-car revision)")
+                prop("revision", "integer", "Revision number to open (default: active/on-the-car revision; explicitly setting revision opens that revision instead of an open draft unless open_draft=true)")
+                prop("open_draft", "boolean", "Attach to existing open draft BIN on open_car (default true when revision is omitted, false when revision is explicitly provided)")
                 prop("from_revision", "integer", "Parent revision number when branching a new draft")
                 prop("draft_path", "string", "Output BIN path when creating a standalone draft outside ~/.mxt")
                 prop("name", "string", "Revision name when calling finish_draft")
@@ -293,6 +294,7 @@ class MxTMcpServer(
             properties = {
                 prop("action", "string", "One of: list, get, cell, lookup, axis")
                 prop("map_name", "string", "Map name (e.g. KFMIOP, KFMIRL, KFZW, MLHFM, PFI_SPLIT_WARM)")
+                prop("address_hex", "string", "Optional hex address (e.g. 0x1dcf4) to disambiguate duplicate map names")
                 prop("filter", "string", "Substring filter for action='list'")
                 prop("limit", "integer", "Max maps returned for action='list' (default 100)")
                 prop("x", "number", "X-axis coordinate for cell/lookup")
@@ -466,6 +468,7 @@ class MxTMcpServer(
             description = "Directly edit a map's cells, scalar, scale factor, offset, or axes in the active draft BIN. Always runs shared-axis sibling resampling and BinWriter round-trip validation; refuses writes if no draft is open.",
             properties = {
                 prop("map_name", "string", "Target table name")
+                prop("address_hex", "string", "Optional hex address (e.g. 0x1dcf4) to disambiguate duplicate map names")
                 prop("edits", "array", "List of cell edits: [{ row?, col?, x?, y?, value }]")
                 prop("scalar_value", "number", "New value for a 1x1 scalar map")
                 prop("scale_factor", "number", "Multiply every Z cell by this factor")

@@ -273,15 +273,32 @@ internal object AgentSharedCalibrators {
             var axesChanged = false
             val newLoadAxis = explicitX
                 ?: targetMaxLoad?.let { RescaleAxis.rescaleAxis(baseMap.xAxis, it) }
-                ?: if (syncX) normalizedKfmiop?.xAxis else null
+                ?: if (syncX) normalizedKfmiop?.xAxis?.let { iopX ->
+                    if (iopX.size == baseMap.xAxis.size) {
+                        iopX
+                    } else {
+                        iopX.lastOrNull()?.let { top -> RescaleAxis.rescaleAxis(baseMap.xAxis, top) }
+                    }
+                } else null
             if (newLoadAxis != null && newLoadAxis.size == baseMap.xAxis.size) {
-                val newZ = Kfzw.generateKfzw(baseMap.xAxis, baseMap.zAxis, newLoadAxis)
+                val rawNewZ = Kfzw.generateKfzw(baseMap.xAxis, baseMap.zAxis, newLoadAxis)
+                val newZ = if (!isKfzwop) {
+                    Kfzw.clampNoAdvanceOverBase(baseMap.xAxis, baseMap.zAxis, newLoadAxis, rawNewZ)
+                } else {
+                    rawNewZ
+                }
                 res = Map3d(newLoadAxis, res.yAxis, newZ)
                 axesChanged = true
             }
             val newRpmAxis = explicitY
                 ?: targetMaxRpm?.let { RescaleAxis.rescaleAxis(res.yAxis, it) }
-                ?: if (syncY) normalizedKfmiop?.yAxis else null
+                ?: if (syncY) normalizedKfmiop?.yAxis?.let { iopY ->
+                    if (iopY.size == res.yAxis.size) {
+                        iopY
+                    } else {
+                        iopY.lastOrNull()?.let { top -> RescaleAxis.rescaleAxis(res.yAxis, top) }
+                    }
+                } else null
             if (newRpmAxis != null && newRpmAxis.size == res.yAxis.size) {
                 res = AxisRescaler.rescaleYAxis(res, newRpmAxis).rescaledMap
                 axesChanged = true

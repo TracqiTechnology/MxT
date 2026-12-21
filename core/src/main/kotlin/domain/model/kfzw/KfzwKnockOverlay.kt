@@ -231,12 +231,19 @@ object KfzwKnockOverlay {
     /**
      * Returns a copy of [map] with every cell's ignition advance reduced by [overlay]'s
      * conservative [KfzwKnockCell.suggestedRetardDeg], floored at [minFloorDeg].
-     * Cells with zero suggested retard remain bit-for-bit unchanged.
+     *
+     * When [enforceMonotonicHighLoad] is true (default), any higher-load boost cell
+     * (`load >= monotonicMinLoadPct`) in an RPM slice that had knock pulled is clamped so it never
+     * remains more advanced than its lower-load neighbor — preventing unlogged high-boost columns
+     * from jumping back upward past a knocked cell. Untouched RPM slices and lower-load cells
+     * remain bit-for-bit unchanged.
      */
     fun applySafeKnockRetard(
         map: Map3d,
         overlay: KfzwKnockOverlayResult,
-        minFloorDeg: Double = MIN_TIMING_FLOOR_DEG
+        minFloorDeg: Double = MIN_TIMING_FLOOR_DEG,
+        enforceMonotonicHighLoad: Boolean = true,
+        monotonicMinLoadPct: Double = 100.0
     ): Map3d {
         val rows = map.zAxis.size
         val cols = map.zAxis.firstOrNull()?.size ?: 0
@@ -248,6 +255,53 @@ object KfzwKnockOverlay {
                     (current - retard).coerceAtLeast(minFloorDeg)
                 } else {
                     current
+                }
+            }
+        }
+        if (enforceMonotonicHighLoad && rows > 0 && cols > 0) {
+            if (!overlay.rpmOnXAxis) {
+                // Standard ME7 orientation: rows = RPM, cols = load (%)
+                val loadAxis = overlay.xAxis
+                for (r in 0 until rows) {
+                    var startCol = -1
+                    for (c in 0 until minOf(cols, loadAxis.size)) {
+                        val retard = overlay.cells.getOrNull(r)?.getOrNull(c)?.suggestedRetardDeg ?: 0.0
+                        if (retard > 0.0 && loadAxis[c] >= monotonicMinLoadPct) {
+                            startCol = c
+                            break
+                        }
+                    }
+                    if (startCol >= 0) {
+                        for (c in (startCol + 1) until cols) {
+                            val prev = outZ[r][c - 1]
+                            val cur = outZ[r][c]
+                            if (prev.isFinite() && cur.isFinite() && cur > prev) {
+                                outZ[r][c] = prev.coerceAtLeast(minFloorDeg)
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Transposed MED17 orientation: rows = load (%), cols = RPM
+                val loadAxis = overlay.yAxis
+                for (c in 0 until cols) {
+                    var startRow = -1
+                    for (r in 0 until minOf(rows, loadAxis.size)) {
+                        val retard = overlay.cells.getOrNull(r)?.getOrNull(c)?.suggestedRetardDeg ?: 0.0
+                        if (retard > 0.0 && loadAxis[r] >= monotonicMinLoadPct) {
+                            startRow = r
+                            break
+                        }
+                    }
+                    if (startRow >= 0) {
+                        for (r in (startRow + 1) until rows) {
+                            val prev = outZ[r - 1][c]
+                            val cur = outZ[r][c]
+                            if (prev.isFinite() && cur.isFinite() && cur > prev) {
+                                outZ[r][c] = prev.coerceAtLeast(minFloorDeg)
+                            }
+                        }
+                    }
                 }
             }
         }

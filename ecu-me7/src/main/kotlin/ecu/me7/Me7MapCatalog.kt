@@ -764,8 +764,21 @@ object Me7MapCatalog : EcuMapCatalog {
         hack5120: Boolean
     ): Pair<TableDefinition, Map3d>? {
         val key = name.trim().uppercase(Locale.ROOT)
-        Me7ProtectionMaps.Me7MapSpec.entries.firstOrNull { it.key == key }?.let { spec ->
-            return Me7ProtectionMaps.resolve(mapList, spec, hack5120 = hack5120)
+        val asksDisplayAlias = key.contains("PSI") || key.contains("BAR") || key.contains("AFR") || key.contains("G/S")
+        if (!asksDisplayAlias) {
+            val matchedSpec = Me7ProtectionMaps.Me7MapSpec.entries.firstOrNull { it.key == key }
+                ?: when {
+                    key.startsWith("LDRXN_") && !key.startsWith("LDRXNZK") -> Me7ProtectionMaps.Me7MapSpec.LDRXN
+                    key.startsWith("LDRXNZK_") -> Me7ProtectionMaps.Me7MapSpec.LDRXNZK
+                    key.startsWith("LAMFA_") && !key.startsWith("LAMFA_W") -> Me7ProtectionMaps.Me7MapSpec.LAMFA
+                    key.startsWith("KFLDHBN_") -> Me7ProtectionMaps.Me7MapSpec.KFLDHBN
+                    key.startsWith("KFLBTS_") -> Me7ProtectionMaps.Me7MapSpec.KFLBTS
+                    key.startsWith("KFDLULS_") -> Me7ProtectionMaps.Me7MapSpec.KFDLULS
+                    else -> null
+                }
+            matchedSpec?.let { spec ->
+                return Me7ProtectionMaps.resolve(mapList, spec, hack5120 = hack5120)
+            }
         }
         return when (key) {
             "MLHFM" -> {

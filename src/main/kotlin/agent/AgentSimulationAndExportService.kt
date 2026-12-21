@@ -63,12 +63,13 @@ internal object AgentSimulationAndExportService {
                 val plantCacheKey = buildString {
                     append(baseBin.canonicalPath).append('|').append(baseBin.lastModified()).append('|').append(baseBin.length())
                     append('|').append(engine.platform.name).append('|').append(engine.hack5120).append('|').append(mapSwitch)
+                    append('|').append(engine.dynoProfile.hashCode())
                     for (lf in engine.loadedLogFiles) {
                         append(';').append(lf.canonicalPath).append(':').append(lf.lastModified()).append(':').append(lf.length())
                     }
                 }
                 val plant = engine.cachedPlant?.takeIf { engine.cachedPlantKey == plantCacheKey }
-                    ?: EnginePlantCalibrator.calibrate(samples, baseSnap).also {
+                    ?: EnginePlantCalibrator.calibrate(samples, baseSnap, dynoProfile = engine.dynoProfile).also {
                         engine.cachedPlant = it
                         engine.cachedPlantKey = plantCacheKey
                     }

@@ -1,9 +1,11 @@
 package domain.model.simulator.plant
 
 import data.model.EcuPlatform
+import domain.model.logplotter.VehicleDynoProfile
 import domain.model.rlsol.Rlsol
 import java.util.IdentityHashMap
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -37,7 +39,8 @@ object EnginePlantCalibrator {
         samples: List<EngineLogSample>,
         baseCalibration: EcuCalibrationSnapshot,
         supplementalTurboSamples: List<EngineLogSample> = emptyList(),
-        supplementalTurboSourceNote: String? = null
+        supplementalTurboSourceNote: String? = null,
+        dynoProfile: VehicleDynoProfile = VehicleDynoProfile.defaultFor(baseCalibration.platform)
     ): EnginePlantModel {
         val warnings = mutableListOf<String>()
         val notes = mutableListOf<String>()
@@ -70,7 +73,7 @@ object EnginePlantCalibrator {
         }
         val airflow = fitAirflowPlant(wotSamples, samples, baseCalibration, warnings)
         val fueling = fitFuelingPlant(samples, baseCalibration.platform, warnings)
-        val dyno = fitDynoPlant(pulls, wotSamples, baseCalibration, warnings)
+        val dyno = fitDynoPlant(pulls, wotSamples, baseCalibration, dynoProfile, refBaro, refIat, warnings)
         val knock = fitKnockEnvelope(samples)
 
         val validRpms = wotSamples.map { it.rpm }.filter { it.isFinite() }
@@ -740,13 +743,19 @@ object EnginePlantCalibrator {
         pulls: List<LoggedWotPull>,
         wotSamples: List<EngineLogSample>,
         baseCal: EcuCalibrationSnapshot,
+        dynoProfile: VehicleDynoProfile,
+        refBaroMbar: Double,
+        refIatC: Double,
         warnings: MutableList<String>
     ): DynoPlantModel {
         // Default torque per % load from physical BMEP (~94 Nm per liter at 100% relative load)
         val nominalNmPerLoad = baseCal.displacementLiters * 0.94
 
-        // Only trust ECU-reported torque (CoETS_trqInrLeadCo) when it is NOT torque-spoofed for
-        // DSG/gearbox protection (spoofed tunes pin torque near ~995 Nm -> >3.2 Nm/% load).
+        // Identify dominant gear (1..7 to preserve DQ500 7th gear) first so road-load kinematics use the right ratio
+        val gearCounts = pulls.map { it.gear }.filter { it in 1..7 }.groupingBy { it }.eachCount()
+        val dominantGear = gearCounts.maxByOrNull { it.value }?.key ?: dynoProfile.defaultGear
+
+        // Priority 1: ECU-reported indicated/brake torque (CoETS_trqInrLeadCo on MED17) when not torque-spoofed
         val tqPts = wotSamples.filter {
             it.torqueNm.isFinite() && it.torqueNm in 80.0..850.0 &&
                 it.actualLoadPct.isFinite() && it.actualLoadPct > 40.0
@@ -754,30 +763,121 @@ object EnginePlantCalibrator {
         val medianTqRatio = medianOrNull(tqPts.map { it.torqueNm / it.actualLoadPct })
         val hasLoggedTorque = tqPts.size >= 15 && medianTqRatio != null &&
             medianTqRatio in (nominalNmPerLoad * 0.65)..(nominalNmPerLoad * 1.35)
+
+        // Priority 2: Road-load acceleration kinematics (gearing, weight, tire diameter, velocity & timestamps —
+        // matching VirtualDynoCalculator) when ECU torque is not logged (e.g. ME7).
+        val kinPts = mutableListOf<Pair<Double, Double>>() // (rpm, crankNmPerLoad)
+        if (!hasLoggedTorque && pulls.isNotEmpty()) {
+            val airDensity = (refBaroMbar * 100.0) / (287.05 * (refIatC + 273.15).coerceAtLeast(220.0))
+            val effMassKg = dynoProfile.totalMassKg * dynoProfile.rotatingInertiaFactor
+            val aeroCoeff = 0.5 * airDensity *
+                dynoProfile.dragCoefficientCd.coerceIn(0.15, 0.80) *
+                dynoProfile.frontalAreaM2.coerceIn(0.8, 5.0)
+            val rollForceN = dynoProfile.rollingResistanceCrr * dynoProfile.totalMassKg * 9.80665
+            val lossKeep = (1.0 - dynoProfile.drivetrainLossPct.coerceIn(0.0, 40.0) / 100.0).coerceAtLeast(0.5)
+            val wheelCircM = (dynoProfile.tireDiameterMm / 1000.0) * PI
+
+            for (pull in pulls) {
+                val gear = if (pull.gear in 1..7) pull.gear else dominantGear
+                val totalRatio = dynoProfile.totalRatioForGear(gear) ?: continue
+                val pts = pull.samples.filter {
+                    it.rpm.isFinite() && it.rpm >= 1800.0 &&
+                        it.actualLoadPct.isFinite() && it.actualLoadPct > 40.0
+                }
+                for (i in pts.indices) {
+                    val j = (i + 1 until pts.size).firstOrNull { pts[it].timeSec - pts[i].timeSec >= 0.20 } ?: continue
+                    val dt = pts[j].timeSec - pts[i].timeSec
+                    val dRpm = pts[j].rpm - pts[i].rpm
+                    if (dt !in 0.15..1.0 || dRpm < 50.0) continue
+                    val midRpm = 0.5 * (pts[i].rpm + pts[j].rpm)
+                    val midLoad = 0.5 * (pts[i].actualLoadPct + pts[j].actualLoadPct)
+                    val useLoggedVss = pts[i].speedKmh.isFinite() && pts[j].speedKmh.isFinite() &&
+                        pts[i].speedKmh > 15.0 && pts[j].speedKmh > pts[i].speedKmh
+                    val v1 = if (useLoggedVss) pts[i].speedKmh / 3.6 else (pts[i].rpm / 60.0 / totalRatio) * wheelCircM
+                    val v2 = if (useLoggedVss) pts[j].speedKmh / 3.6 else (pts[j].rpm / 60.0 / totalRatio) * wheelCircM
+                    val vMid = 0.5 * (v1 + v2)
+                    val aMs2 = (v2 - v1) / dt
+                    if (vMid < 5.0 || aMs2 !in 0.15..16.0) continue
+                    val fWheelN = effMassKg * aMs2 + aeroCoeff * vMid * vMid + rollForceN
+                    val omega = midRpm * 2.0 * PI / 60.0
+                    val crankTqNm = ((fWheelN * vMid) / lossKeep) / omega
+                    if (crankTqNm in 80.0..1400.0) {
+                        kinPts += midRpm to (crankTqNm / midLoad)
+                    }
+                }
+            }
+        }
+        val kinMinRatio = nominalNmPerLoad * 0.65
+        val kinMaxRatio = nominalNmPerLoad * 1.65
+        val medianKinRatio = medianOrNull(kinPts.map { it.second })
+        val hasRoadLoadKinematics = !hasLoggedTorque && kinPts.size >= 10 && medianKinRatio != null &&
+            medianKinRatio in kinMinRatio..kinMaxRatio
+
+        // Priority 3: MAF airflow fallback (~1.23 crank HP per g/s -> 8785 Nm·RPM/(g/s)) when neither
+        // logged ECU torque nor road-load velocity/acceleration kinematics are available.
+        val mafPts = if (!hasLoggedTorque && !hasRoadLoadKinematics) {
+            wotSamples.filter {
+                it.mafFlowGs.isFinite() && it.mafFlowGs > 30.0 &&
+                    it.rpm.isFinite() && it.rpm >= 2000.0 &&
+                    it.actualLoadPct.isFinite() && it.actualLoadPct > 40.0
+            }.map { s ->
+                s.rpm to ((s.mafFlowGs * 8785.0 / s.rpm) / s.actualLoadPct)
+            }
+        } else emptyList()
+        val mafMinRatio = nominalNmPerLoad * 0.70
+        val mafMaxRatio = nominalNmPerLoad * 1.45
+        val medianMafRatio = medianOrNull(mafPts.map { it.second })
+        val hasMafAirflowDyno = mafPts.size >= 15 && medianMafRatio != null &&
+            medianMafRatio in mafMinRatio..mafMaxRatio
+
         val nmPerLoadByRpm = DoubleArray(RPM_GRID.size) { idx ->
             val rpmBin = RPM_GRID[idx]
-            if (!hasLoggedTorque) {
-                // Slight natural volumetric/friction rolloff at very high RPM
-                val highRpmFactor = 1.0 - 0.06 * ((rpmBin - 5000.0).coerceAtLeast(0.0) / 2000.0)
-                nominalNmPerLoad * highRpmFactor
-            } else {
-                var sw = 0.0
-                var st = 0.0
-                for (s in tqPts) {
-                    val dist = abs(s.rpm - rpmBin)
-                    if (dist > 1200.0) continue
-                    val w = gaussianWeight(dist, 500.0)
-                    sw += w
-                    st += w * (s.torqueNm / s.actualLoadPct)
+            when {
+                hasLoggedTorque -> {
+                    var sw = 0.0
+                    var st = 0.0
+                    for (s in tqPts) {
+                        val dist = abs(s.rpm - rpmBin)
+                        if (dist > 1200.0) continue
+                        val w = gaussianWeight(dist, 500.0)
+                        sw += w
+                        st += w * (s.torqueNm / s.actualLoadPct)
+                    }
+                    if (sw > 0.5) (st / sw).coerceIn(1.0, 5.0) else nominalNmPerLoad
                 }
-                if (sw > 0.5) (st / sw).coerceIn(1.0, 5.0) else nominalNmPerLoad
+                hasRoadLoadKinematics -> {
+                    var sw = 0.0
+                    var st = 0.0
+                    for ((r, ratio) in kinPts) {
+                        val dist = abs(r - rpmBin)
+                        if (dist > 1200.0) continue
+                        val w = gaussianWeight(dist, 500.0)
+                        sw += w
+                        st += w * ratio.coerceIn(kinMinRatio, kinMaxRatio)
+                    }
+                    if (sw > 0.5) (st / sw).coerceIn(kinMinRatio, kinMaxRatio) else medianKinRatio!!
+                }
+                hasMafAirflowDyno -> {
+                    var sw = 0.0
+                    var st = 0.0
+                    for ((r, ratio) in mafPts) {
+                        val dist = abs(r - rpmBin)
+                        if (dist > 1200.0) continue
+                        val w = gaussianWeight(dist, 500.0)
+                        sw += w
+                        st += w * ratio.coerceIn(mafMinRatio, mafMaxRatio)
+                    }
+                    if (sw > 0.5) (st / sw).coerceIn(mafMinRatio, mafMaxRatio) else medianMafRatio!!
+                }
+                else -> {
+                    // Slight natural volumetric/friction rolloff at very high RPM
+                    val highRpmFactor = 1.0 - 0.06 * ((rpmBin - 5000.0).coerceAtLeast(0.0) / 2000.0)
+                    nominalNmPerLoad * highRpmFactor
+                }
             }
         }
         smooth1d(nmPerLoadByRpm)
 
-        // Identify dominant gear (1..7 to preserve DQ500 7th gear) and effective inertia from logged pull acceleration
-        val gearCounts = pulls.map { it.gear }.filter { it in 1..7 }.groupingBy { it }.eachCount()
-        val dominantGear = gearCounts.maxByOrNull { it.value }?.key ?: 3
         val gearPulls = pulls.filter { it.gear == dominantGear || dominantGear == 0 }.ifEmpty { pulls }
 
         val inertiaEstimates = mutableListOf<Double>()

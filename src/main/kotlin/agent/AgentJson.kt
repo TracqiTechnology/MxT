@@ -33,22 +33,22 @@ internal object AgentJson {
         return JsonPrimitive(clean)
     }
 
-    fun doubleArrayJson(arr: DoubleArray, decimals: Int = 3): JsonArray = buildJsonArray {
+    fun doubleArrayJson(arr: DoubleArray, decimals: Int? = 3): JsonArray = buildJsonArray {
         for (v in arr) add(num(v, decimals))
     }
 
-    fun doubleArrayJson(arr: Array<Double>, decimals: Int = 3): JsonArray = buildJsonArray {
+    fun doubleArrayJson(arr: Array<Double>, decimals: Int? = 3): JsonArray = buildJsonArray {
         for (v in arr) add(num(v, decimals))
     }
 
-    fun matrixJson(grid: Array<Array<Double>>, decimals: Int = 3, maxRows: Int = Int.MAX_VALUE): JsonArray = buildJsonArray {
+    fun matrixJson(grid: Array<Array<Double>>, decimals: Int? = 3, maxRows: Int = Int.MAX_VALUE): JsonArray = buildJsonArray {
         val limit = minOf(grid.size, maxRows)
         for (r in 0 until limit) {
             add(doubleArrayJson(grid[r], decimals))
         }
     }
 
-    fun matrixJson(grid: Array<DoubleArray>, decimals: Int = 3, maxRows: Int = Int.MAX_VALUE): JsonArray = buildJsonArray {
+    fun matrixJson(grid: Array<DoubleArray>, decimals: Int? = 3, maxRows: Int = Int.MAX_VALUE): JsonArray = buildJsonArray {
         val limit = minOf(grid.size, maxRows)
         for (r in 0 until limit) {
             add(doubleArrayJson(grid[r], decimals))
