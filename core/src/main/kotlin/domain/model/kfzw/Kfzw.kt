@@ -203,20 +203,21 @@ object Kfzw {
         RegexOption.IGNORE_CASE
     )
     private val IGN_ADVANCE_TITLE_REGEX = Regex(
-        """(?<![A-Z0-9])(?:IGN(?:ITION)?\s+(?:TIMING|ANGLE|ADVANCE)|IGCTL_AGGDIOUT)(?![A-Z0-9])""",
+        """(?<![A-Z0-9])(?:IGN(?:ITION)?\s+(?:TIMING|ANGLE|ADVANCE|GDI(?:\+-PFI)?)|IGCTL_AGGDI(?:PFIOUT|OUT))(?![A-Z0-9])""",
         RegexOption.IGNORE_CASE
     )
     private val NON_ADVANCE_EXCLUSION_REGEX = Regex(
-        """(?:KFZWOP|ZWOP|KFZWMS|ZWMS|KFZWMN|ZWMN|KFDZW|KFDZK|KFSWKFZK|OPTIMAL|OPT\s+MODEL|OPT\s+IGN|MIN(?:IMUM)?\s+IGN|CAM|VALVE|KFNW|WNW|VVT|RETARD|DWELL|KNOCK)""",
+        """(?:KFZWOP|ZWOP|KFZWMS|ZWMS|KFZWMN|ZWMN|KFDZW|KFDZK|KFSWKFZK|OPTIMAL|OPT\s+MODEL|OPT\s+IGN|MIN(?:IMUM)?\s+IGN|KFNW|WNW|VVT|CAMSHAFT|RETARD|DWELL|KNOCK|DELTA\s+IGN|WARM-UP|TEMP\s+DEP)""",
         RegexOption.IGNORE_CASE
     )
 
     /**
-     * True iff [def] is a base ignition-advance lookup table (e.g. `KFZW`, `KFZW2`,
-     * MED9 `Ignition Timing KFZW_0_A..2_A` / `KFZW2_0_A..2_A`, MED17 `Ign timing map switch N`),
-     * explicitly excluding optimal (`KFZWOP`), minimum (`KFZWMN`/`ZWMN`), delta/knock, and cam-phasing degree maps.
+     * True iff [def] is a 2D base ignition-advance lookup table (e.g. `KFZW`, `KFZW2`,
+     * MED9 `Ignition Timing KFZW_0_A..2_A` / `KFZW2_0_A..2_A`, MED17 `Ignition GDI ... (MAIN) Gasoline/Ethanol N`),
+     * explicitly excluding optimal (`KFZWOP`), minimum (`KFZWMN`/`ZWMN`), delta/knock/dwell, and cam-phasing maps.
      */
     fun isIgnitionAdvanceTable(def: TableDefinition): Boolean {
+        if (def.xAxis == null || def.yAxis == null) return false
         val combined = "${def.tableName} ${def.tableDescription}".trim()
         if (NON_ADVANCE_EXCLUSION_REGEX.containsMatchIn(combined)) return false
         return KFZW_ADVANCE_TOKEN_REGEX.containsMatchIn(combined) ||
@@ -225,8 +226,8 @@ object Kfzw {
 
     /**
      * Post-processor for [domain.model.sharedaxis.SharedAxisWritePlanner] that conservatively clamps
-     * shared-axis ignition-advance siblings (shared between Desktop UI `KfzwViewModel` and MCP/CLI
-     * `AgentSharedCalibrators`) so widening a shared load axis never advances boost timing above stock
+     * shared-axis ignition-advance siblings on headless Agent/CLI batch writes (`AgentSharedCalibrators` /
+     * `AgentMapWriteService`) so widening a shared load axis never advances boost timing above stock
      * via interior chord bridging or upward extrapolation, while leaving non-advance siblings untouched.
      */
     fun siblingPostProcessor(binWriteGateway: BinWriteGateway): (TableDefinition, Map3d, Map3d) -> Map3d {

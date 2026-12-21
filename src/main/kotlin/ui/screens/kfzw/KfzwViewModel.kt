@@ -710,9 +710,7 @@ class KfzwViewModel(
             val input = editedInputMap ?: return@run null
             val xRescaledMap = if (kfmiopIsScalar) {
                 val newMax = singleTargetMaxLoad.parseDecimalOrNull() ?: return@run null
-                if (input.xAxis.size < 2 || newMax <= input.xAxis.first()) return@run null
-                val rescaledX = RescaleAxis.rescaleAxis(input.xAxis, newMax)
-                Map3d(rescaledX, input.yAxis, Kfzw.generateKfzw(input.xAxis, input.zAxis, rescaledX))
+                KfzwUiMapper.computeRescaledOutput(input, newMax)
             } else {
                 if (editedXAxis.isNotEmpty() && editedXAxis[0].isNotEmpty()) {
                     val newXAxis = editedXAxis[0]
@@ -820,10 +818,7 @@ class KfzwViewModel(
                         .getOrElse { withX }
                 } else withX
             } else if (newSwitchMax != null) {
-                val base = if (input.xAxis.size >= 2 && newSwitchMax > input.xAxis.first()) {
-                    val rescaledX = RescaleAxis.rescaleAxis(input.xAxis, newSwitchMax)
-                    Map3d(rescaledX, input.yAxis.copyOf(), Kfzw.generateKfzw(input.xAxis, input.zAxis, rescaledX))
-                } else null
+                val base = KfzwUiMapper.computeRescaledOutput(input, newSwitchMax)
                 if (base != null && editedSwitchYAxis.isNotEmpty() && editedSwitchYAxis[0].size == base.yAxis.size &&
                     !editedSwitchYAxis[0].contentEquals(base.yAxis)
                 ) {

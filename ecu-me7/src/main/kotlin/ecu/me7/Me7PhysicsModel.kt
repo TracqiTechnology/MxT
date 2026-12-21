@@ -20,6 +20,7 @@ object Me7PhysicsModel : EcuPhysicsModel {
     override val defaultKfmiopRpmOnX: Boolean = false
 
     override val defaultDisplacementLiters: Double = 2.7
+    override val defaultDisplacementCc: Double = 2671.0
     override val defaultCylinders: Int = 6
     // Audi B5 S4 01E 6-speed manual ratios ([default, 1st..6th])
     override val defaultGearRatios: DoubleArray = BoschPidLaws.B5_S4_01E_GEAR_RATIOS

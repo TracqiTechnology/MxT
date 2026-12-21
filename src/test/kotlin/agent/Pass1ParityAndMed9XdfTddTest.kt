@@ -61,8 +61,8 @@ import kotlin.test.assertTrue
  * 2. [Kfzw.generateKfzw] preserves existing rows `< -13.5°` (`-18.0°`) while keeping `-13.5°` floor
  *    for rows `>= -13.5°`.
  * 3. Desktop UI [KfzwViewModel] mismatched-length `KFMIOP` sync (`applySyncYAxisToSingle`,
- *    `applySyncXAxisToSwitch`, `applySyncYAxisToSwitch`), pre-quantization axis snapping, and
- *    shared-axis sibling boost chord clamping on write.
+ *    `applySyncXAxisToSwitch`, `applySyncYAxisToSwitch`) and `KfzwUiMapper.computeRescaledOutput` guards,
+ *    plus headless shared-axis sibling boost chord clamping on ME7, MED9, and DS1 MED17 `cam`/`valve` titles.
  * 4. Pre-quantization axis snapping in `calcKfmiop` (`target_max_rpm`), `calcKfzwop`, and `me7Kfvpdksd`.
  * 5. [AgentProjectService] ADR 0003 multi-source definition merging (`XDF > CSV > KP > A2L`).
  */
@@ -132,7 +132,8 @@ class Pass1ParityAndMed9XdfTddTest {
     ) {
         val canonicalMed9Xdf = File("binaries/med9/1K0907115S.xdf")
         val med9Bin = File("binaries/med9/1K0907115S_STOCK.bin")
-        assertTrue(canonicalMed9Xdf.isFile && med9Bin.isFile)
+        assertTrue(canonicalMed9Xdf.isFile, "XDF not found: ${canonicalMed9Xdf.path}")
+        assertTrue(med9Bin.isFile, "BIN not found: ${med9Bin.path}")
 
         // Derive an XDF from canonical 1K0907115S.xdf that adds a legacy 18-entry Y-axis view at 0x1CA924
         // (partially overlapping KFZW_0_A's 16-entry Y-axis at 0x1CA924), proving SharedAxisBatch ignores
@@ -447,12 +448,13 @@ class Pass1ParityAndMed9XdfTddTest {
         listOf(400, 900, 1400, 1900).forEachIndexed { i, v -> buf.putShort(0x100 + i * 2, v.toShort()) }
         // KFMIOP Y @ 0x120 (8-bit 50.0*X): [1000, 3000, 5000, 6000] -> raw [20, 60, 100, 120]
         listOf(20, 60, 100, 120).forEachIndexed { i, v -> buf.put(0x120 + i, v.toByte()) }
-        // KFMIOP Z @ 0x140 (4 rows x 4 cols, 16-bit 0.01*X): steep RPM slope between 5000 and 6000 (+2.0% per 100 RPM -> 0.02%/RPM)
+        // KFMIOP Z @ 0x140 (4 rows x 4 cols, 16-bit 0.01*X): col 0 (40.0% load, fixed anchor) has +0.01%/RPM slope
+        // between 5000 and 6000 RPM (20.00% -> 30.00%), so at snapped 7000 RPM col 0 = 40.00%, whereas unquantized 7024 RPM = 40.24%!
         val iopZRows = listOf(
-            listOf(2000, 4500, 7000, 9000), // 1000 RPM: 20, 45, 70, 90%
-            listOf(2000, 4500, 7000, 9000), // 3000 RPM
-            listOf(2000, 4500, 7000, 7500), // 5000 RPM: 75% at col 3
-            listOf(2000, 4500, 7000, 9500), // 6000 RPM: 95% at col 3 (+20% over 1000 RPM -> 0.02%/RPM -> 24 RPM error = 0.48% Z error!)
+            listOf(1500, 4500, 7000, 9000), // 1000 RPM
+            listOf(1500, 4500, 7000, 9000), // 3000 RPM
+            listOf(2000, 4500, 7000, 7500), // 5000 RPM: col 0 = 20.00%
+            listOf(3000, 4500, 7000, 9500), // 6000 RPM: col 0 = 30.00%
         )
         for (r in 0 until 4) for (c in 0 until 4) {
             buf.putShort(0x140 + (r * 4 + c) * 2, iopZRows[r][c].toShort())
@@ -475,10 +477,12 @@ class Pass1ParityAndMed9XdfTddTest {
         // KFVPDKSD Y @ 0x310 (16-bit 1.0*X): [3000, 5000]
         buf.putShort(0x310, 3000.toShort())
         buf.putShort(0x312, 5000.toShort())
-        // KFVPDKSD Z @ 0x320 (2x4, 16-bit unsigned 2/65536*X): [0.95, 0.95, 1.016, 1.016] -> counts [31130, 31130, 33292, 33292]
-        for (r in 0 until 2) {
-            listOf(31130, 31130, 33292, 33292).forEachIndexed { c, v -> buf.putShort(0x320 + (r * 4 + c) * 2, v.toShort()) }
-        }
+        // KFVPDKSD Z @ 0x320 (2x4, 16-bit unsigned 2/65536*X):
+        // Row 0 (3000 RPM, unmeasured -> resampled by keepCurrentRows): [0.50, 0.60, 0.70, 0.80] -> counts [16384, 19661, 22938, 26214]
+        // Slope +0.50 per 1.0 ratio -> at snapped 1.95 = 0.975, at unquantized 1.974 = 0.987!
+        // Row 1 (5000 RPM, measured in log): [0.95, 0.95, 1.016, 1.016] -> counts [31130, 31130, 33292, 33292]
+        listOf(16384, 19661, 22938, 26214).forEachIndexed { c, v -> buf.putShort(0x320 + c * 2, v.toShort()) }
+        listOf(31130, 31130, 33292, 33292).forEachIndexed { c, v -> buf.putShort(0x320 + (4 + c) * 2, v.toShort()) }
         // PSPVDKUG @ 0x340 (1x1, 16-bit 2/65536*X): 31130 -> 0.95
         buf.putShort(0x340, 31130.toShort())
 
@@ -525,9 +529,9 @@ class Pass1ParityAndMed9XdfTddTest {
                 buildString {
                     appendLine("TIME,nmot,wdkba,pvdks_w,pus_w,ldtvm")
                     appendLine("s,RPM,%,mbar,mbar,%")
-                    // At 3000 RPM: pvdks_w/pus_w = 1974 / 1000 = 1.974 (midway between 1.95 and 2.00 on 0.05*X axis!)
+                    // At 5000 RPM (leaving 3000 RPM row unmeasured for keepCurrentRows): pvdks_w/pus_w = 1974 / 1000 = 1.974
                     for (k in 0 until 15) {
-                        appendLine("${k * 0.1},3000,99.0,1974.0,1000.0,2.0")
+                        appendLine("${k * 0.1},5000,99.0,1974.0,1000.0,2.0")
                     }
                 }
             )
@@ -581,6 +585,107 @@ class Pass1ParityAndMed9XdfTddTest {
         val zwopDisk = assertNotNull(diskMaps["KFZWOP"]).second
         assertEquals(240.0, zwopDisk.xAxis.last(), 1e-6)
         assertEquals(10.00, zwopDisk.zAxis[0].last(), 1e-2, "KFZWOP Z must be evaluated at stored 240.0% load (10.00 deg), not unquantized 241.0% (9.80 deg)")
+        val iopDisk = assertNotNull(diskMaps["KFMIOP"]).second
+        assertEquals(7000.0, iopDisk.yAxis.last(), 1e-6)
+        // Col 0 uniform torque scale factor k cancels in row ratios:
+        // row0 (1000 RPM) = 15*k; row2 (snapped 5800 RPM, t=0.80 in [5000,6000]) = 28*k -> 28/15 = 1.8667
+        // (vs unquantized 5819.2 RPM -> 28.192/15 = 1.8795, +0.0128 higher — >6x outside 0.002 tolerance!)
+        // row3 (snapped 7000 RPM, flat-held past 6000 RPM) = 30*k -> 30/15 = 2.0
+        assertEquals(28.0 / 15.0, iopDisk.zAxis[2][0] / iopDisk.zAxis[0][0], 0.002, "KFMIOP interior row 2 Z must be evaluated at snapped 5800 RPM, not unquantized 5819.2 RPM")
+        assertEquals(2.0, iopDisk.zAxis[3][0] / iopDisk.zAxis[0][0], 0.002, "KFMIOP top row 3 Z must flat-hold 6000 RPM ceiling cleanly")
+        val kfvDisk = assertNotNull(diskMaps["KFVPDKSD"]).second
+        assertEquals(1.95, kfvDisk.xAxis.last(), 1e-6)
+        // Interior col 1: unquantized = 1.00 + 0.20 * (0.974/0.60) = 1.3247 -> Z = 0.6623;
+        // snapped to 0.05*X = 1.30 -> Z = 0.60 + 0.50*(1.30 - 1.20) = 0.650 (>6x outside 0.002 tolerance)!
+        assertEquals(0.650, kfvDisk.zAxis[0][1], 0.002, "KFVPDKSD unmeasured row col 1 Z must be evaluated at stored 1.30 ratio (0.650), not unquantized 1.3247 (0.6623)")
+    }
+
+    @Test
+    fun `DS1 MED17 Ignition GDI ex cam control std valve lift siblings are clamped against boost advance on shared load-axis rescale`(
+        @TempDir tmp: File
+    ) {
+        // DS1 main ignition titles contain 'cam control' and 'valve lift' — must STILL be classified as ignition-advance siblings!
+        val buf = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN)
+        // Shared X load @ 0x40 (4 cols, 16-bit 0.1*X): [40, 100, 150, 200] -> raw [400, 1000, 1500, 2000]
+        listOf(400, 1000, 1500, 2000).forEachIndexed { i, v -> buf.putShort(0x40 + i * 2, v.toShort()) }
+        // Shared Y RPM @ 0x60 (2 rows, 16-bit 1.0*X): [3000, 6000]
+        buf.putShort(0x60, 3000.toShort()); buf.putShort(0x62, 6000.toShort())
+        // Gasoline 0 @ 0x80 (2x4, signed 8-bit 0.75*X): [24.0, 15.0, 6.0, 6.0] -> raw [32, 20, 8, 8]
+        // Gasoline 1 (shared-axis sibling when fuel_type=GASOLINE, map_switch=0!) @ 0xA0: concave valley at 150% load
+        // [24.0, 18.0, 6.0, 12.0] -> raw [32, 24, 8, 16].
+        // When rescaled to 300% (newX = [40.0, 137.5, 218.75, 300.0]), unclamped SharedAxisBatch.resample puts 9.0 deg at 137.5%
+        // and 12.0 deg at 218.75%, so ECU interpolation at x = 150% load bridges the chord to 9.46 deg (+3.46 deg over stock 6.0 deg!).
+        // Kfzw.siblingPostProcessor MUST pull the chord down so interpolated timing at 150% load never exceeds stock 6.0 deg!
+        for (r in 0 until 2) {
+            listOf(32, 20, 8, 8).forEachIndexed { c, v -> buf.put(0x80 + r * 4 + c, v.toByte()) }
+            listOf(32, 24, 8, 16).forEachIndexed { c, v -> buf.put(0xA0 + r * 4 + c, v.toByte()) }
+            listOf(32, 24, 8, 16).forEachIndexed { c, v -> buf.put(0xC0 + r * 4 + c, v.toByte()) } // KFZWMN (Grad KW) must NOT be clamped!
+        }
+        val binFile = File(tmp, "ds1_ign_sib.bin").apply { writeBytes(buf.array()) }
+        val draftFile = File(tmp, "ds1_ign_sib.draft.bin")
+        val xdfFile = File(tmp, "ds1_ign_sib.xdf").apply {
+            writeText(
+                """
+                <XDFFORMAT version="1.60">
+                  <XDFHEADER>
+                    <deftitle>Ds1IgnSib</deftitle>
+                    <DEFAULTS datasizeinbits="8" sigdigits="2" outputtype="1" signed="1" lsbfirst="1" float="0" />
+                  </XDFHEADER>
+                  <XDFTABLE uniqueid="0x1" flags="0x0">
+                    <title>Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 0</title>
+                    <XDFAXIS id="x"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x40" mmedelementsizebits="16" mmedcolcount="4"/><indexcount>4</indexcount><units>%</units><MATH equation="0.1 * X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="y"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x60" mmedelementsizebits="16" mmedcolcount="2"/><indexcount>2</indexcount><units>RPM</units><MATH equation="1.0 * X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="z"><EMBEDDEDDATA mmedtypeflags="0x03" mmedaddress="0x80" mmedelementsizebits="8" mmedrowcount="2" mmedcolcount="4"/><units>Grad KW</units><MATH equation="0.75 * X"><VAR id="X"/></MATH></XDFAXIS>
+                  </XDFTABLE>
+                  <XDFTABLE uniqueid="0x2" flags="0x0">
+                    <title>Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 1</title>
+                    <XDFAXIS id="x"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x40" mmedelementsizebits="16" mmedcolcount="4"/><indexcount>4</indexcount><units>%</units><MATH equation="0.1 * X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="y"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x60" mmedelementsizebits="16" mmedcolcount="2"/><indexcount>2</indexcount><units>RPM</units><MATH equation="1.0 * X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="z"><EMBEDDEDDATA mmedtypeflags="0x03" mmedaddress="0xA0" mmedelementsizebits="8" mmedrowcount="2" mmedcolcount="4"/><units>Grad KW</units><MATH equation="0.75 * X"><VAR id="X"/></MATH></XDFAXIS>
+                  </XDFTABLE>
+                  <XDFTABLE uniqueid="0x3" flags="0x0">
+                    <title>Camshaft Phasing KFNWSE</title>
+                    <XDFAXIS id="x"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x40" mmedelementsizebits="16" mmedcolcount="4"/><indexcount>4</indexcount><units>%</units><MATH equation="0.1 * X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="y"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x60" mmedelementsizebits="16" mmedcolcount="2"/><indexcount>2</indexcount><units>RPM</units><MATH equation="1.0 * X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="z"><EMBEDDEDDATA mmedtypeflags="0x03" mmedaddress="0xC0" mmedelementsizebits="8" mmedrowcount="2" mmedcolcount="4"/><units>Grad KW</units><MATH equation="0.75 * X"><VAR id="X"/></MATH></XDFAXIS>
+                  </XDFTABLE>
+                </XDFFORMAT>
+                """.trimIndent()
+            )
+        }
+        MxTAgentEngine(File(tmp, "store_ds1_sib")).use { engine ->
+            assertTrue(engine.callTool("mxt_load_ecu", buildJsonObject {
+                put("definition_path", xdfFile.absolutePath)
+                put("bin_path", binFile.absolutePath)
+                put("platform", "MED17")
+                put("create_draft", true)
+                put("draft_path", draftFile.absolutePath)
+            })["ok"]!!.jsonPrimitive.boolean)
+
+            val res = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "kfzw")
+                put("fuel_type", "GASOLINE")
+                put("map_switch", 0)
+                put("target_max_load", 300.0)
+                put("apply_to_draft", true)
+            })
+            assertTrue(res["ok"]!!.jsonPrimitive.boolean && res["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean, "DS1 kfzw failed: $res")
+        }
+        val defs = FileInputStream(xdfFile).use { XdfParser.parseToList(it).second }
+        val disk = FileInputStream(draftFile).use { BinParser.parseToList(it, defs) }.associateBy { it.first.tableName }
+        val gas1 = assertNotNull(disk["Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 1"]).second
+        assertEquals(300.0, gas1.xAxis.last(), 0.2)
+        val at150 = evalPiecewiseFlatTop(gas1.xAxis, gas1.zAxis[0], 150.0)
+        assertTrue(
+            at150 <= 6.0 + 1e-4,
+            "DS1 sibling 'Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 1' must not advance above stock 6.0 deg at 150% load (unclamped chord = 9.46 deg), got $at150"
+        )
+        val kfnwse = assertNotNull(disk["Camshaft Phasing KFNWSE"]).second
+        val kfnwseAt150 = evalPiecewiseFlatTop(kfnwse.xAxis, kfnwse.zAxis[0], 150.0)
+        assertTrue(
+            kfnwseAt150 > 8.5,
+            "Non-advance Grad KW cam-phasing sibling 'Camshaft Phasing KFNWSE' must NOT be clamped down to 6.0 deg, got $kfnwseAt150"
+        )
     }
 
     @Test
@@ -685,6 +790,27 @@ class Pass1ParityAndMed9XdfTddTest {
             assertEquals(100.0, ldrxn.second.zAxis[0][0], 1e-6, "XDF (100.0) must override CSV (200.0) for LDRXN (ADR 0003)")
             assertEquals(0.200, krkte.second.zAxis[0][0], 1e-6, "WinOLS CSV (0.200) must override A2L (2.00) for KRKTE (ADR 0003)")
             assertEquals(30.0, mlhfm.second.zAxis[0][0], 1e-6, "A2L (30.0) must supply MLHFM absent from XDF and CSV (ADR 0003)")
+        }
+
+        // Also verify parity with StoreCalibrationRepository: a corrupt/misassigned secondary A2L slot
+        // does not block opening a car when XDF is valid.
+        val badA2l = File(tmp, "corrupt.a2l").apply { writeBytes(byteArrayOf(0x00, 0x01, 0x02, 0x7F)) }
+        val carWithBadSecondary = store.createCar(
+            customerId = customer.id,
+            name = "Valid XDF + Bad Secondary A2L",
+            family = EcuPlatform.ME7,
+            stockBin = stockBin,
+            definitions = CarDefinitions(xdf = xdfFile.absolutePath, a2l = badA2l.absolutePath),
+            profileName = null,
+            partNumber = null,
+        )
+        MxTAgentEngine(storeDir).use { engine ->
+            val openRes = engine.callTool("mxt_project", buildJsonObject {
+                put("action", "open_car")
+                put("car_id", carWithBadSecondary.id)
+            })
+            assertTrue(openRes["ok"]!!.jsonPrimitive.boolean, "Valid XDF must still open when secondary A2L is invalid: $openRes")
+            assertNotNull(engine.findMap("LDRXN"))
         }
     }
 }

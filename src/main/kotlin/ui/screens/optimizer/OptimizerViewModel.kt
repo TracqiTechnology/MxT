@@ -695,6 +695,7 @@ class OptimizerViewModel(
                 hack5120 = effectiveHack5120,
                 autoDetect5120FromBin = false,
                 preferExplicitPairs = true,
+                kfldrlPair = launch.kfldrlPair,
             )
 
             val analysisResult = if (fatalProblem || !ecuModule.optimizer.supported) {
@@ -705,7 +706,7 @@ class OptimizerViewModel(
                         EcuOptimizerAdapter.AnalysisRequest(
                             values = parsedLogs.me7FormatValues,
                             rawMed17Values = parsedLogs.rawMed17Values,
-                            kfldrlMap = launch.kfldrlPair?.second,
+                            kfldrlMap = norm.kfldrlForAnalysis ?: launch.kfldrlPair?.second,
                             kfldimxMap = norm.kfldimxForAnalysis,
                             kfpbrkMap = launch.kfpbrkPair?.second,
                             kfmiopMap = launch.kfmiopPair?.second,
@@ -739,12 +740,11 @@ class OptimizerViewModel(
                             boostControlMode = launch.boostControlMode
                         )
                     )?.let { raw ->
-                        val denormKfldimx = raw.suggestedKfldimx?.let(norm.kfldimxWriteDenormalize)
-                        val denormKfldimxDelta = raw.suggestedMaps.kfldimx?.let { d ->
-                            val denormCurr = norm.kfldimxWriteDenormalize(d.current)
-                            val denormSug = norm.kfldimxWriteDenormalize(d.suggested)
-                            val denormDiff = norm.kfldimxWriteDenormalize(d.delta)
-                            val denormPct = norm.kfldimxWriteDenormalize(d.deltaPercent)
+                        fun denormDeltaWith(d: domain.model.optimizer.MapDelta, fn: (Map3d) -> Map3d): domain.model.optimizer.MapDelta {
+                            val denormCurr = fn(d.current)
+                            val denormSug = fn(d.suggested)
+                            val denormDiff = fn(d.delta)
+                            val denormPct = fn(d.deltaPercent)
                             val denormCounts = if (
                                 denormCurr.zAxis.size != d.current.zAxis.size &&
                                 d.sampleCounts.isNotEmpty() &&
@@ -756,7 +756,7 @@ class OptimizerViewModel(
                             } else {
                                 d.sampleCounts
                             }
-                            d.copy(
+                            return d.copy(
                                 current = denormCurr,
                                 suggested = denormSug,
                                 delta = denormDiff,
@@ -764,6 +764,10 @@ class OptimizerViewModel(
                                 sampleCounts = denormCounts
                             )
                         }
+                        val denormKfldrl = raw.suggestedKfldrl?.let(norm.kfldrlWriteDenormalize)
+                        val denormKfldrlDelta = raw.suggestedMaps.kfldrl?.let { denormDeltaWith(it, norm.kfldrlWriteDenormalize) }
+                        val denormKfldimx = raw.suggestedKfldimx?.let(norm.kfldimxWriteDenormalize)
+                        val denormKfldimxDelta = raw.suggestedMaps.kfldimx?.let { denormDeltaWith(it, norm.kfldimxWriteDenormalize) }
                         val denormPid = raw.pidOptimization?.let { pid ->
                             pid.copy(
                                 suggestedKfldrq0 = pid.suggestedKfldrq0?.let(norm.kfldrq0.writeDenormalize),
@@ -775,8 +779,12 @@ class OptimizerViewModel(
                             )
                         }
                         raw.copy(
+                            suggestedKfldrl = denormKfldrl,
                             suggestedKfldimx = denormKfldimx,
-                            suggestedMaps = raw.suggestedMaps.copy(kfldimx = denormKfldimxDelta),
+                            suggestedMaps = raw.suggestedMaps.copy(
+                                kfldrl = denormKfldrlDelta,
+                                kfldimx = denormKfldimxDelta,
+                            ),
                             pidOptimization = denormPid
                         )
                     }

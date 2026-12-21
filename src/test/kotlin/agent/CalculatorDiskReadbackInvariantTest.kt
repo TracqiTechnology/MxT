@@ -143,6 +143,7 @@ class CalculatorDiskReadbackInvariantTest {
         }
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test
     fun `calcKfmiop handles DS1 1x1 scalar KFMIOP and MED17 matrix KFMIOP with companion MDNORM atomic disk readback`(
         @TempDir tmp: File
@@ -208,8 +209,12 @@ class CalculatorDiskReadbackInvariantTest {
                 matBuf.putShort(0x140 + (r * 4 + c) * 2, v.toShort())
             }
         }
-        // MDNORM @ 0x1A0 (1x1, 16-bit 0.1*X): 500.0 Nm -> raw 5000
-        matBuf.putShort(0x1A0, 5000.toShort())
+        // MDNORM @ 0x1A0 (10.0*X, 10 Nm step): 500.0 Nm -> raw 50
+        // MoF_trqNorm_C @ 0x1A2 (10.0*X, 10 Nm step, listed BEFORE MDNORM in XDF): 500.0 Nm -> raw 50
+        // MoX_trqNorm_C @ 0x1A4 (0.1*X, 0.1 Nm step): 500.0 Nm -> raw 5000
+        matBuf.putShort(0x1A0, 50.toShort())
+        matBuf.putShort(0x1A2, 50.toShort())
+        matBuf.putShort(0x1A4, 5000.toShort())
 
         val matBin = File(tmp, "med17_mdnorm.bin").apply { writeBytes(matBuf.array()) }
         val matDraft = File(tmp, "med17_mdnorm.draft.bin")
@@ -228,12 +233,26 @@ class CalculatorDiskReadbackInvariantTest {
                     <XDFAXIS id="y"><EMBEDDEDDATA mmedaddress="0x120" mmedelementsizebits="16" mmedcolcount="3"/><indexcount>3</indexcount><units>RPM</units><MATH equation="0.25 * X"><VAR id="X"/></MATH></XDFAXIS>
                     <XDFAXIS id="z"><EMBEDDEDDATA mmedaddress="0x140" mmedelementsizebits="16" mmedrowcount="3" mmedcolcount="4"/><units>%</units><MATH equation="0.00152587890625 * X"><VAR id="X"/></MATH></XDFAXIS>
                   </XDFTABLE>
+                  <XDFTABLE uniqueid="0x20" flags="0x0">
+                    <title>Max indexed eng tq for tq normalization</title>
+                    <description>MoF_trqNorm_C torque normalization</description>
+                    <XDFAXIS id="x"><indexcount>1</indexcount></XDFAXIS>
+                    <XDFAXIS id="y"><indexcount>1</indexcount></XDFAXIS>
+                    <XDFAXIS id="z"><EMBEDDEDDATA mmedaddress="0x1A2" mmedelementsizebits="16" mmedrowcount="1" mmedcolcount="1"/><units>Nm</units><MATH equation="10.0 * X"><VAR id="X"/></MATH></XDFAXIS>
+                  </XDFTABLE>
                   <XDFTABLE uniqueid="0x2" flags="0x0">
                     <title>Max indexed eng tq for tq normalization</title>
                     <description>MDNORM maximum torque</description>
                     <XDFAXIS id="x"><indexcount>1</indexcount></XDFAXIS>
                     <XDFAXIS id="y"><indexcount>1</indexcount></XDFAXIS>
-                    <XDFAXIS id="z"><EMBEDDEDDATA mmedaddress="0x1A0" mmedelementsizebits="16" mmedrowcount="1" mmedcolcount="1"/><units>Nm</units><MATH equation="0.1 * X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="z"><EMBEDDEDDATA mmedaddress="0x1A0" mmedelementsizebits="16" mmedrowcount="1" mmedcolcount="1"/><units>Nm</units><MATH equation="10.0 * X"><VAR id="X"/></MATH></XDFAXIS>
+                  </XDFTABLE>
+                  <XDFTABLE uniqueid="0x21" flags="0x0">
+                    <title>Max indexed eng tq for tq normalization</title>
+                    <description>MoX_trqNorm_C torque normalization</description>
+                    <XDFAXIS id="x"><indexcount>1</indexcount></XDFAXIS>
+                    <XDFAXIS id="y"><indexcount>1</indexcount></XDFAXIS>
+                    <XDFAXIS id="z"><EMBEDDEDDATA mmedaddress="0x1A4" mmedelementsizebits="16" mmedrowcount="1" mmedcolcount="1"/><units>Nm</units><MATH equation="0.1 * X"><VAR id="X"/></MATH></XDFAXIS>
                   </XDFTABLE>
                 </XDFFORMAT>
                 """.trimIndent()
@@ -249,11 +268,13 @@ class CalculatorDiskReadbackInvariantTest {
                 put("draft_path", matDraft.absolutePath)
             })["ok"]!!.jsonPrimitive.boolean)
 
+            // Pass non-10Nm-aligned 756.0 -> BinWriter storedValue truncates (756.0 / 10.0).toLong() = 75 -> 750.0 Nm
+            // across ALL 3 scalars (including 0.1 Nm MoX_trqNorm_C, which would otherwise store 756.0 Nm)!
             val res = engine.callTool("mxt_calibrate_med17", buildJsonObject {
                 put("calculator", "kfmiop")
                 put("target_map_mbar", 3300.0)
                 put("target_boost_mbar", 3100.0)
-                put("target_mdnorm_nm", 750.0)
+                put("target_mdnorm_nm", 756.0)
                 put("apply_to_draft", true)
             })
             assertTrue(res["ok"]!!.jsonPrimitive.boolean, "MED17 KFMIOP + MDNORM failed: $res")
@@ -262,12 +283,63 @@ class CalculatorDiskReadbackInvariantTest {
         }
 
         val matDefs = FileInputStream(matXdf).use { XdfParser.parseToList(it).second }
-        val matDisk = FileInputStream(matDraft).use { BinParser.parseToList(it, matDefs) }.associateBy { it.first.tableName }
-        val iopDisk = assertNotNull(matDisk["Opt eng tq"]).second
-        val mdnormDisk = assertNotNull(matDisk["Max indexed eng tq for tq normalization"]).second
-        assertEquals(750.0, mdnormDisk.zAxis[0][0], 0.1, "Companion MDNORM on disk must update to 750.0 Nm")
+        val matDiskList = FileInputStream(matDraft).use { BinParser.parseToList(it, matDefs) }
+        val iopDisk = assertNotNull(matDiskList.firstOrNull { it.first.tableName == "Opt eng tq" }).second
+        val mdnormScalars = matDiskList.filter { it.first.tableName == "Max indexed eng tq for tq normalization" }
+        assertEquals(3, mdnormScalars.size, "Expected all 3 synchronized torque-normalization scalars")
+        for ((mDef, mMap) in mdnormScalars) {
+            assertEquals(750.0, mMap.zAxis[0][0], 0.1, "Scalar ${mDef.tableDescription} must synchronize to snapped 750.0 Nm (not 756.0 on 0.1 Nm MoX)")
+        }
         assertTrue(iopDisk.xAxis.last() > 280.0, "Rescaled KFMIOP load axis on disk must exceed 280%: ${iopDisk.xAxis.toList()}")
         assertTrue(iopDisk.zAxis.all { row -> row.all { it in 0.0..100.0 } }, "Scaled KFMIOP Z must fit cleanly within 0..100%")
+
+        // Also verify Desktop UI KfmiopViewModel updates all 3 synchronized MDNORM/MoF/MoX scalars atomically!
+        val uiDraftBin = matBin.copyTo(File(tmp, "med17_mdnorm_ui.bin"), overwrite = true)
+        val uiTables = FileInputStream(uiDraftBin).use { BinParser.parseToList(it, matDefs) }
+        val uiCal = di.FakeCalibrationRepository(
+            domain.port.CalibrationState(tables = uiTables, tableDefinitions = matDefs, binFile = uiDraftBin, mapSource = uiDraftBin)
+        ).apply {
+            assignSlot(domain.port.CalibrationMapSlot.KFMIOP, uiTables.first { it.first.tableName == "Opt eng tq" })
+        }
+        val uiDraft = data.project.draft.Draft("med17-ui", 1, 0, uiDraftBin, java.time.Instant.EPOCH)
+        val uiGateway = data.adapter.FileBinWriteGateway(
+            writeTargetFlow = kotlinx.coroutines.flow.MutableStateFlow(data.project.draft.WriteTarget.ToDraft(uiDraft)),
+            knownDefinitionsProvider = { matDefs }
+        )
+        val koinApp = di.MxTKoin.createApplication(
+            listOf(
+                di.fakeMxTModule(
+                    dispatchers = di.TestDispatcherProvider(kotlinx.coroutines.test.UnconfinedTestDispatcher()),
+                    calibration = uiCal,
+                    binWriter = di.FakeBinWriteGateway(data.project.draft.WriteTarget.ToDraft(uiDraft)),
+                    sharedAxes = di.FakeSharedAxisWorkspace(),
+                    logsFactory = { di.FakeLogSessionRepository() }
+                ),
+                org.koin.dsl.module {
+                    single<domain.port.BinWriteGateway> { uiGateway }
+                    scope<di.CarScopeOwner> { scoped<domain.port.BinWriteGateway> { uiGateway } }
+                }
+            )
+        )
+        try {
+            val ctx = data.project.CarContext.forPlatform(data.model.EcuPlatform.MED17)
+            val (scope, _) = di.MxTKoin.openCarScope(koinApp.koin, ctx, "med17-kfmiop-ui")
+            val vm = scope.get<ui.screens.kfmiop.KfmiopViewModel> { org.koin.core.parameter.parametersOf(ctx) }
+            vm.updateDesiredMaxMapPressure("3300")
+            vm.updateDesiredMaxBoostPressure("3100")
+            vm.updateTargetMdnormText("800")
+            vm.requestWrite()
+            assertEquals(domain.port.BinWriteOutcome.Success, vm.confirmWrite())
+            val uiDiskScalars = FileInputStream(uiDraftBin).use { BinParser.parseToList(it, matDefs) }
+                .filter { it.first.tableName == "Max indexed eng tq for tq normalization" }
+            assertEquals(3, uiDiskScalars.size)
+            for ((mDef, mMap) in uiDiskScalars) {
+                assertEquals(800.0, mMap.zAxis[0][0], 0.1, "KfmiopViewModel must update ${mDef.tableDescription} to 800.0 Nm")
+            }
+            scope.close()
+        } finally {
+            koinApp.close()
+        }
     }
 
     @Test
@@ -388,16 +460,21 @@ class CalculatorDiskReadbackInvariantTest {
         val wotLog = File("example/me7/logs/me7/me7logger.csv")
         val afrLog = File("example/me7/logs/ziet/zeitronix.csv")
         val clLog = File("example/me7/logs/me7/log_typical_20190623_172212.csv")
-        assertTrue(bin5120.isFile && xdf5120.isFile && wotLog.isFile && afrLog.isFile && clLog.isFile)
+        assertTrue(bin5120.isFile, "BIN not found: ${bin5120.path}")
+        assertTrue(xdf5120.isFile, "XDF not found: ${xdf5120.path}")
+        assertTrue(wotLog.isFile, "WOT log not found: ${wotLog.path}")
+        assertTrue(afrLog.isFile, "AFR log not found: ${afrLog.path}")
+        assertTrue(clLog.isFile, "CL log not found: ${clLog.path}")
 
         val workBin = bin5120.copyTo(File(tmp, "551m_5120.bin"), overwrite = true)
+        val workXdf = xdf5120.copyTo(File(tmp, "551m_5120.xdf"), overwrite = true)
         val draftBin = File(tmp, "551m_5120.draft.bin")
-        val defs5120 = FileInputStream(xdf5120).use { XdfParser.parseToList(it).second }
+        val defs5120 = FileInputStream(workXdf).use { XdfParser.parseToList(it).second }
         val stockMaps = FileInputStream(workBin).use { BinParser.parseToList(it, defs5120) }.associateBy { it.first.tableName }
 
         MxTAgentEngine(File(tmp, "store_sweep")).use { engine ->
             assertTrue(engine.callTool("mxt_load_ecu", buildJsonObject {
-                put("definition_path", xdf5120.absolutePath)
+                put("definition_path", workXdf.absolutePath)
                 put("bin_path", workBin.absolutePath)
                 put("platform", "ME7")
                 put("hack_5120", true)
@@ -416,7 +493,10 @@ class CalculatorDiskReadbackInvariantTest {
                 put("apply_to_draft", true)
             })
             assertTrue(krkteRes["ok"]!!.jsonPrimitive.boolean && krkteRes["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean)
-            val expectedKrkte = krkteRes["calculated_krkte"]!!.jsonPrimitive.double
+            // Hand-derived KRKTE (Rule T3): ME7 2671 cc / 6 cyl -> cylDm3 = 0.4451666667 dm^3;
+            // (1.2929 * 0.4451666667) / (100 * 1.6667e-5 * 14.7 * 1000.0 * 0.755) = 0.0311147 ms/%
+            val handExpectedKrkte1000 = 0.0311147
+            assertEquals(handExpectedKrkte1000, krkteRes["calculated_krkte"]!!.jsonPrimitive.double, 1e-5, "KRKTE 1000cc formula mismatch")
 
             // map_5120 -> Bosch 4-bar MAP sensor
             val mapRes = engine.callTool("mxt_calibrate_me7", buildJsonObject {
@@ -526,31 +606,45 @@ class CalculatorDiskReadbackInvariantTest {
             assertTrue(cs.allValid, "All 68 ME7 checksums must remain valid after full calculator sweep: ${cs.formatSummary()}")
 
             val diskMaps = FileInputStream(draftBin).use { BinParser.parseToList(it, defs5120) }.associateBy { it.first.tableName }
-            assertEquals(expectedKrkte, diskMaps["KRKTE"]!!.second.zAxis[0][0], 1e-4, "KRKTE disk readback mismatch")
+            assertEquals(handExpectedKrkte1000, diskMaps["KRKTE"]!!.second.zAxis[0][0], 1e-4, "KRKTE disk readback mismatch vs hand-derived 0.0311147")
             val iopDisk = diskMaps["KFMIOP"]!!.second
             val irlDisk = diskMaps["KFMIRL"]!!.second
             val zwDisk = diskMaps["KFZW"]!!.second
             val zw2Disk = diskMaps["KFZW2"]!!.second
             val mlhfmDisk = diskMaps["MLHFM"]!!.second
+            val wdkDisk = diskMaps["WDKUGDN"]!!.second
+            val fkkvsDisk = diskMaps["FKKVS"]!!.second
+            val kfvDisk = diskMaps["KFVPDKSD"]!!.second
+            val imxDisk = diskMaps["KFLDIMX"]!!.second
 
             assertTrue(iopDisk.xAxis.last() > 240.0 && iopDisk.xAxis.toList().zipWithNext().all { (a, b) -> b > a }, "KFMIOP X monotonic > 240%")
             assertEquals(7200.0, iopDisk.yAxis.last(), 40.0, "KFMIOP Y rescaled to ~7200 RPM")
             assertTrue(irlDisk.zAxis.last().last() > 220.0, "KFMIRL top requested load > 220%")
             assertEquals(iopDisk.xAxis.last(), zwDisk.xAxis.last(), 0.5, "16-bit KFZW X synced to KFMIOP top load")
             assertEquals(zwDisk.xAxis.toList(), zw2Disk.xAxis.toList(), "Shared-axis KFZW2 X matches KFZW X")
-            // Monotone fitted MLHFM
             val mlhfmCol = mlhfmDisk.zAxis.map { it[0] }
             assertTrue(mlhfmCol.zipWithNext().all { (a, b) -> b >= a - 0.2 }, "Polynomial-fitted MLHFM must stay monotonic on disk")
             assertTrue(stockMaps["DSLGRAD"]!!.second.zAxis[0][0] != diskMaps["DSLGRAD"]!!.second.zAxis[0][0], "DSLGRAD updated on disk")
+            assertTrue(wdkDisk.zAxis.all { row -> row.all { it in 0.0..105.0 } }, "WDKUGDN throttle % on disk must lie in 0..105%")
+            assertTrue(fkkvsDisk.zAxis.all { row -> row.all { it in 0.5..1.5 } }, "FKKVS fuel factor on disk must lie in 0.5..1.5")
+            assertTrue(kfvDisk.xAxis.toList().zipWithNext().all { (a, b) -> b > a } && kfvDisk.zAxis.all { row -> row.all { it in 0.0..200.0 } }, "KFVPDKSD ratio axis monotonic and Z % in 0..200% on disk")
+            assertTrue(imxDisk.zAxis.all { row -> row.all { it in 0.0..100.0 } }, "KFLDIMX duty % after ldrpid + mxt_optimize must lie in 0..100% on disk")
         }
 
-        // 2. Multi-format write + BinParser readback sweep: WinOLS KP, WinOLS CSV, and A2L!
-        val stockBin = File("binaries/me7/8D0907551M-0002.bin")
-        val kpFile = File("example/me7/kp/8D0907551M-20190711.kp")
-        val csvFile = File("example/me7/kp/8D0907551M-20190711.csv")
-        assertTrue(stockBin.isFile && kpFile.isFile && csvFile.isFile)
+        // 2. Multi-format write + BinParser readback sweep: WinOLS KP, WinOLS CSV, and A2L (all copied to @TempDir per Temp-copy rule)!
+        val stockBinSrc = File("binaries/me7/8D0907551M-0002.bin")
+        val kpFileSrc = File("example/me7/kp/8D0907551M-20190711.kp")
+        val csvFileSrc = File("example/me7/kp/8D0907551M-20190711.csv")
+        assertTrue(stockBinSrc.isFile, "Stock BIN not found: ${stockBinSrc.path}")
+        assertTrue(kpFileSrc.isFile, "KP fixture not found: ${kpFileSrc.path}")
+        assertTrue(csvFileSrc.isFile, "CSV fixture not found: ${csvFileSrc.path}")
+        val stockBin = stockBinSrc.copyTo(File(tmp, "551m_stock_copy.bin"), overwrite = true)
+        val kpFile = kpFileSrc.copyTo(File(tmp, "551m_copy.kp"), overwrite = true)
+        val csvFile = csvFileSrc.copyTo(File(tmp, "551m_copy.csv"), overwrite = true)
 
         // 2a. WinOLS KP standalone load + KRKTE write + KpHintParser/BinParser disk readback + ME7 checksums
+        // Hand-derived KRKTE for ME7 2671cc/6cyl, 750 cc/min: 0.5755559833 / (0.01849786995 * 750) = 0.0414863 ms/%
+        val handExpectedKrkte750 = 0.0414863
         val kpDraft = File(tmp, "kp_test.draft.bin")
         MxTAgentEngine(File(tmp, "store_kp")).use { engine ->
             val loadKp = engine.callTool("mxt_load_ecu", buildJsonObject {
@@ -565,14 +659,16 @@ class CalculatorDiskReadbackInvariantTest {
                 put("calculator", "krkte"); put("injector_cc", 750.0); put("apply_to_draft", true)
             })
             assertTrue(w["ok"]!!.jsonPrimitive.boolean && w["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean, "KP krkte write failed: $w")
-            val kpCalc = w["calculated_krkte"]!!.jsonPrimitive.double
+            assertEquals(handExpectedKrkte750, w["calculated_krkte"]!!.jsonPrimitive.double, 1e-5)
             val kpDefs = KpDefinitionAdapter.toTableDefinitions(KpHintParser.parseFileDefinitions(kpFile))
             val kpReadback = FileInputStream(kpDraft).use { BinParser.parseToList(it, kpDefs) }.first { it.first.tableName == "KRKTE" }.second
-            assertEquals(kpCalc, kpReadback.zAxis[0][0], 1e-4, "KP disk readback KRKTE mismatch")
+            assertEquals(handExpectedKrkte750, kpReadback.zAxis[0][0], 2e-4, "KP disk readback KRKTE mismatch vs hand-derived 0.0414863")
             assertTrue(Me7Checksum.verify(kpDraft.readBytes()).allValid, "KP write must keep 68/68 ME7 checksums valid")
         }
 
         // 2b. WinOLS CSV standalone load + KRKTE write + WinOlsCsvParser/BinParser disk readback + ME7 checksums
+        // Hand-derived KRKTE for ME7 2671cc/6cyl, 850 cc/min: 0.5755559833 / (0.01849786995 * 850) = 0.0366055 ms/%
+        val handExpectedKrkte850 = 0.0366055
         val csvDraft = File(tmp, "csv_test.draft.bin")
         MxTAgentEngine(File(tmp, "store_csv")).use { engine ->
             val loadCsv = engine.callTool("mxt_load_ecu", buildJsonObject {
@@ -587,14 +683,16 @@ class CalculatorDiskReadbackInvariantTest {
                 put("calculator", "krkte"); put("injector_cc", 850.0); put("apply_to_draft", true)
             })
             assertTrue(w["ok"]!!.jsonPrimitive.boolean && w["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean, "CSV krkte write failed: $w")
-            val csvCalc = w["calculated_krkte"]!!.jsonPrimitive.double
+            assertEquals(handExpectedKrkte850, w["calculated_krkte"]!!.jsonPrimitive.double, 1e-5)
             val csvDefs = WinOlsCsvDefinitionAdapter.toTableDefinitions(WinOlsCsvParser.parseFile(csvFile))
             val csvReadback = FileInputStream(csvDraft).use { BinParser.parseToList(it, csvDefs) }.first { it.first.tableName == "KRKTE" }.second
-            assertEquals(csvCalc, csvReadback.zAxis[0][0], 1e-4, "CSV disk readback KRKTE mismatch")
+            assertEquals(handExpectedKrkte850, csvReadback.zAxis[0][0], 2e-4, "CSV disk readback KRKTE mismatch vs hand-derived 0.0366055")
             assertTrue(Me7Checksum.verify(csvDraft.readBytes()).allValid, "CSV write must keep 68/68 ME7 checksums valid")
         }
 
         // 2c. A2L standalone load + KRKTE write + A2lParser/BinParser disk readback
+        // Hand-derived KRKTE for MED9 1984cc/4cyl (cylDm3=0.496), 550 cc/min: (1.2929*0.496)/(0.01849786995*550) = 0.0630321 ms/%
+        val handExpectedMed9Krkte550 = 0.0630321
         val a2lBin = File(tmp, "a2l_base.bin").apply {
             val b = ByteArray(256)
             ByteBuffer.wrap(b).order(ByteOrder.BIG_ENDIAN).putShort(0x40, 1000.toShort())
@@ -632,10 +730,88 @@ class CalculatorDiskReadbackInvariantTest {
                 put("calculator", "krkte"); put("injector_cc", 550.0); put("apply_to_draft", true)
             })
             assertTrue(w["ok"]!!.jsonPrimitive.boolean && w["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean, "A2L krkte write failed: $w")
-            val a2lCalc = w["calculated_krkte"]!!.jsonPrimitive.double
+            assertEquals(handExpectedMed9Krkte550, w["calculated_krkte"]!!.jsonPrimitive.double, 1e-5)
             val a2lDefs = A2lParser.parse(a2lFile).toTableDefinitions()
             val a2lReadback = FileInputStream(a2lDraft).use { BinParser.parseToList(it, a2lDefs) }.single().second
-            assertEquals(a2lCalc, a2lReadback.zAxis[0][0], 2e-4, "A2L disk readback KRKTE mismatch")
+            assertEquals(handExpectedMed9Krkte550, a2lReadback.zAxis[0][0], 2e-4, "A2L disk readback KRKTE mismatch vs hand-derived 0.0630321")
+        }
+
+        // 3. Self-contained MED17 dual_injection (reverse_pfi_split) disk-readback physical invariant + Med17LogParser TimeStamp alias + Me7MapCatalog shadow exclusion!
+        val pfiBuf = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN)
+        listOf(500, 1000, 1500, 2000).forEachIndexed { i, v -> pfiBuf.putShort(0x40 + i * 2, v.toShort()) } // X load: 50, 100, 150, 200%
+        listOf(2000, 4000, 6000).forEachIndexed { i, v -> pfiBuf.putShort(0x60 + i * 2, v.toShort()) }      // Y RPM: 2000, 4000, 6000
+        for (r in 0 until 3) for (c in 0 until 4) pfiBuf.put(0x80 + r * 4 + c, 10.toByte())                 // PFI share = 10%
+        pfiBuf.putShort(0x100, 320.toShort()) // KRKATE GDI = 0.032
+        pfiBuf.putShort(0x102, 480.toShort()) // KRKATEPFI = 0.048
+        val pfiBin = File(tmp, "pfi_sweep.bin").apply { writeBytes(pfiBuf.array()) }
+        val pfiDraft = File(tmp, "pfi_sweep.draft.bin")
+        val pfiXdf = File(tmp, "pfi_sweep.xdf").apply {
+            writeText(
+                """
+                <XDFFORMAT version="1.60">
+                  <XDFHEADER>
+                    <deftitle>PfiSweep</deftitle>
+                    <DEFAULTS datasizeinbits="8" sigdigits="2" outputtype="1" signed="0" lsbfirst="1" float="0" />
+                  </XDFHEADER>
+                  <XDFTABLE uniqueid="0x1" flags="0x0">
+                    <title>PFI share normal op HOM warm</title>
+                    <XDFAXIS id="x"><EMBEDDEDDATA mmedaddress="0x40" mmedelementsizebits="16" mmedcolcount="4"/><indexcount>4</indexcount><units>%</units><MATH equation="0.1 * X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="y"><EMBEDDEDDATA mmedaddress="0x60" mmedelementsizebits="16" mmedcolcount="3"/><indexcount>3</indexcount><units>RPM</units><MATH equation="1.0 * X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="z"><EMBEDDEDDATA mmedaddress="0x80" mmedelementsizebits="8" mmedrowcount="3" mmedcolcount="4"/><units>%</units><MATH equation="1.0 * X"><VAR id="X"/></MATH></XDFAXIS>
+                  </XDFTABLE>
+                  <XDFTABLE uniqueid="0x2" flags="0x0">
+                    <title>KRKATE</title>
+                    <XDFAXIS id="x"><indexcount>1</indexcount></XDFAXIS><XDFAXIS id="y"><indexcount>1</indexcount></XDFAXIS>
+                    <XDFAXIS id="z"><EMBEDDEDDATA mmedaddress="0x100" mmedelementsizebits="16" mmedrowcount="1" mmedcolcount="1"/><MATH equation="0.0001 * X"><VAR id="X"/></MATH></XDFAXIS>
+                  </XDFTABLE>
+                  <XDFTABLE uniqueid="0x3" flags="0x0">
+                    <title>KRKATEPFI</title>
+                    <XDFAXIS id="x"><indexcount>1</indexcount></XDFAXIS><XDFAXIS id="y"><indexcount>1</indexcount></XDFAXIS>
+                    <XDFAXIS id="z"><EMBEDDEDDATA mmedaddress="0x102" mmedelementsizebits="16" mmedrowcount="1" mmedcolcount="1"/><MATH equation="0.0001 * X"><VAR id="X"/></MATH></XDFAXIS>
+                  </XDFTABLE>
+                </XDFFORMAT>
+                """.trimIndent()
+            )
+        }
+        MxTAgentEngine(File(tmp, "store_pfi")).use { engine ->
+            assertTrue(engine.callTool("mxt_load_ecu", buildJsonObject {
+                put("definition_path", pfiXdf.absolutePath)
+                put("bin_path", pfiBin.absolutePath)
+                put("platform", "MED17")
+                put("create_draft", true)
+                put("draft_path", pfiDraft.absolutePath)
+            })["ok"]!!.jsonPrimitive.boolean)
+            val pfiWrite = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "dual_injection")
+                put("sub_action", "reverse_pfi_split")
+                put("target_di_ms", 4.0)
+                put("apply_to_draft", true)
+            })
+            assertTrue(pfiWrite["ok"]!!.jsonPrimitive.boolean && pfiWrite["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean, "dual_injection failed: $pfiWrite")
+        }
+        val pfiDefs = FileInputStream(pfiXdf).use { XdfParser.parseToList(it).second }
+        val pfiReadback = FileInputStream(pfiDraft).use { BinParser.parseToList(it, pfiDefs) }.first { it.first.tableName.contains("PFI share") }.second
+        assertTrue(pfiReadback.zAxis.all { row -> row.all { it in 0.0..100.0 } } && pfiReadback.zAxis.last().last() > 10.0, "PFI split on disk must increase >10% at high load/RPM within 0..100%")
+
+        // Med17LogParser TimeStamp alias check (include all required OPTIMIZER headers, using TimeStamp instead of TIME)
+        val tsLog = File(tmp, "timestamp_alias.csv").apply {
+            writeText(
+                "TimeStamp,nmot_w,wdkba,pu_w,psrg_w,pvds_w,rl_w,tvldste_w,rlsol_w\n" +
+                    "0.00,2500,99.0,1000.0,1800.0,1820.0,145.0,65.0,150.0\n" +
+                    "0.10,2600,99.0,1000.0,1850.0,1870.0,150.0,68.0,155.0\n"
+            )
+        }
+        val parsedTs = data.parser.med17log.Med17LogParser().parseLogFile(data.parser.med17log.Med17LogParser.LogType.OPTIMIZER, tsLog)
+        assertEquals(2, parsedTs[data.contract.Med17LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]?.size, "Med17LogParser must recognize TimeStamp column header")
+
+        // Me7MapCatalog.resolveCanonicalMap shadow-exclusion check across all 7 added symbols
+        val dummy2d = domain.math.map.Map3d(arrayOf(10.0, 20.0), arrayOf(1000.0, 2000.0), arrayOf(arrayOf(1.0, 2.0), arrayOf(3.0, 4.0)))
+        val me7Catalog = ecu.registry.EcuModules.forPlatform(data.model.EcuPlatform.ME7).mapCatalog
+        for (sym in listOf("KFMIOP", "KFMIRL", "KFZWOP", "KFVPDKSD", "WDKUGDN", "KFPBRK", "KFPBRKNW")) {
+            val shadowDef = data.parser.xdf.TableDefinition("$sym - ADV Chassis 3", "", null, null, defs5120.first().zAxis.copy(rowCount = 2, columnCount = 2))
+            val primaryDef = data.parser.xdf.TableDefinition("$sym (Primary)", "", null, null, defs5120.first().zAxis.copy(rowCount = 2, columnCount = 2))
+            val resolved = assertNotNull(me7Catalog.resolveCanonicalMap(sym, listOf(shadowDef to dummy2d, primaryDef to dummy2d), false), "Me7MapCatalog must resolve $sym")
+            assertEquals(primaryDef.tableName, resolved.first.tableName, "Me7MapCatalog must skip '- ADV Chassis 3' shadow for $sym")
         }
     }
 }

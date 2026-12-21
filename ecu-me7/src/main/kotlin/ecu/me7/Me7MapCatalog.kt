@@ -291,6 +291,7 @@ object Me7MapCatalog : EcuMapCatalog {
         selectedMaps: Map<String, MapAssignment>,
         autoDetect5120FromBin: Boolean,
         preferExplicitPairs: Boolean,
+        kfldrlPair: Pair<TableDefinition, Map3d>?,
     ): EcuMapCatalog.OptimizerMapNormalization {
         // Honor explicit Setup slots across stock and 5120 modes for KFLDIMX, KFURL, and KFLDRQ0/1/2,
         // and auto-detect 5120 from BIN mapList unless caller explicitly gates 5120 on parsed logs.
@@ -353,7 +354,18 @@ object Me7MapCatalog : EcuMapCatalog {
                 ?: kfldrq2Pair
         }
 
+        val resolvedDrlPair = if (preferExplicitPairs) {
+            kfldrlPair
+        } else {
+            MapSlotResolver.resolve(selectedMaps[CalibrationMapSlot.KFLDRL.storageKey], mapList)
+                ?: kfldrlPair
+        }
+        val drlRpmOnX = resolvedDrlPair != null && domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(resolvedDrlPair.second)
+
         return EcuMapCatalog.OptimizerMapNormalization(
+            kfldrlPair = resolvedDrlPair,
+            kfldrlForAnalysis = resolvedDrlPair?.second?.let { if (drlRpmOnX) transposeMap(it) else it },
+            kfldrlWriteDenormalize = { suggested -> if (drlRpmOnX) transposeMap(suggested) else suggested },
             kfldimxPair = resolvedImxPair,
             kfldimxForAnalysis = kfldimxForAnalysis,
             kfldimxWriteDenormalize = kfldimxWriteDenormalize,

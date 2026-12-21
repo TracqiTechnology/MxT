@@ -144,23 +144,33 @@ object SharedAxisWritePlanner {
         val buildBatch: () -> List<Pair<TableDefinition, Map3d>> = {
             val result = writes.toMutableList()
             if (impacts.isNotEmpty()) {
-                val seen = writes.mapTo(HashSet()) { it.first.tableName to it.first.zAxis.address }
+                val explicitKeys = writes.mapTo(HashSet()) { it.first.tableName to it.first.zAxis.address }
+                val stagedSiblings = LinkedHashMap<Pair<String, Int>, Pair<TableDefinition, Map3d>>()
                 for (impact in impacts) {
-                    val owner = writes.firstOrNull { (def, _) ->
+                    val owner = writes.firstOrNull { (def, map) ->
+                        val current = findOriginalSiblingMap(tables, def)
+                        SharedAxisQuery.affectedTables(tableDefinitions, def, map, current).any { it.address == impact.address }
+                    } ?: writes.firstOrNull { (def, _) ->
                         def.xAxis?.address == impact.address || def.yAxis?.address == impact.address
                     } ?: continue
                     val currentOwner = findOriginalSiblingMap(tables, owner.first)
                     val siblings = siblingPairs(listOf(impact), tables)
-                        .filter { (it.first.tableName to it.first.zAxis.address) !in seen }
-                    SharedAxisBatch.build(owner, siblings, currentPrimary = currentOwner).drop(1).forEach { entry ->
-                        if (seen.add(entry.first.tableName to entry.first.zAxis.address)) {
-                            val processed = if (postProcessSibling != null) {
-                                val orig = findOriginalSiblingMap(tables, entry.first)
-                                if (orig != null) entry.first to postProcessSibling(entry.first, orig, entry.second) else entry
-                            } else entry
-                            result += processed
+                        .filter { (it.first.tableName to it.first.zAxis.address) !in explicitKeys }
+                        .map { pair ->
+                            val key = pair.first.tableName to pair.first.zAxis.address
+                            stagedSiblings[key] ?: pair
                         }
+                    SharedAxisBatch.build(owner, siblings, currentPrimary = currentOwner).drop(1).forEach { entry ->
+                        val key = entry.first.tableName to entry.first.zAxis.address
+                        stagedSiblings[key] = entry
                     }
+                }
+                for ((_, entry) in stagedSiblings) {
+                    val processed = if (postProcessSibling != null) {
+                        val orig = findOriginalSiblingMap(tables, entry.first)
+                        if (orig != null) entry.first to postProcessSibling(entry.first, orig, entry.second) else entry
+                    } else entry
+                    result += processed
                 }
             }
             refuseUnreliableKpResample(result, writes.map { it.first })

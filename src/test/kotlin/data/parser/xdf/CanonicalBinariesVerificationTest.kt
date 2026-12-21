@@ -172,5 +172,14 @@ class CanonicalBinariesVerificationTest {
             assertEquals(6520.0, map.yAxis.last(), 1.0, "$opTitle top RPM must reach 6520 RPM")
             assertEquals(150.0, map.xAxis.last(), 0.5, "$opTitle top load must reach 150%")
         }
+
+        // Verify KFLDIMX points to Bosch DAMOS 0x1CF544 (not colliding with KFMIRL @ 0x1CCF80)
+        val (irlDef, _) = assertNotNull(byName["Specified Load (KFMIRL)"])
+        val (imxDef, imxMap) = assertNotNull(byName["Boost I-Regulator Limit (KFLDIMX)"])
+        assertEquals(0x1CCF80, irlDef.zAxis.address)
+        assertEquals(0x1CF544, imxDef.zAxis.address, "MED9 KFLDIMX Z-axis must point to DAMOS 0x1CF544, never KFMIRL 0x1CCF80")
+        assertEquals(8, imxMap.zAxis.size)
+        assertEquals(16, imxMap.zAxis[0].size)
+        assertTrue(imxMap.zAxis.all { row -> row.all { it in 0.0..100.0 } }, "Stock MED9 KFLDIMX duty values must lie in 0..100%")
     }
 }

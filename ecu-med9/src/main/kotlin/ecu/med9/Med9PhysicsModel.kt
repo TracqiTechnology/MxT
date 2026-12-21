@@ -19,7 +19,8 @@ object Med9PhysicsModel : EcuPhysicsModel {
     override val supportsNativeChecksums: Boolean = false
     override val defaultKfmiopRpmOnX: Boolean = true
 
-    private val GOLF_R_S3_02Q_GEAR_RATIOS = doubleArrayOf(3.400, 2.050, 1.333, 0.950, 0.737, 0.595)
+    // VW/Audi 02Q 6-speed manual ratios ([default=3rd, 1st..6th], matching BoschPidLaws index convention)
+    private val GOLF_R_S3_02Q_GEAR_RATIOS = doubleArrayOf(1.333, 3.400, 2.050, 1.333, 0.950, 0.737, 0.595)
 
     override val defaultDisplacementLiters: Double = 1.984
     override val defaultCylinders: Int = 4

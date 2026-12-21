@@ -60,6 +60,7 @@ interface EcuPhysicsModel {
 
     /** Default physical engine specs when no profile/car overrides them. */
     val defaultDisplacementLiters: Double
+    val defaultDisplacementCc: Double get() = defaultDisplacementLiters * 1000.0
     val defaultCylinders: Int
     val defaultGearRatios: DoubleArray
 

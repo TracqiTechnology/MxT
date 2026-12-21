@@ -19,6 +19,7 @@ class AgentArchitectureGuardTest {
         Regex("""\bDrafts\s*\.""") to "Use instance-scoped engine.draftService instead of global Drafts",
         Regex("""\bdata\.preferences\.""") to "Agent and CLI must not read or mutate OS java.util.prefs singletons",
         Regex("""\bBinWriter\.(writeBatch|checkBatch|write|decodeRaw|encodableRange)\b""") to "Route binary reads/checks/writes through engine.binWriteGateway",
+        Regex("""\bFiles\.copy\b""") to "Use ProjectStore.copyVerified or DraftService instead of Files.copy (Rule W1)",
     )
 
     private fun stripComments(source: String): String =
@@ -72,7 +73,7 @@ class AgentArchitectureGuardTest {
             "src/main/kotlin/agent/AgentOptimizerRunner.kt",
         )
         val branchPattern = Regex(
-            """(==|!=|in\s+setOf\([^)]*)\s*EcuPlatform\.(ME7|MED17|MED9|MOTRONIC)|EcuPlatform\.(ME7|MED17|MED9|MOTRONIC)\s*->"""
+            """(==|!=|in\s+setOf\([^)]*)\s*(?:data\.model\.)?EcuPlatform\.(ME7|MED17|MED9|MOTRONIC)|(?:data\.model\.)?EcuPlatform\.(ME7|MED17|MED9|MOTRONIC)\s*->"""
         )
         val violations = mutableListOf<String>()
         for (path in calibratorFiles) {

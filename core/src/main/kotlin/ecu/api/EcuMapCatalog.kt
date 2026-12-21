@@ -162,6 +162,9 @@ interface EcuMapCatalog {
      * paired with write-back denormalizers so BIN writes preserve native ECU axis and Z scaling.
      */
     data class OptimizerMapNormalization(
+        val kfldrlPair: Pair<TableDefinition, Map3d>? = null,
+        val kfldrlForAnalysis: Map3d? = kfldrlPair?.second,
+        val kfldrlWriteDenormalize: (Map3d) -> Map3d = { it },
         val kfldimxPair: Pair<TableDefinition, Map3d>? = null,
         val kfldimxForAnalysis: Map3d?,
         val kfldimxWriteDenormalize: (Map3d) -> Map3d = { it },
@@ -194,7 +197,10 @@ interface EcuMapCatalog {
         selectedMaps: Map<String, MapAssignment> = emptyMap(),
         autoDetect5120FromBin: Boolean = true,
         preferExplicitPairs: Boolean = false,
+        kfldrlPair: Pair<TableDefinition, Map3d>? = null,
     ): OptimizerMapNormalization = OptimizerMapNormalization(
+        kfldrlPair = kfldrlPair,
+        kfldrlForAnalysis = kfldrlPair?.second,
         kfldimxPair = kfldimxPair,
         kfldimxForAnalysis = kfldimxPair?.second,
         kfurlForAnalysis = kfurlPair?.second,

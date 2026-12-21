@@ -74,15 +74,10 @@ internal object AgentMe7Calibrators {
 
     private fun me7Krkte(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
         val ecuModule = ecu.registry.EcuModules.forPlatform(engine.platform)
-        val defaultDispCc = if (engine.platform == data.model.EcuPlatform.ME7) {
-            2671.0
-        } else {
-            ecuModule.physics.defaultDisplacementLiters * 1000.0
-        }
         val airDensity = args.dbl("air_density_g_dm3") ?: 1.2929
         val displacement = args.dbl("displacement_cc")
             ?: args.dbl("displacement_l")?.let { it * 1000.0 }
-            ?: defaultDispCc
+            ?: ecuModule.physics.defaultDisplacementCc
         val cylinders = args.int("cylinders") ?: ecuModule.physics.defaultCylinders
         val injectorCc = args.dbl("injector_cc") ?: 349.0
         val fuelDensity = args.dbl("fuel_density_g_cc") ?: 0.755

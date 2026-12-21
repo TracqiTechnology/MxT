@@ -37,11 +37,12 @@ class Med17EndToEndCustomerWorkflowTest {
     fun `real 404E DS1 customer workflow isolates E5 pump-gas vs E76 ethanol fuel trims, rescales DS1 scalar KFMIOP, PFI split, and 10 switch KFZW maps, and passes BinParser readback`(
         @TempDir tmp: File
     ) {
-        val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
+        val xdfSrc = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
         val otsBin = PrivateTestData.file("example/med17/404E/ots/ots-stage-2.bin")
         val e5Log = PrivateTestData.file("example/med17/logs/2026-03-22_18.13.11_log.csv")   // median ethanolpercent = 5.0%, mapswitch = 0
         val e76Log = PrivateTestData.file("example/med17/logs/2023-05-19_21.31.12_log.csv")  // median ethanolpercent = 75.7%, mapswitch = 1
 
+        val xdf = xdfSrc.copyTo(File(tmp, "404E_normal_copy.xdf"), overwrite = true)
         val defs = FileInputStream(xdf).use { XdfParser.parseToList(it).second }
         val baseCopy = otsBin.copyTo(File(tmp, "404E_ots_stage2.bin"), overwrite = true)
         val beforeMaps = FileInputStream(baseCopy).use { BinParser.parseToList(it, defs) }.associateBy { it.first.tableName }
@@ -119,6 +120,16 @@ class Med17EndToEndCustomerWorkflowTest {
                 e76Targets.all { it.contains("ethanol", ignoreCase = true) || beforeMaps[it]?.first?.tableDescription?.contains("Ethanol", true) == true },
                 "E76 ethanol log must target ONLY Ethanol rk_w tables! Got: $e76Targets"
             )
+            // Snapshot Gasoline rk_w tables after E5 trim vs after E76 trim: E76 trim must NOT touch ANY Gasoline rk_w table on disk!
+            val afterE76Maps = FileInputStream(draftFile).use { BinParser.parseToList(it, defs) }.associateBy { it.first.tableName }
+            for ((title, e5Pair) in afterE5Maps) {
+                if (title.contains("gasoline", ignoreCase = true) && e5Pair.first.tableDescription.contains("= rk_w")) {
+                    val afterZ = afterE76Maps[title]!!.second.zAxis
+                    for (r in afterZ.indices) for (c in afterZ[r].indices) {
+                        assertEquals(e5Pair.second.zAxis[r][c], afterZ[r][c], 1e-6, "Gasoline table '$title'[$r][$c] mutated by E76 log!")
+                    }
+                }
+            }
 
             // 3. DS1 1x1 scalar KFMIOP load ceiling rescale on real 404E DS1 OTS BIN
             val iopRes = engine.callTool("mxt_calibrate_med17", buildJsonObject {
@@ -160,20 +171,30 @@ class Med17EndToEndCustomerWorkflowTest {
             assertTrue(candHp > 350.0, "Expected realistic RS3 DAZA Stage-2 E76 power (>350 HP), got $candHp HP: $simRes")
         }
 
-        // Verify disk readback via BinParser on real 404E draft
+        // Verify disk readback via BinParser on real 404E draft across Opt eng tq, PFI share Ethanol 1, and KFZW Ethanol 1 + shared-axis siblings!
         val diskMaps = FileInputStream(draftFile).use { BinParser.parseToList(it, defs) }.associateBy { it.first.tableName }
         val iopDisk = assertNotNull(diskMaps["Opt eng tq"]).second
         assertTrue(iopDisk.xAxis.last() > 300.0, "404E Opt eng tq load axis ceiling must read > 300% on disk, got ${iopDisk.xAxis.last()}")
+        val pfiEth1 = assertNotNull(diskMaps["PFI share normal op HOM warm Ethanol 1"], "Missing PFI share normal op HOM warm Ethanol 1").second
+        assertTrue(pfiEth1.zAxis.all { row -> row.all { it in 0.0..1.0 } }, "Written 404E PFI split Ethanol 1 fraction must lie in 0..1.0 on disk")
+        val beforePfiEth1 = beforeMaps["PFI share normal op HOM warm Ethanol 1"]!!.second
+        assertTrue(
+            pfiEth1.zAxis.indices.any { r -> pfiEth1.zAxis[r].indices.any { c -> kotlin.math.abs(pfiEth1.zAxis[r][c] - beforePfiEth1.zAxis[r][c]) > 1e-4 } },
+            "Written 404E PFI split Ethanol 1 on disk must reflect reverse_pfi_split update"
+        )
+        val kfzwEth1 = assertNotNull(diskMaps["Ignition GDI ex cam control/std valve lift (MAIN) Ethanol 1"]).second
+        assertEquals(295.0, kfzwEth1.xAxis.last(), 0.5, "Written 404E KFZW Ethanol 1 load axis must read 295.0% on disk")
     }
 
     @Test
     fun `real 404E stock MED17 Stage-1 tune scales matrix KFMIOP with companion MDNORM, updates KFMIRL and boost targets, and gains power in 50 Hz plant simulator`(
         @TempDir tmp: File
     ) {
-        val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
+        val xdfSrc = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
         val stockBin = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
         val logFile = PrivateTestData.file("example/med17/logs/2026-03-22_18.13.11_log.csv")
 
+        val xdf = xdfSrc.copyTo(File(tmp, "404E_stock_copy.xdf"), overwrite = true)
         val stockCopy = stockBin.copyTo(File(tmp, "404E_stock.bin"), overwrite = true)
         val draftFile = File(tmp, "404E_stock.draft.bin")
         val defs = FileInputStream(xdf).use { XdfParser.parseToList(it).second }
@@ -209,17 +230,23 @@ class Med17EndToEndCustomerWorkflowTest {
             })
             assertTrue(irlRes["ok"]!!.jsonPrimitive.boolean && irlRes["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean, "404E KFMIRL failed: $irlRes")
 
-            // Raise OEM torque/load ceilings for Stage-1 simulation comparison
+            // Raise authentic Bosch MED17 Stage-1 torque/filling/pressure-ratio ceilings in 404E_normal.xdf
             for ((mapName, factor) in listOf(
-                "Max eng tq" to 1.25,
-                "Max filling" to 1.22,
-                "Max press ratio" to 1.18,
+                "Max indexed tq for sport mode" to 1.15,
+                "Max indicated tq for power lim" to 1.15,
+                "Limit of max tgt air filling dep on the intake man temp" to 1.22,
+                "Limit of max tgt air filling dep on the intake man temp Gasoline 0" to 1.22,
+                "Compression ratio to prot against overspd of turbo" to 1.18,
+                "Compression ratio to prot against overspd of turbo Gasoline 0" to 1.18,
+                "Compression ratio to limit the compressor outlet temp" to 1.18,
+                "Compression ratio to limit the compressor outlet temp Gasoline 0" to 1.18,
             )) {
                 if (engine.findMap(mapName) != null) {
-                    engine.callTool("mxt_write_map", buildJsonObject {
+                    val wRes = engine.callTool("mxt_write_map", buildJsonObject {
                         put("map_name", mapName)
                         put("scale_factor", factor)
                     })
+                    assertTrue(wRes["ok"]!!.jsonPrimitive.boolean, "Failed to scale '$mapName': $wRes")
                 }
             }
 
@@ -227,9 +254,16 @@ class Med17EndToEndCustomerWorkflowTest {
                 put("mode", "plant")
             })
             assertTrue(simRes["ok"]!!.jsonPrimitive.boolean, "404E stock->Stage-1 plant sim failed: $simRes")
+            val baseHp = simRes["base"]!!.jsonObject["peak_hp"]!!.jsonPrimitive.double
+            val candHp = simRes["candidate"]!!.jsonObject["peak_hp"]!!.jsonPrimitive.double
+            assertTrue(candHp > baseHp + 15.0, "404E Stage-1 KFMIOP+MDNORM+KFMIRL+limiters must gain > 15 HP over stock (base=$baseHp, cand=$candHp, sim=$simRes)")
         }
 
         val diskMapList = FileInputStream(draftFile).use { BinParser.parseToList(it, defs) }
+        val diskByName = diskMapList.associateBy { it.first.tableName }
+        assertTrue(diskByName["Opt eng tq"]!!.second.xAxis.last() > 260.0, "404E Stage-1 Opt eng tq load ceiling on disk must exceed 260%")
+        val irlOnDisk = assertNotNull(ecu.registry.EcuModules.forPlatform(EcuPlatform.MED17).mapCatalog.resolveCanonicalMap("KFMIRL", diskMapList, false)).second
+        assertTrue(irlOnDisk.zAxis.flatMap { row -> row.asList() }.max() > 240.0, "404E Stage-1 KFMIRL on disk must allow > 240% load")
         val primaryMdnorm = assertNotNull(domain.model.kfmiop.Kfmiop.findMdnormMap(diskMapList), "Expected MDNORM scalar in 404E_normal.xdf")
         assertTrue(
             primaryMdnorm.first.tableDescription.contains("MDNORM", ignoreCase = true),

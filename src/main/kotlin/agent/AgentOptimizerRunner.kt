@@ -67,6 +67,7 @@ internal object AgentOptimizerRunner {
             kfldrq2Pair = rawKfldrq2Pair,
             hack5120 = effectiveHack5120,
             selectedMaps = engine.activeCar()?.setup?.maps.orEmpty(),
+            kfldrlPair = kfldrlPair,
         )
         val kfmiopMaxEncodable = kfmiopPair?.first?.let { engine.binWriteGateway.encodableRange(it.zAxis)?.endInclusive }
 
@@ -81,7 +82,7 @@ internal object AgentOptimizerRunner {
                 ecu.api.EcuOptimizerAdapter.AnalysisRequest(
                     values = logMap,
                     rawMed17Values = rawMed17,
-                    kfldrlMap = kfldrlPair?.second,
+                    kfldrlMap = norm.kfldrlForAnalysis ?: kfldrlPair?.second,
                     kfldimxMap = norm.kfldimxForAnalysis,
                     kfpbrkMap = kfpbrkPair?.second,
                     kfmiopMap = kfmiopPair?.second,
@@ -122,10 +123,11 @@ internal object AgentOptimizerRunner {
             val writeMap = when (name) {
                 "KFMIOP" -> ecuModule.physics.denormalizeKfmiopForWrite(delta.suggested, pair.first)
                 "KFMIRL" -> ecuModule.physics.denormalizeKfmirlForWrite(delta.suggested, pair.first)
+                "KFLDRL" -> norm.kfldrlWriteDenormalize(delta.suggested)
                 "KFLDIMX" -> norm.kfldimxWriteDenormalize(delta.suggested)
                 else -> delta.suggested
             }
-            stagedProposals[name] = pair.first to if (name == "KFLDIMX" || name == "KFMIRL") writeMap else delta.suggested
+            stagedProposals[name] = pair.first to if (name == "KFLDIMX" || name == "KFMIRL" || name == "KFLDRL") writeMap else delta.suggested
             if (wantedTargets.isEmpty() || name in wantedTargets) {
                 proposedWrites += pair.first to writeMap
             }

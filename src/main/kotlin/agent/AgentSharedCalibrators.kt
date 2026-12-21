@@ -156,9 +156,24 @@ internal object AgentSharedCalibrators {
                 }
             }
         }
+        val effectiveMdnormNm = if (requestedMdnormNm != null && mdnormPairs.isNotEmpty()) {
+            // Snap to the coarsest companion scalar quantization (e.g. MDNORM/MoF_trqNorm_C 10 Nm step) so all
+            // synchronized scalars store identical physical torque and KFMIOP scales to that exact stored value.
+            val snappedCandidates = mdnormPairs.mapNotNull { (mDef, _) ->
+                if (mDef.zAxis.address != 0 && mDef.zAxis.sizeBits > 0) {
+                    runCatching { engine.binWriteGateway.storedValue(mDef.zAxis, requestedMdnormNm) }
+                        .getOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+                } else null
+            }
+            snappedCandidates.maxByOrNull { kotlin.math.abs(it - requestedMdnormNm) } ?: requestedMdnormNm
+        } else requestedMdnormNm
+        val mdnormNeedsSync = mdnormPairs.isNotEmpty() && effectiveMdnormNm != null && mdnormPairs.any { (_, mMap) ->
+            val cur = mMap.zAxis.firstOrNull()?.firstOrNull()
+            cur == null || kotlin.math.abs(effectiveMdnormNm - cur) > 0.05
+        }
         val mdnormChanged = mdnormPair != null && currentMdnormNm != null &&
-            requestedMdnormNm != null && kotlin.math.abs(requestedMdnormNm - currentMdnormNm) > 0.5
-        val mdnormScale = if (mdnormChanged && requestedMdnormNm!! > 0.0) currentMdnormNm!! / requestedMdnormNm else 1.0
+            effectiveMdnormNm != null && kotlin.math.abs(effectiveMdnormNm - currentMdnormNm) > 0.05
+        val mdnormScale = if (mdnormChanged && effectiveMdnormNm!! > 0.0) currentMdnormNm!! / effectiveMdnormNm else 1.0
 
         val calc = Kfmiop.calculateKfmiop(
             baseKfmiop = baseWorking,
@@ -210,9 +225,9 @@ internal object AgentSharedCalibrators {
             engine.pendingProposals.remove("KFMIOP")
         }
         val writeMap = ecuModule.physics.denormalizeKfmiopForWrite(writableKfmiop, def)
-        val mdnormWrites = if (mdnormChanged) {
+        val mdnormWrites = if (mdnormNeedsSync) {
             mdnormPairs.map { (mDef, mMap) ->
-                mDef to Map3d(mMap).apply { zAxis[0][0] = requestedMdnormNm!! }
+                mDef to Map3d(mMap).apply { zAxis[0][0] = effectiveMdnormNm!! }
             }
         } else emptyList()
         val writeRes = if (apply || dryRun) {

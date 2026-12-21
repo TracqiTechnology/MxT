@@ -519,14 +519,30 @@ internal object AgentProjectService {
         val kpFile = carDefs.kp?.let { File(it) }?.takeIf { it.isFile }
         val a2lFile = carDefs.a2l?.let { File(it) }?.takeIf { it.isFile }
 
+        var firstErr: Throwable? = null
         val xdfDefs = if (xdfFile != null) {
-            FileInputStream(xdfFile).use { XdfParser.parseToList(it).second }
+            runCatching { FileInputStream(xdfFile).use { XdfParser.parseToList(it).second } }
+                .onFailure { if (firstErr == null) firstErr = it }
+                .getOrDefault(emptyList())
         } else emptyList()
-        val csvDefs = if (csvFile != null) WinOlsCsvParser.parseFile(csvFile) else emptyList()
-        val kpDefs = if (kpFile != null) KpHintParser.parseFileDefinitions(kpFile) else emptyList()
-        val a2lDefs = if (a2lFile != null) A2lParser.parse(a2lFile).toTableDefinitions() else emptyList()
+        val csvDefs = if (csvFile != null) {
+            runCatching { WinOlsCsvParser.parseFile(csvFile) }
+                .onFailure { if (firstErr == null) firstErr = it }
+                .getOrDefault(emptyList())
+        } else emptyList()
+        val kpDefs = if (kpFile != null) {
+            runCatching { KpHintParser.parseFileDefinitions(kpFile) }
+                .onFailure { if (firstErr == null) firstErr = it }
+                .getOrDefault(emptyList())
+        } else emptyList()
+        val a2lDefs = if (a2lFile != null) {
+            runCatching { A2lParser.parse(a2lFile).toTableDefinitions() }
+                .onFailure { if (firstErr == null) firstErr = it }
+                .getOrDefault(emptyList())
+        } else emptyList()
 
         val merged = BinParser.mergeDefinitions(xdfDefs, csvDefs, kpDefs, a2lDefs)
+        if (merged.isEmpty() && firstErr != null) throw firstErr!!
         val formats = listOfNotNull(
             "xdf".takeIf { xdfFile != null },
             "csv".takeIf { csvFile != null },
