@@ -60,21 +60,16 @@ object Kfzw {
         kfzwNew: Array<Array<Double>>,
         minLoadPct: Double = 80.0,
         quantizeStepDeg: Double = 0.75,
-        minFloorDeg: Double = -13.5,
-        quantizeOffsetDeg: Double = 0.0
+        minFloorDeg: Double = -13.5
     ): Array<Array<Double>> {
         if (kfzwOld.isEmpty() || kfzwNew.isEmpty() || xAxisOld.isEmpty() || xAxisNew.isEmpty()) {
             return kfzwNew
         }
         val step = quantizeStepDeg.takeIf { it.isFinite() && it > 0.0 } ?: 0.75
-        val offset = quantizeOffsetDeg.takeIf { it.isFinite() } ?: 0.0
         val oldColsMax = xAxisOld.size
         val newColsMax = xAxisNew.size
 
-        fun floorToGrid(v: Double): Double {
-            val q = kotlin.math.floor((v - offset) / step + 1e-9) * step + offset
-            return maxOf(q, minFloorDeg)
-        }
+        fun floorRaw(v: Double): Double = kotlin.math.floor(v / step + 1e-9) * step
 
         fun evalPiecewiseFlatTop(xs: Array<Double>, zs: Array<Double>, len: Int, xq: Double): Double {
             if (len <= 0) return minFloorDeg
@@ -103,6 +98,11 @@ object Kfzw {
             val outRow = kfzwNew[row].copyOf()
             val newLen = minOf(newColsMax, outRow.size)
             if (oldLen == 0 || newLen == 0) return@Array outRow
+
+            // Never raise cells that were already more retarded than minFloorDeg in stock kfzwOld
+            val oldRowMin = (0 until oldLen).map { oldRow[it] }.filter { it.isFinite() }.minOrNull()
+            val rowFloor = if (oldRowMin != null && oldRowMin < minFloorDeg) minOf(minFloorDeg, floorRaw(oldRowMin)) else minFloorDeg
+            fun floorToGrid(v: Double): Double = maxOf(floorRaw(v), rowFloor)
 
             val oldTop = xAxisOld[oldLen - 1]
             // Pass 1: Clamp breakpoints at or above minLoadPct to flat-top base curve and floor

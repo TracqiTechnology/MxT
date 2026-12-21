@@ -280,12 +280,25 @@ internal object AgentSharedCalibrators {
             val knockPulled: Int
         )
 
+        fun axisStep(axis: data.parser.xdf.AxisDefinition): Double? = runCatching {
+            val s = kotlin.math.abs(engine.binWriteGateway.decodeRaw(axis, 1) - engine.binWriteGateway.decodeRaw(axis, 0))
+            if (s.isFinite() && s > 0.0) s else null
+        }.getOrNull()
+
+        fun snapAxisToStored(axisDef: data.parser.xdf.AxisDefinition?, values: Array<Double>): Array<Double> {
+            axisDef ?: return values
+            return Array(values.size) { i ->
+                runCatching { engine.binWriteGateway.storedValue(axisDef, values[i]) }
+                    .getOrNull()?.takeIf { it.isFinite() } ?: values[i]
+            }
+        }
+
         val computedTargets = targets.map { (def, baseMap) ->
             var res = Map3d(baseMap)
             var axesChanged = false
             var loadAxisChanged = false
-            val zStep = domain.model.me7.Hack5120Mode.linearSlope(def.zAxis) ?: 0.75
-            val newLoadAxis = explicitX
+            val zStep = axisStep(def.zAxis) ?: 0.75
+            val rawLoadAxis = explicitX
                 ?: targetMaxLoad?.let { RescaleAxis.rescaleAxis(baseMap.xAxis, it) }
                 ?: if (syncX) normalizedKfmiop?.xAxis?.let { iopX ->
                     if (iopX.size == baseMap.xAxis.size) {
@@ -294,6 +307,7 @@ internal object AgentSharedCalibrators {
                         iopX.lastOrNull()?.let { top -> RescaleAxis.rescaleAxis(baseMap.xAxis, top) }
                     }
                 } else null
+            val newLoadAxis = rawLoadAxis?.let { if (!isKfzwop) snapAxisToStored(def.xAxis, it) else it }
             if (newLoadAxis != null && newLoadAxis.size == baseMap.xAxis.size) {
                 val rawNewZ = Kfzw.generateKfzw(baseMap.xAxis, baseMap.zAxis, newLoadAxis)
                 val newZ = if (!isKfzwop) {
@@ -311,7 +325,7 @@ internal object AgentSharedCalibrators {
                 axesChanged = true
                 loadAxisChanged = true
             }
-            val newRpmAxis = explicitY
+            val rawRpmAxis = explicitY
                 ?: targetMaxRpm?.let { RescaleAxis.rescaleAxis(res.yAxis, it) }
                 ?: if (syncY) normalizedKfmiop?.yAxis?.let { iopY ->
                     if (iopY.size == res.yAxis.size) {
@@ -320,6 +334,7 @@ internal object AgentSharedCalibrators {
                         iopY.lastOrNull()?.let { top -> RescaleAxis.rescaleAxis(res.yAxis, top) }
                     }
                 } else null
+            val newRpmAxis = rawRpmAxis?.let { if (!isKfzwop) snapAxisToStored(def.yAxis, it) else it }
             if (newRpmAxis != null && newRpmAxis.size == res.yAxis.size) {
                 res = AxisRescaler.rescaleYAxis(res, newRpmAxis).rescaledMap
                 if (!isKfzwop && loadAxisChanged) {
@@ -357,7 +372,8 @@ internal object AgentSharedCalibrators {
                 { sibDef, sibBase, resampledSib ->
                     val tn = sibDef.tableName.trim().uppercase(Locale.ROOT)
                     val isExcluded = tn.contains("KFZWOP") || tn.contains("KFZWMS") ||
-                        tn.contains("KFZWMN") || tn.contains("KFDZW") || tn.contains("OPTIMAL")
+                        tn.contains("KFZWMN") || tn.contains("KFDZW") || tn.contains("KFDZK") ||
+                        tn.contains("KFSWKFZK") || tn.contains("OPTIMAL")
                     val isIgnAdvance = !isExcluded && (
                         tn.startsWith("KFZW") ||
                             sibDef.tableDescription.contains("ignition", ignoreCase = true) ||
@@ -365,17 +381,19 @@ internal object AgentSharedCalibrators {
                             sibDef.zAxis.unit.contains("deg", ignoreCase = true) ||
                             sibDef.zAxis.unit.contains("°")
                         )
-                    val xAxisMoved = sibBase.xAxis.size == resampledSib.xAxis.size &&
-                        sibBase.xAxis.indices.any { kotlin.math.abs(resampledSib.xAxis[it] - sibBase.xAxis[it]) > 1e-6 }
+                    val storedSibX = snapAxisToStored(sibDef.xAxis, resampledSib.xAxis)
+                    val storedSibY = snapAxisToStored(sibDef.yAxis, resampledSib.yAxis)
+                    val xAxisMoved = sibBase.xAxis.size == storedSibX.size &&
+                        sibBase.xAxis.indices.any { kotlin.math.abs(storedSibX[it] - sibBase.xAxis[it]) > 1e-6 }
                     if (isIgnAdvance && xAxisMoved && sibBase.zAxis.isNotEmpty() && resampledSib.zAxis.isNotEmpty()) {
-                        val yAxisMoved = sibBase.yAxis.size == resampledSib.yAxis.size &&
-                            sibBase.yAxis.indices.any { kotlin.math.abs(resampledSib.yAxis[it] - sibBase.yAxis[it]) > 1e-6 }
+                        val yAxisMoved = sibBase.yAxis.size == storedSibY.size &&
+                            sibBase.yAxis.indices.any { kotlin.math.abs(storedSibY[it] - sibBase.yAxis[it]) > 1e-6 }
                         val alignedBase = if (yAxisMoved) {
-                            AxisRescaler.rescaleYAxis(sibBase, resampledSib.yAxis).rescaledMap
+                            AxisRescaler.rescaleYAxis(sibBase, storedSibY).rescaledMap
                         } else {
                             sibBase
                         }
-                        val sibStep = domain.model.me7.Hack5120Mode.linearSlope(sibDef.zAxis) ?: 0.75
+                        val sibStep = axisStep(sibDef.zAxis) ?: 0.75
                         val sibMinBase = alignedBase.zAxis.flatMap { it.asList() }.filter { it.isFinite() }.minOrNull() ?: -13.5
                         val sibBounds = engine.binWriteGateway.encodableRange(sibDef.zAxis)
                         val floorDeg = minOf(-13.5, sibMinBase).let { f ->
@@ -384,7 +402,7 @@ internal object AgentSharedCalibrators {
                         val clampedZ = Kfzw.clampNoAdvanceOverBase(
                             xAxisOld = alignedBase.xAxis,
                             kfzwOld = alignedBase.zAxis,
-                            xAxisNew = resampledSib.xAxis,
+                            xAxisNew = storedSibX,
                             kfzwNew = resampledSib.zAxis,
                             quantizeStepDeg = sibStep,
                             minFloorDeg = floorDeg,

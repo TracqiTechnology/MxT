@@ -193,8 +193,10 @@ class AgentErgonomicsAndRoundTripTddTest {
 
             assertTrue("NMAX" in byName, "diff_draft must include NMAX; got ${byName.keys}")
             assertEquals(1, byName["NMAX"]!!["changed_cells"]!!.jsonPrimitive.int)
+            assertFalse(byName["NMAX"]!!["axis_changed"]!!.jsonPrimitive.boolean, "Unchanged scalar axis must report axis_changed=false")
             assertTrue("FKKVS" in byName, "diff_draft must include FKKVS; got ${byName.keys}")
             assertTrue(byName["FKKVS"]!!["changed_cells"]!!.jsonPrimitive.int >= 200)
+            assertFalse(byName["FKKVS"]!!["axis_changed"]!!.jsonPrimitive.boolean, "Unchanged FKKVS axes must report axis_changed=false")
             assertTrue("KFSZT" in byName, "diff_draft must include KFSZT; got ${byName.keys}")
             assertTrue("KFURL" in byName, "diff_draft must include 1-count KFURL edit (~2.29e-6); got ${byName.keys}")
             assertEquals(1, byName["KFURL"]!!["changed_cells"]!!.jsonPrimitive.int)
@@ -205,16 +207,22 @@ class AgentErgonomicsAndRoundTripTddTest {
             // Canonical non-alias views must be chosen for duplicate-address LAMFA and LDRXN_1_A
             val lamfaDiff = byName["LAMFA"] ?: error("diff_draft missing LAMFA; got ${byName.keys}")
             assertEquals(1, lamfaDiff["changed_cells"]!!.jsonPrimitive.int)
+            val lamfaAbsDelta = kotlin.math.abs(lamfaDiff["max_signed_delta"]!!.jsonPrimitive.double)
             assertTrue(
-                kotlin.math.abs(lamfaDiff["max_signed_delta"]!!.jsonPrimitive.double) < 0.5,
-                "LAMFA diff must report Lambda delta (~-0.18), not AFR (~-2.6): $lamfaDiff"
+                lamfaAbsDelta in 0.05..0.5,
+                "LAMFA diff must report non-zero Lambda delta (~0.18), not 0 or AFR (~2.6): $lamfaDiff"
             )
             val ldrxnDiff = byName["LDRXN_1_A"] ?: error("diff_draft missing LDRXN_1_A; got ${byName.keys}")
-            assertEquals("%", ldrxnDiff["unit"]!!.jsonPrimitive.content, "LDRXN_1_A diff must prefer % load over PSI")
+            assertEquals("%", ldrxnDiff["unit"]!!.jsonPrimitive.content)
             assertEquals(1, ldrxnDiff["changed_cells"]!!.jsonPrimitive.int)
+            assertTrue(
+                ldrxnDiff["max_signed_delta"]!!.jsonPrimitive.double > 15.0,
+                "LDRXN_1_A diff must report % load delta (~+35%), not PSI alias (~+5 PSI): $ldrxnDiff"
+            )
 
-            // Zero duplicate storage addresses across all diff entries
+            // Zero duplicate storage addresses across all diff entries (and every entry has address_hex)
             val addrs = mapChanges.mapNotNull { it["address_hex"]?.jsonPrimitive?.content }
+            assertEquals(mapChanges.size, addrs.size, "Every diff_draft entry must include address_hex")
             assertEquals(addrs.distinct().size, addrs.size, "diff_draft must not emit duplicate storage addresses: $addrs")
         } finally {
             eng.close()
@@ -281,34 +289,94 @@ class AgentErgonomicsAndRoundTripTddTest {
             assertTrue(hbnMbar["ok"]!!.jsonPrimitive.boolean)
             assertTrue(hbnMbar["unit"]!!.jsonPrimitive.content.contains("mBar", ignoreCase = true))
 
-            // 5) Explicit address_hex disambiguation on get, cell, axis, write_map + invalid hex error
-            val byAddr = eng.callTool("mxt_inspect_map", buildJsonObject {
-                put("action", "get"); put("map_name", "LDRXN_1_A"); put("address_hex", "0x1dcf4")
+            // 5) Explicit address_hex override selecting a DIFFERENT table than name-only resolution
+            //    across get, cell, lookup, axis, and write_map (+ invalid hex refusal)
+            val kfsztInfo = eng.callTool("mxt_inspect_map", buildJsonObject {
+                put("action", "get"); put("map_name", "KFSZT")
             })
-            assertTrue(byAddr["ok"]!!.jsonPrimitive.boolean)
-            assertEquals("0x1dcf4", byAddr["address_hex"]!!.jsonPrimitive.content)
-            assertFalse(byAddr["description"]!!.jsonPrimitive.content.contains("PSI", ignoreCase = true))
+            val kfsztAddr = kfsztInfo["address_hex"]!!.jsonPrimitive.content
+            assertNotEquals("0x1dcf4", kfsztAddr)
+
+            val byAddrOverride = eng.callTool("mxt_inspect_map", buildJsonObject {
+                put("action", "get"); put("map_name", "LDRXN_1_A"); put("address_hex", kfsztAddr)
+            })
+            assertTrue(byAddrOverride["ok"]!!.jsonPrimitive.boolean)
+            assertEquals("KFSZT", byAddrOverride["name"]!!.jsonPrimitive.content, "address_hex must override name-only lookup")
 
             val cellByAddr = eng.callTool("mxt_inspect_map", buildJsonObject {
-                put("action", "cell"); put("map_name", "LDRXN_1_A"); put("address_hex", "0x1dcf4"); put("x", 4000.0)
+                put("action", "cell"); put("map_name", "LDRXN_1_A"); put("address_hex", kfsztAddr); put("x", 10.0)
             })
             assertTrue(cellByAddr["ok"]!!.jsonPrimitive.boolean)
-            assertTrue(cellByAddr["value"]!!.jsonPrimitive.double > 100.0)
+            assertEquals("KFSZT", cellByAddr["map"]!!.jsonPrimitive.content)
+
+            val lookupByAddr = eng.callTool("mxt_inspect_map", buildJsonObject {
+                put("action", "lookup"); put("map_name", "LDRXN_1_A"); put("address_hex", kfsztAddr); put("x", 10.0)
+            })
+            assertTrue(lookupByAddr["ok"]!!.jsonPrimitive.boolean)
+            assertEquals("KFSZT", lookupByAddr["map"]!!.jsonPrimitive.content)
+
+            val axisByAddr = eng.callTool("mxt_inspect_map", buildJsonObject {
+                put("action", "axis"); put("map_name", "LDRXN_1_A"); put("address_hex", kfsztAddr)
+            })
+            assertTrue(axisByAddr["ok"]!!.jsonPrimitive.boolean)
+            assertEquals("KFSZT", axisByAddr["map"]!!.jsonPrimitive.content)
 
             val writeByAddr = eng.callTool("mxt_write_map", buildJsonObject {
                 put("map_name", "LDRXN_1_A")
-                put("address_hex", "0x1dcf4")
-                put("edits", buildJsonArray { add(buildJsonObject { put("row", 0); put("col", 4); put("value", 165.0) }) })
+                put("address_hex", kfsztAddr)
+                put("add_offset", 0.1)
                 put("dry_run", true)
             })
             assertTrue(writeByAddr["ok"]!!.jsonPrimitive.boolean)
-            assertEquals("LDRXN_1_A", writeByAddr["primary_map"]!!.jsonPrimitive.content)
+            assertEquals("KFSZT", writeByAddr["primary_map"]!!.jsonPrimitive.content)
 
             val badHex = eng.callTool("mxt_inspect_map", buildJsonObject {
                 put("action", "get"); put("map_name", "LDRXN_1_A"); put("address_hex", "not_hex")
             })
             assertFalse(badHex["ok"]!!.jsonPrimitive.boolean)
             assertTrue(badHex["error"]!!.jsonPrimitive.content.contains("Invalid address_hex"))
+
+            // 6) Multi-candidate alias tie-breaking & word-boundary guard ("baro"/"barometric" != "bar")
+            val baroPsiAlias = TableDefinition(
+                tableName = "SYNTH_BARO_TEST",
+                tableDescription = "Boost ceiling (PSI)",
+                xAxis = null,
+                yAxis = null,
+                zAxis = AxisDefinition("z", 0, 0x7000, 1, 8, 1, 1, "PSI", "X", "X", emptyList())
+            )
+            val baroNative = TableDefinition(
+                tableName = "SYNTH_BARO_TEST",
+                tableDescription = "Barometric boost ratio",
+                xAxis = null,
+                yAxis = null,
+                zAxis = AxisDefinition("z", 0, 0x7000, 1, 8, 1, 1, "-", "X", "X", emptyList())
+            )
+            val optInPsiFirst = TableDefinition(
+                tableName = "SYNTH_PSI_TEST",
+                tableDescription = "Boost ceiling (PSI)",
+                xAxis = null,
+                yAxis = null,
+                zAxis = AxisDefinition("z", 0, 0x7004, 1, 8, 1, 1, "PSI", "X", "X", emptyList())
+            )
+            val optInNativeSecond = TableDefinition(
+                tableName = "SYNTH_PSI_TEST",
+                tableDescription = "Native boost ratio",
+                xAxis = null,
+                yAxis = null,
+                zAxis = AxisDefinition("z", 0, 0x7004, 1, 8, 1, 1, "-", "X", "X", emptyList())
+            )
+            val origMaps = eng.mapList
+            eng.mapList = origMaps + listOf(
+                baroPsiAlias to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(22.0))),
+                baroNative to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(2.5))),
+                optInPsiFirst to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(22.0))),
+                optInNativeSecond to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(2.5))),
+            )
+            // Plain query with "BARO" must NOT trigger "bar" alias -> skips (PSI) and picks "Barometric boost ratio"
+            assertEquals("Barometric boost ratio", eng.findMap("SYNTH_BARO_TEST")!!.first.tableDescription)
+            // Query naming "PSI" with >1 candidates opts into the PSI alias instead of skipping to native
+            assertEquals("Boost ceiling (PSI)", eng.findMap("SYNTH_PSI_TEST")!!.first.tableDescription)
+            eng.mapList = origMaps
         } finally {
             eng.close()
         }
@@ -347,8 +415,8 @@ class AgentErgonomicsAndRoundTripTddTest {
             assertTrue(axisRes["ok"]!!.jsonPrimitive.boolean)
             val xAxisVals = axisRes["x_axis"]!!.jsonArray.map { it.jsonPrimitive.double }
             assertTrue(
-                xAxisVals.any { kotlin.math.abs(it - kotlin.math.round(it * 1000.0) / 1000.0) > 1e-5 },
-                "inspect_map(axis) must preserve >3 decimal places on 16-bit KFZW load breakpoints: $xAxisVals"
+                xAxisVals.any { kotlin.math.abs(it - kotlin.math.round(it * 10000.0) / 10000.0) > 1e-6 },
+                "inspect_map(axis) must preserve >4 decimal places on 16-bit KFZW load breakpoints (not pre-fix 4dp): $xAxisVals"
             )
 
             val writeBack = eng.callTool("mxt_write_map", buildJsonObject {
@@ -371,8 +439,7 @@ class AgentErgonomicsAndRoundTripTddTest {
             assertFalse(bad["ok"]!!.jsonPrimitive.boolean, "Genuine overflow 105% must still be refused by W5")
             assertNotEquals("ok", bad["code"]?.jsonPrimitive?.content)
             assertTrue(
-                bad["error"]!!.jsonPrimitive.content.contains("outside", ignoreCase = true) ||
-                    bad["error"]!!.jsonPrimitive.content.contains("KFMIZUFIL", ignoreCase = true),
+                bad["error"]!!.jsonPrimitive.content.contains("outside", ignoreCase = true),
                 "W5 refusal must explain out-of-range encoding error: $bad"
             )
         } finally {
@@ -393,15 +460,15 @@ class AgentErgonomicsAndRoundTripTddTest {
                 kpAddressNote = kpNote,
             )
 
-            // Upward-sloping tail [20, 40, 60, 80, 100, 120] -> [30, 25.5, 21, 15, 9, 12] (positive +3° tail slope!)
+            // Upward-sloping tail with distinct RPM rows so Y-axis rescaling exercises real row interpolation
             val kfzwDef = makeDef("KFZW", rows = 3, cols = 6)
             val kfzwMap = Map3d(
                 xAxis = arrayOf(20.0, 40.0, 60.0, 80.0, 100.0, 120.0),
                 yAxis = arrayOf(2000.0, 4000.0, 6000.0),
                 zAxis = arrayOf(
+                    arrayOf(27.0, 22.5, 18.0, 12.0, 6.0, 9.0),
                     arrayOf(30.0, 25.5, 21.0, 15.0, 9.0, 12.0),
-                    arrayOf(30.0, 25.5, 21.0, 15.0, 9.0, 12.0),
-                    arrayOf(30.0, 25.5, 21.0, 15.0, 9.0, 12.0),
+                    arrayOf(33.0, 28.5, 24.0, 18.0, 12.0, 15.0),
                 )
             )
             val kfzwopDef = makeDef("KFZWOP", rows = 3, cols = 6)
@@ -428,10 +495,11 @@ class AgentErgonomicsAndRoundTripTddTest {
             val stagedZw = eng.pendingProposals["KFZW"]!!.second
             assertEquals(200.0, stagedZw.xAxis.last(), 0.1, "Mismatched sync_x must rescale top load to 200%")
             assertEquals(7500.0, stagedZw.yAxis.last(), 1.0, "Mismatched sync_y must rescale top RPM to 7500")
-            assertEquals(30.0, stagedZw.zAxis[1][0], 1e-6, "Cruise column below 80% load (20%) must stay preserved")
+            assertEquals(27.0, stagedZw.zAxis[0][0], 0.01, "Cruise column below 80% load (2000 RPM @ 20%) must stay preserved")
+            assertEquals(31.125, stagedZw.zAxis[1][0], 0.05, "Y-rescaled row 1 (4750 RPM @ 20%) must interpolate between 4000 (30°) and 6000 (33°)")
             assertTrue(
-                stagedZw.zAxis[1].last() <= 12.0 + 1e-6,
-                "Upward-sloping tail past oldTop (120% -> 200%) must clamp <= 12.0°, got ${stagedZw.zAxis[1].last()}"
+                stagedZw.zAxis[1].last() <= 13.125 + 1e-6,
+                "Upward-sloping tail past oldTop (120% -> 200%) at 4750 RPM must clamp <= 13.125°, got ${stagedZw.zAxis[1].last()}"
             )
 
             // 2) KFZWOP bypasses clampNoAdvanceOverBase (preserves linear extrapolation > 15°)

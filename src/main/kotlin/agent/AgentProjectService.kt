@@ -382,10 +382,11 @@ internal object AgentProjectService {
         val allChanges = mutableListOf<TableDiffEntry>()
         for ((_, group) in byStorage) {
             val canonical = group.filterNot { MxTAgentEngine.isDisplayAlias(it.first.first) }.ifEmpty { group }
-            val entry = canonical.firstNotNullOfOrNull { (defAndBase, cMap) ->
+            val entries = canonical.mapNotNull { (defAndBase, cMap) ->
                 computeDiffEntry(defAndBase.first, defAndBase.second, cMap)
             }
-            if (entry != null) allChanges += entry
+            val chosen = entries.firstOrNull { it.axesChanged } ?: entries.firstOrNull()
+            if (chosen != null) allChanges += chosen
         }
         allChanges.sortBy { it.def.zAxis.address }
 

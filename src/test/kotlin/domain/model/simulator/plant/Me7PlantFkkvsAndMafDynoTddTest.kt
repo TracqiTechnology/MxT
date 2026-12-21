@@ -143,8 +143,9 @@ class Me7PlantFkkvsAndMafDynoTddTest {
             krkteVal = 0.03363,
             fkkvsFn = { ti, rpm ->
                 when {
-                    rpm in 4500.0..5500.0 && ti in 7.0..10.0 -> 0.88
-                    ti <= 4.0 -> 1.25
+                    // Sharp step at ti=8.0ms distinguishes te=7.57ms from ti=te+tvub=8.27ms
+                    rpm in 4500.0..5500.0 && ti >= 8.0 && ti <= 10.0 -> 0.88
+                    ti < 8.0 -> 1.25
                     else -> 1.0
                 }
             }
@@ -188,6 +189,31 @@ class Me7PlantFkkvsAndMafDynoTddTest {
             targetLambda = 0.80
         )
         assertEquals(1.08, rKfkhfm, 0.01, "KFKHFM at (5000 RPM, load=180%) must increase commanded fuel ratio to 1.08")
+
+        // Unchanged non-1.0 FKKVS / KFKHFM maps must yield ratio == 1.0 (pins / fkkvsBase and / kfkhfmBase)
+        assertEquals(
+            1.0,
+            fueling.commandedFuelRatio(candFkkvs, candFkkvs, 5000.0, 180.0, 900.0, targetLambda = 0.80),
+            1e-6,
+            "Identical non-1.0 FKKVS maps must yield commandedFuelRatio == 1.0"
+        )
+        assertEquals(
+            1.0,
+            fueling.commandedFuelRatio(candKfkhfm, candKfkhfm, 5000.0, 180.0, 900.0, targetLambda = 0.80),
+            1e-6,
+            "Identical non-1.0 KFKHFM maps must yield commandedFuelRatio == 1.0"
+        )
+
+        // Verify FKKVS change shifts simulated STFT through ClosedLoopEngineSimulator
+        val pull = synthesizeRoadLoadPull(VehicleDynoProfile.B5_S4, trueNmPerLoad = 3.0, gear = 3, includeSpeedKmh = true)
+        val plant = EnginePlantCalibrator.calibrate(pull, base)
+        val cond = ClosedLoopEngineSimulator.defaultConditionsFor(plant).copy(startRpm = 4600.0, endRpm = 5400.0)
+        val simCmp = ClosedLoopEngineSimulator.compareBins(plant, base, candFkkvs, cond)
+        assertTrue(
+            simCmp.candidateResult.metrics.meanStftPct > simCmp.baseResult.metrics.meanStftPct + 2.0,
+            "Reducing FKKVS to 0.88 in 4600..5400 RPM must shift simulated STFT positive (leaner): " +
+                "base=${simCmp.baseResult.metrics.meanStftPct}, cand=${simCmp.candidateResult.metrics.meanStftPct}"
+        )
 
         // Verify injector-swap candidate lookup uses candidate's own KRKTE pulsewidth (~8.27ms),
         // not base's larger KRKTE=0.06726 pulsewidth (~15.83ms)
@@ -415,5 +441,29 @@ class Me7PlantFkkvsAndMafDynoTddTest {
             targetLambda = 0.80
         )
         assertEquals(1.0, ratio, 1e-6, "At 0% PFI share (100% GDI), editing MED17 FKKVSPFI must leave commandedFuelRatio at 1.0")
+
+        // Also pin the EnginePlantModel !hasMed17Dual defense-in-depth guard when a dual-injection MED17 XDF
+        // names a PFI correction table "FKKVS_PFI" (which binds byBoschSymbol("FKKVS")): ratio must still stay 1.0!
+        val fkkvsUnderscoreDef = fkkvsPfiDef.copy(tableName = "FKKVS_PFI")
+        fun buildMed17WithBoundFkkvs(valFactor: Double): EcuCalibrationSnapshot = EcuCalibrationSnapshot.fromMapList(
+            mapList = listOf(
+                fkkvsUnderscoreDef to map2d(ti, rpm) { _, _ -> valFactor },
+                krktePfiDef to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(0.045))),
+                krkteGdiDef to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(0.028))),
+                dummyDef("TVUB_PFI") to tvubMap,
+            ),
+            platform = EcuPlatform.MED17,
+            label = "med17-bound-$valFactor",
+            profile = null
+        )
+        val dualGuardRatio = fueling.commandedFuelRatio(
+            base = buildMed17WithBoundFkkvs(1.0),
+            candidate = buildMed17WithBoundFkkvs(0.85),
+            rpm = 4000.0,
+            loadPct = 180.0,
+            trueAirflowKgH = 850.0,
+            targetLambda = 0.80
+        )
+        assertEquals(1.0, dualGuardRatio, 1e-6, "Dual-injection MED17 guard must never apply single-injector FKKVS unweighted")
     }
 }

@@ -25,6 +25,8 @@ class KfzwSafetyAndSyncTddTest {
 
     private val me7Bin = File("binaries/me7/8D0907551M-0002-5120-16bit-kfzw.bin")
     private val me7Xdf = File("binaries/me7/8D0907551M-0002-5120-16bit-kfzw.xdf")
+    private val dualAxisBin = File("example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin")
+    private val dualAxisXdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
 
     private fun copyToTemp(src: File, dir: File, name: String = src.name): File {
         val dst = File(dir, name)
@@ -189,8 +191,136 @@ class KfzwSafetyAndSyncTddTest {
                 interp1d(writtenKfzw.xAxis, writtenKfzw.zAxis[12], 120.0) > 5.0,
                 "5000 RPM @ 120% load timing must stay realistic (> 5°), not collapsed to floor"
             )
+
+            // Direct rescale on KFZW2 (stock row 0 ends at -17.25°/-18.0° < -13.5°) must never raise cells up to -13.5°
+            val zw2DirectRes = eng.callTool("mxt_calibrate_me7", buildJsonObject {
+                put("calculator", "kfzw")
+                put("map_name", "KFZW2")
+                put("target_max_load", 250.0)
+                put("apply_to_draft", true)
+            })
+            assertTrue(zw2DirectRes["ok"]!!.jsonPrimitive.boolean, "Direct KFZW2 rescale failed: $zw2DirectRes")
+            val writtenAfterZw2 = FileInputStream(draftBin).use { BinParser.parseToList(it, defs) }
+            val writtenZw2Direct = writtenAfterZw2.first { it.first.tableName == "KFZW2" }.second
+            assertTrue(
+                writtenZw2Direct.zAxis[0].last() <= -17.25 + 1e-6,
+                "Stock KFZW2 row 0 (-17.25°/-18.0°) must never be raised up to -13.5°, got ${writtenZw2Direct.zAxis[0].last()}"
+            )
         } finally {
             eng.close()
+        }
+    }
+
+    @Test
+    fun `MCP calcKfzw snaps 8-bit RPM axis before clamping and preserves 16-bit KFZW2 on dual-axis XDF with diff_draft axis_changed`(@TempDir dir: File) {
+        assertTrue(me7Bin.isFile && me7Xdf.isFile, "Missing canonical ME7 fixtures")
+        assertTrue(dualAxisBin.isFile && dualAxisXdf.isFile, "Missing dual-axis ME7 example fixtures")
+
+        // Part A: 8-bit 40-RPM axis truncation guard on 551M (target_max_load=250, target_max_rpm=7200)
+        val tmpBin = copyToTemp(me7Bin, dir, "rpm_base.bin")
+        val tmpXdf = copyToTemp(me7Xdf, dir, "rpm_def.xdf")
+        val rpmDraft = File(dir, "rpm_draft.bin")
+        val eng1 = MxTAgentEngine(storeRoot = File(dir, "store1"))
+        try {
+            assertTrue(eng1.callTool("mxt_load_ecu", buildJsonObject {
+                put("definition_path", tmpXdf.absolutePath)
+                put("bin_path", tmpBin.absolutePath)
+                put("platform", "ME7")
+                put("hack_5120", true)
+                put("create_draft", true)
+                put("draft_path", rpmDraft.absolutePath)
+            })["ok"]!!.jsonPrimitive.boolean)
+
+            val baseKfzw = eng1.findMap("KFZW")!!.second
+            val baseKfzw2 = eng1.findMap("KFZW2")!!.second
+            val res = eng1.callTool("mxt_calibrate_me7", buildJsonObject {
+                put("calculator", "kfzw")
+                put("target_max_load", 250.0)
+                put("target_max_rpm", 7200.0)
+                put("apply_to_draft", true)
+            })
+            assertTrue(res["ok"]!!.jsonPrimitive.boolean, "calcKfzw with target_max_rpm failed: $res")
+
+            val defs = FileInputStream(tmpXdf).use { XdfParser.parseToList(it).second }
+            val writtenMaps = FileInputStream(rpmDraft).use { BinParser.parseToList(it, defs) }
+            val wKfzw = writtenMaps.first { it.first.tableName == "KFZW" }.second
+            val wKfzw2 = writtenMaps.first { it.first.tableName == "KFZW2" }.second
+
+            fun checkExactWrittenRows(label: String, base: Map3d, written: Map3d) {
+                for (r in written.yAxis.indices) {
+                    val rpm = written.yAxis[r]
+                    var load = 80.0
+                    while (load <= written.xAxis.last() + 1e-6) {
+                        val baseVal = base.lookup(load.coerceAtMost(base.xAxis.last()), rpm)
+                        val newVal = interp1d(written.xAxis, written.zAxis[r], load)
+                        assertTrue(
+                            newVal <= baseVal + 0.05,
+                            "$label row $r (rpm=$rpm) @ load=$load%: written ($newVal°) must not advance over base ($baseVal°)"
+                        )
+                        load += 5.0
+                    }
+                }
+            }
+            checkExactWrittenRows("KFZW", baseKfzw, wKfzw)
+            checkExactWrittenRows("KFZW2", baseKfzw2, wKfzw2)
+        } finally {
+            eng1.close()
+        }
+
+        // Part B: Dual 8-bit/16-bit XDF — sibling orig lookup must match exact TableDefinition (0x10032, not 0x100FF)
+        // and diff_draft must report axis_changed=true with zero duplicate storage addresses.
+        val dBin = copyToTemp(dualAxisBin, dir, "dual_base.bin")
+        val dXdf = copyToTemp(dualAxisXdf, dir, "dual_def.xdf")
+        val dDraft = File(dir, "dual_draft.bin")
+        val eng2 = MxTAgentEngine(storeRoot = File(dir, "store2"))
+        try {
+            assertTrue(eng2.callTool("mxt_load_ecu", buildJsonObject {
+                put("definition_path", dXdf.absolutePath)
+                put("bin_path", dBin.absolutePath)
+                put("platform", "ME7")
+                put("create_draft", true)
+                put("draft_path", dDraft.absolutePath)
+            })["ok"]!!.jsonPrimitive.boolean)
+
+            // First rescale 16-bit KFZW to 240%, then rescale again to 260%
+            assertTrue(eng2.callTool("mxt_calibrate_me7", buildJsonObject {
+                put("calculator", "kfzw")
+                put("map_name", "Ignition angle map, 16 bit load")
+                put("target_max_load", 240.0)
+                put("apply_to_draft", true)
+            })["ok"]!!.jsonPrimitive.boolean)
+
+            val r260 = eng2.callTool("mxt_calibrate_me7", buildJsonObject {
+                put("calculator", "kfzw")
+                put("map_name", "Ignition angle map, 16 bit load")
+                put("target_max_load", 260.0)
+                put("apply_to_draft", true)
+            })
+            assertTrue(r260["ok"]!!.jsonPrimitive.boolean, "Second 16-bit KFZW rescale failed: $r260")
+
+            val dDefs = FileInputStream(dXdf).use { XdfParser.parseToList(it).second }
+            val dWritten = FileInputStream(dDraft).use { BinParser.parseToList(it, dDefs) }
+            val kfzw2_16 = dWritten.first { (def, _) ->
+                def.tableName == "KFZW2" && def.xAxis?.address == 0x10032
+            }.second
+            // Previously Bug #1 grabbed 8-bit KFZW2 (191% axis) as orig and collapsed row 15 col 7 from +20.25° to -1.5°!
+            assertTrue(
+                kfzw2_16.zAxis[15][7] > 10.0,
+                "16-bit KFZW2 row 15 col 7 must stay > +10° (not collapsed to -1.5° by 8-bit orig mismatch), got ${kfzw2_16.zAxis[15][7]}"
+            )
+
+            // diff_draft on dual-axis XDF must dedupe 8-bit/16-bit KFZW & KFZW2 AND report axis_changed=true!
+            val diff = eng2.callTool("mxt_project", buildJsonObject { put("action", "diff_draft") })
+            assertTrue(diff["ok"]!!.jsonPrimitive.boolean, "diff_draft failed: $diff")
+            val changes = diff["map_changes"]!!.jsonArray.map { it.jsonObject }
+            val addrs = changes.map { it["address_hex"]!!.jsonPrimitive.content }
+            assertEquals(addrs.distinct().size, addrs.size, "Dual-axis diff_draft must not duplicate addresses: $addrs")
+            val kfzwDiff = changes.first { it["address_hex"]!!.jsonPrimitive.content.equals("0x11c72", ignoreCase = true) }
+            val kfzw2Diff = changes.first { it["address_hex"]!!.jsonPrimitive.content.equals("0x11d32", ignoreCase = true) }
+            assertTrue(kfzwDiff["axis_changed"]!!.jsonPrimitive.boolean, "16-bit KFZW diff must report axis_changed=true: $kfzwDiff")
+            assertTrue(kfzw2Diff["axis_changed"]!!.jsonPrimitive.boolean, "16-bit KFZW2 diff must report axis_changed=true: $kfzw2Diff")
+        } finally {
+            eng2.close()
         }
     }
 

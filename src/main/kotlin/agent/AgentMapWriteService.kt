@@ -284,14 +284,11 @@ internal object AgentMapWriteService {
 
         val rawBatch = plan.buildBatch()
         val batch = if (postProcessSibling == null) rawBatch else {
-            val primaryKey = def.tableName to def.zAxis.address
             rawBatch.mapIndexed { idx, (entryDef, entryMap) ->
-                if (idx == 0 && (entryDef.tableName to entryDef.zAxis.address) == primaryKey) {
+                if (idx == 0 && entryDef == def) {
                     entryDef to entryMap
                 } else {
-                    val orig = engine.mapList.firstOrNull { (d, _) ->
-                        d.tableName == entryDef.tableName && d.zAxis.address == entryDef.zAxis.address
-                    }?.second
+                    val orig = engine.mapList.firstOrNull { (d, _) -> d == entryDef }?.second
                     if (orig != null) entryDef to postProcessSibling(entryDef, orig, entryMap) else entryDef to entryMap
                 }
             }
@@ -364,14 +361,12 @@ internal object AgentMapWriteService {
         )
         val rawBatch = plan.buildBatch()
         val fullBatch = if (postProcessSibling == null) rawBatch else {
-            val primaryKeys = writes.mapTo(HashSet()) { it.first.tableName to it.first.zAxis.address }
+            val primaryDefs = writes.mapTo(HashSet()) { it.first }
             rawBatch.map { (entryDef, entryMap) ->
-                if ((entryDef.tableName to entryDef.zAxis.address) in primaryKeys) {
+                if (entryDef in primaryDefs) {
                     entryDef to entryMap
                 } else {
-                    val orig = engine.mapList.firstOrNull { (d, _) ->
-                        d.tableName == entryDef.tableName && d.zAxis.address == entryDef.zAxis.address
-                    }?.second
+                    val orig = engine.mapList.firstOrNull { (d, _) -> d == entryDef }?.second
                     if (orig != null) entryDef to postProcessSibling(entryDef, orig, entryMap) else entryDef to entryMap
                 }
             }
