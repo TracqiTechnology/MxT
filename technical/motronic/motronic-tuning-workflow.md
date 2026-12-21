@@ -28,6 +28,8 @@ MLHFM is not a tab. It appears as a sub-tab of Closed Loop and Open Loop, and st
 
 ## Setting up a Motronic car
 
+<img src="/documentation/images/motronic/configuration_motronic.png" alt="Setup on a Motronic car with the 1.8T AGU profile applied" width="800">
+
 MxT works per car. You start a car from its **stock BIN**; MxT keeps that file untouched, and every write goes to the car's draft revision (the write buttons read *Write … to R<n>*).
 
 1. **New car.** Pick the stock BIN. MxT matches a bundled profile's part number as ASCII text in the BIN (the Motronic profile lists `8D0907558C`, `8D0907558E` and `06A906018BS`) and otherwise the table names in an XDF beside it. File size is never used as evidence. The example BIN (`06A906018CG`) is not recognised automatically (nothing in a Motronic BIN names its family): choose **Motronic** as the ECU family yourself.
@@ -62,6 +64,8 @@ The profile's column names: RPM `nmot` (not `nmot_w`), `fr_w`, `fra_w`, `uhfm_w`
 
 ## Fueling
 
+<img src="/documentation/images/motronic/fueling_motronic.png" alt="Fueling on a Motronic car" width="800">
+
 The Fueling tab has the sub-tabs **KRKTE** (the calculator) and **Injector Scaling**.
 
 - The calculator takes injector size (cc/min), displacement (dm³, the engine total), cylinders, fuel density and stoichiometric AFR, with engine and fuel presets, and returns a KRKTE value in ms/%. The Motronic profile preloads 1.781 dm³, 4 cylinders and 210 cc/min.
@@ -70,6 +74,8 @@ The Fueling tab has the sub-tabs **KRKTE** (the calculator) and **Injector Scali
 Motronic's fuel constant is **FGAT0**, a dimensionless factor, not KRKTE in ms/%. README describes FGAT0 as scaled ×128, with the companion constant KHFM converting airflow to ms/rev. MxT has **no code for KHFM or for a KRKTE-to-FGAT0 conversion.** *Write KRKTE to R<n>* writes the calculator's number, unconverted, through the selected table's own equation. With the example XDF there is no FGAT0 table, so the slot is empty and the button is disabled. If your definition does have an FGAT0 table assigned, **do not write the Fueling tab's ms/% value to it.** Work out FGAT0 and KHFM by hand and write them in your own editor.
 
 ## Closed Loop and Open Loop (MLHFM correction)
+
+<img src="/documentation/images/motronic/closed_loop_motronic.png" alt="Closed Loop on a Motronic car" width="800">
 
 These are the Motronic tools that work end to end. Both correct **MLHFM**, the MAF linearization curve, and write MLHFM back to the BIN. On Motronic it is a 256-point curve over 0 to 4.98 V (ME7's has 512 points).
 
@@ -93,6 +99,8 @@ The Closed and Open Loop tabs do **not** correct KFLF. They correct MLHFM only.
 
 ## KFMDOPT (KFMIOP)
 
+<img src="/documentation/images/motronic/kfmiop_motronic.png" alt="KFMDOPT on a Motronic car" width="800">
+
 The KFMIOP tab is labelled **KFMDOPT** on Motronic, for the table that holds engine torque in Nm at the optimum ignition angle. It has no Motronic-specific code beyond the label. It runs the same calculation as on ME7: you enter the MAP sensor limit and the boost limit in **mbar**, and it converts them to load with the ME7 pressure-to-load relation (1030 mbar ambient, KFURL 0.106) and rescales the load axis. Motronic's load axis is in ms/rev and there is no MAP sensor, so those pressures have no meaning for the map. Treat the result as **unvalidated**; MxT does not stop you writing it.
 
 The screen normalizes the stored axis orientation from the axis metadata and refuses a torque above what the map can encode.
@@ -104,11 +112,15 @@ The screen normalizes the stored axis orientation from the axis metadata and ref
 
 ## KFTLWS (WDKUGDN)
 
+<img src="/documentation/images/motronic/wdkugdn_motronic.png" alt="KFTLWS on a Motronic car" width="800">
+
 KFTLWS is Motronic's limp-mode load-from-throttle map, in ms/rev. The tab is the WDKUGDN tab with a Motronic label, and its calculator is built for ME7's single-row WDKUGDN: it needs KFWDKMSN, KFURL, KFPRG and KUMSRL, and refuses a 2-D map ("WDKUGDN is not a single row of N values"). Motronic's Setup has no WDKUGDN or KFWDKMSN slot, and the profile does not name the others. The **WDKUGDN** sub-tab therefore shows "No data available. Ensure WDKUGDN and KFWDKMSN map definitions are configured." and cannot write.
 
 The **Alpha-N Diagnostic** sub-tab does not need those maps. It compares `mshfm_w` with the throttle-model `msdk_w` from a log (columns `nmot`, `mshfm_w`, `msdk_w`).
 
 ## LDRPID
+
+<img src="/documentation/images/motronic/ldrpid_motronic.png" alt="LDRPID on a Motronic car" width="800">
 
 The profile points the KFLDRL and KFLDIMX slots at **KFLDS** and **LDSMXN**, both in ms/rev. The LDRPID calculation is ME7's: it reads WOT logs (columns `TIME`, RPM, `wdkba`, `ldtvm`, `pus_w`, `pvdks_w`, `gangi`, plus a `plsol_w` or `plsol` setpoint) and works in **mbar**. Motronic has no MAP sensor, so `pvdks_w` is not a manifold pressure there, and README describes Motronic boost control as KFLDP, KFLDS and KFLDTV in ms/rev. MxT has no code for KFLDP, KFLDTV or KFLUL.
 

@@ -1,189 +1,175 @@
 #!/usr/bin/env python3
-"""Generate branded hardware reference charts for README."""
+"""Draw the hardware reference charts of the ME7 calibration guide.
+
+Writes documentation/images/charts/*.png. Each chart is a short table of thin horizontal bars: one hue,
+one axis, the value at the tip of every bar. Colours and fonts are the design system's
+(docs/design-system/tokens.md, dark theme); the fonts are the ones bundled with the app.
+
+    python3 scripts/generate_charts.py
+
+Needs matplotlib. The numbers live in CHARTS below; change them there and run the script.
+"""
+
+from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib import font_manager
-from pathlib import Path
-import numpy as np
+from matplotlib.patches import PathPatch, Rectangle
+from matplotlib.path import Path as MplPath
 
-# ── Paths ──────────────────────────────────────────────────────────────────
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "documentation" / "images" / "charts"
-OUT.mkdir(parents=True, exist_ok=True)
+FONTS = ROOT / "src" / "main" / "resources" / "fonts"
 
-FONT_DISPLAY = str(ROOT / "src" / "main" / "resources" / "fonts" / "ChakraPetch-Bold.ttf")
-FONT_BODY = str(ROOT / "src" / "main" / "resources" / "fonts" / "JetBrainsMono-Regular.ttf")
-
-# ── Brand Colors (from MxTTheme.kt) ──────────────────────────────────
-BACKGROUND = "#18130A"
-SURFACE_HIGH = "#2F291F"
-ON_SURFACE = "#EDE1D1"
-PRIMARY_CTR = "#F9B925"
-SECONDARY = "#E5C282"
-OUTLINE = "#9D8F79"
-GRID_COLOR = "#40504533"  # fallback — computed below with alpha
-
-# ── Register Fonts ─────────────────────────────────────────────────────────
-font_manager.fontManager.addfont(FONT_DISPLAY)
-font_manager.fontManager.addfont(FONT_BODY)
-TITLE_FONT = font_manager.FontProperties(fname=FONT_DISPLAY).get_name()
-BODY_FONT = font_manager.FontProperties(fname=FONT_BODY).get_name()
+# Design tokens, dark theme.
+PLATE = "#08060E"        # tq-plate-2: chart plot background
+TEXT = "#F7F3FF"         # tq-text
+TEXT_2 = "#B4ADC6"       # tq-text-2
+TEXT_3 = "#8C85A0"       # tq-text-3, chart-axis
+LINE = (1, 1, 1, 0.08)   # tq-line, chart-grid
+BAR = "#F9B925"          # chart-1 (amber)
 
 
-def style_chart(ax, title, ylabel, xlabel=None):
-    """Apply brand styling to an axes object."""
-    ax.set_facecolor(BACKGROUND)
-    ax.figure.set_facecolor(BACKGROUND)
-
-    ax.set_title(title, fontfamily=TITLE_FONT, fontsize=16, color=ON_SURFACE, pad=14)
-    ax.set_ylabel(ylabel, fontfamily=BODY_FONT, fontsize=11, color=ON_SURFACE)
-    if xlabel:
-        ax.set_xlabel(xlabel, fontfamily=BODY_FONT, fontsize=11, color=ON_SURFACE)
-
-    ax.tick_params(colors=ON_SURFACE, labelsize=10)
-    for label in ax.get_xticklabels() + ax.get_yticklabels():
-        label.set_fontfamily(BODY_FONT)
-
-    ax.yaxis.grid(True, color=OUTLINE, alpha=0.25, linewidth=0.5)
-    ax.xaxis.grid(False)
-
-    for spine in ax.spines.values():
-        spine.set_visible(False)
+def font(file):
+    font_manager.fontManager.addfont(str(FONTS / file))
+    return font_manager.FontProperties(fname=str(FONTS / file))
 
 
-def add_bar_labels(ax, bars, fmt="{:.0f}", color=ON_SURFACE):
-    """Add value labels centered above each bar."""
-    for bar in bars:
-        h = bar.get_height()
-        ax.text(
-            bar.get_x() + bar.get_width() / 2, h + (ax.get_ylim()[1] * 0.015),
-            fmt.format(h),
-            ha="center", va="bottom",
-            fontfamily=BODY_FONT, fontsize=11, fontweight="bold", color=color,
-        )
+DISPLAY = font("ChakraPetch-Bold.ttf")
+BODY = font("SchibstedGrotesk-Regular.ttf")
+MONO = font("JetBrainsMono-Medium.ttf")
+MONO_BOLD = font("JetBrainsMono-Bold.ttf")
+
+# The canvas is laid out in pixels at twice the size the guide shows it (800 px wide).
+W = 1600
+DPI = 200
+MARGIN = 56
+HEAD = 150               # title and subtitle
+ROW = 72                 # one bar and the air above it
+BAR_H = 36               # 18 px as shown: a thin mark, never a block
+RADIUS = 8               # rounded data end; the baseline end stays square
+LABELS = 250             # width of the category column
+VALUE_GAP = 16
+FOOT = 40
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# Dataset 1: Turbo Airflow (per turbo)
-# ═══════════════════════════════════════════════════════════════════════════
-turbos = ["K03", "K04", "RS6", "650R", "770R"]
-airflow_gs = [120, 166, 196, 287, 370]
-
-fig, ax = plt.subplots(figsize=(10, 5), dpi=150)
-bars = ax.bar(turbos, airflow_gs, color=PRIMARY_CTR, width=0.55, zorder=3)
-style_chart(ax, "Turbo Airflow", "Airflow (g/s per turbo)")
-add_bar_labels(ax, bars)
-ax.set_ylim(0, max(airflow_gs) * 1.15)
-fig.tight_layout()
-fig.savefig(OUT / "turbo_airflow.png", facecolor=BACKGROUND)
-plt.close(fig)
-print("✓ turbo_airflow.png")
+def px(size):
+    """Font size in points for a height in canvas pixels."""
+    return size * 72 / DPI
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# Dataset 2: MAF Airflow (by housing)
-# ═══════════════════════════════════════════════════════════════════════════
-housings = ["73mm\n(Stock)", "83mm\n(RS4)", "85mm\n(Hitachi)", "89mm\n(HPX)"]
-maf_gs = [337, 498, 493, 800]
-
-fig, ax = plt.subplots(figsize=(10, 5), dpi=150)
-bars = ax.bar(housings, maf_gs, color=PRIMARY_CTR, width=0.55, zorder=3)
-style_chart(ax, "MAF Housing Airflow", "Max Airflow (g/s)")
-add_bar_labels(ax, bars)
-ax.set_ylim(0, max(maf_gs) * 1.15)
-fig.tight_layout()
-fig.savefig(OUT / "maf_airflow.png", facecolor=BACKGROUND)
-plt.close(fig)
-print("✓ maf_airflow.png")
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Dataset 3: Fuel Demand (2.7T biturbo total, 10:1 AFR)
-# ═══════════════════════════════════════════════════════════════════════════
-fuel_cc = [1000, 1400, 1600, 2200, 3024]
-
-fig, ax = plt.subplots(figsize=(10, 5), dpi=150)
-bars = ax.bar(turbos, fuel_cc, color=PRIMARY_CTR, width=0.55, zorder=3)
-style_chart(ax, "Total Fuel Demand (10:1 AFR)", "Fuel Demand (cc/min)")
-add_bar_labels(ax, bars)
-ax.set_ylim(0, max(fuel_cc) * 1.15)
-fig.tight_layout()
-fig.savefig(OUT / "fuel_demand.png", facecolor=BACKGROUND)
-plt.close(fig)
-print("✓ fuel_demand.png")
+def bar(ax, x, y, w, h):
+    """A bar from the baseline x: square at the baseline, rounded at the data end."""
+    r = min(RADIUS, w, h / 2)
+    k = 0.5523 * r
+    verts = [
+        (x, y), (x + w - r, y),
+        (x + w - r + k, y), (x + w, y + r - k), (x + w, y + r),
+        (x + w, y + h - r),
+        (x + w, y + h - r + k), (x + w - r + k, y + h), (x + w - r, y + h),
+        (x, y + h), (x, y),
+    ]
+    codes = [
+        MplPath.MOVETO, MplPath.LINETO,
+        MplPath.CURVE4, MplPath.CURVE4, MplPath.CURVE4,
+        MplPath.LINETO,
+        MplPath.CURVE4, MplPath.CURVE4, MplPath.CURVE4,
+        MplPath.LINETO, MplPath.CLOSEPOLY,
+    ]
+    ax.add_patch(PathPatch(MplPath(verts, codes), facecolor=BAR, edgecolor="none", zorder=3))
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# Dataset 4: Injector Size (V6 biturbo, 6 cylinders)
-# ═══════════════════════════════════════════════════════════════════════════
-injector_cc = [340, 470, 540, 740, 1000]
-
-fig, ax = plt.subplots(figsize=(10, 5), dpi=150)
-bars = ax.bar(turbos, injector_cc, color=PRIMARY_CTR, width=0.55, zorder=3)
-style_chart(ax, "Injector Size (V6 Biturbo, 6 Cyl)", "Injector Size (cc/min)")
-add_bar_labels(ax, bars)
-ax.set_ylim(0, max(injector_cc) * 1.15)
-fig.tight_layout()
-fig.savefig(OUT / "injector_size.png", facecolor=BACKGROUND)
-plt.close(fig)
-print("✓ injector_size.png")
+def canvas(rows):
+    h = HEAD + rows * ROW + FOOT
+    fig = plt.figure(figsize=(W / DPI, h / DPI), dpi=DPI)
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_xlim(0, W)
+    ax.set_ylim(h, 0)
+    ax.axis("off")
+    fig.patch.set_facecolor(PLATE)
+    ax.add_patch(Rectangle((1, 1), W - 2, h - 2, fill=False, edgecolor=LINE, linewidth=1))
+    return fig, ax, h
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# Dataset 5: Load + HP (dual Y axis)
-# ═══════════════════════════════════════════════════════════════════════════
-load_pct = [155, 210, 240, 354, 460]
-hp = [320, 440, 500, 740, 960]
-STOCK_LIMIT = 191
+def heading(ax, title, subtitle):
+    ax.text(MARGIN, 70, title, fontproperties=DISPLAY, fontsize=px(40), color=TEXT, va="baseline")
+    ax.text(MARGIN, 112, subtitle, fontproperties=BODY, fontsize=px(25), color=TEXT_2, va="baseline")
 
-fig, ax1 = plt.subplots(figsize=(10, 5), dpi=150)
-ax2 = ax1.twinx()
 
-x = np.arange(len(turbos))
-bar_w = 0.40
+def panel(ax, x0, x1, labels, values, fmt, kicker=None, reference=None, show_labels=True):
+    """One measure: a row per label, bars from the baseline x0, scaled so the longest bar ends before x1."""
+    room = 150                                           # for the value at the tip of the longest bar
+    scale = (x1 - x0 - room) / max(values)
+    top = HEAD
+    if kicker:
+        ax.text(x0, top - 6, kicker.upper(), fontproperties=MONO_BOLD, fontsize=px(19), color=TEXT_3, va="baseline")
+    for i, (label, value) in enumerate(zip(labels, values)):
+        y = top + i * ROW + (ROW - BAR_H) / 2
+        mid = y + BAR_H / 2
+        if show_labels:
+            ax.text(MARGIN, mid, label, fontproperties=MONO, fontsize=px(24), color=TEXT_2, va="center")
+        bar(ax, x0, y, value * scale, BAR_H)
+        ax.text(x0 + value * scale + VALUE_GAP, mid, fmt(value), fontproperties=MONO, fontsize=px(25),
+                color=TEXT, va="center", zorder=5,
+                bbox=dict(facecolor=PLATE, edgecolor="none", pad=3))   # keeps a reference line off the figures
+    bottom = top + len(labels) * ROW
+    ax.plot([x0, x0], [top + 8, bottom - 8], color=TEXT_3, alpha=0.55, linewidth=1, zorder=2)   # the baseline
+    if reference:
+        # A hairline behind the bars, and a notch in the plate colour through every bar that passes it.
+        value, text = reference
+        x = x0 + value * scale
+        ax.plot([x, x], [top + 8, bottom + 4], color=TEXT_3, linewidth=1, zorder=2)
+        for i, v in enumerate(values):
+            if v > value:
+                y = top + i * ROW + (ROW - BAR_H) / 2
+                ax.add_patch(Rectangle((x - 2, y), 4, BAR_H, facecolor=PLATE, edgecolor="none", zorder=4))
+        ax.text(x, bottom + 26, text, fontproperties=MONO, fontsize=px(19), color=TEXT_2, va="baseline", ha="center")
 
-bars1 = ax1.bar(x - bar_w / 2, load_pct, bar_w, color=PRIMARY_CTR, label="Load %", zorder=3)
-bars2 = ax2.bar(x + bar_w / 2, hp, bar_w, color=SECONDARY, label="HP", zorder=3)
 
-# Stock M-box limit reference line
-ax1.axhline(y=STOCK_LIMIT, color=OUTLINE, linestyle="--", linewidth=1.2, zorder=2)
-ax1.text(
-    -0.4, STOCK_LIMIT + 8,
-    f"Stock M-box limit ({STOCK_LIMIT}%)",
-    fontfamily=BODY_FONT, fontsize=9, color=OUTLINE,
-    ha="left", va="bottom",
-)
+def number(value):
+    return f"{value:,.0f}"
 
-style_chart(ax1, "Theoretical Load & Horsepower (2.7L V6)", "Load (%)")
-ax2.set_ylabel("Horsepower", fontfamily=BODY_FONT, fontsize=11, color=SECONDARY)
-ax2.tick_params(colors=SECONDARY, labelsize=10)
-for label in ax2.get_yticklabels():
-    label.set_fontfamily(BODY_FONT)
-ax2.spines["right"].set_visible(False)
 
-ax1.set_xticks(x)
-ax1.set_xticklabels(turbos)
-ax1.set_ylim(0, max(load_pct) * 1.18)
-ax2.set_ylim(0, max(hp) * 1.18)
+def percent(value):
+    return f"{value:.0f}%"
 
-add_bar_labels(ax1, bars1, fmt="{:.0f}%", color=ON_SURFACE)
-add_bar_labels(ax2, bars2, fmt="{:.0f}", color=SECONDARY)
 
-# Combined legend
-lines1, labels1 = ax1.get_legend_handles_labels()
-lines2, labels2 = ax2.get_legend_handles_labels()
-ax1.legend(
-    lines1 + lines2, labels1 + labels2,
-    loc="upper left", fontsize=10,
-    facecolor=SURFACE_HIGH, edgecolor=OUTLINE, labelcolor=ON_SURFACE,
-    prop={"family": BODY_FONT},
-)
+TURBOS = ["K03", "K04", "RS6", "650R", "770R"]
 
-fig.tight_layout()
-fig.savefig(OUT / "load_hp.png", facecolor=BACKGROUND)
-plt.close(fig)
-print("✓ load_hp.png")
+CHARTS = [
+    ("turbo_airflow.png", "Turbo airflow", "Maximum airflow of one turbo, g/s",
+     [("", TURBOS, [120, 166, 196, 287, 370], number, None)]),
+    ("maf_airflow.png", "MAF housing airflow", "Maximum airflow the housing can measure, g/s",
+     [("", ["73 mm (stock)", "83 mm (RS4)", "85 mm (Hitachi)", "89 mm (HPX)"], [337, 498, 493, 800], number, None)]),
+    ("fuel_demand.png", "Total fuel demand at 10:1 AFR", "2.7 L biturbo, both turbos, cc/min",
+     [("", TURBOS, [1000, 1400, 1600, 2200, 3024], number, None)]),
+    ("injector_size.png", "Injector size", "V6 biturbo, each of six injectors, cc/min",
+     [("", TURBOS, [340, 470, 540, 740, 1000], number, None)]),
+    ("load_hp.png", "Theoretical load and horsepower", "2.7 L V6",
+     [("Load", TURBOS, [155, 210, 240, 354, 460], percent, (191, "Stock M-box limit 191%")),
+      ("Horsepower", TURBOS, [320, 440, 500, 740, 960], number, None)]),
+]
 
-print(f"\nAll charts saved to {OUT}")
+
+def main():
+    OUT.mkdir(parents=True, exist_ok=True)
+    for file, title, subtitle, panels in CHARTS:
+        rows = len(panels[0][1])
+        fig, ax, _ = canvas(rows)
+        heading(ax, title, subtitle)
+        left = MARGIN + LABELS
+        width = (W - MARGIN - left) / len(panels)
+        for i, (kicker, labels, values, fmt, reference) in enumerate(panels):
+            x0 = left + i * width
+            panel(ax, x0, x0 + width, labels, values, fmt,
+                  kicker=kicker if len(panels) > 1 else None, reference=reference, show_labels=(i == 0))
+        fig.savefig(OUT / file, facecolor=PLATE, dpi=DPI)
+        plt.close(fig)
+        print(f"wrote documentation/images/charts/{file}")
+
+
+if __name__ == "__main__":
+    main()
