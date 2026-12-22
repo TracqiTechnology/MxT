@@ -47,6 +47,7 @@ data class SimulationRunRequest(
     val targetLoadOverridePct: Double?,
     val gear: Int,
     val ds1MapSwitchLabel: String,
+    val ds1SwitchAutoDetect: Boolean = false,
     val selectedMaps: Map<String, MapAssignment> = emptyMap()
 )
 

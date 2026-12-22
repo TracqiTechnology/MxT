@@ -3,6 +3,8 @@ package ecu.med17
 import data.contract.Me7LogFileContract
 import data.contract.Med17LogFileContract
 import data.model.EcuPlatform
+import data.parser.xdf.TableDefinition
+import domain.math.map.Map3d
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.optimizer.OptimizerCalculator.BoostControlMode
 import domain.model.optimizer.OptimizerCalculator.OptimizerResult
@@ -20,6 +22,7 @@ import domain.model.simulator.ThrottleBodyChecker
 import domain.model.simulator.TransientDetector
 import ecu.api.EcuOptimizerAdapter
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Optimizer pipeline for Bosch MED17: 2-checked-link signal chain (`TORQUE`, `BOOST`) with
@@ -258,7 +261,16 @@ object Med17OptimizerAdapter : EcuOptimizerAdapter {
         val prediction = OptimizerCalculator.predictMed17Outcome(
             wotEntries, syntheticSimResults, suggestedMaps, ldrxnTarget, toleranceMbar
         )
-        val med17FuelingHealth = OptimizerCalculator.summarizeMed17FuelingHealth(rawMed17Values, minThrottleAngle)
+        val (diHpfpCeilingMs, diHpfpPlatformLabel) = resolveDiHpfpCeiling(
+            directInjectorFlowCcMin = request.directInjectorFlowCcMin,
+            allTables = request.allTables
+        )
+        val med17FuelingHealth = OptimizerCalculator.summarizeMed17FuelingHealth(
+            rawMed17Values = rawMed17Values,
+            minThrottleAngle = minThrottleAngle,
+            diHpfpCeilingMs = diHpfpCeilingMs,
+            diHpfpPlatformLabel = diHpfpPlatformLabel
+        )
 
         return OptimizerResult(
             suggestedKfldrl = kfldrlDelta?.suggested,
@@ -266,7 +278,7 @@ object Med17OptimizerAdapter : EcuOptimizerAdapter {
             kfpbrkMultipliers = null,
             pressureErrors = pressureErrors,
             loadErrors = loadErrors,
-            warnings = interventionWarnings + v4Warnings,
+            warnings = interventionWarnings + v4Warnings + med17FuelingHealth?.alerts.orEmpty(),
             wotEntries = wotEntries,
             simulationResults = syntheticSimResults,
             mechanicalLimits = mechanicalLimits,
@@ -296,5 +308,36 @@ object Med17OptimizerAdapter : EcuOptimizerAdapter {
             ldrxnTarget = ldrxnTarget,
             toleranceMbar = toleranceMbar
         )
+    }
+
+    /**
+     * Resolves the platform-appropriate HPFP direct-injector on-time ceiling (ms) for MED17 2.5T TFSI:
+     * - DNWA (`404H` / `404L`, stock `1333 cc/min` GDI injectors / `GDI+-PFI` definitions): `5.0 ms`
+     * - DAZA (`404E` / `404A` / `404G`, stock `1077 cc/min` GDI injectors): `6.0 ms`
+     */
+    internal fun resolveDiHpfpCeiling(
+        directInjectorFlowCcMin: Double?,
+        allTables: List<Pair<TableDefinition, Map3d>>
+    ): Pair<Double, String> {
+        val hasDnwaMainDefs = allTables.any { (def, _) ->
+            (def.tableName.contains("Ignition GDI+-PFI", ignoreCase = true) &&
+                def.tableName.contains("(MAIN)", ignoreCase = true)) ||
+                def.tableName.contains("DNWA", ignoreCase = true)
+        }
+        val krkateGdiScalar = allTables.firstOrNull { (def, _) ->
+            def.tableDescription.trim().equals("KRKATE ms/%", ignoreCase = true) ||
+                def.tableName.equals("Conv rel fuel mass rk into effective inj time te", ignoreCase = true)
+        }?.second?.zAxis?.firstOrNull()?.firstOrNull()?.takeIf { it.isFinite() && it in 0.010..0.060 }
+
+        val isDnwa = when {
+            directInjectorFlowCcMin != null && directInjectorFlowCcMin >= 1250.0 -> true
+            directInjectorFlowCcMin != null &&
+                directInjectorFlowCcMin in 500.0..1200.0 &&
+                abs(directInjectorFlowCcMin - 1077.0) > 5.0 -> false
+            hasDnwaMainDefs -> true
+            krkateGdiScalar != null && krkateGdiScalar < 0.029 -> true
+            else -> false
+        }
+        return if (isDnwa) 5.0 to "DNWA" else 6.0 to "DAZA"
     }
 }

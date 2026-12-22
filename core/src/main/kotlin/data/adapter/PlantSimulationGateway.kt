@@ -38,6 +38,24 @@ class PlantSimulationGateway : SimulationGateway {
         val resolvedProfile = activeProfile ?: EcuCalibrationSnapshot.defaultProfileFor(request.platform)
         val activeBin = request.activeBinFile
 
+        val logFiles = request.effectiveLogs.map { it.file }
+        val samples = if (logFiles.isNotEmpty()) {
+            PlantLogLoader.loadFiles(logFiles, request.platform, hack5120Fallback = request.hack5120)
+        } else {
+            emptyList()
+        }
+
+        val effectiveDs1Label = if (
+            request.ds1SwitchAutoDetect &&
+            ecuModule.writeTargetPolicy.supportsMapSwitching &&
+            samples.isNotEmpty() &&
+            (request.activeTables.isEmpty() || ecuModule.mapCatalog.hasActiveMapSwitchCalibration(request.activeTables))
+        ) {
+            detectDs1MapSwitchLabel(samples, request.ds1MapSwitchLabel)
+        } else {
+            request.ds1MapSwitchLabel
+        }
+
         fun snapshotFor(choice: SimulationBinChoice?, fallbackLabel: String): EcuCalibrationSnapshot {
             if (choice != null && choice.file.isFile && request.activeDefinitions.isNotEmpty()) {
                 if (activeBin != null && activeBin.isFile && sameFile(choice.file, activeBin) && request.activeTables.isNotEmpty()) {
@@ -49,7 +67,7 @@ class PlantSimulationGateway : SimulationGateway {
                         profile = resolvedProfile,
                         displacementLiters = disp,
                         cylinders = cyl,
-                        ds1MapSwitchLabel = request.ds1MapSwitchLabel,
+                        ds1MapSwitchLabel = effectiveDs1Label,
                         hack5120 = request.hack5120,
                         selectedMaps = request.selectedMaps
                     )
@@ -62,7 +80,7 @@ class PlantSimulationGateway : SimulationGateway {
                     profile = resolvedProfile,
                     displacementLiters = disp,
                     cylinders = cyl,
-                    ds1MapSwitchLabel = request.ds1MapSwitchLabel,
+                    ds1MapSwitchLabel = effectiveDs1Label,
                     hack5120 = request.hack5120,
                     selectedMaps = request.selectedMaps
                 )
@@ -75,7 +93,7 @@ class PlantSimulationGateway : SimulationGateway {
                 profile = resolvedProfile,
                 displacementLiters = disp,
                 cylinders = cyl,
-                ds1MapSwitchLabel = request.ds1MapSwitchLabel,
+                ds1MapSwitchLabel = effectiveDs1Label,
                 hack5120 = request.hack5120,
                 selectedMaps = request.selectedMaps
             )
@@ -83,13 +101,6 @@ class PlantSimulationGateway : SimulationGateway {
 
         val baseSnap = snapshotFor(request.baseChoice, "Base BIN")
         val candSnap = snapshotFor(request.candidateChoice, "Active BIN")
-
-        val logFiles = request.effectiveLogs.map { it.file }
-        val samples = if (logFiles.isNotEmpty()) {
-            PlantLogLoader.loadFiles(logFiles, request.platform, hack5120Fallback = request.hack5120)
-        } else {
-            emptyList()
-        }
 
         // If the base revision's logs ran 0% WGDC (e.g. a wastegate-spring tune with KFLDRL zeroed),
         // automatically scan prior same-ECU revisions of this car for active N75 WGDC logs so the
@@ -156,4 +167,35 @@ class PlantSimulationGateway : SimulationGateway {
 
     private fun sameFile(a: File, b: File): Boolean =
         runCatching { a.canonicalFile == b.canonicalFile }.getOrDefault(a.absolutePath == b.absolutePath)
+
+    private fun detectDs1MapSwitchLabel(samples: List<EngineLogSample>, fallbackLabel: String): String {
+        val wotSamples = samples.filter { it.isWot }
+        val wotSlots = wotSamples.map { it.mapSwitch }.filter { it in 0..9 }
+        val slotSamples = wotSlots.ifEmpty { samples.map { it.mapSwitch }.filter { it in 0..9 } }
+        val detectedSlot = slotSamples
+            .groupingBy { it }
+            .eachCount()
+            .entries
+            .maxWithOrNull(compareBy<Map.Entry<Int, Int>> { it.value }.thenBy { it.key })
+            ?.key
+
+        val wotEth = wotSamples.map { it.ethanolPct }.filter { it.isFinite() && it in 0.0..100.0 }
+        val ethSamples = wotEth.ifEmpty { samples.map { it.ethanolPct }.filter { it.isFinite() && it in 0.0..100.0 } }
+        val medianEth = if (ethSamples.isNotEmpty()) {
+            val sorted = ethSamples.sorted()
+            val mid = sorted.size / 2
+            if (sorted.size % 2 == 1) sorted[mid] else (sorted[mid - 1] + sorted[mid]) / 2.0
+        } else null
+
+        if (detectedSlot == null && medianEth == null) return fallbackLabel
+        val fallbackBank = if (fallbackLabel.startsWith("Ethanol", ignoreCase = true)) "Ethanol" else "Gasoline"
+        val fallbackSlot = fallbackLabel.substringAfterLast(' ').toIntOrNull()?.coerceIn(0, 9) ?: 0
+        val bank = when {
+            medianEth != null && medianEth >= 50.0 -> "Ethanol"
+            medianEth != null -> "Gasoline"
+            else -> fallbackBank
+        }
+        val slot = detectedSlot ?: fallbackSlot
+        return "$bank $slot"
+    }
 }

@@ -26,7 +26,9 @@ import domain.model.optimizer.OptimizerCalculator.WotLogEntry
 internal object OptimizerLogFilter {
     fun summarizeMed17FuelingHealth(
         rawMed17Values: Map<Med17LogFileContract.Header, List<Double>>?,
-        minThrottleAngle: Double = 80.0
+        minThrottleAngle: Double = 80.0,
+        diHpfpCeilingMs: Double = 6.0,
+        diHpfpPlatformLabel: String = if (diHpfpCeilingMs <= 5.2) "DNWA" else "DAZA"
     ): Med17FuelingHealthSummary? {
         if (rawMed17Values.isNullOrEmpty()) return null
         val rpmCol = rawMed17Values[Med17LogFileContract.Header.RPM_COLUMN_HEADER].orEmpty()
@@ -52,7 +54,7 @@ internal object OptimizerLogFilter {
             if (!rpmCol[i].isFinite() || !wdkCol[i].isFinite() || wdkCol[i] < minThrottleAngle) continue
             diCol.getOrNull(i)?.takeIf { it.isFinite() && it > 0.05 && it < 40.0 }?.let { di ->
                 diVals.add(di)
-                if (di > 6.0) diOverSix++
+                if (di > diHpfpCeilingMs) diOverSix++
             }
             pfiCol.getOrNull(i)?.takeIf { it.isFinite() && it >= 0.0 }?.let { raw ->
                 val pct = if (raw <= 1.05) raw * 100.0 else raw.coerceIn(0.0, 100.0)
@@ -94,12 +96,12 @@ internal object OptimizerLogFilter {
         }
 
         val alerts = mutableListOf<String>()
-        if (maxDi != null && maxDi > 6.0) {
+        if (maxDi != null && maxDi > diHpfpCeilingMs) {
             alerts.add(
                 String.format(
                     java.util.Locale.ROOT,
-                    "DI on-time peaked at %.2f ms (%d WOT samples > 6.0 ms DAZA HPFP ceiling) — open Dual Injection → Split Calculator to auto-tune PFI share.",
-                    maxDi, diOverSix
+                    "DI on-time peaked at %.2f ms (%d WOT samples > %.1f ms %s HPFP ceiling) — open Dual Injection → Split Calculator to auto-tune PFI share.",
+                    maxDi, diOverSix, diHpfpCeilingMs, diHpfpPlatformLabel
                 )
             )
         }

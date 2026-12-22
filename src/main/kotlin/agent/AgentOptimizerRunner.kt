@@ -109,6 +109,8 @@ internal object AgentOptimizerRunner {
                         engine.binWriteGateway.encodableRange(it.zAxis)?.endInclusive?.times(norm.kfldrq2.zScale)
                     },
                     boostControlMode = boostMode,
+                    directInjectorFlowCcMin = engine.activeCar()?.setup?.settings?.dualInjection?.directInjectorFlowRateCcMin,
+                    allTables = engine.mapList,
                 )
             )
         ) { "Optimizer is not supported for ECU platform ${engine.platform.name}" }

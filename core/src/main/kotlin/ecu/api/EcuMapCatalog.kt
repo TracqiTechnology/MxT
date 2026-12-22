@@ -223,4 +223,13 @@ interface EcuMapCatalog {
         mapList: List<Pair<TableDefinition, Map3d>>,
         hack5120: Boolean = false
     ): Pair<TableDefinition, Map3d>? = null
+
+    /**
+     * True when [mapList] contains an actively diverged multi-fuel / map-switch calibration
+     * (e.g. DS1 Gasoline vs Ethanol injector-constant switch banks hold distinct values rather
+     * than untouched uniform OEM stock flash), so log-driven switch-slot auto-selection applies.
+     */
+    fun hasActiveMapSwitchCalibration(
+        mapList: List<Pair<TableDefinition, Map3d>>
+    ): Boolean = false
 }

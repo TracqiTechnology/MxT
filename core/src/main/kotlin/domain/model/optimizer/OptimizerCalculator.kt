@@ -134,9 +134,16 @@ object OptimizerCalculator {
 
     fun summarizeMed17FuelingHealth(
         rawMed17Values: Map<Med17LogFileContract.Header, List<Double>>?,
-        minThrottleAngle: Double = 80.0
+        minThrottleAngle: Double = 80.0,
+        diHpfpCeilingMs: Double = 6.0,
+        diHpfpPlatformLabel: String = if (diHpfpCeilingMs <= 5.2) "DNWA" else "DAZA"
     ): Med17FuelingHealthSummary? =
-        OptimizerLogFilter.summarizeMed17FuelingHealth(rawMed17Values, minThrottleAngle)
+        OptimizerLogFilter.summarizeMed17FuelingHealth(
+            rawMed17Values = rawMed17Values,
+            minThrottleAngle = minThrottleAngle,
+            diHpfpCeilingMs = diHpfpCeilingMs,
+            diHpfpPlatformLabel = diHpfpPlatformLabel
+        )
 
     data class OptimizerResult(
         val suggestedKfldrl: Map3d?,

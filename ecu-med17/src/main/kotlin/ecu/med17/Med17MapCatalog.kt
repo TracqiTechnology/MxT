@@ -145,14 +145,29 @@ object Med17MapCatalog : EcuMapCatalog {
     private fun isSwitchBankUniform(
         family: CalibrationMapFamily,
         ctx: SnapshotResolutionContext
+    ): Boolean = isSwitchBankUniformMaps(family, ctx.mapList)
+
+    private fun isSwitchBankUniformMaps(
+        family: CalibrationMapFamily,
+        mapList: List<Pair<TableDefinition, Map3d>>
     ): Boolean {
-        val catalog = Ds1MapWriteTargetPolicy.discoverTargets(family, ctx.mapList)
+        val catalog = Ds1MapWriteTargetPolicy.discoverTargets(family, mapList)
         if (!catalog.hasSwitchSlots) return true
         val values = (catalog.gasolineSlots + catalog.ethanolSlots)
-            .mapNotNull { ctx.scalar(it.map) }
+            .mapNotNull { slot ->
+                slot.map.zAxis.firstOrNull()?.firstOrNull()?.takeIf { it.isFinite() }
+            }
         if (values.size <= 1) return true
         val first = values.first()
         return values.all { kotlin.math.abs(it - first) < 1e-6 }
+    }
+
+    override fun hasActiveMapSwitchCalibration(
+        mapList: List<Pair<TableDefinition, Map3d>>
+    ): Boolean {
+        if (mapList.isEmpty()) return false
+        return !isSwitchBankUniformMaps(CalibrationMapFamily.KRKATE_PFI, mapList) ||
+            !isSwitchBankUniformMaps(CalibrationMapFamily.KRKATE_GDI, mapList)
     }
 
     private fun resolveFromCatalog(

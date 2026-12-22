@@ -374,18 +374,18 @@ The physics doesn't change between platforms. The ECU's opinion about how to man
 
 | Feature | ME7 | MED17 | Motronic 3/5 | MED9 |
 |---------|-----|-------|--------------|------|
-| **Injection** | Port only | Dual (port + direct). Two KRKTEs, two TVUBs. Split ratio varies across the map. | Port only | Direct only (Bosch HDEV, 50–110 bar HPFP) |
-| **Air Metering** | MAF voltage (MLHFM, 512 pts, V → kg/h) | Pressure-based. Adaptive VE model (`fupsrl_w`) — no MAF to calibrate. | MAF voltage (MLHFM, 256 pts, V → kg/h) | MAF period (MSHFMTPH, µs → kg/h) |
-| **Fuel Constant** | KRKTE (ms/%) | Dual KRKTE (port + direct, ms/%) | FGAT0 (dimensionless × 128) + KHFM (MAF-to-load constant) | KRKATE (ms/%); the Injector Scaling sub-tab applies the rail-pressure correction |
+| **Injection** | Port only | Dual (port + direct). Separate `KRKATE_PFI` + `KRKATE_GDI`, plus `TVUB_PFI` (GDI dead time is firmware-managed). Split ratio varies across the map. | Port only | Direct only (Bosch HDEV, 50–110 bar HPFP) |
+| **Air Metering** | MAF voltage (MLHFM, 512 pts, V → kg/h) | Pressure-based. Adaptive VE model (`fupsrls_w`) — no MAF to calibrate. | MAF voltage (MLHFM, 256 pts, V → kg/h) | MAF period (MSHFMTPH, µs → kg/h) |
+| **Fuel Constant** | KRKTE (ms/%) | Dual KRKATE (`KRKATE_PFI` + `KRKATE_GDI`, ms/%) | FGAT0 (dimensionless × 128) + KHFM (MAF-to-load constant) | KRKATE (ms/%); the Injector Scaling sub-tab applies the rail-pressure correction |
 | **MAF Scaling** | MLHFM linearization via Closed Loop + Open Loop | N/A — adaptive VE handles air metering | MLHFM linearization (same tools, 256-pt curve) | Period-based (MSHFMTPH) — no Closed/Open Loop correction in MxT yet |
-| **VE Model** | KFURL / KFPBRK (static). Recalibrate by hand or Optimizer. | Adaptive (`fupsrls_w` / `pbrint_w`). ECU adjusts continuously. | Static, no MAP sensor — load inferred entirely from MAF | Static (KFURL / KFPBRK), same as ME7 |
+| **VE Model** | KFURL / KFPBRK (static). Recalibrate by hand or Optimizer. | Adaptive (`fupsrls_w` / `pbrints_w`). ECU adjusts continuously. | Static, no MAP sensor — load inferred entirely from MAF | Static (KFURL / KFPBRK), same as ME7 |
 | **Torque Tables** | KFMIOP / KFMIRL (load ↔ torque, %) | KFLMIOP / KFLMIRL (same math). DS1 auto-detects scalar mode. | KFMDOPT (torque at optimum timing, Nm). One-directional — no inverse map. | KFMIOP / KFMIRL (same as ME7) |
-| **Ignition Timing** | KFZWOP + KFZW/2 (single map set) | KFZWOP + KFZW/2. DS1 multi-switch: up to 6 fuel-blend maps. | KFZWOPT + KFZW (same concept, different names) | KFZWOP + software-dependent KFZW/KFZW2 sets; supported MED9.1 versions select fuel-quality variants via VKKRAQU |
+| **Ignition Timing** | KFZWOP + KFZW/2 (single map set) | KFZWOP + KFZW/2. DS1 multi-switch: all 20 switch maps (`Gasoline 0..9`, `Ethanol 0..9`). | KFZWOPT + KFZW (same concept, different names) | KFZWOP + software-dependent KFZW/KFZW2 sets; supported MED9.1 versions select fuel-quality variants via VKKRAQU |
 | **Throttle Model** | KFVPDKSD + WDKUGDN (throttle body choke) | Internal — not calibratable here | N/A — no throttle transition map | KFVPDKLD (same concept as KFVPDKSD) |
 | **Boost Control** | KFLDRL / KFLDIMX (pressure-based, mbar) | Same maps, same PID algorithm | KFLDP / KFLDS / KFLDTV (load-based, ms/rev) | KFLDRL / KFLDIMX (same as ME7) |
 | **Fuel Trim** | Closed Loop (narrowband O2 + trims) / Open Loop (wideband) → correct MLHFM | `rk_w` STFT/LTFT → correct base fuel mass map | Closed Loop / Open Loop → correct MLHFM (same tools, 256-pt curve) | Not available in MxT for MED9 (no MLHFM) |
 | **Log Format** | ME7Logger CSV (K-line serial) | Dyno Spectrum (DS1) CSV. MxT adapter translates automatically. | ME7Logger CSV (K-line serial) | ME7Logger CSV or MxT Logger CSV (K-line KWP2000) |
-| **Optimizer** | 3-phase: boost → VE (KFPBRK) → intervention. MAF saturation detection + MAP auto-classification. | 3-phase: boost → VE (adaptive validation) → intervention. Persistent errors → mechanical issue. | Not supported yet: no Motronic optimizer chain (no MAP sensor, load in ms/rev). | 3-phase: boost → VE (KFPBRK) → intervention. Same as ME7. |
+| **Optimizer** | 3-link signal chain: torque → VE (KFPBRK) → boost. MAF saturation detection + MAP auto-classification. | 2-link signal chain: torque → boost, plus adaptive VE (`fupsrls_w`) & DI/PFI fueling health validation. | Not supported yet: no Motronic optimizer chain (no MAP sensor, load in ms/rev). | 3-link signal chain: torque → VE (KFPBRK) → boost. Same as ME7. |
 | **Architecture** | C166 16-bit, 512 KB–1 MB BIN | TriCore 32-bit, large BIN | C166 16-bit | MPC562 (PowerPC 32-bit BE), 2 MB BIN |
 
 A car shows only the tabs that apply to its ECU family. MxT detects the family from the stock BIN when you create the car (**+ New car**), and you can correct it there.
@@ -410,7 +410,7 @@ For step-by-step instructions, screenshots, and algorithm descriptions, see the 
 | Tab | ECU families | Description |
 |------|:--------:|-------------|
 | [**Fueling**](documentation/me7-calibration-guide.md#fueling-krkte--injector-scaling) | All | Calculate the injector constant and dead time from first principles. The foundation for everything else. The fuel constant differs by family: see [Platform Differences](#platform-differences). |
-| **[Dual Injection](documentation/med17-calibration-guide.md#fueling-dual-injection--krkte_pfi--krkte_gdi)** | MED17 | Port and direct injector scaling (KRKATE_PFI, KRKATE_GDI, TVUB) and fuel split calculator. Two banks of injectors means two banks of math. |
+| **[Dual Injection](documentation/med17-calibration-guide.md#fueling-dual-injection--krkte_pfi--krkte_gdi)** | MED17 | Port and direct injector scaling (`KRKATE_PFI`, `KRKATE_GDI`, `TVUB_PFI`) and fuel split calculator (240 bar nominal GDI rail; DAZA 6.0 ms / DNWA 5.0 ms HPFP DI ceilings). |
 | **[Fuel Trim](documentation/med17-calibration-guide.md#fuel-trim-rk_w-correction)** | MED17 | Correct the base fuel mass map from DS1 STFT/LTFT logs. MED17's equivalent of Closed Loop MLHFM: same idea, different correction target. |
 | **[Closed Loop MLHFM](documentation/me7-calibration-guide.md#closed-loop-mlhfm)** | ME7, Motronic, MED9 | MAF linearization correction via narrowband O2 + fuel trims at part-throttle. On MED9 the tab opens but calculates nothing: its MAF is period-based. |
 | **[Open Loop MLHFM](documentation/me7-calibration-guide.md#open-loop-mlhfm)** | ME7, Motronic, MED9 | MAF linearization correction via wideband O2 at WOT. On MED9 the tab opens but calculates nothing. |
@@ -418,7 +418,7 @@ For step-by-step instructions, screenshots, and algorithm descriptions, see the 
 | **[KFMIOP / KFLMIOP](documentation/me7-calibration-guide.md#kfmiop-loadfill-to-torque)** | All | Rescale the optimum torque table for a new MAP sensor limit. On MED17 with DS1, auto-detects scalar mode and switches to single-value rescaling. Named KFMDOPT on Motronic. |
 | **[KFMIRL / KFLMIRL](documentation/me7-calibration-guide.md#kfmirl-torque-request-to-loadfill-request)** | ME7, MED17, MED9 | Invert KFMIOP to produce the torque-to-load lookup table. DS1 scalar mode rescales KFMIRL along its own load axis to the target max load. Motronic has no inverse map. |
 | **[KFZWOP](documentation/me7-calibration-guide.md#kfzwop-optimal-ignition-timing)** | All | Extrapolate optimal ignition timing to the new load range. Check the output: extrapolation doesn't know about detonation. You do. Named KFZWOPT on Motronic. |
-| **[KFZW/2](documentation/me7-calibration-guide.md#kfzw2-ignition-timing)** | All | Extrapolate ignition timing to the new load range. On MED17 with DS1, supports multi-switch mode with up to 6 fuel-blend maps (Gasoline 0/1/2, Ethanol 0/1/2) and rescales them all simultaneously. |
+| **[KFZW/2](documentation/me7-calibration-guide.md#kfzw2-ignition-timing)** | All | Extrapolate ignition timing to the new load range. On MED17 with DS1, supports multi-switch mode across all 20 fuel-blend slots (`Gasoline 0..9`, `Ethanol 0..9`) and rescales them simultaneously. |
 | **[KFVPDKSD](documentation/me7-calibration-guide.md#kfvpdksd-throttle-transition)** | ME7, MED9 | Calculate throttle-to-boost handoff pressure ratios from logged data. Named KFVPDKLD on MED9. |
 | **[WDKUGDN](documentation/me7-calibration-guide.md#wdkugdn-throttle-body-choke-point)** | ME7, MED9, Motronic | Calculate throttle body choke point from displacement. **Not** an alpha-N map; that's BGSRM's job. The tab is labelled KFTLWS on Motronic. |
 | **[Alpha-N Diagnostic](documentation/me7-calibration-guide.md#alpha-n-calibration--diagnostic-tool)** | ME7 | A sub-tab of WDKUGDN. Compare MAF vs throttle-model airflow and identify which VE maps need calibrating. Classifies error as additive, multiplicative, or RPM-dependent. |
@@ -486,13 +486,13 @@ MED17 cars typically use Dyno Spectrum (DS1) for logging. The signal names diffe
 |-----------|-------------------|----------------|-------------|
 | RPM | `nmot_w` | `nmot` | Engine speed |
 | Throttle Plate Angle | `wdkba` | `wdkba` | Throttle position (degrees) |
-| Wastegate Duty Cycle | `tvldste_w` | `ldtvm` | Final WGDC output (%) |
+| Wastegate Duty Cycle | `tvldste_w` / `ldtvm_w` | `ldtvm` | Final WGDC output (%) |
 | Barometric Pressure | `pu_w` | `pus_w` | Ambient barometric pressure (mbar) |
-| Absolute Pressure | `psrg_w` | `pvdks_w` | Actual absolute manifold pressure (mbar) |
-| Requested Pressure | `pvds_w` | `pssol_w` | ECU's requested manifold pressure (mbar) |
-| Requested Load | `rlsol_w` | `rlsol_w` | ECU's requested load (%) |
+| Absolute Pressure | `psrg_w` / `pvdg1_w` | `pvdks_w` | Actual manifold / pre-throttle pressure (mbar) |
+| Requested Pressure | `pvds_w` | `pssol_w` | ECU's requested pressure before throttle (mbar) |
+| Requested Load | `rlsol_w` / `rlmds_w` | `rlsol_w` | ECU's requested load (%) |
 | Engine Load | `rl_w` | `rl_w` | Actual measured engine load (%) |
-| Live VE | `fupsrls_w` | — | Live volumetric efficiency (MED17 only) |
+| Live VE / Residual Gas | `fupsrls_w` / `pbrints_w` | — | Live volumetric efficiency & residual-gas partial pressure (MED17 only) |
 | Gear | `gangi` | `gangi` | Current gear |
 
 MxT detects DS1 logs and matches these names from the CSV headers by itself. No log header setup is needed for them.
@@ -517,9 +517,9 @@ MxT implements the **full** TunerPro XDF format. This means any ECU binary that 
 | **ME7 RS4 (8D0907551R)** | Audi B5 RS4 2.7T | Higher boost maps; same VE model |
 | **ME7 1.8T (A4/TT/Golf)** | Various 1.8T platforms | Same ME7 software generation; maps compatible |
 | **ME7.1** | Later Audi/VW platforms | Compatible when XDF is available |
-| **MED17.1.62 (8S0907404x)** | Audi RS3 / TTRS 2.5T TFSI (EA855 EVO) | Full support — dual injection, DS1 logs |
-| **MED17.1 (4.0T)** | Audi RS6/RS7/S6/S7 4.0T TFSI | Compatible when XDF is available |
-| **MED17.1 (5.2 V10)** | Audi R8 / Lamborghini Huracán 5.2 V10 | Compatible when XDF is available |
+| **MED17.1.62 (8S0907404x)** | Audi RS3 / TTRS 2.5T TFSI (EA855 EVO) | Full support — bundled DAZA & DNWA DS1 profiles, dual injection, DS1 logs |
+| **MED17.1 (4.0T)** | Audi RS6/RS7/S6/S7 4.0T TFSI | Compatible via manual XDF map assignment (bundled DS1 profiles target 2.5T DAZA/DNWA) |
+| **MED17.1 (5.2 V10)** | Audi R8 / Lamborghini Huracán 5.2 V10 | Compatible via manual XDF map assignment (bundled DS1 profiles target 2.5T DAZA/DNWA) |
 | **Motronic 3.8x–5.9x** | VW/Audi 1.8T (AGU, AEB, etc.) | Alpha — C166 16-bit, MAF-based (256-pt MLHFM), load in ms/rev, FGAT0/KHFM fueling, K-line logging |
 | **MED9.x** | VW Golf GTI 2.0 TFSI, Audi A4 2.0 TFSI, SEAT Leon 2.0 TFSI | Alpha — MPC562 (PowerPC 32-bit BE), 2 MB BIN, direct injection (HDEV), period-based MAF, KRKATE fueling, KWP2000/K-line logging |
 

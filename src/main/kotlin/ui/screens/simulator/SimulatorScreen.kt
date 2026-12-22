@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -14,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -242,27 +244,61 @@ fun SimulatorScreen() {
                     }
 
                     if (state.supportsMapSwitching) {
+                        val isEthanolBank = state.ds1MapSwitchLabel.startsWith("Ethanol", ignoreCase = true)
+                        val activeBankName = if (isEthanolBank) "Ethanol" else "Gasoline"
+                        val activeSlot = state.ds1MapSwitchLabel.substringAfterLast(' ').toIntOrNull()?.coerceIn(0, 9) ?: 0
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Kicker("DS1 MAP SWITCH")
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                for ((label, value) in listOf(
-                                    "Gas 0" to "Gasoline 0",
-                                    "Gas 1" to "Gasoline 1",
-                                    "Gas 2" to "Gasoline 2",
-                                    "Eth 0" to "Ethanol 0"
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically
+                            ) {
+                                for ((label, bankName, tag) in listOf(
+                                    Triple("Gas", "Gasoline", "sim-ds1-bank-gasoline"),
+                                    Triple("Eth", "Ethanol", "sim-ds1-bank-ethanol")
                                 )) {
-                                    val sel = state.ds1MapSwitchLabel == value
+                                    val sel = activeBankName == bankName
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(6.dp))
                                             .background(if (sel) tq.amber else tq.bg)
                                             .border(1.dp, if (sel) tq.amber else c.border, RoundedCornerShape(6.dp))
-                                            .clickable { vm.selectDs1MapSwitch(value) }
+                                            .selectable(
+                                                selected = sel,
+                                                onClick = { vm.selectDs1MapSwitch("$bankName $activeSlot") },
+                                                role = Role.RadioButton
+                                            )
                                             .padding(horizontal = 8.dp, vertical = 6.dp)
-                                            .testTag("sim-ds1-switch-${value.lowercase().replace(" ", "-")}")
+                                            .testTag(tag)
                                     ) {
                                         Text(
                                             label,
+                                            style = ProjectType.small().copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (sel) tq.onAccent else c.text2,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(4.dp))
+                                for (slot in 0..9) {
+                                    val sel = activeSlot == slot
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(if (sel) tq.amber else tq.bg)
+                                            .border(1.dp, if (sel) tq.amber else c.border, RoundedCornerShape(6.dp))
+                                            .selectable(
+                                                selected = sel,
+                                                onClick = { vm.selectDs1MapSwitch("$activeBankName $slot") },
+                                                role = Role.RadioButton
+                                            )
+                                            .padding(horizontal = 7.dp, vertical = 6.dp)
+                                            .testTag("sim-ds1-slot-$slot")
+                                    ) {
+                                        Text(
+                                            "$slot",
                                             style = ProjectType.small().copy(fontWeight = FontWeight.SemiBold),
                                             color = if (sel) tq.onAccent else c.text2,
                                             maxLines = 1,
@@ -297,6 +333,29 @@ fun SimulatorScreen() {
         }
 
         val cmp = comparison ?: return@Column
+
+        // ── Plant Calibration Warnings ───────────────────────────────────
+        if (cmp.plant.summary.warnings.isNotEmpty()) {
+            Surface(
+                color = c.plate,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, tq.amber.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                    .testTag("sim-plant-warnings")
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Kicker("PLANT CALIBRATION WARNINGS")
+                    for (warn in cmp.plant.summary.warnings) {
+                        Text(
+                            warn,
+                            style = ProjectType.small(),
+                            color = tq.amber
+                        )
+                    }
+                }
+            }
+        }
 
         // ── Changed Maps Bar ─────────────────────────────────────────────
         if (cmp.mapChanges.isNotEmpty()) {
