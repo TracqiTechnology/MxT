@@ -125,6 +125,19 @@ object XdfParser {
         return sb.toString()
     }
 
+    /**
+     * The MED17 "big" XDFs (every Bosch-named table of an ECU) end right after their last table,
+     * with no `</XDFFORMAT>` at all. TunerPro accepts them, so close the root here. Only a file
+     * whose last text closes a table or a constant qualifies: a copy cut off inside one is still
+     * refused.
+     */
+    private fun repairMissingRootClose(xml: String): String? {
+        val end = xml.trimEnd()
+        val endsOnWholeElement = end.endsWith("</$XDF_TABLE_TAG>", ignoreCase = true) ||
+            end.endsWith("</$XDF_CONSTANT_TAG>", ignoreCase = true)
+        return if (endsOnWholeElement && !XDF_CLOSE_TAG_REGEX.containsMatchIn(xml)) "$end</XDFFORMAT>" else null
+    }
+
     fun parseToList(inputStream: InputStream): Pair<XdfHeader, List<TableDefinition>> {
         val bytes = inputStream.readAllBytes()
         val bytesNoUtf8Bom = if (
@@ -150,8 +163,8 @@ object XdfParser {
                 // TunerPro XDF files are often Windows-1252 encoded; ISO-8859-1 accepts every byte value.
                 buildIso()
             } catch (isoError: Exception) {
-                val repaired = repairPrematureRootClose(String(bytesNoUtf8Bom, Charsets.ISO_8859_1))
-                    ?: throw isoError
+                val xml = String(bytesNoUtf8Bom, Charsets.ISO_8859_1)
+                val repaired = repairPrematureRootClose(xml) ?: repairMissingRootClose(xml) ?: throw isoError
                 secureSaxBuilder().build(StringReader(repaired))
             }
         }

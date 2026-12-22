@@ -9,7 +9,7 @@ especially a bug-fix test — must satisfy.
 |---|---|---|
 | `./gradlew test` | Fast regression suite | Excludes tags `internal-fixture`, `contributed-fixture`, `replay`. Runs on the 3-OS PR matrix. |
 | `./gradlew replayTest` | Real-wiring end-to-end tests (`src/test/kotlin/replay/`, tag `replay`) | Own JVM with the app's `--add-opens` flags. On Linux needs a display: `xvfb-run -a ./gradlew replayTest`. |
-| `./gradlew internalFixtureTest` | Private, hash-pinned MED17 tuned-BIN corpus | Maintainers only; needs `-PmxtInternalFixtures=/path/to/me7-internal`. |
+| `./gradlew internalFixtureTest` | Private, hash-pinned MED17 corpus: tuned BINs, DTC and big XDFs | Maintainers only; needs `-PmxtInternalFixtures=/path/to/me7-internal`. |
 | `./gradlew releaseCheck` | Pre-release self-check (`test` + `contributedFixtureTest` + full-scope `replayTest` + `internalFixtureTest`) | Auto-fetches contributed fixtures, defaults to `-PsweepScope=full -PrequirePrivateTestData=true`, prints suite totals and UI screenshot path. |
 | `./gradlew contributedFixtureTest` | Hash-pinned public contributor fixtures | Fetch first: `python3 tools/fixtures/fetch_contributed.py`. |
 | `./gradlew pitest -Ppitest.classes=... -Ppitest.tests=...` | PIT mutation testing of the fast suite, scoped to named classes | On demand only; see [Mutation testing](#mutation-testing). |
@@ -320,7 +320,7 @@ Rules:
   fixtures go through `PrivateTestData`, which skips with a named reason or fails
   when required. Tests must not skip silently; a platform-gated skip must name
   its reason in the skip message.
-- A private tuned-BIN corpus also exists for maintainers (`internalFixtureTest`);
+- A private MED17 corpus (tuned BINs, DTC and big XDFs) also exists for maintainers (`internalFixtureTest`);
   nothing in the public repo or tests may depend on its contents.
 
 ## State hygiene

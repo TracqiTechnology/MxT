@@ -374,7 +374,7 @@ tasks.withType<Test>().configureEach {
 
 tasks.register<Test>("internalFixtureTest") {
     group = "verification"
-    description = "Runs the private, hash-pinned MED17 tuned-BIN corpus"
+    description = "Runs the private, hash-pinned MED17 corpus: tuned BINs, DTC and big XDFs"
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
     useJUnitPlatform {
