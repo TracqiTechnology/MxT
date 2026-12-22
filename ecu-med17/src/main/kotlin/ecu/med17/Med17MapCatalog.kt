@@ -145,14 +145,62 @@ object Med17MapCatalog : EcuMapCatalog {
     private fun isSwitchBankUniform(
         family: CalibrationMapFamily,
         ctx: SnapshotResolutionContext
+    ): Boolean = isSwitchBankUniformMaps(family, ctx.mapList)
+
+    private fun isSwitchBankUniformMaps(
+        family: CalibrationMapFamily,
+        mapList: List<Pair<TableDefinition, Map3d>>
     ): Boolean {
-        val catalog = Ds1MapWriteTargetPolicy.discoverTargets(family, ctx.mapList)
+        val catalog = Ds1MapWriteTargetPolicy.discoverTargets(family, mapList)
         if (!catalog.hasSwitchSlots) return true
         val values = (catalog.gasolineSlots + catalog.ethanolSlots)
-            .mapNotNull { ctx.scalar(it.map) }
+            .mapNotNull { slot ->
+                slot.map.zAxis.firstOrNull()?.firstOrNull()?.takeIf { it.isFinite() }
+            }
         if (values.size <= 1) return true
         val first = values.first()
         return values.all { kotlin.math.abs(it - first) < 1e-6 }
+    }
+
+    override fun hasActiveMapSwitchCalibration(
+        mapList: List<Pair<TableDefinition, Map3d>>
+    ): Boolean {
+        if (mapList.isEmpty()) return false
+        if (!isSwitchBankUniformMaps(CalibrationMapFamily.KRKATE_PFI, mapList)) return true
+        if (!isSwitchBankUniformMaps(CalibrationMapFamily.KRKATE_GDI, mapList)) return true
+        return hasDivergedNonDefault2dSwitchSlots(CalibrationMapFamily.KFZW_MAIN, mapList)
+    }
+
+    /**
+     * Checks whether non-default DS1 switch slots (`Gasoline 1..9` and `Ethanol 0..9`) contain
+     * distinct 2D table data (catching pump-gas multi-map DS1 tunes whose `KRKATE` is uniform
+     * while single-slot native/`Gasoline 0` edits on OEM stock BINs remain uniform across `1..9`).
+     */
+    private fun hasDivergedNonDefault2dSwitchSlots(
+        family: CalibrationMapFamily,
+        mapList: List<Pair<TableDefinition, Map3d>>
+    ): Boolean {
+        val catalog = Ds1MapWriteTargetPolicy.discoverTargets(family, mapList)
+        val nonGas0 = catalog.gasolineSlots.filter { it.mapSwitchIndex != 0 } + catalog.ethanolSlots
+        if (nonGas0.size <= 1) return false
+        val firstZ = nonGas0.first().map.zAxis
+        return nonGas0.drop(1).any { slot -> !sameZGrid(firstZ, slot.map.zAxis) }
+    }
+
+    private fun sameZGrid(a: Array<Array<Double>>, b: Array<Array<Double>>): Boolean {
+        if (a.size != b.size) return false
+        for (r in a.indices) {
+            val ra = a[r]
+            val rb = b[r]
+            if (ra.size != rb.size) return false
+            for (c in ra.indices) {
+                val va = ra[c]
+                val vb = rb[c]
+                if (va.isFinite() != vb.isFinite()) return false
+                if (va.isFinite() && kotlin.math.abs(va - vb) > 1e-4) return false
+            }
+        }
+        return true
     }
 
     private fun resolveFromCatalog(

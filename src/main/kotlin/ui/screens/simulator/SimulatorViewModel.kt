@@ -106,6 +106,7 @@ class SimulatorViewModel(
     private var lastDefaultBaseId: String = ""
     private var lastDefaultCandidateId: String = ""
     private var gearCustomized = false
+    private var ds1SwitchCustomized = false
     private var lastRunKey: SimulationRunKey? = null
     private var runSequence = 0L
     private var simulationJob: Job? = null
@@ -188,7 +189,10 @@ class SimulatorViewModel(
     }
 
     fun selectDs1MapSwitch(label: String) {
-        synchronized(stateLock) { _uiState.update { it.copy(ds1MapSwitchLabel = label) } }
+        synchronized(stateLock) {
+            ds1SwitchCustomized = true
+            _uiState.update { it.copy(ds1MapSwitchLabel = label) }
+        }
         recomputeAndMaybeSimulate()
     }
 
@@ -250,10 +254,15 @@ class SimulatorViewModel(
             val nextIatText = if (carChanged) "" else current.iatText
             val nextInjRatioText = if (carChanged) "1.00" else current.injRatioText
             val nextTargetLoadText = if (carChanged) "" else current.targetLoadText
-            if (carChanged) gearCustomized = false
+            if (carChanged) {
+                gearCustomized = false
+                ds1SwitchCustomized = false
+            }
             val nextSelectedGear = if (carChanged) 3 else current.selectedGear
             val requestGear = if (gearCustomized) nextSelectedGear else 0
             val nextDs1Label = if (carChanged) "Gasoline 0" else current.ds1MapSwitchLabel
+            val requestDs1Label = if (ds1SwitchCustomized) nextDs1Label else "Gasoline 0"
+            val requestDs1Key = if (ds1SwitchCustomized) nextDs1Label else "AUTO"
 
             lastCarId = ws.openCarId
             lastCarIdInitialized = true
@@ -296,7 +305,7 @@ class SimulatorViewModel(
                 injRatioText = nextInjRatioText,
                 targetLoadText = nextTargetLoadText,
                 selectedGear = requestGear,
-                ds1MapSwitchLabel = nextDs1Label
+                ds1MapSwitchLabel = requestDs1Key
             )
 
             val shouldLaunch = toolLogsReady && runKey != lastRunKey
@@ -325,7 +334,8 @@ class SimulatorViewModel(
                     injectorFlowRatio = nextInjRatioText.parseDecimalOrNull()?.takeIf { it in 0.3..3.5 } ?: 1.0,
                     targetLoadOverridePct = nextTargetLoadText.parseDecimalOrNull()?.takeIf { it in 50.0..480.0 },
                     gear = requestGear,
-                    ds1MapSwitchLabel = nextDs1Label,
+                    ds1MapSwitchLabel = requestDs1Label,
+                    ds1SwitchAutoDetect = !ds1SwitchCustomized,
                     selectedMaps = session.calibration.selectedMapAssignments()
                 )
                 pendingRequest = runId to request
@@ -362,10 +372,16 @@ class SimulatorViewModel(
                     synchronized(stateLock) {
                         if (runId == runSequence) {
                             val syncedGear = if (!gearCustomized) result.baseResult.conditions.gear else _uiState.value.selectedGear
+                            val syncedDs1 = if (!ds1SwitchCustomized) {
+                                result.plant.baseCalibration.ds1MapSwitchLabel ?: _uiState.value.ds1MapSwitchLabel
+                            } else {
+                                _uiState.value.ds1MapSwitchLabel
+                            }
                             _uiState.update {
                                 it.copy(
                                     comparison = result,
                                     selectedGear = syncedGear,
+                                    ds1MapSwitchLabel = syncedDs1,
                                     isRunning = false,
                                     errorMessage = null
                                 )

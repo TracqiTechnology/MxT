@@ -1,5 +1,8 @@
 package data.adapter
 
+import data.parser.bin.BinParser
+import data.parser.xdf.TableDefinition
+import domain.math.map.Map3d
 import domain.model.simulator.plant.BinComparisonResult
 import domain.model.simulator.plant.ClosedLoopEngineSimulator
 import domain.model.simulator.plant.EcuCalibrationSnapshot
@@ -12,6 +15,7 @@ import domain.port.SimulationLogRef
 import domain.port.SimulationRunRequest
 import ecu.registry.EcuModules
 import java.io.File
+import java.io.FileInputStream
 
 /**
  * Production [SimulationGateway] executing closed-loop plant calibration and 50 Hz
@@ -38,58 +42,67 @@ class PlantSimulationGateway : SimulationGateway {
         val resolvedProfile = activeProfile ?: EcuCalibrationSnapshot.defaultProfileFor(request.platform)
         val activeBin = request.activeBinFile
 
-        fun snapshotFor(choice: SimulationBinChoice?, fallbackLabel: String): EcuCalibrationSnapshot {
+        val samplesByLog = request.effectiveLogs.map {
+            PlantLogLoader.loadFiles(listOf(it.file), request.platform, hack5120Fallback = request.hack5120)
+        }
+        val samples = samplesByLog.flatten()
+
+        fun loadMapsFor(
+            choice: SimulationBinChoice?,
+            reuseOther: Pair<SimulationBinChoice?, List<Pair<TableDefinition, Map3d>>>? = null
+        ): List<Pair<TableDefinition, Map3d>> {
             if (choice != null && choice.file.isFile && request.activeDefinitions.isNotEmpty()) {
                 if (activeBin != null && activeBin.isFile && sameFile(choice.file, activeBin) && request.activeTables.isNotEmpty()) {
-                    return EcuCalibrationSnapshot.fromMapList(
-                        mapList = request.activeTables,
-                        platform = request.platform,
-                        label = choice.label,
-                        binFile = choice.file,
-                        profile = resolvedProfile,
-                        displacementLiters = disp,
-                        cylinders = cyl,
-                        ds1MapSwitchLabel = request.ds1MapSwitchLabel,
-                        hack5120 = request.hack5120,
-                        selectedMaps = request.selectedMaps
-                    )
+                    return request.activeTables
                 }
-                return EcuCalibrationSnapshot.fromBin(
-                    binFile = choice.file,
-                    definitions = request.activeDefinitions,
-                    platform = request.platform,
-                    label = choice.label,
-                    profile = resolvedProfile,
-                    displacementLiters = disp,
-                    cylinders = cyl,
-                    ds1MapSwitchLabel = request.ds1MapSwitchLabel,
-                    hack5120 = request.hack5120,
-                    selectedMaps = request.selectedMaps
-                )
+                val otherChoice = reuseOther?.first
+                if (otherChoice != null && otherChoice.file.isFile && sameFile(choice.file, otherChoice.file)) {
+                    return reuseOther.second
+                }
+                return FileInputStream(choice.file).use { BinParser.parseToList(it, request.activeDefinitions) }
             }
+            return request.activeTables
+        }
+
+        val baseMaps = loadMapsFor(request.baseChoice)
+        val candMaps = loadMapsFor(request.candidateChoice, reuseOther = request.baseChoice to baseMaps)
+        val hasSwitchCal = (baseMaps.isEmpty() && candMaps.isEmpty()) ||
+            ecuModule.mapCatalog.hasActiveMapSwitchCalibration(baseMaps) ||
+            ecuModule.mapCatalog.hasActiveMapSwitchCalibration(candMaps)
+
+        val effectiveDs1Label = if (
+            request.ds1SwitchAutoDetect &&
+            ecuModule.writeTargetPolicy.supportsMapSwitching &&
+            samples.isNotEmpty() &&
+            hasSwitchCal
+        ) {
+            detectDs1MapSwitchLabel(samplesByLog, request.ds1MapSwitchLabel)
+        } else {
+            request.ds1MapSwitchLabel
+        }
+
+        fun snapshotFor(
+            choice: SimulationBinChoice?,
+            maps: List<Pair<TableDefinition, Map3d>>,
+            fallbackLabel: String
+        ): EcuCalibrationSnapshot {
+            val fileForSnap = choice?.file?.takeIf { it.isFile } ?: activeBin?.takeIf { it.isFile }
             return EcuCalibrationSnapshot.fromMapList(
-                mapList = request.activeTables,
+                mapList = maps,
                 platform = request.platform,
-                label = fallbackLabel,
-                binFile = activeBin?.takeIf { it.isFile },
+                label = choice?.label ?: fallbackLabel,
+                binFile = fileForSnap,
                 profile = resolvedProfile,
                 displacementLiters = disp,
                 cylinders = cyl,
-                ds1MapSwitchLabel = request.ds1MapSwitchLabel,
+                ds1MapSwitchLabel = effectiveDs1Label,
                 hack5120 = request.hack5120,
                 selectedMaps = request.selectedMaps
             )
         }
 
-        val baseSnap = snapshotFor(request.baseChoice, "Base BIN")
-        val candSnap = snapshotFor(request.candidateChoice, "Active BIN")
-
-        val logFiles = request.effectiveLogs.map { it.file }
-        val samples = if (logFiles.isNotEmpty()) {
-            PlantLogLoader.loadFiles(logFiles, request.platform, hack5120Fallback = request.hack5120)
-        } else {
-            emptyList()
-        }
+        val baseSnap = snapshotFor(request.baseChoice, baseMaps, "Base BIN")
+        val candSnap = snapshotFor(request.candidateChoice, candMaps, "Active BIN")
 
         // If the base revision's logs ran 0% WGDC (e.g. a wastegate-spring tune with KFLDRL zeroed),
         // automatically scan prior same-ECU revisions of this car for active N75 WGDC logs so the
@@ -156,4 +169,41 @@ class PlantSimulationGateway : SimulationGateway {
 
     private fun sameFile(a: File, b: File): Boolean =
         runCatching { a.canonicalFile == b.canonicalFile }.getOrDefault(a.absolutePath == b.absolutePath)
+
+    /**
+     * The DS1 bank and slot most WOT samples ran (all samples when no log has WOT). The two are
+     * voted on as one pair, so logs on different fuels never yield a bank and slot that no log ran.
+     */
+    private fun detectDs1MapSwitchLabel(samplesByLog: List<List<EngineLogSample>>, fallbackLabel: String): String {
+        val fallbackBank = if (fallbackLabel.startsWith("Ethanol", ignoreCase = true)) "Ethanol" else "Gasoline"
+        val fallbackSlot = fallbackLabel.substringAfterLast(' ').toIntOrNull()?.coerceIn(0, 9) ?: 0
+        val overallBank = ds1BankOf(samplesByLog.flatten())
+
+        val slotSamples = samplesByLog.flatMap { log ->
+            val bank = ds1BankOf(log) ?: overallBank ?: fallbackBank
+            log.filter { it.mapSwitch in 0..9 }.map { sample -> (bank to sample.mapSwitch) to sample.isWot }
+        }
+        val detected = slotSamples.filter { (_, isWot) -> isWot }.ifEmpty { slotSamples }
+            .groupingBy { (bankAndSlot, _) -> bankAndSlot }
+            .eachCount()
+            .entries
+            .maxWithOrNull(compareBy<Map.Entry<Pair<String, Int>, Int>> { it.value }.thenBy { it.key.second })
+            ?.key
+
+        if (detected == null && overallBank == null) return fallbackLabel
+        val (bank, slot) = detected ?: ((overallBank ?: fallbackBank) to fallbackSlot)
+        return "$bank $slot"
+    }
+
+    /**
+     * Fuel bank of [samples] by median ethanol over every sample, as [EnginePlantCalibrator.calibrate]
+     * computes it, so a log's auto-detected bank and its fuel-mismatch diagnostics never disagree.
+     */
+    private fun ds1BankOf(samples: List<EngineLogSample>): String? {
+        val sorted = samples.map { it.ethanolPct }.filter { it.isFinite() && it in 0.0..100.0 }.sorted()
+        if (sorted.isEmpty()) return null
+        val mid = sorted.size / 2
+        val median = if (sorted.size % 2 == 1) sorted[mid] else (sorted[mid - 1] + sorted[mid]) / 2.0
+        return if (median >= 50.0) "Ethanol" else "Gasoline"
+    }
 }

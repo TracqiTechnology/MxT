@@ -31,6 +31,9 @@ import ui.components.ChartSeries
 import ui.components.LineChart
 import ui.components.StabilityBadge
 import ui.components.tq.Kicker
+import ui.components.tq.Plate
+import ui.components.tq.PlateVariant
+import ui.components.tq.TqSegmented
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
@@ -242,34 +245,30 @@ fun SimulatorScreen() {
                     }
 
                     if (state.supportsMapSwitching) {
+                        val isEthanolBank = state.ds1MapSwitchLabel.startsWith("Ethanol", ignoreCase = true)
+                        val activeBankName = if (isEthanolBank) "Ethanol" else "Gasoline"
+                        val activeSlot = state.ds1MapSwitchLabel.substringAfterLast(' ').toIntOrNull()?.coerceIn(0, 9) ?: 0
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Kicker("DS1 MAP SWITCH")
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                for ((label, value) in listOf(
-                                    "Gas 0" to "Gasoline 0",
-                                    "Gas 1" to "Gasoline 1",
-                                    "Gas 2" to "Gasoline 2",
-                                    "Eth 0" to "Ethanol 0"
-                                )) {
-                                    val sel = state.ds1MapSwitchLabel == value
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(if (sel) tq.amber else tq.bg)
-                                            .border(1.dp, if (sel) tq.amber else c.border, RoundedCornerShape(6.dp))
-                                            .clickable { vm.selectDs1MapSwitch(value) }
-                                            .padding(horizontal = 8.dp, vertical = 6.dp)
-                                            .testTag("sim-ds1-switch-${value.lowercase().replace(" ", "-")}")
-                                    ) {
-                                        Text(
-                                            label,
-                                            style = ProjectType.small().copy(fontWeight = FontWeight.SemiBold),
-                                            color = if (sel) tq.onAccent else c.text2,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
+                            Kicker("DS1 map switch")
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TqSegmented(
+                                    options = listOf("Gasoline", "Ethanol"),
+                                    selected = activeBankName,
+                                    onSelect = { vm.selectDs1MapSwitch("$it $activeSlot") },
+                                    label = { if (it == "Ethanol") "Eth" else "Gas" },
+                                    optionTag = { "sim-ds1-bank-${it.lowercase(Locale.ROOT)}" }
+                                )
+                                TqSegmented(
+                                    options = (0..9).toList(),
+                                    selected = activeSlot,
+                                    onSelect = { vm.selectDs1MapSwitch("$activeBankName $it") },
+                                    label = { "$it" },
+                                    optionTag = { "sim-ds1-slot-$it" }
+                                )
                             }
                         }
                     }
@@ -297,6 +296,26 @@ fun SimulatorScreen() {
         }
 
         val cmp = comparison ?: return@Column
+
+        // ── Plant Calibration Warnings ───────────────────────────────────
+        if (cmp.plant.summary.warnings.isNotEmpty()) {
+            Plate(
+                modifier = Modifier.fillMaxWidth().testTag("sim-plant-warnings"),
+                variant = PlateVariant.Amber,
+                contentPadding = PaddingValues(12.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Kicker("Plant calibration warnings", color = tq.warn)
+                    for (warn in cmp.plant.summary.warnings) {
+                        Text(
+                            warn,
+                            style = ProjectType.small(),
+                            color = tq.warn
+                        )
+                    }
+                }
+            }
+        }
 
         // ── Changed Maps Bar ─────────────────────────────────────────────
         if (cmp.mapChanges.isNotEmpty()) {

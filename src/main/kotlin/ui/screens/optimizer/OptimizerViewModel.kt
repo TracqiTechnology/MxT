@@ -124,6 +124,7 @@ private data class OptimizerAnalysisKey(
     val boostControlMode: OptimizerCalculator.BoostControlMode,
     val platform: EcuPlatform,
     val carHack5120: Boolean,
+    val directInjectorFlowCcMin: Double,
 )
 
 /**
@@ -174,6 +175,9 @@ class OptimizerViewModel(
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.settings.hack5120.collect { recomputeAndMaybeAnalyze() }
+        }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.settings.dualInjectionSettings.collect { recomputeAndMaybeAnalyze() }
         }
     }
 
@@ -454,12 +458,14 @@ class OptimizerViewModel(
         val invertThroughKfldrl: Boolean,
         val boostControlMode: OptimizerCalculator.BoostControlMode,
         val carHack5120: Boolean,
+        val directInjectorFlowCcMin: Double,
     )
 
     private fun recomputeAndMaybeAnalyze() {
         val cal = session.calibration.state.value
         val platform = currentPlatform()
         val carHack5120 = currentHack5120()
+        val directInjectorFlowCcMin = session.settings.dualInjectionSettings.value.directInjectorFlowRateCcMin
         val ecuModule = EcuModules.forPlatform(platform)
         val tables = cal.tables
 
@@ -572,6 +578,7 @@ class OptimizerViewModel(
                     boostControlMode = nextBoostMode,
                     platform = platform,
                     carHack5120 = carHack5120,
+                    directInjectorFlowCcMin = directInjectorFlowCcMin,
                 )
                 if (!ecuModule.optimizer.supported || logs == null || logs.files.isEmpty() || !mapsKnown || cal.isReading) {
                     if (lastAnalysisKey != analysisKey || analysed != null || nextShowProgress || nextLogProblem != null) {
@@ -614,6 +621,7 @@ class OptimizerViewModel(
                         invertThroughKfldrl = prev.invertThroughKfldrl,
                         boostControlMode = nextBoostMode,
                         carHack5120 = carHack5120,
+                        directInjectorFlowCcMin = directInjectorFlowCcMin,
                     )
                 }
             }
@@ -737,7 +745,9 @@ class OptimizerViewModel(
                                 session.binWriter.encodableRange(it.zAxis)?.endInclusive?.times(norm.kfldrq2.zScale)
                             },
                             invertThroughKfldrl = launch.invertThroughKfldrl,
-                            boostControlMode = launch.boostControlMode
+                            boostControlMode = launch.boostControlMode,
+                            directInjectorFlowCcMin = launch.directInjectorFlowCcMin,
+                            allTables = launch.usedMaps
                         )
                     )?.let { raw ->
                         fun denormDeltaWith(

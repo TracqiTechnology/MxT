@@ -29,8 +29,8 @@ MED17 follows the same torque-based architecture as ME7 — torque request, load
 | Feature | ME7 | MED17 |
 |---------|-----|-------|
 | Injection | Single bank | Dual (port + direct) |
-| MAF Scaling | MLHFM linearization curve | Not applicable (adaptive VE model via `fupsrl_w`) |
-| VE Model | KFURL/KFPBRK (static maps) | Adaptive (`fupsrls_w` / `pbrint_w`) |
+| MAF Scaling | MLHFM linearization curve | Not applicable (adaptive VE model via `fupsrls_w`) |
+| VE Model | KFURL/KFPBRK (static maps) | Adaptive (`fupsrls_w` / `pbrints_w`) |
 | Throttle Model | KFVPDKSD + WDKUGDN | Different architecture (not calibratable here) |
 | Alpha-N | msdk_w vs mshfm_w diagnostic | Not applicable |
 | Torque Tables | KFMIOP / KFMIRL | KFLMIOP / KFLMIRL (same math, different names) |
@@ -38,7 +38,7 @@ MED17 follows the same torque-based architecture as ME7 — torque request, load
 | Boost PID | KFLDRL / KFLDIMX | Same maps, same PID — but non-linear response with aftermarket hardware |
 | Log Format | ME7Logger CSV | DS1 CSV |
 
-The most significant architectural difference is the adaptive VE model. ME7 uses static maps (KFURL, KFPBRK) to convert between pressure and load — if you change hardware, you have to recalibrate those maps manually. MED17 replaces this with an adaptive volumetric efficiency value (`fupsrls_w`, approximately 0.091 for the 2.5T at standard conditions) that the ECU adjusts continuously. This means you never have to manually scale the MAF or fiddle with VE correction factors. The ECU handles it. When the adaptive model drifts (hardware changes, altitude, aging), the ECU compensates through fuel trims — and the Fuel Trim tool corrects those.
+The most significant architectural difference is the adaptive VE model. ME7 uses static maps (KFURL, KFPBRK) to convert between pressure and load — if you change hardware, you have to recalibrate those maps manually. MED17 replaces this with an adaptive volumetric efficiency value (`fupsrls_w`, typically around 0.104 %/hPa on the 2.5T at standard conditions, auto-extracted from WOT logs) that the ECU adjusts continuously alongside residual-gas partial pressure (`pbrints_w`). This means you never have to manually scale the MAF or fiddle with VE correction factors. The ECU handles it. When the adaptive model drifts (hardware changes, altitude, aging), the ECU compensates through fuel trims — and the Fuel Trim tool corrects those.
 
 ## Choosing a calibration strategy
 
@@ -100,13 +100,13 @@ direct banks separately.
 
 ## Dual Injection (KRKATE_PFI & KRKATE_GDI)
 
-The 2.5T TFSI (and other MED17 dual-fuel platforms) fire both port injectors and direct injectors simultaneously. Each bank has its own injector constant (KRKATE_PFI / KRKATE_GDI) and its own dead time curve (TVUB_PFI / TVUB_GDI). If you upgrade injectors on either bank, you need to recalibrate that bank's constants independently.
+The 2.5T TFSI (and other MED17 dual-fuel platforms) fire both port injectors and direct injectors simultaneously. Each bank has its own injector constant (`KRKATE_PFI` / `KRKATE_GDI`). Port injector dead time is calibratable via `TVUB_PFI`, whereas GDI injector dead time and energizing curves are firmware-managed on MED17 and are not user-calibratable via a `TVUB` table. If you upgrade injectors on either bank, recalibrate that bank's injector constant independently (plus `TVUB_PFI` when swapping port injectors).
 
-ME7 has one injector bank, one KRKTE, one TVUB. MED17 doubles everything. The math is the same, you just do it twice. Welcome to dual injection.
+ME7 has one injector bank, one KRKTE, and one TVUB. MED17 splits fuel delivery across two injector banks with separate `KRKATE_PFI` and `KRKATE_GDI` constants plus `TVUB_PFI`.
 
 ### Port Injector Scaling
 
-The port injectors run at low fuel pressure (typically 4.0 bar on the 2.5T). The KRKATE_PFI calculation is identical to ME7's KRKTE formula:
+Port injectors (`Qstat_PFI`) are typically flow-rated by manufacturers at **3.0 bar** differential pressure, while the 2.5T low-pressure rail operates around **4.0 bar** differential at low load (dropping as manifold boost rises unless manifold-referenced). The `KRKATE_PFI` calculation follows the Bosch injector-constant formula:
 
 ```
 KRKATE_PFI = 50.2624 * Vhzyl / Qstat_PFI
@@ -120,7 +120,7 @@ When swapping port injectors:
 KRKATE_PFI_new = KRKATE_PFI_old * (old_flow / new_flow) * sqrt(P_new / P_old)
 ```
 
-The Bernoulli pressure correction (`sqrt(P_new / P_old)`) matters if you're changing fuel pressure. If both injectors are rated at 4.0 bar, this factor is 1.0.
+The Bernoulli pressure correction (`sqrt(P_new / P_old)`) matters whenever the new injector's rated test pressure (commonly 3.0 bar) differs from the stock injector's reference pressure or your operating differential rail pressure (~4.0 bar). If both injectors are rated at the same differential pressure and rail pressure is unchanged, this factor is 1.0.
 
 #### TVUB (Port Dead Time)
 
@@ -128,13 +128,13 @@ Port injectors have opening delay (Ventilverzugszeit) that varies with battery v
 
 ### Direct Injector Scaling
 
-The direct injectors run at much higher fuel pressure — 200 bar on the 2.5T. The KRKATE_GDI calculation is the same formula, but the fuel pressure correction is more significant because the operating pressure range is wider.
+The direct injectors run at much higher fuel pressure — **240 bar** nominal at full load on the 2.5T EA855 EVO (1077 cc/min stock on DAZA with ~6.0 ms HPFP ceiling; 1333 cc/min stock on DNWA with ~5.0 ms HPFP ceiling). The `KRKATE_GDI` calculation uses the same formula, with pressure scaling referenced to actual high-pressure rail targets:
 
 ```
 KRKATE_GDI_new = KRKATE_GDI_old * (old_flow / new_flow) * sqrt(P_new / P_old)
 ```
 
-On the 2.5T, the stock GDI pressure is typically 200 bar. If you're running upgraded high-pressure fuel pumps pushing 250+ bar, the `sqrt(P_new / P_old)` correction becomes meaningful.
+On the 2.5T, nominal WOT GDI rail pressure is 240 bar. If you're running upgraded high-pressure fuel pumps or raised rail-pressure targets (250+ bar), the `sqrt(P_new / P_old)` correction accounts for the extra flow capacity.
 
 ### Fuel Split Calculator
 
@@ -167,10 +167,10 @@ The Fuel Trim tab is the MED17 equivalent of the ME7 Closed Loop MLHFM workflow.
 The FuelTrimAnalyzer works as follows:
 
 1. **Parse logs:** Load one or more DS1 CSV files containing fuel trim data
-2. **Bin samples:** Each sample's RPM (`nmot_w`) and load (`rl_w`) are snapped to the nearest `rk_w` grid cell. The combined trim `(STFT - 1.0) + (LTFT - 1.0)` is accumulated per cell as a percentage
-3. **Average:** Cells with at least 3 samples get an average correction. Cells below the sample threshold are left uncorrected
-4. **Apply:** The corrected `rk_w` value is `original_value * (1 + correction% / 100)` — positive correction adds fuel, negative removes it
-5. **Flag outliers:** Cells where the average trim exceeds +/-3% are flagged with warnings and sample counts
+2. **Bin samples:** Steady-state closed-loop samples' RPM (`nmot_w`) and load (`rl_w`) are mapped onto the `rk_w` grid using bilinear inverse-distance weights. The combined multiplicative trim (`STFT * LTFT - 1.0`) plus additive low-load trim (`rka_w` converted to equivalent `%` at each sample's load when logged) is accumulated per cell
+3. **Robust aggregation:** Cells meeting the minimum sample threshold (default 3 samples) use a Huber-weighted median estimator (default `outlierTolerancePercent = 5%`) that downweights transient spikes without arbitrarily capping genuine large steady-state hardware offsets
+4. **Apply:** The corrected `rk_w` value adds the learned percentage delta onto the base `rk_w` (or DS1 `rkw` trim) cell — positive correction adds fuel, negative removes it, with optional **Smooth Neighbors** blending for sparse adjacent cells
+5. **Flag warnings:** Cells where the trim correction exceeds +/-3% (and cells hitting binary encoding limits or unlogged neighbors) are flagged with diagnostic warnings and sample counts
 
 ### What to Log (DS1)
 
@@ -212,7 +212,7 @@ Despite the simplicity, this model is remarkably consistent with real-world resu
 
 You can edit barometric pressure, intake air temperature, and the pressure-to-load conversion to see how the ECU would respond to these parameters changing in the real world.
 
-MED17's live VE value (`fupsrls_w`) is approximately 0.091 for the 2.5T TFSI at standard conditions — use this when estimating pressure-to-load conversions for the EA855 EVO platform.
+MED17's live VE value (`fupsrls_w`) defaults to **0.1037 %/hPa** (~0.104) for the 2.5T TFSI when no log is loaded, and is automatically extracted from your WOT DS1 logs whenever logs are present.
 
 ### Log Overlay
 
@@ -336,20 +336,15 @@ The input KFZW/2 is extrapolated to the input KFZW/2 x-axis range (engine load f
 
 ### Multi-Switch Mode (DS1 Fuel Blend Maps)
 
-On MED17 with DS1 aftermarket calibrations, KFZW uses a map-switch architecture. DS1 overwrites the native KFZW with numbered switch maps — up to 6 fuel-blend variants:
+On MED17 with DS1 aftermarket calibrations, KFZW uses a 20-slot map-switch architecture across two fuel banks (`Gasoline 0..9` and `Ethanol 0..9` — 10 map-switch slots × 2 fuel banks):
 
-| Switch Position | Fuel Blend |
-|----------------|------------|
-| Map 0 | Gasoline 0 |
-| Map 1 | Gasoline 1 |
-| Map 2 | Gasoline 2 |
-| Map 3 | Ethanol 0 |
-| Map 4 | Ethanol 1 |
-| Map 5 | Ethanol 2 |
+| Switch Slot (`mapswitch`) | Gasoline Bank | Ethanol Bank |
+|--------------------------|---------------|--------------|
+| Slot `0`..`9` | `Gasoline 0` .. `Gasoline 9` | `Ethanol 0` .. `Ethanol 9` |
 
-On a DS1 car, you can open the Multi-Switch control to edit several ignition slots together. You can add each switch map from your XDF, rescale them all to a new max load ceiling simultaneously, compare them side-by-side in tabs, and write all of them into the draft in one operation.
+On a DS1 car, you can open the Multi-Switch control to edit all ignition switch slots together. You can add individual switch maps from your XDF or load all discovered DS1 switch maps at once, rescale them to a new max load ceiling simultaneously, compare them side-by-side in tabs, and write them into the draft in one operation.
 
-This matters because when you rescale the load axis, *every* ignition map needs to match — not just the one you're looking at. Having all six maps visible and rescalable at once prevents the "I rescaled Gasoline 0 but forgot about Ethanol 2" class of mistakes. Those mistakes end with knock.
+This matters because when you rescale the load axis, *every* active ignition switch map needs to match — not just the one you're looking at. Having all Gasoline and Ethanol switch slots visible and rescalable together prevents the "I rescaled Gasoline 0 but forgot about Ethanol 2" class of mistakes. Those mistakes end with knock.
 
 ### Usage
 
@@ -378,10 +373,10 @@ The algorithm fits a one-dimensional polynomial to the duty cycle vs. boost rela
 | Signal | Description |
 |--------|-------------|
 | `nmot_w` | Engine speed (RPM) |
-| `psrg_w` | Actual absolute manifold pressure (mbar) |
+| `psrg_w` (or `pvdg1_w` / `pvdkds_w`) | Actual manifold / pre-throttle pressure (mbar) |
 | `pu_w` | Barometric pressure (mbar) |
-| `wdkba` | Throttle plate angle (degrees) |
-| `tvldste_w` | Final wastegate duty cycle (%) |
+| `wdkba` | Throttle plate angle (%) |
+| `tvldste_w` (or `ldtvm_w`) | Final wastegate duty cycle (%) |
 | `gangi` | Selected gear |
 
 MxT's adapter layer handles the translation from DS1 signal names to the internal equivalents automatically. DS1 logs are detected by themselves and need no log header setup.
@@ -430,7 +425,7 @@ MED17's adaptive VE model (`fupsrls_w`) eliminates the need for manual MAF scali
 
 ### How It Works
 
-The Optimizer operates in three phases. Each one builds on the last — don't skip ahead.
+The Optimizer evaluates MED17's **2-link calibratable signal chain** (`TORQUE` → `BOOST`, since MED17 uses an adaptive VE model rather than a static `KFPBRK` map) alongside adaptive VE convergence and WOT fueling/HPFP health checks. Each phase builds on the last — don't skip ahead.
 
 #### Phase 1: Boost Control (requested pressure vs. actual pressure -> KFLDRL / KFLDIMX)
 
@@ -472,13 +467,15 @@ Sometimes the maximum load target won't be reached because a torque monitor or i
 | Signal | Description |
 |--------|-------------|
 | `nmot_w` | Engine speed (RPM) |
-| `wdkba` | Throttle plate angle (degrees) |
-| `tvldste_w` | Final wastegate duty cycle (%) |
+| `wdkba` | Throttle plate angle (%) |
+| `tvldste_w` (or `ldtvm_w`) | Final wastegate duty cycle (%) |
 | `pu_w` | Barometric pressure (mbar) |
-| `psrg_w` | Actual absolute manifold pressure (mbar) |
-| `pvds_w` | Requested manifold pressure (mbar) |
-| `rlsol_w` | Requested load (%) |
+| `psrg_w` (or `pvdg1_w` / `pvdkds_w`) | Actual manifold / pre-throttle pressure (mbar) |
+| `pvds_w` | Requested pressure before throttle (mbar) |
+| `rlsol_w` (or `rlmds_w`) | Requested load (%) |
 | `rl_w` | Actual engine load (%) |
+| `fupsrls_w` / `pbrints_w` | Live adaptive VE factor and residual-gas partial pressure |
+| `ti_l` / `InjSys_facPrtnPfiTar` / `mapswitch` / `ethanolpercent` | Optional WOT DI on-time, PFI split, and DS1 fuel/slot diagnostics |
 
 Get WOT pulls across the full RPM range. More data points produce better suggestions. DS1 logs work identically to ME7Logger logs — load a single file or a directory.
 

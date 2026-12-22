@@ -42,7 +42,9 @@ interface EcuOptimizerAdapter {
         val kfldrq1MaxEncodable: Double? = null,
         val kfldrq2MaxEncodable: Double? = null,
         val invertThroughKfldrl: Boolean = false,
-        val boostControlMode: OptimizerCalculator.BoostControlMode = OptimizerCalculator.BoostControlMode.AUTO
+        val boostControlMode: OptimizerCalculator.BoostControlMode = OptimizerCalculator.BoostControlMode.AUTO,
+        val directInjectorFlowCcMin: Double? = null,
+        val allTables: List<Pair<TableDefinition, Map3d>> = emptyList()
     )
 
     /** True when the Optimizer supports this ECU family. */
