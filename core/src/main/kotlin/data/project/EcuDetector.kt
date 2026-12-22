@@ -78,7 +78,7 @@ object EcuDetector {
             return Detection(
                 families = families,
                 profiles = chosen.map { it.first }.distinctBy { it.name },
-                matchedPartNumber = partNumber,
+                matchedPartNumber = partNumber?.let { withIndexLetters(bytes, it) },
                 definitions = pick(definitions, partNumber),
                 reasons = reasons,
             )
@@ -145,6 +145,16 @@ object EcuDetector {
         tables.any { it.tableName == ref.tableName }   // resolveMapRef's tiers 1 and 2 both need the exact name
 
     private const val MIN_PART_NUMBER = 6
+
+    /**
+     * [number] as the BIN spells it. A profile may name a part number without its index letters ("1K0907115"), and the
+     * ECU, and every log of it, carries them ("1K0907115S"). Left as it is when the BIN has none or several.
+     */
+    private fun withIndexLetters(bytes: ByteArray, number: String): String {
+        if (!number.last().isDigit()) return number
+        val spelled = Regex(Regex.escape(number) + "([A-Z]{1,2})(?![0-9A-Za-z])").findAll(String(bytes, Charsets.ISO_8859_1))
+        return spelled.map { it.value }.distinct().singleOrNull() ?: number
+    }
 
     private fun containsAscii(haystack: ByteArray, needle: String): Boolean {
         val n = needle.toByteArray(Charsets.US_ASCII)
