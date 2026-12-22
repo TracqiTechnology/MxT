@@ -128,8 +128,10 @@ class StoreCalibrationRepository(
     private var lastEmittedSequence: Long = 0L
     private var lastCarId: String? = null
     private var lastDefKey: DefKey? = null
+    private var inFlightDefKey: DefKey? = null
     private var cachedDefs: ParsedDefs = ParsedDefs()
     private var lastBinKey: BinKey? = null
+    private var inFlightBinKey: BinKey? = null
     private var cachedTables: List<Pair<TableDefinition, Map3d>> = emptyList()
     private var cachedMapSource: File? = null
     private var cachedXdfSource: File? = null
@@ -178,8 +180,10 @@ class StoreCalibrationRepository(
                 parseJob = null
                 lastCarId = null
                 lastDefKey = null
+                inFlightDefKey = null
                 cachedDefs = ParsedDefs()
                 lastBinKey = null
+                inFlightBinKey = null
                 cachedTables = emptyList()
                 cachedMapSource = null
                 cachedXdfSource = null
@@ -239,18 +243,20 @@ class StoreCalibrationRepository(
 
         val plan = synchronized(parseLock) {
             val carChanged = activeCarId != lastCarId
-            val dChanged = defKey != lastDefKey
-            val bPathChanged = binKey.path != lastBinKey?.path
-            val reparse = dChanged || binKey != lastBinKey
-            val gen = if (reparse || carChanged) parseGeneration.incrementAndGet() else parseGeneration.get()
+            val effectiveDefKey = if (carChanged) null else (inFlightDefKey ?: lastDefKey)
+            val effectiveBinKey = if (carChanged) null else (inFlightBinKey ?: lastBinKey)
+            val dChanged = defKey != effectiveDefKey
+            val bPathChanged = binKey.path != effectiveBinKey?.path
+            val reparse = carChanged || dChanged || binKey != effectiveBinKey
+            val gen = if (reparse) parseGeneration.incrementAndGet() else parseGeneration.get()
             lastCarId = activeCarId
             if (reparse) {
-                if (dChanged) {
+                if (carChanged || dChanged) {
                     // Invalidate cached definition key/results so A->B->A switches never reuse wiped empty defs or skip reparsing.
                     lastDefKey = null
                     cachedDefs = ParsedDefs()
                 }
-                if (dChanged || bPathChanged) {
+                if (carChanged || dChanged || bPathChanged) {
                     // #160 / #200: never show the previous BIN's or previous definition's maps while a new file is read.
                     lastBinKey = null
                     cachedTables = emptyList()
@@ -258,10 +264,12 @@ class StoreCalibrationRepository(
                     cachedXdfSource = null
                     cachedBinParseError = null
                 }
+                inFlightDefKey = defKey
+                inFlightBinKey = binKey
             }
             TransitionPlan(
                 needsReparse = reparse,
-                defChanged = dChanged,
+                defChanged = carChanged || dChanged,
                 generation = gen,
                 sequence = emitSequence.incrementAndGet(),
                 immediateSnapshot = buildSnapshotLocked(binFile, a2lFile, writeCommit),
@@ -298,8 +306,10 @@ class StoreCalibrationRepository(
                         null
                     } else {
                         lastDefKey = defKey
+                        inFlightDefKey = null
                         cachedDefs = defs
                         lastBinKey = binKey
+                        inFlightBinKey = null
                         cachedTables = parsedTables
                         cachedMapSource = if (binErr == null && binFile != null && binFile.isFile && parsedTables.isNotEmpty()) binFile else null
                         cachedXdfSource = if (defs.xdfError == null && defs.xdfDefs.isNotEmpty()) xdfFile else null

@@ -117,7 +117,7 @@ fun ClosedLoopScreen(
             Med9MlhfmUnavailable("cl-platform-unavailable")
         } else if (!state.hasMap) {
             Text(
-                state.mapError ?: "Load a BIN and select its MLHFM map in Configuration → Map Definitions.",
+                state.mapError ?: "Load a BIN and select its MLHFM map in Setup → Map Definitions.",
                 modifier = Modifier.padding(16.dp),
                 style = MaterialTheme.typography.bodyMedium
             )
@@ -245,7 +245,7 @@ private fun ClosedLoopLogsTab(
 
                 if (state.hasMlhfmCapability && !state.hasMap) {
                     Text(
-                        text = "Configure the MLHFM map definition in the Configuration screen to load logs.",
+                        text = "Configure the MLHFM map definition in Setup to load logs.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 8.dp)
@@ -559,9 +559,9 @@ private fun ClosedLoopCorrectionTab(
 
                 if (!state.canWrite) {
                     val message = when {
-                        !state.binLoaded && !state.hasMap -> "Load a BIN file and configure the MLHFM map in the Configuration screen."
+                        !state.binLoaded && !state.hasMap -> "Load a BIN file and configure the MLHFM map in Setup."
                         !state.binLoaded -> "Load a BIN file to write."
-                        else -> "Configure the MLHFM map definition in the Configuration screen."
+                        else -> "Configure the MLHFM map definition in Setup."
                     }
                     Text(
                         text = message,
@@ -826,9 +826,9 @@ private fun ClosedLoopMlhfmTab(
 
                 if (!state.canWrite) {
                     val message = when {
-                        !state.binLoaded && !state.hasMap -> "Load a BIN file and configure the MLHFM map in the Configuration screen."
+                        !state.binLoaded && !state.hasMap -> "Load a BIN file and configure the MLHFM map in Setup."
                         !state.binLoaded -> "Load a BIN file to write."
-                        else -> "Configure the MLHFM map definition in the Configuration screen."
+                        else -> "Configure the MLHFM map definition in Setup."
                     }
                     Text(
                         text = message,

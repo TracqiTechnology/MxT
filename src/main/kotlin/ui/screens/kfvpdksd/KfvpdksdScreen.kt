@@ -497,7 +497,7 @@ private fun KfvpdksdActionBar(
 
             if (!kfvpdksdConfigured) {
                 Text(
-                    text = "Configure the KFVPDKSD map definition in the Configuration screen to begin.",
+                    text = "Configure the KFVPDKSD map definition in Setup to begin.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp)

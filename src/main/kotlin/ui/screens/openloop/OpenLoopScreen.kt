@@ -156,7 +156,7 @@ fun OpenLoopScreen(
             Med9MlhfmUnavailable("ol-platform-unavailable")
         } else if (!state.hasMap) {
             Text(
-                state.mapError ?: "Load a BIN and select its MLHFM map in Configuration → Map Definitions.",
+                state.mapError ?: "Load a BIN and select its MLHFM map in Setup → Map Definitions.",
                 modifier = Modifier.padding(16.dp),
                 style = MaterialTheme.typography.bodyMedium
             )

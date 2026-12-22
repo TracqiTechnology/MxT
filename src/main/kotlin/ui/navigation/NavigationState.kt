@@ -195,6 +195,14 @@ class NavigationState(
         if (family == null) return
         val wasSynced = familySynced
         familySynced = true
+        val capabilities = ecu.registry.EcuModules.forPlatform(family).workflow.capabilities
+        val currentSection = (requested as? AppScreen.Car)?.section
+        if (
+            (currentSection == CarSection.Optimizer && !capabilities.supportsOptimizer) ||
+            (currentSection == CarSection.Simulate && !capabilities.supportsSimulator)
+        ) {
+            requested = AppScreen.Car(CarSection.Revisions)
+        }
         if (family == ecuPlatform) return
         ecuPlatform = family
         // A tab that exists on every platform (reset only when switching between cars of different families)

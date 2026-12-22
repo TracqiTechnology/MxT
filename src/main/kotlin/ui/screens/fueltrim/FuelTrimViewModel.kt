@@ -136,7 +136,7 @@ object FuelTrimUiMapper {
                 } ?: mapSwitchRkwTables.first()
                 "No rk_w table configured. ${mapSwitchRkwTables.size} map-switch variant(s) detected " +
                     "in this BIN. On DS1 tunes, map-switch tables overwrite native ones — select a " +
-                    "map-switch variant (e.g. \"${suggested.first.tableName}\") in Configuration."
+                    "map-switch variant (e.g. \"${suggested.first.tableName}\") in Setup."
             }
             mapSwitchRkwTables.none { it.first.tableName == rkwPair.first.tableName } -> {
                 "You've selected the native rk_w table. On DS1 tunes, map-switch tables overwrite " +

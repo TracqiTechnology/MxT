@@ -60,10 +60,10 @@ class ClosedOpenLoopW8ReplayTest {
         val WINDOW = Size(1800f, 2000f)
         /** Open Loop's second bar (the Zeitronix log) has its own tags. */
         const val AFR_BAR = "tool-logs-afr"
-        const val WHERE_COLUMNS_ARE_SET = "Column names are set in Configuration → Log Headers."
+        const val WHERE_COLUMNS_ARE_SET = "Column names are set in Setup → Log Headers."
         const val WRITE_QUESTION = "Are you sure you want to write MLHFM to the binary?"
-        const val CONFIGURE_LOGS = "Configure the MLHFM map definition in the Configuration screen to load logs."
-        const val CONFIGURE_MAP = "Load a BIN and select its MLHFM map in Configuration → Map Definitions."
+        const val CONFIGURE_LOGS = "Configure the MLHFM map definition in Setup to load logs."
+        const val CONFIGURE_MAP = "Load a BIN and select its MLHFM map in Setup → Map Definitions."
         val rows = ClosedOpenLoopW8.ROWS_CHECKED
         val region = ClosedOpenLoopW8.MLHFM until ClosedOpenLoopW8.MLHFM + 2 * ClosedOpenLoopW8.ROWS
     }

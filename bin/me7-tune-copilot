@@ -54,28 +54,74 @@ def run_tool(name: str, args: list, capture: bool = True, check: bool = True) ->
     return result
 
 
+def _quote_gradle_arg(arg: str) -> str:
+    escaped = arg.replace("'", "'\"'\"'")
+    return f"'{escaped}'"
+
+
+def parse_json_objects(output: str) -> list:
+    """Extract all top-level JSON dictionary objects from MxTCli output."""
+    objs = []
+    decoder = json.JSONDecoder()
+    idx = 0
+    while idx < len(output):
+        brace = output.find('{', idx)
+        if brace < 0:
+            break
+        try:
+            obj, end_idx = decoder.raw_decode(output, brace)
+            idx = end_idx
+            if isinstance(obj, dict):
+                objs.append(obj)
+        except json.JSONDecodeError:
+            idx = brace + 1
+    return objs
+
+
 def run_mxt_cli(commands: list, xdf: str, bin_path: str, logs_dir: str = None,
                 json_output: bool = True) -> str:
-    """Run MxT CLI with a sequence of commands."""
-    cmd_text = ""
-    if json_output:
-        cmd_text += "set-format json\n"
-    cmd_text += f"load-ecu {xdf} {bin_path}\n"
+    """Run MxT CLI with a sequence of current MxTCli commands."""
+    cmd_text = f'load-ecu "{xdf}" "{bin_path}"\n'
     if logs_dir:
-        cmd_text += f"load-logs {logs_dir}\n"
+        cmd_text += f'logs load "{logs_dir}"\n'
     for c in commands:
         cmd_text += f"{c}\n"
     cmd_text += "quit\n"
 
-    gradle_cmd = [
-        os.path.join(PROJECT_DIR, 'gradlew'), '-q', 'cli',
-        '--console=plain'
-    ]
+    cli_flags = []
+    store_dir = os.environ.get('MXT_STORE_DIR')
+    if store_dir:
+        cli_flags.append(f"--store={store_dir}")
+    if json_output:
+        cli_flags.append("--json")
+
+    java_bin = os.environ.get('MXT_JAVA_BIN')
+    cli_cp = os.environ.get('MXT_CLI_CLASSPATH')
+    if java_bin and cli_cp:
+        runner_cmd = [
+            java_bin,
+            '--add-opens=java.base/java.lang=ALL-UNNAMED',
+            '--add-opens=java.base/java.nio=ALL-UNNAMED',
+            '--add-opens=java.base/java.io=ALL-UNNAMED',
+            '--add-opens=java.base/java.util=ALL-UNNAMED',
+            '-cp', cli_cp,
+            'cli.MxTCliKt',
+        ] + cli_flags
+    else:
+        gradlew_name = 'gradlew.bat' if os.name == 'nt' else 'gradlew'
+        runner_cmd = [
+            os.environ.get('MXT_GRADLEW', os.path.join(PROJECT_DIR, gradlew_name)),
+            '-q', '--console=plain', 'cli',
+        ]
+        if cli_flags:
+            runner_cmd.append('--args=' + ' '.join(_quote_gradle_arg(a) for a in cli_flags))
 
     result = subprocess.run(
-        gradle_cmd, input=cmd_text, capture_output=True, text=True,
+        runner_cmd, input=cmd_text, capture_output=True, text=True,
         cwd=PROJECT_DIR, timeout=300
     )
+    if result.returncode != 0:
+        raise RuntimeError(f"MxTCli failed (exit {result.returncode}):\n{result.stderr or result.stdout}")
     return result.stdout
 
 
@@ -180,31 +226,24 @@ def cmd_analyze(args):
     print("  " + "-" * 40)
     try:
         mxt_output = run_mxt_cli(
-            ['optimize', 'limits', 'summary'],
+            ['optimize', 'logs limits', 'status'],
             args.xdf, args.bin, args.logs, json_output=True
         )
-        # Parse JSON lines from output
-        for line in mxt_output.strip().split('\n'):
-            line = line.strip()
-            if line.startswith('{') or line.startswith('['):
-                try:
-                    parsed = json.loads(line)
-                    if isinstance(parsed, dict):
-                        if 'wot_entries' in parsed:
-                            results['optimizer'] = parsed
-                        elif 'maf_saturated' in parsed or 'injector_saturated' in parsed:
-                            results['limits'] = parsed
-                        elif 'bin_file' in parsed or 'maps_loaded' in parsed:
-                            results['session'] = parsed
-                except json.JSONDecodeError:
-                    pass
+        for parsed in parse_json_objects(mxt_output):
+            if 'wot_samples' in parsed or 'wot_entries' in parsed:
+                results['optimizer'] = parsed
+            elif 'mechanical_limits' in parsed or 'fuel_rail_diagnostics' in parsed or 'maf_saturated' in parsed:
+                results['limits'] = parsed
+            elif 'maps_loaded' in parsed or 'bin_file' in parsed:
+                results['session'] = parsed
         opt = results.get('optimizer', {})
-        print(f"  WOT entries: {opt.get('wot_entries', 'N/A')}")
+        print(f"  WOT samples: {opt.get('wot_samples', opt.get('wot_entries', 'N/A'))}")
         print(f"  Warnings: {len(opt.get('warnings', []))}")
-        if 'chain_diagnosis' in opt:
-            cd = opt['chain_diagnosis']
-            print(f"  On target: {cd.get('on_target_pct', 'N/A')}%")
-            print(f"  Dominant error: {cd.get('dominant_error', 'N/A')}")
+        on_target = opt.get('on_target_pct', opt.get('chain_diagnosis', {}).get('on_target_pct'))
+        dom_err = opt.get('dominant_error', opt.get('chain_diagnosis', {}).get('dominant_error'))
+        if on_target is not None or dom_err is not None:
+            print(f"  On target: {on_target if on_target is not None else 'N/A'}%")
+            print(f"  Dominant error: {dom_err if dom_err is not None else 'N/A'}")
         print("  ✓ Optimizer complete")
     except Exception as e:
         print(f"  ⚠ Optimizer failed: {e}")
@@ -285,58 +324,66 @@ def cmd_suggest(args):
     )
 
     optimizer_result = None
-    for line in mxt_output.strip().split('\n'):
-        line = line.strip()
-        if line.startswith('{'):
-            try:
-                parsed = json.loads(line)
-                if 'wot_entries' in parsed:
-                    optimizer_result = parsed
-            except json.JSONDecodeError:
-                pass
+    for parsed in parse_json_objects(mxt_output):
+        if 'wot_samples' in parsed or 'wot_entries' in parsed:
+            optimizer_result = parsed
 
     if not optimizer_result:
         print("  ✗ Optimizer returned no results")
         return
 
     suggestions = []
+    raw_suggested = optimizer_result.get('suggested_maps', [])
+    if isinstance(raw_suggested, list):
+        suggested_by_name = {
+            str(entry.get('map', '')).upper(): entry
+            for entry in raw_suggested
+            if isinstance(entry, dict)
+        }
+    elif isinstance(raw_suggested, dict):
+        suggested_by_name = {str(k).upper(): v for k, v in raw_suggested.items() if isinstance(v, dict)}
+    else:
+        suggested_by_name = {}
 
     # KFLDRL suggestions
-    kfldrl = optimizer_result.get('suggested_maps', {}).get('kfldrl')
+    kfldrl = suggested_by_name.get('KFLDRL')
     if kfldrl:
         suggestions.append({
             'map': 'KFLDRL',
             'action': 'apply_optimizer',
-            'cells_modified': kfldrl.get('cells_modified', 0),
+            'cells_modified': kfldrl.get('cells_with_data', kfldrl.get('cells_modified', 0)),
             'confidence': 85,
             'reason': 'Boost duty cycle feedforward correction based on pressure errors'
         })
 
     # KFLDIMX suggestions
-    kfldimx = optimizer_result.get('suggested_maps', {}).get('kfldimx')
+    kfldimx = suggested_by_name.get('KFLDIMX')
     if kfldimx:
         suggestions.append({
             'map': 'KFLDIMX',
             'action': 'apply_optimizer',
-            'cells_modified': kfldimx.get('cells_modified', 0),
+            'cells_modified': kfldimx.get('cells_with_data', kfldimx.get('cells_modified', 0)),
             'confidence': 80,
             'reason': 'PID I-term limiter adjustment for boost convergence'
         })
 
     # KFPBRK suggestions
-    kfpbrk = optimizer_result.get('suggested_maps', {}).get('kfpbrk')
+    kfpbrk = suggested_by_name.get('KFPBRK')
     if kfpbrk:
         suggestions.append({
             'map': 'KFPBRK',
             'action': 'apply_optimizer',
-            'cells_modified': kfpbrk.get('cells_modified', 0),
+            'cells_modified': kfpbrk.get('cells_with_data', kfpbrk.get('cells_modified', 0)),
             'confidence': 75,
             'reason': 'VE model correction for pressure-to-load accuracy'
         })
 
     # Chain diagnosis recommendations
-    chain = optimizer_result.get('chain_diagnosis', {})
-    if chain.get('dominant_error') == 'TORQUE_CAPPED':
+    dominant_error = optimizer_result.get(
+        'dominant_error',
+        optimizer_result.get('chain_diagnosis', {}).get('dominant_error')
+    )
+    if dominant_error == 'TORQUE_CAPPED':
         suggestions.append({
             'map': 'KFMIOP',
             'action': 'check_manual',
@@ -382,21 +429,15 @@ def cmd_apply(args):
     print("  ME7 TUNE COPILOT — Apply Corrections")
     print("=" * 60)
 
-    # 1. Run optimizer to get suggestions
+    # 1. Run optimizer to get JSON suggestions (including suggested_values matrices for me7-bin-write)
     print("\n  Phase 1: Generating corrections...")
     mxt_output = run_mxt_cli(
         ['optimize'],
         args.xdf, args.bin, args.logs, json_output=True
     )
 
-    # Save optimizer output for me7-bin-write
-    opt_file = tempfile.NamedTemporaryFile(mode='w', suffix='.txt', delete=False, prefix='mxt_opt_')
-    # Extract the text-mode optimizer output for me7-bin-write
-    text_output = run_mxt_cli(
-        ['optimize'],
-        args.xdf, args.bin, args.logs, json_output=False
-    )
-    opt_file.write(text_output)
+    opt_file = tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False, prefix='mxt_opt_')
+    opt_file.write(mxt_output)
     opt_file.close()
 
     # 2. Write binary
@@ -420,10 +461,13 @@ def cmd_apply(args):
             print(f"  ✗ Write failed (exit {result.returncode})")
             if result.stderr:
                 print(result.stderr)
+            sys.exit(result.returncode)
     except Exception as e:
         print(f"  ✗ Write error: {e}")
+        sys.exit(1)
     finally:
-        os.unlink(opt_file.name)
+        if os.path.exists(opt_file.name):
+            os.unlink(opt_file.name)
 
     # 3. Record in registry
     if not args.dry_run and args.version:

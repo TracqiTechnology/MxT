@@ -63,15 +63,18 @@ fun CarSectionContent(section: CarSection, car: Car, nav: NavigationState) {
         CarSection.Tools -> ToolsContent(navState = nav)
         is CarSection.RevisionLogs -> RevisionLogsScreen(car, section.revision, nav)
         is CarSection.LogDetail -> LogDetailScreen(car, section.logId, nav)
-        CarSection.Setup -> ConfigurationScreen(
-            navState = nav,
-            trailingContent = {
-                WorkflowGuidanceCards(
-                    onStartCalibration = { nav.navigateToCalibration() },
-                    onStartOptimizer = { nav.navigateToOptimizer() }
-                )
-            }
-        )
+        CarSection.Setup -> {
+            val capabilities = ecu.registry.EcuModules.forPlatform(car.family).workflow.capabilities
+            ConfigurationScreen(
+                navState = nav,
+                trailingContent = {
+                    WorkflowGuidanceCards(
+                        onStartCalibration = { nav.navigateToCalibration() },
+                        onStartOptimizer = if (capabilities.supportsOptimizer) ({ nav.navigateToOptimizer() }) else null
+                    )
+                }
+            )
+        }
     }
 }
 

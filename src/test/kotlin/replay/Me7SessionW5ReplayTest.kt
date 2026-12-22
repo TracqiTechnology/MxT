@@ -84,7 +84,7 @@ class Me7SessionW5ReplayTest {
         val me7: List<BinPair>
             get() = BinSweepPairs.all.filter { it.platform == "ME7" && !it.isKp && it.label != "551M nyet 5120, nyet XDF" }
         val sessionPairs: List<BinPair>
-            get() = if (BinSweepPairs.full) me7.also { assertEquals(11, it.size, "ME7 XDF pairs: $it") }
+            get() = if (BinSweepPairs.full) me7.also { assertEquals(13, it.size, "ME7 XDF pairs: $it") }
             else me7.filter { it.label in QUICK }.also { assertEquals(2, it.size, "quick ME7 pairs: $it") }
 
         /** KFMIOP's rpm axis ends at 6520; only row 15 (11 cells) lies past it. */

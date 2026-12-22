@@ -128,7 +128,15 @@ fun ProjectRail(
                             modifier = Modifier.padding(horizontal = 18.dp).testTag("rail-file-under"),
                         )
                     }
-                    for (item in CarRailItem.entries) {
+                    val capabilities = ecu.registry.EcuModules.forPlatform(car.family).workflow.capabilities
+                    val visibleItems = CarRailItem.entries.filter { item ->
+                        when (item) {
+                            CarRailItem.OPTIMIZER -> capabilities.supportsOptimizer
+                            CarRailItem.SIMULATE -> capabilities.supportsSimulator
+                            else -> true
+                        }
+                    }
+                    for (item in visibleItems) {
                         val enabled = when (item) {
                             CarRailItem.CALIBRATION, CarRailItem.OPTIMIZER, CarRailItem.SIMULATE -> isConfigured
                             else -> true

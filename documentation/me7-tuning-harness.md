@@ -18,10 +18,6 @@ The harness chains five tools:
 
 ## Quick Start
 
-The current `me7-tune-analyze` wrapper still calls retired MxT CLI commands. Its report can
-omit the affected CLI phases. Use the [MxT CLI](#mxt-cli) directly for optimizer, fueling and
-limits results. The examples below show the wrapper's arguments.
-
 ```bash
 # Analyze with the wrapper
 bin/me7-tune-analyze \
@@ -53,7 +49,6 @@ If `--baseline-bin` is provided, extracts the same maps from the baseline and pr
 
 ### Phase 2: MxT Optimizer
 
-The wrapper’s CLI integration needs updating. Use `optimize` directly for this phase.
 Runs the 6-phase boost/load optimizer on all WOT data:
 1. WOT detection and filtering
 2. Pressure error analysis (pssol vs pvdks)

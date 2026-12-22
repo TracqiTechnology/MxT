@@ -268,7 +268,7 @@ fun FuelTrimScreen(
             }
         } else if (state.inputRkw == null && !state.binReading) {
             Text(
-                "Not configured — select rk_w map in Configuration",
+                "Not configured — select rk_w map in Setup",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error
             )

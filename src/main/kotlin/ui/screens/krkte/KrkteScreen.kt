@@ -794,9 +794,9 @@ private fun WriteToBinarySection(
 
             if (!canWrite) {
                 val message = when {
-                    !binLoaded && !krkteMapConfigured -> "Load a BIN file and configure the $label map in the Configuration screen."
+                    !binLoaded && !krkteMapConfigured -> "Load a BIN file and configure the $label map in Setup."
                     !binLoaded -> "Load a BIN file to write."
-                    else -> "Configure the $label map definition in the Configuration screen."
+                    else -> "Configure the $label map definition in Setup."
                 }
                 Text(
                     text = message,

@@ -1,19 +1,34 @@
 #!/usr/bin/env bash
-# MxT CLI — headless analysis harness for ME7Tuner
+# MxT CLI — headless analysis harness for MxT
 # Usage:
-#   bin/mxtcli                    # REPL mode
-#   bin/mxtcli help               # one-shot
-#   bin/mxtcli load-ecu x.xdf x.bin  # one-shot with args
+#   bin/mxtcli                        # REPL mode
+#   bin/mxtcli help                   # one-shot
+#   bin/mxtcli load-ecu x.xdf x.bin   # one-shot with args
+
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+GRADLEW="${MXT_GRADLEW:-./gradlew}"
+
+quote_gradle_args() {
+    local out=()
+    local sq_repl="'\"'\"'"
+    local arg escaped
+    for arg in "$@"; do
+        escaped="${arg//\'/$sq_repl}"
+        out+=("'${escaped}'")
+    done
+    local IFS=' '
+    printf '%s' "${out[*]}"
+}
 
 cd "$PROJECT_DIR"
 
 if [ $# -eq 0 ]; then
     # REPL mode — pass stdin through
-    ./gradlew -q cli
+    exec "$GRADLEW" -q cli
 else
-    # One-shot mode — pass args
-    ./gradlew -q cli --args="$(printf '%q ' "$@")"
+    # One-shot mode — pass args quoted for Gradle's JavaExec --args splitter
+    exec "$GRADLEW" -q cli --args="$(quote_gradle_args "$@")"
 fi

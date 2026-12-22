@@ -82,7 +82,7 @@ class FuelingStateTest : Me7TestBase() {
         clearMap(CalibrationMapSlot.MLHFM)
         setFixtureContent { ui.screens.openloop.OpenLoopScreen() }
         onNodeWithText("ME7 Logs").assertIsEnabled()
-        onNodeWithText("Load a BIN and select its MLHFM map in Configuration → Map Definitions.").assertExists()
+        onNodeWithText("Load a BIN and select its MLHFM map in Setup → Map Definitions.").assertExists()
     }
 
     @ParameterizedTest

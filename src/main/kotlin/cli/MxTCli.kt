@@ -547,6 +547,8 @@ class CliContext(
                 "dry_run" -> put("dry_run", v.toBooleanStrictOrNull() ?: true)
                 "displacement" -> putInferred("displacement_cc", v)
                 "injector" -> putInferred("injector_cc", v)
+                "afr" -> putInferred("stoich_afr", v)
+                "fuel_density", "gas_density" -> putInferred("fuel_density_g_cc", v)
                 "ldrxn" -> putInferred("ldrxn_target", v)
                 "tolerance" -> putInferred("tolerance_mbar", v)
                 "min_throttle" -> putInferred("min_throttle_pct", v)
@@ -659,7 +661,7 @@ class CliContext(
 
             Global options:
               --json                Emit machine-readable JSON
-              --store=<path>        Override project store directory (default ~/.mxt)
+              --store=<path>        Override project store directory (default: ${ProjectStore.appDataDir().path})
             """.trimIndent()
         )
     }

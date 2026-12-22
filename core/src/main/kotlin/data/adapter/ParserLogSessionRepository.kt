@@ -400,7 +400,7 @@ class ParserLogSessionRepository(
         val detail = lacking.entries.take(3).joinToString(" ") { (file, missing) ->
             "$file lacks ${missing.joinToString { headers[it] ?: it.defaultHeader }}."
         } + if (lacking.size > 3) " ${lacking.size - 3} more files lack columns." else ""
-        return "No usable log data in $source. $detail Column names are set in Configuration → Log Headers."
+        return "No usable log data in $source. $detail Column names are set in Setup → Log Headers."
     }
 
     private fun noOpenLoopDataReason(
@@ -412,7 +412,7 @@ class ParserLogSessionRepository(
             "No usable log data in ${file.name}: no data row can be read."
         } else {
             "No usable log data in ${file.name}: it lacks ${missing.joinToString { headers[it] ?: it.defaultHeader }}. " +
-                "Column names are set in Configuration → Log Headers."
+                "Column names are set in Setup → Log Headers."
         }
 
     private fun noAfrDataReason(file: File): String =

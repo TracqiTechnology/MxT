@@ -4,7 +4,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import data.project.CarContext
 import domain.port.A2lToolsGateway
 import domain.port.AppProjectRepository
@@ -111,14 +115,17 @@ fun ProvideCarScope(
     content: @Composable () -> Unit
 ) {
     val koin = LocalMxTKoin.current
-    val (carScope, carSession) = remember(koin, scopeKey) {
-        MxTKoin.openCarScope(koin, carContext, keyPrefix = scopeKey)
-    }
-    DisposableEffect(carScope) {
+    val latestCarContext by rememberUpdatedState(carContext)
+    var active by remember(koin, scopeKey) { mutableStateOf<Pair<Scope, CarSession>?>(null) }
+    DisposableEffect(koin, scopeKey) {
+        val opened = MxTKoin.openCarScope(koin, latestCarContext, keyPrefix = scopeKey)
+        active = opened
         onDispose {
-            if (!carScope.closed) carScope.close()
+            if (active === opened) active = null
+            if (!opened.first.closed) opened.first.close()
         }
     }
+    val (carScope, carSession) = active ?: return
     CompositionLocalProvider(
         LocalCarScope provides carScope,
         LocalCarSession provides carSession,
