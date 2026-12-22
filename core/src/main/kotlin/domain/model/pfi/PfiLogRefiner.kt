@@ -121,8 +121,8 @@ internal object PfiLogRefiner {
     ): BinKrkateContext? {
         if (maps.isEmpty()) return null
 
-        val ethPct = logData?.let { extractLoggedEthanolPercent(it, minThrottlePercent) }
         val mapSw = logData?.let { extractLoggedMapSwitch(it, minThrottlePercent) }
+        val ethPct = logData?.let { extractLoggedEthanolPercent(it, minThrottlePercent, targetMapSwitch = mapSw) }
         val ethFrac = ((ethPct ?: 0.0) / 100.0).coerceIn(0.0, 1.0)
 
         val mapByAddr = maps.associateBy { it.first.zAxis.address }
@@ -417,6 +417,7 @@ internal object PfiLogRefiner {
             }
         }
 
+        val effectiveMapSwitch = targetMapSwitch ?: extractLoggedMapSwitch(logData, minThrottlePercent)
         return LogDrivenPfiTuneResult(
             reverseResult = ReversePfiResult(
                 rpmAxis = rpmBins.copyOf(),
@@ -431,8 +432,8 @@ internal object PfiLogRefiner {
             measuredCells = measuredCells,
             overTargetCells = overTargetCells,
             maxLoggedDiMs = maxLoggedDi,
-            ethanolPercent = extractLoggedEthanolPercent(logData, minThrottlePercent),
-            mapSwitch = extractLoggedMapSwitch(logData, minThrottlePercent)
+            ethanolPercent = extractLoggedEthanolPercent(logData, minThrottlePercent, targetMapSwitch = effectiveMapSwitch),
+            mapSwitch = effectiveMapSwitch
         )
     }
 

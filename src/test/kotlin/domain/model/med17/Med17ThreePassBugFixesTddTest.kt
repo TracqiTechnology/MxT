@@ -4,15 +4,12 @@ import agent.MxTAgentEngine
 import agent.MxTMcpServer
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
-import data.parser.xdf.AxisDefinition
-import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import data.project.CarContext
 import data.project.CarDefinitions
 import data.project.ProjectStore
 import di.MxTKoin
 import domain.math.map.Map3d
-import domain.model.fueltrim.FuelTrimBulkApply
 import domain.model.ldrpid.LdrpidCalculator
 import domain.model.optimizer.MapDelta
 import domain.model.optimizer.OptimizerCalculator
@@ -31,6 +28,7 @@ import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.TestCarFixture
 import ui.screens.dualinjection.DualInjectionViewModel
+import ui.screens.dualinjection.ReverseCalcMode
 import ui.screens.fueltrim.FuelTrimViewModel
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -422,6 +420,34 @@ class Med17ThreePassBugFixesTddTest {
             assertTrue(singleGdiEth["ok"]!!.jsonPrimitive.boolean, "Single GDI ETHANOL krkte failed: $singleGdiEth")
             assertEquals(1, singleGdiEth["slots_written"]!!.jsonPrimitive.int)
             assertEquals(0.037929, singleGdiEth["calculated_krkate"]!!.jsonPrimitive.double, 0.0001, "Single ETHANOL krkte must report E100 KRKATE, not E0")
+
+            // Pump E85 single-fuel KRKATE (FuelPresets.E85: 0.78 g/cc, 9.765 AFR) vs pure E100 (0.789 g/cc, 9.0 AFR):
+            // 0.6412784 / (100 * 1.6667e-5 * 9.765 * 980 * 0.78) = 0.051543 ms/%
+            val singlePfiE85 = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "krkate")
+                put("target", "PFI")
+                put("fuel_type", "E85")
+                put("dual_fuel", false)
+                put("write_ds1_slots", false)
+                put("injector_cc", 980.0)
+            })
+            assertTrue(singlePfiE85["ok"]!!.jsonPrimitive.boolean, "Single PFI E85 krkate failed: $singlePfiE85")
+            assertEquals(0.051543, singlePfiE85["calculated_krkate"]!!.jsonPrimitive.double, 0.00008, "fuel_type=E85 must use E85 preset (0.78 g/cc, 9.765 AFR), not pure E100")
+
+            // Explicit fuel_density_g_cc + stoich_afr alongside fuel_type=ETHANOL must honor caller overrides:
+            // 0.6412784 / (100 * 1.6667e-5 * 9.80 * 980 * 0.780) = 0.051359 ms/%
+            val customEthOverride = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "krkate")
+                put("target", "PFI")
+                put("fuel_type", "ETHANOL")
+                put("dual_fuel", false)
+                put("write_ds1_slots", false)
+                put("injector_cc", 980.0)
+                put("fuel_density_g_cc", 0.780)
+                put("stoich_afr", 9.80)
+            })
+            assertTrue(customEthOverride["ok"]!!.jsonPrimitive.boolean)
+            assertEquals(0.051359, customEthOverride["calculated_krkate"]!!.jsonPrimitive.double, 0.00008, "Explicit fuel_density_g_cc and stoich_afr must not be ignored when fuel_type=ETHANOL")
         }
 
         val reparsedAfterBank = FileInputStream(draft404A).use { BinParser.parseToList(it, defs404A) }.associateBy { it.first.tableName }
@@ -525,13 +551,16 @@ class Med17ThreePassBugFixesTddTest {
 
         // Wide encodable X-axis (X*0.01 -> max 655.35%) permits scale_z_values=false and snaps X to stored counts,
         // whereas real MED17 16-bit torque X-axis (X*0.00152587890625 -> max 99.998%) MUST refuse scale_z_values=false at 460%:
+        val wideDraftFile: File
         MxTAgentEngine(File(tmp, "scalar_wide_store")).use { engine ->
-            assertTrue(engine.callTool("mxt_load_ecu", buildJsonObject {
+            val loadWide = engine.callTool("mxt_load_ecu", buildJsonObject {
                 put("bin_path", scalarDraft.absolutePath)
                 put("definition_path", scalarXdf.absolutePath)
                 put("platform", "MED17")
                 put("create_draft", true)
-            })["ok"]!!.jsonPrimitive.boolean)
+            })
+            assertTrue(loadWide["ok"]!!.jsonPrimitive.boolean)
+            wideDraftFile = File(loadWide["draft_bin"]!!.jsonPrimitive.content)
             val wideXRes = engine.callTool("mxt_calibrate_med17", buildJsonObject {
                 put("calculator", "kfmirl")
                 put("target_max_load", 460.0)
@@ -539,7 +568,10 @@ class Med17ThreePassBugFixesTddTest {
                 put("apply_to_draft", true)
             })
             assertTrue(wideXRes["ok"]!!.jsonPrimitive.boolean && wideXRes["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean, "Wide-axis scale_z_values=false failed: $wideXRes")
+            assertTrue(wideXRes["changed_cells"]!!.jsonPrimitive.int > 0, "Wide-axis scale_z_values=false must rescale KFMIRL X/Z cells: $wideXRes")
         }
+        val wideDisk = FileInputStream(wideDraftFile).use { BinParser.parseToList(it, scalarDefs) }.associateBy { it.first.tableName }
+        assertEquals(460.0, wideDisk.getValue("Tgt filling").second.xAxis.last(), 0.1, "scale_z_values=false must stretch KFMIRL X-axis ceiling to 460.0 on disk")
 
         val normTorqueXdf = File(tmp, "ds1_scalar_norm_torque.xdf").apply {
             writeText(scalarXdf.readText().replace("X*0.01", "X*0.00152587890625"))
@@ -574,8 +606,10 @@ class Med17ThreePassBugFixesTddTest {
         // Seed distinct KRKATE on Gasoline 0 vs Ethanol 1, AND fill unused 'Rel fuel mass fac inj type corr HO3 Ethanol 9' with erased-flash 0xFFFF!
         val defs404A = FileInputStream(xdf404A).use { XdfParser.parseToList(it).second }
         val pfiGas0 = defs404A.first { it.tableName == "Conv rel fuel mass rk to effective inj time te or intake man inj PFI Gasoline 0" }
+        val pfiEth0 = defs404A.first { it.tableName == "Conv rel fuel mass rk to effective inj time te or intake man inj PFI Ethanol 0" }
         val pfiEth1 = defs404A.first { it.tableName == "Conv rel fuel mass rk to effective inj time te or intake man inj PFI Ethanol 1" }
         val gdiGas0 = defs404A.first { it.tableName == "Conv rel fuel mass rk into effective inj time te Gasoline 0" }
+        val gdiEth0 = defs404A.first { it.tableName == "Conv rel fuel mass rk into effective inj time te Ethanol 0" }
         val gdiEth1 = defs404A.first { it.tableName == "Conv rel fuel mass rk into effective inj time te Ethanol 1" }
         val pfiGas1 = defs404A.first { it.tableName == "Conv rel fuel mass rk to effective inj time te or intake man inj PFI Gasoline 1" }
         val gdiGas1 = defs404A.first { it.tableName == "Conv rel fuel mass rk into effective inj time te Gasoline 1" }
@@ -585,9 +619,11 @@ class Med17ThreePassBugFixesTddTest {
         // KRKATE eq = X * (1/96000) -> 1728 = 0.018000, 2688 = 0.028000; GDI: 3072 = 0.032000, 4608 = 0.048000
         putLeU16(seededBytes, pfiGas0.zAxis.address, intArrayOf(1728))
         putLeU16(seededBytes, pfiGas1.zAxis.address, intArrayOf(1728))
+        putLeU16(seededBytes, pfiEth0.zAxis.address, intArrayOf(2688))
         putLeU16(seededBytes, pfiEth1.zAxis.address, intArrayOf(2688))
         putLeU16(seededBytes, gdiGas0.zAxis.address, intArrayOf(3072))
         putLeU16(seededBytes, gdiGas1.zAxis.address, intArrayOf(3072))
+        putLeU16(seededBytes, gdiEth0.zAxis.address, intArrayOf(4608))
         putLeU16(seededBytes, gdiEth1.zAxis.address, intArrayOf(4608))
         // Fill all 256 cells (512 bytes) of HO3 Ethanol 9 with 0xFFFF erased NOR flash
         for (off in erasedRkw.zAxis.address until erasedRkw.zAxis.address + 512) {
@@ -595,28 +631,89 @@ class Med17ThreePassBugFixesTddTest {
         }
         bin404A.writeBytes(seededBytes)
 
-        // Direct boundary unit checks on FuelTrimBulkApply.isUninitializedErasedFlash:
-        val u16RkwDef = TableDefinition(
-            tableName = "rkw_u16",
-            tableDescription = "rk_w",
-            xAxis = null,
-            yAxis = null,
-            zAxis = AxisDefinition(id = "z", type = 0, address = 0, indexCount = 4, sizeBits = 16, rowCount = 2, columnCount = 2, unit = "-", equation = "X*0.000030517578125", varId = "X", axisValues = emptyList()),
-        )
-        val erasedVal = 65535.0 * 0.000030517578125
-        val nearCeilingVal = 0xFA00 * 0.000030517578125 // 1.953125 — calibrated near ceiling, MUST NOT be skipped!
-        assertTrue(FuelTrimBulkApply.isUninitializedErasedFlash(u16RkwDef, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(erasedVal, erasedVal), arrayOf(erasedVal, erasedVal)))))
-        assertFalse(FuelTrimBulkApply.isUninitializedErasedFlash(u16RkwDef, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(nearCeilingVal, nearCeilingVal), arrayOf(nearCeilingVal, nearCeilingVal)))))
-        assertFalse(FuelTrimBulkApply.isUninitializedErasedFlash(u16RkwDef, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(erasedVal, 1.0), arrayOf(erasedVal, erasedVal)))), "Partially 0xFFFF table must NOT be classified as erased flash")
-        val s16Def = u16RkwDef.copy(zAxis = u16RkwDef.zAxis.copy(type = 1, equation = "X"))
-        assertTrue(FuelTrimBulkApply.isUninitializedErasedFlash(s16Def, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(-1.0, -1.0)))))
-        assertFalse(FuelTrimBulkApply.isUninitializedErasedFlash(s16Def, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(-2.0, -1.0)))))
-        val floatDef = u16RkwDef.copy(zAxis = u16RkwDef.zAxis.copy(sizeBits = 32, isFloat = true))
-        assertFalse(FuelTrimBulkApply.isUninitializedErasedFlash(floatDef, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(erasedVal)))))
+        // End-to-end boundary verification for erased-flash 0xFFFF detection through mxt_calibrate_med17(fuel_trim)
+        // (covers unsigned 0xFFFF -> skip, signed 16-bit 0xFFFF (-1) -> skip, IEEE-754 float -> keep,
+        //  near-ceiling 0xFA00 (1.953125) -> keep & refuse overflow, partial 0xFFFF -> keep & refuse overflow):
+        val boundaryRkwXdf = File(tmp, "boundary_rkw.xdf").apply {
+            writeText(
+                """
+                <XDFFORMAT version="1.70">
+                  <XDFHEADER><DEFAULTS datasizeinbits="16" sigdigits="4" lsbfirst="1" signed="0" float="0"/></XDFHEADER>
+                  <XDFTABLE uniqueid="0x10">
+                    <title>Rel fuel mass fac inj type corr HO1 Gasoline 0</title>
+                    <description>rk_w u16</description>
+                    <XDFAXIS id="x"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x10" mmedelementsizebits="16"/><indexcount>2</indexcount><MATH equation="X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="y"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x20" mmedelementsizebits="16"/><indexcount>2</indexcount><MATH equation="X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="z"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x100" mmedelementsizebits="16" mmedrowcount="2" mmedcolcount="2"/><MATH equation="X*0.000030517578125"><VAR id="X"/></MATH></XDFAXIS>
+                  </XDFTABLE>
+                  <XDFTABLE uniqueid="0x20">
+                    <title>Rel fuel mass fac inj type corr HO2 Gasoline 0</title>
+                    <description>rk_w s16 erased -1</description>
+                    <XDFAXIS id="x"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x10" mmedelementsizebits="16"/><indexcount>2</indexcount><MATH equation="X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="y"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x20" mmedelementsizebits="16"/><indexcount>2</indexcount><MATH equation="X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="z"><EMBEDDEDDATA mmedtypeflags="0x03" mmedaddress="0x120" mmedelementsizebits="16" mmedrowcount="2" mmedcolcount="2"/><MATH equation="X"><VAR id="X"/></MATH></XDFAXIS>
+                  </XDFTABLE>
+                  <XDFTABLE uniqueid="0x30">
+                    <title>Rel fuel mass fac inj type corr HO3 Gasoline 0</title>
+                    <description>rk_w f32</description>
+                    <XDFAXIS id="x"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x10" mmedelementsizebits="16"/><indexcount>2</indexcount><MATH equation="X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="y"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x20" mmedelementsizebits="16"/><indexcount>2</indexcount><MATH equation="X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="z"><EMBEDDEDDATA mmedtypeflags="0x0A" mmedaddress="0x140" mmedelementsizebits="32" mmedrowcount="2" mmedcolcount="2"/><MATH equation="X"><VAR id="X"/></MATH></XDFAXIS>
+                  </XDFTABLE>
+                </XDFFORMAT>
+                """.trimIndent()
+            )
+        }
+        val boundaryTrimLog = File(tmp, "boundary_trim.csv").apply {
+            val sb = StringBuilder()
+            sb.appendLine("TIME,nmot_w,rl_w,fr_w,fra_w,wdkba,ethanolpercent,mapswitch")
+            repeat(15) { i -> sb.appendLine(String.format(Locale.ROOT, "%.2f,3000,90.0,1.12,1.00,35.0,5.0,0", i * 0.05)) }
+            writeText(sb.toString())
+        }
+        fun runBoundaryTrim(ho1Words: IntArray, ho2SignedWords: IntArray): kotlinx.serialization.json.JsonObject {
+            val b = ByteArray(512)
+            putLeU16(b, 0x10, intArrayOf(50, 90))
+            putLeU16(b, 0x20, intArrayOf(2000, 3000))
+            putLeU16(b, 0x100, ho1Words)
+            putLeU16(b, 0x120, ho2SignedWords)
+            val fb = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
+            for (k in 0 until 4) fb.putFloat(0x140 + k * 4, 1.999969f)
+            val binF = File(tmp, "boundary_${System.nanoTime()}.bin").apply { writeBytes(b) }
+            return MxTAgentEngine(File(tmp, "bstore_${System.nanoTime()}")).use { eng ->
+                eng.callTool("mxt_load_ecu", buildJsonObject {
+                    put("bin_path", binF.absolutePath)
+                    put("definition_path", boundaryRkwXdf.absolutePath)
+                    put("platform", "MED17")
+                    put("create_draft", true)
+                })
+                eng.callTool("mxt_logs", buildJsonObject {
+                    put("action", "load")
+                    put("path", boundaryTrimLog.absolutePath)
+                })
+                eng.callTool("mxt_calibrate_med17", buildJsonObject {
+                    put("calculator", "fuel_trim")
+                    put("map_switch", 0)
+                    put("fuel_type", "GASOLINE")
+                    put("apply_to_draft", true)
+                })
+            }
+        }
+        // Case 1: HO1 neutral 0x8000, HO2 signed all-0xFFFF (-1) -> HO2 skipped (1 skipped), HO1 + float HO3 selected (2 selected) and written cleanly!
+        val bCase1 = runBoundaryTrim(intArrayOf(0x8000, 0x8000, 0x8000, 0x8000), intArrayOf(0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF))
+        assertEquals(1, bCase1["rkw_tables_skipped_uninitialized"]?.jsonPrimitive?.int, "Signed 16-bit all-0xFFFF (-1) must be skipped, float must not: $bCase1")
+        assertEquals(2, bCase1["rkw_tables_selected"]!!.jsonPrimitive.int)
+        assertTrue(bCase1["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean)
+        // Case 2: Near-ceiling calibrated 0xFA00 (1.953125) -> NOT skipped, BinWriter refuses +12% overflow!
+        val bCaseNearCeiling = runBoundaryTrim(intArrayOf(0xFA00, 0xFA00, 0xFA00, 0xFA00), intArrayOf(0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF))
+        assertFalse(bCaseNearCeiling["ok"]!!.jsonPrimitive.boolean, "Near-ceiling 0xFA00 +12% overflow must be atomically refused by BinWriter: $bCaseNearCeiling")
+        assertTrue(bCaseNearCeiling["error"]!!.jsonPrimitive.content.contains("HO1 Gasoline 0"), "Overflow error must cite HO1 Gasoline 0: $bCaseNearCeiling")
+        // Case 3: Partially-0xFFFF (3 cells 0xFFFF + 1 cell 0x8000) and signed [-2, -1, -1, -1] -> NEITHER skipped!
+        val bCasePartial = runBoundaryTrim(intArrayOf(0xFFFF, 0x8000, 0xFFFF, 0xFFFF), intArrayOf(0xFFFE, 0xFFFF, 0xFFFF, 0xFFFF))
+        assertFalse(bCasePartial["ok"]!!.jsonPrimitive.boolean, "Partial 0xFFFF table must trigger BinWriter overflow refusal: $bCasePartial")
+        assertTrue(bCasePartial["error"]!!.jsonPrimitive.content.contains("HO1 Gasoline 0"), "Partial 0xFFFF table must not be skipped: $bCasePartial")
 
-        // Multi-switch log:
-        // - Switch 0 (E5): +12% STFT at part-throttle AND WOT (wdkba=96) DI pulsewidth 4.2 ms (< 5.0 ms target, pfi=0.20)
-        // - Switch 1 (E80): -12% STFT at part-throttle AND WOT (wdkba=96) DI pulsewidth 8.0 ms (> 5.0 ms target, pfi=0.20)
+        // Multi-switch log where modal WOT switch is 0 (22 WOT rows @ E5 / 4.2 ms DI), while Switch 1 (20 WOT rows @ E80 / 8.0 ms DI)
+        // and Switch 2 (10 WOT rows @ E85 / 8.2 ms DI) total 30 high-ethanol WOT rows (so unfiltered median ethanol would be 80.0% instead of 5.0%!):
         val multiSwitchLog = File(tmp, "multiswitch_med17.csv").apply {
             val sb = StringBuilder()
             sb.appendLine("TIME,nmot_w,rl_w,fr_w,fra_w,rk_w,rka_w,wdkba,B_sa,InjSys_facPrtnPfiTar,ti_l,ethanolpercent,mapswitch")
@@ -625,7 +722,7 @@ class Med17ThreePassBugFixesTddTest {
                 sb.appendLine(String.format(Locale.ROOT, "%.2f,3000,90.0,1.12,1.00,50.0,0.0,35.0,0,0.20,2.5,5.0,0", t))
                 t += 0.05
             }
-            repeat(20) {
+            repeat(22) {
                 sb.appendLine(String.format(Locale.ROOT, "%.2f,5000,240.0,1.00,1.00,120.0,0.0,96.0,0,0.20,4.2,5.0,0", t))
                 t += 0.05
             }
@@ -635,6 +732,10 @@ class Med17ThreePassBugFixesTddTest {
             }
             repeat(20) {
                 sb.appendLine(String.format(Locale.ROOT, "%.2f,5000,240.0,1.00,1.00,120.0,0.0,96.0,0,0.20,8.0,80.0,1", t))
+                t += 0.05
+            }
+            repeat(10) {
+                sb.appendLine(String.format(Locale.ROOT, "%.2f,5000,240.0,1.00,1.00,120.0,0.0,96.0,0,0.20,8.2,85.0,2", t))
                 t += 0.05
             }
             writeText(sb.toString())
@@ -776,6 +877,30 @@ class Med17ThreePassBugFixesTddTest {
             assertTrue(autoPfi["measured_cells"]!!.jsonPrimitive.int > 0, "Expected measured DI cells from log: $autoPfi")
             assertTrue(autoPfi["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean, "auto_tune_from_log write failed: $autoPfi")
 
+            // fuel_type="E0" / "E85" aliases and invalid fuel_type rejection across dual_injection & fuel_trim:
+            val e0OverrideOnE80Log = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "dual_injection")
+                put("sub_action", "reverse_pfi_split")
+                put("fuel_type", "E0")
+                put("map_switch", 1)
+            })
+            assertTrue(e0OverrideOnE80Log["ok"]!!.jsonPrimitive.boolean)
+            assertEquals(
+                listOf("PFI share normal op HOM warm Gasoline 1"),
+                e0OverrideOnE80Log["pfi_warm_targets"]!!.jsonArray.map { it.jsonPrimitive.content },
+                "fuel_type=E0 in dual_injection must select Gasoline 1, never fall through to Ethanol: $e0OverrideOnE80Log"
+            )
+            val invalidDualFuelType = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "dual_injection")
+                put("fuel_type", "DIESEL")
+            })
+            assertFalse(invalidDualFuelType["ok"]!!.jsonPrimitive.boolean, "Invalid fuel_type must fail in dual_injection: $invalidDualFuelType")
+            val invalidTrimFuelType = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "fuel_trim")
+                put("fuel_type", "DIESEL")
+            })
+            assertFalse(invalidTrimFuelType["ok"]!!.jsonPrimitive.boolean, "Invalid fuel_type must fail in fuel_trim: $invalidTrimFuelType")
+
             // Configurable InjectionPressureContext (2.5 bar boost against 4.5 bar PFI rail -> 2.0 bar differential vs 4.0 bar ref -> lower PFI flow -> higher required PFI%):
             val compTrue = engine.callTool("mxt_calibrate_med17", buildJsonObject {
                 put("calculator", "dual_injection")
@@ -868,6 +993,38 @@ class Med17ThreePassBugFixesTddTest {
             dualVm.loadPfiLog(e80PfiLog)
             assertEquals("0.041500", dualVm.uiState.value.split.portKrkte, "Manual user portKrkte edit must not be clobbered by loadPfiLog")
             assertEquals(0.044800, dualVm.uiState.value.split.diKrkte.toDouble(), 0.0002, "Auto-populated diKrkte must refresh after intermediate null binKrkateContext")
+
+            // Clicking 'Load from BIN' (loadBinKrkateIntoSplit) restores BIN auto-tracking (0.026000 on E80 Switch 1),
+            // AND subsequent multiSwitchLog load (modal Switch 0 @ E5 -> < 0.0200 PFI KRKATE, 4.2 ms DI) must:
+            //   1) refresh portKrkte from 0.026000 -> Switch 0 E5 (< 0.0200) instead of freezing at 0.026000 or blending E80/E85,
+            //   2) isolate Switch 0's 4.2 ms DI rows (0 over-target cells) and target Gasoline 0 in LOG_DRIVEN calculateReversePfi!
+            dualVm.loadBinKrkateIntoSplit()
+            assertEquals(0.026000, dualVm.uiState.value.split.portKrkte.toDouble(), 0.0002)
+            dualVm.loadPfiLog(multiSwitchLog)
+            assertEquals(
+                0.018500,
+                dualVm.uiState.value.split.portKrkte.toDouble(),
+                0.0001,
+                "portKrkte must refresh from E80 (0.026000) back to Switch 0 E5 (0.018500) after loadBinKrkateIntoSplit + loadPfiLog"
+            )
+            assertEquals(
+                0.032800,
+                dualVm.uiState.value.split.diKrkte.toDouble(),
+                0.0001,
+                "diKrkte must refresh from E80 (0.044800) back to Switch 0 E5 (0.032800)"
+            )
+            dualVm.setReverseCalcMode(ReverseCalcMode.LOG_DRIVEN)
+            dualVm.calculateReversePfi()
+            val vmLogDriven = assertNotNull(dualVm.uiState.value.split.logDrivenResult, "Expected logDrivenResult from multiSwitchLog")
+            assertEquals(0, vmLogDriven.mapSwitch, "DualInjectionViewModel LOG_DRIVEN must isolate modal Switch 0")
+            assertEquals(5.0, vmLogDriven.ethanolPercent ?: -1.0, 0.1, "Switch 0 ethanolPercent must be 5.0%, not contaminated by Switch 1/2 E80/E85 rows")
+            assertEquals(4.2, vmLogDriven.maxLoggedDiMs, 0.05, "DualInjectionViewModel LOG_DRIVEN must isolate Switch 0's 4.2 ms DI rows")
+            assertEquals(0, vmLogDriven.overTargetCells)
+            assertEquals(
+                listOf("PFI share normal op HOM warm Gasoline 0"),
+                dualVm.uiState.value.split.resolvedPfiTargets.map { it.first.tableName },
+                "Switch 0 E5 LOG_DRIVEN PFI target must resolve to Gasoline 0, not Ethanol 0"
+            )
 
             // FuelTrimViewModel: positive trim across all 63 selected tables with 1 erased-flash 0xFFFF table skips that 1 uninitialized slot and writes 62,
             // and when ONLY the erased-flash 0xFFFF slot is selected (0 initialized tables applied), emits a warning '⚠' banner instead of '✓'!

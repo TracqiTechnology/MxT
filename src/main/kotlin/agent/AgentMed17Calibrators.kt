@@ -68,6 +68,24 @@ internal object AgentMed17Calibrators {
         }
     }
 
+    private enum class RequestedFuelKind(val defaultEthanolPct: Double) {
+        GASOLINE(0.0),
+        E85(85.0),
+        E100(100.0),
+    }
+
+    private fun parseRequestedFuelKind(raw: String?): Result<RequestedFuelKind?> {
+        val norm = raw?.trim()?.takeIf { it.isNotEmpty() }?.uppercase(Locale.ROOT) ?: return Result.success(null)
+        return when (norm) {
+            "GASOLINE", "E0" -> Result.success(RequestedFuelKind.GASOLINE)
+            "E85" -> Result.success(RequestedFuelKind.E85)
+            "ETHANOL", "E100" -> Result.success(RequestedFuelKind.E100)
+            else -> Result.failure(
+                IllegalArgumentException("Unsupported fuel_type '$raw'. Use GASOLINE (E0), E85, or ETHANOL (E100).")
+            )
+        }
+    }
+
     private fun med17Krkate(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
         val ecuModule = EcuModules.forPlatform(engine.platform)
         val targetKind = (args.str("target") ?: args.str("injector") ?: "GDI").uppercase(Locale.ROOT)
@@ -99,10 +117,25 @@ internal object AgentMed17Calibrators {
         }
         val cylDm3 = (displacement / cylinders.toDouble()) / 1000.0
 
-        val e0Density = args.dbl("fuel_density_g_cc") ?: args.dbl("e0_fuel_density_g_cc") ?: FuelPresets.E0.densityGPerCc
-        val e0Stoich = args.dbl("stoich_afr") ?: args.dbl("e0_stoich_afr") ?: FuelPresets.E0.stoichAfr
-        val e100Density = args.dbl("e100_fuel_density_g_cc") ?: FuelPresets.E100.densityGPerCc
-        val e100Stoich = args.dbl("e100_stoich_afr") ?: FuelPresets.E100.stoichAfr
+        val fuelKind = parseRequestedFuelKind(args.str("fuel_type")).getOrElse {
+            return errorObj(it.message ?: "Invalid fuel_type")
+        }
+        val isEthanolOnly = fuelKind == RequestedFuelKind.E85 || fuelKind == RequestedFuelKind.E100
+        val isGasolineOnly = fuelKind == RequestedFuelKind.GASOLINE
+        val defaultEthPreset = if (fuelKind == RequestedFuelKind.E85) FuelPresets.E85 else FuelPresets.E100
+
+        val e0Density = args.dbl("e0_fuel_density_g_cc")
+            ?: (if (!isEthanolOnly) args.dbl("fuel_density_g_cc") else null)
+            ?: FuelPresets.E0.densityGPerCc
+        val e0Stoich = args.dbl("e0_stoich_afr")
+            ?: (if (!isEthanolOnly) args.dbl("stoich_afr") else null)
+            ?: FuelPresets.E0.stoichAfr
+        val e100Density = args.dbl("e100_fuel_density_g_cc")
+            ?: (if (isEthanolOnly) args.dbl("fuel_density_g_cc") else null)
+            ?: defaultEthPreset.densityGPerCc
+        val e100Stoich = args.dbl("e100_stoich_afr")
+            ?: (if (isEthanolOnly) args.dbl("stoich_afr") else null)
+            ?: defaultEthPreset.stoichAfr
         if (!e0Density.isFinite() || e0Density <= 0.0 || !e0Stoich.isFinite() || e0Stoich <= 0.0 ||
             !e100Density.isFinite() || e100Density <= 0.0 || !e100Stoich.isFinite() || e100Stoich <= 0.0
         ) {
@@ -117,17 +150,10 @@ internal object AgentMed17Calibrators {
             return errorObj("Calculated KRKATE must be finite and strictly positive (check offset_pct and injector parameters)")
         }
 
-        val fuelType = args.str("fuel_type")?.uppercase(Locale.ROOT)
-        val isEthanolOnly = fuelType == "ETHANOL" || fuelType == "E100" || fuelType == "E85"
-        val isGasolineOnly = fuelType == "GASOLINE" || fuelType == "E0"
-        if (fuelType != null && !isEthanolOnly && !isGasolineOnly) {
-            return errorObj("Unsupported fuel_type '$fuelType'. Use GASOLINE or ETHANOL.")
-        }
-
         val family = if (isGdi) CalibrationMapFamily.KRKATE_GDI else CalibrationMapFamily.KRKATE_PFI
         val catalog = ecuModule.writeTargetPolicy.discoverTargets(family, engine.mapList)
-        val dualFuel = args.bool("dual_fuel", default = catalog.totalSwitchSlots > 0 && fuelType == null)
-        val writeDs1Slots = args.bool("write_ds1_slots", default = catalog.totalSwitchSlots > 0 && (dualFuel || fuelType != null))
+        val dualFuel = args.bool("dual_fuel", default = catalog.totalSwitchSlots > 0 && fuelKind == null)
+        val writeDs1Slots = args.bool("write_ds1_slots", default = catalog.totalSwitchSlots > 0 && (dualFuel || fuelKind != null))
         val includeNative = args.bool("include_native", default = !writeDs1Slots)
 
         val scalarE0 = Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(e0Krkte)))
@@ -203,13 +229,11 @@ internal object AgentMed17Calibrators {
         val rkwCatalog = policy.discoverTargets(CalibrationMapFamily.RKW_TRIM, engine.mapList)
         val nativeWarning = policy.nativeWriteOverwriteWarning(CalibrationMapFamily.RKW_TRIM, engine.mapList)
 
-        val fuelFilter = args.str("fuel_type")?.uppercase(Locale.ROOT)
-        val mapSwitchArg = args.int("map_switch") ?: activeSwitch?.index
-        val ethanolArg = args.dbl("ethanol_pct") ?: when (fuelFilter) {
-            "ETHANOL" -> 85.0
-            "GASOLINE" -> 0.0
-            else -> autoEthanolPct
+        val fuelKind = parseRequestedFuelKind(args.str("fuel_type")).getOrElse {
+            return errorObj(it.message ?: "Invalid fuel_type")
         }
+        val mapSwitchArg = args.int("map_switch") ?: activeSwitch?.index
+        val ethanolArg = args.dbl("ethanol_pct") ?: fuelKind?.defaultEthanolPct ?: autoEthanolPct
         val selectedRkw = policy.resolveActiveTargets(
             family = CalibrationMapFamily.RKW_TRIM,
             maps = engine.mapList,
@@ -383,12 +407,10 @@ internal object AgentMed17Calibrators {
                     PfiShareCalculator.extractLoggedEthanolPercent(it, targetMapSwitch = mapSwitchArg)
                 }
 
-                val fuelFilter = args.str("fuel_type")?.uppercase(Locale.ROOT)
-                val ethanolArg = args.dbl("ethanol_pct") ?: when (fuelFilter) {
-                    "ETHANOL" -> 85.0
-                    "GASOLINE" -> 0.0
-                    else -> detectedEthanol
+                val fuelKind = parseRequestedFuelKind(args.str("fuel_type")).getOrElse {
+                    return errorObj(it.message ?: "Invalid fuel_type")
                 }
+                val ethanolArg = args.dbl("ethanol_pct") ?: fuelKind?.defaultEthanolPct ?: detectedEthanol
                 val explicitPortKrkte = args.dbl("krkte_pfi")
                 val explicitDirectKrkte = args.dbl("krkte_gdi")
                 val targetDiMs = args.dbl("target_di_ms") ?: 5.0

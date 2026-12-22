@@ -160,7 +160,8 @@ class AxisRescalerComposeE2ETest {
         mainClock.advanceTimeBy(300)
         waitForIdle()
 
-        onNodeWithTag("axis-input-map-error").assertExists()
+        onNodeWithTag("axis-input-map-error")
+            .assertTextContains("exceeds maximum Axis Rescaler dimension", substring = true)
         onNodeWithTag("axis-input-rows").assertTextContains("3")
     }
 }
