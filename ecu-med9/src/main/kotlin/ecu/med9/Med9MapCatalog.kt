@@ -74,7 +74,13 @@ object Med9MapCatalog : EcuMapCatalog {
                 (map.xAxis.maxOrNull() ?: 0.0) > 2500.0 &&
                 (map.xAxis.maxOrNull() ?: 0.0) > (map.yAxis.maxOrNull() ?: 0.0) * 1.5
 
-        val resolvedDrlPair = kfldrlPair ?: resolveCanonicalMap("KFLDRL", mapList, hack5120)
+        val resolvedDrlPair = if (preferExplicitPairs) {
+            kfldrlPair
+        } else {
+            domain.model.calibration.MapSlotResolver.resolve(selectedMaps[domain.port.CalibrationMapSlot.KFLDRL.storageKey], mapList)
+                ?: kfldrlPair
+                ?: resolveCanonicalMap("KFLDRL", mapList, hack5120)
+        }
         val drlTransposed = resolvedDrlPair != null && isRpmOnX(resolvedDrlPair.second)
         val imxTransposed = kfldimxPair != null && isRpmOnX(kfldimxPair.second)
         fun normPid(pair: Pair<TableDefinition, Map3d>?): EcuMapCatalog.NormalizedPidMap {
@@ -91,9 +97,11 @@ object Med9MapCatalog : EcuMapCatalog {
             kfldrlPair = resolvedDrlPair,
             kfldrlForAnalysis = resolvedDrlPair?.second?.let { if (drlTransposed) Map3d.transpose(it) else it },
             kfldrlWriteDenormalize = { suggested -> if (drlTransposed) Map3d.transpose(suggested) else suggested },
+            kfldrlTransposed = drlTransposed,
             kfldimxPair = kfldimxPair,
             kfldimxForAnalysis = kfldimxPair?.second?.let { if (imxTransposed) Map3d.transpose(it) else it },
             kfldimxWriteDenormalize = { suggested -> if (imxTransposed) Map3d.transpose(suggested) else suggested },
+            kfldimxTransposed = imxTransposed,
             kfurlForAnalysis = kfurlPair?.second,
             kfldrq0 = normPid(kfldrq0Pair),
             kfldrq1 = normPid(kfldrq1Pair),

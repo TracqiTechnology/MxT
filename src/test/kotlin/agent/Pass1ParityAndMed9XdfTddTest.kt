@@ -619,8 +619,11 @@ class Pass1ParityAndMed9XdfTddTest {
         for (r in 0 until 2) {
             listOf(32, 20, 8, 8).forEachIndexed { c, v -> buf.put(0x80 + r * 4 + c, v.toByte()) }
             listOf(32, 24, 8, 16).forEachIndexed { c, v -> buf.put(0xA0 + r * 4 + c, v.toByte()) }
-            listOf(32, 24, 8, 16).forEachIndexed { c, v -> buf.put(0xC0 + r * 4 + c, v.toByte()) } // KFZWMN (Grad KW) must NOT be clamped!
+            listOf(32, 24, 8, 16).forEachIndexed { c, v -> buf.put(0xC0 + r * 4 + c, v.toByte()) } // Camshaft Phasing KFNWSE (Grad KW)
+            listOf(32, 24, 8, 16).forEachIndexed { c, v -> buf.put(0xE0 + r * 4 + c, v.toByte()) } // Optimum ignition angle (KFZWOP)
+            listOf(32, 24, 8, 16).forEachIndexed { c, v -> buf.put(0x100 + r * 4 + c, v.toByte()) } // Class for late possible ignition angle (KFZWMS)
         }
+        listOf(32, 24, 8, 16).forEachIndexed { c, v -> buf.put(0x120 + c, v.toByte()) } // 1D curve (1x4) with dummy y indexcount=1
         val binFile = File(tmp, "ds1_ign_sib.bin").apply { writeBytes(buf.array()) }
         val draftFile = File(tmp, "ds1_ign_sib.draft.bin")
         val xdfFile = File(tmp, "ds1_ign_sib.xdf").apply {
@@ -648,6 +651,25 @@ class Pass1ParityAndMed9XdfTddTest {
                     <XDFAXIS id="x"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x40" mmedelementsizebits="16" mmedcolcount="4"/><indexcount>4</indexcount><units>%</units><MATH equation="0.1 * X"><VAR id="X"/></MATH></XDFAXIS>
                     <XDFAXIS id="y"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x60" mmedelementsizebits="16" mmedcolcount="2"/><indexcount>2</indexcount><units>RPM</units><MATH equation="1.0 * X"><VAR id="X"/></MATH></XDFAXIS>
                     <XDFAXIS id="z"><EMBEDDEDDATA mmedtypeflags="0x03" mmedaddress="0xC0" mmedelementsizebits="8" mmedrowcount="2" mmedcolcount="4"/><units>Grad KW</units><MATH equation="0.75 * X"><VAR id="X"/></MATH></XDFAXIS>
+                  </XDFTABLE>
+                  <XDFTABLE uniqueid="0x4" flags="0x0">
+                    <title>Optimum ignition angle</title>
+                    <XDFAXIS id="x"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x40" mmedelementsizebits="16" mmedcolcount="4"/><indexcount>4</indexcount><units>%</units><MATH equation="0.1 * X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="y"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x60" mmedelementsizebits="16" mmedcolcount="2"/><indexcount>2</indexcount><units>RPM</units><MATH equation="1.0 * X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="z"><EMBEDDEDDATA mmedtypeflags="0x03" mmedaddress="0xE0" mmedelementsizebits="8" mmedrowcount="2" mmedcolcount="4"/><units>Grad KW</units><MATH equation="0.75 * X"><VAR id="X"/></MATH></XDFAXIS>
+                  </XDFTABLE>
+                  <XDFTABLE uniqueid="0x5" flags="0x0">
+                    <title>Class for late possible ignition angle / map with permanently late possible ignition angle</title>
+                    <description>IgCtl_agCalcMS.IgCtl_agLteDurn_GM</description>
+                    <XDFAXIS id="x"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x40" mmedelementsizebits="16" mmedcolcount="4"/><indexcount>4</indexcount><units>%</units><MATH equation="0.1 * X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="y"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x60" mmedelementsizebits="16" mmedcolcount="2"/><indexcount>2</indexcount><units>RPM</units><MATH equation="1.0 * X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="z"><EMBEDDEDDATA mmedtypeflags="0x03" mmedaddress="0x100" mmedelementsizebits="8" mmedrowcount="2" mmedcolcount="4"/><units>Grad KW</units><MATH equation="0.75 * X"><VAR id="X"/></MATH></XDFAXIS>
+                  </XDFTABLE>
+                  <XDFTABLE uniqueid="0x6" flags="0x0">
+                    <title>Filter time constant due to late ignition angle</title>
+                    <XDFAXIS id="x"><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x40" mmedelementsizebits="16" mmedcolcount="4"/><indexcount>4</indexcount><units>%</units><MATH equation="0.1 * X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="y"><indexcount>1</indexcount></XDFAXIS>
+                    <XDFAXIS id="z"><EMBEDDEDDATA mmedtypeflags="0x03" mmedaddress="0x120" mmedelementsizebits="8" mmedrowcount="1" mmedcolcount="4"/><units>s</units><MATH equation="0.75 * X"><VAR id="X"/></MATH></XDFAXIS>
                   </XDFTABLE>
                 </XDFFORMAT>
                 """.trimIndent()
@@ -680,12 +702,19 @@ class Pass1ParityAndMed9XdfTddTest {
             at150 <= 6.0 + 1e-4,
             "DS1 sibling 'Ignition GDI ex cam control/std valve lift (MAIN) Gasoline 1' must not advance above stock 6.0 deg at 150% load (unclamped chord = 9.46 deg), got $at150"
         )
-        val kfnwse = assertNotNull(disk["Camshaft Phasing KFNWSE"]).second
-        val kfnwseAt150 = evalPiecewiseFlatTop(kfnwse.xAxis, kfnwse.zAxis[0], 150.0)
-        assertTrue(
-            kfnwseAt150 > 8.5,
-            "Non-advance Grad KW cam-phasing sibling 'Camshaft Phasing KFNWSE' must NOT be clamped down to 6.0 deg, got $kfnwseAt150"
-        )
+        for (nonAdvanceTitle in listOf(
+            "Camshaft Phasing KFNWSE",
+            "Optimum ignition angle",
+            "Class for late possible ignition angle / map with permanently late possible ignition angle",
+            "Filter time constant due to late ignition angle",
+        )) {
+            val nonAdv = assertNotNull(disk[nonAdvanceTitle], "Missing $nonAdvanceTitle").second
+            val nonAdvAt150 = evalPiecewiseFlatTop(nonAdv.xAxis, nonAdv.zAxis[0], 150.0)
+            assertTrue(
+                nonAdvAt150 > 8.5,
+                "Non-advance sibling '$nonAdvanceTitle' must NOT be clamped down to 6.0, got $nonAdvAt150"
+            )
+        }
     }
 
     @Test

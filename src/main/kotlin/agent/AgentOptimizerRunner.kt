@@ -132,7 +132,7 @@ internal object AgentOptimizerRunner {
                 proposedWrites += pair.first to writeMap
             }
         }
-        registerDelta("KFLDRL", kfldrlPair, result.suggestedMaps.kfldrl)
+        registerDelta("KFLDRL", norm.kfldrlPair ?: kfldrlPair, result.suggestedMaps.kfldrl)
         registerDelta("KFLDIMX", norm.kfldimxPair ?: kfldimxPair, result.suggestedMaps.kfldimx)
         registerDelta("KFPBRK", kfpbrkPair, result.suggestedMaps.kfpbrk)
         registerDelta("KFMIOP", kfmiopPair, result.suggestedMaps.kfmiop)

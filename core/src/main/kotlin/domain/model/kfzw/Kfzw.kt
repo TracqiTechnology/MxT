@@ -207,17 +207,20 @@ object Kfzw {
         RegexOption.IGNORE_CASE
     )
     private val NON_ADVANCE_EXCLUSION_REGEX = Regex(
-        """(?:KFZWOP|ZWOP|KFZWMS|ZWMS|KFZWMN|ZWMN|KFDZW|KFDZK|KFSWKFZK|OPTIMAL|OPT\s+MODEL|OPT\s+IGN|MIN(?:IMUM)?\s+IGN|KFNW|WNW|VVT|CAMSHAFT|RETARD|DWELL|KNOCK|DELTA\s+IGN|WARM-UP|TEMP\s+DEP)""",
+        """(?:KFZWOP|ZWOP|KFZWMS|ZWMS|KFZWMN|ZWMN|KFDZW|KFDZK|KFSWKFZK|OPTIMAL|OPTIMUM|OPT\s+MODEL|OPT\s+IGN|MIN(?:IMUM)?\s+IGN|LATE(?:ST)?\s+(?:POSSIBLE\s+)?IGN|IGCTL_AGLTE|IGCTL_AGCALC(?:MS|SPLTE)|CORR(?:ECTION)?|OFFSET|KFNW|WNW|VVT|CAMSHAFT|RETARD|DWELL|KNOCK|DELTA\s+IGN|WARM-UP|TEMP\s+DEP)""",
         RegexOption.IGNORE_CASE
     )
 
     /**
      * True iff [def] is a 2D base ignition-advance lookup table (e.g. `KFZW`, `KFZW2`,
      * MED9 `Ignition Timing KFZW_0_A..2_A` / `KFZW2_0_A..2_A`, MED17 `Ignition GDI ... (MAIN) Gasoline/Ethanol N`),
-     * explicitly excluding optimal (`KFZWOP`), minimum (`KFZWMN`/`ZWMN`), delta/knock/dwell, and cam-phasing maps.
+     * explicitly excluding optimal (`KFZWOP`/`Optimum`), minimum/late (`KFZWMN`/`KFZWMS`/`IgCtl_agLte*`),
+     * delta/offset/knock/dwell, cam-phasing maps, and 1D curves.
      */
     fun isIgnitionAdvanceTable(def: TableDefinition): Boolean {
-        if (def.xAxis == null || def.yAxis == null) return false
+        val x = def.xAxis ?: return false
+        val y = def.yAxis ?: return false
+        if (x.indexCount <= 1 || y.indexCount <= 1 || def.zAxis.rowCount <= 1 || def.zAxis.columnCount <= 1) return false
         val combined = "${def.tableName} ${def.tableDescription}".trim()
         if (NON_ADVANCE_EXCLUSION_REGEX.containsMatchIn(combined)) return false
         return KFZW_ADVANCE_TOKEN_REGEX.containsMatchIn(combined) ||

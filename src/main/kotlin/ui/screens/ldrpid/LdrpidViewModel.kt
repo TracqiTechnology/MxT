@@ -272,8 +272,18 @@ class LdrpidViewModel(
 
     fun exportToOptimizer() {
         val s = _uiState.value
-        s.kfldrlMap?.let { session.sharedAxes.exportLdrpidKfldrl(it) }
-        s.kfldimxMap?.let { session.sharedAxes.exportLdrpidKfldimx(it) }
+        s.kfldrlMap?.let { raw ->
+            val out = if (s.kfldrlPair != null && domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(s.kfldrlPair.second)) {
+                Map3d.transpose(raw)
+            } else raw
+            session.sharedAxes.exportLdrpidKfldrl(out)
+        }
+        s.kfldimxMap?.let { raw ->
+            val out = if (s.kfldimxPair != null && domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(s.kfldimxPair.second)) {
+                Map3d.transpose(raw)
+            } else raw
+            session.sharedAxes.exportLdrpidKfldimx(out)
+        }
     }
 
     fun writePidGainsBatch(writes: List<Pair<TableDefinition, Map3d>>): BinWriteOutcome {
@@ -620,17 +630,39 @@ class LdrpidViewModel(
                         allowExpandPastNative = req.allowExpandKfldimxAxis,
                         maxEncodableX = maxEncX
                     )
+                    fun pidNorm(map: Map3d?): ecu.api.EcuMapCatalog.NormalizedPidMap {
+                        if (map == null) return ecu.api.EcuMapCatalog.NormalizedPidMap(null, null)
+                        val tr = domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(map)
+                        return ecu.api.EcuMapCatalog.NormalizedPidMap(
+                            pair = null,
+                            forAnalysis = if (tr) Map3d.transpose(map) else map,
+                            writeDenormalize = { sug -> if (tr) Map3d.transpose(sug) else sug },
+                            transposed = tr
+                        )
+                    }
+                    val q0Norm = pidNorm(req.q0Map)
+                    val q1Norm = pidNorm(req.q1Map)
+                    val q2Norm = pidNorm(req.q2Map)
                     val pidOpt = computePidOptimization(
                         normalizedValues = normalizedValues,
-                        q0Map = req.q0Map?.let { if (domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(it)) Map3d.transpose(it) else it },
-                        q1Map = req.q1Map?.let { if (domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(it)) Map3d.transpose(it) else it },
-                        q2Map = req.q2Map?.let { if (domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(it)) Map3d.transpose(it) else it },
+                        q0Map = q0Norm.forAnalysis,
+                        q1Map = q1Norm.forAnalysis,
+                        q2Map = q2Norm.forAnalysis,
                         q0MaxEncodable = req.q0MaxEncodable,
                         q1MaxEncodable = req.q1MaxEncodable,
                         q2MaxEncodable = req.q2MaxEncodable,
                         kfldrlMap = drlWorking,
                         kfldimxMap = imxWorking
-                    )
+                    )?.let { rawPid ->
+                        rawPid.copy(
+                            suggestedKfldrq0 = rawPid.suggestedKfldrq0?.let(q0Norm.writeDenormalize),
+                            suggestedKfldrq1 = rawPid.suggestedKfldrq1?.let(q1Norm.writeDenormalize),
+                            suggestedKfldrq2 = rawPid.suggestedKfldrq2?.let(q2Norm.writeDenormalize),
+                            kfldrq0Delta = rawPid.kfldrq0Delta?.let(q0Norm::denormalizeDelta),
+                            kfldrq1Delta = rawPid.kfldrq1Delta?.let(q1Norm::denormalizeDelta),
+                            kfldrq2Delta = rawPid.kfldrq2Delta?.let(q2Norm::denormalizeDelta),
+                        )
+                    }
                     result to pidOpt
                 }
                 ensureActive()

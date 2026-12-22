@@ -366,6 +366,7 @@ object Me7MapCatalog : EcuMapCatalog {
             kfldrlPair = resolvedDrlPair,
             kfldrlForAnalysis = resolvedDrlPair?.second?.let { if (drlRpmOnX) transposeMap(it) else it },
             kfldrlWriteDenormalize = { suggested -> if (drlRpmOnX) transposeMap(suggested) else suggested },
+            kfldrlTransposed = drlRpmOnX,
             kfldimxPair = resolvedImxPair,
             kfldimxForAnalysis = kfldimxForAnalysis,
             kfldimxWriteDenormalize = kfldimxWriteDenormalize,

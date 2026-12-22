@@ -536,7 +536,7 @@ class Med9EndToEndTuneWorkflowTest {
         val med9SweepLdrLog = File(tmp, "med9_ldr_sweep.csv").apply {
             writeText(
                 buildString {
-                    appendLine("TIME,nmot_w,wdkba,pvdks_w,pus_w,ldtvm,pssol_w,gangi")
+                    appendLine("TIME,nmot_w,wdkba,pvdks_w,pus_w,ldtvm,plsol_w,gangi")
                     appendLine("s,RPM,%,mbar,mbar,%,mbar,-")
                     var t = 0.0
                     for ((duty, boostBase) in listOf(35.0 to 1550.0, 80.0 to 2250.0)) {
@@ -625,9 +625,224 @@ class Med9EndToEndTuneWorkflowTest {
             val writeStatus = optVm.writeSelectedChanges(changes, optRes.kfldimxAxis)
             assertTrue(writeStatus.startsWith("OK:"), "OptimizerViewModel.writeSelectedChanges on MED9 failed: $writeStatus")
 
+            // Bug 4 reproduction: Export from LdrpidViewModel -> Import into OptimizerViewModel must match native MED9 10x16 KFLDRL shape!
+            ldrVm.exportToOptimizer()
+            optVm.importKfldrlFromLdrpid()
+            val importedDrl = assertNotNull(optVm.uiState.value.importedKfldrl, "Expected importedKfldrl after exportToOptimizer + importKfldrlFromLdrpid")
+            assertEquals(10, importedDrl.zAxis.size, "Imported MED9 KFLDRL in Optimizer must be denormalized to 10 duty rows (native storage), not 16 RPM rows")
+            assertEquals(16, importedDrl.zAxis[0].size, "Imported MED9 KFLDRL in Optimizer must be denormalized to 16 RPM cols (native storage), not 10 duty cols")
+
             scope.close()
         } finally {
             koinApp.close()
+        }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun `transposed RPM-on-X PID denormalization in LdrpidViewModel, square NxN sampleCounts in OptimizerViewModel, and Setup KFLDRL slot override in AgentOptimizerRunner`(
+        @TempDir tmp: File
+    ) {
+        val dispatcher = kotlinx.coroutines.test.UnconfinedTestDispatcher()
+        assertTrue(MED9_BIN.isFile, "BIN not found: ${MED9_BIN.path}")
+        assertTrue(MED9_XDF.isFile, "XDF not found: ${MED9_XDF.path}")
+
+        // 1. LdrpidViewModel with non-square 4x16 RPM-on-X KFLDRQ0/KFLDRQ2 + oscillating WOT log -> pidOptimization must denormalize back to 4x16!
+        val uiBin = MED9_BIN.copyTo(File(tmp, "med9_pid_denorm.bin"), overwrite = true)
+        val defs = FileInputStream(MED9_XDF).use { XdfParser.parseToList(it).second }
+        val tables = FileInputStream(uiBin).use { BinParser.parseToList(it, defs) }
+        val med9 = EcuModules.forPlatform(EcuPlatform.MED9)
+        val drlPair = med9.mapCatalog.resolveCanonicalMap("KFLDRL", tables, false)!!
+        val imxPair = med9.mapCatalog.resolveCanonicalMap("KFLDIMX", tables, false)!!
+        val q0Def = imxPair.first.copy(
+            tableName = "KFLDRQ0_MED9",
+            yAxis = imxPair.first.yAxis?.copy(indexCount = 4),
+            zAxis = imxPair.first.zAxis.copy(rowCount = 4, columnCount = 16, address = 0x1CF544)
+        )
+        val q0Map = domain.math.map.Map3d(
+            imxPair.second.xAxis.copyOf(), // 16 RPM cols on X
+            arrayOf(100.0, 200.0, 400.0, 700.0), // 4 lde rows on Y
+            Array(4) { Array(16) { 95.0 } } // aggressively high P gain so oscillating pull triggers reduction
+        )
+        val oscLog = File(tmp, "med9_osc.csv").apply {
+            writeText(
+                buildString {
+                    appendLine("TIME,nmot_w,wdkba,pvdks_w,pus_w,ldtvm,plsol_w,gangi")
+                    appendLine("s,RPM,%,mbar,mbar,%,mbar,-")
+                    for (i in 0 until 30) {
+                        val rpm = 3000.0 + i * 80.0
+                        val osc = if (i % 2 == 0) 2450.0 else 1950.0
+                        val duty = if (i % 2 == 0) 35.0 else 85.0
+                        appendLine("${"%.2f".format(java.util.Locale.ROOT, i * 0.1)},$rpm,99.5,$osc,1000.0,$duty,2200.0,3")
+                    }
+                }
+            )
+        }
+        val med9Headers = data.contract.LogHeaderConfig.fromMaps(
+            me7Overrides = EcuCalibrationSnapshot.defaultProfileFor(EcuPlatform.MED9)!!.logHeaders
+        )
+        val fakeLogs = di.FakeLogSessionRepository().apply {
+            nextLdrpidLogs = med9.logs.parseLdrpidLogs(files = listOf(oscLog), label = oscLog.name, headers = med9Headers)
+        }
+        val cal = di.FakeCalibrationRepository(
+            domain.port.CalibrationState(tables = tables + (q0Def to q0Map), tableDefinitions = defs + q0Def, binFile = uiBin, mapSource = uiBin)
+        ).apply {
+            assignSlot(domain.port.CalibrationMapSlot.KFLDRL, drlPair)
+            assignSlot(domain.port.CalibrationMapSlot.KFLDIMX, imxPair)
+            assignSlot(domain.port.CalibrationMapSlot.KFLDRQ0, q0Def to q0Map)
+        }
+        val uiDraft = data.project.draft.Draft("med9-pid-ui", 1, 0, uiBin, java.time.Instant.EPOCH)
+        val fakeWriter = di.FakeBinWriteGateway(data.project.draft.WriteTarget.ToDraft(uiDraft))
+
+        // Also prepare square 8x8 RPM-on-X KFLDIMX for OptimizerViewModel sampleCounts test!
+        val sqImxDef = imxPair.first.copy(
+            tableName = "KFLDIMX_SQ8",
+            xAxis = imxPair.first.xAxis?.copy(indexCount = 8),
+            yAxis = imxPair.first.yAxis?.copy(indexCount = 8),
+            zAxis = imxPair.first.zAxis.copy(rowCount = 8, columnCount = 8)
+        )
+        val sqImxMap = domain.math.map.Map3d(
+            arrayOf(2000.0, 2500.0, 3000.0, 3500.0, 4000.0, 4500.0, 5000.0, 5500.0), // X = 8 RPM cols (3000 RPM is col 2)
+            arrayOf(200.0, 350.0, 500.0, 650.0, 800.0, 950.0, 1100.0, 1250.0),       // Y = 8 rel-pressure rows (1250 mbar is row 7)
+            Array(8) { Array(8) { 40.0 } }
+        )
+        val singlePointWotLog = File(tmp, "med9_sq8_wot.csv").apply {
+            writeText(
+                buildString {
+                    appendLine("TIME,nmot_w,wdkba,rlsol_w,rl,rl_w,pssol_w,pvdks_w,pus_w,ldtvm")
+                    appendLine("s,RPM,%,%,%,%,mbar,mbar,mbar,%")
+                    // All samples at RPM = 3000 (col 2 on native X) and actual/requested rel boost = 1250 mbar (row 7 on native Y)!
+                    for (i in 0 until 20) {
+                        appendLine("${"%.2f".format(java.util.Locale.ROOT, i * 0.1)},3000.0,99.5,190.0,175.0,175.0,2260.0,2250.0,1000.0,78.0")
+                    }
+                }
+            )
+        }
+        fakeLogs.nextOptimizerLogs = med9.logs.parseOptimizerLogs(
+            files = listOf(singlePointWotLog),
+            label = singlePointWotLog.name,
+            minThrottleAngle = 80.0,
+            headers = med9Headers
+        )
+
+        val koinApp = di.MxTKoin.createApplication(
+            listOf(
+                di.fakeMxTModule(
+                    dispatchers = di.TestDispatcherProvider(dispatcher),
+                    calibration = cal,
+                    binWriter = fakeWriter,
+                    sharedAxes = di.FakeSharedAxisWorkspace(),
+                    workspace = di.FakeProjectWorkspaceRepository(
+                        domain.port.ProjectWorkspaceState(openCarId = "med9-pid", openCarFamily = EcuPlatform.MED9, binFile = uiBin)
+                    ),
+                    logsFactory = { fakeLogs }
+                )
+            )
+        )
+        try {
+            val ctx = data.project.CarContext.forPlatform(EcuPlatform.MED9)
+            val (scope, _) = di.MxTKoin.openCarScope(koinApp.koin, ctx, "med9-pid-scope")
+            val ldrVm = scope.get<ui.screens.ldrpid.LdrpidViewModel> { org.koin.core.parameter.parametersOf(ctx) }
+            ldrVm.onToolLogsChanged("rev0:osc", listOf(oscLog), oscLog.name, hasLogs = true)
+
+            val pidOpt = assertNotNull(ldrVm.uiState.value.pidOptimization, "Expected pidOptimization on oscillating MED9 log")
+            val sugQ0 = assertNotNull(pidOpt.suggestedKfldrq0, "Expected suggestedKfldrq0 on oscillating MED9 log")
+            assertEquals(4, sugQ0.zAxis.size, "LdrpidViewModel suggestedKfldrq0 must be reverse-transposed to 4 lde rows (native 4x16), not 16 RPM rows")
+            assertEquals(16, sugQ0.zAxis[0].size, "LdrpidViewModel suggestedKfldrq0 must be reverse-transposed to 16 RPM cols (native 4x16), not 4 lde cols")
+            assertEquals(16, sugQ0.xAxis.size, "LdrpidViewModel suggestedKfldrq0 xAxis must hold 16 RPM breakpoints")
+            assertEquals(4, sugQ0.yAxis.size, "LdrpidViewModel suggestedKfldrq0 yAxis must hold 4 lde breakpoints")
+            val q0Delta = assertNotNull(pidOpt.kfldrq0Delta, "Expected kfldrq0Delta")
+            assertEquals(4, q0Delta.sampleCounts.size, "kfldrq0Delta.sampleCounts must have 4 rows")
+            assertEquals(16, q0Delta.sampleCounts[0].size, "kfldrq0Delta.sampleCounts must have 16 cols")
+
+            // Switch KFLDIMX slot to square 8x8 RPM-on-X and run OptimizerViewModel -> sampleCounts[7][2] > 0, sampleCounts[2][7] == 0!
+            cal.updateState { it.copy(tables = it.tables + (sqImxDef to sqImxMap), tableDefinitions = it.tableDefinitions + sqImxDef) }
+            cal.assignSlot(domain.port.CalibrationMapSlot.KFLDIMX, sqImxDef to sqImxMap)
+            val optVm = scope.get<ui.screens.optimizer.OptimizerViewModel> { org.koin.core.parameter.parametersOf(ctx) }
+            optVm.onToolLogsChanged(ui.screens.optimizer.OptimizerToolLogsInput("rev0:sq8", listOf(singlePointWotLog), singlePointWotLog.name))
+            val sqDelta = assertNotNull(optVm.uiState.value.result?.suggestedMaps?.kfldimx, "Expected square 8x8 KFLDIMX delta")
+            assertTrue(sqDelta.sampleCounts[7][2] > 0, "Square 8x8 transposed KFLDIMX sampleCounts[row=7 (1250 mbar)][col=2 (3000 RPM)] must be > 0, got ${sqDelta.sampleCounts[7][2]} (untransposed [2][7]=${sqDelta.sampleCounts[2][7]})")
+            assertEquals(0, sqDelta.sampleCounts[2][7], "Square 8x8 transposed KFLDIMX sampleCounts[2][7] must be 0 after transposition")
+
+            scope.close()
+        } finally {
+            koinApp.close()
+        }
+
+        // 2. AgentOptimizerRunner with custom Setup KFLDRL slot ("Custom FeedForward Table") where findMap("KFLDRL") == null!
+        val customBuf = java.nio.ByteBuffer.allocate(512).order(java.nio.ByteOrder.BIG_ENDIAN)
+        listOf(0, 5000, 10000, 19000).forEachIndexed { i, v -> customBuf.putShort(0x40 + i * 2, v.toShort()) } // X duty: 0, 25, 50, 95% (0.005*X)
+        listOf(8000, 12000, 16000).forEachIndexed { i, v -> customBuf.putShort(0x60 + i * 2, v.toShort()) }   // Y RPM: 2000, 3000, 4000 (0.25*X)
+        for (r in 0 until 3) listOf(0, 5000, 10000, 16000).forEachIndexed { c, v -> customBuf.putShort(0x80 + (r * 4 + c) * 2, v.toShort()) } // Custom FeedForward Table
+        listOf(5000, 10000, 15000, 25000).forEachIndexed { i, v -> customBuf.putShort(0x100 + i * 2, v.toShort()) } // KFLDIMX X pressure: 200, 400, 600, 1000 mbar (0.04*X)
+        for (r in 0 until 3) listOf(6000, 10000, 14000, 17000).forEachIndexed { c, v -> customBuf.putShort(0x120 + (r * 4 + c) * 2, v.toShort()) } // KFLDIMX Z
+        val customBin = File(tmp, "custom_slot.bin").apply { writeBytes(customBuf.array()) }
+        val customXdf = File(tmp, "custom_slot.xdf").apply {
+            writeText(
+                """
+                <XDFFORMAT version="1.60">
+                  <XDFHEADER>
+                    <deftitle>CustomSlot</deftitle>
+                    <DEFAULTS datasizeinbits="16" sigdigits="2" outputtype="1" signed="0" lsbfirst="0" float="0" />
+                  </XDFHEADER>
+                  <XDFTABLE uniqueid="0x1" flags="0x0">
+                    <title>Custom FeedForward Table</title>
+                    <XDFAXIS id="x"><EMBEDDEDDATA mmedaddress="0x40" mmedelementsizebits="16" mmedcolcount="4"/><indexcount>4</indexcount><units>%</units><MATH equation="0.005 * X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="y"><EMBEDDEDDATA mmedaddress="0x60" mmedelementsizebits="16" mmedcolcount="3"/><indexcount>3</indexcount><units>RPM</units><MATH equation="0.25 * X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="z"><EMBEDDEDDATA mmedaddress="0x80" mmedelementsizebits="16" mmedrowcount="3" mmedcolcount="4"/><units>%</units><MATH equation="0.005 * X"><VAR id="X"/></MATH></XDFAXIS>
+                  </XDFTABLE>
+                  <XDFTABLE uniqueid="0x2" flags="0x0">
+                    <title>KFLDIMX</title>
+                    <XDFAXIS id="x"><EMBEDDEDDATA mmedaddress="0x100" mmedelementsizebits="16" mmedcolcount="4"/><indexcount>4</indexcount><units>mbar</units><MATH equation="0.04 * X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="y"><EMBEDDEDDATA mmedaddress="0x60" mmedelementsizebits="16" mmedcolcount="3"/><indexcount>3</indexcount><units>RPM</units><MATH equation="0.25 * X"><VAR id="X"/></MATH></XDFAXIS>
+                    <XDFAXIS id="z"><EMBEDDEDDATA mmedaddress="0x120" mmedelementsizebits="16" mmedrowcount="3" mmedcolcount="4"/><units>%</units><MATH equation="0.005 * X"><VAR id="X"/></MATH></XDFAXIS>
+                  </XDFTABLE>
+                </XDFFORMAT>
+                """.trimIndent()
+            )
+        }
+        val customLog = File(tmp, "custom_ff_wot.csv").apply {
+            writeText(
+                buildString {
+                    appendLine("TIME,nmot,wdkba,rlsol_w,rl_w,pssol_w,pvdks_w,pus_w,ldtvm")
+                    appendLine("s,RPM,%,%,%,mbar,mbar,mbar,%")
+                    for (i in 0 until 20) {
+                        appendLine("${"%.2f".format(java.util.Locale.ROOT, i * 0.1)},3000.0,99.5,180.0,150.0,2000.0,1750.0,1000.0,75.0")
+                    }
+                }
+            )
+        }
+        val slotStoreDir = File(tmp, "custom_slot_store")
+        val slotStore = ProjectStore(slotStoreDir)
+        val slotCust = slotStore.addCustomer("Custom Slot Customer")
+        val slotCar = slotStore.createCar(
+            customerId = slotCust.id,
+            name = "Custom KFLDRL Slot Car",
+            family = EcuPlatform.ME7,
+            stockBin = customBin,
+            definitions = CarDefinitions(xdf = customXdf.absolutePath),
+            profileName = null,
+            partNumber = null,
+            setup = data.project.CarSetup(
+                maps = mapOf(
+                    domain.port.CalibrationMapSlot.KFLDRL.storageKey to data.project.MapAssignment("Custom FeedForward Table", "", "%")
+                )
+            )
+        )
+        MxTAgentEngine(slotStoreDir).use { engine ->
+            assertTrue(engine.callTool("mxt_project", buildJsonObject { put("action", "open_car"); put("car_id", slotCar.id) })["ok"]!!.jsonPrimitive.boolean)
+            assertTrue(engine.callTool("mxt_project", buildJsonObject { put("action", "create_draft") })["ok"]!!.jsonPrimitive.boolean)
+            assertEquals(null, engine.findMap("KFLDRL"), "Precondition: findMap('KFLDRL') must be null so Setup slot assignment is tested")
+            assertTrue(engine.callTool("mxt_logs", buildJsonObject { put("action", "load"); putJsonArray("paths") { add(customLog.absolutePath) } })["ok"]!!.jsonPrimitive.boolean)
+
+            val ffRes = engine.callTool("mxt_optimize", buildJsonObject {
+                put("boost_control_mode", "KFLDRL")
+                put("apply_to_draft", true)
+            })
+            assertTrue(ffRes["ok"]!!.jsonPrimitive.boolean, "mxt_optimize with Setup KFLDRL slot failed: $ffRes")
+            assertNotNull(engine.pendingProposals["KFLDRL"], "Setup-assigned 'Custom FeedForward Table' must register pendingProposals['KFLDRL']")
+            assertEquals("Custom FeedForward Table", engine.pendingProposals["KFLDRL"]!!.first.tableName)
+            assertEquals(true, ffRes["write_result"]?.jsonObject?.get("ok")?.jsonPrimitive?.boolean, "Setup-assigned KFLDRL must be written to draft: $ffRes")
         }
     }
 }

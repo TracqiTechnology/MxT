@@ -740,13 +740,17 @@ class OptimizerViewModel(
                             boostControlMode = launch.boostControlMode
                         )
                     )?.let { raw ->
-                        fun denormDeltaWith(d: domain.model.optimizer.MapDelta, fn: (Map3d) -> Map3d): domain.model.optimizer.MapDelta {
+                        fun denormDeltaWith(
+                            d: domain.model.optimizer.MapDelta,
+                            fn: (Map3d) -> Map3d,
+                            transposed: Boolean
+                        ): domain.model.optimizer.MapDelta {
                             val denormCurr = fn(d.current)
                             val denormSug = fn(d.suggested)
                             val denormDiff = fn(d.delta)
                             val denormPct = fn(d.deltaPercent)
                             val denormCounts = if (
-                                denormCurr.zAxis.size != d.current.zAxis.size &&
+                                (transposed || denormCurr.zAxis.size != d.current.zAxis.size) &&
                                 d.sampleCounts.isNotEmpty() &&
                                 d.sampleCounts[0].isNotEmpty()
                             ) {
@@ -765,9 +769,9 @@ class OptimizerViewModel(
                             )
                         }
                         val denormKfldrl = raw.suggestedKfldrl?.let(norm.kfldrlWriteDenormalize)
-                        val denormKfldrlDelta = raw.suggestedMaps.kfldrl?.let { denormDeltaWith(it, norm.kfldrlWriteDenormalize) }
+                        val denormKfldrlDelta = raw.suggestedMaps.kfldrl?.let { denormDeltaWith(it, norm.kfldrlWriteDenormalize, norm.kfldrlTransposed) }
                         val denormKfldimx = raw.suggestedKfldimx?.let(norm.kfldimxWriteDenormalize)
-                        val denormKfldimxDelta = raw.suggestedMaps.kfldimx?.let { denormDeltaWith(it, norm.kfldimxWriteDenormalize) }
+                        val denormKfldimxDelta = raw.suggestedMaps.kfldimx?.let { denormDeltaWith(it, norm.kfldimxWriteDenormalize, norm.kfldimxTransposed) }
                         val denormPid = raw.pidOptimization?.let { pid ->
                             pid.copy(
                                 suggestedKfldrq0 = pid.suggestedKfldrq0?.let(norm.kfldrq0.writeDenormalize),
