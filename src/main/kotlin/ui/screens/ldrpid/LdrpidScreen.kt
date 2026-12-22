@@ -30,6 +30,7 @@ import ui.components.MapAxis
 import ui.components.MapTable
 import ui.components.PidGainOptimizationCard
 import ui.components.SettingsAndComparison
+import ui.components.SharedAxisConfirmationText
 import ui.components.WriteTargetNote
 import ui.components.isWritable
 import ui.components.rememberWriteTarget
@@ -98,7 +99,12 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null) {
                 when (pending) {
                     is LdrpidPendingWrite.Kfldrl -> Text(pending.message)
                     is LdrpidPendingWrite.Kfldimx -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(pending.message)
+                        SharedAxisConfirmationText(
+                            baseText = pending.message,
+                            impacts = pending.plan.impacts,
+                            listedMapsResampled = pending.plan.listedMapsResampled,
+                            listEntries = pending.plan.listEntries
+                        )
                         pending.axisWarnings.forEach { warning ->
                             Text(
                                 warning,
@@ -110,7 +116,8 @@ fun LdrpidScreen(viewModel: LdrpidViewModel? = null) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { vm.confirmWrite() }) { Text("Yes") }
+                val movesOtherMaps = (pending as? LdrpidPendingWrite.Kfldimx)?.plan?.impacts.orEmpty().isNotEmpty()
+                TextButton(onClick = { vm.confirmWrite() }) { Text(if (movesOtherMaps) "Write anyway" else "Yes") }
             },
             dismissButton = {
                 TextButton(onClick = { vm.dismissWrite() }) { Text("No") }
