@@ -51,7 +51,7 @@ object XdfParser {
     // ─────────────────────────────────────────────────────────────────────
 
     private fun parseInt(value: String?): Int {
-        val trimmed = value?.trim() ?: return 0
+        val trimmed = value?.trim()?.trimEnd(']', '}', ')') ?: return 0
         if (trimmed.isEmpty()) return 0
         // Explicit hex prefix only — never let Long.decode treat leading-zero decimals as octal!
         return if (trimmed.startsWith("0x", ignoreCase = true) || trimmed.startsWith("-0x", ignoreCase = true)) {
@@ -504,6 +504,22 @@ object XdfParser {
         val zAcc = axisAccumulators["z"] ?: return null   // z is mandatory
         val xAcc = axisAccumulators["x"]
         val yAcc = axisAccumulators["y"]
+
+        // TunerPro exports standalone 1D axis-view XDFTABLEs (e.g. 404E / 404H 'x axis' views) with
+        // y.indexcount=1, x.indexcount=N alongside z.mmedrowcount=N, mmedcolcount=N. Clamp the 1-point
+        // dimension on z so BinParser/BinWriter treat the view as 1xN (or Nx1), never NxN bleeding into
+        // adjacent 2D calibration tables.
+        if (xAcc != null && yAcc != null) {
+            if (yAcc.indexCount == 1 && xAcc.indexCount > 1 &&
+                zAcc.rowCount == xAcc.indexCount && zAcc.columnCount == xAcc.indexCount
+            ) {
+                zAcc.rowCount = 1
+            } else if (xAcc.indexCount == 1 && yAcc.indexCount > 1 &&
+                zAcc.columnCount == yAcc.indexCount && zAcc.rowCount == yAcc.indexCount
+            ) {
+                zAcc.columnCount = 1
+            }
+        }
 
         val cats = tableCategories.toList()
         val xAxisDef = xAcc?.let { accToAxisDef("x", it, header, cats) }

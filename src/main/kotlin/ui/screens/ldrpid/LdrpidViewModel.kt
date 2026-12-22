@@ -112,8 +112,20 @@ data class LdrpidUiState(
     val kfldimxChosen: KfldimxAxisConflict? get() = kfldimxConflicts.getOrNull(kfldimxAxisChoice - 1)
     val kfldimxScaled: Pair<TableDefinition, Map3d>? get() = kfldimxPair?.let { scaledKfldimx(it, kfldimxChosen) }
     val hasMeasuredCoverage: Boolean get() = nonLinearSampleCounts?.any { row -> row.any { it > 0 } } == true
-    val kfldrlShapeMatches: Boolean get() = kfldrlPair?.first?.let { matchesBinaryShape(it, kfldrlMap) } == true
-    val kfldimxShapeMatches: Boolean get() = kfldimxPair?.first?.let { matchesBinaryShape(it, kfldimxMap) } == true
+    val kfldrlShapeMatches: Boolean
+        get() = kfldrlPair?.let { (def, base) ->
+            val candidate = kfldrlMap?.let {
+                if (domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(base)) Map3d.transpose(it) else it
+            }
+            matchesBinaryShape(def, candidate)
+        } == true
+    val kfldimxShapeMatches: Boolean
+        get() = kfldimxPair?.let { (def, base) ->
+            val candidate = kfldimxMap?.let {
+                if (domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(base)) Map3d.transpose(it) else it
+            }
+            matchesBinaryShape(def, candidate)
+        } == true
     val nothingToWrite: Boolean get() = rowOutcomes.isNotEmpty() && rowOutcomes.all { it.isKept }
     val canWriteKfldrlBase: Boolean
         get() = writeBlockReason == null && binLoaded && kfldrlConfigured && hasMeasuredCoverage && kfldrlShapeMatches
@@ -260,8 +272,18 @@ class LdrpidViewModel(
 
     fun exportToOptimizer() {
         val s = _uiState.value
-        s.kfldrlMap?.let { session.sharedAxes.exportLdrpidKfldrl(it) }
-        s.kfldimxMap?.let { session.sharedAxes.exportLdrpidKfldimx(it) }
+        s.kfldrlMap?.let { raw ->
+            val out = if (s.kfldrlPair != null && domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(s.kfldrlPair.second)) {
+                Map3d.transpose(raw)
+            } else raw
+            session.sharedAxes.exportLdrpidKfldrl(out)
+        }
+        s.kfldimxMap?.let { raw ->
+            val out = if (s.kfldimxPair != null && domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(s.kfldimxPair.second)) {
+                Map3d.transpose(raw)
+            } else raw
+            session.sharedAxes.exportLdrpidKfldimx(out)
+        }
     }
 
     fun writePidGainsBatch(writes: List<Pair<TableDefinition, Map3d>>): BinWriteOutcome {
@@ -282,7 +304,10 @@ class LdrpidViewModel(
             return
         }
         val def = state.kfldrlPair?.first ?: return
-        val map = state.kfldrlMap ?: return
+        val rawMap = state.kfldrlMap ?: return
+        val map = if (domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(state.kfldrlPair.second)) {
+            Map3d.transpose(rawMap)
+        } else rawMap
         _uiState.update {
             it.copy(
                 pendingWrite = LdrpidPendingWrite.Kfldrl(
@@ -305,8 +330,12 @@ class LdrpidViewModel(
             _uiState.update { it.copy(writeKfldimxOutcome = BinWriteOutcome.Error(LDRPID_NOTHING_TO_WRITE)) }
             return
         }
-        val def = state.kfldimxScaled?.first ?: return
-        val map = state.kfldimxMap ?: return
+        val scaledPair = state.kfldimxScaled ?: return
+        val def = scaledPair.first
+        val rawMap = state.kfldimxMap ?: return
+        val map = if (domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(scaledPair.second)) {
+            Map3d.transpose(rawMap)
+        } else rawMap
         val warnings = state.kfldimxConflicts.mapIndexed { index, conflict ->
             conflict.writeWarning(writesOther = state.kfldimxAxisChoice == index + 1)
         }
@@ -367,8 +396,8 @@ class LdrpidViewModel(
 
     // ── Internal Projection & Log Calculation ─────────────────────────────
 
-    private fun storedLoad(kfldimx: TableDefinition, value: Double): Double =
-        kfldimx.xAxis?.let { session.binWriter.storedValue(it, value) } ?: value
+    private fun storedLoad(kfldimx: TableDefinition, isRpmOnX: Boolean, value: Double): Double =
+        (if (isRpmOnX) kfldimx.yAxis else kfldimx.xAxis)?.let { session.binWriter.storedValue(it, value) } ?: value
 
     private data class CalibrationSnapshot(
         val binLoaded: Boolean,
@@ -555,7 +584,10 @@ class LdrpidViewModel(
     private fun launchLogLoad(req: LoadRequest) {
         loadJob = viewModelScope.launch {
             try {
-                val kfldimxSlope = Hack5120Mode.linearSlope(req.kfldimxScaled.first.xAxis)
+                val imxRpmOnX = domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(req.kfldimxScaled.second)
+                val drlRpmOnX = domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(req.kfldrlPair.second)
+                val imxPressureAxis = if (imxRpmOnX) req.kfldimxScaled.first.yAxis else req.kfldimxScaled.first.xAxis
+                val kfldimxSlope = Hack5120Mode.linearSlope(imxPressureAxis)
                 val parsedLogs = session.logs.parseLdrpidLogs(
                     ecuModule = session.ecuModule,
                     files = req.files,
@@ -580,28 +612,57 @@ class LdrpidViewModel(
 
                 val computed = withContext(session.dispatchers.default) {
                     val normalizedValues = parsedLogs.me7FormatValues
-                    val maxEncX = req.kfldimxScaled.first.xAxis?.let { session.binWriter.encodableRange(it)?.endInclusive }
+                    val maxEncX = imxPressureAxis?.let { session.binWriter.encodableRange(it)?.endInclusive }
+                    val drlWorking = if (drlRpmOnX) Map3d.transpose(req.kfldrlPair.second) else req.kfldrlPair.second
+                    val imxWorking = if (imxRpmOnX) Map3d.transpose(req.kfldimxScaled.second) else req.kfldimxScaled.second
                     val result = LdrpidCalculator.calculateWithCounts(
                         normalizedValues,
-                        req.kfldrlPair.second,
-                        req.kfldimxScaled.second,
-                        storedLoad = { storedLoad(req.kfldimxScaled.first, it) },
+                        drlWorking,
+                        imxWorking,
+                        storedLoad = { v ->
+                            if (imxPressureAxis != null && imxPressureAxis.address != 0 && imxPressureAxis.sizeBits > 0) {
+                                runCatching { session.binWriter.storedValue(imxPressureAxis, v) }
+                                    .getOrNull()?.takeIf { it.isFinite() } ?: v
+                            } else v
+                        },
                         wastegateSpringPsi = req.parsedSpringPsi,
                         filterTransients = req.filterSpoolTransients,
                         allowExpandPastNative = req.allowExpandKfldimxAxis,
                         maxEncodableX = maxEncX
                     )
+                    fun pidNorm(map: Map3d?): ecu.api.EcuMapCatalog.NormalizedPidMap {
+                        if (map == null) return ecu.api.EcuMapCatalog.NormalizedPidMap(null, null)
+                        val tr = domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(map)
+                        return ecu.api.EcuMapCatalog.NormalizedPidMap(
+                            pair = null,
+                            forAnalysis = if (tr) Map3d.transpose(map) else map,
+                            writeDenormalize = { sug -> if (tr) Map3d.transpose(sug) else sug },
+                            transposed = tr
+                        )
+                    }
+                    val q0Norm = pidNorm(req.q0Map)
+                    val q1Norm = pidNorm(req.q1Map)
+                    val q2Norm = pidNorm(req.q2Map)
                     val pidOpt = computePidOptimization(
                         normalizedValues = normalizedValues,
-                        q0Map = req.q0Map,
-                        q1Map = req.q1Map,
-                        q2Map = req.q2Map,
+                        q0Map = q0Norm.forAnalysis,
+                        q1Map = q1Norm.forAnalysis,
+                        q2Map = q2Norm.forAnalysis,
                         q0MaxEncodable = req.q0MaxEncodable,
                         q1MaxEncodable = req.q1MaxEncodable,
                         q2MaxEncodable = req.q2MaxEncodable,
-                        kfldrlMap = req.kfldrlPair.second,
-                        kfldimxMap = req.kfldimxScaled.second
-                    )
+                        kfldrlMap = drlWorking,
+                        kfldimxMap = imxWorking
+                    )?.let { rawPid ->
+                        rawPid.copy(
+                            suggestedKfldrq0 = rawPid.suggestedKfldrq0?.let(q0Norm.writeDenormalize),
+                            suggestedKfldrq1 = rawPid.suggestedKfldrq1?.let(q1Norm.writeDenormalize),
+                            suggestedKfldrq2 = rawPid.suggestedKfldrq2?.let(q2Norm.writeDenormalize),
+                            kfldrq0Delta = rawPid.kfldrq0Delta?.let(q0Norm::denormalizeDelta),
+                            kfldrq1Delta = rawPid.kfldrq1Delta?.let(q1Norm::denormalizeDelta),
+                            kfldrq2Delta = rawPid.kfldrq2Delta?.let(q2Norm::denormalizeDelta),
+                        )
+                    }
                     result to pidOpt
                 }
                 ensureActive()
@@ -661,14 +722,19 @@ class LdrpidViewModel(
         kfldimxDef ?: return
         val prevNonLinear = state.nonLinearMap ?: return
         val counts = state.nonLinearSampleCounts ?: return
-        val maxEncX = kfldimxDef.first.xAxis?.let { session.binWriter.encodableRange(it)?.endInclusive }
+        val drlRpmOnX = domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(kfldrlDef.second)
+        val imxRpmOnX = domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(kfldimxDef.second)
+        val imxPressureAxis = if (imxRpmOnX) kfldimxDef.first.yAxis else kfldimxDef.first.xAxis
+        val maxEncX = imxPressureAxis?.let { session.binWriter.encodableRange(it)?.endInclusive }
+        val drlWorking = if (drlRpmOnX) Map3d.transpose(kfldrlDef.second) else kfldrlDef.second
+        val imxWorking = if (imxRpmOnX) Map3d.transpose(kfldimxDef.second) else kfldimxDef.second
         val result = LdrpidCalculator.recompute(
             previous = prevNonLinear,
             edited = editedNonLinear,
             counts = counts,
-            kfldrlMap = kfldrlDef.second,
-            kfldimxMap = kfldimxDef.second,
-            storedLoad = { storedLoad(kfldimxDef.first, it) },
+            kfldrlMap = drlWorking,
+            kfldimxMap = imxWorking,
+            storedLoad = { storedLoad(kfldimxDef.first, imxRpmOnX, it) },
             wastegateSpringPsi = state.parsedSpringPsi,
             allowExpandPastNative = state.allowExpandKfldimxAxis,
             maxEncodableX = maxEncX

@@ -24,7 +24,8 @@ object SharedAxisBatch {
      */
     fun build(
         primary: Pair<TableDefinition, Map3d>,
-        siblings: List<Pair<TableDefinition, Map3d>>
+        siblings: List<Pair<TableDefinition, Map3d>>,
+        currentPrimary: Map3d? = null
     ): List<Pair<TableDefinition, Map3d>> {
         // ME7 KFZWOP/KFZWOP2 shared-axis fix: every sibling's current values are
         // resampled onto the new breakpoints (below).
@@ -32,11 +33,30 @@ object SharedAxisBatch {
 
         data class WrittenAxis(val axis: data.parser.xdf.AxisDefinition, val values: Array<Double>)
 
+        fun axisChanged(
+            axisDef: data.parser.xdf.AxisDefinition,
+            newValues: Array<Double>,
+            oldValues: Array<Double>?
+        ): Boolean {
+            if (oldValues == null || oldValues.size != newValues.size) return true
+            return newValues.indices.any { i ->
+                val storedNew = runCatching { BinWriter.storedValue(axisDef, newValues[i]) }
+                    .getOrNull()?.takeIf { it.isFinite() } ?: newValues[i]
+                val storedOld = runCatching { BinWriter.storedValue(axisDef, oldValues[i]) }
+                    .getOrNull()?.takeIf { it.isFinite() } ?: oldValues[i]
+                !close(storedNew, storedOld)
+            }
+        }
+
         val writtenAxes = listOfNotNull(
-            primaryDef.xAxis?.takeIf { it.address != 0 && primaryMap.xAxis.isNotEmpty() }
-                ?.let { WrittenAxis(it, primaryMap.xAxis) },
-            primaryDef.yAxis?.takeIf { it.address != 0 && primaryMap.yAxis.isNotEmpty() }
-                ?.let { WrittenAxis(it, primaryMap.yAxis) }
+            primaryDef.xAxis?.takeIf {
+                it.address != 0 && primaryMap.xAxis.isNotEmpty() &&
+                    axisChanged(it, primaryMap.xAxis, currentPrimary?.xAxis)
+            }?.let { WrittenAxis(it, primaryMap.xAxis) },
+            primaryDef.yAxis?.takeIf {
+                it.address != 0 && primaryMap.yAxis.isNotEmpty() &&
+                    axisChanged(it, primaryMap.yAxis, currentPrimary?.yAxis)
+            }?.let { WrittenAxis(it, primaryMap.yAxis) }
         )
         if (writtenAxes.isEmpty()) return listOf(primary)
 

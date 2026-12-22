@@ -56,13 +56,132 @@ object Med9MapCatalog : EcuMapCatalog {
         return PlatformSnapshotMaps(lamfa = lamfa, kflbts = kflbts, kfzw = kfzw, lamfaAuthoritative = true)
     }
 
+    override fun normalizeOptimizerMaps(
+        mapList: List<Pair<TableDefinition, Map3d>>,
+        kfldimxPair: Pair<TableDefinition, Map3d>?,
+        kfurlPair: Pair<TableDefinition, Map3d>?,
+        kfldrq0Pair: Pair<TableDefinition, Map3d>?,
+        kfldrq1Pair: Pair<TableDefinition, Map3d>?,
+        kfldrq2Pair: Pair<TableDefinition, Map3d>?,
+        hack5120: Boolean,
+        selectedMaps: Map<String, data.project.MapAssignment>,
+        autoDetect5120FromBin: Boolean,
+        preferExplicitPairs: Boolean,
+        kfldrlPair: Pair<TableDefinition, Map3d>?,
+    ): EcuMapCatalog.OptimizerMapNormalization {
+        fun isRpmOnX(map: Map3d): Boolean =
+            map.xAxis.isNotEmpty() && map.yAxis.isNotEmpty() &&
+                (map.xAxis.maxOrNull() ?: 0.0) > 2500.0 &&
+                (map.xAxis.maxOrNull() ?: 0.0) > (map.yAxis.maxOrNull() ?: 0.0) * 1.5
+
+        val resolvedDrlPair = if (preferExplicitPairs) {
+            kfldrlPair
+        } else {
+            domain.model.calibration.MapSlotResolver.resolve(selectedMaps[domain.port.CalibrationMapSlot.KFLDRL.storageKey], mapList)
+                ?: kfldrlPair
+                ?: resolveCanonicalMap("KFLDRL", mapList, hack5120)
+        }
+        val drlTransposed = resolvedDrlPair != null && isRpmOnX(resolvedDrlPair.second)
+        val imxTransposed = kfldimxPair != null && isRpmOnX(kfldimxPair.second)
+        fun normPid(pair: Pair<TableDefinition, Map3d>?): EcuMapCatalog.NormalizedPidMap {
+            if (pair == null) return EcuMapCatalog.NormalizedPidMap(null, null)
+            val tr = isRpmOnX(pair.second)
+            return EcuMapCatalog.NormalizedPidMap(
+                pair = pair,
+                forAnalysis = if (tr) Map3d.transpose(pair.second) else pair.second,
+                writeDenormalize = { suggested -> if (tr) Map3d.transpose(suggested) else suggested },
+                transposed = tr,
+            )
+        }
+        return EcuMapCatalog.OptimizerMapNormalization(
+            kfldrlPair = resolvedDrlPair,
+            kfldrlForAnalysis = resolvedDrlPair?.second?.let { if (drlTransposed) Map3d.transpose(it) else it },
+            kfldrlWriteDenormalize = { suggested -> if (drlTransposed) Map3d.transpose(suggested) else suggested },
+            kfldrlTransposed = drlTransposed,
+            kfldimxPair = kfldimxPair,
+            kfldimxForAnalysis = kfldimxPair?.second?.let { if (imxTransposed) Map3d.transpose(it) else it },
+            kfldimxWriteDenormalize = { suggested -> if (imxTransposed) Map3d.transpose(suggested) else suggested },
+            kfldimxTransposed = imxTransposed,
+            kfurlForAnalysis = kfurlPair?.second,
+            kfldrq0 = normPid(kfldrq0Pair),
+            kfldrq1 = normPid(kfldrq1Pair),
+            kfldrq2 = normPid(kfldrq2Pair),
+        )
+    }
+
     override fun resolveCanonicalMap(
         name: String,
         mapList: List<Pair<TableDefinition, Map3d>>,
         hack5120: Boolean
     ): Pair<TableDefinition, Map3d>? = when (name.trim().uppercase(Locale.ROOT)) {
         "LAMFA" -> resolveLamfa(mapList)
+        "KRKTE", "KRKATE" -> resolveBySymbols(mapList, listOf("KRKTE", "KRKATE"), scalarOnly = true)
+        "KFMIOP" -> resolveBySymbols(mapList, listOf("KFMIOP"), min2d = true, excludeTokens = listOf("KFMIOPS"))
+        "KFMIRL" -> resolveBySymbols(mapList, listOf("KFMIRL"), min2d = true, excludeTokens = listOf("KFMIRLS"))
+        "KFZW" -> resolveBySymbols(
+            mapList,
+            listOf("KFZW"),
+            min2d = true,
+            excludeTokens = listOf("KFZW2", "KFZWOP", "KFZWMN", "ZWMN", "KFZWMS", "KFDZW")
+        )
+        "KFZW2" -> resolveBySymbols(mapList, listOf("KFZW2"), min2d = true, excludeTokens = listOf("KFZWOP"))
+        "KFZWOP" -> resolveBySymbols(mapList, listOf("KFZWOP"), min2d = true, excludeTokens = listOf("KFZWOP2"))
+        "KFZWOP2" -> resolveBySymbols(mapList, listOf("KFZWOP2"), min2d = true)
+        "LDRXN", "LDXRN" -> resolveBySymbols(mapList, listOf("LDRXN", "LDXRN"), excludeTokens = listOf("LDRXNZK"))
+        "KFLDRL" -> resolveBySymbols(mapList, listOf("KFLDRL"), min2d = true)
+        "KFLDIMX" -> resolveBySymbols(mapList, listOf("KFLDIMX"), min2d = true)
+        "KFLDHBN" -> resolveBySymbols(mapList, listOf("KFLDHBN"), min2d = true)
+        "KFLBTS" -> resolveBySymbols(mapList, listOf("KFLBTS"), min2d = true)
+        "KFKHFM" -> resolveBySymbols(mapList, listOf("KFKHFM"), min2d = true)
+        "KFVPDKSD", "KFVPDKLD" -> resolveBySymbols(mapList, listOf("KFVPDKSD", "KFVPDKLD"), min2d = true)
+        "WDKUGDN" -> resolveBySymbols(mapList, listOf("WDKUGDN"))
+        "MLHFM", "MSHFMTPH" -> resolveBySymbols(mapList, listOf("MLHFM", "MSHFMTPH"))
         else -> null
+    }
+
+    private fun resolveBySymbols(
+        mapList: List<Pair<TableDefinition, Map3d>>,
+        symbols: List<String>,
+        scalarOnly: Boolean = false,
+        min2d: Boolean = false,
+        excludeTokens: List<String> = emptyList(),
+    ): Pair<TableDefinition, Map3d>? {
+        fun isAxisOrCw(d: TableDefinition): Boolean {
+            val n = d.tableName.trim().lowercase(Locale.ROOT)
+            val desc = d.tableDescription.trim().lowercase(Locale.ROOT)
+            val isAxis = desc == "x axis" || desc == "y axis" || n.startsWith("axis:") || n.endsWith(" axis")
+            val isCw = n.contains("code word") || n.contains("codeword") || n.startsWith("cw")
+            return isAxis || isCw
+        }
+        fun isDisplayAlias(d: TableDefinition): Boolean {
+            val text = "${d.tableName} ${d.zAxis.unit}".lowercase(Locale.ROOT)
+            return text.contains(" in bar") || text.contains("(psi)") || text.contains(" afr")
+        }
+        for (sym in symbols) {
+            val exactRe = Regex("""^${Regex.escape(sym)}$""", RegexOption.IGNORE_CASE)
+            val primaryVarRe = Regex("""(?<![A-Za-z0-9_])${Regex.escape(sym)}(?:_0(?:_[A-Za-z0-9]+)?|_1_A)(?![A-Za-z0-9_])""", RegexOption.IGNORE_CASE)
+            val parenRe = Regex("""\(\s*${Regex.escape(sym)}\s*\)""", RegexOption.IGNORE_CASE)
+            val tokenRe = Regex("""(?<![A-Za-z0-9_])${Regex.escape(sym)}(?:_[0-9A-Za-z_]+)?(?![A-Za-z0-9_])""", RegexOption.IGNORE_CASE)
+
+            val cands = mapList.filter { (d, m) ->
+                if (isAxisOrCw(d) || m.zAxis.isEmpty()) return@filter false
+                val rows = m.zAxis.size
+                val cols = m.zAxis.firstOrNull()?.size ?: 0
+                if (scalarOnly && (rows > 1 || cols > 1)) return@filter false
+                if (min2d && (rows < 2 || cols < 2)) return@filter false
+                val combined = "${d.tableName} ${d.tableDescription}"
+                if (excludeTokens.any { ex -> combined.contains(ex, ignoreCase = true) }) return@filter false
+                tokenRe.containsMatchIn(d.tableName) || parenRe.containsMatchIn(d.tableName) ||
+                    exactRe.matches(d.tableDescription.trim())
+            }
+            if (cands.isEmpty()) continue
+            val pool = cands.filterNot { isDisplayAlias(it.first) }.ifEmpty { cands }
+            return pool.firstOrNull { exactRe.matches(it.first.tableName.trim()) }
+                ?: pool.firstOrNull { parenRe.containsMatchIn(it.first.tableName) }
+                ?: pool.firstOrNull { primaryVarRe.containsMatchIn(it.first.tableName) }
+                ?: pool.first()
+        }
+        return null
     }
 
     private val LAMFA_TOKEN_REGEX = Regex("""(?<![A-Za-z0-9_])LAMFA(?:_|\b)""", RegexOption.IGNORE_CASE)

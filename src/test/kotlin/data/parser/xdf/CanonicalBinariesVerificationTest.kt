@@ -148,5 +148,38 @@ class CanonicalBinariesVerificationTest {
         for ((slot, ref) in profile.mapDefinitions) {
             assertNotNull(byName[ref.tableName], "Canonical MED9 XDF must resolve profile slot $slot (${ref.tableName})")
         }
+
+        // Verify Bosch MED9 DAMOS axis addresses on KFZW_0_A..2_A / KFZW2_0_A..2_A (SNM16ZUUW @ 0x1CA924, SRL12ZUUW @ 0x1CA982)
+        // and KFZWOP / KFZWOP2 (SNM16OPUW @ 0x1CA902, SRL11OPUW @ 0x1CDACA) — no truncated 18-pt SNM18ZWMUW @ 0x1C93E8!
+        for (zwTitle in listOf(
+            "Ignition Timing KFZW_0_A", "Ignition Timing KFZW_1_A", "Ignition Timing KFZW_2_A",
+            "Ignition Timing KFZW2_0_A", "Ignition Timing KFZW2_1_A", "Ignition Timing KFZW2_2_A",
+        )) {
+            val (def, map) = assertNotNull(byName[zwTitle], "Missing $zwTitle")
+            assertEquals(0x1CA982, def.xAxis?.address, "$zwTitle X-axis must point to 12-pt SRL12ZUUW @ 0x1CA982")
+            assertEquals(0x1CA924, def.yAxis?.address, "$zwTitle Y-axis must point to 16-pt SNM16ZUUW @ 0x1CA924")
+            assertEquals(12, map.xAxis.size)
+            assertEquals(16, map.yAxis.size)
+            assertEquals(6500.0, map.yAxis.last(), 1.0, "$zwTitle top RPM must reach 6500 RPM")
+            assertEquals(170.0, map.xAxis.last(), 0.5, "$zwTitle top load must reach 170%")
+        }
+        for (opTitle in listOf("Optimal Ignition Angle (KFZWOP)", "Optimal Ignition Angle Variant 2 (KFZWOP2)")) {
+            val (def, map) = assertNotNull(byName[opTitle], "Missing $opTitle")
+            assertEquals(0x1CDACA, def.xAxis?.address, "$opTitle X-axis must point to 11-pt SRL11OPUW @ 0x1CDACA")
+            assertEquals(0x1CA902, def.yAxis?.address, "$opTitle Y-axis must point to 16-pt SNM16OPUW @ 0x1CA902")
+            assertEquals(11, map.xAxis.size)
+            assertEquals(16, map.yAxis.size)
+            assertEquals(6520.0, map.yAxis.last(), 1.0, "$opTitle top RPM must reach 6520 RPM")
+            assertEquals(150.0, map.xAxis.last(), 0.5, "$opTitle top load must reach 150%")
+        }
+
+        // Verify KFLDIMX points to Bosch DAMOS 0x1CF544 (not colliding with KFMIRL @ 0x1CCF80)
+        val (irlDef, _) = assertNotNull(byName["Specified Load (KFMIRL)"])
+        val (imxDef, imxMap) = assertNotNull(byName["Boost I-Regulator Limit (KFLDIMX)"])
+        assertEquals(0x1CCF80, irlDef.zAxis.address)
+        assertEquals(0x1CF544, imxDef.zAxis.address, "MED9 KFLDIMX Z-axis must point to DAMOS 0x1CF544, never KFMIRL 0x1CCF80")
+        assertEquals(8, imxMap.zAxis.size)
+        assertEquals(16, imxMap.zAxis[0].size)
+        assertTrue(imxMap.zAxis.all { row -> row.all { it in 0.0..100.0 } }, "Stock MED9 KFLDIMX duty values must lie in 0..100%")
     }
 }

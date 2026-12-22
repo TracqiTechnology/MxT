@@ -482,8 +482,9 @@ object PfiShareCalculator {
 
     fun extractLoggedEthanolPercent(
         logData: Map<Header, List<Double>>,
-        minThrottlePercent: Double = 80.0
-    ): Double? = PfiLogRefiner.extractLoggedEthanolPercent(logData, minThrottlePercent)
+        minThrottlePercent: Double = 80.0,
+        targetMapSwitch: Int? = null
+    ): Double? = PfiLogRefiner.extractLoggedEthanolPercent(logData, minThrottlePercent, targetMapSwitch)
 
     fun extractLoggedMapSwitch(
         logData: Map<Header, List<Double>>,
@@ -503,7 +504,8 @@ object PfiShareCalculator {
         portDeadTimeMs: Double = 0.0,
         diWindowCrankDeg: Double? = null,
         minThrottlePercent: Double = 80.0,
-        preserveSafeLoggedShare: Boolean = true
+        preserveSafeLoggedShare: Boolean = true,
+        targetMapSwitch: Int? = null
     ): LogDrivenPfiTuneResult = PfiLogRefiner.autoTunePfiFromLog(
         logData = logData,
         targetDiOnTimeMs = targetDiOnTimeMs,
@@ -517,7 +519,8 @@ object PfiShareCalculator {
         portDeadTimeMs = portDeadTimeMs,
         diWindowCrankDeg = diWindowCrankDeg,
         minThrottlePercent = minThrottlePercent,
-        preserveSafeLoggedShare = preserveSafeLoggedShare
+        preserveSafeLoggedShare = preserveSafeLoggedShare,
+        targetMapSwitch = targetMapSwitch
     )
 
     // ── DS1 PFI write target planning (delegated to PfiDs1TargetPlanner) ─

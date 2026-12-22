@@ -17,6 +17,8 @@ import data.parser.kp.KpHintParser
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import data.project.Car
+import data.project.CarDefinitions
+import data.project.ProjectStore
 import data.project.draft.DraftCar
 import data.project.excludedDefinitions
 import domain.model.logplotter.VehicleDynoProfile
@@ -30,8 +32,6 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import java.io.File
 import java.io.FileInputStream
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.util.Locale
 import kotlin.math.abs
 
@@ -101,6 +101,7 @@ internal object AgentProjectService {
                 val existingDraft = engine.draftService.draftOf(dc)
 
                 val openDraftRequested = args.bool("open_draft", default = (explicitRev == null))
+                val carDefs = car.definitionFor(revNum)?.definitions ?: car.definitions
                 val defFile = resolveCarDefinitionFile(car, revNum)
                 val binToLoad = when {
                     openDraftRequested && existingDraft != null -> existingDraft.binFile
@@ -121,7 +122,7 @@ internal object AgentProjectService {
                 engine.dynoProfile = VehicleDynoProfile.defaultFor(car.family)
 
                 if (defFile != null && binToLoad != null && binToLoad.isFile) {
-                    loadDefinitionsAndBin(engine, defFile, binToLoad, baseBin, car.family, car.hack5120)
+                    loadMergedCarDefinitionsAndBin(engine, carDefs, defFile, binToLoad, baseBin, car.family, car.hack5120)
                 }
 
                 // Auto-attach logs from the target revision (or all revisions if none on target)
@@ -169,10 +170,11 @@ internal object AgentProjectService {
                         engine.platform = car.family
                         engine.hack5120 = car.hack5120
                         engine.dynoProfile = VehicleDynoProfile.defaultFor(car.family)
+                        val carDefs = car.definitionFor(draft.parent)?.definitions ?: car.definitions
                         val defFile = resolveCarDefinitionFile(car, draft.parent)
                         val baseBin = engine.store.revisionBin(car.id, draft.parent)
                         if (defFile != null && draft.binFile.isFile) {
-                            loadDefinitionsAndBin(engine, defFile, draft.binFile, baseBin, car.family, car.hack5120)
+                            loadMergedCarDefinitionsAndBin(engine, carDefs, defFile, draft.binFile, baseBin, car.family, car.hack5120)
                         } else {
                             engine.baseBinFile = baseBin
                             engine.activeBinFile = draft.binFile
@@ -202,8 +204,7 @@ internal object AgentProjectService {
                     require(outFile.canonicalFile != base.canonicalFile) {
                         "Refusing to create standalone draft at base BIN path '${base.absolutePath}'; choose a separate draft_path."
                     }
-                    outFile.parentFile?.mkdirs()
-                    Files.copy(base.toPath(), outFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                    ProjectStore.copyVerified(base, outFile)
                     outFile.setWritable(true)
                     engine.standaloneDraftBin = outFile
                     engine.activeBinFile = outFile
@@ -440,8 +441,7 @@ internal object AgentProjectService {
         if (args.bool("create_draft", default = false)) {
             val draftPath = args.str("draft_path")?.let { File(it) }
                 ?: File(binFile.parentFile, "${binFile.nameWithoutExtension}.draft.bin")
-            draftPath.parentFile?.mkdirs()
-            Files.copy(binFile.toPath(), draftPath.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            ProjectStore.copyVerified(binFile, draftPath)
             draftPath.setWritable(true)
             engine.standaloneDraftBin = draftPath
             engine.activeBinFile = draftPath
@@ -488,10 +488,96 @@ internal object AgentProjectService {
             else -> throw IllegalArgumentException("Unsupported definition extension '.$ext' (supported: .xdf, .kp, .a2l, .csv)")
         }
         val hidden = engine.activeCar()?.excludedDefinitions(defs).orEmpty()
+        applyLoadedDefinitionsAndBin(
+            engine = engine,
+            defs = defs,
+            hidden = hidden,
+            primaryDefFile = defFile,
+            defFormat = ext,
+            binFile = binFile,
+            baseBin = baseBin,
+            plat = plat,
+            is5120 = is5120,
+        )
+    }
+
+    /**
+     * Merges all configured [CarDefinitions] in ADR 0003 / Rule D2 priority order (`XDF > CSV > KP > A2L`)
+     * via [BinParser.mergeDefinitions], matching [data.repository.StoreCalibrationRepository].
+     */
+    private fun loadMergedCarDefinitionsAndBin(
+        engine: MxTAgentEngine,
+        carDefs: CarDefinitions,
+        primaryDefFile: File,
+        binFile: File,
+        baseBin: File?,
+        plat: EcuPlatform,
+        is5120: Boolean,
+    ) {
+        val xdfFile = carDefs.xdf?.let { File(it) }?.takeIf { it.isFile }
+        val csvFile = carDefs.winOlsCsv?.let { File(it) }?.takeIf { it.isFile }
+        val kpFile = carDefs.kp?.let { File(it) }?.takeIf { it.isFile }
+        val a2lFile = carDefs.a2l?.let { File(it) }?.takeIf { it.isFile }
+
+        var firstErr: Throwable? = null
+        val xdfDefs = if (xdfFile != null) {
+            runCatching { FileInputStream(xdfFile).use { XdfParser.parseToList(it).second } }
+                .onFailure { if (firstErr == null) firstErr = it }
+                .getOrDefault(emptyList())
+        } else emptyList()
+        val csvDefs = if (csvFile != null) {
+            runCatching { WinOlsCsvParser.parseFile(csvFile) }
+                .onFailure { if (firstErr == null) firstErr = it }
+                .getOrDefault(emptyList())
+        } else emptyList()
+        val kpDefs = if (kpFile != null) {
+            runCatching { KpHintParser.parseFileDefinitions(kpFile) }
+                .onFailure { if (firstErr == null) firstErr = it }
+                .getOrDefault(emptyList())
+        } else emptyList()
+        val a2lDefs = if (a2lFile != null) {
+            runCatching { A2lParser.parse(a2lFile).toTableDefinitions() }
+                .onFailure { if (firstErr == null) firstErr = it }
+                .getOrDefault(emptyList())
+        } else emptyList()
+
+        val merged = BinParser.mergeDefinitions(xdfDefs, csvDefs, kpDefs, a2lDefs)
+        if (merged.isEmpty() && firstErr != null) throw firstErr!!
+        val formats = listOfNotNull(
+            "xdf".takeIf { xdfFile != null },
+            "csv".takeIf { csvFile != null },
+            "kp".takeIf { kpFile != null },
+            "a2l".takeIf { a2lFile != null },
+        ).joinToString("+").ifEmpty { primaryDefFile.extension.lowercase(Locale.ROOT) }
+        val hidden = engine.activeCar()?.excludedDefinitions(merged).orEmpty()
+        applyLoadedDefinitionsAndBin(
+            engine = engine,
+            defs = merged,
+            hidden = hidden,
+            primaryDefFile = primaryDefFile,
+            defFormat = formats,
+            binFile = binFile,
+            baseBin = baseBin,
+            plat = plat,
+            is5120 = is5120,
+        )
+    }
+
+    private fun applyLoadedDefinitionsAndBin(
+        engine: MxTAgentEngine,
+        defs: List<TableDefinition>,
+        hidden: Set<TableDefinition>,
+        primaryDefFile: File,
+        defFormat: String,
+        binFile: File,
+        baseBin: File?,
+        plat: EcuPlatform,
+        is5120: Boolean,
+    ) {
         val visible = if (hidden.isEmpty()) defs else defs.filterNot { it in hidden }
         val parsed = FileInputStream(binFile).use { BinParser.parseToList(it, visible) }
-        engine.definitionFile = defFile
-        engine.definitionFormat = ext
+        engine.definitionFile = primaryDefFile
+        engine.definitionFormat = defFormat
         engine.baseBinFile = baseBin ?: binFile
         engine.activeBinFile = binFile
         engine.platform = plat
@@ -515,7 +601,7 @@ internal object AgentProjectService {
 
     private fun resolveCarDefinitionFile(car: Car, revNum: Int?): File? {
         val defs = car.definitionFor(revNum)?.definitions ?: car.definitions
-        return listOfNotNull(defs.xdf, defs.kp, defs.a2l, defs.winOlsCsv)
+        return listOfNotNull(defs.xdf, defs.winOlsCsv, defs.kp, defs.a2l)
             .map { File(it) }
             .firstOrNull { it.isFile }
     }

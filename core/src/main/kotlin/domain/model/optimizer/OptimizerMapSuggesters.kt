@@ -263,7 +263,7 @@ internal object OptimizerMapSuggesters {
                         // No steady-state data for this bin — fall back to KFLDRL method
                         val kfldrlVal = suggestedKfldrl
                             ?.let { interpolateKfldrlValue(it, kfldimxMap, rpmIdx, pIdx) } ?: 0.0
-                        if (kfldrlVal > 0) kfldrlVal * margin else kfldimxMap.zAxis[rpmIdx][pIdx]
+                        if (kfldrlVal > 0) (kfldrlVal * margin).coerceIn(0.0, 100.0) else kfldimxMap.zAxis[rpmIdx][pIdx]
                     }
                 }
             }
@@ -276,7 +276,7 @@ internal object OptimizerMapSuggesters {
                         ?.let { interpolateKfldrlSamples(it, kfldimxMap, rpmIdx, pIdx) } ?: 0
                     val kfldrlVal = suggestedKfldrl
                         ?.let { interpolateKfldrlValue(it, kfldimxMap, rpmIdx, pIdx) } ?: 0.0
-                    if (kfldrlVal > 0) kfldrlVal * multiplier else kfldimxMap.zAxis[rpmIdx][pIdx]
+                    if (kfldrlVal > 0) (kfldrlVal * multiplier).coerceIn(0.0, 100.0) else kfldimxMap.zAxis[rpmIdx][pIdx]
                 }
             }
         }

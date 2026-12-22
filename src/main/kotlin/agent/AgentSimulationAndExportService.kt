@@ -183,6 +183,7 @@ internal object AgentSimulationAndExportService {
                     )
                 }
                 val ecuModule = ecu.registry.EcuModules.forPlatform(engine.platform)
+                val kfldrlPair = engine.findMap("KFLDRL")
                 val norm = ecuModule.mapCatalog.normalizeOptimizerMaps(
                     mapList = engine.mapList,
                     kfldimxPair = engine.findMap("KFLDIMX"),
@@ -192,13 +193,14 @@ internal object AgentSimulationAndExportService {
                     kfldrq2Pair = engine.findMap("KFLDRQ2"),
                     hack5120 = engine.hack5120,
                     selectedMaps = engine.activeCar()?.setup?.maps.orEmpty(),
+                    kfldrlPair = kfldrlPair,
                 )
                 val pidRes = PidSimulator.simulate(
                     pullEntries = pullEntries,
                     kfldrq0 = norm.kfldrq0.forAnalysis,
                     kfldrq1 = norm.kfldrq1.forAnalysis,
                     kfldrq2 = norm.kfldrq2.forAnalysis,
-                    kfldrl = engine.findMap("KFLDRL")?.second,
+                    kfldrl = norm.kfldrlForAnalysis ?: kfldrlPair?.second,
                     kfldimx = norm.kfldimxForAnalysis,
                     sampleIntervalMs = sampleIntervalMs,
                     platform = engine.platform,

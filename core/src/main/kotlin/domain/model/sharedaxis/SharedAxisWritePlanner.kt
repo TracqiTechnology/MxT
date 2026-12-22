@@ -74,13 +74,24 @@ object SharedAxisWritePlanner {
         currentPrimary: Map3d?,
         extraWrites: List<Pair<TableDefinition, Map3d>> = emptyList(),
         refuseResampleClaim: Boolean = false,
+        postProcessSibling: ((TableDefinition, Map3d, Map3d) -> Map3d)? = null,
         checkBatch: (File, List<Pair<TableDefinition, Map3d>>) -> Unit
     ): SharedAxisWritePlan {
         val (primaryDef, primaryMap) = primary
         val impacts = SharedAxisQuery.affectedTables(tableDefinitions, primaryDef, primaryMap, currentPrimary)
         val entries = listEntries(impacts, tables)
         val buildBatch: () -> List<Pair<TableDefinition, Map3d>> = {
-            val baseBatch = SharedAxisBatch.build(primary, siblingPairs(impacts, tables))
+            val rawBatch = SharedAxisBatch.build(primary, siblingPairs(impacts, tables), currentPrimary = currentPrimary)
+            val baseBatch = if (postProcessSibling == null) rawBatch else {
+                rawBatch.mapIndexed { idx, (entryDef, entryMap) ->
+                    if (idx == 0 && entryDef == primaryDef) {
+                        entryDef to entryMap
+                    } else {
+                        val orig = findOriginalSiblingMap(tables, entryDef)
+                        if (orig != null) entryDef to postProcessSibling(entryDef, orig, entryMap) else entryDef to entryMap
+                    }
+                }
+            }
             val checked = refuseUnreliableKpResample(baseBatch, listOf(primaryDef))
             if (extraWrites.isEmpty()) checked else checked + extraWrites
         }
@@ -113,6 +124,7 @@ object SharedAxisWritePlanner {
         tables: List<Pair<TableDefinition, Map3d>>,
         binFile: File?,
         writes: List<Pair<TableDefinition, Map3d>>,
+        postProcessSibling: ((TableDefinition, Map3d, Map3d) -> Map3d)? = null,
         checkBatch: (File, List<Pair<TableDefinition, Map3d>>) -> Unit
     ): SharedAxisWritePlan {
         val inBatch = writes.map { it.first.tableName }.toSet()
@@ -132,16 +144,33 @@ object SharedAxisWritePlanner {
         val buildBatch: () -> List<Pair<TableDefinition, Map3d>> = {
             val result = writes.toMutableList()
             if (impacts.isNotEmpty()) {
-                val seen = writes.mapTo(HashSet()) { it.first.tableName to it.first.zAxis.address }
+                val explicitKeys = writes.mapTo(HashSet()) { it.first.tableName to it.first.zAxis.address }
+                val stagedSiblings = LinkedHashMap<Pair<String, Int>, Pair<TableDefinition, Map3d>>()
                 for (impact in impacts) {
-                    val owner = writes.firstOrNull { (def, _) ->
+                    val owner = writes.firstOrNull { (def, map) ->
+                        val current = findOriginalSiblingMap(tables, def)
+                        SharedAxisQuery.affectedTables(tableDefinitions, def, map, current).any { it.address == impact.address }
+                    } ?: writes.firstOrNull { (def, _) ->
                         def.xAxis?.address == impact.address || def.yAxis?.address == impact.address
                     } ?: continue
+                    val currentOwner = findOriginalSiblingMap(tables, owner.first)
                     val siblings = siblingPairs(listOf(impact), tables)
-                        .filter { (it.first.tableName to it.first.zAxis.address) !in seen }
-                    SharedAxisBatch.build(owner, siblings).drop(1).forEach { entry ->
-                        if (seen.add(entry.first.tableName to entry.first.zAxis.address)) result += entry
+                        .filter { (it.first.tableName to it.first.zAxis.address) !in explicitKeys }
+                        .map { pair ->
+                            val key = pair.first.tableName to pair.first.zAxis.address
+                            stagedSiblings[key] ?: pair
+                        }
+                    SharedAxisBatch.build(owner, siblings, currentPrimary = currentOwner).drop(1).forEach { entry ->
+                        val key = entry.first.tableName to entry.first.zAxis.address
+                        stagedSiblings[key] = entry
                     }
+                }
+                for ((_, entry) in stagedSiblings) {
+                    val processed = if (postProcessSibling != null) {
+                        val orig = findOriginalSiblingMap(tables, entry.first)
+                        if (orig != null) entry.first to postProcessSibling(entry.first, orig, entry.second) else entry
+                    } else entry
+                    result += processed
                 }
             }
             refuseUnreliableKpResample(result, writes.map { it.first })
@@ -185,6 +214,16 @@ object SharedAxisWritePlanner {
         if (!everyListedMapWritten) return false
         return binFile != null && binFile.isFile && runCatching { checkBatch(binFile, batch) }.isSuccess
     }
+
+    private fun findOriginalSiblingMap(
+        tables: List<Pair<TableDefinition, Map3d>>,
+        entryDef: TableDefinition
+    ): Map3d? =
+        tables.firstOrNull { (d, _) -> d == entryDef }?.second
+            ?: tables.filter { (d, _) -> d.tableName == entryDef.tableName && d.zAxis.address == entryDef.zAxis.address }
+                .takeIf { it.size == 1 }
+                ?.single()
+                ?.second
 
     private fun quotedNames(definitions: List<TableDefinition>): String =
         definitions.map { it.tableName }.distinct().joinToString { "'$it'" }

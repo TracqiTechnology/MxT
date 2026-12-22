@@ -180,7 +180,7 @@ internal object ConfigurationW6 {
                 kfmirlAxes = true
             )
         }
-        val patched = pair.binPath.contains("16Bit")
+        val patched = pair.binPath.contains("16Bit", ignoreCase = true)
         val axis = if (patched) ME7_16BIT else ME7_8BIT
         return when {
             // The S4 16-bit KP holds "KFZW 16" and no KFMIOP, so KFZW cannot be written from it alone.

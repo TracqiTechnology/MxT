@@ -271,6 +271,7 @@ internal object AgentMapWriteService {
             binFile = targetFile,
             primary = primary,
             currentPrimary = currentPrimary,
+            postProcessSibling = postProcessSibling,
             checkBatch = engine.binWriteGateway::checkBatch,
         )
         val siblingNames = plan.impacts.flatMap { it.affectedTables }.distinct()
@@ -282,17 +283,7 @@ internal object AgentMapWriteService {
             )
         }
 
-        val rawBatch = plan.buildBatch()
-        val batch = if (postProcessSibling == null) rawBatch else {
-            rawBatch.mapIndexed { idx, (entryDef, entryMap) ->
-                if (idx == 0 && entryDef == def) {
-                    entryDef to entryMap
-                } else {
-                    val orig = engine.mapList.firstOrNull { (d, _) -> d == entryDef }?.second
-                    if (orig != null) entryDef to postProcessSibling(entryDef, orig, entryMap) else entryDef to entryMap
-                }
-            }
-        }
+        val batch = plan.buildBatch()
 
         // Always validate encode + round-trip via gateway BEFORE touching disk.
         val beforeBytes = targetFile.readBytes()
@@ -357,20 +348,10 @@ internal object AgentMapWriteService {
             tables = engine.mapList,
             binFile = targetFile,
             writes = writes,
+            postProcessSibling = postProcessSibling,
             checkBatch = engine.binWriteGateway::checkBatch,
         )
-        val rawBatch = plan.buildBatch()
-        val fullBatch = if (postProcessSibling == null) rawBatch else {
-            val primaryDefs = writes.mapTo(HashSet()) { it.first }
-            rawBatch.map { (entryDef, entryMap) ->
-                if (entryDef in primaryDefs) {
-                    entryDef to entryMap
-                } else {
-                    val orig = engine.mapList.firstOrNull { (d, _) -> d == entryDef }?.second
-                    if (orig != null) entryDef to postProcessSibling(entryDef, orig, entryMap) else entryDef to entryMap
-                }
-            }
-        }
+        val fullBatch = plan.buildBatch()
         val beforeBytes = targetFile.readBytes()
         engine.binWriteGateway.checkBatch(targetFile, fullBatch)
         if (dryRun) {

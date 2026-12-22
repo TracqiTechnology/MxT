@@ -115,6 +115,8 @@ data class DirectInjectorTabState(
 data class SplitCalculatorTabState(
     val portKrkte: String = "",
     val diKrkte: String = "",
+    val lastAutoPortKrkte: String? = null,
+    val lastAutoDiKrkte: String? = null,
     val targetLoad: String = "150.0",
     val targetRpm: String = "5000.0",
     val pfiShareSource: PfiShareSource = PfiShareSource.DEFAULT_CURVE,

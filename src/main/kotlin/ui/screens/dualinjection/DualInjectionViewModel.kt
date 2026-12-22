@@ -302,10 +302,14 @@ class DualInjectionViewModel(
 
     fun loadBinKrkateIntoSplit() {
         val ctx = _uiState.value.split.binKrkateContext ?: return
+        val autoPort = ctx.blendedPfiKrkate?.let { "%.6f".format(Locale.ROOT, it) }
+        val autoDi = ctx.blendedGdiKrkate?.let { "%.6f".format(Locale.ROOT, it) }
         updateSplit { split ->
             split.copy(
-                portKrkte = ctx.blendedPfiKrkate?.let { "%.6f".format(Locale.ROOT, it) } ?: split.portKrkte,
-                diKrkte = ctx.blendedGdiKrkate?.let { "%.6f".format(Locale.ROOT, it) } ?: split.diKrkte
+                portKrkte = autoPort ?: split.portKrkte,
+                diKrkte = autoDi ?: split.diKrkte,
+                lastAutoPortKrkte = autoPort ?: split.lastAutoPortKrkte,
+                lastAutoDiKrkte = autoDi ?: split.lastAutoDiKrkte,
             )
         }
     }
@@ -582,6 +586,8 @@ class DualInjectionViewModel(
 
             val logRaw = loadedLogData
             val (nextLogDriven, nextReverse) = if (split.reverseCalcMode == ReverseCalcMode.LOG_DRIVEN && logRaw != null && split.hasLogDiTime) {
+                val activeMapSwitch = split.binKrkateContext?.mapSwitchIndex
+                    ?: PfiShareCalculator.extractLoggedMapSwitch(logRaw)
                 val tuned = PfiShareCalculator.autoTunePfiFromLog(
                     logData = logRaw,
                     targetDiOnTimeMs = targetDi,
@@ -593,7 +599,8 @@ class DualInjectionViewModel(
                     pressureContext = pressureCtx,
                     targetLambda = lambda,
                     portDeadTimeMs = deadTime,
-                    diWindowCrankDeg = diWindowDeg
+                    diWindowCrankDeg = diWindowDeg,
+                    targetMapSwitch = activeMapSwitch
                 )
                 tuned to tuned.reverseResult
             } else {

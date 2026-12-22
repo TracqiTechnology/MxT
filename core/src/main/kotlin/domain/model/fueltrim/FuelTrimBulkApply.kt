@@ -26,6 +26,30 @@ object FuelTrimBulkApply {
         }
     }
 
+    /**
+     * True when every cell in [map]'s Z matrix decodes to the all-`0xFF` erased-NOR-flash raw word
+     * of [def]'s Z-axis (for example `0xFFFF` -> `1.999969...` on factor `rk_w`, or `199.9969...%`
+     * on percentage-scaled `rk_w`). Calibrated tables — whether neutral (`1.0` / `100%` at `0x8000`)
+     * or near ceiling (`0xFA00 = 1.953125`) — return `false` so genuine overflows are still
+     * atomically refused by `BinWriter`.
+     */
+    fun isUninitializedErasedFlash(def: TableDefinition, map: Map3d): Boolean {
+        if (map.zAxis.isEmpty() || map.zAxis.any { it.isEmpty() }) return false
+        val z = def.zAxis
+        if (z.isFloat || z.sizeBits !in setOf(8, 16, 32)) return false
+        val erasedRaw = if (z.isSigned) -1.0 else ((1L shl z.sizeBits) - 1L).toDouble()
+        val adjRaw = if (z.isSigned) -2.0 else (erasedRaw - 1.0)
+        val eval = runCatching {
+            if (z.equation.isBlank() || z.equation == z.varId) doubleArrayOf(erasedRaw, adjRaw)
+            else data.parser.bin.EquationEvaluator.evaluateArray(doubleArrayOf(erasedRaw, adjRaw), z.equation, z.varId)
+        }.getOrNull() ?: return false
+        val erasedVal = eval.getOrNull(0) ?: return false
+        val adjVal = eval.getOrNull(1) ?: return false
+        if (!erasedVal.isFinite() || !adjVal.isFinite()) return false
+        val halfStep = maxOf(abs(erasedVal - adjVal) * 0.5, 1e-9)
+        return map.zAxis.all { row -> row.all { v -> v.isFinite() && abs(v - erasedVal) <= halfStep } }
+    }
+
     /** Returns a DS1 overwrite warning when native rk_w tables would be shadowed by map-switch slots. */
     fun nativeOverwriteWarning(mapList: List<Pair<TableDefinition, Map3d>>): String? =
         ecu.registry.EcuModules.forPlatform(data.model.EcuPlatform.MED17).writeTargetPolicy.nativeWriteOverwriteWarning(

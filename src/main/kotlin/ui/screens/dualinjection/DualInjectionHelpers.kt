@@ -73,12 +73,21 @@ internal object DualInjectionHelpers {
             else PfiShareCalculator.PfiWriteScope.NATIVE_ONLY
         } else state.split.pfiWriteScope
 
-        val nextPortKrkte = if (state.split.portKrkte.isBlank() && binKrkateContext?.blendedPfiKrkate != null) {
-            "%.6f".format(Locale.ROOT, binKrkateContext.blendedPfiKrkate)
-        } else state.split.portKrkte
-        val nextDiKrkte = if (state.split.diKrkte.isBlank() && binKrkateContext?.blendedGdiKrkate != null) {
-            "%.6f".format(Locale.ROOT, binKrkateContext.blendedGdiKrkate)
-        } else state.split.diKrkte
+        val prevAutoPort = state.split.lastAutoPortKrkte
+            ?: state.split.binKrkateContext?.blendedPfiKrkate?.let { "%.6f".format(Locale.ROOT, it) }
+        val prevAutoDi = state.split.lastAutoDiKrkte
+            ?: state.split.binKrkateContext?.blendedGdiKrkate?.let { "%.6f".format(Locale.ROOT, it) }
+        val autoPortFormatted = binKrkateContext?.blendedPfiKrkate?.let { "%.6f".format(Locale.ROOT, it) }
+        val autoDiFormatted = binKrkateContext?.blendedGdiKrkate?.let { "%.6f".format(Locale.ROOT, it) }
+
+        val refreshPort = (state.split.portKrkte.isBlank() || state.split.portKrkte == prevAutoPort) &&
+            autoPortFormatted != null
+        val refreshDi = (state.split.diKrkte.isBlank() || state.split.diKrkte == prevAutoDi) &&
+            autoDiFormatted != null
+        val nextPortKrkte = if (refreshPort) autoPortFormatted!! else state.split.portKrkte
+        val nextDiKrkte = if (refreshDi) autoDiFormatted!! else state.split.diKrkte
+        val nextLastAutoPort = if (refreshPort) autoPortFormatted else prevAutoPort
+        val nextLastAutoDi = if (refreshDi) autoDiFormatted else prevAutoDi
 
         val resolvedTargets = PfiShareCalculator.resolvePfiWriteTargets(
             catalog = pfiSplitCatalog,
@@ -106,6 +115,8 @@ internal object DualInjectionHelpers {
             split = state.split.copy(
                 portKrkte = nextPortKrkte,
                 diKrkte = nextDiKrkte,
+                lastAutoPortKrkte = nextLastAutoPort,
+                lastAutoDiKrkte = nextLastAutoDi,
                 binKrkateContext = binKrkateContext,
                 pfiSplitCatalog = pfiSplitCatalog,
                 pfiSplitWarmMap = pfiSplitWarmMap,

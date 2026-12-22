@@ -4,6 +4,7 @@ import agent.AgentJson.bool
 import agent.AgentJson.dbl
 import agent.AgentJson.dblList
 import agent.AgentJson.doubleArrayJson
+import agent.AgentJson.errorObj
 import agent.AgentJson.int
 import agent.AgentJson.matrixJson
 import agent.AgentJson.num
@@ -110,18 +111,94 @@ internal object AgentSharedCalibrators {
         val maxBoostLoad = ecuModule.physics.pressureToLoad(targetBoostMbar, physicsParams)
 
         val baseWorking = Map3d(ecuModule.physics.normalizeKfmiop(baseMap, def))
+        val isScalar = baseWorking.xAxis.isEmpty() && baseWorking.yAxis.isEmpty() &&
+            baseWorking.zAxis.size == 1 && baseWorking.zAxis[0].size == 1
+        if (isScalar) {
+            val currentScalar = baseWorking.zAxis[0][0]
+            val targetScalar = args.dbl("target_max_load") ?: maxBoostLoad
+            require(targetScalar.isFinite() && targetScalar > 0.0) {
+                "Target max load ceiling must be a finite positive percentage, got $targetScalar"
+            }
+            val scalarOut = Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(targetScalar)))
+            val writeRes = if (apply || dryRun) {
+                engine.commitOrPreviewBatch(def to scalarOut, baseMap, dryRun = dryRun)
+            } else null
+            if (writeRes == null || writeRes["ok"]?.jsonPrimitive?.booleanOrNull == true) {
+                engine.pendingProposals["KFMIOP"] = def to scalarOut
+            }
+            return okObj {
+                put("calculator", "kfmiop")
+                put("map", def.tableName)
+                put("is_scalar", true)
+                put("target_map_mbar", num(targetMapMbar, 1))
+                put("target_boost_mbar", num(targetBoostMbar, 1))
+                put("max_map_load_pct", num(maxMapLoad, 2))
+                put("max_boost_load_pct", num(maxBoostLoad, 2))
+                put("current_scalar_load_pct", num(currentScalar, 2))
+                put("target_scalar_load_pct", num(targetScalar, 2))
+                writeRes?.let { put("write_result", it) }
+            }
+        }
+
+        val mdnormPairs = if (ecuModule.physics.supportsMdnormScaling) Kfmiop.findAllMdnormMaps(engine.mapList) else emptyList()
+        val mdnormPair = mdnormPairs.firstOrNull()
+        val currentMdnormNm = mdnormPair?.second?.zAxis?.firstOrNull()?.firstOrNull()
+        val maxMdnormEncodable = mdnormPairs
+            .mapNotNull { engine.binWriteGateway.encodableRange(it.first.zAxis)?.endInclusive }
+            .minOrNull()
+        val requestedMdnormNm = args.dbl("target_mdnorm_nm")
+        if (requestedMdnormNm != null) {
+            require(requestedMdnormNm.isFinite() && requestedMdnormNm > 0.0) {
+                "target_mdnorm_nm must be a finite positive torque (Nm), got $requestedMdnormNm"
+            }
+            if (maxMdnormEncodable != null) {
+                require(requestedMdnormNm <= maxMdnormEncodable + 1e-6) {
+                    "target_mdnorm_nm ($requestedMdnormNm Nm) exceeds maximum encodable ${"%.0f".format(Locale.ROOT, maxMdnormEncodable)} Nm"
+                }
+            }
+        }
+        val effectiveMdnormNm = if (requestedMdnormNm != null && mdnormPairs.isNotEmpty()) {
+            // Snap to the coarsest companion scalar quantization (e.g. MDNORM/MoF_trqNorm_C 10 Nm step) so all
+            // synchronized scalars store identical physical torque and KFMIOP scales to that exact stored value.
+            val snappedCandidates = mdnormPairs.mapNotNull { (mDef, _) ->
+                if (mDef.zAxis.address != 0 && mDef.zAxis.sizeBits > 0) {
+                    runCatching { engine.binWriteGateway.storedValue(mDef.zAxis, requestedMdnormNm) }
+                        .getOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+                } else null
+            }
+            snappedCandidates.maxByOrNull { kotlin.math.abs(it - requestedMdnormNm) } ?: requestedMdnormNm
+        } else requestedMdnormNm
+        val mdnormNeedsSync = mdnormPairs.isNotEmpty() && effectiveMdnormNm != null && mdnormPairs.any { (_, mMap) ->
+            val cur = mMap.zAxis.firstOrNull()?.firstOrNull()
+            cur == null || kotlin.math.abs(effectiveMdnormNm - cur) > 0.05
+        }
+        val mdnormChanged = mdnormPair != null && currentMdnormNm != null &&
+            effectiveMdnormNm != null && kotlin.math.abs(effectiveMdnormNm - currentMdnormNm) > 0.05
+        val mdnormScale = if (mdnormChanged && effectiveMdnormNm!! > 0.0) currentMdnormNm!! / effectiveMdnormNm else 1.0
+
         val calc = Kfmiop.calculateKfmiop(
             baseKfmiop = baseWorking,
             maxMapSensorLoad = maxMapLoad,
             maxBoostPressureLoad = maxBoostLoad,
+            mdnormScale = mdnormScale,
             loadToPressureFn = { load -> ecuModule.physics.loadToPressure(load, physicsParams) },
         ) ?: throw IllegalStateException("KFMIOP calculation failed for target_map_mbar=$targetMapMbar, target_boost_mbar=$targetBoostMbar")
 
         var outputKfmiop = calc.outputKfmiop
         if (targetMaxRpm != null && outputKfmiop.yAxis.size >= 2 && targetMaxRpm > outputKfmiop.yAxis.first()) {
-            val rescaledY = RescaleAxis.rescaleAxis(outputKfmiop.yAxis, targetMaxRpm)
+            val rpmAxisDef = if (ecuModule.physics.isKfmiopStoredRpmOnX(def)) def.xAxis else def.yAxis
+            val rescaledY = snapAxisToStored(engine, rpmAxisDef, RescaleAxis.rescaleAxis(outputKfmiop.yAxis, targetMaxRpm))
             outputKfmiop = AxisRescaler.rescaleMap(outputKfmiop, newYAxis = rescaledY).rescaledMap
         }
+
+        val rawPeakTorquePct = run {
+            val scaledPeak = outputKfmiop.zAxis.maxOfOrNull { row -> row.filter { it.isFinite() }.maxOrNull() ?: 0.0 } ?: 0.0
+            if (mdnormScale > 0.0) scaledPeak / mdnormScale else scaledPeak
+        }
+        val recommendedMdnormNm = if (currentMdnormNm != null) {
+            val maxMdnorm = maxMdnormEncodable ?: 2550.0
+            Kfmiop.recommendMdnorm(currentMdnormNm, rawPeakTorquePct, maxMdnorm)
+        } else null
 
         // Share Kfmiop.capSingleCountAtMaximum with KfmiopViewModel: keep outputKfmiop unclamped for
         // display/proposals, cap only the BIN write payload when cells exceed zMax by at most one 16-bit
@@ -149,22 +226,38 @@ internal object AgentSharedCalibrators {
             engine.pendingProposals.remove("KFMIOP")
         }
         val writeMap = ecuModule.physics.denormalizeKfmiopForWrite(writableKfmiop, def)
+        val mdnormWrites = if (mdnormNeedsSync) {
+            mdnormPairs.map { (mDef, mMap) ->
+                mDef to Map3d(mMap).apply { zAxis[0][0] = effectiveMdnormNm!! }
+            }
+        } else emptyList()
         val writeRes = if (apply || dryRun) {
-            engine.commitOrPreviewBatch(def to writeMap, baseMap, dryRun = dryRun)
+            if (mdnormWrites.isNotEmpty()) {
+                engine.commitMultiTableBatch(listOf(def to writeMap) + mdnormWrites, dryRun = dryRun)
+            } else {
+                engine.commitOrPreviewBatch(def to writeMap, baseMap, dryRun = dryRun)
+            }
         } else null
         if (!encodableOverflow && (writeRes == null || writeRes["ok"]?.jsonPrimitive?.booleanOrNull == true)) {
             engine.pendingProposals["KFMIOP"] = def to outputKfmiop
+            mdnormWrites.firstOrNull()?.let { primaryMdnorm ->
+                engine.pendingProposals["MDNORM"] = primaryMdnorm
+            }
         }
 
         return okObj {
             put("calculator", "kfmiop")
             put("map", def.tableName)
+            put("is_scalar", false)
             put("target_map_mbar", num(targetMapMbar, 1))
             put("target_boost_mbar", num(targetBoostMbar, 1))
             put("max_map_load_pct", num(maxMapLoad, 2))
             put("max_boost_load_pct", num(maxBoostLoad, 2))
             put("current_max_map_mbar", num(calc.maxMapSensorPressure, 1))
             put("current_max_boost_mbar", num(calc.maxBoostPressure, 1))
+            currentMdnormNm?.let { put("current_mdnorm_nm", num(it, 1)) }
+            if (mdnormChanged) put("target_mdnorm_nm", num(requestedMdnormNm, 1))
+            recommendedMdnormNm?.let { put("recommended_mdnorm_nm", num(it, 1)) }
             put("rescaled_load_axis", doubleArrayJson(outputKfmiop.xAxis, 2))
             put("rpm_axis", doubleArrayJson(outputKfmiop.yAxis, 0))
             atMaximumNotice?.let { put("at_maximum_notice", it) }
@@ -188,23 +281,63 @@ internal object AgentSharedCalibrators {
             rawKfmiopPair?.let { (def, map) -> ecuModule.physics.normalizeKfmiop(map, def) }
         } ?: throw IllegalArgumentException("KFMIOP map not found (run kfmiop first or ensure KFMIOP is in definitions)")
 
-        val computed = KfmirlInverse.calculate(iopMap, irlPair.second)
-        engine.pendingProposals["KFMIRL"] = irlPair.first to computed
-        val delta = engine.summarizeMapDelta(irlPair.second, computed)
+        val baseWorking = ecuModule.physics.normalizeKfmirl(irlPair.second, irlPair.first)
+        val iopIsScalar = iopMap.xAxis.isEmpty() && iopMap.yAxis.isEmpty() &&
+            iopMap.zAxis.size == 1 && iopMap.zAxis[0].size == 1
+        val scalarTopLoad = if (iopIsScalar) (args.dbl("target_max_load") ?: iopMap.zAxis[0][0]) else null
+        val computedWorking = if (iopIsScalar) {
+            val targetMax = scalarTopLoad ?: throw IllegalStateException("Missing target_max_load for scalar KFMIOP")
+            require(targetMax.isFinite() && targetMax > 0.0) {
+                "Scalar KFMIOP target max load must be finite and positive, got $targetMax"
+            }
+            if (args.bool("scale_z_values", default = true)) {
+                val currentMaxZ = baseWorking.zAxis.maxOfOrNull { row -> row.maxOfOrNull { it } ?: 0.0 } ?: 0.0
+                require(currentMaxZ > 0.0) { "Current KFMIRL peak load must be positive to scale" }
+                val ratio = targetMax / currentMaxZ
+                val scaledZ = Array(baseWorking.zAxis.size) { r ->
+                    Array(baseWorking.zAxis[r].size) { c ->
+                        (baseWorking.zAxis[r][c] * ratio).coerceAtLeast(0.0)
+                    }
+                }
+                Map3d(baseWorking.xAxis.copyOf(), baseWorking.yAxis.copyOf(), scaledZ)
+            } else {
+                val axisStart = baseWorking.xAxis.firstOrNull() ?: 0.0
+                if (baseWorking.xAxis.size < 2 || targetMax <= axisStart) {
+                    return errorObj("Target max load ($targetMax%) must exceed ${irlPair.first.tableName} X-axis start ($axisStart%)")
+                }
+                val torqueAxisDef = if (ecuModule.physics.isKfmirlStoredRpmOnX(irlPair.first)) irlPair.first.yAxis else irlPair.first.xAxis
+                val encodableMax = torqueAxisDef?.let { engine.binWriteGateway.encodableRange(it)?.endInclusive }
+                if (encodableMax != null && targetMax > encodableMax + 1e-9) {
+                    return errorObj(
+                        "${irlPair.first.tableName} torque X-axis cannot encode ${"%.2f".format(Locale.ROOT, targetMax)}% " +
+                            "(maximum encodable ${"%.3f".format(Locale.ROOT, encodableMax)}%); keep scale_z_values=true or adjust MDNORM"
+                    )
+                }
+                val snappedX = snapAxisToStored(engine, torqueAxisDef, RescaleAxis.rescaleAxis(baseWorking.xAxis, targetMax))
+                AxisRescaler.rescaleMap(baseWorking, newXAxis = snappedX).rescaledMap
+            }
+        } else {
+            KfmirlInverse.calculate(iopMap, baseWorking)
+        }
+        val writeMap = ecuModule.physics.denormalizeKfmirlForWrite(computedWorking, irlPair.first)
+        val delta = engine.summarizeMapDelta(irlPair.second, writeMap)
         val writeRes = if (apply || dryRun) {
-            engine.commitOrPreviewBatch(irlPair.first to computed, irlPair.second, dryRun = dryRun)
+            engine.commitOrPreviewBatch(irlPair.first to writeMap, irlPair.second, dryRun = dryRun)
         } else null
+        if (writeRes == null || writeRes["ok"]?.jsonPrimitive?.booleanOrNull == true) {
+            engine.pendingProposals["KFMIRL"] = irlPair.first to writeMap
+        }
 
         return okObj {
             put("calculator", "kfmirl")
             put("map", irlPair.first.tableName)
-            put("source_kfmiop_top_load", num(iopMap.xAxis.lastOrNull(), 2))
+            put("source_kfmiop_top_load", num(scalarTopLoad ?: iopMap.xAxis.lastOrNull(), 2))
             put("changed_cells", delta.changedCells)
             put("min_delta_load", num(delta.minDelta, 2))
             put("max_delta_load", num(delta.maxDelta, 2))
-            put("max_requested_load_pct", num(computed.zAxis.flatMap { it.asList() }.maxOrNull(), 2))
+            put("max_requested_load_pct", num(writeMap.zAxis.flatMap { it.asList() }.maxOrNull(), 2))
             if (args.bool("include_map", default = false)) {
-                put("z_values", matrixJson(computed.zAxis, 2))
+                put("z_values", matrixJson(writeMap.zAxis, 2))
             }
             writeRes?.let { put("write_result", it) }
         }
@@ -285,14 +418,6 @@ internal object AgentSharedCalibrators {
             if (s.isFinite() && s > 0.0) s else null
         }.getOrNull()
 
-        fun snapAxisToStored(axisDef: data.parser.xdf.AxisDefinition?, values: Array<Double>): Array<Double> {
-            axisDef ?: return values
-            return Array(values.size) { i ->
-                runCatching { engine.binWriteGateway.storedValue(axisDef, values[i]) }
-                    .getOrNull()?.takeIf { it.isFinite() } ?: values[i]
-            }
-        }
-
         val computedTargets = targets.map { (def, baseMap) ->
             var res = Map3d(baseMap)
             var axesChanged = false
@@ -300,14 +425,17 @@ internal object AgentSharedCalibrators {
             val zStep = axisStep(def.zAxis) ?: 0.75
             val rawLoadAxis = explicitX
                 ?: targetMaxLoad?.let { RescaleAxis.rescaleAxis(baseMap.xAxis, it) }
-                ?: if (syncX) normalizedKfmiop?.xAxis?.let { iopX ->
-                    if (iopX.size == baseMap.xAxis.size) {
-                        iopX
-                    } else {
-                        iopX.lastOrNull()?.let { top -> RescaleAxis.rescaleAxis(baseMap.xAxis, top) }
+                ?: if (syncX) normalizedKfmiop?.let { iop ->
+                    val iopScalar = iop.xAxis.isEmpty() && iop.yAxis.isEmpty() &&
+                        iop.zAxis.size == 1 && iop.zAxis[0].size == 1
+                    when {
+                        iopScalar -> iop.zAxis[0][0].takeIf { it.isFinite() && it > 0.0 }
+                            ?.let { top -> RescaleAxis.rescaleAxis(baseMap.xAxis, top) }
+                        iop.xAxis.size == baseMap.xAxis.size -> iop.xAxis
+                        else -> iop.xAxis.lastOrNull()?.let { top -> RescaleAxis.rescaleAxis(baseMap.xAxis, top) }
                     }
                 } else null
-            val newLoadAxis = rawLoadAxis?.let { if (!isKfzwop) snapAxisToStored(def.xAxis, it) else it }
+            val newLoadAxis = rawLoadAxis?.let { snapAxisToStored(engine, def.xAxis, it) }
             if (newLoadAxis != null && newLoadAxis.size == baseMap.xAxis.size) {
                 val rawNewZ = Kfzw.generateKfzw(baseMap.xAxis, baseMap.zAxis, newLoadAxis)
                 val newZ = if (!isKfzwop) {
@@ -334,7 +462,7 @@ internal object AgentSharedCalibrators {
                         iopY.lastOrNull()?.let { top -> RescaleAxis.rescaleAxis(res.yAxis, top) }
                     }
                 } else null
-            val newRpmAxis = rawRpmAxis?.let { if (!isKfzwop) snapAxisToStored(def.yAxis, it) else it }
+            val newRpmAxis = rawRpmAxis?.let { snapAxisToStored(engine, def.yAxis, it) }
             if (newRpmAxis != null && newRpmAxis.size == res.yAxis.size) {
                 res = AxisRescaler.rescaleYAxis(res, newRpmAxis).rescaledMap
                 if (!isKfzwop && loadAxisChanged) {
@@ -365,58 +493,11 @@ internal object AgentSharedCalibrators {
             ComputedKfzwTarget(def, baseMap, res, axesChanged, loadAxisChanged, targetKnockPulled)
         }
 
-        // Clamp shared-axis ignition advance siblings (e.g. ME7 KFZW2, MED17 shared-axis ignition tables)
+        // Clamp shared-axis ignition advance siblings (e.g. ME7 KFZW2, MED9 KFZW_1_A..2_A/KFZW2_0_A..2_A, MED17 switch maps)
         // resampled by SharedAxisBatch so no active cam/variant ignition map advances over stock on writeback.
         val siblingClamper: ((data.parser.xdf.TableDefinition, Map3d, Map3d) -> Map3d)? =
             if (!isKfzwop && computedTargets.any { it.loadAxisChanged }) {
-                { sibDef, sibBase, resampledSib ->
-                    val tn = sibDef.tableName.trim().uppercase(Locale.ROOT)
-                    val isExcluded = tn.contains("KFZWOP") || tn.contains("KFZWMS") ||
-                        tn.contains("KFZWMN") || tn.contains("KFDZW") || tn.contains("KFDZK") ||
-                        tn.contains("KFSWKFZK") || tn.contains("OPTIMAL")
-                    val isIgnAdvance = !isExcluded && (
-                        tn.startsWith("KFZW") ||
-                            sibDef.tableDescription.contains("ignition", ignoreCase = true) ||
-                            sibDef.zAxis.unit.contains("grad", ignoreCase = true) ||
-                            sibDef.zAxis.unit.contains("deg", ignoreCase = true) ||
-                            sibDef.zAxis.unit.contains("°")
-                        )
-                    val storedSibX = snapAxisToStored(sibDef.xAxis, resampledSib.xAxis)
-                    val storedSibY = snapAxisToStored(sibDef.yAxis, resampledSib.yAxis)
-                    val xAxisMoved = sibBase.xAxis.size == storedSibX.size &&
-                        sibBase.xAxis.indices.any { kotlin.math.abs(storedSibX[it] - sibBase.xAxis[it]) > 1e-6 }
-                    if (isIgnAdvance && xAxisMoved && sibBase.zAxis.isNotEmpty() && resampledSib.zAxis.isNotEmpty()) {
-                        val yAxisMoved = sibBase.yAxis.size == storedSibY.size &&
-                            sibBase.yAxis.indices.any { kotlin.math.abs(storedSibY[it] - sibBase.yAxis[it]) > 1e-6 }
-                        val alignedBase = if (yAxisMoved) {
-                            AxisRescaler.rescaleYAxis(sibBase, storedSibY).rescaledMap
-                        } else {
-                            sibBase
-                        }
-                        val sibStep = axisStep(sibDef.zAxis) ?: 0.75
-                        val sibMinBase = alignedBase.zAxis.flatMap { it.asList() }.filter { it.isFinite() }.minOrNull() ?: -13.5
-                        val sibBounds = engine.binWriteGateway.encodableRange(sibDef.zAxis)
-                        val floorDeg = minOf(-13.5, sibMinBase).let { f ->
-                            sibBounds?.let { f.coerceAtLeast(it.start) } ?: f
-                        }
-                        val clampedZ = Kfzw.clampNoAdvanceOverBase(
-                            xAxisOld = alignedBase.xAxis,
-                            kfzwOld = alignedBase.zAxis,
-                            xAxisNew = storedSibX,
-                            kfzwNew = resampledSib.zAxis,
-                            quantizeStepDeg = sibStep,
-                            minFloorDeg = floorDeg,
-                        )
-                        val boundedZ = if (sibBounds == null) clampedZ else {
-                            Array(clampedZ.size) { r ->
-                                Array(clampedZ[r].size) { c -> clampedZ[r][c].coerceIn(sibBounds.start, sibBounds.endInclusive) }
-                            }
-                        }
-                        Map3d(resampledSib.xAxis, resampledSib.yAxis, boundedZ)
-                    } else {
-                        resampledSib
-                    }
-                }
+                Kfzw.siblingPostProcessor(engine.binWriteGateway)
             } else null
 
         val primary = computedTargets.first()
@@ -454,6 +535,18 @@ internal object AgentSharedCalibrators {
             put("min_delta_deg", num(delta.minDelta, 2))
             put("max_delta_deg", num(delta.maxDelta, 2))
             writeRes?.let { put("write_result", it) }
+        }
+    }
+
+    internal fun snapAxisToStored(
+        engine: MxTAgentEngine,
+        axisDef: data.parser.xdf.AxisDefinition?,
+        values: Array<Double>
+    ): Array<Double> {
+        if (axisDef == null || axisDef.address == 0 || axisDef.sizeBits <= 0) return values
+        return Array(values.size) { i ->
+            runCatching { engine.binWriteGateway.storedValue(axisDef, values[i]) }
+                .getOrNull()?.takeIf { it.isFinite() } ?: values[i]
         }
     }
 }

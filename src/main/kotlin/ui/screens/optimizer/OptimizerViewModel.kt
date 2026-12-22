@@ -358,10 +358,10 @@ class OptimizerViewModel(
                     ?.let { scaledKfldimx(it, kfldimxAxis) }
             }
             map?.let { (def, _) ->
-                val toWrite = if (change.key == SignalChain.MapKey.KFMIOP) {
-                    physics.denormalizeKfmiopForWrite(change.delta.suggested, def)
-                } else {
-                    change.delta.suggested
+                val toWrite = when (change.key) {
+                    SignalChain.MapKey.KFMIOP -> physics.denormalizeKfmiopForWrite(change.delta.suggested, def)
+                    SignalChain.MapKey.KFMIRL -> physics.denormalizeKfmirlForWrite(change.delta.suggested, def)
+                    else -> change.delta.suggested
                 }
                 def to toWrite
             }
@@ -695,6 +695,7 @@ class OptimizerViewModel(
                 hack5120 = effectiveHack5120,
                 autoDetect5120FromBin = false,
                 preferExplicitPairs = true,
+                kfldrlPair = launch.kfldrlPair,
             )
 
             val analysisResult = if (fatalProblem || !ecuModule.optimizer.supported) {
@@ -705,12 +706,13 @@ class OptimizerViewModel(
                         EcuOptimizerAdapter.AnalysisRequest(
                             values = parsedLogs.me7FormatValues,
                             rawMed17Values = parsedLogs.rawMed17Values,
-                            kfldrlMap = launch.kfldrlPair?.second,
+                            kfldrlMap = norm.kfldrlForAnalysis ?: launch.kfldrlPair?.second,
                             kfldimxMap = norm.kfldimxForAnalysis,
                             kfpbrkMap = launch.kfpbrkPair?.second,
                             kfmiopMap = launch.kfmiopPair?.second,
                             kfmiopDefinition = launch.kfmiopPair?.first,
                             kfmirlMap = launch.kfmirlPair?.second,
+                            kfmirlDefinition = launch.kfmirlPair?.first,
                             kfldrq0Map = norm.kfldrq0.forAnalysis,
                             kfldrq1Map = norm.kfldrq1.forAnalysis,
                             kfldrq2Map = norm.kfldrq2.forAnalysis,
@@ -738,23 +740,38 @@ class OptimizerViewModel(
                             boostControlMode = launch.boostControlMode
                         )
                     )?.let { raw ->
-                        val denormKfldimx = raw.suggestedKfldimx?.let(norm.kfldimxWriteDenormalize)
-                        val denormKfldimxDelta = raw.suggestedMaps.kfldimx?.let { d ->
-                            val denormCurr = norm.kfldimxWriteDenormalize(d.current)
-                            val denormSug = norm.kfldimxWriteDenormalize(d.suggested)
-                            val denormDiff = norm.kfldimxWriteDenormalize(d.delta)
-                            val denormPct = Map3d(
-                                denormCurr.xAxis.copyOf(),
-                                denormCurr.yAxis.copyOf(),
-                                Array(d.deltaPercent.zAxis.size) { r -> d.deltaPercent.zAxis[r].copyOf() }
-                            )
-                            d.copy(
+                        fun denormDeltaWith(
+                            d: domain.model.optimizer.MapDelta,
+                            fn: (Map3d) -> Map3d,
+                            transposed: Boolean
+                        ): domain.model.optimizer.MapDelta {
+                            val denormCurr = fn(d.current)
+                            val denormSug = fn(d.suggested)
+                            val denormDiff = fn(d.delta)
+                            val denormPct = fn(d.deltaPercent)
+                            val denormCounts = if (
+                                (transposed || denormCurr.zAxis.size != d.current.zAxis.size) &&
+                                d.sampleCounts.isNotEmpty() &&
+                                d.sampleCounts[0].isNotEmpty()
+                            ) {
+                                Array(d.sampleCounts[0].size) { r ->
+                                    IntArray(d.sampleCounts.size) { c -> d.sampleCounts[c][r] }
+                                }
+                            } else {
+                                d.sampleCounts
+                            }
+                            return d.copy(
                                 current = denormCurr,
                                 suggested = denormSug,
                                 delta = denormDiff,
-                                deltaPercent = denormPct
+                                deltaPercent = denormPct,
+                                sampleCounts = denormCounts
                             )
                         }
+                        val denormKfldrl = raw.suggestedKfldrl?.let(norm.kfldrlWriteDenormalize)
+                        val denormKfldrlDelta = raw.suggestedMaps.kfldrl?.let { denormDeltaWith(it, norm.kfldrlWriteDenormalize, norm.kfldrlTransposed) }
+                        val denormKfldimx = raw.suggestedKfldimx?.let(norm.kfldimxWriteDenormalize)
+                        val denormKfldimxDelta = raw.suggestedMaps.kfldimx?.let { denormDeltaWith(it, norm.kfldimxWriteDenormalize, norm.kfldimxTransposed) }
                         val denormPid = raw.pidOptimization?.let { pid ->
                             pid.copy(
                                 suggestedKfldrq0 = pid.suggestedKfldrq0?.let(norm.kfldrq0.writeDenormalize),
@@ -766,8 +783,12 @@ class OptimizerViewModel(
                             )
                         }
                         raw.copy(
+                            suggestedKfldrl = denormKfldrl,
                             suggestedKfldimx = denormKfldimx,
-                            suggestedMaps = raw.suggestedMaps.copy(kfldimx = denormKfldimxDelta),
+                            suggestedMaps = raw.suggestedMaps.copy(
+                                kfldrl = denormKfldrlDelta,
+                                kfldimx = denormKfldimxDelta,
+                            ),
                             pidOptimization = denormPid
                         )
                     }

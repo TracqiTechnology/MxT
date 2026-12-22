@@ -665,8 +665,9 @@ class FuelTrimViewModel(
 
         bulkJob?.cancel()
         bulkJob = viewModelScope.launch {
-            val (successCount, failures) = withContext(session.dispatchers.io) {
+            val (successCount, failures, skippedUninitialized) = withContext(session.dispatchers.io) {
                 val failures = mutableListOf<String>()
+                val skipped = mutableListOf<String>()
                 val prepared = mutableListOf<Pair<RkwTableWithData, Map3d>>()
                 val definitions = selected.map { it.tableDefinition }
                 val onBase = session.calibration.readTablesFromBin(sourceBin, definitions)
@@ -676,6 +677,10 @@ class FuelTrimViewModel(
                         val baseMap = onBase.getOrThrow()[index].second
                             .takeIf { it.zAxis.isNotEmpty() }
                             ?: error("$sourceLabel's BIN does not hold this table")
+                        if (FuelTrimBulkApply.isUninitializedErasedFlash(table.tableDefinition, baseMap)) {
+                            skipped.add(table.metadata.displayLabel)
+                            continue
+                        }
                         val corrected = FuelTrimBulkApply.applyCorrections(
                             baseMap,
                             diag.corrections,
@@ -716,15 +721,21 @@ class FuelTrimViewModel(
                         }
                     }
                 }
-                ok to failures
+                Triple(ok, failures, skipped)
             }
 
             ensureActive()
-            val progressText = if (failures.isEmpty()) {
-                "✓ Applied corrections to $successCount table(s)"
-            } else {
-                "⚠ $successCount succeeded, ${failures.size} failed:\n" +
-                    failures.joinToString("\n") { "• $it" }
+            val skippedNote = if (skippedUninitialized.isNotEmpty()) {
+                " (skipped ${skippedUninitialized.size} uninitialized 0xFFFF slot(s): ${skippedUninitialized.joinToString(", ")})"
+            } else ""
+            val progressText = when {
+                failures.isNotEmpty() ->
+                    "⚠ $successCount succeeded, ${failures.size} failed$skippedNote:\n" +
+                        failures.joinToString("\n") { "• $it" }
+                successCount == 0 && skippedUninitialized.isNotEmpty() ->
+                    "⚠ No initialized tables applied$skippedNote"
+                else ->
+                    "✓ Applied corrections to $successCount table(s)$skippedNote"
             }
             // Refresh calibration state atomically alongside bulkApplyProgress so
             // rereadPending / canWrite never lag behind the completion banner.

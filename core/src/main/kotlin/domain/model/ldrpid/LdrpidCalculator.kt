@@ -448,7 +448,8 @@ object LdrpidCalculator {
      */
     private fun dutyFractions(dutyAxis: Array<Double>, columns: Int): DoubleArray {
         val usable = columns > 1 && dutyAxis.size == columns &&
-            (1 until columns).all { dutyAxis[it] > dutyAxis[it - 1] }
+            dutyAxis.last() > dutyAxis.first() &&
+            (1 until columns).all { dutyAxis[it] >= dutyAxis[it - 1] }
         return DoubleArray(columns) { column ->
             when {
                 columns <= 1 -> 0.0
@@ -521,6 +522,10 @@ object LdrpidCalculator {
         val nativeMin = kfldimxMap.xAxis.minOrNull()
         val nativeMax = kfldimxMap.xAxis.maxOrNull()
         val nativeEnvelopeIsUsable = nativeMin != null && nativeMax != null && nativeMax > nativeMin
+        val nativeHasRepeatedBreakpoint = kfldimxMap.xAxis.size == kfldimxXAxis.size &&
+            nativeEnvelopeIsUsable &&
+            (1 until kfldimxMap.xAxis.size).all { kfldimxMap.xAxis[it] >= kfldimxMap.xAxis[it - 1] } &&
+            (1 until kfldimxMap.xAxis.size).any { kfldimxMap.xAxis[it] == kfldimxMap.xAxis[it - 1] }
         val observedRangeOverlapsNative = nativeEnvelopeIsUsable &&
             observedMax > nativeMin && observedMin < nativeMax
         val min = if (observedRangeOverlapsNative) maxOf(observedMin, nativeMin) else observedMin
@@ -532,22 +537,15 @@ object LdrpidCalculator {
         val max = if (maxEncodableX != null && maxEncodableX.isFinite() && maxEncodableX > min) {
             minOf(rawMax, maxEncodableX)
         } else rawMax
-        if (nativeEnvelopeIsUsable && !observedRangeOverlapsNative) {
+        if (nativeHasRepeatedBreakpoint || (nativeEnvelopeIsUsable && !observedRangeOverlapsNative)) {
             for (i in kfldimxXAxis.indices) {
                 kfldimxXAxis[i] = kfldimxMap.xAxis[i]
             }
-        }
-        val interval = if (kfldimxXAxis.size > 1) (max - min) / (kfldimxXAxis.size - 1) else 0.0
-
-        if (!nativeEnvelopeIsUsable || observedRangeOverlapsNative) {
+        } else {
+            val interval = if (kfldimxXAxis.size > 1) (max - min) / (kfldimxXAxis.size - 1) else 0.0
             for (i in kfldimxXAxis.indices) {
-                kfldimxXAxis[i] = min + interval * i
+                kfldimxXAxis[i] = storedLoad(min + interval * i)
             }
-        }
-
-        // The ECU looks the map up at the breakpoints stored in the BIN, so the rows belong to those.
-        for (i in kfldimxXAxis.indices) {
-            kfldimxXAxis[i] = storedLoad(kfldimxXAxis[i])
         }
 
         val kfldimx = Array(nonLinearTable.size) { i ->
@@ -578,7 +576,12 @@ object LdrpidCalculator {
     private fun keptKfldimxRow(kfldimxMap: Map3d, row: Int, xAxis: Array<Double>): Array<Double> {
         val stored = kfldimxMap.zAxis.getOrNull(row) ?: return Array(xAxis.size) { 0.0 }
         val from = kfldimxMap.xAxis
-        val readable = from.size == stored.size && (1 until from.size).all { from[it] > from[it - 1] }
+        if (from.size == stored.size && from.size == xAxis.size && xAxis.indices.all { xAxis[it] == from[it] }) {
+            return stored.copyOf()
+        }
+        val readable = from.size == stored.size && from.size >= 2 &&
+            from.last() > from.first() &&
+            (1 until from.size).all { from[it] > from[it - 1] }
         if (!readable) return Array(xAxis.size) { stored.getOrNull(it) ?: 0.0 }
         return Array(xAxis.size) { column ->
             val x = xAxis[column]

@@ -61,9 +61,10 @@ fun kfldimxAxisConflicts(
     mapList: List<Pair<TableDefinition, Map3d>>,
     kfldimx: Pair<TableDefinition, Map3d>
 ): List<KfldimxAxisConflict> {
-    val axis = kfldimx.first.xAxis ?: return emptyList()
+    val rpmOnX = domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(kfldimx.second)
+    val axis = (if (rpmOnX) kfldimx.first.yAxis else kfldimx.first.xAxis) ?: return emptyList()
     if (axis.isVirtual) return emptyList()
-    val own = kfldimx.second.xAxis.toList()
+    val own = (if (rpmOnX) kfldimx.second.yAxis else kfldimx.second.xAxis).toList()
     if (own.isEmpty() || own.size != axis.indexCount) return emptyList()
     return mapList.mapNotNull { (definition, map) ->
         if (definition.sameAs(kfldimx.first)) return@mapNotNull null
@@ -105,11 +106,20 @@ fun scaledKfldimx(
     kfldimx: Pair<TableDefinition, Map3d>,
     conflict: KfldimxAxisConflict?
 ): Pair<TableDefinition, Map3d> {
-    val axis = kfldimx.first.xAxis
+    val rpmOnX = domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(kfldimx.second)
+    val axis = if (rpmOnX) kfldimx.first.yAxis else kfldimx.first.xAxis
     if (conflict == null || axis == null) return kfldimx
-    val definition = kfldimx.first.copy(
-        xAxis = axis.copy(equation = conflict.readsAxis.equation, varId = conflict.readsAxis.varId)
-    )
-    val map = Map3d(conflict.otherReading.toTypedArray(), kfldimx.second.yAxis, kfldimx.second.zAxis)
-    return definition to map
+    return if (rpmOnX) {
+        val definition = kfldimx.first.copy(
+            yAxis = axis.copy(equation = conflict.readsAxis.equation, varId = conflict.readsAxis.varId)
+        )
+        val map = Map3d(kfldimx.second.xAxis, conflict.otherReading.toTypedArray(), kfldimx.second.zAxis)
+        definition to map
+    } else {
+        val definition = kfldimx.first.copy(
+            xAxis = axis.copy(equation = conflict.readsAxis.equation, varId = conflict.readsAxis.varId)
+        )
+        val map = Map3d(conflict.otherReading.toTypedArray(), kfldimx.second.yAxis, kfldimx.second.zAxis)
+        definition to map
+    }
 }

@@ -718,6 +718,7 @@ data class EcuCalibrationSnapshot(
                         tn.startsWith("$sym ", ignoreCase = true) ||
                         tn.startsWith("$sym(", ignoreCase = true) ||
                         tn.startsWith("${sym}_", ignoreCase = true) ||
+                        tn.contains("($sym)", ignoreCase = true) ||
                         td.equals(sym, ignoreCase = true) ||
                         td.startsWith("$sym ", ignoreCase = true) ||
                         td.startsWith("$sym[", ignoreCase = true)
@@ -758,7 +759,9 @@ data class EcuCalibrationSnapshot(
                         tn.startsWith("LDRXN ", ignoreCase = true) ||
                         tn.startsWith("LDRXN(", ignoreCase = true) ||
                         tn.startsWith("LDRXN_", ignoreCase = true) ||
-                        tn.startsWith("[LDRXN]", ignoreCase = true)
+                        tn.startsWith("[LDRXN]", ignoreCase = true) ||
+                        tn.contains("(LDRXN)", ignoreCase = true) ||
+                        tn.contains("(LDXRN)", ignoreCase = true)
                 }
                 if (candidates.isEmpty()) return null
                 // Exclude PSI / bar display aliases (many 5120 XDFs define both % load and (PSI) views)
@@ -783,7 +786,9 @@ data class EcuCalibrationSnapshot(
 
             val rawKfmiopPair = bySlot(CalibrationMapSlot.KFMIOP)
                 ?: mapList.firstOrNull { (d, m) -> (d.tableName.equals("KFMIOP", true) || d.tableName.equals("KFLMIOP", true)) && m.zAxis.size >= 2 }
-            val rawKfmiop = rawKfmiopPair?.second ?: byProfile("KFMIOP") ?: byName2d("KFMIOP", "KFLMIOP", "Opt eng tq")
+                ?: byProfilePair("KFMIOP")
+                ?: byName2dPair("KFMIOP", "KFLMIOP", "Opt eng tq")
+            val rawKfmiop = rawKfmiopPair?.second
             val kfmiop = rawKfmiop?.let {
                 val swap = ecuModule.physics.isKfmiopStoredRpmOnX(rawKfmiopPair?.first)
                 ecu.api.KfmiopAxisOrientation.normalize(it, swap)

@@ -49,6 +49,8 @@ object Med9Module : EcuModule {
         defaultLogPlotterPreset = VehicleDynoProfile.GOLF_R_S3,
         applyKftarx = false
     ) {
+        override fun defaultGearRatios(): DoubleArray = Med9PhysicsModel.defaultGearRatios
+
         override fun computeClosedLoopPidStep(
             pidMode: PidSimulator.PidMode,
             timeSec: Double,
