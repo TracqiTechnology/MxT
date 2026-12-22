@@ -672,7 +672,7 @@ class CliContext(
             "apply", "apply_to_draft", "append", "curves", "include_curves",
             "confirm_shared_axes", "confirm", "wideband", "wot_wideband",
             "include_wot_wideband", "json", "help", "h", "open_draft", "load_logs",
-            "include_values", "afr", "replace",
+            "include_values", "replace",
         )
 
         fun tokenize(line: String): Array<String> {

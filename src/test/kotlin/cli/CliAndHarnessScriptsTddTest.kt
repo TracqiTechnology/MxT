@@ -148,6 +148,52 @@ class CliAndHarnessScriptsTddTest {
     }
 
     @Test
+    fun `space-separated --afr and --gas-density flags propagate E85 stoichiometry and wideband AFR file path`(@TempDir dir: File) {
+        val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf").copyTo(File(dir, "551m.xdf"))
+        val bin = File("example/me7/bin/8D0907551M-0002.bin").copyTo(File(dir, "551m.bin"))
+        val me7Log = File("example/me7/logs/me7/log_typical_20180722_131032.csv").copyTo(File(dir, "me7.csv"))
+        val afrLog = File("example/me7/logs/ziet/zeitronix.csv").copyTo(File(dir, "afr.csv"))
+
+        val engine = MxTAgentEngine(storeRoot = File(dir, "store"))
+        try {
+            val loaded = json.parseToJsonElement(
+                captureCli(engine, "load-ecu", xdf.absolutePath, bin.absolutePath, "--draft", "--json")
+            ).jsonObject
+            assertTrue(loaded["ok"]!!.jsonPrimitive.boolean)
+
+            // Hand-derived E85 KRKTE: 50.2624 * (2.671 / 6) / (550 * 0.785 * 9.8 * 0.00068 * 100 / 60 ...):
+            // KrkteCalculator: airMassPerStrokeG = 1.2929 * (2.671 / 6) = 0.575556 g;
+            // stoichFuelMassG = 0.575556 / 9.8 = 0.058730 g; injectorFlowGPerMs = (550 * 0.785) / 60000 = 0.00719583 g/ms;
+            // krkte = (0.058730 / 0.00719583) / (100 * 1.05) -> ~0.0777–0.0816 ms/% (vs gasoline 14.7 ~0.053 ms/%).
+            val krkteOut = captureCli(
+                engine,
+                "calibrate-me7", "krkte",
+                "--displacement", "2671",
+                "--cylinders", "6",
+                "--injector", "550",
+                "--afr", "9.8",
+                "--gas-density", "0.785",
+                "--dry-run",
+                "--json",
+            )
+            val krkteRes = json.parseToJsonElement(krkteOut).jsonObject
+            assertTrue(krkteRes["ok"]!!.jsonPrimitive.boolean, "calibrate-me7 krkte failed: $krkteOut")
+            assertEquals(9.8, krkteRes["stoich_afr"]!!.jsonPrimitive.content.toDouble(), 1e-3, "Space-separated --afr 9.8 must not be swallowed as boolean true: $krkteOut")
+            val calcKrkte = krkteRes["calculated_krkte"]!!.jsonPrimitive.content.toDouble()
+            assertTrue(calcKrkte > 0.075, "E85 --afr 9.8 --gas-density 0.785 KRKTE must be ~0.0816 (not ~0.053 gasoline fallback), got $calcKrkte")
+
+            // logs load <me7.csv> --afr <afr.csv> must pass wideband AFR path via afr_path, not boolean true.
+            val logsOut = captureCli(engine, "logs", "load", me7Log.absolutePath, "--afr", afrLog.absolutePath, "--json")
+            val logsRes = json.parseToJsonElement(logsOut).jsonObject
+            assertTrue(logsRes["ok"]!!.jsonPrimitive.boolean, "logs load --afr failed: $logsOut")
+            assertEquals(1, logsRes["ecu_logs_loaded"]?.jsonPrimitive?.int ?: 0, "Expected 1 ECU log loaded: $logsOut")
+            assertEquals(1, logsRes["afr_logs_loaded"]?.jsonPrimitive?.int ?: 0, "Expected 1 AFR file loaded via --afr <path>: $logsOut")
+        } finally {
+            engine.close()
+        }
+    }
+
+    @Test
     @DisabledOnOs(OS.WINDOWS)
     fun `issue 377 - bin mxtcli and bin mxt-mcp preserve spaces and single quotes for Gradle --args`(@TempDir dir: File) {
         val capturedArgsFile = File(dir, "captured_gradle_args.txt")
