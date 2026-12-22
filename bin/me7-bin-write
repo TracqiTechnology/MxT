@@ -73,6 +73,10 @@ import re
 import shutil
 import struct
 import sys
+
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, 'reconfigure'):
+        _stream.reconfigure(encoding='utf-8', errors='replace')
 import xml.etree.ElementTree as ET
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -376,9 +380,56 @@ def action_iat_taper(data: bytearray, map_def: MapDef, source_data: bytes,
 
 
 def parse_optimizer_output(text: str) -> Tuple[Optional[List[List[float]]], Optional[List[List[float]]]]:
-    """Parse MxT optimizer output to extract KFLDRL and KFLDIMX suggestion tables."""
+    """Parse MxT optimizer output (JSON suggested_maps or legacy text tables) for KFLDRL and KFLDIMX."""
     kfldrl = None
     kfldimx = None
+
+    decoder = json.JSONDecoder()
+    idx = 0
+    while idx < len(text):
+        brace = text.find('{', idx)
+        if brace < 0:
+            break
+        try:
+            obj, end_idx = decoder.raw_decode(text, brace)
+            idx = end_idx
+            if isinstance(obj, dict):
+                suggested = obj.get('suggested_maps')
+                if isinstance(suggested, list):
+                    for entry in suggested:
+                        if not isinstance(entry, dict):
+                            continue
+                        mname = str(entry.get('map', '')).upper()
+                        vals = entry.get('suggested_values')
+                        if isinstance(vals, list) and vals:
+                            matrix = [[float(x) for x in row] for row in vals]
+                            if mname == 'KFLDRL':
+                                kfldrl = matrix
+                            elif mname == 'KFLDIMX':
+                                kfldimx = matrix
+                elif isinstance(suggested, dict):
+                    for key, mname in (('kfldrl', 'KFLDRL'), ('KFLDRL', 'KFLDRL'), ('kfldimx', 'KFLDIMX'), ('KFLDIMX', 'KFLDIMX')):
+                        entry = suggested.get(key)
+                        vals = entry.get('suggested_values') if isinstance(entry, dict) else entry
+                        if isinstance(vals, list) and vals:
+                            matrix = [[float(x) for x in row] for row in vals]
+                            if mname == 'KFLDRL':
+                                kfldrl = matrix
+                            else:
+                                kfldimx = matrix
+                for key, mname in (('KFLDRL', 'KFLDRL'), ('KFLDIMX', 'KFLDIMX')):
+                    vals = obj.get(key)
+                    if isinstance(vals, list) and vals and isinstance(vals[0], list):
+                        matrix = [[float(x) for x in row] for row in vals]
+                        if mname == 'KFLDRL':
+                            kfldrl = matrix
+                        else:
+                            kfldimx = matrix
+        except (json.JSONDecodeError, ValueError, TypeError):
+            idx = brace + 1
+
+    if kfldrl is not None or kfldimx is not None:
+        return kfldrl, kfldimx
 
     lines = text.split('\n')
     i = 0
@@ -456,7 +507,7 @@ def _parse_table_block(lines: List[str], start: int) -> Optional[List[List[float
 
 def parse_knock_json(json_path: str) -> Dict:
     """Parse knock analysis JSON and extract KFZWOP reduction recommendations."""
-    with open(json_path) as f:
+    with open(json_path, encoding='utf-8', errors='replace') as f:
         data = json.load(f)
 
     reductions = {}
@@ -510,7 +561,7 @@ def read_csv_values(csv_path: str) -> List[List[float]]:
     Expects: first column is row label (RPM), first row is column label (load/pressure).
     """
     rows = []
-    with open(csv_path) as f:
+    with open(csv_path, encoding='utf-8', errors='replace') as f:
         reader = csv.reader(f)
         header = next(reader)  # Skip header row
         for row in reader:
@@ -594,10 +645,13 @@ def main():
 
         elif atype == 'optimizer':
             opt_path = action['file']
-            with open(opt_path) as f:
+            with open(opt_path, encoding='utf-8', errors='replace') as f:
                 opt_text = f.read()
 
             kfldrl_vals, kfldimx_vals = parse_optimizer_output(opt_text)
+
+            if not kfldrl_vals and not kfldimx_vals:
+                print("  WARNING: Could not parse KFLDRL or KFLDIMX from optimizer output")
 
             if kfldrl_vals and 'KFLDRL' in maps:
                 record = action_set_map_values(data, maps['KFLDRL'], kfldrl_vals, args.verbose)
@@ -608,8 +662,8 @@ def main():
                     print(f"  {d}")
                 if len(record.details) > 3:
                     print(f"  ... ({len(record.details) - 3} more)")
-            else:
-                print("  WARNING: Could not parse KFLDRL from optimizer output")
+            elif kfldimx_vals:
+                print("  INFO: Optimizer reported no KFLDRL changes needed")
 
             if kfldimx_vals and 'KFLDIMX' in maps:
                 record = action_set_map_values(data, maps['KFLDIMX'], kfldimx_vals, args.verbose)
@@ -620,8 +674,8 @@ def main():
                     print(f"  {d}")
                 if len(record.details) > 3:
                     print(f"  ... ({len(record.details) - 3} more)")
-            else:
-                print("  WARNING: Could not parse KFLDIMX from optimizer output")
+            elif kfldrl_vals:
+                print("  INFO: Optimizer reported no KFLDIMX changes needed")
 
         elif atype == 'knock':
             knock_path = action['file']
@@ -682,7 +736,7 @@ def main():
 
         elif atype == 'changes':
             changes_path = action['file']
-            with open(changes_path) as f:
+            with open(changes_path, encoding='utf-8', errors='replace') as f:
                 changes = json.load(f)
 
             for change in changes.get('changes', []):
@@ -712,7 +766,7 @@ def main():
                 safety_args = [sys.executable, safety_script,
                                '--xdf', args.xdf, '--bin', tmp_path,
                                '--reference', args.bin, '--all', '--format', 'json']
-                result = subprocess.run(safety_args, capture_output=True, text=True)
+                result = subprocess.run(safety_args, capture_output=True, text=True, encoding='utf-8', errors='replace')
                 os.unlink(tmp_path)
 
                 safety_result = json.loads(result.stdout)
@@ -783,7 +837,7 @@ def write_changelog(path: str, args, records: List[ChangeRecord],
                     total_bytes: int, maps: Dict[str, MapDef],
                     source_data: bytes, new_data: bytearray):
     """Write a detailed changelog file."""
-    with open(path, 'w') as f:
+    with open(path, 'w', encoding='utf-8') as f:
         f.write(f"ME7 Binary Writer Changelog\n")
         f.write(f"{'='*60}\n")
         f.write(f"Timestamp: {datetime.now().isoformat()}\n")

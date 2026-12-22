@@ -315,7 +315,7 @@ private fun WdkugdnTab(
 
                 if (!state.wdkugdnConfigured || !state.kfwdkmsnConfigured) {
                     Text(
-                        text = "Configure the WDKUGDN and KFWDKMSN map definitions in the Configuration screen.",
+                        text = "Configure the WDKUGDN and KFWDKMSN map definitions in Setup.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 8.dp)
@@ -806,7 +806,7 @@ private fun AlphaNDiagnosticTab(
 
                                 if (state.kfpbrkTableDef == null) {
                                     Text(
-                                        text = "KFPBRK not configured. Select the KFPBRK map in the Configuration screen.",
+                                        text = "KFPBRK not configured. Select the KFPBRK map in Setup.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.error,
                                         modifier = Modifier.padding(top = 4.dp)

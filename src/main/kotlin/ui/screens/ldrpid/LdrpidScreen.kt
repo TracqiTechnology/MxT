@@ -841,9 +841,9 @@ private fun LdrpidWriteSection(
             if (!canWriteKfldrl || !canWriteKfldimx) {
                 val message = when {
                     !binLoaded -> "Load a BIN file to write."
-                    !kfldrlConfigured && !kfldimxConfigured -> "Select KFLDRL and KFLDIMX map definitions in Configuration."
-                    !kfldrlConfigured -> "Select the KFLDRL map definition in Configuration."
-                    !kfldimxConfigured -> "Select the KFLDIMX map definition in Configuration."
+                    !kfldrlConfigured && !kfldimxConfigured -> "Select KFLDRL and KFLDIMX map definitions in Setup."
+                    !kfldrlConfigured -> "Select the KFLDRL map definition in Setup."
+                    !kfldimxConfigured -> "Select the KFLDIMX map definition in Setup."
                     else -> if (writeTarget.isWritable) "Load log data to generate maps." else null
                 }
                 if (message != null) Text(

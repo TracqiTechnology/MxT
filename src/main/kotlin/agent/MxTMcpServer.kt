@@ -269,7 +269,7 @@ class MxTMcpServer(
                 prop("revision", "integer", "Revision number to open (default: active/on-the-car revision; explicitly setting revision opens that revision instead of an open draft unless open_draft=true)")
                 prop("open_draft", "boolean", "Attach to existing open draft BIN on open_car (default true when revision is omitted, false when revision is explicitly provided)")
                 prop("from_revision", "integer", "Parent revision number when branching a new draft")
-                prop("draft_path", "string", "Output BIN path when creating a standalone draft outside ~/.mxt")
+                prop("draft_path", "string", "Output BIN path when creating a standalone draft outside the MxT project store")
                 prop("name", "string", "Revision name when calling finish_draft")
                 prop("load_logs", "boolean", "Auto-load the car's revision logs on open_car (default true)")
             },

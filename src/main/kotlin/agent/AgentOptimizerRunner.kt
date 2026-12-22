@@ -13,6 +13,7 @@ import domain.model.optimizer.OptimizerCalculator
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -113,6 +114,7 @@ internal object AgentOptimizerRunner {
         ) { "Optimizer is not supported for ECU platform ${engine.platform.name}" }
 
         val stagedDeltas = mutableMapOf<String, Pair<TableDefinition, MapDelta>>()
+        val stagedWriteMaps = mutableMapOf<String, Map3d>()
         val proposedWrites = mutableListOf<Pair<TableDefinition, Map3d>>()
         val stagedProposals = mutableMapOf<String, Pair<TableDefinition, Map3d>>()
         val wantedTargets = args.strList("targets").map { it.uppercase(Locale.ROOT) }.toSet()
@@ -127,6 +129,7 @@ internal object AgentOptimizerRunner {
                 "KFLDIMX" -> norm.kfldimxWriteDenormalize(delta.suggested)
                 else -> delta.suggested
             }
+            stagedWriteMaps[name] = writeMap
             stagedProposals[name] = pair.first to if (name == "KFLDIMX" || name == "KFMIRL" || name == "KFLDRL") writeMap else delta.suggested
             if (wantedTargets.isEmpty() || name in wantedTargets) {
                 proposedWrites += pair.first to writeMap
@@ -187,6 +190,13 @@ internal object AgentOptimizerRunner {
                         put("cells_with_data", delta.cellsWithData)
                         put("total_cells", delta.totalCells)
                         put("avg_samples_per_cell", num(delta.avgSamplesPerModifiedCell, 1))
+                        stagedWriteMaps[name]?.let { wm ->
+                            putJsonArray("suggested_values") {
+                                wm.zAxis.forEach { row ->
+                                    add(JsonArray(row.map { v -> num(v, 4) }))
+                                }
+                            }
+                        }
                     }
                 }
             }

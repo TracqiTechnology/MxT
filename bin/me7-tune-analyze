@@ -40,12 +40,12 @@
 #   ECUXPLOT_DIR  Path to ecuxPlot project (default: ~/Projects/ecuxplot)
 #
 # Examples:
-#   # Full analysis of Washington tune
+#   # Full analysis against canonical 551M definition and ME7Logger logs
 #   bin/me7-tune-analyze \
-#     --xdf ~/Dropbox/S4/8D0907551M-latest/8D0907551M-20190711.xdf \
-#     --bin ~/Dropbox/S4/tunes/kaleb/v3.2.1/mmodified_v321.bin \
-#     --logs ~/Dropbox/S4/ME7Logger/logs/ \
-#     --baseline-bin ~/Dropbox/S4/tunes/kaleb/v2.7.4/mmodified_v274.bin
+#     --xdf binaries/me7/8D0907551M-0002.xdf \
+#     --bin /path/to/current.bin \
+#     --logs example/me7/logs/me7/ \
+#     --baseline-bin binaries/me7/8D0907551M-0002.bin
 #
 #   # Quick optimizer-only run
 #   bin/me7-tune-analyze --xdf X --bin B --logs L --skip-ecuxplot --skip-knock
@@ -80,8 +80,9 @@ VERBOSE=false
 # ── Argument parsing ─────────────────────────────────────────────────────────
 
 usage() {
-    head -n 48 "$0" | tail -n +3 | sed 's/^# \?//'
-    exit 1
+    local code="${1:-0}"
+    head -n 51 "$0" | tail -n +3 | sed 's/^# \?//'
+    exit "$code"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -101,8 +102,8 @@ while [[ $# -gt 0 ]]; do
         --skip-knock) SKIP_KNOCK=true; shift;;
         --json)       JSON_OUTPUT=true; shift;;
         --verbose)    VERBOSE=true; shift;;
-        --help|-h)    usage;;
-        *) echo "Unknown option: $1"; usage;;
+        --help|-h)    usage 0;;
+        *) echo "Unknown option: $1"; usage 1;;
     esac
 done
 
@@ -157,7 +158,26 @@ fi
 run_mxt() {
     local commands="$1"
     local output_file="${2:-/dev/stdout}"
-    echo "$commands" | (cd "$MXT_DIR" && ./gradlew -q cli 2>/dev/null) > "$output_file"
+    if [[ -n "${MXT_JAVA_BIN:-}" && -n "${MXT_CLI_CLASSPATH:-}" ]]; then
+        local cli_args=()
+        [[ -n "${MXT_STORE_DIR:-}" ]] && cli_args+=("--store=$MXT_STORE_DIR")
+        printf '%s\n' "$commands" | "$MXT_JAVA_BIN" \
+            --add-opens=java.base/java.lang=ALL-UNNAMED \
+            --add-opens=java.base/java.nio=ALL-UNNAMED \
+            --add-opens=java.base/java.io=ALL-UNNAMED \
+            --add-opens=java.base/java.util=ALL-UNNAMED \
+            -cp "$MXT_CLI_CLASSPATH" \
+            cli.MxTCliKt "${cli_args[@]+"${cli_args[@]}"}" 2>/dev/null > "$output_file"
+    else
+        local gradlew="${MXT_GRADLEW:-./gradlew}"
+        if [[ -n "${MXT_STORE_DIR:-}" ]]; then
+            local sq_repl="'\"'\"'"
+            local escaped_store="${MXT_STORE_DIR//\'/$sq_repl}"
+            printf '%s\n' "$commands" | (cd "$MXT_DIR" && "$gradlew" -q --console=plain cli --args="'--store=${escaped_store}'" 2>/dev/null) > "$output_file"
+        else
+            printf '%s\n' "$commands" | (cd "$MXT_DIR" && "$gradlew" -q --console=plain cli 2>/dev/null) > "$output_file"
+        fi
+    fi
 }
 
 # ── Helper: run ecuxPlot CLI commands via pipe ───────────────────────────────
@@ -201,7 +221,7 @@ log_info "Found $LOG_COUNT log files"
 log_step "Phase 1: ECU Map Extraction (MxT CLI)"
 
 MXT_COMMANDS="load-ecu \"$XDF_FILE\" \"$BIN_FILE\"
-summary
+status
 maps"
 
 # Extract key maps individually
@@ -214,7 +234,7 @@ done
 # Export key maps to CSV
 for map_name in $KEY_MAPS; do
     MXT_COMMANDS="$MXT_COMMANDS
-export $map_name \"$REPORT_DIR/${map_name}.csv\""
+export map_csv \"$REPORT_DIR/${map_name}.csv\" --map $map_name"
 done
 
 MXT_COMMANDS="$MXT_COMMANDS
@@ -230,11 +250,11 @@ if [[ -n "$BASELINE_BIN" ]]; then
     log_step "Phase 1b: Baseline Binary Comparison"
 
     BASELINE_COMMANDS="load-ecu \"$XDF_FILE\" \"$BASELINE_BIN\"
-summary"
+status"
 
     for map_name in $KEY_MAPS; do
         BASELINE_COMMANDS="$BASELINE_COMMANDS
-export $map_name \"$REPORT_DIR/baseline_${map_name}.csv\""
+export map_csv \"$REPORT_DIR/baseline_${map_name}.csv\" --map $map_name"
     done
 
     BASELINE_COMMANDS="$BASELINE_COMMANDS
@@ -271,7 +291,7 @@ if ! $SKIP_OPTIMIZER; then
     log_step "Phase 2: MxT Optimizer"
 
     OPT_COMMANDS="load-ecu \"$XDF_FILE\" \"$BIN_FILE\"
-load-logs \"$LOG_DIR\" --type optimizer
+logs load \"$LOG_DIR\"
 optimize
 quit"
 
@@ -285,7 +305,7 @@ fi
 log_step "Phase 3: KRKTE Injection Constant"
 
 KRKTE_COMMANDS="load-ecu \"$XDF_FILE\" \"$BIN_FILE\"
-krkte --displacement $DISPLACEMENT --injector $INJECTOR --afr $AFR --gas-density $GAS_DENSITY
+calibrate-me7 krkte --displacement $DISPLACEMENT --cylinders $CYLINDERS --injector $INJECTOR --stoich-afr $AFR --fuel-density-g-cc $GAS_DENSITY
 quit"
 
 log_info "Calculating KRKTE for ${DISPLACEMENT}cc / ${INJECTOR}cc / AFR=$AFR..."
@@ -297,8 +317,8 @@ log_info "KRKTE output saved to $REPORT_DIR/phase3_krkte.txt"
 log_step "Phase 4: MLHFM MAF Correction"
 
 MLHFM_COMMANDS="load-ecu \"$XDF_FILE\" \"$BIN_FILE\"
-load-logs \"$LOG_DIR\" --type closed
-mlhfm-correct --mode closed
+logs load \"$LOG_DIR\"
+calibrate-me7 mlhfm --mode closed
 quit"
 
 log_info "Running closed-loop MLHFM correction..."
@@ -310,8 +330,8 @@ log_info "MLHFM output saved to $REPORT_DIR/phase4_mlhfm.txt"
 log_step "Phase 5: Mechanical Limit Detection"
 
 LIMITS_COMMANDS="load-ecu \"$XDF_FILE\" \"$BIN_FILE\"
-load-logs \"$LOG_DIR\" --type optimizer
-limits
+logs load \"$LOG_DIR\"
+logs limits
 quit"
 
 log_info "Checking mechanical limits..."

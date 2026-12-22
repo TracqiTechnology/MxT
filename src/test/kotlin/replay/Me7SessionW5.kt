@@ -88,7 +88,9 @@ object Me7SessionW5 {
     fun definesDamosOnlyMaps(xdfPath: String): Boolean = "/s4/" !in xdfPath
 
     fun titlesOf(pair: BinPair): Titles = when (pair.xdfPath.substringAfterLast('/')) {
-        "8D0907551M-20190711.xdf" -> Titles("KFZW", "KFZW2", damosOnlyMaps = true)
+        "8D0907551M-20190711.xdf",
+        "8D0907551M-0002.xdf",
+        "8D0907551M-0002-5120-16bit-kfzw.xdf" -> Titles("KFZW", "KFZW2", damosOnlyMaps = true)
         "8D0907551M-20190711-kfldhbn16.xdf" -> Titles("KFZW", "KFZW2", damosOnlyMaps = false)
         "8D0907551M-20170411-16bit-kfzw.xdf" -> Titles("KFZW (16-bit load)", "KFZW2 (16-bit load)", damosOnlyMaps = true)
         "8D0907551M-20170411.xdf" -> Titles("KFZW (16-bit load)", "KFZW2 (16-bit load)", damosOnlyMaps = false)
@@ -108,7 +110,10 @@ object Me7SessionW5 {
      * size; partial overlaps cannot be written safely"), and this session pinned that refusal (#153).
      * The write now goes through.
      */
-    fun hasHexView(pair: BinPair): Boolean = pair.xdfPath.substringAfterLast('/') == "8D0907551M-20190711-kfldhbn16.xdf"
+    fun hasHexView(pair: BinPair): Boolean = pair.xdfPath.substringAfterLast('/') in setOf(
+        "8D0907551M-20190711-kfldhbn16.xdf",
+        "8D0907551M-0002-5120-16bit-kfzw.xdf"
+    )
 
     /**
      * [HEX_VIEW]'s raw words after the KFZW write: the little-endian words of [ZW_X16_WRITTEN] read by

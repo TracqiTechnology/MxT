@@ -76,7 +76,7 @@ fun A2lToXdfScreen() {
 
                 if (!a2lFile.exists() || !a2lFile.isFile) {
                     Text(
-                        text = "No A2L file loaded. Load one in Configuration → A2L Calibration File.",
+                        text = "No A2L file loaded. Load one in Setup → A2L Calibration File.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error
                     )

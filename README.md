@@ -217,8 +217,6 @@ Each ECU family has its own Calibration and Tools tabs. The table lists supporte
 
 Variant coverage depends on the available definitions. For MED17, [Dyno Spectrum DS1 is the supported workflow and OEM Bosch is experimental](documentation/med17-calibration-guide.md#choosing-a-calibration-strategy). Bundled profiles are included for the Audi B5 S4/RS4 2.7T, B5/B6 A4 1.8T, Audi TT 1.8T, VW Golf/Jetta 1.8T (ME7), Audi RS3/TTRS 2.5T TFSI (MED17), VW/Audi 1.8T AGU (Motronic), and VW Golf GTI 2.0 TFSI (MED9).
 
-On Motronic, the rail still shows **Optimizer** and **Simulate**, which are outside its supported workflow.
-
 On MED9, **Closed Loop** and **Open Loop** open but say that no correction can be calculated: they correct a voltage-based MLHFM, and the MED9 MAF is period-based.
 
 [Platform Differences](#platform-differences) compares the four ECU families map by map, and the [tool catalog](#tool-catalog) describes each tab.

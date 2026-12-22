@@ -14,7 +14,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun WorkflowGuidanceCards(
     onStartCalibration: () -> Unit,
-    onStartOptimizer: () -> Unit
+    onStartOptimizer: (() -> Unit)? = null
 ) {
     Column {
         Text(
@@ -90,74 +90,76 @@ fun WorkflowGuidanceCards(
                 }
             }
 
-            // Arrow connector
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                contentDescription = "then",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier
-                    .padding(top = 36.dp)
-                    .size(24.dp)
-            )
+            if (onStartOptimizer != null) {
+                // Arrow connector
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = "then",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(top = 36.dp)
+                        .size(24.dp)
+                )
 
-            // Step 2: Optimizer
-            ElevatedCard(
-                modifier = Modifier.weight(1f)
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(bottom = 12.dp)
-                    ) {
-                        Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(32.dp)
+                // Step 2: Optimizer
+                ElevatedCard(
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(bottom = 12.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = "2",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "2",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
                             }
+
+                            Spacer(modifier = Modifier.width(12.dp))
+
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.TrendingUp,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+
+                            Spacer(modifier = Modifier.width(8.dp))
+
+                            Text(
+                                text = "Optimization",
+                                style = MaterialTheme.typography.titleSmall
+                            )
                         }
 
-                        Spacer(modifier = Modifier.width(12.dp))
-
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.TrendingUp,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
+                        Text(
+                            text = "The end goal for everyone — stock and modified alike. Analyzes WOT logs to " +
+                                "fine-tune KFLDRL, KFLDIMX, and KFPBRK so that requested boost and load match " +
+                                "what the engine actually produces.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 4.dp)
                         )
-
-                        Spacer(modifier = Modifier.width(8.dp))
 
                         Text(
-                            text = "Optimization",
-                            style = MaterialTheme.typography.titleSmall
+                            text = "Only works correctly when base maps are properly calibrated to the engine.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 16.dp)
                         )
-                    }
 
-                    Text(
-                        text = "The end goal for everyone — stock and modified alike. Analyzes WOT logs to " +
-                            "fine-tune KFLDRL, KFLDIMX, and KFPBRK so that requested boost and load match " +
-                            "what the engine actually produces.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 4.dp)
-                    )
-
-                    Text(
-                        text = "Only works correctly when base maps are properly calibrated to the engine.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 16.dp)
-                    )
-
-                    FilledTonalButton(onClick = onStartOptimizer) {
-                        Text("Start Optimizing")
+                        FilledTonalButton(onClick = onStartOptimizer) {
+                            Text("Start Optimizing")
+                        }
                     }
                 }
             }

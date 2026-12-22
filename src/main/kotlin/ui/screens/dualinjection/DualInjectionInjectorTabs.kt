@@ -294,7 +294,7 @@ internal fun PortInjectorTab(
                 if (!state.canWritePortKrkte) {
                     val message = when {
                         !state.binLoaded -> "Load a BIN file to write."
-                        !port.pfiMapConfigured -> "Configure the KRKATE_PFI map definition in the Configuration screen."
+                        !port.pfiMapConfigured -> "Configure the KRKATE_PFI map definition in Setup."
                         port.scalingResult == null -> "Calculate a scale factor first."
                         else -> ""
                     }
@@ -566,7 +566,7 @@ internal fun DirectInjectorTab(
                 if (!state.canWriteDirectKrkte) {
                     val message = when {
                         !state.binLoaded -> "Load a BIN file to write."
-                        !direct.gdiMapConfigured -> "Configure the KRKATE_GDI map definition in the Configuration screen."
+                        !direct.gdiMapConfigured -> "Configure the KRKATE_GDI map definition in Setup."
                         direct.scalingResult == null -> "Calculate a scale factor first."
                         else -> ""
                     }
