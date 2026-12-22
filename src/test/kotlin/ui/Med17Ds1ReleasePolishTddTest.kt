@@ -16,6 +16,7 @@ import data.project.CarContext
 import di.MxTKoin
 import di.ProvideCarScope
 import di.rememberSimulatorViewModel
+import domain.port.SimulationLogRef
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -28,9 +29,11 @@ import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.TestCarFixture
 import support.runReplayUiTest
+import ui.screens.optimizer.OptimizerScreen
 import ui.screens.optimizer.OptimizerToolLogsInput
 import ui.screens.optimizer.OptimizerViewModel
 import ui.screens.simulator.SimulatorScreen
+import ui.screens.simulator.SimulatorToolLogsInput
 import ui.screens.simulator.SimulatorViewModel
 import ui.theme.MxTTheme
 import java.io.File
@@ -223,33 +226,8 @@ class Med17Ds1ReleasePolishTddTest {
         val xdf404e = PrivateTestData.file("example/med17/404E/404E_normal.xdf").copyTo(File(dir, "404E_normal.xdf"))
         val bin404e = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin").copyTo(File(dir, "404E_stock.bin"))
 
-        fun writeDs1WotLog(name: String, peakDiMs: Double): File = File(dir, name).apply {
-            val sb = StringBuilder()
-            sb.appendLine("DS1 firmware:test,MED17")
-            sb.appendLine(
-                "Time(s),Eng spd(nmot_w)(1/min),Throttle(wdkba)(%DK),WGDC(tvldste_w)(%)," +
-                    "Pres atmo(pu_w)(hPa),Pres pre throt(pvdg1_w)(hPa),Pres tgt before throt(pvds_w)(hPa)," +
-                    "Load tgt from tq req(rlmds_w)(%),Load rel(rl_w)(%),Conv fac pres:load(fupsrls_w)(%/hPa)," +
-                    "Inj puls all(ti_l)(ms),New split fac value unlim(InjSys_facPrtnPfiSpUnlimModNew)(-)," +
-                    "Ethanol(ethanolpercent)(%),Map switch(mapswitch)(-)"
-            )
-            for (i in 0 until 25) {
-                val t = i * 0.08
-                val rpm = 3200.0 + i * 140.0
-                val di = if (i in 12..18) peakDiMs else 4.20
-                sb.appendLine(
-                    String.format(
-                        Locale.ROOT,
-                        "%.2f,%.0f,99.5,68.0,1005.0,2550.0,2600.0,245.0,240.0,0.1035,%.2f,0.32,78.0,1",
-                        t, rpm, di
-                    )
-                )
-            }
-            writeText(sb.toString())
-        }
-
-        val log545ms = writeDs1WotLog("wot_di_545ms.csv", peakDiMs = 5.45)
-        val log635ms = writeDs1WotLog("wot_di_635ms.csv", peakDiMs = 6.35)
+        val log545ms = writeDs1WotLog(dir, "wot_di_545ms.csv", peakDiMs = 5.45)
+        val log635ms = writeDs1WotLog(dir, "wot_di_635ms.csv", peakDiMs = 6.35)
 
         // 1. DNWA 404H in OptimizerViewModel: 5.45 ms exceeds DNWA's 5.0 ms HPFP ceiling -> MUST alert!
         TestCarFixture.unconfined(File(dir, "opt-dnwa-store")).use { fx ->
@@ -350,5 +328,138 @@ class Med17Ds1ReleasePolishTddTest {
                 scope.close()
             }
         }
+    }
+
+    /**
+     * Real logs on different fuels in one revision: 2024-05-19 is an ethanol log mostly on slot 1, 2026-03-22 a
+     * gasoline log on slot 0. Counting the CSV rows with wdkba >= 75 and nmot_w >= 1800, most WOT rows ran
+     * Gasoline 0. No log ran mostly on Ethanol 0, which pairs the all-row ethanol median with the WOT slot.
+     */
+    @Test
+    fun `Simulator auto-sync on logs with different fuels picks a DS1 bank and slot that one log ran`(
+        @TempDir dir: File
+    ) {
+        val xdf404e = PrivateTestData.file("example/med17/404E/404E_normal.xdf").copyTo(File(dir, "404E_normal.xdf"))
+        val bin404e = PrivateTestData.file("example/med17/404E/ots/ots-stage-2-980cc.bin").copyTo(File(dir, "404E_stage2.bin"))
+        val ethanolLog = PrivateTestData.file("example/med17/logs/2024-05-19_00.38.06_log.csv")
+        val gasolineLog = PrivateTestData.file("example/med17/logs/2026-03-22_18.13.11_log.csv")
+
+        TestCarFixture.unconfined(File(dir, "sim-mixed-store")).use { fx ->
+            val opened = fx.openCar(
+                family = EcuPlatform.MED17,
+                bin = bin404e,
+                xdf = xdf404e,
+                carName = "RS3 DAZA flex",
+                openDraft = false,
+                awaitParse = true
+            )
+            fx.applyBundledProfile("/profiles/MED17_162_RS3_TTRS_2_5T_DAZA.mxtprofile.json")
+            fx.logLibrary.import(opened.car, 0, listOf(ethanolLog, gasolineLog)).forEach {
+                assertTrue(it is ImportResult.Imported, "Expected DS1 log to import: $it")
+            }
+            val refs = fx.logLibrary.list(opened.car.id, 0).map { SimulationLogRef(it.id, it.sha256, it.revision, it.file) }
+            assertEquals(2, refs.size)
+
+            val ctx = CarContext.forCar(fx.openCar!!)
+            val (scope, _) = MxTKoin.openCarScope(fx.koin, ctx, "sim-vm-mixed")
+            try {
+                val vm = scope.get<SimulatorViewModel> { parametersOf(ctx) }
+                var reloads = 0
+                fun autoSyncedLabel(selected: List<SimulationLogRef>): String {
+                    vm.onToolLogsChanged(
+                        SimulatorToolLogsInput(
+                            reloads = reloads++,
+                            customised = false,
+                            selectedLogs = selected,
+                            sameEcuLogsByRevision = mapOf(0 to selected)
+                        )
+                    )
+                    return vm.uiState.value.ds1MapSwitchLabel
+                }
+                // Each log alone first: Gasoline 0 is also the label before any sync, so it proves nothing by itself.
+                assertEquals(setOf("Ethanol 1", "Gasoline 0"), refs.map { autoSyncedLabel(listOf(it)) }.toSet())
+                for (order in listOf(refs, refs.reversed())) {
+                    assertEquals(
+                        "Gasoline 0",
+                        autoSyncedLabel(order),
+                        "Auto-sync must pick the bank and slot most WOT rows ran"
+                    )
+                }
+            } finally {
+                scope.close()
+            }
+        }
+    }
+
+    @Test
+    fun `Optimizer Details shows each MED17 fueling alert once`(@TempDir dir: File) {
+        val xdf404h = PrivateTestData.file("example/med17/404H/404H_normal.xdf").copyTo(File(dir, "404H_normal.xdf"))
+        val bin404h = PrivateTestData.file("example/med17/404H/ots/ots-stage-2x-980cc.bin").copyTo(File(dir, "404H_st2x.bin"))
+
+        TestCarFixture.unconfined(File(dir, "opt-details-store")).use { fx ->
+            val opened = fx.openCar(
+                family = EcuPlatform.MED17,
+                bin = bin404h,
+                xdf = xdf404h,
+                carName = "2020 RS3 DNWA",
+                openDraft = false,
+                awaitParse = true
+            )
+            fx.applyBundledProfile("/profiles/MED17_162_RS3_TTRS_2_5T_DNWA.mxtprofile.json")
+            fx.logLibrary.import(opened.car, 0, listOf(writeDs1WotLog(dir, "wot_di_545ms.csv", peakDiMs = 5.45))).forEach {
+                assertTrue(it is ImportResult.Imported, "Expected DS1 log to import: $it")
+            }
+
+            runReplayUiTest(size = Size(1600f, 1400f)) {
+                setContent {
+                    MxTTheme {
+                        fx.ProvideKoin {
+                            ProvideCarScope(CarContext.forCar(fx.openCar!!), "opt-details-scope") {
+                                OptimizerScreen()
+                            }
+                        }
+                    }
+                }
+                waitUntil(timeoutMillis = 15_000L) {
+                    onAllNodes(hasText("Details"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                }
+                onNode(hasText("Details")).performClick()
+                waitUntil(timeoutMillis = 15_000L) {
+                    onAllNodesWithTag("opt-med17-fueling-health", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                }
+                waitForIdle()
+                assertEquals(
+                    1,
+                    onAllNodes(hasText("5.0 ms DNWA HPFP ceiling", substring = true), useUnmergedTree = true)
+                        .fetchSemanticsNodes().size,
+                    "The DI on-time alert belongs in the fueling health card only"
+                )
+            }
+        }
+    }
+
+    private fun writeDs1WotLog(dir: File, name: String, peakDiMs: Double): File = File(dir, name).apply {
+        val sb = StringBuilder()
+        sb.appendLine("DS1 firmware:test,MED17")
+        sb.appendLine(
+            "Time(s),Eng spd(nmot_w)(1/min),Throttle(wdkba)(%DK),WGDC(tvldste_w)(%)," +
+                "Pres atmo(pu_w)(hPa),Pres pre throt(pvdg1_w)(hPa),Pres tgt before throt(pvds_w)(hPa)," +
+                "Load tgt from tq req(rlmds_w)(%),Load rel(rl_w)(%),Conv fac pres:load(fupsrls_w)(%/hPa)," +
+                "Inj puls all(ti_l)(ms),New split fac value unlim(InjSys_facPrtnPfiSpUnlimModNew)(-)," +
+                "Ethanol(ethanolpercent)(%),Map switch(mapswitch)(-)"
+        )
+        for (i in 0 until 25) {
+            val t = i * 0.08
+            val rpm = 3200.0 + i * 140.0
+            val di = if (i in 12..18) peakDiMs else 4.20
+            sb.appendLine(
+                String.format(
+                    Locale.ROOT,
+                    "%.2f,%.0f,99.5,68.0,1005.0,2550.0,2600.0,245.0,240.0,0.1035,%.2f,0.32,78.0,1",
+                    t, rpm, di
+                )
+            )
+        }
+        writeText(sb.toString())
     }
 }

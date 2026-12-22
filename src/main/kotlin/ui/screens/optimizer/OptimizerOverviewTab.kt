@@ -398,8 +398,12 @@ internal fun OverviewTab(result: OptimizerCalculator.OptimizerResult, usesAdapti
         }
 
         // ── Warnings ─────────────────────────────────────────────
-        if (result.warnings.isNotEmpty()) {
-            result.warnings.forEachIndexed { index, warning ->
+        // The fueling health card above already lists its own alerts. They stay in result.warnings for the
+        // HTML report and the agent, which have no such card.
+        val shownInHealthCard = if (usesAdaptiveVe) result.med17FuelingHealth?.alerts.orEmpty() else emptyList()
+        val warnings = result.warnings.filterNot { it in shownInHealthCard }
+        if (warnings.isNotEmpty()) {
+            warnings.forEachIndexed { index, warning ->
                 Card(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
