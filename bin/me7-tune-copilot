@@ -40,6 +40,10 @@ from pathlib import Path
 BIN_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(BIN_DIR)
 
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, 'reconfigure'):
+        _stream.reconfigure(encoding='utf-8', errors='replace')
+
 
 def run_tool(name: str, args: list, capture: bool = True, check: bool = True) -> subprocess.CompletedProcess:
     """Run a bin/ tool with arguments."""
@@ -48,7 +52,7 @@ def run_tool(name: str, args: list, capture: bool = True, check: bool = True) ->
         raise FileNotFoundError(f"Tool not found: {tool_path}")
 
     cmd = [sys.executable, tool_path] + args
-    result = subprocess.run(cmd, capture_output=capture, text=True)
+    result = subprocess.run(cmd, capture_output=capture, text=True, encoding='utf-8', errors='replace')
     if check and result.returncode != 0:
         raise RuntimeError(f"{name} failed (exit {result.returncode}):\n{result.stderr}")
     return result
@@ -118,6 +122,7 @@ def run_mxt_cli(commands: list, xdf: str, bin_path: str, logs_dir: str = None,
 
     result = subprocess.run(
         runner_cmd, input=cmd_text, capture_output=True, text=True,
+        encoding='utf-8', errors='replace',
         cwd=PROJECT_DIR, timeout=300
     )
     if result.returncode != 0:
@@ -436,7 +441,9 @@ def cmd_apply(args):
         args.xdf, args.bin, args.logs, json_output=True
     )
 
-    opt_file = tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False, prefix='mxt_opt_')
+    opt_file = tempfile.NamedTemporaryFile(
+        mode='w', encoding='utf-8', suffix='.json', delete=False, prefix='mxt_opt_'
+    )
     opt_file.write(mxt_output)
     opt_file.close()
 

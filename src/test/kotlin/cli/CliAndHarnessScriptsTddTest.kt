@@ -308,9 +308,11 @@ class CliAndHarnessScriptsTddTest {
                 environment()["MXT_JAVA_BIN"] = javaBin
                 environment()["MXT_CLI_CLASSPATH"] = cp
                 environment()["MXT_STORE_DIR"] = storeDir.absolutePath
+                // Simulate Windows cp1252 pipe default on every OS so UTF-8 stdout reconfiguration is always exercised.
+                environment()["PYTHONIOENCODING"] = "cp1252"
                 redirectErrorStream(true)
             }.start()
-            val out = p.inputStream.bufferedReader().readText()
+            val out = p.inputStream.bufferedReader(StandardCharsets.UTF_8).readText()
             assertTrue(p.waitFor(120, TimeUnit.SECONDS), "me7-tune-copilot timed out:\n$out")
             return p.exitValue() to out
         }

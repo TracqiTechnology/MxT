@@ -73,6 +73,10 @@ import re
 import shutil
 import struct
 import sys
+
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, 'reconfigure'):
+        _stream.reconfigure(encoding='utf-8', errors='replace')
 import xml.etree.ElementTree as ET
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -503,7 +507,7 @@ def _parse_table_block(lines: List[str], start: int) -> Optional[List[List[float
 
 def parse_knock_json(json_path: str) -> Dict:
     """Parse knock analysis JSON and extract KFZWOP reduction recommendations."""
-    with open(json_path) as f:
+    with open(json_path, encoding='utf-8', errors='replace') as f:
         data = json.load(f)
 
     reductions = {}
@@ -557,7 +561,7 @@ def read_csv_values(csv_path: str) -> List[List[float]]:
     Expects: first column is row label (RPM), first row is column label (load/pressure).
     """
     rows = []
-    with open(csv_path) as f:
+    with open(csv_path, encoding='utf-8', errors='replace') as f:
         reader = csv.reader(f)
         header = next(reader)  # Skip header row
         for row in reader:
@@ -641,7 +645,7 @@ def main():
 
         elif atype == 'optimizer':
             opt_path = action['file']
-            with open(opt_path) as f:
+            with open(opt_path, encoding='utf-8', errors='replace') as f:
                 opt_text = f.read()
 
             kfldrl_vals, kfldimx_vals = parse_optimizer_output(opt_text)
@@ -732,7 +736,7 @@ def main():
 
         elif atype == 'changes':
             changes_path = action['file']
-            with open(changes_path) as f:
+            with open(changes_path, encoding='utf-8', errors='replace') as f:
                 changes = json.load(f)
 
             for change in changes.get('changes', []):
@@ -762,7 +766,7 @@ def main():
                 safety_args = [sys.executable, safety_script,
                                '--xdf', args.xdf, '--bin', tmp_path,
                                '--reference', args.bin, '--all', '--format', 'json']
-                result = subprocess.run(safety_args, capture_output=True, text=True)
+                result = subprocess.run(safety_args, capture_output=True, text=True, encoding='utf-8', errors='replace')
                 os.unlink(tmp_path)
 
                 safety_result = json.loads(result.stdout)
@@ -833,7 +837,7 @@ def write_changelog(path: str, args, records: List[ChangeRecord],
                     total_bytes: int, maps: Dict[str, MapDef],
                     source_data: bytes, new_data: bytearray):
     """Write a detailed changelog file."""
-    with open(path, 'w') as f:
+    with open(path, 'w', encoding='utf-8') as f:
         f.write(f"ME7 Binary Writer Changelog\n")
         f.write(f"{'='*60}\n")
         f.write(f"Timestamp: {datetime.now().isoformat()}\n")
