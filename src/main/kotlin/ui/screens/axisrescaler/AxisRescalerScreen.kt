@@ -90,21 +90,26 @@ fun AxisRescalerScreen(preloadedMap: Map3d? = null) {
         rescaleResult = null
     }
 
+    fun applyPastedInputMap(pasted: Map3d) {
+        errorMessage = null
+        inputMap = pasted
+        inputRows = pasted.yAxis.size
+        inputCols = pasted.xAxis.size
+        inputRowsText = inputRows.toString()
+        inputColsText = inputCols.toString()
+        outputXAxis = deriveAxis(pasted.xAxis, outputCols)
+        outputYAxis = deriveAxis(pasted.yAxis, outputRows)
+        rescaleResult = null
+        statusMessage = "Pasted ${inputRows}×${inputCols} source map"
+    }
+
     fun handlePasteInputMap() {
         errorMessage = null
         try {
             val text = clipboardManager.getText()?.text
                 ?: throw IllegalArgumentException("Clipboard is empty")
             val pasted = MapClipboardParser.parseTsvOrThrow(text)
-            inputMap = pasted
-            inputRows = pasted.yAxis.size
-            inputCols = pasted.xAxis.size
-            inputRowsText = inputRows.toString()
-            inputColsText = inputCols.toString()
-            outputXAxis = deriveAxis(pasted.xAxis, outputCols)
-            outputYAxis = deriveAxis(pasted.yAxis, outputRows)
-            rescaleResult = null
-            statusMessage = "Pasted ${inputRows}×${inputCols} source map"
+            applyPastedInputMap(pasted)
         } catch (e: IllegalArgumentException) {
             errorMessage = e.message
         }
@@ -286,6 +291,10 @@ fun AxisRescalerScreen(preloadedMap: Map3d? = null) {
                     map = inputMap,
                     editable = true,
                     onMapChanged = { newMap -> inputMap = newMap },
+                    onMapPasted = { pasted ->
+                        applyPastedInputMap(pasted)
+                        null
+                    },
                     testTagPrefix = "axis-input-map"
                 )
             }

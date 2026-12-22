@@ -404,19 +404,25 @@ class MxTMcpServer(
         )
         tool(
             name = "mxt_calibrate_med17",
-            description = "Run any Bosch MED17.1.62 (DAZA / DS1) calibration calculator (fuel_trim, dual_injection, kfmiop, kfmirl, kfzw, kfzwop, plsol) with optional dry_run or apply_to_draft.",
+            description = "Run any Bosch MED17.1.62 (DAZA / DNWA / DS1) calibration calculator (fuel_trim, dual_injection, krkate, ldrpid, kfmiop, kfmirl, kfzw, kfzwop, plsol) with optional dry_run or apply_to_draft.",
             properties = {
-                prop("calculator", "string", "One of: fuel_trim, dual_injection, kfmiop, kfmirl, kfzw, kfzwop, plsol")
+                prop("calculator", "string", "One of: fuel_trim, dual_injection, krkate, ldrpid, kfmiop, kfmirl, kfzw, kfzwop, plsol")
                 prop("apply_to_draft", "boolean", "Commit calculated map(s) to the active draft BIN (default false)")
                 prop("dry_run", "boolean", "Preview/validate batch write without touching disk (default false)")
                 prop("include_wot_wideband", "boolean", "For fuel_trim: include WOT wideband lambda error bins")
                 prop("trim_threshold_pct", "number", "For fuel_trim: minimum trim % to adjust (default 3.0)")
                 prop("min_samples", "integer", "For fuel_trim: minimum samples per bin (default 3)")
-                prop("fuel_type", "string", "For fuel_trim: filter RKW tables by fuel type (e.g. GASOLINE, ETHANOL)")
-                prop("sub_action", "string", "For dual_injection: reverse_pfi_split (default), scale_injector, rail_health")
-                prop("krkte_pfi", "number", "For dual_injection reverse_pfi_split: port KRKTE (ms/%)")
-                prop("krkte_gdi", "number", "For dual_injection reverse_pfi_split: direct KRKTE (ms/%)")
-                prop("target_di_ms", "number", "For dual_injection reverse_pfi_split: target max GDI pulsewidth ms")
+                prop("fuel_type", "string", "For fuel_trim/krkate: filter targets by fuel type (e.g. GASOLINE, ETHANOL)")
+                prop("map_switch", "integer", "For fuel_trim/dual_injection/kfzw: active DS1 map-switch slot index (0..9)")
+                prop("sub_action", "string", "For dual_injection: reverse_pfi_split (default), auto_tune_from_log, scale_injector, rail_health")
+                prop("target", "string", "For krkate/scale_injector: GDI or PFI")
+                prop("injector_cc", "number", "For krkate: injector rated flow cc/min")
+                prop("dual_fuel", "boolean", "For krkate: compute E0 + E100 pair for DS1 flex-fuel slots")
+                prop("write_ds1_slots", "boolean", "For krkate: batch-write all DS1 Gasoline + Ethanol slots")
+                prop("include_native", "boolean", "For krkate: include native scalar alongside DS1 switch slots")
+                prop("krkte_pfi", "number", "For dual_injection: port KRKATE (ms/%)")
+                prop("krkte_gdi", "number", "For dual_injection: direct KRKATE (ms/%)")
+                prop("target_di_ms", "number", "For dual_injection: target max GDI pulsewidth ms")
                 prop("extended_load_bins", "boolean", "For dual_injection: use 20-360% high-boost load bins (default true)")
                 prop("old_flow_cc", "number", "For scale_injector: stock flow cc/min")
                 prop("new_flow_cc", "number", "For scale_injector: new flow cc/min")

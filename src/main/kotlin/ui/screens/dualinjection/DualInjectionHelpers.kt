@@ -73,10 +73,22 @@ internal object DualInjectionHelpers {
             else PfiShareCalculator.PfiWriteScope.NATIVE_ONLY
         } else state.split.pfiWriteScope
 
-        val nextPortKrkte = if (state.split.portKrkte.isBlank() && binKrkateContext?.blendedPfiKrkate != null) {
+        val prevBinPort = state.split.binKrkateContext?.blendedPfiKrkate?.let {
+            "%.6f".format(Locale.ROOT, it)
+        }
+        val prevBinDi = state.split.binKrkateContext?.blendedGdiKrkate?.let {
+            "%.6f".format(Locale.ROOT, it)
+        }
+        val nextPortKrkte = if (
+            (state.split.portKrkte.isBlank() || state.split.portKrkte == prevBinPort) &&
+            binKrkateContext?.blendedPfiKrkate != null
+        ) {
             "%.6f".format(Locale.ROOT, binKrkateContext.blendedPfiKrkate)
         } else state.split.portKrkte
-        val nextDiKrkte = if (state.split.diKrkte.isBlank() && binKrkateContext?.blendedGdiKrkate != null) {
+        val nextDiKrkte = if (
+            (state.split.diKrkte.isBlank() || state.split.diKrkte == prevBinDi) &&
+            binKrkateContext?.blendedGdiKrkate != null
+        ) {
             "%.6f".format(Locale.ROOT, binKrkateContext.blendedGdiKrkate)
         } else state.split.diKrkte
 

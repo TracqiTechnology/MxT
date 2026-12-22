@@ -9,13 +9,17 @@ import agent.AgentJson.matrixJson
 import agent.AgentJson.num
 import agent.AgentJson.okObj
 import agent.AgentJson.str
+import agent.AgentJson.strList
+import data.parser.xdf.TableDefinition
 import domain.math.AxisRescaler
 import domain.math.RescaleAxis
+import domain.math.RescaleMap
 import domain.math.map.Map3d
 import domain.model.kfmiop.Kfmiop
 import domain.model.kfmirl.KfmirlInverse
 import domain.model.kfzw.Kfzw
 import domain.model.kfzw.KfzwKnockOverlay
+import domain.model.ldrpid.LdrpidCalculator
 import ecu.api.EcuPhysicsModel
 import ecu.api.MapWriteTargetPolicy
 import kotlinx.serialization.json.JsonObject
@@ -281,7 +285,31 @@ internal object AgentSharedCalibrators {
         } ?: throw IllegalArgumentException("KFMIOP map not found (run kfmiop first or ensure KFMIOP is in definitions)")
 
         val baseWorking = ecuModule.physics.normalizeKfmirl(irlPair.second, irlPair.first)
-        val computedWorking = KfmirlInverse.calculate(iopMap, baseWorking)
+        val iopIsScalar = iopMap.xAxis.isEmpty() && iopMap.yAxis.isEmpty() &&
+            iopMap.zAxis.size == 1 && iopMap.zAxis[0].size == 1
+        val scalarTopLoad = if (iopIsScalar) (args.dbl("target_max_load") ?: iopMap.zAxis[0][0]) else null
+        val computedWorking = if (iopIsScalar) {
+            val targetMax = scalarTopLoad ?: throw IllegalStateException("Missing target_max_load for scalar KFMIOP")
+            require(targetMax.isFinite() && targetMax > 0.0) {
+                "Scalar KFMIOP target max load must be finite and positive, got $targetMax"
+            }
+            if (args.bool("scale_z_values", default = true)) {
+                val currentMaxZ = baseWorking.zAxis.maxOfOrNull { row -> row.maxOfOrNull { it } ?: 0.0 } ?: 0.0
+                require(currentMaxZ > 0.0) { "Current KFMIRL peak load must be positive to scale" }
+                val ratio = targetMax / currentMaxZ
+                val scaledZ = Array(baseWorking.zAxis.size) { r ->
+                    Array(baseWorking.zAxis[r].size) { c ->
+                        (baseWorking.zAxis[r][c] * ratio).coerceAtLeast(0.0)
+                    }
+                }
+                Map3d(baseWorking.xAxis.copyOf(), baseWorking.yAxis.copyOf(), scaledZ)
+            } else {
+                RescaleMap.rescaleMapXAxis(baseWorking, targetMax)
+                    ?: throw IllegalStateException("Unable to rescale KFMIRL X-axis to $targetMax")
+            }
+        } else {
+            KfmirlInverse.calculate(iopMap, baseWorking)
+        }
         val writeMap = ecuModule.physics.denormalizeKfmirlForWrite(computedWorking, irlPair.first)
         val delta = engine.summarizeMapDelta(irlPair.second, writeMap)
         val writeRes = if (apply || dryRun) {
@@ -294,7 +322,7 @@ internal object AgentSharedCalibrators {
         return okObj {
             put("calculator", "kfmirl")
             put("map", irlPair.first.tableName)
-            put("source_kfmiop_top_load", num(iopMap.xAxis.lastOrNull(), 2))
+            put("source_kfmiop_top_load", num(scalarTopLoad ?: iopMap.xAxis.lastOrNull(), 2))
             put("changed_cells", delta.changedCells)
             put("min_delta_load", num(delta.minDelta, 2))
             put("max_delta_load", num(delta.maxDelta, 2))
@@ -388,11 +416,14 @@ internal object AgentSharedCalibrators {
             val zStep = axisStep(def.zAxis) ?: 0.75
             val rawLoadAxis = explicitX
                 ?: targetMaxLoad?.let { RescaleAxis.rescaleAxis(baseMap.xAxis, it) }
-                ?: if (syncX) normalizedKfmiop?.xAxis?.let { iopX ->
-                    if (iopX.size == baseMap.xAxis.size) {
-                        iopX
-                    } else {
-                        iopX.lastOrNull()?.let { top -> RescaleAxis.rescaleAxis(baseMap.xAxis, top) }
+                ?: if (syncX) normalizedKfmiop?.let { iop ->
+                    val iopScalar = iop.xAxis.isEmpty() && iop.yAxis.isEmpty() &&
+                        iop.zAxis.size == 1 && iop.zAxis[0].size == 1
+                    when {
+                        iopScalar -> iop.zAxis[0][0].takeIf { it.isFinite() && it > 0.0 }
+                            ?.let { top -> RescaleAxis.rescaleAxis(baseMap.xAxis, top) }
+                        iop.xAxis.size == baseMap.xAxis.size -> iop.xAxis
+                        else -> iop.xAxis.lastOrNull()?.let { top -> RescaleAxis.rescaleAxis(baseMap.xAxis, top) }
                     }
                 } else null
             val newLoadAxis = rawLoadAxis?.let { snapAxisToStored(engine, def.xAxis, it) }

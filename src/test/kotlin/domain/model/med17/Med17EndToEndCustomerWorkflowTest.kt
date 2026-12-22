@@ -286,4 +286,124 @@ class Med17EndToEndCustomerWorkflowTest {
             )
         }
     }
+
+    @Test
+    fun `real DNWA 404H and 404L OTS tunes and 404E stock 63-table fuel_trim pass full Agent calibration and BinParser disk readback`(
+        @TempDir tmp: File
+    ) {
+        val e5Log = PrivateTestData.file("example/med17/logs/2026-03-22_18.13.11_log.csv")
+        val wotLog = PrivateTestData.file("example/med17/logs/2025-01-21_16.24.32_log(1).csv")
+
+        // 1. Real DNWA 404H OTS Stage 2X (repeated KFLDIMX/KFLDRL breakpoints + 3 native rk_w + 21 KRKATE + optimize)
+        val xdf404H = PrivateTestData.file("example/med17/404H/404H_normal.xdf").copyTo(File(tmp, "404H_normal.xdf"), overwrite = true)
+        val bin404H = PrivateTestData.file("example/med17/404H/ots/ots-stage-2x-980cc.bin").copyTo(File(tmp, "404H_ots_st2x.bin"), overwrite = true)
+        val draft404H: File
+        MxTAgentEngine(File(tmp, "dnwa_404h_store")).use { engine ->
+            val loadRes = engine.callTool("mxt_load_ecu", buildJsonObject {
+                put("bin_path", bin404H.absolutePath)
+                put("definition_path", xdf404H.absolutePath)
+                put("platform", "MED17")
+                put("create_draft", true)
+            })
+            assertTrue(loadRes["ok"]!!.jsonPrimitive.boolean, "404H mxt_load_ecu failed: $loadRes")
+            draft404H = File(loadRes["draft_bin"]!!.jsonPrimitive.content)
+
+            assertTrue(engine.callTool("mxt_logs", buildJsonObject {
+                put("action", "load")
+                put("path", e5Log.absolutePath)
+            })["ok"]!!.jsonPrimitive.boolean)
+
+            val ft404H = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "fuel_trim")
+                put("trim_threshold_pct", 1.0)
+                put("apply_to_draft", true)
+            })
+            assertTrue(ft404H["ok"]!!.jsonPrimitive.boolean, "404H DNWA fuel_trim failed: $ft404H")
+            assertEquals(3, ft404H["rkw_targets"]!!.jsonArray.size, "DNWA 404H must target its 3 native HO1..3 rk_w tables")
+
+            val krk404H = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "krkate")
+                put("target", "PFI")
+                put("injector_cc", 980.0)
+                put("dual_fuel", true)
+                put("write_ds1_slots", true)
+                put("include_native", true)
+                put("apply_to_draft", true)
+            })
+            assertTrue(krk404H["ok"]!!.jsonPrimitive.boolean && krk404H["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean, "404H krkate failed: $krk404H")
+
+            assertTrue(engine.callTool("mxt_logs", buildJsonObject {
+                put("action", "load")
+                put("path", wotLog.absolutePath)
+            })["ok"]!!.jsonPrimitive.boolean)
+
+            val ldr404H = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "ldrpid")
+                put("apply_to_draft", true)
+            })
+            assertTrue(
+                ldr404H["ok"]!!.jsonPrimitive.boolean && ldr404H["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean,
+                "404H OTS repeated-breakpoint ldrpid write must succeed: $ldr404H"
+            )
+
+            val opt404H = engine.callTool("mxt_optimize", buildJsonObject {
+                put("apply_to_draft", true)
+            })
+            assertTrue(opt404H["ok"]!!.jsonPrimitive.boolean, "404H mxt_optimize failed: $opt404H")
+        }
+        val defs404H = FileInputStream(xdf404H).use { XdfParser.parseToList(it).second }
+        val imx404H = FileInputStream(draft404H).use {
+            BinParser.parseToList(it, listOf(defs404H.first { d -> d.tableDescription.contains("KFLDIMX") && d.zAxis.rowCount > 1 }))
+        }.single().second
+        assertEquals(2100.0, imx404H.xAxis.last(), 0.5, "404H OTS repeated KFLDIMX X ceiling 2100 hPa must be preserved on disk")
+
+        // 2. Real DNWA 404L OTS Stage 2 (repeated KFLDIMX/KFLDRL breakpoints + 0x9EA6E8] constant)
+        val xdf404L = PrivateTestData.file("example/med17/404L/404L_normal.xdf").copyTo(File(tmp, "404L_normal.xdf"), overwrite = true)
+        val bin404L = PrivateTestData.file("example/med17/404L/ots/ots-stage-2.bin").copyTo(File(tmp, "404L_ots_st2.bin"), overwrite = true)
+        MxTAgentEngine(File(tmp, "dnwa_404l_store")).use { engine ->
+            assertTrue(engine.callTool("mxt_load_ecu", buildJsonObject {
+                put("bin_path", bin404L.absolutePath)
+                put("definition_path", xdf404L.absolutePath)
+                put("platform", "MED17")
+                put("create_draft", true)
+            })["ok"]!!.jsonPrimitive.boolean)
+            assertTrue(engine.callTool("mxt_logs", buildJsonObject {
+                put("action", "load")
+                put("path", wotLog.absolutePath)
+            })["ok"]!!.jsonPrimitive.boolean)
+            val ldr404L = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "ldrpid")
+                put("apply_to_draft", true)
+            })
+            assertTrue(
+                ldr404L["ok"]!!.jsonPrimitive.boolean && ldr404L["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean,
+                "404L OTS repeated-breakpoint ldrpid write must succeed: $ldr404L"
+            )
+        }
+
+        // 3. Real 404E STOCK BIN fuel_trim disk readback
+        val xdf404E = PrivateTestData.file("example/med17/404E/404E_normal.xdf").copyTo(File(tmp, "404E_normal.xdf"), overwrite = true)
+        val stock404E = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin").copyTo(File(tmp, "404E_stock.bin"), overwrite = true)
+        MxTAgentEngine(File(tmp, "stock_404e_ft_store")).use { engine ->
+            assertTrue(engine.callTool("mxt_load_ecu", buildJsonObject {
+                put("bin_path", stock404E.absolutePath)
+                put("definition_path", xdf404E.absolutePath)
+                put("platform", "MED17")
+                put("create_draft", true)
+            })["ok"]!!.jsonPrimitive.boolean)
+            assertTrue(engine.callTool("mxt_logs", buildJsonObject {
+                put("action", "load")
+                put("path", e5Log.absolutePath)
+            })["ok"]!!.jsonPrimitive.boolean)
+            val stockFt = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "fuel_trim")
+                put("trim_threshold_pct", 1.0)
+                put("apply_to_draft", true)
+            })
+            assertTrue(
+                stockFt["ok"]!!.jsonPrimitive.boolean && stockFt["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean,
+                "404E STOCK fuel_trim write must succeed cleanly: $stockFt"
+            )
+        }
+    }
 }

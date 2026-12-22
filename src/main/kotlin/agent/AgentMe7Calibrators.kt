@@ -301,14 +301,20 @@ internal object AgentMe7Calibrators {
         }
     }
 
-    private fun me7Ldrpid(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
+    internal fun sharedLdrpid(
+        engine: MxTAgentEngine,
+        args: JsonObject,
+        apply: Boolean,
+        dryRun: Boolean,
+        calculatorName: String = "me7.ldrpid",
+    ): JsonObject {
         val kfldrlPair = engine.findMap("KFLDRL") ?: throw IllegalArgumentException("KFLDRL map not found")
         val kfldimxPair = engine.findMap("KFLDIMX") ?: throw IllegalArgumentException("KFLDIMX map not found")
         val ecuModule = ecu.registry.EcuModules.forPlatform(engine.platform)
         ecuModule.workflow.ldrpidWriteBlockedReason(kfldrlPair.first, kfldimxPair.first)?.let {
             throw IllegalStateException(it)
         }
-        require(engine.loadedLogFiles.isNotEmpty()) { "No ME7 log files loaded." }
+        require(engine.loadedLogFiles.isNotEmpty()) { "No log files loaded." }
         val drlStoredRpmOnX = domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(kfldrlPair.second)
         val imxStoredRpmOnX = domain.model.simulator.plant.EcuCalibrationSnapshot.isRpmOnXAxis(kfldimxPair.second)
         val kfldrlWorking = if (drlStoredRpmOnX) Map3d.transpose(kfldrlPair.second) else kfldrlPair.second
@@ -357,7 +363,7 @@ internal object AgentMe7Calibrators {
         }
 
         return okObj {
-            put("calculator", "me7.ldrpid")
+            put("calculator", calculatorName)
             put("kfldrl_changed_cells", engine.summarizeMapDelta(kfldrlPair.second, outKfldrl).changedCells)
             put("kfldimx_changed_cells", engine.summarizeMapDelta(kfldimxPair.second, outKfldimx).changedCells)
             put("kfldimx_x_axis", doubleArrayJson(res.kfldimx.xAxis, 1))
@@ -376,6 +382,9 @@ internal object AgentMe7Calibrators {
             writeRes?.let { put("write_result", it) }
         }
     }
+
+    private fun me7Ldrpid(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject =
+        sharedLdrpid(engine, args, apply, dryRun, calculatorName = "me7.ldrpid")
 
     private fun me7Map5120(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
         val v1 = args.dbl("v1") ?: 0.4
