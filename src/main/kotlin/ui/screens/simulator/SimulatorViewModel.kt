@@ -261,6 +261,7 @@ class SimulatorViewModel(
             val nextSelectedGear = if (carChanged) 3 else current.selectedGear
             val requestGear = if (gearCustomized) nextSelectedGear else 0
             val nextDs1Label = if (carChanged) "Gasoline 0" else current.ds1MapSwitchLabel
+            val requestDs1Label = if (ds1SwitchCustomized) nextDs1Label else "Gasoline 0"
             val requestDs1Key = if (ds1SwitchCustomized) nextDs1Label else "AUTO"
 
             lastCarId = ws.openCarId
@@ -333,7 +334,7 @@ class SimulatorViewModel(
                     injectorFlowRatio = nextInjRatioText.parseDecimalOrNull()?.takeIf { it in 0.3..3.5 } ?: 1.0,
                     targetLoadOverridePct = nextTargetLoadText.parseDecimalOrNull()?.takeIf { it in 50.0..480.0 },
                     gear = requestGear,
-                    ds1MapSwitchLabel = nextDs1Label,
+                    ds1MapSwitchLabel = requestDs1Label,
                     ds1SwitchAutoDetect = !ds1SwitchCustomized,
                     selectedMaps = session.calibration.selectedMapAssignments()
                 )

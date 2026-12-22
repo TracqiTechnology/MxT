@@ -324,17 +324,24 @@ object Med17OptimizerAdapter : EcuOptimizerAdapter {
                 def.tableName.contains("(MAIN)", ignoreCase = true)) ||
                 def.tableName.contains("DNWA", ignoreCase = true)
         }
+        val hasDazaMainDefs = !hasDnwaMainDefs && allTables.any { (def, _) ->
+            def.tableName.contains("Ignition GDI ex cam control", ignoreCase = true) &&
+                def.tableName.contains("(MAIN)", ignoreCase = true)
+        }
         val krkateGdiScalar = allTables.firstOrNull { (def, _) ->
             def.tableDescription.trim().equals("KRKATE ms/%", ignoreCase = true) ||
                 def.tableName.equals("Conv rel fuel mass rk into effective inj time te", ignoreCase = true)
         }?.second?.zAxis?.firstOrNull()?.firstOrNull()?.takeIf { it.isFinite() && it in 0.010..0.060 }
 
+        // Definitive XDF engine-variant markers win over user-edited GDI flow rates so an upgraded-GDI
+        // DAZA car keeps DAZA's 6.0 ms HPFP cam ceiling and a custom-flow DNWA car keeps DNWA's 5.0 ms ceiling.
         val isDnwa = when {
+            hasDnwaMainDefs -> true
+            hasDazaMainDefs -> false
             directInjectorFlowCcMin != null && directInjectorFlowCcMin >= 1250.0 -> true
             directInjectorFlowCcMin != null &&
                 directInjectorFlowCcMin in 500.0..1200.0 &&
                 abs(directInjectorFlowCcMin - 1077.0) > 5.0 -> false
-            hasDnwaMainDefs -> true
             krkateGdiScalar != null && krkateGdiScalar < 0.029 -> true
             else -> false
         }

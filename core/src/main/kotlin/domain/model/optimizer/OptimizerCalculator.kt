@@ -3,6 +3,7 @@ package domain.model.optimizer
 import data.contract.Me7LogFileContract
 import data.contract.Med17LogFileContract
 import data.model.EcuPlatform
+import data.parser.xdf.TableDefinition
 import domain.math.Index
 import domain.math.MonotoneCubicInterpolator
 import domain.math.map.Map3d
@@ -487,7 +488,10 @@ object OptimizerCalculator {
         /** Boost control optimization strategy (AUTO detects repurposed uniform KFLDIMX vs stock Bosch PID). */
         boostControlMode: BoostControlMode = BoostControlMode.AUTO,
         /** Optional raw MED17 channels for unified DI on-time, PFI share, STFT, and HPFP health summary. */
-        rawMed17Values: Map<Med17LogFileContract.Header, List<Double>>? = null
+        rawMed17Values: Map<Med17LogFileContract.Header, List<Double>>? = null,
+        /** Optional GDI static flow rate (cc/min) and parsed table list for DNWA (5.0 ms) vs DAZA (6.0 ms) HPFP ceiling detection. */
+        directInjectorFlowCcMin: Double? = null,
+        allTables: List<Pair<TableDefinition, Map3d>> = emptyList()
     ): OptimizerResult = requireNotNull(
         ecu.registry.EcuModules.forPlatform(EcuPlatform.MED17).optimizer.analyze(
             ecu.api.EcuOptimizerAdapter.AnalysisRequest(
@@ -508,7 +512,9 @@ object OptimizerCalculator {
                 logSummaries = logSummaries,
                 kfmiopMaxEncodable = kfmiopMaxEncodable,
                 invertThroughKfldrl = invertThroughKfldrl,
-                boostControlMode = boostControlMode
+                boostControlMode = boostControlMode,
+                directInjectorFlowCcMin = directInjectorFlowCcMin,
+                allTables = allTables
             )
         )
     )

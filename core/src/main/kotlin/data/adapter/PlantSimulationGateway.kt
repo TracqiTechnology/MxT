@@ -1,5 +1,8 @@
 package data.adapter
 
+import data.parser.bin.BinParser
+import data.parser.xdf.TableDefinition
+import domain.math.map.Map3d
 import domain.model.simulator.plant.BinComparisonResult
 import domain.model.simulator.plant.ClosedLoopEngineSimulator
 import domain.model.simulator.plant.EcuCalibrationSnapshot
@@ -12,6 +15,7 @@ import domain.port.SimulationLogRef
 import domain.port.SimulationRunRequest
 import ecu.registry.EcuModules
 import java.io.File
+import java.io.FileInputStream
 
 /**
  * Production [SimulationGateway] executing closed-loop plant calibration and 50 Hz
@@ -45,51 +49,51 @@ class PlantSimulationGateway : SimulationGateway {
             emptyList()
         }
 
+        fun loadMapsFor(
+            choice: SimulationBinChoice?,
+            reuseOther: Pair<SimulationBinChoice?, List<Pair<TableDefinition, Map3d>>>? = null
+        ): List<Pair<TableDefinition, Map3d>> {
+            if (choice != null && choice.file.isFile && request.activeDefinitions.isNotEmpty()) {
+                if (activeBin != null && activeBin.isFile && sameFile(choice.file, activeBin) && request.activeTables.isNotEmpty()) {
+                    return request.activeTables
+                }
+                val otherChoice = reuseOther?.first
+                if (otherChoice != null && otherChoice.file.isFile && sameFile(choice.file, otherChoice.file)) {
+                    return reuseOther.second
+                }
+                return FileInputStream(choice.file).use { BinParser.parseToList(it, request.activeDefinitions) }
+            }
+            return request.activeTables
+        }
+
+        val baseMaps = loadMapsFor(request.baseChoice)
+        val candMaps = loadMapsFor(request.candidateChoice, reuseOther = request.baseChoice to baseMaps)
+        val hasSwitchCal = (baseMaps.isEmpty() && candMaps.isEmpty()) ||
+            ecuModule.mapCatalog.hasActiveMapSwitchCalibration(baseMaps) ||
+            ecuModule.mapCatalog.hasActiveMapSwitchCalibration(candMaps)
+
         val effectiveDs1Label = if (
             request.ds1SwitchAutoDetect &&
             ecuModule.writeTargetPolicy.supportsMapSwitching &&
             samples.isNotEmpty() &&
-            (request.activeTables.isEmpty() || ecuModule.mapCatalog.hasActiveMapSwitchCalibration(request.activeTables))
+            hasSwitchCal
         ) {
             detectDs1MapSwitchLabel(samples, request.ds1MapSwitchLabel)
         } else {
             request.ds1MapSwitchLabel
         }
 
-        fun snapshotFor(choice: SimulationBinChoice?, fallbackLabel: String): EcuCalibrationSnapshot {
-            if (choice != null && choice.file.isFile && request.activeDefinitions.isNotEmpty()) {
-                if (activeBin != null && activeBin.isFile && sameFile(choice.file, activeBin) && request.activeTables.isNotEmpty()) {
-                    return EcuCalibrationSnapshot.fromMapList(
-                        mapList = request.activeTables,
-                        platform = request.platform,
-                        label = choice.label,
-                        binFile = choice.file,
-                        profile = resolvedProfile,
-                        displacementLiters = disp,
-                        cylinders = cyl,
-                        ds1MapSwitchLabel = effectiveDs1Label,
-                        hack5120 = request.hack5120,
-                        selectedMaps = request.selectedMaps
-                    )
-                }
-                return EcuCalibrationSnapshot.fromBin(
-                    binFile = choice.file,
-                    definitions = request.activeDefinitions,
-                    platform = request.platform,
-                    label = choice.label,
-                    profile = resolvedProfile,
-                    displacementLiters = disp,
-                    cylinders = cyl,
-                    ds1MapSwitchLabel = effectiveDs1Label,
-                    hack5120 = request.hack5120,
-                    selectedMaps = request.selectedMaps
-                )
-            }
+        fun snapshotFor(
+            choice: SimulationBinChoice?,
+            maps: List<Pair<TableDefinition, Map3d>>,
+            fallbackLabel: String
+        ): EcuCalibrationSnapshot {
+            val fileForSnap = choice?.file?.takeIf { it.isFile } ?: activeBin?.takeIf { it.isFile }
             return EcuCalibrationSnapshot.fromMapList(
-                mapList = request.activeTables,
+                mapList = maps,
                 platform = request.platform,
-                label = fallbackLabel,
-                binFile = activeBin?.takeIf { it.isFile },
+                label = choice?.label ?: fallbackLabel,
+                binFile = fileForSnap,
                 profile = resolvedProfile,
                 displacementLiters = disp,
                 cylinders = cyl,
@@ -99,8 +103,8 @@ class PlantSimulationGateway : SimulationGateway {
             )
         }
 
-        val baseSnap = snapshotFor(request.baseChoice, "Base BIN")
-        val candSnap = snapshotFor(request.candidateChoice, "Active BIN")
+        val baseSnap = snapshotFor(request.baseChoice, baseMaps, "Base BIN")
+        val candSnap = snapshotFor(request.candidateChoice, candMaps, "Active BIN")
 
         // If the base revision's logs ran 0% WGDC (e.g. a wastegate-spring tune with KFLDRL zeroed),
         // automatically scan prior same-ECU revisions of this car for active N75 WGDC logs so the
@@ -179,8 +183,9 @@ class PlantSimulationGateway : SimulationGateway {
             .maxWithOrNull(compareBy<Map.Entry<Int, Int>> { it.value }.thenBy { it.key })
             ?.key
 
-        val wotEth = wotSamples.map { it.ethanolPct }.filter { it.isFinite() && it in 0.0..100.0 }
-        val ethSamples = wotEth.ifEmpty { samples.map { it.ethanolPct }.filter { it.isFinite() && it in 0.0..100.0 } }
+        // Match EnginePlantCalibrator.calibrate's all-sample median ethanol calculation so
+        // auto-detected bank selection and plant fuel-mismatch diagnostics never disagree.
+        val ethSamples = samples.map { it.ethanolPct }.filter { it.isFinite() && it in 0.0..100.0 }
         val medianEth = if (ethSamples.isNotEmpty()) {
             val sorted = ethSamples.sorted()
             val mid = sorted.size / 2

@@ -104,6 +104,21 @@ class Med17Ds1ReleasePolishTddTest {
                     autoWarnings.none { it.contains("simulator map switch is", ignoreCase = true) },
                     "Auto-synced Ethanol 2 simulation must not emit a false Gasoline 0 mismatch warning: $autoWarnings"
                 )
+
+                // Clearing logs while uncustomized must cleanly unlatch back to Gasoline 0 (no stale Ethanol 2 latch)
+                vm.onToolLogsChanged(
+                    ui.screens.simulator.SimulatorToolLogsInput(
+                        reloads = 1,
+                        customised = true,
+                        selectedLogs = emptyList(),
+                        sameEcuLogsByRevision = emptyMap()
+                    )
+                )
+                assertEquals(
+                    "Gasoline 0",
+                    vm.uiState.value.ds1MapSwitchLabel,
+                    "Clearing logs while uncustomized must revert ds1MapSwitchLabel to Gasoline 0"
+                )
             } finally {
                 scope.close()
             }
@@ -258,6 +273,16 @@ class Med17Ds1ReleasePolishTddTest {
                     fh.alerts.any { it.contains("5.0 ms") && it.contains("DNWA") },
                     "DNWA at 5.45 ms DI must warn against 5.0 ms DNWA HPFP ceiling, got: ${fh.alerts}"
                 )
+
+                // Custom GDI datasheet flow (e.g. 1150 cc/min @ 100 bar) on a 404H DNWA XDF must retain DNWA's 5.0 ms HPFP ceiling
+                fx.settings.saveDualInjectionSettings(
+                    fx.settings.loadDualInjectionSettings().copy(directInjectorFlowRateCcMin = 1150.0)
+                )
+                val fhCustomDnwa = assertNotNull(vm.uiState.value.result?.med17FuelingHealth)
+                assertTrue(
+                    fhCustomDnwa.alerts.any { it.contains("5.0 ms") && it.contains("DNWA") },
+                    "404H DNWA with custom GDI flow setting must retain 5.0 ms DNWA ceiling, got: ${fhCustomDnwa.alerts}"
+                )
             } finally {
                 scope.close()
             }
@@ -313,6 +338,14 @@ class Med17Ds1ReleasePolishTddTest {
                     fhOver.alerts.any { it.contains("6.0 ms") && it.contains("DAZA") },
                     "DAZA at 6.35 ms DI must emit 6.0 ms DAZA HPFP ceiling alert, got: ${fhOver.alerts}"
                 )
+
+                // Upgraded GDI injectors (1333 cc/min) on a 404E DAZA XDF must retain DAZA's 6.0 ms HPFP cam ceiling
+                fx.settings.saveDualInjectionSettings(
+                    fx.settings.loadDualInjectionSettings().copy(directInjectorFlowRateCcMin = 1333.0)
+                )
+                vm.onToolLogsChanged(OptimizerToolLogsInput(signature = "daza-upg-545", files = listOf(log545ms), label = log545ms.name))
+                val fhUpgDaza = assertNotNull(vm.uiState.value.result?.med17FuelingHealth)
+                assertEquals(0, fhUpgDaza.diOverSixMsCount, "Upgraded-GDI 404E DAZA at 5.45 ms must retain 6.0 ms DAZA ceiling")
             } finally {
                 scope.close()
             }

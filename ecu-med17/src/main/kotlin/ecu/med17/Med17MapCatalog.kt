@@ -166,8 +166,41 @@ object Med17MapCatalog : EcuMapCatalog {
         mapList: List<Pair<TableDefinition, Map3d>>
     ): Boolean {
         if (mapList.isEmpty()) return false
-        return !isSwitchBankUniformMaps(CalibrationMapFamily.KRKATE_PFI, mapList) ||
-            !isSwitchBankUniformMaps(CalibrationMapFamily.KRKATE_GDI, mapList)
+        if (!isSwitchBankUniformMaps(CalibrationMapFamily.KRKATE_PFI, mapList)) return true
+        if (!isSwitchBankUniformMaps(CalibrationMapFamily.KRKATE_GDI, mapList)) return true
+        return hasDivergedNonDefault2dSwitchSlots(CalibrationMapFamily.KFZW_MAIN, mapList)
+    }
+
+    /**
+     * Checks whether non-default DS1 switch slots (`Gasoline 1..9` and `Ethanol 0..9`) contain
+     * distinct 2D table data (catching pump-gas multi-map DS1 tunes whose `KRKATE` is uniform
+     * while single-slot native/`Gasoline 0` edits on OEM stock BINs remain uniform across `1..9`).
+     */
+    private fun hasDivergedNonDefault2dSwitchSlots(
+        family: CalibrationMapFamily,
+        mapList: List<Pair<TableDefinition, Map3d>>
+    ): Boolean {
+        val catalog = Ds1MapWriteTargetPolicy.discoverTargets(family, mapList)
+        val nonGas0 = catalog.gasolineSlots.filter { it.mapSwitchIndex != 0 } + catalog.ethanolSlots
+        if (nonGas0.size <= 1) return false
+        val firstZ = nonGas0.first().map.zAxis
+        return nonGas0.drop(1).any { slot -> !sameZGrid(firstZ, slot.map.zAxis) }
+    }
+
+    private fun sameZGrid(a: Array<Array<Double>>, b: Array<Array<Double>>): Boolean {
+        if (a.size != b.size) return false
+        for (r in a.indices) {
+            val ra = a[r]
+            val rb = b[r]
+            if (ra.size != rb.size) return false
+            for (c in ra.indices) {
+                val va = ra[c]
+                val vb = rb[c]
+                if (va.isFinite() != vb.isFinite()) return false
+                if (va.isFinite() && kotlin.math.abs(va - vb) > 1e-4) return false
+            }
+        }
+        return true
     }
 
     private fun resolveFromCatalog(
