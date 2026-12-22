@@ -1,6 +1,7 @@
 package domain.model.med17
 
 import agent.MxTAgentEngine
+import agent.MxTMcpServer
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import data.parser.xdf.AxisDefinition
@@ -11,6 +12,7 @@ import data.project.CarDefinitions
 import data.project.ProjectStore
 import di.MxTKoin
 import domain.math.map.Map3d
+import domain.model.fueltrim.FuelTrimBulkApply
 import domain.model.ldrpid.LdrpidCalculator
 import domain.model.optimizer.MapDelta
 import domain.model.optimizer.OptimizerCalculator
@@ -30,13 +32,15 @@ import support.RequiresPrivateTestData
 import support.TestCarFixture
 import ui.screens.dualinjection.DualInjectionViewModel
 import ui.screens.fueltrim.FuelTrimViewModel
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -73,14 +77,45 @@ class Med17ThreePassBugFixesTddTest {
             <XDFFORMAT version="1.70">
               <XDFHEADER><BASEOFFSET offset="9961472" subtract="1"/></XDFHEADER>
               <XDFCONSTANT uniqueid="0x1">
-                <title>Mask of map switches able to switch to temp map</title>
+                <title>Mask bracket</title>
                 <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x9E5358]" mmedelementsizebits="16"/>
                 <MATH equation="X"><VAR id="X"/></MATH>
               </XDFCONSTANT>
+              <XDFCONSTANT uniqueid="0x2">
+                <title>Mask brace</title>
+                <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x9E4438}" mmedelementsizebits="16"/>
+                <MATH equation="X"><VAR id="X"/></MATH>
+              </XDFCONSTANT>
+              <XDFCONSTANT uniqueid="0x3">
+                <title>Mask paren</title>
+                <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x9EA6E8)" mmedelementsizebits="16"/>
+                <MATH equation="X"><VAR id="X"/></MATH>
+              </XDFCONSTANT>
+              <XDFTABLE uniqueid="0x4">
+                <title>Standalone Y axis view</title>
+                <XDFAXIS id="x"><indexcount>1</indexcount></XDFAXIS>
+                <XDFAXIS id="y"><indexcount>8</indexcount></XDFAXIS>
+                <XDFAXIS id="z">
+                  <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x980100" mmedelementsizebits="16" mmedrowcount="8" mmedcolcount="8"/>
+                  <MATH equation="X*0.25"><VAR id="X"/></MATH>
+                </XDFAXIS>
+              </XDFTABLE>
             </XDFFORMAT>
         """.trimIndent()
-        val parsedMalformed = XdfParser.parseToList(malformedXml.byteInputStream()).second.single()
-        assertEquals(0x65358, parsedMalformed.zAxis.address, "XdfParser must strip trailing ']' on external DS1 XDF hex addresses")
+        val parsedMalformed = XdfParser.parseToList(malformedXml.byteInputStream()).second.associateBy { it.tableName }
+        assertEquals(0x65358, parsedMalformed.getValue("Mask bracket").zAxis.address, "XdfParser must strip trailing ']'")
+        assertEquals(0x64438, parsedMalformed.getValue("Mask brace").zAxis.address, "XdfParser must strip trailing '}'")
+        assertEquals(0x6A6E8, parsedMalformed.getValue("Mask paren").zAxis.address, "XdfParser must strip trailing ')'")
+        val yAxisView = parsedMalformed.getValue("Standalone Y axis view")
+        assertEquals(8, yAxisView.zAxis.rowCount, "Nx1 Y-axis view must preserve 8 rows")
+        assertEquals(1, yAxisView.zAxis.columnCount, "Nx1 Y-axis view must clamp zAxis.columnCount to x.indexCount=1")
+        val yViewBytes = ByteArray(1024).also { b ->
+            putLeU16(b, 0x100, intArrayOf(4000, 6000, 8000, 10000, 12000, 16000, 20000, 24000))
+        }
+        val yViewMap = BinParser.parseToList(ByteArrayInputStream(yViewBytes), listOf(yAxisView)).single().second
+        assertEquals(8, yViewMap.zAxis.size)
+        assertEquals(1, yViewMap.zAxis[0].size)
+        assertEquals(6000.0, yViewMap.zAxis[7][0], 0.01)
 
         val expectedMaskAddrs = mapOf(
             "404A" to 0x65358,
@@ -139,7 +174,21 @@ class Med17ThreePassBugFixesTddTest {
         putLeU16(rawBytes, 0x56698, intArrayOf(0, 3000, 4500, 6000, 8000, 10000, 12000, 14000, 16000, 18000, 18000, 19000))
         binCopy.writeBytes(rawBytes)
 
-        // Direct unit check on keptKfldimxRow when native X has repeated breakpoints:
+        // Direct unit checks on dutyFractions (non-uniform repeated KFLDRL X-axis) and keptKfldimxRow:
+        val repeatedDutyAxis = arrayOf(0.0, 10.0, 20.0, 80.0, 80.0, 100.0)
+        val nonUniformNonLin = arrayOf(arrayOf(2.0, 5.0, 8.0, 17.0, 17.0, 22.0))
+        val linearWithRepeatedDuty = LdrpidCalculator.calculateLinearTable(
+            nonLinearTable = nonUniformNonLin,
+            kfldrlMap = Map3d(repeatedDutyAxis, arrayOf(3000.0), nonUniformNonLin),
+        )
+        // Fractions of [0, 10, 20, 80, 80, 100] over span 100 -> [0.0, 0.1, 0.2, 0.8, 0.8, 1.0];
+        // min=2.0, max=22.0 -> [2.0, 4.0, 6.0, 18.0, 18.0, 22.0] (even fallback would yield [2, 6, 10, 14, 18, 22]).
+        assertEquals(
+            listOf(2.0, 4.0, 6.0, 18.0, 18.0, 22.0),
+            linearWithRepeatedDuty.zAxis[0].map { v -> kotlin.math.round(v * 100.0) / 100.0 },
+            "dutyFractions must honor non-decreasing KFLDRL X-axis proportions instead of falling back to uniform spacing"
+        )
+
         val syntheticDrl = Map3d(
             arrayOf(0.0, 20.0, 40.0, 60.0, 80.0, 80.0, 95.0),
             arrayOf(2000.0, 3500.0),
@@ -158,12 +207,11 @@ class Med17ThreePassBugFixesTddTest {
         )
         val nonLin = arrayOf(
             arrayOf(1.0, 4.0, 9.0, 15.0, 22.0, 22.0, 28.0),
-            Array(7) { 0.0 }, // Row 1 unsampled -> exercises keptKfldimxRow
+            Array(7) { 0.0 }, // Row 1 unsampled -> exercises keptKfldimxRow preservation
         )
-        val lin = arrayOf(
-            arrayOf(2.0, 6.0, 10.0, 14.0, 18.0, 22.0, 26.0),
-            Array(7) { 0.0 },
-        )
+        val lin = LdrpidCalculator.calculateLinearTable(nonLin, syntheticDrl).zAxis
+        val drlOut = LdrpidCalculator.calculateKfldrl(nonLin, lin, syntheticDrl)
+        assertTrue(drlOut.zAxis[0].last() > drlOut.zAxis[0].first(), "Sampled KFLDRL row 0 must increase across duty")
         val imxOut = LdrpidCalculator.calculateKfldimx(
             nonLinearTable = nonLin,
             linearTable = lin,
@@ -176,6 +224,24 @@ class Med17ThreePassBugFixesTddTest {
             imxOut.xAxis.toList(),
             "Repeated native KFLDIMX X-axis must be preserved unchanged so BinWriter accepts Z-only edits"
         )
+        assertTrue(imxOut.zAxis[0][4] > imxOut.zAxis[0][1], "Sampled KFLDIMX row 0 Z values must rise with boost")
+        assertEquals(
+            listOf(12.0, 28.0, 44.0, 60.0, 76.0, 76.0, 76.0),
+            imxOut.zAxis[1].toList(),
+            "Unsampled KFLDIMX row 1 must preserve stored duties verbatim on repeated native axis"
+        )
+
+        // Strict-increasing rescaled KFLDIMX unsampled row interpolation through keptKfldimxRow:
+        val rescaledImx = LdrpidCalculator.calculateKfldimx(
+            nonLinearTable = arrayOf(arrayOf(2.0, 10.0, 20.0), arrayOf(0.0, 0.0, 0.0)),
+            linearTable = arrayOf(arrayOf(2.0, 11.0, 20.0), arrayOf(0.0, 0.0, 0.0)),
+            kfldrlMap = Map3d(arrayOf(0.0, 50.0, 95.0), arrayOf(2000.0, 3500.0), arrayOf(arrayOf(0.0, 50.0, 95.0), arrayOf(0.0, 50.0, 95.0))),
+            kfldimxMap = Map3d(arrayOf(0.0, 1000.0, 2000.0), arrayOf(2000.0, 3500.0), arrayOf(arrayOf(10.0, 40.0, 70.0), arrayOf(10.0, 40.0, 70.0))),
+        )
+        // Observed boost ~ [137.9..1379 mbar] -> floor=100, ceil=1400 -> [100, 750, 1400]; row 1 interpolated linearly along 10 + 0.03*x:
+        assertEquals(13.0, rescaledImx.zAxis[1][0], 0.01)
+        assertEquals(32.5, rescaledImx.zAxis[1][1], 0.01)
+        assertEquals(52.0, rescaledImx.zAxis[1][2], 0.01)
 
         // Full Agent + BinWriter disk-readback workflow on 404H with repeated KFLDIMX/KFLDRL breakpoints:
         val ldrLog = File(tmp, "dnwa_ldrpid_sweep.csv").apply {
@@ -234,11 +300,20 @@ class Med17ThreePassBugFixesTddTest {
 
         val defs = FileInputStream(xdfCopy).use { XdfParser.parseToList(it).second }
         val imxDef = defs.first { it.tableDescription.contains("KFLDIMX") && it.zAxis.rowCount > 1 }
-        val imxDisk = FileInputStream(draftFile).use { BinParser.parseToList(it, listOf(imxDef)) }.single().second
-        // 53760 * 0.0390625 = 2100.0 hPa across the last 5 columns
+        val drlDef = defs.first { it.tableDescription.contains("KFLDRL") && it.zAxis.rowCount > 1 }
+        val beforeImx = FileInputStream(binCopy).use { BinParser.parseToList(it, listOf(imxDef)) }.single().second
+        val afterMaps = FileInputStream(draftFile).use { BinParser.parseToList(it, listOf(imxDef, drlDef)) }
+        val imxDisk = afterMaps[0].second
+        val drlDisk = afterMaps[1].second
+        // 53760 * 0.0390625 = 2100.0 hPa across the last 5 columns, and Z cells actually updated on disk
         for (col in 7..11) {
             assertEquals(2100.0, imxDisk.xAxis[col], 0.5, "Preserved repeated KFLDIMX col $col must remain 2100.0 hPa on disk")
         }
+        assertTrue(
+            imxDisk.zAxis.indices.any { r -> imxDisk.zAxis[r].indices.any { c -> kotlin.math.abs(imxDisk.zAxis[r][c] - beforeImx.zAxis[r][c]) > 0.1 } },
+            "404H KFLDIMX Z cells must be updated on disk from sweep log"
+        )
+        assertTrue(drlDisk.zAxis.all { row -> row.all { it in 0.0..100.0 } }, "404H KFLDRL Z cells must stay in 0..100% duty")
     }
 
     @Test
@@ -296,6 +371,65 @@ class Med17ThreePassBugFixesTddTest {
         }
         val nativeVal = reparsed404A.getValue("Conv rel fuel mass rk to effective inj time te or intake man inj PFI").second.zAxis[0][0]
         assertEquals(0.035375, nativeVal, 0.00003, "Native PFI KRKATE disk readback mismatch")
+
+        // 1b. Bank-filtered DS1 KRKATE (fuel_type=GASOLINE, include_native=false -> ONLY 10 Gasoline slots written; Ethanol 0..9 untouched),
+        //     single-slot GDI Ethanol with rail-pressure scaling + offset_pct + dual_fuel=false (must write E100 KRKATE, never E0!),
+        //     and invalid non-positive input rejection:
+        MxTAgentEngine(storeDir).use { engine ->
+            assertTrue(engine.callTool("mxt_project", buildJsonObject {
+                put("action", "open_car")
+                put("car_id", car.id)
+            })["ok"]!!.jsonPrimitive.boolean)
+
+            val badZeroCyl = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "krkate")
+                put("cylinders", 0)
+            })
+            assertFalse(badZeroCyl["ok"]!!.jsonPrimitive.boolean, "cylinders=0 must fail cleanly: $badZeroCyl")
+
+            val badNegOffset = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "krkate")
+                put("offset_pct", -100.0)
+                put("apply_to_draft", true)
+            })
+            assertFalse(badNegOffset["ok"]!!.jsonPrimitive.boolean, "offset_pct=-100 must not write 0.0 KRKATE: $badNegOffset")
+
+            val gasOnlyRes = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "krkate")
+                put("target", "PFI")
+                put("fuel_type", "GASOLINE")
+                put("injector_cc", 1300.0)
+                put("include_native", false)
+                put("apply_to_draft", true)
+            })
+            assertTrue(gasOnlyRes["ok"]!!.jsonPrimitive.boolean, "fuel_type=GASOLINE krkate failed: $gasOnlyRes")
+            assertEquals(10, gasOnlyRes["slots_written"]!!.jsonPrimitive.int, "fuel_type=GASOLINE with include_native=false must write ONLY 10 Gasoline slots: $gasOnlyRes")
+
+            // Single-map GDI Ethanol via 'krkte' alias, dual_fuel=false, write_ds1_slots=false, 1000cc @ 100 bar -> 225 bar (effective 1500cc), +5% offset:
+            // E100 independent value: 0.05529038 * (980.0 / 1500.0) * 1.05 = 0.037929 ms/% (E0 would be 0.024267 ms/% — 36% lean!)
+            val singleGdiEth = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "krkte")
+                put("target", "GDI")
+                put("fuel_type", "ETHANOL")
+                put("dual_fuel", false)
+                put("write_ds1_slots", false)
+                put("injector_cc", 1000.0)
+                put("rated_pressure_bar", 100.0)
+                put("operating_pressure_bar", 225.0)
+                put("offset_pct", 5.0)
+                put("apply_to_draft", true)
+            })
+            assertTrue(singleGdiEth["ok"]!!.jsonPrimitive.boolean, "Single GDI ETHANOL krkte failed: $singleGdiEth")
+            assertEquals(1, singleGdiEth["slots_written"]!!.jsonPrimitive.int)
+            assertEquals(0.037929, singleGdiEth["calculated_krkate"]!!.jsonPrimitive.double, 0.0001, "Single ETHANOL krkte must report E100 KRKATE, not E0")
+        }
+
+        val reparsedAfterBank = FileInputStream(draft404A).use { BinParser.parseToList(it, defs404A) }.associateBy { it.first.tableName }
+        // 1300cc PFI E0: 0.035375 * (980.0 / 1300.0) = 0.026667 ms/%, while Ethanol slots MUST remain 0.055290 ms/%
+        assertEquals(0.026667, reparsedAfterBank.getValue("Conv rel fuel mass rk to effective inj time te or intake man inj PFI Gasoline 0").second.zAxis[0][0], 0.00004)
+        assertEquals(0.055290, reparsedAfterBank.getValue("Conv rel fuel mass rk to effective inj time te or intake man inj PFI Ethanol 0").second.zAxis[0][0], 0.00004, "Ethanol slots must stay untouched when fuel_type=GASOLINE")
+        assertEquals(0.035375, reparsedAfterBank.getValue("Conv rel fuel mass rk to effective inj time te or intake man inj PFI").second.zAxis[0][0], 0.00004, "Native PFI must stay untouched when include_native=false")
+        assertEquals(0.037929, reparsedAfterBank.getValue("Conv rel fuel mass rk into effective inj time te").second.zAxis[0][0], 0.00006, "Native GDI KRKATE must receive E100 value when fuel_type=ETHANOL and dual_fuel=false")
 
         // 2. DS1 1x1 scalar KFMIOP (400% -> 460%) chained into calcKfmirl and calcKfzw(sync_x_from_kfmiop=true)
         val scalarXdf = File(tmp, "ds1_scalar_chain.xdf").apply {
@@ -388,6 +522,46 @@ class Med17ThreePassBugFixesTddTest {
         val scalarDisk = FileInputStream(scalarDraft).use { BinParser.parseToList(it, scalarDefs) }.associateBy { it.first.tableName }
         assertEquals(460.0, scalarDisk.getValue("Tgt filling").second.zAxis[2][3], 0.1, "KFMIRL peak Z must scale to 460% on disk")
         assertEquals(460.0, scalarDisk.getValue("Ignition GDI (MAIN) Gasoline 0").second.xAxis.last(), 0.1, "KFZW X top load must sync to 460% on disk")
+
+        // Wide encodable X-axis (X*0.01 -> max 655.35%) permits scale_z_values=false and snaps X to stored counts,
+        // whereas real MED17 16-bit torque X-axis (X*0.00152587890625 -> max 99.998%) MUST refuse scale_z_values=false at 460%:
+        MxTAgentEngine(File(tmp, "scalar_wide_store")).use { engine ->
+            assertTrue(engine.callTool("mxt_load_ecu", buildJsonObject {
+                put("bin_path", scalarDraft.absolutePath)
+                put("definition_path", scalarXdf.absolutePath)
+                put("platform", "MED17")
+                put("create_draft", true)
+            })["ok"]!!.jsonPrimitive.boolean)
+            val wideXRes = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "kfmirl")
+                put("target_max_load", 460.0)
+                put("scale_z_values", false)
+                put("apply_to_draft", true)
+            })
+            assertTrue(wideXRes["ok"]!!.jsonPrimitive.boolean && wideXRes["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean, "Wide-axis scale_z_values=false failed: $wideXRes")
+        }
+
+        val normTorqueXdf = File(tmp, "ds1_scalar_norm_torque.xdf").apply {
+            writeText(scalarXdf.readText().replace("X*0.01", "X*0.00152587890625"))
+        }
+        MxTAgentEngine(File(tmp, "scalar_norm_torque_store")).use { engine ->
+            assertTrue(engine.callTool("mxt_load_ecu", buildJsonObject {
+                put("bin_path", scalarDraft.absolutePath)
+                put("definition_path", normTorqueXdf.absolutePath)
+                put("platform", "MED17")
+                put("create_draft", true)
+            })["ok"]!!.jsonPrimitive.boolean)
+            val refuseTorqueStretch = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "kfmirl")
+                put("target_max_load", 460.0)
+                put("scale_z_values", false)
+                put("apply_to_draft", false)
+            })
+            assertFalse(
+                refuseTorqueStretch["ok"]!!.jsonPrimitive.boolean,
+                "calcKfmirl(scale_z_values=false) must refuse stretching 0..100% torque X-axis to 460% past 16-bit 99.998% limit: $refuseTorqueStretch"
+            )
+        }
     }
 
     @Test
@@ -421,7 +595,28 @@ class Med17ThreePassBugFixesTddTest {
         }
         bin404A.writeBytes(seededBytes)
 
-        // Multi-switch log: switch 0 has +12% STFT (1.12), switch 1 has -12% STFT (0.88), plus DI pulsewidth 7.6 ms at 5000 RPM / 240% load on switch 1 E80
+        // Direct boundary unit checks on FuelTrimBulkApply.isUninitializedErasedFlash:
+        val u16RkwDef = TableDefinition(
+            tableName = "rkw_u16",
+            tableDescription = "rk_w",
+            xAxis = null,
+            yAxis = null,
+            zAxis = AxisDefinition(id = "z", type = 0, address = 0, indexCount = 4, sizeBits = 16, rowCount = 2, columnCount = 2, unit = "-", equation = "X*0.000030517578125", varId = "X", axisValues = emptyList()),
+        )
+        val erasedVal = 65535.0 * 0.000030517578125
+        val nearCeilingVal = 0xFA00 * 0.000030517578125 // 1.953125 — calibrated near ceiling, MUST NOT be skipped!
+        assertTrue(FuelTrimBulkApply.isUninitializedErasedFlash(u16RkwDef, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(erasedVal, erasedVal), arrayOf(erasedVal, erasedVal)))))
+        assertFalse(FuelTrimBulkApply.isUninitializedErasedFlash(u16RkwDef, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(nearCeilingVal, nearCeilingVal), arrayOf(nearCeilingVal, nearCeilingVal)))))
+        assertFalse(FuelTrimBulkApply.isUninitializedErasedFlash(u16RkwDef, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(erasedVal, 1.0), arrayOf(erasedVal, erasedVal)))), "Partially 0xFFFF table must NOT be classified as erased flash")
+        val s16Def = u16RkwDef.copy(zAxis = u16RkwDef.zAxis.copy(type = 1, equation = "X"))
+        assertTrue(FuelTrimBulkApply.isUninitializedErasedFlash(s16Def, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(-1.0, -1.0)))))
+        assertFalse(FuelTrimBulkApply.isUninitializedErasedFlash(s16Def, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(-2.0, -1.0)))))
+        val floatDef = u16RkwDef.copy(zAxis = u16RkwDef.zAxis.copy(sizeBits = 32, isFloat = true))
+        assertFalse(FuelTrimBulkApply.isUninitializedErasedFlash(floatDef, Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(erasedVal)))))
+
+        // Multi-switch log:
+        // - Switch 0 (E5): +12% STFT at part-throttle AND WOT (wdkba=96) DI pulsewidth 4.2 ms (< 5.0 ms target, pfi=0.20)
+        // - Switch 1 (E80): -12% STFT at part-throttle AND WOT (wdkba=96) DI pulsewidth 8.0 ms (> 5.0 ms target, pfi=0.20)
         val multiSwitchLog = File(tmp, "multiswitch_med17.csv").apply {
             val sb = StringBuilder()
             sb.appendLine("TIME,nmot_w,rl_w,fr_w,fra_w,rk_w,rka_w,wdkba,B_sa,InjSys_facPrtnPfiTar,ti_l,ethanolpercent,mapswitch")
@@ -431,7 +626,15 @@ class Med17ThreePassBugFixesTddTest {
                 t += 0.05
             }
             repeat(20) {
-                sb.appendLine(String.format(Locale.ROOT, "%.2f,3000,90.0,0.88,1.00,50.0,0.0,35.0,0,0.20,2.5,5.0,1", t))
+                sb.appendLine(String.format(Locale.ROOT, "%.2f,5000,240.0,1.00,1.00,120.0,0.0,96.0,0,0.20,4.2,5.0,0", t))
+                t += 0.05
+            }
+            repeat(20) {
+                sb.appendLine(String.format(Locale.ROOT, "%.2f,3000,90.0,0.88,1.00,50.0,0.0,35.0,0,0.20,2.5,80.0,1", t))
+                t += 0.05
+            }
+            repeat(20) {
+                sb.appendLine(String.format(Locale.ROOT, "%.2f,5000,240.0,1.00,1.00,120.0,0.0,96.0,0,0.20,8.0,80.0,1", t))
                 t += 0.05
             }
             writeText(sb.toString())
@@ -446,12 +649,41 @@ class Med17ThreePassBugFixesTddTest {
             }
             writeText(sb.toString())
         }
+        val noEthPfiLog = File(tmp, "no_eth_pfi.csv").apply {
+            val sb = StringBuilder()
+            sb.appendLine("TIME,nmot_w,rl_w,wdkba,B_sa,InjSys_facPrtnPfiTar,ti_l,mapswitch")
+            var t = 0.0
+            repeat(15) {
+                sb.appendLine(String.format(Locale.ROOT, "%.2f,5000,240.0,98.0,0,0.18,7.2,0", t))
+                t += 0.05
+            }
+            writeText(sb.toString())
+        }
 
-        // A) Agent: map_switch=0 filter isolates +12% rows; map_switch=9 ETHANOL skips erased-flash HO3 Ethanol 9 while writing HO1 & HO2 Ethanol 9;
-        //    dual_injection sub_action=auto_tune_from_log tunes PFI split from logged 7.6 ms DI pulsewidth!
+        // Verify MxTMcpServer schema exposes configurable pressure-context parameters for mxt_calibrate_med17:
+        MxTAgentEngine(File(tmp, "mcp_schema_store")).use { schemaEngine ->
+            val out = ByteArrayOutputStream()
+            val req = """{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}""" + "\n"
+            MxTMcpServer(schemaEngine).serve(ByteArrayInputStream(req.toByteArray()), out)
+            val schemaText = out.toString(Charsets.UTF_8)
+            assertTrue(schemaText.contains("operating_manifold_bar"), "MxTMcpServer must advertise pressure-context properties: $schemaText")
+        }
+
+        // Seed non-monotonic breakpoint on linked rk_w X-axis in a copy to prove med17FuelTrim writes Z-only Map3d
+        // (BinWriter rejects any write carrying non-monotonic X/Y axes, whereas Z-only Map3d leaves axis bytes untouched):
+        val ho1Gas0Def = defs404A.first { it.tableName == "Rel fuel mass fac inj type corr HO1 Gasoline 0" }
+        val nonMonoBin404A = bin404A.copyTo(File(tmp, "404A_nonmono_axis.bin"), overwrite = true)
+        val nonMonoBytes = nonMonoBin404A.readBytes()
+        val xAddr = ho1Gas0Def.xAxis!!.address
+        putLeU16(nonMonoBytes, xAddr, intArrayOf(4000, 1200)) // Breakpoint 0 > Breakpoint 1 -> non-monotonic!
+        nonMonoBin404A.writeBytes(nonMonoBytes)
+
+        // A) Agent: map_switch=0 filter isolates +12% rows & Z-only write succeeds on non-monotonic rk_w X-axis;
+        //    erased-flash HO3 Ethanol 0 skipped; auto_tune_from_log filters multi-switch logs by map_switch, refuses
+        //    0-measured-cell and dual-bank ambiguous logs, honors InjectionPressureContext, and scale_injector writes to draft!
         MxTAgentEngine(File(tmp, "agent_ft_pfi_store")).use { engine ->
             val loadRes = engine.callTool("mxt_load_ecu", buildJsonObject {
-                put("bin_path", bin404A.absolutePath)
+                put("bin_path", nonMonoBin404A.absolutePath)
                 put("definition_path", xdf404A.absolutePath)
                 put("platform", "MED17")
                 put("create_draft", true)
@@ -471,6 +703,7 @@ class Med17ThreePassBugFixesTddTest {
                 put("apply_to_draft", true)
             })
             assertTrue(sw0Trim["ok"]!!.jsonPrimitive.boolean, "sw0 fuel_trim failed: $sw0Trim")
+            assertTrue(sw0Trim["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean, "Z-only fuel_trim write must succeed without touching non-monotonic rk_w X-axis: $sw0Trim")
             val modBins = sw0Trim["modified_bins"]!!.jsonArray
             assertTrue(modBins.isNotEmpty(), "map_switch=0 must isolate +12% trim rows instead of cancelling against switch 1 -12% rows: $sw0Trim")
             val maxCorr = modBins.maxOf { it.jsonObject["correction_pct"]!!.jsonPrimitive.double }
@@ -490,6 +723,43 @@ class Med17ThreePassBugFixesTddTest {
                 "Erased-flash 0xFFFF HO3 Ethanol 0 must be skipped so calibrated HO1/HO2 Ethanol 0 write cleanly: $sw0EthTrim"
             )
 
+            // Multi-switch auto_tune_from_log on map_switch=0 MUST isolate Switch 0's 4.2 ms WOT DI rows (0 over-target cells)
+            // instead of contaminating Gasoline 0 with Switch 1's 8.0 ms E80 DI pulsewidths!
+            val sw0AutoPfi = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "dual_injection")
+                put("sub_action", "auto_tune_from_log")
+                put("target_di_ms", 5.0)
+                put("map_switch", 0)
+                put("fuel_type", "GASOLINE")
+                put("apply_to_draft", true)
+            })
+            assertTrue(sw0AutoPfi["ok"]!!.jsonPrimitive.boolean, "sw0 auto_tune_from_log failed: $sw0AutoPfi")
+            assertEquals(4.2, sw0AutoPfi["max_logged_di_ms"]!!.jsonPrimitive.double, 0.05, "map_switch=0 auto_tune_from_log must not mix Switch 1's 8.0 ms DI rows: $sw0AutoPfi")
+            assertEquals(0, sw0AutoPfi["over_target_cells"]!!.jsonPrimitive.int, "Switch 0 (4.2 ms <= 5.0 ms) must report 0 over-target cells: $sw0AutoPfi")
+
+            // Requesting map_switch=7 (0 rows in log -> 0 measured cells) must refuse instead of writing unmeasured baseline:
+            val emptySwPfi = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "dual_injection")
+                put("sub_action", "auto_tune_from_log")
+                put("map_switch", 7)
+                put("fuel_type", "GASOLINE")
+                put("apply_to_draft", true)
+            })
+            assertFalse(emptySwPfi["ok"]!!.jsonPrimitive.boolean, "auto_tune_from_log with 0 measured cells must refuse: $emptySwPfi")
+
+            // Log without ethanolpercent and without explicit fuel_type resolves BOTH Gasoline & Ethanol DS1 banks -> must refuse:
+            assertTrue(engine.callTool("mxt_logs", buildJsonObject {
+                put("action", "load")
+                put("path", noEthPfiLog.absolutePath)
+            })["ok"]!!.jsonPrimitive.boolean)
+            val ambiguousBankPfi = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "dual_injection")
+                put("sub_action", "auto_tune_from_log")
+                put("map_switch", 0)
+                put("apply_to_draft", true)
+            })
+            assertFalse(ambiguousBankPfi["ok"]!!.jsonPrimitive.boolean, "auto_tune_from_log across mixed Gas+Ethanol DS1 banks must refuse without fuel_type: $ambiguousBankPfi")
+
             assertTrue(engine.callTool("mxt_logs", buildJsonObject {
                 put("action", "load")
                 put("path", e80PfiLog.absolutePath)
@@ -506,9 +776,50 @@ class Med17ThreePassBugFixesTddTest {
             assertTrue(autoPfi["measured_cells"]!!.jsonPrimitive.int > 0, "Expected measured DI cells from log: $autoPfi")
             assertTrue(autoPfi["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean, "auto_tune_from_log write failed: $autoPfi")
 
+            // Configurable InjectionPressureContext (2.5 bar boost against 4.5 bar PFI rail -> 2.0 bar differential vs 4.0 bar ref -> lower PFI flow -> higher required PFI%):
+            val compTrue = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "dual_injection")
+                put("sub_action", "reverse_pfi_split")
+                put("pressure_compensated", true)
+                put("target_di_ms", 5.0)
+            })["required_pfi_pct"]!!.jsonArray.last().jsonArray.last().jsonPrimitive.double
+            val compBoostDrop = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "dual_injection")
+                put("sub_action", "reverse_pfi_split")
+                put("pressure_compensated", false)
+                put("reference_pfi_bar", 4.0)
+                put("operating_pfi_rail_bar", 4.5)
+                put("operating_manifold_bar", 2.5)
+                put("reference_gdi_bar", 240.0)
+                put("operating_gdi_bar", 180.0)
+                put("target_di_ms", 5.0)
+            })["required_pfi_pct"]!!.jsonArray.last().jsonArray.last().jsonPrimitive.double
+            assertTrue(compBoostDrop > compTrue + 1.0, "Rail-pressure droop (180 vs 240 bar GDI, 2.0 vs 4.0 bar PFI diff) must raise required PFI% ($compBoostDrop vs $compTrue)")
+
+            // scale_injector draft write: 145cc -> 580cc @ 4.0 bar => exact 0.25 scaleFactor across all 21 PFI KRKATE slots!
+            val scaleWrite = engine.callTool("mxt_calibrate_med17", buildJsonObject {
+                put("calculator", "dual_injection")
+                put("sub_action", "scale_injector")
+                put("target", "PFI")
+                put("old_flow_cc", 145.0)
+                put("new_flow_cc", 580.0)
+                put("old_pressure_bar", 4.0)
+                put("new_pressure_bar", 4.0)
+                put("apply_to_draft", true)
+            })
+            assertTrue(scaleWrite["ok"]!!.jsonPrimitive.boolean && scaleWrite["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean, "scale_injector draft write failed: $scaleWrite")
+            assertEquals(21, scaleWrite["slots_scaled"]!!.jsonPrimitive.int)
+
             val diskAfter = FileInputStream(draft).use { BinParser.parseToList(it, defs404A) }.associateBy { it.first.tableName }
             val erasedStillUntouched = diskAfter.getValue("Rel fuel mass fac inj type corr HO3 Ethanol 0").second.zAxis[0][0]
             assertTrue(erasedStillUntouched >= 1.9999, "Skipped erased-flash 0xFFFF slot must stay untouched on disk")
+            // 0.018000 * 0.25 = 0.004500 ms/%
+            assertEquals(0.004500, diskAfter.getValue(pfiGas0.tableName).second.zAxis[0][0], 0.00003, "scale_injector must scale PFI Gasoline 0 by 0.25 on disk")
+            val draftBytesAfter = draft.readBytes()
+            val rawX0 = ByteBuffer.wrap(draftBytesAfter).order(ByteOrder.LITTLE_ENDIAN).getShort(xAddr).toInt() and 0xFFFF
+            val rawX1 = ByteBuffer.wrap(draftBytesAfter).order(ByteOrder.LITTLE_ENDIAN).getShort(xAddr + 2).toInt() and 0xFFFF
+            assertEquals(4000, rawX0, "Z-only fuel_trim write must leave rk_w X-axis word 0 untouched")
+            assertEquals(1200, rawX1, "Z-only fuel_trim write must leave rk_w X-axis word 1 untouched")
         }
 
         // B) Desktop UI ViewModels: DualInjectionViewModel.loadPfiLog refreshes BIN-derived KRKATE on E80 log load,
@@ -529,13 +840,37 @@ class Med17ThreePassBugFixesTddTest {
             assertEquals("0.018000", dualVm.uiState.value.split.portKrkte)
             assertEquals("0.032000", dualVm.uiState.value.split.diKrkte)
 
-            // Loading E80 Switch 1 log must auto-refresh BIN-derived KRKATE to 80% blend between Gas 1 (0.018/0.032) and Eth 1 (0.028/0.048):
-            // PFI: 0.018 + 0.80 * 0.010 = 0.026000; GDI: 0.032 + 0.80 * 0.016 = 0.044800
-            dualVm.loadPfiLog(e80PfiLog)
-            assertEquals(0.026000, dualVm.uiState.value.split.portKrkte.toDouble(), 0.0002, "loadPfiLog must refresh BIN-derived portKrkte for E80 switch 1")
-            assertEquals(0.044800, dualVm.uiState.value.split.diKrkte.toDouble(), 0.0002, "loadPfiLog must refresh BIN-derived diKrkte for E80 switch 1")
+            // User manually edits portKrkte while leaving diKrkte auto-populated; then transition through an intermediate
+            // XDF without KRKATE (binKrkateContext == null) and back to 404A + E80 Switch 1 log:
+            // - Manual portKrkte ("0.041500") MUST be preserved!
+            // - Auto-populated diKrkte ("0.032000") MUST still refresh to E80 Switch 1 (0.044800) across the null transition!
+            dualVm.updateSplitPortKrkte("0.041500")
+            val noKrkateXdf = File(tmp, "no_krkate.xdf").apply {
+                writeText(
+                    """
+                    <XDFFORMAT version="1.70">
+                      <XDFHEADER><DEFAULTS datasizeinbits="16" sigdigits="2" lsbfirst="1" signed="0" float="0"/></XDFHEADER>
+                      <XDFCONSTANT uniqueid="0x1"><title>Dummy</title><EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x100" mmedelementsizebits="16"/><MATH equation="X"><VAR id="X"/></MATH></XDFCONSTANT>
+                    </XDFFORMAT>
+                    """.trimIndent()
+                )
+            }
+            fixture.openCar(
+                family = EcuPlatform.MED17,
+                bin = bin404A,
+                xdf = noKrkateXdf,
+                carName = "No KRKATE intermediate",
+            )
+            assertEquals(null, dualVm.uiState.value.split.binKrkateContext)
+            fixture.controller.openCar(opened.car.id)
+            fixture.awaitTables { it.size > 100 }
 
-            // FuelTrimViewModel: positive trim across all 63 selected tables with 1 erased-flash 0xFFFF table skips that 1 uninitialized slot and writes 62
+            dualVm.loadPfiLog(e80PfiLog)
+            assertEquals("0.041500", dualVm.uiState.value.split.portKrkte, "Manual user portKrkte edit must not be clobbered by loadPfiLog")
+            assertEquals(0.044800, dualVm.uiState.value.split.diKrkte.toDouble(), 0.0002, "Auto-populated diKrkte must refresh after intermediate null binKrkateContext")
+
+            // FuelTrimViewModel: positive trim across all 63 selected tables with 1 erased-flash 0xFFFF table skips that 1 uninitialized slot and writes 62,
+            // and when ONLY the erased-flash 0xFFFF slot is selected (0 initialized tables applied), emits a warning '⚠' banner instead of '✓'!
             val posLog = File(tmp, "pos_trim_only.csv").apply {
                 val sb = StringBuilder()
                 sb.appendLine("DS1 firmware:1655,VAG MED17_1_62 8V0907404A")
@@ -562,12 +897,26 @@ class Med17ThreePassBugFixesTddTest {
             ftVm.executeBulkApply()
             val progress = ftVm.uiState.value.bulkApplyProgress.orEmpty()
             assertTrue(
-                progress.contains("Applied corrections to 62 table(s)"),
-                "FuelTrimViewModel must apply all 62 initialized tables and skip the 1 erased-flash 0xFFFF slot, got: $progress"
+                progress.startsWith("✓ Applied corrections to 62 table(s)") &&
+                    progress.contains("skipped 1 uninitialized 0xFFFF slot(s)"),
+                "FuelTrimViewModel must apply all 62 initialized tables and note the 1 skipped 0xFFFF slot, got: $progress"
+            )
+
+            // Select ONLY the 1 uninitialized 0xFFFF slot -> successCount == 0 -> must NOT emit '✓' success prefix!
+            ftVm.toggleQuickSelect(ftVm.uiState.value.selectedTables)
+            ftVm.toggleBulkTable(erasedRkw.tableName, true)
+            ftVm.executeBulkApply()
+            val zeroAppliedProgress = ftVm.uiState.value.bulkApplyProgress.orEmpty()
+            assertTrue(
+                zeroAppliedProgress.startsWith("⚠") &&
+                    zeroAppliedProgress.contains("skipped 1 uninitialized 0xFFFF slot(s)"),
+                "0 applied tables when all selected slots are 0xFFFF must emit '⚠' warning banner, got: $zeroAppliedProgress"
             )
         }
 
-        // C) OptimizerCalculator.suggestKfldimxDelta fallback KFLDIMX duty clamp <= 100.0%
+        // C) OptimizerCalculator.suggestKfldimxDelta fallback KFLDIMX duty clamp <= 100.0% in BOTH branches:
+        //    1. Insufficient tracking data (< 10 entries)
+        //    2. Sufficient tracking data (>= 10 entries at 500 mbar, leaving 1500 mbar col 1 unmeasured -> per-bin fallback)
         val dummyImx = Map3d(arrayOf(500.0, 1500.0), arrayOf(3000.0), arrayOf(arrayOf(40.0, 80.0)))
         val highDrl = Map3d(arrayOf(0.0, 95.0), arrayOf(3000.0), arrayOf(arrayOf(0.0, 96.0)))
         val highDrlDelta = MapDelta.build("KFLDRL", highDrl, highDrl, Array(1) { IntArray(2) { 10 } })
@@ -579,5 +928,26 @@ class Med17ThreePassBugFixesTddTest {
         )
         val maxImxDuty = fallbackImxDelta.suggested.zAxis.flatMap { it.toList() }.max()
         assertTrue(maxImxDuty <= 100.0 + 1e-9, "Fallback KFLDIMX suggestion must clamp duty <= 100%, got $maxImxDuty")
+
+        val trackingEntriesAtCol0 = List(12) {
+            OptimizerCalculator.WotLogEntry(
+                rpm = 3000.0,
+                requestedLoad = 140.0,
+                actualLoad = 140.0,
+                requestedMap = 1500.0,
+                actualMap = 1500.0,
+                barometricPressure = 1000.0,
+                wgdc = 45.0,
+                throttleAngle = 98.0,
+            )
+        }
+        val steadyWithUnmeasuredCol1 = OptimizerCalculator.suggestKfldimxDelta(
+            wotEntries = trackingEntriesAtCol0,
+            suggestedKfldrlDelta = highDrlDelta,
+            kfldimxMap = dummyImx,
+            overheadPercent = 12.0,
+        )
+        assertEquals(50.4, steadyWithUnmeasuredCol1.suggested.zAxis[0][0], 0.01, "Measured col 0 must scale 45% * 1.12 = 50.4%")
+        assertEquals(100.0, steadyWithUnmeasuredCol1.suggested.zAxis[0][1], 1e-9, "Unmeasured col 1 per-bin fallback (96% * 1.12) must clamp to 100.0%")
     }
 }

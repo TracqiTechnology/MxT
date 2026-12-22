@@ -4,22 +4,19 @@ import agent.AgentJson.bool
 import agent.AgentJson.dbl
 import agent.AgentJson.dblList
 import agent.AgentJson.doubleArrayJson
+import agent.AgentJson.errorObj
 import agent.AgentJson.int
 import agent.AgentJson.matrixJson
 import agent.AgentJson.num
 import agent.AgentJson.okObj
 import agent.AgentJson.str
-import agent.AgentJson.strList
-import data.parser.xdf.TableDefinition
 import domain.math.AxisRescaler
 import domain.math.RescaleAxis
-import domain.math.RescaleMap
 import domain.math.map.Map3d
 import domain.model.kfmiop.Kfmiop
 import domain.model.kfmirl.KfmirlInverse
 import domain.model.kfzw.Kfzw
 import domain.model.kfzw.KfzwKnockOverlay
-import domain.model.ldrpid.LdrpidCalculator
 import ecu.api.EcuPhysicsModel
 import ecu.api.MapWriteTargetPolicy
 import kotlinx.serialization.json.JsonObject
@@ -304,8 +301,20 @@ internal object AgentSharedCalibrators {
                 }
                 Map3d(baseWorking.xAxis.copyOf(), baseWorking.yAxis.copyOf(), scaledZ)
             } else {
-                RescaleMap.rescaleMapXAxis(baseWorking, targetMax)
-                    ?: throw IllegalStateException("Unable to rescale KFMIRL X-axis to $targetMax")
+                val axisStart = baseWorking.xAxis.firstOrNull() ?: 0.0
+                if (baseWorking.xAxis.size < 2 || targetMax <= axisStart) {
+                    return errorObj("Target max load ($targetMax%) must exceed ${irlPair.first.tableName} X-axis start ($axisStart%)")
+                }
+                val torqueAxisDef = if (ecuModule.physics.isKfmirlStoredRpmOnX(irlPair.first)) irlPair.first.yAxis else irlPair.first.xAxis
+                val encodableMax = torqueAxisDef?.let { engine.binWriteGateway.encodableRange(it)?.endInclusive }
+                if (encodableMax != null && targetMax > encodableMax + 1e-9) {
+                    return errorObj(
+                        "${irlPair.first.tableName} torque X-axis cannot encode ${"%.2f".format(Locale.ROOT, targetMax)}% " +
+                            "(maximum encodable ${"%.3f".format(Locale.ROOT, encodableMax)}%); keep scale_z_values=true or adjust MDNORM"
+                    )
+                }
+                val snappedX = snapAxisToStored(engine, torqueAxisDef, RescaleAxis.rescaleAxis(baseWorking.xAxis, targetMax))
+                AxisRescaler.rescaleMap(baseWorking, newXAxis = snappedX).rescaledMap
             }
         } else {
             KfmirlInverse.calculate(iopMap, baseWorking)

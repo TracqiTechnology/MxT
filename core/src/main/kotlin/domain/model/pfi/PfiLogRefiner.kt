@@ -203,16 +203,25 @@ internal object PfiLogRefiner {
         )
     }
 
+    private fun rowMatchesMapSwitch(msCol: List<Double>?, row: Int, targetMapSwitch: Int?): Boolean {
+        if (targetMapSwitch == null || msCol == null) return true
+        val sw = msCol.getOrNull(row)?.takeIf { it.isFinite() }?.roundToInt() ?: return true
+        return sw == targetMapSwitch
+    }
+
     /** Extract median WOT (or overall) ethanol percentage from DS1 log `ethanolpercent`. */
     fun extractLoggedEthanolPercent(
         logData: Map<Header, List<Double>>,
-        minThrottlePercent: Double = 80.0
+        minThrottlePercent: Double = 80.0,
+        targetMapSwitch: Int? = null
     ): Double? {
         val ethCol = logData[Header.ETHANOL_CONTENT_HEADER] ?: return null
         val wdkCol = logData[Header.THROTTLE_PLATE_ANGLE_HEADER]
+        val msCol = logData[Header.MAP_SWITCH_HEADER]
         val wotVals = mutableListOf<Double>()
         val allVals = mutableListOf<Double>()
         for (i in ethCol.indices) {
+            if (!rowMatchesMapSwitch(msCol, i, targetMapSwitch)) continue
             val v = ethCol[i]
             if (!v.isFinite() || v !in 0.0..100.0) continue
             allVals.add(v)
@@ -276,7 +285,8 @@ internal object PfiLogRefiner {
         portDeadTimeMs: Double = 0.0,
         diWindowCrankDeg: Double? = null,
         minThrottlePercent: Double = 80.0,
-        preserveSafeLoggedShare: Boolean = true
+        preserveSafeLoggedShare: Boolean = true,
+        targetMapSwitch: Int? = null
     ): LogDrivenPfiTuneResult {
         val baseline = PfiShareCalculator.reverseCalculate(
             targetDiOnTimeMs = targetDiOnTimeMs,
@@ -301,10 +311,12 @@ internal object PfiLogRefiner {
         val pfiCol = logData[Header.PFI_SPLIT_FACTOR_HEADER].orEmpty()
         val diCol = logData[Header.FUEL_INJECTOR_ON_TIME_HEADER].orEmpty()
         val wdkCol = logData[Header.THROTTLE_PLATE_ANGLE_HEADER]
+        val msCol = logData[Header.MAP_SWITCH_HEADER]
 
         val rowCount = minOf(rpmCol.size, loadCol.size, pfiCol.size, diCol.size)
         val hasWot = wdkCol != null && (0 until minOf(rowCount, wdkCol.size)).any { i ->
-            wdkCol[i].isFinite() && wdkCol[i] >= minThrottlePercent && !isFuelCutRow(logData, i)
+            rowMatchesMapSwitch(msCol, i, targetMapSwitch) &&
+                wdkCol[i].isFinite() && wdkCol[i] >= minThrottlePercent && !isFuelCutRow(logData, i)
         }
 
         val diSums = Array(rpmBins.size) { DoubleArray(loadBins.size) }
@@ -314,6 +326,7 @@ internal object PfiLogRefiner {
         var maxLoggedDi = 0.0
 
         for (i in 0 until rowCount) {
+            if (!rowMatchesMapSwitch(msCol, i, targetMapSwitch)) continue
             if (isFuelCutRow(logData, i)) continue
             if (hasWot) {
                 val wdk = wdkCol?.getOrNull(i)

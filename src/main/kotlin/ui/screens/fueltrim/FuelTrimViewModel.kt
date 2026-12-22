@@ -728,11 +728,14 @@ class FuelTrimViewModel(
             val skippedNote = if (skippedUninitialized.isNotEmpty()) {
                 " (skipped ${skippedUninitialized.size} uninitialized 0xFFFF slot(s): ${skippedUninitialized.joinToString(", ")})"
             } else ""
-            val progressText = if (failures.isEmpty()) {
-                "✓ Applied corrections to $successCount table(s)$skippedNote"
-            } else {
-                "⚠ $successCount succeeded, ${failures.size} failed$skippedNote:\n" +
-                    failures.joinToString("\n") { "• $it" }
+            val progressText = when {
+                failures.isNotEmpty() ->
+                    "⚠ $successCount succeeded, ${failures.size} failed$skippedNote:\n" +
+                        failures.joinToString("\n") { "• $it" }
+                successCount == 0 && skippedUninitialized.isNotEmpty() ->
+                    "⚠ No initialized tables applied$skippedNote"
+                else ->
+                    "✓ Applied corrections to $successCount table(s)$skippedNote"
             }
             // Refresh calibration state atomically alongside bulkApplyProgress so
             // rereadPending / canWrite never lag behind the completion banner.

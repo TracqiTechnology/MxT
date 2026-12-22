@@ -90,7 +90,12 @@ fun AxisRescalerScreen(preloadedMap: Map3d? = null) {
         rescaleResult = null
     }
 
-    fun applyPastedInputMap(pasted: Map3d) {
+    fun applyPastedInputMap(pasted: Map3d): String? {
+        if (pasted.yAxis.size > MAX_DIMENSION || pasted.xAxis.size > MAX_DIMENSION) {
+            val refusal = "Pasted map (${pasted.yAxis.size}×${pasted.xAxis.size}) exceeds maximum Axis Rescaler dimension ($MAX_DIMENSION×$MAX_DIMENSION)"
+            errorMessage = refusal
+            return refusal
+        }
         errorMessage = null
         inputMap = pasted
         inputRows = pasted.yAxis.size
@@ -101,6 +106,7 @@ fun AxisRescalerScreen(preloadedMap: Map3d? = null) {
         outputYAxis = deriveAxis(pasted.yAxis, outputRows)
         rescaleResult = null
         statusMessage = "Pasted ${inputRows}×${inputCols} source map"
+        return null
     }
 
     fun handlePasteInputMap() {
@@ -291,10 +297,7 @@ fun AxisRescalerScreen(preloadedMap: Map3d? = null) {
                     map = inputMap,
                     editable = true,
                     onMapChanged = { newMap -> inputMap = newMap },
-                    onMapPasted = { pasted ->
-                        applyPastedInputMap(pasted)
-                        null
-                    },
+                    onMapPasted = { pasted -> applyPastedInputMap(pasted) },
                     testTagPrefix = "axis-input-map"
                 )
             }

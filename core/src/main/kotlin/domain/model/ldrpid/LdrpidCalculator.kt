@@ -581,7 +581,7 @@ object LdrpidCalculator {
         }
         val readable = from.size == stored.size && from.size >= 2 &&
             from.last() > from.first() &&
-            (1 until from.size).all { from[it] >= from[it - 1] }
+            (1 until from.size).all { from[it] > from[it - 1] }
         if (!readable) return Array(xAxis.size) { stored.getOrNull(it) ?: 0.0 }
         return Array(xAxis.size) { column ->
             val x = xAxis[column]

@@ -4,12 +4,16 @@ import agent.MxTAgentEngine
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import data.parser.xdf.XdfParser
+import data.project.CarContext
 import data.project.CarDefinitions
 import data.project.ProjectStore
+import di.MxTKoin
+import domain.model.fueltrim.FuelTrimBulkApply
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.double
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -17,8 +21,11 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.koin.core.parameter.parametersOf
 import support.PrivateTestData
 import support.RequiresPrivateTestData
+import support.TestCarFixture
+import ui.screens.fueltrim.FuelTrimViewModel
 import java.io.File
 import java.io.FileInputStream
 import kotlin.test.assertEquals
@@ -292,7 +299,7 @@ class Med17EndToEndCustomerWorkflowTest {
         @TempDir tmp: File
     ) {
         val e5Log = PrivateTestData.file("example/med17/logs/2026-03-22_18.13.11_log.csv")
-        val wotLog = PrivateTestData.file("example/med17/logs/2025-01-21_16.24.32_log(1).csv")
+        val wotLog = PrivateTestData.file("example/med17/logs/2023-05-19_21.31.12_log.csv")
 
         // 1. Real DNWA 404H OTS Stage 2X (repeated KFLDIMX/KFLDRL breakpoints + 3 native rk_w + 21 KRKATE + optimize)
         val xdf404H = PrivateTestData.file("example/med17/404H/404H_normal.xdf").copyTo(File(tmp, "404H_normal.xdf"), overwrite = true)
@@ -349,7 +356,12 @@ class Med17EndToEndCustomerWorkflowTest {
             val opt404H = engine.callTool("mxt_optimize", buildJsonObject {
                 put("apply_to_draft", true)
             })
-            assertTrue(opt404H["ok"]!!.jsonPrimitive.boolean, "404H mxt_optimize failed: $opt404H")
+            assertTrue(
+                opt404H["ok"]!!.jsonPrimitive.boolean &&
+                    opt404H["write_result"]?.jsonObject?.get("ok")?.jsonPrimitive?.boolean == true &&
+                    opt404H["suggested_maps"]?.jsonArray?.isNotEmpty() == true,
+                "404H mxt_optimize must produce and commit non-empty suggested maps: $opt404H"
+            )
         }
         val defs404H = FileInputStream(xdf404H).use { XdfParser.parseToList(it).second }
         val imx404H = FileInputStream(draft404H).use {
@@ -357,16 +369,25 @@ class Med17EndToEndCustomerWorkflowTest {
         }.single().second
         assertEquals(2100.0, imx404H.xAxis.last(), 0.5, "404H OTS repeated KFLDIMX X ceiling 2100 hPa must be preserved on disk")
 
-        // 2. Real DNWA 404L OTS Stage 2 (repeated KFLDIMX/KFLDRL breakpoints + 0x9EA6E8] constant)
+        // 2. Real DNWA 404L OTS Stage 2 (repeated KFLDIMX/KFLDRL breakpoints + 0x9EA6E8] constant) + BinParser readback
         val xdf404L = PrivateTestData.file("example/med17/404L/404L_normal.xdf").copyTo(File(tmp, "404L_normal.xdf"), overwrite = true)
         val bin404L = PrivateTestData.file("example/med17/404L/ots/ots-stage-2.bin").copyTo(File(tmp, "404L_ots_st2.bin"), overwrite = true)
+        val defs404L = FileInputStream(xdf404L).use { XdfParser.parseToList(it).second }
+        val imxDef404L = defs404L.first { d -> d.tableDescription.contains("KFLDIMX") && d.zAxis.rowCount > 1 }
+        val drlDef404L = defs404L.first { d -> d.tableDescription.contains("KFLDRL") && d.zAxis.rowCount > 1 }
+        val beforeMaps404L = FileInputStream(bin404L).use { BinParser.parseToList(it, listOf(imxDef404L, drlDef404L)) }
+        val beforeImx404L = beforeMaps404L[0].second
+        val beforeDrl404L = beforeMaps404L[1].second
+        val draft404L: File
         MxTAgentEngine(File(tmp, "dnwa_404l_store")).use { engine ->
-            assertTrue(engine.callTool("mxt_load_ecu", buildJsonObject {
+            val load404L = engine.callTool("mxt_load_ecu", buildJsonObject {
                 put("bin_path", bin404L.absolutePath)
                 put("definition_path", xdf404L.absolutePath)
                 put("platform", "MED17")
                 put("create_draft", true)
-            })["ok"]!!.jsonPrimitive.boolean)
+            })
+            assertTrue(load404L["ok"]!!.jsonPrimitive.boolean)
+            draft404L = File(load404L["draft_bin"]!!.jsonPrimitive.content)
             assertTrue(engine.callTool("mxt_logs", buildJsonObject {
                 put("action", "load")
                 put("path", wotLog.absolutePath)
@@ -379,18 +400,44 @@ class Med17EndToEndCustomerWorkflowTest {
                 ldr404L["ok"]!!.jsonPrimitive.boolean && ldr404L["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean,
                 "404L OTS repeated-breakpoint ldrpid write must succeed: $ldr404L"
             )
+            val opt404L = engine.callTool("mxt_optimize", buildJsonObject {
+                put("apply_to_draft", true)
+            })
+            assertTrue(
+                opt404L["ok"]!!.jsonPrimitive.boolean &&
+                    opt404L["write_result"]?.jsonObject?.get("ok")?.jsonPrimitive?.boolean == true,
+                "404L OTS mxt_optimize write must succeed: $opt404L"
+            )
         }
+        val afterMaps404L = FileInputStream(draft404L).use { BinParser.parseToList(it, listOf(imxDef404L, drlDef404L)) }
+        val afterImx404L = afterMaps404L[0].second
+        val afterDrl404L = afterMaps404L[1].second
+        assertEquals(beforeImx404L.xAxis.toList(), afterImx404L.xAxis.toList(), "404L repeated KFLDIMX X-axis must be preserved on disk")
+        assertTrue(
+            afterImx404L.zAxis.indices.any { r -> afterImx404L.zAxis[r].indices.any { c -> kotlin.math.abs(afterImx404L.zAxis[r][c] - beforeImx404L.zAxis[r][c]) > 0.05 } } ||
+                afterDrl404L.zAxis.indices.any { r -> afterDrl404L.zAxis[r].indices.any { c -> kotlin.math.abs(afterDrl404L.zAxis[r][c] - beforeDrl404L.zAxis[r][c]) > 0.05 } },
+            "404L boost control Z cells (KFLDRL/KFLDIMX) must update on disk"
+        )
 
-        // 3. Real 404E STOCK BIN fuel_trim disk readback
+        // 3. Real 404E STOCK BIN fuel_trim: Agent active-switch write + full 63-table bulk apply + BinParser disk readback across all 63 rk_w tables!
         val xdf404E = PrivateTestData.file("example/med17/404E/404E_normal.xdf").copyTo(File(tmp, "404E_normal.xdf"), overwrite = true)
         val stock404E = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin").copyTo(File(tmp, "404E_stock.bin"), overwrite = true)
+        val defs404E = FileInputStream(xdf404E).use { XdfParser.parseToList(it).second }
+        val stock404EMapsBefore = FileInputStream(stock404E).use { BinParser.parseToList(it, defs404E) }
+        val all63RkwDefs = FuelTrimBulkApply.enumerateRkwTables(stock404EMapsBefore).map { it.tableDefinition }
+        assertEquals(63, all63RkwDefs.size, "404E_normal.xdf must expose all 63 rk_w tables (3 native + 60 DS1 switch)")
+        val stockRkwBeforeByName = FileInputStream(stock404E).use { BinParser.parseToList(it, all63RkwDefs) }.associateBy { it.first.tableName }
+
+        val agentDraft404E: File
         MxTAgentEngine(File(tmp, "stock_404e_ft_store")).use { engine ->
-            assertTrue(engine.callTool("mxt_load_ecu", buildJsonObject {
+            val load404E = engine.callTool("mxt_load_ecu", buildJsonObject {
                 put("bin_path", stock404E.absolutePath)
                 put("definition_path", xdf404E.absolutePath)
                 put("platform", "MED17")
                 put("create_draft", true)
-            })["ok"]!!.jsonPrimitive.boolean)
+            })
+            assertTrue(load404E["ok"]!!.jsonPrimitive.boolean)
+            agentDraft404E = File(load404E["draft_bin"]!!.jsonPrimitive.content)
             assertTrue(engine.callTool("mxt_logs", buildJsonObject {
                 put("action", "load")
                 put("path", e5Log.absolutePath)
@@ -402,8 +449,58 @@ class Med17EndToEndCustomerWorkflowTest {
             })
             assertTrue(
                 stockFt["ok"]!!.jsonPrimitive.boolean && stockFt["write_result"]!!.jsonObject["ok"]!!.jsonPrimitive.boolean,
-                "404E STOCK fuel_trim write must succeed cleanly: $stockFt"
+                "404E STOCK Agent fuel_trim write must succeed cleanly: $stockFt"
             )
+            assertEquals(3, stockFt["rkw_tables_selected"]!!.jsonPrimitive.int)
+        }
+        val agentGas0After = FileInputStream(agentDraft404E).use {
+            BinParser.parseToList(it, listOf(all63RkwDefs.first { d -> d.tableName == "Rel fuel mass fac inj type corr HO1 Gasoline 0" }))
+        }.single().second
+        val stockGas0Before = stockRkwBeforeByName.getValue("Rel fuel mass fac inj type corr HO1 Gasoline 0").second
+        assertTrue(
+            agentGas0After.zAxis.indices.any { r -> agentGas0After.zAxis[r].indices.any { c -> kotlin.math.abs(agentGas0After.zAxis[r][c] - stockGas0Before.zAxis[r][c]) > 1e-4 } },
+            "404E STOCK Agent fuel_trim must update Gasoline 0 rk_w cells on disk"
+        )
+
+        // Full 63-table bulk apply on real 404E STOCK BIN + BinParser readback of all 63 rk_w tables:
+        TestCarFixture.unconfined(File(tmp, "stock_404e_63_store")).use { fixture ->
+            val opened404E = fixture.openCar(
+                family = EcuPlatform.MED17,
+                bin = stock404E,
+                xdf = xdf404E,
+                profileName = "Audi RS3 / TTRS 2.5 TFSI (DAZA) — MED17.1.62",
+                openDraft = true,
+            )
+            replay.CarLogs.open(listOf(e5Log), fixture = fixture)
+            val ctx = CarContext.forPlatform(EcuPlatform.MED17)
+            val (scope, _) = MxTKoin.openCarScope(fixture.koin, ctx, "404e-stock-63-bulk")
+            val ftVm = scope.get<FuelTrimViewModel> { parametersOf(ctx) }
+            ftVm.syncToolContext(
+                carId = opened404E.car.id,
+                logSignature = "404e-e5-r0",
+                logFiles = listOf(e5Log),
+                logRevisions = setOf(0),
+                hasLogs = true,
+                writeTarget = fixture.binWriter.resolveWriteTarget(),
+            )
+            ftVm.loadFiles(listOf(e5Log))
+            ftVm.updateTrimThresholdText("1.0")
+            assertTrue(ftVm.applySettingsFromInputs())
+            ftVm.setSelectActiveSwitchOnly(false)
+            ftVm.executeBulkApply()
+            assertTrue(
+                ftVm.uiState.value.bulkApplyProgress.orEmpty().startsWith("✓ Applied corrections to 63 table(s)"),
+                "Expected all 63 initialized 404E stock rk_w tables applied, got: ${ftVm.uiState.value.bulkApplyProgress}"
+            )
+            val bulkDraftAfter = FileInputStream(opened404E.draft!!.binFile).use { BinParser.parseToList(it, all63RkwDefs) }
+            assertEquals(63, bulkDraftAfter.size)
+            for ((def, mapAfter) in bulkDraftAfter) {
+                val mapBefore = stockRkwBeforeByName.getValue(def.tableName).second
+                assertTrue(
+                    mapAfter.zAxis.indices.any { r -> mapAfter.zAxis[r].indices.any { c -> kotlin.math.abs(mapAfter.zAxis[r][c] - mapBefore.zAxis[r][c]) > 1e-4 } },
+                    "All 63 404E stock rk_w tables must reflect trim corrections on BinParser readback (unchanged: ${def.tableName})"
+                )
+            }
         }
     }
 }
