@@ -63,9 +63,14 @@ class StoreRepositoriesTest {
         tempDir.deleteRecursively()
     }
 
+    // The controller's draft service emits on the controller's dispatchers, not Koin's. On real threads a
+    // store repository may still be building an earlier state there when openCar returns, so its state lags.
+    private fun testController() =
+        AppProjectController(ProjectStore(tempDir), dispatchers = TestDispatcherProvider(Dispatchers.Unconfined))
+
     @Test
     fun `StoreCalibrationRepository parses XDF and BIN, persists map selections, and reparses on draft write`() = runBlocking {
-        val controller = AppProjectController(ProjectStore(tempDir))
+        val controller = testController()
         val dispatchers = TestDispatcherProvider(Dispatchers.Unconfined)
         val uiPrefs = InMemoryUiPreferencesStore()
         val koinApp = MxTKoin.createApplication(listOf(mxTStoreAppModule(controller, uiPrefs, dispatchers)))
@@ -121,7 +126,7 @@ class StoreRepositoriesTest {
         }
 
         // Restart against the same ProjectStore directory — selection must survive on disk
-        val controller2 = AppProjectController(ProjectStore(tempDir))
+        val controller2 = testController()
         val koinApp2 = MxTKoin.createApplication(
             listOf(mxTStoreAppModule(controller2, InMemoryUiPreferencesStore(), TestDispatcherProvider(Dispatchers.Unconfined)))
         )
@@ -139,7 +144,7 @@ class StoreRepositoriesTest {
 
     @Test
     fun `StoreCarSettingsRepository isolates numeric settings and hack5120 across two cars and persists to disk`() {
-        val controller = AppProjectController(ProjectStore(tempDir))
+        val controller = testController()
         val settingsRepo = StoreCarSettingsRepository(controller)
         try {
             val cust = controller.addCustomer("Shop")
@@ -174,7 +179,7 @@ class StoreRepositoriesTest {
         }
 
         // Reopen from disk and confirm persistence
-        val controller2 = AppProjectController(ProjectStore(tempDir))
+        val controller2 = testController()
         val settingsRepo2 = StoreCarSettingsRepository(controller2)
         try {
             val carA = controller2.cars.value.first { it.name == "Stage 3 S4" }
@@ -190,7 +195,7 @@ class StoreRepositoriesTest {
 
     @Test
     fun `StoreProjectWorkspaceRepository persists ME7 and MED17 log headers per car and updates picker dirs`() {
-        val controller = AppProjectController(ProjectStore(tempDir))
+        val controller = testController()
         val uiPrefs = InMemoryUiPreferencesStore()
         val koinApp = MxTKoin.createApplication(
             listOf(mxTStoreAppModule(controller, uiPrefs, TestDispatcherProvider(Dispatchers.Unconfined)))
@@ -226,7 +231,7 @@ class StoreRepositoriesTest {
 
     @Test
     fun `CarSharedAxisWorkspace isolates LDRPID exports across concurrent CarScopes`() {
-        val controller = AppProjectController(ProjectStore(tempDir))
+        val controller = testController()
         val koinApp = MxTKoin.createApplication(
             listOf(mxTStoreAppModule(controller, InMemoryUiPreferencesStore(), TestDispatcherProvider(Dispatchers.Unconfined)))
         )
@@ -259,7 +264,7 @@ class StoreRepositoriesTest {
             rootNode.node("data/preferences/optimizer").putDouble("optimizer_min_throttle_angle", 77.0)
             rootNode.flush()
 
-            val controller = AppProjectController(ProjectStore(tempDir))
+            val controller = testController()
             try {
                 controller.startup(legacyPrefsRoot = rootNode)
                 assertNull(controller.migrationError.value)
