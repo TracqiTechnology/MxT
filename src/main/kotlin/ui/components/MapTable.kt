@@ -42,6 +42,9 @@ private val HEADER_WIDTH = 54.dp
 private fun upTo(decimals: Int) = DecimalFormat("#." + "#".repeat(decimals), DecimalFormatSymbols(Locale.ROOT))
 private val formatter = upTo(2)
 
+/** A value a table has none for (NaN) is a blank cell. */
+private fun DecimalFormat.shown(value: Double): String = if (value.isNaN()) "" else format(value)
+
 /**
  * Refreshed TracQi heatmap fill shared by [MapTable] and [MapAxis] (matching `FuelTrimGrid`):
  * subtle violet tint ramping from low to high values over the plate surface, readable in dark and light themes.
@@ -176,7 +179,7 @@ fun MapTable(
     fun handleCopy() {
         if (selectedRow < 0 || selectedCol < 0) return
         val sb = StringBuilder()
-        sb.append(valueFormatter.format(zAxis[selectedRow][selectedCol]))
+        sb.append(valueFormatter.shown(zAxis[selectedRow][selectedCol]))
         clipboardManager.setText(AnnotatedString(sb.toString()))
     }
 
@@ -342,7 +345,7 @@ fun MapTable(
                                             if (editable && selectedRow == r && selectedCol == c) {
                                                 editingRow = r
                                                 editingCol = c
-                                                editText = valueFormatter.format(value)
+                                                editText = valueFormatter.shown(value)
                                             } else {
                                                 commitEdit()
                                                 selectedRow = r
@@ -378,7 +381,7 @@ fun MapTable(
                                         LaunchedEffect(Unit) { focusRequester.requestFocus() }
                                     } else {
                                         Text(
-                                            text = valueFormatter.format(value),
+                                            text = valueFormatter.shown(value),
                                             style = TqTheme.typography.monoNumbers,
                                             fontSize = 11.sp,
                                             textAlign = TextAlign.Center,

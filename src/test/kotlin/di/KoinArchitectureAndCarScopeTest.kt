@@ -25,6 +25,7 @@ import ui.screens.configuration.ConfigurationViewModel
 import ui.screens.dualinjection.DualInjectionViewModel
 import ui.screens.fueling.FuelingViewModel
 import ui.screens.fueltrim.FuelTrimViewModel
+import ui.screens.intaketemp.IntakeTempViewModel
 import ui.screens.kfmiop.KfmiopViewModel
 import ui.screens.kfmirl.KfmirlViewModel
 import ui.screens.kfvpdksd.KfvpdksdViewModel
@@ -89,6 +90,7 @@ class KoinArchitectureAndCarScopeTest {
                 val me7ProtVm = me7Scope.get<Me7ProtectionViewModel> { parametersOf(me7Ctx) }
                 val wdkugdnVm = me7Scope.get<WdkugdnViewModel> { parametersOf(me7Ctx) }
                 val ldrpidVm = me7Scope.get<LdrpidViewModel> { parametersOf(me7Ctx) }
+                val intakeTempVm = me7Scope.get<IntakeTempViewModel> { parametersOf(me7Ctx) }
                 val cfgVm = me7Scope.get<ConfigurationViewModel> { parametersOf(me7Ctx) }
                 val simVm = me7Scope.get<SimulatorViewModel> { parametersOf(me7Ctx) }
                 val optVm = me7Scope.get<OptimizerViewModel> { parametersOf(me7Ctx) }
@@ -123,6 +125,7 @@ class KoinArchitectureAndCarScopeTest {
                 assertTrue(me7ProtVm.uiState.value.protectionEditor.specs.isNotEmpty())
                 assertEquals("wnwsrm_w", wdkugdnVm.uiState.value.camColumn)
                 assertEquals(null, ldrpidVm.uiState.value.writeBlockReason)
+                assertFalse(intakeTempVm.uiState.value.binLoaded)
                 assertEquals(null, med17LdrpidVm.uiState.value.writeBlockReason)
                 assertFalse(cfgVm.uiState.value.usesAutoDetectedLogs)
                 assertTrue(med17CfgVm.uiState.value.usesAutoDetectedLogs)
@@ -151,6 +154,7 @@ class KoinArchitectureAndCarScopeTest {
                 me7ProtVm.close()
                 wdkugdnVm.close()
                 ldrpidVm.close()
+                intakeTempVm.close()
                 cfgVm.close()
                 simVm.close()
                 optVm.close()
@@ -277,6 +281,7 @@ class KoinArchitectureAndCarScopeTest {
                     me7Scope.get<Me7ProtectionViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<WdkugdnViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<LdrpidViewModel> { parametersOf(me7Ctx) },
+                    me7Scope.get<IntakeTempViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<ConfigurationViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<SimulatorViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<OptimizerViewModel> { parametersOf(me7Ctx) },

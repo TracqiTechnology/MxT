@@ -24,6 +24,7 @@ enum class CalibrationTab(
     KFVPDKSD("KFVPDKSD/E", "KFVPDKSD/E Calculator", CalibrationWorkflowId.KFVPDKSD),
     WDKUGDN("WDKUGDN", "KFURL", CalibrationWorkflowId.WDKUGDN),
     LDRPID("LDRPID", "LDRPID", CalibrationWorkflowId.LDRPID),
+    INTAKE_TEMP("Intake Temp", "Load & Boost by Intake Temperature", CalibrationWorkflowId.INTAKE_TEMP, stability = StabilityLevel.BETA),
     ME7_MAPS("Limits & MAP", "ME7 Boost Limits, Protection, WOT Fueling & MAP Sensor Wizard", CalibrationWorkflowId.ME7_MAPS, stability = StabilityLevel.BETA);
 
     /** Platforms that expose this calibration tab, derived from registered [ecu.api.EcuModule] workflows. */

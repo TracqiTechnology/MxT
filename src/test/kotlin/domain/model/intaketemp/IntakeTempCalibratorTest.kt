@@ -33,8 +33,10 @@ class IntakeTempCalibratorTest {
     private val temps = listOf(-20.25, 0.0, 20.25, 39.75, 60.0, 80.25, 99.75, 120.0)
     private val rpms = listOf(1000.0, 1500.0, 2000.0, 2500.0, 3000.0, 4000.0, 5000.0, 6000.0)
 
-    private fun analyze(rows: List<IntakeTempRow> = emptyList(), peak: Double? = null, cal: EcuCalibrationSnapshot = stock, t: IntakeTempTables = tables) =
-        IntakeTempCalibrator.analyze(cal, t, rows, peak)
+    private fun analyze(
+        rows: List<IntakeTempRow> = emptyList(), peak: Double? = null, cal: EcuCalibrationSnapshot = stock, t: IntakeTempTables = tables,
+        edits: Map<LoadCell, Double> = emptyMap()
+    ) = IntakeTempCalibrator.analyze(cal, t, rows, peak, edits = edits)
 
     private fun IntakeTempResult.factor(rpm: Double, iat: Double) = kftarx!!.proposed.zAxis[rpms.indexOf(rpm)][temps.indexOf(iat)]
     private fun IntakeTempResult.limit(rpm: Double, iat: Double) = limits[rpms.indexOf(rpm)][temps.indexOf(iat)]
@@ -215,6 +217,15 @@ class IntakeTempCalibratorTest {
         assertEquals(0, r.kfldrl!!.changedCells)
     }
 
+    /** 70 % of LDRXN needs less than 300 hPa of boost, where KFLDIMX's rows from 2000 to 6000 rpm hold 0 % up to 300 hPa. */
+    @Test
+    fun `LDIATA stays, and says why, where the wastegate's spring makes the boost by itself`() {
+        val ldrxn = Map3d(stock.ldrxn!!).also { map -> map.zAxis.forEach { row -> row.indices.forEach { row[it] *= 0.7 } } }
+        val ldiata = analyze(cal = stock.copy(ldrxn = ldrxn)).ldiata!!
+        assertEquals(0, ldiata.changedCells)
+        assertEquals("Unchanged: KFLDIMX gives no duty at the boost this file asks for, so there is nothing to take out.", ldiata.note)
+    }
+
     /** 0.2 % more boost per °C than density gives, down to the logs' 5 °C: 1.0771 x exp(0.002 x 15.25) takes 6.94 % off. */
     @Test
     fun `LDIATA takes out what the logs show when they show more`() {
@@ -332,6 +343,69 @@ class IntakeTempCalibratorTest {
      * RAM 0x8F36, which 0x70264 to 0x7027A hands to the lookup of KFTARX: 1000, 1500, 2000 … rpm. The 2017 XDF puts
      * KFTARX's engine speeds at 0x15FD8, 400, 600, 800 … rpm, so its "2500 rpm" row is the one the ECU uses at 4000.
      */
+    /** LDRXN is 135.003 % at 5000 rpm, and mild air's boost fills 145.25 % there at -20.25 °C. */
+    @Test
+    fun `a load set by hand is what KFTARX asks for, and is named when it is over the limit`() {
+        val cell = LoadCell(5000.0, -20.25)
+        val plain = analyze()
+        val under = analyze(edits = mapOf(cell to 140.0))
+        assertEquals(140.0 / 135.003, under.factor(5000.0, -20.25), 5e-5)
+        assertEquals(140.0, under.loads!!.target.zAxis[6][0], 1e-6)
+        assertEquals(ColdLimit.SET_BY_HAND, under.limit(5000.0, -20.25))
+        assertEquals(emptyList(), under.loads!!.overLimit)
+        for (r in rpms.indices) for (c in temps.indices) if (rpms[r] != 5000.0 || temps[c] != -20.25) {
+            assertEquals(plain.kftarx!!.proposed.zAxis[r][c], under.kftarx!!.proposed.zAxis[r][c], "${rpms[r]} rpm, ${temps[c]} °C")
+        }
+        val over = analyze(edits = mapOf(cell to 150.0))
+        assertEquals(150.0 / 135.003, over.factor(5000.0, -20.25), 5e-5)
+        val named = over.loads!!.overLimit.single()
+        assertEquals(cell to ColdLimit.SAME_BOOST, named.cell to named.limit)
+        assertEquals(150.0, named.loadPct, 1e-6)
+        assertEquals(145.25, named.limitLoadPct, 0.05)
+    }
+
+    /** 120 % at 5000 rpm and 20.25 °C needs less boost, which fills 124.278 % at 0 °C and 129.329 % at -20.25 °C. */
+    @Test
+    fun `colder air follows a mild load set by hand, before it is written and after`() {
+        val edits = mapOf(LoadCell(5000.0, 20.25) to 120.0)
+        val r = analyze(edits = edits)
+        assertEquals(120.0 / 135.003, r.factor(5000.0, 20.25), 5e-5)
+        assertEquals(0.9206, r.factor(5000.0, 0.0), 5e-4)
+        assertEquals(0.9580, r.factor(5000.0, -20.25), 5e-4)
+        assertEquals(1.0, r.factor(5000.0, 39.75), 1e-9)
+        assertEquals(120.0, r.requests.single { it.rpm == 5000.0 }.referenceLoadPct, 1e-6)
+        val written = tables.copy(kftarx = tables.kftarx!!.first to r.kftarx!!.proposed)
+        for (again in listOf(analyze(t = written, edits = edits), analyze(t = written))) assertEquals(0, again.kftarx!!.changedCells)
+    }
+
+    @Test
+    fun `a warm load set by hand is held against the car's limits, not against cold air's`() {
+        val warm = LoadCell(5000.0, 60.0)
+        val knocking = pull(5000.0, 5.0, knock = 6.0)
+        val r = analyze(knocking, edits = mapOf(warm to 140.0, LoadCell(1500.0, 0.0) to 150.0))
+        assertEquals(140.0 / 135.003, r.factor(5000.0, 60.0), 5e-5)
+        val named = r.loads!!.overLimit.single()
+        assertEquals(LoadCell(1500.0, 0.0) to ColdLimit.PEAK_LOAD, named.cell to named.limit)
+        assertEquals(145.808, named.limitLoadPct, 0.01)
+    }
+
+    @Test
+    fun `the logged load is the median of the full-pedal samples nearest to a cell, and blank without any`() {
+        val rows = pull(5100.0, 4.0, n = 2, load = 120.0) + pull(4900.0, -2.0, n = 1, load = 150.0) + pull(6400.0, 25.0, n = 4, load = 110.0) +
+            pull(6600.0, 25.0, n = 4, load = 90.0) + pull(5000.0, 0.0, n = 5, load = 60.0).map { it.copy(sample = it.sample.copy(pedalPct = 50.0)) } +
+            pull(5000.0, 0.0, n = 5, load = 70.0).map { it.copy(sample = it.sample.copy(iatLogged = false)) }
+        val loads = analyze(rows).loads!!
+        assertEquals(rpms, loads.logged.yAxis.toList())
+        assertEquals(temps, loads.logged.xAxis.toList())
+        assertEquals(120.0, loads.logged.zAxis[6][1])
+        assertEquals(3, loads.samples[6][1])
+        assertEquals(110.0, loads.logged.zAxis[7][2], "6600 rpm is past the end of the table")
+        assertEquals(4, loads.samples[7][2])
+        assertEquals(7, loads.samples.sumOf { it.sum() })
+        assertEquals(62, loads.logged.zAxis.sumOf { row -> row.count { it.isNaN() } })
+        assertEquals(135.003, loads.target.zAxis[6][2], 1e-3)
+    }
+
     @Test
     fun `a definition with another KFTARX axis than the ECU's gets no proposal`() {
         val old = read("8D0907551M-20170411-16bit-kfzw.xdf")

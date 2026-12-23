@@ -3,22 +3,13 @@ package ui.screens.me7maps
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
-import domain.model.intaketemp.IntakeTempCalibrator
-import domain.model.intaketemp.IntakeTempResult
-import domain.model.intaketemp.IntakeTempRow
-import domain.model.intaketemp.IntakeTempTables
-import domain.model.intaketemp.ProposedTable
 import domain.model.me7.Hack5120Mode
 import domain.model.me7.MapSensorScalingResult
 import domain.model.me7.MapSensorWizard
 import domain.model.me7.Me7ProtectionMaps
 import domain.model.me7.Me7ProtectionMaps.Me7MapSpec
-import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.port.BinWriteOutcome
-import domain.port.CalibrationMapSlot
-import domain.port.CalibrationState
 import domain.session.CarSession
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -30,13 +21,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import ui.components.parseDecimalOrNull
 import ui.components.writeQuestion
 import java.io.Closeable
-import java.io.File
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicLong
 
 /** Pending confirmation dialog for ME7 MAP sensor wizard or table/scalar protection map writes. */
 sealed interface Me7ProtectionPendingWrite {
@@ -55,12 +43,6 @@ sealed interface Me7ProtectionPendingWrite {
         val isFuelingGroup: Boolean,
         val definition: TableDefinition,
         val map: Map3d
-    ) : Me7ProtectionPendingWrite
-
-    data class IntakeTemp(
-        override val title: String,
-        override val message: String,
-        val batch: List<Pair<TableDefinition, Map3d>>
     ) : Me7ProtectionPendingWrite
 }
 
@@ -81,21 +63,6 @@ data class Me7EditorGroupState(
         get() = editedMap != null && editedMap.zAxis.size == 1 && (editedMap.zAxis.firstOrNull()?.size ?: 0) == 1
     val validScalar: Boolean
         get() = !isScalar || scalarText.parseDecimalOrNull()?.isFinite() == true
-}
-
-/** The Intake Temp tab: the tuner's peak load (empty for LDRXN's own), the proposal and the tables left out of the write. */
-data class IntakeTempUiState(
-    val peakLoadText: String = "",
-    val result: IntakeTempResult? = null,
-    val isAnalyzing: Boolean = false,
-    /** Why there is no [result] for the open file. */
-    val failure: String? = null,
-    val leftOut: Set<String> = emptySet(),
-    val writeOutcome: BinWriteOutcome? = null
-) {
-    val validPeakLoad: Boolean get() = peakLoadText.isBlank() || (peakLoadText.parseDecimalOrNull() ?: 0.0) in 50.0..480.0
-    val toWrite: List<ProposedTable>
-        get() = if (validPeakLoad && !isAnalyzing) result?.changed.orEmpty().filter { it.definition.tableName !in leftOut } else emptyList()
 }
 
 /**
@@ -126,9 +93,6 @@ data class Me7ProtectionUiState(
     val fuelingEditor: Me7EditorGroupState = Me7EditorGroupState(
         specs = Me7MapSpec.entries.filter { it.isFuelingGroup }
     ),
-    val intakeTemp: IntakeTempUiState = IntakeTempUiState(),
-    /** Changes whenever the open file's tables, their slots or 5120 mode do. */
-    val calibrationKey: List<Any?> = emptyList(),
     val pendingWrite: Me7ProtectionPendingWrite? = null
 )
 
@@ -150,11 +114,6 @@ class Me7ProtectionViewModel(
     private var protectionInitialized = false
     private var fuelingInitialized = false
 
-    private val intakeTempGeneration = AtomicLong()
-    private var intakeTempJob: Job? = null
-    private var intakeTempFiles: List<File> = emptyList()
-    private var intakeTempRows: Pair<List<Any>, List<IntakeTempRow>>? = null
-
     private val _uiState: MutableStateFlow<Me7ProtectionUiState>
     val uiState: StateFlow<Me7ProtectionUiState>
 
@@ -175,12 +134,12 @@ class Me7ProtectionViewModel(
     }
 
     fun setInitialTab(tab: Int) {
-        val clamped = tab.coerceIn(0, 3)
+        val clamped = tab.coerceIn(0, 2)
         _uiState.update { it.copy(selectedTab = clamped) }
     }
 
     fun selectTab(tab: Int) {
-        _uiState.update { it.copy(selectedTab = tab.coerceIn(0, 3)) }
+        _uiState.update { it.copy(selectedTab = tab.coerceIn(0, 2)) }
     }
 
     fun setHack5120(enabled: Boolean) {
@@ -360,84 +319,6 @@ class Me7ProtectionViewModel(
         }
     }
 
-    // ── Intake temperature ────────────────────────────────────────────────
-
-    fun updateIntakeTempPeakLoad(text: String) {
-        updateIntakeTemp { it.copy(peakLoadText = text) }
-        refreshIntakeTemp(intakeTempFiles)
-    }
-
-    fun setIntakeTempTableIncluded(tableName: String, included: Boolean) {
-        updateIntakeTemp { it.copy(leftOut = if (included) it.leftOut - tableName else it.leftOut + tableName) }
-        // The load the others ask for rests on the filling curve that will be in the file.
-        if (tableName == _uiState.value.intakeTemp.result?.fwftbrta?.definition?.tableName) refreshIntakeTemp(intakeTempFiles)
-    }
-
-    /** Works the proposal out again from the open file and [files]; the files are only read again when they change. */
-    fun refreshIntakeTemp(files: List<File>) {
-        intakeTempFiles = files
-        val generation = intakeTempGeneration.incrementAndGet()
-        intakeTempJob?.cancel()
-        val state = _uiState.value
-        val calibration = session.calibration.state.value
-        val source = calibration.mapSource
-        if (calibration.tables.isEmpty() || source == null || !state.intakeTemp.validPeakLoad) {
-            updateIntakeTemp { it.copy(result = null, failure = null, isAnalyzing = false) }
-            return
-        }
-        val peak = state.intakeTemp.peakLoadText.parseDecimalOrNull()
-        updateIntakeTemp { it.copy(isAnalyzing = true) }
-        intakeTempJob = viewModelScope.launch {
-            var failure: String? = null
-            val result = try {
-                val key = files.map { it to it.lastModified() } + state.hack5120
-                val rows = intakeTempRows?.takeIf { it.first == key }?.second
-                    ?: session.logs.loadIntakeTempRows(files, state.hack5120).also { intakeTempRows = key to it }
-                val fueling = session.settings.primaryFuelingSettings.value
-                val bin = withContext(session.dispatchers.io) { source.readBytes() }
-                val snapshot = EcuCalibrationSnapshot.fromMapList(
-                    mapList = calibration.tables,
-                    platform = session.context.family,
-                    label = calibration.binFile?.name.orEmpty(),
-                    binFile = calibration.binFile,
-                    displacementLiters = fueling.displacement,
-                    cylinders = fueling.numCylinders,
-                    hack5120 = state.hack5120,
-                    selectedMaps = session.calibration.selectedMapAssignments()
-                )
-                val tables = IntakeTempTables.resolve(calibration.tables, session.calibration.findMap(CalibrationMapSlot.KFLDRL), bin)
-                val correctFilling = tables.fwftbrta?.first?.tableName !in state.intakeTemp.leftOut
-                IntakeTempCalibrator.analyze(snapshot, tables, rows, peak, correctFilling) { definition, value -> session.binWriter.storedValue(definition.zAxis, value) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                failure = e.message ?: e::class.simpleName
-                null
-            }
-            if (generation == intakeTempGeneration.get()) updateIntakeTemp { it.copy(result = result, failure = failure, isAnalyzing = false) }
-        }
-    }
-
-    fun requestIntakeTempWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
-        val tables = _uiState.value.intakeTemp.toWrite.ifEmpty { return }
-        val names = tables.joinToString(" + ") { it.definition.tableName }
-        _uiState.update {
-            it.copy(
-                pendingWrite = Me7ProtectionPendingWrite.IntakeTemp(
-                    title = writeTarget.writeQuestion(names),
-                    message = tables.joinToString(", ", "Write ", " to the draft BIN? Axes remain untouched.") { t -> "${t.changedCells} ${t.definition.tableName} cell(s)" },
-                    batch = tables.map { t -> t.definition to t.proposed }
-                )
-            )
-        }
-    }
-
-    fun clearIntakeTempSuccessOutcome() =
-        updateIntakeTemp { if (it.writeOutcome is BinWriteOutcome.Success) it.copy(writeOutcome = null) else it }
-
-    private fun updateIntakeTemp(mutate: (IntakeTempUiState) -> IntakeTempUiState) =
-        _uiState.update { it.copy(intakeTemp = mutate(it.intakeTemp)) }
-
     // ── Write Dialog Confirmation & Toast Cleanup ─────────────────────────
 
     fun dismissWrite() {
@@ -458,11 +339,6 @@ class Me7ProtectionViewModel(
                 updateEditorGroup(pending.isFuelingGroup) { it.copy(writeOutcome = outcome) }
                 outcome
             }
-            is Me7ProtectionPendingWrite.IntakeTemp -> {
-                val outcome = session.binWriter.writeBatchToDraft(pending.batch)
-                updateIntakeTemp { it.copy(writeOutcome = outcome) }
-                outcome
-            }
         }
     }
 
@@ -479,7 +355,6 @@ class Me7ProtectionViewModel(
     }
 
     override fun close() {
-        intakeTempGeneration.incrementAndGet()
         viewModelScope.cancel()
     }
 
@@ -570,7 +445,6 @@ class Me7ProtectionViewModel(
                 } else null
                 mutated.copy(
                     binLoaded = cal.binLoaded,
-                    calibrationKey = calibrationKey(cal, hack5120),
                     dslgradPair = dslgradPair,
                     dslofsPair = dslofsPair,
                     binHint = binHint,
@@ -599,7 +473,6 @@ class Me7ProtectionViewModel(
         val fuelSnap = computeGroupSnapLocked(state.fuelingEditor, mapList, hack5120, isFuelingGroup = true)
         return state.copy(
             binLoaded = cal.binLoaded,
-            calibrationKey = calibrationKey(cal, hack5120),
             dslgradPair = dslgradPair,
             dslofsPair = dslofsPair,
             binHint = binHint,
@@ -608,9 +481,6 @@ class Me7ProtectionViewModel(
             fuelingEditor = applyGroupSnap(state.fuelingEditor, fuelSnap)
         )
     }
-
-    private fun calibrationKey(cal: CalibrationState, hack5120: Boolean): List<Any?> =
-        listOf(cal.mapSource, cal.readCommit, cal.tables.size, cal.mapSelectionVersion, hack5120)
 
     private fun formatScalar(map: Map3d?): String {
         val v = map?.zAxis?.firstOrNull()?.firstOrNull() ?: return ""

@@ -5,15 +5,15 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isRoot
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollTo
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import ui.components.ChartSeriesKey
+import replay.ComposeInteractions.editCell
 import replay.RevisionLogsInteractions.importOnTool
 import java.io.File
 import kotlin.math.abs
@@ -21,12 +21,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Limits & MAP's Intake Temp page on the public stock 551M and a log of 5 to 14 °C pulls, from the import to the simulator.
+ * The Intake Temp tab on the public stock 551M and a log of 5 to 14 °C pulls, from the import to the simulator.
  *
  * Expected KFTARX values, worked out from the BIN's bytes with BGSRM's formula (IntakeTempCalibratorTest has the numbers):
  * at 5000 rpm the 1570.3 hPa that LDRXN's 135.00 % need at 20.25 °C fill 145.25 % at -20.25 °C, a factor of 1.0759. The
  * log has 18 full-pedal rows within 400 rpm of 6000 below 15.25 °C, 8 of them with 3° or more of knock retard, so there
- * nothing is added; no other engine speed has any.
+ * nothing is added; no other engine speed has any. The logged loads are the medians of the log's rl_w column with wped_w
+ * at 90 % or more, by the nearest engine speed and temperature.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
@@ -68,36 +69,63 @@ class IntakeTempReplayTest : ProjectReplayTest() {
             val draft = File(store.carDir(car.id), "draft/R1.bin")
             waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.calibration.state.value.mapSource?.canonicalFile == draft.canonicalFile }
 
-            openTab(ui.navigation.CalibrationTab.ME7_MAPS.labelFor(car.family))
-            click("me7-maps-tab-iat")
-            waitForTag("me7-iat-KFTARX-proposed-cell-0-0")
-            assertTrue("No logs" in text("me7-iat-note"), text("me7-iat-note"))
-            assertEquals("same boost", limit(6000, 0))
+            openTab(ui.navigation.CalibrationTab.INTAKE_TEMP.labelFor(car.family))
+            waitForTag("iat-target-cell-0-0")
+            assertTrue("No logs" in text("iat-note"), text("iat-note"))
+            assertTrue((0..7).all { r -> (0..7).all { c -> cell("iat-logged-cell-$r-$c") == "" } }, "nothing is logged yet")
             importOnTool(chooser, listOf(log))
-            waitUntil("the log is read", timeoutMillis = WAIT_MS) { "full-pedal samples" in text("me7-iat-note") }
+            waitUntil("the log is read", timeoutMillis = WAIT_MS) { "full-pedal samples" in text("iat-note") }
 
-            // Read: the file's own factors, what is proposed, and what holds each engine speed.
+            // Read: what the log made, what to ask for, the file's own factors beside the new ones, and what holds each speed.
+            val made = mapOf((1500 to 2) to 82.7, (2000 to 1) to 91.1, (2000 to 2) to 89.4, (2500 to 1) to 98.1, (3000 to 1) to 121.4, (4000 to 1) to 205.0, (5000 to 1) to 286.8, (6000 to 1) to 267.5)
+            for ((r, rpm) in rows.withIndex()) for (c in 0..7) assertEquals(made[rpm to c], cell("iat-logged-cell-$r-$c").toDoubleOrNull(), "$rpm rpm, column $c")
+            assertEquals(145.25, shown("iat-target", 6, 0), 0.1)
+            assertEquals(135.0, shown("iat-target", 6, 2), 0.051)
+            view("Limits")
             assertEquals(listOf("peak load", "same boost", "same boost", "same boost", "same boost", "knock"), rows.drop(2).map { limit(it, 0) })
-            assertShown("me7-iat-KFTARX-current") { r, c -> kftarx.z.values(bytes)[r][c] }
-            assertEquals(1.0759, shown("me7-iat-KFTARX-proposed", 6, 0), 5e-4)
-            assertEquals(1.0, shown("me7-iat-KFTARX-proposed", 7, 0), 1e-9)
+            view("KFTARX")
+            assertShown("iat-KFTARX-current") { r, c -> kftarx.z.values(bytes)[r][c] }
+            assertEquals(1.0759, shown("iat-KFTARX-proposed", 6, 0), 5e-4)
+            assertEquals(1.0, shown("iat-KFTARX-proposed", 7, 0), 1e-9)
 
-            // Change: a gearbox good for 137 %, and LDIATA left out. LDRXN asks 135.003 % at 5000 rpm and 139.011 % at 3000.
-            typeInto("me7-iat-peak", "137")
-            waitUntil("the new limit is worked out", timeoutMillis = WAIT_MS) { limit(5000, 0) == "peak load" }
-            click("me7-iat-include-LDIATA")
+            // Edit: over the limit is warned about, Reset takes it back, and what stays is what KFTARX gets.
+            view("Load")
+            type(5000, 0, "150")
+            waitUntil("150 % is over the limit", timeoutMillis = WAIT_MS) { exists("iat-over-limit") }
+            assertEquals("5000 rpm, -20 °C (-4 °F): 150.0 % is over its limit of 145.2 % (same boost).", text("iat-over-limit"))
+            click("iat-reset")
+            waitUntil("the proposal is back", timeoutMillis = WAIT_MS) { !exists("iat-over-limit") && !exists("iat-reset") && abs(shown("iat-target", 6, 0) - 145.25) < 0.1 }
+            type(5000, 0, "140")
+            waitUntil("the edit is taken over", timeoutMillis = WAIT_MS) { exists("iat-reset") && !exists("iat-progress") && shown("iat-target", 6, 0) == 140.0 }
+            assertTrue(!exists("iat-over-limit"))
+            view("KFTARX")
+            assertEquals(140 / 135.003, shown("iat-KFTARX-proposed", 6, 0), 6e-5)
+            for (map in listOf("KFLDRL", "FWFTBRTA")) assertTrue(!offered(map), "one log is not enough to change $map")
+
+            // Write KFTARX by itself, then for a gearbox good for 137 %: LDRXN asks 135.003 % at 5000 rpm and 139.011 % at 3000.
             write("KFTARX")
             var now = draft.readBytes()
+            assertEquals(140 / 135.003, factor(now, 5000, 0), 6e-5)
+            assertEquals(1.0353, factor(now, 5000, 1), 5e-4)
+            assertEquals(145.808 / 143.511, factor(now, 2000, 0), 5e-4)
+            assertOnly(bytes, now, kftarx)
+            click("iat-options-toggle")
+            typeInto("iat-peak", "137")
+            view("Load")
+            waitUntil("the edit is over the new peak", timeoutMillis = WAIT_MS) { exists("iat-over-limit") && "137.0 % (peak load)" in text("iat-over-limit") }
+            click("iat-reset")
+            waitUntil("the peak holds 5000 rpm too", timeoutMillis = WAIT_MS) { !exists("iat-reset") && !exists("iat-progress") && abs(shown("iat-target", 6, 0) - 137) < 0.051 }
+            write("KFTARX")
+            now = draft.readBytes()
             assertEquals(137.0 / 135.003, factor(now, 5000, 0), 6e-5)
             assertEquals(137.0 / 139.011, factor(now, 3000, 0), 6e-5)
             assertEquals(1.0, factor(now, 6000, 0), 1e-9)
-            assertOnly(bytes, now, kftarx)
 
-            // Back to the tune's own peak, 145.808 %, and LDIATA with it: the second write starts from the first.
-            typeInto("me7-iat-peak", "")
-            waitUntil("the tune's own peak is back", timeoutMillis = WAIT_MS) { limit(5000, 0) == "same boost" }
-            click("me7-iat-include-LDIATA")
-            write("KFTARX + LDIATA")
+            // Back to the tune's own peak, 145.808 %, and LDIATA after it: each write starts from the one before.
+            typeInto("iat-peak", "")
+            waitUntil("the tune's own peak is back", timeoutMillis = WAIT_MS) { abs(shown("iat-target", 6, 0) - 145.25) < 0.1 }
+            write("KFTARX")
+            write("LDIATA")
             now = draft.readBytes()
             assertEquals(1.0759, factor(now, 5000, 0), 5e-4)
             assertEquals(1.0353, factor(now, 5000, 1), 5e-4)
@@ -133,17 +161,24 @@ class IntakeTempReplayTest : ProjectReplayTest() {
         return curve?.minByOrNull { abs(it.first - rpm) }?.second ?: Double.NaN
     }
 
-    private fun SkikoComposeUiTest.write(maps: String) {
-        val button = hasTestTag("me7-iat-write-button")
-        waitUntil("the write button names $maps", timeoutMillis = WAIT_MS) {
-            onAllNodes(button and isEnabled()).fetchSemanticsNodes().isNotEmpty() && text("me7-iat-write-button") == "Write $maps to R1"
-        }
-        click("me7-iat-write-button")
-        val yes = hasTestTag("write-confirm-yes") or (hasText("Yes") and hasClickAction())
-        waitUntil("the write asks to confirm", timeoutMillis = WAIT_MS) { onAllNodes(yes).fetchSemanticsNodes().isNotEmpty() }
-        onAllNodes(yes)[0].performClick()
-        waitUntil("written", timeoutMillis = WAIT_MS) { exists("me7-iat-write-status") && "Written successfully" in text("me7-iat-write-status") }
-        waitForIdle()
+    private fun SkikoComposeUiTest.view(name: String) =
+        click("iat-view-${listOf("Load", "KFTARX", "LDIATA", "KFLDRL", "FWFTBRTA", "Limits").indexOf(name)}")
+
+    private fun SkikoComposeUiTest.type(rpm: Int, column: Int, load: String) {
+        onNodeWithTag("iat-target-y-${rows.indexOf(rpm)}").performScrollTo()
+        onNodeWithTag("iat-target-x-$column").performScrollTo()
+        editCell("iat-target-cell-${rows.indexOf(rpm)}-$column", load)
+    }
+
+    private fun SkikoComposeUiTest.offered(map: String): Boolean =
+        onAllNodes(hasTestTag("iat-write-$map") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+
+    private fun SkikoComposeUiTest.write(map: String) {
+        waitUntil("$map can be written", timeoutMillis = WAIT_MS) { offered(map) && text("iat-write-$map") == "Write $map to R1" }
+        click("iat-write-$map")
+        waitForTag("write-confirm-yes")
+        click("write-confirm-yes")
+        waitUntil("$map is written and read again", timeoutMillis = WAIT_MS) { "$map written" in text("iat-write-status-$map") && !offered(map) && !exists("iat-progress") }
     }
 
     private fun assertOnly(before: ByteArray, after: ByteArray, vararg tables: RawXdf.Table) {
@@ -151,7 +186,7 @@ class IntakeTempReplayTest : ProjectReplayTest() {
         assertTrue(outside.isEmpty(), "bytes outside ${tables.map { it.name }} changed, first at 0x${outside.firstOrNull()?.toString(16)}")
     }
 
-    private fun SkikoComposeUiTest.limit(rpm: Int, column: Int): String = cell("me7-iat-limit-$rpm-$column")
+    private fun SkikoComposeUiTest.limit(rpm: Int, column: Int): String = cell("iat-limit-$rpm-$column")
 
     private fun SkikoComposeUiTest.shown(prefix: String, r: Int, c: Int): Double = cell("$prefix-cell-$r-$c").replace(",", "").toDouble()
 

@@ -28,6 +28,7 @@ interface EcuWorkflowDescriptor {
         KFVPDKSD,
         WDKUGDN,
         LDRPID,
+        INTAKE_TEMP,
         ME7_MAPS
     }
 

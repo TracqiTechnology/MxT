@@ -183,7 +183,9 @@ abstract class ProjectReplayTest : ReplayTestBase() {
     }
 
     protected fun SkikoComposeUiTest.openTab(label: String) {
-        onNode(hasText(label) and hasClickAction()).performClick()
+        val tab = onNode(hasText(label) and hasClickAction())
+        runCatching { tab.performScrollTo() } // the rail scrolls, the tabs inside a screen do not
+        tab.performClick()
         waitForIdle()
     }
 

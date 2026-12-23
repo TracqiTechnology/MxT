@@ -265,6 +265,12 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             assertTableUncollapsed("ldrpid-kfldimx-root", "me7_16_ldrpid_kfldimx")
             captureAndAudit("me7_16_ldrpid_kfldimx")
 
+            openTab("Intake Temp")
+            waitForTag("iat-target-root", timeoutMs = WAIT_MS)
+            onNodeWithTag("iat-target-root").performScrollTo()
+            assertTableUncollapsed("iat-target-root", "me7_23_intake_temp")
+            captureAndAudit("me7_23_intake_temp")
+
             openTab("Limits & MAP")
             waitForTag("map-wizard-result", timeoutMs = WAIT_MS)
             captureAndAudit("me7_19_me7_maps_sensor")

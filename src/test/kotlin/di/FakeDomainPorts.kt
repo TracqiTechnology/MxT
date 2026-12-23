@@ -32,6 +32,7 @@ import data.project.Customer
 import data.project.DefinitionEntry
 import data.project.Detection
 import data.project.FoundDefinitions
+import data.project.MapAssignment
 import data.project.Revision
 import data.project.UnreadableCar
 import data.project.draft.WriteTarget
@@ -114,6 +115,7 @@ import ui.screens.configuration.ConfigurationViewModel
 import ui.screens.dualinjection.DualInjectionViewModel
 import ui.screens.fueling.FuelingViewModel
 import ui.screens.fueltrim.FuelTrimViewModel
+import ui.screens.intaketemp.IntakeTempViewModel
 import ui.screens.kfmiop.KfmiopViewModel
 import ui.screens.kfmirl.KfmirlViewModel
 import ui.screens.kfvpdksd.KfvpdksdViewModel
@@ -152,6 +154,10 @@ class FakeCalibrationRepository(
     override suspend fun recommendStrategy(family: EcuPlatform, definitions: CarDefinitions): CalibrationStrategy? = null
 
     val slotMaps = mutableMapOf<CalibrationMapSlot, Pair<TableDefinition, Map3d>>()
+    override fun selectedMapAssignments(): Map<String, MapAssignment> = slotMaps.entries.associate { (slot, map) ->
+        slot.storageKey to MapAssignment(map.first.tableName, map.first.tableDescription, map.first.zAxis.unit)
+    }
+
     val switchMapSlots = mutableListOf<TableDefinition>()
     val binTables = mutableMapOf<File, List<Pair<TableDefinition, Map3d>>>()
     val revisionBins = mutableMapOf<Pair<String, Int>, File>()
@@ -1303,6 +1309,9 @@ fun fakeMxTModule(
         }
         factory { (carContext: CarContext) ->
             LdrpidViewModel(session = get { parametersOf(carContext) })
+        }
+        factory { (carContext: CarContext) ->
+            IntakeTempViewModel(session = get { parametersOf(carContext) })
         }
         factory { (carContext: CarContext) ->
             ConfigurationViewModel(session = get { parametersOf(carContext) })

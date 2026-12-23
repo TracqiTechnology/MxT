@@ -63,6 +63,7 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationWorkflowId.KFVPDKSD,
         CalibrationWorkflowId.WDKUGDN,
         CalibrationWorkflowId.LDRPID,
+        CalibrationWorkflowId.INTAKE_TEMP,
         CalibrationWorkflowId.ME7_MAPS
     )
 

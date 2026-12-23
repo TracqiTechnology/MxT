@@ -159,7 +159,7 @@ enum class LogTool(
         DUAL_INJECTION -> CalibrationTab.DUAL_INJECTION
         FKKVS -> CalibrationTab.FUELING
         KFZW -> CalibrationTab.KFZW
-        INTAKE_TEMP -> CalibrationTab.ME7_MAPS
+        INTAKE_TEMP -> CalibrationTab.INTAKE_TEMP
         OPTIMIZER, SIMULATOR -> null
     }
 }

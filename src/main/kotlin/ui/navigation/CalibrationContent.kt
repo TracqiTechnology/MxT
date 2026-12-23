@@ -19,6 +19,7 @@ import ui.screens.closedloop.ClosedLoopScreen
 import ui.screens.dualinjection.DualInjectionScreen
 import ui.screens.fueling.FuelingScreen
 import ui.screens.fueltrim.FuelTrimScreen
+import ui.screens.intaketemp.IntakeTempScreen
 import ui.screens.kfmiop.KfmiopScreen
 import ui.screens.kfmirl.KfmirlScreen
 import ui.screens.kfvpdksd.KfvpdksdScreen
@@ -98,6 +99,7 @@ fun CalibrationContent(navState: NavigationState) {
                 CalibrationTab.KFVPDKSD -> KfvpdksdScreen()
                 CalibrationTab.WDKUGDN -> WdkugdnScreen()
                 CalibrationTab.LDRPID -> LdrpidScreen()
+                CalibrationTab.INTAKE_TEMP -> IntakeTempScreen()
                 CalibrationTab.ME7_MAPS -> Me7ProtectionScreen()
             }
         }

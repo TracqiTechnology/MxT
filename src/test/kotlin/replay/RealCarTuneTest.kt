@@ -708,34 +708,69 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             oracle.fuelSupply(table, before, after)
         }
 
-        /** Limits & MAP's Intake Temp page: what cold air may add to the load limit just scaled, and the integrator limit that goes with it. */
+        /**
+         * Intake Temp: the load to ask for in cold air, on top of the load limits just scaled, with one cell of it set by hand:
+         * 3 % above what the page proposes, which it has to warn about, or 3 % below. Then a write for every map that changes.
+         */
         private fun SkikoComposeUiTest.coldAir() {
             if (pair.platform != "ME7" || !proof.defines("KFTARX")) return
-            tab("ME7_MAPS")
-            click("me7-maps-tab-iat")
+            tab("INTAKE_TEMP")
             useLogs()
-            val before = bin()
+            val start = bin()
+            val maps = listOf("FWFTBRTA", "KFTARX", "KFLDRL", "LDIATA")
+            fun offered(map: String) = onAllNodes(hasTestTag("iat-write-$map") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             // An ME7 axis has its count in front; the 2017 XDFs and the .kp, whose own bytes say 0x15FD8, read KFTARX with one that has none.
-            val speeds = if (pair.isKp) 0x15FD8 else proof.xdf.tables.first { it.name == "KFTARX" }.speedAxis(before).address!!
-            if (before[speeds - 2].toInt() or (before[speeds - 1].toInt() shl 8) != 8) {
-                waitUntil("$name: the page refuses the axis", timeoutMillis = LOGS_MS) { exists("me7-iat-note") && idle() }
-                assertTrue("an axis the ECU does not use (0x${speeds.toString(16).uppercase()})" in textUnder("me7-iat-note"), "$name: ${textUnder("me7-iat-note")}")
-                assertTrue(!exists("me7-iat-include-KFTARX") && onAllNodes(hasTestTag("me7-iat-write-button") and isEnabled()).fetchSemanticsNodes().isEmpty(), "$name: the page still offers a write")
+            val speeds = if (pair.isKp) 0x15FD8 else proof.xdf.tables.first { it.name == "KFTARX" }.speedAxis(start).address!!
+            if (start[speeds - 2].toInt() or (start[speeds - 1].toInt() shl 8) != 8) {
+                waitUntil("$name: the page refuses the axis", timeoutMillis = LOGS_MS) { exists("iat-note") && idle() }
+                assertTrue("an axis the ECU does not use (0x${speeds.toString(16).uppercase()})" in textUnder("iat-note"), "$name: ${textUnder("iat-note")}")
+                assertTrue(!exists("iat-target-cell-0-0") && maps.none(::offered), "$name: the page still offers a write")
                 return
             }
-            waitUntil("$name: the cold air tables are worked out", timeoutMillis = LOGS_MS) { exists("me7-iat-include-KFTARX") && idle() }
-            val names = listOf("KFTARX", "LDIATA", "KFLDRL", "FWFTBRTA").filter { exists("me7-iat-$it-proposed-cell-0-0") }
-            assertTrue("KFTARX" in names, "$name: cold air changes nothing: ${textUnder("me7-iat-note-KFTARX")}")
-            val changes = names.map { n ->
-                val opened = cells("me7-iat-$n-current")
-                Triple(n, proof.shownTable(n, before, opened), cells("me7-iat-$n-proposed"))
+            waitUntil("$name: the load in cold air is worked out", timeoutMillis = LOGS_MS) { exists("iat-target-cell-0-0") && idle() }
+            val target = cells("iat-target")
+            fun header(axis: String, i: Int) = number(textUnder("iat-target-$axis-$i"))
+            val row = target.indices.minBy { abs(header("y", it) - 5000) }
+            val column = target[row].indices.minBy { header("x", it) }
+            val byHand = "%.1f".format(Locale.ROOT, number(target[row][column]) * (1 + tune.by(0.03)))
+            typeCell("iat-target", row, column, byHand)
+            waitUntil("$name: the page takes $byHand % over", timeoutMillis = LOGS_MS) { idle() && exists("iat-reset") && cells("iat-target")[row][column].toDouble() == byHand.toDouble() }
+            val (rpm, tans) = header("y", row) to header("x", column)
+            assertEquals(tune == Tune.MORE, exists("iat-over-limit") && "${rpm.toInt()} rpm" in textUnder("iat-over-limit"), "$name: a load of $byHand % set by hand for ${target[row][column]} % proposed")
+
+            val limits = mutableMapOf<Double, List<String>>()
+            for (map in maps) {
+                val view = "iat-view-${listOf("KFTARX", "LDIATA", "KFLDRL", "FWFTBRTA").indexOf(map) + 1}"
+                if (!offered(map)) {
+                    assertTrue(map != "KFTARX", "$name: cold air changes nothing: ${textUnder("iat-note")}")
+                    if (!proof.defines(map)) continue
+                    click(view)
+                    val reason = textUnder("iat-view-note")
+                    println("    $name: $map stays: $reason")
+                    assertTrue(reason.isNotBlank(), "$name: $map cannot be written and the page does not say why")
+                    if (map == "LDIATA") oracle.noDutyInMildAir(proof.xdf.tables.first { it.name == "KFTARX" }, bin())
+                    if (exists("iat-$map-proposed-cell-0-0")) assertEquals(cells("iat-$map-current"), cells("iat-$map-proposed"), "$name: $map changes and cannot be written")
+                    continue
+                }
+                if (map == "KFTARX") {
+                    click("iat-view-5")
+                    val asked = proof.xdf.tables.first { it.name == "KFTARX" }.speedAxis(bin()).values(bin()).flatten().filter { it >= 2000 }
+                        .associateWith { rpm -> Regex("(-?\\d+\\.\\d) psi").findAll(textUnder("iat-request-${rpm.toInt()}")).map { it.groupValues[1].toDouble() }.toList() }
+                    oracle.coldRequests(proof.xdf.tables.first { it.name == "KFTARX" }, bin(), asked)
+                    byTag(Regex("iat-limit-(\\d+)-(\\d+)")).entries.groupBy({ it.key.first.toDouble() }, { it.key.second to it.value }).mapValuesTo(limits) { (_, v) -> v.sortedBy { it.first }.map { it.second } }
+                }
+                click(view)
+                val before = bin()
+                val table = proof.shownTable(map, before, cells("iat-$map-current"))
+                val shown = cells("iat-$map-proposed")
+                press("iat-write-$map")
+                confirmWrite()
+                awaitWritten("iat-write-status-$map", "$map written")
+                proof.wrote("Cold air", map, table, before, bin(), shown, direction = 0)
+                waitUntil("$name: the page has read the $map it wrote", timeoutMillis = LOGS_MS) { idle() && !offered(map) }
+                if (map == "KFTARX") oracle.coldAir(table, before, bin(), limits, Triple(rpm, tans, byHand.toDouble()))
             }
-            val limits = byTag(Regex("me7-iat-limit-(\\d+)-(\\d+)")).entries.groupBy({ it.key.first.toDouble() }, { it.key.second to it.value }).mapValues { (_, v) -> v.sortedBy { it.first }.map { it.second } }
-            write("me7-iat-write-button", "me7-iat-write-status")
-            val after = bin()
-            for ((n, table, shown) in changes) proof.wrote("Cold air", n, table, before, after, shown, direction = 0, shares = changes.map { it.second } - table)
-            oracle.coldAir(changes.first { it.first == "KFTARX" }.second, before, after, limits)
-            waitUntil("$name: the page has read what it wrote", timeoutMillis = LOGS_MS) { idle() && !exists("me7-iat-KFTARX-proposed-cell-0-0") }
+            assertTrue(maps.none(::offered), "$name: every map is written, and the page still offers ${maps.filter(::offered)}")
         }
 
         /** The boost sensor (DSLGRAD, DSLOFS): two points of the data sheet of one with 5 % more or less range. A 5120 BIN stores half. */

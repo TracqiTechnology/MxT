@@ -97,8 +97,9 @@ Note that a stock M-box has a maximum load request of 191%, but can be increased
 10. [WDKUGDN (Throttle Body Choke Point)](#wdkugdn-throttle-body-choke-point)
 11. [Alpha-N Calibration & Diagnostic Tool](#alpha-n-calibration--diagnostic-tool)
 12. [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
-13. [Limits & MAP (Beta)](#limits--map-beta)
-14. [Optimizer](#optimizer)
+13. [Intake Temp (Beta)](#intake-temp-beta)
+14. [Limits & MAP (Beta)](#limits--map-beta)
+15. [Optimizer](#optimizer)
 
 ---
 
@@ -919,29 +920,21 @@ One practical tip: at RPM ranges where the turbo can't produce enough boost to c
 
 ---
 
-## Limits & MAP (Beta)
-
-Open **Limits & MAP** from **Calibration** on an ME7 car with a draft. The screen reads the
-values in the draft BIN and resolves maps against the car's active definition.
-
-<img src="/documentation/images/me7_limits_and_map.png" alt="ME7 Limits & MAP on draft R1, with the MAP Sensor, Boost & Protection, WOT Fueling and Intake Temp tabs">
-
-- **MAP Sensor** calculates DSLGRAD and DSLOFS from two voltage and pressure points. Review the calculated
-  linearization against the current values before writing the pair.
-- **Boost & Protection** groups boost ceilings and protection tables such as LDRXN and KFLDHBN. Select a
-  defined table to inspect its current axes and values.
-- **WOT Fueling** groups full-load fueling and enrichment tables such as LAMFA and KFLBTS. Select a defined
-  table to inspect it or edit the draft.
-- **Intake Temp** works out what cold air may add to load and boost. See the next section.
-
-### Load and Boost in Cold Air
+## Intake Temp (Beta)
 
 Cold air is denser. The turbo spools faster and the same boost puts more air in the cylinders. A file that lowers the
 load request in the cold (KFTARX below 1) asks for less boost just when the turbo makes more, and the ECU then closes
 the throttle to hold the request. You see it in a log as `pssol_w` well below `pvdks_w` with `wdkba` falling at full pedal.
 
-The **Intake Temp** tab holds the boost the file asks for at 20 °C (68 °F) and lets the denser air add the load that comes
-with it. That stops at the first limit an engine speed reaches, and the page names it for every cold cell:
+**Intake Temp** works like LDRPID: load the logs, look at the load they made, set the load to ask for, check the maps that
+follow and write them one by one.
+
+<img src="/documentation/images/me7_intake_temp.png" alt="Intake Temp, Load view: the logged load on the left and the load to ask for on the right, by RPM and intake air temperature" width="800">
+
+### Algorithm
+
+The page holds the boost the file asks for at 20 °C (68 °F) and lets the denser air add the load that comes with it. That
+stops at the first limit an engine speed reaches, and the **Limits** view names it for every cold cell:
 
 | Limit | The load goes no higher than |
 |---|---|
@@ -953,10 +946,11 @@ with it. That stops at the first limit an engine speed reaches, and the page nam
 | KFMIRL | the most KFMIRL can ask for |
 | KFLDHBN | the compressor pressure ratio the file allows at that temperature |
 
-The page limits what cold air adds, not the tune itself: no cold cell goes below the load the file asks for at 20 °C, and
-a note says where that load is past a limit already. The 20 °C cells, warmer ones and engine speeds below 2000 rpm stay.
+These limits hold back what cold air adds, not the tune itself: no cold cell goes below the load the file asks for at
+20 °C, and a note says where that load is past a limit already. The 20 °C cells, warmer ones and engine speeds below
+2000 rpm stay unless you change them.
 
-What it proposes, each table with a tick box:
+The maps that follow, each with its own view of what is in the file beside what is proposed, and why:
 
 - **KFTARX** for the load request.
 - **LDIATA** lowers the boost controller's integrator limit by the extra boost the same duty makes in dense air.
@@ -964,21 +958,52 @@ What it proposes, each table with a tick box:
   demand the wastegate may then open; from 30 % on, spool stays as it was.
 - **FWFTBRTA**, only when the logs of one tune span 15 °C or more and the load at the same boost is off by more than twice
   its standard error over at least five logs. It moves the cold side only, by 3 % at most each time and never further than
-  3 % from the ECU's standard curve. Untick it and the load is worked out for the curve the file has.
+  3 % from the ECU's standard curve.
 
-To use it:
+<img src="/documentation/images/me7_intake_temp_kftarx.png" alt="Intake Temp, KFTARX view: the factors in the file beside the proposed ones" width="800">
+
+### Usage
 
 1. Import full-pedal logs from cold and mild days on the car. Keep the logs of different tunes on their own revisions.
    Log `nmot`, `rl_w`, `tans`, `tmot`, `pvdks_w`, `pssol_w`, `pus_w`, `ldtvm`, `wped_w`, `wdkba`, `ti_b1` and
    `dwkrz_0` to `dwkrz_5`. Without logs the page uses the ECU's own model and cannot check knock or injectors. With logs
    it names the engine speeds that have too few cold samples with `dwkrz` to check.
-2. Enter a **Peak load** if the drivetrain cannot take LDRXN's own peak at every engine speed.
-3. Compare **Now** and **Proposed** for the coldest column, then write the draft.
-4. Open **Simulate**, set **IAT (°C)** to the cold day and look for the note about the throttle closing.
-5. Flash it, log the first cold pulls and check knock before a hard one.
+2. If the drivetrain cannot take LDRXN's own peak at every engine speed, open **Options** and enter a **Peak load**. The
+   card always shows the one in use.
+3. On **Load**, compare **Logged load** with **Load to ask for (editable)**. A logged cell is the median of the samples
+   nearest to it, darker with more of them and blank without any.
+4. Type another load into any cell you want to change. The maps follow it at once. A cell over a limit is tinted and
+   named under the table with the limit and its load. That is a warning, and the cell can still be written. A change at
+   20 °C moves the colder cells of that engine speed with it. **Reset** brings the proposal back.
+5. If the **FWFTBRTA** button is on, write that map first. KFTARX is worked out with the FWFTBRTA that is in the file, and
+   is worked out again after the write.
+6. Look through the other views and write each map whose button is on. A button is off when its map has nothing to
+   change. Your loads stay after a write, with new logs and with another peak load. They go when you open another car,
+   file or definition, or leave the tab.
+7. Open **Simulate**, set **IAT (°C)** to the cold day and look for the note about the throttle closing.
+8. Flash it, log the first cold pulls and check knock before a hard one.
+
+<img src="/documentation/images/me7_intake_temp_limits.png" alt="Intake Temp, Limits view: load and boost at 20 °C, in the coldest air now and as proposed, with the limit of each cell" width="800">
 
 KFTARX's engine speeds must be the ones the ECU uses. The 2017 551M XDFs, `8D0907551M-20190711-kfldhbn16.xdf` and the 2019
-KP point it at another axis (0x15FD8), and the page then proposes nothing. `8D0907551M-20190711.xdf` has the right one.
+KP point it at another axis (0x15FD8), and the page then says so and proposes nothing. `8D0907551M-20190711.xdf` has the
+right one.
+
+---
+
+## Limits & MAP (Beta)
+
+Open **Limits & MAP** from **Calibration** on an ME7 car with a draft. The screen reads the
+values in the draft BIN and resolves maps against the car's active definition.
+
+<img src="/documentation/images/me7_limits_and_map.png" alt="ME7 Limits & MAP on draft R1, with the MAP Sensor, Boost & Protection and WOT Fueling tabs">
+
+- **MAP Sensor** calculates DSLGRAD and DSLOFS from two voltage and pressure points. Review the calculated
+  linearization against the current values before writing the pair.
+- **Boost & Protection** groups boost ceilings and protection tables such as LDRXN and KFLDHBN. Select a
+  defined table to inspect its current axes and values.
+- **WOT Fueling** groups full-load fueling and enrichment tables such as LAMFA and KFLBTS. Select a defined
+  table to inspect it or edit the draft.
 
 ## Optimizer
 

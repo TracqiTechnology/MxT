@@ -652,19 +652,23 @@ private fun captureMe7Documentation() {
         AppBehindDialog(CalibrationTab.LDRPID)
     }
 
-    // Limits & MAP (Beta)
-    captureScreen("me7_limits_and_map.png") { AppBehindDialog(CalibrationTab.ME7_MAPS) }
-    captureInteractive(
-        filename = "me7_intake_temp.png",
-        waitMs = 1000,
-        interact = { scene, frame ->
-            scene.clickTag("me7-maps-tab-iat", frame)
-            renderFor(scene, 3500) { frame[0]++ }
-        },
-    ) {
-        AppBehindDialog(CalibrationTab.ME7_MAPS)
+    // Intake Temp (Beta): the loads, the first map that follows and what holds each cell
+    captureScreenWithLogData("me7_intake_temp.png") { AppBehindDialog(CalibrationTab.INTAKE_TEMP) }
+    listOf("KFTARX", "Limits").forEach { view ->
+        captureInteractive(
+            filename = "me7_intake_temp_${view.lowercase()}.png",
+            waitMs = 3500,
+            interact = { scene, frame ->
+                scene.clickTextInTag("iat-views", view, frame)
+                renderFor(scene, 600) { frame[0]++ }
+            },
+        ) {
+            AppBehindDialog(CalibrationTab.INTAKE_TEMP)
+        }
     }
 
+    // Limits & MAP (Beta)
+    captureScreen("me7_limits_and_map.png") { AppBehindDialog(CalibrationTab.ME7_MAPS) }
     // Optimizer (Signal chain, Boost Control, VE Model, Pulls — all with R0's logs)
     captureScreenWithLogData("workflow/me7-optimizer.png") {
         MxTApp(NavigationState().also { it.navigateToOptimizer() })
