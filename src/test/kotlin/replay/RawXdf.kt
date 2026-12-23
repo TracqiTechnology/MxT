@@ -12,7 +12,8 @@ import kotlin.math.abs
  * What it knows about the format: `BASEOFFSET` (added, or subtracted when `subtract="1"`), `mmedtypeflags`
  * (1 signed, 2 low byte first, 4 column by column), sizes, row and column counts, `MATH` equations in X, and
  * axes that point at another table (`embedinfo type="3"`). [extra] are tables read by hand from another definition.
- * With [sixDecimals] every scale is rounded as WinOLS stores it in a KP: KFURL's 0.00000457763671875 is 0.000005 there.
+ * With [sixDecimals] the scales are rounded as WinOLS stores them in a KP, except those below 0.0001: MxT reads
+ * Bosch's exact ones there, as this XDF writes them out (but for 1/16384, which it cuts to 0.000061 itself).
  */
 class RawXdf(file: File, extra: List<Table> = emptyList(), private val sixDecimals: Boolean = false) {
 
@@ -110,7 +111,11 @@ class RawXdf(file: File, extra: List<Table> = emptyList(), private val sixDecima
     }
 
     private fun scale(equation: String): String = if (!sixDecimals) equation else
-        equation.replace(Regex("\\d*\\.\\d{7,}")) { it.value.toBigDecimal().setScale(6, java.math.RoundingMode.HALF_UP).toPlainString() }
+        equation.replace(Regex("\\d*\\.\\d{6,}")) {
+            val exact = it.value.toBigDecimal()
+            if (exact < java.math.BigDecimal("0.0001")) it.value.replace(Regex("^0?\\.000061$"), "0.00006103515625")
+            else exact.setScale(6, java.math.RoundingMode.HALF_UP).toPlainString()
+        }
 
     private fun Element.words(tag: String): String = children(tag).firstOrNull()?.textContent.orEmpty()
 

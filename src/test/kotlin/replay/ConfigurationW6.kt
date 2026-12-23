@@ -268,12 +268,9 @@ internal object ConfigurationW6 {
      */
     private val NOT_OFFERED_FROM_2019_KP: Set<String> = buildSet {
         fun ids(list: String) = addAll(list.split('|'))
-        // The KP holds two entries under the ID that disagree: the export's "Scale" differs between its two rows
-        // (DSLGRAD 0.03125 and 0.015625), or, for RAMPASR and LDHIA, the KP's two description texts do. MxT
-        // merges definitions by name and offers neither.
-        ids("DSLGRAD|DSLOFS|DPVDKDWG|DIFFMAX|PUSMAX|PUSMIN|DPVLMS|KFLAMKRL|LDEIAO|LDEIAP|LDEIAPS|LDEIAU")
-        ids("UMDYLDR|DLUL|EDLDRP|DPDSVLU|PUMX|PSAPES|LDRQ1DY|LDRQ1ST|PUEBKV")
-        ids("RAMPASR|LDHIA")
+        // The KP holds two entries under the ID that disagree in more than the sensor they are for: KFLAMKRL's layouts
+        // differ, RAMPASR's and LDHIA's description texts do. MxT merges definitions by name and offers neither.
+        ids("KFLAMKRL|RAMPASR|LDHIA")
         // Rows of values for which the export gives no X and no Y address.
         ids("SLD04LDUB|SPU08LDUB|SDLDSUA|SNM16OPUW|SPL08LDUW|SPS08LDUW|KIFZGHG|NLDIAPU axis|STLDIA|FRLFSDP axis|ALNLS")
         // 16-bit words whose KP record does not agree with the 1x1 (NMAXOG: 2x1) size the export lists.
