@@ -175,6 +175,8 @@ tasks.register<Test>("replayTest") {
     classpath = sourceSets["test"].runtimeClasspath
     // -PreplayTag=replay-windows narrows the run to the tests the Windows CI job needs.
     useJUnitPlatform { includeTags(providers.gradleProperty("replayTag").getOrElse("replay")) }
+    // CI hands both shards every picked class with --tests, so a shard may hold none.
+    filter.isFailOnNoMatchingTests = !providers.gradleProperty("replayShard").isPresent
     // -PreplayShard=1|2 splits the PR replay job: shard 1 runs the slow classes listed
     // here, shard 2 excludes the same list, so a new class always lands in shard 2.
     providers.gradleProperty("replayShard").orNull?.let { shard ->

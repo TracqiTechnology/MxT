@@ -7,7 +7,7 @@ especially a bug-fix test — must satisfy.
 
 | Command | What runs | Notes |
 |---|---|---|
-| `./gradlew test` | Fast regression suite | Excludes tags `internal-fixture`, `contributed-fixture`, `replay`. Runs on the 3-OS PR matrix. |
+| `./gradlew test` | Fast regression suite | Excludes tags `internal-fixture`, `contributed-fixture`, `replay`. On pull requests, the 3-OS matrix and the fork-view job run the part of it that reaches the change (see [What CI runs](#what-ci-runs)). |
 | `./gradlew replayTest` | Real-wiring end-to-end tests (`src/test/kotlin/replay/`, tag `replay`) | Own JVM with the app's `--add-opens` flags. On Linux needs a display: `xvfb-run -a ./gradlew replayTest`. |
 | `./gradlew internalFixtureTest` | Private, hash-pinned MED17 corpus: tuned BINs, DTC and big XDFs | Maintainers only; needs `-PmxtInternalFixtures=/path/to/me7-internal`. |
 | `./gradlew releaseCheck` | Pre-release self-check (`test` + `contributedFixtureTest` + full-scope `replayTest` + `internalFixtureTest`) | Auto-fetches contributed fixtures, defaults to `-PsweepScope=full -PrequirePrivateTestData=true`, prints suite totals and UI screenshot path. |
@@ -59,6 +59,18 @@ helpers (`editCell`, `pasteBlock`, `clickWriteAndConfirm`). Base-class notes:
   previous test would satisfy a weak predicate.
 - `pasteBlock` uses the real system clipboard (fine locally and under xvfb) and
   is the least deterministic helper; prefer `editCell` for assertions.
+
+## What CI runs
+
+On a pull request, `skyhook affected` picks the tests that reach the change, and
+runs all of them when it can't tell. See the list with `skyhook affected`.
+
+- The `test` matrix and the fork-view job run the picked tests of `./gradlew test`.
+- The contributed-fixture, replay and Windows replay jobs get the picked classes
+  of their tags from the `plan` job. A job with none is skipped.
+- The BIN sweep in `real-files.yml` runs only when the change reaches it.
+- A later push to the same pull request leaves out what already passed and
+  nothing has changed for.
 
 ## Installed customer workflows
 
