@@ -26,6 +26,8 @@ jobs:
       record: ${{ steps.affected.outputs.record }}
       replay: ${{ steps.lists.outputs.replay }}
       replay_run: ${{ steps.lists.outputs.replay_run }}
+      windows: ${{ steps.lists.outputs.windows }}
+      windows_run: ${{ steps.lists.outputs.windows_run }}
       fixtures: ${{ steps.lists.outputs.fixtures }}
       fixtures_run: ${{ steps.lists.outputs.fixtures_run }}
     steps:
@@ -52,6 +54,16 @@ jobs:
           }
           list replay replay
           list fixtures contributed-fixture
+          # The Windows job runs single tests tagged "replay-windows", which the
+          # plan lists only as part of their replay class.
+          windows=""
+          if [ "$all" != true ]; then
+            while IFS=$'\t' read -r path classes; do
+              if grep -qF '@Tag("replay-windows")' "$path"; then windows+="$classes "; fi
+            done < <(jq -r '.projects[].tests[] | select(.tag == "replay") | [.path, (.only | map("--tests " + .) | join(" "))] | @tsv' "$PLAN_FILE")
+          fi
+          echo "windows=${windows% }" >> "$GITHUB_OUTPUT"
+          if [ "$all" = true ] || [ -n "$windows" ]; then echo windows_run=true; else echo windows_run=false; fi >> "$GITHUB_OUTPUT"
 
   test:
     name: Regression suite (${{ matrix.os }})
@@ -228,7 +240,7 @@ jobs:
   replay-windows:
     name: Real-wiring BIN write races (Windows)
     needs: plan
-    if: needs.plan.outputs.replay_run == 'true'
+    if: needs.plan.outputs.windows_run == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -246,7 +258,7 @@ jobs:
       - name: Run the Windows replay tests
         shell: bash
         env:
-          TESTS: ${{ needs.plan.outputs.replay }}
+          TESTS: ${{ needs.plan.outputs.windows }}
         run: |
           if [ "${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}" = "true" ]; then
             export MXT_REPLAY_STRICT=true
