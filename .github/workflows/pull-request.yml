@@ -12,7 +12,6 @@ concurrency:
 
 permissions:
   contents: read
-  actions: read   # the affected step looks up what an earlier run of this pull request passed
 
 jobs:
   test:
@@ -48,18 +47,24 @@ jobs:
         shell: bash
         run: echo "::notice title=Private MED17 tests skipped::This pull request comes from a fork, so tests that read the private MED17 XDFs, BINs and logs are skipped. They run once a maintainer's branch or the merge queue picks the change up."
 
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
       # Skyhook picks the tests of `./gradlew test` that reach the change, and runs
-      # everything when it can't tell. What already passed for this pull request is
-      # not run again. `sh` is there because Windows can't start `./gradlew` itself.
+      # everything when it can't tell. `sh` is there because Windows can't start
+      # `./gradlew` itself.
       - name: Run the tests this change needs
-        uses: TracqiTechnology/ci-actions/affected@v1
+        shell: bash
         env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          THROUGH: ${{ runner.os == 'Linux' && 'xvfb-run -a' || runner.os == 'Windows' && 'sh' || '' }}
           ORG_GRADLE_PROJECT_mxtInternalFixtures: ${{ env.MXT_PRIVATE_TEST_DATA_ROOT || format('{0}/no-private-test-data', github.workspace) }}
           ORG_GRADLE_PROJECT_requirePrivateTestData: ${{ env.MXT_REQUIRE_PRIVATE_TEST_DATA || 'false' }}
-        with:
-          all: "false"
-          tools: gradle
-          through: ${{ runner.os == 'Linux' && 'xvfb-run -a' || runner.os == 'Windows' && 'sh' || '' }}
+        run: |
+          what=--all
+          [ -z "$BASE" ] || what="--base=$BASE"
+          uvx --from git+https://github.com/TracqiTechnology/Skyhook@v0.7.1 python -m skyhook affected "$what" --tool gradle --run ${THROUGH:+--through "$THROUGH"}
 
       - name: Upload test report
         if: always()
@@ -105,16 +110,20 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
       # Runs the tests as an outside contributor sees them: every test that needs
       # the private data must skip cleanly, and everything else must pass.
       - name: Run the tests this change needs without the private data
-        uses: TracqiTechnology/ci-actions/affected@v1
         env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          THROUGH: xvfb-run -a
           ORG_GRADLE_PROJECT_mxtInternalFixtures: ${{ github.workspace }}/no-private-test-data
-        with:
-          all: "false"
-          tools: gradle
-          through: xvfb-run -a
+        run: |
+          what=--all
+          [ -z "$BASE" ] || what="--base=$BASE"
+          uvx --from git+https://github.com/TracqiTechnology/Skyhook@v0.7.1 python -m skyhook affected "$what" --tool gradle --run ${THROUGH:+--through "$THROUGH"}
       - name: Count skipped tests
         if: always()
         run: |

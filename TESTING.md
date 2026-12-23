@@ -62,11 +62,9 @@ helpers (`editCell`, `pasteBlock`, `clickWriteAndConfirm`). Base-class notes:
 
 ## What CI runs
 
-The `test` matrix and the fork-view job in `pull-request.yml` use
-`TracqiTechnology/ci-actions/affected`: `skyhook affected` picks the tests of
-`./gradlew test` that reach the change, and runs all of them when it can't tell.
-A later push to the same pull request leaves out what already passed. Re-running
-a job by hand runs everything the change needs again. See the list with
+In the `test` matrix and the fork-view job of `pull-request.yml`,
+`skyhook affected` picks the tests of `./gradlew test` that reach the pull
+request's change, and runs all of them when it can't tell. See the list with
 `skyhook affected`.
 
 `replayTest`, `contributedFixtureTest` and `binSweepTest` are separate tasks that
