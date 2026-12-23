@@ -82,16 +82,17 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
     /**
      * [map] was written in [step]: the screen's result [shown] is in the BIN, nothing outside the map and
      * [shares] moved, and the values it was meant to change went [direction] (+1 up, -1 down, 0 either way).
+     * [torqueScale] is what the write multiplied ME7's torque per load by, if it did: KFMDS and MDNORM go with it.
      */
     fun wrote(
         step: String, map: String, table: RawXdf.Table, before: ByteArray, after: ByteArray,
         shown: List<List<String>>? = null, direction: Int, shares: List<RawXdf.Table> = emptyList(),
-        listed: List<String>? = null, movesAxes: Boolean = false,
+        listed: List<String>? = null, movesAxes: Boolean = false, torqueScale: Double? = null,
     ) {
         for (t in listOf(table) + shares) for (a in listOfNotNull(t.x, t.y)) if (!movesAxes && a.address != null)
             assertEquals(a.values(before), a.values(after), "$pair ${tune.word}: $step: writing $map moved an axis of ${t.name}")
         if (shown != null) assertShows("$step: result of $map", table.z, after, shown, rounding = true)
-        val followers = if (listed == null) emptyList() else followers(step, map, table, before, after, listed)
+        val followers = if (listed == null) emptyList() else followers(step, map, table, before, after, listed, torqueScale) + listOfNotNull(torqueScale?.let { torqueInNm(step, before, after, it) })
         val own = (listOf(table) + shares + followers).flatMap { listOfNotNull(it.z.bytes, it.x?.bytes, it.y?.bytes) }
         val outside = SweepOracles.nonChecksumChangedOffsets(before, after).filter { o -> own.none { o in it } }
         assertTrue(outside.isEmpty(), "$pair ${tune.word}: $step: writing $map also changed ${outside.size} bytes outside it, first at 0x${outside.firstOrNull()?.toString(16)}")
@@ -137,21 +138,35 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
      * must still give the value it gave before at every engine speed and load: its cells are moved onto the new
      * breakpoints, here by an interpolation of the test's own.
      */
-    private fun followers(step: String, map: String, table: RawXdf.Table, before: ByteArray, after: ByteArray, listed: List<String>): List<RawXdf.Table> {
+    private fun followers(step: String, map: String, table: RawXdf.Table, before: ByteArray, after: ByteArray, listed: List<String>, torqueScale: Double?): List<RawXdf.Table> {
         val moved = listOfNotNull(table.x, table.y).filter { it.address != null && it.values(before) != it.values(after) }.map { it.address }
         val sharing = xdf.tables.filter { t -> t.z.address != table.z.address && listOf(t.x?.address, t.y?.address).any { it != null && it in moved } }.distinctBy { it.z.address }
             .filter { t -> defines(t.name) }
         for (t in sharing) {
             assertTrue(listed.any { t.name in it }, "$pair ${tune.word}: $step: ${t.name} reads an axis of $map, but the write dialog lists only $listed")
-            if (!follows(step, t, before, after)) continue
+            val scale = if (t.name == "KFMDS") torqueScale ?: 1.0 else 1.0
+            if (!follows(step, t, before, after, scale = scale)) continue
             val old = t.z.values(before); val new = t.z.values(after)
-            lines += Line(step, "${t.name} (same values on the new axis)", old.flatten().average(), new.flatten().average(), new.indices.sumOf { r -> new[r].indices.count { new[r][it] != old[r][it] } })
+            lines += Line(step, "${t.name} (${if (scale == 1.0) "same values" else "same Nm"} on the new axis)", old.flatten().average(), new.flatten().average(), new.indices.sumOf { r -> new[r].indices.count { new[r][it] != old[r][it] } })
         }
         return sharing
     }
 
+    /**
+     * MDNORM, the Nm that 100 % torque stands for, after a KFMIOP write that multiplied torque per load by [scale]: the old
+     * Nm over it, to 10 Nm, and at most the 1270 Nm that Motor 1 can carry. Null where the car's definition lacks the map.
+     */
+    private fun torqueInNm(step: String, before: ByteArray, after: ByteArray, scale: Double): RawXdf.Table? {
+        val norm = xdf.tables.firstOrNull { it.name == "MDNORM" }?.takeIf { defines(it.name) } ?: return null
+        val old = norm.z.values(before)[0][0]; val new = norm.z.values(after)[0][0]
+        assertEquals(minOf(old / scale, maxOf(old, 1270.0)), new, 5.0 + old * 0.004, "$pair ${tune.word}: $step: MDNORM was $old Nm, and torque per load went x $scale")
+        assertTrue(new != old, "$pair ${tune.word}: $step: MDNORM stayed at $old Nm")
+        lines += Line(step, "MDNORM (Nm of 100 % torque)", old, new, 1)
+        return norm
+    }
+
     /** [t] gives on its new breakpoints what it gave there before; with [onlyCovered], where it had values before. False for a table with no readable axes, which says nothing. */
-    private fun follows(step: String, t: RawXdf.Table, before: ByteArray, after: ByteArray, onlyCovered: Boolean = false): Boolean {
+    private fun follows(step: String, t: RawXdf.Table, before: ByteArray, after: ByteArray, onlyCovered: Boolean = false, scale: Double = 1.0): Boolean {
         val x = t.x?.takeIf { it.address != null } ?: return false; val y = t.y?.takeIf { it.address != null } ?: return false
         val old = t.z.values(before); val new = t.z.values(after)
         val xOld = x.values(before).flatten(); val yOld = y.values(before).flatten()
@@ -159,12 +174,12 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
         if (old.size != yOld.size || old[0].size != xOld.size || (xOld + yOld).any { !it.isFinite() } || xOld.zipWithNext().any { (a, b) -> b <= a } || yOld.zipWithNext().any { (a, b) -> b <= a }) return false
         for (r in new.indices) for (c in new[r].indices) {
             if (onlyCovered && (xNew[c] !in xOld.first()..xOld.last() || yNew[r] !in yOld.first()..yOld.last())) continue
-            val want = between(old, xOld, yOld, xNew[c], yNew[r])
+            val want = between(old, xOld, yOld, xNew[c], yNew[r]) * scale
             // One count of the value, and what one count of either breakpoint changes.
             val dx = x.oneCount(after); val dy = y.oneCount(after)
-            val slack = listOf(dx to 0.0, -dx to 0.0, 0.0 to dy, 0.0 to -dy).maxOf { (a, b) -> abs(between(old, xOld, yOld, xNew[c] + a, yNew[r] + b) - want) }
-            if (abs(want - new[r][c]) > t.z.oneCount(before) * 1.01 + slack + 1e-9)
-                fail("$pair ${tune.word}: $step: ${t.name}[$r][$c] is ${new[r][c]} on the new axis; the map gave $want there before")
+            val slack = listOf(dx to 0.0, -dx to 0.0, 0.0 to dy, 0.0 to -dy).maxOf { (a, b) -> abs(between(old, xOld, yOld, xNew[c] + a, yNew[r] + b) * scale - want) }
+            if (abs(want - new[r][c]) > t.z.oneCount(before) * 1.01 + slack + abs(1 - scale).coerceAtMost(1.0) * want * 0.002 + 1e-9)
+                fail("$pair ${tune.word}: $step: ${t.name}[$r][$c] is ${new[r][c]} on the new axis; the map gave ${want / scale} there before, x $scale")
         }
         return true
     }
@@ -210,9 +225,9 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
 
     /**
      * The torque map for another sensor range: 100 % torque now stands for [sensor] times the old boost range, so at
-     * the same load a cell reads that much less. Each cell must be its old torque per load, over one common factor.
+     * the same load a cell reads that much less. Each cell must be its old torque per load times one common factor, returned.
      */
-    fun assertTorqueRescaled(step: String, table: RawXdf.Table, before: ByteArray, after: ByteArray, sensor: Double) {
+    fun assertTorqueRescaled(step: String, table: RawXdf.Table, before: ByteArray, after: ByteArray, sensor: Double): Double {
         val old = table.z.values(before); val new = table.z.values(after)
         val loads = table.otherAxis(before).values(before).flatten(); val moved = table.otherAxis(before).values(after).flatten()
         val sideways = table.speedAxis(before) === table.x
@@ -227,6 +242,7 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
             if (abs(new[r][c] - old[r][c] * factor * stretch(r, c)) > slack)
                 fail("$pair ${tune.word}: $step: ${table.name}[$r][$c] went from ${old[r][c]} to ${new[r][c]}; torque per load was scaled by $factor and its load by ${stretch(r, c)}")
         }
+        return factor
     }
 
     /** Every value is [factor] times what it was. Only one that the BIN cannot hold stops short, at the last count of its type. */

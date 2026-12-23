@@ -37,10 +37,13 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
         typeInto("kfmiop-target-boost-pressure", "3800")
         click("kfmiop-write-button")
         waitForTag("write-confirm-yes")
+        assertTrue(Regex("Written with it: KFMDS × 0\\.\\d{3} and MDNORM 600 → \\d+ Nm\\.").containsMatchIn(screen()), screen())
         click("write-confirm-yes")
         waitUntil("the page warns", timeoutMillis = WAIT_MS) { exists("kfmiop-monitor-warning-text") }
         assertEquals("The torque monitor doesn't match this file: KFMI_UM.", text("kfmiop-monitor-warning-text"))
         val rescaled = draft.readBytes()
+        assertReference(stock, rescaled)
+        assertOnly(stock, rescaled, "KFMIOP", "KFZWOP", "KFZWOP2", "KFMDS", "MDNORM")
         assertEquals(table("KFMI_UM").z.values(stock), table("KFMI_UM").z.values(rescaled), "writing KFMIOP leaves the monitor alone")
 
         click("kfmiop-monitor-show")
@@ -52,6 +55,48 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
         assertOnly(rescaled, now, "KFMI_UM")
         waitUntil("the warning is gone", timeoutMillis = WAIT_MS) { !exists("kfmiop-monitor-warning") }
     }
+
+    @Test
+    fun `MDNORM and KFMDS follow another sensor when the boost limit stays`() = onDraft({}) { draft ->
+        val stock = draft.readBytes()
+        typeInto("kfmiop-target-map-pressure", "3000")
+        // rl(1980.5) is 191.25 %, where the stock load axis ends (1980.5 mbar is also what the page analyzes there).
+        typeInto("kfmiop-target-boost-pressure", "1980.5")
+        click("kfmiop-write-button")
+        waitForTag("write-confirm-yes")
+        click("write-confirm-yes")
+        waitUntil("KFMIOP is written", timeoutMillis = WAIT_MS) { exists("kfmiop-write-status") && "ritten" in text("kfmiop-write-status") }
+        val written = draft.readBytes()
+        for ((was, now) in table("KFMIOP").otherAxis(stock).values(stock).flatten().zip(table("KFMIOP").otherAxis(stock).values(written).flatten())) assertEquals(was, now, 0.05, "the load axis stays")
+        assertReference(stock, written)
+
+        // The file is on the typed sensor's scale now: another write has nothing left to scale.
+        click("kfmiop-write-button")
+        waitForTag("write-confirm-yes")
+        assertEquals("", screen())
+        click("write-confirm-yes")
+        waitUntil("KFMIOP is written again", timeoutMillis = WAIT_MS) { !exists("write-confirm-yes") && exists("kfmiop-write-status") && "ritten" in text("kfmiop-write-status") }
+        for (map in listOf("MDNORM", "KFMDS")) assertEquals(table(map).z.values(written), table(map).z.values(draft.readBytes()), map)
+    }
+
+    /** Each cell stands for the Nm per load it stood for, and the drag torque takes as many Nm as before. */
+    private fun assertReference(before: ByteArray, after: ByteArray) {
+        val iop = table("KFMIOP"); val drag = table("KFMDS"); val norm = table("MDNORM").z
+        val old = norm.values(before)[0][0]; val new = norm.values(after)[0][0]
+        assertEquals(600.0, old)
+        assertTrue(new > 700, "$new Nm")
+        fun nmPerLoad(bin: ByteArray, nm: Double) = iop.z.values(bin).map { row -> row.zip(iop.otherAxis(bin).values(bin).flatten()) { t, load -> t / 100 * nm / load } }
+        nmPerLoad(before, old).zip(nmPerLoad(after, new)).forEachIndexed { r, (was, now) ->
+            for (c in was.indices) assertEquals(was[c], now[c], was[c] * 0.01, "KFMIOP[$r][$c] in Nm per load")
+        }
+        for (rpm in listOf(1500.0, 3000.0, 5000.0)) for (load in listOf(20.0, 100.0, 180.0)) {
+            val lost = drag.at(before, load, rpm) / 100 * old
+            assertEquals(lost, drag.at(after, load, rpm) / 100 * new, lost * 0.02, "drag torque at $load % load and $rpm rpm")
+        }
+    }
+
+    private fun SkikoComposeUiTest.screen() = onAllNodes(androidx.compose.ui.test.hasText("Written with it", substring = true)).fetchSemanticsNodes()
+        .flatMap { it.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.Text) { emptyList() } }.joinToString(" ") { it.text }
 
     @Test
     fun `an opened request limit goes back below the monitor's`() = onDraft({ bin ->
@@ -113,7 +158,7 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
     }
 
     private fun assertOnly(before: ByteArray, after: ByteArray, vararg maps: String) {
-        val outside = SweepOracles.nonChecksumChangedOffsets(before, after).filter { o -> maps.none { o in table(it).z.bytes!! } }
+        val outside = SweepOracles.nonChecksumChangedOffsets(before, after).filter { o -> maps.none { map -> table(map).run { listOfNotNull(z.bytes, x?.bytes, y?.bytes) }.any { o in it } } }
         assertTrue(outside.isEmpty(), "bytes outside ${maps.toList()} changed, first at 0x${outside.firstOrNull()?.toString(16)}")
     }
 }

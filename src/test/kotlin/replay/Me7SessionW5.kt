@@ -182,16 +182,19 @@ object Me7SessionW5 {
         "c315c315b5158c15741541152915f714d114cb14cf14e516e516e116ea16e616f91613170d17191723172d17" +
         "4318491865186918a218ba18091956190e1a741a741afb191f1a591a5d1a8c1a261bbb1b121c4c1d201e201e" +
         "0e1c0e1c6e1c611cad1c791d5d1e101fb620d621d6210e1c0e1c6e1c611cad1c791d5d1e101fb620d621d621"
-    // KFMDS z, after the KFMIOP write (#184: it shares KFMIOP's axes, so the write resamples it)
+    // KFMDS z, after the KFMIOP write: resampled (#184: it shares KFMIOP's axes) and x 0.726, the new torque scale
     private const val MDS_Z_WRITTEN =
-        "5512fe11a911d5100e10b30f1a0fd20eaf0ead0ead0e4511c5106410950fb00e6b0ec00d480d240d1f0d1f0d" +
-        "261197100e10540f790e150e460dc40ca20c9d0c9d0c261197100e10540f790e150e450dac0c7d0c750c750c" +
-        "8711b1101910600f800e090e6f0db70c750c6c0c6c0cba11f8106b10b10ffd0e970ee60d5e0d130d000d000d" +
-        "ec113411c7101510810f290f5f0eee0dbe0db60db60dee1286123b125f11c1105810c20f750f6c0f6b0f6b0f" +
-        "ce136d133c13b4123b12e71165110511f710fa10fa10c314bc149e143914e713b7134713e512c712c712c712" +
-        "c315bf15ac1574153d152d15f414ce14cd14cf14cf14e516e316e216e616fc160d170d171c1729172d172d17" +
-        "431850186518a018c418f8186419301a741a741a741afb192e1a591a8a1a391b9c1b2a1c921d201e201e201e" +
-        "0e1c271c6b1caa1c961d2e1e311f1621d621d621d6210e1c271c6b1caa1c961d2e1e311f1621d621d621d621"
+        "4f0d100dd30c390ca80b660bf70ac30aa90aa70aa70a8a0c2d0ce70b500baa0a780afc09a5098a0986098609" +
+        "730c0c0ca80b210b820a390aa40945092c0928092809730c0c0ca80b210b820a390aa209340911090b090b09" +
+        "ba0c1e0cb00b2a0b870a310ac1093c090b0905090509df0c520cec0b650be20a980a170ab5097e0970097009" +
+        "030d7e0c2f0cad0b420b020b6f0a1d0afa09f409f409be0d730d3d0d9d0c2a0cde0b710b390b320b310b310b" +
+        "610e1b0ef70d940d3d0d000da10c5b0c510c530c530c130f0e0ff80eaf0e730e510e000eb80da20da20da20d" +
+        "cd0fca0fbc0f940f6c0f600f360f1b0f1a0f1b0f1b0f9f109e109e10a010b010bd10bd10c710d110d310d310" +
+        "9d11a711b711e111fb1121126f120313351335133513dd12021322134513c4130c1473147915df15df15df15" +
+        "5e147114a214d0147c15e915a51606189118911891185e147114a214d0147c15e915a5160618911891189118"
+    /** MDNORM, u8 x 10 Nm: 600 before the KFMIOP write, 600 / 0.726 after it. */
+    private const val MDNORM_AT = 0x101A3
+    private const val MDNORM_WRITTEN = "53"
     // KFDZK z, stock (#184)
     private const val DZK_Z_STOCK =
         "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000" +
@@ -345,15 +348,17 @@ object Me7SessionW5 {
     /**
      * The BIN the 3000/2500 mbar KFMIOP write (rpm[15] 6520 -> 7000) must leave: [pre] with the new load
      * axis, rpm[15] = 7000 / 0.25 = 28000 = "60 6d", the rescaled torque, and KFZWOP and KFZWOP2 looked up
-     * on the new breakpoints (rows past 6520 rpm and columns past 191.25 % hold the old edge).
+     * on the new breakpoints (rows past 6520 rpm and columns past 191.25 % hold the old edge). KFMDS and [mdnorm], where
+     * the definition has them, keep their Nm on the new torque scale.
      */
-    fun kfmiopWritten(pre: ByteArray, damosOnlyMaps: Boolean): ByteArray = pre.copyOf()
+    fun kfmiopWritten(pre: ByteArray, damosOnlyMaps: Boolean, mdnorm: Boolean = true): ByteArray = pre.copyOf()
         .with(IOP.x.at, IOP_X_WRITTEN)
         .with(IOP.y.at, IOP_Y_WRITTEN)
         .with(IOP.z.at, IOP_Z_WRITTEN)
         .with(ZWOP.z.at, ZWOP_Z_WRITTEN)
         .with(ZWOP2.z.at, ZWOP2_Z_WRITTEN)
         .also { if (damosOnlyMaps) it.with(MDS.z.at, MDS_Z_WRITTEN) } // #184: only where the XDF defines KFMDS
+        .also { if (mdnorm) it.with(MDNORM_AT, MDNORM_WRITTEN) }
 
     /**
      * The BIN the KFZW write on a 16-bit load axis must leave: [pre] with the axis stretched to rl(2500),

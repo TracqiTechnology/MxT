@@ -58,6 +58,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
         private const val KFZWOP_Z = 0x1140E
         private const val KFZWOP2_Z = 0x114BE
         private const val KFMDS_Z = 0x1E302 // #184: the bundled XDF defines KFMDS on KFMIOP's axes; the write resamples it
+        private const val MDNORM = 0x101A3 // u8 x 10 Nm: goes with the torque scale of KFMIOP
         private const val LOAD_SCALE = 0.023438
         private const val Z_SCALE = 0.75
 
@@ -182,7 +183,10 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
             add(KFZWOP_Z until KFZWOP_Z + 176)
             add(KFZWOP2_Z until KFZWOP2_Z + 176)
             add(KFMDS_Z until KFMDS_Z + 352)
-            if (allowKfmiopZ) add(KFMIOP_Z until KFMIOP_Z + 352)
+            if (allowKfmiopZ) {
+                add(KFMIOP_Z until KFMIOP_Z + 352)
+                add(MDNORM until MDNORM + 1)
+            }
             addAll(domain.model.me7.Me7Checksum.checksumByteRanges(after))
         }
         val illegal = stock.indices.filter { i -> stock[i] != after[i] && allowed.none { i in it } }

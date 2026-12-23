@@ -568,9 +568,18 @@ The **Torque Monitor** tab compares three maps with the file as it is now, so it
 | `KFMIZUFIL` | The torque request it allows at each pedal position stays within the monitor's limit, and its full-pedal row does not hold torque below KFMIOP |
 | `KFMIZUOF` | The offset on top of it, against `KFMDZOF_UM` |
 
+<img src="/documentation/images/kfmiop_torque_monitor.png" alt="KFMIOP, Torque Monitor: KFMI_UM in the file beside the values that follow the rescaled KFMIOP" width="800">
+
 Do not open `KFMIZUFIL` and `KFMIZUOF` to 99.6 % to get rid of a torque limit. They hold the request below the monitor's limit; without them the first thing that reacts is the fuel cut.
 
-`KFMDS` (drag torque) and `MDNORM` (Nm at 100 % torque) take no part in this check.
+### KFMDS and MDNORM
+
+`KFMDS` (drag torque) is a percentage of `MDNORM`, the Nm that 100 % torque stands for. When a rescale changes what 100 % means, both have to change with it. MxT writes them together with KFMIOP and names the new values in the write dialog.
+
+- `KFMDS` is multiplied by the change in scale, for example × 0.73 from the stock 2.5 bar sensor to 3 bar.
+- `MDNORM` is divided by it: 600 Nm becomes 830 Nm in the same example. It stops at 1270 Nm, the most the Motor 1 CAN message can carry. Above 630 Nm the ECU sends torque in steps of 20 Nm and sets a flag in Motor 5 that says so. The ABS and gearbox controllers have to read that flag.
+
+If your definition lacks one of the two maps, the dialog says by how much to change it yourself. MxT cannot tell from the file whether an older rescale left them behind, so check them when you start from someone else's tune.
 
 ---
 

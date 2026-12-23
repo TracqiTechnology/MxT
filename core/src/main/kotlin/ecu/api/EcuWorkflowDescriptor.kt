@@ -83,6 +83,8 @@ interface EcuWorkflowDescriptor {
         val hasTeminCard: Boolean = true,
         val hasFkkvsTab: Boolean = false,
         val hasTorqueMonitor: Boolean = false,
+        /** MDNORM and KFMDS are written along with a KFMIOP that goes onto another torque scale. */
+        val scalesTorqueReference: Boolean = false,
         val usesFgat0InsteadOfKrkte: Boolean = false,
         val supportsPressureBasedKfmiop: Boolean = true,
         val supportsPressureBasedLdrpid: Boolean = true,

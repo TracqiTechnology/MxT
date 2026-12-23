@@ -252,6 +252,7 @@ internal object AgentMapWriteService {
         dryRun: Boolean,
         confirmSharedAxes: Boolean = true,
         postProcessSibling: ((TableDefinition, Map3d, Map3d) -> Map3d)? = null,
+        complete: (List<Pair<TableDefinition, Map3d>>) -> List<Pair<TableDefinition, Map3d>> = { it },
     ): JsonObject {
         val (def, newMap) = primary
         val draftBin = engine.writableDraftBin()
@@ -283,7 +284,7 @@ internal object AgentMapWriteService {
             )
         }
 
-        val batch = plan.buildBatch()
+        val batch = complete(plan.buildBatch())
 
         // Always validate encode + round-trip via gateway BEFORE touching disk.
         val beforeBytes = targetFile.readBytes()

@@ -12,7 +12,9 @@ data class Kfmiop(
     val inputBoost: Map3d,
     val outputBoost: Map3d,
     val maxMapSensorPressure: Double,
-    val maxBoostPressure: Double
+    val maxBoostPressure: Double,
+    /** New torque % per old one at the same load, before any MDNORM scaling. */
+    val torqueScale: Double
 ) {
     /** Summary of actual WOT operating envelope extracted from MED17 DS1 logs for KFLMIOP sizing. */
     data class LoggedEnvelopeSummary(
@@ -276,7 +278,7 @@ data class Kfmiop(
             val outputBoostMap = Map3d(rescaledXAxis, yAxis, outputBoost)
             val maxMap = if (currentMaxLoad.isFinite() && currentMaxLoad > 0.0) loadToPressureFn(currentMaxLoad) else Double.NaN
 
-            return Kfmiop(outputKfmiopMap, inputBoostMap, outputBoostMap, maxMap, maxBoost)
+            return Kfmiop(outputKfmiopMap, inputBoostMap, outputBoostMap, maxMap, maxBoost, currentMaxLoad / maxMapSensorLoad)
         }
     }
 }

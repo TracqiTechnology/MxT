@@ -471,7 +471,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         kpOnly { s ->
             val stock = s.bytes()
             Me7SessionW5.assertStockBytes("2019 KP + 0002", stock, sixteenBit = false)
-            val want = Me7SessionW5.kfmiopWritten(stock, damosOnlyMaps = false)
+            val want = Me7SessionW5.kfmiopWritten(stock, damosOnlyMaps = false, mdnorm = false)
             app {
                 openRail("Calibration")
                 openTab("KFMIOP")

@@ -14,6 +14,7 @@ import domain.math.AxisRescaler
 import domain.math.RescaleAxis
 import domain.math.map.Map3d
 import domain.model.kfmiop.Kfmiop
+import domain.model.me7.TorqueReference
 import domain.model.kfmirl.KfmirlInverse
 import domain.model.kfzw.Kfzw
 import domain.model.kfzw.KfzwKnockOverlay
@@ -231,11 +232,17 @@ internal object AgentSharedCalibrators {
                 mDef to Map3d(mMap).apply { zAxis[0][0] = effectiveMdnormNm!! }
             }
         } else emptyList()
+        val reference = if (ecuModule.workflow.capabilities.scalesTorqueReference) {
+            TorqueReference.of(calc, engine.mapList, engine.binWriteGateway::storedValue)
+        } else null
         val writeRes = if (apply || dryRun) {
             if (mdnormWrites.isNotEmpty()) {
                 engine.commitMultiTableBatch(listOf(def to writeMap) + mdnormWrites, dryRun = dryRun)
             } else {
-                engine.commitOrPreviewBatch(def to writeMap, baseMap, dryRun = dryRun)
+                engine.commitOrPreviewBatch(
+                    def to writeMap, baseMap, dryRun = dryRun,
+                    complete = { batch -> reference?.addTo(batch) ?: batch },
+                )
             }
         } else null
         if (!encodableOverflow && (writeRes == null || writeRes["ok"]?.jsonPrimitive?.booleanOrNull == true)) {
@@ -257,6 +264,7 @@ internal object AgentSharedCalibrators {
             put("current_max_boost_mbar", num(calc.maxBoostPressure, 1))
             currentMdnormNm?.let { put("current_mdnorm_nm", num(it, 1)) }
             if (mdnormChanged) put("target_mdnorm_nm", num(requestedMdnormNm, 1))
+            reference?.let { put("torque_reference", it.toString()) }
             recommendedMdnormNm?.let { put("recommended_mdnorm_nm", num(it, 1)) }
             put("rescaled_load_axis", doubleArrayJson(outputKfmiop.xAxis, 2))
             put("rpm_axis", doubleArrayJson(outputKfmiop.yAxis, 0))

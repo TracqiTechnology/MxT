@@ -33,6 +33,8 @@ Relations:
       ceiling_old = x_old[last] / max(z) * 100
       x_new       = x_old stretched linearly, first point kept, last = rl(boost)
       z_new[i][j] = z[i][j] * ceiling_old / rl(MAP) * x_new[j] / x_old[j]
+  KFMDS (drag torque, % of MDNORM) and MDNORM (the Nm of 100 %, u8 x 10 Nm at 0x101A3) keep their Nm on the new
+  torque scale s = ceiling_old / rl(MAP): KFMDS is the resampled map * s, MDNORM is 600 / s to the nearest 10 Nm.
   RPM breakpoint [15] -> 7000 is past the old end: the row is held.
 
   A map that only shares a moved axis (KFZWOP, KFZWOP2, KFZW2, KFZWMS) holds what the
@@ -65,6 +67,7 @@ ZW_Z, ZW2_Z, ZWMS_Z = 0x11C72, 0x11D32, 0x11BB0
 ZW_X8, ZW_Y = 0x100FF, 0x100C2
 MDS_Z, DZK_Z, SWKFZK_Z = 0x1E302, 0x1A1B3, 0x1A273
 MDS_SCALE = 100.0 / 65536
+MDNORM = 0x101A3
 ZW_X16 = 0x10032
 
 LOAD_XDF, TORQUE_XDF, RPM16, DEG, RPM8, LOAD8 = 0.023438, 0.001526, 0.25, 0.75, 40.0, 0.75
@@ -292,9 +295,12 @@ def session(b):
         old = rows([r * DEG for r in s8(b, at, 176)], 11)
         new = resample(old, x, y, x_new, y_new)
         put8(out, at, [store(v, DEG, f"z 0x{at:x}") for row in new for v in row])
-    # #184: KFMDS only shares KFMIOP's axes, so it is resampled the same way (u16, 100/65536).
+    # #184: KFMDS stands on KFMIOP's axes, so it is resampled the same way (u16, 100/65536), then put on the new scale.
+    scale = x[-1] / (max(u16(b, IOP_Z, 176)) * TORQUE_XDF) * 100.0 / rlsol(3000.0)
     old = rows([r * MDS_SCALE for r in u16(b, MDS_Z, 176)], 11)
-    put16(out, MDS_Z, [store(v, MDS_SCALE, "KFMDS z") for row in resample(old, x, y, x_new, y_new) for v in row])
+    put16(out, MDS_Z, [store(v * scale, MDS_SCALE, "KFMDS z") for row in resample(old, x, y, x_new, y_new) for v in row])
+    assert b[MDNORM] == 60
+    out[MDNORM] = int(60 / scale + 0.5)
     return out
 
 
@@ -438,6 +444,7 @@ def main():
         ("KFMIOP load axis", "IOP_X", IOP_X, 22), ("KFMIOP rpm axis", "IOP_Y", IOP_Y, 32),
         ("KFMIOP z", "IOP_Z", IOP_Z, 352), ("KFZWOP z", "ZWOP_Z", ZWOP_Z, 176),
         ("KFZWOP2 z", "ZWOP2_Z", ZWOP2_Z, 176), ("KFMDS z", "MDS_Z", MDS_Z, 352),
+        ("MDNORM", "MDNORM", MDNORM, 1),
     ):
         print(f"    // {label}, stock")
         kotlin_hex(f"{name}_STOCK", hexs(stock, at, n))

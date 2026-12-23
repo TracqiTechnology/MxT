@@ -375,8 +375,8 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val listed = write("kfmiop-write-button", "kfmiop-write-status")
             val after = bin()
             val step = "Boost ceiling x ${"%.2f".format(Locale.ROOT, factor)}"
-            proof.wrote(step, "KFMIOP", table, before, after, shown, direction = 0, listed = listed, movesAxes = true)
-            proof.assertTorqueRescaled(step, table, before, after, sensor)
+            val perLoad = proof.assertTorqueRescaled(step, table, before, after, sensor)
+            proof.wrote(step, "KFMIOP", table, before, after, shown, direction = 0, listed = listed, movesAxes = true, torqueScale = perLoad.takeIf { pair.platform == "ME7" })
             proof.wroteAxis(step, "KFMIOP load axis", table.otherAxis(before), before, after, shownLoad, tune.sign)
             awaitApp(CalibrationMapSlot.KFMIOP)
         }

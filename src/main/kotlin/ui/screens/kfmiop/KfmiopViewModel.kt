@@ -9,6 +9,7 @@ import domain.model.kfmiop.Kfmiop
 import domain.model.me7.MonitorMap
 import domain.model.me7.MonitorTable
 import domain.model.me7.TorqueMonitor
+import domain.model.me7.TorqueReference
 import domain.model.sharedaxis.SharedAxisWritePlan
 import domain.model.sharedaxis.SharedAxisWritePlanner
 import domain.port.BinWriteOutcome
@@ -416,6 +417,8 @@ class KfmiopViewModel(
             val allMdnorm = Kfmiop.findAllMdnormMaps(cal.tables).ifEmpty { listOf(state.mdnormPair) }
             allMdnorm.map { (mDef, _) -> mDef to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(state.targetMdnormNm))) }
         } else emptyList()
+        val reference = state.kfmiopResult?.takeIf { workflow.capabilities.scalesTorqueReference }
+            ?.let { TorqueReference.of(it, cal.tables, session.binWriter::storedValue) }
 
         val plan = SharedAxisWritePlanner.planSingleWithSiblings(
             tableDefinitions = cal.tableDefinitions,
@@ -425,7 +428,7 @@ class KfmiopViewModel(
             currentPrimary = state.kfmiopPair.second,
             extraWrites = extraWrites,
             checkBatch = { file, batch -> session.binWriter.checkBatch(file, batch) }
-        )
+        ).let { if (reference == null) it else it.copy(buildBatch = { reference.addTo(it.buildBatch()) }) }
 
         val title = writeTarget.writeQuestion(
             when {
@@ -440,7 +443,7 @@ class KfmiopViewModel(
                 "Are you sure you want to write ${state.mapLabel} and update MDNORM from " +
                     "${"%.0f".format(Locale.ROOT, state.currentMdnormNm)} Nm to " +
                     "${"%.0f".format(Locale.ROOT, state.targetMdnormNm)} Nm atomically to the binary?"
-            else -> "Are you sure you want to write ${state.mapLabel} to the binary?"
+            else -> "Are you sure you want to write ${state.mapLabel} to the binary?" + reference?.let { " $it" }.orEmpty()
         }
 
         _uiState.update {

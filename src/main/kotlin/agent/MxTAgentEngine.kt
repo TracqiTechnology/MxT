@@ -216,7 +216,8 @@ class MxTAgentEngine(
         dryRun: Boolean,
         confirmSharedAxes: Boolean = true,
         postProcessSibling: ((TableDefinition, Map3d, Map3d) -> Map3d)? = null,
-    ): JsonObject = AgentMapWriteService.commitOrPreviewBatch(this, primary, currentPrimary, dryRun, confirmSharedAxes, postProcessSibling)
+        complete: (List<Pair<TableDefinition, Map3d>>) -> List<Pair<TableDefinition, Map3d>> = { it },
+    ): JsonObject = AgentMapWriteService.commitOrPreviewBatch(this, primary, currentPrimary, dryRun, confirmSharedAxes, postProcessSibling, complete)
 
     internal fun commitMultiTableBatch(
         writes: List<Pair<TableDefinition, Map3d>>,

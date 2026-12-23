@@ -246,7 +246,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
         listOf(kfmiopDef()) + if (kfmiopAxesShared) {
             data.writer.BinWriter.sharedAxisSiblings(
                 kfmiopDef(), session.fixture.tables.map { it.first }
-            )
+            ) + session.shown("MDNORM").first // the Nm of 100 % torque goes with the torque scale
         } else emptyList()
 
     /** Ages the temp BIN so any subsequent write visibly changes lastModified. */

@@ -710,11 +710,27 @@ private fun captureMe7Documentation() {
     val column = stock.xAxis.size / 2
     val edited = Map3d(stock).apply { zAxis[row][column] -= 0.75 }
     val writer = harnessKoinApp.koin.get<BinWriteGateway>()
-    val result = writer.writeToDraft(definition, edited)
-    check(result == BinWriteOutcome.Success) { "Could not write the example's R1: $result" }
-    runBlocking {
-        withTimeout(15_000) { harnessCalibration.state.first { it.readCommit >= writer.commitCount.value } }
+    fun write(map: Map3d) {
+        val result = writer.writeToDraft(definition, map)
+        check(result == BinWriteOutcome.Success) { "Could not write the example's R1: $result" }
+        runBlocking {
+            withTimeout(15_000) { harnessCalibration.state.first { it.readCommit >= writer.commitCount.value } }
+        }
     }
+    // Torque Monitor, with KFMIOP on a wider sensor's torque scale and KFMI_UM still stock
+    write(Map3d(stock).apply { zAxis.forEach { cells -> for (i in cells.indices) cells[i] *= 0.63 } })
+    captureInteractive(
+        filename = "kfmiop_torque_monitor.png",
+        readyTags = setOf("kfmiop-monitor-show"),
+        interact = { scene, frame ->
+            scene.clickTag("kfmiop-monitor-show", frame)
+            renderFor(scene, 600) { frame[0]++ }
+        },
+    ) {
+        AppBehindDialog(CalibrationTab.KFMIOP)
+    }
+    write(stock)
+    write(edited)
     captureScreenWithLogData(
         "workflow/me7-simulate.png",
         readyTags = setOf("sim-plant-status", "sim-changed-maps", "sim-chart-boost"),
