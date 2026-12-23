@@ -28,6 +28,7 @@ import ui.components.WriteTargetNote
 import ui.components.isWritable
 import ui.components.rememberWriteTarget
 import ui.components.writeLabel
+import ui.screens.kfzw.TimingMapSelector
 import ui.screens.kfzw.AxisSyncBanner
 
 private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
@@ -79,12 +80,22 @@ fun KfzwopScreen(
             onDismissRequest = { vm.dismissWrite() },
             title = { Text(pending.title) },
             text = {
-                SharedAxisConfirmationText(
-                    baseText = pending.baseText,
-                    impacts = pending.plan.impacts,
-                    listedMapsResampled = pending.plan.listedMapsResampled,
-                    listEntries = pending.plan.listEntries
-                )
+                Column {
+                    SharedAxisConfirmationText(
+                        baseText = pending.baseText,
+                        impacts = pending.plan.impacts,
+                        listedMapsResampled = pending.plan.listedMapsResampled,
+                        listEntries = pending.plan.listEntries
+                    )
+                    pending.untouched?.let {
+                        Text(
+                            "$it stays as it is.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp).testTag("kfzwop-untouched")
+                        )
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
@@ -147,11 +158,13 @@ fun KfzwopScreen(
                     modifier = Modifier.fillMaxSize(),
                     selectedTab = selectedTab,
                     onTabSelected = { selectedTab = it },
-                    editedInputMap = state.editedInputMap,
+                    map = state.shownName,
+                    onMapShown = if (state.switched != null) ({ vm.showSwitched(it) }) else null,
+                    editedInputMap = state.shownEdited,
                     onInputMapChanged = { vm.updateInputMap(it) },
                     onMapPasted = { vm.pasteMap(it) },
-                    originalKfzwop = state.originalKfzwop,
-                    outputKfzwop = state.outputKfzwop
+                    originalKfzwop = state.shownOriginal,
+                    outputKfzwop = state.shownOutput
                 )
             }
         )
@@ -162,6 +175,7 @@ fun KfzwopScreen(
             kfzwopMapConfigured = state.kfzwopMapConfigured,
             kfzwopMapName = state.kfzwopMapName,
             canWrite = state.canWrite,
+            writtenMaps = state.writtenMaps,
             writeTarget = writeTarget,
             sourceAxesUnusable = state.sourceAxesUnusable,
             writeStatus = writeStatus,
@@ -366,6 +380,8 @@ private fun ComparisonArea(
     modifier: Modifier = Modifier,
     selectedTab: Int,
     onTabSelected: (Int) -> Unit,
+    map: String,
+    onMapShown: ((switched: Boolean) -> Unit)?,
     editedInputMap: Map3d?,
     onInputMapChanged: (Map3d) -> Unit,
     onMapPasted: ((Map3d) -> String?)? = null,
@@ -373,16 +389,17 @@ private fun ComparisonArea(
     outputKfzwop: Map3d?
 ) {
     Column(modifier = modifier) {
+        if (onMapShown != null) TimingMapSelector("KFZWOP", switched = map != "KFZWOP", onMapShown, "kfzwop-map")
         PrimaryTabRow(selectedTabIndex = selectedTab) {
             Tab(
                 selected = selectedTab == 0,
                 onClick = { onTabSelected(0) },
-                text = { Text("KFZWOP (Input)") }
+                text = { Text("$map (Input)") }
             )
             Tab(
                 selected = selectedTab == 1,
                 onClick = { onTabSelected(1) },
-                text = { Text("KFZWOP (Comparison)") }
+                text = { Text("$map (Comparison)") }
             )
             Tab(
                 selected = selectedTab == 2,
@@ -396,11 +413,13 @@ private fun ComparisonArea(
                 editedInputMap = editedInputMap,
                 onInputMapChanged = onInputMapChanged,
                 onMapPasted = onMapPasted,
+                map = map,
                 modifier = Modifier.fillMaxWidth().weight(1f)
             )
             1 -> SideBySideTables(
                 originalKfzwop = originalKfzwop,
                 calculatedKfzwop = outputKfzwop,
+                map = map,
                 modifier = Modifier.fillMaxWidth().weight(1f)
             )
             2 -> Column(modifier = Modifier.fillMaxWidth().weight(1f)) {
@@ -419,6 +438,7 @@ private fun EditableInputSection(
     editedInputMap: Map3d?,
     onInputMapChanged: (Map3d) -> Unit,
     onMapPasted: ((Map3d) -> String?)? = null,
+    map: String,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier) {
@@ -428,7 +448,7 @@ private fun EditableInputSection(
             modifier = Modifier.padding(vertical = 4.dp)
         ) {
             Text(
-                text = "KFZWOP Values",
+                text = "$map Values",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -453,6 +473,7 @@ private fun EditableInputSection(
 private fun SideBySideTables(
     originalKfzwop: Map3d?,
     calculatedKfzwop: Map3d?,
+    map: String,
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -461,7 +482,7 @@ private fun SideBySideTables(
     ) {
         Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
             Text(
-                text = "KFZWOP (Original)",
+                text = "$map (Original)",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 4.dp)
@@ -481,7 +502,7 @@ private fun SideBySideTables(
 
         Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
             Text(
-                text = "KFZWOP (Calculated)",
+                text = "$map (Calculated)",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(vertical = 4.dp)
@@ -508,6 +529,7 @@ private fun WriteToBinarySection(
     kfzwopMapConfigured: Boolean,
     kfzwopMapName: String?,
     canWrite: Boolean,
+    writtenMaps: String,
     writeTarget: WriteTarget,
     sourceAxesUnusable: Boolean,
     writeStatus: BinWriteStatus,
@@ -545,7 +567,7 @@ private fun WriteToBinarySection(
                     enabled = canWrite && writeTarget.isWritable,
                     modifier = Modifier.testTag("kfzwop-write-button")
                 ) {
-                    Text(writeTarget.writeLabel("KFZWOP"))
+                    Text(writeTarget.writeLabel(writtenMaps))
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))

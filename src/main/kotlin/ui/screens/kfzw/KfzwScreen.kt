@@ -134,6 +134,14 @@ fun KfzwScreen(viewModel: KfzwViewModel? = null) {
                                 modifier = Modifier.padding(top = 8.dp).testTag("kfzw-zonly-switch-warning")
                             )
                         }
+                        if (pending.untouched != null) {
+                            Text(
+                                text = "${pending.untouched} stays as it is.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 8.dp).testTag("kfzw-untouched")
+                            )
+                        }
                         if (pending.otherAxisWarningText != null) {
                             Text(
                                 text = pending.otherAxisWarningText,
@@ -404,13 +412,16 @@ private fun KfzwSingleMapContent(
                     modifier = Modifier.fillMaxSize(),
                     selectedTab = selectedTab,
                     onTabSelected = onTabSelected,
-                    editedInputMap = state.editedInputMap,
+                    map = state.shownName,
+                    onMapShown = if (state.switched != null) ({ vm.showSwitched(it) }) else null,
+                    editedInputMap = state.shownEdited,
                     onInputMapChanged = { vm.updateSingleInputMap(it) },
                     onMapPasted = if (state.kfmiopIsScalar) null else { pasted -> vm.pasteSingleMap(pasted) },
-                    originalKfzw = state.originalKfzw,
-                    outputKfzw = state.outputKfzw,
+                    originalKfzw = state.shownOriginal,
+                    outputKfzw = state.shownOutput,
                     toolLogs = toolLogs,
-                    knockOverlay = state.knockOverlay,
+                    knockOverlay = state.shownKnock,
+                    knockCells = listOfNotNull(state.knockOverlay, state.switched?.knock).sumOf { it.affectedCellCount },
                     knockMarginFactor = state.knockMarginFactor,
                     onKnockMarginFactorChange = { vm.setKnockMarginFactor(it) },
                     knockAppliedNote = state.knockAppliedNote,
@@ -427,6 +438,7 @@ private fun KfzwSingleMapContent(
             kfmiopMapConfigured = state.kfmiopMapConfigured,
             kfmiopMapName = state.kfmiopMapName,
             canWrite = state.canWriteSingle,
+            writtenMaps = state.writtenMaps,
             writeTarget = writeTarget,
             writeStatus = writeStatus,
             onWriteClick = { vm.requestSingleWrite(writeTarget) }

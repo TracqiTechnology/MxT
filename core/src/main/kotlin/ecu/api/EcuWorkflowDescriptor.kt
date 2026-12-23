@@ -85,6 +85,8 @@ interface EcuWorkflowDescriptor {
         val hasTorqueMonitor: Boolean = false,
         /** MDNORM and KFMDS are written along with a KFMIOP that goes onto another torque scale. */
         val scalesTorqueReference: Boolean = false,
+        /** The intake cam switches between two timing maps: KFZW and KFZW2, KFZWOP and KFZWOP2. */
+        val hasCamSwitchedTiming: Boolean = false,
         val usesFgat0InsteadOfKrkte: Boolean = false,
         val supportsPressureBasedKfmiop: Boolean = true,
         val supportsPressureBasedLdrpid: Boolean = true,

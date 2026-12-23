@@ -10,6 +10,7 @@ import domain.math.RescaleAxis
 import domain.math.SharedAxisResample
 import domain.math.map.Map3d
 import domain.math.map.snappedTo
+import domain.model.kfzw.CamTiming
 import domain.model.sharedaxis.SharedAxisWritePlan
 import domain.model.sharedaxis.SharedAxisWritePlanner
 import domain.port.BinWriteOutcome
@@ -31,6 +32,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ui.components.writeQuestion
 import ui.screens.kfmiop.KfmiopAxisConvention
+import ui.screens.kfzw.SwitchedTiming
+import ui.screens.kfzw.timingMapsWritten
 import java.io.Closeable
 import kotlin.math.abs
 
@@ -39,7 +42,9 @@ data class KfzwopPendingWrite(
     val title: String,
     val baseText: String,
     val plan: SharedAxisWritePlan,
-    val kfmiopFirstRefused: Boolean
+    val kfmiopFirstRefused: Boolean,
+    /** KFZWOP2, when this write leaves it alone. */
+    val untouched: String? = null
 )
 
 /**
@@ -67,6 +72,8 @@ data class KfzwopUiState(
     val kfmiopSyncXAxis: Array<Double>? = null,
     val syncRefusal: String? = null,
     val canWrite: Boolean = false,
+    val switched: SwitchedTiming? = null,
+    val showSwitched: Boolean = false,
     val pendingWrite: KfzwopPendingWrite? = null,
     val showKfmiopFirstRefusal: Boolean = false,
     val writeOutcome: BinWriteOutcome? = null
@@ -77,6 +84,14 @@ data class KfzwopUiState(
     val extrapolatedCount: Int get() = rescaleResult?.extrapolatedCount ?: 0
     val totalCells: Int get() = rescaleResult?.totalCells ?: 0
     val stretchLoadAxis: Boolean get() = !hasDualInjectionVariants
+
+    // The page shows one of the two maps at a time.
+    private val shownSwitched: SwitchedTiming? get() = switched.takeIf { showSwitched }
+    val shownName: String get() = if (shownSwitched != null) "KFZWOP2" else "KFZWOP"
+    val shownOriginal: Map3d? get() = shownSwitched?.original ?: originalKfzwop
+    val shownEdited: Map3d? get() = shownSwitched?.edited ?: editedInputMap
+    val shownOutput: Map3d? get() = shownSwitched.let { if (it != null) it.output else outputKfzwop }
+    val writtenMaps: String get() = timingMapsWritten("KFZWOP", originalKfzwop, outputKfzwop, switched)
 }
 
 /**
@@ -153,6 +168,7 @@ class KfzwopViewModel(
 
     private val platform = session.context.family
     private val hasDualInjectionVariants = session.ecuModule.workflow.capabilities.hasDualInjection
+    private val camSwitches = session.ecuModule.workflow.capabilities.hasCamSwitchedTiming
 
     private val _uiState = MutableStateFlow(
         KfzwopUiState(hasDualInjectionVariants = hasDualInjectionVariants)
@@ -197,8 +213,16 @@ class KfzwopViewModel(
     }
 
     fun updateInputMap(newMap: Map3d) {
-        rebuildState { it.copy(editedInputMap = newMap) }
+        rebuildState { it.withShown(newMap) }
     }
+
+    /** Shows KFZWOP2, the map for the switched cam, in the place of KFZWOP. */
+    fun showSwitched(show: Boolean) {
+        rebuildState { it.copy(showSwitched = show) }
+    }
+
+    private fun KfzwopUiState.withShown(map: Map3d): KfzwopUiState =
+        if (showSwitched && switched != null) copy(switched = switched.copy(edited = map)) else copy(editedInputMap = map)
 
     fun applySyncYAxis(syncAxis: Array<Double>) {
         rebuildState { it.copy(editedYAxis = arrayOf(syncAxis.copyOf())) }
@@ -220,17 +244,16 @@ class KfzwopViewModel(
 
     /** Paste an external map onto KFZWOP, snapping breakpoints to the BIN's table dimensions. */
     fun pasteMap(pasted: Map3d): String? {
-        val base = _uiState.value.originalKfzwop
+        val base = _uiState.value.shownOriginal
         return when {
             base == null -> "No KFZWOP map is loaded"
             pasted.yAxis.size != base.yAxis.size || pasted.xAxis.size != base.xAxis.size ->
-                "Pasted map is ${pasted.yAxis.size}×${pasted.xAxis.size} (rows × columns) but the KFZWOP in the BIN is " +
+                "Pasted map is ${pasted.yAxis.size}×${pasted.xAxis.size} (rows × columns) but the ${_uiState.value.shownName} in the BIN is " +
                     "${base.yAxis.size}×${base.xAxis.size}; rescale it to the same number of breakpoints first"
             else -> {
                 val snapped = pasted.snappedTo(base)
                 rebuildState {
-                    it.copy(
-                        editedInputMap = snapped,
+                    it.withShown(snapped).copy(
                         editedXAxis = arrayOf(snapped.xAxis.copyOf()),
                         editedYAxis = arrayOf(snapped.yAxis.copyOf())
                     )
@@ -266,15 +289,19 @@ class KfzwopViewModel(
             currentPrimary = state.kfzwopPair.second,
             refuseResampleClaim = kfmiopFirstRefused,
             checkBatch = { file, batch -> session.binWriter.checkBatch(file, batch) }
-        )
+        ).let { plan ->
+            val switched = state.switched ?: return@let plan
+            plan.with(switched.definition to (switched.output ?: return), edited = switched.changed)
+        }
 
         _uiState.update {
             it.copy(
                 pendingWrite = KfzwopPendingWrite(
-                    title = writeTarget.writeQuestion("KFZWOP"),
-                    baseText = "Are you sure you want to write KFZWOP to the binary?",
+                    title = writeTarget.writeQuestion(state.writtenMaps),
+                    baseText = "Are you sure you want to write ${state.writtenMaps} to the binary?",
                     plan = plan,
-                    kfmiopFirstRefused = kfmiopFirstRefused
+                    kfmiopFirstRefused = kfmiopFirstRefused,
+                    untouched = "KFZWOP2".takeIf { state.switched?.changed == false && plan.impacts.isEmpty() }
                 )
             )
         }
@@ -318,6 +345,7 @@ class KfzwopViewModel(
         val kfzwopPair = session.calibration.findMap(CalibrationMapSlot.KFZWOP)
         val kfmiopPair = session.calibration.findMap(CalibrationMapSlot.KFMIOP)
         val inputKfzwop = kfzwopPair?.second
+        val switchedPair = if (camSwitches) CamTiming.switched(kfzwopPair, cal.tables) else null
         val med17Variants = KfzwopUiMapper.resolveMed17Variants(cal.tables, hasDualInjectionVariants)
         val inputChanged = inputKfzwop != lastInputKfzwop
         lastInputKfzwop = inputKfzwop
@@ -353,7 +381,14 @@ class KfzwopViewModel(
             } else null
 
             val outputKfzwop = rescaleResult?.rescaledMap
-            val canWrite = cal.binLoaded && kfzwopPair != null && outputKfzwop != null
+            val switched = switchedPair?.let { (definition, original) ->
+                val edited = state.switched?.takeIf { it.definition == definition && it.original == original }?.edited ?: Map3d(original)
+                val output = if (rescaleResult == null) null else runCatching {
+                    SharedAxisResample.resample(edited, editedXAxis[0], editedYAxis.firstOrNull()?.takeIf { it.isNotEmpty() }).rescaledMap
+                }.getOrNull()
+                SwitchedTiming(definition, original, edited, output)
+            }
+            val canWrite = cal.binLoaded && kfzwopPair != null && outputKfzwop != null && (switched == null || switched.output != null)
 
             state.copy(
                 binLoaded = cal.binLoaded,
@@ -371,7 +406,9 @@ class KfzwopViewModel(
                 kfmiopSyncYAxis = kfmiopSyncYAxis,
                 kfmiopSyncXAxis = kfmiopSyncXAxis,
                 syncRefusal = syncRefusal,
-                canWrite = canWrite
+                canWrite = canWrite,
+                switched = switched,
+                showSwitched = state.showSwitched && switched != null
             )
         }
     }

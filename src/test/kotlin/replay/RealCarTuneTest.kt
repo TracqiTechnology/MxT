@@ -463,7 +463,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             waitForIdle()
         }
 
-        /** KFZW and KFZWOP: ±1.5° in the high-load cells of three engine speeds, typed into the cells. */
+        /** KFZW and KFZWOP, then KFZW2 and KFZWOP2 where the page has them: ±1.5° in the high-load cells of three engine speeds, typed into the cells. */
         private fun SkikoComposeUiTest.ignition(slot: CalibrationMapSlot) {
             if (projectFixture!!.findMap(slot) == null) return
             val map = slot.name; val prefix = map.lowercase()
@@ -477,6 +477,20 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             }
             if (exists("$prefix-mode-single-map") && !exists("$prefix-write-button")) press("$prefix-mode-single-map")
             val table = table(slot)
+            typeTiming(map, prefix, table)
+            awaitApp(slot)
+            // The ME7's map for the switched cam. The small KPs don't have it on the same breakpoints, and then the page shows KFZW alone.
+            val second = proof.xdf.tables.filter { t ->
+                pair.platform == "ME7" && Regex("^${map}2(?![A-Z0-9_])").containsMatchIn(t.name) && t.x?.address == table.x?.address && t.y?.address == table.y?.address
+            }
+            if (!pair.isKp) assertEquals(second.isNotEmpty(), exists("$prefix-map-switched"), "$name: $map offers the map for the switched cam")
+            if (!exists("$prefix-map-switched")) return
+            click("$prefix-map-switched")
+            typeTiming("${map}2", prefix, second.firstOrNull() ?: fail("$name: the definition has no ${map}2 beside $map"))
+            click("$prefix-map-at-rest")
+        }
+
+        private fun SkikoComposeUiTest.typeTiming(map: String, prefix: String, table: RawXdf.Table) {
             val before = bin()
             val opened = cells("$prefix-input")
             proof.assertShows("$map on opening", table.z, before, opened)
@@ -495,7 +509,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             proof.wrote("Ignition ${"%+.1f".format(Locale.ROOT, tune.by(1.5))}°", map, table, before, after, typed, tune.sign, listed = listed)
             val stored = table.z.values(before).let { a -> table.z.values(after).let { b -> a.indices.sumOf { r -> a[r].indices.count { c -> a[r][c] != b[r][c] } } } }
             assertEquals(edited.size, stored, "$name: only the typed $map cells change")
-            awaitApp(slot)
+            awaitApp(table) { projectFixture!!.tables.firstOrNull { (def, _) -> def.zAxis.address == table.z.address }?.second }
         }
 
         /** Dead times: every voltage of the BIN's own table is typed in 10 % longer or shorter. */

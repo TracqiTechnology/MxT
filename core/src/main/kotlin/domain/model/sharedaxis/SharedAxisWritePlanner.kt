@@ -16,7 +16,13 @@ data class SharedAxisWritePlan(
     val listEntries: List<String>,
     val listedMapsResampled: Boolean,
     val buildBatch: () -> List<Pair<TableDefinition, Map3d>>
-)
+) {
+    /** This plan with [map] in the place of the resampled copy of it, or beside the others when the axes stay and it was [edited]. */
+    fun with(map: Pair<TableDefinition, Map3d>, edited: Boolean): SharedAxisWritePlan = copy(buildBatch = {
+        val (same, others) = buildBatch().partition { it.first.zAxis.address == map.first.zAxis.address }
+        if (same.isEmpty() && !edited) others else others + map
+    })
+}
 
 /**
  * Pure domain planner for shared-axis sibling resolution, KP reliability checks, and
@@ -155,7 +161,8 @@ object SharedAxisWritePlanner {
                     } ?: continue
                     val currentOwner = findOriginalSiblingMap(tables, owner.first)
                     val siblings = siblingPairs(listOf(impact), tables)
-                        .filter { (it.first.tableName to it.first.zAxis.address) !in explicitKeys }
+                        // Another definition of a map in [writes] (the KP's "KFZW2 16" beside the XDF's KFZW2) reads those bytes.
+                        .filter { (def, _) -> (def.tableName to def.zAxis.address) !in explicitKeys && writes.none { it.first.zAxis.address == def.zAxis.address } }
                         .map { pair ->
                             val key = pair.first.tableName to pair.first.zAxis.address
                             stagedSiblings[key] ?: pair

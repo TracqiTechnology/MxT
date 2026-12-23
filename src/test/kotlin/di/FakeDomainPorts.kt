@@ -44,6 +44,7 @@ import domain.model.fueltrim.FuelTrimSettings
 import domain.model.intaketemp.IntakeTempRow
 import domain.model.kfmiop.Kfmiop
 import domain.model.kfzw.KfzwKnockOverlayResult
+import domain.model.kfzw.KfzwKnockOverlays
 import domain.model.logplotter.LogTable
 import domain.model.simulator.plant.BinComparisonResult
 import domain.model.simulator.plant.ClosedLoopEngineSimulator
@@ -648,11 +649,12 @@ class FakeLogSessionRepository : LogSessionRepository {
         files: List<File>,
         platform: EcuPlatform,
         target: Map3d,
+        switchedTarget: Map3d?,
         safetyMarginFactor: Double
-    ): KfzwKnockOverlayResult? {
+    ): KfzwKnockOverlays? {
         kfzwKnockCalls++
         suspendGate?.await()
-        return nextKfzwKnockOverlay
+        return nextKfzwKnockOverlay?.let { KfzwKnockOverlays(it, null) }
     }
 
     override suspend fun analyzeFkkvsFiles(

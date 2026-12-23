@@ -32,6 +32,7 @@ import ui.components.StabilityBadge
 import ui.components.TimingCharts
 import ui.components.WriteStatusLine
 import ui.components.WriteTargetNote
+import ui.components.tq.TqSegmented
 import ui.components.isWritable
 import ui.components.rememberWriteTarget
 import ui.components.writeLabel
@@ -47,6 +48,8 @@ internal fun ComparisonArea(
     modifier: Modifier = Modifier,
     selectedTab: Int,
     onTabSelected: (Int) -> Unit,
+    map: String = "KFZW",
+    onMapShown: ((switched: Boolean) -> Unit)? = null,
     editedInputMap: Map3d?,
     onInputMapChanged: (Map3d) -> Unit,
     onMapPasted: ((Map3d) -> String?)? = null,
@@ -54,27 +57,25 @@ internal fun ComparisonArea(
     outputKfzw: Map3d?,
     toolLogs: ToolLogs? = null,
     knockOverlay: KfzwKnockOverlayResult? = null,
+    knockCells: Int = knockOverlay?.affectedCellCount ?: 0,
     knockMarginFactor: Double = 1.0,
     onKnockMarginFactorChange: (Double) -> Unit = {},
     knockAppliedNote: String? = null,
     onApplyKnockRetard: () -> Unit = {}
 ) {
-    val knockLabel = if (knockOverlay != null && knockOverlay.affectedCellCount > 0) {
-        "Knock (${knockOverlay.affectedCellCount})"
-    } else {
-        "Knock"
-    }
+    val knockLabel = if (knockCells > 0) "Knock ($knockCells)" else "Knock"
     Column(modifier = modifier) {
+        if (onMapShown != null) TimingMapSelector("KFZW", switched = map != "KFZW", onMapShown, "kfzw-map")
         PrimaryTabRow(selectedTabIndex = selectedTab) {
             Tab(
                 selected = selectedTab == 0,
                 onClick = { onTabSelected(0) },
-                text = { Text("KFZW (Input)", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                text = { Text("$map (Input)", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
             )
             Tab(
                 selected = selectedTab == 1,
                 onClick = { onTabSelected(1) },
-                text = { Text("KFZW (Comparison)", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                text = { Text("$map (Comparison)", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
             )
             Tab(
                 selected = selectedTab == 2,
@@ -102,12 +103,14 @@ internal fun ComparisonArea(
                 editedInputMap = editedInputMap,
                 onInputMapChanged = onInputMapChanged,
                 onMapPasted = onMapPasted,
+                map = map,
                 knockOverlay = knockOverlay,
                 modifier = Modifier.fillMaxWidth().weight(1f)
             )
             1 -> SideBySideTables(
                 originalKfzw = originalKfzw,
                 calculatedKfzw = outputKfzw,
+                map = map,
                 modifier = Modifier.fillMaxWidth().weight(1f)
             )
             2 -> Column(modifier = Modifier.fillMaxWidth().weight(1f)) {
@@ -120,6 +123,7 @@ internal fun ComparisonArea(
             3 -> KnockOverlaySection(
                 toolLogs = toolLogs,
                 knockOverlay = knockOverlay,
+                knockCells = knockCells,
                 knockMarginFactor = knockMarginFactor,
                 onKnockMarginFactorChange = onKnockMarginFactorChange,
                 knockAppliedNote = knockAppliedNote,
@@ -130,10 +134,23 @@ internal fun ComparisonArea(
     }
 }
 
+/** Which of the two timing maps of a cam-switched ME7 the page shows: [name] or the one for the switched cam. */
+@Composable
+internal fun TimingMapSelector(name: String, switched: Boolean, onSelect: (Boolean) -> Unit, tag: String) {
+    TqSegmented(
+        options = listOf(false, true),
+        selected = switched,
+        onSelect = onSelect,
+        label = { if (it) "${name}2 (cam switched)" else "$name (cam at rest)" },
+        optionTag = { if (it) "$tag-switched" else "$tag-at-rest" }
+    )
+}
+
 @Composable
 internal fun KnockOverlaySection(
     toolLogs: ToolLogs?,
     knockOverlay: KfzwKnockOverlayResult?,
+    knockCells: Int,
     knockMarginFactor: Double,
     onKnockMarginFactorChange: (Double) -> Unit,
     knockAppliedNote: String?,
@@ -174,7 +191,7 @@ internal fun KnockOverlaySection(
             )
             Button(
                 onClick = onApplyKnockRetard,
-                enabled = knockOverlay != null && knockOverlay.affectedCellCount > 0,
+                enabled = knockCells > 0,
                 modifier = Modifier.testTag("kfzw-apply-knock-retard")
             ) {
                 Text("Apply Safe Knock Retard")
@@ -212,6 +229,14 @@ internal fun KnockOverlaySection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("kfzw-knock-summary")
             )
+            if (knockOverlay.samplesWithoutCam > 0) {
+                Text(
+                    "No fnwue in ${if (knockOverlay.samplesWithoutCam == knockOverlay.totalSamples) "the logs" else "some logs"}: their knock counts for KFZW and KFZW2.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("kfzw-knock-no-cam")
+                )
+            }
             Box(modifier = Modifier.fillMaxSize()) {
                 MapTable(
                     map = knockOverlay.toMaxKrMap3d(),
@@ -237,6 +262,7 @@ internal fun EditableInputSection(
     editedInputMap: Map3d?,
     onInputMapChanged: (Map3d) -> Unit,
     onMapPasted: ((Map3d) -> String?)? = null,
+    map: String = "KFZW",
     knockOverlay: KfzwKnockOverlayResult? = null,
     modifier: Modifier = Modifier
 ) {
@@ -248,7 +274,7 @@ internal fun EditableInputSection(
             modifier = Modifier.padding(vertical = 4.dp)
         ) {
             Text(
-                text = "KFZW Values",
+                text = "$map Values",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -288,6 +314,7 @@ internal fun EditableInputSection(
 internal fun SideBySideTables(
     originalKfzw: Map3d?,
     calculatedKfzw: Map3d?,
+    map: String = "KFZW",
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -296,7 +323,7 @@ internal fun SideBySideTables(
     ) {
         Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
             Text(
-                text = "KFZW (Original)",
+                text = "$map (Original)",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 4.dp)
@@ -316,7 +343,7 @@ internal fun SideBySideTables(
 
         Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
             Text(
-                text = "KFZW (Calculated)",
+                text = "$map (Calculated)",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(vertical = 4.dp)
@@ -345,6 +372,7 @@ internal fun WriteToBinarySection(
     kfmiopMapConfigured: Boolean,
     kfmiopMapName: String?,
     canWrite: Boolean,
+    writtenMaps: String = "KFZW",
     writeTarget: WriteTarget,
     writeStatus: BinWriteStatus,
     onWriteClick: () -> Unit
@@ -387,7 +415,7 @@ internal fun WriteToBinarySection(
                     enabled = canWrite && writeTarget.isWritable,
                     modifier = Modifier.testTag("kfzw-write-button")
                 ) {
-                    Text(writeTarget.writeLabel("KFZW"))
+                    Text(writeTarget.writeLabel(writtenMaps))
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))

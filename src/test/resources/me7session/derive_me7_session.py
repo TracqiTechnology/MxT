@@ -37,14 +37,14 @@ Relations:
   torque scale s = ceiling_old / rl(MAP): KFMDS is the resampled map * s, MDNORM is 600 / s to the nearest 10 Nm.
   RPM breakpoint [15] -> 7000 is past the old end: the row is held.
 
-  A map that only shares a moved axis (KFZWOP, KFZWOP2, KFZW2, KFZWMS) holds what the
+  A map that only shares a moved axis (KFZWOP, KFZWOP2, KFZWMS) holds what the
   ECU's own lookup of the old map gives at the new breakpoint: linear inside the old
   range, the edge value outside it. (x resampled onto the unquantized new axis, as
   ui/screens/me7/replay/Me7SharedAxisReplayTest derives it.)
 
-  KFZW: load axis stretched linearly to KFMIOP's new top rl(2500), first point kept;
+  KFZW, and KFZW2 for the switched cam: load axis stretched linearly to KFMIOP's new top rl(2500), first point kept;
   values linear along load, extrapolated from the last two points past the old end and
-  floored at -13.5 deg (the KFZW screen's stated rule); rpm past the old end held.
+  floored at -13.5 deg, or at the row's own lowest value where that is below it (KFZW2 stock reaches -18); rpm past the old end held.
 
   Storing a value: a value between two counts keeps the count toward zero
   (BinWriterRoundTripRulesTest "values between two steps still truncate"). A value
@@ -329,16 +329,16 @@ def kfzw_write(b):
     def calculated(row, point):
         i = 0 if point <= old_x[0] else next((k for k in range(11) if point <= old_x[k + 1]), 10)
         v = row[i] + (row[i + 1] - row[i]) * (point - old_x[i]) / (old_x[i + 1] - old_x[i])
-        return max(v, -13.5)
+        return max(v, min(-13.5, min(row)))
 
     along_x = [[calculated(row, p) for p in new_x] for row in z]
     along_x[15] = list(along_x[15])  # 7000 rpm is past the old end: the 6520 row is held
     put16(out, ZW_X16, [store(v, LOAD_XDF, "KFZW x") for v in new_x])
     put8(out, ZW_Y + 15, [store(7000.0, RPM8, "KFZW y")])
     put8(out, ZW_Z, [store(v, DEG, "KFZW z") for row in along_x for v in row])
-    # KFZW2 reads the 16-bit axis and the rpm axis.
+    # KFZW2 reads the 16-bit axis and the rpm axis, and is calculated as KFZW is; its 6520 row is held at 7000 too.
     old2 = rows([r * DEG for r in s8(b, ZW2_Z, 192)], 12)
-    put8(out, ZW2_Z, [store(v, DEG, "KFZW2 z") for row in resample(old2, old_x, y, new_x, new_y) for v in row])
+    put8(out, ZW2_Z, [store(calculated(row, p), DEG, "KFZW2 z") for row in old2 for p in new_x])
     # KFZWMS reads the 8-bit load axis (untouched) and the rpm axis: its last row is held.
     x8 = [r * LOAD8 for r in u8(b, ZW_X8, 12)]
     ms = rows([r * DEG for r in s8(b, ZWMS_Z, 192)], 12)

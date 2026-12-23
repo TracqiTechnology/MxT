@@ -51,7 +51,8 @@ data class EngineLogSample(
     val pedalPct: Double = Double.NaN,         // ME7 wped_w (%)
     val injectionTimeMs: Double = Double.NaN,  // ME7 ti_b1 (ms)
     val knockLogged: Boolean = true,           // false: the log has no retard, and maxKnockRetardDeg is 0 for want of one
-    val iatLogged: Boolean = true              // false: the log has no intake temperature, and iatC is the usual one
+    val iatLogged: Boolean = true,             // false: the log has no intake temperature, and iatC is the usual one
+    val camFactor: Double = Double.NaN         // ME7 fnwue: 0 = intake cam at rest (KFZW), 1 = switched (KFZW2)
 ) {
     val relativeBoostMbar: Double
         get() = if (actualMapMbar.isFinite() && baroMbar.isFinite()) actualMapMbar - baroMbar else Double.NaN
@@ -372,7 +373,8 @@ object PlantLogLoader {
                         speedKmh = speed,
                         sourceFile = file.name,
                         batteryVolts = vBat,
-                        egtC = egt
+                        egtC = egt,
+                        camFactor = rec.firstDouble(cm, delimiter, "fnwue", "fnwue_w")
                     )
                 }
             }

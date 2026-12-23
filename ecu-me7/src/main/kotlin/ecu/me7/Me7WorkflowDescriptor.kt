@@ -43,6 +43,7 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         hasFkkvsTab = true,
         hasTorqueMonitor = true,
         scalesTorqueReference = true,
+        hasCamSwitchedTiming = true,
         supportsOptimizer = true,
         supportsSimulator = true,
         supportsNativeChecksums = true

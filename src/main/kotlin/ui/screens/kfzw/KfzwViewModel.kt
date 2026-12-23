@@ -6,6 +6,7 @@ import domain.math.AxisRescaler
 import domain.math.RescaleAxis
 import domain.math.map.Map3d
 import domain.math.map.snappedTo
+import domain.model.kfzw.CamTiming
 import domain.model.kfzw.Kfzw
 import domain.model.kfzw.KfzwKnockOverlay
 import domain.model.kfzw.KfzwKnockOverlayResult
@@ -49,6 +50,8 @@ sealed interface KfzwPendingWrite {
         override val plan: SharedAxisWritePlan,
         val otherDs1SwitchMapsCount: Int,
         val otherAxisWarningText: String?,
+        /** KFZW2, when this write leaves it alone. */
+        val untouched: String?,
         override val upwardExtrapolationWarning: String?
     ) : KfzwPendingWrite
 
@@ -58,6 +61,24 @@ sealed interface KfzwPendingWrite {
         override val plan: SharedAxisWritePlan,
         override val upwardExtrapolationWarning: String?
     ) : KfzwPendingWrite
+}
+
+/** KFZW2 or KFZWOP2, the map the ECU reads with the intake cam switched ([CamTiming]), beside its page's own map. */
+data class SwitchedTiming(
+    val definition: TableDefinition,
+    val original: Map3d,
+    val edited: Map3d,
+    val output: Map3d?,
+    val knock: KfzwKnockOverlayResult? = null
+) {
+    val changed: Boolean get() = edited != original
+}
+
+/** Which maps a write of this page changes: [name], its second map, or both. */
+internal fun timingMapsWritten(name: String, original: Map3d?, output: Map3d?, switched: SwitchedTiming?): String = when {
+    switched?.changed != true -> name
+    output == original -> "${name}2"
+    else -> "$name and ${name}2"
 }
 
 /**
@@ -93,6 +114,8 @@ data class KfzwUiState(
     val pastAxisNotice: String? = null,
     val singleUpwardExtrapolationWarning: String? = null,
     val canWriteSingle: Boolean = false,
+    val switched: SwitchedTiming? = null,
+    val showSwitched: Boolean = false,
     // Multi-switch mode state
     val switchMaps: List<Pair<Int, Pair<TableDefinition, Map3d>?>> = emptyList(),
     val discoveredDs1Maps: List<TableDefinition> = emptyList(),
@@ -121,6 +144,15 @@ data class KfzwUiState(
     val kfmiopMapName: String? get() = kfmiopPair?.first?.tableName
     val originalKfzw: Map3d? get() = kfzwPair?.second
     val activeKnockTarget: Map3d? get() = if (useMultiSwitchMode) activeSwitchEdited else editedInputMap
+
+    // Single-map mode shows one of the two timing maps at a time.
+    private val shownSwitched: SwitchedTiming? get() = switched.takeIf { showSwitched }
+    val shownName: String get() = if (shownSwitched != null) "KFZW2" else "KFZW"
+    val shownOriginal: Map3d? get() = shownSwitched?.original ?: originalKfzw
+    val shownEdited: Map3d? get() = shownSwitched?.edited ?: editedInputMap
+    val shownOutput: Map3d? get() = shownSwitched.let { if (it != null) it.output else outputKfzw }
+    val shownKnock: KfzwKnockOverlayResult? get() = shownSwitched.let { if (it != null) it.knock else knockOverlay }
+    val writtenMaps: String get() = timingMapsWritten("KFZW", originalKfzw, outputKfzw, switched)
 }
 
 /**
@@ -168,7 +200,7 @@ object KfzwUiMapper {
  * columns (e.g. after editing only the outermost input column) can project extreme advance at
  * 350–500% load. Returns null when no extrapolated high-load cell advances more than 1.5°.
  */
-internal fun kfzwUpwardExtrapolationWarning(source: Map3d, output: Map3d): String? {
+internal fun kfzwUpwardExtrapolationWarning(source: Map3d, output: Map3d, map: String = "KFZW"): String? {
     if (source.xAxis.isEmpty() || source.zAxis.isEmpty() || output.xAxis.isEmpty() || output.zAxis.isEmpty()) return null
     val srcMaxX = source.xAxis.last()
     val pastCols = output.xAxis.indices.filter { output.xAxis[it] > srcMaxX + 1e-6 }
@@ -201,7 +233,7 @@ internal fun kfzwUpwardExtrapolationWarning(source: Map3d, output: Map3d): Strin
     val deltaStr = String.format(Locale.ROOT, "+%.1f", maxDelta)
     return "Warning: $count extrapolated high-load cell${if (count == 1) "" else "s"} advance timing " +
         "above the source max-load column (up to $maxStr° BTDC, $deltaStr° more advance). " +
-        "Higher load normally requires less timing — verify KFZW (Calculated) before writing."
+        "Higher load normally requires less timing — verify $map (Calculated) before writing."
 }
 
 /**
@@ -239,6 +271,13 @@ class KfzwViewModel(
     private var editedXAxis: Array<Array<Double>> = arrayOf(emptyArray())
     private var editedYAxis: Array<Array<Double>> = arrayOf(emptyArray())
     private var editedInputMap: Map3d? = null
+
+    // KFZW2 beside it
+    private val camSwitches = caps.hasCamSwitchedTiming
+    private var lastSwitched: Map3d? = null
+    private var editedSwitched: Map3d? = null
+    private var showSwitched = false
+    private var switchedKnock: KfzwKnockOverlayResult? = null
 
     // Multi-switch mutable tracking (#199: mapSource-scoped copies)
     private var activeSwitchIndex: Int = 0
@@ -318,7 +357,13 @@ class KfzwViewModel(
     }
 
     fun updateSingleInputMap(newMap: Map3d) {
-        editedInputMap = newMap
+        if (showSwitched) editedSwitched = newMap else editedInputMap = newMap
+        rebuildState()
+    }
+
+    /** Shows KFZW2, the map for the switched cam, in the place of KFZW. */
+    fun showSwitched(show: Boolean) {
+        showSwitched = show
         rebuildState()
     }
 
@@ -354,15 +399,15 @@ class KfzwViewModel(
     }
 
     fun pasteSingleMap(pasted: Map3d): String? {
-        val base = _uiState.value.originalKfzw
+        val base = _uiState.value.shownOriginal
         return when {
             base == null -> "No KFZW map is loaded"
             pasted.yAxis.size != base.yAxis.size || pasted.xAxis.size != base.xAxis.size ->
-                "Pasted map is ${pasted.yAxis.size}×${pasted.xAxis.size} (rows × columns) but the KFZW in the BIN is " +
+                "Pasted map is ${pasted.yAxis.size}×${pasted.xAxis.size} (rows × columns) but the ${_uiState.value.shownName} in the BIN is " +
                     "${base.yAxis.size}×${base.xAxis.size}; rescale it to the same number of breakpoints first"
             else -> {
                 val snapped = pasted.snappedTo(base)
-                editedInputMap = snapped
+                if (showSwitched) editedSwitched = snapped else editedInputMap = snapped
                 editedXAxis = arrayOf(snapped.xAxis.copyOf())
                 editedYAxis = arrayOf(snapped.yAxis.copyOf())
                 rebuildState()
@@ -508,9 +553,11 @@ class KfzwViewModel(
         val target = _uiState.value.activeKnockTarget
         if (target == null || files.isEmpty()) {
             knockOverlay = null
+            switchedKnock = null
             rebuildState()
             return
         }
+        val switchedTarget = _uiState.value.switched?.edited
         val platform = session.context.family
         val margin = knockMarginFactor
         knockJob = viewModelScope.launch {
@@ -520,11 +567,13 @@ class KfzwViewModel(
                         files = files,
                         platform = platform,
                         target = target,
+                        switchedTarget = switchedTarget,
                         safetyMarginFactor = margin
                     )
                 }.getOrNull()
                 if (gen == knockGeneration.get()) {
-                    knockOverlay = result
+                    knockOverlay = result?.atRest
+                    switchedKnock = result?.switched
                     rebuildState()
                 }
             } catch (e: CancellationException) {
@@ -536,16 +585,20 @@ class KfzwViewModel(
     fun applyKnockRetard() {
         val state = _uiState.value
         val ov = knockOverlay ?: return
-        if (ov.affectedCellCount <= 0) return
+        val switchedOv = switchedKnock?.takeIf { state.switched != null }
+        if (ov.affectedCellCount + (switchedOv?.affectedCellCount ?: 0) <= 0) return
         val baseMap = state.activeKnockTarget ?: return
         val pulled = KfzwKnockOverlay.applySafeKnockRetard(baseMap, ov)
         if (state.useMultiSwitchMode) {
             editedInputMaps = editedInputMaps.toMutableMap().also { it[state.activeSwitchIndex] = pulled }
         } else {
             editedInputMap = pulled
+            if (switchedOv != null) editedSwitched = editedSwitched?.let { KfzwKnockOverlay.applySafeKnockRetard(it, switchedOv) }
         }
-        val maxPull = ov.cells.flatMap { it.asList() }.maxOfOrNull { it.suggestedRetardDeg } ?: 0.0
-        knockAppliedNote = "Applied safe knock retard to ${ov.affectedCellCount} cell(s) " +
+        val maxPull = listOfNotNull(ov, switchedOv).flatMap { o -> o.cells.flatMap { it.asList() } }.maxOfOrNull { it.suggestedRetardDeg } ?: 0.0
+        val pulledCells = if (switchedOv == null) "${ov.affectedCellCount} cell(s) "
+            else "${ov.affectedCellCount} cell(s) of KFZW and ${switchedOv.affectedCellCount} of KFZW2 "
+        knockAppliedNote = "Applied safe knock retard to $pulledCells" +
             "(max pull ${String.format(Locale.ROOT, "%.2f", maxPull)}°)"
         rebuildState()
     }
@@ -565,7 +618,10 @@ class KfzwViewModel(
             primary = tableDef to output,
             currentPrimary = state.kfzwPair.second,
             checkBatch = { file, batch -> session.binWriter.checkBatch(file, batch) }
-        )
+        ).let { plan ->
+            val switched = state.switched ?: return@let plan
+            plan.with(switched.definition to (switched.output ?: return), edited = switched.changed)
+        }
 
         // #193: another definition of these values that reads an axis this write changes from other storage.
         val otherReaders = otherAxisReaders(cal.tables.map { it.first }, tableDef, output, state.kfzwPair.second)
@@ -580,11 +636,12 @@ class KfzwViewModel(
         _uiState.update {
             it.copy(
                 pendingWrite = KfzwPendingWrite.SingleMap(
-                    title = writeTarget.writeQuestion("KFZW"),
-                    baseText = "Are you sure you want to write KFZW to the binary?",
+                    title = writeTarget.writeQuestion(state.writtenMaps),
+                    baseText = "Are you sure you want to write ${state.writtenMaps} to the binary?",
                     plan = plan,
                     otherDs1SwitchMapsCount = otherDs1SwitchMapsCount,
                     otherAxisWarningText = otherAxisWarningText,
+                    untouched = "KFZW2".takeIf { state.switched?.changed == false && plan.impacts.isEmpty() },
                     upwardExtrapolationWarning = state.singleUpwardExtrapolationWarning
                 )
             )
@@ -706,44 +763,46 @@ class KfzwViewModel(
         lastInputKfzw = inputKfzw
         lastKfmiopIsScalar = kfmiopIsScalar
 
-        val singleRescaleResult = run {
-            val input = editedInputMap ?: return@run null
+        val switchedPair = if (camSwitches) CamTiming.switched(kfzwPair, cal.tables) else null
+        if (switchedPair?.second != lastSwitched) {
+            lastSwitched = switchedPair?.second
+            editedSwitched = lastSwitched?.let { Map3d(it) }
+        }
+        if (switchedPair == null) showSwitched = false
+
+        fun rescaled(source: Map3d?): Map3d? {
+            val input = source ?: return null
             val xRescaledMap = if (kfmiopIsScalar) {
-                val newMax = singleTargetMaxLoad.parseDecimalOrNull() ?: return@run null
+                val newMax = singleTargetMaxLoad.parseDecimalOrNull() ?: return null
                 KfzwUiMapper.computeRescaledOutput(input, newMax)
             } else {
                 if (editedXAxis.isNotEmpty() && editedXAxis[0].isNotEmpty()) {
                     val newXAxis = editedXAxis[0]
-                    if (newXAxis.size != input.xAxis.size) return@run null
+                    if (newXAxis.size != input.xAxis.size) return null
                     val newZAxis = Kfzw.generateKfzw(input.xAxis, input.zAxis, newXAxis)
                     Map3d(newXAxis, input.yAxis, newZAxis)
                 } else null
-            } ?: return@run null
+            } ?: return null
 
             val hasYAxisEdit = editedYAxis.isNotEmpty() && editedYAxis[0].isNotEmpty() &&
                 inputKfzw != null && !editedYAxis[0].contentEquals(inputKfzw.yAxis)
-            if (hasYAxisEdit) {
-                try {
-                    AxisRescaler.rescaleMap(xRescaledMap, newYAxis = editedYAxis[0])
-                } catch (_: IllegalArgumentException) {
-                    null
-                }
-            } else {
-                AxisRescaler.RescaleResult(
-                    rescaledMap = xRescaledMap,
-                    extrapolatedCells = Array(xRescaledMap.yAxis.size) { BooleanArray(xRescaledMap.xAxis.size) },
-                    extrapolatedCount = 0,
-                    exactMatchCount = xRescaledMap.xAxis.size * xRescaledMap.yAxis.size,
-                    totalCells = xRescaledMap.xAxis.size * xRescaledMap.yAxis.size
-                )
+            if (!hasYAxisEdit) return xRescaledMap
+            return try {
+                AxisRescaler.rescaleMap(xRescaledMap, newYAxis = editedYAxis[0]).rescaledMap
+            } catch (_: IllegalArgumentException) {
+                null
             }
         }
-        val outputKfzw = singleRescaleResult?.rescaledMap
+        val outputKfzw = rescaled(editedInputMap)
+        val switched = switchedPair?.let { (definition, original) ->
+            val edited = editedSwitched ?: return@let null
+            SwitchedTiming(definition, original, edited, rescaled(edited), switchedKnock)
+        }
         val pastAxisNotice = editedInputMap?.let { src -> outputKfzw?.let { out -> KfzwUiMapper.pastAxisNotice(src, out) } }
         val singleUpwardWarning = editedInputMap?.let { src ->
             outputKfzw?.let { out -> kfzwUpwardExtrapolationWarning(src, out) }
-        }
-        val canWriteSingle = cal.binLoaded && kfzwPair != null && outputKfzw != null &&
+        } ?: switched?.let { s -> s.output?.let { kfzwUpwardExtrapolationWarning(s.edited, it, "KFZW2") } }
+        val canWriteSingle = cal.binLoaded && kfzwPair != null && outputKfzw != null && (switched == null || switched.output != null) &&
             (kfmiopIsScalar || kfmiopPair != null)
 
         // #138: a KP KFMIOP with no counted record (kpAddressNote) has guessed axes
@@ -862,6 +921,8 @@ class KfzwViewModel(
                 pastAxisNotice = pastAxisNotice,
                 singleUpwardExtrapolationWarning = singleUpwardWarning,
                 canWriteSingle = canWriteSingle,
+                switched = switched,
+                showSwitched = showSwitched,
                 switchMaps = switchMaps,
                 discoveredDs1Maps = discoveredDs1Maps,
                 activeSwitchIndex = validSwitchIndex,
