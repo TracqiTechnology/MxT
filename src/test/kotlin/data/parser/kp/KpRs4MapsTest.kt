@@ -29,7 +29,7 @@ class KpRs4MapsTest {
         assertEquals(10, d.columns)
         assertEquals(6, d.rows)
         assertEquals(16, d.sizeBits)
-        assertEquals(5.0e-6, d.scale, 1e-12)
+        assertEquals(0.3 / 65536, d.scale, 1e-15, "Bosch's factor, which the KP and the CSV cut to 5e-6")
         val t = assertNotNull(d.tableDefinition)
         assertEquals("KFURL", t.tableName)
         assertEquals(0x1BDB6, t.xAxis?.address, "x axis: 10 engine speeds")
@@ -75,7 +75,8 @@ class KpRs4MapsTest {
         for ((id, scale) in mapOf("KFPRG" to 0.039063, "KFURL" to 5.0e-6)) {
             val row = rs4.first { it.id == id }
             assertEquals(row.scale, scale, 1e-12, "$id: the CSV's first row is the stock scale")
-            assertEquals(scale, offered.getValue(id).single().scale, scale * 1e-5, "$id: scale")
+            val offeredScale = if (id == "KFURL") 0.3 / 65536 else scale // KFURL's is Bosch's, not the CSV's six decimals
+            assertEquals(offeredScale, offered.getValue(id).single().scale, scale * 1e-5, "$id: scale")
         }
         // The 18 IDs the CSV lists with an "(RS4 ...)" note and no other (KFFLLDE's is "(RS4 1E0F2, AR 280A6)").
         assertTrue(

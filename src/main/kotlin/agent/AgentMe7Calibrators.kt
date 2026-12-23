@@ -422,15 +422,16 @@ internal object AgentMe7Calibrators {
         val samples = FkkvsAnalyzer.loadMe7Files(engine.loadedLogFiles)
         val res = FkkvsAnalyzer.analyze(
             samples = samples,
-            baseFkkvs = fkkvsPair.second,
+            baseFkkvs = FkkvsAnalyzer.onEcuTimes(fkkvsPair.first, fkkvsPair.second),
             minSamplesPerCell = args.int("min_samples") ?: 5,
             trimThresholdPercent = args.dbl("trim_threshold_pct") ?: 1.5,
             dampingFactor = args.dbl("damping") ?: 1.0,
         )
-        engine.pendingProposals["FKKVS"] = fkkvsPair.first to res.proposedFkkvs
-        val delta = engine.summarizeMapDelta(fkkvsPair.second, res.proposedFkkvs)
+        val proposed = Map3d(fkkvsPair.second.xAxis, fkkvsPair.second.yAxis, res.proposedFkkvs.zAxis)
+        engine.pendingProposals["FKKVS"] = fkkvsPair.first to proposed
+        val delta = engine.summarizeMapDelta(fkkvsPair.second, proposed)
         val writeRes = if (apply || dryRun) {
-            engine.commitOrPreviewBatch(fkkvsPair.first to res.proposedFkkvs, fkkvsPair.second, dryRun = dryRun)
+            engine.commitOrPreviewBatch(fkkvsPair.first to proposed, fkkvsPair.second, dryRun = dryRun)
         } else null
         return okObj {
             put("calculator", "me7.fkkvs")

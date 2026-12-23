@@ -1,5 +1,6 @@
 package data.parser.csv
 
+import data.parser.winols.WinOlsScale
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 
@@ -48,7 +49,7 @@ object WinOlsCsvDefinitionAdapter {
             rowCount = csv.rows,
             columnCount = csv.columns,
             unit = csv.units,
-            equation = scaleToEquation(csv.scale),
+            equation = scaleToEquation(WinOlsScale.exact(csv.id, csv.scale)),
             varId = "X",
             axisValues = emptyList(),
             lsbFirst = csv.lsbFirst,
@@ -66,7 +67,7 @@ object WinOlsCsvDefinitionAdapter {
             rowCount = 1,
             columnCount = csv.columns,
             unit = csv.xUnits,
-            equation = scaleToEquation(csv.xScale),
+            equation = scaleToEquation(WinOlsScale.exact("", csv.xScale)),
             varId = "X",
             axisValues = emptyList(),
             lsbFirst = csv.lsbFirst
@@ -82,7 +83,7 @@ object WinOlsCsvDefinitionAdapter {
             rowCount = csv.rows,
             columnCount = 1,
             unit = csv.yUnits,
-            equation = scaleToEquation(csv.yScale),
+            equation = scaleToEquation(WinOlsScale.exact("", csv.yScale)),
             varId = "X",
             axisValues = emptyList(),
             lsbFirst = csv.lsbFirst

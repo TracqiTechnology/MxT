@@ -1,9 +1,11 @@
 package data.parser.kp
 
 import data.parser.xdf.AxisDefinition
+import data.parser.winols.WinOlsScale
 import data.parser.xdf.TableDefinition
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.abs
 
 /** Counted v2 `intern` stream (outer format 0x124/0x149).
  * Field order was checked against the contributed MED9 bytes and the public
@@ -11,7 +13,10 @@ import java.nio.ByteOrder
  * This reader is independent of xdfkit and does not use its implementation.
  */
 object KpV2Parser {
-    private data class Value(val description: String, val unit: String, val factor: Double, val offset: Double)
+    private data class Value(val description: String, val unit: String, val factor: Double, val offset: Double) {
+        /** With the factor Bosch gave [map] (an axis when none is named), not WinOLS's first six decimals of it. */
+        fun exact(map: String = ""): Value = copy(factor = WinOlsScale.exact(map, factor))
+    }
     private data class Axis(val value: Value, val source: Int, val address: Int, val type: Int,
                             val width: Int, val mirrored: Boolean, val reciprocal: Boolean, val signed: Boolean)
     private class Reader(val bytes: ByteArray) {
@@ -58,12 +63,33 @@ object KpV2Parser {
 
     /**
      * The hints and definitions [parse] returns for [all]. Several folders contain duplicate copies of the same map.
-     * Conflicting definitions for a name are withheld, since downstream merging is by name.
+     * Conflicting definitions for a name are withheld, since downstream merging is by name; of a map listed for two
+     * MAP sensors, [forTheStockSensor] is kept.
      */
     fun summarize(all: List<Entry>): Pair<List<KpMapHint>, List<KpMapDefinition>> {
         val distinct = all.mapNotNull { it.definition }.distinct()
-        val safe = distinct.groupBy { it.name }.values.filter { it.size == 1 }.flatten().sortedBy { it.name }
+        val safe = distinct.groupBy { it.name }.values.mapNotNull { it.singleOrNull() ?: forTheStockSensor(it) }.sortedBy { it.name }
         return all.map { it.hint }.distinct().sortedBy { it.name } to safe
+    }
+
+    /**
+     * The 2019 KP has a folder for BINs whose pressures are stored halved, so that a MAP sensor beyond 2560 hPa fits:
+     * it lists DSLGRAD, DSLOFS and some twenty other maps again, the same bytes at twice the pressure per count. Of
+     * two such copies, this is the one in the ECU's own units: the smaller factor of a pressure (hPa, hPa/V), the
+     * larger one of something per pressure (%/100hPa). Null when [copies] differ in anything else.
+     */
+    private fun forTheStockSensor(copies: List<KpMapDefinition>): KpMapDefinition? {
+        val (small, large) = copies.takeIf { it.size == 2 }?.sortedBy { abs(it.scale) } ?: return null
+        fun bytes(map: KpMapDefinition) = map.tableDefinition?.let { t ->
+            listOfNotNull(t.zAxis, t.xAxis, t.yAxis).map { listOf(it.address, it.type, it.sizeBits, it.rowCount, it.columnCount, it.lsbFirst) }
+        }
+        if (bytes(small) != bytes(large) || small.units != large.units || small.xScale != large.xScale || small.yScale != large.yScale) return null
+        if (abs(large.scale / small.scale - 2) > 1e-3) return null
+        return when {
+            "hPa" in small.units.substringAfter('/', "") -> large
+            small.units.substringBefore('/') == "hPa" -> small
+            else -> null
+        }
     }
 
     /** Every named record of the counted stream [blob], in stream order. */
@@ -83,10 +109,10 @@ object KpV2Parser {
             val cols = r.int(); val rows = r.int()
             require(cols in 1..8192 && rows in 1..8192)
             r.take(12) // cursor and precision
-            val value = r.value()
+            val value = r.value().exact(name)
             val address = r.int(); val end = r.int(); val imageSize = r.int()
             r.take(28) // image padding, secondary address and image metadata
-            val x = r.axis(); val y = r.axis()
+            val x = r.axis().let { it.copy(value = it.value.exact()) }; val y = r.axis().let { it.copy(value = it.value.exact()) }
             r.take(6)
             val storedCols = r.int(); val storedRows = r.int()
             r.take(63)

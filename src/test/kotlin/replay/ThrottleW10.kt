@@ -158,8 +158,8 @@ object ThrottleW10 {
     // through the equations of the definition file each pair loads:
     //   2019 XDF  (#192: Bosch's values) KFURL 0.3/65536 (not the "2x value"), KFPRG 0.039063 (all 6 rows, not the "1/2 value"),
     //             KUMSRL 1/128000, % 100/65536, and KLAF read from the BIN at 0x14766 (0.4450 at 0.95), as the oracle's D1 case
-    //   2019 KP   (not corrected by #192) KFURL 5.0E-6, KFPRG 0.039063 (3 rows), KUMSRL 7.8125E-6, KFWDKMSN 0.001526,
-    //             WDKUGDN 0.00152587890625; no KLAF, so the isentropic curve (0.4493)
+    //   2019 KP   KFURL 0.3/65536 (the KP has it cut to 5.0E-6; MxT puts it back), KFPRG 0.039063 (3 rows), KUMSRL 7.8125E-6,
+    //             KFWDKMSN 0.001526, WDKUGDN 0.00152587890625; no KLAF, so the isentropic curve (0.4493)
     // The pairs over a private definition file or a tuned BIN have no WDKUGDN step (#161): new constants come from public
     // data only. % = word x scale; the stored word is % / scale truncated (BinWriter truncates a value between two steps:
     // BinWriterRoundTripRulesTest "values between two steps still truncate").
@@ -173,8 +173,8 @@ object ThrottleW10 {
     /** 2019 XDF + stock 0002, no logs: derive_wdkugdn_161.py D1 / N1 at 1000 ... 6000 rpm, 22.5654 ... 58.6273 % (#192: was 64.0334). */
     val WDK_FR = WdkCase(listOf(22.5654, 32.0974, 39.8973, 45.6928, 53.4783, 58.6273), intArrayOf(14788, 21035, 26147, 29945, 35047, 38421))
 
-    /** 2019 KP + stock 0002, no logs. */
-    val WDK_FR_KP = WdkCase(listOf(23.7863, 33.7012, 41.1650, 47.5270, 57.1618, 62.7327), intArrayOf(15588, 22086, 26977, 31147, 37461, 41112))
+    /** 2019 KP + stock 0002, no logs: derive_wdkugdn_161.py K1. */
+    val WDK_FR_KP = WdkCase(listOf(22.3071, 31.9136, 39.6958, 45.4833, 53.0544, 58.1547), intArrayOf(14619, 20914, 26015, 29807, 34769, 38112))
 
     /** WDKUGDN's scale in the 2019 XDF since #192: `0.00152587890625 * X` (DAMOS /SPW 259's 100/65536; it was `0.001526`). */
     const val WDKUGDN_XDF_SCALE = 0.00152587890625
@@ -198,6 +198,9 @@ object ThrottleW10 {
     //     1.0494, 1.2587, 1.5200, 1.6767, 1.8336, 2.0949, 2.2519, 2.4609, 2.6699, 2.8792, 3.4018, 3.9244
 
     val KFVPDK_X_NEW = intArrayOf(17203, 20634, 24917, 27486, 30059, 34343, 36916, 40342, 43768, 47199, 55767, 64335)
+
+    /** The same through the 2019 KP, whose axis factor MxT reads as Bosch's 1/16384 (6.1E-5 in the file); M is the same ratio. */
+    val KFVPDK_X_NEW_KP = intArrayOf(17203, 20631, 24911, 27478, 30049, 34329, 36901, 40324, 43747, 47176, 55737, 64297)
     val KFVPDK_X_SUGGESTED = listOf("1.05", "1.26", "1.52", "1.68", "1.83", "2.09", "2.25", "2.46", "2.67", "2.88", "3.4", "3.92")
 
     /**
@@ -285,6 +288,25 @@ object ThrottleW10 {
         row(31128, 31128, 32218),
         row(31128, 31231),
         row(31128, 31662)
+    )
+
+    /**
+     * The same through the 2019 KP ([KFVPDK_X_NEW_KP]): with 1/16384 per count the old axis runs 1.050 .. 1.6, new
+     * point 1 = 1.259247 (t = 0.30795 between old x5 = 1.25 and x6) and new point 2 = 1.520503 (t = 0.20508 past old x10).
+     */
+    val KFVPDKSE_NEW_KP: List<IntArray> = listOf(
+        row(31128, 32768),
+        row(31128, 32768),
+        row(31128, 31558),
+        row(31128, 31148),
+        row(31128, 31128, 31986),
+        row(31128, 31128, 32005),
+        row(31128, 31128, 32015),
+        row(31128, 31128, 31881),
+        row(31128, 31128, 31738),
+        row(31128, 31128, 32215),
+        row(31128, 31229),
+        row(31128, 31659)
     )
 
     // ── on-screen texts ──────────────────────────────────────────────────────────────────

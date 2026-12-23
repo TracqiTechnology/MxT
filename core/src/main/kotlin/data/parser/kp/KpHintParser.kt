@@ -1,5 +1,6 @@
 package data.parser.kp
 
+import data.parser.winols.WinOlsScale
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -433,13 +434,13 @@ object KpHintParser {
             columns = cols,
             rows = rows,
             sizeBits = sizeBits,
-            scale = zScale,
+            scale = WinOlsScale.exact(name, zScale),
             units = zUnits,
             zAddress = zAddr,
             xAddress = xAddr,
             yAddress = yAddr,
-            xScale = xScale,
-            yScale = yScale,
+            xScale = WinOlsScale.exact("", xScale),
+            yScale = WinOlsScale.exact("", yScale),
             xUnits = xUnits,
             yUnits = yUnits,
             addressNote = true // only reached for names matched with their "(AR …)" note

@@ -313,7 +313,7 @@ class ThrottleW10ReplayTest {
      * both under the plain name, at the addresses the DAMOS gives (KFURL z 0x1BDCA, KFPRG z 0x1BD2E: C22mb31g.dam), so with the KP
      * alone WDKUGDN is computed, written and read back. KUMSRL ("(AR 10D97)") and KFWDKMSN are there; KLAF is not and falls back to
      * the isentropic curve. Expected words: derive_wdkugdn_161.py's 2019 KP case ([ThrottleW10.WDK_FR_KP], from the stock bytes and
-     * the KP's equations: KFURL 5.0E-6, KFPRG 0.039063), no MxT code.
+     * the KP's equations: KFURL 0.3/65536, which the KP has cut to 5.0E-6, KFPRG 0.039063), no MxT code.
      */
     @Test
     fun `ME7 session on the 2019 KP alone - WDKUGDN is computed from the KFURL and KFPRG the KP offers, written and reopened`() =

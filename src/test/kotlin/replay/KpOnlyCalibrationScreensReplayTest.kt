@@ -790,11 +790,11 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             val stock = s.bytes()
             assertEquals(emptyList(), ThrottleW10.premise(stock), "stock 0002 premise for KFVPDKSD/E")
             val want = stock.copyOf().also { image ->
-                ThrottleW10.KFVPDK_X_NEW.forEachIndexed { col, word -> image.putU16Le(ThrottleW10.KFVPDK_X + col * 2, word) }
+                ThrottleW10.KFVPDK_X_NEW_KP.forEachIndexed { col, word -> image.putU16Le(ThrottleW10.KFVPDK_X + col * 2, word) }
                 ThrottleW10.KFVPDKSD_NEW.forEachIndexed { r, row ->
                     row.forEachIndexed { c, word -> image.putU16Le(ThrottleW10.KFVPDKSD_Z + (r * 12 + c) * 2, word) }
                 }
-                ThrottleW10.KFVPDKSE_NEW.forEachIndexed { r, row ->
+                ThrottleW10.KFVPDKSE_NEW_KP.forEachIndexed { r, row ->
                     row.forEachIndexed { c, word -> image.putU16Le(ThrottleW10.KFVPDKSE_Z + (r * 12 + c) * 2, word) }
                 }
             }
