@@ -16,7 +16,6 @@ import di.rememberKfmiopViewModel
 import domain.math.map.Map3d
 import domain.model.kfmiop.Kfmiop
 import domain.model.me7.MonitorMap
-import domain.model.me7.MonitorTable
 import domain.port.BinWriteOutcome
 import kotlinx.coroutines.delay
 import ui.components.BinWriteStatus
@@ -29,14 +28,10 @@ import ui.components.MapTable
 import ui.components.ParameterField
 import ui.components.SettingsAndComparison
 import ui.components.SharedAxisConfirmationText
-import ui.components.WriteStatusLine
 import ui.components.WriteTargetNote
 import ui.components.isWritable
 import ui.components.rememberWriteTarget
-import ui.components.tq.TqOutlineButton
-import ui.components.tq.TqSegmented
 import ui.components.writeLabel
-import ui.components.writeQuestion
 import ui.navigation.CalibrationTab
 import ui.screens.logs.LogTool
 import ui.screens.logs.rememberToolLogs
@@ -68,7 +63,7 @@ private enum class BoostUnit(val label: String) {
     }
 }
 
-private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
+internal fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
     null -> BinWriteStatus.Idle
     is BinWriteOutcome.Success -> BinWriteStatus.Success
     is BinWriteOutcome.Error -> BinWriteStatus.Error(message)
@@ -91,7 +86,6 @@ fun KfmiopScreen(
     val writeTarget = rememberWriteTarget()
 
     var showMapPicker by remember { mutableStateOf(false) }
-    var confirmMonitor by remember { mutableStateOf<MonitorTable?>(null) }
     var monitorMap by remember { mutableStateOf<MonitorMap?>(null) }
     var selectedTab by remember { mutableStateOf(0) }
 
@@ -107,15 +101,7 @@ fun KfmiopScreen(
             vm.clearSuccessWriteOutcome()
         }
     }
-    for (map in MonitorMap.entries) {
-        val outcome = state.monitorOutcomes[map]
-        LaunchedEffect(map, outcome) {
-            if (outcome is BinWriteOutcome.Success) {
-                delay(3000)
-                vm.clearSuccessMonitorOutcome(map)
-            }
-        }
-    }
+    ClearWrittenMonitors(state.monitorOutcomes, vm::clearSuccessMonitorOutcome)
 
     // Dialogs
     if (showMapPicker) {
@@ -150,24 +136,6 @@ fun KfmiopScreen(
             dismissButton = {
                 TextButton(onClick = { vm.dismissWrite() }) { Text("No") }
             }
-        )
-    }
-
-    confirmMonitor?.takeIf { it in state.monitor }?.let { table ->
-        AlertDialog(
-            onDismissRequest = { confirmMonitor = null },
-            title = { Text(writeTarget.writeQuestion(table.definition.tableName)) },
-            text = { Text("${table.changedCells} cell(s) change.") },
-            confirmButton = {
-                TextButton(
-                    modifier = Modifier.testTag("write-confirm-yes"),
-                    onClick = {
-                        confirmMonitor = null
-                        vm.writeMonitor(table)
-                    }
-                ) { Text("Yes") }
-            },
-            dismissButton = { TextButton(onClick = { confirmMonitor = null }) { Text("No") } }
         )
     }
 
@@ -251,7 +219,7 @@ fun KfmiopScreen(
                             )
                         }
                         state.monitor.filter { it.changedCells > 0 }.takeIf { it.isNotEmpty() }?.let { off ->
-                            MonitorWarning(off, onShow = {
+                            MonitorWarning("kfmiop", off, onShow = {
                                 monitorMap = off.first().map
                                 selectedTab = MONITOR_TAB
                             })
@@ -270,7 +238,7 @@ fun KfmiopScreen(
                         currentPeakBoost = state.currentPeakBoost,
                         targetPeakBoost = state.targetPeakBoost,
                         monitor = state.monitor.takeIf { it.isNotEmpty() }?.let { tables ->
-                            { MonitorView(tables, monitorMap, onChoose = { monitorMap = it }, state.monitorOutcomes, writeTarget, onWrite = { confirmMonitor = it }) }
+                            { MonitorView("kfmiop", tables, monitorMap, onChoose = { monitorMap = it }, state.monitorOutcomes, writeTarget, onWrite = { vm.writeMonitor(it) }) }
                         }
                     )
                 }
@@ -877,67 +845,6 @@ private fun ComparisonArea(
 private const val MONITOR_TAB = 3
 
 @Composable
-private fun MonitorWarning(off: List<MonitorTable>, onShow: () -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.errorContainer,
-        shape = MaterialTheme.shapes.small,
-        modifier = Modifier.fillMaxWidth().testTag("kfmiop-monitor-warning")
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(18.dp))
-            Text(
-                "The torque monitor doesn't match this file: ${off.joinToString { it.map.name }}.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer,
-                modifier = Modifier.weight(1f).testTag("kfmiop-monitor-warning-text")
-            )
-            TextButton(onClick = onShow, modifier = Modifier.testTag("kfmiop-monitor-show")) { Text("Show") }
-        }
-    }
-}
-
-/** The monitoring maps, one at a time: the file's values beside the ones that fit, and a button for each. */
-@Composable
-private fun MonitorView(
-    tables: List<MonitorTable>, chosen: MonitorMap?, onChoose: (MonitorMap) -> Unit,
-    outcomes: Map<MonitorMap, BinWriteOutcome>, writeTarget: WriteTarget, onWrite: (MonitorTable) -> Unit
-) {
-    val table = tables.firstOrNull { it.map == chosen } ?: tables.firstOrNull { it.changedCells > 0 } ?: tables.first()
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(
-            Modifier.fillMaxWidth().padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically
-        ) {
-            TqSegmented(
-                options = tables.map { it.map }, selected = table.map, onSelect = onChoose,
-                label = { it.name }, optionTag = { "kfmiop-monitor-${it.name}" }
-            )
-            Spacer(Modifier.weight(1f))
-            TqOutlineButton(
-                writeTarget.writeLabel(table.map.name), onClick = { onWrite(table) },
-                enabled = table.changedCells > 0 && writeTarget.isWritable, modifier = Modifier.testTag("kfmiop-monitor-write")
-            )
-        }
-        Text(
-            table.note ?: "${table.map.name} fits.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.testTag("kfmiop-monitor-note")
-        )
-        for (map in MonitorMap.entries) BoundedWriteStatusLine(
-            status = outcomes[map].toWriteStatus(), modifier = Modifier.testTag("kfmiop-monitor-status-${map.name}"), successText = "${map.name} written"
-        )
-        SideBySideTables(
-            inputLabel = "${table.map.name} (Current)", inputMap = table.current,
-            outputLabel = "${table.map.name} (Proposed)", outputMap = table.proposed,
-            modifier = Modifier.fillMaxWidth().weight(1f), tag = "kfmiop-monitor"
-        )
-    }
-}
-
-@Composable
 private fun OutputAxisBanner(outputKfmiop: Map3d) {
     Surface(
         shape = MaterialTheme.shapes.small,
@@ -974,7 +881,7 @@ private fun OutputAxisBanner(outputKfmiop: Map3d) {
 }
 
 @Composable
-private fun SideBySideTables(
+internal fun SideBySideTables(
     inputLabel: String,
     inputMap: Map3d?,
     outputLabel: String,

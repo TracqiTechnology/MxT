@@ -108,10 +108,69 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
         }
     }
 
+    /** The monitor (%UFMIST) works torque out with KFZW_UM, its own optimal timing: more timing in KFZWOP2 alone makes it read too much. */
     @Test
-    fun `the command line takes the knock out of the same maps`() {
+    fun `KFZW_UM follows optimal timing, on the page and on the command line`() = onDraft { draft, _ ->
+        openTab("KFZWOP")
+        assertTrue(!exists("kfzwop-monitor-warning"), "the stock file fits")
+        openTab("Torque Monitor")
+        assertEquals("KFZW_UM fits.", text("kfzwop-monitor-note"))
+        openTab("KFZWOP (Input)")
+        click("kfzwop-map-switched")
+        val opened = draft.readBytes()
+        val optimal = table("KFZWOP2")
+        val r = optimal.speedAxis(opened).values(opened).flatten().indexOf(4000.0)
+        val loads = optimal.otherAxis(opened).values(opened).flatten()
+        for (c in loads.indices.filter { loads[it] > 100 }) type("kfzwop", r, c, optimal.z.values(opened)[r][c] + 6)
+        write("kfzwop", "Write KFZWOP2 to R1")
+        waitUntil("the page warns", timeoutMillis = WAIT_MS) { exists("kfzwop-monitor-warning-text") }
+        assertEquals("The torque monitor doesn't match this file: KFZW_UM.", text("kfzwop-monitor-warning-text"))
+        val before = draft.readBytes()
+        assertOnly(opened, before, "KFZWOP2")
+
+        click("kfzwop-monitor-show")
+        assertEquals("Write KFZW_UM to R1", text("kfzwop-monitor-write"))
+        click("kfzwop-monitor-write")
+        waitForTag("write-confirm-yes")
+        click("write-confirm-yes")
+        waitUntil("KFZW_UM is written", timeoutMillis = WAIT_MS) { exists("kfzwop-monitor-status-KFZW_UM") && "KFZW_UM written" in text("kfzwop-monitor-status-KFZW_UM") }
+        val after = draft.readBytes()
+        assertOnly(before, after, "KFZW_UM")
+        val monitor = table("KFZW_UM")
+        val speeds = monitor.speedAxis(after).values(after).flatten()
+        val changed = mutableSetOf<Double>()
+        monitor.otherAxis(after).values(after).flatten().forEachIndexed { i, load ->
+            speeds.forEachIndexed { s, rpm ->
+                val best = maxOf(table("KFZWOP").at(after, load, rpm), optimal.at(after, load, rpm))
+                assertTrue(monitor.at(after, load, rpm) - best in -0.76..4.51, "KFZW_UM at $load % and $rpm rpm: ${monitor.at(after, load, rpm)}, optimal $best")
+                if (monitor.z.values(before)[i][s] != monitor.z.values(after)[i][s]) changed += rpm
+            }
+        }
+        assertEquals(setOf(4000.0), changed, "only the engine speed that got more timing")
+        waitUntil("the warning is gone", timeoutMillis = WAIT_MS) { !exists("kfzwop-monitor-warning") }
+
+        onCommandLine(before) { engine, cli ->
+            val answer = engine.callTool("mxt_calibrate_me7", buildJsonObject { put("calculator", "torque_monitor"); put("apply_to_draft", true) })
+            assertTrue("KFZW_UM is up to" in "$answer", "$answer")
+            assertEquals(monitor.z.values(after), monitor.z.values(cli.readBytes()))
+        }
+    }
+
+    @Test
+    fun `the command line takes the knock out of the same maps`() = onCommandLine(stock.readBytes()) { engine, draft ->
+        engine.callTool("mxt_logs", buildJsonObject { put("action", "load"); put("path", log(cam = true).path) })
+        val before = draft.readBytes()
+        val answer = engine.callTool("mxt_calibrate_me7", buildJsonObject { put("calculator", "kfzw"); put("apply_knock_retard", true); put("apply_to_draft", true) })
+        assertEquals(listOf(1, 1), listOf("knock_cells_pulled", "knock_cells_pulled_kfzw2").map { answer[it]!!.jsonPrimitive.int }, "$answer")
+        val after = draft.readBytes()
+        assertEquals(mapOf(row(before, 6000.0) to 4.5), lowered("KFZW", before, after))
+        assertEquals(mapOf(row(before, 4000.0) to 3.0), lowered("KFZW2", before, after))
+        assertOnly(before, after, "KFZW", "KFZW2")
+    }
+
+    private fun onCommandLine(image: ByteArray, test: (MxTAgentEngine, File) -> Unit) {
         val folder = tempDir("mxt-cam-cli")
-        val bin = File(folder, "stock.bin").apply { writeBytes(stock.readBytes()) }
+        val bin = File(folder, "car.bin").apply { writeBytes(image) }
         val draft = File(folder, "draft.bin")
         val engine = MxTAgentEngine(storeRoot = File(folder, "store"))
         try {
@@ -119,14 +178,7 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
                 put("definition_path", definition.copyTo(File(folder, "2019.xdf")).path); put("bin_path", bin.path); put("platform", "ME7")
                 put("create_draft", true); put("draft_path", draft.path)
             })
-            engine.callTool("mxt_logs", buildJsonObject { put("action", "load"); put("path", log(cam = true).path) })
-            val before = draft.readBytes()
-            val answer = engine.callTool("mxt_calibrate_me7", buildJsonObject { put("calculator", "kfzw"); put("apply_knock_retard", true); put("apply_to_draft", true) })
-            assertEquals(listOf(1, 1), listOf("knock_cells_pulled", "knock_cells_pulled_kfzw2").map { answer[it]!!.jsonPrimitive.int }, "$answer")
-            val after = draft.readBytes()
-            assertEquals(mapOf(row(before, 6000.0) to 4.5), lowered("KFZW", before, after))
-            assertEquals(mapOf(row(before, 4000.0) to 3.0), lowered("KFZW2", before, after))
-            assertOnly(before, after, "KFZW", "KFZW2")
+            test(engine, draft)
         } finally {
             engine.close()
         }

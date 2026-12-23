@@ -551,6 +551,7 @@ internal object AgentSharedCalibrators {
             put("min_delta_deg", num(delta.minDelta, 2))
             put("max_delta_deg", num(delta.maxDelta, 2))
             writeRes?.let { put("write_result", it) }
+            if (isKfzwop && apply && !dryRun && ecuModule.workflow.capabilities.hasTorqueMonitor) put("next", "Run torque_monitor: KFZW_UM has to follow KFZWOP and KFZWOP2.")
         }
     }
 

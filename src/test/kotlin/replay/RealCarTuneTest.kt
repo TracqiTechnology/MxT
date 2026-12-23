@@ -197,6 +197,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     step("boost sensor") { boostSensor() }
                     step("map-switch ignition") { switchIgnition() }
                     step("optimal ignition") { ignition(CalibrationMapSlot.KFZWOP) }
+                    step("the monitor follows optimal timing") { timingMonitor() }
                     step("ignition") { ignition(CalibrationMapSlot.KFZW) }
                     step("Simulate the tune") { simulate() }
                     step("boost control") { boostControl() }
@@ -413,6 +414,36 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 waitUntil("$name: the page has read the $map it wrote", timeoutMillis = WAIT_MS) { !offered() }
             }
             assertTrue(!exists("kfmiop-monitor-warning"), "$name: ${textUnder("kfmiop-monitor-warning-text")}")
+        }
+
+        /** KFZWOP and KFZWOP2 have other values now: the monitor's own optimal timing is KFZW_UM. */
+        private fun SkikoComposeUiTest.timingMonitor() {
+            if (pair.platform != "ME7" || projectFixture!!.findMap(CalibrationMapSlot.KFZWOP) == null) return
+            tab("KFZWOP")
+            val table = proof.xdf.tables.firstOrNull { it.name == "KFZW_UM" && it.x?.address != null && it.y?.address != null && proof.defines("KFZW_UM") }
+            if (table == null) {
+                assertTrue(!exists("kfzwop-monitor-warning"), "$name: ${textUnder("kfzwop-monitor-warning-text")}")
+                return
+            }
+            val second = if (exists("kfzwop-map-switched")) proof.xdf.tables.first { Regex("^KFZWOP2(?![A-Z0-9_])").containsMatchIn(it.name) } else null
+            val optimal = listOfNotNull(table(CalibrationMapSlot.KFZWOP), second)
+            /** By how much each cell is off what the monitor has to allow for. */
+            fun distances(bin: ByteArray) = table.otherAxis(bin).values(bin).flatten().flatMap { load ->
+                table.speedAxis(bin).values(bin).flatten().map { rpm -> table.at(bin, load, rpm) - optimal.maxOf { it.at(bin, load, rpm) } }
+            }
+            val before = bin()
+            val off = distances(before).any { it < -0.80 || it > 4.55 }
+            waitUntil("$name: the page ${if (off) "warns" else "doesn't warn"} about KFZW_UM", timeoutMillis = WAIT_MS) { exists("kfzwop-monitor-warning") == off }
+            if (!off) return
+            press("kfzwop-monitor-show")
+            val shown = cells("kfzwop-monitor-output")
+            press("kfzwop-monitor-write")
+            confirmWrite()
+            awaitWritten("kfzwop-monitor-status-KFZW_UM", "KFZW_UM written")
+            proof.wrote("Torque monitor", "KFZW_UM", table, before, bin(), shown, direction = 0)
+            assertTrue(distances(bin()).all { it in -0.76..4.51 }, "$name: KFZW_UM is off optimal timing: ${distances(bin())}")
+            waitUntil("$name: the warning about KFZW_UM is gone", timeoutMillis = WAIT_MS) { !exists("kfzwop-monitor-warning") }
+            openTab("KFZWOP (Input)")
         }
 
         /** KFMIRL / KFLMIRL as the inverse of the torque map just calculated: the requested load follows the boost. */

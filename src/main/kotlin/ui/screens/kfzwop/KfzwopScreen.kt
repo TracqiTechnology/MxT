@@ -28,6 +28,9 @@ import ui.components.WriteTargetNote
 import ui.components.isWritable
 import ui.components.rememberWriteTarget
 import ui.components.writeLabel
+import ui.screens.kfmiop.ClearWrittenMonitors
+import ui.screens.kfmiop.MonitorView
+import ui.screens.kfmiop.MonitorWarning
 import ui.screens.kfzw.TimingMapSelector
 import ui.screens.kfzw.AxisSyncBanner
 
@@ -63,6 +66,8 @@ fun KfzwopScreen(
             vm.clearSuccessWriteOutcome()
         }
     }
+
+    ClearWrittenMonitors(state.monitorOutcomes, vm::clearSuccessMonitorOutcome)
 
     // Dialogs
     if (showKfzwopPicker) {
@@ -130,6 +135,9 @@ fun KfzwopScreen(
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        state.monitor?.takeIf { it.changedCells > 0 }?.let { off ->
+            MonitorWarning("kfzwop", listOf(off), onShow = { selectedTab = MONITOR_TAB })
+        }
         SettingsAndComparison(
             modifier = Modifier.weight(1f),
             settings = {
@@ -164,7 +172,10 @@ fun KfzwopScreen(
                     onInputMapChanged = { vm.updateInputMap(it) },
                     onMapPasted = { vm.pasteMap(it) },
                     originalKfzwop = state.shownOriginal,
-                    outputKfzwop = state.shownOutput
+                    outputKfzwop = state.shownOutput,
+                    monitor = state.monitor?.let { table ->
+                        { MonitorView("kfzwop", listOf(table), table.map, onChoose = {}, state.monitorOutcomes, writeTarget, onWrite = { vm.writeMonitor(it) }) }
+                    }
                 )
             }
         )
@@ -386,29 +397,38 @@ private fun ComparisonArea(
     onInputMapChanged: (Map3d) -> Unit,
     onMapPasted: ((Map3d) -> String?)? = null,
     originalKfzwop: Map3d?,
-    outputKfzwop: Map3d?
+    outputKfzwop: Map3d?,
+    monitor: (@Composable () -> Unit)?
 ) {
     Column(modifier = modifier) {
         if (onMapShown != null) TimingMapSelector("KFZWOP", switched = map != "KFZWOP", onMapShown, "kfzwop-map")
-        PrimaryTabRow(selectedTabIndex = selectedTab) {
+        // The monitor's tab goes when another definition has no KFZW_UM.
+        val shown = if (selectedTab == MONITOR_TAB && monitor == null) 0 else selectedTab
+        PrimaryTabRow(selectedTabIndex = shown) {
             Tab(
-                selected = selectedTab == 0,
+                selected = shown == 0,
                 onClick = { onTabSelected(0) },
                 text = { Text("$map (Input)") }
             )
             Tab(
-                selected = selectedTab == 1,
+                selected = shown == 1,
                 onClick = { onTabSelected(1) },
                 text = { Text("$map (Comparison)") }
             )
             Tab(
-                selected = selectedTab == 2,
+                selected = shown == 2,
                 onClick = { onTabSelected(2) },
                 text = { Text("Charts") }
             )
+            if (monitor != null) Tab(
+                selected = shown == MONITOR_TAB,
+                onClick = { onTabSelected(MONITOR_TAB) },
+                text = { Text("Torque Monitor") }
+            )
         }
 
-        when (selectedTab) {
+        when (shown) {
+            MONITOR_TAB -> monitor?.invoke()
             0 -> EditableInputSection(
                 editedInputMap = editedInputMap,
                 onInputMapChanged = onInputMapChanged,
@@ -432,6 +452,8 @@ private fun ComparisonArea(
         }
     }
 }
+
+private const val MONITOR_TAB = 3
 
 @Composable
 private fun EditableInputSection(

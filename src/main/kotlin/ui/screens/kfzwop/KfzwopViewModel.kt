@@ -11,6 +11,9 @@ import domain.math.SharedAxisResample
 import domain.math.map.Map3d
 import domain.math.map.snappedTo
 import domain.model.kfzw.CamTiming
+import domain.model.me7.MonitorMap
+import domain.model.me7.MonitorTable
+import domain.model.me7.TorqueMonitor
 import domain.model.sharedaxis.SharedAxisWritePlan
 import domain.model.sharedaxis.SharedAxisWritePlanner
 import domain.port.BinWriteOutcome
@@ -76,7 +79,10 @@ data class KfzwopUiState(
     val showSwitched: Boolean = false,
     val pendingWrite: KfzwopPendingWrite? = null,
     val showKfmiopFirstRefusal: Boolean = false,
-    val writeOutcome: BinWriteOutcome? = null
+    val writeOutcome: BinWriteOutcome? = null,
+    /** KFZW_UM, the monitor's own optimal timing, beside what fits the maps in the file. */
+    val monitor: MonitorTable? = null,
+    val monitorOutcomes: Map<MonitorMap, BinWriteOutcome> = emptyMap()
 ) {
     val kfzwopMapConfigured: Boolean get() = kfzwopPair != null
     val kfzwopMapName: String? get() = kfzwopPair?.first?.tableName
@@ -168,6 +174,7 @@ class KfzwopViewModel(
 
     private val platform = session.context.family
     private val hasDualInjectionVariants = session.ecuModule.workflow.capabilities.hasDualInjection
+    private val monitorsTorque = session.ecuModule.workflow.capabilities.hasTorqueMonitor
     private val camSwitches = session.ecuModule.workflow.capabilities.hasCamSwitchedTiming
 
     private val _uiState = MutableStateFlow(
@@ -339,6 +346,17 @@ class KfzwopViewModel(
         return outcome
     }
 
+    fun writeMonitor(table: MonitorTable): BinWriteOutcome? {
+        if (table.changedCells == 0 || table != _uiState.value.monitor) return null
+        val outcome = session.binWriter.writeToDraft(table.definition, table.proposed)
+        _uiState.update { it.copy(monitorOutcomes = it.monitorOutcomes + (table.map to outcome)) }
+        return outcome
+    }
+
+    fun clearSuccessMonitorOutcome(map: MonitorMap) {
+        _uiState.update { if (it.monitorOutcomes[map] is BinWriteOutcome.Success) it.copy(monitorOutcomes = it.monitorOutcomes - map) else it }
+    }
+
     @Synchronized
     private fun rebuildState(mutate: (KfzwopUiState) -> KfzwopUiState = { it }) {
         val cal: CalibrationState = session.calibration.state.value
@@ -346,6 +364,7 @@ class KfzwopViewModel(
         val kfmiopPair = session.calibration.findMap(CalibrationMapSlot.KFMIOP)
         val inputKfzwop = kfzwopPair?.second
         val switchedPair = if (camSwitches) CamTiming.switched(kfzwopPair, cal.tables) else null
+        val monitor = if (monitorsTorque) TorqueMonitor.timing(listOfNotNull(inputKfzwop, switchedPair?.second), cal.tables) else null
         val med17Variants = KfzwopUiMapper.resolveMed17Variants(cal.tables, hasDualInjectionVariants)
         val inputChanged = inputKfzwop != lastInputKfzwop
         lastInputKfzwop = inputKfzwop
@@ -408,7 +427,8 @@ class KfzwopViewModel(
                 syncRefusal = syncRefusal,
                 canWrite = canWrite,
                 switched = switched,
-                showSwitched = state.showSwitched && switched != null
+                showSwitched = state.showSwitched && switched != null,
+                monitor = monitor
             )
         }
     }

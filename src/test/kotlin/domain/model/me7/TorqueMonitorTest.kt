@@ -101,6 +101,43 @@ class TorqueMonitorTest {
         assertEquals("KFMIZUFIL holds full-pedal torque below KFMIOP.", compared.note)
     }
 
+    // KFZWOP and KFZWOP2 at 10, 100 and 200 % load. At 150 %: 1000 rpm (20+12)/2 = 16 and (22+10)/2 = 16, 3000 rpm 24 and 21.
+    private val rest = Map3d(arrayOf(10.0, 100.0, 200.0), arrayOf(1000.0, 3000.0), arrayOf(arrayOf(39.0, 20.0, 12.0), arrayOf(48.0, 28.0, 20.0)))
+    private val switched = Map3d(arrayOf(10.0, 100.0, 200.0), arrayOf(1000.0, 3000.0), arrayOf(arrayOf(36.0, 22.0, 10.0), arrayOf(51.0, 26.0, 16.0)))
+    private fun timing(table: Pair<TableDefinition, Map3d>, vararg optimal: Map3d = arrayOf(rest, switched)) = TorqueMonitor.timing(optimal.toList(), listOf(table))!!
+
+    @Test
+    fun `KFZW_UM within stock's distance of the higher optimal timing is left alone`() {
+        val stock = map("KFZW_UM", speeds, loads, listOf(38.25, 45.0, 54.0), listOf(16.5, 20.25, 24.0), listOf(12.0, 18.0, 24.0))
+        val found = timing(stock)
+        assertEquals(MonitorMap.KFZW_UM to 0, found.map to found.changedCells, "${found.note}")
+        assertNull(found.note)
+    }
+
+    @Test
+    fun `KFZW_UM takes the higher of both optimal timings, rounded up to a count`() {
+        // At 2000 rpm: (39+51)/2 is not it: each map is read by itself, 43.5 and 43.5; 150 %: 20 and 18.5; 200 %: 16 and 13.
+        val old = map("KFZW_UM", speeds, loads, listOf(30.0, 30.0, 60.0), listOf(9.0, 9.0, 9.0), listOf(9.0, 9.0, 9.0))
+        for (table in listOf(old, old.turned())) {
+            val found = timing(table)
+            val shown = if (table === old) rows(found.proposed) else rows((table.first to found.proposed).turned().second)
+            assertEquals(listOf(listOf(39.0, 43.5, 51.0), listOf(16.5, 20.25, 24.0), listOf(12.0, 16.5, 20.25)), shown)
+            assertEquals(9 to "KFZW_UM is up to 15.0° below optimal timing.", found.changedCells to found.note)
+        }
+        val high = timing(map("KFZW_UM", speeds, loads, listOf(39.0, 43.5, 51.0), listOf(16.5, 20.25, 30.0), listOf(12.0, 16.5, 20.25)))
+        assertEquals(1 to "KFZW_UM is up to 6.0° above optimal timing.", high.changedCells to high.note)
+        assertEquals(24.0, high.proposed.zAxis[1][2])
+    }
+
+    @Test
+    fun `KFZW_UM follows KFZWOP alone where there is no KFZWOP2, and needs a table and an optimal timing`() {
+        val table = map("KFZW_UM", speeds, loads, listOf(39.0, 43.5, 48.0), listOf(16.5, 20.25, 24.0), listOf(12.0, 16.5, 20.25))
+        assertEquals(0, timing(table, rest).changedCells)
+        assertEquals(1, timing(table).changedCells, "KFZWOP2 asks for 51 at 10 % and 3000 rpm")
+        assertNull(TorqueMonitor.timing(listOf(rest), listOf(map("KFMI_UM", speeds, loads, *fits))))
+        assertNull(TorqueMonitor.timing(emptyList(), listOf(table)))
+    }
+
     @Test
     fun `maps on other breakpoints are not compared`() {
         val moved = map("KFMPED_UM", speeds, listOf(0.8, 1.2, 2.5), listOf(1.0, 1.0, 1.0), listOf(1.0, 1.0, 1.0), listOf(1.0, 1.0, 1.0))

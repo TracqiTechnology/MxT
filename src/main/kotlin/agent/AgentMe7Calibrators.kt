@@ -27,6 +27,7 @@ import domain.model.krkte.KrkteCalculator
 import domain.model.ldrpid.LdrpidCalculator
 import domain.model.me7.MapSensorWizard
 import domain.model.me7.Me7ProtectionMaps
+import domain.model.kfzw.CamTiming
 import domain.model.me7.MonitorMap
 import domain.model.me7.TorqueMonitor
 import domain.model.mlhfm.MlhfmCurve
@@ -516,12 +517,14 @@ internal object AgentMe7Calibrators {
         }
     }
 
-    /** KFMI_UM, KFMIZUFIL and KFMIZUOF for the KFMIOP that is in the file, so it runs after `kfmiop` is written. */
+    /** KFMI_UM, KFMIZUFIL and KFMIZUOF for the KFMIOP that is in the file, and KFZW_UM for its KFZWOP: it runs after those are written. */
     private fun me7TorqueMonitor(engine: MxTAgentEngine, apply: Boolean, dryRun: Boolean): JsonObject {
         val module = ecu.registry.EcuModules.forPlatform(engine.platform)
         require(module.workflow.capabilities.hasTorqueMonitor) { "torque_monitor is for ME7 only; this is ${engine.platform}." }
         val (definition, stored) = requireNotNull(engine.findMap("KFMIOP")) { "KFMIOP map not found" }
-        val tables = TorqueMonitor.check(module.physics.normalizeKfmiop(stored, definition), engine.mapList) { engine.binWriteGateway.encodableRange(it.zAxis)?.endInclusive }
+        val optimal = engine.findMap("KFZWOP")
+        val tables = TorqueMonitor.check(module.physics.normalizeKfmiop(stored, definition), engine.mapList) { engine.binWriteGateway.encodableRange(it.zAxis)?.endInclusive } +
+            listOfNotNull(TorqueMonitor.timing(listOfNotNull(optimal?.second, CamTiming.switched(optimal, engine.mapList)?.second), engine.mapList))
         require(tables.isNotEmpty()) { "This definition has none of ${MonitorMap.entries.joinToString()}." }
         val off = tables.filter { it.changedCells > 0 }
         (tables - off.toSet()).forEach { engine.pendingProposals.remove(it.definition.tableName) }

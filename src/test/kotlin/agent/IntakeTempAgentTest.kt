@@ -81,7 +81,7 @@ class IntakeTempAgentTest {
             put("calculator", calculator); put("apply_to_draft", apply); numbers.forEach { (k, v) -> put(k, v) }
         })
         fun JsonObject.changes() = this["tables"]!!.jsonArray.associate { it.jsonObject["map"]!!.jsonPrimitive.content to it.jsonObject["changed_cells"]!!.jsonPrimitive.content.toInt() }
-        assertEquals(mapOf("KFMI_UM" to 0, "KFMIZUFIL" to 0, "KFMIZUOF" to 0), run("torque_monitor", apply = true).changes(), "stock fits")
+        assertEquals(mapOf("KFMI_UM" to 0, "KFMIZUFIL" to 0, "KFMIZUOF" to 0, "KFZW_UM" to 0), run("torque_monitor", apply = true).changes(), "stock fits")
         assertContentEquals(stock.readBytes(), draft.readBytes())
 
         val rescaled = run("kfmiop", apply = true, "target_map_mbar" to 4000.0, "target_boost_mbar" to 3800.0)

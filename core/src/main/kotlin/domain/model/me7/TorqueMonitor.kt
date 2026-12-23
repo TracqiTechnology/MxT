@@ -4,11 +4,12 @@ import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
 /** The maps of ME7's torque monitoring that have to follow the torque model, in the order to write them. */
-enum class MonitorMap { KFMI_UM, KFMIZUFIL, KFMIZUOF }
+enum class MonitorMap { KFMI_UM, KFMIZUFIL, KFMIZUOF, KFZW_UM }
 
 /** One monitoring map as the file has it beside what fits the file's KFMIOP and monitor. [note] says what is off, if anything is. */
 data class MonitorTable(
@@ -36,6 +37,13 @@ object TorqueMonitor {
     private const val LIMIT_TOLERANCE = 0.5
     private const val TORQUE_MAX = 100.0
 
+    /** Stock KFZW_UM is between 0.75° below the optimal timing and 3° above it; a wider load axis lowers KFZWOP by a count or two more. */
+    private const val TIMING_BELOW = 0.75
+    private const val TIMING_ABOVE = 4.5
+    private const val TIMING_COUNT = 0.75
+    /** A definition rounds its axis factors, which moves the timing between breakpoints a little. */
+    private const val TIMING_SLACK = 0.05
+
     /** [kfmiop] has the load on x and the engine speed on y. [maximum] is the most a map's cells can hold. */
     fun check(
         kfmiop: Map3d,
@@ -50,6 +58,25 @@ object TorqueMonitor {
             filtered?.let { filter(kfmiop, it, limits, maximum(it.first) ?: TORQUE_MAX) },
             offset?.let { offset(it, limits) }
         )
+    }
+
+    /**
+     * KFZW_UM, the monitor's own optimal timing, beside [optimal]: KFZWOP and KFZWOP2, load on x and engine speed on y. Where it
+     * is below them the monitor sees less retard than there is, reads too much torque and can cut the fuel.
+     */
+    fun timing(optimal: List<Map3d>, tables: List<Pair<TableDefinition, Map3d>>): MonitorTable? {
+        val table = table(tables, "KFZW_UM") ?: return null
+        val now = Speeds(table.second)
+        var most = 0.0
+        val proposed = now.replaced { speed, i ->
+            val best = optimal.maxOfOrNull { it.lookup(now.others[i], now.rpms[speed]) } ?: return null
+            val off = now[speed, i] - best
+            if (off >= -TIMING_BELOW - TIMING_SLACK && off <= TIMING_ABOVE + TIMING_SLACK) now[speed, i]
+            else ceil((best - TIMING_SLACK) / TIMING_COUNT).times(TIMING_COUNT).also { if (abs(off) > abs(most)) most = off }
+        }
+        return result(MonitorMap.KFZW_UM, table, proposed) {
+            "KFZW_UM is up to ${String.format(Locale.ROOT, "%.1f", abs(most))}° ${if (most > 0) "above" else "below"} optimal timing."
+        }
     }
 
     private fun copy(kfmiop: Map3d, table: Pair<TableDefinition, Map3d>, maximum: Double): MonitorTable {
@@ -140,7 +167,7 @@ object TorqueMonitor {
             return get(speed, next - 1) * (1 - share) + get(speed, next) * share
         }
 
-        fun replaced(value: (Int, Int) -> Double): Map3d = Map3d(
+        inline fun replaced(value: (Int, Int) -> Double): Map3d = Map3d(
             map.xAxis.copyOf(), map.yAxis.copyOf(),
             Array(map.zAxis.size) { r -> Array(map.zAxis[r].size) { c -> if (onX) value(c, r) else value(r, c) } }
         )
