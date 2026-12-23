@@ -176,8 +176,9 @@ class Me7ProtectionViewModel(
         val xdfIs5120Scaled = MapSensorWizard.is5120ScaledDslgrad(gradDef) || MapSensorWizard.is5120ScaledDslofs(ofsDef)
         val scaleNote = when {
             calc.hack5120 && xdfIs5120Scaled -> "5120-hack (2x-scaled XDF — writing physical values to avoid double-halving)"
+            xdfIs5120Scaled -> "stock scaling, but the XDF shows this sensor doubled: the ECU reads DSLGRAD = %.3f, DSLOFS = %.3f"
+                .format(Locale.ROOT, calc.ecuDslgradHpaPerV, calc.ecuDslofsHpa)
             calc.hack5120 -> "5120-hack halved"
-            xdfIs5120Scaled -> "WARNING: 5120-scaled XDF loaded with 5120 mode OFF"
             else -> "native scaling"
         }
         val gradWrite = Map3d(gradMap.xAxis.copyOf(), gradMap.yAxis.copyOf(), arrayOf(arrayOf(gradWriteVal)))
