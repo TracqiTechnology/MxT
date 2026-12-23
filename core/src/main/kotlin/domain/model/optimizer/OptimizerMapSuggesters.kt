@@ -28,6 +28,16 @@ internal object OptimizerMapSuggesters {
     private const val FEED_FORWARD_ERROR_GAIN_PCT_PER_MBAR = 0.04
     private const val FEED_FORWARD_MAX_STEP_PCT = 25.0
 
+    /** Gives every column of a repeated breakpoint the value its samples, binned in the first of them, produced. */
+    private fun copyToRepeatedBreakpoints(axis: Array<Double>, row: Array<Double>, counts: IntArray) {
+        for (c in axis.indices) {
+            val first = Index.equalBreakpoints(axis, c).first
+            if (first == c || counts[first] == 0) continue
+            row[c] = row[first]
+            counts[c] = counts[first]
+        }
+    }
+
     /**
      * Suggest KFLDRL feed-forward corrections by mapping each WOT sample's requested boost
      * (`plsolr_w`, hPa) through `KFLDIMX(nmot, plsolr_w)` → controller duty `ldtvr_w` (%), which
@@ -66,7 +76,7 @@ internal object OptimizerMapSuggesters {
         for (entry in boostEntries) {
             val ldtvr = OptimizerLogFilter.lookupMap2d(kfldimxMap, entry.rpm, entry.relativeRequestedMbar).coerceIn(0.0, 100.0)
             val rpmIdx = Index.getInsertIndex(rpmAxis.toList(), entry.rpm)
-            val dutyIdx = Index.getInsertIndex(dutyAxis.toList(), ldtvr)
+            val dutyIdx = Index.equalBreakpoints(dutyAxis, Index.getInsertIndex(dutyAxis.toList(), ldtvr)).first
             // Keep 0% controller duty anchored to wastegate spring when already 0%
             if (dutyAxis[dutyIdx] <= 0.5 && kfldrlMap.zAxis[rpmIdx][dutyIdx] <= 0.5) continue
 
@@ -111,6 +121,8 @@ internal object OptimizerMapSuggesters {
                 }
             }
 
+            copyToRepeatedBreakpoints(dutyAxis, suggested[r], sampleCounts[r])
+
             // Propagate monotonicity rightward into unmeasured high-duty columns after the first measured cell
             val firstMeasured = measured.firstOrNull()
             if (firstMeasured != null) {
@@ -146,7 +158,7 @@ internal object OptimizerMapSuggesters {
 
         for (entry in boostEntries) {
             val rpmIdx = Index.getInsertIndex(rpmAxis.toList(), entry.rpm)
-            val pressureIdx = Index.getInsertIndex(pressureAxis.toList(), entry.relativeBoostPsi)
+            val pressureIdx = Index.equalBreakpoints(pressureAxis, Index.getInsertIndex(pressureAxis.toList(), entry.relativeBoostPsi)).first
 
             wgdcSum[rpmIdx][pressureIdx] += entry.wgdc
             sampleCounts[rpmIdx][pressureIdx]++
@@ -174,6 +186,8 @@ internal object OptimizerMapSuggesters {
                     }
                 }
             }
+
+            copyToRepeatedBreakpoints(pressureAxis, suggested[rpmIdx], sampleCounts[rpmIdx])
 
             // Enforce monotonicity for unmeasured bins
             for (pIdx in 1 until pressureAxis.size) {
@@ -241,7 +255,9 @@ internal object OptimizerMapSuggesters {
 
             for (entry in trackingEntries) {
                 val rpmIdx = Index.getInsertIndex(kfldimxMap.yAxis.toList(), entry.rpm)
-                val pressureIdx = Index.getInsertIndex(kfldimxMap.xAxis.toList(), entry.relativeRequestedMbar)
+                val pressureIdx = Index.equalBreakpoints(
+                    kfldimxMap.xAxis, Index.getInsertIndex(kfldimxMap.xAxis.toList(), entry.relativeRequestedMbar)
+                ).first
                 val dutyForImx = if (invertThroughKfldrl && currentKfldrl != null) {
                     invertKfldrlDuty(currentKfldrl, entry.rpm, entry.wgdc)
                 } else {
@@ -280,6 +296,8 @@ internal object OptimizerMapSuggesters {
                 }
             }
         }
+
+        for (rpmIdx in suggestedZ.indices) copyToRepeatedBreakpoints(kfldimxMap.xAxis, suggestedZ[rpmIdx], sampleCounts[rpmIdx])
 
         val suggestedMap = Map3d(kfldimxMap.xAxis, kfldimxMap.yAxis, suggestedZ)
         return MapDelta.build("KFLDIMX", kfldimxMap, suggestedMap, sampleCounts)
