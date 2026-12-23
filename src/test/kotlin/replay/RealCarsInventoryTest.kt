@@ -1,6 +1,7 @@
 package replay
 
 import org.junit.jupiter.api.Tag
+import support.RequiresPrivateTestData
 import java.io.File
 import java.security.MessageDigest
 import kotlin.test.Test
@@ -13,6 +14,7 @@ import kotlin.test.assertTrue
  * file, or a car dropped from the list, fails here. Files are compared by content: some are kept in two places.
  */
 @Tag("real-tune")
+@RequiresPrivateTestData
 class RealCarsInventoryTest {
 
     @Test
