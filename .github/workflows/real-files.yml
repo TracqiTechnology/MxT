@@ -133,12 +133,16 @@ jobs:
             build/test-results/realTuneTest/
 
   tune-corpus:
-    name: Tune the private corpus definitions through the real UI
+    name: Tune the private corpus definitions through the real UI (${{ matrix.shard }})
     # The definitions a tuner gets from us, on their stock BINs. They are private and large (Git LFS), so this job alone
     # checks them out, and nothing it reads or writes is cached or uploaded.
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/4, 2/4, 3/4, 4/4]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -165,10 +169,10 @@ jobs:
             med9
             m_3_5
           path: me7-internal
-      - name: Tune every corpus car
+      - name: Tune this shard's corpus cars
         env:
           MXT_REPLAY_STRICT: "true"
-        run: xvfb-run -a ./gradlew realTuneTest -PtestForks=3 -PtuneCars=corpus -PsweepScope=full "-PmxtInternalFixtures=$GITHUB_WORKSPACE/me7-internal" -PrequirePrivateTestData=true
+        run: xvfb-run -a ./gradlew realTuneTest -PtestForks=3 -PtuneCars=corpus "-PtuneShard=${{ matrix.shard }}" -PsweepScope=full "-PmxtInternalFixtures=$GITHUB_WORKSPACE/me7-internal" -PrequirePrivateTestData=true
       - name: Summarize
         if: always()
         run: python3 tools/real-files/summarize_tunes.py build/reports/real-tune | tee -a "$GITHUB_STEP_SUMMARY"
