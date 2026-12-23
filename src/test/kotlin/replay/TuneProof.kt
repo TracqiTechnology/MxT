@@ -114,13 +114,19 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
 
     /**
      * Whether the car's own definition, not only the XDF this test reads the BIN with, gives MxT a map called [name].
-     * A KP may leave one out (KFMDS). MxT reads a KP's maps named with their address, "KRKTE (AR 1EB44)", and those
-     * without one that are listed once; DSLGRAD, listed for two sensors, it does not.
+     * A KP may leave one out (KFMDS). MxT reads a KP's maps named with their address, "KRKTE (AR 1EB44)", those
+     * without one that are listed once, and of those the 2019 KP lists for two boost sensors the stock one's.
      */
     fun defines(name: String): Boolean {
         val kp = kpText ?: return xdf.tables.any { it.name == name }
         val records = Regex("(?<![A-Z0-9_])${Regex.escape(name)}(?= \\((?:AR|RS4) |\\x00)").findAll(kp).toList()
-        return records.size == 1 || records.any { kp.startsWith(" (", it.range.last + 1) }
+        return records.size == 1 || name in forTwoSensors || records.any { kp.startsWith(" (", it.range.last + 1) }
+    }
+
+    /** What WinOLS's CSV export of the 2019 KP lists twice, the second time at twice the pressure per count. */
+    private val forTwoSensors: Set<String> by lazy {
+        if (pair.xdf.name != "8D0907551M-20190711.kp") emptySet() else ("DSLGRAD|DSLOFS|DPVDKDWG|DIFFMAX|PUSMAX|PUSMIN|DPVLMS|LDEIAO|LDEIAP|" +
+            "LDEIAPS|LDEIAU|UMDYLDR|DLUL|EDLDRP|DPDSVLU|PUMX|PSAPES|LDRQ1DY|LDRQ1ST|PUEBKV").split('|').toSet()
     }
 
     /** Whether a step has written a map the simulator reads boost and load from. */

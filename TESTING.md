@@ -31,9 +31,11 @@ definitions, and tunes it up ("more") or down ("less"):
 1. New car from the BIN and its definition, through the app's own screens; real logs imported from the tool.
 2. On each tab the session reads the values on screen and compares them with the BIN, changes them, writes them, and
    compares the new BIN with the screen: injectors, dead times, port and direct injection with the DS1 copies, fuel
-   trims, MAF, throttle, boost sensor, boost ceiling and load axis, load request, limits, full-load fuel, ignition,
-   boost control, Optimizer. What the calculators make of the logs (LDRPID, Optimizer, throttle) is worked out again
-   from the CSV files by `LogOracle`, which shares no code with MxT.
+   trims, MAF, throttle, boost sensor, boost ceiling and load axis, load request, limits (knock, exhaust temperature
+   and intake temperature ones too), full-load fuel, ignition, boost control, Optimizer. The Optimizer's maps are
+   written with the buttons on its tabs as well as with its export. What the calculators make of the logs (MAF, fuel
+   supply, LDRPID, Optimizer, throttle) is worked out again from the CSV files by `LogOracle`, which shares no code
+   with MxT.
 3. The simulator runs the tune against stock: it must list the changed maps, and boost and load must follow the tune.
    "More" on a staged tune, whose request is at its ceiling already, and on MED9, whose load limit MxT has no screen
    for, only has to not go down. Once boost control is fitted to the logs, the car must hold its boost target at

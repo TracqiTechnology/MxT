@@ -12,7 +12,7 @@ import kotlin.test.fail
  * [ThrottleW10], which hold hand-derived tables for a few BINs; this works for every BIN. No code here is MxT's.
  * [pressureUnit] is what the BIN calls one logged hPa: 0.5 where it counts in halves for a bigger sensor.
  */
-class LogOracle(private val proof: TuneProof, logs: List<File>, private val pressureUnit: Double) {
+class LogOracle(private val proof: TuneProof, private val logs: List<File>, private val pressureUnit: Double) {
 
     /** One full-throttle row: engine speed, pressure before the throttle, ambient, the two duties and the requested boost over ambient. */
     private class Row(val rpm: Double, val pressure: Double, val ambient: Double, val duty: Double?, val steadyDuty: Double?, val request: Double?,
@@ -210,6 +210,111 @@ class LogOracle(private val proof: TuneProof, logs: List<File>, private val pres
             }
         }
         assertTrue(checked > 0, "$who: no KFVPDKSD cell could be checked against the logs")
+    }
+
+    /** The rows of [log] in which every one of [signals] is a number; null where the log lacks one of them. [others] are NaN where missing. */
+    private fun read(log: File, signals: List<String>, others: List<String> = emptyList()): List<Map<String, Double>>? {
+        val lines = log.readLines(Charsets.ISO_8859_1)
+        val header = lines.indexOfFirst { l -> l.split(',').map { it.trim() }.let { "nmot" in it && "TimeStamp" in it } }
+        if (header < 0) return null
+        val names = lines[header].split(',').map { it.trim() }
+        if (signals.any { it !in names }) return null
+        return lines.drop(header + 1).mapNotNull { line ->
+            val cells = line.split(',').map { it.trim().toDoubleOrNull() }
+            fun value(signal: String) = names.indexOf(signal).takeIf { it >= 0 }?.let(cells::getOrNull)
+            if (signals.any { value(it) == null }) null else signals.associateWith { value(it)!! } + others.associateWith { value(it) ?: Double.NaN }
+        }
+    }
+
+    /**
+     * MLHFM from the lambda controller, by the guide's "Closed Loop MLHFM" (the same rules as derive_closedloop_expected.py):
+     * every row with the controller on, the throttle over [throttle] °, the speed over [rpm] and the meter's voltage moving
+     * by less than [steepest] V/s says how far fr_w x fra_w is from 1, times its voltage over its breakpoint's. A breakpoint
+     * with more than five rows gets the mean of their mean and their most frequent values; five neighbours are averaged,
+     * and the air mass is raised by the result.
+     */
+    fun airMass(table: RawXdf.Table, before: ByteArray, after: ByteArray, throttle: Double, rpm: Double, steepest: Double) {
+        val volts = listOfNotNull(table.y, table.x).firstNotNullOf { a -> (if (a.address == null) a.labels else a.values(before).flatten()).takeIf { it.size > 1 } }
+        val errors = List(volts.size) { mutableListOf<Double>() }
+        for (log in logs) {
+            val samples = read(log, listOf("TimeStamp", "nmot", "fr_w", "fra_w", "uhfm_w", "wdkba", "B_lr")) ?: continue
+            for ((last, now) in samples.zipWithNext()) {
+                val volt = now.getValue("uhfm_w")
+                val slope = abs((volt - last.getValue("uhfm_w")) / (now.getValue("TimeStamp") - last.getValue("TimeStamp")))
+                if (now["B_lr"] != 1.0 || now.getValue("wdkba") <= throttle || now.getValue("nmot") <= rpm || !(slope < steepest)) continue
+                val k = nearest(volts, volt)
+                if (volts[k] > 0) errors[k] += (now.getValue("fr_w") * now.getValue("fra_w") - 1) * (volt / volts[k])
+            }
+        }
+        val measured = errors.map { e ->
+            if (e.size <= 5) return@map 0.0
+            val often = e.groupingBy { it }.eachCount().let { n -> n.filterValues { it == n.values.max() }.keys }
+            (e.average() + often.sum()) / (1 + often.size)
+        }
+        val correction = measured.indices.map { i -> if (i < 2 || i >= measured.size - 2) measured[i] else measured.subList(i - 2, i + 3).average() }
+        val old = table.z.values(before).flatten(); val new = table.z.values(after).flatten()
+        assertTrue(correction.count { it != 0.0 } >= 5, "$who: the logs correct only ${correction.count { it != 0.0 }} values of the air mass meter")
+        for (i in old.indices) {
+            val want = if (old[i] <= 0) old[i] else minOf(old[i] * (1 + correction[i]), table.z.largest())
+            assertEquals(want, new[i], table.z.oneCount(before) * 1.01 + abs(want) * 1e-6, "$who: MLHFM at ${volts[i]} V, from ${errors[i].size} logged rows")
+        }
+    }
+
+    /**
+     * FKKVS from the same trims, by engine speed and injection time: the median fr_w x fra_w of a cell's warm rows at lambda 1
+     * (within 3 %), where there are five or more and it is 1.5 % or more from 1, the screen's own settings. No value leaves 0.7 to 1.4.
+     */
+    fun fuelSupply(table: RawXdf.Table, before: ByteArray, after: ByteArray) {
+        val old = Upright(table, before); val new = Upright(table, after)
+        // Bosch's DAMOS: 1/375 ms per count, whatever the definition says (three of them 0.004).
+        val times = table.otherAxis(before).let { a -> (0 until a.rows).flatMap { r -> (0 until a.cols).map { a.raw(before, r, it) / 375.0 } } }
+        fun cell(axis: List<Double>, v: Double) = axis.indexOf(axis.minBy { abs(it - v) })
+        val cells = logs.flatMap { read(it, listOf("nmot", "ti_b1", "fr_w"), listOf("fra_w", "B_lr", "lamsbg_w", "tmot")).orEmpty() }.filter { s ->
+            val learned = s.getValue("fra_w").let { if (it.isNaN()) 1.0 else it }
+            s.getValue("nmot") >= 400 && s.getValue("ti_b1") >= 0.15 && s.getValue("fr_w") in 0.70..1.35 && learned in 0.70..1.35 &&
+                !(s.getValue("tmot") < 65) && s["B_lr"] != 0.0 && !(abs(s.getValue("lamsbg_w") - 1) > 0.03)
+        }.groupBy({ cell(old.rpm, it.getValue("nmot")) to cell(times, it.getValue("ti_b1")) }, { (it.getValue("fr_w") * it.getValue("fra_w").let { l -> if (l.isNaN()) 1.0 else l }).coerceIn(0.70, 1.35) })
+        var checked = 0
+        for (r in old.z.indices) for (c in old.z[r].indices) {
+            val trims = cells[r to c].orEmpty().sorted()
+            val median = if (trims.isEmpty()) 1.0 else (trims[(trims.size - 1) / 2] + trims[trims.size / 2]) / 2
+            if (abs(abs(median - 1) - 0.015) < 1e-9) continue // on the edge of being corrected
+            val corrected = trims.size >= 5 && abs(median - 1) > 0.015
+            val want = if (corrected) (old.z[r][c] * median).coerceIn(0.70, 1.40) else old.z[r][c]
+            assertEquals(want, new.z[r][c], if (corrected) old.count * 1.01 + 1e-4 else 1e-9, "$who: FKKVS at ${old.rpm[r]} rpm and ${times[c]} ms, from ${trims.size} logged rows")
+            if (corrected) checked++
+        }
+        assertTrue(checked >= 5, "$who: the logs correct only $checked values of FKKVS")
+    }
+
+    /**
+     * The Optimizer's KFLDRL in its feed-forward mode. A full-throttle row belongs to its speed and to the controller duty
+     * KFLDIMX gives its requested boost. Rows within 30 hPa of the request say which duty held it; where there are none, the
+     * duty goes 0.04 % per missing hPa, 25 % at most. Along a speed no duty falls: the cells between move with the measured
+     * ones. 0 % stays 0 %.
+     */
+    fun feedForward(drl: RawXdf.Table, imx: RawXdf.Table, before: ByteArray, after: ByteArray) {
+        val old = Upright(drl, before); val new = Upright(drl, after); val request = Upright(imx, before)
+        val cells = rows.filter { it.steadyDuty != null && it.request != null && it.askedPressure != null && it.pressure > it.ambient }.groupBy { row ->
+            val duty = at(request.rpm, request.z.map { at(request.x, it, row.request!!) }, row.rpm).coerceIn(0.0, 100.0)
+            nearest(old.rpm, row.rpm) to nearest(old.x, duty)
+        }.filterKeys { (r, c) -> old.x[c] > 0.5 || old.z[r][c] > 0.5 }
+        assertTrue(cells.isNotEmpty(), "$who: the logs reach no KFLDRL cell")
+        for (r in old.z.indices) {
+            val want = old.z[r].toMutableList()
+            val measured = want.indices.filter { r to old.x.indexOf(old.x[it]) in cells } // equal breakpoints are one bin
+            for ((i, c) in measured.withIndex()) {
+                val (held, off) = cells.getValue(r to old.x.indexOf(old.x[c])).partition { abs(it.askedPressure!! - it.pressure) <= 30 * pressureUnit }
+                val duty = if (held.isNotEmpty()) held.map { it.steadyDuty!!.coerceIn(0.0, 95.0) }.average()
+                    else off.map { (it.steadyDuty!! + ((it.askedPressure!! - it.pressure) / pressureUnit * 0.04).coerceIn(-25.0, 25.0)).coerceIn(0.0, 95.0) }.average()
+                want[c] = if (i == 0) duty else maxOf(duty, want[measured[i - 1]])
+            }
+            if (measured.isNotEmpty()) {
+                for (c in measured.last() - 1 downTo 0) if (c !in measured) want[c] = minOf(want[c], want[c + 1])
+                for (c in measured.first() + 1..want.lastIndex) if (c !in measured) want[c] = maxOf(want[c], want[c - 1])
+            }
+            for (c in want.indices) assertEquals(want[c], new.z[r][c], new.count * 1.01 + 0.01, "$who: the Optimizer's feed-forward KFLDRL at ${old.rpm[r]} rpm and ${old.x[c]} %${if (c in measured) ", where the logs reach" else ""}")
+        }
     }
 
     companion object {
