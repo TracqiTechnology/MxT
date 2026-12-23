@@ -76,6 +76,9 @@ data class IntakeTempUiState(
     val outcomes: Map<IntakeTempMap, BinWriteOutcome> = emptyMap(),
     val pendingWrite: IntakeTempPendingWrite? = null
 ) {
+    /** Why this definition cannot be used at all. */
+    val refusal: String? get() = result?.takeIf { tables?.wrongAxis != null }?.notes?.firstOrNull()
+
     val validPeakLoad: Boolean get() = peakLoadText.isBlank() || (peakLoadText.parseDecimalOrNull() ?: 0.0) in 50.0..480.0
 
     fun canWrite(map: IntakeTempMap): Boolean =
@@ -132,14 +135,14 @@ class IntakeTempViewModel(
         recalculate()
     }
 
-    fun updatePeakLoad(text: String) {
+    fun updatePeakLoad(text: String) = synchronized(lock) {
         _uiState.update { it.copy(peakLoadText = text) }
         recalculate()
     }
 
     /** Takes over the cells in which [edited] differs from the table on screen. */
-    fun editTarget(edited: Map3d) {
-        val shown = _uiState.value.target ?: return
+    fun editTarget(edited: Map3d) = synchronized(lock) {
+        val shown = _uiState.value.target ?: return@synchronized
         val changes = buildMap {
             for (r in shown.yAxis.indices) for (c in shown.xAxis.indices) {
                 val load = edited.zAxis.getOrNull(r)?.getOrNull(c) ?: continue
@@ -147,14 +150,14 @@ class IntakeTempViewModel(
                 if (load.isFinite() && load > 0.0 && abs(load - shown.zAxis[r][c]) > 0.051) put(LoadCell(shown.yAxis[r], shown.xAxis[c]), load)
             }
         }
-        if (changes.isEmpty()) return
+        if (changes.isEmpty()) return@synchronized
         val target = Map3d(shown)
         for ((cell, load) in changes) target.zAxis[shown.yAxis.indexOf(cell.rpm)][shown.xAxis.indexOf(cell.iatC)] = load
         _uiState.update { it.copy(edits = it.edits + changes, target = target) }
         recalculate()
     }
 
-    fun resetEdits() {
+    fun resetEdits() = synchronized(lock) {
         _uiState.update { it.copy(edits = emptyMap()) }
         recalculate()
     }
@@ -189,7 +192,8 @@ class IntakeTempViewModel(
                 val tables = IntakeTempTables.resolve(calibration.tables, session.calibration.findMap(CalibrationMapSlot.KFLDRL), bin)
                 file = Opened(source.canonicalFile, bin, tables.kftarx?.first)
                 val state = _uiState.value
-                val edits = if (synchronized(lock) { opened }?.sameCar(file) == false) emptyMap() else state.edits
+                val cells = tables.kftarx?.second?.let(IntakeTempCalibrator::cells).orEmpty()
+                val edits = if (synchronized(lock) { opened }?.sameCar(file) == false) emptyMap() else state.edits.filterKeys { it in cells }
                 val snapshot = EcuCalibrationSnapshot.fromMapList(
                     mapList = calibration.tables,
                     platform = session.context.family,
@@ -215,7 +219,9 @@ class IntakeTempViewModel(
             synchronized(lock) {
                 if (mine != generation) return@synchronized
                 file?.let { opened = it }
-                _uiState.update(next)
+                _uiState.update { before -> // a write asked for is one of the values shown then
+                    next(before).let { now -> now.copy(pendingWrite = now.pendingWrite?.takeIf { it.map.of(now.result)?.proposed == it.values }) }
+                }
             }
         }
     }
@@ -242,7 +248,9 @@ class IntakeTempViewModel(
 
     fun confirmWrite(): BinWriteOutcome? {
         val pending = _uiState.value.pendingWrite ?: return null
+        val current = _uiState.value.canWrite(pending.map)
         _uiState.update { it.copy(pendingWrite = null) }
+        if (!current) return null
         val outcome = session.binWriter.writeToDraft(pending.definition, pending.values)
         _uiState.update { it.copy(outcomes = it.outcomes + (pending.map to outcome)) }
         return outcome

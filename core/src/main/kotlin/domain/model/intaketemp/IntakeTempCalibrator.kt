@@ -310,6 +310,9 @@ object IntakeTempCalibrator {
         )
     }
 
+    /** The cells of a KFTARX, by its breakpoints. */
+    fun cells(kftarx: Map3d): Set<LoadCell> = buildSet { forEachCell(kftarx) { cell, _, _ -> add(cell) } }
+
     private inline fun forEachCell(kftarx: Map3d, action: (LoadCell, Int, Int) -> Unit) {
         val rpmOnX = EcuCalibrationSnapshot.isRpmOnXAxis(kftarx)
         for (row in kftarx.zAxis.indices) for (col in kftarx.zAxis[row].indices) {

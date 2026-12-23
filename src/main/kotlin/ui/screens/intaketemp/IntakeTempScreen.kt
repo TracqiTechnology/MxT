@@ -17,7 +17,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,7 +40,6 @@ import di.rememberIntakeTempViewModel
 import domain.math.map.Map3d
 import domain.model.intaketemp.ColdLimit
 import domain.model.intaketemp.IntakeTempResult
-import domain.model.intaketemp.LoadCell
 import domain.model.intaketemp.LoadTables
 import domain.model.intaketemp.ProposedTable
 import domain.model.simulator.plant.EcuCalibrationSnapshot
@@ -120,6 +121,14 @@ fun IntakeTempScreen(viewModel: IntakeTempViewModel? = null) {
     }
 
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        state.refusal?.let { reason ->
+            Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(12.dp).testTag("iat-note")
+                )
+            }
+        }
         SettingsAndComparison(
             modifier = Modifier.weight(1f),
             minComparisonHeight = 340.dp,
@@ -138,9 +147,9 @@ fun IntakeTempScreen(viewModel: IntakeTempViewModel? = null) {
                     val result = state.result
                     when {
                         result == null -> Empty(state, view)
-                        state.selectedView == 0 -> LoadView(result, state.target, state.edits, vm::editTarget, vm::resetEdits, view)
+                        state.selectedView == 0 -> LoadView(result, state.target, state.edits.size, vm::editTarget, vm::resetEdits, view)
                         state.selectedView == VIEWS.lastIndex -> LimitsView(result, view)
-                        else -> IntakeTempMap.entries[state.selectedView - 1].let { MapView(it, it.of(result), view) }
+                        else -> IntakeTempMap.entries[state.selectedView - 1].let { MapView(it, it.of(result), state.refusal, view) }
                     }
                 }
             }
@@ -170,8 +179,9 @@ private fun ConfigCard(state: IntakeTempUiState, onPeakLoad: (String) -> Unit, l
             for (maps in IntakeTempMap.entries.chunked(2)) Column(Modifier.weight(1f)) {
                 for (map in maps) {
                     val name = map.of(state.tables)?.tableName
-                    val refused = map == IntakeTempMap.KFTARX && state.tables?.wrongAxis != null
-                    PrerequisiteRow(map.name, if (refused) "Wrong axis" else name ?: "Not in this definition", met = name != null && !refused)
+                    val refused = map == IntakeTempMap.KFTARX && state.refusal != null
+                    val missing = if (state.tables == null) "Not loaded" else "Not in this definition"
+                    PrerequisiteRow(map.name, if (refused) "Wrong axis" else name ?: missing, met = name != null && !refused)
                 }
             }
             Column(Modifier.weight(2f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -195,7 +205,7 @@ private fun ConfigCard(state: IntakeTempUiState, onPeakLoad: (String) -> Unit, l
             singleLine = true,
             modifier = Modifier.padding(top = 8.dp).width(320.dp).testTag("iat-peak")
         )
-        for (note in state.result?.notes.orEmpty()) Text(note, style = TqTheme.typography.bodySmall, color = tq.text2, modifier = Modifier.padding(top = 4.dp).testTag("iat-note"))
+        if (state.refusal == null) for (note in state.result?.notes.orEmpty()) Text(note, style = TqTheme.typography.bodySmall, color = tq.text2, modifier = Modifier.padding(top = 4.dp).testTag("iat-note"))
         state.failure?.let { Text("The load could not be worked out: $it", style = TqTheme.typography.bodySmall, color = tq.bad, modifier = Modifier.padding(top = 4.dp).testTag("iat-failure")) }
     }
 }
@@ -212,7 +222,7 @@ private fun Empty(state: IntakeTempUiState, modifier: Modifier) = Box(modifier, 
 /** What the logs made beside what to ask for. */
 @Composable
 private fun LoadView(
-    result: IntakeTempResult, target: Map3d?, edits: Map<LoadCell, Double>, onEdited: (Map3d) -> Unit, onReset: () -> Unit, modifier: Modifier
+    result: IntakeTempResult, target: Map3d?, edits: Int, onEdited: (Map3d) -> Unit, onReset: () -> Unit, modifier: Modifier
 ) {
     val loads = result.loads
     if (loads == null || target == null) {
@@ -225,19 +235,25 @@ private fun LoadView(
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
                 TableHeading("Logged load (%)", "Full pedal, median by rpm and intake temperature in °C")
-                MapTable(
+                if (loads.samples.any { row -> row.any { it > 0 } }) MapTable(
                     map = loads.logged, editable = false, testTagPrefix = "iat-logged", decimals = 1,
                     cellColorProvider = sampleCountColorProvider(loads.samples, tq)
-                )
+                ) else Column(
+                    Modifier.fillMaxWidth().padding(vertical = 48.dp).testTag("iat-logged-none"), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("No full-pedal load logged", style = MaterialTheme.typography.titleSmall)
+                    Text("Import full-pedal logs above to see the load the engine made.", style = TqTheme.typography.bodySmall, color = tq.text2)
+                }
             }
             Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { TableHeading("Load to ask for (%, editable)", "From the model, the logs and each speed's limit") }
-                    if (edits.isNotEmpty()) TextButton(onClick = onReset, modifier = Modifier.testTag("iat-reset")) { Text("Reset ${edits.size} by hand") }
+                Row {
+                    Column(Modifier.weight(1f)) { TableHeading("Load to ask for (%, editable)", "From the model, the logs and each speed's limit") }
+                    if (edits > 0) TextButton(onClick = onReset, modifier = Modifier.testTag("iat-reset")) { Text("Reset $edits by hand") }
                 }
                 MapTable(
                     map = target, editable = true, onMapChanged = onEdited, testTagPrefix = "iat-target", decimals = 1,
-                    cellColorProvider = { r, c -> if (r to c in over) tq.amber.copy(alpha = 0.45f) else null }
+                    cellColorProvider = { r, c -> if (r to c in over) tq.amber.copy(alpha = 0.25f) else null }
                 )
             }
         }
@@ -255,13 +271,13 @@ private fun OverLimits(loads: LoadTables) {
 
 /** One map, the BIN's beside the proposal. */
 @Composable
-private fun MapView(map: IntakeTempMap, table: ProposedTable?, modifier: Modifier) {
+private fun MapView(map: IntakeTempMap, table: ProposedTable?, refusal: String?, modifier: Modifier) {
     val tq = TqTheme.colors
     Column(modifier.verticalScroll(rememberScrollState())) {
         val changed = table?.changedCells ?: 0
         TableHeading(
             "${map.name} — ${map.title}" + if (changed > 0) ": $changed cells change" else "",
-            table?.note ?: "This definition has no ${map.name}, or none with the axes the ECU uses."
+            table?.note ?: refusal ?: "This definition has no ${map.name}."
         )
         if (map == IntakeTempMap.FWFTBRTA && changed > 0) Text(
             "Write this map first: the load to ask for follows the one in the file.",
@@ -286,7 +302,7 @@ private fun differs(table: ProposedTable, r: Int, c: Int): Boolean = table.curre
 
 @Composable
 private fun TableHeading(title: String, note: String) {
-    Text(title, style = TqTheme.typography.labelMedium, color = TqTheme.colors.amber, modifier = Modifier.padding(top = 4.dp))
+    Text(title, style = TqTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp))
     Text(note, style = TqTheme.typography.bodySmall, color = TqTheme.colors.text2, modifier = Modifier.padding(bottom = 4.dp).testTag("iat-view-note"))
 }
 
@@ -337,20 +353,18 @@ private fun limitAt(result: IntakeTempResult, rpmOnX: Boolean, rpm: Int, tempera
 @Composable
 private fun WriteSection(state: IntakeTempUiState, writeTarget: WriteTarget, onWrite: (IntakeTempMap) -> Unit) {
     Plate(Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text("Write to Binary", style = TqTheme.typography.titleMedium, color = TqTheme.colors.text)
-                PrerequisiteRow("BIN file", state.binFileName ?: "Not loaded", met = state.binLoaded)
-                WriteTargetNote(writeTarget)
-            }
-            // KFTARX, the map the others go with, is the primary button and stands last, as in LDRPID.
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (map in IntakeTempMap.entries.reversed()) {
-                    val enabled = state.canWrite(map) && writeTarget.isWritable
-                    val tag = Modifier.testTag("iat-write-${map.name}")
-                    if (map == IntakeTempMap.KFTARX) TqPrimaryButton(writeTarget.writeLabel(map.name), onClick = { onWrite(map) }, enabled = enabled, modifier = tag)
-                    else TqOutlineButton(writeTarget.writeLabel(map.name), onClick = { onWrite(map) }, enabled = enabled, modifier = tag)
-                }
+        Text("Write to Binary", style = TqTheme.typography.titleMedium, color = TqTheme.colors.text)
+        PrerequisiteRow("BIN file", state.binFileName ?: "Not loaded", met = state.binLoaded)
+        // KFTARX, the map the others go with, is the primary button and stands last, as KFLDRL does in LDRPID.
+        FlowRow(
+            Modifier.fillMaxWidth().padding(top = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            for (map in IntakeTempMap.entries.reversed()) {
+                val enabled = state.canWrite(map) && writeTarget.isWritable
+                val tag = Modifier.testTag("iat-write-${map.name}")
+                if (map == IntakeTempMap.KFTARX) TqPrimaryButton(writeTarget.writeLabel(map.name), onClick = { onWrite(map) }, enabled = enabled, modifier = tag)
+                else TqOutlineButton(writeTarget.writeLabel(map.name), onClick = { onWrite(map) }, enabled = enabled, modifier = tag)
             }
         }
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
@@ -358,5 +372,20 @@ private fun WriteSection(state: IntakeTempUiState, writeTarget: WriteTarget, onW
                 status = state.outcomes[map].toWriteStatus(), modifier = Modifier.testTag("iat-write-status-${map.name}"), successText = "${map.name} written"
             )
         }
+        WriteTargetNote(writeTarget)
+        whyOff(state)?.takeIf { writeTarget.isWritable }?.let {
+            Text(it, style = TqTheme.typography.bodySmall, color = TqTheme.colors.text2, modifier = Modifier.padding(top = 4.dp).testTag("iat-write-off"))
+        }
     }
+}
+
+/** Why write buttons are off, where the page does not say so already. */
+private fun whyOff(state: IntakeTempUiState): String? = when {
+    !state.binLoaded -> "Load a BIN file to write."
+    !state.validPeakLoad -> "Enter a peak load from 50 to 480 %, or clear it."
+    state.isAnalyzing -> "Working out the load."
+    state.result?.kftarx == null -> null
+    IntakeTempMap.entries.none(state::canWrite) -> "Nothing to write: the file has all of this already."
+    IntakeTempMap.entries.all(state::canWrite) -> null
+    else -> "A map whose button is off has nothing to change."
 }

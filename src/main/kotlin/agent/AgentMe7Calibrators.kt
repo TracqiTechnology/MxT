@@ -466,7 +466,7 @@ internal object AgentMe7Calibrators {
             displacementLiters = fueling?.let { data.profile.ProfileCatalog.totalDisplacement(it.displacement, it.numCylinders) } ?: physics.defaultDisplacementLiters,
             cylinders = fueling?.numCylinders ?: physics.defaultCylinders,
             hack5120 = engine.hack5120,
-            selectedMaps = engine.activeCar()?.setup?.maps.orEmpty()
+            selectedMaps = IntakeTempTables.exactPicks(engine.activeCar()?.setup?.maps.orEmpty(), engine.mapList)
         )
         val res = IntakeTempCalibrator.analyze(
             calibration = snapshot,

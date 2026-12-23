@@ -747,7 +747,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     click(view)
                     val reason = textUnder("iat-view-note")
                     println("    $name: $map stays: $reason")
-                    assertTrue(reason.isNotBlank(), "$name: $map cannot be written and the page does not say why")
+                    assertTrue(reason.startsWith("Unchanged: "), "$name: $map cannot be written, and the page gives the reason '$reason'")
                     if (map == "LDIATA") oracle.noDutyInMildAir(proof.xdf.tables.first { it.name == "KFTARX" }, bin())
                     if (exists("iat-$map-proposed-cell-0-0")) assertEquals(cells("iat-$map-current"), cells("iat-$map-proposed"), "$name: $map changes and cannot be written")
                     continue

@@ -3,8 +3,10 @@ package domain.model.intaketemp
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import data.parser.xdf.XdfParser
+import data.project.MapAssignment
 import domain.math.map.Map3d
 import domain.model.simulator.plant.EcuCalibrationSnapshot
+import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.Test
@@ -226,6 +228,14 @@ class IntakeTempCalibratorTest {
         assertEquals("Unchanged: KFLDIMX gives no duty at the boost this file asks for, so there is nothing to take out.", ldiata.note)
     }
 
+    @Test
+    fun `LDIATA stays where KFLDIMX holds one duty at any boost, for that reason`() {
+        val flat = Map3d(stock.kfldimx!!).also { map -> map.zAxis.forEach { row -> row.indices.forEach { row[it] = 40.0 } } }
+        val ldiata = analyze(cal = stock.copy(kfldimx = flat)).ldiata!!
+        assertEquals(0, ldiata.changedCells)
+        assertEquals("Unchanged: KFLDIMX does not say how much duty a change of boost takes.", ldiata.note)
+    }
+
     /** 0.2 % more boost per °C than density gives, down to the logs' 5 °C: 1.0771 x exp(0.002 x 15.25) takes 6.94 % off. */
     @Test
     fun `LDIATA takes out what the logs show when they show more`() {
@@ -338,11 +348,6 @@ class IntakeTempCalibratorTest {
         assertEquals(0, analyze(rows, t = shut.copy(kfldrl = first.definition to first.proposed)).kfldrl!!.changedCells)
     }
 
-    /**
-     * The stock file's code at 0x60F8 to 0x6106 looks nmot_w up on the axis with its count at 0x12AB4 and keeps the place in
-     * RAM 0x8F36, which 0x70264 to 0x7027A hands to the lookup of KFTARX: 1000, 1500, 2000 … rpm. The 2017 XDF puts
-     * KFTARX's engine speeds at 0x15FD8, 400, 600, 800 … rpm, so its "2500 rpm" row is the one the ECU uses at 4000.
-     */
     /** LDRXN is 135.003 % at 5000 rpm, and mild air's boost fills 145.25 % there at -20.25 °C. */
     @Test
     fun `a load set by hand is what KFTARX asks for, and is named when it is over the limit`() {
@@ -389,6 +394,15 @@ class IntakeTempCalibratorTest {
         assertEquals(145.808, named.limitLoadPct, 0.01)
     }
 
+    /** 1.2 times 1013 hPa fill 96.54 % at 5000 rpm and 60 °C. */
+    @Test
+    fun `a warm load set by hand is held against KFLDHBN at its own temperature`() {
+        val kfldhbn = Map3d(arrayOf(-20.25, 20.25, 60.0), arrayOf(1000.0, 7000.0), arrayOf(arrayOf(2.0, 2.0, 1.2), arrayOf(2.0, 2.0, 1.2)))
+        val named = analyze(cal = stock.copy(kfldhbn = kfldhbn), edits = mapOf(LoadCell(5000.0, 60.0) to 120.0)).loads!!.overLimit.single()
+        assertEquals(ColdLimit.PRESSURE_RATIO, named.limit)
+        assertEquals(96.54, named.limitLoadPct, 0.05)
+    }
+
     @Test
     fun `the logged load is the median of the full-pedal samples nearest to a cell, and blank without any`() {
         val rows = pull(5100.0, 4.0, n = 2, load = 120.0) + pull(4900.0, -2.0, n = 1, load = 150.0) + pull(6400.0, 25.0, n = 4, load = 110.0) +
@@ -406,6 +420,11 @@ class IntakeTempCalibratorTest {
         assertEquals(135.003, loads.target.zAxis[6][2], 1e-3)
     }
 
+    /**
+     * The stock file's code at 0x60F8 to 0x6106 looks nmot_w up on the axis with its count at 0x12AB4 and keeps the place in
+     * RAM 0x8F36, which 0x70264 to 0x7027A hands to the lookup of KFTARX: 1000, 1500, 2000 … rpm. The 2017 XDF puts
+     * KFTARX's engine speeds at 0x15FD8, 400, 600, 800 … rpm, so its "2500 rpm" row is the one the ECU uses at 4000.
+     */
     @Test
     fun `a definition with another KFTARX axis than the ECU's gets no proposal`() {
         val old = read("8D0907551M-20170411-16bit-kfzw.xdf")
@@ -416,6 +435,19 @@ class IntakeTempCalibratorTest {
         assertNull(r.kftarx)
         assertTrue("0x15FD8" in r.notes.single(), "${r.notes}")
         assertNull(tables.wrongAxis)
+    }
+
+    /** 0.000003 is not half of 0.00000457763671875, the scale of the other KFURL at 0x1BDCA. */
+    @Test
+    fun `only the KFURL pick with the rounded scale is left out of Setup's picks`() {
+        fun pick(title: String, equation: String) = maps.map { it.first }.single { it.tableName == title && it.zAxis.equation.startsWith(equation) }
+            .let { MapAssignment(it.tableName, it.tableDescription, it.zAxis.unit) }
+        val other = "kfprg" to pick("KFPRG", "0.0390625")
+        val key = CalibrationMapSlot.KFURL.storageKey
+        val exact = mapOf(other, key to pick("KFURL", "0.0000045"))
+        assertEquals(exact, IntakeTempTables.exactPicks(exact, maps))
+        assertEquals(mapOf(other), IntakeTempTables.exactPicks(mapOf(other, key to pick("KFURL", "0.000003")), maps))
+        assertEquals(mapOf(other), IntakeTempTables.exactPicks(mapOf(other), maps))
     }
 
     @Test

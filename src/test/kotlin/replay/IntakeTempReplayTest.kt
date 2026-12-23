@@ -72,7 +72,7 @@ class IntakeTempReplayTest : ProjectReplayTest() {
             openTab(ui.navigation.CalibrationTab.INTAKE_TEMP.labelFor(car.family))
             waitForTag("iat-target-cell-0-0")
             assertTrue("No logs" in text("iat-note"), text("iat-note"))
-            assertTrue((0..7).all { r -> (0..7).all { c -> cell("iat-logged-cell-$r-$c") == "" } }, "nothing is logged yet")
+            assertTrue(exists("iat-logged-none") && !exists("iat-logged-cell-0-0"), "nothing is logged yet, and the page says so")
             importOnTool(chooser, listOf(log))
             waitUntil("the log is read", timeoutMillis = WAIT_MS) { "full-pedal samples" in text("iat-note") }
 

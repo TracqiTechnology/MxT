@@ -2,6 +2,7 @@ package ui.screens.intaketemp
 
 import data.model.EcuPlatform
 import data.parser.bin.BinParser
+import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import data.project.CarContext
 import data.project.draft.Draft
@@ -40,7 +41,7 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class IntakeTempViewModelTest {
 
-    private class Car(val scope: TestScope, val vm: IntakeTempViewModel, val calibration: FakeCalibrationRepository, val writer: FakeBinWriteGateway, val logs: FakeLogSessionRepository) {
+    private class Car(val scope: TestScope, val vm: IntakeTempViewModel, val calibration: FakeCalibrationRepository, val writer: FakeBinWriteGateway, val logs: FakeLogSessionRepository, val settings: FakeCarSettingsRepository) {
         val state get() = vm.uiState.value
         fun settle() = scope.advanceUntilIdle()
 
@@ -76,9 +77,10 @@ class IntakeTempViewModelTest {
         val definitions = File("example/me7/xdf/$xdf").inputStream().use { XdfParser.parseToList(it) }.second
         val tables = bin.inputStream().use { BinParser.parseToList(it, definitions) }
         val calibration = FakeCalibrationRepository(CalibrationState(tables = tables, tableDefinitions = definitions, binFile = bin, mapSource = bin))
+        val settings = FakeCarSettingsRepository(initialHack5120 = hack5120)
         val writer = FakeBinWriteGateway(WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = bin, createdAt = Instant.EPOCH)))
         val koin = MxTKoin.createApplication(
-            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), calibration, writer, FakeCarSettingsRepository(initialHack5120 = hack5120), logsFactory = { logs }))
+            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), calibration, writer, settings, logsFactory = { logs }))
         )
         try {
             val context = CarContext.forPlatform(EcuPlatform.ME7)
@@ -87,7 +89,7 @@ class IntakeTempViewModelTest {
             assertTrue(vm.uiState.value.isAnalyzing)
             assertTrue(IntakeTempMap.entries.none { vm.uiState.value.canWrite(it) }, "nothing can be written before the answer is there")
             advanceUntilIdle()
-            Car(this, vm, calibration, writer, logs).test()
+            Car(this, vm, calibration, writer, logs, settings).test()
             vm.close()
             scope.close()
         } finally {
@@ -99,7 +101,9 @@ class IntakeTempViewModelTest {
     fun `the peak load moves the proposal, and an impossible one stops the write but leaves the tables`(@TempDir tmp: File) = onStock(tmp) {
         assertEquals(1.0759, proposed(0), 5e-4)
         vm.updatePeakLoad("137,0")
+        assertFalse(state.canWrite(IntakeTempMap.KFTARX), "the values on screen are the old peak's until the new ones are there")
         settle()
+        assertTrue(state.canWrite(IntakeTempMap.KFTARX))
         assertEquals(137.0 / 135.003, proposed(0), 1e-4, "a decimal comma")
         for (text in listOf("20", "900", "abc")) {
             vm.updatePeakLoad(text)
@@ -186,6 +190,46 @@ class IntakeTempViewModelTest {
         open(File(tmp, "other.bin").also { it.writeBytes(File(tmp, "R1.bin").readBytes().also { b -> b[0x20000] = (b[0x20000] + 1).toByte() }) })
         assertEquals(emptyMap(), state.edits)
         assertEquals(1.0759, proposed(0), 5e-4)
+    }
+
+    /** Changes KFTARX in the open definition or file, which stays the same file. */
+    private fun Car.kftarx(change: (TableDefinition, Map3d) -> Pair<TableDefinition, Map3d>) {
+        calibration.updateState { s -> s.copy(tables = s.tables.map { (d, m) -> if (d.tableName == "KFTARX") change(d, m) else d to m }) }
+        settle()
+    }
+
+    @Test
+    fun `edits go when the file's KFTARX is read through another definition`(@TempDir tmp: File) = onStock(tmp) {
+        edit(6, 0, 140.0)
+        kftarx { definition, map -> definition.copy(tableDescription = "from another definition") to map }
+        assertEquals(emptyMap(), state.edits)
+        assertEquals(1.0759, proposed(0), 5e-4)
+    }
+
+    @Test
+    fun `an edit goes with its breakpoint when an axis of KFTARX changes, and the others stay`(@TempDir tmp: File) = onStock(tmp) {
+        edit(6, 4, 120.0)
+        edit(6, 0, 140.0)
+        kftarx { definition, map -> definition to Map3d(map).also { it.xAxis[4] = 55.0 } }
+        assertNull(state.failure)
+        assertEquals(mapOf(LoadCell(5000.0, -20.25) to 140.0), state.edits)
+        assertEquals(1.0, proposed(4), 1e-9)
+    }
+
+    @Test
+    fun `a write that was asked for before the values changed is not carried out`(@TempDir tmp: File) = onStock(tmp) {
+        vm.requestWrite(IntakeTempMap.KFTARX)
+        vm.updatePeakLoad("137")
+        assertNull(vm.confirmWrite(), "while the new values are worked out")
+        settle()
+        vm.requestWrite(IntakeTempMap.KFTARX)
+        vm.updatePeakLoad("")
+        settle()
+        assertNull(vm.confirmWrite(), "after")
+        assertEquals(emptyList(), writer.writtenSingles.toList())
+        vm.requestWrite(IntakeTempMap.KFTARX)
+        settings.setHack5120(true)
+        assertTrue(state.isAnalyzing, "the 5120 setting changes the pressures")
     }
 
     /** The logs fill 5 °C air 1.5 % better than the file's curve, which its 0 °C breakpoint follows by 1.0205. */

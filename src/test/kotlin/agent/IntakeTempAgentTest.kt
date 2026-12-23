@@ -1,6 +1,13 @@
 package agent
 
+import data.model.EcuPlatform
+import data.parser.xdf.XdfParser
+import data.project.Car
+import data.project.CarDefinitions
+import data.project.MapAssignment
+import data.project.ProjectStore
 import domain.model.intaketemp.ColdLogs
+import domain.port.CalibrationMapSlot
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
@@ -66,6 +73,29 @@ class IntakeTempAgentTest {
         assertEquals(137.0 / 139.011, kftarx.z.values(now)[4][0], 6e-5)
         assertTrue(ldiata.z.values(now).flatten()[0] < -4.0)
         assertTrue(SweepOracles.nonChecksumChangedOffsets(stock.readBytes(), now).all { it in kftarx.z.bytes!! || it in ldiata.z.bytes!! })
+    }
+
+    /** The 5120 file is the stock tune with its pressures halved; Setup's KFURL for it has the scale 0.00000229 rounded to 0.000003. */
+    @Test
+    fun `intake_temp on a stored 5120 car does not take the rounded scale of Setup's KFURL`(@TempDir tmp: File) {
+        val bin = File("example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin").copyTo(File(tmp, "5120.bin"))
+        val store = ProjectStore(File(tmp, "store"))
+        val car = store.createCar(
+            customerId = store.addCustomer("Tuner").id, name = "S4", family = EcuPlatform.ME7, stockBin = bin,
+            definitions = CarDefinitions(xdf = xdf.absolutePath), profileName = Car.NO_PROFILE, partNumber = null
+        )
+        val rounded = xdf.inputStream().use { XdfParser.parseToList(it) }.second.single { it.tableName == "KFURL" && it.zAxis.equation.startsWith("0.000003") }
+        store.updateCar(car.id) {
+            it.copy(hack5120 = true, setup = it.setup.copy(maps = mapOf(CalibrationMapSlot.KFURL.storageKey to MapAssignment(rounded.tableName, rounded.tableDescription, rounded.zAxis.unit))))
+        }
+        MxTAgentEngine(File(tmp, "store")).use { engine ->
+            val opened = engine.callTool("mxt_project", buildJsonObject { put("action", "open_car"); put("car_id", car.id) })
+            assertTrue(opened.ok, "$opened")
+            val looked = engine.intakeTemp()
+            assertTrue(looked.ok, "$looked")
+            val at5000 = looked["cold_requests"]!!.jsonArray.map { it.jsonObject }.single { it["rpm"]!!.jsonPrimitive.double == 5000.0 }
+            assertEquals(1570.0, at5000["reference_mbar"]!!.jsonPrimitive.double, 1.0)
+        }
     }
 
     /**
