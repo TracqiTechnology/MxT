@@ -27,6 +27,8 @@ import domain.model.krkte.KrkteCalculator
 import domain.model.ldrpid.LdrpidCalculator
 import domain.model.me7.MapSensorWizard
 import domain.model.me7.Me7ProtectionMaps
+import domain.model.me7.MonitorMap
+import domain.model.me7.TorqueMonitor
 import domain.model.mlhfm.MlhfmCurve
 import domain.model.mlhfm.MlhfmFitter
 import domain.model.openloopfueling.correction.OpenLoopMlhfmCorrectionManager
@@ -71,9 +73,10 @@ internal object AgentMe7Calibrators {
             "map_5120" -> me7Map5120(engine, args, apply, dryRun)
             "fkkvs" -> me7Fkkvs(engine, args, apply, dryRun)
             "intake_temp" -> me7IntakeTemp(engine, args, apply, dryRun)
+            "torque_monitor" -> me7TorqueMonitor(engine, apply, dryRun)
             "protection" -> me7ProtectionAudit(engine)
             else -> errorObj(
-                "Unknown ME7 calculator '$calc'. Use: krkte, mlhfm, plsol, kfmiop, kfmirl, kfzw, kfzwop, kfvpdksd, wdkugdn, ldrpid, map_5120, fkkvs, intake_temp, protection"
+                "Unknown ME7 calculator '$calc'. Use: krkte, mlhfm, plsol, kfmiop, kfmirl, kfzw, kfzwop, kfvpdksd, wdkugdn, ldrpid, map_5120, fkkvs, intake_temp, torque_monitor, protection"
             )
         }
     }
@@ -509,6 +512,33 @@ internal object AgentMe7Calibrators {
                 }
             }
             put("notes", JsonArray(res.notes.map { JsonPrimitive(it) }))
+            writeRes?.let { put("write_result", it) }
+        }
+    }
+
+    /** KFMI_UM, KFMIZUFIL and KFMIZUOF for the KFMIOP that is in the file, so it runs after `kfmiop` is written. */
+    private fun me7TorqueMonitor(engine: MxTAgentEngine, apply: Boolean, dryRun: Boolean): JsonObject {
+        val module = ecu.registry.EcuModules.forPlatform(engine.platform)
+        require(module.workflow.capabilities.hasTorqueMonitor) { "torque_monitor is for ME7 only; this is ${engine.platform}." }
+        val (definition, stored) = requireNotNull(engine.findMap("KFMIOP")) { "KFMIOP map not found" }
+        val tables = TorqueMonitor.check(module.physics.normalizeKfmiop(stored, definition), engine.mapList) { engine.binWriteGateway.encodableRange(it.zAxis)?.endInclusive }
+        require(tables.isNotEmpty()) { "This definition has none of ${MonitorMap.entries.joinToString()}." }
+        val off = tables.filter { it.changedCells > 0 }
+        off.forEach { engine.pendingProposals[it.definition.tableName] = it.definition to it.proposed }
+        val writeRes = if ((apply || dryRun) && off.isNotEmpty()) {
+            engine.commitMultiTableBatch(off.map { it.definition to it.proposed }, dryRun = dryRun)
+        } else null
+        return okObj {
+            put("calculator", "me7.torque_monitor")
+            putJsonArray("tables") {
+                tables.forEach { t ->
+                    addJsonObject {
+                        put("map", t.definition.tableName)
+                        put("changed_cells", t.changedCells)
+                        put("note", t.note)
+                    }
+                }
+            }
             writeRes?.let { put("write_result", it) }
         }
     }

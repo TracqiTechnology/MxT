@@ -39,7 +39,7 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
         hasMultiSwitchKfzw = true,
         defaultForceMultiSwitchKfzw = false,
         hasTeminCard = false,
-        hasKfmizufilAudit = false,
+        hasTorqueMonitor = false,
         supportsOptimizer = true,
         supportsSimulator = true,
         supportsNativeChecksums = false

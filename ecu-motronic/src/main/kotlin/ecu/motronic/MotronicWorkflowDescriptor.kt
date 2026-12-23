@@ -42,7 +42,7 @@ object MotronicWorkflowDescriptor : EcuWorkflowDescriptor {
         defaultForceMultiSwitchKfzw = false,
         hasTeminCard = true,
         hasFkkvsTab = false,
-        hasKfmizufilAudit = false,
+        hasTorqueMonitor = false,
         usesFgat0InsteadOfKrkte = true,
         supportsPressureBasedKfmiop = false,
         supportsPressureBasedLdrpid = false,

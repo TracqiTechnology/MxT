@@ -1,0 +1,162 @@
+package domain.model.me7
+
+import data.parser.xdf.TableDefinition
+import domain.math.map.Map3d
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+/** The maps of ME7's torque monitoring that have to follow the torque model, in the order to write them. */
+enum class MonitorMap { KFMI_UM, KFMIZUFIL, KFMIZUOF }
+
+/** One monitoring map as the file has it beside what fits the file's KFMIOP and monitor. [note] says what is off, if anything is. */
+data class MonitorTable(
+    val map: MonitorMap,
+    val definition: TableDefinition,
+    val current: Map3d,
+    val proposed: Map3d,
+    val changedCells: Int,
+    val note: String?
+)
+
+/**
+ * ME7 works the engine's torque out a second time, to catch an engine that makes more than the pedal asks for (%UFMIST,
+ * %UFMZUL, %UFMVER). That second torque comes from KFMI_UM, a coarser copy of KFMIOP. Above KFMPED_UM plus the tolerance
+ * KFMDZOF_UM the ECU cuts the fuel. KFMIZUFIL and KFMIZUOF (%MDZUL) hold the torque request below that limit beforehand,
+ * so they must not allow more than the monitor does.
+ *
+ * A rescale puts KFMIOP on another torque scale. KFMI_UM left on the old one reads too much torque, and the monitor can
+ * cut the fuel at part throttle.
+ */
+object TorqueMonitor {
+
+    /** Stock KFMI_UM is up to 0.7 % of torque off stock KFMIOP: it is no closer copy than that. */
+    private const val COPY_TOLERANCE = 1.0
+    private const val LIMIT_TOLERANCE = 0.5
+    private const val TORQUE_MAX = 100.0
+
+    /** [kfmiop] has the load on x and the engine speed on y. [maximum] is the most a map's cells can hold. */
+    fun check(
+        kfmiop: Map3d,
+        tables: List<Pair<TableDefinition, Map3d>>,
+        maximum: (TableDefinition) -> Double?
+    ): List<MonitorTable> {
+        val filtered = table(tables, "KFMIZUFIL")
+        val offset = table(tables, "KFMIZUOF")
+        val limits = limits(filtered, offset, table(tables, "KFMPED_UM"), table(tables, "KFMDZOF_UM"))
+        return listOfNotNull(
+            table(tables, "KFMI_UM")?.let { copy(kfmiop, it, maximum(it.first) ?: TORQUE_MAX) },
+            filtered?.let { filter(kfmiop, it, limits, maximum(it.first) ?: TORQUE_MAX) },
+            offset?.let { offset(it, limits) }
+        )
+    }
+
+    private fun copy(kfmiop: Map3d, table: Pair<TableDefinition, Map3d>, maximum: Double): MonitorTable {
+        val now = Speeds(table.second)
+        var most = 0.0
+        val proposed = now.replaced { speed, i ->
+            val torque = kfmiop.lookup(now.others[i], now.rpms[speed]).coerceAtMost(maximum)
+            val off = now[speed, i] - torque
+            if (abs(off) > abs(most)) most = off
+            if (abs(off) > COPY_TOLERANCE) torque else now[speed, i]
+        }
+        return result(MonitorMap.KFMI_UM, table, proposed) {
+            "KFMI_UM reads up to ${percent(abs(most))} ${if (most > 0) "more" else "less"} torque than KFMIOP."
+        }
+    }
+
+    /** Where the request may exceed the monitor's limit the monitor's own value goes in; a full-pedal row below KFMIOP is raised. */
+    private fun filter(kfmiop: Map3d, table: Pair<TableDefinition, Map3d>, limits: Limits?, maximum: Double): MonitorTable {
+        val now = Speeds(table.second)
+        val raised = Speeds(Me7ProtectionMaps.checkKfmizufil(kfmiop, table.second, encodableMaxPct = maximum).proposedKfmizufil)
+        var over = 0
+        val proposed = now.replaced { speed, i ->
+            when {
+                limits == null -> raised[speed, i]
+                limits.exceeded(speed, i) -> min(now[speed, i], limits.pedal[speed, i]).also { if (it < now[speed, i]) over++ }
+                else -> max(now[speed, i], min(raised[speed, i], limits.pedal[speed, i]))
+            }
+        }
+        return result(MonitorMap.KFMIZUFIL, table, proposed) {
+            if (over > 0) "KFMIZUFIL allows more torque than the monitor's KFMPED_UM." else "KFMIZUFIL holds full-pedal torque below KFMIOP."
+        }
+    }
+
+    private fun offset(table: Pair<TableDefinition, Map3d>, limits: Limits?): MonitorTable {
+        val now = Speeds(table.second)
+        val proposed = now.replaced { speed, i ->
+            if (limits != null && limits.exceededAnywhere) min(now[speed, i], limits.tolerance[speed, i]) else now[speed, i]
+        }
+        return result(MonitorMap.KFMIZUOF, table, proposed) { "KFMIZUOF allows more torque than the monitor's KFMDZOF_UM." }
+    }
+
+    private fun result(map: MonitorMap, table: Pair<TableDefinition, Map3d>, proposed: Map3d, note: () -> String): MonitorTable {
+        val current = table.second
+        val changed = current.zAxis.indices.sumOf { r -> current.zAxis[r].indices.count { c -> proposed.zAxis[r][c] != current.zAxis[r][c] } }
+        return MonitorTable(map, table.first, current, proposed, changed, if (changed > 0) note() else null)
+    }
+
+    /** What the torque request may reach by pedal and engine speed, beside what the monitor allows there. */
+    private class Limits(val filter: Speeds, val offset: Speeds, val pedal: Speeds, val tolerance: Speeds) {
+        fun exceeded(speed: Int, i: Int): Boolean {
+            val request = filter[speed, i].let { it + offset.at(speed, it) }
+            val monitor = pedal[speed, i].let { it + tolerance.at(speed, it) }
+            return min(request, TORQUE_MAX) > min(monitor, TORQUE_MAX) + LIMIT_TOLERANCE
+        }
+
+        val exceededAnywhere = filter.rpms.indices.any { s -> filter.others.indices.any { exceeded(s, it) } }
+    }
+
+    /**
+     * Null when the file's request and monitor maps do not stand on the same breakpoints. They are compared cell by cell:
+     * the monitor's pedal axis is a sensor value and not a percentage, and three 551M definitions name another map's
+     * engine speeds for KFMDZOF_UM.
+     */
+    private fun limits(
+        filter: Pair<TableDefinition, Map3d>?, offset: Pair<TableDefinition, Map3d>?,
+        pedal: Pair<TableDefinition, Map3d>?, tolerance: Pair<TableDefinition, Map3d>?
+    ): Limits? {
+        val (f, o, p, t) = listOf(filter, offset, pedal, tolerance).map { Speeds((it ?: return null).second) }
+        if (!f.sameSteps(p) || !o.sameSteps(t) || f.rpms.size != o.rpms.size) return null
+        if (f.rpms.indices.any { abs(f.rpms[it] - p.rpms[it]) > 1.0 }) return null
+        return Limits(f, o, p, t)
+    }
+
+    /** A map by engine speed, whichever axis the definition puts it on. */
+    private class Speeds(private val map: Map3d) {
+        private val onX = (map.xAxis.maxOrNull() ?: 0.0) > (map.yAxis.maxOrNull() ?: 0.0)
+        val rpms: Array<Double> = if (onX) map.xAxis else map.yAxis
+        val others: Array<Double> = if (onX) map.yAxis else map.xAxis
+
+        operator fun get(speed: Int, i: Int): Double = if (onX) map.zAxis[i][speed] else map.zAxis[speed][i]
+
+        /** Between the breakpoints of the other axis, held at its ends. */
+        fun at(speed: Int, value: Double): Double {
+            val next = others.indexOfFirst { it >= value }
+            if (next <= 0) return get(speed, if (next == 0) 0 else others.lastIndex)
+            val share = (value - others[next - 1]) / (others[next] - others[next - 1])
+            return get(speed, next - 1) * (1 - share) + get(speed, next) * share
+        }
+
+        fun replaced(value: (Int, Int) -> Double): Map3d = Map3d(
+            map.xAxis.copyOf(), map.yAxis.copyOf(),
+            Array(map.zAxis.size) { r -> Array(map.zAxis[r].size) { c -> if (onX) value(c, r) else value(r, c) } }
+        )
+
+        fun sameSteps(other: Speeds): Boolean =
+            rpms.size == other.rpms.size && others.size == other.others.size && others.size > 1 &&
+                others.indices.all { abs(share(others, it) - share(other.others, it)) < 0.03 }
+
+        private fun share(axis: Array<Double>, i: Int) = (axis[i] - axis.first()) / (axis.last() - axis.first())
+    }
+
+    /** By the exact name first: one definition also lists KFMI_UM_TRANSPOSE, and others an "Axis: KFMI_UM". */
+    private fun table(tables: List<Pair<TableDefinition, Map3d>>, name: String): Pair<TableDefinition, Map3d>? {
+        val grids = tables.filter { (_, m) -> m.xAxis.size > 1 && m.yAxis.size > 1 && m.zAxis.size == m.yAxis.size && m.zAxis.all { it.size == m.xAxis.size } }
+        return grids.firstOrNull { it.first.tableName.trim().equals(name, ignoreCase = true) }
+            ?: grids.firstOrNull { (d, _) -> listOf("$name ", "[$name]").any { d.tableName.trim().startsWith(it, ignoreCase = true) } }
+    }
+
+    private fun percent(value: Double) = String.format(Locale.ROOT, "%.1f %%", value)
+}

@@ -75,6 +75,24 @@ class IntakeTempAgentTest {
         assertTrue(SweepOracles.nonChecksumChangedOffsets(stock.readBytes(), now).all { it in kftarx.z.bytes!! || it in ldiata.z.bytes!! })
     }
 
+    @Test
+    fun `torque_monitor puts KFMI_UM on the rescaled KFMIOP`(@TempDir tmp: File) = onStock(tmp) { engine, draft ->
+        fun run(calculator: String, apply: Boolean, vararg numbers: Pair<String, Double>) = engine.callTool("mxt_calibrate_me7", buildJsonObject {
+            put("calculator", calculator); put("apply_to_draft", apply); numbers.forEach { (k, v) -> put(k, v) }
+        })
+        fun JsonObject.changes() = this["tables"]!!.jsonArray.associate { it.jsonObject["map"]!!.jsonPrimitive.content to it.jsonObject["changed_cells"]!!.jsonPrimitive.content.toInt() }
+        assertEquals(mapOf("KFMI_UM" to 0, "KFMIZUFIL" to 0, "KFMIZUOF" to 0), run("torque_monitor", apply = true).changes(), "stock fits")
+        assertContentEquals(stock.readBytes(), draft.readBytes())
+
+        val rescaled = run("kfmiop", apply = true, "target_map_mbar" to 4000.0, "target_boost_mbar" to 3800.0)
+        assertTrue(rescaled.ok && "torque_monitor" in rescaled["next"]!!.jsonPrimitive.content, "$rescaled")
+        val before = draft.readBytes()
+        val applied = run("torque_monitor", apply = true)
+        assertTrue(applied.ok && applied["write_result"]!!.jsonObject.ok && applied.changes().getValue("KFMI_UM") > 0, "$applied")
+        val raw = RawXdf(xdf)
+        raw.tables.first { it.name == "KFMI_UM" }.assertFollows(raw.tables.first { it.name == "KFMIOP" }, before, draft.readBytes(), "draft")
+    }
+
     /** The 5120 file is the stock tune with its pressures halved; Setup's KFURL for it has the scale 0.00000229 rounded to 0.000003. */
     @Test
     fun `intake_temp on a stored 5120 car does not take the rounded scale of Setup's KFURL`(@TempDir tmp: File) {

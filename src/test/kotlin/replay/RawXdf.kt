@@ -54,6 +54,35 @@ class RawXdf(file: File, extra: List<Table> = emptyList(), private val sixDecima
 
         /** The axis that is not engine speed: load, torque or pressure. */
         fun otherAxis(bin: ByteArray): Axis = if (speedAxis(bin) === x) y!! else x!!
+
+        /** Between the breakpoints as the ECU reads it: a straight line on both axes, held at the ends. */
+        fun at(bin: ByteArray, other: Double, speed: Double): Double {
+            val onX = speedAxis(bin) === x
+            fun place(axis: List<Double>, v: Double): Pair<Int, Double> {
+                val i = axis.indexOfLast { it <= v }.coerceIn(0, axis.size - 2)
+                return i to ((v - axis[i]) / (axis[i + 1] - axis[i])).coerceIn(0.0, 1.0)
+            }
+            val (o, p) = place(otherAxis(bin).values(bin).flatten(), other)
+            val (s, q) = place(speedAxis(bin).values(bin).flatten(), speed)
+            val cells = z.values(bin)
+            fun cell(o: Int, s: Int) = if (onX) cells[o][s] else cells[s][o]
+            return (cell(o, s) * (1 - p) + cell(o + 1, s) * p) * (1 - q) + (cell(o, s + 1) * (1 - p) + cell(o + 1, s + 1) * p) * q
+        }
+
+        /** Every cell of this KFMI_UM that was more than 1 % of torque off [kfmiop] in [after] is on it now, and the others kept their bytes. */
+        fun assertFollows(kfmiop: Table, before: ByteArray, after: ByteArray, what: String) {
+            val speeds = speedAxis(after).values(after).flatten(); val loads = otherAxis(after).values(after).flatten()
+            val onX = speedAxis(after) === x
+            var moved = 0
+            for (s in speeds.indices) for (l in loads.indices) {
+                val (r, c) = if (onX) l to s else s to l
+                val torque = minOf(kfmiop.at(after, loads[l], speeds[s]), z.largest())
+                val was = z.values(before)[r][c]; val now = z.values(after)[r][c]
+                if (abs(was - torque) > 1.0) { moved++; check(abs(now - torque) <= z.oneCount(after)) { "$what: KFMI_UM at ${loads[l]} % and ${speeds[s]} rpm holds $now, KFMIOP $torque" } }
+                else check(now == was) { "$what: KFMI_UM at ${loads[l]} % and ${speeds[s]} rpm went from $was to $now, and KFMIOP has $torque" }
+            }
+            check(moved > 0) { "$what: KFMI_UM did not have to follow KFMIOP" }
+        }
     }
 
     private val base: Int

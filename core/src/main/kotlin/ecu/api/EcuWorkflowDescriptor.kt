@@ -82,7 +82,7 @@ interface EcuWorkflowDescriptor {
         val defaultForceMultiSwitchKfzw: Boolean = false,
         val hasTeminCard: Boolean = true,
         val hasFkkvsTab: Boolean = false,
-        val hasKfmizufilAudit: Boolean = false,
+        val hasTorqueMonitor: Boolean = false,
         val usesFgat0InsteadOfKrkte: Boolean = false,
         val supportsPressureBasedKfmiop: Boolean = true,
         val supportsPressureBasedLdrpid: Boolean = true,

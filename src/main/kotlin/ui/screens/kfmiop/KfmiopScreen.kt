@@ -15,6 +15,8 @@ import data.project.draft.WriteTarget
 import di.rememberKfmiopViewModel
 import domain.math.map.Map3d
 import domain.model.kfmiop.Kfmiop
+import domain.model.me7.MonitorMap
+import domain.model.me7.MonitorTable
 import domain.port.BinWriteOutcome
 import kotlinx.coroutines.delay
 import ui.components.BinWriteStatus
@@ -31,6 +33,8 @@ import ui.components.WriteStatusLine
 import ui.components.WriteTargetNote
 import ui.components.isWritable
 import ui.components.rememberWriteTarget
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqSegmented
 import ui.components.writeLabel
 import ui.components.writeQuestion
 import ui.navigation.CalibrationTab
@@ -87,7 +91,8 @@ fun KfmiopScreen(
     val writeTarget = rememberWriteTarget()
 
     var showMapPicker by remember { mutableStateOf(false) }
-    var showKfmizufilConfirm by remember { mutableStateOf(false) }
+    var confirmMonitor by remember { mutableStateOf<MonitorTable?>(null) }
+    var monitorMap by remember { mutableStateOf<MonitorMap?>(null) }
     var selectedTab by remember { mutableStateOf(0) }
 
     val med17ToolLogs = if (state.usesAdaptiveVeModel) rememberToolLogs(LogTool.PLSOL) else null
@@ -96,17 +101,19 @@ fun KfmiopScreen(
     }
 
     val writeStatus = state.writeOutcome.toWriteStatus()
-    val kfmizufilWriteStatus = state.kfmizufilWriteOutcome.toWriteStatus()
     LaunchedEffect(state.writeOutcome) {
         if (state.writeOutcome is BinWriteOutcome.Success) {
             delay(3000)
             vm.clearSuccessWriteOutcome()
         }
     }
-    LaunchedEffect(state.kfmizufilWriteOutcome) {
-        if (state.kfmizufilWriteOutcome is BinWriteOutcome.Success) {
-            delay(3000)
-            vm.clearSuccessKfmizufilWriteOutcome()
+    for (map in MonitorMap.entries) {
+        val outcome = state.monitorOutcomes[map]
+        LaunchedEffect(map, outcome) {
+            if (outcome is BinWriteOutcome.Success) {
+                delay(3000)
+                vm.clearSuccessMonitorOutcome(map)
+            }
         }
     }
 
@@ -146,30 +153,21 @@ fun KfmiopScreen(
         )
     }
 
-    if (showKfmizufilConfirm && state.kfmizufilPair != null && state.kfmizufilAudit != null) {
-        val zuDef = state.kfmizufilPair!!.first
-        val audit = state.kfmizufilAudit!!
+    confirmMonitor?.let { table ->
         AlertDialog(
-            onDismissRequest = { showKfmizufilConfirm = false },
-            title = { Text(writeTarget.writeQuestion(zuDef.tableName)) },
-            text = {
-                Text(
-                    "Raise ${audit.exceededCellCount} cell(s) in ${zuDef.tableName} above the rescaled KFMIOP " +
-                        "(+2.0% safety margin) to prevent ME7 Level-2 torque intervention? Axes remain untouched."
-                )
-            },
+            onDismissRequest = { confirmMonitor = null },
+            title = { Text(writeTarget.writeQuestion(table.definition.tableName)) },
+            text = { Text("${table.changedCells} cell(s) change. ME7 cuts the fuel by this map when the engine makes more torque than the pedal allows.") },
             confirmButton = {
                 TextButton(
                     modifier = Modifier.testTag("write-confirm-yes"),
                     onClick = {
-                        showKfmizufilConfirm = false
-                        vm.writeKfmizufil()
+                        confirmMonitor = null
+                        vm.writeMonitor(table.map)
                     }
                 ) { Text("Yes") }
             },
-            dismissButton = {
-                TextButton(onClick = { showKfmizufilConfirm = false }) { Text("No") }
-            }
+            dismissButton = { TextButton(onClick = { confirmMonitor = null }) { Text("No") } }
         )
     }
 
@@ -240,8 +238,7 @@ fun KfmiopScreen(
                             mapLabel = state.mapLabel,
                             syncYAxis = state.kfmirlSyncYAxis,
                             onApplySyncYAxis = { vm.applySyncYAxis(it) },
-                            hack5120 = state.hack5120,
-                            hasKfmizufilAudit = state.hasKfmizufilAudit
+                            hack5120 = state.hack5120
                         )
                         if (state.supportsMdnormScaling) {
                             MdnormAndPlsolCard(
@@ -253,54 +250,11 @@ fun KfmiopScreen(
                                 onFitLogBoost = { vm.fitBoostFromLog() }
                             )
                         }
-                        val kfmizufilAudit = state.kfmizufilAudit
-                        if (kfmizufilAudit != null && state.kfmizufilPair != null &&
-                            (kfmizufilAudit.exceededCellCount > 0 || kfmizufilWriteStatus != BinWriteStatus.Idle)
-                        ) {
-                            Surface(
-                                color = if (kfmizufilAudit.exceededCellCount > 0)
-                                    MaterialTheme.colorScheme.errorContainer
-                                else MaterialTheme.colorScheme.surfaceVariant,
-                                shape = MaterialTheme.shapes.small,
-                                modifier = Modifier.fillMaxWidth().testTag("kfmiop-kfmizufil-warning")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    if (kfmizufilAudit.exceededCellCount > 0) {
-                                        Icon(
-                                            imageVector = Icons.Default.Warning,
-                                            contentDescription = "KFMIZUFIL warning",
-                                            tint = MaterialTheme.colorScheme.onErrorContainer,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(
-                                            text = kfmizufilAudit.warning ?: "KFMIZUFIL covers all rescaled KFMIOP cells.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = if (kfmizufilAudit.exceededCellCount > 0)
-                                                MaterialTheme.colorScheme.onErrorContainer
-                                            else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        WriteStatusLine(
-                                            status = kfmizufilWriteStatus,
-                                            modifier = Modifier.testTag("kfmiop-kfmizufil-status")
-                                        )
-                                    }
-                                    if (kfmizufilAudit.exceededCellCount > 0) {
-                                        Button(
-                                            onClick = { showKfmizufilConfirm = true },
-                                            enabled = state.binLoaded && writeTarget.isWritable,
-                                            modifier = Modifier.testTag("kfmiop-sync-kfmizufil")
-                                        ) {
-                                            Text("Sync & Write KFMIZUFIL")
-                                        }
-                                    }
-                                }
-                            }
+                        state.monitor.filter { it.changedCells > 0 }.takeIf { it.isNotEmpty() }?.let { off ->
+                            MonitorWarning(off, onShow = {
+                                monitorMap = off.first().map
+                                selectedTab = MONITOR_TAB
+                            })
                         }
                     }
                 },
@@ -314,7 +268,10 @@ fun KfmiopScreen(
                         finalOutputKfmiop = state.finalOutputKfmiop,
                         finalOutputBoost = state.finalOutputBoost,
                         currentPeakBoost = state.currentPeakBoost,
-                        targetPeakBoost = state.targetPeakBoost
+                        targetPeakBoost = state.targetPeakBoost,
+                        monitor = state.monitor.takeIf { it.isNotEmpty() }?.let { tables ->
+                            { MonitorView(tables, monitorMap, onChoose = { monitorMap = it }, state.monitorOutcomes, writeTarget, onWrite = { confirmMonitor = it }) }
+                        }
                     )
                 }
             )
@@ -609,8 +566,7 @@ private fun ConfigurationCard(
     mapLabel: String = "KFMIOP",
     syncYAxis: Array<Double>? = null,
     onApplySyncYAxis: (Array<Double>) -> Unit = {},
-    hack5120: Boolean = false,
-    hasKfmizufilAudit: Boolean = false
+    hack5120: Boolean = false
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -850,7 +806,8 @@ private fun ComparisonArea(
     finalOutputKfmiop: Map3d?,
     finalOutputBoost: Map3d?,
     currentPeakBoost: List<Pair<Double, Double>>,
-    targetPeakBoost: List<Pair<Double, Double>>
+    targetPeakBoost: List<Pair<Double, Double>>,
+    monitor: (@Composable () -> Unit)?
 ) {
     var boostUnit by remember { mutableStateOf(BoostUnit.PSI) }
 
@@ -870,6 +827,11 @@ private fun ComparisonArea(
                 selected = selectedTab == 2,
                 onClick = { onTabSelected(2) },
                 text = { Text("Boost Comparison") }
+            )
+            if (monitor != null) Tab(
+                selected = selectedTab == MONITOR_TAB,
+                onClick = { onTabSelected(MONITOR_TAB) },
+                text = { Text("Torque Monitor") }
             )
         }
 
@@ -905,7 +867,71 @@ private fun ComparisonArea(
                     modifier = Modifier.fillMaxWidth().weight(1f).padding(8.dp)
                 )
             }
+            MONITOR_TAB -> monitor?.invoke()
         }
+    }
+}
+
+private const val MONITOR_TAB = 3
+
+@Composable
+private fun MonitorWarning(off: List<MonitorTable>, onShow: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        shape = MaterialTheme.shapes.small,
+        modifier = Modifier.fillMaxWidth().testTag("kfmiop-monitor-warning")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(18.dp))
+            Text(
+                "The torque monitor doesn't match this file: ${off.joinToString { it.map.name }}.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.weight(1f).testTag("kfmiop-monitor-warning-text")
+            )
+            TextButton(onClick = onShow, modifier = Modifier.testTag("kfmiop-monitor-show")) { Text("Show") }
+        }
+    }
+}
+
+/** The monitoring maps, one at a time: the file's values beside the ones that fit, and a button for each. */
+@Composable
+private fun MonitorView(
+    tables: List<MonitorTable>, chosen: MonitorMap?, onChoose: (MonitorMap) -> Unit,
+    outcomes: Map<MonitorMap, BinWriteOutcome>, writeTarget: WriteTarget, onWrite: (MonitorTable) -> Unit
+) {
+    val table = tables.firstOrNull { it.map == chosen } ?: tables.firstOrNull { it.changedCells > 0 } ?: tables.first()
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically
+        ) {
+            TqSegmented(
+                options = tables.map { it.map }, selected = table.map, onSelect = onChoose,
+                label = { it.name }, optionTag = { "kfmiop-monitor-${it.name}" }
+            )
+            Spacer(Modifier.weight(1f))
+            TqOutlineButton(
+                writeTarget.writeLabel(table.map.name), onClick = { onWrite(table) },
+                enabled = table.changedCells > 0 && writeTarget.isWritable, modifier = Modifier.testTag("kfmiop-monitor-write")
+            )
+        }
+        Text(
+            table.note ?: "${table.map.name} fits.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("kfmiop-monitor-note")
+        )
+        for (map in MonitorMap.entries) BoundedWriteStatusLine(
+            status = outcomes[map].toWriteStatus(), modifier = Modifier.testTag("kfmiop-monitor-status-${map.name}"), successText = "${map.name} written"
+        )
+        SideBySideTables(
+            inputLabel = "${table.map.name} (Current)", inputMap = table.current,
+            outputLabel = "${table.map.name} (Proposed)", outputMap = table.proposed,
+            modifier = Modifier.fillMaxWidth().weight(1f), tag = "kfmiop-monitor"
+        )
     }
 }
 
@@ -951,7 +977,8 @@ private fun SideBySideTables(
     inputMap: Map3d?,
     outputLabel: String,
     outputMap: Map3d?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    tag: String = "kfmiop"
 ) {
     Row(
         modifier = modifier,
@@ -969,7 +996,7 @@ private fun SideBySideTables(
                     MapTable(
                         map = inputMap,
                         editable = false,
-                        testTagPrefix = "kfmiop-input"
+                        testTagPrefix = "$tag-input"
                     )
                 }
             } else {
@@ -989,7 +1016,7 @@ private fun SideBySideTables(
                     MapTable(
                         map = outputMap,
                         editable = false,
-                        testTagPrefix = "kfmiop-output"
+                        testTagPrefix = "$tag-output"
                     )
                 }
             } else {

@@ -266,6 +266,7 @@ internal object AgentSharedCalibrators {
                 put("z_values", matrixJson(outputKfmiop.zAxis, 2))
             }
             writeRes?.let { put("write_result", it) }
+            if (apply && !dryRun && ecuModule.workflow.capabilities.hasTorqueMonitor) put("next", "Run torque_monitor: KFMI_UM has to follow KFMIOP.")
         }
     }
 

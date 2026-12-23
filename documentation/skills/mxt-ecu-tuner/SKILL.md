@@ -40,7 +40,8 @@ Follow Bosch Funktionsrahmen dependency order — downstream torque/boost/timing
    - `mxt_calibrate_me7(step="plsol")` — sanity-check target boost ↔ load (`rl`) ↔ airflow (`g/s`) ↔ HP.
 5. **Torque-to-load chain (atomic order):**
    - `mxt_calibrate_me7(step="kfmiop")` → rescale load axis & optimal torque (auto-resamples shared-axis siblings `KFZWOP`, `KFZWOP2`, `KFMDS`).
-   - `mxt_calibrate_me7(step="kfmirl")` → invert the new `KFMIOP` so `KFMIRL(KFMIOP(rl)) ≈ rl` and torque monitor stays clean (`mxt_calibrate_me7(step="protection")`).
+   - `mxt_calibrate_me7(step="kfmirl")` → invert the new `KFMIOP` so `KFMIRL(KFMIOP(rl)) ≈ rl`.
+   - `mxt_calibrate_me7(calculator="torque_monitor")` → after `KFMIOP` is written, put the monitor's copy `KFMI_UM` on the new torque scale. Without it ME7 can cut the fuel at part throttle.
    - `mxt_calibrate_me7(step="kfzwop")` and `mxt_calibrate_me7(step="kfzw")` → sync axes and apply knock-retard overlay from logs.
 6. **Throttle & boost control:**
    - `mxt_calibrate_me7(step="kfvpdksd")` — pressure-ratio transition table.

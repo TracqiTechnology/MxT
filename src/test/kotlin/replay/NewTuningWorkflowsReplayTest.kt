@@ -283,28 +283,23 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             }
             assertTrue(loweredCells >= 1, "KFZW knock-retard apply + write must lower ignition timing on disk")
 
-            // 9) KFMIOP -> verify 5120 badge + KFMIZUFIL audit & sync write if exceeded
+            // 9) KFMIOP -> verify 5120 badge + the torque monitor's copy follows the written KFMIOP
             openTab("KFMIOP")
             waitForTag("kfmiop-5120-badge")
             safeReplace("kfmiop-target-map-pressure", "3400")
             safeReplace("kfmiop-target-boost-pressure", "3200")
             waitForIdle()
-            val hasKfmizufilBtn = onAllNodesWithTag("kfmiop-sync-kfmizufil", useUnmergedTree = true)
-                .fetchSemanticsNodes().isNotEmpty()
-            if (hasKfmizufilBtn) {
-                val zuBefore = Me7ProtectionMaps.resolve(parseFromDisk(r1, defs), Me7MapSpec.KFMIZUFIL)!!.second
-                safeClick("kfmiop-sync-kfmizufil")
-                confirmYes()
-                waitUntil(timeoutMillis = WAIT_MS) { tagText("kfmiop-kfmizufil-status") == "Written successfully" }
-                val zuAfter = Me7ProtectionMaps.resolve(parseFromDisk(r1, defs), Me7MapSpec.KFMIZUFIL)!!.second
-                var raisedCells = 0
-                for (r in zuBefore.zAxis.indices) {
-                    for (c in zuBefore.zAxis[r].indices) {
-                        if (zuAfter.zAxis[r][c] > zuBefore.zAxis[r][c] + 0.1) raisedCells++
-                    }
-                }
-                assertTrue(raisedCells >= 1, "KFMIZUFIL sync write must raise exceeded torque ceiling cells on disk")
-            }
+            val beforeMonitor = r1.readBytes()
+            safeClick("kfmiop-write-button")
+            confirmYes()
+            waitForTag("kfmiop-monitor-warning")
+            assertTrue("KFMI_UM" in tagText("kfmiop-monitor-warning-text"), tagText("kfmiop-monitor-warning-text"))
+            safeClick("kfmiop-monitor-show")
+            safeClick("kfmiop-monitor-write")
+            confirmYes()
+            waitUntil(timeoutMillis = WAIT_MS) { tagText("kfmiop-monitor-status-KFMI_UM") == "KFMI_UM written" }
+            val raw = RawXdf(xdfCopy)
+            raw.tables.first { it.name == "KFMI_UM" }.assertFollows(raw.tables.first { it.name == "KFMIOP" }, beforeMonitor, r1.readBytes(), "R1")
         }
     }
 

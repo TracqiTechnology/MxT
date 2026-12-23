@@ -41,7 +41,7 @@ object Med9WorkflowDescriptor : EcuWorkflowDescriptor {
         defaultForceMultiSwitchKfzw = true,
         hasTeminCard = true,
         hasFkkvsTab = true,
-        hasKfmizufilAudit = false,
+        hasTorqueMonitor = false,
         supportsOptimizer = true,
         supportsSimulator = true,
         supportsNativeChecksums = false

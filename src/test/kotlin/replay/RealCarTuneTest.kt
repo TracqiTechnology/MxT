@@ -183,6 +183,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     step("throttle pressure ratio") { throttleRatio() }
                     step("boost ceiling") { boostTorque() }
                     step("load request") { loadRequest() }
+                    step("the monitor follows the torque model") { torqueMonitor() }
                     step("requested load limit") { limit("LDRXN", "protection", "me7-prot", 1 + tune.by(0.15), tune.sign) }
                     step("pressure ratio limit") { limit("KFLDHBN", "protection", "me7-prot", 1 + tune.by(0.10), tune.sign) }
                     step("load limit under knock") { limit("LDRXNZK", "protection", "me7-prot", 1 + tune.by(0.15), tune.sign) }
@@ -378,6 +379,40 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             proof.assertTorqueRescaled(step, table, before, after, sensor)
             proof.wroteAxis(step, "KFMIOP load axis", table.otherAxis(before), before, after, shownLoad, tune.sign)
             awaitApp(CalibrationMapSlot.KFMIOP)
+        }
+
+        /** KFMIOP is on another torque scale now: ME7's monitor has its own copy, KFMI_UM, and cuts the fuel by it. */
+        private fun SkikoComposeUiTest.torqueMonitor() {
+            if (pair.platform != "ME7" || projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) == null) return
+            tab("KFMIOP")
+            val maps = listOf("KFMI_UM", "KFMIZUFIL", "KFMIZUOF")
+            if (projectFixture!!.tables.none { it.first.tableName.trim() == "KFMI_UM" }) {
+                assertTrue(!exists("kfmiop-monitor-warning"), "$name: ${textUnder("kfmiop-monitor-warning-text")}")
+                return
+            }
+            waitUntil("$name: the page warns about KFMI_UM", timeoutMillis = WAIT_MS) { exists("kfmiop-monitor-warning-text") && "KFMI_UM" in textUnder("kfmiop-monitor-warning-text") }
+            press("kfmiop-monitor-show")
+            fun offered() = onAllNodes(hasTestTag("kfmiop-monitor-write") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            for (map in maps) {
+                if (!exists("kfmiop-monitor-$map")) continue
+                click("kfmiop-monitor-$map")
+                if (!offered()) {
+                    assertTrue(map != "KFMI_UM", "$name: KFMI_UM cannot be written: ${textUnder("kfmiop-monitor-note")}")
+                    assertEquals("$map fits.", textUnder("kfmiop-monitor-note"), name)
+                    assertEquals(cells("kfmiop-monitor-input"), cells("kfmiop-monitor-output"), "$name: $map changes and cannot be written")
+                    continue
+                }
+                val before = bin()
+                val table = proof.shownTable(map, before, cells("kfmiop-monitor-input"))
+                val shown = cells("kfmiop-monitor-output")
+                press("kfmiop-monitor-write")
+                confirmWrite()
+                awaitWritten("kfmiop-monitor-status-$map", "$map written")
+                proof.wrote("Torque monitor", map, table, before, bin(), shown, direction = 0)
+                if (map == "KFMI_UM") table.assertFollows(table(CalibrationMapSlot.KFMIOP), before, bin(), name)
+                waitUntil("$name: the page has read the $map it wrote", timeoutMillis = WAIT_MS) { !offered() }
+            }
+            assertTrue(!exists("kfmiop-monitor-warning"), "$name: ${textUnder("kfmiop-monitor-warning-text")}")
         }
 
         /** KFMIRL / KFLMIRL as the inverse of the torque map just calculated: the requested load follows the boost. */

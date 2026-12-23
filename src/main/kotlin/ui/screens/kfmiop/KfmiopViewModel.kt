@@ -6,8 +6,9 @@ import data.project.draft.WriteTarget
 import domain.math.AxisRescaler
 import domain.math.map.Map3d
 import domain.model.kfmiop.Kfmiop
-import domain.model.me7.Me7ProtectionMaps
-import domain.model.me7.TorqueMonitorAudit
+import domain.model.me7.MonitorMap
+import domain.model.me7.MonitorTable
+import domain.model.me7.TorqueMonitor
 import domain.model.sharedaxis.SharedAxisWritePlan
 import domain.model.sharedaxis.SharedAxisWritePlanner
 import domain.port.BinWriteOutcome
@@ -68,7 +69,6 @@ data class KfmiopUiState(
     val hack5120: Boolean = false,
     val supportsMdnormScaling: Boolean = false,
     val usesAdaptiveVeModel: Boolean = false,
-    val hasKfmizufilAudit: Boolean = false,
     val platformWriteBlockedReason: String? = null,
     val binLoaded: Boolean = false,
     val binFileName: String? = null,
@@ -109,12 +109,12 @@ data class KfmiopUiState(
     val currentPeakBoost: List<Pair<Double, Double>> = emptyList(),
     val targetPeakBoost: List<Pair<Double, Double>> = emptyList(),
     val kfmirlSyncYAxis: Array<Double>? = null,
-    val kfmizufilPair: Pair<TableDefinition, Map3d>? = null,
-    val kfmizufilAudit: TorqueMonitorAudit? = null,
+    /** The torque monitoring maps beside what fits the KFMIOP in the file, where the family and the definition have them. */
+    val monitor: List<MonitorTable> = emptyList(),
     val canWrite: Boolean = false,
     val pendingWrite: KfmiopPendingWrite? = null,
     val writeOutcome: BinWriteOutcome? = null,
-    val kfmizufilWriteOutcome: BinWriteOutcome? = null
+    val monitorOutcomes: Map<MonitorMap, BinWriteOutcome> = emptyMap()
 ) {
     val kfmiopMapConfigured: Boolean get() = kfmiopPair != null
     val kfmiopMapName: String? get() = kfmiopPair?.first?.tableName
@@ -207,7 +207,6 @@ class KfmiopViewModel(
             hack5120 = session.context.hack5120,
             supportsMdnormScaling = physics.supportsMdnormScaling,
             usesAdaptiveVeModel = physics.usesAdaptiveVeModel,
-            hasKfmizufilAudit = caps.hasKfmizufilAudit,
             desiredMaxMapPressure = initialKfmiopSettings.maxMapPressure.toString(),
             desiredMaxBoostPressure = initialKfmiopSettings.maxBoostPressure.toString(),
             med17Fupsrls = initialPlsolSettings.kfurl,
@@ -465,10 +464,8 @@ class KfmiopViewModel(
         _uiState.update { if (it.writeOutcome is BinWriteOutcome.Success) it.copy(writeOutcome = null) else it }
     }
 
-    fun clearSuccessKfmizufilWriteOutcome() {
-        _uiState.update {
-            if (it.kfmizufilWriteOutcome is BinWriteOutcome.Success) it.copy(kfmizufilWriteOutcome = null) else it
-        }
+    fun clearSuccessMonitorOutcome(map: MonitorMap) {
+        _uiState.update { if (it.monitorOutcomes[map] is BinWriteOutcome.Success) it.copy(monitorOutcomes = it.monitorOutcomes - map) else it }
     }
 
     fun confirmWrite(): BinWriteOutcome? {
@@ -491,12 +488,10 @@ class KfmiopViewModel(
         return outcome
     }
 
-    fun writeKfmizufil(): BinWriteOutcome? {
-        val state = _uiState.value
-        val zuDef = state.kfmizufilPair?.first ?: return null
-        val audit = state.kfmizufilAudit ?: return null
-        val outcome = session.binWriter.writeToDraft(zuDef, audit.proposedKfmizufil)
-        _uiState.update { it.copy(kfmizufilWriteOutcome = outcome) }
+    fun writeMonitor(map: MonitorMap): BinWriteOutcome? {
+        val table = _uiState.value.monitor.firstOrNull { it.map == map && it.changedCells > 0 } ?: return null
+        val outcome = session.binWriter.writeToDraft(table.definition, table.proposed)
+        _uiState.update { it.copy(monitorOutcomes = it.monitorOutcomes + (map to outcome)) }
         return outcome
     }
 
@@ -571,9 +566,9 @@ class KfmiopViewModel(
         lastCurrentMdnorm = currentMdnormNm
 
         val plsolDefaults = session.settings.loadPlsolModelSettings()
-        val kfmizufilPair = if (caps.hasKfmizufilAudit && !isScalar) {
-            Me7ProtectionMaps.resolve(cal.tables, Me7ProtectionMaps.Me7MapSpec.KFMIZUFIL, session.context.hack5120)
-        } else null
+        val monitor = if (caps.hasTorqueMonitor && !isScalar && normalizedKfmiop != null) {
+            TorqueMonitor.check(normalizedKfmiop, cal.tables) { session.binWriter.encodableRange(it.zAxis)?.endInclusive }
+        } else emptyList()
 
         var publishedForWorkspace: Map3d? = null
         var editedYForWorkspace: Array<Double>? = null
@@ -716,10 +711,6 @@ class KfmiopViewModel(
             } else KfmiopUiMapper.writtenAtMaximumNotice(finalOutputKfmiop, zEncoding)
 
             val publishedKfmiop = writtenCalculatedMap ?: writableKfmiop
-            val kfmizufilAudit = if (publishedKfmiop != null && kfmizufilPair != null) {
-                val maxEnc = session.binWriter.encodableRange(kfmizufilPair.first.zAxis)?.endInclusive ?: 99.6
-                Me7ProtectionMaps.checkKfmizufil(publishedKfmiop, kfmizufilPair.second, encodableMaxPct = maxEnc)
-            } else null
 
             val (currentPeakBoost, targetPeakBoost) = KfmiopUiMapper.extractPeakBoostSeries(kfmiopResult, finalOutputBoost)
 
@@ -766,8 +757,8 @@ class KfmiopViewModel(
                 currentPeakBoost = currentPeakBoost,
                 targetPeakBoost = targetPeakBoost,
                 kfmirlSyncYAxis = kfmirlSyncYAxis,
-                kfmizufilPair = kfmizufilPair,
-                kfmizufilAudit = kfmizufilAudit,
+                monitor = monitor,
+                monitorOutcomes = if (pinChanged) emptyMap() else state.monitorOutcomes,
                 canWrite = canWrite
             )
         }

@@ -545,7 +545,7 @@ The pattern is clear: once you exceed what the stock 2.5 bar MAP sensor can meas
 * Under **Target (Desired)**, enter your new MAP sensor upper limit and desired pressure limit
 * MxT rescales the table and its load axis. **Torque** shows the current table beside the rescaled one
 * **Boost** and **Boost Comparison** convert each torque cell to the boost pressure it stands for, so you can check the target against your MAP sensor and your logs before you write
-* **Write KFMIOP to R1**. If KFMIZUFIL no longer covers the rescaled cells, MxT warns you and offers **Sync & Write KFMIZUFIL**
+* **Write KFMIOP to R1**. MxT then warns that the torque monitor no longer matches: open **Torque Monitor** and write `KFMI_UM` (see below)
 * There is nothing to copy across: the KFMIRL, KFZWOP and KFZW tabs take the rescaled table and load axis from here
 
 <img src="/documentation/images/workflow/me7-calibration.png" alt="KFMIOP: the analyzed calibration, the target, and the current table beside the rescaled one" width="800">
@@ -553,6 +553,24 @@ The pattern is clear: once you exceed what the stock 2.5 bar MAP sensor can meas
 <img src="/documentation/images/kfmiop_boost.png" alt="KFMIOP, Boost Comparison: the boost each torque cell stands for, before and after" width="800">
 
 Note that KFMIOP also produces axes for KFMIOP, KFZWOP, and KFZW so you can scale your ignition timing correctly.
+
+### Torque Monitor
+
+ME7 works the engine's torque out twice. The second time it uses `KFMI_UM`, a coarser copy of KFMIOP, and compares the result with what the pedal allows: `KFMPED_UM` plus the tolerance in `KFMDZOF_UM`. When the torque stays above that, the ECU cuts the fuel.
+
+A rescale puts KFMIOP on a new torque scale. If `KFMI_UM` stays on the old one, the monitor reads more torque than the engine is asked for. At full pedal nothing happens, because the monitor allows 99.6 % there. At part throttle the tolerance is mostly 12 %. Worked out from the stock 551M's maps, with LDRXN raised in proportion, a rescale for a 4 bar sensor uses it up around 40 % pedal and 1500 to 2000 rpm; one for 3.5 bar does not.
+
+The **Torque Monitor** tab compares three maps with the file as it is now, so it also finds what an older tune left behind. Each has its own write button:
+
+| Map | What MxT checks |
+|---|---|
+| `KFMI_UM` | It reads the same torque as KFMIOP, within 1 %. Cells that do not get KFMIOP's value at their own load and RPM |
+| `KFMIZUFIL` | The torque request it allows at each pedal position stays within the monitor's limit, and its full-pedal row does not hold torque below KFMIOP |
+| `KFMIZUOF` | The offset on top of it, against `KFMDZOF_UM` |
+
+Do not open `KFMIZUFIL` and `KFMIZUOF` to 99.6 % to get rid of a torque limit. They hold the request below the monitor's limit; without them the first thing that reacts is the fuel cut.
+
+`KFMDS` (drag torque) and `MDNORM` (Nm at 100 % torque) take no part in this check.
 
 ---
 

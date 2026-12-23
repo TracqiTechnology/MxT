@@ -373,9 +373,9 @@ class MxTMcpServer(
         )
         tool(
             name = "mxt_calibrate_me7",
-            description = "Run any Bosch ME7 calibration calculator (krkte, mlhfm, plsol, kfmiop, kfmirl, kfzw, kfzwop, kfvpdksd, wdkugdn, ldrpid, map_5120, fkkvs, intake_temp, protection) with optional dry_run or apply_to_draft.",
+            description = "Run any Bosch ME7 calibration calculator (krkte, mlhfm, plsol, kfmiop, kfmirl, kfzw, kfzwop, kfvpdksd, wdkugdn, ldrpid, map_5120, fkkvs, intake_temp, torque_monitor, protection) with optional dry_run or apply_to_draft.",
             properties = {
-                prop("calculator", "string", "One of: krkte, mlhfm, plsol, kfmiop, kfmirl, kfzw, kfzwop, kfvpdksd, wdkugdn, ldrpid, map_5120, fkkvs, intake_temp, protection")
+                prop("calculator", "string", "One of: krkte, mlhfm, plsol, kfmiop, kfmirl, kfzw, kfzwop, kfvpdksd, wdkugdn, ldrpid, map_5120, fkkvs, intake_temp, torque_monitor, protection")
                 prop("apply_to_draft", "boolean", "Commit calculated map(s) to the active draft BIN (default false)")
                 prop("dry_run", "boolean", "Validate round-trip encode & shared-axis impacts without writing (default false)")
                 prop("map_name", "string", "Optional explicit map name override")
