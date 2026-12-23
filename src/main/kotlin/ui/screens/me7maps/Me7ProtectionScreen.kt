@@ -28,7 +28,7 @@ import ui.components.rememberWriteTarget
 import ui.components.writeLabel
 import java.util.Locale
 
-private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
+internal fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
     null -> BinWriteStatus.Idle
     is BinWriteOutcome.Success -> BinWriteStatus.Success
     is BinWriteOutcome.Error -> BinWriteStatus.Error(message)
@@ -72,11 +72,18 @@ fun Me7ProtectionScreen(
             vm.clearEditorSuccessOutcome(isFuelingGroup = true)
         }
     }
+    LaunchedEffect(state.intakeTemp.writeOutcome) {
+        if (state.intakeTemp.writeOutcome is BinWriteOutcome.Success) {
+            delay(3000)
+            vm.clearIntakeTempSuccessOutcome()
+        }
+    }
 
     val tabs = listOf(
         "MAP Sensor" to "me7-maps-tab-map",
         "Boost & Protection" to "me7-maps-tab-protection",
-        "WOT Fueling" to "me7-maps-tab-fueling"
+        "WOT Fueling" to "me7-maps-tab-fueling",
+        "Intake Temp" to "me7-maps-tab-iat"
     )
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -128,6 +135,7 @@ fun Me7ProtectionScreen(
                     testTagPrefix = "me7-fuelmap",
                     vm = vm
                 )
+                3 -> IntakeTempTab(state = state, writeTarget = writeTarget, vm = vm)
             }
         }
     }

@@ -807,7 +807,7 @@ where:
 | **KFURL** | VE slope (%/hPa per RPM) — how much load each hPa of pressure produces | Yes | No — read from BIN |
 | **KFPBRK** | Combustion chamber correction (RPM × load → factor) — accounts for chamber shape, valve timing, flow losses | Yes | Previously used constant `1.016`, now parameterized |
 | **KFPRG** | Residual gas offset (hPa per RPM) — the manifold pressure at which cylinder filling = 0 | Yes | Previously hardcoded `70.0 hPa`, now parameterized |
-| **FWFTBRTA** | IAT → ftbr weighting — how intake air temp blends with coolant temp for combustion chamber temp correction | No | Simplified formula (minor impact at WOT) |
+| **FWFTBRTA** | Weighting of the filling over intake air temperature; KFFWTBR says how far the coolant warms the air | Yes, from logs on [Intake Temp](#load-and-boost-in-cold-air) | A simplified formula only where the definition has neither map |
 | **PSMXN** | Max manifold pressure cap — physical limit on pressure in the VE model | No | N/A |
 | **KUMSRL** | Mass flow → load conversion constant — depends on displacement and cylinder count | No | Implicit in KFURL calculation |
 
@@ -924,7 +924,7 @@ One practical tip: at RPM ranges where the turbo can't produce enough boost to c
 Open **Limits & MAP** from **Calibration** on an ME7 car with a draft. The screen reads the
 values in the draft BIN and resolves maps against the car's active definition.
 
-<img src="/documentation/images/me7_limits_and_map.png" alt="ME7 Limits & MAP on draft R1, with the MAP Sensor, Boost & Protection, and WOT Fueling tabs">
+<img src="/documentation/images/me7_limits_and_map.png" alt="ME7 Limits & MAP on draft R1, with the MAP Sensor, Boost & Protection, WOT Fueling and Intake Temp tabs">
 
 - **MAP Sensor** calculates DSLGRAD and DSLOFS from two voltage and pressure points. Review the calculated
   linearization against the current values before writing the pair.
@@ -932,6 +932,51 @@ values in the draft BIN and resolves maps against the car's active definition.
   defined table to inspect its current axes and values.
 - **WOT Fueling** groups full-load fueling and enrichment tables such as LAMFA and KFLBTS. Select a defined
   table to inspect it or edit the draft.
+- **Intake Temp** works out what cold air may add to load and boost. See the next section.
+
+### Load and Boost in Cold Air
+
+Cold air is denser. The turbo spools faster and the same boost puts more air in the cylinders. A file that lowers the
+load request in the cold (KFTARX below 1) asks for less boost just when the turbo makes more, and the ECU then closes
+the throttle to hold the request. You see it in a log as `pssol_w` well below `pvdks_w` with `wdkba` falling at full pedal.
+
+The **Intake Temp** tab holds the boost full load needs at 20 °C (68 °F) and lets the denser air add the load that comes
+with it. That stops at the first limit an engine speed reaches, and the page names it for every cold cell:
+
+| Limit | The load goes no higher than |
+|---|---|
+| same boost | what the 20 °C boost request fills; boost never goes above it |
+| peak load | the highest load in LDRXN, or the **Peak load** you enter. Lower it to protect the gearbox or rods |
+| knock | LDRXN, where 10 % or more of the cold full-pedal samples have 3° or more of retard |
+| injectors | 85 % injector duty, from the logged injection time |
+| airflow meter | the end of MLHFM |
+| KFMIRL | the most KFMIRL can ask for |
+| KFLDHBN | the compressor pressure ratio the file allows at that temperature |
+
+No limit goes below LDRXN: the page limits what cold air adds, not the tune itself. If a file cuts the 20 °C cells of
+KFTARX below 1 from 2000 rpm up, those go back to full LDRXN load too. Warmer cells and engine speeds below 2000 rpm stay.
+
+What it proposes, each table with a tick box:
+
+- **KFTARX** for the load request.
+- **LDIATA** lowers the boost controller's integrator limit by the extra boost the same duty makes in dense air.
+- **KFLDRL**, only where a row holds one duty whatever the controller asks and cold logs ran over the request. Below 30 %
+  demand the wastegate may then open; from 30 % on, spool stays as it was.
+- **FWFTBRTA**, only when the logs of one tune span 15 °C or more and the load at the same boost is off by more than twice
+  its standard error over at least five logs. It moves the cold side only, by 3 % at most.
+
+To use it:
+
+1. Import full-pedal logs from cold and mild days on the car. Keep the logs of different tunes on their own revisions.
+   Log `nmot`, `rl_w`, `tans`, `tmot`, `pvdks_w`, `pssol_w`, `pus_w`, `ldtvm`, `wped_w`, `wdkba`, `ti_b1` and
+   `dwkrz_0` to `dwkrz_5`. Without logs the page uses the ECU's own model and cannot check knock or injectors.
+2. Enter a **Peak load** if the drivetrain cannot take LDRXN's own peak at every engine speed.
+3. Compare **Now** and **Proposed** for the coldest column, then write the draft.
+4. Open **Simulate**, set **IAT (°C)** to the cold day and look for the note about the throttle closing.
+5. Flash it, log the first cold pulls and check knock before a hard one.
+
+KFTARX's engine speeds must be the ones the ECU uses. The 2017 551M XDFs, `8D0907551M-20190711-kfldhbn16.xdf` and the 2019
+KP point it at another axis (0x15FD8), and the page then proposes nothing. `8D0907551M-20190711.xdf` has the right one.
 
 ## Optimizer
 

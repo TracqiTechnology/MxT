@@ -109,6 +109,7 @@ object Me7MapCatalog : EcuMapCatalog {
         )?.second
 
         val kftarx = ctx.symbol("KFTARX", require2d = true)
+        val kffwtbr = ctx.bySlot(CalibrationMapSlot.KFFWTBR)?.second ?: ctx.symbol("KFFWTBR", require2d = true)
         val ldrq0dy = resolvePid1d(Me7ProtectionMaps.Me7MapSpec.LDRQ0DY, "LDRQ0DY")
         val ldrq1dy = resolvePid1d(Me7ProtectionMaps.Me7MapSpec.LDRQ1DY, "LDRQ1DY")
         val ldrq1st = resolvePid1d(Me7ProtectionMaps.Me7MapSpec.LDRQ1ST, "LDRQ1ST")
@@ -148,6 +149,10 @@ object Me7MapCatalog : EcuMapCatalog {
             kfldrq2 = kfldrq2,
             lamfa = lamfa,
             kftarx = kftarx,
+            kffwtbr = kffwtbr,
+            fwftbrta = ctx.symbol("FWFTBRTA"),
+            imxAmbOffset = ctx.symbol("LDIATA"),
+            imxAmbOffsetName = "LDIATA",
             ldrq0dy = ldrq0dy,
             ldrq1dy = ldrq1dy,
             ldrq1st = ldrq1st,

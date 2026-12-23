@@ -188,6 +188,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     step("load limit under knock") { limit("LDRXNZK", "protection", "me7-prot", 1 + tune.by(0.15), tune.sign) }
                     step("overboost limit") { limit("KFDLULS", "protection", "me7-prot", 1 + tune.by(0.10), tune.sign) }
                     step("load limit by intake temperature") { limit("KFTARX", "protection", "me7-prot", 1 + tune.by(0.05), tune.sign) }
+                    step("load and boost in cold air") { coldAir() }
                     step("torque monitor") { limit("KFMIZUFIL", "protection", "me7-prot", 1 + tune.by(0.05), tune.sign) }
                     step("full-load fuel") { limit("LAMFA", "fueling", "me7-fuelmap", 1 - tune.by(0.05), -tune.sign) }
                     step("protection fuel") { limit("KFLBTS", "fueling", "me7-fuelmap", 1 - tune.by(0.05), -tune.sign) }
@@ -705,6 +706,36 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val after = bin()
             proof.wrote("Fuel supply from ${logs.size} logs", "FKKVS", table, before, after, shown, direction = 0)
             oracle.fuelSupply(table, before, after)
+        }
+
+        /** Limits & MAP's Intake Temp page: what cold air may add to the load limit just scaled, and the integrator limit that goes with it. */
+        private fun SkikoComposeUiTest.coldAir() {
+            if (pair.platform != "ME7" || !proof.defines("KFTARX")) return
+            tab("ME7_MAPS")
+            click("me7-maps-tab-iat")
+            useLogs()
+            val before = bin()
+            // An ME7 axis has its count in front; the .kp and the 2017 XDFs read KFTARX with one that has none.
+            val speeds = proof.xdf.tables.first { it.name == "KFTARX" }.speedAxis(before).address!!
+            if (before[speeds - 2].toInt() or (before[speeds - 1].toInt() shl 8) != 8) {
+                waitUntil("$name: the page refuses the axis", timeoutMillis = LOGS_MS) { exists("me7-iat-note") && idle() }
+                assertTrue("an axis the ECU does not use (0x${speeds.toString(16).uppercase()})" in textUnder("me7-iat-note"), "$name: ${textUnder("me7-iat-note")}")
+                assertTrue(!exists("me7-iat-include-KFTARX") && onAllNodes(hasTestTag("me7-iat-write-button") and isEnabled()).fetchSemanticsNodes().isEmpty(), "$name: the page still offers a write")
+                return
+            }
+            waitUntil("$name: the cold air tables are worked out", timeoutMillis = LOGS_MS) { exists("me7-iat-include-KFTARX") && idle() }
+            val names = listOf("KFTARX", "LDIATA", "KFLDRL", "FWFTBRTA").filter { exists("me7-iat-$it-proposed-cell-0-0") }
+            assertTrue("KFTARX" in names, "$name: cold air changes nothing: ${textUnder("me7-iat-note-KFTARX")}")
+            val changes = names.map { n ->
+                val opened = cells("me7-iat-$n-current")
+                Triple(n, proof.shownTable(n, before, opened), cells("me7-iat-$n-proposed"))
+            }
+            val limits = byTag(Regex("me7-iat-limit-(\\d+)-(\\d+)")).entries.groupBy({ it.key.first.toDouble() }, { it.key.second to it.value }).mapValues { (_, v) -> v.sortedBy { it.first }.map { it.second } }
+            write("me7-iat-write-button", "me7-iat-write-status")
+            val after = bin()
+            for ((n, table, shown) in changes) proof.wrote("Cold air", n, table, before, after, shown, direction = 0, shares = changes.map { it.second } - table)
+            oracle.coldAir(changes.first { it.first == "KFTARX" }.second, before, after, limits)
+            waitUntil("$name: the page has read what it wrote", timeoutMillis = LOGS_MS) { idle() && !exists("me7-iat-KFTARX-proposed-cell-0-0") }
         }
 
         /** The boost sensor (DSLGRAD, DSLOFS): two points of the data sheet of one with 5 % more or less range. A 5120 BIN stores half. */

@@ -19,6 +19,9 @@ import domain.math.RescaleAxis
 import domain.math.map.Map3d
 import domain.model.closedloopfueling.ClosedLoopFuelingCorrectionManager
 import domain.model.fkkvs.FkkvsAnalyzer
+import domain.model.intaketemp.IntakeTempCalibrator
+import domain.model.intaketemp.IntakeTempLogs
+import domain.model.intaketemp.IntakeTempTables
 import domain.model.kfvpdksd.Kfvpdksd
 import domain.model.krkte.KrkteCalculator
 import domain.model.ldrpid.LdrpidCalculator
@@ -27,9 +30,11 @@ import domain.model.me7.Me7ProtectionMaps
 import domain.model.mlhfm.MlhfmCurve
 import domain.model.mlhfm.MlhfmFitter
 import domain.model.openloopfueling.correction.OpenLoopMlhfmCorrectionManager
+import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.wdkugdn.Wdkugdn
 import domain.model.wdkugdn.WdkugdnCam
 import domain.model.wdkugdn.WdkugdnSetup
+import ecu.api.EcuLogAdapter
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -65,9 +70,10 @@ internal object AgentMe7Calibrators {
             "ldrpid" -> me7Ldrpid(engine, args, apply, dryRun)
             "map_5120" -> me7Map5120(engine, args, apply, dryRun)
             "fkkvs" -> me7Fkkvs(engine, args, apply, dryRun)
+            "intake_temp" -> me7IntakeTemp(engine, args, apply, dryRun)
             "protection" -> me7ProtectionAudit(engine)
             else -> errorObj(
-                "Unknown ME7 calculator '$calc'. Use: krkte, mlhfm, plsol, kfmiop, kfmirl, kfzw, kfzwop, kfvpdksd, wdkugdn, ldrpid, map_5120, fkkvs, protection"
+                "Unknown ME7 calculator '$calc'. Use: krkte, mlhfm, plsol, kfmiop, kfmirl, kfzw, kfzwop, kfvpdksd, wdkugdn, ldrpid, map_5120, fkkvs, intake_temp, protection"
             )
         }
     }
@@ -440,6 +446,65 @@ internal object AgentMe7Calibrators {
             put("min_delta", num(delta.minDelta, 4))
             put("max_delta", num(delta.maxDelta, 4))
             put("warnings", JsonArray(res.warnings.map { JsonPrimitive(it) }))
+            writeRes?.let { put("write_result", it) }
+        }
+    }
+
+    /** KFTARX, LDIATA, KFLDRL and FWFTBRTA for cold air, from the ECU's own model and, when logs are loaded, what they show. */
+    private fun me7IntakeTemp(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
+        val logs = ecu.registry.EcuModules.forPlatform(engine.platform).logs
+        require(logs.supportsConsumer(EcuLogAdapter.LogConsumer.INTAKE_TEMP)) { "intake_temp is for ME7 only; this is ${engine.platform}." }
+        val peak = args.dbl("peak_load_pct")
+        require(peak == null || peak in 50.0..480.0) { "peak_load_pct must be a load in percent, 50 to 480." }
+        val snapshot = EcuCalibrationSnapshot.fromMapList(
+            mapList = engine.mapList,
+            platform = engine.platform,
+            label = engine.activeBinFile?.name ?: "Active BIN",
+            binFile = engine.activeBinFile,
+            hack5120 = engine.hack5120,
+            selectedMaps = engine.activeCar()?.setup?.maps.orEmpty()
+        )
+        val res = IntakeTempCalibrator.analyze(
+            calibration = snapshot,
+            tables = IntakeTempTables.resolve(engine.mapList, engine.findMap("KFLDRL"), requireNotNull(engine.activeBinFile) { "Load a BIN first." }.readBytes()),
+            rows = IntakeTempLogs.load(engine.loadedLogFiles, engine.hack5120),
+            peakLoadPct = peak
+        ) { definition, value -> engine.binWriteGateway.storedValue(definition.zAxis, value) }
+        requireNotNull(res.kftarx) { res.notes.first() }
+        res.changed.forEach { engine.pendingProposals[it.definition.tableName] = it.definition to it.proposed }
+        val writeRes = if ((apply || dryRun) && res.changed.isNotEmpty()) {
+            engine.commitMultiTableBatch(res.changed.map { it.definition to it.proposed }, dryRun = dryRun)
+        } else null
+        return okObj {
+            put("calculator", "me7.intake_temp")
+            put("reference_iat_c", num(res.referenceC, 2))
+            put("cold_iat_c", num(res.coldC, 2))
+            put("peak_load_pct", num(res.peakLoadPct, 1))
+            put("cold_full_pedal_samples", res.coldRows)
+            putJsonArray("cold_requests") {
+                res.requests.forEach { q ->
+                    addJsonObject {
+                        put("rpm", num(q.rpm, 0))
+                        put("full_load_pct", num(q.fullLoadPct, 1))
+                        put("full_load_mbar_at_reference", num(q.referencePressure, 0))
+                        put("cold_load_pct", num(q.coldLoadPct, 1))
+                        put("cold_mbar", num(q.coldPressure, 0))
+                        put("proposed_cold_load_pct", num(q.proposedColdLoadPct, 1))
+                        put("proposed_cold_mbar", num(q.proposedColdPressure, 0))
+                        put("limited_by", q.limit.label)
+                    }
+                }
+            }
+            putJsonArray("tables") {
+                listOfNotNull(res.kftarx, res.ldiata, res.kfldrl, res.fwftbrta).forEach { t ->
+                    addJsonObject {
+                        put("map", t.definition.tableName)
+                        put("changed_cells", t.changedCells)
+                        put("note", t.note)
+                    }
+                }
+            }
+            put("notes", JsonArray(res.notes.map { JsonPrimitive(it) }))
             writeRes?.let { put("write_result", it) }
         }
     }

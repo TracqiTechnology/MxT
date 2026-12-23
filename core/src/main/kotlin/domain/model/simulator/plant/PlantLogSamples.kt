@@ -47,7 +47,9 @@ data class EngineLogSample(
     val batteryVolts: Double = Double.NaN,     // ME7 wub / MED17 ubsq (V)
     val egtC: Double = Double.NaN,             // ME7 tabgm_w (°C)
     val mapSwitch: Int = -1,                   // DS1 mapswitch index
-    val ethanolPct: Double = Double.NaN        // DS1 ethanol content (%)
+    val ethanolPct: Double = Double.NaN,       // DS1 ethanol content (%)
+    val pedalPct: Double = Double.NaN,         // ME7 wped_w (%)
+    val injectionTimeMs: Double = Double.NaN   // ME7 ti_b1 (ms)
 ) {
     val relativeBoostMbar: Double
         get() = if (actualMapMbar.isFinite() && baroMbar.isFinite()) actualMapMbar - baroMbar else Double.NaN
@@ -341,6 +343,8 @@ object PlantLogLoader {
                     result += EngineLogSample(
                         timeSec = time,
                         rpm = rpm,
+                        pedalPct = rec.firstDouble(cm, delimiter, "wped_w", "wped"),
+                        injectionTimeMs = rec.firstDouble(cm, delimiter, "ti_b1", "ti_b1_w"),
                         throttlePct = tps,
                         baroMbar = baro,
                         iatC = iat,

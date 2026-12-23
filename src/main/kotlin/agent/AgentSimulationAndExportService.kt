@@ -296,6 +296,10 @@ internal object AgentSimulationAndExportService {
         put("pull_time_sec", num(r.metrics.pullTimeSec, 3))
         put("max_overshoot_mbar", num(r.metrics.maxOvershootMbar, 1))
         put("mean_abs_boost_error_mbar", num(r.metrics.meanAbsBoostErrorMbar, 1))
+        r.metrics.throttleClosesRpm?.let { (from, to) ->
+            put("throttle_closes_from_rpm", num(from, 0))
+            put("throttle_closes_to_rpm", num(to, 0))
+        }
         put("mean_stft_pct", num(r.metrics.meanStftPct, 2))
         put("worst_lean_lambda_error", num(r.metrics.worstLeanLambdaError, 4))
         put("high_knock_risk_steps", r.metrics.highKnockRiskSteps)

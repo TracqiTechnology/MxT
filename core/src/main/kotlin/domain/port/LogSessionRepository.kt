@@ -6,6 +6,7 @@ import data.model.EcuPlatform
 import data.parser.me7log.LogLoadProgress
 import domain.math.map.Map3d
 import domain.model.fkkvs.FkkvsAnalysisResult
+import domain.model.intaketemp.IntakeTempRow
 import domain.model.kfmiop.Kfmiop
 import domain.model.kfzw.KfzwKnockOverlayResult
 import ecu.api.EcuLogAdapter
@@ -142,6 +143,9 @@ interface LogSessionRepository {
         trimThresholdPercent: Double,
         dampingFactor: Double
     ): FkkvsAnalysisResult
+
+    /** The samples of ME7 [files] the intake temperature calibration reads; see [domain.model.intaketemp.IntakeTempLogs]. */
+    suspend fun loadIntakeTempRows(files: List<File>, hack5120: Boolean): List<IntakeTempRow>
 
     suspend fun parsePfiSplitFile(file: File): Map<Med17LogFileContract.Header, List<Double>>
 

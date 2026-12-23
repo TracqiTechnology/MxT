@@ -46,6 +46,7 @@ Follow Bosch Funktionsrahmen dependency order — downstream torque/boost/timing
    - `mxt_calibrate_me7(step="kfvpdksd")` — pressure-ratio transition table.
    - `mxt_calibrate_me7(step="wdkugdn")` — choke mass flow (only from logs containing `wnwsrm_w` / throttle mass flow).
    - `mxt_optimize` and/or `mxt_calibrate_me7(step="ldrpid")` — diagnose 4-link chain (`KFMIRL → PLSOL → KFLDRL/KFLDIMX`) and tune feedforward WGDC + I-term limit.
+   - `mxt_calibrate_me7(calculator="intake_temp")` — after LDRXN and boost control are final. Sets the cold side of `KFTARX`, `LDIATA` and, from logs, `KFLDRL` and `FWFTBRTA`. Pass `peak_load_pct` when the drivetrain cannot take LDRXN's peak at every engine speed. Check with `mxt_simulate(mode="plant")` at a cold `iat_c` that `throttle_closes_from_rpm` is gone.
 7. **Verify before finishing:**
    - Run `mxt_simulate(mode="plant")` comparing Base vs Draft BIN calibrated to the real WOT log. Verify boost tracking, load error, torque margin, and absence of overshoot/oscillation.
    - Inspect `mxt_project(action="diff_draft")` and present a concise changelog to the user.

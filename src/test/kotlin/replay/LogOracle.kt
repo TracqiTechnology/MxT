@@ -317,6 +317,54 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         }
     }
 
+    /**
+     * KFTARX for cold air, by BGSRM (me7-raw.txt l.54322) and LDRLMX (l.142472): the load limit is LDRXN x KFTARX, and
+     * the pressure it needs is (load / (KFURL ftbr) + KFPRG) / KFPBRK with ftbr = 273 / (273 + air) x FWFTBRTA(tans),
+     * air = tans + (90 - tans) KFFWTBR. Each cold cell must ask for the pressure LDRXN needs at 20 °C, or for less where
+     * [limits] (the page's words, by engine speed and temperature) says what holds it; never for less than LDRXN.
+     * Warmer cells and those below 2000 rpm stay. All pressures are the BIN's own, halved or not.
+     */
+    fun coldAir(tarx: RawXdf.Table, before: ByteArray, after: ByteArray, limits: Map<Double, List<String>>) {
+        fun map(name: String) = proof.xdf.tables.first { it.name == name || name == "LDRXN" && it.name.startsWith("LDRXN_") }
+        fun first(name: String, rpm: Double) = Upright(map(name), after).let { u -> at(u.rpm, u.z.map { it.first() }, rpm) }
+        fun curve(name: String, x: Double) = map(name).let { t -> at(t.x!!.values(after).flatten().takeIf { it.size > 1 } ?: t.y!!.values(after).flatten(), t.z.values(after).flatten(), x) }
+        val coolant = Upright(map("KFFWTBR"), after); val brake = Upright(map("KFPBRK"), after); val torque = Upright(map("KFMIRL"), after)
+        val limit = map("LDRXN"); val limitAt = (if ((limit.x?.values(after)?.flatten()?.size ?: 0) > 1) limit.x!! else limit.y!!).values(after).flatten()
+        val loads = limit.z.values(after).flatten()
+        fun pressure(rpm: Double, load: Double, tans: Double): Double {
+            val air = tans + (90 - tans) * at(coolant.rpm, coolant.z.map { at(coolant.x, it, load) }, rpm)
+            val warm = 273 / (273 + air) * curve("FWFTBRTA", tans)
+            return (load / (first("KFURL", rpm) * warm) + first("KFPRG", rpm)) / at(brake.rpm, brake.z.map { at(brake.x, it, load) }, rpm)
+        }
+        val old = Upright(tarx, before); val new = Upright(tarx, after)
+        val mild = old.x.minBy { abs(it - 20) }
+        for ((r, rpm) in old.rpm.withIndex()) for ((c, tans) in old.x.withIndex()) {
+            val where = "$who: KFTARX at ${rpm.toInt()} rpm and $tans °C"
+            if (rpm < 2000 || tans > mild) { assertEquals(old.z[r][c], new.z[r][c], 1e-9, "$where is not cold air under boost"); continue }
+            val full = at(limitAt, loads, rpm); val asked = new.z[r][c] * full
+            val count = new.count * full + 0.02
+            val want = pressure(rpm, full, mild); val got = pressure(rpm, asked, tans)
+            val slack = pressure(rpm, asked + count, tans) - got + 1e-3 * want
+            assertTrue(asked >= full - count, "$where asks for $asked %, less than LDRXN's $full")
+            val why = limits[rpm]?.getOrNull(old.x.sorted().indexOf(tans)) ?: fail("$where: the page gives no limit, only $limits")
+            val held = when (why) {
+                "same boost" -> null
+                "peak load" -> maxOf(full, loads.max())
+                "KFMIRL" -> maxOf(full, at(torque.rpm, torque.z.map { it.last() }, rpm))
+                "knock" -> full
+                "KFLDHBN" -> {
+                    val most = Upright(map("KFLDHBN"), after).let { u -> at(u.rpm, u.z.map { at(u.x, it, tans) }, rpm) } * 1013 * pressureUnit
+                    if (asked > full + count) assertEquals(most, got, slack + 1e-3 * most, "$where is held by KFLDHBN")
+                    asked
+                }
+                "injectors", "airflow meter" -> asked
+                else -> fail("$where: the page gives '$why' for its limit")
+            }
+            if (held == null) assertEquals(want, got, slack, "$where asks for $asked %: the pressure of LDRXN's $full % at $mild °C")
+            else { assertEquals(held, asked, count, "$where is held by $why"); assertTrue(got <= want + slack || asked <= full + count, "$where: held by $why, but at $got it asks for more than the $want of $mild °C") }
+        }
+    }
+
     companion object {
         /** 1 hPa in psi, as the boost tables show it. */
         const val PSI = 0.0145038

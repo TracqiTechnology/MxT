@@ -77,6 +77,8 @@ interface EcuMapCatalog {
         val kfldrq2: Map3d? = null,
         val lamfa: Map3d? = null,
         val kftarx: Map3d? = null,
+        val kffwtbr: Map3d? = null,
+        val fwftbrta: Map3d? = null,
         val klmdmxnmot: Map3d? = null,
         val kfmdrlmxnmot: Map3d? = null,
         val kfrlxtsrn: Map3d? = null,
@@ -107,7 +109,9 @@ interface EcuMapCatalog {
         /** True when [krkte] (including `null`) is authoritative and must skip generic profile/scalar fallback. */
         val krkteAuthoritative: Boolean = false,
         /** True when [lamfa] (including `null`) is authoritative and must skip generic Bosch-symbol fallback. */
-        val lamfaAuthoritative: Boolean = false
+        val lamfaAuthoritative: Boolean = false,
+        /** What this ECU family calls [imxAmbOffset]. */
+        val imxAmbOffsetName: String = "BstCtl_rIntglLimAmbT_M"
     )
 
     /** Ordered Setup -> Map Definitions slots for this ECU family. */

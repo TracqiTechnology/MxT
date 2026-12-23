@@ -121,7 +121,8 @@ open class Me7StyleSimulatorAdapter(
             kfurl = ecuKfurl,
             rlsol = rlsol,
             kfprg = me7Cal.kfprgAt(rpm),
-            fpbrkds = me7Cal.kfpbrkAt(rlsol.coerceIn(0.0, 480.0), rpm)
+            fpbrkds = me7Cal.kfpbrkAt(rlsol.coerceIn(0.0, 480.0), rpm),
+            ftbr = calibration.ftbrAt(rpm, rlsol, iatC, cltC)
         ).coerceIn(baroMbar, 5500.0)
         var plsol = (rawPssol / VPSSPLS).coerceAtLeast(baroMbar)
 
@@ -159,7 +160,8 @@ open class Me7StyleSimulatorAdapter(
             kfurl = ecuKfurl,
             plsol = actualPressureMbar.coerceAtLeast(100.0),
             kfprg = me7Cal.kfprgAt(rpm),
-            fpbrkds = me7Cal.kfpbrkAt(trueLoadPct.coerceIn(0.0, 480.0), rpm)
+            fpbrkds = me7Cal.kfpbrkAt(trueLoadPct.coerceIn(0.0, 480.0), rpm),
+            ftbr = calibration.ftbrAt(rpm, trueLoadPct, iatC, cltC)
         )
         return EcuSimulatorAdapter.MeasuredLoadResult(
             rlEcu = (baseModelRl * mlhfmRatio).coerceIn(5.0, 500.0),

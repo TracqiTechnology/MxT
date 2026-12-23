@@ -40,6 +40,7 @@ import domain.math.map.Map3d
 import domain.model.fkkvs.FkkvsAnalysisResult
 import domain.model.fkkvs.FkkvsAnalyzer
 import domain.model.fueltrim.FuelTrimSettings
+import domain.model.intaketemp.IntakeTempRow
 import domain.model.kfmiop.Kfmiop
 import domain.model.kfzw.KfzwKnockOverlayResult
 import domain.model.logplotter.LogTable
@@ -664,6 +665,13 @@ class FakeLogSessionRepository : LogSessionRepository {
             trimThresholdPercent = trimThresholdPercent,
             dampingFactor = dampingFactor
         )
+    }
+
+    var nextIntakeTempRows: List<IntakeTempRow> = emptyList()
+
+    override suspend fun loadIntakeTempRows(files: List<File>, hack5120: Boolean): List<IntakeTempRow> {
+        suspendGate?.await()
+        return nextIntakeTempRows
     }
 
     override suspend fun parsePfiSplitFile(file: File): Map<Med17LogFileContract.Header, List<Double>> {

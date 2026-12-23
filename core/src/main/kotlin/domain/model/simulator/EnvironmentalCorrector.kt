@@ -2,6 +2,7 @@ package domain.model.simulator
 
 import domain.math.map.Map3d
 import domain.model.optimizer.OptimizerCalculator
+import domain.model.simulator.plant.EcuCalibrationSnapshot
 import kotlin.math.abs
 
 /**
@@ -158,7 +159,7 @@ object EnvironmentalCorrector {
      * ftbr = 273 / (evtmod + 273) × fwft
      * where:
      *   evtmod = tans + (tmot - tans) × KFFWTBR(rpm, load)
-     *   fwft = (tans + 673.425) / 731.334
+     *   fwft = FWFTBRTA(tans), or (tans + 673.425) / 731.334 when [fwftbrta] is not given
      *
      * @return ftbr factor (1.0 at standard conditions)
      */
@@ -167,7 +168,8 @@ object EnvironmentalCorrector {
         coolantTemp: Double,       // tmot (°C)
         rpm: Double,
         load: Double,
-        kffwtbr: Map3d? = null
+        kffwtbr: Map3d? = null,
+        fwftbrta: Map3d? = null
     ): Double {
         // KFFWTBR blending factor (0 = pure intake temp, 1 = pure coolant temp).
         // ME7 XDFs store KFFWTBR with x = RPM (Upm) and y = Load (%); detect axis orientation defensively.
@@ -176,7 +178,8 @@ object EnvironmentalCorrector {
             if (xIsRpm) map.lookup(rpm, load) else map.lookup(load, rpm)
         } ?: 0.02  // default from ME7 docs
         val evtmod = intakeAirTemp + (coolantTemp - intakeAirTemp) * blendFactor
-        val fwft = (intakeAirTemp + 673.425) / 731.334
+        val fwft = fwftbrta?.let { EcuCalibrationSnapshot.lookup1d(it, intakeAirTemp) }?.takeIf { it.isFinite() && it > 0.0 }
+            ?: ((intakeAirTemp + 673.425) / 731.334)
         val denom = evtmod + 273.0
         if (!denom.isFinite() || denom <= 0.0) return 1.0
         return 273.0 / denom * fwft

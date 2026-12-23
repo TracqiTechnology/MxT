@@ -131,6 +131,7 @@ enum class LogTool(
     DUAL_INJECTION("dual-injection", "Dual injection", LogConsumer.DUAL_INJECTION, single = true),
     FKKVS("fkkvs", "FKKVS Linearization", LogConsumer.FKKVS),
     KFZW("kfzw", "KFZW Knock Overlay", LogConsumer.KFZW_KNOCK),
+    INTAKE_TEMP("intake-temp", "Intake temperature", LogConsumer.INTAKE_TEMP),
     SIMULATOR("simulator", "Simulate", LogConsumer.SIMULATOR);
 
     fun appliesTo(family: EcuPlatform): Boolean =
@@ -158,6 +159,7 @@ enum class LogTool(
         DUAL_INJECTION -> CalibrationTab.DUAL_INJECTION
         FKKVS -> CalibrationTab.FUELING
         KFZW -> CalibrationTab.KFZW
+        INTAKE_TEMP -> CalibrationTab.ME7_MAPS
         OPTIMIZER, SIMULATOR -> null
     }
 }

@@ -15,6 +15,8 @@ import domain.math.map.Map3d
 import domain.model.fkkvs.FkkvsAnalysisResult
 import domain.model.fkkvs.FkkvsAnalyzer
 import domain.model.fueltrim.FuelTrimAnalyzer
+import domain.model.intaketemp.IntakeTempLogs
+import domain.model.intaketemp.IntakeTempRow
 import domain.model.kfmiop.Kfmiop
 import domain.model.kfzw.KfzwKnockOverlay
 import domain.model.kfzw.KfzwKnockOverlayResult
@@ -318,6 +320,9 @@ class ParserLogSessionRepository(
             dampingFactor = dampingFactor
         )
     }
+
+    override suspend fun loadIntakeTempRows(files: List<File>, hack5120: Boolean): List<IntakeTempRow> =
+        withContext(dispatchers.io) { IntakeTempLogs.load(files, hack5120) }
 
     override suspend fun parsePfiSplitFile(file: File): Map<Med17LogFileContract.Header, List<Double>> =
         withContext(dispatchers.io) {

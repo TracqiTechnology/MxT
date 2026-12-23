@@ -164,7 +164,8 @@ data class AirflowPlantModel(
             kfurl = kfurl,
             plsol = pSafe,
             kfprg = kfprg,
-            fpbrkds = me7Cal.kfpbrkAt(100.0, rpm)
+            fpbrkds = me7Cal.kfpbrkAt(100.0, rpm),
+            ftbr = baseCal.ftbrAt(rpm, 150.0, iatC, coolantC)
         )
         val nominalRl = Rlsol.rlsol(
             pu = baroMbar,
@@ -174,7 +175,8 @@ data class AirflowPlantModel(
             kfurl = kfurl,
             plsol = pSafe,
             kfprg = kfprg,
-            fpbrkds = me7Cal.kfpbrkAt(initialRl.coerceIn(0.0, 480.0), rpm)
+            fpbrkds = me7Cal.kfpbrkAt(initialRl.coerceIn(0.0, 480.0), rpm),
+            ftbr = baseCal.ftbrAt(rpm, initialRl, iatC, coolantC)
         )
         return (nominalRl * ve).coerceIn(5.0, 500.0)
     }
