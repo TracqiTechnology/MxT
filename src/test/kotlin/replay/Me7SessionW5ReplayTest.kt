@@ -293,8 +293,8 @@ class Me7SessionW5ReplayTest {
 
         clickWrite("kfmiop-write-button")
         // 100 % torque at 212.97 % load before and 293.26 % (rl of 3000 mbar) after: x 0.726, and 600 Nm / 0.726 = 826.
-        val reference = if (Me7SessionW5.titlesOf(pair).damosOnlyMaps) "Written with it: KFMDS × 0.726 and MDNORM 600 → 830 Nm."
-            else "Written with it: MDNORM 600 → 830 Nm. Not in this definition: KFMDS × 0.726."
+        val reference = if (Me7SessionW5.titlesOf(pair).damosOnlyMaps) "Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.726, MDNORM 600 → 830 Nm."
+            else "Written with it: KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.726, MDNORM 600 → 830 Nm. Not in this definition: KFMDS × 0.726."
         assertTrue(
             allTexts().any { it == "Are you sure you want to write KFMIOP to the binary? $reference" },
             "$pair: KFMIOP confirmation text: ${allTexts().filter { "KFMIOP to" in it }}"

@@ -22,6 +22,9 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
     private val xdf = RawXdf(definition)
     private fun table(name: String) = xdf.tables.first { it.name == name }
 
+    /** The maps that hold a torque in % of MDNORM. */
+    private val inPercent = arrayOf("KFMDS", "KFMRES", "KFMRESK", "KFDMDARO", "KFDMDADP")
+
     @Test
     fun `a rescaled KFMIOP takes KFMI_UM along`() = onDraft({}) { draft ->
         val stock = draft.readBytes()
@@ -37,13 +40,13 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
         typeInto("kfmiop-target-boost-pressure", "3800")
         click("kfmiop-write-button")
         waitForTag("write-confirm-yes")
-        assertTrue(Regex("Written with it: KFMDS × 0\\.\\d{3} and MDNORM 600 → \\d+ Nm\\.").containsMatchIn(screen()), screen())
+        assertTrue(Regex("Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0\\.\\d{3}, MDNORM 600 → \\d+ Nm\\.").containsMatchIn(screen()), screen())
         click("write-confirm-yes")
         waitUntil("the page warns", timeoutMillis = WAIT_MS) { exists("kfmiop-monitor-warning-text") }
         assertEquals("The torque monitor doesn't match this file: KFMI_UM.", text("kfmiop-monitor-warning-text"))
         val rescaled = draft.readBytes()
         assertReference(stock, rescaled)
-        assertOnly(stock, rescaled, "KFMIOP", "KFZWOP", "KFZWOP2", "KFMDS", "MDNORM")
+        assertOnly(stock, rescaled, "KFMIOP", "KFZWOP", "KFZWOP2", "MDNORM", *inPercent)
         assertEquals(table("KFMI_UM").z.values(stock), table("KFMI_UM").z.values(rescaled), "writing KFMIOP leaves the monitor alone")
 
         click("kfmiop-monitor-show")
@@ -76,7 +79,7 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
         assertEquals("", screen())
         click("write-confirm-yes")
         waitUntil("KFMIOP is written again", timeoutMillis = WAIT_MS) { !exists("write-confirm-yes") && exists("kfmiop-write-status") && "ritten" in text("kfmiop-write-status") }
-        for (map in listOf("MDNORM", "KFMDS")) assertEquals(table(map).z.values(written), table(map).z.values(draft.readBytes()), map)
+        for (map in listOf("MDNORM", *inPercent)) assertEquals(table(map).z.values(written), table(map).z.values(draft.readBytes()), map)
     }
 
     /** Each cell stands for the Nm per load it stood for, and the drag torque takes as many Nm as before. */
@@ -92,6 +95,12 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
         for (rpm in listOf(1500.0, 3000.0, 5000.0)) for (load in listOf(20.0, 100.0, 180.0)) {
             val lost = drag.at(before, load, rpm) / 100 * old
             assertEquals(lost, drag.at(after, load, rpm) / 100 * new, lost * 0.02, "drag torque at $load % load and $rpm rpm")
+        }
+        // Idle reserve and anti-jerk stand on axes of their own: each cell keeps its Nm, to half a count of 0.098 or 0.0015 % and MDNORM's 5 Nm.
+        for (map in inPercent.drop(1)) table(map).z.let { z ->
+            for ((was, now) in z.values(before).flatten().zip(z.values(after).flatten()))
+                assertEquals(was / 100 * old, now / 100 * new, z.oneCount(before) / 200 * new + was / 100 * 5.5, "$map: $was % of $old Nm")
+            assertTrue(z.values(before) != z.values(after), "$map stayed as it was")
         }
     }
 

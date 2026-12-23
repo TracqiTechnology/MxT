@@ -86,7 +86,7 @@ class IntakeTempAgentTest {
 
         val rescaled = run("kfmiop", apply = true, "target_map_mbar" to 4000.0, "target_boost_mbar" to 3800.0)
         assertTrue(rescaled.ok && "torque_monitor" in rescaled["next"]!!.jsonPrimitive.content, "$rescaled")
-        assertTrue("KFMDS × " in rescaled["torque_reference"]!!.jsonPrimitive.content && "MDNORM 600 → " in rescaled["torque_reference"]!!.jsonPrimitive.content, "$rescaled")
+        assertTrue("Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and KFDMDADP × " in rescaled["torque_reference"]!!.jsonPrimitive.content && "MDNORM 600 → " in rescaled["torque_reference"]!!.jsonPrimitive.content, "$rescaled")
         val norm = RawXdf(xdf).tables.first { it.name == "MDNORM" }.z.values(draft.readBytes())[0][0]
         assertTrue("MDNORM 600 → ${norm.toInt()} Nm" in rescaled["torque_reference"]!!.jsonPrimitive.content && norm > 800, "$norm Nm: $rescaled")
         val before = draft.readBytes()

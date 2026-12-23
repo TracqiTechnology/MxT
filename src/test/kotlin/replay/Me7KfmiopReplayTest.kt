@@ -91,7 +91,7 @@ class Me7KfmiopReplayTest : ReplayTestBase() {
             onNodeWithText("Write KFMIOP to R1").performClick()
             waitForIdle()
             // 100 % torque stood for 212.93 % load and now for 248.23 %, rl of 2550 mbar: x 0.858, and 600 Nm / 0.858 = 699.
-            onNodeWithText("Are you sure you want to write KFMIOP to the binary? Written with it: KFMDS × 0.858 and MDNORM 600 → 700 Nm.").assertExists()
+            onNodeWithText("Are you sure you want to write KFMIOP to the binary? Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.858, MDNORM 600 → 700 Nm.").assertExists()
             onNodeWithTag("shared-axis-warning").assertExists()
             val affected = nodeText("shared-axis-affected-list")
             assertTrue(

@@ -82,7 +82,7 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
     /**
      * [map] was written in [step]: the screen's result [shown] is in the BIN, nothing outside the map and
      * [shares] moved, and the values it was meant to change went [direction] (+1 up, -1 down, 0 either way).
-     * [torqueScale] is what the write multiplied ME7's torque per load by, if it did: KFMDS and MDNORM go with it.
+     * [torqueScale] is what the write multiplied ME7's torque per load by, if it did: MDNORM and the torques in % of it go with it.
      */
     fun wrote(
         step: String, map: String, table: RawXdf.Table, before: ByteArray, after: ByteArray,
@@ -92,7 +92,7 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
         for (t in listOf(table) + shares) for (a in listOfNotNull(t.x, t.y)) if (!movesAxes && a.address != null)
             assertEquals(a.values(before), a.values(after), "$pair ${tune.word}: $step: writing $map moved an axis of ${t.name}")
         if (shown != null) assertShows("$step: result of $map", table.z, after, shown, rounding = true)
-        val followers = if (listed == null) emptyList() else followers(step, map, table, before, after, listed, torqueScale) + listOfNotNull(torqueScale?.let { torqueInNm(step, before, after, it) })
+        val followers = if (listed == null) emptyList() else followers(step, map, table, before, after, listed, torqueScale) + (torqueScale?.let { torqueInNm(step, before, after, it) } ?: emptyList())
         val own = (listOf(table) + shares + followers).flatMap { listOfNotNull(it.z.bytes, it.x?.bytes, it.y?.bytes) }
         val outside = SweepOracles.nonChecksumChangedOffsets(before, after).filter { o -> own.none { o in it } }
         assertTrue(outside.isEmpty(), "$pair ${tune.word}: $step: writing $map also changed ${outside.size} bytes outside it, first at 0x${outside.firstOrNull()?.toString(16)}")
@@ -154,15 +154,22 @@ class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
 
     /**
      * MDNORM, the Nm that 100 % torque stands for, after a KFMIOP write that multiplied torque per load by [scale]: the old
-     * Nm over it, to 10 Nm, and at most the 1270 Nm that Motor 1 can carry. Null where the car's definition lacks the map.
+     * Nm over it, to 10 Nm, and at most the 1270 Nm that Motor 1 can carry. The idle reserve and the anti-jerk limits, torques
+     * in % of it on axes of their own, go x [scale]. A map the car's definition lacks is left out.
      */
-    private fun torqueInNm(step: String, before: ByteArray, after: ByteArray, scale: Double): RawXdf.Table? {
-        val norm = xdf.tables.firstOrNull { it.name == "MDNORM" }?.takeIf { defines(it.name) } ?: return null
+    private fun torqueInNm(step: String, before: ByteArray, after: ByteArray, scale: Double): List<RawXdf.Table> {
+        val inPercent = listOf("KFMRES", "KFMRESK", "KFDMDARO", "KFDMDADP").mapNotNull { name -> xdf.tables.firstOrNull { it.name == name }?.takeIf { defines(name) } }
+        for (t in inPercent) {
+            val was = t.z.values(before).flatten(); val now = t.z.values(after).flatten()
+            for (i in was.indices) assertEquals(was[i] * scale, now[i], t.z.oneCount(before) * 0.51 + was[i] * 0.002, "$pair ${tune.word}: $step: ${t.name} held ${was[i]} %, and torque per load went x $scale")
+            lines += Line(step, "${t.name} (same Nm)", was.average(), now.average(), was.indices.count { was[it] != now[it] })
+        }
+        val norm = xdf.tables.firstOrNull { it.name == "MDNORM" }?.takeIf { defines(it.name) } ?: return inPercent
         val old = norm.z.values(before)[0][0]; val new = norm.z.values(after)[0][0]
         assertEquals(minOf(old / scale, maxOf(old, 1270.0)), new, 5.0 + old * 0.004, "$pair ${tune.word}: $step: MDNORM was $old Nm, and torque per load went x $scale")
         assertTrue(new != old, "$pair ${tune.word}: $step: MDNORM stayed at $old Nm")
         lines += Line(step, "MDNORM (Nm of 100 % torque)", old, new, 1)
-        return norm
+        return inPercent + norm
     }
 
     /** [t] gives on its new breakpoints what it gave there before; with [onlyCovered], where it had values before. False for a table with no readable axes, which says nothing. */

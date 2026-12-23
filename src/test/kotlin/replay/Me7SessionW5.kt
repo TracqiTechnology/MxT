@@ -184,14 +184,46 @@ object Me7SessionW5 {
         "0e1c0e1c6e1c611cad1c791d5d1e101fb620d621d6210e1c0e1c6e1c611cad1c791d5d1e101fb620d621d621"
     // KFMDS z, after the KFMIOP write: resampled (#184: it shares KFMIOP's axes) and x 0.726, the new torque scale
     private const val MDS_Z_WRITTEN =
-        "4f0d100dd30c390ca80b660bf70ac30aa90aa70aa70a8a0c2d0ce70b500baa0a780afc09a5098a0986098609" +
-        "730c0c0ca80b210b820a390aa40945092c0928092809730c0c0ca80b210b820a390aa209340911090b090b09" +
-        "ba0c1e0cb00b2a0b870a310ac1093c090b0905090509df0c520cec0b650be20a980a170ab5097e0970097009" +
-        "030d7e0c2f0cad0b420b020b6f0a1d0afa09f409f409be0d730d3d0d9d0c2a0cde0b710b390b320b310b310b" +
-        "610e1b0ef70d940d3d0d000da10c5b0c510c530c530c130f0e0ff80eaf0e730e510e000eb80da20da20da20d" +
-        "cd0fca0fbc0f940f6c0f600f360f1b0f1a0f1b0f1b0f9f109e109e10a010b010bd10bd10c710d110d310d310" +
-        "9d11a711b711e111fb1121126f120313351335133513dd12021322134513c4130c1473147915df15df15df15" +
-        "5e147114a214d0147c15e915a51606189118911891185e147114a214d0147c15e915a5160618911891189118"
+        "500d100dd30c390ca80b660bf70ac40aaa0aa80aa80a8a0c2d0ce70b510baa0a780afd09a5098b0987098709" +
+        "740c0c0ca90b220b820a3a0aa40946092c0929092909740c0c0ca90b220b820a3a0aa309340911090c090c09" +
+        "ba0c1f0cb00b2a0b880a310ac1093c090c0905090509df0c520cec0b650be20a980a180ab5097f0970097009" +
+        "030d7e0c2f0cae0b420b020b700a1e0afa09f509f509bf0d740d3d0d9e0c2b0cde0b720b3a0b330b320b320b" +
+        "610e1c0ef80d950d3d0d000da20c5c0c520c540c540c130f0f0ff80eb00e740e510e000eb90da20da20da20d" +
+        "cd0fca0fbd0f940f6c0f610f370f1c0f1b0f1c0f1c0fa0109f109e10a110b110bd10bd10c810d210d410d410" +
+        "9e11a811b711e111fc11221270120413351335133513dd12021322134513c5130c1474147915e015e015e015" +
+        "5f147114a314d0147c15ea15a61606189118911891185f147114a314d0147c15ea15a6160618911891189118"
+    // Torques in % of MDNORM on axes of their own, x 0.726 to the nearest count: idle reserve (u8) and anti-jerk (u16).
+    private class InPercent(val at: Int, val stock: String, val written: String)
+    private val IN_PERCENT = mapOf(
+        "KFMRES" to InPercent(
+            0x112AB,
+            "090b0b0c0a0e0e0f0d0e1012120d0f110d0b050000000000",
+            "07080809070a0a0b090a0c0d0d090b0c0908040000000000"
+        ),
+        "KFMRESK" to InPercent(
+            0x112C3,
+            "201c191724201b1724241d1724241d171717171700000000",
+            "171412111a1714111a1a15111a1a15111111111100000000"
+        ),
+        "KFDMDARO" to InPercent(
+            0x1DE7C,
+            "1e05900290021e0566066606ae07cc0c1e05900290021e0566066606ae07cc0c1e05900290021e0566066606" +
+            "ae07cc0c34339002de031e0566066606ae07cc0c34339002de031e0566066606ae07cc0c34339002de031e05" +
+            "66066606ae07cc0c",
+            "b703dc01dc01b703a504a50494054b09b703dc01dc01b703a504a50494054b09b703dc01dc01b703a504a504" +
+            "94054b092e25dc01cf02b703a504a50494054b092e25dc01cf02b703a504a50494054b092e25dc01cf02b703" +
+            "a504a50494054b09"
+        ),
+        "KFDMDADP" to InPercent(
+            0x1DE1C,
+            "1e05900290021e0566066606ae07cc0c1e05900290021e0566066606ae07cc0c1e05900290021e0566066606" +
+            "ae07cc0c34339002de031e0566066606ae07cc0c34339002de031e0566066606ae07cc0c34339002de031e05" +
+            "66066606ae07cc0c",
+            "b703dc01dc01b703a504a50494054b09b703dc01dc01b703a504a50494054b09b703dc01dc01b703a504a504" +
+            "94054b092e25dc01cf02b703a504a50494054b092e25dc01cf02b703a504a50494054b092e25dc01cf02b703" +
+            "a504a50494054b09"
+        ),
+    )
     /** MDNORM, u8 x 10 Nm: 600 before the KFMIOP write, 600 / 0.726 after it. */
     private const val MDNORM_AT = 0x101A3
     private const val MDNORM_WRITTEN = "53"
@@ -330,6 +362,7 @@ object Me7SessionW5 {
         assertBytes("$what KFMIOP rpm axis", image, IOP.y.at, IOP_Y_STOCK)
         assertBytes("$what KFMIOP", image, IOP.z.at, IOP_Z_STOCK)
         assertBytes("$what KFMDS", image, MDS.z.at, MDS_Z_STOCK)
+        for ((name, map) in IN_PERCENT) assertBytes("$what $name", image, map.at, map.stock)
         assertBytes("$what KFDZK", image, DAMOS_ONLY_MAPS.getValue("KFDZK").first, DZK_Z_STOCK)
         assertBytes("$what KFSWKFZK", image, DAMOS_ONLY_MAPS.getValue("KFSWKFZK").first, SWKFZK_Z_STOCK)
         assertBytes("$what KFZWOP", image, ZWOP.z.at, ZWOP_Z_STOCK)
@@ -348,7 +381,7 @@ object Me7SessionW5 {
     /**
      * The BIN the 3000/2500 mbar KFMIOP write (rpm[15] 6520 -> 7000) must leave: [pre] with the new load
      * axis, rpm[15] = 7000 / 0.25 = 28000 = "60 6d", the rescaled torque, and KFZWOP and KFZWOP2 looked up
-     * on the new breakpoints (rows past 6520 rpm and columns past 191.25 % hold the old edge). KFMDS and MDNORM
+     * on the new breakpoints (rows past 6520 rpm and columns past 191.25 % hold the old edge). MDNORM and the torques in % of it
      * keep their Nm on the new torque scale.
      */
     fun kfmiopWritten(pre: ByteArray, damosOnlyMaps: Boolean): ByteArray = pre.copyOf()
@@ -359,6 +392,7 @@ object Me7SessionW5 {
         .with(ZWOP2.z.at, ZWOP2_Z_WRITTEN)
         .also { if (damosOnlyMaps) it.with(MDS.z.at, MDS_Z_WRITTEN) } // #184: only where the XDF defines KFMDS
         .with(MDNORM_AT, MDNORM_WRITTEN)
+        .also { image -> for (map in IN_PERCENT.values) image.with(map.at, map.written) }
 
     /**
      * The BIN the KFZW write on a 16-bit load axis must leave: [pre] with the axis stretched to rl(2500),
