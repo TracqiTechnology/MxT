@@ -12,8 +12,47 @@ concurrency:
 
 permissions:
   contents: read
+  # Lets Skyhook find the earlier run whose passing tests it can leave out.
+  actions: read
 
 jobs:
+  # The tests of the tagged suites that reach the change. `./gradlew test` leaves
+  # these tags out, so each has its own job below, which this plan feeds.
+  plan:
+    name: Pick the tagged suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      record: ${{ steps.affected.outputs.record }}
+      replay: ${{ steps.lists.outputs.replay }}
+      replay_run: ${{ steps.lists.outputs.replay_run }}
+      fixtures: ${{ steps.lists.outputs.fixtures }}
+      fixtures_run: ${{ steps.lists.outputs.fixtures_run }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - id: affected
+        uses: TracqiTechnology/Skyhook/affected@v0
+        with:
+          tools: gradle
+          run: "false"
+      # No --tests arguments with `run` true means the whole suite.
+      - id: lists
+        env:
+          PLAN_FILE: ${{ steps.affected.outputs.file }}
+        run: |
+          set -euo pipefail
+          all=$(jq 'any(.projects[]; .scope == "all")' "$PLAN_FILE")
+          list() {
+            local args=""
+            [ "$all" = true ] || args=$(jq -r --arg tag "$2" '[.projects[].tests[] | select(.tag == $tag) | .only[]] | unique | map("--tests " + .) | join(" ")' "$PLAN_FILE")
+            echo "$1=$args" >> "$GITHUB_OUTPUT"
+            if [ "$all" = true ] || [ -n "$args" ]; then echo "$1_run=true"; else echo "$1_run=false"; fi >> "$GITHUB_OUTPUT"
+          }
+          list replay replay
+          list fixtures contributed-fixture
+
   test:
     name: Regression suite (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -47,24 +86,18 @@ jobs:
         shell: bash
         run: echo "::notice title=Private MED17 tests skipped::This pull request comes from a fork, so tests that read the private MED17 XDFs, BINs and logs are skipped. They run once a maintainer's branch or the merge queue picks the change up."
 
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: false
-
-      # Skyhook picks the tests of `./gradlew test` that reach the change, and runs
-      # everything when it can't tell. `sh` is there because Windows can't start
-      # `./gradlew` itself.
+      # Skyhook picks the tests of `./gradlew test` that reach the change, runs
+      # everything when it can't tell, and leaves out what passed in an earlier run
+      # of this pull request. `sh` is there because Windows can't start `./gradlew`
+      # itself.
       - name: Run the tests this change needs
-        shell: bash
+        uses: TracqiTechnology/Skyhook/affected@v0
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-          THROUGH: ${{ runner.os == 'Linux' && 'xvfb-run -a' || runner.os == 'Windows' && 'sh' || '' }}
           ORG_GRADLE_PROJECT_mxtInternalFixtures: ${{ env.MXT_PRIVATE_TEST_DATA_ROOT || format('{0}/no-private-test-data', github.workspace) }}
           ORG_GRADLE_PROJECT_requirePrivateTestData: ${{ env.MXT_REQUIRE_PRIVATE_TEST_DATA || 'false' }}
-        run: |
-          what=--all
-          [ -z "$BASE" ] || what="--base=$BASE"
-          uvx --from git+https://github.com/TracqiTechnology/Skyhook@v0.7.1 python -m skyhook affected "$what" --tool gradle --run ${THROUGH:+--through "$THROUGH"}
+        with:
+          tools: gradle
+          through: ${{ runner.os == 'Linux' && 'xvfb-run -a' || runner.os == 'Windows' && 'sh' || '' }}
 
       - name: Upload test report
         if: always()
@@ -77,6 +110,8 @@ jobs:
 
   contributed-fixtures:
     name: Public contributor fixtures
+    needs: plan
+    if: needs.plan.outputs.fixtures_run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -89,7 +124,11 @@ jobs:
       - name: Fetch hash-pinned public contributor fixtures
         run: python3 tools/fixtures/fetch_contributed.py
       - name: Validate contributed fixtures
-        run: ./gradlew contributedFixtureTest
+        env:
+          TESTS: ${{ needs.plan.outputs.fixtures }}
+        run: |
+          read -ra tests <<<"$TESTS"
+          ./gradlew contributedFixtureTest "${tests[@]}"
       - name: Upload contributor fixture report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -110,27 +149,23 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: false
       # Runs the tests as an outside contributor sees them: every test that needs
-      # the private data must skip cleanly, and everything else must pass.
+      # the private data must skip cleanly, and everything else must pass. Any of
+      # the picked tests may read that data, so it repeats all of them.
       - name: Run the tests this change needs without the private data
+        uses: TracqiTechnology/Skyhook/affected@v0
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-          THROUGH: xvfb-run -a
           ORG_GRADLE_PROJECT_mxtInternalFixtures: ${{ github.workspace }}/no-private-test-data
-        run: |
-          what=--all
-          [ -z "$BASE" ] || what="--base=$BASE"
-          uvx --from git+https://github.com/TracqiTechnology/Skyhook@v0.7.1 python -m skyhook affected "$what" --tool gradle --run ${THROUGH:+--through "$THROUGH"}
+        with:
+          tools: gradle
+          through: xvfb-run -a
       - name: Count skipped tests
         if: always()
         run: |
           python3 - <<'PY'
           import glob, xml.etree.ElementTree as ET
           tests = skipped = 0
-          for f in glob.glob("build/test-results/test/TEST-*.xml"):
+          for f in glob.glob("**/build/test-results/test/TEST-*.xml", recursive=True):
               r = ET.parse(f).getroot()
               tests += int(r.get("tests", 0)); skipped += int(r.get("skipped", 0))
           print(f"::notice title=Fork view::{tests} tests, {skipped} skipped for lack of private test data")
@@ -138,6 +173,8 @@ jobs:
 
   replay:
     name: Real-wiring replay tests (shard ${{ matrix.shard }})
+    needs: plan
+    if: needs.plan.outputs.replay_run == 'true'
     runs-on: ubuntu-latest
     # One runner took about 43 minutes for the whole suite, so it runs in two shards
     # (see replayShard in build.gradle.kts).
@@ -164,6 +201,8 @@ jobs:
         continue-on-error: true
         run: python3 tools/fixtures/fetch_contributed.py
       - name: Run real-wiring replay suite
+        env:
+          TESTS: ${{ needs.plan.outputs.replay }}
         run: |
           # With the private data installed (same-repo PRs, merge queue) the replay
           # suite is strict: a missing fixture fails instead of skipping. Fork PRs
@@ -171,7 +210,8 @@ jobs:
           if [ "${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}" = "true" ]; then
             export MXT_REPLAY_STRICT=true
           fi
-          xvfb-run -a ./gradlew replayTest -PreplayShard=${{ matrix.shard }} \
+          read -ra tests <<<"$TESTS"
+          xvfb-run -a ./gradlew replayTest -PreplayShard=${{ matrix.shard }} "${tests[@]}" \
             "-PmxtInternalFixtures=${MXT_PRIVATE_TEST_DATA_ROOT:-$GITHUB_WORKSPACE/no-private-test-data}" \
             "-PrequirePrivateTestData=${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}"
       - name: Upload replay test report
@@ -187,6 +227,8 @@ jobs:
   # file sharing, such as writing a BIN while the app is still re-reading it.
   replay-windows:
     name: Real-wiring BIN write races (Windows)
+    needs: plan
+    if: needs.plan.outputs.replay_run == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -203,11 +245,14 @@ jobs:
           ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
       - name: Run the Windows replay tests
         shell: bash
+        env:
+          TESTS: ${{ needs.plan.outputs.replay }}
         run: |
           if [ "${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}" = "true" ]; then
             export MXT_REPLAY_STRICT=true
           fi
-          ./gradlew replayTest -PreplayTag=replay-windows \
+          read -ra tests <<<"$TESTS"
+          ./gradlew replayTest -PreplayTag=replay-windows "${tests[@]}" \
             "-PmxtInternalFixtures=${MXT_PRIVATE_TEST_DATA_ROOT:-$GITHUB_WORKSPACE/no-private-test-data}" \
             "-PrequirePrivateTestData=${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}"
       - name: Upload replay test report
@@ -323,11 +368,12 @@ jobs:
   required-gate:
     name: Required PR Gate
     if: always()
-    needs: [test, contributed-fixtures, fork-view, replay, replay-windows, verify-test-catches-bug]
+    needs: [plan, test, contributed-fixtures, fork-view, replay, replay-windows, verify-test-catches-bug]
     runs-on: ubuntu-latest
     steps:
       - name: Require every platform suite to pass
         env:
+          PLAN_RESULT: ${{ needs.plan.result }}
           TEST_RESULT: ${{ needs.test.result }}
           FIXTURE_RESULT: ${{ needs.contributed-fixtures.result }}
           FORK_VIEW_RESULT: ${{ needs.fork-view.result }}
@@ -335,10 +381,17 @@ jobs:
           REPLAY_WINDOWS_RESULT: ${{ needs.replay-windows.result }}
           VERIFY_RESULT: ${{ needs.verify-test-catches-bug.result }}
         run: |
+          test "$PLAN_RESULT" = "success"
           test "$TEST_RESULT" = "success"
-          test "$FIXTURE_RESULT" = "success"
           test "$FORK_VIEW_RESULT" = "success"
-          test "$REPLAY_RESULT" = "success"
-          test "$REPLAY_WINDOWS_RESULT" = "success"
+          # The tagged suites skip when the plan picked none of their tests.
+          for result in "$FIXTURE_RESULT" "$REPLAY_RESULT" "$REPLAY_WINDOWS_RESULT"; do
+            test "$result" = "success" || test "$result" = "skipped"
+          done
           # The verify job only runs on pull_request events; merge_group skips it.
           test "$VERIFY_RESULT" = "success" || test "$VERIFY_RESULT" = "skipped"
+      # Only now have all the tests of the plan passed: the next push of this pull
+      # request leaves out the ones nothing has changed for.
+      - uses: TracqiTechnology/Skyhook/affected/passed@v0
+        with:
+          record: ${{ needs.plan.outputs.record }}

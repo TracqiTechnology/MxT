@@ -62,13 +62,15 @@ helpers (`editCell`, `pasteBlock`, `clickWriteAndConfirm`). Base-class notes:
 
 ## What CI runs
 
-In the `test` matrix and the fork-view job of `pull-request.yml`,
-`skyhook affected` picks the tests of `./gradlew test` that reach the pull
-request's change, and runs all of them when it can't tell. See the list with
-`skyhook affected`.
+On a pull request, `skyhook affected` picks the tests that reach the change, and
+runs all of them when it can't tell. See the list with `skyhook affected`.
 
-`replayTest`, `contributedFixtureTest` and `binSweepTest` are separate tasks that
-Skyhook does not pick, so their jobs run them whole.
+- The `test` matrix and the fork-view job run the picked tests of `./gradlew test`.
+- The contributed-fixture, replay and Windows replay jobs get the picked classes
+  of their tags from the `plan` job. A job with none is skipped.
+- The BIN sweep in `real-files.yml` runs only when the change reaches it.
+- A later push to the same pull request leaves out what already passed and
+  nothing has changed for.
 
 ## Installed customer workflows
 
