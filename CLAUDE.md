@@ -18,7 +18,8 @@ Read `TESTING.md` before writing or changing any test.
   data is private: access it only through `support.PrivateTestData` /
   `@RequiresPrivateTestData`, and never commit it or quote its contents.
 - **Test-only tasks make no `src/main/`, `core/src/main/`, or `ecu-*/src/main/` changes.**
-- Test tiers: `./gradlew test` (fast), `replayTest` (real wiring),
+- Test tiers: `./gradlew test` (fast), `replayTest` (real wiring), `realTuneTest`
+  (every BIN and definition tuned through the real UI),
   `internalFixtureTest` (private corpus), `contributedFixtureTest`.
 
 ## Agents and skills

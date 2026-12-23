@@ -6,7 +6,7 @@ import java.io.File
  * Every real XDF and BIN pair in the repository and the private test data, by
  * platform. The whole-BIN sweep and the real-wiring sessions both read this list.
  *
- * Scope: `quick` (pull requests) runs one pair per platform; `full` (every push to
+ * Scope: `quick` (pull requests) runs one pair per platform; `full` (every push to develop and
  * master) runs every pair. Set it with -PsweepScope=full, the system property
  * `mxt.sweep.scope` or the environment variable MXT_SWEEP_SCOPE.
  */

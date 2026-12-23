@@ -4,9 +4,10 @@ on:
   push:
     branches: [develop]
 
+# Every push runs all its tests to the end: a second push must not cancel the first one's. Only publishing takes turns
+# (the pre-release job below).
 concurrency:
-  group: pre-release
-  cancel-in-progress: true
+  group: pre-release-${{ github.sha }}
 
 permissions:
   contents: read
@@ -229,10 +230,24 @@ jobs:
   pre-release:
     needs: [check-version, build-macos, build-windows, build-linux, windows-verification]
     runs-on: ubuntu-latest
+    # One release at a time: this job deletes the previous beta and publishes its own.
+    concurrency:
+      group: publish-pre-release
     permissions:
       contents: write
     steps:
+      - name: Is this still the newest push?
+        id: newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # An older push whose tests finished later must not replace the newer beta.
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          if [ "$head" = "$GITHUB_SHA" ]; then echo "newest=true" >> "$GITHUB_OUTPUT"
+          else echo "newest=false" >> "$GITHUB_OUTPUT"; echo "::notice::$GITHUB_REF_NAME has moved on to $head, whose own run publishes the beta."; fi
+
       - name: Delete previous beta pre-releases
+        if: steps.newest.outputs.newest == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
@@ -263,6 +278,7 @@ jobs:
             }
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.newest.outputs.newest == 'true'
         with:
           # The verification workflow also uploads a preview MSI and ZIP.
           pattern: '{macos-aarch64,windows-packages,linux-packages}'
@@ -270,11 +286,13 @@ jobs:
           path: artifacts
 
       - name: Flatten artifacts
+        if: steps.newest.outputs.newest == 'true'
         run: |
           mkdir -p flat
           find artifacts -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*.deb' -o -name '*.jar' -o -name '*.tar.gz' -o -name '*.zip' \) -exec cp {} flat/ \;
 
       - name: Create GitHub Pre-Release
+        if: steps.newest.outputs.newest == 'true'
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: v${{ needs.check-version.outputs.version }}

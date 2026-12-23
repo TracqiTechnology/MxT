@@ -1,0 +1,382 @@
+package replay
+
+import domain.model.me7.Me7Checksum
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.pow
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.test.fail
+
+/** Which way a session turns every knob: more boost, timing, fuel and airflow scaling, or less of each. */
+enum class Tune(val sign: Int, val word: String) {
+    MORE(1, "more"), LESS(-1, "less");
+
+    /** [change] in this tune's direction. */
+    fun by(change: Double): Double = sign * change
+}
+
+/**
+ * What one real-UI tuning session did, checked against the files and written down as it happens.
+ *
+ * Every line needs four readings: the BIN before (through [RawXdf], not MxT's parser), the same values on the
+ * screen before the edit, the result on the screen, and the BIN after the write. A map gets a line only when
+ * all of them agree and the values moved the way the session asked, so a report cannot list work that was not done.
+ */
+class TuneProof(val pair: BinPair, val tune: Tune, val xdf: RawXdf) {
+
+    data class Line(val step: String, val map: String, val before: Double, val after: Double, val cells: Int)
+
+    /** The rk_w tables proper: the definitions list their axes under longer names. */
+    private val rkw = Regex("Rel fuel mass fac inj type corr HO\\d(?: (?:Gasoline|Ethanol) \\d+)?")
+
+    private val lines = mutableListOf<Line>()
+    private val touched = mutableSetOf<Int>()
+    val maps: Set<String> get() = lines.map { it.map }.toSet()
+
+    fun table(title: String, address: Int): RawXdf.Table =
+        if (pair.isKp) xdf.tables.firstOrNull { it.z.address == address } ?: fail("$pair: no table at 0x${address.toString(16)} in the companion XDF")
+        else xdf.table(title, address)
+
+    /** What the definitions call a map whose slot has another name. */
+    private val bosch = mapOf("RKW" to listOf("RK_W", "INJSYS_RELMCORHOM1_MAP"), "KRKTE_PFI" to listOf("KRKATEPFI"), "KRKTE_GDI" to listOf("KRKATE"), "KRKTE" to listOf("KRKATE"), "TVUB_PFI" to listOf("TVUBAT", "TVUB"),
+        "KFZW" to listOf("IGCTL_AGGDIOUT_GM_0_", "IGCTL_AGGDIPFIOUT_GM_0_"), "KFZWOP" to listOf("ZWOPTL1_CL.TRQMOD_AGOPT.TRQMOD_AGOPT_GM"))
+
+    /** [table] is the map the app takes it for: the definition calls it [slot] itself, not only by a name that starts or ends so. */
+    fun assertIs(slot: String, table: RawXdf.Table) {
+        if (pair.platform != "ME7" && pair.platform != "MED17") return // the other families put maps of their own names in these slots
+        val called = "${table.title} ${table.description}".uppercase()
+        val names = listOf(slot, slot.replace("KFMI", "KFLMI"), slot.replace("_", "")) + bosch[slot].orEmpty()
+        if (names.none { Regex("(?<![A-Z0-9])${Regex.escape(it)}(?![A-Z0-9])").containsMatchIn(called) }) fail("$pair ${tune.word}: the app takes ${table.name} (${table.description.lines().first()}) for $slot")
+    }
+
+    /** Fuel Trim's grid shows one of the BIN's rk_w tables as it is stored. */
+    fun showsATrim(bin: ByteArray, shown: List<List<String>>) {
+        val tried = xdf.tables.filter { rkw.matches(it.title.trim()) }.map { t -> runCatching { assertShows("Fuel Trim's grid (${t.name})", t.z, bin, shown, rounding = true) }.exceptionOrNull() ?: return }
+        throw tried.firstOrNull() ?: AssertionError("$pair ${tune.word}: the definition has no rk_w table")
+    }
+
+    /** The table called [title] whose values in [bin] are the ones on the screen (a definition may list a map twice, in two units). */
+    fun shownTable(title: String, bin: ByteArray, shown: List<List<String>>): RawXdf.Table {
+        val named = xdf.tables.filter { it.name.trim() == title.trim() || it.title.trim() == title.trim() }
+        assertTrue(named.isNotEmpty(), "$pair ${tune.word}: the definition has no table '$title'")
+        val errors = named.map { t -> runCatching { assertShows("$title on opening", t.z, bin, shown) }.exceptionOrNull() }
+        return named[errors.indexOfFirst { it == null }.takeIf { it >= 0 } ?: throw errors.first()!!]
+    }
+
+    /** The screen shows [axis] as [bin] holds it, to the shown decimals (rows and columns may be swapped). */
+    fun assertShows(what: String, axis: RawXdf.Axis, bin: ByteArray, shown: List<List<String>>, rounding: Boolean = false) {
+        val stored = axis.values(bin).let { v -> if (shown.size == v.size && shown[0].size == v[0].size) v else List(v[0].size) { c -> List(v.size) { r -> v[r][c] } } }
+        assertEquals(stored.size to stored[0].size, shown.size to shown[0].size, "$pair ${tune.word}: $what: rows and columns")
+        val count = if (rounding) axis.oneCount(bin) else 0.0
+        for (r in stored.indices) for (c in stored[r].indices) {
+            val text = shown[r][c].replace(",", "")
+            val value = text.toDoubleOrNull() ?: fail("$pair ${tune.word}: $what[$r][$c] shows '${shown[r][c]}', not a number")
+            val lastDigit = 10.0.pow(-(text.substringAfter('.', "").length))
+            val scale = if (pair.isKp) abs(stored[r][c]) * 1e-4 else 0.0 // six decimals of a scale such as 0.001526
+            if (abs(value - stored[r][c]) > lastDigit * 0.501 + count * 1.001 + scale + 1e-9)
+                fail("$pair ${tune.word}: $what[$r][$c] shows $text but the BIN holds ${stored[r][c]} (one count is ${axis.oneCount(bin)})")
+        }
+    }
+
+    /**
+     * [map] was written in [step]: the screen's result [shown] is in the BIN, nothing outside the map and
+     * [shares] moved, and the values it was meant to change went [direction] (+1 up, -1 down, 0 either way).
+     */
+    fun wrote(
+        step: String, map: String, table: RawXdf.Table, before: ByteArray, after: ByteArray,
+        shown: List<List<String>>? = null, direction: Int, shares: List<RawXdf.Table> = emptyList(),
+        listed: List<String>? = null, movesAxes: Boolean = false,
+    ) {
+        for (t in listOf(table) + shares) for (a in listOfNotNull(t.x, t.y)) if (!movesAxes && a.address != null)
+            assertEquals(a.values(before), a.values(after), "$pair ${tune.word}: $step: writing $map moved an axis of ${t.name}")
+        if (shown != null) assertShows("$step: result of $map", table.z, after, shown, rounding = true)
+        val followers = if (listed == null) emptyList() else followers(step, map, table, before, after, listed)
+        val own = (listOf(table) + shares + followers).flatMap { listOfNotNull(it.z.bytes, it.x?.bytes, it.y?.bytes) }
+        val outside = SweepOracles.nonChecksumChangedOffsets(before, after).filter { o -> own.none { o in it } }
+        assertTrue(outside.isEmpty(), "$pair ${tune.word}: $step: writing $map also changed ${outside.size} bytes outside it, first at 0x${outside.firstOrNull()?.toString(16)}")
+        val old = table.z.values(before); val new = table.z.values(after)
+        var up = 0; var down = 0; var sumOld = 0.0; var sumNew = 0.0; var n = 0
+        for (r in old.indices) for (c in old[r].indices) {
+            if (new[r][c] > old[r][c]) up++ else if (new[r][c] < old[r][c]) down++
+            sumOld += old[r][c]; sumNew += new[r][c]; n++
+        }
+        assertTrue(up + down > 0, "$pair ${tune.word}: $step: the write left every value of $map as it was")
+        when (direction) {
+            1 -> assertTrue(up > 0 && down == 0, "$pair ${tune.word}: $step: $map must go up, but $down of $n cells went down ($up up)")
+            -1 -> assertTrue(down > 0 && up == 0, "$pair ${tune.word}: $step: $map must go down, but $up of $n cells went up ($down down)")
+        }
+        own.forEach { range -> touched += range }
+        lines += Line(step, map, sumOld / n, sumNew / n, up + down)
+    }
+
+    private val kpText: String? by lazy { if (pair.isKp) ConfigurationW6.kpText(pair.xdf) else null }
+
+    /**
+     * Whether the car's own definition, not only the XDF this test reads the BIN with, gives MxT a map called [name].
+     * A KP may leave one out (KFMDS). MxT reads a KP's maps named with their address, "KRKTE (AR 1EB44)", and those
+     * without one that are listed once; DSLGRAD, listed for two sensors, it does not.
+     */
+    fun defines(name: String): Boolean {
+        val kp = kpText ?: return xdf.tables.any { it.name == name }
+        val records = Regex("(?<![A-Z0-9_])${Regex.escape(name)}(?= \\((?:AR|RS4) |\\x00)").findAll(kp).toList()
+        return records.size == 1 || records.any { kp.startsWith(" (", it.range.last + 1) }
+    }
+
+    /** Whether a step has written a map the simulator reads boost and load from. */
+    val changesBoost: Boolean get() = maps.any { it in setOf("KFMIOP", "KFMIRL", "KFLDRL", "KFLDIMX") }
+
+    /**
+     * The other maps that read an axis this write moved. The dialog must have named each one ([listed]), and each
+     * must still give the value it gave before at every engine speed and load: its cells are moved onto the new
+     * breakpoints, here by an interpolation of the test's own.
+     */
+    private fun followers(step: String, map: String, table: RawXdf.Table, before: ByteArray, after: ByteArray, listed: List<String>): List<RawXdf.Table> {
+        val moved = listOfNotNull(table.x, table.y).filter { it.address != null && it.values(before) != it.values(after) }.map { it.address }
+        val sharing = xdf.tables.filter { t -> t.z.address != table.z.address && listOf(t.x?.address, t.y?.address).any { it != null && it in moved } }.distinctBy { it.z.address }
+            .filter { t -> defines(t.name) }
+        for (t in sharing) {
+            assertTrue(listed.any { t.name in it }, "$pair ${tune.word}: $step: ${t.name} reads an axis of $map, but the write dialog lists only $listed")
+            if (!follows(step, t, before, after)) continue
+            val old = t.z.values(before); val new = t.z.values(after)
+            lines += Line(step, "${t.name} (same values on the new axis)", old.flatten().average(), new.flatten().average(), new.indices.sumOf { r -> new[r].indices.count { new[r][it] != old[r][it] } })
+        }
+        return sharing
+    }
+
+    /** [t] gives on its new breakpoints what it gave there before; with [onlyCovered], where it had values before. False for a table with no readable axes, which says nothing. */
+    private fun follows(step: String, t: RawXdf.Table, before: ByteArray, after: ByteArray, onlyCovered: Boolean = false): Boolean {
+        val x = t.x?.takeIf { it.address != null } ?: return false; val y = t.y?.takeIf { it.address != null } ?: return false
+        val old = t.z.values(before); val new = t.z.values(after)
+        val xOld = x.values(before).flatten(); val yOld = y.values(before).flatten()
+        val xNew = x.values(after).flatten(); val yNew = y.values(after).flatten()
+        if (old.size != yOld.size || old[0].size != xOld.size || (xOld + yOld).any { !it.isFinite() } || xOld.zipWithNext().any { (a, b) -> b <= a } || yOld.zipWithNext().any { (a, b) -> b <= a }) return false
+        for (r in new.indices) for (c in new[r].indices) {
+            if (onlyCovered && (xNew[c] !in xOld.first()..xOld.last() || yNew[r] !in yOld.first()..yOld.last())) continue
+            val want = between(old, xOld, yOld, xNew[c], yNew[r])
+            // One count of the value, and what one count of either breakpoint changes.
+            val dx = x.oneCount(after); val dy = y.oneCount(after)
+            val slack = listOf(dx to 0.0, -dx to 0.0, 0.0 to dy, 0.0 to -dy).maxOf { (a, b) -> abs(between(old, xOld, yOld, xNew[c] + a, yNew[r] + b) - want) }
+            if (abs(want - new[r][c]) > t.z.oneCount(before) * 1.01 + slack + 1e-9)
+                fail("$pair ${tune.word}: $step: ${t.name}[$r][$c] is ${new[r][c]} on the new axis; the map gave $want there before")
+        }
+        return true
+    }
+
+    private fun between(z: List<List<Double>>, xs: List<Double>, ys: List<Double>, x: Double, y: Double): Double {
+        fun place(axis: List<Double>, v: Double): Pair<Int, Double> {
+            val held = v.coerceIn(axis.first(), axis.last())
+            val i = (axis.indexOfLast { it <= held }).coerceIn(0, maxOf(axis.size - 2, 0))
+            return i to if (axis.size == 1) 0.0 else (held - axis[i]) / (axis[i + 1] - axis[i])
+        }
+        val (c, u) = place(xs, x); val (r, v) = place(ys, y)
+        fun row(i: Int) = z[i][c] + (z[i][minOf(c + 1, xs.lastIndex)] - z[i][c]) * u
+        return row(r) + (row(minOf(r + 1, ys.lastIndex)) - row(r)) * v
+    }
+
+    /**
+     * KFMIRL answers "which load gives this torque", so putting each written load back into KFMIOP must give the
+     * torque of its column. Loads the torque map cannot reach say nothing and are not counted; returns how many were.
+     */
+    fun inverse(step: String, irl: RawXdf.Table, iop: RawXdf.Table, bin: ByteArray, stockBin: ByteArray): Int {
+        fun upright(t: RawXdf.Table, b: ByteArray): Triple<List<List<Double>>, List<Double>, List<Double>> {
+            val z = t.z.values(b)
+            val sideways = t.speedAxis(b) === t.x
+            return Triple(if (sideways) List(z[0].size) { c -> List(z.size) { r -> z[r][c] } } else z, t.otherAxis(b).values(b).flatten(), t.speedAxis(b).values(b).flatten())
+        }
+        val (torque, loads, rpm) = upright(iop, bin)
+        val (load, torques, speeds) = upright(irl, bin)
+        val was = upright(irl, stockBin).first
+        var checked = 0
+        for (r in speeds.indices) for (c in torques.indices) {
+            val top = between(torque, loads, rpm, loads.last(), speeds[r])
+            if (load[r][c] == was[r][c] || torques[c] >= top || load[r][c] <= loads.first() || load[r][c] >= loads.last()) continue
+            val dl = irl.z.oneCount(bin) + iop.otherAxis(bin).oneCount(bin)
+            val back = between(torque, loads, rpm, load[r][c], speeds[r])
+            val slack = listOf(-dl, dl).maxOf { abs(between(torque, loads, rpm, load[r][c] + it, speeds[r]) - back) } + iop.z.oneCount(bin) * 1.01 + irl.otherAxis(bin).oneCount(bin)
+            if (abs(back - torques[c]) > slack)
+                fail("$pair ${tune.word}: $step: at ${speeds[r]} rpm KFMIRL asks ${load[r][c]} % load for ${torques[c]} % torque, but KFMIOP gives $back % there")
+            checked++
+        }
+        assertTrue(checked > 0, "$pair ${tune.word}: $step: no KFMIRL cell could be checked against KFMIOP")
+        return checked
+    }
+
+    /**
+     * The torque map for another sensor range: 100 % torque now stands for [sensor] times the old boost range, so at
+     * the same load a cell reads that much less. Each cell must be its old torque per load, over one common factor.
+     */
+    fun assertTorqueRescaled(step: String, table: RawXdf.Table, before: ByteArray, after: ByteArray, sensor: Double) {
+        val old = table.z.values(before); val new = table.z.values(after)
+        val loads = table.otherAxis(before).values(before).flatten(); val moved = table.otherAxis(before).values(after).flatten()
+        val sideways = table.speedAxis(before) === table.x
+        val count = table.z.oneCount(before); val dx = table.otherAxis(before).oneCount(before)
+        fun stretch(r: Int, c: Int): Double = (if (sideways) r else c).let { if (loads[it] == 0.0) 1.0 else moved[it] / loads[it] }
+        val (r0, c0) = old.indices.flatMap { r -> old[r].indices.map { r to it } }.maxBy { (r, c) -> old[r][c] }
+        val factor = new[r0][c0] / old[r0][c0] / stretch(r0, c0)
+        assertTrue(abs(factor * sensor - 1) < 0.08, "$pair ${tune.word}: $step: the sensor range went x $sensor, but torque per load went x $factor")
+        for (r in old.indices) for (c in old[r].indices) {
+            val load = loads[if (sideways) r else c]
+            val slack = count * 2.01 + old[r][c] * (count / old[r0][c0] + if (load == 0.0) 0.0 else dx * 2 / load)
+            if (abs(new[r][c] - old[r][c] * factor * stretch(r, c)) > slack)
+                fail("$pair ${tune.word}: $step: ${table.name}[$r][$c] went from ${old[r][c]} to ${new[r][c]}; torque per load was scaled by $factor and its load by ${stretch(r, c)}")
+        }
+    }
+
+    /** Every value is [factor] times what it was. Only one that the BIN cannot hold stops short, at the last count of its type. */
+    fun assertScaled(step: String, table: RawXdf.Table, before: ByteArray, after: ByteArray, factor: Double) {
+        val old = table.z.values(before); val new = table.z.values(after)
+        val last = (1L shl (table.z.bits - if (table.z.signed) 1 else 0)) - 1
+        for (r in old.indices) for (c in old[r].indices) {
+            val want = old[r][c] * factor
+            val full = table.z.raw(after, r, c) == last && table.z.value(last.toDouble()) < want
+            if (!full) assertEquals(want, new[r][c], table.z.oneCount(before) * 1.01 + abs(want) * 0.002, "$pair ${tune.word}: $step: ${table.name}[$r][$c], ${old[r][c]} x $factor")
+        }
+    }
+
+    /** The Optimizer raises a whole engine speed of the torque map by one factor, so its shape over load stays. */
+    fun assertRowsScaled(step: String, table: RawXdf.Table, before: ByteArray, after: ByteArray) {
+        val sideways = table.speedAxis(before) === table.x
+        fun rows(b: ByteArray) = table.z.values(b).let { v -> if (sideways) List(v[0].size) { c -> List(v.size) { r -> v[r][c] } } else v }
+        val count = table.z.oneCount(before)
+        for ((r, pair) in rows(before).zip(rows(after)).withIndex()) {
+            val (old, new) = pair
+            if (old == new) continue
+            val top = old.indices.maxBy { old[it] }
+            val factor = new[top] / old[top]
+            assertTrue(factor > 1, "${this.pair} ${tune.word}: $step: ${table.name} row $r goes down, x $factor")
+            for (c in old.indices) assertEquals(old[c] * factor, new[c], count * 2.01 + old[c] * count / old[top], "${this.pair} ${tune.word}: $step: ${table.name}[$r][$c] with its row x $factor")
+        }
+    }
+
+    /** [table] follows logs that ask for [asked] times the fuel: the values that changed went that way, by about that much. */
+    fun assertFollows(step: String, table: RawXdf.Table, before: ByteArray, after: ByteArray, asked: Double): Double {
+        val old = table.z.values(before).flatten(); val new = table.z.values(after).flatten()
+        val ratios = old.indices.filter { old[it] != new[it] && abs(old[it]) > table.z.oneCount(before) * 40 }.map { new[it] / old[it] }
+        assertTrue(ratios.size >= 5, "$pair ${tune.word}: $step: only ${ratios.size} values of ${table.name} changed")
+        val mean = ratios.average()
+        assertTrue((mean - 1) * (asked - 1) > 0 && abs(mean - 1) > abs(asked - 1) * 0.3 && abs(mean - 1) < abs(asked - 1) * 2, "$pair ${tune.word}: $step: the logs ask for x $asked, ${table.name} went x $mean")
+        return mean
+    }
+
+    /** The map-switch copies of [native]: exactly [count] of them, each scaled by [factor], and nothing else. */
+    fun scaledCopies(step: String, map: String, native: RawXdf.Table, before: ByteArray, after: ByteArray, count: Int, factor: Double, fuel: String) {
+        val copies = Regex("KRKATE${if (map.endsWith("PFI")) "PFI" else ""} $fuel \\d+ .*")
+        val changed = xdf.tables.filter { it.z.address != null && it.z.address != native.z.address && it.z.values(before) != it.z.values(after) }.distinctBy { it.z.address }
+        assertEquals(count, changed.size, "$pair ${tune.word}: $step: the chip says $count copies, the BIN has ${changed.size} changed: ${changed.map { it.name }}")
+        for (t in changed) {
+            val old = t.z.values(before)[0][0]; val new = t.z.values(after)[0][0]
+            assertTrue(copies.matches(t.description.trim()), "$pair ${tune.word}: $step changed ${t.name} (${t.description}), which is no $map copy for $fuel")
+            assertEquals(old * factor, new, t.z.oneCount(before) * 1.01 + 1e-6, "$pair ${tune.word}: $step: ${t.name}")
+        }
+        wrote(step, "$map x $count", changed.first(), before, after, direction = -tune.sign, shares = changed)
+    }
+
+    /** The map-switch slots of the injector constant [native]: every gasoline slot holds [e0], every ethanol slot [e100], and nothing else moved. */
+    fun filledSlots(step: String, native: String, before: ByteArray, after: ByteArray, gasoline: Int, e0: Double, ethanol: Int, e100: Double) {
+        assertTrue(e100 / e0 in 1.3..1.8, "$pair ${tune.word}: $step: ethanol needs about 1.5 times the fuel, not ${e100 / e0}")
+        val slots = listOf(Triple("Gasoline", gasoline, e0), Triple("Ethanol", ethanol, e100)).flatMap { (fuel, count, value) ->
+            val tables = xdf.tables.filter { Regex("$native $fuel \\d+ .*").matches(it.description.trim()) }.distinctBy { it.z.address }
+            assertEquals(count, tables.size, "$pair ${tune.word}: $step: $fuel slots of $native on screen and in the definition")
+            for (t in tables) assertEquals(value, t.z.values(after)[0][0], t.z.oneCount(after) * 0.51 + 5.1e-5, "$pair ${tune.word}: $step: ${t.name}")
+            tables
+        }
+        wrote(step, "$native x ${slots.size}", slots.first { it.z.values(before) != it.z.values(after) }, before, after, direction = 0, shares = slots)
+    }
+
+    /**
+     * The [count] ignition maps of the map switch on a load axis that now ends at [target]. The definition's other maps
+     * on the same axis must be named in the dialog ([listed]) and follow. Each one still gives, at every engine speed
+     * and load it covered before, the angle it gave there.
+     */
+    fun rescaledCopies(step: String, before: ByteArray, after: ByteArray, count: Int, target: Double, shown: List<String>, listed: List<String>, warned: Boolean) {
+        val changed = xdf.tables.filter { t -> t.x?.address != null && t.y?.address != null && listOfNotNull(t.x, t.y, t.z).any { it.values(before) != it.values(after) } }.distinctBy { it.z.address }
+        val copies = changed.filter { Regex(".* (Gasoline|Ethanol) \\d+").matches(it.name) }
+        assertEquals(count, copies.size, "$pair ${tune.word}: $step: maps on screen and changed in the BIN")
+        for (t in changed) {
+            if (t !in copies) assertTrue(listed.any { t.name in it }, "$pair ${tune.word}: $step: ${t.name} changed too, but the write dialog does not name it")
+            follows(step, t, before, after, onlyCovered = true)
+        }
+        val load = copies.first().otherAxis(before)
+        for (t in copies) if (!warned) { // past the old end the angles are guessed: never more than the last known one, or the screen must have warned
+            val end = load.values(before).flatten().last(); val loads = load.values(after).flatten()
+            val old = t.z.values(before); val new = t.z.values(after)
+            for (r in new.indices) for (c in loads.indices) if (loads[c] > end)
+                assertTrue(new[r][c] <= old[r].last() + t.z.oneCount(before) * 1.01, "$pair ${tune.word}: $step: ${t.name}[$r][$c] is more advanced than the map ever was at that speed, and the screen did not warn")
+        }
+        assertTrue(copies.all { it.otherAxis(before).address == load.address }, "$pair ${tune.word}: $step: the switch maps read different load axes")
+        assertEquals(target, load.values(after).flatten().last(), load.oneCount(after) * 1.01, "$pair ${tune.word}: $step: the end of the load axis")
+        wroteAxis(step, "KFZW load axis x $count", load, before, after, shown, tune.sign)
+        wrote(step, "KFZW x $count", copies.first { it.z.values(before) != it.z.values(after) }, before, after, direction = 0, shares = changed, movesAxes = true)
+    }
+
+    /**
+     * No value of [table] that changed went below [low] or above [high] times what it was. The Optimizer starts a
+     * D gain of 0 at a quarter of its neighbours' mean.
+     */
+    fun assertBounded(step: String, table: RawXdf.Table, before: ByteArray, after: ByteArray, low: Double, high: Double) {
+        val old = table.z.values(before); val new = table.z.values(after); val count = table.z.oneCount(before) * 1.01
+        for (r in old.indices) for (c in old[r].indices) {
+            val was = old[r][c]; val now = new[r][c]
+            if (now == was) continue
+            val pairs = listOf(listOf(r - 1 to c, r + 1 to c), listOf(r to c - 1, r to c + 1)).map { side -> side.mapNotNull { (i, j) -> old.getOrNull(i)?.getOrNull(j) }.filter { it > 1e-4 } }
+            val allowed = if (was <= 1e-4) pairs.any { near -> near.isNotEmpty() && abs(now - near.average() / 4) <= count } else now in was * low - count..was * high + count
+            assertTrue(allowed, "$pair ${tune.word}: $step: ${table.name}[$r][$c] went from $was to $now in one step")
+        }
+    }
+
+    /** Every rk_w table of the definition got the correction the logs ask for: [count] tables, all alike, nothing else. */
+    fun trimmed(step: String, before: ByteArray, after: ByteArray, count: Int, asked: Double) {
+        val tables = xdf.tables.filter { rkw.matches(it.title.trim()) }.distinctBy { it.z.address }
+        val changed = tables.filter { it.z.values(before) != it.z.values(after) }
+        assertEquals(count, changed.size, "$pair ${tune.word}: $step: the screen says $count tables, the BIN has ${changed.size} of ${tables.size} changed")
+        assertEquals(tables.size, changed.size, "$pair ${tune.word}: $step: rk_w tables left as they were: ${(tables - changed.toSet()).map { it.name }}")
+        for (t in changed) assertFollows(step, t, before, after, asked)
+        wrote(step, "rk_w x $count", changed.first(), before, after, direction = 0, shares = changed)
+    }
+
+    /** An axis written with a map: the screen's breakpoints are in the BIN and its last one moved [direction]. */
+    fun wroteAxis(step: String, what: String, axis: RawXdf.Axis, before: ByteArray, after: ByteArray, shown: List<String>, direction: Int) {
+        val old = axis.values(before).flatten(); val new = axis.values(after).flatten()
+        assertEquals(new.size, shown.size, "$pair ${tune.word}: $what: breakpoints on screen")
+        // A staged tune may end an axis by repeating its last breakpoint; MxT must not add a repeat of its own.
+        for (i in 1 until new.size) assertTrue(new[i] > new[i - 1] || new[i] == new[i - 1] && old[i] == old[i - 1], "$pair ${tune.word}: $what does not rise in the BIN: $new")
+        for (i in new.indices) {
+            val decimals = shown[i].substringAfter('.', "").length
+            val value = shown[i].replace(",", "").toDoubleOrNull() ?: fail("$pair ${tune.word}: $what[$i] shows '${shown[i]}'")
+            if (abs(value - new[i]) > 10.0.pow(-decimals) * 0.501 + axis.oneCount(after) * 1.001)
+                fail("$pair ${tune.word}: $what[$i] shows ${shown[i]} but the BIN holds ${new[i]}")
+        }
+        val moved = new.last() - old.last()
+        if (direction != 0) assertTrue(moved * direction > 0, "$pair ${tune.word}: $step: the end of $what must go ${if (direction > 0) "up" else "down"}: ${old.last()} -> ${new.last()}")
+        lines += Line(step, what, old.last(), new.last(), new.indices.count { new[it] != old[it] })
+    }
+
+    /** A step with no map of its own (a check, the simulator, a finding), with a before and after reading. */
+    fun saw(step: String, what: String, before: Double, after: Double) { lines += Line(step, what, before, after, 0) }
+
+    /** Nothing in the finished BIN differs from the stock one except the maps this session wrote. */
+    fun assertOnlyWrittenMapsDiffer(stock: ByteArray, finished: ByteArray) {
+        // ME7's checksums are 68 fields of at most 8 bytes; MxT's own list of them must not hide more of the BIN than that.
+        val checksums = Me7Checksum.checksumByteRanges(finished)
+        assertTrue(checksums.size <= 68 && checksums.all { it.count() <= 8 }, "$pair ${tune.word}: ${checksums.size} checksum fields, the longest ${checksums.maxOfOrNull { it.count() }} bytes")
+        val stray = SweepOracles.nonChecksumChangedOffsets(stock, finished).filter { it !in touched }
+        assertTrue(stray.isEmpty(), "$pair ${tune.word}: ${stray.size} bytes of the exported BIN changed outside the maps this session wrote, first at 0x${stray.firstOrNull()?.toString(16)}")
+    }
+
+    /** Every one of [expected] was written or seen; "A | B" asks for either. */
+    fun assertDid(vararg expected: String) {
+        val missing = expected.filter { one -> one.split(" | ").none { it in maps } }
+        assertTrue(missing.isEmpty(), "$pair ${tune.word}: the session never got to $missing; it did $maps")
+    }
+
+    /** One line per check: how far the map or reading moved and in how many cells. The maps' own values stay out of it: MED17's are private. */
+    fun save() {
+        val out = File("build/reports/real-tune").apply { mkdirs() }
+        val name = "$pair ${tune.word}".replace(Regex("[^A-Za-z0-9.-]+"), "_")
+        File(out, "$name.tsv").writeText(
+            lines.joinToString("\n", postfix = "\n") { listOf(pair.platform, pair.label, tune.word, it.step, it.map, "%+.2f".format(java.util.Locale.ROOT, if (it.before == 0.0) 0.0 else (it.after / it.before - 1) * 100), it.cells).joinToString("\t") }
+        )
+        println("TUNED $pair ${tune.word}: ${lines.size} checks, ${maps.size} maps and readings")
+    }
+}

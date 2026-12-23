@@ -9,14 +9,54 @@ especially a bug-fix test — must satisfy.
 |---|---|---|
 | `./gradlew test` | Fast regression suite | Excludes tags `internal-fixture`, `contributed-fixture`, `replay`. On pull requests, the 3-OS matrix and the fork-view job run the part of it that reaches the change (see [What CI runs](#what-ci-runs)). |
 | `./gradlew replayTest` | Real-wiring end-to-end tests (`src/test/kotlin/replay/`, tag `replay`) | Own JVM with the app's `--add-opens` flags. On Linux needs a display: `xvfb-run -a ./gradlew replayTest`. |
+| `./gradlew realTuneTest` | Whole tuning sessions through the real UI, one per BIN, definition and direction (`src/test/kotlin/replay/RealCarTuneTest.kt`, tag `real-tune`) | `-PsweepScope=full` for every car (default `quick`: one per platform), `-PtuneCars=corpus` for the private corpus definitions, `-PtestForks=3` for three processes, `-PtuneShard=2/4`, `-PtuneOnly="404E stock"`. See [Tuning every car](#tuning-every-car). |
 | `./gradlew internalFixtureTest` | Private, hash-pinned MED17 corpus: tuned BINs, DTC and big XDFs | Maintainers only; needs `-PmxtInternalFixtures=/path/to/me7-internal`. |
 | `./gradlew releaseCheck` | Pre-release self-check (`test` + `contributedFixtureTest` + full-scope `replayTest` + `internalFixtureTest`) | Auto-fetches contributed fixtures, defaults to `-PsweepScope=full -PrequirePrivateTestData=true`, prints suite totals and UI screenshot path. |
 | `./gradlew contributedFixtureTest` | Hash-pinned public contributor fixtures | Fetch first: `python3 tools/fixtures/fetch_contributed.py`. |
 | `./gradlew pitest -Ppitest.classes=... -Ppitest.tests=...` | PIT mutation testing of the fast suite, scoped to named classes | On demand only; see [Mutation testing](#mutation-testing). |
 
+A push to `develop` runs all of them at full scope: `pull-request.yml` (`test` on three systems, `contributedFixtureTest`,
+the whole `replayTest`), `real-files.yml` (`binSweepTest`, `realTuneTest` with the corpus cars, the long sessions),
+`pre-release.yml` (`internalFixtureTest` and the Windows suites) and `bug-zoo.yml`. Pull requests run one BIN per platform.
+
 All test JVMs run single-forked with
 `java.util.prefs.PreferencesFactory=support.InMemoryPreferencesFactory`, so tests
 never read or modify your real desktop preferences.
+
+## Tuning every car
+
+`realTuneTest` is the test that MxT can tune the cars we have files for. A session takes one BIN with one of its
+definitions, and tunes it up ("more") or down ("less"):
+
+1. New car from the BIN and its definition, through the app's own screens; real logs imported from the tool.
+2. On each tab the session reads the values on screen and compares them with the BIN, changes them, writes them, and
+   compares the new BIN with the screen: injectors, dead times, port and direct injection with the DS1 copies, fuel
+   trims, MAF, throttle, boost sensor, boost ceiling and load axis, load request, limits, full-load fuel, ignition,
+   boost control, Optimizer. What the calculators make of the logs (LDRPID, Optimizer, throttle) is worked out again
+   from the CSV files by `LogOracle`, which shares no code with MxT.
+3. The simulator runs the tune against stock: it must list the changed maps, and boost and load must follow the tune.
+   "More" on a staged tune, whose request is at its ceiling already, and on MED9, whose load limit MxT has no screen
+   for, only has to not go down. Once boost control is fitted to the logs, the car must hold its boost target at
+   least as well as the BIN did.
+4. The draft is finished and exported. The exported file must differ from stock in the written maps and nowhere else,
+   and the app must show the same values after a restart.
+
+Rules for changing it:
+
+- CI logs and reports are public and the MED17 files are not. `PublicLog` blanks every number in a MED17 failure there
+  and drops what the app prints. Print nothing from a session except through `step`.
+- What a BIN holds is read by `RawXdf`, the test's own XDF reader, and what the logs ask for by `LogOracle`. Never
+  replace either with MxT's code.
+- A step passes over a map the definition does not have. `RealCars.required` lists what each family's sessions must
+  have written, so a map that goes missing fails. When you add a step, add its maps there.
+- Where the app cannot do a step on a car, the session checks that it says so and writes nothing: the small S4 KPs and
+  the nyet XDF hold at most the boost sensor's maps, and most big MED17 XDFs have no KFLDRL for LDRPID and the Optimizer. The
+  big XDFs' maps are picked by hand in Setup, by the names in `RealCars.picks`.
+- A new BIN or definition goes into `BinSweepPairs` (or the corpus manifest) and is tuned from then on.
+  `RealCarsInventoryTest` fails on a file no session loads, unless `RealCars.leftOut` says why.
+- Each session leaves how far it moved every map in `build/reports/real-tune/`;
+  `python3 tools/real-files/summarize_tunes.py build/reports/real-tune` prints the table CI shows. The reports carry
+  percentages, not values: the MED17 maps are private.
 
 ## The end-to-end recipe (real wiring)
 

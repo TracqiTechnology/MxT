@@ -174,7 +174,10 @@ tasks.register<Test>("replayTest") {
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
     // -PreplayTag=replay-windows narrows the run to the tests the Windows CI job needs.
-    useJUnitPlatform { includeTags(providers.gradleProperty("replayTag").getOrElse("replay")) }
+    useJUnitPlatform {
+        includeTags(providers.gradleProperty("replayTag").getOrElse("replay"))
+        excludeTags("real-tune") // whole tuning sessions: realTuneTest
+    }
     // CI hands both shards every picked class with --tests, so a shard may hold none.
     filter.isFailOnNoMatchingTests = !providers.gradleProperty("replayShard").isPresent
     // -PreplayShard=1|2 splits the PR replay job: shard 1 runs the slow classes listed
@@ -208,7 +211,7 @@ val isReleaseCheck = gradle.startParameter.taskNames.any {
 // Whole-BIN sweep (src/test/kotlin/replay/BinSweepTest.kt): every map of every real
 // XDF/BIN pair gets a no-change write and an edit-write-reopen through BinWriter.
 // -PsweepScope=quick (default, pull requests) runs one pair per platform;
-// -PsweepScope=full (pushes to master, and default for releaseCheck) runs every pair,
+// -PsweepScope=full (pushes to develop and master, and default for releaseCheck) runs every pair,
 // tuned BINs included.
 // The real-wiring samples (WiringSampleTest, tag "replay") read the same scope.
 val sweepScope = providers.gradleProperty("sweepScope")
@@ -234,6 +237,33 @@ tasks.named<Test>("replayTest") {
 
 val internalFixtureRoot = providers.gradleProperty("mxtInternalFixtures")
     .orElse(layout.projectDirectory.dir("../me7-internal").asFile.absolutePath)
+
+// Whole tuning sessions through the real UI (src/test/kotlin/replay/RealCarTune*): each BIN with each of its
+// definitions is opened, read off the screen, tuned up in one session and down in another, optimized, simulated,
+// exported and checked byte by byte. -PtuneShard=2/4 runs every fourth session from the second; -PtestForks=3 runs
+// a shard in three processes.
+// Reads the same -PsweepScope as the sweep: quick on pull requests, full on every push to develop and master.
+tasks.register<Test>("realTuneTest") {
+    group = "verification"
+    description = "Tunes every real BIN with each of its definitions through the real UI, up and down, then simulates it"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags(providers.gradleProperty("tuneTag").getOrElse("real-tune")) }
+    systemProperty("mxt.sweep.scope", sweepScope.get())
+    systemProperty("mxt.tune.shard", providers.gradleProperty("tuneShard").getOrElse("1/1"))
+    systemProperty("mxt.tune.only", providers.gradleProperty("tuneOnly").getOrElse(""))
+    // -PtuneCars=corpus: the DTC and big MED17 XDFs of a full me7-internal checkout; bundled (the default) or all.
+    systemProperty("mxt.tune.cars", providers.gradleProperty("tuneCars").getOrElse("bundled"))
+    internalFixtureRoot.orNull?.let { systemProperty("mxt.internal.fixtures", file(it).absolutePath) }
+    testLogging { showStandardStreams = true }
+    jvmArgs(
+        "--add-opens", "java.base/java.lang=ALL-UNNAMED",
+        "--add-opens", "java.base/java.nio=ALL-UNNAMED",
+        "--add-opens", "java.base/java.io=ALL-UNNAMED",
+        "--add-opens", "java.base/java.util=ALL-UNNAMED"
+    )
+    shouldRunAfter(tasks.named("test"))
+}
 
 // The MED17 XDFs, stock BINs and Dyno Spectrum logs the regular suite reads are
 // private (TracqiTechnology/me7-internal, mxt-fixtures/med17-test-data). This task
