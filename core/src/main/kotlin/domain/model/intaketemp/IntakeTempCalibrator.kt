@@ -7,6 +7,7 @@ import domain.model.me7.Me7ProtectionMaps
 import domain.model.plsol.Plsol
 import domain.model.rlsol.Rlsol
 import domain.model.simulator.plant.EcuCalibrationSnapshot
+import domain.model.simulator.plant.EngineLogSample
 import domain.model.simulator.plant.EnginePlantCalibrator
 import domain.model.simulator.plant.interpolateGrid
 import java.util.Locale
@@ -62,7 +63,8 @@ data class ProposedTable(val definition: TableDefinition, val current: Map3d, va
 /** What one engine speed asks for in the coldest air of KFTARX, today and with the proposal; pressures are hPa absolute. */
 data class ColdRequest(
     val rpm: Double,
-    val fullLoadPct: Double,
+    /** What the file asks for at the reference temperature: LDRXN x KFTARX. */
+    val referenceLoadPct: Double,
     val referencePressure: Double,
     val coldLoadPct: Double,
     val coldPressure: Double,
@@ -96,8 +98,9 @@ data class IntakeTempResult(
  *
  * The baseline is the ECU's own pressure model (BGSRM, BRLPSSOL; me7-raw.txt l.54322, l.130334): cold air fills the
  * cylinders better, so the same boost is more load. KFTARX x LDRXN (LDRLMX, l.142472) sets the load, so the KFTARX that
- * asks for the same boost at every intake temperature leaves the wastegate, whose duty barely knows the temperature, on
- * the request, and the throttle open. That load is then held to what the car can take; the limits never go below LDRXN.
+ * asks in the cold for the boost the file asks for at 20 °C leaves the wastegate, whose duty barely knows the temperature,
+ * on the request, and the throttle open. That load is then held to what the car can take; no limit goes below the file's
+ * own load at 20 °C, for warm air has it too.
  *
  * Logs refine the baseline where they say something: FWFTBRTA when load at the same boost moves with temperature unlike
  * the ECU assumes, LDIATA for how much more boost the same duty makes in the cold, and KFLDRL where it holds the
@@ -117,6 +120,8 @@ object IntakeTempCalibrator {
     private const val WARM_COOLANT_C = 90.0
     private const val STANDARD_PRESSURE = 1013.0
     private const val MAX_LDIATA_TRIM_PCT = 15.0
+    /** Fewer cold full-pedal samples near an engine speed than this do not show that it is free of knock. */
+    private const val MIN_KNOCK_ROWS = 10
     /** The controller's demand at which KFLDRL holds the wastegate shut as before, so that spool stays as it is. */
     private const val KFLDRL_KNEE_PCT = 30.0
     private const val SHUT_DUTY_PCT = 85.0
@@ -128,6 +133,8 @@ object IntakeTempCalibrator {
         tables: IntakeTempTables,
         rows: List<IntakeTempRow>,
         peakLoadPct: Double? = null,
+        /** Whether FWFTBRTA's correction gets written with the rest; without it the load has to follow the file's own curve. */
+        correctFilling: Boolean = true,
         /** What a table reads back once a value is written to it. */
         stored: (TableDefinition, Double) -> Double = { _, value -> value }
     ): IntakeTempResult {
@@ -155,7 +162,7 @@ object IntakeTempCalibrator {
         }
 
         val open = rows.filter { (_, _, s) ->
-            s.throttlePct >= 90.0 && s.rpm >= 3000.0 && s.coolantC >= 65.0 && s.actualLoadPct > 60.0 &&
+            s.iatLogged && s.throttlePct >= 90.0 && s.rpm >= 3000.0 && s.coolantC >= 65.0 && s.actualLoadPct > 60.0 &&
                 s.actualMapMbar > s.baroMbar + 100.0
         }
         val densityFit = TemperatureFit.of(open.mapNotNull { densityPoint(it, base) }, reference)
@@ -163,7 +170,7 @@ object IntakeTempCalibrator {
         val coldRows = rows.count { (_, _, s) -> isFullPedal(s) && s.iatC <= reference - COLD_BELOW_REFERENCE_C && s.rpm >= MIN_BOOST_RPM }
 
         val fwftbrta = tables.fwftbrta?.let { propose(it, proposeFwftbrta(it.second, densityFit, reference)) }
-        val model = if (fwftbrta != null) base.copy(fwftbrta = fwftbrta.proposed) else base
+        val model = if (fwftbrta != null && correctFilling) base.copy(fwftbrta = fwftbrta.proposed) else base
 
         val limits = mutableListOf<MutableList<ColdLimit>>()
         val requests = mutableListOf<ColdRequest>()
@@ -175,40 +182,49 @@ object IntakeTempCalibrator {
             val rpms = if (rpmOnX) kftarx.xAxis else kftarx.yAxis
             val out = Map3d(kftarx)
             kftarx.zAxis.forEach { row -> limits += MutableList(row.size) { ColdLimit.UNCHANGED } }
+            val passed = mutableMapOf<ColdLimit, MutableList<Double>>()
             for (r in rpms.indices) {
                 val rpm = rpms[r]
                 if (rpm < MIN_BOOST_RPM) continue
-                val load = base.ldrxnAt(rpm) ?: continue
+                val full = base.ldrxnAt(rpm) ?: continue
+                val load = full * (base.kftarxAt(rpm, reference) ?: continue)
                 val referencePressure = pressure(model, rpm, load, reference)
-                val caps = caps(base, rows, rpm, load, reference, peak)
+                val caps = caps(base, rows, rpm, load, full, reference, peak)
+                for ((limit, most) in caps) if (most < load) passed.getOrPut(limit) { mutableListOf() } += rpm
                 for (t in iatAxis.indices) {
                     val iat = iatAxis[t]
-                    if (iat > reference) continue
-                    val sameBoost = maxOf(load, loadAt(model, rpm, referencePressure, iat))
-                    // KFLDHBN, the most the compressor may do, has its own value for every temperature (LDRLMX, l.142485).
-                    val compressor = base.kfldhbnAt(rpm, iat)?.let { ColdLimit.PRESSURE_RATIO to maxOf(load, loadAt(model, rpm, it * STANDARD_PRESSURE, iat)) }
-                    val (limit, allowed) = (caps + listOfNotNull(compressor)).minByOrNull { it.second }?.takeIf { it.second < sameBoost } ?: (ColdLimit.SAME_BOOST to sameBoost)
                     val (row, col) = if (rpmOnX) t to r else r to t
-                    out.zAxis[row][col] = allowed / load
-                    limits[row][col] = limit
+                    if (iat < reference) {
+                        val sameBoost = loadAt(model, rpm, referencePressure, iat)
+                        // KFLDHBN, the most the compressor may do, has its own value for every temperature (LDRLMX, l.142485).
+                        val compressor = base.kfldhbnAt(rpm, iat)?.let { ColdLimit.PRESSURE_RATIO to loadAt(model, rpm, it * STANDARD_PRESSURE, iat) }
+                        val (limit, allowed) = (caps + listOfNotNull(compressor)).minByOrNull { it.second }?.takeIf { it.second < sameBoost } ?: (ColdLimit.SAME_BOOST to sameBoost)
+                        out.zAxis[row][col] = maxOf(load, allowed) / full
+                        limits[row][col] = limit
+                    }
                     if (iat == cold) {
-                        val now = load * kftarx.zAxis[row][col]
-                        requests += ColdRequest(rpm, load, referencePressure, now, pressure(base, rpm, now, iat), allowed, pressure(model, rpm, allowed, iat), limit)
+                        val now = full * kftarx.zAxis[row][col]
+                        val next = full * out.zAxis[row][col]
+                        requests += ColdRequest(rpm, load, referencePressure, now, pressure(base, rpm, now, iat), next, pressure(model, rpm, next, iat), limits[row][col])
                     }
                 }
             }
-            propose(tables.kftarx, Change(out, "The boost full load needs at ${"%.0f".format(Locale.ROOT, reference)} °C, up to each engine speed's limit. Warmer air and engine speeds below ${"%.0f".format(Locale.ROOT, MIN_BOOST_RPM)} rpm stay as they are."))
-        }
-        if (proposedKftarx != null && peak < (requests.maxOfOrNull { it.fullLoadPct } ?: 0.0)) {
-            notes += "LDRXN itself asks for more than ${"%.0f".format(Locale.ROOT, peak)} %. This page only limits what cold air adds; lower LDRXN to limit warm air too."
+            for ((limit, speeds) in passed) {
+                notes += (if (limit == ColdLimit.PEAK_LOAD) "The file asks for more than ${"%.0f".format(Locale.ROOT, peak)} % in mild air already" else "The file's own load in mild air is past a limit already (${limit.label})") +
+                    " at ${speeds.joinToString(", ") { "%.0f".format(Locale.ROOT, it) }} rpm. This page only limits what cold air adds; lower LDRXN to limit warm air too."
+            }
+            propose(tables.kftarx, Change(out, "The boost the file asks for at ${"%.0f".format(Locale.ROOT, reference)} °C, up to each engine speed's limit. Warmer air and engine speeds below ${"%.0f".format(Locale.ROOT, MIN_BOOST_RPM)} rpm stay as they are."))
         }
         val ldiata = tables.ldiata?.let { propose(it, proposeLdiata(it.second, model, boostFit, reference, requests, notes)) }
         val kfldrl = tables.kfldrl?.let { propose(it, proposeKfldrl(it.second, base, model.copy(kftarx = proposedKftarx?.proposed ?: kftarx), rows, reference)) }
 
+        val below = "%.0f".format(Locale.ROOT, reference - COLD_BELOW_REFERENCE_C)
+        val unchecked = requests.filter { q -> coldPulls(rows, q.rpm, q.referenceLoadPct, reference).count { it.knockLogged } < MIN_KNOCK_ROWS }.map { it.rpm }
         notes += when {
             rows.isEmpty() -> "No logs: this is the ECU's own model. Check the first cold pulls for knock before trusting the extra load."
-            coldRows < MIN_ROWS -> "No full-pedal pulls below ${"%.0f".format(Locale.ROOT, reference - COLD_BELOW_REFERENCE_C)} °C in these logs, so knock in cold air is not checked."
-            else -> "$coldRows full-pedal samples below ${"%.0f".format(Locale.ROOT, reference - COLD_BELOW_REFERENCE_C)} °C."
+            unchecked.isEmpty() -> "$coldRows full-pedal samples below $below °C."
+            else -> "$coldRows full-pedal samples below $below °C. Knock in cold air is not checked at ${unchecked.joinToString(", ") { "%.0f".format(Locale.ROOT, it) }} rpm: " +
+                "too few of them there have dwkrz. Log cold pulls there before trusting the extra load."
         }
         return IntakeTempResult(reference, cold, peak, proposedKftarx, limits, fwftbrta, ldiata, kfldrl, requests, densityFit, boostFit, coldRows, notes)
     }
@@ -232,13 +248,13 @@ object IntakeTempCalibrator {
 
     // ── What the car can take ────────────────────────────────────────────
 
-    /** Every limit on the load at [rpm], none of them below [load]: they hold what cold air adds, not the tune itself. */
-    private fun caps(cal: EcuCalibrationSnapshot, rows: List<IntakeTempRow>, rpm: Double, load: Double, referenceC: Double, peak: Double): List<Pair<ColdLimit, Double>> {
-        val near = rows.map { it.sample }.filter { abs(it.rpm - rpm) <= RPM_WINDOW && isFullPedal(it) && it.actualLoadPct >= 0.75 * load }
-        val cold = near.filter { it.iatC <= referenceC - COLD_BELOW_REFERENCE_C }
+    /** Every limit on the load at [rpm]; [load] is what the file asks for in mild air and [full] LDRXN. */
+    private fun caps(cal: EcuCalibrationSnapshot, rows: List<IntakeTempRow>, rpm: Double, load: Double, full: Double, referenceC: Double, peak: Double): List<Pair<ColdLimit, Double>> {
+        val near = pulls(rows, rpm, load)
+        val cold = coldPulls(rows, rpm, load, referenceC).filter { it.knockLogged }
         return buildList {
             add(ColdLimit.PEAK_LOAD to peak)
-            if (cold.size >= MIN_ROWS && cold.count { it.maxKnockRetardDeg >= KNOCK_LIMIT_DEG } >= KNOCK_SHARE * cold.size) add(ColdLimit.KNOCK to load)
+            if (cold.isNotEmpty() && cold.count { it.maxKnockRetardDeg >= KNOCK_LIMIT_DEG } >= KNOCK_SHARE * cold.size) add(ColdLimit.KNOCK to full)
             near.filter { it.injectionTimeMs > 0.0 }.takeIf { it.size >= MIN_ROWS }?.let { injected ->
                 add(ColdLimit.INJECTORS to median(injected.map { it.actualLoadPct * INJECTOR_DUTY_LIMIT_PCT / (it.injectionTimeMs * it.rpm / 1200.0) }))
             }
@@ -246,10 +262,17 @@ object IntakeTempCalibrator {
             val meterTop = cal.mlhfm?.zAxis?.flatMap { it.asList() }?.filter { it.isFinite() }?.maxOrNull()?.takeIf { it > 100.0 }
             if (meterTop != null) add(ColdLimit.AIRFLOW_METER to 100.0 * (meterTop / 3.6) / (cal.displacementLiters * 1.2929 * rpm / 120.0))
             cal.kfmirlMaxLoadAt(rpm)?.let { add(ColdLimit.LOAD_REQUEST to it) }
-        }.map { (limit, value) -> limit to maxOf(load, value) }
+        }
     }
 
-    private fun isFullPedal(s: domain.model.simulator.plant.EngineLogSample): Boolean =
+    /** The full-pedal samples near [rpm] at about the load the file asks for there. */
+    private fun pulls(rows: List<IntakeTempRow>, rpm: Double, load: Double): List<EngineLogSample> =
+        rows.map { it.sample }.filter { abs(it.rpm - rpm) <= RPM_WINDOW && isFullPedal(it) && it.actualLoadPct >= 0.75 * load }
+
+    private fun coldPulls(rows: List<IntakeTempRow>, rpm: Double, load: Double, referenceC: Double): List<EngineLogSample> =
+        pulls(rows, rpm, load).filter { it.iatC <= referenceC - COLD_BELOW_REFERENCE_C }
+
+    private fun isFullPedal(s: EngineLogSample): Boolean =
         (if (s.pedalPct.isFinite()) s.pedalPct else s.throttlePct) >= 90.0
 
     // ── What the logs say about temperature ──────────────────────────────
@@ -285,19 +308,29 @@ object IntakeTempCalibrator {
         val out = Map3d(current)
         val note = when {
             fit == null -> "Unchanged: no tune's logs span ${"%.0f".format(Locale.ROOT, TemperatureFit.MIN_SPAN_C)} °C of intake temperature."
+            fit.logs < TemperatureFit.MIN_LOGS -> "Unchanged: it takes at least ${TemperatureFit.MIN_LOGS} logs of different temperatures to tell, and there are ${fit.logs} logs."
             !fit.significant -> "Unchanged: load at the same boost follows the ECU's model within the scatter (${percent(fit)}, ${fit.logs} logs)."
             else -> {
                 // To the breakpoint below the coldest log, or the curve would fall short of the correction between the two.
                 val edge = (if (out.xAxis.size > 1) out.xAxis else out.yAxis).filter { it <= fit.coldestC }.maxOrNull() ?: fit.coldestC
+                val atReference = EcuCalibrationSnapshot.lookup1d(current, referenceC) ?: return Change(out, "Unchanged: FWFTBRTA is not a curve over temperature.")
                 forEachTemperature(out) { iat, value ->
                     if (iat >= referenceC) value
-                    else value * fit.factor(iat, referenceC, edge).coerceIn(1 - MAX_DENSITY_CORRECTION, 1 + MAX_DENSITY_CORRECTION)
+                    else {
+                        // The logs go on asking until all of their difference is written, so the limit also counts from the ECU's standard curve.
+                        val usual = atReference * standardFilling(iat) / standardFilling(referenceC)
+                        (value * fit.factor(iat, referenceC, edge).coerceIn(1 - MAX_DENSITY_CORRECTION, 1 + MAX_DENSITY_CORRECTION))
+                            .coerceIn(minOf(value, usual * (1 - MAX_DENSITY_CORRECTION)), maxOf(value, usual * (1 + MAX_DENSITY_CORRECTION)))
+                    }
                 }
                 "Load at the same boost differs from the ECU's model by ${percent(fit)} (${fit.logs} logs)."
             }
         }
         return Change(out, note)
     }
+
+    /** The straight line FWFTBRTA follows by the Funktionsrahmen (BGSRM). */
+    private fun standardFilling(iatC: Double): Double = (iatC + 673.425) / 731.334
 
     /**
      * KFLDIMX already gives the integrator less when less boost is asked for (LDRPID, l.144417), so LDIATA only has to
@@ -340,7 +373,8 @@ object IntakeTempCalibrator {
 
     /**
      * Where KFLDRL keeps the wastegate shut at any demand and cold logs run over the request, low demand may open it: by
-     * the overshoot the new request leaves, through the car's own boost per duty. From 30 % demand on nothing changes.
+     * the overshoot the new request leaves, through the car's own boost per duty, below the duty those logs ran. From 30 %
+     * demand on nothing changes.
      */
     private fun proposeKfldrl(current: Map3d, now: EcuCalibrationSnapshot, next: EcuCalibrationSnapshot, rows: List<IntakeTempRow>, referenceC: Double): Change {
         val out = Map3d(current)
@@ -360,7 +394,7 @@ object IntakeTempCalibrator {
             if (over < (1 - OVER_REQUEST) * median(near.map { it.actualMapMbar })) continue
             val perDuty = interpolateGrid(turbo.rpmGrid, turbo.wgdcGainMbarPerPct, rpm)
             if (perDuty <= 0.0) continue
-            val from = (shutAt - over / perDuty).coerceAtLeast(MIN_KFLDRL_DUTY_PCT)
+            val from = (median(near.map { it.wgdcPct }) - over / perDuty).coerceAtLeast(MIN_KFLDRL_DUTY_PCT)
             val knee = now.kfldrlAt(rpm, KFLDRL_KNEE_PCT) ?: continue
             for (d in demands.indices) {
                 if (demands[d] >= KFLDRL_KNEE_PCT) continue

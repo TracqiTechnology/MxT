@@ -940,21 +940,21 @@ Cold air is denser. The turbo spools faster and the same boost puts more air in 
 load request in the cold (KFTARX below 1) asks for less boost just when the turbo makes more, and the ECU then closes
 the throttle to hold the request. You see it in a log as `pssol_w` well below `pvdks_w` with `wdkba` falling at full pedal.
 
-The **Intake Temp** tab holds the boost full load needs at 20 °C (68 °F) and lets the denser air add the load that comes
+The **Intake Temp** tab holds the boost the file asks for at 20 °C (68 °F) and lets the denser air add the load that comes
 with it. That stops at the first limit an engine speed reaches, and the page names it for every cold cell:
 
 | Limit | The load goes no higher than |
 |---|---|
 | same boost | what the 20 °C boost request fills; boost never goes above it |
 | peak load | the highest load in LDRXN, or the **Peak load** you enter. Lower it to protect the gearbox or rods |
-| knock | LDRXN, where 10 % or more of the cold full-pedal samples have 3° or more of retard |
+| knock | LDRXN (KFTARX 1.0), where 10 % or more of the cold full-pedal samples have 3° or more of retard |
 | injectors | 85 % injector duty, from the logged injection time |
 | airflow meter | the end of MLHFM |
 | KFMIRL | the most KFMIRL can ask for |
 | KFLDHBN | the compressor pressure ratio the file allows at that temperature |
 
-No limit goes below LDRXN: the page limits what cold air adds, not the tune itself. If a file cuts the 20 °C cells of
-KFTARX below 1 from 2000 rpm up, those go back to full LDRXN load too. Warmer cells and engine speeds below 2000 rpm stay.
+The page limits what cold air adds, not the tune itself: no cold cell goes below the load the file asks for at 20 °C, and
+a note says where that load is past a limit already. The 20 °C cells, warmer ones and engine speeds below 2000 rpm stay.
 
 What it proposes, each table with a tick box:
 
@@ -963,13 +963,15 @@ What it proposes, each table with a tick box:
 - **KFLDRL**, only where a row holds one duty whatever the controller asks and cold logs ran over the request. Below 30 %
   demand the wastegate may then open; from 30 % on, spool stays as it was.
 - **FWFTBRTA**, only when the logs of one tune span 15 °C or more and the load at the same boost is off by more than twice
-  its standard error over at least five logs. It moves the cold side only, by 3 % at most.
+  its standard error over at least five logs. It moves the cold side only, by 3 % at most each time and never further than
+  3 % from the ECU's standard curve. Untick it and the load is worked out for the curve the file has.
 
 To use it:
 
 1. Import full-pedal logs from cold and mild days on the car. Keep the logs of different tunes on their own revisions.
    Log `nmot`, `rl_w`, `tans`, `tmot`, `pvdks_w`, `pssol_w`, `pus_w`, `ldtvm`, `wped_w`, `wdkba`, `ti_b1` and
-   `dwkrz_0` to `dwkrz_5`. Without logs the page uses the ECU's own model and cannot check knock or injectors.
+   `dwkrz_0` to `dwkrz_5`. Without logs the page uses the ECU's own model and cannot check knock or injectors. With logs
+   it names the engine speeds that have too few cold samples with `dwkrz` to check.
 2. Enter a **Peak load** if the drivetrain cannot take LDRXN's own peak at every engine speed.
 3. Compare **Now** and **Proposed** for the coldest column, then write the draft.
 4. Open **Simulate**, set **IAT (°C)** to the cold day and look for the note about the throttle closing.

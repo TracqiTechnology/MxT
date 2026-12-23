@@ -456,11 +456,15 @@ internal object AgentMe7Calibrators {
         require(logs.supportsConsumer(EcuLogAdapter.LogConsumer.INTAKE_TEMP)) { "intake_temp is for ME7 only; this is ${engine.platform}." }
         val peak = args.dbl("peak_load_pct")
         require(peak == null || peak in 50.0..480.0) { "peak_load_pct must be a load in percent, 50 to 480." }
+        val physics = ecu.registry.EcuModules.forPlatform(engine.platform).physics
+        val fueling = engine.activeCar()?.setup?.settings?.primaryFueling
         val snapshot = EcuCalibrationSnapshot.fromMapList(
             mapList = engine.mapList,
             platform = engine.platform,
             label = engine.activeBinFile?.name ?: "Active BIN",
             binFile = engine.activeBinFile,
+            displacementLiters = fueling?.let { data.profile.ProfileCatalog.totalDisplacement(it.displacement, it.numCylinders) } ?: physics.defaultDisplacementLiters,
+            cylinders = fueling?.numCylinders ?: physics.defaultCylinders,
             hack5120 = engine.hack5120,
             selectedMaps = engine.activeCar()?.setup?.maps.orEmpty()
         )
@@ -485,8 +489,8 @@ internal object AgentMe7Calibrators {
                 res.requests.forEach { q ->
                     addJsonObject {
                         put("rpm", num(q.rpm, 0))
-                        put("full_load_pct", num(q.fullLoadPct, 1))
-                        put("full_load_mbar_at_reference", num(q.referencePressure, 0))
+                        put("reference_load_pct", num(q.referenceLoadPct, 1))
+                        put("reference_mbar", num(q.referencePressure, 0))
                         put("cold_load_pct", num(q.coldLoadPct, 1))
                         put("cold_mbar", num(q.coldPressure, 0))
                         put("proposed_cold_load_pct", num(q.proposedColdLoadPct, 1))

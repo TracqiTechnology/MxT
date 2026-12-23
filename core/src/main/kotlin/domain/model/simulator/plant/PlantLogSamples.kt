@@ -49,7 +49,9 @@ data class EngineLogSample(
     val mapSwitch: Int = -1,                   // DS1 mapswitch index
     val ethanolPct: Double = Double.NaN,       // DS1 ethanol content (%)
     val pedalPct: Double = Double.NaN,         // ME7 wped_w (%)
-    val injectionTimeMs: Double = Double.NaN   // ME7 ti_b1 (ms)
+    val injectionTimeMs: Double = Double.NaN,  // ME7 ti_b1 (ms)
+    val knockLogged: Boolean = true,           // false: the log has no retard, and maxKnockRetardDeg is 0 for want of one
+    val iatLogged: Boolean = true              // false: the log has no intake temperature, and iatC is the usual one
 ) {
     val relativeBoostMbar: Double
         get() = if (actualMapMbar.isFinite() && baroMbar.isFinite()) actualMapMbar - baroMbar else Double.NaN
@@ -315,7 +317,8 @@ object PlantLogLoader {
                         rawBaro.isFinite() && rawBaro > 560.0 -> rawBaro
                         else -> 1013.0
                     }
-                    val iat = rec.firstDouble(cm, delimiter, "tans", "tanslin").let { if (it.isFinite()) it else 25.0 }
+                    val tans = rec.firstDouble(cm, delimiter, "tans", "tanslin")
+                    val iat = if (tans.isFinite()) tans else 25.0
                     val clt = rec.firstDouble(cm, delimiter, "tmot", "tmotlin").let { if (it.isFinite()) it else 90.0 }
                     val rlsol = rec.firstDouble(cm, delimiter, "rlsol_w", "rlmx_w")
                     val rl = rec.firstDouble(cm, delimiter, "rl_w", "rl")
@@ -338,11 +341,13 @@ object PlantLogLoader {
                     val maxKr = knockCols.mapNotNull { idx ->
                         val v = rec.doubleAt(idx, delimiter)
                         if (v.isFinite()) abs(v) else null
-                    }.maxOrNull() ?: 0.0
+                    }.maxOrNull()
 
                     result += EngineLogSample(
                         timeSec = time,
                         rpm = rpm,
+                        knockLogged = maxKr != null,
+                        iatLogged = tans.isFinite(),
                         pedalPct = rec.firstDouble(cm, delimiter, "wped_w", "wped"),
                         injectionTimeMs = rec.firstDouble(cm, delimiter, "ti_b1", "ti_b1_w"),
                         throttlePct = tps,
@@ -362,7 +367,7 @@ object PlantLogLoader {
                         mafVoltage = mafV,
                         mafFlowGs = mafGs,
                         timingDeg = timing,
-                        maxKnockRetardDeg = maxKr,
+                        maxKnockRetardDeg = maxKr ?: 0.0,
                         gear = gear,
                         speedKmh = speed,
                         sourceFile = file.name,

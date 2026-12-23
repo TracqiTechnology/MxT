@@ -320,8 +320,8 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
     /**
      * KFTARX for cold air, by BGSRM (me7-raw.txt l.54322) and LDRLMX (l.142472): the load limit is LDRXN x KFTARX, and
      * the pressure it needs is (load / (KFURL ftbr) + KFPRG) / KFPBRK with ftbr = 273 / (273 + air) x FWFTBRTA(tans),
-     * air = tans + (90 - tans) KFFWTBR. Each cold cell must ask for the pressure LDRXN needs at 20 °C, or for less where
-     * [limits] (the page's words, by engine speed and temperature) says what holds it; never for less than LDRXN.
+     * air = tans + (90 - tans) KFFWTBR. Each cold cell must ask for the pressure the file asks for at 20 °C, or for less where
+     * [limits] (the page's words, by engine speed and temperature) says what holds it; never for less load than at 20 °C.
      * Warmer cells and those below 2000 rpm stay. All pressures are the BIN's own, halved or not.
      */
     fun coldAir(tarx: RawXdf.Table, before: ByteArray, after: ByteArray, limits: Map<Double, List<String>>) {
@@ -340,28 +340,29 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         val mild = old.x.minBy { abs(it - 20) }
         for ((r, rpm) in old.rpm.withIndex()) for ((c, tans) in old.x.withIndex()) {
             val where = "$who: KFTARX at ${rpm.toInt()} rpm and $tans °C"
-            if (rpm < 2000 || tans > mild) { assertEquals(old.z[r][c], new.z[r][c], 1e-9, "$where is not cold air under boost"); continue }
+            if (rpm < 2000 || tans >= mild) { assertEquals(old.z[r][c], new.z[r][c], 1e-9, "$where is not cold air under boost"); continue }
             val full = at(limitAt, loads, rpm); val asked = new.z[r][c] * full
+            val least = old.z[r][old.x.indexOf(mild)] * full
             val count = new.count * full + 0.02
-            val want = pressure(rpm, full, mild); val got = pressure(rpm, asked, tans)
+            val want = pressure(rpm, least, mild); val got = pressure(rpm, asked, tans)
             val slack = pressure(rpm, asked + count, tans) - got + 1e-3 * want
-            assertTrue(asked >= full - count, "$where asks for $asked %, less than LDRXN's $full")
+            assertTrue(asked >= least - count, "$where asks for $asked %, less than the $least of $mild °C")
             val why = limits[rpm]?.getOrNull(old.x.sorted().indexOf(tans)) ?: fail("$where: the page gives no limit, only $limits")
             val held = when (why) {
                 "same boost" -> null
-                "peak load" -> maxOf(full, loads.max())
-                "KFMIRL" -> maxOf(full, at(torque.rpm, torque.z.map { it.last() }, rpm))
-                "knock" -> full
+                "peak load" -> maxOf(least, loads.max())
+                "KFMIRL" -> maxOf(least, at(torque.rpm, torque.z.map { it.last() }, rpm))
+                "knock" -> maxOf(least, full)
                 "KFLDHBN" -> {
                     val most = Upright(map("KFLDHBN"), after).let { u -> at(u.rpm, u.z.map { at(u.x, it, tans) }, rpm) } * 1013 * pressureUnit
-                    if (asked > full + count) assertEquals(most, got, slack + 1e-3 * most, "$where is held by KFLDHBN")
+                    if (asked > least + count) assertEquals(most, got, slack + 1e-3 * most, "$where is held by KFLDHBN")
                     asked
                 }
                 "injectors", "airflow meter" -> asked
                 else -> fail("$where: the page gives '$why' for its limit")
             }
-            if (held == null) assertEquals(want, got, slack, "$where asks for $asked %: the pressure of LDRXN's $full % at $mild °C")
-            else { assertEquals(held, asked, count, "$where is held by $why"); assertTrue(got <= want + slack || asked <= full + count, "$where: held by $why, but at $got it asks for more than the $want of $mild °C") }
+            if (held == null) assertEquals(want, got, slack, "$where asks for $asked %: the pressure of $least % at $mild °C")
+            else { assertEquals(held, asked, count, "$where is held by $why"); assertTrue(got <= want + slack || asked <= least + count, "$where: held by $why, but at $got it asks for more than the $want of $mild °C") }
         }
     }
 

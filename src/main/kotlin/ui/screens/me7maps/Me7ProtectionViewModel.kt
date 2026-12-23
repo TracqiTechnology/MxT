@@ -88,6 +88,8 @@ data class IntakeTempUiState(
     val peakLoadText: String = "",
     val result: IntakeTempResult? = null,
     val isAnalyzing: Boolean = false,
+    /** Why there is no [result] for the open file. */
+    val failure: String? = null,
     val leftOut: Set<String> = emptySet(),
     val writeOutcome: BinWriteOutcome? = null
 ) {
@@ -365,8 +367,11 @@ class Me7ProtectionViewModel(
         refreshIntakeTemp(intakeTempFiles)
     }
 
-    fun setIntakeTempTableIncluded(tableName: String, included: Boolean) =
+    fun setIntakeTempTableIncluded(tableName: String, included: Boolean) {
         updateIntakeTemp { it.copy(leftOut = if (included) it.leftOut - tableName else it.leftOut + tableName) }
+        // The load the others ask for rests on the filling curve that will be in the file.
+        if (tableName == _uiState.value.intakeTemp.result?.fwftbrta?.definition?.tableName) refreshIntakeTemp(intakeTempFiles)
+    }
 
     /** Works the proposal out again from the open file and [files]; the files are only read again when they change. */
     fun refreshIntakeTemp(files: List<File>) {
@@ -377,12 +382,13 @@ class Me7ProtectionViewModel(
         val calibration = session.calibration.state.value
         val source = calibration.mapSource
         if (calibration.tables.isEmpty() || source == null || !state.intakeTemp.validPeakLoad) {
-            updateIntakeTemp { it.copy(result = null, isAnalyzing = false) }
+            updateIntakeTemp { it.copy(result = null, failure = null, isAnalyzing = false) }
             return
         }
         val peak = state.intakeTemp.peakLoadText.parseDecimalOrNull()
         updateIntakeTemp { it.copy(isAnalyzing = true) }
         intakeTempJob = viewModelScope.launch {
+            var failure: String? = null
             val result = try {
                 val key = files.map { it to it.lastModified() } + state.hack5120
                 val rows = intakeTempRows?.takeIf { it.first == key }?.second
@@ -400,13 +406,15 @@ class Me7ProtectionViewModel(
                     selectedMaps = session.calibration.selectedMapAssignments()
                 )
                 val tables = IntakeTempTables.resolve(calibration.tables, session.calibration.findMap(CalibrationMapSlot.KFLDRL), bin)
-                IntakeTempCalibrator.analyze(snapshot, tables, rows, peak) { definition, value -> session.binWriter.storedValue(definition.zAxis, value) }
+                val correctFilling = tables.fwftbrta?.first?.tableName !in state.intakeTemp.leftOut
+                IntakeTempCalibrator.analyze(snapshot, tables, rows, peak, correctFilling) { definition, value -> session.binWriter.storedValue(definition.zAxis, value) }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                failure = e.message ?: e::class.simpleName
                 null
             }
-            if (generation == intakeTempGeneration.get()) updateIntakeTemp { it.copy(result = result, isAnalyzing = false) }
+            if (generation == intakeTempGeneration.get()) updateIntakeTemp { it.copy(result = result, failure = failure, isAnalyzing = false) }
         }
     }
 

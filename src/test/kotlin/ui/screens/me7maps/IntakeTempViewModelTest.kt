@@ -9,11 +9,14 @@ import data.project.draft.WriteTarget
 import di.FakeBinWriteGateway
 import di.FakeCalibrationRepository
 import di.FakeCarSettingsRepository
+import di.FakeLogSessionRepository
 import di.MxTKoin
 import di.TestDispatcherProvider
 import di.fakeMxTModule
 import domain.port.BinWriteOutcome
+import domain.model.intaketemp.ColdLogs
 import domain.port.CalibrationState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -34,14 +37,14 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class IntakeTempViewModelTest {
 
-    private fun onStock(tmp: File, xdf: String = "8D0907551M-20190711.xdf", test: TestScope.(Me7ProtectionViewModel, FakeBinWriteGateway) -> Unit) = runTest {
+    private fun onStock(tmp: File, xdf: String = "8D0907551M-20190711.xdf", logs: FakeLogSessionRepository = FakeLogSessionRepository(), test: TestScope.(Me7ProtectionViewModel, FakeBinWriteGateway) -> Unit) = runTest {
         val bin = File("example/me7/bin/8D0907551M-0002.bin").copyTo(File(tmp, "R1.bin"))
         val definitions = File("example/me7/xdf/$xdf").inputStream().use { XdfParser.parseToList(it) }.second
         val tables = bin.inputStream().use { BinParser.parseToList(it, definitions) }
         val calibration = FakeCalibrationRepository(CalibrationState(tables = tables, tableDefinitions = definitions, binFile = bin, mapSource = bin))
         val writer = FakeBinWriteGateway(WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = bin, createdAt = Instant.EPOCH)))
         val koin = MxTKoin.createApplication(
-            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), calibration, writer, FakeCarSettingsRepository(initialHack5120 = false)))
+            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), calibration, writer, FakeCarSettingsRepository(initialHack5120 = false), logsFactory = { logs }))
         )
         try {
             val context = CarContext.forPlatform(EcuPlatform.ME7)
@@ -82,8 +85,8 @@ class IntakeTempViewModelTest {
     @Test
     fun `the write takes the ticked tables in one batch and says how it went`(@TempDir tmp: File) = onStock(tmp) { vm, writer ->
         vm.requestIntakeTempWrite()
-        // Six engine speeds at -20.25 and 0 °C, and the four from 2000 to 4000 rpm that the file cuts at 20.25 °C.
-        assertEquals("Write 16 KFTARX cell(s), 2 LDIATA cell(s) to the draft BIN? Axes remain untouched.", assertNotNull(vm.uiState.value.pendingWrite).message)
+        // Six engine speeds at -20.25 and 0 °C.
+        assertEquals("Write 12 KFTARX cell(s), 2 LDIATA cell(s) to the draft BIN? Axes remain untouched.", assertNotNull(vm.uiState.value.pendingWrite).message)
         assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
         assertEquals(listOf("KFTARX", "LDIATA"), writer.writtenBatches.single().second.map { it.first.tableName })
         assertEquals(1.0759, writer.writtenBatches.single().second[0].second.zAxis[6][0], 5e-4)
@@ -97,6 +100,37 @@ class IntakeTempViewModelTest {
         assertEquals(1, writer.writtenBatches.size)
         vm.setIntakeTempTableIncluded("LDIATA", false)
         assertEquals(emptyList(), vm.tab.toWrite)
+    }
+
+    /** The logs fill 5 °C air 1.5 % better than the file's curve, which its 0 °C breakpoint follows by 1.0205. */
+    @Test
+    fun `leaving FWFTBRTA out of the write takes its share out of the load`(@TempDir tmp: File) =
+        onStock(tmp, logs = FakeLogSessionRepository().apply { nextIntakeTempRows = ColdLogs.rows(ColdLogs.density(-0.001)) }) { vm, _ ->
+            fun at0() = vm.tab.result!!.kftarx!!.proposed.zAxis[6][1]
+            assertEquals(1.0353 * 1.0205, at0(), 1e-3)
+            vm.setIntakeTempTableIncluded("FWFTBRTA", false)
+            assertEquals(emptyList(), vm.tab.toWrite, "nothing is written while the load is worked out again")
+            advanceUntilIdle()
+            assertEquals(1.0353, at0(), 5e-4)
+            assertEquals(listOf("KFTARX", "LDIATA"), vm.tab.toWrite.map { it.definition.tableName })
+            vm.setIntakeTempTableIncluded("FWFTBRTA", true)
+            advanceUntilIdle()
+            assertEquals(1.0353 * 1.0205, at0(), 1e-3)
+        }
+
+    @Test
+    fun `logs that cannot be read are said to be the reason, and do not stay it`(@TempDir tmp: File) {
+        val logs = FakeLogSessionRepository().apply { suspendGate = CompletableDeferred<Unit>().apply { completeExceptionally(IllegalStateException("cold.csv is gone")) } }
+        onStock(tmp, logs = logs) { vm, _ ->
+            assertEquals("cold.csv is gone", vm.tab.failure)
+            assertNull(vm.tab.result)
+            assertEquals(emptyList(), vm.tab.toWrite)
+            logs.suspendGate = null
+            vm.refreshIntakeTemp(emptyList())
+            advanceUntilIdle()
+            assertNull(vm.tab.failure)
+            assertEquals(1.0759, vm.coldAt5000(), 5e-4)
+        }
     }
 
     @Test

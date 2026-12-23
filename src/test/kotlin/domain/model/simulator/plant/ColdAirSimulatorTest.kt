@@ -56,6 +56,24 @@ class ColdAirSimulatorTest {
         assertNull(tune().ftbrAt(3000.0, 100.0, -20.0, 90.0), "neither map: the built-in curve")
     }
 
+    /** 180 % / (0.1 x ftbr) + 50 hPa, with ftbr 273 / 253 x 0.72 at -20 °C and 273 / 298 x 0.80 at 25 °C: 2366.9 and 2506.0 hPa. */
+    @Test
+    fun `the simulated pull asks for, and fills with, what the car's own air maps say`() {
+        val cal = tune().copy(
+            kffwtbr = byRpm(arrayOf(20.0, 150.0)) { 0.0 }, fwftbrta = Map3d(arrayOf(-20.0, 20.0), arrayOf(0.0), arrayOf(arrayOf(0.72, 0.80))),
+            kfurl = byRpm(arrayOf(0.0)) { 0.1 }, kfprg = byRpm(arrayOf(0.0)) { 50.0 }, kfpbrk = byRpm(arrayOf(20.0, 240.0)) { 1.0 }
+        )
+        val plant = EnginePlantCalibrator.calibrate(logs, cal)
+        fun request(iat: Double) = ClosedLoopEngineSimulator.simulatePull(plant, cal, SimulationConditions(iatC = iat)).steps.map { it.pssolMbar }
+        for (p in request(-20.0)) assertEquals(2366.9, p, 0.5)
+        for (p in request(25.0)) assertEquals(2506.0, p, 0.5)
+
+        // The logs at 25 °C have (p - 70) x 0.106 %, and the same pressure fills 298 / 253 x 0.72 / 0.80 = 1.0601 times that at -20 °C.
+        fun load(iat: Double) = plant.airflow.trueLoadPct(4000.0, 2300.0, 1013.0, iat, 92.0, cal)
+        assertEquals((2300.0 - 70.0) * 0.106, load(25.0), 4.0)
+        assertEquals(1.0601, load(-20.0) / load(25.0), 1e-3)
+    }
+
     @Test
     fun `LDIATA moves the integrator limit with the intake temperature, and the comparison names it`() {
         val ldiata = Map3d(arrayOf(-20.0, 20.0, 60.0), arrayOf(0.0), arrayOf(arrayOf(-8.0, 0.0, 2.0)))
@@ -84,6 +102,14 @@ class ColdAirSimulatorTest {
         val (from, to) = assertNotNull(run.metrics.throttleClosesRpm)
         assertTrue(from in 2500.0..4500.0 && to > 6000.0, "$from to $to")
         for (s in run.steps) assertEquals(s.pvdksMbar > 1013.0 && s.pssolMbar < 0.95 * s.pvdksMbar, s.throttleCloses, "at ${s.rpm} rpm")
+        // Four steps, 0.08 s, are a peak; five are a cut. This tune asks for more than the turbo makes up to 2900 rpm.
+        val late = shut.copy(ldrxn = Map3d(arrayOf(0.0), arrayOf(2000.0, 2900.0, 3100.0, 7000.0), arrayOf(arrayOf(330.0), arrayOf(330.0), arrayOf(180.0), arrayOf(180.0))))
+        val closing = ClosedLoopEngineSimulator.simulatePull(plant, late, cold).let { r -> r.steps.filter { it.throttleCloses }.map { it.rpm }.also { assertEquals(it.min() to it.max(), r.metrics.throttleClosesRpm) } }
+        assertTrue(closing[0] in 2900.0..3100.0, "${closing[0]}")
+        fun until(step: Int) = ClosedLoopEngineSimulator.simulatePull(plant, late, cold.copy(endRpm = closing[step] + 0.01))
+        assertEquals(4, until(3).steps.count { it.throttleCloses })
+        assertNull(until(3).metrics.throttleClosesRpm)
+        assertNotNull(until(4).metrics.throttleClosesRpm)
 
         // KFLDIMX that knows this turbo: 350 hPa come with the wastegate open, and every 16 hPa more take 1 % duty.
         val open = tune().copy(kfldimx = byRpm(arrayOf(0.0, 350.0, 1870.0)) { ((it - 350.0) / 16.0).coerceAtLeast(0.0) })

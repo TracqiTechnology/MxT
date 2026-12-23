@@ -77,19 +77,19 @@ class IntakeTempReplayTest : ProjectReplayTest() {
             waitUntil("the log is read", timeoutMillis = WAIT_MS) { "full-pedal samples" in text("me7-iat-note") }
 
             // Read: the file's own factors, what is proposed, and what holds each engine speed.
-            assertEquals(listOf("peak load", "peak load", "peak load", "peak load", "same boost", "knock"), rows.drop(2).map { limit(it, 0) })
+            assertEquals(listOf("peak load", "same boost", "same boost", "same boost", "same boost", "knock"), rows.drop(2).map { limit(it, 0) })
             assertShown("me7-iat-KFTARX-current") { r, c -> kftarx.z.values(bytes)[r][c] }
             assertEquals(1.0759, shown("me7-iat-KFTARX-proposed", 6, 0), 5e-4)
             assertEquals(1.0, shown("me7-iat-KFTARX-proposed", 7, 0), 1e-9)
 
-            // Change: a gearbox good for 137 %, and LDIATA left out. LDRXN asks 135.003 % at 5000 rpm and more below 4000.
+            // Change: a gearbox good for 137 %, and LDIATA left out. LDRXN asks 135.003 % at 5000 rpm and 139.011 % at 3000.
             typeInto("me7-iat-peak", "137")
             waitUntil("the new limit is worked out", timeoutMillis = WAIT_MS) { limit(5000, 0) == "peak load" }
             click("me7-iat-include-LDIATA")
             write("KFTARX")
             var now = draft.readBytes()
             assertEquals(137.0 / 135.003, factor(now, 5000, 0), 6e-5)
-            assertEquals(1.0, factor(now, 3000, 0), 1e-9)
+            assertEquals(137.0 / 139.011, factor(now, 3000, 0), 6e-5)
             assertEquals(1.0, factor(now, 6000, 0), 1e-9)
             assertOnly(bytes, now, kftarx)
 
@@ -101,13 +101,15 @@ class IntakeTempReplayTest : ProjectReplayTest() {
             now = draft.readBytes()
             assertEquals(1.0759, factor(now, 5000, 0), 5e-4)
             assertEquals(1.0353, factor(now, 5000, 1), 5e-4)
-            assertEquals(145.808 / 139.995, factor(now, 2500, 0), 5e-4)
+            assertEquals(145.808 / 143.511, factor(now, 2000, 0), 5e-4)
+            assertEquals(1.0164, factor(now, 3000, 0), 5e-4)
             assertEquals(1.0, factor(now, 6000, 0), 1e-9)
-            for (rpm in rows) for (c in 3..7) assertEquals(factor(bytes, rpm, c), factor(now, rpm, c), 0.0, "$rpm rpm, warm column $c")
+            for (rpm in rows) for (c in 2..7) assertEquals(factor(bytes, rpm, c), factor(now, rpm, c), 0.0, "$rpm rpm, warm column $c")
             for (c in 0..7) for (rpm in listOf(1000, 1500)) assertEquals(factor(bytes, rpm, c), factor(now, rpm, c), 0.0, "$rpm rpm, column $c")
             val trim = ldiata.z.values(now).flatten()
-            assertEquals(-5.81, trim[0], 0.6)
-            assertTrue(trim[0] < trim[1] && trim[1] < trim[2], "$trim")
+            // -5.48 and -2.93 % in steps of 0.64, which the writer cuts to whole ones.
+            assertEquals(-8 * 0.64, trim[0], 1e-9)
+            assertEquals(-4 * 0.64, trim[1], 1e-9)
             assertEquals(ldiata.z.values(bytes).flatten().drop(2), trim.drop(2))
             assertOnly(bytes, now, kftarx, ldiata)
 

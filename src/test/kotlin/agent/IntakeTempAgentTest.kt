@@ -1,5 +1,6 @@
 package agent
 
+import domain.model.intaketemp.ColdLogs
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonObject
@@ -22,8 +23,9 @@ class IntakeTempAgentTest {
     private val stock = File("example/me7/bin/8D0907551M-0002.bin")
     private val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
 
-    private fun <T> onStock(tmp: File, definition: File = xdf, platform: String = "ME7", test: (MxTAgentEngine, File) -> T): T {
-        val bin = stock.copyTo(File(tmp, "stock.bin"))
+    private fun <T> onStock(tmp: File, definition: File = xdf, platform: String = "ME7", change: (ByteArray) -> Unit = {}, test: (MxTAgentEngine, File) -> T): T {
+        val bin = File(tmp, "stock.bin").also { it.parentFile.mkdirs() }
+        bin.writeBytes(stock.readBytes().also(change))
         val draft = File(tmp, "draft.bin")
         return MxTAgentEngine(File(tmp, "store")).use { engine ->
             val loaded = engine.callTool("mxt_load_ecu", buildJsonObject {
@@ -36,8 +38,8 @@ class IntakeTempAgentTest {
     }
 
     private val JsonObject.ok get() = this["ok"]!!.jsonPrimitive.boolean
-    private fun MxTAgentEngine.intakeTemp(peak: Double? = null, apply: Boolean = false) = callTool("mxt_calibrate_me7", buildJsonObject {
-        put("calculator", "intake_temp"); put("apply_to_draft", apply); if (peak != null) put("peak_load_pct", peak)
+    private fun MxTAgentEngine.intakeTemp(peak: Double? = null, apply: Boolean = false, dryRun: Boolean = false) = callTool("mxt_calibrate_me7", buildJsonObject {
+        put("calculator", "intake_temp"); put("apply_to_draft", apply); put("dry_run", dryRun); if (peak != null) put("peak_load_pct", peak)
     })
 
     @Test
@@ -46,8 +48,8 @@ class IntakeTempAgentTest {
         assertTrue(looked.ok, "$looked")
         val at5000 = looked["cold_requests"]!!.jsonArray.map { it.jsonObject }.single { it["rpm"]!!.jsonPrimitive.double == 5000.0 }
         fun value(key: String) = at5000[key]!!.jsonPrimitive.double
-        assertEquals(135.0, value("full_load_pct"), 0.06)
-        assertEquals(1570.0, value("full_load_mbar_at_reference"), 1.0)
+        assertEquals(135.0, value("reference_load_pct"), 0.06)
+        assertEquals(1570.0, value("reference_mbar"), 1.0)
         assertEquals(127.6, value("cold_load_pct"), 0.06)
         assertEquals(1388.0, value("cold_mbar"), 1.0)
         assertEquals(145.25, value("proposed_cold_load_pct"), 0.06)
@@ -61,9 +63,46 @@ class IntakeTempAgentTest {
         val ldiata = raw.tables.first { it.name == "LDIATA" }
         val now = draft.readBytes()
         assertEquals(137.0 / 135.003, kftarx.z.values(now)[6][0], 6e-5)
-        assertEquals(1.0, kftarx.z.values(now)[4][0], 1e-9)
+        assertEquals(137.0 / 139.011, kftarx.z.values(now)[4][0], 6e-5)
         assertTrue(ldiata.z.values(now).flatten()[0] < -4.0)
         assertTrue(SweepOracles.nonChecksumChangedOffsets(stock.readBytes(), now).all { it in kftarx.z.bytes!! || it in ldiata.z.bytes!! })
+    }
+
+    /**
+     * Logs that say something about each limit, read from ME7Logger files: cold knock at 4000 rpm, 19.5 ms of injection at
+     * 130 % and 5000 rpm (85 % of 24 ms are 20.4 ms, 136 %), and boost over the request at 3000 rpm with KFLDRL shut.
+     */
+    @Test
+    fun `intake_temp writes what the loaded logs allow`(@TempDir tmp: File) {
+        val raw = RawXdf(xdf)
+        val duty = raw.tables.first { it.name == "KFLDRL" }.z
+        val kftarx = raw.tables.first { it.name == "KFTARX" }.z
+        // 95 % at 1000 to 3500 rpm: 19000 x 0.005, two bytes with the low one first.
+        fun shut(bytes: ByteArray) { for (i in 0 until 100) { bytes[duty.address!! + 2 * i] = (19000 and 255).toByte(); bytes[duty.address + 2 * i + 1] = (19000 shr 8).toByte() } }
+        val logs = File(tmp, "logs")
+        ColdLogs.turbo.forEachIndexed { i, samples -> ColdLogs.csv(File(logs, "turbo$i.csv"), samples) }
+        ColdLogs.csv(File(logs, "shut.csv"), ColdLogs.shut(3000.0, request = 1700.0))
+        ColdLogs.csv(File(logs, "knock.csv"), ColdLogs.pull(4000.0, 2.0, knock = 3.75))
+        ColdLogs.csv(File(logs, "fuel.csv"), ColdLogs.pull(5000.0, 25.0, ti = 19.5))
+        onStock(tmp, change = ::shut) { engine, draft ->
+            val before = draft.readBytes()
+            assertTrue(duty.values(before)[8].all { it == 95.0 }, "the fixture's KFLDRL is shut at 3000 rpm")
+            assertTrue(engine.callTool("mxt_logs", buildJsonObject { put("action", "load"); put("path", logs.absolutePath) }).ok)
+            val dry = engine.intakeTemp(dryRun = true)
+            assertTrue(dry.ok, "$dry")
+            assertContentEquals(before, draft.readBytes(), "a dry run writes nothing")
+            val applied = engine.intakeTemp(apply = true)
+            assertTrue(applied.ok && applied["write_result"]!!.jsonObject.ok, "$applied")
+            val limits = applied["cold_requests"]!!.jsonArray.map { it.jsonObject }.associate { it["rpm"]!!.jsonPrimitive.double to it["limited_by"]!!.jsonPrimitive.content }
+            assertEquals("knock", limits[4000.0])
+            assertEquals("injectors", limits[5000.0])
+            val now = draft.readBytes()
+            assertEquals(1.0, kftarx.values(now)[5][0], 1e-9)
+            assertEquals(136.0 / 135.003, kftarx.values(now)[6][0], 1e-3)
+            val row = duty.values(now)[8]
+            for ((d, want) in listOf(72.5, 80.0, 87.5).withIndex()) assertEquals(want, row[d], 1.5, "KFLDRL at 3000 rpm and ${d * 10} %")
+            assertEquals(duty.values(before)[8].drop(3), row.drop(3))
+        }
     }
 
     @Test

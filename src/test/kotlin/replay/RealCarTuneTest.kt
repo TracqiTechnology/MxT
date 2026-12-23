@@ -715,8 +715,8 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             click("me7-maps-tab-iat")
             useLogs()
             val before = bin()
-            // An ME7 axis has its count in front; the .kp and the 2017 XDFs read KFTARX with one that has none.
-            val speeds = proof.xdf.tables.first { it.name == "KFTARX" }.speedAxis(before).address!!
+            // An ME7 axis has its count in front; the 2017 XDFs and the .kp, whose own bytes say 0x15FD8, read KFTARX with one that has none.
+            val speeds = if (pair.isKp) 0x15FD8 else proof.xdf.tables.first { it.name == "KFTARX" }.speedAxis(before).address!!
             if (before[speeds - 2].toInt() or (before[speeds - 1].toInt() shl 8) != 8) {
                 waitUntil("$name: the page refuses the axis", timeoutMillis = LOGS_MS) { exists("me7-iat-note") && idle() }
                 assertTrue("an axis the ECU does not use (0x${speeds.toString(16).uppercase()})" in textUnder("me7-iat-note"), "$name: ${textUnder("me7-iat-note")}")
