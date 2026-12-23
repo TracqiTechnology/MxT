@@ -13,6 +13,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.io.TempDir
+import support.PrivateTestData
+import support.RequiresPrivateTestData
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -35,21 +37,29 @@ class FkkvsInjectionTimeAxisTest {
 
     @Test
     fun `the simulator looks FKKVS up at the ECU's injection times, whatever the definition says`() {
-        for (path in listOf("s4/8D0907551M-20170411.xdf", "s4/8D0907551M-20190711-kfldhbn16.xdf", "kp/8D0907551M-20190711.kp", "xdf/8D0907551M-20190711.xdf")) {
-            val maps = BinParser.parseToList(bin.inputStream(), definitions(File("example/me7/$path")))
-            val fkkvs = assertNotNull(EcuCalibrationSnapshot.fromMapList(maps, EcuPlatform.ME7, "stock").fkkvs, "$path has FKKVS")
-            assertEquals(counts.map { it / 375.0 }, fkkvs.xAxis.toList(), 2e-3, path)
-        }
+        for (path in listOf("kp/8D0907551M-20190711.kp", "xdf/8D0907551M-20190711.xdf")) simulatorUsesEcuTimes(File("example/me7/$path"))
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `so it does with the S4's own XDFs`() {
+        for (name in listOf("8D0907551M-20170411.xdf", "8D0907551M-20190711-kfldhbn16.xdf")) simulatorUsesEcuTimes(PrivateTestData.file("example/me7/s4/$name"))
+    }
+
+    private fun simulatorUsesEcuTimes(definition: File) {
+        val maps = BinParser.parseToList(bin.inputStream(), definitions(definition))
+        val fkkvs = assertNotNull(EcuCalibrationSnapshot.fromMapList(maps, EcuPlatform.ME7, "stock").fkkvs, "${definition.name} has FKKVS")
+        assertEquals(counts.map { it / 375.0 }, fkkvs.xAxis.toList(), 2e-3, definition.name)
     }
 
     /**
-     * The table is at 0x1C08E in that XDF, 16 injection times per engine speed, two bytes each and 0x8000 (1.0) throughout:
+     * The table is at 0x1C08E, 16 injection times per engine speed, two bytes each and 0x8000 (1.0) throughout:
      * 720 rpm and 2.0 ms are the word at 0x1C092, and 10 % more is 0x8000 x 1.1 = 36045.
      */
     @Test
     fun `the agent corrects the cell the engine idled in and leaves the breakpoints alone`(@TempDir dir: File) {
         val car = bin.copyTo(File(dir, "car.bin")); val draft = File(dir, "draft.bin")
-        val xdf = File("example/me7/s4/8D0907551M-20190711-kfldhbn16.xdf").copyTo(File(dir, "car.xdf"))
+        val kp = File("example/me7/kp/8D0907551M-20190711.kp").copyTo(File(dir, "car.kp"))
         val log = File(dir, "idle.csv").apply {
             writeText("TimeStamp,nmot,ti_b1,fr_w,fra_w,B_lr,lamsbg_w,tmot\ns,rpm,ms,-,-,-,-,C\n" + (0 until 20).joinToString("") { "${it * 0.05},760,2.01,1.10,1.00,1,1.00,90\n" })
         }
@@ -57,7 +67,7 @@ class FkkvsInjectionTimeAxisTest {
             fun call(tool: String, arguments: JsonObjectBuilder.() -> Unit) =
                 engine.callTool(tool, buildJsonObject(arguments)).also { assertTrue(it["ok"]!!.jsonPrimitive.boolean, "$tool: $it") }
             call("mxt_load_ecu") {
-                put("definition_path", xdf.absolutePath); put("bin_path", car.absolutePath); put("platform", "ME7")
+                put("definition_path", kp.absolutePath); put("bin_path", car.absolutePath); put("platform", "ME7")
                 put("create_draft", true); put("draft_path", draft.absolutePath)
             }
             call("mxt_logs") { put("action", "load"); put("path", log.absolutePath) }
