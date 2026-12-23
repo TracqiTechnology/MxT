@@ -10,7 +10,6 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "tools/bug-zoo/**"
-      - "src/test/kotlin/replay/**"
       - "src/test/kotlin/zoo/**"
       - ".github/workflows/bug-zoo.yml"
   workflow_dispatch:
@@ -21,6 +20,8 @@ concurrency:
 
 permissions:
   contents: read
+  # Finds the last run that passed for this pull request.
+  actions: read
 
 jobs:
   matrix:
@@ -30,16 +31,35 @@ jobs:
       bugs: ${{ steps.read.outputs.bugs }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      # A replay is its own test file on an old commit, driven by tools/bug-zoo and
+      # ZooSupport. A pull request replays the bugs for which one of these changed
+      # since it last passed here. Anything else can't change the outcome.
       - id: read
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event_name == 'pull_request' && github.head_ref || '' }}
         run: |
+          since=
+          if [ -n "$BRANCH" ]; then
+            since=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/bug-zoo.yml/runs" -f branch="$BRANCH" -f event=pull_request -f status=success \
+              --jq "[.workflow_runs[] | select(.head_repository.full_name == \"$GITHUB_REPOSITORY\")][0].head_sha // empty") || since=
+            [ -n "$since" ] && git fetch --quiet origin "$since" || since=HEAD^1
+          fi
+          export SINCE=$since
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json
+          import json, os, subprocess
+          since = os.environ["SINCE"]
+          changed = subprocess.run(["git", "diff", "--name-only", since, "HEAD"], check=True, capture_output=True, text=True).stdout.split("\n") if since else []
+          every = not since or any(f.startswith(("tools/bug-zoo/", ".github/workflows/bug-zoo.yml", "src/test/kotlin/zoo/ZooSupport.kt")) for f in changed)
           rows = []
           for line in open("tools/bug-zoo/bugs.tsv"):
               if line.startswith("#") or not line.strip():
                   continue
               bug, cls, fix, title = line.rstrip("\n").split("\t")
-              rows.append({"bug": bug, "class": cls, "fix": fix, "title": title})
+              if every or f"src/test/kotlin/{cls.replace('.', '/')}.kt" in changed:
+                  rows.append({"bug": bug, "class": cls, "fix": fix, "title": title})
           print("bugs=" + json.dumps(rows))
           PY
 
@@ -47,7 +67,7 @@ jobs:
     name: Bug ${{ matrix.bug }} (${{ matrix.fix }})
     needs: matrix
     # The MED17 XDFs, BINs and logs are private (me7-internal); fork PRs can't read them.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: needs.matrix.outputs.bugs != '[]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -107,8 +127,8 @@ jobs:
 
   head:
     name: Zoo and replay invariants on this branch
-    # The MED17 XDFs, BINs and logs are private (me7-internal); fork PRs can't read them.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # A pull request runs these with its other replay tests, in pull-request.yml.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
