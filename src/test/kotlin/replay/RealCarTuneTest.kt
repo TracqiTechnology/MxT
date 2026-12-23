@@ -1,0 +1,1199 @@
+package replay
+
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
+import domain.math.map.Map3d
+import domain.port.CalibrationMapSlot
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ArgumentsSource
+import replay.ComposeInteractions.editCell
+import replay.LdrpidW4Interactions.awaitCleared
+import replay.OptimizerW9Interactions.exportSelected
+import replay.OptimizerW9Interactions.offeredExports
+import replay.RevisionLogsInteractions.importOnTool
+import replay.RevisionLogsInteractions.toolLogsLabel
+import replay.TunerSession404e.allTexts
+import replay.TunerSession404e.analyzedPressures
+import replay.TunerSession404e.listedSharers
+import replay.TunerSession404e.textUnder
+import ui.components.ChartSeriesKey
+import java.io.File
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.sign
+import kotlin.math.sqrt
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.test.fail
+
+/**
+ * One complete tune of one real car, through the screens a tuner uses: choose the BIN and its definition, read
+ * the stock values off the screen, change injectors, fuel, boost, load and ignition, run the Optimizer on real
+ * logs, write each result, simulate the tune against stock, finish and export it, and open it again after a restart.
+ *
+ * Runs for every car of [RealCars] in both directions, more and less. What the screen showed is compared with
+ * the BIN's bytes through [RawXdf], which shares no code with MxT's parser and writer; see [TuneProof].
+ */
+@OptIn(ExperimentalTestApi::class)
+@Tag("real-tune")
+abstract class RealCarTuneTest : ProjectReplayTest() {
+
+    private companion object {
+        val WINDOW = Size(1800f, 2200f)
+        const val LOGS_MS = 30_000L
+        const val DIALOG_MS = 15_000L
+
+        /** Real pulls for each ECU family, as a tuner would log them. */
+        fun logsOf(platform: String): List<File> = when (platform) {
+            "ME7" -> listOf("log_typical_20180722_131032.csv", "log_typical_20200922_105012.csv").map { ReplayFixtures.file("example/me7/logs/me7/$it") }
+            "MED17" -> listOf("2024-05-19_00.38.06_log.csv", "2024-10-25_17.50.39_log.csv", "2025-01-21_16.24.32_log(1).csv").map(ReplayFixtures::med17Log)
+            "MED9" -> ReplayFixtures.file("example/med9/logs").listFiles()!!.filter { it.extension == "csv" }.sorted()
+            "Motronic" -> listOf(File(ClosedOpenLoopW8.ME7_LOG))
+            else -> emptyList()
+        }
+
+        /**
+         * Copies of [logs] in which the learned fuel correction (fra_w) is scaled so that the total correction
+         * fr_w x fra_w averages [asked]: the same recorded engine, needing more or less fuel than its BIN gives it.
+         */
+        fun asking(logs: List<File>, asked: Double): List<File> {
+            val dir = java.nio.file.Files.createTempDirectory("mxt-tune-logs").toFile().also { it.deleteOnExit() }
+            return logs.map { log ->
+                val lines = log.readLines(Charsets.ISO_8859_1)
+                fun column(cells: List<String>, signal: String) = cells.indexOfFirst { it.trim() == signal || "($signal)" in it }
+                val header = lines.indexOfFirst { column(it.split(','), "fra_w") >= 0 }
+                if (header < 0) return@map log.copyTo(File(dir, log.name)).also { it.deleteOnExit() }
+                val names = lines[header].split(',')
+                val learned = column(names, "fra_w"); val short = column(names, "fr_w").takeIf { it >= 0 } ?: column(names, "frm_w")
+                fun value(line: String, i: Int) = line.split(',').getOrNull(i)?.trim()?.toDoubleOrNull()
+                val total = lines.drop(header + 1).mapNotNull { l -> value(l, learned)?.let { it * ((if (short >= 0) value(l, short) else null) ?: 1.0) } }.filter { it in 0.5..1.6 }
+                val factor = asked / total.average()
+                val out = lines.mapIndexed { i, l ->
+                    val v = if (i <= header) null else value(l, learned)
+                    if (v == null) l else l.split(',').toMutableList().also { it[learned] = "%.5f".format(Locale.ROOT, v * factor) }.joinToString(",")
+                }
+                File(dir, log.name).also { it.writeText(out.joinToString("\n"), Charsets.ISO_8859_1); it.deleteOnExit() }
+            }
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ArgumentsSource(RealCars.DealtSessions::class)
+    fun tune(session: RealCars.Session) {
+        val drive = Drive(session.pair, session.tune)
+        val private = PublicLog.public && drive.med17
+        try { if (private) PublicLog.only(listOf("STEP ", "TUNED ")) { drive.run() } else drive.run() } catch (e: Throwable) { throw if (private) drive.public(e) else e }
+    }
+
+    private inner class Drive(val pair: BinPair, val tune: Tune) {
+        val xdf = RealCars.referenceXdf(pair)
+        val proof = TuneProof(pair, tune, xdf)
+        val chooser = FakeFileChooser()
+        val med17 get() = pair.platform == "MED17"
+        val stock: ByteArray = pair.bin.readBytes()
+
+        /** The recorded logs, as the engine this tune is for logs them: its learned correction asks for 15 % more fuel, or 13 % less. */
+        val asked = if (tune == Tune.MORE) 1.15 else 0.87
+        val logs: List<File> by lazy { asking(logsOf(pair.platform), asked) }
+        val oracle by lazy { LogOracle(proof, logs, pressureUnit()) }
+
+        /** A 5120 BIN counts pressure in halves, on KFLDIMX's own axis too unless the definition shows it doubled again. The logs are from a stock sensor. */
+        private fun pressureUnit(): Double {
+            val axis = projectFixture!!.findMap(CalibrationMapSlot.KFLDIMX)?.let { table(CalibrationMapSlot.KFLDIMX).otherAxis(stock) }
+            return if (halved && axis != null && axis.oneCount(stock) < 0.05) 0.5 else 1.0
+        }
+
+        /** A BIN whose pressures are halved so that a sensor beyond 2560 hPa fits. */
+        private val halved = "5120" in pair.toString()
+
+        lateinit var draft: File
+        private var imported = false
+        private var request: List<Pair<Double, Double>> = emptyList()
+        private val failures = mutableListOf<AssertionError>()
+        lateinit var carId: String
+        fun bin(): ByteArray = draft.readBytes()
+        val name get() = "$pair ${tune.word}"
+
+        fun run() {
+            val dir = tempDir("mxt-tune")
+            val userBin = pair.bin.copyTo(File(dir, pair.bin.name))
+            val definition = pair.xdf.copyTo(File(dir, pair.xdf.name))
+            val storeRoot = tempDir("mxt-tune-store")
+            val store = firstStart(storeRoot)
+            val exported = File(tempDir("mxt-tune-out"), "tuned.bin")
+            lateinit var finished: ByteArray
+
+            OptimizerW9Interactions.withDefaultParameters {
+                app(chooser, window = WINDOW) {
+                    addCustomer("Real Car")
+                    carId = try { openCar(userBin, definition) } catch (e: Throwable) { throw AssertionError("$name: the car could not be made.${onScreen()}", e) }
+                    assertContentEquals(stock, store.revisionBin(carId, 0).readBytes(), "$name: R0 is the chosen BIN")
+                    openSection("Setup")
+                    waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.tables.isNotEmpty() }
+                    pickMaps()
+                    if (halved) {
+                        // Setup sees the halved pressures in KFURL or DSLGRAD, and offers the mode; a KP without them does not.
+                        if (proof.defines("KFURL") || proof.defines("DSLGRAD")) waitForTag("setup-5120-hint")
+                        if (!ticked("setup-5120-toggle")) press("setup-5120-toggle")
+                    }
+                    openSection("Calibration")
+                    waitForTag("draft-bar")
+                    click("draft-create")
+                    waitForTag("draft-banner")
+                    draft = File(store.carDir(carId), "draft/R1.bin")
+                    waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.calibration.state.value.mapSource?.canonicalFile == draft.canonicalFile && projectFixture!!.tables.isNotEmpty() }
+                    waitForIdle()
+
+                    step("injectors") { injectors() }
+                    step("map-switch injectors") { switchInjectors() }
+                    step("injector dead times") { deadTimes() }
+                    step("shortest injection") { shortestInjection() }
+                    step("port and direct injectors") { dualInjection() }
+                    step("fuel trims") { fuelTrims() }
+                    step("unthrottled angle") { throttleAngle() }
+                    step("air mass meter") { airMassMeter() }
+                    step("fuel supply correction") { fuelSupply() }
+                    step("throttle pressure ratio") { throttleRatio() }
+                    step("boost ceiling") { boostTorque() }
+                    step("load request") { loadRequest() }
+                    step("requested load limit") { limit("LDRXN", "protection", "me7-prot", 1 + tune.by(0.15), tune.sign) }
+                    step("pressure ratio limit") { limit("KFLDHBN", "protection", "me7-prot", 1 + tune.by(0.10), tune.sign) }
+                    step("full-load fuel") { limit("LAMFA", "fueling", "me7-fuelmap", 1 - tune.by(0.05), -tune.sign) }
+                    step("boost sensor") { boostSensor() }
+                    step("map-switch ignition") { switchIgnition() }
+                    step("optimal ignition") { ignition(CalibrationMapSlot.KFZWOP) }
+                    step("ignition") { ignition(CalibrationMapSlot.KFZW) }
+                    step("Simulate the tune") { simulate() }
+                    step("boost control") { boostControl() }
+                    step("boost control gains") { boostGains() }
+                    step("Optimizer") { optimize() }
+                    val fitted = "KFLDRL" in proof.maps // MED9's logs hold too little boost data for LDRPID
+                    step("Simulate the result") { simulate(calibrated = fitted) }
+                    step("open loop") { if (openLoop()) simulate(calibrated = fitted, mixtureMoved = true) }
+
+                    failures.firstOrNull()?.let { first -> failures.drop(1).forEach(first::addSuppressed); throw first }
+                    finished = bin()
+                    click("draft-finish")
+                    waitForTag("draft-finish-name")
+                    typeInto("draft-finish-name", "${tune.word} of everything")
+                    click("draft-finish-confirm")
+                    waitForTag("draft-bar")
+                    openSection("Revisions")
+                    waitForTag("revision-export-1")
+                    chooser.queueSave(exported)
+                    click("revision-export-1")
+                    waitUntil(timeoutMillis = WAIT_MS) { exists("export-status") }
+                    assertTrue(text("export-status").contains("Exported R1"), "$name: ${text("export-status")}")
+                }
+            }
+
+            assertContentEquals(finished, exported.readBytes(), "$name: the exported BIN is the tune that was simulated")
+            assertContentEquals(stock, store.revisionBin(carId, 0).readBytes(), "$name: R0 is untouched")
+            assertContentEquals(stock, userBin.readBytes(), "$name: the user's own BIN is untouched")
+            proof.assertOnlyWrittenMapsDiffer(stock, finished)
+            proof.assertDid(*RealCars.required(pair).toTypedArray())
+            proof.save()
+            reopen(storeRoot, finished)
+        }
+
+        /**
+         * [e] as a log anyone can read may show it. CI logs and reports of this repository are public and the MED17 files
+         * are not, so there a MED17 car's failure names the step, the map and the cell, and leaves every value out.
+         */
+        fun public(e: Throwable): Throwable =
+            AssertionError(public(e.message.orEmpty())).also { it.stackTrace = e.stackTrace; e.suppressed.forEach { s -> it.addSuppressed(public(s)) } }
+
+        fun public(text: String): String = if (PublicLog.public && med17) PublicLog.blank(text, name, pair.toString()) else text
+
+        /** Runs one step. A failure is kept with what the screen said, and the session goes on, so one run shows every step that is wrong. */
+        private fun SkikoComposeUiTest.step(what: String, block: () -> Unit) {
+            val started = System.currentTimeMillis()
+            try {
+                block()
+            } catch (e: Throwable) {
+                val shown = onScreen()
+                val at = e.stackTrace.firstOrNull { it.className.startsWith("replay.RealCarTuneTest") || it.className.startsWith("replay.TuneProof") }
+                failures += AssertionError("$name: $what: ${e.message} ($at)$shown", e)
+                println("STEP FAILED $name: $what: ${public(e.message.orEmpty())} ($at)$shown")
+                return
+            }
+            println("STEP $name: $what ${System.currentTimeMillis() - started} ms")
+        }
+
+        /** What the screen says, for a failure on the tuner's own machine. CI logs are public, and MED17 screens show private data. */
+        private fun SkikoComposeUiTest.onScreen(): String =
+            if (System.getenv("CI") != null) "" else "\nOn screen: " + runCatching { allTexts().filter { it.length > 25 }.joinToString(" | ").take(2000) }.getOrDefault("")
+
+        private fun SkikoComposeUiTest.openCar(userBin: File, definition: File): String {
+            click("customer-home-new-car")
+            chooser.queueOpen(userBin)
+            click("new-car-choose-bin")
+            waitUntil("$name: the BIN is identified", timeoutMillis = DIALOG_MS) { exists("new-car-family-chip") || exists("new-car-no-family") }
+            waitForIdle()
+            if (pair.isKp) { // MxT finds an XDF next to the BIN by itself; a KP is chosen
+                if (!exists("new-car-kp-browse")) press("new-car-change")
+                chooser.queueOpen(definition)
+                press("new-car-kp-browse")
+                waitForTag("new-car-kp-${definition.name}")
+            } else assertTrue(definition.name in text("new-car-detection"), "$name: New car must pick up ${definition.name}: ${text("new-car-detection")}")
+            if (exists("new-car-no-family")) { // nothing in this BIN or its XDF names the ECU: the user picks it
+                if (!exists("new-car-family-${pair.platform.uppercase()}")) press("new-car-change")
+                press("new-car-family-${pair.platform.uppercase()}")
+            }
+            if (exists("new-car-profile-option-0")) click("new-car-profile-option-0")
+            waitForTag("new-car-name")
+            typeInto("new-car-name", "Tune ${tune.word}")
+            waitUntil("$name: the definitions are checked", timeoutMillis = WAIT_MS) { allTexts().none { it.startsWith("Checking definitions") } } // seconds for an 11 MB XDF
+            press("new-car-create")
+            waitForTag("revisions-title")
+            return projectFixture!!.openCar?.id ?: fail("$name: no car is open")
+        }
+
+        /** The big definitions name every map as Bosch does, which no profile knows: the tuner finds each one in Setup. */
+        private fun SkikoComposeUiTest.pickMaps() {
+            for ((row, bosch) in RealCars.picks(pair)) {
+                val wanted = proof.xdf.tables.filter { it.name == bosch || it.name.split(' ', '.').last() == bosch }
+                assertTrue(wanted.isNotEmpty(), "$name: ${pair.xdf.name} has no map called $bosch")
+                assertEquals("Undefined", textUnder("config-map-row-name-$row"), "$name: $row before it is picked")
+                press("config-map-select-$row")
+                onNode(hasSetTextAction() and hasText("Filter")).performTextReplacement(bosch)
+                waitForTag("map-picker-item-${wanted.first().name}")
+                onAllNodesWithTag("map-picker-item-${wanted.first().name}")[0].performClick() // listed twice where the definition has it in two units
+                waitForIdle()
+                press("map-picker-set")
+                waitUntil("$name: $row is $bosch", timeoutMillis = DIALOG_MS) { wanted.first().name in textUnder("config-map-row-name-$row") }
+            }
+        }
+
+        // ── the steps ─────────────────────────────────────────────────────
+
+        /** Another injector and a few percent of fuel: bigger injectors open for less time, more fuel for more. */
+        private fun SkikoComposeUiTest.injectors() {
+            val slot = listOf(CalibrationMapSlot.KRKTE_PFI, CalibrationMapSlot.KRKTE).firstOrNull { projectFixture!!.findMap(it) != null } ?: return
+            tab("FUELING")
+            if (pair.platform == "Motronic") return injectorFactor()
+            val table = table(slot)
+            val before = bin()
+            val held = table.z.values(before)[0][0]
+            assertEquals(held, number(text("krkte-bin-value").substringAfter("In BIN:")), 5.1e-7, "$name: the screen's ${table.name} against the BIN")
+
+            val fitted = fieldBeside("Injector Size")
+            val oldSize = number(valueOf(fitted))
+            val oldResult = number(text("krkte-result"))
+            val newSize = oldSize * (1 + tune.by(0.25))
+            fitted.performScrollTo().performTextReplacement("%.1f".format(Locale.ROOT, newSize))
+            waitForIdle()
+            val offset = tune.by(5.0)
+            onAllNodes(SemanticsMatcher("a slider") { SemanticsActions.SetProgress in it.config })[0]
+                .performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(offset.toFloat()) }
+            waitForIdle()
+            val result = number(text("krkte-result"))
+            val sizeShown = number(valueOf(fieldBeside("Injector Size")))
+            assertEquals(oldResult * oldSize / sizeShown * (1 + offset / 100), result, oldResult * 0.002, "$name: open time is inverse to injector size, plus the fuel offset")
+
+            clickText("Write", startsWith = true)
+            confirmWrite()
+            awaitWritten("krkte-write-status")
+            val after = bin()
+            assertEquals(result, table.z.values(after)[0][0], table.z.oneCount(after) * 0.51 + 5.1e-5, "$name: ${table.name} in the BIN against the screen's result")
+            proof.wrote("Injectors ${"%+.0f".format(Locale.ROOT, tune.by(25.0))} %, fuel ${"%+.0f".format(Locale.ROOT, offset)} %", "KRKTE", table, before, after, direction = (table.z.values(after)[0][0] - held).sign.toInt())
+            awaitApp(slot)
+        }
+
+        /**
+         * Motronic has no open time per load but a factor around 1 (FGAT0), old flow over new. MxT calculates it on
+         * Injector Scaling and has no button that writes it, so this session can only check the factor.
+         */
+        private fun SkikoComposeUiTest.injectorFactor() {
+            assertTrue(allTexts().any { "FGAT0" in it }, "$name: the page for KRKTE must point to Injector Scaling")
+            click("fueling-tab-injector-scaling")
+            val before = bin()
+            val fitted = "%.0f".format(Locale.ROOT, 550 * (1 + tune.by(0.25)))
+            with(InjectionW7) { for ((index, flow) in listOf("550", fitted).withIndex()) field("Flow Rate (cc/min)", index).performScrollTo().performTextReplacement(flow) }
+            clickText("Calculate", startsWith = false)
+            val factor = allTexts().firstNotNullOfOrNull { Regex("\\w+_new = \\w+_old × ([\\d.]+)").matchEntire(it)?.groupValues?.get(1)?.toDouble() } ?: fail("$name: Injector Scaling shows no factor")
+            assertEquals(550 / fitted.toDouble(), factor, 5.1e-5, "$name: a $fitted cc injector for a 550 cc one")
+            assertContentEquals(before, bin(), "$name: nothing was written")
+            proof.saw("Injectors ${"%+.0f".format(Locale.ROOT, tune.by(25.0))} %", "FGAT0 factor (not writable)", 1.0, factor)
+        }
+
+        /** KFMIOP / KFLMIOP for a higher or lower boost ceiling: its load axis must follow. */
+        private fun SkikoComposeUiTest.boostTorque() {
+            if (projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) == null) return
+            tab("KFMIOP")
+            val table = table(CalibrationMapSlot.KFMIOP)
+            val before = bin()
+            proof.assertShows("KFMIOP on opening", table.z, before, cells("kfmiop-input"))
+            val analyzed = analyzedPressures().map(::number)
+            assertEquals(2, analyzed.size, "$name: KFMIOP shows the sensor's and the boost maximum")
+            // The sensor limit moves a little further than the boost, so 100 % torque stays inside the table. A staged
+            // tune asks for up to 400 % load, far over what its turbo gives: less boost there starts at 200 %.
+            val ceiling = table.otherAxis(before).values(before).flatten().last()
+            val factor = if (tune == Tune.MORE) 1.10 else if (ceiling > 300) 200 / ceiling else 0.85
+            val sensor = factor + 0.05
+            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("%.0f".format(Locale.ROOT, analyzed[0] * sensor))
+            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("%.0f".format(Locale.ROOT, analyzed[1] * factor))
+            waitForIdle()
+            val shownLoad = axis("kfmiop-shared-x")
+            val shown = cells("kfmiop-output")
+            val listed = write("kfmiop-write-button", "kfmiop-write-status")
+            val after = bin()
+            val step = "Boost ceiling x ${"%.2f".format(Locale.ROOT, factor)}"
+            proof.wrote(step, "KFMIOP", table, before, after, shown, direction = 0, listed = listed, movesAxes = true)
+            proof.assertTorqueRescaled(step, table, before, after, sensor)
+            proof.wroteAxis(step, "KFMIOP load axis", table.otherAxis(before), before, after, shownLoad, tune.sign)
+            awaitApp(CalibrationMapSlot.KFMIOP)
+        }
+
+        /** KFMIRL / KFLMIRL as the inverse of the torque map just calculated: the requested load follows the boost. */
+        private fun SkikoComposeUiTest.loadRequest() {
+            if (projectFixture!!.findMap(CalibrationMapSlot.KFMIRL) == null || projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) == null) return
+            tab("KFMIRL")
+            val table = table(CalibrationMapSlot.KFMIRL)
+            val before = bin()
+            click("kfmirl-use-kfmiop")
+            openTab("${if (med17) "KFLMIRL" else "KFMIRL"} (Comparison)")
+            proof.assertShows("KFMIRL on opening", table.z, before, cells("kfmirl-original"))
+            val shown = cells("kfmirl-calculated")
+            val listed = write("kfmirl-write-button", "kfmirl-write-status")
+            val after = bin()
+            proof.wrote("Load request", "KFMIRL", table, before, after, shown, direction = 0, listed = listed)
+            proof.inverse("Load request", table, table(CalibrationMapSlot.KFMIOP), after, before)
+            awaitApp(CalibrationMapSlot.KFMIRL)
+        }
+
+        /** Limits & MAP: the table behind [spec] is scaled by [factor]. LDRXN caps the requested load, KFLDHBN the boost, LAMFA is the full-load lambda. */
+        private fun SkikoComposeUiTest.limit(spec: String, group: String, prefix: String, factor: Double, direction: Int) {
+            if (pair.platform != "ME7") return
+            tab("ME7_MAPS")
+            click("me7-maps-tab-$group")
+            click("me7-spec-${spec.lowercase()}")
+            if ("(N/A)" in textUnder("me7-spec-${spec.lowercase()}")) return
+            val title = allTexts().firstNotNullOfOrNull { Regex("XDF table: (.*?)  \\|  Unit:.*").matchEntire(it)?.groupValues?.get(1) } ?: fail("$name: $spec names no table")
+            assertTrue(title.contains(spec, ignoreCase = true), "$name: $spec is shown from the table '$title'")
+            val before = bin()
+            val opened = cells("$prefix-table")
+            val table = proof.shownTable(title, before, opened)
+            onNodeWithTag("$prefix-scale-input").performTextReplacement("%.2f".format(Locale.ROOT, factor))
+            click("$prefix-scale-apply")
+            val shown = cells("$prefix-table")
+            write("$prefix-write", "$prefix-status")
+            val after = bin()
+            proof.wrote("$spec x ${"%.2f".format(Locale.ROOT, factor)}", spec, table, before, after, shown, direction)
+            proof.assertScaled(spec, table, before, after, factor)
+            waitForIdle()
+        }
+
+        /** KFZW and KFZWOP: ±1.5° in the high-load cells of three engine speeds, typed into the cells. */
+        private fun SkikoComposeUiTest.ignition(slot: CalibrationMapSlot) {
+            if (projectFixture!!.findMap(slot) == null) return
+            val map = slot.name; val prefix = map.lowercase()
+            tab(map)
+            // A definition with several ignition maps opens on the page that rescales them all.
+            val refusal = if (map == "KFZW" && pair.platform == "ME7") ConfigurationW6.plan(pair).refusal else null
+            if (refusal != null) { // the small KPs hold no KFMIOP, which this screen needs: it must say so and not write
+                assertTrue(allTexts().any { it == refusal }, "$name: $map must say '$refusal'")
+                assertTrue(onAllNodes(hasTestTag("$prefix-write-button") and isEnabled()).fetchSemanticsNodes().isEmpty(), "$name: $map refuses to write, but its button is on")
+                return
+            }
+            if (exists("$prefix-mode-single-map") && !exists("$prefix-write-button")) press("$prefix-mode-single-map")
+            val table = table(slot)
+            val before = bin()
+            val opened = cells("$prefix-input")
+            proof.assertShows("$map on opening", table.z, before, opened)
+            val rows = opened.size; val cols = opened[0].size
+            val edited = (rows - 4..rows - 2).flatMap { r -> (cols - 3 until cols).map { c -> r to c } }
+            for ((r, c) in edited) {
+                typeCell("$prefix-input", r, c, "%.2f".format(Locale.ROOT, number(opened[r][c]) + tune.by(1.5)))
+            }
+            val typed = cells("$prefix-input")
+            for (r in 0 until rows) for (c in 0 until cols) {
+                val want = number(opened[r][c]) + if (r to c in edited) tune.by(1.5) else 0.0
+                assertEquals(want, number(typed[r][c]), 0.0051, "$name: $map[$r][$c] on screen after typing")
+            }
+            val listed = write("$prefix-write-button", "$prefix-write-status")
+            val after = bin()
+            proof.wrote("Ignition ${"%+.1f".format(Locale.ROOT, tune.by(1.5))}°", map, table, before, after, typed, tune.sign, listed = listed)
+            val stored = table.z.values(before).let { a -> table.z.values(after).let { b -> a.indices.sumOf { r -> a[r].indices.count { c -> a[r][c] != b[r][c] } } } }
+            assertEquals(edited.size, stored, "$name: only the typed $map cells change")
+            awaitApp(slot)
+        }
+
+        /** Dead times: every voltage of the BIN's own table is typed in 10 % longer or shorter. */
+        private fun SkikoComposeUiTest.deadTimes() {
+            // MED17's table is a map slot. The other families' has none: the screen finds TVUB by its name in the definition.
+            val table = if (med17) table(CalibrationMapSlot.TVUB_PFI) else proof.xdf.tables.firstOrNull { it.name == "TVUB" && proof.defines("TVUB") } ?: return
+            tab("FUELING")
+            click("fueling-tab-injector-scaling")
+            val before = bin()
+            val volts = (listOfNotNull(table.x, table.y).firstOrNull { it.values(before).flatten().size > 1 } ?: fail("$name: ${table.name} has no voltages")).values(before).flatten()
+            val times = table.z.values(before)
+            val typed = times.map { row -> row.map { "%.3f".format(Locale.ROOT, it * (1 + tune.by(0.10))) } }
+            assertEquals(volts.size, typed.flatten().size, "$name: ${table.name} has one time per voltage")
+            val fitted = "%.0f".format(Locale.ROOT, 550 * (1 + tune.by(0.25)))
+            with(InjectionW7) {
+                for ((label, index, value) in listOf(Triple("Flow Rate (cc/min)", 0, "550"), Triple("Flow Rate (cc/min)", 1, fitted),
+                    Triple("Dead Time @ 14V (ms)", 0, "0.80"), Triple("Dead Time @ 14V (ms)", 1, "%.2f".format(Locale.ROOT, 0.8 * (1 + tune.by(0.10))))))
+                    field(label, index).performScrollTo().performTextReplacement(value)
+            }
+            with(InjectionW7) { field("TVUB Voltage Table (optional)", 0) }.performScrollTo()
+                .performTextReplacement(volts.zip(typed.flatten()).joinToString(", ") { (v, t) -> "%.4f:%s".format(Locale.ROOT, v, t) })
+            clickText("Calculate", startsWith = false)
+            val factor = allTexts().firstNotNullOfOrNull { Regex("\\w+_new = \\w+_old × ([\\d.]+)").matchEntire(it)?.groupValues?.get(1)?.toDouble() } ?: fail("$name: Injector Scaling shows no factor")
+            assertEquals(550 / fitted.toDouble(), factor, 5.1e-5, "$name: a $fitted cc injector for a 550 cc one")
+            val listed = allTexts().firstNotNullOfOrNull { Regex("BIN table: (.*) \\(\\d+ voltage pts: (.*)\\)").matchEntire(it)?.groupValues?.drop(1) } ?: fail("$name: the page does not name the BIN's dead time table")
+            assertEquals(table.name to volts.map { "%.1fV".format(Locale.ROOT, it) }, listed[0].trim() to listed[1].split(", "), "$name: the BIN's voltages on screen")
+            press("fueling-write-tvub")
+            confirmWrite()
+            awaitWritten("fueling-tvub-write-status")
+            proof.wrote("Dead times ${"%+.0f".format(Locale.ROOT, tune.by(10.0))} %", "TVUB", table, before, bin(), typed, tune.sign)
+            awaitApp(table) { projectFixture!!.tables.firstOrNull { (def, _) -> def.tableName.trim() == table.title.trim() && def.zAxis.address == table.z.address }?.second }
+        }
+
+        /** The Fueling page's own way to fill the map-switch slots: one constant for every gasoline slot, one for every ethanol slot. */
+        private fun SkikoComposeUiTest.switchInjectors() {
+            if (!med17) return
+            tab("FUELING")
+            for (port in listOf(true, false)) {
+                val target = "krkte-target-${if (port) "pfi" else "gdi"}"
+                if (!exists(target)) continue
+                press(target)
+                if (!exists("krkte-write-ds1-slots")) continue
+                val before = bin()
+                press("krkte-write-ds1-slots")
+                val asks = allTexts().firstNotNullOfOrNull { Regex("Write (\\d+) Gasoline slots \\(E0 = ([\\d.]+) ms/%\\) and (\\d+) Ethanol slots \\(E100 = ([\\d.]+) ms/%\\).*").matchEntire(it)?.groupValues?.drop(1) } ?: fail("$name: the map-switch write does not say what it writes")
+                confirmWrite()
+                awaitWritten("krkte-write-status")
+                proof.filledSlots("Map-switch injectors", if (port) "KRKATEPFI" else "KRKATE", before, bin(), asks[0].toInt(), asks[1].toDouble(), asks[2].toInt(), asks[3].toDouble())
+            }
+        }
+
+        /** TEMIN, the shortest time an injector opens: a bigger one at idle opens for less. TEMINVA goes with it. */
+        private fun SkikoComposeUiTest.shortestInjection() {
+            if (pair.platform != "ME7" || !proof.defines("TEMIN")) return
+            tab("FUELING")
+            click("fueling-tab-injector-scaling")
+            val names = listOf("TEMIN", "TEMINVA").filter { proof.defines(it) }
+            val tables = names.map { n -> proof.xdf.tables.single { it.name == n } }
+            val before = bin()
+            val held = tables.map { it.z.values(before)[0][0] }
+            val line = allTexts().firstOrNull { "In BIN: TEMIN=" in it } ?: fail("$name: the TEMIN card does not say what the BIN holds")
+            for ((n, h) in names.zip(held)) assertEquals(h, number(line.substringAfter("$n=")), 5.1e-4, "$name: $n on screen against the BIN")
+            val typed = "%.3f".format(Locale.ROOT, held[0] * (1 - tune.by(0.10)))
+            onNodeWithTag("fueling-temin-input").performScrollTo().performTextReplacement(typed)
+            waitForIdle()
+            press("fueling-write-temin")
+            confirmWrite()
+            awaitWritten("fueling-temin-write-status")
+            val after = bin()
+            proof.wrote("Shortest injection", "TEMIN", tables[0], before, after, listOf(listOf(typed)), -tune.sign, shares = tables.drop(1))
+            for (t in tables) assertEquals(typed.toDouble(), t.z.values(after)[0][0], t.z.oneCount(after) * 1.01, "$name: ${t.name} is what was typed")
+            for (t in tables) awaitApp(t) { projectFixture!!.tables.firstOrNull { (def, _) -> def.zAxis.address == t.z.address }?.second }
+        }
+
+        /** Dual Injection: another port and another direct injector, at another fuel pressure (flow goes with its square root), and the map-switch copies. */
+        private fun SkikoComposeUiTest.dualInjection() {
+            if (!med17) return
+            val flow = 1 + tune.by(0.20); val pressure = 1 + tune.by(0.10)
+            val factor = sqrt(pressure) / flow
+            for (port in listOf(true, false)) {
+                val slot = if (port) CalibrationMapSlot.KRKTE_PFI else CalibrationMapSlot.KRKTE_GDI
+                if (projectFixture!!.findMap(slot) == null) continue
+                val id = if (port) "pfi" else "gdi"
+                tab("DUAL_INJECTION")
+                openTab(if (port) "Port Injector" else "Direct Injector")
+                waitForTag("dual-injection-$id-current")
+                val table = table(slot)
+                val before = bin()
+                val held = table.z.values(before)[0][0]
+                assertEquals(held, number(text("dual-injection-$id-current").substringAfter("in BIN:")), 5.1e-7, "$name: ${table.name} on screen against the BIN")
+                val bar = if (port) "Fuel Pressure (bar, gauge)" else "Fuel Pressure (bar, absolute)"
+                val stockFlow = if (port) 980.0 else 1500.0; val stockBar = if (port) 4.0 else 200.0
+                with(InjectionW7) {
+                    for ((label, index, value) in listOf(Triple("Flow Rate (cc/min)", 0, stockFlow), Triple("Flow Rate (cc/min)", 1, stockFlow * flow), Triple(bar, 0, stockBar), Triple(bar, 1, stockBar * pressure)))
+                        field(label, index).performScrollTo().performTextReplacement("%.2f".format(Locale.ROOT, value))
+                }
+                clickText(if (port) "Calculate Port" else "Calculate DI", startsWith = true)
+                val offered = allTexts().firstNotNullOfOrNull { Regex("Current KRKATE.*→\\s+New: ([\\d.]+).*").matchEntire(it)?.groupValues?.get(1)?.toDouble() } ?: fail("$name: no new value for ${table.name}")
+                assertEquals(held * factor, offered, held * 1e-4 + 1e-6, "$name: ${table.name} for ${"%.0f".format(stockFlow * flow)} cc at ${stockBar * pressure} bar")
+                clickText("Write KRKATE_${id.uppercase()}", startsWith = true)
+                confirmWrite()
+                awaitWritten("dual-injection-write-status")
+                proof.wrote("Dual Injection", "KRKTE_${id.uppercase()}", table, before, bin(), listOf(listOf("%.6f".format(Locale.ROOT, offered))), -tune.sign)
+                awaitApp(slot)
+                if (!exists("dual-injection-$id-write-ds1")) continue
+                for (fuel in listOf("gas", "eth")) {
+                    // A write clears the result, so that it cannot be applied twice.
+                    clickText(if (port) "Calculate Port" else "Calculate DI", startsWith = true)
+                    press("dual-injection-$id-ds1-scope-$fuel")
+                    val slots = number(textUnder("dual-injection-$id-ds1-scope-$fuel")).toInt()
+                    val old = bin()
+                    press("dual-injection-$id-write-ds1")
+                    confirmWrite()
+                    awaitWritten("dual-injection-$id-ds1-status", "ritten")
+                    proof.scaledCopies("Dual Injection, map switch ($fuel)", "KRKTE_${id.uppercase()}", table, old, bin(), slots, factor, if (fuel == "gas") "Gasoline" else "Ethanol")
+                    awaitApp(slot)
+                }
+            }
+        }
+
+        /** Fuel Trim on real logs: what the engine asks for is applied to every rk_w table at once. */
+        private fun SkikoComposeUiTest.fuelTrims() {
+            if (!med17 || projectFixture!!.findMap(CalibrationMapSlot.RKW) == null) return
+            tab("FUEL_TRIM")
+            useLogs()
+            waitUntil("$name: Fuel Trim reads ${logs.size} logs", timeoutMillis = LOGS_MS) { "Loaded ${logs.size} file(s)" in textUnder("fuel-trim-status") && idle() }
+            val before = bin()
+            clickText("Show (", startsWith = true)
+            press("fuel-trim-bulk-apply")
+            waitUntil("$name: the corrections are applied", timeoutMillis = LOGS_MS) { textUnder("fuel-trim-bulk-status").let { it.startsWith("✓") || it.startsWith("⚠") } }
+            val status = textUnder("fuel-trim-bulk-status")
+            val tables = Regex("✓ Applied corrections to (\\d+) table\\(s\\)").matchEntire(status)?.groupValues?.get(1)?.toInt() ?: fail("$name: Fuel Trim: $status")
+            proof.trimmed("Fuel Trim from ${logs.size} logs", before, bin(), tables, asked)
+            showView("draft")
+            val seen = byTag(Regex("fuel-trim-grid-cell-(\\d+)-(\\d+)"))
+            assertTrue(seen.size >= 100, "$name: Fuel Trim's grid shows ${seen.size} cells")
+            proof.showsATrim(bin(), cells("fuel-trim-grid"))
+        }
+
+        /** WDKUGDN from the engine's filling maps. A definition that lists one twice, for two MAP sensors, makes the tuner choose. */
+        private fun SkikoComposeUiTest.throttleAngle() {
+            if (pair.platform != "ME7" || !proof.defines("WDKUGDN") || !proof.defines("KFURL")) return
+            tab("WDKUGDN")
+            val doubled = "5120" in pair.toString() // the BIN stores pressures for a sensor of twice the range
+            // Where both views are listed, the one for the doubled sensor has KFURL's smaller scale and KFPRG's larger one.
+            val chosen = listOf("KFURL" to !doubled, "KFPRG" to doubled).map { (map, larger) ->
+                val listed = proof.xdf.tables.filter { it.name == map }
+                val wanted = if (larger) listed.maxBy { it.z.oneCount(stock) } else listed.minBy { it.z.oneCount(stock) }
+                if (exists("wdkugdn-${map.lowercase()}-picker"))
+                    press(listed.indices.map { "wdkugdn-${map.lowercase()}-option-$it" }.first { "(${wanted.z.equation})" in textUnder(it) })
+                wanted
+            }
+            waitUntil("$name: WDKUGDN is calculated: ${allTexts().filter { "WDKUGDN" in it }}", timeoutMillis = DIALOG_MS) { exists("wdkugdn-output-cell-0-0") }
+            val table = proof.xdf.tables.first { it.name == "WDKUGDN" }
+            val before = bin()
+            val shown = cells("wdkugdn-output")
+            val want = LogOracle.unthrottledAngle(proof.xdf, before, table, chosen[0], chosen[1])
+            // Without KLAF or KUMSRL in the KP, MxT takes constants for them.
+            if (listOf("KLAF", "KUMSRL", "KFWDKMSN").all { proof.defines(it) }) for ((i, w) in want.withIndex()) assertEquals(w, number(shown[0][i]), 0.006 + w * 0.002, "$name: WDKUGDN[$i] from the engine's filling maps")
+            clickText("Write WDKUGDN", startsWith = true)
+            confirmWrite()
+            awaitWritten("wdkugdn-write-status")
+            proof.wrote("Unthrottled angle", "WDKUGDN", table, before, bin(), shown, direction = 0)
+        }
+
+        /** KFVPDKSD from the pressure ratios the turbo reached in the logs; KFVPDKSE reads the same ratio axis and must follow. */
+        private fun SkikoComposeUiTest.throttleRatio() {
+            if (pair.platform != "ME7" || !proof.defines("KFVPDKSD")) return
+            tab("KFVPDKSD")
+            openTab("KFVPDKSD Table")
+            useLogs()
+            waitUntil("$name: a suggested KFVPDKSD", timeoutMillis = LOGS_MS) { exists("kfvpdksd-suggested-cell-11-11") && idle() }
+            val table = proof.xdf.tables.first { it.name == "KFVPDKSD" }
+            val before = bin()
+            proof.assertShows("KFVPDKSD on opening", table.z, before, cells("kfvpdksd-current"))
+            val shown = cells("kfvpdksd-suggested")
+            clickText("Write KFVPDKSD", startsWith = true)
+            val listed = confirmWrite()
+            awaitWritten("kfvpdksd-write-status")
+            val after = bin()
+            proof.wrote("Throttle pressure ratio from ${logs.size} logs", "KFVPDKSD", table, before, after, shown, direction = 0, listed = listed, movesAxes = true)
+            oracle.throttled(table, after)
+        }
+
+        /** The air mass meter curve from closed-loop trims: an engine asking for more fuel breathes more air than the curve says. */
+        private fun SkikoComposeUiTest.airMassMeter() {
+            val slot = CalibrationMapSlot.MLHFM
+            if (med17 || pair.platform == "MED9" || projectFixture!!.findMap(slot) == null) return
+            tab("CLOSED_LOOP")
+            useLogs()
+            with(RevisionLogsInteractions) { awaitSettledControl("cl-configure-filter", noProgress = true) } // the logs may still be arriving
+            click("cl-configure-filter")
+            waitForTag("cl-filter-tps")
+            typeInto("cl-filter-tps", "2.0"); typeInto("cl-filter-rpm", "1000"); typeInto("cl-filter-maxdt", "40")
+            click("cl-filter-apply")
+            waitUntil("$name: a corrected curve", timeoutMillis = LOGS_MS) { onAllNodes(hasTestTag("cl-tab-1") and isEnabled()).fetchSemanticsNodes().isNotEmpty() && idle() }
+            click("cl-tab-1")
+            waitForTag("map-cell-0-0")
+            val table = table(slot)
+            val before = bin()
+            val shown = cells("map")
+            press("cl-mlhfm-write")
+            click("cl-write-confirm-yes")
+            awaitWritten("mlhfm-write-status")
+            val after = bin()
+            proof.wrote("Air mass meter from ${logs.size} logs", "MLHFM", table, before, after, shown, direction = 0)
+            proof.assertFollows("Air mass meter", table, before, after, asked)
+            awaitApp(slot)
+        }
+
+        /** FKKVS, the fuel supply correction, from the same trims: an engine asking for more fuel gets longer injections where it was measured. */
+        private fun SkikoComposeUiTest.fuelSupply() {
+            if (pair.platform != "ME7" || !proof.defines("FKKVS")) return
+            tab("FUELING")
+            click("fueling-tab-fkkvs")
+            useLogs()
+            waitUntil("$name: FKKVS is calculated: ${if (exists("fkkvs-summary")) textUnder("fkkvs-summary") else ""}", timeoutMillis = LOGS_MS) { onAllNodes(hasTestTag("fkkvs-write-button") and isEnabled()).fetchSemanticsNodes().isNotEmpty() && idle() }
+            val table = proof.xdf.tables.first { it.name == "FKKVS" }
+            val before = bin()
+            proof.assertShows("FKKVS on opening", table.z, before, cells("fkkvs-base"))
+            val shown = cells("fkkvs-proposed")
+            press("fkkvs-write-button")
+            confirmWrite()
+            awaitWritten("fkkvs-write-status")
+            val after = bin()
+            proof.wrote("Fuel supply from ${logs.size} logs", "FKKVS", table, before, after, shown, direction = 0)
+            proof.assertFollows("Fuel supply", table, before, after, asked)
+        }
+
+        /** The boost sensor (DSLGRAD, DSLOFS): two points of the data sheet of one with 5 % more or less range. A 5120 BIN stores half. */
+        private fun SkikoComposeUiTest.boostSensor() {
+            if (pair.platform != "ME7" || !proof.defines("DSLGRAD") || !proof.defines("DSLOFS")) return
+            tab("ME7_MAPS")
+            click("me7-maps-tab-map")
+            val unit = if (halved) 0.5 else 1.0
+            // The ECU's own units, whichever of its two scales the definition lists: 1/64 hPa per volt, and 10/256 hPa.
+            val tables = listOf("DSLGRAD" to 1 / 64.0, "DSLOFS" to 10 / 256.0).map { (n, count) -> proof.xdf.tables.filter { it.name == n }.let { all -> all.firstOrNull { abs(it.z.oneCount(stock) / count - 1) < 0.01 } ?: all.first() } to count }
+            fun ecu(b: ByteArray) = tables.map { (t, count) -> t.z.raw(b, 0, 0) * count }
+            val before = bin()
+            val (slope, offset) = ecu(before)
+            val newSlope = slope * (1 + tune.by(0.05)); val newOffset = offset * (1 + tune.by(0.05))
+            assertEquals(halved, ticked("map-wizard-5120"), "$name: the sensor page's 5120 mode is Setup's")
+            val current = allTexts().firstNotNullOfOrNull { Regex("Current BIN: DSLGRAD = ([\\d.]+) hPa/V, DSLOFS = (-?[\\d.]+) hPa").matchEntire(it)?.groupValues?.drop(1) } ?: fail("$name: the sensor page does not show the BIN's sensor")
+            assertEquals(slope, current[0].toDouble(), slope * 1e-3, "$name: the BIN's DSLGRAD on screen")
+            assertEquals(offset, current[1].toDouble(), 0.02, "$name: the BIN's DSLOFS on screen")
+            for ((point, volts) in listOf("1" to 0.5, "2" to 4.5)) {
+                typeInto("map-wizard-v$point", "%.2f".format(Locale.ROOT, volts))
+                typeInto("map-wizard-p$point", "%.2f".format(Locale.ROOT, (newOffset + newSlope * volts) / unit))
+            }
+            waitForIdle()
+            val offered = allTexts().firstNotNullOfOrNull { Regex("Target ECU Write \\((.*)\\): DSLGRAD = ([\\d.]+) hPa/V, DSLOFS = (-?[\\d.]+) hPa").matchEntire(it)?.groupValues?.drop(1) } ?: fail("$name: the sensor page offers no values: ${allTexts().filter { "DSLGRAD" in it }}")
+            assertEquals(newSlope, offered[1].toDouble(), 0.01, "$name: DSLGRAD through the two points")
+            assertEquals(newOffset, offered[2].toDouble(), 0.02, "$name: DSLOFS through the two points")
+            if (onAllNodes(hasTestTag("map-wizard-write") and isEnabled()).fetchSemanticsNodes().isEmpty()) fail("$name: the sensor cannot be written: ${allTexts().filter { "DSLGRAD" in it || "DSLOFS" in it }}")
+            press("map-wizard-write")
+            confirmWrite()
+            awaitWritten("map-wizard-status")
+            val after = bin()
+            proof.wrote("Boost sensor ${"%+.0f".format(Locale.ROOT, tune.by(5.0))} %", "DSLGRAD", tables[0].first, before, after, direction = tune.sign, shares = listOf(tables[1].first))
+            for ((i, want) in listOf(newSlope, newOffset).withIndex()) assertEquals(want, ecu(after)[i], tables[i].second * 0.51 + 0.02, "$name: ${tables[i].first.name} in the ECU's units")
+        }
+
+        /** Every ignition map of the map switch at once, for a higher or lower load: each keeps its angles, on the new load axis. */
+        private fun SkikoComposeUiTest.switchIgnition() {
+            if (!med17 || projectFixture!!.findMap(CalibrationMapSlot.KFZW) == null) return
+            tab("KFZW")
+            if (!exists("kfzw-switch-write-button")) { if (exists("kfzw-mode-multi-switch")) press("kfzw-mode-multi-switch") else return }
+            if (exists("kfzw-switch-discover-all")) press("kfzw-switch-discover-all")
+            val maps = number(textUnder("kfzw-switch-coverage-note")).toInt()
+            assertTrue(textUnder("kfzw-switch-coverage-note").startsWith("$maps of $maps "), "$name: not every switch map is active: ${textUnder("kfzw-switch-coverage-note")}")
+            val before = bin()
+            val top = number(axis("kfzw-switch-x").last())
+            val target = "%.0f".format(Locale.ROOT, top * (1 + tune.by(0.10)))
+            onNodeWithTag("kfzw-switch-target-max-load").performScrollTo().performTextReplacement(target)
+            clickText("Apply to All", startsWith = false)
+            val shown = axis("kfzw-switch-x")
+            val warned = exists("kfzw-switch-upward-extrap-warning")
+            val listed = write("kfzw-switch-write-button", "kfzw-switch-write-status")
+            proof.rescaledCopies("Map-switch ignition", before, bin(), maps, target.toDouble(), shown, listed, warned)
+            awaitApp(CalibrationMapSlot.KFZW)
+        }
+
+        /** The boost controller's gains, from how the logged boost overshot or lagged. */
+        private fun SkikoComposeUiTest.boostGains() {
+            if (logs.isEmpty() || projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) == null) return
+            val prefix = "ldrpid-pid-opt"
+            openTab("PID analysis")
+            if (!exists("$prefix-card")) return
+            val before = bin()
+            val gains = listOf("q0", "q1", "q2").filter { onAllNodes(hasTestTag("$prefix-tab-$it") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }.mapNotNull { q ->
+                press("$prefix-tab-$q")
+                if (byTag(Regex("$prefix-kfldr$q-suggested-cell-(\\d+)-(\\d+)")).isEmpty()) return@mapNotNull null
+                val was = cells("$prefix-kfldr$q-current")
+                val table = proof.shownTable(projectFixture!!.findMap(CalibrationMapSlot.valueOf("KFLDR${q.uppercase()}"))!!.first.tableName, before, was)
+                table to cells("$prefix-kfldr$q-suggested")
+            }
+            if (!exists("$prefix-write-all")) return
+            press("$prefix-write-all")
+            confirmWrite()
+            awaitWritten("$prefix-write-status", "ritten")
+            val after = bin()
+            for ((table, shown) in gains.filter { (t, _) -> t.z.values(before) != t.z.values(after) }) {
+                proof.wrote("Boost control gains", "KFLDRQ", table, before, after, shown, direction = 0, shares = gains.map { it.first })
+                proof.assertBounded("Boost control gains", table, before, after, 0.75, 1.30)
+            }
+        }
+
+        /** The air mass meter from a wideband on a full-throttle pull: the engine measures 10 % leaner or richer than the recorded one. */
+        private fun SkikoComposeUiTest.openLoop(): Boolean {
+            val slot = CalibrationMapSlot.MLHFM
+            if (pair.platform != "ME7" || projectFixture!!.findMap(slot) == null || pair.isKp) return false
+            openSection("Calibration")
+            tab("OPEN_LOOP")
+            val pull = ReplayFixtures.file("example/me7/logs/me7/me7logger.csv")
+            val lambda = 1 + tune.by(0.10)
+            val dir = java.nio.file.Files.createTempDirectory("mxt-tune-wideband").toFile().also { it.deleteOnExit() }
+            val wideband = File(dir, "zeitronix.csv").also { out ->
+                out.deleteOnExit()
+                out.writeText(ReplayFixtures.file("example/me7/logs/ziet/zeitronix.csv").readLines(Charsets.ISO_8859_1).joinToString("\n") { l ->
+                    val c = l.split(','); val afr = c.getOrNull(1)?.toDoubleOrNull()
+                    if (c.size < 7 || afr == null) l else (listOf(c[0], "%.3f".format(Locale.ROOT, afr * lambda)) + c.drop(2)).joinToString(",")
+                }, Charsets.ISO_8859_1)
+            }
+            importOnTool(chooser, listOf(pull, wideband))
+            with(RevisionLogsInteractions) { keepOnly(pull.name) }
+            waitUntil("$name: Open Loop calculates a correction", timeoutMillis = LOGS_MS) { onAllNodes(hasTestTag("ol-tab-2") and isEnabled()).fetchSemanticsNodes().isNotEmpty() && idle() }
+            click("ol-tab-2")
+            waitForTag("map-cell-0-0")
+            val table = table(slot)
+            val before = bin()
+            val shown = cells("map")
+            press("ol-correction-mlhfm-write")
+            if (onAllNodes(hasTestTag("write-confirm-yes") or hasTestTag("ol-write-confirm-yes")).fetchSemanticsNodes().isNotEmpty()) confirmWrite()
+            awaitWritten("ol-correction-mlhfm-write-status")
+            val after = bin()
+            proof.wrote("Open loop from a wideband log", "MLHFM (open loop)", table, before, after, shown, direction = 0)
+            val ratio = table.z.values(before).flatten().zip(table.z.values(after).flatten()).filter { (a, b) -> a != b && abs(a) > 20 }.map { (a, b) -> b / a }.average()
+            assertTrue((ratio - 1) * tune.sign > 0.03, "$name: the wideband reads 10 % ${if (tune == Tune.MORE) "leaner" else "richer"}, but the air mass went x $ratio")
+            awaitApp(slot)
+            return true
+        }
+
+        /** LDRPID on real logs: the boost table is the logs' mean, and the duty tables follow from it by Bosch's own procedure. */
+        private fun SkikoComposeUiTest.boostControl() {
+            if (logs.isEmpty()) return
+            openSection("Calibration")
+            tab("LDRPID")
+            useLogs()
+            if (projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) == null) { // the definition has none: the app must name what is missing
+                waitUntil("$name: LDRPID names the missing map", timeoutMillis = LOGS_MS) { allTexts().any { it.startsWith("Select") && "KFLDRL" in it && it.endsWith("in Setup.") } }
+                assertTrue(!exists("ldrpid-write-kfldrl") || onAllNodes(hasTestTag("ldrpid-write-kfldrl") and isEnabled()).fetchSemanticsNodes().isEmpty(), "$name: LDRPID offers to write a KFLDRL the definition does not have")
+                return
+            }
+            boostTables()
+            // LDRPID needs two duty readings with rising boost at one engine speed. The MED9 logs hold none: then the app
+            // must say so and write nothing.
+            if (speedsWithoutBoost().size == cells("ldrpid-nonlinear").size) {
+                assertEquals("MED9", pair.platform, "$name: LDRPID can use no engine speed of these logs: ${boostNotes()}")
+                val before = bin()
+                click("ldrpid-write-kfldrl"); waitForIdle()
+                assertTrue("no RPM row of these logs can be linearized" in textUnder("ldrpid-kfldrl-write-status"), "$name: LDRPID has nothing to write and says '${textUnder("ldrpid-kfldrl-write-status")}'")
+                assertContentEquals(before, bin(), "$name: a refused LDRPID write must leave the BIN alone")
+                return
+            }
+            val drl = table(CalibrationMapSlot.KFLDRL)
+            val curve = cells("ldrpid-nonlinear")
+            val usable = oracle.boostTable(drl, bin(), curve)
+            for (map in listOf("KFLDRL" to CalibrationMapSlot.KFLDRL, "KFLDIMX" to CalibrationMapSlot.KFLDIMX)) {
+                if (projectFixture!!.findMap(map.second) == null) continue
+                openTab(map.first)
+                val table = table(map.second)
+                val before = bin()
+                val shown = cells("ldrpid-${map.first.lowercase()}")
+                val load = if (map.first == "KFLDIMX") axis("ldrpid-kfldimx-x") else null
+                click("ldrpid-write-${map.first.lowercase()}")
+                val listed = confirmWrite()
+                awaitWritten("ldrpid-${map.first.lowercase()}-write-status", "Written")
+                val after = bin()
+                proof.wrote("Boost control from ${logs.size} logs", map.first, table, before, after, shown, direction = 0, listed = listed, movesAxes = map.first == "KFLDIMX")
+                if (load != null) proof.wroteAxis("Boost control from ${logs.size} logs", "KFLDIMX load axis", table.otherAxis(before), before, after, load, 0)
+                if (map.first == "KFLDRL") oracle.linearized(table, before, after, curve, usable) else oracle.limited(table, drl, before, after, curve, usable)
+                awaitCleared()
+                with(RevisionLogsInteractions) { reloadTool() }
+                openTab("Boost tables")
+                boostTables()
+            }
+        }
+
+        private fun SkikoComposeUiTest.boostTables() =
+            waitUntil(timeoutMillis = LOGS_MS) { exists("ldrpid-nonlinear-cell-0-0") && cells("ldrpid-nonlinear").flatten().any { number(it) != 0.0 } && idle() }
+
+        private fun SkikoComposeUiTest.boostNotes(): String = allTexts().filter { it.startsWith("Kept from the BIN") }.joinToString(" | ")
+
+        /** The engine speeds LDRPID says it leaves as the BIN has them. */
+        private fun SkikoComposeUiTest.speedsWithoutBoost(): List<Int> =
+            boostNotes().split(" | ").flatMap { note -> Regex("\\d+").findAll(note.substringAfterLast(":")).map { it.value.toInt() } }
+
+        /** The Optimizer reads the same logs, and what it suggests for the draft is written and checked in the file. */
+        private fun SkikoComposeUiTest.optimize() {
+            if (!offers("Optimizer")) return
+            openSection("Optimizer")
+            if (!imported) useLogs()
+            if (projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) == null) {
+                waitUntil("$name: the Optimizer names the missing map", timeoutMillis = LOGS_MS) { allTexts().any { "KFLDRL" in it && "not assigned in Setup" in it } }
+                return
+            }
+            waitUntil(timeoutMillis = LOGS_MS) { exists("opt-analysis-summary") && "WOT" in textUnder("opt-analysis-summary") && idle() }
+            if (tune == Tune.MORE) { // the option for a car whose KFLDRL is linearized, as this one's is now
+                if (!exists("opt-invert-kfldrl")) press("opt-settings")
+                press("opt-invert-kfldrl")
+                waitUntil(timeoutMillis = LOGS_MS) { exists("opt-analysis-summary") && "WOT" in textUnder("opt-analysis-summary") && idle() }
+            }
+            openTab("Signal chain")
+            val offered = offeredExports()
+            assertTrue(offered.isNotEmpty(), "$name: the Optimizer has nothing to write from ${logs.size} real logs: ${textUnder("opt-changes-empty")}")
+            // Each line reads "KFMIRL", why, "31 cells", in the order of the checkboxes.
+            val announced = allTexts().let { t -> t.indices.filter { Regex("\\d+ cells").matches(t[it]) }.associate { t[it - 2].uppercase().replace("KFLMI", "KFMI") to number(t[it]).toInt() } }
+            val before = bin()
+            val throughKfldrl = tune == Tune.MORE
+            val status = exportSelected(offered.size, draftNumber = 1)
+            val overlap = offered.map { table(CalibrationMapSlot.valueOf(it.uppercase())) }.let { t -> t.indices.any { i -> t.indices.any { j -> i < j && t[i].z.bytes!!.intersect(t[j].z.bytes!!).isNotEmpty() } } }
+            if (overlap) { // a definition that lists two maps in one place: writing both would leave one of them wrong
+                assertTrue("No maps written" in status && "conflicting bytes" in status, "$name: two of $offered share bytes in the definition, and the Optimizer said '$status'")
+                assertContentEquals(before, bin(), "$name: a refused Optimizer write must leave the BIN alone")
+                return
+            }
+            assertTrue(status.startsWith("Written") || status.startsWith("✓") || "written" in status.lowercase(), "$name: the Optimizer's write: $status")
+            val after = bin()
+            val tables = offered.map { table(CalibrationMapSlot.valueOf(it.uppercase())) }
+            val changed = offered.zip(tables).filter { (_, t) -> t.z.values(before) != t.z.values(after) }
+            assertEquals(offered, changed.map { it.first }, "$name: the Optimizer said '$status', but not every map it offered changed in the BIN")
+            for ((key, t) in changed) {
+                proof.wrote("Optimizer", "${key.uppercase()} (Optimizer)", t, before, after, direction = 0, shares = tables)
+                val cells = t.z.values(before).flatten().zip(t.z.values(after).flatten()).count { (a, b) -> a != b }
+                // Fewer when a suggested change is smaller than one count of the map.
+                val promised = announced[key.uppercase()] ?: fail("$name: the Optimizer wrote ${key.uppercase()} but announced only $announced")
+                assertTrue(cells <= promised, "$name: the Optimizer announced $promised changed cells of ${key.uppercase()} and changed $cells")
+                awaitApp(CalibrationMapSlot.valueOf(key.uppercase()))
+            }
+            val maps = changed.associate { (key, t) -> key.uppercase() to t }
+            val target = Regex("of the (\\d+(?:\\.\\d+)?) % target").let { r -> allTexts().firstNotNullOfOrNull { r.find(it) } }?.groupValues?.get(1)?.toDouble() ?: fail("$name: the Optimizer names no target load")
+            if (pair.platform == "MED9") maps["KFMIOP"]?.let { proof.assertRowsScaled("Optimizer", it, before, after) } // its logs name the requested load differently
+            else if (projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null) oracle.raisedTorque(table(CalibrationMapSlot.KFMIOP), before, after, target)
+            // Not picked in Setup: the listing in the ECU's own scale, not the smaller one for a doubled sensor.
+            val slope = if (projectFixture!!.findMap(CalibrationMapSlot.KFURL) != null) table(CalibrationMapSlot.KFURL) else proof.xdf.tables.filter { it.name == "KFURL" }.maxByOrNull { it.z.oneCount(before) }
+            maps["KFPBRK"]?.let { oracle.filling(it, slope ?: fail("$name: KFPBRK is corrected without a KFURL"), before, after, halved) }
+            maps["KFLDIMX"]?.let { proof.saw("Optimizer", "KFLDIMX cells the logs reach", 0.0, oracle.steadyDuty(it, table(CalibrationMapSlot.KFLDRL), before, after, throughKfldrl).toDouble()) }
+            maps["KFMIOP"]?.let { proof.assertRowsScaled("Optimizer", it, before, after) } ?: torqueAtItsCeiling(before)
+            maps["KFMIRL"]?.let { proof.inverse("Optimizer", it, table(CalibrationMapSlot.KFMIOP), after, before) }
+        }
+
+        /**
+         * The Optimizer offers no KFMIOP when every torque row it would raise already is so high that the map cannot hold
+         * the result. Then it must say so, row by row, with numbers that fit the BIN.
+         */
+        private fun SkikoComposeUiTest.torqueAtItsCeiling(bin: ByteArray) {
+            // The write button is at the end of a long page: back up to the tabs with the mouse wheel.
+            waitUntil("$name: the Optimizer's tabs", timeoutMillis = WAIT_MS) {
+                onNode(hasText("Details") and hasClickAction()).fetchSemanticsNode().boundsInRoot.height > 0f || false.also { onRoot().performMouseInput { moveTo(center); scroll(-10f) } }
+            }
+            openTab("Details")
+            waitUntil("$name: the Optimizer's Details tab", timeoutMillis = WAIT_MS) { !exists("opt-changes-title") && idle() }
+            val said = Regex("KFMIOP row ([\\d.]+) rpm left unchanged: the logs ask for x([\\d.]+), which would take its largest torque to ([\\d.]+) %")
+            val rows = allTexts().mapNotNull { said.find(it)?.groupValues?.drop(1)?.map(String::toDouble) }
+            if (rows.isEmpty()) return // RealCars.required decides whether this car may do without
+            val torque = table(CalibrationMapSlot.KFMIOP)
+            val sideways = torque.speedAxis(bin) === torque.x
+            val speeds = torque.speedAxis(bin)!!.values(bin).flatten()
+            val most = torque.z.largest()
+            for ((rpm, factor, peak) in rows) {
+                val r = speeds.indices.minBy { abs(speeds[it] - rpm) }
+                assertEquals(rpm, speeds[r], 0.51, "$name: the Optimizer names a KFMIOP row the BIN does not have")
+                val top = torque.z.values(bin).let { v -> if (sideways) v.maxOf { it[r] } else v[r].max() }
+                assertEquals(top * factor, peak, 0.06 + top * 0.0006, "$name: KFMIOP at $rpm rpm x $factor")
+                assertTrue(top * factor > most, "$name: the Optimizer left KFMIOP at $rpm rpm alone, but x $factor fits: ${top * factor} of $most")
+            }
+            proof.saw("Optimizer", "KFMIOP rows at their ceiling", 0.0, rows.size.toDouble())
+        }
+
+        /**
+         * The tune against stock in the digital twin: every written map is seen, and boost, load and power follow the tune. [calibrated] says that boost control has been fitted to the logs by now: the car
+         * must then hold its boost target better than the BIN did. [mixtureMoved] says that Open Loop changed the mixture.
+         */
+        private fun SkikoComposeUiTest.simulate(calibrated: Boolean = false, mixtureMoved: Boolean = false) {
+            if (!offers("Simulate")) return
+            openSection("Simulate")
+            waitUntil(timeoutMillis = LOGS_MS) { (exists("sim-kpi-boost") && idle()) || exists("sim-error") }
+            assertTrue(!exists("sim-error"), "$name: the simulator failed: ${if (exists("sim-error")) textUnder("sim-error") else ""}")
+            waitForIdle()
+            for ((tag, what) in listOf("boost" to "Simulated peak boost (mbar)", "load" to "Simulated peak load (%)", "dyno" to "Simulated power (hp)")) {
+                val card = textUnder("sim-kpi-$tag")
+                val numbers = Regex("[-+]?\\d+(?:\\.\\d+)?").findAll(card.replace(",", "")).map { it.value.toDouble() }.toList()
+                assertTrue(numbers.size >= 2 && "NaN" !in card && "—" !in card, "$name: the simulator's $tag card reads '$card'")
+                val delta = numbers[1]
+                proof.saw("Simulator", what, numbers[0] - delta, numbers[0])
+            }
+            val seen = textUnder("sim-changed-maps")
+            for (map in listOf("KRKTE", "KFMIOP", "KFMIRL", "KFZW", "KFLDRL", "KFLDIMX").filter { it in proof.maps }) {
+                assertTrue(map in seen, "$name: $map was written but the simulator does not list it: $seen")
+            }
+            // The peak card can sit on what the logged turbo makes at 0 % duty, so the tune is judged over the whole pull.
+            follows("sim-chart-boost", "Base Boost", "Candidate Boost", "Simulated boost over the pull (mbar)", calibrated)
+            follows("sim-chart-load", "Base Actual Load", "Candidate Actual Load", "Simulated load over the pull (%)", calibrated)
+            click("sim-tab-2")
+            waitForTag("sim-chart-dyno")
+            // Open Loop changes the mixture as well, and power falls on both sides of the best one.
+            if (!mixtureMoved) follows("sim-chart-dyno", "Base HP", "Candidate HP", "Simulated power over the pull (hp)", calibrated)
+            click("sim-tab-0")
+        }
+
+        /** The app again, on the same store: the finished tune is what it shows. */
+        private fun reopen(storeRoot: File, finished: ByteArray) {
+            val store = restart(storeRoot)
+            assertContentEquals(finished, store.revisionBin(carId, 1).readBytes(), "$name: R1 after a restart")
+            app(FakeFileChooser(), window = WINDOW) {
+                waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.tables.isNotEmpty() }
+                openSection("Calibration")
+                if (projectFixture!!.findMap(CalibrationMapSlot.KFZW) != null) {
+                    tab("KFZW")
+                    proof.assertShows("KFZW after a restart", table(CalibrationMapSlot.KFZW).z, finished, cells("kfzw-input"))
+                }
+                if (projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null) {
+                    tab("KFMIOP")
+                    proof.assertShows("KFMIOP after a restart", table(CalibrationMapSlot.KFMIOP).z, finished, cells("kfmiop-input"))
+                }
+                if (projectFixture!!.findMap(CalibrationMapSlot.KFMIRL) != null && projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null) {
+                    tab("KFMIRL")
+                    openTab("${if (med17) "KFLMIRL" else "KFMIRL"} (Comparison)")
+                    proof.assertShows("KFMIRL after a restart", table(CalibrationMapSlot.KFMIRL).z, finished, cells("kfmirl-original"))
+                }
+                listOf(CalibrationMapSlot.KRKTE_PFI, CalibrationMapSlot.KRKTE).firstOrNull { projectFixture!!.findMap(it) != null }?.let { slot ->
+                    tab("FUELING")
+                    if (exists("krkte-target-pfi") && slot == CalibrationMapSlot.KRKTE_PFI) press("krkte-target-pfi")
+                    assertEquals(table(slot).z.values(finished)[0][0], number(text("krkte-bin-value").substringAfter("In BIN:")), 5.1e-7, "$name: ${table(slot).name} after a restart")
+                }
+                if (pair.platform == "ME7" || med17) for (slot in CalibrationMapSlot.entries) if (projectFixture!!.findMap(slot) != null) awaitApp(table(slot), finished) { projectFixture!!.findMap(slot)?.second }
+            }
+        }
+
+        // ── reading and pressing ──────────────────────────────────────────
+
+        /** The table of the definition's own text at the address the app reads for [slot]. */
+        private fun table(slot: CalibrationMapSlot): RawXdf.Table {
+            val def = projectFixture!!.findMap(slot)?.first ?: fail("$name: no map for $slot")
+            // The 2017 and 2019 ME7 definitions list some maps twice at one address, in two scales: the listing the app reads.
+            val listed = proof.xdf.tables.filter { !pair.isKp && it.title == def.tableName && it.z.address == def.zAxis.address }
+            return (listed.firstOrNull { it.z.equation == def.zAxis.equation } ?: proof.table(def.tableName, def.zAxis.address)).also { proof.assertIs(slot.name, it) }
+        }
+
+        private fun SkikoComposeUiTest.tab(id: String) {
+            val family = projectFixture!!.openCar!!.family
+            openTab(ui.navigation.CalibrationTab.valueOf(id).labelFor(family))
+        }
+
+        private fun SkikoComposeUiTest.ticked(tag: String): Boolean =
+            onNodeWithTag(tag).fetchSemanticsNode().config.getOrNull(SemanticsProperties.ToggleableState) == androidx.compose.ui.state.ToggleableState.On
+
+        /** Until the app has read the draft again and holds what the BIN holds. */
+        private fun SkikoComposeUiTest.awaitApp(slot: CalibrationMapSlot) = awaitApp(table(slot)) { projectFixture!!.findMap(slot)?.second }
+
+        private fun SkikoComposeUiTest.awaitApp(table: RawXdf.Table, now: ByteArray = bin(), map: () -> Map3d?) {
+            val z = table.z
+            waitUntil("$name: the app reads ${table.name} again", timeoutMillis = WAIT_MS) {
+                val shown = map()?.zAxis?.flatMap { it.asList() }?.sorted() ?: return@waitUntil false
+                val stored = z.values(now).flatten().sorted()
+                shown.size == stored.size && shown.indices.all { abs(shown[it] - stored[it]) < 1e-3 + z.oneCount(now) * 0.01 + (if (pair.isKp) abs(stored[it]) * 1e-4 else 0.0) } // a KP holds six decimals of a scale
+            }
+            waitForIdle()
+        }
+
+        /** MxT has no Optimizer and no simulator for Motronic: there the menu must say so. Every other family has both. */
+        private fun SkikoComposeUiTest.offers(section: String): Boolean {
+            val on = onAllNodes(hasTestTag("rail-sub-$section") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            assertEquals(pair.platform != "Motronic", on, "$name: whether the menu offers $section")
+            return on
+        }
+
+        /** Presses Write and confirms; returns the other maps the dialog said it would also move. */
+        private fun SkikoComposeUiTest.write(button: String, status: String): List<String> {
+            assertTrue(onAllNodes(hasTestTag(button) and isEnabled()).fetchSemanticsNodes().isNotEmpty(), "$name: $button is off: ${textUnder(status)}")
+            click(button)
+            val listed = confirmWrite()
+            awaitWritten(status)
+            return listed
+        }
+
+        private fun SkikoComposeUiTest.confirmWrite(): List<String> {
+            val yes = hasTestTag("write-confirm-yes") or ((hasText("Yes") or hasText("Write anyway")) and hasClickAction())
+            waitUntil("$name: the write asks to confirm", timeoutMillis = DIALOG_MS) { onAllNodes(yes).fetchSemanticsNodes().isNotEmpty() }
+            val listed = if (exists("shared-axis-affected-list")) listedSharers() else emptyList()
+            onAllNodes(yes)[0].performClick()
+            waitForIdle()
+            return listed
+        }
+
+        private fun SkikoComposeUiTest.awaitWritten(status: String, word: String = "Written successfully") {
+            waitUntil(timeoutMillis = WAIT_MS) { textUnder(status).isNotBlank() }
+            assertTrue(word in textUnder(status), "$name: $status reads '${textUnder(status)}'")
+        }
+
+        /** Brings the control into view first: a click on something below the fold lands nowhere. */
+        private fun SkikoComposeUiTest.press(tag: String) {
+            runCatching { onNodeWithTag(tag).performScrollTo() }
+            waitForIdle()
+            assertTrue(onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty(), "$name: $tag is off")
+            onNodeWithTag(tag).performClick()
+            waitForIdle()
+        }
+
+        private fun SkikoComposeUiTest.clickText(label: String, startsWith: Boolean) {
+            val node = onAllNodes(SemanticsMatcher("a button '$label'") { n ->
+                n.config.getOrNull(SemanticsProperties.Text)?.any { if (startsWith) it.text.startsWith(label) else it.text == label } == true
+            } and hasClickAction())[0]
+            runCatching { node.performScrollTo() }
+            node.performClick()
+            waitForIdle()
+        }
+
+        private fun SkikoComposeUiTest.idle(): Boolean =
+            onAllNodes(SemanticsMatcher("something loading") { n ->
+                n.config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) != null && SemanticsActions.SetProgress !in n.config
+            }, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+
+        /** The session's logs on the open tool: imported once, the other tools read them from the revision. */
+        private fun SkikoComposeUiTest.useLogs() {
+            if (!imported) importOnTool(chooser, logs)
+            imported = true
+            // LDRPID goes on to say how many rows it read: "2 logs from R0 · 1,488 WOT rows".
+            val listed = if (logs.size == 1) "1 log from R0" else "${logs.size} logs from R0"
+            waitUntil("$name: the tool lists the logs", timeoutMillis = LOGS_MS) { toolLogsLabel()?.substringBefore(" · ") == listed }
+        }
+
+        /** The text field on the same line as "[label]:". */
+        private fun SkikoComposeUiTest.fieldBeside(label: String): SemanticsNodeInteraction {
+            val line = onAllNodes(hasText("$label:"), useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()?.positionOnScreen()
+                ?: fail("$name: no '$label' on screen")
+            val fields = onAllNodes(hasSetTextAction()).fetchSemanticsNodes()
+            val i = fields.indices.filter { fields[it].positionOnScreen().x > line.x }.minByOrNull { abs(fields[it].positionOnScreen().y - line.y) }
+                ?: fail("$name: no field beside '$label'")
+            return onAllNodes(hasSetTextAction())[i]
+        }
+
+        private fun SemanticsNode.positionOnScreen() = positionInRoot
+
+        private fun valueOf(field: SemanticsNodeInteraction): String = field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+
+        private fun number(text: String): Double =
+            Regex("[-+]?\\d+(?:\\.\\d+)?").find(text.replace(",", ""))?.value?.toDouble() ?: fail("$name: '$text' is not a number")
+
+        private fun SkikoComposeUiTest.byTag(match: Regex): Map<Pair<Int, Int>, String> {
+            val found = HashMap<Pair<Int, Int>, String>()
+            fun own(n: SemanticsNode): String = n.config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }.orEmpty() +
+                n.config.getOrNull(SemanticsProperties.EditableText)?.text.orEmpty()
+            fun all(n: SemanticsNode): String = own(n) + n.children.joinToString("") { all(it) }
+            fun walk(n: SemanticsNode) {
+                n.config.getOrNull(SemanticsProperties.TestTag)?.let(match::matchEntire)?.let { m -> found[m.groupValues[1].toInt() to m.groupValues[2].toInt()] = all(n) }
+                n.children.forEach(::walk)
+            }
+            onAllNodes(isRoot(), useUnmergedTree = true).fetchSemanticsNodes().forEach(::walk)
+            return found
+        }
+
+        /** Every cell of the table under [prefix], as written on screen. */
+        private fun SkikoComposeUiTest.cells(prefix: String): List<List<String>> {
+            val found = byTag(Regex("${Regex.escape(prefix)}-cell-(\\d+)-(\\d+)"))
+            if (found.isEmpty()) fail("$name: no table '$prefix' on screen")
+            return List(found.keys.maxOf { it.first } + 1) { r -> List(found.keys.maxOf { it.second } + 1) { c -> found[r to c] ?: fail("$name: no cell $prefix[$r][$c]") } }
+        }
+
+        private fun SkikoComposeUiTest.axis(prefix: String): List<String> {
+            val found = byTag(Regex("${Regex.escape(prefix)}_cell_(\\d+)_(\\d+)"))
+            if (found.isEmpty()) fail("$name: no axis '$prefix' on screen")
+            return List(found.size) { found[0 to it] ?: fail("$name: no breakpoint $prefix[$it]") }
+        }
+
+        /** Types [value] into a table cell. The headers are scrolled to: scrolling to a cell of a table that moves both ways never ends. */
+        private fun SkikoComposeUiTest.typeCell(prefix: String, r: Int, c: Int, value: String) {
+            runCatching { onNodeWithTag("$prefix-y-$r").performScrollTo() }
+            runCatching { onNodeWithTag("$prefix-x-$c").performScrollTo() }
+            waitForIdle()
+            editCell("$prefix-cell-$r-$c", value)
+        }
+
+        /** The candidate's curve on [chart] lies above the base's for a "more" tune and below it for a "less" one, on average over the pull. */
+        /**
+         * The load limit over engine speed that no tuning tab changes, from the BIN: MED9's LDRXN, or MED17's KFRLXTSRN
+         * (only the big definitions have it) at the 25 °C intake air the Simulator starts with.
+         */
+        private fun loadLimit(): List<Pair<Double, Double>>? {
+            val b = bin()
+            if (pair.platform == "MED9") return proof.xdf.tables.firstOrNull { "LDXRN" in it.title }?.let { t -> t.speedAxis(b).values(b).flatten().zip(t.z.values(b).flatten()) }
+            val t = proof.xdf.tables.firstOrNull { med17 && it.name.endsWith("KFRLXTSRN") } ?: return null
+            val air = t.otherAxis(b).values(b).flatten()
+            val i = air.indexOfLast { it <= 25 }.coerceIn(0, air.size - 2)
+            val rows = t.z.values(b).let { v -> if (t.speedAxis(b) === t.y) List(air.size) { c -> v.map { it[c] } } else v }
+            return t.speedAxis(b).values(b).flatten().mapIndexed { n, rpm -> rpm to rows[i][n] + (rows[i + 1][n] - rows[i][n]) * (25 - air[i]) / (air[i + 1] - air[i]) }
+        }
+
+        private fun SkikoComposeUiTest.follows(chart: String, base: String, candidate: String, what: String, calibrated: Boolean) {
+            val curves = HashMap<String, List<Pair<Double, Double>>>()
+            fun walk(n: SemanticsNode) {
+                n.config.getOrNull(ChartSeriesKey)?.forEach { curves[it.name] = it.points }
+                n.children.forEach(::walk)
+            }
+            for (tag in setOf(chart, "sim-chart-load")) if (exists(tag)) onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().forEach(::walk)
+            fun curve(start: String) = curves.entries.singleOrNull { it.key.startsWith(start) }?.value?.takeIf { it.size >= 5 }?.sortedBy { it.first }
+                ?: fail("$name: $chart draws no '$start' curve, only ${curves.mapValues { it.value.size }}")
+            val stock = curve(base); val tuned = curve(candidate)
+            if (exists("sim-chart-load")) request = curve("Candidate rlsol") // the dyno page does not draw it again
+            fun List<Pair<Double, Double>>.at(rpm: Double): Double {
+                val i = indexOfLast { it.first <= rpm }.coerceIn(0, size - 2)
+                val (a, b) = this[i] to this[i + 1]
+                return if (b.first == a.first) a.second else a.second + (b.second - a.second) * ((rpm - a.first) / (b.first - a.first)).coerceIn(0.0, 1.0)
+            }
+            val speeds = generateSequence(maxOf(stock.first().first, tuned.first().first)) { it + 50 }.takeWhile { it <= minOf(stock.last().first, tuned.last().first) }.toList()
+            val before = speeds.map { stock.at(it) }.average(); val after = speeds.map { tuned.at(it) }.average()
+            if (!proof.changesBoost) { // the definition holds none of the maps the simulator takes boost and load from
+                assertEquals(before, after, 1e-9, "$name: $what with the same boost maps")
+                return
+            }
+            // A staged tune can ask for the load ceiling at every speed already: more than all the turbo gives there is nothing.
+            // MxT has no screen for MED9's own load limit (LDRXN), so more boost there ends at the limit in the BIN.
+            val capped = pair.platform == "MED9" || "OTS" in pair.label
+            val ceiling = request.maxOf { it.second }
+            val limit = loadLimit()
+            val atCeiling = capped && tune == Tune.MORE && request.count { (rpm, load) -> load > minOf(limit?.at(rpm) ?: ceiling, ceiling) - 0.5 } > 0.8 * request.size
+            // At the ceiling nothing can rise, and a KFZW stretched to a new load axis loses its rounding: a degree costs about 1 % of power.
+            val slack = if ("power" in what) 0.01 else 0.0005
+            // KFMIRL keeps its cells above KFMIOP's highest torque (KfmirlInverse, rule 4), 400 % load on a staged tune. Where
+            // the BIN's own load limit is the lower of the two, that limit goes on deciding, and boost stays as it was.
+            val held = "OTS" in pair.label && tune == Tune.LESS && limit != null && request.count { (rpm, load) -> abs(load - limit.at(rpm)) < 0.5 } > 0.8 * request.size
+            if (atCeiling) assertTrue(after >= before * (1 - slack), "$name: $what must not go down: $before -> $after")
+            else if (held && !calibrated) assertTrue(after <= before * (1 + slack), "$name: $what must not go up: $before -> $after")
+            // Fitted boost control brings a car up to its target where the BIN's fell short; a wastegate at 0 % duty makes no less boost either.
+            else if (calibrated && tune == Tune.LESS) assertTrue(after <= before * 1.02, "$name: $what must not go up: $before -> $after")
+            else assertTrue((after / before - 1) * tune.sign > 0.005, "$name: $what must go ${if (tune.sign > 0) "up" else "down"} by more than 0.5 %: $before -> $after")
+            if (calibrated && chart == "sim-chart-boost") {
+                val target = curve("Candidate Target")
+                val (was, now) = listOf(stock, tuned).map { boost -> speeds.map { abs(boost.at(it) - target.at(it)) }.average() }
+                assertTrue(now < was * 1.0005, "$name: the finished tune misses its boost target by $now mbar on average, the BIN before it by $was")
+                proof.saw("Simulator", "Distance from the boost target (mbar)", was, now)
+            }
+            proof.saw("Simulator", what, before, after)
+        }
+    }
+}
+
+// The sessions of a shard are dealt to three classes: Gradle gives each class a process of its own.
+
+@RealCars.Part(1)
+class RealCarTune1Test : RealCarTuneTest()
+
+@RealCars.Part(2)
+class RealCarTune2Test : RealCarTuneTest()
+
+@RealCars.Part(3)
+class RealCarTune3Test : RealCarTuneTest()

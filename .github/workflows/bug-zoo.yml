@@ -4,7 +4,7 @@ name: Bug Zoo
 # on the commit before its fix and PASS on the fix commit.
 on:
   push:
-    branches: [testing/bug-zoo-phase1]
+    branches: [develop]
   pull_request:
     branches: [develop, master]
     types: [opened, synchronize, reopened, ready_for_review]
@@ -15,8 +15,9 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  # Every push to develop is tested to the end; only a pull request's older runs are cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

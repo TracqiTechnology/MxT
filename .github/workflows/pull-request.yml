@@ -5,10 +5,13 @@ on:
     branches: [develop, master]
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
+  push:
+    branches: [develop]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  # Every push to develop is tested to the end; only a pull request's older runs are cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -38,6 +41,7 @@ jobs:
         uses: TracqiTechnology/Skyhook/affected@v0
         with:
           tools: gradle
+          all: ${{ github.event_name == 'push' }}
           run: "false"
       # No --tests arguments with `run` true means the whole suite.
       - id: lists
@@ -88,7 +92,7 @@ jobs:
       # Secrets never reach pull requests from forks, so only same-repo PRs and the
       # merge queue get the private MED17 test data; fork PRs skip those tests.
       - name: Private MED17 test data (same-repo pull requests)
-        if: github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         uses: ./.github/actions/private-test-data
         with:
           ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
@@ -109,6 +113,7 @@ jobs:
           ORG_GRADLE_PROJECT_requirePrivateTestData: ${{ env.MXT_REQUIRE_PRIVATE_TEST_DATA || 'false' }}
         with:
           tools: gradle
+          all: ${{ github.event_name == 'push' }}
           through: ${{ runner.os == 'Linux' && 'xvfb-run -a' || runner.os == 'Windows' && 'sh' || '' }}
 
       - name: Upload test report
@@ -170,6 +175,7 @@ jobs:
           ORG_GRADLE_PROJECT_mxtInternalFixtures: ${{ github.workspace }}/no-private-test-data
         with:
           tools: gradle
+          all: ${{ github.event_name == 'push' }}
           through: xvfb-run -a
       - name: Count skipped tests
         if: always()
@@ -189,8 +195,8 @@ jobs:
     if: needs.plan.outputs.replay_run == 'true'
     runs-on: ubuntu-latest
     # One runner took about 43 minutes for the whole suite, so it runs in two shards
-    # (see replayShard in build.gradle.kts).
-    timeout-minutes: 45
+    # (see replayShard in build.gradle.kts). A push to develop replays every BIN in scope, not one per platform.
+    timeout-minutes: ${{ github.event_name == 'push' && 120 || 45 }}
     strategy:
       fail-fast: false
       matrix:
@@ -205,7 +211,7 @@ jobs:
       # The MED17 replay test reads the private MED17 fixtures; fork PRs skip it
       # (the ME7 replay test is fully public) exactly like the regression suite.
       - name: Private MED17 test data (same-repo pull requests)
-        if: github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         uses: ./.github/actions/private-test-data
         with:
           ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
@@ -224,6 +230,7 @@ jobs:
           fi
           read -ra tests <<<"$TESTS"
           xvfb-run -a ./gradlew replayTest -PreplayShard=${{ matrix.shard }} "${tests[@]}" \
+            "-PsweepScope=${{ github.event_name == 'push' && 'full' || 'quick' }}" \
             "-PmxtInternalFixtures=${MXT_PRIVATE_TEST_DATA_ROOT:-$GITHUB_WORKSPACE/no-private-test-data}" \
             "-PrequirePrivateTestData=${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}"
       - name: Upload replay test report
@@ -251,7 +258,7 @@ jobs:
           java-version: 17
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
       - name: Private MED17 test data (same-repo pull requests)
-        if: github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         uses: ./.github/actions/private-test-data
         with:
           ssh-key: ${{ secrets.ME7_INTERNAL_DEPLOY_KEY }}
@@ -400,7 +407,7 @@ jobs:
           for result in "$FIXTURE_RESULT" "$REPLAY_RESULT" "$REPLAY_WINDOWS_RESULT"; do
             test "$result" = "success" || test "$result" = "skipped"
           done
-          # The verify job only runs on pull_request events; merge_group skips it.
+          # The verify job only runs on pull_request events; merge_group and push skip it.
           test "$VERIFY_RESULT" = "success" || test "$VERIFY_RESULT" = "skipped"
       # The next push of this pull request leaves out what passed and nothing has
       # changed for: every test of the plan when all is well, and after a failure
