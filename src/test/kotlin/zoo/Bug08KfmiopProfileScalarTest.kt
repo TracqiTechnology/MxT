@@ -19,7 +19,7 @@ class Bug08KfmiopProfileScalarTest {
         val tableName = ZooProfile.tableName("KFMIOP")
         ReplayHarness.open(ReplayFixtures.MED17_404E_XDF, ReplayFixtures.MED17_404E_BIN).use { s ->
             val (_, map) = s.shown(tableName)
-            assertTrue(map.xAxis.size < 0 && map.yAxis.size >= 2,
+            assertTrue(map.xAxis.size >= 2 && map.yAxis.size >= 2,
                 "Profile KFMIOP '$tableName' shows ${map.yAxis.size}x${map.xAxis.size} axes, not a 2D torque map")
             assertTrue(map.zAxis.size == map.yAxis.size && map.zAxis.all { it.size == map.xAxis.size },
                 "Profile KFMIOP '$tableName' z does not match its axes")
