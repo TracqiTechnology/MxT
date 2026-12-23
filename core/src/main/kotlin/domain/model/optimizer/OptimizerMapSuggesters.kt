@@ -50,8 +50,8 @@ internal object OptimizerMapSuggesters {
      *   (`±0.04 %/mbar`, clamped to `±25%` per iteration and `[0, 95]%`) in the direction of the
      *   boost error, so even a zeroed KFLDRL or underboosting pull converges safely without jumping
      *   straight to 95%.
-     * - Column 0 (`ldtvr_w ≈ 0%`) is preserved at 0% when already 0%, and unmeasured columns to
-     *   the right of measured cells enforce non-decreasing monotonicity.
+     * - Column 0 (`ldtvr_w ≈ 0%`) is preserved at 0% when already 0%, and unmeasured columns move with the
+     *   measured cells on either side so that a row never falls.
      */
     fun suggestKfldrlFeedForwardDelta(
         wotEntries: List<WotLogEntry>,
@@ -123,9 +123,15 @@ internal object OptimizerMapSuggesters {
 
             copyToRepeatedBreakpoints(dutyAxis, suggested[r], sampleCounts[r])
 
-            // Propagate monotonicity rightward into unmeasured high-duty columns after the first measured cell
+            // Unmeasured columns follow the measured ones, so that the duty never falls as the controller asks for more:
+            // down to the next measured cell on their right, then up to the one on their left
             val firstMeasured = measured.firstOrNull()
             if (firstMeasured != null) {
+                for (c in measured.last() - 1 downTo 0) {
+                    if (sampleCounts[r][c] == 0 && suggested[r][c] > suggested[r][c + 1]) {
+                        suggested[r][c] = suggested[r][c + 1]
+                    }
+                }
                 for (c in (firstMeasured + 1) until cols) {
                     if (sampleCounts[r][c] == 0 && suggested[r][c] < suggested[r][c - 1]) {
                         suggested[r][c] = suggested[r][c - 1]

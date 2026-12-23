@@ -113,6 +113,23 @@ class OptimizerFeedForwardKfldrlTest {
         assertEquals(15, result.suggestedMaps.kfldrl!!.sampleCounts[3][5])
     }
 
+    /**
+     * The turbo held its requested boost of 2550 hPa at 4000 rpm with 42 % duty. KFLDIMX turns that request into 58.82 %, the 60 %
+     * column. The table had 60 % there and 50 % at 50 %: with only the 60 % column lowered, the duty would go from 50 to
+     * 42 % as the controller asks for more. No log reached the 50 % column; it follows. 40 % is below 42 % and stays.
+     */
+    @Test
+    fun `a cell the logs lower takes the unmeasured cells to its left along, so the duty never falls as more is asked for`() {
+        val entries = List(20) {
+            OptimizerCalculator.WotLogEntry(
+                rpm = 4000.0, requestedLoad = 180.0, actualLoad = 180.0, requestedMap = 3550.0, actualMap = 3550.0,
+                barometricPressure = 1000.0, wgdc = 42.0, throttleAngle = 95.0, loggedRelativeRequest = 2550.0
+            )
+        }
+        val row = OptimizerCalculator.suggestKfldrlFeedForwardDelta(entries, baselineKfldrl(), uniformKfldimx()).suggested.zAxis[2].toList()
+        assertEquals(listOf(0.0, 10.0, 20.0, 30.0, 40.0, 42.0, 42.0, 70.0, 80.0, 95.0), row)
+    }
+
     @Test
     fun `zeroed KFLDRL with boost shortfall steps WGDC up safely without wiping uniform KFLDIMX to zero`() {
         // Mirrors R323: KFLDRL all zeros, uniform KFLDIMX, 0% WGDC logged, ~350 mbar shortfall at 5000 RPM
