@@ -12,6 +12,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read   # the affected step looks up what an earlier run of this pull request passed
 
 jobs:
   test:
@@ -24,6 +25,8 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -45,20 +48,18 @@ jobs:
         shell: bash
         run: echo "::notice title=Private MED17 tests skipped::This pull request comes from a fork, so tests that read the private MED17 XDFs, BINs and logs are skipped. They run once a maintainer's branch or the merge queue picks the change up."
 
-      - name: Run complete regression suite (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          xvfb-run -a ./gradlew test \
-            "-PmxtInternalFixtures=${MXT_PRIVATE_TEST_DATA_ROOT:-$GITHUB_WORKSPACE/no-private-test-data}" \
-            "-PrequirePrivateTestData=${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}"
-
-      - name: Run complete regression suite
-        if: runner.os != 'Linux'
-        shell: bash
-        run: |
-          ./gradlew test \
-            "-PmxtInternalFixtures=${MXT_PRIVATE_TEST_DATA_ROOT:-$GITHUB_WORKSPACE/no-private-test-data}" \
-            "-PrequirePrivateTestData=${MXT_REQUIRE_PRIVATE_TEST_DATA:-false}"
+      # Skyhook picks the tests of `./gradlew test` that reach the change, and runs
+      # everything when it can't tell. What already passed for this pull request is
+      # not run again. `sh` is there because Windows can't start `./gradlew` itself.
+      - name: Run the tests this change needs
+        uses: TracqiTechnology/ci-actions/affected@v1
+        env:
+          ORG_GRADLE_PROJECT_mxtInternalFixtures: ${{ env.MXT_PRIVATE_TEST_DATA_ROOT || format('{0}/no-private-test-data', github.workspace) }}
+          ORG_GRADLE_PROJECT_requirePrivateTestData: ${{ env.MXT_REQUIRE_PRIVATE_TEST_DATA || 'false' }}
+        with:
+          all: "false"
+          tools: gradle
+          through: ${{ runner.os == 'Linux' && 'xvfb-run -a' || runner.os == 'Windows' && 'sh' || '' }}
 
       - name: Upload test report
         if: always()
@@ -97,15 +98,23 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
-      # Runs the suite exactly as an outside contributor sees it: every test that
-      # needs the private data must skip cleanly, and everything else must pass.
-      - name: Run the suite without the private data
-        run: xvfb-run -a ./gradlew test "-PmxtInternalFixtures=$GITHUB_WORKSPACE/no-private-test-data"
+      # Runs the tests as an outside contributor sees them: every test that needs
+      # the private data must skip cleanly, and everything else must pass.
+      - name: Run the tests this change needs without the private data
+        uses: TracqiTechnology/ci-actions/affected@v1
+        env:
+          ORG_GRADLE_PROJECT_mxtInternalFixtures: ${{ github.workspace }}/no-private-test-data
+        with:
+          all: "false"
+          tools: gradle
+          through: xvfb-run -a
       - name: Count skipped tests
         if: always()
         run: |

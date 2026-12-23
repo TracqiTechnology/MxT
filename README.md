@@ -954,8 +954,8 @@ With access, clone me7-internal next to mxt (or pass its path):
 
 Without it, tests that need the data are skipped, and everything else still runs.
 Pull requests from this repository run with the data required; pull requests
-from forks run without it, and a separate "Fork view" job checks that the suite
-passes that way.
+from forks run without it, and a separate "Fork view" job checks that the tests the
+change needs pass that way.
 
 ### Contributor fixture checks
 

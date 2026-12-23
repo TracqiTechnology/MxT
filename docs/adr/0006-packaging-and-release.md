@@ -32,7 +32,7 @@ MxT is a desktop application for tuners who are not necessarily developers, on W
 ## Consequences
 
 - Releases are slow and deliberate: nothing is published without a person reading the draft. A merge to `master` does not release; `12cf694e` described the earlier, automatic design ("Merges that don't bump the version are idempotent no-ops"), which `0b96ea49` replaced with automatic patch bumps and `e80501a0` replaced with drafts.
-- Release gating needs secrets the public CI does not have: `ME7_INTERNAL_DEPLOY_KEY` for the private corpus. Secrets never reach fork pull requests, so those tests are skipped there (`.github/workflows/pull-request.yml:34-41`).
+- Release gating needs secrets the public CI does not have: `ME7_INTERNAL_DEPLOY_KEY` for the private corpus. Secrets never reach fork pull requests, so those tests are skipped there (`.github/workflows/pull-request.yml:38-44`).
 - No code signing or notarization is configured in `build.gradle.kts` or in any workflow under `.github/`. `release.md` does not say how users are expected to get past the macOS and Windows unsigned-app warnings.
 - Intel macOS users have only the uber JAR, and every JAR user needs Java 17.
 - `release.md` and `release.yml` must change together; the release steps are documented only there.
