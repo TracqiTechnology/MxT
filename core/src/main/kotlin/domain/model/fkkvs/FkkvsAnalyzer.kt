@@ -2,6 +2,8 @@ package domain.model.fkkvs
 
 import data.logger.detectCsvDelimiter
 import data.logger.parseLogDouble
+import data.parser.xdf.AxisDefinition
+import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import org.apache.commons.csv.CSVFormat
 import java.io.File
@@ -51,6 +53,26 @@ object FkkvsAnalyzer {
     const val MIN_TI_MS = 0.15
     const val FKKVS_MIN = 0.70
     const val FKKVS_MAX = 1.40
+
+    /** What one count of FKKVS's injection-time breakpoints is: 1/375 ms (DAMOS C22mb31g: 174.76 ms for 16 bits), as in ti_b1. */
+    private const val MS_PER_COUNT = 1.0 / 375.0
+
+    /** What the 2017 XDF, the newest 2019 XDF and the 2019 KP say it is. */
+    private const val MS_PER_COUNT_AS_LISTED = 0.004
+
+    /**
+     * [map], read with [def], on the injection times the ECU compares ti_b1 with. A definition that lists 0.004 ms per
+     * count reads them half as long again, which puts a correction in the wrong column. Only the breakpoints change:
+     * write the result's values, never its axes, with [def].
+     */
+    fun onEcuTimes(def: TableDefinition, map: Map3d): Map3d {
+        fun times(axis: AxisDefinition?, values: Array<Double>): Array<Double> {
+            val listed = axis?.equation?.substringBefore('*')?.trim()?.toDoubleOrNull()
+            if (listed != MS_PER_COUNT_AS_LISTED) return values
+            return Array(values.size) { values[it] * (MS_PER_COUNT / MS_PER_COUNT_AS_LISTED) }
+        }
+        return Map3d(times(def.xAxis, map.xAxis), times(def.yAxis, map.yAxis), map.zAxis)
+    }
 
     /** Parse ME7Logger CSV files directly for FKKVS analysis (requires `nmot`, `ti_b1`, `fr_w`). */
     fun loadMe7Files(files: List<File>): List<FkkvsSample> {

@@ -4,6 +4,7 @@ import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
 import domain.model.fkkvs.FkkvsAnalysisResult
+import domain.model.fkkvs.FkkvsAnalyzer
 import domain.model.injector.InjectorScalingSolver
 import domain.model.injector.InjectorSpec
 import domain.model.injector.KrkteScalingResult
@@ -537,7 +538,7 @@ class FuelingViewModel(
         }
         val teminPair = FuelingUiMapper.findTableInBin(tables, "TEMIN")
         val teminVaPair = FuelingUiMapper.findTableInBin(tables, "TEMINVA")
-        val fkkvsPair = FuelingUiMapper.findTableInBin(tables, "FKKVS")
+        val fkkvsPair = FuelingUiMapper.findTableInBin(tables, "FKKVS")?.let { (def, map) -> def to FkkvsAnalyzer.onEcuTimes(def, map) }
 
         val currentBinKrkte = session.calibration.findMap(CalibrationMapSlot.KRKTE)
             ?.second?.zAxis?.firstOrNull()?.firstOrNull()

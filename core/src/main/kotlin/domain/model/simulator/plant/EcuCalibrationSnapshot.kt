@@ -8,6 +8,7 @@ import data.profile.MapDefinitionRef
 import data.project.MapAssignment
 import domain.math.map.Map3d
 import domain.model.calibration.MapSlotResolver
+import domain.model.fkkvs.FkkvsAnalyzer
 import domain.model.mlhfm.MlhfmCurve
 import domain.model.simulator.Me7Simulator
 import domain.port.CalibrationMapSlot
@@ -813,7 +814,7 @@ data class EcuCalibrationSnapshot(
             val krktePfiMap = bySlot(CalibrationMapSlot.KRKTE_PFI)?.second ?: byProfile("KRKTE_PFI") ?: byScalar("KRKTE_PFI", "KRKATEPFI", preferUnitContains = "ms")
             val krkteGdiMap = bySlot(CalibrationMapSlot.KRKTE_GDI)?.second ?: byProfile("KRKTE_GDI") ?: byScalar("KRKTE_GDI", "KRKATE", preferUnitContains = "ms", excludeContains = "KRKATEPFI")
             val tvub = bySlot(CalibrationMapSlot.TVUB_PFI)?.second ?: byProfile("TVUB_PFI") ?: byNameAny("TVUB", "TVUBAT")
-            val fkkvs = byBoschSymbol("FKKVS", require2d = true)
+            val fkkvs = byBoschSymbolPair("FKKVS", require2d = true)?.let { (def, map) -> FkkvsAnalyzer.onEcuTimes(def, map) }
             val kfkhfm = byBoschSymbol("KFKHFM", require2d = true) ?: byName2d("KFKHFM")
             val fallbackLamfa = byBoschSymbol("LAMFA", require2d = true)
             val kfzwop = bySlot(CalibrationMapSlot.KFZWOP)?.second ?: byProfile("KFZWOP") ?: byName2d("KFZWOP", "TrqMod_agOpt_GM")

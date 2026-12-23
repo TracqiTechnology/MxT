@@ -188,6 +188,8 @@ The **FKKVS** sub-tab bins the closed-loop trims of the revision's logs (`fr_w` 
 4. Compare **FKKVS (Current BIN)** with **FKKVS (Proposed)**
 5. Write the changed cells with **Write FKKVS (… cells) to R1**. The axes are left as they are
 
+Some definitions list the injection-time axis with a rounded 0.004 ms per count. The ECU counts in steps of 1/375 ms, so MxT bins the logs on the times the ECU uses, and the axis on this tab reads a third lower than the definition says.
+
 <img src="/documentation/images/fkkvs.png" alt="FKKVS: the current map beside the proposed one" width="800">
 
 > **Beta.** Review every modified cell before writing, and confirm the closed-loop trims on a fresh log after flashing.
