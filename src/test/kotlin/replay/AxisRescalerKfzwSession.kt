@@ -134,7 +134,9 @@ object AxisRescalerKfzwSession {
     }
 
     fun ComposeUiTest.openTab(label: String) {
-        onNode(hasText(label) and hasClickAction()).performClick()
+        val tab = onNode(hasText(label) and hasClickAction())
+        runCatching { tab.performScrollTo() } // the calibration tabs scroll in a narrow window, the tabs inside a screen do not
+        tab.performClick()
         waitForIdle()
     }
 

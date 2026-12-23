@@ -348,17 +348,17 @@ object Me7SessionW5 {
     /**
      * The BIN the 3000/2500 mbar KFMIOP write (rpm[15] 6520 -> 7000) must leave: [pre] with the new load
      * axis, rpm[15] = 7000 / 0.25 = 28000 = "60 6d", the rescaled torque, and KFZWOP and KFZWOP2 looked up
-     * on the new breakpoints (rows past 6520 rpm and columns past 191.25 % hold the old edge). KFMDS and [mdnorm], where
-     * the definition has them, keep their Nm on the new torque scale.
+     * on the new breakpoints (rows past 6520 rpm and columns past 191.25 % hold the old edge). KFMDS and MDNORM
+     * keep their Nm on the new torque scale.
      */
-    fun kfmiopWritten(pre: ByteArray, damosOnlyMaps: Boolean, mdnorm: Boolean = true): ByteArray = pre.copyOf()
+    fun kfmiopWritten(pre: ByteArray, damosOnlyMaps: Boolean): ByteArray = pre.copyOf()
         .with(IOP.x.at, IOP_X_WRITTEN)
         .with(IOP.y.at, IOP_Y_WRITTEN)
         .with(IOP.z.at, IOP_Z_WRITTEN)
         .with(ZWOP.z.at, ZWOP_Z_WRITTEN)
         .with(ZWOP2.z.at, ZWOP2_Z_WRITTEN)
         .also { if (damosOnlyMaps) it.with(MDS.z.at, MDS_Z_WRITTEN) } // #184: only where the XDF defines KFMDS
-        .also { if (mdnorm) it.with(MDNORM_AT, MDNORM_WRITTEN) }
+        .with(MDNORM_AT, MDNORM_WRITTEN)
 
     /**
      * The BIN the KFZW write on a 16-bit load axis must leave: [pre] with the axis stretched to rl(2500),

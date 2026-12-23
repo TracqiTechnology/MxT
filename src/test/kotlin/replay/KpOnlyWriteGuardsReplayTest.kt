@@ -464,14 +464,14 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
     /**
      * #209 (KFMIOP allowed + reopen): on the counted-read 2019 KP, rescaling KFMIOP for a 3000 mbar MAP sensor,
      * 2500 mbar boost, and 7000 rpm top breakpoint writes `0x162e8`, `0x12b04`, `KFMIOP`, and resampled `KFZWOP` and
-     * `KFZWOP2` matching [Me7SessionW5.kfmiopWritten], and persists after reopen.
+     * `KFZWOP2` matching [Me7SessionW5.kfmiopWritten], and persists after reopen. This KP has MDNORM and no KFMDS.
      */
     @Test
     fun `KP only - KFMIOP writes rescaled axes and cells resampling counted KFZWOP and KFZWOP2, and reopens`() =
         kpOnly { s ->
             val stock = s.bytes()
             Me7SessionW5.assertStockBytes("2019 KP + 0002", stock, sixteenBit = false)
-            val want = Me7SessionW5.kfmiopWritten(stock, damosOnlyMaps = false, mdnorm = false)
+            val want = Me7SessionW5.kfmiopWritten(stock, damosOnlyMaps = false)
             app {
                 openRail("Calibration")
                 openTab("KFMIOP")
@@ -486,6 +486,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 waitForIdle()
                 assertEquals(listOf("KFZWOP", "KFZWOP2"), listedMaps().sorted(), "KFZWOP and KFZWOP2 share KFMIOP's axes")
                 assertTrue(RESAMPLES_LISTED in tagText("shared-axis-warning"), "dialog confirms resampling")
+                onNode(hasText("Written with it: MDNORM 600 → 830 Nm. Not in this definition: KFMDS × 0.726.", substring = true)).assertExists()
                 onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
                 waitForIdle()
 
