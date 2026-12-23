@@ -50,7 +50,8 @@ class EcuDetectorTest {
         val d = EcuDetector.detect(File(dir, "MED9_STOCK.bin"), profiles)
 
         assertEquals(listOf(EcuPlatform.MED9), d.families)
-        assertEquals("1K0907115", d.matchedPartNumber)
+        // The profile names the number without its index letter; the BIN has "1K0907115S", as its logs do.
+        assertEquals("1K0907115S", d.matchedPartNumber)
         assertEquals(listOf("VW Golf V GTI 2.0 TFSI — MED9.1"), d.profiles.map { it.name })
         assertEquals("1K090711S.xdf", d.definitions.pickedXdf?.name)
     }

@@ -8,6 +8,8 @@ import domain.model.ldrpid.KfldimxAxisConflict
 import domain.model.ldrpid.LdrpidCalculator
 import domain.model.ldrpid.kfldimxAxisConflicts
 import domain.model.ldrpid.scaledKfldimx
+import domain.model.sharedaxis.SharedAxisWritePlan
+import domain.model.sharedaxis.SharedAxisWritePlanner
 import domain.model.me7.Hack5120Mode
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.optimizer.PidGainOptimizer
@@ -55,8 +57,8 @@ sealed interface LdrpidPendingWrite {
         override val title: String,
         override val message: String,
         val axisWarnings: List<String>,
-        val definition: TableDefinition,
-        val map: Map3d
+        /** KFLDIMX and, when the logs move its load axis, the other maps on that axis, resampled. */
+        val plan: SharedAxisWritePlan
     ) : LdrpidPendingWrite
 }
 
@@ -339,14 +341,22 @@ class LdrpidViewModel(
         val warnings = state.kfldimxConflicts.mapIndexed { index, conflict ->
             conflict.writeWarning(writesOther = state.kfldimxAxisChoice == index + 1)
         }
+        val cal = session.calibration.state.value
+        val plan = SharedAxisWritePlanner.planSingleWithSiblings(
+            tableDefinitions = cal.tableDefinitions,
+            tables = cal.tables,
+            binFile = cal.binFile,
+            primary = def to map,
+            currentPrimary = scaledPair.second,
+            checkBatch = { file, batch -> session.binWriter.checkBatch(file, batch) }
+        )
         _uiState.update {
             it.copy(
                 pendingWrite = LdrpidPendingWrite.Kfldimx(
                     title = writeTarget.writeQuestion("KFLDIMX"),
                     message = "Are you sure you want to write KFLDIMX to the binary?",
                     axisWarnings = warnings,
-                    definition = def,
-                    map = map
+                    plan = plan
                 )
             )
         }
@@ -369,7 +379,11 @@ class LdrpidViewModel(
                 outcome
             }
             is LdrpidPendingWrite.Kfldimx -> {
-                val outcome = session.binWriter.writeToDraft(pending.definition, pending.map)
+                val outcome = try {
+                    session.binWriter.writeBatchToDraft(pending.plan.buildBatch())
+                } catch (e: Exception) {
+                    BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
+                }
                 _uiState.update { it.copy(writeKfldimxOutcome = outcome) }
                 outcome
             }

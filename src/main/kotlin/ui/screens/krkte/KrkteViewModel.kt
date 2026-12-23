@@ -63,6 +63,9 @@ sealed interface KrktePendingWrite {
 data class KrkteUiState(
     val label: String = "KRKTE",
     val activeLabel: String = "KRKTE",
+    /** MED17: a port and a direct injector, each with its own constant. */
+    val hasDualInjection: Boolean = false,
+    /** Gasoline and ethanol values side by side, for the Dyno Spectrum map switch. */
     val supportsDualFuelFlex: Boolean = false,
     val usesFgat0: Boolean = false,
     val airDensity: String = "1.2929",
@@ -121,6 +124,7 @@ class KrkteViewModel(
 
     private val workflow = session.ecuModule.workflow
     private val baseLabel = workflow.nomenclature.krkteLabel
+    private val hasDualInjection = workflow.capabilities.hasDualInjection
     private val supportsDualFuelFlex = workflow.capabilities.hasDs1FlexMapSwitch
     private val usesFgat0 = workflow.capabilities.usesFgat0InsteadOfKrkte
 
@@ -134,6 +138,7 @@ class KrkteViewModel(
         val seeded = projectDerived(
             KrkteUiState(
                 label = baseLabel,
+                hasDualInjection = hasDualInjection,
                 supportsDualFuelFlex = supportsDualFuelFlex,
                 usesFgat0 = usesFgat0,
                 airDensity = prefs.airDensity.toString(),
@@ -464,11 +469,11 @@ class KrkteViewModel(
             if (state.offsetPercent == 0f) base else base * (1.0 + state.offsetPercent / 100.0)
         }
 
-        val activeSlot = if (supportsDualFuelFlex) {
+        val activeSlot = if (hasDualInjection) {
             if (state.targetGdiOnMed17) CalibrationMapSlot.KRKTE_GDI else CalibrationMapSlot.KRKTE_PFI
         } else CalibrationMapSlot.KRKTE
 
-        val activeLabel = if (supportsDualFuelFlex) {
+        val activeLabel = if (hasDualInjection) {
             if (state.targetGdiOnMed17) "KRKATE_GDI" else baseLabel
         } else baseLabel
 
@@ -500,6 +505,7 @@ class KrkteViewModel(
         return state.copy(
             label = baseLabel,
             activeLabel = activeLabel,
+            hasDualInjection = hasDualInjection,
             supportsDualFuelFlex = supportsDualFuelFlex,
             usesFgat0 = usesFgat0,
             effectiveInjectorSize = effectiveInjectorSize,

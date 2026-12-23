@@ -63,6 +63,21 @@ class LogVerdictsTest {
     }
 
     @Test
+    fun `a car recorded without the index letter is not told its own log is another ECU's`() {
+        // Cars made from a MED9 BIN before the detector read the letter hold "1K0907115"; the logger header has "1K0907115S".
+        val log = LogFacts(kind = LogKind.ME7LOGGER_CSV, partNumber = "1K0907115S")
+        assertEquals(
+            Verdict(Tone.WARN, "Not checked: this car's part number has no index letter (1K0907115)"),
+            LogVerdicts.ecu(car(part = "1K0907115"), log),
+        )
+        assertEquals(false, LogVerdicts.otherEcu(car(part = "1K0907115"), log))
+        // Another number, another letter, and a longer number that only starts the same are still other ECUs.
+        for (other in listOf("1K0907116", "1K0907115J", "1K090711")) {
+            assertEquals(Tone.BAD, LogVerdicts.ecu(car(part = other), log)?.tone, other)
+        }
+    }
+
+    @Test
     fun `revisions are listed the way the screen says them`() {
         assertEquals("R1", LogVerdicts.revisionList(listOf(1)))
         assertEquals("R1 and R2", LogVerdicts.revisionList(listOf(1, 2)))

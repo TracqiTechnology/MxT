@@ -267,8 +267,8 @@ private fun MapSensorWizardTab(
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Computed Calibration Values", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                val curGrad = state.dslgradPair?.second?.zAxis?.firstOrNull()?.firstOrNull()
-                val curOfs = state.dslofsPair?.second?.zAxis?.firstOrNull()?.firstOrNull()
+                val curGrad = state.dslgradPair?.let(MapSensorWizard::ecuDslgrad)
+                val curOfs = state.dslofsPair?.let(MapSensorWizard::ecuDslofs)
 
                 Text(
                     text = if (curGrad != null && curOfs != null) {

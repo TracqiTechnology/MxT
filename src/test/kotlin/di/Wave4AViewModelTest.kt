@@ -294,7 +294,7 @@ class Wave4AViewModelTest {
 
             vm.requestWriteKfldimx()
             assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
-            assertEquals("KFLDIMX", writer.writtenSingles.last().first.tableName)
+            assertEquals(listOf("KFLDIMX"), writer.writtenBatches.single().second.map { it.first.tableName })
 
             // 2) Motronic fail-closed check: never loads mbar logs and blocks all writes
             val motronicCtx = CarContext.forPlatform(EcuPlatform.MOTRONIC)

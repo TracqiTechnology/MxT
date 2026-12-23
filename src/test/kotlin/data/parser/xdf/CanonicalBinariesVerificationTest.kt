@@ -182,4 +182,17 @@ class CanonicalBinariesVerificationTest {
         assertEquals(16, imxMap.zAxis[0].size)
         assertTrue(imxMap.zAxis.all { row -> row.all { it in 0.0..100.0 } }, "Stock MED9 KFLDIMX duty values must lie in 0..100%")
     }
+
+    /**
+     * The example a tuner is pointed to (technical/med9/med9-tuning-workflow.md) is the same ECU's definition. When the
+     * canonical file's addresses were corrected against the DAMOS, the example kept KFLDIMX on KFMIRL's bytes: writing
+     * the boost limit there overwrote the load request.
+     */
+    @Test
+    fun `the MED9 example definition is the canonical one`() {
+        val canonical = File("binaries/med9/1K0907115S.xdf"); val example = File("example/med9/1K090711S.xdf")
+        val differing = canonical.readLines().zip(example.readLines()).withIndex().filter { (_, lines) -> lines.first != lines.second }
+        assertEquals(emptyList(), differing.map { (i, lines) -> "line ${i + 1}: ${lines.second.trim()}, canonical ${lines.first.trim()}" })
+        assertTrue(canonical.readBytes().contentEquals(example.readBytes()), "$example must be $canonical, byte for byte")
+    }
 }

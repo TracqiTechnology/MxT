@@ -1,5 +1,6 @@
 package domain.model.injector
 
+import domain.math.map.Map3d
 import kotlin.math.sqrt
 import kotlin.test.*
 
@@ -230,6 +231,21 @@ class InjectorScalingSolverTest {
         val idx14 = result.voltageAxis.indexOfFirst { kotlin.math.abs(it - 14.0) < 0.01 }
         assertTrue(idx14 >= 0, "Default axis should include 14V")
         assertEquals(1.0, result.deadTimes[idx14], 1e-4, "Interpolated at 14V")
+    }
+
+    @Test
+    fun `dead times entered at the BIN's own voltages reach the BIN as entered`() {
+        // The MED17 1.62 TVUBAT breakpoints and an injector data sheet's times at exactly those voltages.
+        val entered = linkedMapOf(7.0 to 2.805, 10.0 to 1.397, 12.0 to 1.012, 14.0 to 0.770, 16.0 to 0.605)
+        val tvub = InjectorScalingSolver.computeTvub(InjectorSpec(flowRateCcPerMin = 550.0, deadTimeVoltageTable = entered))
+        val bin = Map3d(entered.keys.toTypedArray(), emptyArray(), arrayOf(Array(5) { 1.0 }))
+
+        val written = InjectorScalingSolver.resampleTvubForMap(tvub, bin).zAxis.single()
+
+        entered.values.forEachIndexed { i, ms -> assertEquals(ms, written[i], 1e-9, "dead time at ${bin.xAxis[i]} V") }
+        // What the screen lists carries the entered points too, beside the usual 6 to 16 V.
+        assertEquals(listOf(6.0, 7.0, 8.0, 10.0, 12.0, 14.0, 16.0), tvub.voltageAxis.toList())
+        assertEquals(2.805, tvub.deadTimes[1], 1e-9)
     }
 
     @Test

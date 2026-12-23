@@ -149,26 +149,27 @@ object MapSensorWizard {
     fun is5120ScaledDslofs(def: TableDefinition): Boolean =
         (linearZSlope(def) ?: 0.0) > 0.058
 
+    /** The BIN's `DSLGRAD` in the ECU's own hPa/V, whichever scale the definition shows it in. */
+    fun ecuDslgrad(slope: Pair<TableDefinition, Map3d>): Double =
+        slope.second.zAxis[0][0] * (if (is5120ScaledDslgrad(slope.first)) 0.5 else 1.0)
+
+    /** The BIN's `DSLOFS` in the ECU's own hPa, whichever scale the definition shows it in. */
+    fun ecuDslofs(offset: Pair<TableDefinition, Map3d>): Double =
+        offset.second.zAxis[0][0] * (if (is5120ScaledDslofs(offset.first)) 0.5 else 1.0)
+
     /**
      * Computes the exact engineering values to write through [gradDef] and [ofsDef] so the
-     * raw 16-bit BIN words always match [result]'s ECU target, avoiding double-halving when
-     * an XDF (such as `5120-nyet.xdf`) only defines 2x 5120-scaled `DSLGRAD`/`DSLOFS` views.
+     * raw 16-bit BIN words always match [result]'s ECU target. A 2x 5120-scaled view (the only one in
+     * `5120-nyet.xdf`, and the one of two the merge keeps from the 2017 551M XDFs) shows twice what the
+     * ECU reads, on a stock BIN too, so it takes twice the ECU value.
      */
     fun writeValuesForDefinitions(
         result: MapSensorScalingResult,
         gradDef: TableDefinition,
         ofsDef: TableDefinition
     ): Pair<Double, Double> {
-        val gradWriteVal = if (result.hack5120 && is5120ScaledDslgrad(gradDef)) {
-            result.realSlopeHpaPerV
-        } else {
-            result.ecuDslgradHpaPerV
-        }
-        val ofsWriteVal = if (result.hack5120 && is5120ScaledDslofs(ofsDef)) {
-            result.realOffsetHpa
-        } else {
-            result.ecuDslofsHpa
-        }
+        val gradWriteVal = result.ecuDslgradHpaPerV * (if (is5120ScaledDslgrad(gradDef)) 2.0 else 1.0)
+        val ofsWriteVal = result.ecuDslofsHpa * (if (is5120ScaledDslofs(ofsDef)) 2.0 else 1.0)
         return gradWriteVal to ofsWriteVal
     }
 

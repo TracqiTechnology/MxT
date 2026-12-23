@@ -36,6 +36,18 @@ object Index {
         return index
     }
 
+    /**
+     * The indices whose breakpoint equals the one at [index]. Staged tunes end an axis by repeating its last
+     * breakpoint; the ECU reads the first of the equal columns below it and the last one above it, so they are one bin.
+     */
+    fun equalBreakpoints(axis: Array<Double>, index: Int): IntRange {
+        var first = index
+        var last = index
+        while (first > 0 && axis[first - 1] == axis[index]) first--
+        while (last < axis.lastIndex && axis[last + 1] == axis[index]) last++
+        return first..last
+    }
+
     private fun isSorted(values: List<Double>): Boolean {
         if (values.any { !it.isFinite() }) return false
         for (i in 1 until values.size) {

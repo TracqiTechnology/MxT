@@ -29,6 +29,19 @@ sealed interface FlashVerdict {
  * carries it). A check the log has nothing to compare returns null; a car without the value says "not checked".
  */
 object LogVerdicts {
+    /** What a VW part number ends with after its nine digits and letters: the S of 1K0907115S. */
+    private val INDEX_LETTERS = Regex("[A-Z]{1,2}")
+
+    /**
+     * True when [onCar] is [other] without its index letters. Cars made from a MED9 BIN used to be recorded that way:
+     * such a record can't tell 1K0907115S from 1K0907115J, so a check against it says so instead of "another ECU".
+     */
+    fun lacksIndexLetters(onCar: String, other: String): Boolean =
+        part(onCar).lastOrNull()?.isDigit() == true && part(other).startsWith(part(onCar)) &&
+            part(other).removePrefix(part(onCar)).matches(INDEX_LETTERS)
+
+    fun noIndexLetters(onCar: String) = "Not checked: this car's part number has no index letter ($onCar)"
+
     private fun part(s: String) = s.filterNot { it.isWhitespace() }.uppercase()
 
     /** ME7Logger header PartNumber against [Car.partNumber]. Null when the log is not an ME7Logger log or has no part number. */
@@ -37,8 +50,11 @@ object LogVerdicts {
         val inLog = facts.partNumber?.takeIf { it.isNotBlank() } ?: return null
         val onCar = car.partNumber?.takeIf { it.isNotBlank() }
             ?: return Verdict(Tone.WARN, "Not checked: this car has no part number on record")
-        return if (part(inLog) == part(onCar)) Verdict(Tone.OK, "ECU in the log is this car's")
-        else Verdict(Tone.BAD, OTHER_ECU)
+        return when {
+            part(inLog) == part(onCar) -> Verdict(Tone.OK, "ECU in the log is this car's")
+            lacksIndexLetters(onCar, inLog) -> Verdict(Tone.WARN, noIndexLetters(onCar))
+            else -> Verdict(Tone.BAD, OTHER_ECU)
+        }
     }
 
     const val OTHER_ECU = "ECU in the log is not this car's"

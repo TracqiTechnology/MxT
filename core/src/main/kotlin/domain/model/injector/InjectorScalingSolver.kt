@@ -159,14 +159,14 @@ object InjectorScalingSolver {
      * 1/V relationship (dead time ∝ 1/voltage) to estimate the curve.
      *
      * @param spec Injector spec with deadTimeVoltageTable or deadTimeMs
-     * @param targetVoltageAxis Optional custom voltage axis
+     * @param targetVoltageAxis Optional custom voltage axis. By default 6 to 16 V plus every voltage of the
+     *   spec's own table, so that no entered point is lost before [resampleTvubForMap] reads the curve.
      * @return TVUB result with interpolated dead times
      */
     fun computeTvub(
         spec: InjectorSpec,
-        targetVoltageAxis: DoubleArray = doubleArrayOf(
-            6.0, 8.0, 10.0, 12.0, 14.0, 16.0
-        )
+        targetVoltageAxis: DoubleArray = (listOf(6.0, 8.0, 10.0, 12.0, 14.0, 16.0) + spec.deadTimeVoltageTable.keys)
+            .distinct().sorted().toDoubleArray()
     ): TvubResult {
         require(targetVoltageAxis.isNotEmpty()) { "Target voltage axis must not be empty" }
         require(targetVoltageAxis.all { it.isFinite() && it > 0.0 }) {

@@ -95,6 +95,7 @@ fun KrkteScreen(viewModel: KrkteViewModel? = null) {
             offsetPercent = state.offsetPercent,
             onOffsetChange = { vm.updateOffsetPercent(it) },
             dualFuelMode = state.dualFuelMode,
+            hasDualInjection = state.hasDualInjection,
             supportsDualFuelFlex = state.supportsDualFuelFlex,
             onDualFuelToggle = { vm.setDualFuelMode(it) },
             targetGdiOnMed17 = state.targetGdiOnMed17,
@@ -150,7 +151,7 @@ fun KrkteScreen(viewModel: KrkteViewModel? = null) {
                     operatingPressureBar = state.operatingPressureBar,
                     onOperatingPressureChange = { vm.updateOperatingPressureBar(it) },
                     effectiveFlowCcMin = state.effectiveInjectorSize,
-                    isAbsoluteRailPressure = state.supportsDualFuelFlex && state.targetGdiOnMed17
+                    isAbsoluteRailPressure = state.hasDualInjection && state.targetGdiOnMed17
                 )
             }
         }
@@ -234,6 +235,7 @@ private fun InjectorOffsetSection(
     offsetPercent: Float,
     onOffsetChange: (Float) -> Unit,
     dualFuelMode: Boolean,
+    hasDualInjection: Boolean,
     supportsDualFuelFlex: Boolean,
     onDualFuelToggle: (Boolean) -> Unit,
     targetGdiOnMed17: Boolean = false,
@@ -274,7 +276,7 @@ private fun InjectorOffsetSection(
                 steps = 49
             )
 
-            if (supportsDualFuelFlex) {
+            if (hasDualInjection) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -293,26 +295,28 @@ private fun InjectorOffsetSection(
                         label = { Text("KRKATE_GDI") },
                         modifier = Modifier.testTag("krkte-target-gdi")
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Checkbox(
-                        checked = dualFuelMode,
-                        onCheckedChange = onDualFuelToggle,
-                        modifier = Modifier.testTag("krkte-dual-fuel-toggle")
-                    )
-                    Text("Dual Fuel Mode (E0 + E100)", style = MaterialTheme.typography.labelMedium)
-                    if (dualFuelMode) {
-                        FilterChip(
-                            selected = !writeE100InDualMode,
-                            onClick = { onWriteE100Change(false) },
-                            label = { Text("Write E0") },
-                            modifier = Modifier.testTag("krkte-write-e0")
+                    if (supportsDualFuelFlex) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Checkbox(
+                            checked = dualFuelMode,
+                            onCheckedChange = onDualFuelToggle,
+                            modifier = Modifier.testTag("krkte-dual-fuel-toggle")
                         )
-                        FilterChip(
-                            selected = writeE100InDualMode,
-                            onClick = { onWriteE100Change(true) },
-                            label = { Text("Write E100") },
-                            modifier = Modifier.testTag("krkte-write-e100")
-                        )
+                        Text("Dual Fuel Mode (E0 + E100)", style = MaterialTheme.typography.labelMedium)
+                        if (dualFuelMode) {
+                            FilterChip(
+                                selected = !writeE100InDualMode,
+                                onClick = { onWriteE100Change(false) },
+                                label = { Text("Write E0") },
+                                modifier = Modifier.testTag("krkte-write-e0")
+                            )
+                            FilterChip(
+                                selected = writeE100InDualMode,
+                                onClick = { onWriteE100Change(true) },
+                                label = { Text("Write E100") },
+                                modifier = Modifier.testTag("krkte-write-e100")
+                            )
+                        }
                     }
                 }
             }

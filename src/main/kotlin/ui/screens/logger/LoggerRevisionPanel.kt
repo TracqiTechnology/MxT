@@ -23,6 +23,7 @@ import data.logger.LogSample
 import data.logger.LogVariable
 import data.logger.LoggerStatus
 import data.logs.LogPulls
+import data.logs.LogVerdicts
 import data.logs.RevisionLogStore
 import data.logs.Tone
 import data.model.EcuPlatform
@@ -219,6 +220,7 @@ private fun EcuLine(car: Car, ecu: EcuFile?) {
                 onCar == null -> Tone.WARN to "Not checked: this car has no part number on record"
                 part.filterNot { it.isWhitespace() }.equals(onCar.filterNot { it.isWhitespace() }, ignoreCase = true) ->
                     Tone.OK to "Logger definition is for ECU $part, same as this car"
+                LogVerdicts.lacksIndexLetters(onCar, part) -> Tone.WARN to LogVerdicts.noIndexLetters(onCar)
                 else -> Tone.BAD to "Logger definition is for ECU $part, not this car's ($onCar)"
             }
         }
