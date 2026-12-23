@@ -53,7 +53,6 @@ data class KfmirlUiState(
     val platform: EcuPlatform = EcuPlatform.ME7,
     val kfmiopLabel: String = "KFMIOP",
     val kfmirlLabel: String = "KFMIRL",
-    val platformNote: String? = null,
     val binLoaded: Boolean = false,
     val binFileName: String? = null,
     val tableDefinitions: List<TableDefinition> = emptyList(),
@@ -391,7 +390,6 @@ class KfmirlViewModel(
 
         val kfmirlTorqueAxisDef = rawKfmirlPair?.first?.let { if (kfmirlStoredRpmOnX) it.yAxis else it.xAxis }
         val kfmirlXEncodableMax = kfmirlTorqueAxisDef?.let { session.binWriter.encodableRange(it)?.endInclusive }
-        val platformNote = workflow.kfmirlPlatformNote(kfmiopIsScalar)
 
         var yAxisToPublish: Array<Double>? = null
 
@@ -450,7 +448,6 @@ class KfmirlViewModel(
             yAxisToPublish = if (editedYAxis.isNotEmpty() && editedYAxis[0].isNotEmpty()) editedYAxis[0] else null
 
             state.copy(
-                platformNote = platformNote,
                 binLoaded = cal.binLoaded,
                 binFileName = if (cal.binLoaded) cal.binFile?.name else null,
                 tableDefinitions = cal.tableDefinitions,

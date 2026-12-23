@@ -168,10 +168,6 @@ private fun ConfigCard(state: IntakeTempUiState, onPeakLoad: (String) -> Unit, l
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Intake Temp", style = TqTheme.typography.headlineLarge, color = tq.text, modifier = Modifier.testTag("iat-title"))
-                Text(
-                    "Load and boost by intake temperature: the boost of mild air in the cold, with the load denser air adds, up to what each engine speed can use.",
-                    style = TqTheme.typography.bodySmall, color = tq.text2, modifier = Modifier.padding(bottom = 12.dp)
-                )
             }
             TqOutlineButton(if (showOptions) "Hide options" else "Options", onClick = { showOptions = !showOptions }, modifier = Modifier.testTag("iat-options-toggle"))
         }
@@ -200,7 +196,7 @@ private fun ConfigCard(state: IntakeTempUiState, onPeakLoad: (String) -> Unit, l
             onValueChange = onPeakLoad,
             label = { Text("Peak load (%)") },
             placeholder = { Text("LDRXN's own") },
-            supportingText = { Text(if (state.validPeakLoad) "Cold air adds no load above this. Empty: LDRXN's own peak." else "Enter a load from 50 to 480 %.") },
+            supportingText = { Text(if (state.validPeakLoad) "Empty: LDRXN's own peak" else "Enter a load from 50 to 480 %.") },
             isError = !state.validPeakLoad,
             singleLine = true,
             modifier = Modifier.padding(top = 8.dp).width(320.dp).testTag("iat-peak")
@@ -234,7 +230,7 @@ private fun LoadView(
     Column(modifier.verticalScroll(rememberScrollState())) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
-                TableHeading("Logged load (%)", "Full pedal, median by rpm and intake temperature in °C")
+                TableHeading("Logged load (%)")
                 if (loads.samples.any { row -> row.any { it > 0 } }) MapTable(
                     map = loads.logged, editable = false, testTagPrefix = "iat-logged", decimals = 1,
                     cellColorProvider = sampleCountColorProvider(loads.samples, tq)
@@ -248,7 +244,7 @@ private fun LoadView(
             }
             Column(Modifier.weight(1f)) {
                 Row {
-                    Column(Modifier.weight(1f)) { TableHeading("Load to ask for (%, editable)", "From the model, the logs and each speed's limit") }
+                    Column(Modifier.weight(1f)) { TableHeading("Load to ask for (%, editable)") }
                     if (edits > 0) TextButton(onClick = onReset, modifier = Modifier.testTag("iat-reset")) { Text("Reset $edits by hand") }
                 }
                 MapTable(
@@ -277,10 +273,10 @@ private fun MapView(map: IntakeTempMap, table: ProposedTable?, refusal: String?,
         val changed = table?.changedCells ?: 0
         TableHeading(
             "${map.name} — ${map.title}" + if (changed > 0) ": $changed cells change" else "",
-            table?.note ?: refusal ?: "This definition has no ${map.name}."
+            if (table == null) refusal ?: "This definition has no ${map.name}." else table.note.takeIf { changed == 0 }
         )
         if (map == IntakeTempMap.FWFTBRTA && changed > 0) Text(
-            "Write this map first: the load to ask for follows the one in the file.",
+            "Write this map first.",
             style = TqTheme.typography.bodySmall, color = tq.warn, modifier = Modifier.padding(bottom = 4.dp).testTag("iat-write-first")
         )
         if (table != null) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -301,9 +297,9 @@ private fun MapView(map: IntakeTempMap, table: ProposedTable?, refusal: String?,
 private fun differs(table: ProposedTable, r: Int, c: Int): Boolean = table.current.zAxis[r][c] != table.proposed.zAxis[r][c]
 
 @Composable
-private fun TableHeading(title: String, note: String) {
-    Text(title, style = TqTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp))
-    Text(note, style = TqTheme.typography.bodySmall, color = TqTheme.colors.text2, modifier = Modifier.padding(bottom = 4.dp).testTag("iat-view-note"))
+private fun TableHeading(title: String, note: String? = null) {
+    Text(title, style = TqTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(vertical = 4.dp))
+    if (note != null) Text(note, style = TqTheme.typography.bodySmall, color = TqTheme.colors.text2, modifier = Modifier.padding(bottom = 4.dp).testTag("iat-view-note"))
 }
 
 /** What each engine speed asks for in the coldest air, before and after, and what holds every cold cell. */
@@ -319,7 +315,7 @@ private fun LimitsView(result: IntakeTempResult, modifier: Modifier) {
     val rpms = if (rpmOnX) kftarx.current.xAxis else kftarx.current.yAxis
     val cold = temperatures.indices.filter { temperatures[it] < result.referenceC }
     Column(modifier.verticalScroll(rememberScrollState())) {
-        TableHeading("Full load in ${degrees(result.coldC)} air", "Load and boost at sea level, and what holds the load at each temperature")
+        TableHeading("Full load in ${degrees(result.coldC)} air at sea level")
         // Wider than a laptop's window: the rows scroll sideways together.
         Column(Modifier.horizontalScroll(rememberScrollState()).width(RPM_COLUMN + VALUE_COLUMN * 3 + LIMIT_COLUMN * cold.size)) {
             Row {
@@ -386,6 +382,5 @@ private fun whyOff(state: IntakeTempUiState): String? = when {
     state.isAnalyzing -> "Working out the load."
     state.result?.kftarx == null -> null
     IntakeTempMap.entries.none(state::canWrite) -> "Nothing to write: the file has all of this already."
-    IntakeTempMap.entries.all(state::canWrite) -> null
-    else -> "A map whose button is off has nothing to change."
+    else -> null
 }

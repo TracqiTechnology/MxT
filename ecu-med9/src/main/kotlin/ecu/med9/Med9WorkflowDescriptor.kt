@@ -48,23 +48,8 @@ object Med9WorkflowDescriptor : EcuWorkflowDescriptor {
     )
 
     override val fuelingCopy = EcuWorkflowDescriptor.FuelingCopy(
-        formulaIntro = "In MED9, injection time for direct injectors is computed as:",
-        formulaEquation = "te = rk_w × KRKATE + TVUB(ubat)",
         ratedPressureTooltip = "Datasheet test pressure at which the stock injector flow rate was rated (e.g. 100 bar for MED9 DI).",
-        deadTimeTooltip = "Injector opening delay at 14V battery voltage (ms). MED9 compensates for this via the TVUB map. Direct injectors typically have shorter dead times.",
-        finalUsageStep = "7. Reset ECU adaptations after flashing, then drive with MAF connected to re-learn",
-        importantNotes = "• Changing injectors affects fueling, not air measurement\n" +
-            "• KRKATE is the MED9 equivalent of ME7's KRKTE — same scalar constant concept\n" +
-            "• MED9 uses direct injection only (no port injectors)\n" +
-            "• TVUB is the injector dead time table\n" +
-            "• Always reset ECU adaptations after an injector change\n" +
-            "• Drive with the MAF connected to re-learn adaptation values",
-        architectureTitle = "MED9 Injection Architecture",
-        architectureDetails = "MED9 (direct injection only) computes injection time as: te = rk_w × KRKATE + TVUB(ubat)\n" +
-            "• KRKATE — scalar injector constant [ms/%] (Umrechnung relative Kraftstoffmasse rk in effektive Einspritzzeit te)\n" +
-            "• TVUB — dead time vs battery voltage\n" +
-            "• Same formula as ME7 KRKTE, but for high-pressure direct injectors\n" +
-            "• HPFP rail pressure (typically 50–110 bar) affects effective flow rate"
+        deadTimeTooltip = "Injector opening delay at 14V battery voltage (ms). MED9 compensates for this via the TVUB map. Direct injectors typically have shorter dead times."
     )
 
     override val plsolCopy = StandardWorkflowCopy.STATIC_VE_PLSOL_COPY
@@ -89,4 +74,21 @@ object Med9WorkflowDescriptor : EcuWorkflowDescriptor {
         ToolsWorkflowId.XDF_GENERATOR,
         ToolsWorkflowId.RAM_SNIFFER
     )
+
+    override fun calibrationGuide(id: CalibrationWorkflowId): String = "technical/med9/med9-tuning-workflow.md" + when (id) {
+        CalibrationWorkflowId.FUELING -> "#fueling-krkate-and-injector-scaling"
+        CalibrationWorkflowId.CLOSED_LOOP -> "#closed-loop-and-open-loop-not-available"
+        CalibrationWorkflowId.OPEN_LOOP -> "#closed-loop-and-open-loop-not-available"
+        CalibrationWorkflowId.PLSOL -> "#plsol-pressure-to-load"
+        CalibrationWorkflowId.KFMIOP -> "#kfmiop-optimal-torque"
+        CalibrationWorkflowId.KFMIRL -> "#kfmirl-torque-to-load"
+        CalibrationWorkflowId.KFZWOP -> "#kfzwop-and-kfzw-ignition"
+        CalibrationWorkflowId.KFZW -> "#kfzwop-and-kfzw-ignition"
+        CalibrationWorkflowId.KFVPDKSD -> "#kfvpdkld-max-permissible-pressure-ratio"
+        CalibrationWorkflowId.WDKUGDN -> "#wdkugdn-throttle-angle-without-restriction"
+        CalibrationWorkflowId.LDRPID -> "#ldrpid-boost-control-linearization"
+        else -> ""
+    }
+
+    override val optimizerGuide: String? = "technical/med9/med9-tuning-workflow.md#optimizer"
 }

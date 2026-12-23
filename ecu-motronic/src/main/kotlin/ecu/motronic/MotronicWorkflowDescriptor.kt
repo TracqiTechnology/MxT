@@ -69,4 +69,18 @@ object MotronicWorkflowDescriptor : EcuWorkflowDescriptor {
         ToolsWorkflowId.AXIS_RESCALER,
         ToolsWorkflowId.RAM_SNIFFER
     )
+
+    override fun calibrationGuide(id: CalibrationWorkflowId): String = "technical/motronic/motronic-tuning-workflow.md" + when (id) {
+        CalibrationWorkflowId.FUELING -> "#fueling"
+        CalibrationWorkflowId.CLOSED_LOOP -> "#closed-loop-and-open-loop-mlhfm-correction"
+        CalibrationWorkflowId.OPEN_LOOP -> "#closed-loop-and-open-loop-mlhfm-correction"
+        CalibrationWorkflowId.KFMIOP -> "#kfmdopt-kfmiop"
+        CalibrationWorkflowId.KFZWOP -> "#kfzwopt-and-kfzw-ignition"
+        CalibrationWorkflowId.KFZW -> "#kfzwopt-and-kfzw-ignition"
+        CalibrationWorkflowId.WDKUGDN -> "#kftlws-wdkugdn"
+        CalibrationWorkflowId.LDRPID -> "#ldrpid"
+        else -> ""
+    }
+
+    override val optimizerGuide: String? = null
 }

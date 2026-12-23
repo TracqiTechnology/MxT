@@ -111,13 +111,6 @@ internal fun ComparisonArea(
                 modifier = Modifier.fillMaxWidth().weight(1f)
             )
             2 -> Column(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                Text(
-                    "Chart Guide: Contours map ignition advance (°BTDC) across RPM × Load — look for smooth downward slope as load rises (no sudden ridges or timing jumps in extrapolated high-load columns). " +
-                        "The delta plot highlights exactly where axis rescaling shifted timing relative to the original map.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 4.dp).testTag("kfzw-chart-guide")
-                )
                 TimingCharts(
                     originalMap = originalKfzw,
                     calculatedMap = outputKfzw,
@@ -188,12 +181,6 @@ internal fun KnockOverlaySection(
             }
         }
 
-        Text(
-            "Beta: verify affected cells against fuel quality, IAT, and mechanical noise before writing, and confirm knock-free pulls on a fresh log.",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.tertiary,
-            modifier = Modifier.testTag("kfzw-knock-beta-note")
-        )
 
         if (knockAppliedNote != null) {
             Text(

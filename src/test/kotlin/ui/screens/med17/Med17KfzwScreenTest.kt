@@ -100,7 +100,7 @@ class Med17KfzwScreenTest : Med17ScreenTestBase() {
     @Test
     fun kfzwScreenShowsDs1Banner() = runComposeUiTest {
         setFixtureContent { ui.screens.kfzw.KfzwScreen() }
-        onNodeWithText("DS1 Note", substring = true).assertExists()
+        onNodeWithText("DS1 reads its switch maps, not native KFZW.").assertExists()
     }
 
     @Test

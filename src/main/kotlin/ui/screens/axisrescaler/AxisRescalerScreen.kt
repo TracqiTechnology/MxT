@@ -189,11 +189,6 @@ fun AxisRescalerScreen(preloadedMap: Map3d? = null) {
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.primary
         )
-        Text(
-            text = "Set input dimensions, paste map data and axis values, set output dimensions, and rescale.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
 
         errorMessage?.let {
             Text(
@@ -397,15 +392,6 @@ fun AxisRescalerScreen(preloadedMap: Map3d? = null) {
                     Text("Cap to source min/max", style = MaterialTheme.typography.labelMedium)
                 }
             }
-            Text(
-                "Exact source intersections are copied unchanged. Values outside the source range " +
-                    "hold the nearest edge value by default (what the ECU itself used there); with " +
-                    "\"Extrapolate linearly\" they are extended linearly from the two outermost source " +
-                    "breakpoints (bounded to the source map's value range unless \"Cap to source min/max\" " +
-                    "is unchecked, e.g. for monotonically increasing load/boost maps).",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
 
             Spacer(Modifier.height(8.dp))
 

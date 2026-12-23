@@ -30,6 +30,7 @@ import domain.model.simulator.Me7Simulator
 import domain.port.BinWriteOutcome
 import ui.components.BinWriteStatus
 import ui.components.ChartSeries
+import ui.components.HowToUseLink
 import ui.components.LineChart
 import ui.components.LocalFileChooser
 import ui.components.MapTable
@@ -43,6 +44,7 @@ import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqPrimaryButton
 import ui.components.tq.TqSegmented
 import ui.components.writeLabel
+import ui.navigation.currentEcuModule
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
@@ -94,6 +96,7 @@ fun OptimizerScreen() {
                     )
                 }
             }
+            currentEcuModule().workflow.optimizerGuide?.let { HowToUseLink(it, Modifier.padding(end = 8.dp)) }
             TqOutlineButton(
                 text = if (state.showSettings) "Hide settings" else "Settings",
                 onClick = vm::toggleSettings,

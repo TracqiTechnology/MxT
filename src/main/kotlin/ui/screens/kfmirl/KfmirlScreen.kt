@@ -164,22 +164,6 @@ fun KfmirlScreen(
                     }
                 }
 
-                state.platformNote?.let { platformNote ->
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        tonalElevation = 1.dp,
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            platformNote,
-                            modifier = Modifier.padding(12.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer
-                        )
-                    }
-                }
-
                 if (state.kfmiopIsScalar) {
                     ScalarRescaleConfigCard(
                         kfmiopLabel = state.kfmiopLabel,
@@ -302,12 +286,6 @@ private fun ScalarRescaleConfigCard(
                 text = "$kfmirlLabel — Rescale Load Axis",
                 style = MaterialTheme.typography.titleMedium
             )
-            Text(
-                text = "Rescale $kfmirlLabel's load axis to match a new max load ceiling.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 12.dp)
-            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -378,12 +356,6 @@ private fun ConfigurationCard(
             Text(
                 text = "$kfmirlLabel Calculator",
                 style = MaterialTheme.typography.titleMedium
-            )
-            Text(
-                text = "Inverse torque-to-load mapping from $kfmiopLabel",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 12.dp)
             )
 
             MapSelectorRow(
@@ -607,11 +579,6 @@ private fun EditableInputSection(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Text(
-                text = "Edit values to adjust the inverse calculation.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
         if (editedInputMap != null) {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -636,13 +603,6 @@ private fun SideBySideTables(
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier) {
-        Text(
-            text = "Side-by-side view of the original $kfmirlLabel from the binary and the calculated inverse. " +
-                "Differences highlight where the torque-to-load mapping will change.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(vertical = 4.dp)
-        )
         Row(
             modifier = Modifier.fillMaxWidth().weight(1f),
             horizontalArrangement = Arrangement.spacedBy(12.dp)

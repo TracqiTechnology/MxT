@@ -66,7 +66,6 @@ data class PlsolUiState(
     val plsolCopy: EcuWorkflowDescriptor.PlsolCopy,
     val hack5120: Boolean = false,
     val showMbar: Boolean = false,
-    val showMed17Guide: Boolean = false,
     val chartData: PlsolChartData = PlsolChartData(),
     val loggedPoints: List<Pair<Double, Double>> = emptyList(),
     val loggedPointsMbar: List<Pair<Double, Double>> = emptyList(),
@@ -199,10 +198,6 @@ class PlsolViewModel(
 
     fun setShowMbar(showMbar: Boolean) {
         _uiState.update { it.copy(showMbar = showMbar) }
-    }
-
-    fun toggleMed17Guide() {
-        _uiState.update { it.copy(showMed17Guide = !it.showMed17Guide) }
     }
 
     fun updateBarometricPressure(value: String) {

@@ -128,9 +128,7 @@ fun KfzwScreen(viewModel: KfzwViewModel? = null) {
                     if (pending is KfzwPendingWrite.SingleMap) {
                         if (pending.otherDs1SwitchMapsCount > 0) {
                             Text(
-                                text = "DS1 Note: Z-only timing changes apply only to this map; " +
-                                    "${pending.otherDs1SwitchMapsCount} other DS1 map-switch ignition tables will remain unchanged. " +
-                                    "Use Multi-Switch mode to edit multiple slots together.",
+                                text = "The ${pending.otherDs1SwitchMapsCount} other DS1 switch maps stay as they are.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(top = 8.dp).testTag("kfzw-zonly-switch-warning")
@@ -233,8 +231,7 @@ private fun KfzwMultiSwitchContent(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    "DS1 Note: DS1 overwrites native KFZW with map-switch ignition tables. " +
-                        "Add the switch maps from your XDF below to rescale them all to a new max load.",
+                    "DS1 reads its switch maps, not native KFZW.",
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onTertiaryContainer
@@ -348,9 +345,9 @@ private fun KfzwSingleMapContent(
                 ) {
                     Text(
                         if (state.kfmiopIsScalar)
-                            "DS1 Note: KFMIOP is scalar; KFZW rescales to target max load."
+                            "KFMIOP is a single value in this BIN: KFZW rescales to the target max load."
                         else
-                            "DS1 Note: DS1 uses map-switch KFZW tables — select one or open Multi-Switch.",
+                            "DS1 reads its switch maps, not native KFZW.",
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onTertiaryContainer

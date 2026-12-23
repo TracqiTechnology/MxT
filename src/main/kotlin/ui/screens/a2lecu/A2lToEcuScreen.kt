@@ -53,12 +53,6 @@ fun A2lToEcuScreen() {
             style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.padding(bottom = 4.dp)
         )
-        Text(
-            text = "Generate ME7Logger-compatible .ecu and .cfg files from DAMOS A2L definitions.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 16.dp)
-        )
 
         // Controls row
         Row(

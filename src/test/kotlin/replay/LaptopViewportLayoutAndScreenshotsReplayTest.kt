@@ -11,7 +11,6 @@ import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -272,11 +271,10 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             waitForTag("iat-target-root", timeoutMs = WAIT_MS)
             onNodeWithTag("iat-target-root").performScrollTo()
             assertTableUncollapsed("iat-target-root", "me7_23_intake_temp")
-            // The headings of the two tables stand side by side, each note under its title, and the file's name on one line.
-            val notes = onAllNodes(hasTestTag("iat-view-note")).fetchSemanticsNodes().map { it.boundsInRoot }
+            // The two tables stand side by side under their titles, and the file's name is on one line.
             val titles = listOf("Logged load (%)", "Load to ask for (%, editable)").map { onNode(hasText(it)).fetchSemanticsNode().boundsInRoot }
-            assertEquals(2, notes.size)
-            for ((title, note) in titles.zip(notes)) assertTrue(note.top >= title.bottom, "a note at $note over its title at $title")
+            assertEquals(titles[0].top, titles[1].top)
+            assertTrue(titles[0].right <= titles[1].left, "the titles $titles overlap")
             val name = onNode(hasText("R1.bin")).fetchSemanticsNode().boundsInRoot
             assertTrue(name.width > name.height, "the file's name in the write section is squeezed to $name")
             captureAndAudit("me7_23_intake_temp")

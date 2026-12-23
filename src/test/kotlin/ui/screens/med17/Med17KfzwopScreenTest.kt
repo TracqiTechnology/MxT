@@ -86,12 +86,12 @@ class Med17KfzwopScreenTest : Med17ScreenTestBase() {
     }
 
     @Test
-    fun kfzwopScreenShowsDs1Banner() = runComposeUiTest {
+    fun kfzwopScreenDoesNotExplainDs1() = runComposeUiTest {
         setFixtureContent {
             ui.screens.kfzwop.KfzwopScreen()
         }
 
-        onNodeWithText("DS1 Note", substring = true).assertExists()
+        onNodeWithText("DS1 Note", substring = true).assertDoesNotExist()
     }
 
     @Test

@@ -82,12 +82,6 @@ internal fun SwitchMapConfigCard(
                 text = "KFZW \u2014 Rescale Ignition Switch Maps",
                 style = MaterialTheme.typography.titleMedium
             )
-            Text(
-                text = "Manage and rescale DS1 map-switch ignition tables.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 12.dp)
-            )
 
             // Active map dropdown
             if (switchMaps.isNotEmpty()) {
@@ -392,12 +386,6 @@ internal fun ScalarRescaleConfigCard(
                 text = "KFZW \u2014 Rescale Load Axis",
                 style = MaterialTheme.typography.titleMedium
             )
-            Text(
-                text = "Rescale KFZW's load axis to match a new max load ceiling.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 12.dp)
-            )
 
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -531,12 +519,6 @@ internal fun ConfigurationCard(
                 text = "KFZW Calculator",
                 style = MaterialTheme.typography.titleMedium
             )
-            Text(
-                text = "Rescale ignition timing for new load axis from KFMIOP",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 12.dp)
-            )
 
             MapSelectorRow(
                 label = "KFZW:",
@@ -562,11 +544,6 @@ internal fun ConfigurationCard(
                         text = if (isDs1MapSwitch) "KFZW Load Axis (Editable)" else "KFMIOP Load Axis (Editable)",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "(provides the target load breakpoints for rescaling)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 MapAxis(

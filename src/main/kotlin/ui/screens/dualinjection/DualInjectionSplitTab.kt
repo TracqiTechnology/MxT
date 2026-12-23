@@ -80,15 +80,6 @@ internal fun SplitCalculatorTab(
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("RPM-Dependent PFI Split Calculator", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    "The 2.5T EA855 EVO PFI share varies with RPM: port injectors ramp up towards " +
-                        "torque peak (~4500 RPM), hold steady through mid-range, then taper towards " +
-                        "redline as the GDI share increases. Load a WOT/cruise log to " +
-                        "see your actual InjSys_facPrtnPfi curve overlaid on the default.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
 
@@ -277,12 +268,6 @@ internal fun SplitCalculatorTab(
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("Injection On-Time Calculator", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "Computes PFI and GDI on-times at a given RPM using the current PFI curve. " +
-                        "Also shows available injector window (ms) = 120000 / RPM for 4-stroke.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(value = split.portKrkte, onValueChange = { vm.updateSplitPortKrkte(it) }, label = { Text("KRKATE_PFI (ms/%)") }, modifier = Modifier.weight(1f).testTag("pfi-krkte-port"), singleLine = true)
@@ -450,12 +435,6 @@ internal fun SplitCalculatorTab(
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("RPM Sweep Timing Table", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "Shows DI/PFI on-times across the RPM range at a fixed load. " +
-                        "Enter KRKATE values above, then set the sweep load and press Calculate Sweep.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
@@ -543,13 +522,6 @@ internal fun SplitCalculatorTab(
                 AnimatedVisibility(visible = split.showReverseCalc) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            "Given a target max DI on-time (golden rule: ~6.0 ms DAZA, ~5.0 ms DNWA), computes the PFI share " +
-                                "needed at each RPM × load point. When a DS1 log with DI on-time (ti_l) is loaded, solves directly " +
-                                "from logged DI pulse widths + ethanol-blended BIN KRKATE values.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             FilterChip(
                                 selected = split.reverseTargetDi == "6.0",
@@ -664,7 +636,7 @@ internal fun SplitCalculatorTab(
                                         else -> "Active: Map $activeSw Gas+Eth"
                                     }
                                     Text(
-                                        "Write Target (${catalog.warmSwitchCount} DS1 warm switch maps detected — Z-only, shared axes preserved):",
+                                        "Write Target (${catalog.warmSwitchCount} DS1 warm switch maps):",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -712,7 +684,7 @@ internal fun SplitCalculatorTab(
                                     }
                                     if (split.pfiWriteScope == PfiShareCalculator.PfiWriteScope.NATIVE_ONLY) {
                                         Text(
-                                            "Warning: ${catalog.warmSwitchCount} DS1 map-switch PFI share tables exist in this XDF — DS1 overwrites native PFI_SPLIT_WARM with the active Gasoline/Ethanol map-switch table.",
+                                            "DS1 reads its ${catalog.warmSwitchCount} map-switch PFI share tables, not native PFI_SPLIT_WARM.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.error,
                                             modifier = Modifier.testTag("pfi-native-overwrite-warning")

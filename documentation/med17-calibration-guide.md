@@ -104,6 +104,15 @@ The 2.5T TFSI (and other MED17 dual-fuel platforms) fire both port injectors and
 
 ME7 has one injector bank, one KRKTE, and one TVUB. MED17 splits fuel delivery across two injector banks with separate `KRKATE_PFI` and `KRKATE_GDI` constants plus `TVUB_PFI`.
 
+The ECU works out each bank's injection time from the same fuel mass:
+
+```
+te_pfi = rk_w × KRKATE_PFI × portShare + TVUB_PFI(ubat)
+te_gdi = rk_w × KRKATE_GDI × (1 − portShare)
+```
+
+On a DS1 car the map-switch KRKATE slots replace the native constants. MxT scales each slot from its own value, so the gasoline and ethanol slots keep their ratio.
+
 ### Port Injector Scaling
 
 Port injectors (`Qstat_PFI`) are typically flow-rated by manufacturers at **3.0 bar** differential pressure, while the 2.5T low-pressure rail operates around **4.0 bar** differential at low load (dropping as manifold boost rises unless manifold-referenced). The `KRKATE_PFI` calculation follows the Bosch injector-constant formula:
@@ -246,6 +255,10 @@ Understanding this normalization is the key to everything that follows. Get it r
 
 Note that KFLMIRL is the inverse of KFLMIOP, not the other way around.
 
+### MDNORM (2D table)
+
+Where KFLMIOP is a full table, its values are normalised to MDNORM (Nm). Raise MDNORM when you extend load past about 400 %, or the top cells run out of range at 99.998 %.
+
 ### Tuning Philosophy
 
 KFLMIOP describes the optimum engine torque at each load/RPM point, but it does so as a normalization relative to the MAP sensor's maximum measurement capability.
@@ -313,6 +326,10 @@ The input KFZWOP is extrapolated to the input KFZWOP x-axis range (engine load f
 **Pay very close attention to the output.** Extrapolation works reasonably for linear functions. Ignition timing as a function of load is *not* a linear function — at high loads, optimal timing decreases rapidly to avoid detonation, and a linear extrapolation will happily suggest advancing timing into knock territory. The math doesn't know this. You do. Examine the output and make sure it's physically reasonable before using it. You will almost certainly have to rework the high-load end of the output manually.
 
 If you extrapolate ignition timing and flash it without checking, you deserve whatever happens next.
+
+### The four mode maps
+
+MED17 keeps one KFZWOP per injection mode: native, GDI, PFI and GDI+PFI. DS1 does not replace them with map-switch tables, as it does with KFZW. Maps that share an axis are resampled together when you write.
 
 ### Usage
 

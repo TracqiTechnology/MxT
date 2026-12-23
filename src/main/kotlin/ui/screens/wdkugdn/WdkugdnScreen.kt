@@ -430,45 +430,6 @@ private fun AlphaNDiagnosticTab(
                     text = "Alpha-N Diagnostic",
                     style = MaterialTheme.typography.titleSmall
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Compares MAF-measured airflow (mshfm_w) against the throttle model estimate (msdk_w) " +
-                        "to assess how well the car will run with the MAF unplugged (alpha-n / speed-density mode). " +
-                        "Log both mshfm_w and msdk_w simultaneously across various RPM and load conditions.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.Top) {
-                    Icon(
-                        Icons.Filled.Info,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(14.dp).padding(top = 1.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = "Also log pvdks_w and pus_w to enable VE model suggestions (KFURL, KFPRG, KFPBRK).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.Top) {
-                    Icon(
-                        Icons.Filled.Warning,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(14.dp).padding(top = 1.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = "WDKUGDN defines the throttle body choke point — do NOT adjust it to fix alpha-n " +
-                            "accuracy. See the Alpha-N Calibration Guide for the correct approach.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
             }
         }
 
@@ -522,7 +483,7 @@ private fun AlphaNDiagnosticTab(
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = "Error type: ${result.errorType.name}  •  Pressure data: ",
+                                    text = "Error type: ${result.errorType.name}  •  Pressure data (pvdks_w, pus_w): ",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -767,20 +728,6 @@ private fun AlphaNDiagnosticTab(
                                 }
 
                                 Spacer(modifier = Modifier.height(4.dp))
-                                Row(verticalAlignment = Alignment.Top) {
-                                    Icon(
-                                        Icons.Filled.Warning,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(14.dp).padding(top = 1.dp)
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        text = "KFPBRK suggestions are preliminary — verify with Optimizer WOT logs for higher confidence.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                }
 
                                 Spacer(modifier = Modifier.height(12.dp))
                                 Row(
@@ -838,20 +785,6 @@ private fun AlphaNDiagnosticTab(
                                 StatItem("Reduction", String.format(Locale.ROOT, "%.1f%%", kfprg.errorReductionPercent))
                             }
                             Spacer(modifier = Modifier.height(4.dp))
-                            Row(verticalAlignment = Alignment.Top) {
-                                Icon(
-                                    Icons.Filled.Info,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.tertiary,
-                                    modifier = Modifier.size(14.dp).padding(top = 1.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "Part-throttle data improves KFPRG accuracy — residual gas dominates at low load.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.tertiary
-                                )
-                            }
 
                             kfprg.perRpmValues?.let { perRpm ->
                                 if (perRpm.size >= 2) {

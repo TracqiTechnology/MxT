@@ -22,6 +22,15 @@
   `warn` colour rather than amber; `TextActionContrastTest` requires 4.5:1 on the dialog surface in both
   themes.
 
+## Words on a screen
+
+- A screen does not explain itself: no intro line under a title, no formulas, how-to steps, chart guides or general
+  advice. That belongs in the guides, and `HowToUseLink` (`ui.components`) opens the right section on GitHub.
+  Calibration tabs name theirs in `EcuWorkflowDescriptor.calibrationGuide`; `HowToUseTest` checks that it is there.
+- What stays: labels, values, what is missing and where to set it, why a write is off, and a warning that comes from
+  this car's own data ("DS1 reads its switch maps, not native KFZW."). One short sentence.
+- A field that needs a definition has a tooltip (`ParameterField`, `InfoTooltip`).
+
 ## Themes
 
 - The app runs dark. `MxTTheme(darkTheme = false)` exists for the screenshot harness and tests.

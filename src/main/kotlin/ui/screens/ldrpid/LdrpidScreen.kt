@@ -277,12 +277,6 @@ private fun LdrpidConfigCard(
                         color = TqTheme.colors.text,
                         modifier = Modifier.testTag("ldrpid-title")
                     )
-                    Text(
-                        text = "Feed-forward boost control: wastegate pre-control (KFLDRL) and the PID I-limiter (KFLDIMX).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 12.dp).testTag("ldrpid-subtitle")
-                    )
                 }
                 TqOutlineButton(
                     text = if (showOptions) "Hide options" else "Options",
@@ -667,12 +661,6 @@ private fun PidAnalysisTab(
     Plate(modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()), contentPadding = PaddingValues(16.dp)) {
         Kicker("Measured WOT log diagnostics")
         Spacer(Modifier.height(6.dp))
-        Text(
-            text = "Measured from these logs' WOT rows (throttle 80 % or more), by RPM. They say nothing about PID stability.",
-            style = TqTheme.typography.bodySmall,
-            color = tq.text2,
-            modifier = Modifier.testTag("ldrpid-pid-note")
-        )
         if (setpointLine != null) {
             Text(
                 text = setpointLine,

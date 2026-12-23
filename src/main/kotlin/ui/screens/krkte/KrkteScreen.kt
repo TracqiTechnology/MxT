@@ -71,8 +71,7 @@ fun KrkteScreen(viewModel: KrkteViewModel? = null) {
                 modifier = Modifier.fillMaxWidth().testTag("krkte-motronic-warning")
             ) {
                 Text(
-                    "Motronic M3.8 / M5.9 uses dimensionless injector constant FGAT0 (~1.0), not ME7 KRKTE (ms/%). " +
-                        "Use the Injector Scaling tab to scale FGAT0 by Q_old / Q_new instead of writing ME7 KRKTE directly.",
+                    "Motronic uses FGAT0, not KRKTE (ms/%). Scale it on the Injector Scaling tab.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onErrorContainer,
                     modifier = Modifier.padding(12.dp)
@@ -200,12 +199,6 @@ private fun KrkteResultCard(krkteResult: Double, label: String = "KRKTE", modifi
             Text(
                 text = "Calculated $label",
                 style = MaterialTheme.typography.titleMedium
-            )
-            Text(
-                text = "Primary fueling constant (injector open time per % load)",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 8.dp)
             )
             Row(
                 verticalAlignment = Alignment.Bottom,
@@ -760,8 +753,7 @@ private fun WriteToBinarySection(
 
             if (ds1Slots.hasSlots) {
                 Text(
-                    text = "DS1 flex-fuel map-switch slots detected (${ds1Slots.gasolineSlots.size} Gasoline + ${ds1Slots.ethanolSlots.size} Ethanol). " +
-                        "DS1 tunes read those active slots instead of the single stock scalar.",
+                    text = "DS1 reads its ${ds1Slots.gasolineSlots.size} gasoline and ${ds1Slots.ethanolSlots.size} ethanol slots, not this scalar.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.padding(top = 6.dp)

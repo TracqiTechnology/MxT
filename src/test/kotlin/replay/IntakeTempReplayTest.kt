@@ -178,7 +178,9 @@ class IntakeTempReplayTest : ProjectReplayTest() {
         click("iat-write-$map")
         waitForTag("write-confirm-yes")
         click("write-confirm-yes")
-        waitUntil("$map is written and read again", timeoutMillis = WAIT_MS) { "$map written" in text("iat-write-status-$map") && !offered(map) && !exists("iat-progress") }
+        // The message stays for three seconds, the maps are worked out again meanwhile or after it.
+        waitUntil("$map is written", timeoutMillis = WAIT_MS) { "$map written" in text("iat-write-status-$map") }
+        waitUntil("$map is read again", timeoutMillis = WAIT_MS) { !offered(map) && !exists("iat-progress") }
     }
 
     private fun assertOnly(before: ByteArray, after: ByteArray, vararg tables: RawXdf.Table) {

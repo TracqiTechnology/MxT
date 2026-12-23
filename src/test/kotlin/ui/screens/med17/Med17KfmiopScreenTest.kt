@@ -104,9 +104,9 @@ class Med17KfmiopScreenTest : Med17ScreenTestBase() {
     }
 
     @Test
-    fun kfmiopScreenShowsDs1Banner() = runComposeUiTest {
+    fun kfmiopScreenDoesNotExplainDs1() = runComposeUiTest {
         setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
-        onNodeWithText("DS1 Note", substring = true).assertExists()
+        onNodeWithText("DS1 Note", substring = true).assertDoesNotExist()
     }
 
     @Test

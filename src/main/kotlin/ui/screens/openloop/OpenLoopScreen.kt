@@ -5,7 +5,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -47,8 +46,6 @@ import ui.theme.Primary
 import ui.theme.TqTheme
 import ui.theme.chartBlue
 import ui.theme.chartRed
-import java.awt.Desktop
-import java.net.URI
 
 private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
     null -> BinWriteStatus.Idle
@@ -116,38 +113,21 @@ fun OpenLoopScreen(
     val tabTitles = listOf("ME7 Logs", "MLHFM", "Correction")
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            PrimaryTabRow(selectedTabIndex = state.selectedTab) {
-                tabTitles.forEachIndexed { index, title ->
-                    val enabled = state.isTabEnabled(index)
-                    Tab(
-                        selected = state.selectedTab == index,
-                        onClick = { vm.selectTab(index) },
-                        enabled = enabled,
-                        modifier = Modifier.testTag("ol-tab-$index"),
-                        text = {
-                            Text(
-                                title,
-                                color = if (enabled) MaterialTheme.colorScheme.onSurface
-                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                            )
-                        }
-                    )
-                }
-            }
-
-            IconButton(
-                onClick = {
-                    try {
-                        Desktop.getDesktop().browse(URI("https://github.com/TracqiTechnology/MxT#open-loop"))
-                    } catch (_: Exception) { }
-                },
-                modifier = Modifier.align(Alignment.CenterEnd)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Info,
-                    contentDescription = "Help",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+        PrimaryTabRow(selectedTabIndex = state.selectedTab) {
+            tabTitles.forEachIndexed { index, title ->
+                val enabled = state.isTabEnabled(index)
+                Tab(
+                    selected = state.selectedTab == index,
+                    onClick = { vm.selectTab(index) },
+                    enabled = enabled,
+                    modifier = Modifier.testTag("ol-tab-$index"),
+                    text = {
+                        Text(
+                            title,
+                            color = if (enabled) MaterialTheme.colorScheme.onSurface
+                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                        )
+                    }
                 )
             }
         }

@@ -290,12 +290,6 @@ private fun BoostControlModeBar(
     } else {
         "Bosch PID"
     }
-    val explanation = when (effective) {
-        OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL ->
-            "Feed-Forward Pre-Control (repurposed KFLDIMX boost→duty map): KFLDRL(nmot, ldtvr_w) is optimized via KFLDIMX(plsolr_w) → ldtvr_w."
-        else ->
-            "Bosch Linearized PID (RPM-varying KFLDIMX): KFLDIMX is tuned from steady-state tracking; use LDRPID for KFLDRL duty sweeps, or switch to Feed-Forward if repurposing KFLDRL."
-    }
     Surface(
         shape = MaterialTheme.shapes.small,
         tonalElevation = 1.dp,
@@ -323,13 +317,6 @@ private fun BoostControlModeBar(
                     modifier = Modifier.testTag("opt-boost-mode")
                 )
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                explanation,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag("opt-boost-mode-explanation")
-            )
         }
     }
 }
@@ -397,13 +384,6 @@ internal fun VeModelTab(
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.padding(bottom = 4.dp)
         )
-        Text(
-            "These corrections assume boost is on-target (Phase 1 complete). " +
-                "The suggested KFPBRK values are the original map cells multiplied by " +
-                "the average (requestedLoad / actualLoad) ratio at each RPM breakpoint.",
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -470,10 +450,7 @@ internal fun VeModelTab(
                 modifier = Modifier.padding(bottom = 4.dp)
             )
             Text(
-                "KFPBRKNW corrections require cam state (nw_w) in the log. " +
-                    "Currently the optimizer applies corrections to KFPBRK only. " +
-                    "If your vehicle has active variable cam timing, the same ratio " +
-                    "approach can be applied manually to KFPBRKNW.",
+                "Not corrected: the Optimizer corrects KFPBRK only.",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(bottom = 8.dp)
             )

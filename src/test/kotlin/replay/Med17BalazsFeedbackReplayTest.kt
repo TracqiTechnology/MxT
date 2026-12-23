@@ -341,11 +341,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             // Open Analysis Settings -> verify explicit non-cap hint is visible and test 5% vs 25%
             onNodeWithText("Analysis Settings").performScrollTo().performClick()
             waitForIdle()
-            assertTrue(exists("fuel-trim-outlier-hint"), "Must show non-cap explanation under Outlier tolerance")
-            assertTrue(
-                "does not cap correction size" in tagText("fuel-trim-outlier-hint"),
-                "Hint must clarify outlier tolerance is not a correction cap"
-            )
+            onNodeWithText("Outlier tolerance (±%, not a cap)").assertExists("the field must say that the tolerance is no correction cap")
 
             // Read corrections from the displayed Change grid at default 5%: must see full ~-20% pull & ~+13.5% add
             // (UI renders Unicode minus '−' U+2212; NEVER capped at 5% and NEVER dropped to 0%!)

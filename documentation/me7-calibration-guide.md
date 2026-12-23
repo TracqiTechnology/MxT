@@ -155,6 +155,10 @@ The KRKTE tab computes the absolute value from first principles. The Injector Sc
 
 TVUB is a 1D Kennlinie: battery voltage (V) → dead time (ms). Dead time (Ventilverzugszeit) is the electrical opening delay of the injector solenoid — it does NOT scale with flow rate. Each injector model has a unique dead time curve from the manufacturer's data sheet. If you only have the dead time at 14V, the calculator estimates the full curve using 1/V scaling.
 
+#### TEMIN / TEMINVA — Minimum Pulse Width
+
+The ECU never opens an injector for less than TEMIN. Bigger injectors need shorter pulses at idle, so when TEMIN is longer than the pulse idle needs, idle runs rich all the time.
+
 #### KFLF Clarification
 
 KFLF (Lambdakennfeld bei Teillast — "Lambda map at partial load") is **misnamed**. Despite the name, it is NOT a lambda target map. It is a multiplicative injection correction factor (1.0 = no correction, >1.0 = richer, <1.0 = leaner). The FR explicitly states: "Das Kennfeld KFLF sollte nicht zu Gemischeingriffen verwendet werden" — KFLF should not be used for mixture intervention. Use KFPU for relative charge alignment instead. There is no "KFLFW" injector linearization in ME7. ME7 handles minimum pulse width via the TEMIN constant.

@@ -13,6 +13,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import ecu.registry.EcuModules
+import ui.components.HowToUseLink
 import ui.components.StabilityBadge
 import ui.theme.TqTheme
 import ui.screens.closedloop.ClosedLoopScreen
@@ -43,33 +45,38 @@ fun CalibrationContent(navState: NavigationState) {
 
     Column(modifier = Modifier.fillMaxSize()) {
         val selectedIndex = visibleTabs.indexOf(selectedTab).coerceAtLeast(0)
-        SecondaryScrollableTabRow(
-            selectedTabIndex = selectedIndex,
-            containerColor = Color.Transparent,
-            contentColor = TqTheme.colors.text,
-            indicator = {
-                TabRowDefaults.SecondaryIndicator(Modifier.tabIndicatorOffset(selectedIndex), color = TqTheme.colors.violet)
-            },
-            divider = { HorizontalDivider(color = TqTheme.colors.line) }
-        ) {
-            visibleTabs.forEach { tab ->
-                Tab(
-                    selected = selectedTab == tab,
-                    onClick = { navState.selectCalibrationTab(tab) },
-                    selectedContentColor = TqTheme.colors.text,
-                    unselectedContentColor = TqTheme.colors.text2,
-                    text = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(tab.labelFor(platform), style = TqTheme.typography.labelMedium)
-                            StabilityBadge(tab.stability)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SecondaryScrollableTabRow(
+                selectedTabIndex = selectedIndex,
+                containerColor = Color.Transparent,
+                contentColor = TqTheme.colors.text,
+                indicator = {
+                    TabRowDefaults.SecondaryIndicator(Modifier.tabIndicatorOffset(selectedIndex), color = TqTheme.colors.violet)
+                },
+                divider = {},
+                modifier = Modifier.weight(1f)
+            ) {
+                visibleTabs.forEach { tab ->
+                    Tab(
+                        selected = selectedTab == tab,
+                        onClick = { navState.selectCalibrationTab(tab) },
+                        selectedContentColor = TqTheme.colors.text,
+                        unselectedContentColor = TqTheme.colors.text2,
+                        text = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(tab.labelFor(platform), style = TqTheme.typography.labelMedium)
+                                StabilityBadge(tab.stability)
+                            }
                         }
-                    }
-                )
+                    )
+                }
             }
+            HowToUseLink(EcuModules.forPlatform(platform).workflow.calibrationGuide(selectedTab.workflowId), Modifier.padding(horizontal = 8.dp))
         }
+        HorizontalDivider(color = TqTheme.colors.line)
 
         Box(modifier = Modifier.fillMaxSize().weight(1f)) {
             when (selectedTab) {

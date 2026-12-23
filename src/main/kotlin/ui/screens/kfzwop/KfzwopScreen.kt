@@ -122,24 +122,6 @@ fun KfzwopScreen(
         SettingsAndComparison(
             modifier = Modifier.weight(1f),
             settings = {
-                if (state.hasDualInjectionVariants && ui.navigation.currentCarContext().module.workflow.capabilities.hasDs1FlexMapSwitch) {
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        tonalElevation = 1.dp,
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            "DS1 Note — MED17 Optimal Ignition (KFZWOP / TrqMod_agOpt): MED17 maintains 4 mode-specific " +
-                                "optimal ignition reference maps (Native, GDI, PFI, GDI+PFI) for torque-model efficiency " +
-                                "η_zw. Unlike KFZW, DS1 does not replace these with map-switch tables — select any mode below " +
-                                "to inspect or rescale it (shared-axis siblings are resampled together on write).",
-                            modifier = Modifier.padding(12.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer
-                        )
-                    }
-                }
                 ConfigurationCard(
                     kfzwopMapName = state.kfzwopMapName,
                     onSelectKfzwop = { showKfzwopPicker = true },
@@ -217,12 +199,6 @@ private fun ConfigurationCard(
             Text(
                 text = "KFZWOP Calculator",
                 style = MaterialTheme.typography.titleMedium
-            )
-            Text(
-                text = "Rescale optimal ignition timing for new load and RPM axes",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 12.dp)
             )
 
             MapSelectorRow(
@@ -428,13 +404,6 @@ private fun ComparisonArea(
                 modifier = Modifier.fillMaxWidth().weight(1f)
             )
             2 -> Column(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                Text(
-                    "Chart Guide: KFZWOP is Bosch's theoretical MBT reference (not live spark advance — values are intentionally high). " +
-                        "The ECU compares actual KFZW against KFZWOP to calculate torque efficiency; contour lines show smooth timing gradients vs RPM & load, and the delta view highlights cells changed by rescaling.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 4.dp).testTag("kfzwop-chart-guide")
-                )
                 TimingCharts(
                     originalMap = originalKfzwop,
                     calculatedMap = outputKfzwop,
@@ -461,11 +430,6 @@ private fun EditableInputSection(
             Text(
                 text = "KFZWOP Values",
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = "Edit values or paste a map to adjust the interpolation.",
-                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }

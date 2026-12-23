@@ -234,7 +234,7 @@ class OpenIssuesBatchTddTest {
             // Setup screen on Motronic must not offer "Start Optimizing".
             onNodeWithTag("rail-sub-Setup").performClick()
             waitForIdle()
-            onNodeWithText("Start Calibration").assertExists()
+            onNodeWithText("Map Definitions", substring = true).assertExists()
             onNodeWithText("Start Optimizing").assertDoesNotExist()
 
             // Switch to ME7: Optimizer and Simulate appear and are enabled.

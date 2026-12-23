@@ -73,11 +73,6 @@ internal fun StandardUdsVariablesTab(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("Standard UDS 0x22 Channels (${selectedNames.size} of ${StandardUdsDids.ALL.size})", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    "Unsupported channels are skipped automatically when connecting to the ECU.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
             OutlinedButton(onClick = { onSelectionChange(StandardUdsDids.DEFAULTS.map { it.name }.toSet()) }) {
                 Text("Defaults", style = MaterialTheme.typography.labelSmall)

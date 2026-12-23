@@ -3,6 +3,7 @@ package replay
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
@@ -323,13 +324,16 @@ object OptimizerW9Interactions {
         val tag = "opt-boost-mode-${mode.name.lowercase(java.util.Locale.ROOT)}"
         onNodeWithTag(tag).performScrollTo().performClick()
         waitForIdle()
-        val expectedSub = when (expectedEffective) {
-            OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL -> "Feed-Forward Pre-Control"
-            OptimizerCalculator.BoostControlMode.BOSCH_LINEARIZED_PID -> "Bosch Linearized PID"
-            OptimizerCalculator.BoostControlMode.AUTO -> ""
+        if (mode != OptimizerCalculator.BoostControlMode.AUTO) onNodeWithTag(tag).assertIsSelected()
+        else when (expectedEffective) {
+            OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL -> awaitTag(tag, TIMEOUT_MS) { it == "Auto (Feed-Forward)" }
+            OptimizerCalculator.BoostControlMode.BOSCH_LINEARIZED_PID -> awaitTag(tag, TIMEOUT_MS) { it == "Auto (Bosch PID)" }
+            OptimizerCalculator.BoostControlMode.AUTO -> {}
         }
-        if (expectedSub.isNotEmpty()) {
-            awaitTag("opt-boost-mode-explanation", TIMEOUT_MS) { expectedSub in it }
+        // The analysis runs again for the new mode: only Feed-Forward offers KFLDRL.
+        val feedForward = expectedEffective == OptimizerCalculator.BoostControlMode.FEED_FORWARD_PRECONTROL
+        waitUntil("the analysis is in $expectedEffective", timeoutMillis = TIMEOUT_MS) {
+            onAllNodes(hasTestTag("opt-kfldrl-write"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() == feedForward
         }
         waitForIdle()
     }
@@ -338,8 +342,8 @@ object OptimizerW9Interactions {
     @OptIn(ExperimentalTestApi::class)
     fun ComposeUiTest.assertFeedForwardBoostMode(expectAutoDetected: Boolean) {
         openTab("Boost Control")
-        awaitTag("opt-boost-mode-explanation", TIMEOUT_MS) { "Feed-Forward Pre-Control" in it }
-        if (expectAutoDetected) {
+        if (!expectAutoDetected) onNodeWithTag("opt-boost-mode-feed_forward_precontrol").assertIsSelected() else {
+            awaitTag("opt-boost-mode-auto", TIMEOUT_MS) { "Feed-Forward" in it }
             val autoLabel = textUnder("opt-boost-mode-auto")
             assertTrue(autoLabel != null && "Feed-Forward" in autoLabel, "Expected Auto (Feed-Forward), got $autoLabel")
         }

@@ -54,25 +54,17 @@ interface EcuWorkflowDescriptor {
         val plsolSubtitle: String
     )
 
-    /** Platform-specific fueling screen educational copy & tooltips. */
+    /** Platform-specific fueling screen tooltips. */
     data class FuelingCopy(
-        val formulaIntro: String,
-        val formulaEquation: String,
         val ratedPressureTooltip: String,
-        val deadTimeTooltip: String,
-        val finalUsageStep: String,
-        val importantNotes: String,
-        val architectureTitle: String,
-        val architectureDetails: String
+        val deadTimeTooltip: String
     )
 
-    /** Platform-specific PLSOL screen tooltips, parameter labels, and optional collapsible guide. */
+    /** Platform-specific PLSOL screen tooltips and parameter labels. */
     data class PlsolCopy(
         val iatTooltip: String,
         val kfurlLabel: String,
-        val kfurlTooltip: String,
-        val guideToggleLabel: String? = null,
-        val guideText: String? = null
+        val kfurlTooltip: String
     )
 
     /** Capability flags that gate optional workflow widgets without switching on [EcuPlatform]. */
@@ -128,11 +120,14 @@ interface EcuWorkflowDescriptor {
         else -> null
     }
 
-    /** Optional platform banner on KFLMIOP / KFMIOP screen. */
-    fun kfmiopPlatformNote(isScalar: Boolean): String? = null
+    /**
+     * Where "How to use" leads for a calibration tab: this family's guide in the repository, at the tab's section.
+     * The screens carry no instructions of their own.
+     */
+    fun calibrationGuide(id: CalibrationWorkflowId): String
 
-    /** Optional platform banner on KFLMIRL / KFMIRL screen. */
-    fun kfmirlPlatformNote(isScalar: Boolean): String? = null
+    /** Where "How to use" leads for the Optimizer, or null when this family has none. */
+    val optimizerGuide: String?
 
     /**
      * Non-null refusal message when mbar pressure-to-load KFMIOP rescaling must not write to

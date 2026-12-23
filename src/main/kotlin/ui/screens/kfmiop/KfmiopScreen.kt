@@ -1,6 +1,5 @@
 package ui.screens.kfmiop
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -88,7 +87,6 @@ fun KfmiopScreen(
     val writeTarget = rememberWriteTarget()
 
     var showMapPicker by remember { mutableStateOf(false) }
-    var showChartGuide by remember { mutableStateOf(false) }
     var showKfmizufilConfirm by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableStateOf(0) }
 
@@ -195,21 +193,6 @@ fun KfmiopScreen(
             }
         }
         if (state.isScalar) {
-            state.platformNoteScalar?.let { scalarNote ->
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    tonalElevation = 1.dp,
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        scalarNote,
-                        modifier = Modifier.padding(12.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer
-                    )
-                }
-            }
             ScalarConfigurationCard(
                 currentValue = state.currentScalarValue,
                 editedValue = state.editedScalarValue,
@@ -229,8 +212,7 @@ fun KfmiopScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        "${state.mapLabel} is a scalar on this ECU (DS1). " +
-                            "Edit the max load ceiling above and write to binary.",
+                        "${state.mapLabel} is a single value in this BIN.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -241,21 +223,6 @@ fun KfmiopScreen(
                 modifier = Modifier.weight(1f),
                 minComparisonHeight = 380.dp,
                 settings = {
-                    state.platformNoteGrid?.let { gridNote ->
-                        Surface(
-                            shape = MaterialTheme.shapes.small,
-                            tonalElevation = 1.dp,
-                            color = MaterialTheme.colorScheme.tertiaryContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                gridNote,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
-                            )
-                        }
-                    }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         ConfigurationCard(
                             analyzedMaxMapPressure = state.kfmiopResult?.maxMapSensorPressure,
@@ -279,8 +246,6 @@ fun KfmiopScreen(
                         if (state.supportsMdnormScaling) {
                             MdnormAndPlsolCard(
                                 state = state,
-                                showChartGuide = showChartGuide,
-                                onToggleChartGuide = { showChartGuide = !showChartGuide },
                                 onTargetMdnormChange = { vm.updateTargetMdnormText(it) },
                                 onAutoFitMdnorm = { vm.autoFitMdnorm() },
                                 onSetMed17PlsolModel = { vm.setUseMed17PlsolModel(it) },
@@ -375,8 +340,6 @@ fun KfmiopScreen(
 @Composable
 private fun MdnormAndPlsolCard(
     state: KfmiopUiState,
-    showChartGuide: Boolean,
-    onToggleChartGuide: () -> Unit,
     onTargetMdnormChange: (String) -> Unit,
     onAutoFitMdnorm: () -> Unit,
     onSetMed17PlsolModel: (Boolean) -> Unit,
@@ -461,12 +424,6 @@ private fun MdnormAndPlsolCard(
                     },
                     modifier = Modifier.testTag("kfmiop-med17-plsol-toggle")
                 )
-                FilterChip(
-                    selected = showChartGuide,
-                    onClick = onToggleChartGuide,
-                    label = { Text(if (showChartGuide) "Hide Chart Guide" else "Chart Guide") },
-                    modifier = Modifier.testTag("kfmiop-chart-guide-toggle")
-                )
             }
             state.loggedEnvelope?.let { env ->
                 val ceilingNote = buildString {
@@ -508,15 +465,6 @@ private fun MdnormAndPlsolCard(
                     }
                 }
             }
-            AnimatedVisibility(visible = showChartGuide) {
-                Text(
-                    "How to read these tabs: Torque shows % of MDNORM vs Load% × RPM — keep peak cells ≤99.99% (raise MDNORM if higher targets clip at 16-bit max). " +
-                        "Boost & Boost Comparison convert each torque cell to equivalent boost pressure (switch PSI / mbar abs) so you can verify your target boost envelope matches your MAP sensor and logs before syncing to KFLMIRL.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("kfmiop-chart-guide-body")
-                )
-            }
         }
     }
 }
@@ -542,13 +490,6 @@ private fun ScalarConfigurationCard(
             Text(
                 text = "$mapLabel — Max Load Ceiling",
                 style = MaterialTheme.typography.titleMedium
-            )
-            Text(
-                text = "DS1 uses a single scalar value as the maximum load ceiling. " +
-                    "Adjust the target value to raise/lower the ceiling.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 12.dp)
             )
 
             Row(
@@ -699,20 +640,6 @@ private fun ConfigurationCard(
                         )
                     }
                 }
-            }
-            Text(
-                text = "Rescale optimal torque table for upgraded MAP sensor",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 6.dp)
-            )
-            if (hasKfmizufilAudit) {
-                Text(
-                    text = "ME7 torque-model note: After rescaling KFMIOP, verify companion tables KFMIZUFIL / KFMIZUOF (Level-2 torque monitor), KFMDS, and MDNORM so high-load torque does not trip torque intervention.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.padding(bottom = 10.dp).testTag("kfmiop-me7-companion-note")
-                )
             }
 
             Row(
