@@ -179,7 +179,7 @@ class IntakeTempReplayTest : ProjectReplayTest() {
         waitForTag("write-confirm-yes")
         click("write-confirm-yes")
         // The message stays for three seconds, the maps are worked out again meanwhile or after it.
-        waitUntil("$map is written", timeoutMillis = WAIT_MS) { "$map written" in text("iat-write-status-$map") }
+        waitUntil("$map is written", timeoutMillis = WAIT_MS) { exists("iat-write-status-$map") && "$map written" in text("iat-write-status-$map") }
         waitUntil("$map is read again", timeoutMillis = WAIT_MS) { !offered(map) && !exists("iat-progress") }
     }
 

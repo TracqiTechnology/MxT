@@ -524,6 +524,7 @@ internal object AgentMe7Calibrators {
         val tables = TorqueMonitor.check(module.physics.normalizeKfmiop(stored, definition), engine.mapList) { engine.binWriteGateway.encodableRange(it.zAxis)?.endInclusive }
         require(tables.isNotEmpty()) { "This definition has none of ${MonitorMap.entries.joinToString()}." }
         val off = tables.filter { it.changedCells > 0 }
+        (tables - off.toSet()).forEach { engine.pendingProposals.remove(it.definition.tableName) }
         off.forEach { engine.pendingProposals[it.definition.tableName] = it.definition to it.proposed }
         val writeRes = if ((apply || dryRun) && off.isNotEmpty()) {
             engine.commitMultiTableBatch(off.map { it.definition to it.proposed }, dryRun = dryRun)

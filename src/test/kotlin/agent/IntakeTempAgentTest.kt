@@ -91,6 +91,10 @@ class IntakeTempAgentTest {
         assertTrue(applied.ok && applied["write_result"]!!.jsonObject.ok && applied.changes().getValue("KFMI_UM") > 0, "$applied")
         val raw = RawXdf(xdf)
         raw.tables.first { it.name == "KFMI_UM" }.assertFollows(raw.tables.first { it.name == "KFMIOP" }, before, draft.readBytes(), "draft")
+        fun pending() = engine.callTool("mxt_status", buildJsonObject {})["pending_proposals"]!!.jsonArray.map { it.jsonPrimitive.content }
+        assertTrue("KFMI_UM" in pending(), "${pending()}")
+        run("torque_monitor", apply = false)
+        assertTrue("KFMI_UM" !in pending(), "KFMI_UM fits and is still proposed: ${pending()}")
     }
 
     /** The 5120 file is the stock tune with its pressures halved; Setup's KFURL for it has the scale 0.00000229 rounded to 0.000003. */

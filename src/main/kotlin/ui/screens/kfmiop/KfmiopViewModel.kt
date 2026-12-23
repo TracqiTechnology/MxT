@@ -488,10 +488,11 @@ class KfmiopViewModel(
         return outcome
     }
 
-    fun writeMonitor(map: MonitorMap): BinWriteOutcome? {
-        val table = _uiState.value.monitor.firstOrNull { it.map == map && it.changedCells > 0 } ?: return null
+    /** Writes [table] as the user confirmed it, and nothing when the file has moved on since. */
+    fun writeMonitor(table: MonitorTable): BinWriteOutcome? {
+        if (table.changedCells == 0 || table !in _uiState.value.monitor) return null
         val outcome = session.binWriter.writeToDraft(table.definition, table.proposed)
-        _uiState.update { it.copy(monitorOutcomes = it.monitorOutcomes + (map to outcome)) }
+        _uiState.update { it.copy(monitorOutcomes = it.monitorOutcomes + (table.map to outcome)) }
         return outcome
     }
 

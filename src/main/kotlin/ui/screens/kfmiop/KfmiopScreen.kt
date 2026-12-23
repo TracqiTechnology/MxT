@@ -153,17 +153,17 @@ fun KfmiopScreen(
         )
     }
 
-    confirmMonitor?.let { table ->
+    confirmMonitor?.takeIf { it in state.monitor }?.let { table ->
         AlertDialog(
             onDismissRequest = { confirmMonitor = null },
             title = { Text(writeTarget.writeQuestion(table.definition.tableName)) },
-            text = { Text("${table.changedCells} cell(s) change. ME7 cuts the fuel by this map when the engine makes more torque than the pedal allows.") },
+            text = { Text("${table.changedCells} cell(s) change.") },
             confirmButton = {
                 TextButton(
                     modifier = Modifier.testTag("write-confirm-yes"),
                     onClick = {
                         confirmMonitor = null
-                        vm.writeMonitor(table.map)
+                        vm.writeMonitor(table)
                     }
                 ) { Text("Yes") }
             },
@@ -810,32 +810,34 @@ private fun ComparisonArea(
     monitor: (@Composable () -> Unit)?
 ) {
     var boostUnit by remember { mutableStateOf(BoostUnit.PSI) }
+    // The monitor's tab goes when another definition has none of its maps.
+    val shown = if (selectedTab == MONITOR_TAB && monitor == null) 0 else selectedTab
 
     Column(modifier = modifier) {
-        PrimaryTabRow(selectedTabIndex = selectedTab) {
+        PrimaryTabRow(selectedTabIndex = shown) {
             Tab(
-                selected = selectedTab == 0,
+                selected = shown == 0,
                 onClick = { onTabSelected(0) },
                 text = { Text("Torque") }
             )
             Tab(
-                selected = selectedTab == 1,
+                selected = shown == 1,
                 onClick = { onTabSelected(1) },
                 text = { Text("Boost") }
             )
             Tab(
-                selected = selectedTab == 2,
+                selected = shown == 2,
                 onClick = { onTabSelected(2) },
                 text = { Text("Boost Comparison") }
             )
             if (monitor != null) Tab(
-                selected = selectedTab == MONITOR_TAB,
+                selected = shown == MONITOR_TAB,
                 onClick = { onTabSelected(MONITOR_TAB) },
                 text = { Text("Torque Monitor") }
             )
         }
 
-        when (selectedTab) {
+        when (shown) {
             0 -> {
                 if (finalOutputKfmiop != null) {
                     OutputAxisBanner(outputKfmiop = finalOutputKfmiop)

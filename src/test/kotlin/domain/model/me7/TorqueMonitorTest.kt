@@ -94,9 +94,11 @@ class TorqueMonitorTest {
         val alone = check(request).getValue(MonitorMap.KFMIZUFIL)
         // KFMIOP's peaks are 70, 80 and 90 %, and the raised row stands 2 % above them.
         assertEquals(listOf(72.0, 95.0, 92.0), alone.proposed.zAxis[2].toList())
-        assertEquals("KFMIZUFIL holds full-pedal torque below KFMIOP.", alone.note)
+        assertEquals("KFMIZUFIL holds full-pedal torque below KFMIOP. The definition has no monitor limit to compare it with.", alone.note)
         monitorPedal.second.zAxis[2] = arrayOf(65.0, 99.6, 99.6)
-        assertEquals(listOf(65.0, 95.0, 92.0), check(request, offset, monitorPedal, monitorTolerance).getValue(MonitorMap.KFMIZUFIL).proposed.zAxis[2].toList())
+        val compared = check(request, offset, monitorPedal, monitorTolerance).getValue(MonitorMap.KFMIZUFIL)
+        assertEquals(listOf(65.0, 95.0, 92.0), compared.proposed.zAxis[2].toList())
+        assertEquals("KFMIZUFIL holds full-pedal torque below KFMIOP.", compared.note)
     }
 
     @Test

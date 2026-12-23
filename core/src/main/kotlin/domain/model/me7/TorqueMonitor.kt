@@ -79,7 +79,8 @@ object TorqueMonitor {
             }
         }
         return result(MonitorMap.KFMIZUFIL, table, proposed) {
-            if (over > 0) "KFMIZUFIL allows more torque than the monitor's KFMPED_UM." else "KFMIZUFIL holds full-pedal torque below KFMIOP."
+            if (over > 0) "KFMIZUFIL allows more torque than the monitor's KFMPED_UM." else "KFMIZUFIL holds full-pedal torque below KFMIOP." +
+                if (limits == null) " The definition has no monitor limit to compare it with." else ""
         }
     }
 
