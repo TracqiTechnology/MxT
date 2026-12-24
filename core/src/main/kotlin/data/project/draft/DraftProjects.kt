@@ -1,5 +1,6 @@
 package data.project.draft
 
+import data.project.revLabel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
@@ -105,7 +106,7 @@ data class Draft(
 sealed interface WriteTarget {
     /** Every write goes to this draft's BIN. */
     data class ToDraft(val draft: Draft) : WriteTarget {
-        val label: String get() = "R${draft.number}"
+        val label: String get() = revLabel(draft.number)
     }
 
     /** Writing is not possible; [reason] says why and what to do. */

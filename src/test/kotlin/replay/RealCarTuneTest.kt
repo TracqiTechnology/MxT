@@ -220,7 +220,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     chooser.queueSave(exported)
                     click("revision-export-1")
                     waitUntil(timeoutMillis = WAIT_MS) { exists("export-status") }
-                    assertTrue(text("export-status").contains("Exported R1"), "$name: ${text("export-status")}")
+                    assertTrue(text("export-status").contains("Exported Rev. 1"), "$name: ${text("export-status")}")
                 }
             }
 
@@ -1332,10 +1332,10 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun SkikoComposeUiTest.useLogs() {
             if (!imported) importOnTool(chooser, logs)
             imported = true
-            // LDRPID goes on to say how many rows it read: "2 logs from R0 · 1,488 WOT rows".
-            val listed = if (logs.size == 1) "1 log from R0" else "${logs.size} logs from R0"
+            // LDRPID goes on to say how many rows it read: "2 logs from Rev. 0 · 1,488 WOT rows".
+            val listed = if (logs.size == 1) "1 log from Rev. 0" else "${logs.size} logs from Rev. 0"
             // The open-loop step leaves a log of its own in the revision; the tuner picks the others under Change logs.
-            waitUntil("$name: the tool says which logs it reads", timeoutMillis = LOGS_MS) { toolLogsLabel()?.contains(" from R0") == true && idle() }
+            waitUntil("$name: the tool says which logs it reads", timeoutMillis = LOGS_MS) { toolLogsLabel()?.contains(" from Rev. 0") == true && idle() }
             val count = toolLogsLabel()!!.substringBefore(' ').toInt()
             if (count > logs.size) with(RevisionLogsInteractions) { keepOnly(*logs.map { it.name }.toTypedArray()) }
             waitUntil("$name: the tool lists the logs", timeoutMillis = LOGS_MS) { toolLogsLabel()?.substringBefore(" · ") == listed }

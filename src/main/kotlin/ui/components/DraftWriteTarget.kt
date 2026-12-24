@@ -17,13 +17,13 @@ import di.rememberBinWriteGateway
 @Composable
 fun rememberWriteTarget(): WriteTarget = rememberBinWriteGateway().writeTargetFlow.collectAsState().value
 
-/** "Write KFLDRL to R4" when the draft is the target; plain "Write KFLDRL" while writing is refused. */
+/** "Write KFLDRL to Rev. 4" when the draft is the target; plain "Write KFLDRL" while writing is refused. */
 fun WriteTarget.writeLabel(what: String): String = when (this) {
     is WriteTarget.ToDraft -> "Write $what to $label"
     is WriteTarget.Refused -> "Write $what"
 }
 
-/** "Write KFLDRL to R4?" for dialog titles. */
+/** "Write KFLDRL to Rev. 4?" for dialog titles. */
 fun WriteTarget.writeQuestion(what: String): String = writeLabel(what) + if (this is WriteTarget.ToDraft) "?" else ""
 
 val WriteTarget.isWritable: Boolean get() = this is WriteTarget.ToDraft

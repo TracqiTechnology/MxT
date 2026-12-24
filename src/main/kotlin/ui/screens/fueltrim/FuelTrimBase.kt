@@ -1,5 +1,7 @@
 package ui.screens.fueltrim
 
+import data.project.revLabel
+
 /**
  * The revision a fuel trim correction is computed against: the one the logs were taken on, because that
  * is the map the car ran while the trims were recorded. It must be the draft's parent, so the draft ends
@@ -8,7 +10,7 @@ package ui.screens.fueltrim
 sealed interface FuelTrimBase {
     /** Correct revision [number]'s rk_w. */
     data class OfRevision(val number: Int) : FuelTrimBase {
-        val label: String get() = "R$number"
+        val label: String get() = revLabel(number)
     }
 
     /** No correction is computed; [reason] is what the screen says. */
@@ -25,7 +27,7 @@ sealed interface FuelTrimBase {
          */
         fun resolve(logRevisions: Set<Int>, draftNumber: Int?, draftParent: Int?): FuelTrimBase {
             if (logRevisions.size > 1) {
-                val names = logRevisions.sorted().joinToString(", ") { "R$it" }
+                val names = logRevisions.sorted().joinToString(", ") { revLabel(it) }
                 return Refused(
                     "These logs come from $names. A correction is computed against one revision's map; " +
                         "Change logs and pick logs from one revision."
@@ -37,9 +39,9 @@ sealed interface FuelTrimBase {
             }
             if (draftNumber != null && draftParent != null && draftParent != logRevision) {
                 return Refused(
-                    "These logs were taken on R$logRevision, but the draft R$draftNumber starts from R$draftParent. " +
+                    "These logs were taken on ${revLabel(logRevision)}, but the draft ${revLabel(draftNumber)} starts from ${revLabel(draftParent)}. " +
                         "A correction fits only the map the car ran when the logs were taken: Change logs and pick " +
-                        "R$draftParent's logs, or start a draft from R$logRevision."
+                        "${revLabel(draftParent)}'s logs, or start a draft from ${revLabel(logRevision)}."
                 )
             }
             return OfRevision(logRevision)

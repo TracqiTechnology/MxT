@@ -261,7 +261,7 @@ class InjectionW7ReplayTest {
     }
 
     private fun SkikoComposeUiTest.writeKrkate(s: ReplaySession, before: ByteArray, word: List<Int>): ByteArray {
-        onNodeWithText("Write KRKATE to R1").performScrollTo().performClick()
+        onNodeWithText("Write KRKATE to Rev. 1").performScrollTo().performClick()
         waitForIdle()
         onNodeWithText(KRKATE_QUESTION).assertExists()
         onNodeWithText("Yes").performClick()
@@ -344,7 +344,7 @@ class InjectionW7ReplayTest {
         waitForIdle()
         assertShown(what, "KRKATE_$kind scale factor: $factor")
         assertShown(what, "Current KRKATE_$kind: $current  →  New: $next")
-        onNodeWithText("Write KRKATE_$kind to R1").performScrollTo().performClick()
+        onNodeWithText("Write KRKATE_$kind to Rev. 1").performScrollTo().performClick()
         waitForIdle()
         assertShown(what, "Write $next to KRKATE_$kind? (was $current)")
         onNodeWithText("Yes").performClick()
@@ -408,7 +408,7 @@ class InjectionW7ReplayTest {
             assertEquals(requested, chartSeries().map { it.name }, "series before any log")
             // A car's PLSOL reads its revision's logs: the hidden "Load DS1 Logs" is an import link now.
             assertTrue(!exists("plsol-load-logs"), "a car's PLSOL has no log directory button")
-            assertEquals("No logs in R0 yet", toolLogsLabel(), "the logs bar before any import")
+            assertEquals("No logs in Rev. 0 yet", toolLogsLabel(), "the logs bar before any import")
             val profileCurves = requestedCurves()
             assertRequested("the profile inputs, PSI", PROFILE_HPA, 1013.0, psi = true)
             onNode(isToggleable()).performClick()
@@ -420,10 +420,10 @@ class InjectionW7ReplayTest {
             // The logs are loaded on a desktop that writes decimals with a comma: the fields still take the means.
             withDefaultLocale(Locale.GERMANY) {
                 importOnTool(chooser, logs.listFiles()!!.sortedBy { it.name })
-                assertEquals(listOf("Import logs into R0"), chooser.openTitles)
+                assertEquals(listOf("Import logs into Rev. 0"), chooser.openTitles)
                 assertTrue(waitFor { chartSeries().size == 3 }, "the logged series never appeared")
                 assertEquals(
-                    "${logs.listFiles()!!.size} logs from R0", toolLogsLabel(), "the logs the tool reads"
+                    "${logs.listFiles()!!.size} logs from Rev. 0", toolLogsLabel(), "the logs the tool reads"
                 )
                 for (value in means) assertTrue(waitFor(10_000) { holds(value) }, "no field holds the log mean $value")
             }

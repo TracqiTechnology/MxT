@@ -67,7 +67,7 @@ class BinWriterLockedFileTest {
         val e = assertFailsWith<IllegalStateException> {
             fixture.binWriter.writeBatchToFile(r0, listOf(table() to map()))
         }
-        assertContains(e.message!!, "R0 is the stock BIN and is locked; MxT writes only into the draft.")
+        assertContains(e.message!!, "Rev. 0 is the stock BIN and is locked; MxT writes only into the draft.")
         assertIs<BinWriteOutcome.Error>(fixture.binWriter.writeToDraft(table(), map()))
         assertEquals(before, sha(r0))
     }
@@ -78,7 +78,7 @@ class BinWriterLockedFileTest {
         val e = assertFailsWith<IllegalStateException> {
             fixture.binWriter.writeBatchToFile(r0, listOf(table("KFMIOP") to map(), table("KFZW") to map()))
         }
-        assertContains(e.message!!, "R0 is the stock BIN and is locked")
+        assertContains(e.message!!, "Rev. 0 is the stock BIN and is locked")
         assertEquals(before, sha(r0))
     }
 
@@ -91,7 +91,7 @@ class BinWriterLockedFileTest {
         val e = assertFailsWith<IllegalStateException> {
             fixture.binWriter.writeBatchToFile(r1, listOf(table() to map()))
         }
-        assertContains(e.message!!, "R1 is finished; MxT writes only into the draft.")
+        assertContains(e.message!!, "Rev. 1 is finished; MxT writes only into the draft.")
         assertIs<BinWriteOutcome.Error>(fixture.binWriter.writeToDraft(table(), map()))
         assertEquals(before, sha(r1))
     }
@@ -130,7 +130,7 @@ class BinWriterLockedFileTest {
         assertEquals(2, batch.size, "the batch carries the shared-axis sibling")
         val before = sha(r0)
         val e = assertFailsWith<IllegalStateException> { fixture.binWriter.writeBatchToFile(r0, batch) }
-        assertContains(e.message!!, "R0 is the stock BIN and is locked")
+        assertContains(e.message!!, "Rev. 0 is the stock BIN and is locked")
         assertEquals(before, sha(r0))
     }
 }

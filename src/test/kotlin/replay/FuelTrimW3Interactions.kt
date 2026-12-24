@@ -162,7 +162,7 @@ object FuelTrimW3 {
     )
 
     const val BULK_DONE = "✓ Applied corrections to $RKW_TABLES table(s)"
-    const val WRITE_QUESTION = "Are you sure you want to write these rk_w cells to the R1 draft?"
+    const val WRITE_QUESTION = "Are you sure you want to write these rk_w cells to the Rev. 1 draft?"
 
     const val LSB = 0.000030517578125
 
@@ -205,7 +205,7 @@ fun ComposeUiTest.awaitTag(tag: String, timeoutMs: Long, done: (String) -> Boole
 fun ComposeUiTest.loadLog(log: File) {
     with(RevisionLogsInteractions) {
         keepOnly(log.name)
-        kotlin.test.assertEquals("1 log from R0", toolLogsLabel(), "the log kept: ${log.name}")
+        kotlin.test.assertEquals("1 log from Rev. 0", toolLogsLabel(), "the log kept: ${log.name}")
     }
     waitForIdle()
     awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") || it.startsWith("Error") }
@@ -261,10 +261,10 @@ fun ComposeUiTest.selectGridCell(row: Int, col: Int) {
 @OptIn(ExperimentalTestApi::class)
 fun ComposeUiTest.gridCellText(row: Int, col: Int): String? = textOfTag("fuel-trim-grid-cell-$row-$col")
 
-/** Number of cells the primary button says it writes ("Write 3 cells to R1 draft"), or null. */
+/** Number of cells the primary button says it writes ("Write 3 cells to Rev. 1 draft"), or null. */
 @OptIn(ExperimentalTestApi::class)
 fun ComposeUiTest.writeButtonCount(): Int? =
-    Regex("Write (\\d+) cells? to R\\d+ draft").matchEntire(textOfTag("fuel-trim-write").orEmpty())?.groupValues?.get(1)?.toInt()
+    Regex("Write (\\d+) cells? to Rev\\. \\d+ draft").matchEntire(textOfTag("fuel-trim-write").orEmpty())?.groupValues?.get(1)?.toInt()
 
 /** The Draft view's cells against the oracle's windows. */
 @OptIn(ExperimentalTestApi::class)
@@ -289,7 +289,7 @@ fun ComposeUiTest.assertOutputCells(log: String, cells: List<FuelTrimW3.Shown>) 
 fun ComposeUiTest.assertInputShows(raws: Map<Pair<Int, Int>, Int>) {
     for ((cell, raw) in raws) {
         selectGridCell(cell.first, cell.second)
-        val expected = "In R1 now: " + FuelTrimW3.shownText(raw)
+        val expected = "In Rev. 1 now: " + FuelTrimW3.shownText(raw)
         awaitTag("fuel-trim-inspector-in-draft", 120_000) { it == expected }
         onNodeWithTag("fuel-trim-inspector-in-draft").assertTextEquals(expected)
     }

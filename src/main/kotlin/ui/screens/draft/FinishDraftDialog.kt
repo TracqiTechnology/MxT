@@ -28,6 +28,7 @@ import data.project.draft.DraftCar
 import data.project.draft.DraftRefused
 import data.project.draft.DraftRevision
 import data.project.draft.DraftState
+import data.project.revLabel
 import di.rememberAppProjectRepository
 import di.rememberDraftRepository
 import ui.theme.TqTheme
@@ -48,7 +49,7 @@ fun FinishDraftDialog(
     val projectRepo = rememberAppProjectRepository()
     val openDraft = (draftRepo.stateOf(car) as? DraftState.Open)?.draft
     val number = openDraft?.number
-    val title = if (number != null) "Finish R$number" else "Finish draft"
+    val title = if (number != null) "Finish ${revLabel(number)}" else "Finish draft"
     val openCar by projectRepo.openCar.collectAsState()
     val projectCar = openCar?.takeIf { it.id == car.id }
     val isMe7 = projectCar?.family?.let { EcuModules.forPlatform(it).physics.supportsNativeChecksums }

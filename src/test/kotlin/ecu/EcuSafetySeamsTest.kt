@@ -237,8 +237,8 @@ class EcuSafetySeamsTest {
             waitForIdle()
 
             onNodeWithTag("ldrpid-platform-unsupported").assertExists()
-            onNodeWithText("Write KFLDRL to R1").assertIsNotEnabled()
-            onNodeWithText("Write KFLDIMX to R1").assertIsNotEnabled()
+            onNodeWithText("Write KFLDRL to Rev. 1").assertIsNotEnabled()
+            onNodeWithText("Write KFLDIMX to Rev. 1").assertIsNotEnabled()
         }
     }
 

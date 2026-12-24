@@ -608,7 +608,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 Thread.sleep(500)
                 waitForIdle()
 
-                onNode(hasText("Write KFVPDKSD to R1") and hasClickAction()).assertIsEnabled().performClick()
+                onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsEnabled().performClick()
                 waitForIdle()
                 assertEquals(listOf("KFVPDKSE"), listedMaps(), "KFVPDKSE shares 0x12b42")
                 assertTrue(DOES_NOT_RESAMPLE in tagText("shared-axis-warning"), "dialog does not claim resampling")

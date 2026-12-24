@@ -102,12 +102,12 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("440")
             onNodeWithText("Calculate Port KRKATE Scale Factor").performScrollTo().performClick()
             waitForIdle()
-            onNodeWithText("Write KRKATE_PFI to R1").performScrollTo().performClick()
+            onNodeWithText("Write KRKATE_PFI to Rev. 1").performScrollTo().performClick()
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
             val afterPfiWrite = r1.readBytes()
-            onNodeWithText("Write KRKATE_PFI to R1").assertIsNotEnabled()
+            onNodeWithText("Write KRKATE_PFI to Rev. 1").assertIsNotEnabled()
             assertFalse(
                 onAllNodes(hasText("KRKATE_PFI scale factor:", substring = true)).fetchSemanticsNodes().isNotEmpty(),
                 "Port Result card must clear after Write instead of recomputing scaleFactor^2"
@@ -118,13 +118,13 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("1615.5")
             onNodeWithText("Calculate DI KRKATE Scale Factor").performScrollTo().performClick()
             waitForIdle()
-            onNodeWithText("Write KRKATE_GDI to R1").performScrollTo().performClick()
+            onNodeWithText("Write KRKATE_GDI to Rev. 1").performScrollTo().performClick()
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
             val afterGdiWrite = r1.readBytes()
             assertFalse(afterGdiWrite.contentEquals(afterPfiWrite), "DI write must modify BIN")
-            onNodeWithText("Write KRKATE_GDI to R1").assertIsNotEnabled()
+            onNodeWithText("Write KRKATE_GDI to Rev. 1").assertIsNotEnabled()
             assertFalse(
                 onAllNodes(hasText("KRKATE_GDI scale factor:", substring = true)).fetchSemanticsNodes().isNotEmpty(),
                 "DI Result card must clear after Write instead of recomputing scaleFactor^2"
@@ -272,12 +272,12 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-bin-value") }
             InjectionW7.run { fieldHolding("349.0") }.performScrollTo().performTextReplacement("550")
             waitForIdle()
-            onNodeWithText("Write KRKTE to R1").performScrollTo().performClick()
+            onNodeWithText("Write KRKTE to Rev. 1").performScrollTo().performClick()
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
             val afterKrkte1 = r1.readBytes()
-            onNodeWithText("Write KRKTE to R1").performScrollTo().performClick()
+            onNodeWithText("Write KRKTE to Rev. 1").performScrollTo().performClick()
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()

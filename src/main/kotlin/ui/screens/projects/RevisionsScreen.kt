@@ -38,6 +38,7 @@ import data.project.Car
 import data.project.CarDefinitions
 import data.project.DefinitionEntry
 import data.project.Revision
+import data.project.revLabel
 import di.rememberAppProjectRepository
 import di.rememberCarLogLibrary
 import di.rememberProjectWorkspace
@@ -48,11 +49,11 @@ import java.io.File
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
 
-/** "R<parent>" (+ " · flashed <date>"), or for R0 "<source file> · locked". */
+/** "From Rev. <parent>" (+ " · flashed <date>"), or for R0 "<source file> · locked". */
 internal fun revisionDetail(revision: Revision): String = when {
     revision.number == 0 -> "${revision.sourceFileName} · locked"
     else -> buildString {
-        append(revision.parent?.let { "From R$it" } ?: revision.sourceFileName)
+        append(revision.parent?.let { "From ${revLabel(it)}" } ?: revision.sourceFileName)
         revision.flashedOn?.let { append(" · flashed $it") }
     }
 }
@@ -74,11 +75,11 @@ private fun isDefinitionFileName(name: String): Boolean =
         name.endsWith(".kp", ignoreCase = true) ||
         name.endsWith(".a2l", ignoreCase = true)
 
-private val COL_NUMBER = 56.dp
+private val COL_NUMBER = 76.dp
 private val COL_DEFINITION = 230.dp
 private val COL_LOGS = 64.dp
 private val COL_OPEN = 48.dp
-private val COL_EXPORT = 104.dp
+private val COL_EXPORT = 64.dp
 private val COL_CAR_ACTION = 188.dp
 
 /** Car · Revisions: the car's definition library, the table of R0..Rn (newest first) and Import BIN. */
@@ -241,12 +242,12 @@ fun RevisionsScreen(navState: NavigationState) {
                                 onExport = { export.export(car.id, car.name, revision.number) },
                                 onOpen = {
                                     runCatching { projectRepo.openRevision(revision.number) }
-                                        .onFailure { error = "Could not open R${revision.number}: ${it.message}" }
+                                        .onFailure { error = "Could not open ${revLabel(revision.number)}: ${it.message}" }
                                         .onSuccess { error = null }
                                 },
                                 onMark = {
                                     runCatching { projectRepo.markRevisionOnTheCar(revision.number) }
-                                        .onFailure { error = "Could not mark R${revision.number}: ${it.message}" }
+                                        .onFailure { error = "Could not mark ${revLabel(revision.number)}: ${it.message}" }
                                         .onSuccess { error = null }
                                 },
                             )
@@ -300,13 +301,13 @@ fun RevisionsScreen(navState: NavigationState) {
 
     pickingDefForRev?.let { rev ->
         PickDefinitionDialog(
-            title = "Definition for R${rev.number} · ${rev.name}",
+            title = "Definition for ${revLabel(rev.number)} · ${rev.name}",
             library = car.effectiveLibrary(),
             selectedId = car.definitionFor(rev.number)?.id,
             onAddDefinition = ::addDefinitionFromChooser,
             onSelect = { entry ->
                 runCatching { projectRepo.selectRevisionDefinition(rev.number, entry.id) }
-                    .onFailure { error = "Could not set definition for R${rev.number}: ${it.message}" }
+                    .onFailure { error = "Could not set definition for ${revLabel(rev.number)}: ${it.message}" }
                     .onSuccess { error = null }
                 pickingDefForRev = null
             },
@@ -316,7 +317,7 @@ fun RevisionsScreen(navState: NavigationState) {
 }
 
 @Composable
-private fun RevisionRow(
+internal fun RevisionRow(
     revision: Revision,
     definitionName: String,
     isActive: Boolean,
@@ -334,7 +335,7 @@ private fun RevisionRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            "R${revision.number}",
+            revLabel(revision.number),
             style = ProjectType.title(),
             color = when {
                 revision.onTheCar -> c.onTheCar
@@ -390,7 +391,7 @@ private fun RevisionRow(
         }
         Box(Modifier.width(COL_EXPORT), contentAlignment = Alignment.Center) {
             LinkText(
-                text = "Export R${revision.number}…",
+                text = "Export…",
                 onClick = onExport,
                 maxLines = 1,
                 modifier = Modifier.testTag("revision-export-${revision.number}"),

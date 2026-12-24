@@ -95,8 +95,8 @@ class ClosedOpenLoopW8ReplayTest {
                     openTab("Closed Loop")
                     assertTrue(!exists("cl-platform-unavailable"), "Motronic has an MLHFM: no platform refusal")
                     importOnTool(chooser, listOf(closedLog))
-                    assertEquals(listOf("Import logs into R0"), chooser.openTitles)
-                    awaitLabel("1 log from R0")
+                    assertEquals(listOf("Import logs into Rev. 0"), chooser.openTitles)
+                    awaitLabel("1 log from Rev. 0")
                     openMlhfmTab("cl-tab-1")
                     assertEquals(expectedRows { it.closedShown }, shownRows(), "closed-loop corrected MLHFM on screen")
 
@@ -128,11 +128,11 @@ class ClosedOpenLoopW8ReplayTest {
                     openTab("Open Loop")
                     assertTrue(!exists("ol-platform-unavailable"), "Motronic has an MLHFM: no platform refusal")
                     // The ME7 log closed loop read is there without a dialog. The Zeitronix export goes with the other one.
-                    awaitLabel("1 log from R0")
+                    awaitLabel("1 log from Rev. 0")
                     importOnTool(chooser, listOf(openLog, afrLog), prefix = AFR_BAR)
-                    awaitLabel("2 logs from R0")
-                    assertEquals(listOf("Import logs into R0", "Import logs into R0"), chooser.openTitles)
-                    awaitLabel("1 log from R0", AFR_BAR)
+                    awaitLabel("2 logs from Rev. 0")
+                    assertEquals(listOf("Import logs into Rev. 0", "Import logs into Rev. 0"), chooser.openTitles)
+                    awaitLabel("1 log from Rev. 0", AFR_BAR)
                     openMlhfmTab("ol-tab-1")
                     awaitRows("open-loop corrected MLHFM on screen") { it.openShown }
 
@@ -342,7 +342,7 @@ class ClosedOpenLoopW8ReplayTest {
                     // kinds apart.)
                     val other = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG_2)
                     importOnTool(chooser, listOf(other))
-                    awaitLabel("2 logs from R0")
+                    awaitLabel("2 logs from Rev. 0")
                     assertTrue(
                         waitFor(30_000) { "${other.name}: 4 open-loop pulls, no matching Zeitronix log. ${afrLog.name}: " in screenText() },
                         "the other log's refusal"
@@ -353,7 +353,7 @@ class ClosedOpenLoopW8ReplayTest {
 
                     // On its own the other log corrects nothing, and the good one's correction is gone.
                     keepOnly(other.name)
-                    awaitLabel("1 log from R0")
+                    awaitLabel("1 log from Rev. 0")
                     waitFor(3_000) { false } // time for a correction to appear, if the screen were still to make one
                     onNodeWithTag("ol-tab-1").assertIsNotEnabled()
                     onNodeWithTag("ol-tab-2").assertIsNotEnabled()
@@ -378,13 +378,13 @@ class ClosedOpenLoopW8ReplayTest {
                     openTab("Open Loop")
                     importOnTool(chooser, listOf(me7Log), prefix = AFR_BAR)
                     awaitLabel("No Zeitronix logs yet", AFR_BAR)
-                    awaitLabel("1 log from R0") // the ME7 slot reads what the revision filed as an ME7Logger log
+                    awaitLabel("1 log from Rev. 0") // the ME7 slot reads what the revision filed as an ME7Logger log
                     assertTrue(!exists("ol-afr-log-problem"), "an ME7 log is not read as a Zeitronix export")
                     assertTrue(!textExists(me7Log.name + " "), "the Zeitronix slot does not name the ME7 log")
                     onNodeWithTag("ol-tab-1").assertIsNotEnabled()
 
                     importOnTool(chooser, listOf(afrLog), prefix = AFR_BAR)
-                    awaitLabel("1 log from R0", AFR_BAR)
+                    awaitLabel("1 log from Rev. 0", AFR_BAR)
                     assertTrue(waitFor(20_000) { textExists(afrLog.name) && !exists("ol-afr-log-problem") }, "a usable export carries no refusal")
                 }
                 assertContentEquals(stock, s.bytes(), "nothing was written")
@@ -399,7 +399,7 @@ class ClosedOpenLoopW8ReplayTest {
             val good = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG)
             val wrong = ClosedOpenLoopW8.logWithoutColumn(ClosedOpenLoopW8.ME7_LOG_2, "fr_w")
             val zeitronix = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.AFR_LOG)
-            val reason = "No usable log data in 1 log from R0. ${wrong.name} lacks fr_w. $WHERE_COLUMNS_ARE_SET"
+            val reason = "No usable log data in 1 log from Rev. 0. ${wrong.name} lacks fr_w. $WHERE_COLUMNS_ARE_SET"
             motronic(File(ClosedOpenLoopW8.MOTRONIC_XDF), File(ClosedOpenLoopW8.MOTRONIC_BIN)) { s ->
                 val stock = s.bytes()
                 val chooser = FakeFileChooser()
@@ -409,7 +409,7 @@ class ClosedOpenLoopW8ReplayTest {
                     // A Zeitronix export is a log of the car that Closed Loop does not read: nothing to read.
                     importOnTool(chooser, listOf(zeitronix))
                     awaitLabel(
-                        "No logs in R0 that Closed loop reads. Not read: ${zeitronix.name} (Zeitronix). " +
+                        "No logs in Rev. 0 that Closed loop reads. Not read: ${zeitronix.name} (Zeitronix). " +
                             "Closed loop reads ME7Logger CSV, MxT Logger CSV."
                     )
                     onNodeWithTag("cl-tab-1").assertIsNotEnabled()
@@ -421,7 +421,7 @@ class ClosedOpenLoopW8ReplayTest {
 
                     importOnTool(chooser, listOf(good))
                     keepOnly(good.name)
-                    awaitLabel("1 log from R0")
+                    awaitLabel("1 log from Rev. 0")
                     waitFor(2_000) { false } // the load of the logs read before the pick settles
                     openMlhfmTab("cl-tab-1")
                     onNodeWithTag("cl-tab-0").performClick()
@@ -468,7 +468,7 @@ class ClosedOpenLoopW8ReplayTest {
                     assertRefused("Open Loop", "ol")
                     // A tuner can still point the screen at a MED9 log; it must not turn into a correction.
                     importOnTool(chooser, listOf(log))
-                    assertEquals(listOf("Import logs into R0"), chooser.openTitles)
+                    assertEquals(listOf("Import logs into Rev. 0"), chooser.openTitles)
                     assertTrue(waitFor { textExists(log.name) }, "the screen never named the loaded log")
                     waitFor(5_000) { false } // time for a correction to appear, if the screen were still to make one
                     assertRefused("Open Loop with a log loaded", "ol")
@@ -515,7 +515,7 @@ class ClosedOpenLoopW8ReplayTest {
         onNodeWithText("MLHFM map:").assertDoesNotExist()
         onNodeWithTag("$prefix-tab-1").assertIsNotEnabled()
         onNodeWithTag("$prefix-tab-2").assertIsNotEnabled()
-        onNodeWithText("Write MLHFM to R1").assertDoesNotExist()
+        onNodeWithText("Write MLHFM to Rev. 1").assertDoesNotExist()
     }
 
     // ── the app ───────────────────────────────────────────────────────────

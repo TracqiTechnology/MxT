@@ -157,8 +157,8 @@ class ZeitronixOpenLoopReplayTest : ReplayTestBase() {
 
                     // Both ME7 and Zeitronix logs must auto-load from R0 with zero manual picking.
                     waitUntil(timeoutMillis = 30_000) {
-                        toolLogsLabel("tool-logs") == "1 log from R0" &&
-                            toolLogsLabel("tool-logs-afr") == "1 log from R0"
+                        toolLogsLabel("tool-logs") == "1 log from Rev. 0" &&
+                            toolLogsLabel("tool-logs-afr") == "1 log from Rev. 0"
                     }
                     waitUntil(timeoutMillis = 30_000) {
                         me7OpenLoopLog.name in screenText() && zeitCsv.name in screenText()
@@ -177,7 +177,7 @@ class ZeitronixOpenLoopReplayTest : ReplayTestBase() {
                     // Switch to Correction tab and write MLHFM to R1.
                     onNode(correctionTab).performClick()
                     waitForIdle()
-                    val writeBtn = hasText("Write MLHFM to R1") and hasClickAction()
+                    val writeBtn = hasText("Write MLHFM to Rev. 1") and hasClickAction()
                     waitUntil(timeoutMillis = 30_000) {
                         runCatching { onNode(writeBtn).assertIsEnabled(); true }.getOrDefault(false)
                     }
@@ -240,7 +240,7 @@ class ZeitronixOpenLoopReplayTest : ReplayTestBase() {
                     onUi { nav.navigateToCalibration(CalibrationTab.OPEN_LOOP) }
                     waitUntil(timeoutMillis = 30_000) { car.fixture.findMap(CalibrationMapSlot.MLHFM) != null }
                     waitUntil(timeoutMillis = 30_000) {
-                        toolLogsLabel("tool-logs-afr") == "1 log from R0" && toolLogsLabel("tool-logs") == "2 logs from R0"
+                        toolLogsLabel("tool-logs-afr") == "1 log from Rev. 0" && toolLogsLabel("tool-logs") == "2 logs from Rev. 0"
                     }
                     val correctionTab = hasText("Correction") and hasClickAction()
                     waitUntil(timeoutMillis = 60_000) {

@@ -2,6 +2,7 @@ package data.adapter
 
 import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
+import data.project.revLabel
 import domain.math.map.Map3d
 import domain.model.simulator.plant.BinComparisonResult
 import domain.model.simulator.plant.ClosedLoopEngineSimulator
@@ -140,8 +141,8 @@ class PlantSimulationGateway : SimulationGateway {
                 }
                 if (collected.isNotEmpty()) {
                     supplementalTurboSamples = collected
-                    val revText = usedRevs.joinToString(", ") { "R$it" }
-                    val baseLabel = baseRev?.let { "R$it" } ?: "base"
+                    val revText = usedRevs.joinToString(", ") { revLabel(it) }
+                    val baseLabel = baseRev?.let { revLabel(it) } ?: "base"
                     supplementalTurboNote = "Turbo WGDC response calibrated from $revText ($baseLabel logs ran 0% WGDC)."
                 }
             }

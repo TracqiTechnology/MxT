@@ -148,7 +148,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             val displayed980 = text("krkte-result").toDouble()
             assertEquals(expectedId980E85, displayed980, 1e-4, "ID980 E85 KRKATE must match FR formula")
 
-            onNodeWithText("Write KRKATE to R1").performScrollTo().performClick()
+            onNodeWithText("Write KRKATE to Rev. 1").performScrollTo().performClick()
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
@@ -162,7 +162,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             val expectedPlus12 = expectedId980E85 * 1.12
             assertEquals(expectedPlus12, text("krkte-result").toDouble(), 1e-4, "+12% offset must scale displayed KRKATE")
 
-            onNodeWithText("Write KRKATE to R1").performScrollTo().performClick()
+            onNodeWithText("Write KRKATE to Rev. 1").performScrollTo().performClick()
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
@@ -200,7 +200,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             waitForIdle()
             val expected1700 = KrkteCalculator.calculateKrkte(1.2929, 2.48 / 5.0, 1700.0, 0.785, 9.8)
             assertEquals(expected1700, text("krkte-result").toDouble(), 1e-4, "ID1700x E85 KRKATE")
-            onNodeWithText("Write KRKATE to R1").performScrollTo().performClick()
+            onNodeWithText("Write KRKATE to Rev. 1").performScrollTo().performClick()
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
@@ -221,7 +221,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             waitForIdle()
             val expectedPfiScale = (980.0 / 1300.0) * sqrt(5.0 / 4.0)
             val expectedPfiAfter = currentPfiBefore * expectedPfiScale
-            onNodeWithText("Write KRKATE_PFI to R1").performScrollTo().performClick()
+            onNodeWithText("Write KRKATE_PFI to Rev. 1").performScrollTo().performClick()
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
@@ -238,7 +238,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             onNodeWithText("Calculate DI KRKATE Scale Factor").performScrollTo().performClick()
             waitForIdle()
             val expectedGdiAfter = currentGdiBefore * (380.0 / 500.0) * sqrt(250.0 / 200.0)
-            onNodeWithText("Write KRKATE_GDI to R1").performScrollTo().performClick()
+            onNodeWithText("Write KRKATE_GDI to Rev. 1").performScrollTo().performClick()
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
@@ -483,7 +483,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             }
             importOnTool(chooser, listOf(pass2Log), revision = 1)
             waitUntil(timeoutMillis = 120_000L) {
-                toolLogsLabel("tool-logs") == "1 log from R1" &&
+                toolLogsLabel("tool-logs") == "1 log from Rev. 1" &&
                     exists("fuel-trim-status") && tagText("fuel-trim-status").startsWith("✓ Loaded 1 file(s)")
             }
             onNodeWithTag("fuel-trim-bulk-apply").performScrollTo().performClick()

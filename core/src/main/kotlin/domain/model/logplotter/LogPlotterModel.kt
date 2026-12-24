@@ -2,6 +2,7 @@ package domain.model.logplotter
 
 import data.logs.LogKind
 import data.model.EcuPlatform
+import data.project.revLabel
 import domain.model.optimizer.PullSegmenter
 import java.io.File
 
@@ -531,7 +532,7 @@ data class PlotterWotPull(
 ) {
     val shortLabel: String
         get() {
-            val revPart = revision?.let { "R$it · " } ?: ""
+            val revPart = revision?.let { "${revLabel(it)} · " } ?: ""
             val gearPart = if (gear > 0) "G$gear" else "G?"
             return "${revPart}P$pullNumber ($gearPart)"
         }

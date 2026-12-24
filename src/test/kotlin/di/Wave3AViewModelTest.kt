@@ -125,7 +125,7 @@ class Wave3AViewModelTest {
             assertEquals(PbrintsSource.MISSING, vm.uiState.value.pbrintsSource)
             assertNotNull(vm.uiState.value.pbrintsNoteText)
 
-            vm.loadLogFiles(listOf(File("pull.csv")), "R1")
+            vm.loadLogFiles(listOf(File("pull.csv")), "Rev. 1")
             advanceUntilIdle()
 
             assertEquals(2, vm.uiState.value.loggedPoints.size)
@@ -145,7 +145,7 @@ class Wave3AViewModelTest {
                 fupsrlsValues = listOf(0.1120),
                 pbrintsValues = emptyList()
             )
-            vm.loadLogFiles(listOf(File("pull2.csv")), "R2")
+            vm.loadLogFiles(listOf(File("pull2.csv")), "Rev. 2")
             advanceUntilIdle()
             assertEquals(PbrintsSource.SAVED, vm.uiState.value.pbrintsSource)
             assertTrue(vm.uiState.value.pbrintsNoteText!!.contains("using the saved"))
@@ -153,7 +153,7 @@ class Wave3AViewModelTest {
             // Typing hand-entered value marks TYPED and survives a log without pbrints_w
             vm.updatePbrints("280")
             assertEquals(PbrintsSource.TYPED, vm.uiState.value.pbrintsSource)
-            vm.loadLogFiles(listOf(File("pull3.csv")), "R3")
+            vm.loadLogFiles(listOf(File("pull3.csv")), "Rev. 3")
             advanceUntilIdle()
             assertEquals(PbrintsSource.TYPED, vm.uiState.value.pbrintsSource)
 
@@ -298,7 +298,7 @@ class Wave3AViewModelTest {
             val (me7Scope, _) = MxTKoin.openCarScope(koinApp.koin, me7Ctx, "kfvpdksd-me7")
             val me7Vm = me7Scope.get<KfvpdksdViewModel> { parametersOf(me7Ctx) }
 
-            me7Vm.loadLogFiles(listOf(File("wot.csv")), "R1")
+            me7Vm.loadLogFiles(listOf(File("wot.csv")), "Rev. 1")
             advanceUntilIdle()
 
             assertTrue(me7Vm.uiState.value.hasResult)

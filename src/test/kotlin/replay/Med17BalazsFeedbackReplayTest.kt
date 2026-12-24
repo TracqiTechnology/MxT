@@ -268,7 +268,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
     fun quickSelectMapSwitchChangesOnlyTheSixtySwitchedTables() = withBulkDraft { draft, tables ->
         val before = draft.readBytes()
         onNodeWithText("Select All").performScrollTo().performClick()
-        onNodeWithTag("fuel-trim-bulk-apply").assertTextEquals("Apply to Selected (0) to R1 draft")
+        onNodeWithTag("fuel-trim-bulk-apply").assertTextEquals("Apply to Selected (0) to Rev. 1 draft")
         onNodeWithText("All MAP Switch").performScrollTo().performClick()
         onNodeWithTag("fuel-trim-bulk-apply").performScrollTo().performClick()
         awaitTag("fuel-trim-bulk-status", 120_000L) { it.startsWith("✓") || it.startsWith("⚠") }
@@ -293,7 +293,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             onNodeWithText("All MAP Switch").assertDoesNotExist()
             onNodeWithTag("fuel-trim-select-mode-active-switch").assertDoesNotExist()
             onNodeWithText("All Native").performScrollTo().performClick()
-            onNodeWithTag("fuel-trim-bulk-apply").assertTextEquals("Apply to Selected (0) to R1 draft")
+            onNodeWithTag("fuel-trim-bulk-apply").assertTextEquals("Apply to Selected (0) to Rev. 1 draft")
         }
     }
 
@@ -301,7 +301,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
     fun rejectedBulkApplyLeavesAllSixtyThreeTablesUntouched() = withBulkDraft(seedOverflow = true) { draft, tables ->
         val before = draft.readBytes()
         onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-            .assertTextEquals("Apply to Selected (63) to R1 draft").performClick()
+            .assertTextEquals("Apply to Selected (63) to Rev. 1 draft").performClick()
         awaitTag("fuel-trim-bulk-status", 120_000L) { it.startsWith("✓") || it.startsWith("⚠") }
         val status = tagText("fuel-trim-bulk-status")
         assertTrue(status.startsWith("⚠ 0 succeeded, 1 failed"), status)
@@ -379,7 +379,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             onNodeWithText("Show (", substring = true).performScrollTo().performClick()
             waitForIdle()
             onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                .assertTextEquals("Apply to Selected (63) to R1 draft")
+                .assertTextEquals("Apply to Selected (63) to Rev. 1 draft")
             onNodeWithTag("fuel-trim-bulk-apply").performClick()
             awaitTag("fuel-trim-bulk-status", 120_000L) { it.startsWith("✓") || it.startsWith("⚠") }
             assertEquals(

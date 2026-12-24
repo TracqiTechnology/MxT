@@ -160,7 +160,7 @@ class Hack5120PerRevisionViewModelTest {
         }
         inScope(workspace, calibration, logs = logs) { context ->
             val plsol = get<PlsolViewModel> { parametersOf(context) }
-            plsol.loadLogFiles(listOf(r0, r1), "R0 and R1")
+            plsol.loadLogFiles(listOf(r0, r1), "Rev. 0 and Rev. 1")
             advanceUntilIdle()
             assertEquals(mapOf(r0 to false, r1 to true), logs.plsolReadAs5120)
             plsol.close()
@@ -185,11 +185,11 @@ class Hack5120PerRevisionViewModelTest {
                 return vm.uiState.value.hack5120Bin
             }
             advanceUntilIdle()
-            assertEquals("draft R2", vm.uiState.value.hack5120Bin)
-            assertEquals("R1", shown(File(dir, "R1.bin")))
+            assertEquals("draft Rev. 2", vm.uiState.value.hack5120Bin)
+            assertEquals("Rev. 1", shown(File(dir, "R1.bin")))
             assertEquals("mine.bin", shown(file(dir, "mine.bin")))
             workspace.openedAs = 0
-            assertEquals("R0 (stock.bin)", shown(file(dir, "stock.bin")), "the user's own file, which R0 is a copy of")
+            assertEquals("Rev. 0 (stock.bin)", shown(file(dir, "stock.bin")), "the user's own file, which R0 is a copy of")
             workspace.openedAs = null
             assertEquals(null, shown(File("")))
             vm.close()

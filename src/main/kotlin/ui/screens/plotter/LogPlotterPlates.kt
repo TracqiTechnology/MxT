@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import data.project.Car
+import data.project.revLabel
 import di.rememberLogPlotterViewModel
 import domain.model.logplotter.*
 import domain.model.optimizer.PullSegmenter.PullQuality
@@ -395,7 +396,7 @@ internal fun MultiPullComparisonPlate(
                 ) {
                     Box(Modifier.size(9.dp).background(col))
                     Text(
-                        text = "${p.revision?.let { "R$it · " } ?: ""}Pull ${p.pullNumber} · ${ordinalGear(p.gear)}",
+                        text = "${p.revision?.let { "${revLabel(it)} · " } ?: ""}Pull ${p.pullNumber} · ${ordinalGear(p.gear)}",
                         fontSize = 12.sp,
                         fontFamily = TqFonts.Mono,
                         fontWeight = FontWeight.SemiBold,

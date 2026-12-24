@@ -1,6 +1,7 @@
 package data.logs
 
 import data.project.Car
+import data.project.revLabel
 
 /** How a check of a log against its car came out: a match, a mismatch, or "not checked" because the car lacks the value. */
 enum class Tone { OK, BAD, WARN }
@@ -92,9 +93,9 @@ object LogVerdicts {
         }
     }
 
-    /** "R1 and R2", "R1, R2 and R3". */
+    /** "Rev. 1 and Rev. 2", "Rev. 1, Rev. 2 and Rev. 3". */
     fun revisionList(numbers: List<Int>): String {
-        val names = numbers.map { "R$it" }
+        val names = numbers.map { revLabel(it) }
         return if (names.size <= 1) names.joinToString("") else names.dropLast(1).joinToString(", ") + " and " + names.last()
     }
 }

@@ -71,7 +71,7 @@ the next.
   reads the same customer and car throughout: *2000 Audi S4 551M* for ME7, *MED17 404E* for MED17, and the
   example cars of MED9 and Motronic.
 - **A draft is open** on every Calibration screen, so the draft bar shows and each write button names the
-  revision (*Write KFMIOP + KFMIRL to R1*).
+  revision (*Write KFMIOP + KFMIRL to Rev. 1*).
 - **The logs are read** on every screen that uses logs: data in the charts and tables, and the logs bar
   naming the logs. An empty state is shown only where the document is about that state.
 - **One subject per picture.** A dialog is open only when the dialog is the subject.

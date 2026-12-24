@@ -175,7 +175,7 @@ class IntakeTempReplayTest : ProjectReplayTest() {
         onAllNodes(hasTestTag("iat-write-$map") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
 
     private fun SkikoComposeUiTest.write(map: String) {
-        waitUntil("$map can be written", timeoutMillis = WAIT_MS) { offered(map) && text("iat-write-$map") == "Write $map to R1" }
+        waitUntil("$map can be written", timeoutMillis = WAIT_MS) { offered(map) && text("iat-write-$map") == "Write $map to Rev. 1" }
         click("iat-write-$map")
         waitForTag("write-confirm-yes")
         // The message stays for three seconds of the test's clock, which the progress bar of the analysis that follows a write

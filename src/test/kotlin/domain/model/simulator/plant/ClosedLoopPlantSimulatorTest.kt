@@ -504,10 +504,10 @@ class ClosedLoopPlantSimulatorTest {
             samples = springBaseSamples,
             baseCalibration = springBaseSnap,
             supplementalTurboSamples = activeWgdcSamples,
-            supplementalTurboSourceNote = "Turbo WGDC response calibrated from R309, R298."
+            supplementalTurboSourceNote = "Turbo WGDC response calibrated from Rev. 309, Rev. 298."
         )
         assertTrue(!plant.turbo.isExternalBoostControl, "Supplemented zero-KFLDRL tune must not be flagged external boost")
-        assertTrue(plant.summary.notes.any { it.contains("R309, R298") })
+        assertTrue(plant.summary.notes.any { it.contains("Rev. 309, Rev. 298") })
 
         // Compare spring-only base vs N75-enabled high-boost candidate (5120-style uncapped LDRXN/KFLDHBN/KFMIRL)
         val highLoadCand = stockSnap.copy(

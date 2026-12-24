@@ -5,6 +5,7 @@ import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import data.profile.ConfigurationProfile
 import data.profile.MapDefinitionRef
+import data.project.revLabel
 import domain.model.me7.Hack5120Mode
 import domain.model.optimizer.KfurlSolver
 import domain.port.CalibrationMapSlot
@@ -53,7 +54,7 @@ data class ConfigurationUiState(
     val vinText: String = "",
     val showHack5120Card: Boolean = false,
     val hack5120Enabled: Boolean = false,
-    /** The BIN [hack5120Enabled] is for, as "R5", "R0 (mine.bin)" for the file R0 was copied from, "draft R6" or a file's name; null when none is open. */
+    /** The BIN [hack5120Enabled] is for, as "Rev. 5", "Rev. 0 (mine.bin)" for the file R0 was copied from, "draft Rev. 6" or a file's name; null when none is open. */
     val hack5120Bin: String? = null,
     val hack5120Hint: String? = null,
     val xdfFile: File = File(""),
@@ -284,13 +285,14 @@ class ConfigurationViewModel(
             val hack5120Hint = if (showHack5120) Hack5120Mode.detectHintFromBin(cal.tables) else null
 
             val openBin = ws.binFile.absoluteFile
+            val draft = ws.openDraft
             val hack5120Bin = when {
                 !ws.binLoaded -> null
-                ws.openDraft?.binFile?.absoluteFile == openBin -> "draft R${ws.openDraft?.number}"
+                draft != null && draft.binFile.absoluteFile == openBin -> "draft ${revLabel(draft.number)}"
                 else -> {
                     val revision = session.workspace.openBinRevision()
                     val own = ws.revisions.none { it.number == revision && it.file.absoluteFile == openBin }
-                    if (revision == null) openBin.name else if (own) "R$revision (${openBin.name})" else "R$revision"
+                    if (revision == null) openBin.name else if (own) "${revLabel(revision)} (${openBin.name})" else revLabel(revision)
                 }
             }
 

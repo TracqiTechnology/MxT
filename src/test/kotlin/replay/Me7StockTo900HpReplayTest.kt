@@ -189,7 +189,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                     gate.hold()
                     gate.releaseAfter(15_000) // only so that a waiter that needs the result can finish: never what the red run relies on
                     importOnTool(chooser, listOf(logMe7, logWot1, logWot2, logWot3))
-                    waitUntil(timeoutMillis = 60_000L) { toolLogsLabel() == "4 logs from R0" }
+                    waitUntil(timeoutMillis = 60_000L) { toolLogsLabel() == "4 logs from Rev. 0" }
                     probe.note("before the click")
                     probe.arm()
                     if (workFinishesBeforeTheClick) {
@@ -297,7 +297,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 waitForTag("draft-bar")
                 click("draft-create")
                 waitForTag("draft-banner")
-                assertTrue(text("draft-banner-summary").startsWith("R1 DRAFT · From R0"))
+                assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT · From Rev. 0"))
                 val r1 = draftBin(store, carId, 1)
                 waitUntil(timeoutMillis = WAIT_MS) {
                     ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile &&
@@ -310,7 +310,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 waitForIdle()
                 val r1KrkteFr = frKrkte(injCc = 850.0, afr = 14.7, fuelDensity = 0.70)
                 assertEquals(r1KrkteFr, text("krkte-result").toDouble(), 0.0003, "R1 850cc KRKTE vs FR")
-                safeClickText("Write KRKTE to R1")
+                safeClickText("Write KRKTE to Rev. 1")
                 safeClickText("Yes")
                 assertEquals("Written successfully", tagText("krkte-write-status"), "R1 KRKTE write status")
                 val diskKrkteR1 = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.KRKTE, "KRKTE R1").zAxis[0][0]
@@ -333,7 +333,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 // ── R1 Step 2: Closed Loop MLHFM across 4 real ME7 logs + filter + poly fit ─
                 openTab("Closed Loop")
                 importOnTool(chooser, listOf(logMe7, logWot1, logWot2, logWot3))
-                waitUntil(timeoutMillis = 60_000L) { toolLogsLabel() == "4 logs from R0" }
+                waitUntil(timeoutMillis = 60_000L) { toolLogsLabel() == "4 logs from Rev. 0" }
 
                 openClosedLoopFilter()
                 typeInto("cl-filter-tps", "2.0")
@@ -373,8 +373,8 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 openTab("Open Loop")
                 // The pair arrives next to the four Closed Loop logs, none of which was recorded with the Zeitronix export.
                 importOnTool(chooser, listOf(logOl, logAfr), prefix = "tool-logs-afr")
-                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "5 logs from R0" }
-                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs-afr") == "1 log from R0" }
+                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "5 logs from Rev. 0" }
+                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs-afr") == "1 log from Rev. 0" }
 
                 click("ol-configure-filter")
                 waitForTag("ol-filter-tps")
@@ -435,7 +435,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 // =================================================================
                 click("draft-create")
                 waitForTag("draft-banner")
-                assertTrue(text("draft-banner-summary").startsWith("R2 DRAFT · From R1"))
+                assertTrue(text("draft-banner-summary").startsWith("Rev. 2 DRAFT · From Rev. 1"))
                 val r2 = draftBin(store, carId, 2)
                 waitUntil(timeoutMillis = WAIT_MS) {
                     ReplayHarness.mapSource()?.value?.canonicalFile == r2.canonicalFile &&
@@ -449,7 +449,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 InjectionW7.run { fieldHolding("850.0") }.performScrollTo().performTextReplacement("1700")
                 waitForIdle()
                 assertEquals(expectedKrkte900Hp, text("krkte-result").toDouble(), 0.0003, "R2 1700cc E85 KRKTE vs FR")
-                safeClickText("Write KRKTE to R2")
+                safeClickText("Write KRKTE to Rev. 2")
                 safeClickText("Yes")
                 assertEquals("Written successfully", tagText("krkte-write-status"), "R2 KRKTE write status")
                 val diskKrkteR2 = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KRKTE, "KRKTE R2").zAxis[0][0]
@@ -555,7 +555,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 openTab("KFVPDKSD Table")
                 keepOnly(logMe7.name, logWot2.name, logWot3.name)
                 waitUntil(timeoutMillis = 60_000L) { exists("kfvpdksd-suggested-cell-11-11") }
-                safeClickText("Write KFVPDKSD to R2")
+                safeClickText("Write KFVPDKSD to Rev. 2")
                 assertEquals("• KFVPDKSE", tagText("shared-axis-affected-list"), "R2 KFVPDKSE listed as sharer")
                 confirm("Write anyway")
                 assertEquals("Written successfully", tagText("kfvpdksd-write-status"), "R2 KFVPDKSD status")
@@ -565,7 +565,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 // ── R2 Step 13a: WDKUGDN multi-log write ─────────────────────────
                 openTab("WDKUGDN")
                 waitForTag("wdkugdn-output-cell-0-0")
-                clickWriteAndConfirm("Write WDKUGDN to R2", "Are you sure you want to write WDKUGDN to the binary?")
+                clickWriteAndConfirm("Write WDKUGDN to Rev. 2", "Are you sure you want to write WDKUGDN to the binary?")
                 assertEquals("Written successfully", tagText("wdkugdn-write-status"), "R2 WDKUGDN status")
                 r2WdkugdnWritten = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.WDKUGDN, "WDKUGDN R2")
 
@@ -575,14 +575,14 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 waitUntil(timeoutMillis = 60_000L) {
                     runCatching { onNodeWithText("Alpha-N Readiness:", substring = true).assertExists() }.isSuccess
                 }
-                if (runCatching { onNode(hasText("Write KFURL to R2") and hasClickAction()).assertExists() }.isSuccess) {
-                    safeClickText("Write KFURL to R2")
+                if (runCatching { onNode(hasText("Write KFURL to Rev. 2") and hasClickAction()).assertExists() }.isSuccess) {
+                    safeClickText("Write KFURL to Rev. 2")
                     safeClickText("Yes")
                     assertEquals("Written successfully", tagText("kfurl-write-status"), "R2 Alpha-N KFURL status")
                     r2KfurlAfterAlphaNOrOpt = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFURL, "KFURL R2")
                 }
-                if (runCatching { onNode(hasText("Write KFPBRK to R2") and hasClickAction()).assertExists() }.isSuccess) {
-                    safeClickText("Write KFPBRK to R2")
+                if (runCatching { onNode(hasText("Write KFPBRK to Rev. 2") and hasClickAction()).assertExists() }.isSuccess) {
+                    safeClickText("Write KFPBRK to Rev. 2")
                     safeClickText("Yes")
                     assertEquals("Written successfully", tagText("kfpbrk-write-status"), "R2 Alpha-N KFPBRK status")
                     r2KfpbrkAfterAlphaNOrOpt = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFPBRK, "KFPBRK R2")
@@ -669,7 +669,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 waitUntil(timeoutMillis = 60_000L) { exists("sim-kpi-boost") }
                 // Switch Base BIN picker from R1 to Stock R0 so we diff the full Stock -> 900 HP build (incl. R1 MLHFM)!
                 click("sim-base-picker")
-                onNode(hasText("R0", substring = true) and hasClickAction()).performClick()
+                onNode(hasText("Rev. 0", substring = true) and hasClickAction()).performClick()
                 waitForIdle()
                 waitUntil(timeoutMillis = 60_000L) {
                     exists("sim-changed-maps") && textUnder("sim-changed-maps").contains("MLHFM")

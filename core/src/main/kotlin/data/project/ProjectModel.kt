@@ -75,6 +75,9 @@ data class CarSetup(
     val calibrationStrategy: CalibrationStrategy? = null,
 )
 
+/** How MxT names revision [number] to the user. Its files stay `R<number>.bin`; on screen "R8" would read as the Audi. */
+fun revLabel(number: Int): String = "Rev. $number"
+
 @Serializable
 data class Revision(
     /** 0..n; R0 = the stock/imported BIN, locked. */
@@ -142,7 +145,7 @@ data class Car(
     val draftHack5120: Boolean? = null,
     /**
      * True on a car started from a user's BIN or log until the user dismisses the "MxT copied <file> into this
-     * car as R0" notice. Per-car state, so it lives here (D6) and survives a restart.
+     * car as Rev. 0" notice. Per-car state, so it lives here (D6) and survives a restart.
      */
     val copyNoticePending: Boolean = false,
 ) {

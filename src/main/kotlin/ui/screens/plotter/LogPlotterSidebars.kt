@@ -564,7 +564,7 @@ private fun RevisionGroupHeader(
     testTag: String,
     onClick: () -> Unit,
     tq: TqColors,
-    /** Shown after [title] as `R238 · 10/14/2025`, in the quieter style of the meta line. */
+    /** Shown after [title] as `Rev. 238 · 10/14/2025`, in the quieter style of the meta line. */
     date: String? = null,
 ) {
     val heading = remember(title, date, tq) {

@@ -17,6 +17,7 @@ import data.logs.LogDetector
 import data.logs.LogKind
 import data.parser.me7log.Me7LogParser
 import data.parser.med17log.Med17LogParser
+import data.project.revLabel
 import domain.model.logplotter.AggregateSetAnalyzer
 import domain.model.logplotter.CanonicalSignal
 import domain.model.logplotter.DerivedChannelIds
@@ -379,7 +380,7 @@ internal object AgentLogAndDynoService {
             if (revNums.isNotEmpty() && cId != null) {
                 for (r in revNums) {
                     engine.logStore.list(cId, r).forEach { stored ->
-                        memberFiles.putIfAbsent(stored.file.canonicalPath, stored.file to "R$r · ${stored.name}")
+                        memberFiles.putIfAbsent(stored.file.canonicalPath, stored.file to "${revLabel(r)} · ${stored.name}")
                     }
                 }
             } else if (spec.str("car_id") != null && revNums.isEmpty()) {
@@ -387,7 +388,7 @@ internal object AgentLogAndDynoService {
                 if (otherCar != null) {
                     engine.logStore.listCar(otherCar).forEach { (r, logs) ->
                         logs.forEach { stored ->
-                            memberFiles.putIfAbsent(stored.file.canonicalPath, stored.file to "${otherCar.name} R$r · ${stored.name}")
+                            memberFiles.putIfAbsent(stored.file.canonicalPath, stored.file to "${otherCar.name} ${revLabel(r)} · ${stored.name}")
                         }
                     }
                 }

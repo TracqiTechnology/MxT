@@ -299,7 +299,7 @@ class LogPlotterLoadingStateTest {
 
                 onNode(loadingSpinnerMatcher("plotter-rev-loading-0")).assertIsDisplayed()
                 onNode(loadingSpinnerMatcher("plotter-chart-loading")).assertIsDisplayed()
-                assertTrue(onAllNodesWithText("No WOT pulls detected in R0.").fetchSemanticsNodes().isEmpty())
+                assertTrue(onAllNodesWithText("No WOT pulls detected in Rev. 0.").fetchSemanticsNodes().isEmpty())
 
                 ioDispatcher.scheduler.advanceUntilIdle()
                 mainClock.advanceTimeByFrame()
@@ -308,8 +308,8 @@ class LogPlotterLoadingStateTest {
                 assertTrue(onAllNodesWithTag("plotter-rev-loading-0").fetchSemanticsNodes().isEmpty())
                 assertTrue(onAllNodesWithTag("plotter-chart-loading").fetchSemanticsNodes().isEmpty())
                 assertTrue(
-                    onAllNodesWithText("No WOT pulls detected in R0.").fetchSemanticsNodes().isNotEmpty(),
-                    "After cruise-only log finishes loading, 'No WOT pulls detected in R0.' must appear"
+                    onAllNodesWithText("No WOT pulls detected in Rev. 0.").fetchSemanticsNodes().isNotEmpty(),
+                    "After cruise-only log finishes loading, 'No WOT pulls detected in Rev. 0.' must appear"
                 )
                 assertTrue(
                     onAllNodesWithText("Nothing plotted. Check a pull on the left.").fetchSemanticsNodes().isNotEmpty(),

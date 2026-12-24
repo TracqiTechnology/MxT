@@ -40,7 +40,7 @@ class Hack5120RevisionSwitchReplayTest : ProjectReplayTest() {
                 waitUntil(timeoutMillis = WAIT_MS) { exists("plsol-5120-badge") == badge }
             }
 
-            assertShown("This setting is for R0 (stock.bin).", badge = false)
+            assertShown("This setting is for Rev. 0 (stock.bin).", badge = false)
 
             openSection("Revisions")
             chooser.queueOpen(converted)
@@ -57,12 +57,12 @@ class Hack5120RevisionSwitchReplayTest : ProjectReplayTest() {
             click("setup-5120-toggle")
             waitUntil(timeoutMillis = WAIT_MS) { modes()[1] == true }
             assertEquals(mapOf<Int, Boolean?>(0 to false, 1 to true), modes())
-            assertShown("This setting is for R1.", badge = true)
+            assertShown("This setting is for Rev. 1.", badge = true)
 
             openRevision(0)
-            assertShown("This setting is for R0.", badge = false)
+            assertShown("This setting is for Rev. 0.", badge = false)
             openRevision(1)
-            assertShown("This setting is for R1.", badge = true)
+            assertShown("This setting is for Rev. 1.", badge = true)
             assertTrue(modes() == mapOf<Int, Boolean?>(0 to false, 1 to true))
         }
     }

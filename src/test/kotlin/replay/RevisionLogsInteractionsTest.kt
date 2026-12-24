@@ -36,11 +36,11 @@ class RevisionLogsInteractionsTest {
         }
 
         fun clicked() {
-            val picked = chooser.openMultiple("Import logs into R0")
+            val picked = chooser.openMultiple("Import logs into Rev. 0")
             val lines = picked.map { f ->
                 if (f.name.startsWith("old")) "Refused ${f.name}: a ME7Logger CSV file."
-                else if (!imported.add(f.name)) "${f.name} is already in R0"
-                else "Imported ${f.name} into R0"
+                else if (!imported.add(f.name)) "${f.name} is already in Rev. 0"
+                else "Imported ${f.name} into Rev. 0"
             }
             thread { Thread.sleep(delayMs); results = lines }
         }
@@ -54,7 +54,7 @@ class RevisionLogsInteractionsTest {
             prepare(tool)
             setContent {
                 Column {
-                    Text("Import logs into R0…", Modifier.testTag("tool-logs-import").clickable { tool.clicked() })
+                    Text("Import logs into Rev. 0…", Modifier.testTag("tool-logs-import").clickable { tool.clicked() })
                     tool.results.forEach { Text(it, Modifier.testTag("tool-logs-import-result")) }
                 }
             }
@@ -66,18 +66,18 @@ class RevisionLogsInteractionsTest {
     @Test
     fun `waits for this import's results when the previous import's one line is still on screen`() {
         val results = run(listOf("Refused old.csv: a ME7Logger CSV file."), listOf("a.csv", "b.csv"))
-        assertEquals(listOf("Imported a.csv into R0", "Imported b.csv into R0"), results)
+        assertEquals(listOf("Imported a.csv into Rev. 0", "Imported b.csv into Rev. 0"), results)
     }
 
     @Test
     fun `waits when the previous import left as many lines as this one has files`() {
         val results = run(listOf("Refused old.csv: a ME7Logger CSV file."), listOf("a.csv"))
-        assertEquals(listOf("Imported a.csv into R0"), results)
+        assertEquals(listOf("Imported a.csv into Rev. 0"), results)
     }
 
     @Test
     fun `waits for the already-in answer when the same file is imported again`() {
-        val results = run(listOf("Imported a.csv into R0"), listOf("a.csv"))
-        assertEquals(listOf("a.csv is already in R0"), results)
+        val results = run(listOf("Imported a.csv into Rev. 0"), listOf("a.csv"))
+        assertEquals(listOf("a.csv is already in Rev. 0"), results)
     }
 }

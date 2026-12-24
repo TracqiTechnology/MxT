@@ -79,8 +79,8 @@ class LogVerdictsTest {
 
     @Test
     fun `revisions are listed the way the screen says them`() {
-        assertEquals("R1", LogVerdicts.revisionList(listOf(1)))
-        assertEquals("R1 and R2", LogVerdicts.revisionList(listOf(1, 2)))
-        assertEquals("R1, R2 and R4", LogVerdicts.revisionList(listOf(1, 2, 4)))
+        assertEquals("Rev. 1", LogVerdicts.revisionList(listOf(1)))
+        assertEquals("Rev. 1 and Rev. 2", LogVerdicts.revisionList(listOf(1, 2)))
+        assertEquals("Rev. 1, Rev. 2 and Rev. 4", LogVerdicts.revisionList(listOf(1, 2, 4)))
     }
 }

@@ -55,8 +55,8 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
             ui.screens.ldrpid.LdrpidScreen()
         }
 
-        onNodeWithText("Write KFLDRL to R1").assertExists()
-        onNodeWithText("Write KFLDIMX to R1").assertExists()
+        onNodeWithText("Write KFLDRL to Rev. 1").assertExists()
+        onNodeWithText("Write KFLDIMX to Rev. 1").assertExists()
     }
 
     @Test
@@ -65,7 +65,7 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
             ui.screens.ldrpid.LdrpidScreen()
         }
 
-        onNodeWithText("Write KFLDRL to R1").assertIsNotEnabled()
+        onNodeWithText("Write KFLDRL to Rev. 1").assertIsNotEnabled()
         onAllNodesWithText("Are you sure you want to write KFLDRL to the binary?")
             .assertCountEquals(0)
     }
@@ -76,7 +76,7 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
             ui.screens.ldrpid.LdrpidScreen()
         }
 
-        onNodeWithText("Write KFLDIMX to R1").assertIsNotEnabled()
+        onNodeWithText("Write KFLDIMX to Rev. 1").assertIsNotEnabled()
         onAllNodesWithText("Are you sure you want to write KFLDIMX to the binary?")
             .assertCountEquals(0)
     }
@@ -103,7 +103,7 @@ class Med17LdrpidScreenTest : Med17ScreenTestBase() {
             ui.screens.ldrpid.LdrpidScreen()
         }
 
-        assertEquals("No logs in R0 yet", with(replay.RevisionLogsInteractions) { toolLogsLabel() })
+        assertEquals("No logs in Rev. 0 yet", with(replay.RevisionLogsInteractions) { toolLogsLabel() })
         onNodeWithTag("tool-logs-import").assertExists()
         onNodeWithTag("ldrpid-load-logs").assertDoesNotExist()
     }

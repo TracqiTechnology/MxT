@@ -187,9 +187,9 @@ class Wave5ViewModelTest {
             1 to listOf(log1)
         )
         plotterRepo.tablesByPath[logFile0.absolutePath] =
-            syntheticWotLogTable(log0.id, "R0 · r0_pull.csv", 0, durationSeconds = 5.4, peakBoostMbar = 2100.0)
+            syntheticWotLogTable(log0.id, "Rev. 0 · r0_pull.csv", 0, durationSeconds = 5.4, peakBoostMbar = 2100.0)
         plotterRepo.tablesByPath[logFile1.absolutePath] =
-            syntheticWotLogTable(log1.id, "R1 · r1_pull.csv", 1, durationSeconds = 4.2, peakBoostMbar = 2500.0)
+            syntheticWotLogTable(log1.id, "Rev. 1 · r1_pull.csv", 1, durationSeconds = 4.2, peakBoostMbar = 2500.0)
 
         val koinApp = MxTKoin.createApplication(
             listOf(fakeMxTModule(dispatchers = TestDispatcherProvider(dispatcher), plotter = plotterRepo))
@@ -284,9 +284,9 @@ class Wave5ViewModelTest {
             1 to listOf(storedLog(1, r1File))
         )
         plotterRepo.tablesByPath[r0File.absolutePath] =
-            syntheticWotLogTable("c-r0", "R0", 0, durationSeconds = 5.6, peakBoostMbar = 2000.0)
+            syntheticWotLogTable("c-r0", "Rev. 0", 0, durationSeconds = 5.6, peakBoostMbar = 2000.0)
         plotterRepo.tablesByPath[r1File.absolutePath] =
-            syntheticWotLogTable("c-r1", "R1", 1, durationSeconds = 4.0, peakBoostMbar = 2600.0)
+            syntheticWotLogTable("c-r1", "Rev. 1", 1, durationSeconds = 4.0, peakBoostMbar = 2600.0)
 
         val koinApp = MxTKoin.createApplication(
             listOf(fakeMxTModule(dispatchers = TestDispatcherProvider(dispatcher), plotter = plotterRepo))

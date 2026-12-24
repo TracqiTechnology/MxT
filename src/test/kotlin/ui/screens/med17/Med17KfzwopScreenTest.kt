@@ -46,7 +46,7 @@ class Med17KfzwopScreenTest : Med17ScreenTestBase() {
         }
 
         // canWrite = binLoaded && kfzwopMapConfigured && outputKfzwop != null
-        onNodeWithText("Write KFZWOP to R1").assertIsEnabled()
+        onNodeWithText("Write KFZWOP to Rev. 1").assertIsEnabled()
     }
 
     @Test
@@ -58,7 +58,7 @@ class Med17KfzwopScreenTest : Med17ScreenTestBase() {
         selectedMap(CalibrationMapSlot.KFZWOP)!!
 
         // Click Write
-        onNodeWithText("Write KFZWOP to R1").performClick()
+        onNodeWithText("Write KFZWOP to Rev. 1").performClick()
         onNodeWithText("Are you sure you want to write KFZWOP to the binary?").assertExists()
         onNodeWithText("Yes").performClick()
         waitForIdle()
@@ -82,7 +82,7 @@ class Med17KfzwopScreenTest : Med17ScreenTestBase() {
         }
 
         onNodeWithText("Not configured").assertExists()
-        onNodeWithText("Write KFZWOP to R1").assertIsNotEnabled()
+        onNodeWithText("Write KFZWOP to Rev. 1").assertIsNotEnabled()
     }
 
     @Test

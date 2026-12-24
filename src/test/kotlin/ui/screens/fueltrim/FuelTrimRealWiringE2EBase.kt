@@ -304,7 +304,7 @@ abstract class FuelTrimRealWiringE2EBase {
             // Bulk apply: default selection is every rk_w table.
             onNodeWithText("Show (", substring = true).performScrollTo().performClick()
             onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                .assertTextEquals("Apply to Selected (${rkwTables.size}) to R1 draft")
+                .assertTextEquals("Apply to Selected (${rkwTables.size}) to Rev. 1 draft")
             onNodeWithTag("fuel-trim-bulk-apply").performClick()
             waitUntil(timeoutMillis = 300_000) {
                 onAllNodesWithTag("fuel-trim-bulk-status").fetchSemanticsNodes().any { node ->
@@ -325,7 +325,7 @@ abstract class FuelTrimRealWiringE2EBase {
             waitUntil(timeoutMillis = 120_000) {
                 onAllNodesWithTag("fuel-trim-inspector-in-draft").fetchSemanticsNodes().any { node ->
                     node.config.getOrNull(SemanticsProperties.Text)
-                        ?.any { kotlin.math.abs(it.text.removePrefix("In R1 now: ").toDoubleOrNull()?.minus(correctedInput.toDouble()) ?: 1.0) <= 0.0006 } == true
+                        ?.any { kotlin.math.abs(it.text.removePrefix("In Rev. 1 now: ").toDoubleOrNull()?.minus(correctedInput.toDouble()) ?: 1.0) <= 0.0006 } == true
                 }
             }
         }

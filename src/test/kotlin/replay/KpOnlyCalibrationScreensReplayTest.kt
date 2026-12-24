@@ -797,11 +797,11 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 openTab("KFVPDKSD/E")
                 importOnTool(chooser, logs.listFiles()!!.toList())
                 awaitLogsLoaded()
-                assertEquals(listOf("Import logs into R0"), chooser.openTitles)
+                assertEquals(listOf("Import logs into Rev. 0"), chooser.openTitles)
                 onNodeWithText(ThrottleW10.NO_PSPVDKUG_NOTE).assertExists()
                 onNodeWithText(ThrottleW10.UNSAMPLED_NOTE).assertExists()
 
-                onNode(hasText("Write KFVPDKSD to R1") and hasClickAction()).assertIsEnabled().performClick()
+                onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsEnabled().performClick()
                 waitForIdle()
                 assertEquals(listOf("KFVPDKSE"), listedMaps(), "KFVPDKSE shares 0x12b42")
                 assertEquals(ThrottleW10.SHARED_AXIS_WARNING, tagText("shared-axis-warning"))
@@ -852,9 +852,9 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 openTab("KFVPDKSD/E")
                 importOnTool(chooser, logs.listFiles()!!.toList())
                 awaitLogsLoaded()
-                assertEquals(listOf("Import logs into R0"), chooser.openTitles)
+                assertEquals(listOf("Import logs into Rev. 0"), chooser.openTitles)
                 onNodeWithText("axis has no values", substring = true).assertExists()
-                onNode(hasText("Write KFVPDKSD to R1") and hasClickAction()).assertIsNotEnabled()
+                onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsNotEnabled()
             }
             assertImage(stock, s.bytes())
         }

@@ -117,8 +117,8 @@ class OpenLoopLogPairingReplayTest : ReplayTestBase() {
             awaitText("ol-match-0", "the pair") {
                 it == "${OpenLoopPair.ME7_LOG.name}: 5 of 5 open-loop pulls measured by ${OpenLoopPair.WIDEBAND_LOG.name}"
             }
-            assertEquals("1 log from R1", toolLogsLabel())
-            assertEquals("1 log from R0", toolLogsLabel("tool-logs-afr"))
+            assertEquals("1 log from Rev. 1", toolLogsLabel())
+            assertEquals("1 log from Rev. 0", toolLogsLabel("tool-logs-afr"))
             awaitCorrection(enabled = true)
             // Five pulls in one colour share one legend entry.
             for (name in listOf("Desired AFR", "Actual AFR")) onAllNodesWithText(name).assertCountEquals(1)

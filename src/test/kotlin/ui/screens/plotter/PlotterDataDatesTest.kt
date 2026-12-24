@@ -59,9 +59,9 @@ class PlotterDataDatesTest {
 
     @Test
     fun `header text is the label, a dot and the date`() {
-        assertEquals("R238 · 10/14/2025", groupTitleText("R238", "10/14/2025"))
-        assertEquals("R0 · 14.10.2025", groupTitleText("R0", "14.10.2025"))
-        assertEquals("R5", groupTitleText("R5", null))
+        assertEquals("Rev. 238 · 10/14/2025", groupTitleText("Rev. 238", "10/14/2025"))
+        assertEquals("Rev. 0 · 14.10.2025", groupTitleText("Rev. 0", "14.10.2025"))
+        assertEquals("Rev. 5", groupTitleText("Rev. 5", null))
         assertEquals("Car logs", groupTitleText(RevisionLogStore.revisionLabel(RevisionLogStore.UNASSIGNED_REVISION), null))
     }
 

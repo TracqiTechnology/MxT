@@ -281,7 +281,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
                 abs(kfmiopShown.toDouble() - stockAnchorLastCol) > 0.05,
                 "anti-vacuity: calculated $kfmiopShown must differ from hand-decoded stock $stockAnchorLastCol"
             )
-            onNodeWithText("Write $kfmiopLabel + $kfmirlLabel to R1").assertExists()
+            onNodeWithText("Write $kfmiopLabel + $kfmirlLabel to Rev. 1").assertExists()
             writeKfmiopThroughScreen()
         }
         BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinFile, tempBinFile, kfmiopWriteTables() + kfmirlDef())
@@ -333,7 +333,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
             onNodeWithTag("kfmiop-keep").performClick()
             view(kfmirlLabel)
             editCell("kfmirl-calculated-cell-3-4", "112")
-            onNodeWithText("Write $kfmirlLabel to R1").assertExists()
+            onNodeWithText("Write $kfmirlLabel to Rev. 1").assertExists()
             writeThroughScreen("kfmiop-write-button") { onNodeWithTag("shared-axis-affected-list").assertDoesNotExist() }
         }
         assertEquals(112.0, edited(), 0.0235)

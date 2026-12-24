@@ -159,7 +159,7 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
     private fun SkikoComposeUiTest.offered() = onAllNodes(hasTestTag("kfmiop-monitor-write") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
 
     private fun SkikoComposeUiTest.write(map: String) {
-        assertEquals("Write $map to R1", text("kfmiop-monitor-write"))
+        assertEquals("Write $map to Rev. 1", text("kfmiop-monitor-write"))
         click("kfmiop-monitor-write")
         waitForTag("write-confirm-yes")
         click("write-confirm-yes")

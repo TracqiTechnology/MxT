@@ -68,7 +68,7 @@ class FuelTrimBinSwitchReplayTest {
                 waitUntil(timeoutMillis = 120_000) { writeButtonCount() != null && isWriteEnabled() }
                 val cells = writeButtonCount()!!
                 val label = textOfTag("fuel-trim-write")
-                assertEquals("Write $cells cell${if (cells == 1) "" else "s"} to R1 draft", label)
+                assertEquals("Write $cells cell${if (cells == 1) "" else "s"} to Rev. 1 draft", label)
 
                 // Another BIN is chosen, then the draft again, while the parse is held.
                 runBlocking { parseMutex.lock() }

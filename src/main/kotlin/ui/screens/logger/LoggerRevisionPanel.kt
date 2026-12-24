@@ -33,6 +33,7 @@ import domain.model.optimizer.PullSegmenter
 import domain.port.RecordingSaveStatus
 import data.parser.ecu.EcuFile
 import data.project.Car
+import data.project.revLabel
 import ui.components.ChartSeries
 import ui.components.LineChart
 import ui.components.tq.Plate
@@ -138,7 +139,7 @@ fun LoggerRevisionPanel(
                     when {
                         isUnassigned -> "Logs go to ${car.name} · $count ${if (count == 1) "log" else "logs"} (no BIN yet)"
                         revision == null -> "No revision is marked as on the car: mark one in Revisions to record logs"
-                        else -> "Logs go to R${revision.number} · ${revision.name}" +
+                        else -> "Logs go to ${revLabel(revision.number)} · ${revision.name}" +
                             " · $count ${if (count == 1) "log" else "logs"}"
                     },
                     style = ProjectType.title(), color = c.text, modifier = Modifier.testTag("logger-logs-go-to"),
@@ -149,17 +150,16 @@ fun LoggerRevisionPanel(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val (kind, text) = when {
                     status == LoggerStatus.LOGGING -> StatusKind.Recording to "Recording"
-                    save is RecordingSaveStatus.Failed -> StatusKind.Bad to
-                        if (save.revision == null || save.revision == RevisionLogStore.UNASSIGNED_REVISION) {
-                            "Couldn't save the recording: ${save.reason}"
-                        } else {
-                            "Couldn't save to R${save.revision}: ${save.reason}"
-                        }
+                    save is RecordingSaveStatus.Failed -> StatusKind.Bad to (
+                        save.revision?.takeIf { it != RevisionLogStore.UNASSIGNED_REVISION }
+                            ?.let { "Couldn't save to ${revLabel(it)}: ${save.reason}" }
+                            ?: "Couldn't save the recording: ${save.reason}"
+                        )
                     save is RecordingSaveStatus.Saved -> StatusKind.Ok to
                         if (save.revision == RevisionLogStore.UNASSIGNED_REVISION) {
                             "Saved as ${save.fileName}"
                         } else {
-                            "Saved to R${save.revision} as ${save.fileName}"
+                            "Saved to ${revLabel(save.revision)} as ${save.fileName}"
                         }
                     status == LoggerStatus.CONNECTED -> StatusKind.Ok to "Connected"
                     status == LoggerStatus.ERROR -> StatusKind.Bad to "Error"

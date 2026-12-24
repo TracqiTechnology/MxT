@@ -19,6 +19,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import data.model.EcuPlatform
 import data.model.StabilityLevel
+import data.project.revLabel
 import di.rememberSimulatorViewModel
 import domain.model.simulator.Me7Simulator
 import domain.model.simulator.plant.BinComparisonResult
@@ -124,7 +125,7 @@ fun SimulatorScreen() {
             val logFacts = comparison?.plant?.summary?.let { s ->
                 if (s.totalSamples > 0) {
                     val srcPrefix = if (state.fallbackLogRevisions.isNotEmpty()) {
-                        "Calibrated from ${state.fallbackLogRevisions.joinToString(", ") { "R$it" }} · "
+                        "Calibrated from ${state.fallbackLogRevisions.joinToString(", ") { revLabel(it) }} · "
                     } else ""
                     "$srcPrefix${s.wotPullCount} WOT pulls · ${s.wotSamples} WOT pts · ${s.fuelSamples} fuel pts"
                 } else null

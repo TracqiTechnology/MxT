@@ -62,7 +62,7 @@ class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
             // so the rk_w z regions fall outside the file.
             RandomAccessFile(tempBinFile, "rw").use { it.setLength(4096) }
 
-            onNodeWithText("Apply to Selected (4) to R1 draft").performScrollTo().performClick()
+            onNodeWithText("Apply to Selected (4) to Rev. 1 draft").performScrollTo().performClick()
             waitUntil(timeoutMillis = 45_000) {
                 runCatching { nodeText("fuel-trim-bulk-status").contains("failed") }.getOrDefault(false)
             }
@@ -106,7 +106,7 @@ class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
                 onNodeWithTag("fuel-trim-bulk-select-${it.metadata.tableName}").performScrollTo().performClick()
             }
             waitForIdle()
-            onNodeWithText("Apply to Selected (4) to R1 draft").performScrollTo().performClick()
+            onNodeWithText("Apply to Selected (4) to Rev. 1 draft").performScrollTo().performClick()
             waitUntil(timeoutMillis = 45_000) {
                 runCatching { nodeText("fuel-trim-bulk-status").contains("Applied corrections") }
                     .getOrDefault(false)
@@ -124,10 +124,10 @@ class ReplayFuelTrimBulkFailureListingTest : Med17RealWiringTestBase() {
      */
     private fun ComposeUiTest.clearDefaultSelection(total: Int) {
         waitUntil(timeoutMillis = 45_000) {
-            onAllNodesWithText("Apply to Selected ($total) to R1 draft").fetchSemanticsNodes().isNotEmpty()
+            onAllNodesWithText("Apply to Selected ($total) to Rev. 1 draft").fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithText("Select All").performScrollTo().performClick()
         waitForIdle()
-        onNodeWithText("Apply to Selected (0) to R1 draft").assertExists()
+        onNodeWithText("Apply to Selected (0) to Rev. 1 draft").assertExists()
     }
 }

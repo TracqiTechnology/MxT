@@ -94,7 +94,7 @@ class ReplayKfzwErrorAndNoDraftLayoutTest : Med17RealWiringTestBase() {
             waitForIdle()
             mainClock.advanceTimeBy(300)
             waitForIdle()
-            onNode(hasText("Write KFZW to R1") and hasClickAction()).performClick()
+            onNode(hasText("Write KFZW to Rev. 1") and hasClickAction()).performClick()
             waitForIdle()
             onNode(hasText("Yes") and hasClickAction()).performClick()
             waitForIdle()

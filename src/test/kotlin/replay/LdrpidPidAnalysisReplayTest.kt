@@ -214,7 +214,7 @@ class LdrpidPidAnalysisReplayTest {
                 val wot = rows.sumOf { it.samples }
                 val line = with(RevisionLogsInteractions) { toolLogsLabel() }
                 assertTrue(
-                    Regex("${pair.platform.logs.size} logs from R0 · ${"%,d".format(java.util.Locale.ROOT, wot)} WOT rows").matches(line ?: ""),
+                    Regex("${pair.platform.logs.size} logs from Rev\\. 0 · ${"%,d".format(java.util.Locale.ROOT, wot)} WOT rows").matches(line ?: ""),
                     "the logs line: $line (hand-derived $wot WOT rows)"
                 )
                 if (pair.platform.ecu == data.model.EcuPlatform.ME7) {

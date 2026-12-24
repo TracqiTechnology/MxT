@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import data.project.revLabel
 import di.rememberRecordingCoordinator
 import domain.port.RecordingCoordinator
 import kotlinx.coroutines.launch
@@ -21,7 +22,7 @@ fun RecordingGuardDialog() {
     val scope = rememberCoroutineScope()
     val pending = p ?: return
     val revision = coordinator.active().firstNotNullOfOrNull { it.target.value }?.revision
-    val where = revision?.let { "R$it" } ?: "its revision"
+    val where = revision?.let { revLabel(it) } ?: "its revision"
     val leaving = if (pending.reason == RecordingCoordinator.Reason.QUIT) "quitting" else "opening another car"
     AlertDialog(
         onDismissRequest = coordinator::keepRecording,

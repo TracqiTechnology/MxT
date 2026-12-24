@@ -35,6 +35,7 @@ import data.project.draft.Draft
 import data.project.draft.DraftCar
 import data.project.draft.DraftRefused
 import data.project.draft.DraftState
+import data.project.revLabel
 import di.rememberAppProjectRepository
 import di.rememberBinWriteGateway
 import di.rememberDraftRepository
@@ -54,10 +55,10 @@ import java.io.File
  * Always shows which binary/revision and definition file are active, so the tuner never has to guess
  * what they are viewing or editing.
  *
- * - draft open: `R<n> DRAFT · From R<p>` (+ parent log count when available), the active definition
- *   (clickable to switch from the car's definition library), `View R<p>`, and `Finish R<n>`;
- * - otherwise a slim bar showing the active binary + definition, why nothing can be written, and
- *   `Continue R<n>` or `Create draft from R<active>`, plus `Mark R<latest> flashed`.
+ * - draft open: `Rev. <n> DRAFT · From Rev. <p>` (+ parent log count when available), the active definition
+ *   (clickable to switch from the car's definition library), `View Rev. <p>`, and `Finish Rev. <n>`;
+ * - otherwise a slim bar showing the active binary + definition, `Continue Rev. <n>` or `Create draft from
+ *   Rev. <active>`, plus `Mark Rev. <latest> flashed`, and why nothing can be written unless the create button says it.
  *
  * Nothing shows while no car is open.
  */
@@ -101,7 +102,7 @@ fun DraftBanner(onViewRevision: ((Int) -> Unit)? = null, modifier: Modifier = Mo
     val activeBinLabel = remember(projectCar, viewedRevNumber, bin) {
         val rev = viewedRevNumber?.let { n -> projectCar?.revisions?.firstOrNull { it.number == n } }
         when {
-            rev != null -> "R${rev.number} · ${rev.name}"
+            rev != null -> "${revLabel(rev.number)} · ${rev.name}"
             bin.path.isNotEmpty() -> bin.name
             else -> null
         }
@@ -143,8 +144,8 @@ fun DraftBanner(onViewRevision: ((Int) -> Unit)? = null, modifier: Modifier = Mo
         val activeNorm = projectCar.definitions.normalized()
         val selectedId = library.firstOrNull { it.definitions.normalized() == activeNorm }?.id
         PickDefinitionDialog(
-            title = if (open != null && isOpenFile) "Definition for draft R${open.number}"
-                else viewedRevNumber?.let { "Definition for R$it" } ?: "Active definition",
+            title = if (open != null && isOpenFile) "Definition for draft ${revLabel(open.number)}"
+                else viewedRevNumber?.let { "Definition for ${revLabel(it)}" } ?: "Active definition",
             library = library,
             selectedId = selectedId,
             onAddDefinition = {
@@ -207,9 +208,9 @@ private fun OpenDraftBar(
     }
     val parentLogs = remember(car, draft.parent) { draftRepo.parentLogsOf(car, draft.parent) }
     val summary = buildString {
-        append("R${draft.number} DRAFT · From R${draft.parent}")
+        append("${revLabel(draft.number)} DRAFT · From ${revLabel(draft.parent)}")
         if (parentLogs != null) {
-            append(" · R${draft.parent}'s ${parentLogs.size} ${if (parentLogs.size == 1) "log" else "logs"} loaded")
+            append(" · ${revLabel(draft.parent)}'s ${parentLogs.size} ${if (parentLogs.size == 1) "log" else "logs"} loaded")
         }
     }
     DraftBannerPlate(modifier = modifier.testTag("draft-banner")) {
@@ -300,7 +301,7 @@ private fun OpenDraftBar(
                     modifier = Modifier.height(BAR_ACTION_HEIGHT).testTag("draft-view-parent"),
                     contentPadding = BAR_ACTION_PADDING
                 ) {
-                    Text("View R${draft.parent}")
+                    Text("View ${revLabel(draft.parent)}")
                 }
             }
             export.message?.let {
@@ -316,11 +317,11 @@ private fun OpenDraftBar(
                 modifier = Modifier.height(BAR_ACTION_HEIGHT).testTag("draft-export"),
                 contentPadding = BAR_ACTION_PADDING
             ) {
-                Text("Export R${draft.number}…")
+                Text("Export ${revLabel(draft.number)}…")
             }
             // Nothing written yet: there is nothing to finish, so the bar does not ask for it first.
-            if (untouched) DraftSecondaryAction("Finish R${draft.number}", "draft-finish") { showFinish = true }
-            else DraftPrimaryAction("Finish R${draft.number}", "draft-finish") { showFinish = true }
+            if (untouched) DraftSecondaryAction("Finish ${revLabel(draft.number)}", "draft-finish") { showFinish = true }
+            else DraftPrimaryAction("Finish ${revLabel(draft.number)}", "draft-finish") { showFinish = true }
         }
     }
     if (showFinish) FinishDraftDialog(
@@ -364,7 +365,7 @@ private fun NoDraftBar(
                         color = TqTheme.colors.text,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 200.dp).testTag("draft-context-bin"),
+                        modifier = Modifier.widthIn(max = 240.dp).testTag("draft-context-bin"),
                     )
                 }
                 if (definitionLabel != null) {
@@ -387,27 +388,31 @@ private fun NoDraftBar(
                             .testTag("draft-context-def"),
                     )
                 }
-                if (binaryLabel != null || definitionLabel != null) {
-                    Text("·", style = MaterialTheme.typography.bodySmall, color = TqTheme.colors.text3)
+                // With no draft yet the reason only repeats the button beside it: "Create draft from Rev. 1".
+                val hint = failure ?: reason?.takeUnless { state == DraftState.None && base != null }
+                if (hint != null) {
+                    if (binaryLabel != null || definitionLabel != null) {
+                        Text("·", style = MaterialTheme.typography.bodySmall, color = TqTheme.colors.text3)
+                    }
+                    Text(
+                        hint,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false).testTag("draft-bar-reason")
+                    )
                 }
-                Text(
-                    failure ?: reason ?: "",
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false).testTag("draft-bar-reason")
-                )
             }
             if (markable != null) {
-                DraftSecondaryAction("Mark R${markable.number} flashed", "draft-mark-flashed") {
+                DraftSecondaryAction("Mark ${revLabel(markable.number)} flashed", "draft-mark-flashed") {
                     failure = try { draftRepo.markFlashed(car, markable.number); null } catch (e: DraftRefused) { e.reason }
                 }
             }
             when (state) {
                 is DraftState.Open ->
-                    DraftPrimaryAction("Continue R${state.draft.number}", "draft-continue") { failure = null; draftRepo.open(car) }
+                    DraftPrimaryAction("Continue ${revLabel(state.draft.number)}", "draft-continue") { failure = null; draftRepo.open(car) }
                 DraftState.None, is DraftState.Lost -> if (base != null) {
-                    DraftPrimaryAction("Create draft from R${base.number}", "draft-create") {
+                    DraftPrimaryAction("Create draft from ${revLabel(base.number)}", "draft-create") {
                         failure = try { draftRepo.create(car, base.number); null } catch (e: DraftRefused) { e.reason }
                     }
                 }

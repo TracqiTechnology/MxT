@@ -15,10 +15,10 @@ The calibration tools in this guide are tabs of **Calibration** on a MED17 car's
 The tools share the same car, draft and logs:
 
 * **Setup holds the definitions.** The map each tool reads and writes is assigned in **Setup** under Map Definitions; **Quick Setup** applies the assignments bundled in a profile. DS1 logs need no log header setup.
-* **Tools write only into a draft.** The stock BIN is R0 and stays locked. Choose **Create draft from R0**, and write buttons name the draft, for example **Write KFLMIOP to R1**. Without a draft the tool disables writes and tells you to create one. MxT does not update MED17 checksums: your flashing tool has to.
-* **Tools read the revision's logs.** Logs are filed on the revision that was on the car when they were recorded. A tool that uses logs shows a logs bar that names them, for example *3 logs from R0*. **Import logs into R0…** adds more, **Change logs** picks which ones are read, and **Open Logger** takes you to the Logger when no logs are selected.
+* **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. Choose **Create draft from Rev. 0**, and write buttons name the draft, for example **Write KFLMIOP to Rev. 1**. Without a draft the tool disables writes and tells you to create one. MxT does not update MED17 checksums: your flashing tool has to.
+* **Tools read the revision's logs.** Logs are filed on the revision that was on the car when they were recorded. A tool that uses logs shows a logs bar that names them, for example *3 logs from Rev. 0*. **Import logs into Rev. 0…** adds more, **Change logs** picks which ones are read, and **Open Logger** takes you to the Logger when no logs are selected.
 
-When the draft is ready, choose **Finish R1**, then **Export R1…** to flash.
+When the draft is ready, choose **Finish Rev. 1**, then **Export…** in its row on **Revisions** to flash.
 
 ---
 
@@ -196,10 +196,10 @@ Log at a variety of RPM and load conditions — idle, cruise, part-throttle, lig
 
 1. Select the `rk_w` map definition in **Setup** under Map Definitions
 2. Open the **Fuel Trim** tab (shown on MED17 cars)
-3. The tab reads the revision's DS1 logs; use **Import logs into R0…** or **Change logs** in the logs bar to choose them
+3. The tab reads the revision's DS1 logs; use **Import logs into Rev. 0…** or **Change logs** in the logs bar to choose them
 4. Review the per-bin average trims — look for systematic patterns (e.g., consistently rich at high RPM, lean at low load)
 5. Review the corrected `rk_w` output map
-6. Write the corrected cells into the draft with the **Write … cells to R1 draft** button. **Bulk Apply to Multiple rk_w Tables** applies the same correction to the other DS1 map-switch tables
+6. Write the corrected cells into the draft with the **Write … cells to Rev. 1 draft** button. **Bulk Apply to Multiple rk_w Tables** applies the same correction to the other DS1 map-switch tables
 
 <img src="/documentation/images/med17/fuel_trim_med17.png" alt="Fuel Trim: corrections from DS1 logs on the rk_w grid, ready to write to the draft" width="800">
 
@@ -280,7 +280,7 @@ Additional empirical tuning points:
 * Under **Target (Desired)**, enter your new MAP sensor upper limit and desired pressure limit
 * MxT rescales the table and its load axis. The **KFLMIOP** view shows the current table beside the rescaled one, and the **KFLMIRL** view the KFLMIRL that follows from it
 * **Boost** and **Boost Comparison** convert each torque cell to the boost pressure it stands for, so you can check the target against your MAP sensor and your logs before you write
-* **Write KFLMIOP + KFLMIRL to R1** writes both in one go. There is nothing to copy across: KFZWOP and KFZW take the rescaled load axis from here
+* **Write KFLMIOP + KFLMIRL to Rev. 1** writes both in one go. There is nothing to copy across: KFZWOP and KFZW take the rescaled load axis from here
 
 <img src="/documentation/images/workflow/med17-calibration.png" alt="KFLMIOP on a DS1 car: the max load ceiling and the rescaled table" width="800">
 
@@ -309,7 +309,7 @@ Inverts the input for the output. That's it. It's a matrix inversion, not a pers
 * Open the **KFLMIRL** view of the **KFLMIOP / KFLMIRL** page. **KFLMIRL (Calculated)** is the inverse of the KFLMIOP on the page; check it against **KFLMIRL (Original)**
 * To ask for another load at a torque request, type it into **KFLMIRL (Calculated)**. **Reset** goes back to the inverse. A later KFLMIOP write works KFLMIRL out afresh, so do this last
 * The RPM axis follows KFLMIOP's. Type a breakpoint to change it
-* **Write KFLMIOP + KFLMIRL to R1**. Tick **Keep KFLMIOP as it is** to write KFLMIRL alone
+* **Write KFLMIOP + KFLMIRL to Rev. 1**. Tick **Keep KFLMIOP as it is** to write KFLMIRL alone
 
 ---
 
@@ -338,7 +338,7 @@ KFZWOP and KFZW share the **KFZWOP / KFZW** page. Pick the map at the top; each 
 * The page reads KFZWOP from the BIN and takes its new load axis from KFLMIOP; edit the load and RPM axes if you need other breakpoints
 * **KFZWOP (Original)** is the map in the file and **KFZWOP (Calculated, Editable)** the one that is written. Type or paste into it to change the timing. **Reset** takes back what you typed. **Charts** shows both
 * A cell you typed keeps its load and RPM when you move an axis afterwards. MxT says how many cells were extrapolated past the original axis range
-* **Write KFZWOP to R1**. Write KFLMIOP first: KFZWOP shares its load axis
+* **Write KFZWOP to Rev. 1**. Write KFLMIOP first: KFZWOP shares its load axis
 
 ---
 
@@ -371,7 +371,7 @@ This matters because when you rescale the load axis, *every* active ignition swi
 * Pick **KFZW** on the **KFZWOP / KFZW** page. It takes its new load axis from KFLMIOP; edit the load and RPM axes if you need other breakpoints
 * **KFZW (Original)** is the map in the file and **KFZW (Calculated, Editable)** the one that is written. Type or paste into it to change the timing. **Reset** takes back what you typed. **Charts** shows both
 * A cell you typed keeps its load and RPM when you move an axis afterwards. MxT says how many cells were extrapolated past the original axis range
-* **Write KFZW to R1**
+* **Write KFZW to Rev. 1**
 * **DS1 multi-switch:** Open **Multi-Switch**, add each fuel-blend map from your XDF with **+ Add Switch Map** (or take them all with **Load All DS1 Switch Maps**), enter the new max load ceiling, and write them all to the draft at once
 
 ---
@@ -407,7 +407,7 @@ MxT's adapter layer handles the translation from DS1 signal names to the interna
 
 Do as many WOT pulls as possible, starting from the lowest RPM you can manage to the highest. You want a mix of pulls at fixed N75 duty cycles (for building the base linearization curve) and "real world" duty cycles (for validating the result). Different gears, different conditions — more data, better fit.
 
-Import all of your logs into the revision they were recorded on with **Import logs into R0…**. LDRPID reads the revision's WOT logs.
+Import all of your logs into the revision they were recorded on with **Import logs into Rev. 0…**. LDRPID reads the revision's WOT logs.
 
 Then wait. Parsing thousands of WOT data points and fitting the polynomial takes time — especially if you've been thorough about logging.
 
@@ -417,7 +417,7 @@ The linearized duty cycle will be output in **KFLDRL**. It may not be perfect ou
 
 For feed-forward pre-control, MxT will also output a new **KFLDIMX** and x-axis based on estimations from the linearized boost table. This is a ballpark — a starting point for the feed-forward map, not a finished product. Expect to iterate.
 
-Write each map into the draft from the **Write to Binary** panel: **Write KFLDRL to R1** and **Write KFLDIMX to R1**. **PID analysis** lists, by RPM, how the logged WOT rows tracked their boost target.
+Write each map into the draft from the **Write to Binary** panel: **Write KFLDRL to Rev. 1** and **Write KFLDIMX to Rev. 1**. **PID analysis** lists, by RPM, how the logged WOT rows tracked their boost target.
 
 One practical tip: at RPM ranges where the turbo can't produce enough boost to crack the wastegates, request 95% duty cycle. There's no reason to be conservative when you're below the wastegate cracking pressure — you want the turbo spooling as hard as possible.
 
@@ -521,7 +521,7 @@ Log the signals listed above during WOT pulls with DS1. Get pulls across the ful
    * **Target Load (%):** Your maximum specified load target for the intervention check
    * **KFLDIMX Overhead (%):** How much headroom above KFLDRL to give the PID I-limiter (default: 8%)
    * **Min Throttle Angle:** Minimum throttle angle to qualify as WOT data (default: 80 degrees)
-3. The Optimizer reads the revision's WOT logs by itself. The logs bar names them; use **Import logs into R0…** or **Change logs** to choose others
+3. The Optimizer reads the revision's WOT logs by itself. The logs bar names them; use **Import logs into Rev. 0…** or **Change logs** to choose others
 
 The Optimizer automatically detects the platform and uses the MED17 analyzer, which adapts the three-phase algorithm for MED17's signal names and adaptive VE model.
 
@@ -531,7 +531,7 @@ The Optimizer automatically detects the platform and uses the MED17 analyzer, wh
 
 **Details:** The diagnosis in words, mechanical limits, sensor saturation, environmental conditions, transient and safety-mode events, and MED17 fueling, PFI and rail health.
 
-**Boost Control:** Shows the current KFLDRL and KFLDIMX maps side-by-side with the suggested corrections. If the suggestions look reasonable, write them into the draft with **Write KFLDRL to R1** and **Write KFLDIMX to R1**. With no closed-loop WOT logs to suggest from, **Import from LDRPID** takes the LDRPID tab's result instead.
+**Boost Control:** Shows the current KFLDRL and KFLDIMX maps side-by-side with the suggested corrections. If the suggestions look reasonable, write them into the draft with **Write KFLDRL to Rev. 1** and **Write KFLDIMX to Rev. 1**. With no closed-loop WOT logs to suggest from, **Import from LDRPID** takes the LDRPID tab's result instead.
 
 There is no VE Model tab on MED17: the adaptive `fupsrls_w` handles VE correction internally, so persistent load ratio errors at this stage typically point to a mechanical issue (boost leak, wastegate issue, turbo limitation) rather than a map that needs editing.
 

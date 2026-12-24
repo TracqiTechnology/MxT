@@ -4,6 +4,7 @@ import data.logs.RevisionLogStore
 import data.logs.StoredLog
 import data.model.EcuPlatform
 import data.project.Car
+import data.project.revLabel
 import domain.model.logplotter.*
 import domain.model.optimizer.PullSegmenter.PullQuality
 import domain.session.CarSession
@@ -970,7 +971,7 @@ class LogPlotterViewModel(
                     val out = mutableListOf<LogTable>()
                     for (log in stored) {
                         val revNum = log.revision.takeIf { it >= 0 }
-                        val label = if (revNum != null) "R$revNum · ${log.name}" else log.name
+                        val label = if (revNum != null) "${revLabel(revNum)} · ${log.name}" else log.name
                         session.plotter.loadLogTable(log.file, log.id, label, revNum, car.hack5120For(log.revision))?.let { out += it }
                     }
                     for (ext in external) {
@@ -1040,7 +1041,7 @@ class LogPlotterViewModel(
                             val revNum = rev.takeIf { it >= 0 }
                             for (log in session.plotter.listRevisionLogs(car.id, rev)) {
                                 val canon = runCatching { log.file.canonicalPath }.getOrDefault(log.file.absolutePath)
-                                val label = if (revNum != null) "R$revNum · ${log.name}" else log.name
+                                val label = if (revNum != null) "${revLabel(revNum)} · ${log.name}" else log.name
                                 memberFiles.putIfAbsent(canon, CohortLogFile(log.id, log.file, label, revNum, car.hack5120For(rev)))
                             }
                         }
@@ -1050,7 +1051,7 @@ class LogPlotterViewModel(
                                 val revNum = rev.takeIf { it >= 0 }
                                 for (log in logs) {
                                     val canon = runCatching { log.file.canonicalPath }.getOrDefault(log.file.absolutePath)
-                                    val label = if (revNum != null) "${otherCar.name} R$revNum · ${log.name}" else "${otherCar.name} · ${log.name}"
+                                    val label = if (revNum != null) "${otherCar.name} ${revLabel(revNum)} · ${log.name}" else "${otherCar.name} · ${log.name}"
                                     memberFiles.putIfAbsent(canon, CohortLogFile("${otherCar.id}/${log.id}", log.file, label, revNum, otherCar.hack5120For(rev)))
                                 }
                             }

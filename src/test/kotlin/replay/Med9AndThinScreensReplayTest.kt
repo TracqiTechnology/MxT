@@ -107,7 +107,7 @@ class Med9AndThinScreensReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-result") }
             val stockKrkateShown = text("krkte-result")
             assertTrue(stockKrkateShown.toDoubleOrNull()?.let { it > 0.0 } == true, "MED9 stock KRKATE must be positive")
-            onNodeWithText("Write KRKATE to R1").performScrollTo().performClick()
+            onNodeWithText("Write KRKATE to Rev. 1").performScrollTo().performClick()
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()

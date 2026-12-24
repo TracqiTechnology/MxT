@@ -15,14 +15,14 @@ The calibration tools in this guide are tabs of **Calibration** on a car's rail.
 The tools share the same car, draft and logs:
 
 * **Setup holds the definitions.** The map each tool reads and writes, and the log column names, are assigned in **Setup** under Map Definitions and Log Headers. **Quick Setup** applies the assignments bundled in a profile.
-* **Tools write only into a draft.** The stock BIN is R0 and stays locked. Choose **Create draft from R0**, and write buttons name the draft, for example **Write KRKTE to R1**. Without a draft the tool disables writes and tells you to create one. MxT updates supported ME7 checksums on each write. The draft bar shows their state, for example **CS 68/68 OK**.
-* **Tools read the revision's logs.** Logs are filed on the revision that was on the car when they were recorded. A tool that uses logs shows a logs bar that names them, for example *3 logs from R0*. **Import logs into R0…** adds more, **Change logs** picks which ones are read, and **Open Logger** takes you to the Logger when no logs are selected.
+* **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. Choose **Create draft from Rev. 0**, and write buttons name the draft, for example **Write KRKTE to Rev. 1**. Without a draft the tool disables writes and tells you to create one. MxT updates supported ME7 checksums on each write. The draft bar shows their state, for example **CS 68/68 OK**.
+* **Tools read the revision's logs.** Logs are filed on the revision that was on the car when they were recorded. A tool that uses logs shows a logs bar that names them, for example *3 logs from Rev. 0*. **Import logs into Rev. 0…** adds more, **Change logs** picks which ones are read, and **Open Logger** takes you to the Logger when no logs are selected.
 
 Every write asks first and names the map and the revision it will change:
 
-<img src="/documentation/images/dialogs/write_confirmation.png" alt="The confirmation MxT shows before it writes KFMIOP to draft R1" width="800">
+<img src="/documentation/images/dialogs/write_confirmation.png" alt="The confirmation MxT shows before it writes KFMIOP to draft Rev. 1" width="800">
 
-When the draft is ready, choose **Finish R1**, then **Export R1…** to flash. You do not need a second editor to apply a result.
+When the draft is ready, choose **Finish Rev. 1**, then **Export…** in its row on **Revisions** to flash. You do not need a second editor to apply a result.
 
 ### ME7Logger files for the 8D0907551M with the 5120-hack
 
@@ -202,7 +202,7 @@ The **FKKVS** sub-tab bins the closed-loop trims of the revision's logs (`fr_w` 
 2. Open the **Fueling** tab → **FKKVS** sub-tab
 3. Adjust **Min Samples/Cell**, **Threshold (±%)** and **Damping** if the defaults do not suit your data
 4. Compare **FKKVS (Current BIN)** with **FKKVS (Proposed)**
-5. Write the changed cells with **Write FKKVS (… cells) to R1**. The axes are left as they are
+5. Write the changed cells with **Write FKKVS (… cells) to Rev. 1**. The axes are left as they are
 
 Some definitions list the injection-time axis with a rounded 0.004 ms per count. The ECU counts in steps of 1/375 ms, so MxT bins the logs on the times the ECU uses, and the axis on this tab reads a third lower than the definition says.
 
@@ -272,7 +272,7 @@ Import the log into the revision it was recorded on (along with other closed-loo
 
 Navigate to the **Closed Loop** calibration tab.
 
-The **ME7 Logs** tab reads the revision's logs by itself, and the logs bar at the bottom names them. Use **Import logs into R0…** to add your closed loop logs, or **Change logs** to pick which ones are read. The derivative (dMAFv/dt) of the logged MAF voltages will plot on screen. Those vertical clusters represent data at different rates of change for a given MAF voltage. You want to select data under the smallest derivative possible while still covering the widest voltage range. A derivative of 1 is usually a good starting point.
+The **ME7 Logs** tab reads the revision's logs by itself, and the logs bar at the bottom names them. Use **Import logs into Rev. 0…** to add your closed loop logs, or **Change logs** to pick which ones are read. The derivative (dMAFv/dt) of the logged MAF voltages will plot on screen. Those vertical clusters represent data at different rates of change for a given MAF voltage. You want to select data under the smallest derivative possible while still covering the widest voltage range. A derivative of 1 is usually a good starting point.
 
 * Green samples are included by the filter
 * Red samples are excluded by the filter
@@ -283,7 +283,7 @@ Click **Configure Filter** to adjust the filter parameters — minimum throttle 
 
 <img src="/documentation/images/closed_loop_mlhfm_filter.png" alt="Closed Loop: the Configure Filter dialog" width="800">
 
-Click the **Correction** tab and select the **MLHFM** sub-tab. You'll see the current MLHFM in blue and the corrected MLHFM in red. The corrected curve is also displayed in a table on the right. Use **Write MLHFM to R1** to write the corrected values into the draft.
+Click the **Correction** tab and select the **MLHFM** sub-tab. You'll see the current MLHFM in blue and the corrected MLHFM in red. The corrected curve is also displayed in a table on the right. Use **Write MLHFM to Rev. 1** to write the corrected values into the draft.
 
 <img src="/documentation/images/closed_loop_mlhfm_corrected.png" alt="Closed Loop, Correction: the current MLHFM and the corrected one" width="800">
 
@@ -360,7 +360,7 @@ Import both logs into the revision they were recorded on. The Zeitronix logs of 
 
 Navigate to the **Open Loop** calibration tab.
 
-The **ME7 Logs** tab reads all ME7 logs of the revision on the car and every Zeitronix log of the car. For each ME7 log it shows how many open-loop pulls it holds and which Zeitronix log measured them, or why none did. The correction uses every measured pull. Import both kinds with **Import logs into R0…**; **Change logs** limits which logs are read.
+The **ME7 Logs** tab reads all ME7 logs of the revision on the car and every Zeitronix log of the car. For each ME7 log it shows how many open-loop pulls it holds and which Zeitronix log measured them, or why none did. The correction uses every measured pull. Import both kinds with **Import logs into Rev. 0…**; **Change logs** limits which logs are read.
 
 On the **Fueling** sub-tab, you should see the requested AFR from ME7 plotted in blue and the actual AFR from Zeitronix in red. *If the requested AFR doesn't match the actual AFR, the MAF scaling is incorrect.* That's the whole point — you're here to fix that.
 
@@ -376,7 +376,7 @@ The **Alignment** sub-tab draws the engine speed of both logs on one time axis. 
 
 Click **Configure Filter** to adjust the filter — minimum throttle angle, minimum RPM, minimum points per pull for ME7Logger and Zeitronix, and maximum AFR. Note that Zeitronix logs at 40Hz while ME7Logger typically runs at 20Hz, so adjust your point thresholds accordingly.
 
-Click the **Correction** tab. The **MLHFM** sub-tab shows the current MLHFM in blue and the corrected MLHFM in red. Use **Write MLHFM to R1** to write the corrected values into the draft.
+Click the **Correction** tab. The **MLHFM** sub-tab shows the current MLHFM in blue and the corrected MLHFM in red. Use **Write MLHFM to Rev. 1** to write the corrected values into the draft.
 
 <img src="/documentation/images/open_loop_mlhfm_correction.png" alt="Open Loop, Correction: the current MLHFM and the corrected one" width="800">
 
@@ -562,7 +562,7 @@ The pattern is clear: once you exceed what the stock 2.5 bar MAP sensor can meas
 * Under **Target (Desired)**, enter your new MAP sensor upper limit and desired pressure limit
 * MxT rescales the table and its load axis. The **KFMIOP** view shows the current table beside the rescaled one, and the **KFMIRL** view the KFMIRL that follows from it
 * **Boost** and **Boost Comparison** convert each torque cell to the boost pressure it stands for, so you can check the target against your MAP sensor and your logs before you write
-* **Write KFMIOP + KFMIRL to R1** writes both in one go. MxT then warns that the torque monitor no longer matches: open **Torque Monitor** and write `KFMI_UM` (see below)
+* **Write KFMIOP + KFMIRL to Rev. 1** writes both in one go. MxT then warns that the torque monitor no longer matches: open **Torque Monitor** and write `KFMI_UM` (see below)
 * There is nothing to copy across: KFZWOP and KFZW take the rescaled load axis from here
 
 <img src="/documentation/images/workflow/me7-calibration.png" alt="KFMIOP / KFMIRL: the analyzed calibration, the target, and the current table beside the rescaled one" width="800">
@@ -617,7 +617,7 @@ Inverts the input for the output. That's it. It's a matrix inversion, not a pers
 * Open the **KFMIRL** view of the **KFMIOP / KFMIRL** page. **KFMIRL (Calculated)** is the inverse of the KFMIOP on the page; check it against **KFMIRL (Original)**
 * To ask for another load at a torque request, type it into **KFMIRL (Calculated)**. **Reset** goes back to the inverse. A later KFMIOP write works KFMIRL out afresh, so do this last
 * The RPM axis follows KFMIOP's. Type a breakpoint to change it
-* **Write KFMIOP + KFMIRL to R1**. Tick **Keep KFMIOP as it is** to write KFMIRL alone, for example to put right a tune whose KFMIRL was never regenerated
+* **Write KFMIOP + KFMIRL to Rev. 1**. Tick **Keep KFMIOP as it is** to write KFMIRL alone, for example to put right a tune whose KFMIRL was never regenerated
 
 ---
 
@@ -644,7 +644,7 @@ KFZWOP and KFZW share the **KFZWOP / KFZW** page. Pick the map at the top; each 
 * **KFZWOP (Original)** is the map in the file and **KFZWOP (Calculated, Editable)** the one that is written. Type or paste into it to change the timing. **Reset** takes back what you typed. **Charts** shows both
 * A cell you typed keeps its load and RPM when you move an axis afterwards. MxT says how many cells were extrapolated past the original axis range
 * **KFZWOP2** is optimal timing with the intake cam switched. The ECU blends the two maps by the cam factor `fnwue`, so an edit usually belongs in both
-* **Write KFZWOP to R1**
+* **Write KFZWOP to Rev. 1**
 
 ### Torque Monitor and Optimal Timing
 
@@ -670,7 +670,7 @@ The input KFZW/2 is extrapolated to the input KFZW/2 x-axis range (engine load f
 * The page reads the map from the BIN and takes its new load axis from KFMIOP; edit the load and RPM axes if you need other breakpoints
 * **KFZW (Original)** is the map in the file and **KFZW (Calculated, Editable)** the one that is written. Type or paste into it to change the timing. **Reset** takes back what you typed. **Charts** shows both
 * A cell you typed keeps its load and RPM when you move an axis afterwards. MxT says how many cells were extrapolated past the original axis range
-* **Write KFZW to R1**
+* **Write KFZW to Rev. 1**
 
 ### Knock overlay (Beta)
 
@@ -679,7 +679,7 @@ The **Knock** sub-tab projects the knock retard in the revision's logs onto the 
 * Green cells were logged knock-free, amber cells saw 0.75 to 2.25° of retard, and red cells 3.0° or more. The line above the grid gives the samples scanned, the knock events, the peak retard and the number of affected cells
 * A sample counts for the map the ECU was reading: KFZW with `fnwue` at 0, KFZW2 at 1, both in between. Without `fnwue` in the log it counts for both, so log it
 * **1.0× KR** takes out the retard that was logged; **1.25× Safe** takes out a quarter more
-* **Apply Safe Knock Retard** lowers the affected cells of both calculated maps; write the result with **Write KFZW to R1**
+* **Apply Safe Knock Retard** lowers the affected cells of both calculated maps; write the result with **Write KFZW to Rev. 1**
 
 <img src="/documentation/images/kfzw_knock.png" alt="KFZW, Knock: logged knock retard projected onto the timing map" width="800">
 
@@ -716,7 +716,7 @@ In MxT:
 
 * Import the logs into the revision; the logs bar names the logs the tab reads, and **Change logs** picks others
 * Wait for MxT to finish the parse and calculations. **Boost Chart** plots the maximum boost reached at each RPM. An RPM the logs never reached at full throttle is a gap in the line and a blank cell, not 0 psi
-* **KFVPDKSD Table** shows the current map beside the suggested one. **Write KFVPDKSD to R1** writes it
+* **KFVPDKSD Table** shows the current map beside the suggested one. **Write KFVPDKSD to Rev. 1** writes it
 
 <img src="/documentation/images/kfvpdksd_table.png" alt="KFVPDKSD Table: the current map beside the suggested one" width="800">
 
@@ -800,7 +800,7 @@ The stock 0002 holds 50.2 % at 6000 rpm: that map was tuned empirically, and MxT
 
 * Open the WDKUGDN tab with the car's logs imported (full-throttle pulls that carry `nmot`, `wdkba` and the cam angle column set in Setup → Log Headers, `wnwsrm_w` by default)
 * If the definitions hold KFURL or KFPRG twice, choose the one this car uses
-* Read the sources the tab names (KLAF, KUMSRL, cam angles), then **Write WDKUGDN to R1**
+* Read the sources the tab names (KLAF, KUMSRL, cam angles), then **Write WDKUGDN to Rev. 1**
 
 ---
 
@@ -914,7 +914,7 @@ Log these channels simultaneously across various RPM and load conditions (idle, 
 #### Step 2: Load and Analyze
 
 1. Go to the **WDKUGDN** tab and select the **Alpha-N Diagnostic** sub-tab
-2. The sub-tab reads the revision's logs; use **Import logs into R0…** or **Change logs** in the logs bar to choose them
+2. The sub-tab reads the revision's logs; use **Import logs into Rev. 0…** or **Change logs** in the logs bar to choose them
 3. Review the results
 
 <img src="/documentation/images/alpha_n.png" alt="Alpha-N Diagnostic: severity, error type and the error at each RPM" width="800">
@@ -958,7 +958,7 @@ Log the following parameters:
 
 Do as many WOT pulls as possible, starting from the lowest RPM you can manage to the highest. You want a mix of pulls at fixed N75 duty cycles (for building the base linearization curve) and "real world" duty cycles (for validating the result). Different gears, different conditions — more data, better fit.
 
-Import all of your logs into the revision they were recorded on with **Import logs into R0…**. LDRPID reads the revision's WOT logs.
+Import all of your logs into the revision they were recorded on with **Import logs into Rev. 0…**. LDRPID reads the revision's WOT logs.
 
 Then wait. Parsing thousands of WOT data points and fitting the polynomial takes time — especially if you've been thorough about logging. Go make coffee. Come back. If you logged 40+ files, make a second cup.
 
@@ -970,7 +970,7 @@ The linearized duty cycle will be output in **KFLDRL**. It may not be perfect ou
 
 For feed-forward pre-control, MxT will also output a new **KFLDIMX** and x-axis based on estimations from the linearized boost table. This is a ballpark — a starting point for the feed-forward map, not a finished product. Expect to iterate.
 
-Write each map into the draft from the **Write to Binary** panel: **Write KFLDRL to R1** and **Write KFLDIMX to R1**.
+Write each map into the draft from the **Write to Binary** panel: **Write KFLDRL to Rev. 1** and **Write KFLDIMX to Rev. 1**.
 
 **PID analysis** lists, by RPM, how the logged WOT rows tracked their boost target: average error, overshoot and the share of rows within ±50 mbar of target. It is measured from your logs and says nothing about PID stability.
 
@@ -1056,7 +1056,7 @@ definition that points KFTARX anywhere else gets no proposal.
 Open **Limits & MAP** from **Calibration** on an ME7 car with a draft. The screen reads the
 values in the draft BIN and resolves maps against the car's active definition.
 
-<img src="/documentation/images/me7_limits_and_map.png" alt="ME7 Limits & MAP on draft R1, with the MAP Sensor, Boost & Protection and WOT Fueling tabs">
+<img src="/documentation/images/me7_limits_and_map.png" alt="ME7 Limits & MAP on draft Rev. 1, with the MAP Sensor, Boost & Protection and WOT Fueling tabs">
 
 - **MAP Sensor** calculates DSLGRAD and DSLOFS from two voltage and pressure points. Review the calculated
   linearization against the current values before writing the pair.
@@ -1192,7 +1192,7 @@ Get WOT pulls across the full RPM range. More data points produce better suggest
    * **LDRXN Target (%):** Your maximum specified load target for the intervention check (default: 191%)
    * **KFLDIMX Overhead (%):** How much headroom above KFLDRL to give the PID I-limiter (default: 8%)
    * **Min Throttle Angle:** Minimum throttle angle to qualify as WOT data (default: 80°)
-3. The Optimizer reads the revision's WOT logs by itself. The logs bar names them, for example *3 logs from R0 · 1,660 WOT rows*; use **Import logs into R0…** or **Change logs** to choose others
+3. The Optimizer reads the revision's WOT logs by itself. The logs bar names them, for example *3 logs from Rev. 0 · 1,660 WOT rows*; use **Import logs into Rev. 0…** or **Change logs** to choose others
 
 #### Step 4: Review Results
 
@@ -1208,13 +1208,13 @@ The diagnosis in words (for example *BOOST_SHORTFALL — apply KFLDRL correction
 
 ##### Boost Control
 
-Shows the current KFLDRL and KFLDIMX maps side-by-side with the suggested corrections. If the suggestions look reasonable, write them into the draft with **Write KFLDRL to R1** and **Write KFLDIMX to R1**.
+Shows the current KFLDRL and KFLDIMX maps side-by-side with the suggested corrections. If the suggestions look reasonable, write them into the draft with **Write KFLDRL to Rev. 1** and **Write KFLDIMX to Rev. 1**.
 
 <img src="/documentation/images/optimizer_me7_boost.png" alt="Optimizer, Boost Control: current and suggested KFLDRL" width="800">
 
 ##### VE Model
 
-Shows the current KFPBRK map alongside the suggested KFPBRK with load ratio corrections applied. **Write KFPBRK to R1** writes it into the draft.
+Shows the current KFPBRK map alongside the suggested KFPBRK with load ratio corrections applied. **Write KFPBRK to Rev. 1** writes it into the draft.
 
 KFPBRKNW (variable cam timing active) is displayed for reference. The Optimizer currently applies corrections to KFPBRK only because cam state (`nw_w`) is not typically logged. If your vehicle has active variable cam timing, the same ratio approach can be applied manually to KFPBRKNW.
 

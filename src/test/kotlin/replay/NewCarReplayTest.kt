@@ -129,7 +129,7 @@ class NewCarReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) { runCatching { text(cell) == "5000.00" }.getOrDefault(false) }
             editCell(cell, "5200")
             onNodeWithTag(cell).assertTextEquals("5200.00")
-            onNodeWithText("Write KFMIOP + KFMIRL to R1").performClick()
+            onNodeWithText("Write KFMIOP + KFMIRL to Rev. 1").performClick()
             waitForIdle()
             // 100 % torque stood for 212.93 % load and now for 248.23 %, rl of 2550 mbar: x 0.858, and 600 Nm / 0.858 = 699.
             onNodeWithText("Are you sure you want to write KFMIOP and KFMIRL to the binary? Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.858, MDNORM 600 → 700 Nm.").assertExists()
@@ -284,7 +284,7 @@ class NewCarReplayTest : ProjectReplayTest() {
             assertTrue(r1.onTheCar)
             assertContentEquals(tunedBytes, store.revisionBin(carId, 1).readBytes(), "R1 equals the imported file")
             assertContentEquals(sourceBytes, store.revisionBin(carId, 0).readBytes(), "R0 is unchanged")
-            assertText("revision-detail-1", "From R0 · flashed 2026-01-02")
+            assertText("revision-detail-1", "From Rev. 0 · flashed 2026-01-02")
             assertText("revision-name-1", "Test import")
             assertTrue(exists("revision-on-car-1"), "R1 shows as the revision on the car")
             assertFalse(exists("revision-on-car-0"))
@@ -310,7 +310,7 @@ class NewCarReplayTest : ProjectReplayTest() {
         assertEquals("2026-01-02", reloaded.revisions[1].flashedOn)
         assertContentEquals(tunedBytes, restarted.revisionBin(carId, 1).readBytes())
         app(chooser) {
-            assertText("revision-detail-1", "From R0 · flashed 2026-01-02")
+            assertText("revision-detail-1", "From Rev. 0 · flashed 2026-01-02")
             assertTrue(exists("revision-on-car-0"))
         }
     }

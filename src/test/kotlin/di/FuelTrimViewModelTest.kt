@@ -127,7 +127,7 @@ class FuelTrimViewModelTest {
             assertNotNull(loaded.trimResult)
             assertNotNull(loaded.gridData)
             assertTrue(loaded.canWrite)
-            assertEquals("Write 1 cell to R1 draft", loaded.writeLabelText)
+            assertEquals("Write 1 cell to Rev. 1 draft", loaded.writeLabelText)
             assertTrue(loaded.displayedWotExcludedCount > 0, "Expected WOT excluded count > 0")
 
             // Select cell (1,1) -> mapped CellInspection reflects +8% correction and Keep toggles cleanly

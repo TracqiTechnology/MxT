@@ -31,6 +31,8 @@
 - What stays: labels, values, what is missing and where to set it, why a write is off, and a warning that comes from
   this car's own data ("DS1 reads its switch maps, not native KFZW."). One short sentence.
 - A field that needs a definition has a tooltip (`ParameterField`, `InfoTooltip`).
+- A revision is "Rev. 8", never "R8", which reads as the Audi: use `revLabel` (`data.project`). Its files and log ids
+  keep the short form (`R8.bin`, `R8/pull.csv`).
 
 ## Themes
 

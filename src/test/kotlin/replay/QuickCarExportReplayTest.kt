@@ -50,7 +50,7 @@ class QuickCarExportReplayTest : QuickCarBase() {
             waitUntil(timeoutMillis = WAIT_MS) { runCatching { text(cell) == "5000.00" }.getOrDefault(false) }
             editCell(cell, "5200")
             onNodeWithTag(cell).assertTextEquals("5200.00")
-            onNodeWithText("Write KFMIOP + KFMIRL to R1").performClick()
+            onNodeWithText("Write KFMIOP + KFMIRL to Rev. 1").performClick()
             waitForIdle()
             onNodeWithText("Write anyway").performClick()
             val draftBin = File(store.carDir(car.id), "draft/R1.bin")
@@ -66,7 +66,7 @@ class QuickCarExportReplayTest : QuickCarBase() {
             assertContentEquals(editedBytes, readBinBytes(target, editedOffset, 2), "and carries the edit")
             assertContentEquals(draftBytes, draftBin.readBytes(), "the draft is unchanged")
             assertEquals(exportDir.absolutePath, projectFixture!!.uiPrefs.lastDirectory("export_bin"))
-            assertTrue(text("export-status").contains("Exported R1"), text("export-status"))
+            assertTrue(text("export-status").contains("Exported Rev. 1"), text("export-status"))
         }
     }
 
@@ -90,12 +90,12 @@ class QuickCarExportReplayTest : QuickCarBase() {
             waitForTag(cell)
             waitUntil(timeoutMillis = WAIT_MS) { runCatching { text(cell) == "5000.00" }.getOrDefault(false) }
             editCell(cell, "5200")
-            onNodeWithText("Write KFMIOP + KFMIRL to R1").performClick()
+            onNodeWithText("Write KFMIOP + KFMIRL to Rev. 1").performClick()
             waitForIdle()
             onNodeWithText("Write anyway").performClick()
             val draftBin = File(store.carDir(car.id), "draft/R1.bin")
             waitUntil(timeoutMillis = WAIT_MS) { readBinBytes(draftBin, editedOffset, 2).contentEquals(editedBytes) }
-            assertTrue(isFilledOn("draft-finish", "draft-banner"), "with R1 written to, Finish R1 is the filled action")
+            assertTrue(isFilledOn("draft-finish", "draft-banner"), "with R1 written to, Finish Rev. 1 is the filled action")
 
             chooser.queueSave(userBin)
             click("draft-export")

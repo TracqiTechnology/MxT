@@ -127,7 +127,7 @@ class LogPlotterReplayTest : ProjectReplayTest() {
             onNodeWithText("Start Logging").performScrollTo().performClick()
 
             // Wait for recording to complete, detect the WOT pull inside Logger, and save into R0
-            awaitText("Saved to R0 as mxt_log_", timeoutMs = 30_000)
+            awaitText("Saved to Rev. 0 as mxt_log_", timeoutMs = 30_000)
             waitForTag("logger-pull-1", timeoutMs = 15_000)
             waitForTag("logger-plot-saved", timeoutMs = 10_000)
 

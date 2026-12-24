@@ -125,7 +125,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             waitForIdle()
             val expected550 = KrkteCalculator.calculateKrkte(1.2929, 2.6976 / 6.0, 550.0, 0.7, 14.7)
             assertEquals(expected550, text("krkte-result").toDouble(), 1e-4, "EV14 550cc KRKTE")
-            onNodeWithText("Write KRKTE to R1").performScrollTo().performClick()
+            onNodeWithText("Write KRKTE to Rev. 1").performScrollTo().performClick()
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
@@ -139,7 +139,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             waitForIdle()
             val expected1050E85 = KrkteCalculator.calculateKrkte(1.2929, 2.6976 / 6.0, 1050.0, 0.785, 9.8)
             assertEquals(expected1050E85, text("krkte-result").toDouble(), 1e-4, "ID1050x E85 KRKTE")
-            onNodeWithText("Write KRKTE to R1").performScrollTo().performClick()
+            onNodeWithText("Write KRKTE to Rev. 1").performScrollTo().performClick()
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
@@ -151,7 +151,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             slider.performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(10f) }
             waitForIdle()
             assertEquals(expected1050E85 * 1.10, text("krkte-result").toDouble(), 1e-4, "+10% offset")
-            onNodeWithText("Write KRKTE to R1").performScrollTo().performClick()
+            onNodeWithText("Write KRKTE to Rev. 1").performScrollTo().performClick()
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
@@ -161,7 +161,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             slider.performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(-8f) }
             waitForIdle()
             assertEquals(expected1050E85 * 0.92, text("krkte-result").toDouble(), 1e-4, "-8% offset")
-            onNodeWithText("Write KRKTE to R1").performScrollTo().performClick()
+            onNodeWithText("Write KRKTE to Rev. 1").performScrollTo().performClick()
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
@@ -275,7 +275,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             // 3a. Closed Loop polynomial degree sweep: fit degrees 2, 4, 6, 8; write degree 2 vs degree 8!
             openTab("Closed Loop")
             importOnTool(chooser, listOf(ME7_CL_LOG))
-            waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs") == "1 log from R0" }
+            waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs") == "1 log from Rev. 0" }
             val clCorrTab = hasText("Correction") and hasClickAction()
             waitUntil(timeoutMillis = 60_000L) {
                 runCatching { onNode(clCorrTab).assertIsEnabled(); true }.getOrDefault(false)
@@ -324,9 +324,9 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
             // 3b. Open Loop filter threshold + polynomial degree sweep (degrees 3 & 6)
             openTab("Open Loop")
             importOnTool(chooser, listOf(ME7_OL_LOG, ME7_ZEIT_LOG))
-            waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs-afr") == "1 log from R0" }
+            waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs-afr") == "1 log from Rev. 0" }
             keepOnly(ME7_OL_LOG.name)
-            waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs") == "1 log from R0" }
+            waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs") == "1 log from Rev. 0" }
 
             // Adjust Open Loop filter thresholds via Configure Filter dialog
             onNodeWithTag("ol-configure-filter").performClick()

@@ -15,14 +15,14 @@ class FuelTrimBaseTest {
     fun `logs of another revision than the draft's parent are refused and the screen says which`() {
         val base = FuelTrimBase.resolve(setOf(0), draftNumber = 3, draftParent = 2)
         assertIs<FuelTrimBase.Refused>(base)
-        assertTrue("R0" in base.reason && "R3" in base.reason && "R2" in base.reason, base.reason)
+        assertTrue("Rev. 0" in base.reason && "Rev. 3" in base.reason && "Rev. 2" in base.reason, base.reason)
     }
 
     @Test
     fun `logs spanning two revisions are refused`() {
         val base = FuelTrimBase.resolve(setOf(0, 2), draftNumber = 3, draftParent = 2)
         assertIs<FuelTrimBase.Refused>(base)
-        assertTrue("R0, R2" in base.reason, base.reason)
+        assertTrue("Rev. 0, Rev. 2" in base.reason, base.reason)
     }
 
     @Test

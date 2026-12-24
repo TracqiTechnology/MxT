@@ -1,5 +1,6 @@
 package domain.model.logplotter
 
+import data.project.revLabel
 import domain.model.optimizer.PullSegmenter.PullQuality
 import kotlin.math.PI
 import kotlin.math.abs
@@ -987,7 +988,7 @@ object VirtualDynoCalculator {
             val boost = if (isImp) p.metrics.peakBoostPsi else p.metrics.peakBoostMbar
             val baseCols = listOf(
                 p.shortLabel,
-                p.revision?.let { "R$it" } ?: "",
+                p.revision?.let { revLabel(it) } ?: "",
                 "\"${p.logLabel.replace("\"", "\"\"")}\"",
                 p.gear.toString(),
                 p.quality.name,

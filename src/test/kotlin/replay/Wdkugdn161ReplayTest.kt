@@ -60,7 +60,7 @@ class Wdkugdn161ReplayTest {
         const val BIN = "example/me7/bin/8D0907551M-0002.bin"
         const val KLAF_XDF = "src/test/resources/wdkugdn/8D0907551M-0002-wdkugdn-klaf.xdf"
         const val LOG = "example/me7/logs/me7/log_typical_20200922_105012.csv"
-        const val WRITE = "Write WDKUGDN to R1"
+        const val WRITE = "Write WDKUGDN to Rev. 1"
         const val QUESTION = "Are you sure you want to write WDKUGDN to the binary?"
         const val WDKUGDN_Z = 0x14B56
 

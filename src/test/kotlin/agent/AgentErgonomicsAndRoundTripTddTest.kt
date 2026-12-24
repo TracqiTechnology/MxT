@@ -81,13 +81,13 @@ class AgentErgonomicsAndRoundTripTddTest {
             assertTrue(wr["ok"]!!.jsonPrimitive.boolean && wr["written"]!!.jsonPrimitive.boolean)
 
             // Explicitly opening revision=0 must read R0 (baseNmax), NOT silently attach draft R1 (7500),
-            // and must report existing_draft="R1" while refusing finish_draft while detached.
+            // and must report existing_draft="Rev. 1" while refusing finish_draft while detached.
             val reopenR0 = eng.callTool("mxt_project", buildJsonObject {
                 put("action", "open_car"); put("car_id", carId); put("revision", 0); put("load_logs", false)
             })
             assertTrue(reopenR0["ok"]!!.jsonPrimitive.boolean)
             assertNull(reopenR0["open_draft"]?.takeIf { it !is JsonNull }, "Explicit revision=0 must not attach draft")
-            assertEquals("R1", reopenR0["existing_draft"]!!.jsonPrimitive.content, "existing_draft must report R1 on disk")
+            assertEquals("Rev. 1", reopenR0["existing_draft"]!!.jsonPrimitive.content, "existing_draft must report R1 on disk")
             val r0Nmax = eng.callTool("mxt_inspect_map", buildJsonObject {
                 put("action", "get"); put("map_name", "NMAX")
             })["z_values"]!!.jsonArray[0].jsonArray[0].jsonPrimitive.double
@@ -104,7 +104,7 @@ class AgentErgonomicsAndRoundTripTddTest {
                 put("action", "open_car"); put("car_id", carId); put("revision", 0); put("open_draft", true); put("load_logs", false)
             })
             assertTrue(explicitAttach["ok"]!!.jsonPrimitive.boolean)
-            assertEquals("R1", explicitAttach["open_draft"]!!.jsonPrimitive.content)
+            assertEquals("Rev. 1", explicitAttach["open_draft"]!!.jsonPrimitive.content)
             val attachedNmax = eng.callTool("mxt_inspect_map", buildJsonObject {
                 put("action", "get"); put("map_name", "NMAX")
             })["z_values"]!!.jsonArray[0].jsonArray[0].jsonPrimitive.double
@@ -116,7 +116,7 @@ class AgentErgonomicsAndRoundTripTddTest {
             })
             assertTrue(explicitNoDraft["ok"]!!.jsonPrimitive.boolean)
             assertNull(explicitNoDraft["open_draft"]?.takeIf { it !is JsonNull })
-            assertEquals("R1", explicitNoDraft["existing_draft"]!!.jsonPrimitive.content)
+            assertEquals("Rev. 1", explicitNoDraft["existing_draft"]!!.jsonPrimitive.content)
             val noDraftNmax = eng.callTool("mxt_inspect_map", buildJsonObject {
                 put("action", "get"); put("map_name", "NMAX")
             })["z_values"]!!.jsonArray[0].jsonArray[0].jsonPrimitive.double
@@ -127,7 +127,7 @@ class AgentErgonomicsAndRoundTripTddTest {
                 put("action", "open_car"); put("car_id", carId); put("load_logs", false)
             })
             assertTrue(reopenDraft["ok"]!!.jsonPrimitive.boolean)
-            assertEquals("R1", reopenDraft["open_draft"]!!.jsonPrimitive.content)
+            assertEquals("Rev. 1", reopenDraft["open_draft"]!!.jsonPrimitive.content)
             val draftNmax = eng.callTool("mxt_inspect_map", buildJsonObject {
                 put("action", "get"); put("map_name", "NMAX")
             })["z_values"]!!.jsonArray[0].jsonArray[0].jsonPrimitive.double
