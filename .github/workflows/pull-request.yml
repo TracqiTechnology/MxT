@@ -287,7 +287,8 @@ jobs:
     name: Bug-fix tests fail without the fix
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Runs every changed test twice: 230 of them, end-to-end ones included, take about 50 minutes.
+    timeout-minutes: 90
     permissions:
       contents: read
       pull-requests: read
