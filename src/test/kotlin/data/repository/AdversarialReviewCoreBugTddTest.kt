@@ -250,6 +250,31 @@ class AdversarialReviewCoreBugTddTest {
         }
     }
 
+    /** The 2017 XDF gives KFTARX the engine speeds at 0x15FD8; the 551M reads them at 0x12AB6, with their count 8 in the word before. */
+    @Test
+    fun `the definitions name the axes the ECU reads, and the file's own ones for another software`(@TempDir dir: File) {
+        val stock = File(dir, "stock.bin").also { File("example/me7/bin/8D0907551M-0002.bin").copyTo(it) }
+        val other = File(dir, "other.bin").also { it.writeBytes(stock.readBytes().also { bytes -> bytes[0x12AB4] = 9 }) }
+        val store = ProjectStore(File(dir, "store"))
+        val controller = AppProjectController(store)
+        val cal = StoreCalibrationRepository(controller, createStoreBinWriteGateway(controller.draftService), asyncDispatchers)
+        fun listed() = cal.state.value.tableDefinitions.single { it.tableName == "KFTARX" }.yAxis!!.address
+        fun read() = cal.state.value.tables.singleOrNull { it.first.tableName == "KFTARX" }?.first?.yAxis?.address
+        try {
+            val xdf = File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf").absolutePath
+            val car = store.createCar(store.addCustomer("You").id, "Car", EcuPlatform.ME7, stock, CarDefinitions(xdf = xdf), null, null)
+            controller.openCar(car.id)
+            awaitCondition("the stock file is read") { read() != null }
+            assertEquals(0x12AB6 to 0x12AB6, listed() to read())
+            controller.setWorkingBin(other)
+            awaitCondition("the other file is read") { cal.state.value.mapSource?.name == other.name }
+            assertEquals(0x15FD8 to 0x15FD8, listed() to read())
+        } finally {
+            cal.close()
+            controller.close()
+        }
+    }
+
     @Test
     fun `StoreCalibrationRepository same-XDF BIN-A to BIN-B to BIN-A switch invalidates lastBinKey and restores BIN-A tables`(@TempDir dir: File) {
         val sharedXdf = File(dir, "shared.xdf").also { writeSimpleXdf(it, "MAP_SHARED", "0x10") }

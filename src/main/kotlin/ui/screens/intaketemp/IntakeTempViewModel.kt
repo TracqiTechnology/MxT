@@ -202,7 +202,7 @@ class IntakeTempViewModel(
                     displacementLiters = fueling.displacement,
                     cylinders = fueling.numCylinders,
                     hack5120 = hack5120,
-                    selectedMaps = IntakeTempTables.exactPicks(session.calibration.selectedMapAssignments(), calibration.tables)
+                    selectedMaps = session.calibration.selectedMapAssignments()
                 )
                 val result = IntakeTempCalibrator.analyze(
                     snapshot, tables, rows, state.peakLoadText.parseDecimalOrNull(), correctFilling = false, edits = edits

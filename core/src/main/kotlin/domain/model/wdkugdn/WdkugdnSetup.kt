@@ -43,31 +43,11 @@ class WdkugdnSetup(
             scaleMismatchRefusal()?.let { add(it) }
         }
 
-    /**
-     * True when a `KFURL` definition uses a halved 5120-physical XDF display equation
-     * (~2.29e-6..3.2e-6 per count instead of native ~4.58e-6 per count for 16-bit KFURL).
-     */
-    private fun is5120PhysicalKfurlDef(def: TableDefinition): Boolean {
-        if (def.zAxis.sizeBits != 16) return false
-        val slope = Hack5120Mode.linearSlope(def.zAxis) ?: return false
-        return slope in 1.5e-6..3.4e-6
-    }
-
-    /**
-     * True when a `KFPRG` definition uses a doubled 5120-physical XDF display equation
-     * (~0.078125 per count instead of native ~0.0390625 per count for 16-bit KFPRG).
-     */
-    private fun is5120PhysicalKfprgDef(def: TableDefinition): Boolean {
-        if (def.zAxis.sizeBits != 16) return false
-        val slope = Hack5120Mode.linearSlope(def.zAxis) ?: return false
-        return slope in 0.060..0.120
-    }
-
     private fun scaleMismatchRefusal(): String? {
         val urlDef = kfurl.table?.first ?: return null
         val prgDef = kfprg.table?.first ?: return null
-        val urlIs5120Phys = is5120PhysicalKfurlDef(urlDef)
-        val prgIs5120Phys = is5120PhysicalKfprgDef(prgDef)
+        val urlIs5120Phys = Hack5120Mode.is5120ScaledKfurl(urlDef)
+        val prgIs5120Phys = Hack5120Mode.is5120ScaledKfprg(prgDef)
         if (urlIs5120Phys != prgIs5120Phys) {
             return "KFURL and KFPRG use mismatched XDF pressure scales (one stock ECU scale, one 5120 physical scale). Pick both from the same scale."
         }
@@ -80,7 +60,7 @@ class WdkugdnSetup(
         val urlDef = urlTable.first
         // A 5120-physical XDF (e.g. 5120-nyet.xdf, slope ~3e-6) ALREADY maps KFURL/KFPRG into
         // physical 1013 hPa space, so never halve pvdk even if maxKfurl slightly exceeds 0.16!
-        if (is5120PhysicalKfurlDef(urlDef)) return Wdkugdn.REFERENCE_PVDK_HPA
+        if (Hack5120Mode.is5120ScaledKfurl(urlDef)) return Wdkugdn.REFERENCE_PVDK_HPA
         val maxKfurl = urlTable.second.zAxis.flatMap { it.asList() }.filter { it.isFinite() }.maxOrNull() ?: 0.0
         val nativeEcu5120 = (hack5120 && maxKfurl > 0.16) || maxKfurl > 0.175
         return if (nativeEcu5120) Wdkugdn.REFERENCE_PVDK_HPA * 0.5 else Wdkugdn.REFERENCE_PVDK_HPA
@@ -94,8 +74,14 @@ class WdkugdnSetup(
         val kumsrlValue = (kumsrl as? WdkugdnInputs.Kumsrl.Found)?.value ?: return null
         val klafValue = klafUse?.value ?: return null
         val refPvdk = referencePvdkHpa(hack5120)
-        return Wdkugdn.Inputs(wdkugdn, kfwdkmsn, urlWdkTable.second, prgWdkTable.second, kumsrlValue, klafValue, refPvdk)
+        val stockSensor = Hack5120Mode.isStockSensorBehind5120View(urlWdkTable, hack5120)
+        val url = if (stockSensor) scaled(urlWdkTable.second, 2.0) else urlWdkTable.second
+        val prg = if (stockSensor) scaled(prgWdkTable.second, 0.5) else prgWdkTable.second
+        return Wdkugdn.Inputs(wdkugdn, kfwdkmsn, url, prg, kumsrlValue, klafValue, refPvdk)
     }
+
+    private fun scaled(map: Map3d, factor: Double): Map3d =
+        Map3d(map.xAxis.copyOf(), map.yAxis.copyOf(), Array(map.zAxis.size) { r -> Array(map.zAxis[r].size) { c -> map.zAxis[r][c] * factor } })
 
     companion object {
         fun resolve(mapList: List<WdkTable>, assignedKfurl: WdkTable?, assignedKfprg: WdkTable?): WdkugdnSetup {

@@ -37,8 +37,8 @@ import kotlin.time.Duration.Companion.minutes
 import support.runReplayUiTest
 
 /**
- * #253: the 551M XDF holds KFURL twice (both at 0x1BDCA, 6 cam rows x 10 rpm columns, u16: "..." scaled
- * 0.000005 * X and "...2x value" scaled 0.000003 * X). With none assigned in the car's setup the Optimizer does
+ * #253: the 551M XDF holds KFURL twice (both at 0x1BDCA, 6 cam rows x 10 rpm columns, u16: "..." at Bosch's
+ * 0.3 / 65536 and "...2x value" at half of it). With none assigned in the car's setup the Optimizer does
  * not pick one. Every output that depends on the KFURL table says so (the notice above the tabs, the Details
  * warning, the VE Model and Calibration cards, the XDF patch's status, the HTML report), and KFPBRK, the one map
  * fitted through the KFURL model, is not offered anywhere. Setup lists both tables; with the "2x value" one
@@ -137,7 +137,7 @@ class OptimizerKfurlTwiceReplayTest {
                     assertTrue(items.all { "0x1BDCA" in it }, "both show the address: $items")
                     // #192: the plain table is Bosch's 0.3/65536 (0.00000457763671875), not the rounded 0.000005
                     assertEquals(1, items.count { "0.0000045776" in it }, "one is scaled 0.0000045776: $items")
-                    assertEquals(1, items.count { "0.000003" in it }, "one is scaled 0.000003: $items")
+                    assertEquals(1, items.count { "0.0000022888" in it }, "one is scaled 0.0000022888: $items")
                     onNode(
                         hasTestTag("map-picker-item-KFURL") and hasText("2x value", substring = true)
                     ).performClick()
@@ -146,7 +146,7 @@ class OptimizerKfurlTwiceReplayTest {
                     waitForIdle()
                     val assigned = checkNotNull(open.fixture.findMap(CalibrationMapSlot.KFURL)) { "Setup did not assign a KFURL" }
                     assertTrue(
-                        assigned.first.zAxis.equation.startsWith("0.000003"),
+                        assigned.first.zAxis.equation.startsWith("0.0000022888"),
                         "the assigned table is the 2x value one: ${assigned.first.zAxis.equation}"
                     )
 
@@ -159,19 +159,12 @@ class OptimizerKfurlTwiceReplayTest {
                     }
                     openTab("Signal chain")
                     assertTrue("kfpbrk" in offeredExports(), "KFPBRK is offered: ${offeredExports()}")
-                    val rows = pair.wotRows
-                    assertEquals("0 % of $rows rows OK", cardText("opt-chain-ok-PLSOL"), "PLSOL card")
-                    assertEquals("0 % of $rows rows OK", cardText("opt-chain-ok-VE"), "VE card")
+                    assertEquals(OptimizerChain.ME7.plsolCard, cardText("opt-chain-ok-PLSOL"), "PLSOL card")
+                    assertEquals(OptimizerChain.ME7.veCard, cardText("opt-chain-ok-VE"), "VE card")
                     selectLink("PLSOL")
-                    assertEquals(
-                        "$rows of $rows WOT rows have a simulated pssol more than 30 mbar from the logged one.",
-                        textOfTag("opt-link-finding"), "PLSOL finding"
-                    )
+                    assertEquals(OptimizerChain.ME7.plsolFinding, textOfTag("opt-link-finding"), "PLSOL finding")
                     selectLink("VE")
-                    assertEquals(
-                        "$rows of $rows WOT rows have a logged rl more than 3 % off the VE model's load.",
-                        textOfTag("opt-link-finding"), "VE finding"
-                    )
+                    assertEquals(OptimizerChain.ME7.veFinding, textOfTag("opt-link-finding"), "VE finding")
                     openTab("VE Model")
                     assertEquals(1, count("opt-kfpbrk-write"), "VE Model offers the KFPBRK write")
                     openTab("Export")

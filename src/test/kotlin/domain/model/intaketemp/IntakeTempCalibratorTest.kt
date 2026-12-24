@@ -422,14 +422,13 @@ class IntakeTempCalibratorTest {
 
     /**
      * The stock file's code at 0x60F8 to 0x6106 looks nmot_w up on the axis with its count at 0x12AB4 and keeps the place in
-     * RAM 0x8F36, which 0x70264 to 0x7027A hands to the lookup of KFTARX: 1000, 1500, 2000 … rpm. The 2017 XDF puts
-     * KFTARX's engine speeds at 0x15FD8, 400, 600, 800 … rpm, so its "2500 rpm" row is the one the ECU uses at 4000.
+     * RAM 0x8F36, which 0x70264 to 0x7027A hands to the lookup of KFTARX: 1000, 1500, 2000 … rpm. The words at 0x15FD8 are
+     * 400, 600, 800 … rpm, so a "2500 rpm" row from there is the one the ECU uses at 4000. MxT corrects that place itself.
      */
     @Test
     fun `a definition with another KFTARX axis than the ECU's gets no proposal`() {
-        val old = read("8D0907551M-20170411-16bit-kfzw.xdf")
+        val old = maps.map { (d, m) -> if (d.tableName == "KFTARX") d.copy(yAxis = d.yAxis!!.copy(address = 0x15FD8)) to m else d to m }
         val t = IntakeTempTables.resolve(old, old.first { it.first.tableName == "KFLDRL" }, bin.readBytes())
-        assertEquals(400.0, t.kftarx!!.second.yAxis[0])
         val r = analyze(pull(4000.0, 2.0), cal = EcuCalibrationSnapshot.fromMapList(old, EcuPlatform.ME7, "old"), t = t)
         assertEquals(emptyList(), r.changed)
         assertNull(r.kftarx)
@@ -437,17 +436,12 @@ class IntakeTempCalibratorTest {
         assertNull(tables.wrongAxis)
     }
 
-    /** 0.000003 is not half of 0.00000457763671875, the scale of the other KFURL at 0x1BDCA. */
     @Test
-    fun `only the KFURL pick with the rounded scale is left out of Setup's picks`() {
-        fun pick(title: String, equation: String) = maps.map { it.first }.single { it.tableName == title && it.zAxis.equation.startsWith(equation) }
-            .let { MapAssignment(it.tableName, it.tableDescription, it.zAxis.unit) }
-        val other = "kfprg" to pick("KFPRG", "0.0390625")
-        val key = CalibrationMapSlot.KFURL.storageKey
-        val exact = mapOf(other, key to pick("KFURL", "0.0000045"))
-        assertEquals(exact, IntakeTempTables.exactPicks(exact, maps))
-        assertEquals(mapOf(other), IntakeTempTables.exactPicks(mapOf(other, key to pick("KFURL", "0.000003")), maps))
-        assertEquals(mapOf(other), IntakeTempTables.exactPicks(mapOf(other), maps))
+    fun `the 2017 XDF, which names another place for KFTARX's engine speeds, gets a proposal for the ECU's`() {
+        val old = read("8D0907551M-20170411-16bit-kfzw.xdf")
+        val r = analyze(cal = EcuCalibrationSnapshot.fromMapList(old, EcuPlatform.ME7, "old"), t = IntakeTempTables.resolve(old, old.first { it.first.tableName == "KFLDRL" }, bin.readBytes()))
+        assertEquals(rpms, r.kftarx!!.proposed.yAxis.toList())
+        assertTrue(r.kftarx!!.changedCells > 0, r.kftarx!!.note)
     }
 
     @Test

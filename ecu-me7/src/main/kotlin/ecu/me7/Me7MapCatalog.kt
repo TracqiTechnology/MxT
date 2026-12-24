@@ -76,7 +76,12 @@ object Me7MapCatalog : EcuMapCatalog {
         val kfprg = kfprgPair?.let { (def, m) ->
             val prgSlope = Hack5120Mode.linearSlope(def.zAxis)
             val isNativeKfprg = prgSlope == null || prgSlope < 0.055
-            if (ctx.effectiveHack5120 && isNativeKfprg) ctx.scaleZ(m, 2.0) else m
+            val stockSensor = kfurlPair != null && Hack5120Mode.isStockSensorBehind5120View(kfurlPair, ctx.effectiveHack5120)
+            when {
+                ctx.effectiveHack5120 && isNativeKfprg -> ctx.scaleZ(m, 2.0)
+                stockSensor && Hack5120Mode.is5120ScaledKfprg(def) -> ctx.scaleZ(m, 0.5)
+                else -> m
+            }
         }
 
         val profImx = ctx.byProfilePair("KFLDIMX")
@@ -188,10 +193,10 @@ object Me7MapCatalog : EcuMapCatalog {
     private fun normalizeKfurlWithScale(def: TableDefinition?, map: Map3d, hack5120: Boolean): Pair<Map3d, Double> {
         val urlSlope = def?.let { Hack5120Mode.linearSlope(it.zAxis) }
         val maxU = map.zAxis.flatMap { it.asList() }.filter { it.isFinite() }.maxOrNull() ?: 0.0
-        return if (hack5120 && maxU > 0.17 && (urlSlope == null || urlSlope > 3.4e-6)) {
-            scaleMapZ(map, 0.5) to 0.5
-        } else {
-            map to 1.0
+        return when {
+            hack5120 && maxU > 0.17 && (urlSlope == null || urlSlope > 3.4e-6) -> scaleMapZ(map, 0.5) to 0.5
+            def != null && Hack5120Mode.isStockSensorBehind5120View(def to map, hack5120) -> scaleMapZ(map, 2.0) to 2.0
+            else -> map to 1.0
         }
     }
 
@@ -325,7 +330,7 @@ object Me7MapCatalog : EcuMapCatalog {
         } ?: (null to 1.0)
         val normalizeKfurlScalar: (Double, Double?) -> Double = when {
             kfurlZScale != 1.0 -> { scalar, rawAuto ->
-                if ((rawAuto != null && kotlin.math.abs(scalar - rawAuto) < 1e-4) || scalar > 0.17) {
+                if ((rawAuto != null && kotlin.math.abs(scalar - rawAuto) < 1e-4) || (kfurlZScale < 1.0 && scalar > 0.17)) {
                     scalar * kfurlZScale
                 } else {
                     scalar
@@ -399,10 +404,8 @@ object Me7MapCatalog : EcuMapCatalog {
             (!Me7ProtectionMaps.isAxisOrPointerTable(def) && def.tableDescription.trim().equals(symbol, ignoreCase = true))
 
     /**
-     * Prefer the exact native Bosch KFURL definition (~4.58e-6 %/hPa per count, without "2x"
-     * display alias). Some community dual XDFs round the "2x" 5120 KFURL alias to 0.000003*X
-     * (+31% off true half-slope 0.0000022888*X); selecting the exact native definition keeps
-     * WDKUGDN, Optimizer, and writes exact in both stock and 5120 modes.
+     * Prefer the native Bosch KFURL definition (0.3/65536 %/hPa per count, without "2x" display
+     * alias), so KFURL and KFPRG always share identical ECU pressure scale.
      */
     private fun resolveNativeKfurl(mapList: List<Pair<TableDefinition, Map3d>>): Pair<TableDefinition, Map3d>? {
         fun isValidKfurl(d: TableDefinition, m: Map3d): Boolean {

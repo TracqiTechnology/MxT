@@ -39,27 +39,25 @@ package replay
  *   mean rl_w 220.8436 -> "220.8"; mean pvds_w 2619.7446, mean psrg_w 2475.2193
  *   first row: pvds_w 2489.84, psrg_w 1152.66
  *
- * ── 551M, PLSOL and VE (bounds, not per-row verdicts) ─────────────────────────────────────────
+ * ── 551M, PLSOL and VE ───────────────────────────────────────────────────────────────────────
  *   The logs were recorded on the 5120 hPa BIN (my_8D0907551M-5120.ecu), so the chain sessions open
  *   8D0907551M-002_5120-stock_map-nyet.bin. Its XDF (8D0907551M-20190711.xdf) holds KFURL twice at
- *   0x1BDCA, 6 cam rows x 10 rpm columns, u16 LSB first: "..." scaled 0.000005 * X and "...2x value"
- *   scaled 0.000003 * X. With none named in the car's setup the cards read "Can't check: KFURL is defined
- *   twice in the definition file". The session names the "2x value" table (the BIN stores the words
- *   doubled, 43692 in the first cell, against 21846 in the stock 0002 BIN): the first cam row (2 deg)
- *   at the rpm by linear interpolation on the rpm axis (680 .. 6000), KFURL 0.1258 .. 0.1324 %/hPa.
- *   KFPRG is the 70 hPa scalar, intake air 20 C, coolant 96 C, ftbr = 273 / (20 + 76 * 0.02 + 273)
- *   * (20 + 673.425) / 731.334 = 0.8789. KFPBRK is not decoded; it multiplies the result by fpbrkds,
- *   bounded here to 1.0 .. 1.06 (the BIN's map is 1.0158 .. 1.036). Over all 1488 rows:
- *     VE    : rl_w / ((pvdks_w * 1.016 * fpbrkds - pus_w / 1013 * 70) * KFURL * ftbr) is more than
- *             3 % from 1 on every row for every fpbrkds in 1.0 .. 1.06                  -> 0 / 1488 -> 0
- *     PLSOL : |(rlsol_w / (KFURL * ftbr) + 70) / fpbrkds - pssol_w| is at least 138.4 mbar
- *             on every row for every fpbrkds in 1.0 .. 1.06 (limit 30)                 -> 0 / 1488 -> 0
- *             (#218: pssol_w is the manifold setpoint before vpsspls_w, so the model's pssol is not divided by
- *             1.016; with that divisor the bound was 149.2. Re-derived with a script over the logs and the
- *             XDF/BIN above, fpbrkds in steps of 0.001.)
- *   (With the other table, 0.000005 * X, the nearest row is 391.3 mbar off and no row passes VE either.)
- *   Before the KFURL lookup read the rpm on the cam axis it returned 0 on those rows (the cam rows above
- *   43 deg hold 0), the VE model gave no load, and the VE card had nothing to check.
+ *   0x1BDCA, 6 cam rows x 10 rpm columns, u16 LSB first: Bosch's 0.3 / 65536, and "...2x value" for a
+ *   5120 hPa sensor, which is half of that (the file rounds it to 0.000003). With none named in the car's
+ *   setup the cards read "Can't check: KFURL is defined twice in the definition file". The session names the
+ *   "2x value" table (the BIN stores the words doubled, 43692 in the first cell, against 21846 in the stock
+ *   0002 BIN). From the BIN's words, linear between breakpoints and held at the ends:
+ *     KFURL   first cam row (0x1BDCA) x 0.15 / 65536 over rpm (0x1BDB6, / 4): 0.0950 .. 0.1010 %/hPa
+ *     KFPBRK  0x1BB4E / 32768 over load (0x1BB3A x 0.0234375) and rpm (0x1BB26 / 4): 1.0 .. 1.0234
+ *     KFPRG   the 70 hPa scalar at 1013 hPa, x pus_w / 1013
+ *     ftbr    273 / (tans + (96 - tans) * 0.02 + 273) * (tans + 673.425) / 731.334, tans from the log
+ *   Over all 1488 rows:
+ *     PLSOL : |(rlsol_w / (KFURL * ftbr) + KFPRG) / KFPBRK(rlsol_w) - pssol_w| > 30 mbar on 1060
+ *             -> 428 / 1488 = 28.76 % -> 29     (#218: pssol_w is before vpsspls_w, so not divided by 1.016)
+ *     VE    : rl / ((pvdks_w * 1.016 * KFPBRK(load) - KFPRG) * KFURL * ftbr) is more than 3 % from 1 on 904,
+ *             load being the same formula with 1.016 for KFPBRK
+ *             -> 584 / 1488 = 39.25 % -> 39
+ *   (With the other table no row passes either check.)
  */
 object OptimizerChain {
 
@@ -81,8 +79,18 @@ object OptimizerChain {
         val torquePlots: List<Plot>,
         val boostPlots: List<Plot>,
         /** The VE card's logged-load series: the simulator reads rl where the log has it, so it is named rl. */
-        val vePlots: List<Plot> = emptyList()
-    )
+        val vePlots: List<Plot> = emptyList(),
+        /** % of the WOT rows that pass, and how many do not. */
+        val plsolPercent: Int = 0,
+        val plsolOff: Int = 0,
+        val vePercent: Int = 0,
+        val veOff: Int = 0
+    ) {
+        val plsolCard get() = "$plsolPercent % of $wotRows rows OK"
+        val plsolFinding get() = "$plsolOff of $wotRows WOT rows have a simulated pssol more than 30 mbar from the logged one."
+        val veCard get() = "$vePercent % of $wotRows rows OK"
+        val veFinding get() = "$veOff of $wotRows WOT rows have a logged rl more than 3 % off the VE model's load."
+    }
 
     private const val TOLERANCE_NOTE = "mbar"
 
@@ -106,7 +114,11 @@ object OptimizerChain {
             Plot("pssol_w (requested)", 1488, 1842.9052, 1880.0 to 980.234),
             Plot("pvdks_w (actual)", 1488, 1525.7937, 1880.0 to 899.531)
         ),
-        vePlots = listOf(Plot("rl (logged)", 1488, null, 1880.0 to 60.0))
+        vePlots = listOf(Plot("rl (logged)", 1488, null, 1880.0 to 60.0)),
+        plsolPercent = 29,
+        plsolOff = 1060,
+        vePercent = 39,
+        veOff = 904
     )
 
     val MED17_PVDG1 = Expect(

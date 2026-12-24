@@ -2,10 +2,7 @@ package domain.model.intaketemp
 
 import data.parser.bin.InlineLayout
 import data.parser.xdf.TableDefinition
-import data.project.MapAssignment
 import domain.math.map.Map3d
-import domain.model.calibration.MapSlotResolver
-import domain.model.me7.Hack5120Mode
 import domain.model.me7.Me7ProtectionMaps
 import domain.model.plsol.Plsol
 import domain.model.rlsol.Rlsol
@@ -13,7 +10,6 @@ import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.simulator.plant.EngineLogSample
 import domain.model.simulator.plant.EnginePlantCalibrator
 import domain.model.simulator.plant.interpolateGrid
-import domain.port.CalibrationMapSlot
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ln
@@ -44,8 +40,8 @@ data class IntakeTempTables(
 ) {
     companion object {
         /**
-         * [bin] is the file the tables were read from. The 2017 551M XDFs and the 2019 KP give KFTARX the engine speeds
-         * at 0x15FD8, 400 to 6000 rpm; the ECU's code takes them from 0x12AB6, 1000 to 6000 rpm, as the 2019 XDF does.
+         * [bin] is the file the tables were read from. An ME7 reads an axis with its count in front, so KFTARX with one that
+         * has none is a definition for another ECU: its cells would be filled for the wrong engine speeds.
          */
         fun resolve(tables: List<Pair<TableDefinition, Map3d>>, kfldrl: Pair<TableDefinition, Map3d>?, bin: ByteArray): IntakeTempTables {
             fun named(symbol: String) = tables.firstOrNull { (d, m) ->
@@ -55,22 +51,6 @@ data class IntakeTempTables(
             val kftarx = named("KFTARX")
             val wrong = kftarx?.first?.let { listOfNotNull(it.xAxis, it.yAxis) }?.firstOrNull { !it.isVirtual && it.indexCount > 1 && !InlineLayout.hasEcuCount(bin, it) }
             return IntakeTempTables(kftarx, named("FWFTBRTA"), named("LDIATA"), kfldrl, wrong?.address)
-        }
-
-        /**
-         * Setup's [picks] without a KFURL whose scale is a rounded copy of another one's at the same address: the 2019 551M
-         * XDF gives the KFURL for 5120 files 0.000003 %/hPa a count, where half the scale of its exact one is 0.00000229.
-         * Without that pick the snapshot reads the exact one and halves it for those files itself.
-         */
-        fun exactPicks(picks: Map<String, MapAssignment>, tables: List<Pair<TableDefinition, Map3d>>): Map<String, MapAssignment> {
-            val key = CalibrationMapSlot.KFURL.storageKey
-            val picked = MapSlotResolver.resolve(picks[key], tables)?.first ?: return picks
-            val scale = Hack5120Mode.linearSlope(picked.zAxis) ?: return picks
-            val rounded = tables.any { (other, _) ->
-                val exact = Hack5120Mode.linearSlope(other.zAxis)
-                other.zAxis.address == picked.zAxis.address && exact != null && exact > scale && abs(scale - exact / 2) > 0.01 * exact
-            }
-            return if (rounded) picks - key else picks
         }
     }
 }

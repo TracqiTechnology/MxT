@@ -69,12 +69,16 @@ class IntakeTempViewModelTest {
         }
     }
 
+    private companion object {
+        const val XDF = "example/me7/xdf/8D0907551M-20190711.xdf"
+    }
+
     private fun onStock(
-        tmp: File, xdf: String = "8D0907551M-20190711.xdf", logs: FakeLogSessionRepository = FakeLogSessionRepository(),
+        tmp: File, xdf: File = File(XDF), logs: FakeLogSessionRepository = FakeLogSessionRepository(),
         file: String = "8D0907551M-0002.bin", hack5120: Boolean = false, test: Car.() -> Unit
     ) = runTest {
         val bin = File("example/me7/bin/$file").copyTo(File(tmp, "R1.bin"))
-        val definitions = File("example/me7/xdf/$xdf").inputStream().use { XdfParser.parseToList(it) }.second
+        val definitions = xdf.inputStream().use { XdfParser.parseToList(it) }.second
         val tables = bin.inputStream().use { BinParser.parseToList(it, definitions) }
         val calibration = FakeCalibrationRepository(CalibrationState(tables = tables, tableDefinitions = definitions, binFile = bin, mapSource = bin))
         val settings = FakeCarSettingsRepository(initialHack5120 = hack5120)
@@ -245,7 +249,7 @@ class IntakeTempViewModelTest {
     /**
      * This file counts pressures in halves and is the stock tune otherwise, so it asks for stock's 1570.3 hPa. The XDF shows
      * its KFURL at 0x1BDCA in %/hPa per count as 0.00000457763671875, which is exact, and as 0.000003 for this file, a
-     * rounded half of that (0.00000229): the pressures would come out a quarter too low.
+     * rounded half of that (0.00000229): read as written, the pressures would come out a quarter too low.
      */
     @Test
     fun `Setup's KFURL for the 5120 file does not bring its rounded scale into the pressures`(@TempDir tmp: File) =
@@ -279,10 +283,10 @@ class IntakeTempViewModelTest {
     }
 
     @Test
-    fun `a definition with the wrong KFTARX axis offers nothing to write`(@TempDir tmp: File) = onStock(tmp, "8D0907551M-20170411-16bit-kfzw.xdf") {
+    fun `a definition with the wrong KFTARX axis offers nothing to write`(@TempDir tmp: File) = onStock(tmp, xdf = ColdLogs.kftarxElsewhere(File(XDF), File(tmp, "elsewhere.xdf"))) {
         assertTrue(IntakeTempMap.entries.none { state.canWrite(it) })
         assertNull(state.target)
-        assertTrue("0x15FD8" in state.result!!.notes.single())
+        assertTrue("0x1BDB6" in state.result!!.notes.single())
         vm.requestWrite(IntakeTempMap.KFTARX)
         assertNull(state.pendingWrite)
     }

@@ -54,6 +54,8 @@ SCALES = {
     # 2019 XDF (example/me7/xdf/8D0907551M-20190711.xdf): KFURL 0.000005 (not "2x"), KFPRG 0.039063 (3 of 6 rows),
     # KUMSRL 0.000008, % 0.001526
     'XDF': dict(cam=0.001953, url=0.000005, prg=0.039063, kum=0.000008, pct=0.001526, prg_rows=3),
+    # the same XDF as MxT reads it: KFURL is back at the 0.3/65536 it was rounded from
+    'XDFURL': dict(cam=0.001953, url=0.3 / 65536, prg=0.039063, kum=0.000008, pct=0.001526, prg_rows=3),
     # 2019 XDF after #192 (the bundled definitions as shipped): KFURL 0.3/65536, KUMSRL 1/128000, cam 1/512, % 100/65536,
     # KFPRG 0.039063 (the plain copy, now all 6 rows); KLAF is read from the BIN
     'XDF192': dict(cam=0.001953125, url=0.00000457763671875, prg=0.0390625, kum=0.0000078125, pct=0.00152587890625, prg_rows=6),
@@ -100,7 +102,7 @@ if __name__ == '__main__':
         'N3 bundled XDF (#192), KLAF BIN, 4000/5000/6000 at cam 20  [= R3]': ('XDF192', kb, [None] * 9 + [20.0] * 3),
         'N5 bundled XDF (#192), KLAF BIN, 4000 at cam 10 alone  [= R5]': ('XDF192', kb, [None] * 9 + [10.0] + [None] * 2),
         'R1 2019 XDF, no logs (cam row 0), KLAF isentropic': ('XDF', ki, [None] * 12),
-        'R2 XDF + KLAF definition, no logs (cam row 0), KLAF BIN': ('XDF', kb, [None] * 12),
+        'R2 XDF + KLAF definition, KFURL exact, no logs (cam row 0), KLAF BIN': ('XDFURL', kb, [None] * 12),
         'R3 2019 XDF, 4000/5000/6000 at cam 20, rest row 0, KLAF isentropic': ('XDF', ki, [None] * 9 + [20.0] * 3),
         'R4 2019 XDF, cam 20 everywhere, KLAF isentropic': ('XDF', ki, [20.0] * 12),
         'R5 2019 XDF, 4000 at cam 10 alone (rest row 0), KLAF isentropic': ('XDF', ki, [None] * 9 + [10.0] + [None] * 2),

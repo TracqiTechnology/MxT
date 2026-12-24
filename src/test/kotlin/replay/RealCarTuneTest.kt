@@ -743,7 +743,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val table = proof.xdf.tables.first { it.name == "WDKUGDN" }
             val before = bin()
             val shown = cells("wdkugdn-output")
-            val want = LogOracle.unthrottledAngle(proof.xdf, before, table, chosen[0], chosen[1])
+            val want = LogOracle.unthrottledAngle(proof.xdf, before, table, chosen[0], chosen[1], halved)
             // Without KLAF or KUMSRL in the KP, MxT takes constants for them.
             if (listOf("KLAF", "KUMSRL", "KFWDKMSN").all { proof.defines(it) }) for ((i, w) in want.withIndex()) assertEquals(w, number(shown[0][i]), 0.006 + w * 0.002, "$name: WDKUGDN[$i] from the engine's filling maps")
             clickText("Write WDKUGDN", startsWith = true)
@@ -824,17 +824,8 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             if (pair.platform != "ME7" || !proof.defines("KFTARX")) return
             tab("INTAKE_TEMP")
             useLogs()
-            val start = bin()
             val maps = listOf("FWFTBRTA", "KFTARX", "KFLDRL", "LDIATA")
             fun offered(map: String) = onAllNodes(hasTestTag("iat-write-$map") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
-            // An ME7 axis has its count in front; the 2017 XDFs and the .kp, whose own bytes say 0x15FD8, read KFTARX with one that has none.
-            val speeds = if (pair.isKp) 0x15FD8 else proof.xdf.tables.first { it.name == "KFTARX" }.speedAxis(start).address!!
-            if (start[speeds - 2].toInt() or (start[speeds - 1].toInt() shl 8) != 8) {
-                waitUntil("$name: the page refuses the axis", timeoutMillis = LOGS_MS) { exists("iat-note") && idle() }
-                assertTrue("an axis the ECU does not use (0x${speeds.toString(16).uppercase()})" in textUnder("iat-note"), "$name: ${textUnder("iat-note")}")
-                assertTrue(!exists("iat-target-cell-0-0") && maps.none(::offered), "$name: the page still offers a write")
-                return
-            }
             waitUntil("$name: the load in cold air is worked out", timeoutMillis = LOGS_MS) { exists("iat-target-cell-0-0") && idle() }
             val target = cells("iat-target")
             fun header(axis: String, i: Int) = number(textUnder("iat-target-$axis-$i"))
@@ -1128,7 +1119,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun fromLogs(maps: Map<String, RawXdf.Table>, before: ByteArray, after: ByteArray, throughKfldrl: Boolean) {
             // Not picked in Setup: the listing in the ECU's own scale, not the smaller one for a doubled sensor.
             val slope = if (projectFixture!!.findMap(CalibrationMapSlot.KFURL) != null) table(CalibrationMapSlot.KFURL) else proof.xdf.tables.filter { it.name == "KFURL" }.maxByOrNull { it.z.oneCount(before) }
-            maps["KFPBRK"]?.let { oracle.filling(it, slope ?: fail("$name: KFPBRK is corrected without a KFURL"), before, after, halved) }
+            maps["KFPBRK"]?.let { oracle.filling(it, slope ?: fail("$name: KFPBRK is corrected without a KFURL"), before, after) }
             maps["KFLDIMX"]?.let { proof.saw("Optimizer", "KFLDIMX cells the logs reach", 0.0, oracle.steadyDuty(it, table(CalibrationMapSlot.KFLDRL), before, after, throughKfldrl).toDouble()) }
         }
 

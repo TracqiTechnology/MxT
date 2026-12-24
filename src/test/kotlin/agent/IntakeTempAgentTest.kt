@@ -49,6 +49,48 @@ class IntakeTempAgentTest {
         put("calculator", "intake_temp"); put("apply_to_draft", apply); put("dry_run", dryRun); if (peak != null) put("peak_load_pct", peak)
     })
 
+    /**
+     * The 2017 XDF points LDORXN and eight other maps at 0x197B6; the ECU reads them on the boost maps' engine speeds at
+     * 0x10085 (count 08, then 19 26 32 3f 4b 64 7d 96 x 40 rpm), where the 2019 XDF has them. KFLDHBN's 5000 and 6000 rpm
+     * rows start with 71 and 6d, so 5200 rpm is 113 - 4 / 5 = 112.2 counts.
+     */
+    @Test
+    fun `an engine speed moved through the 2017 XDF takes every map along that the ECU reads there`(@TempDir tmp: File) =
+        onStock(tmp, File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf")) { engine, draft ->
+            val shown = engine.callTool("mxt_inspect_map", buildJsonObject { put("action", "get"); put("map_name", "LDORXN") })
+            assertEquals(
+                setOf("KFLDIOPU", "TLDIAPN", "TLDOBN", "KFLDRQ2", "TABLDOBN", "TLDOBAN", "KFLDHBN", "KFLDHBN_PSI", "KFLDHBN_mBar", "LDPBN", "RLKRLDA"),
+                shown["shared_axis_tables"]!!.jsonArray.map { it.jsonPrimitive.content }.toSet()
+            )
+            val written = engine.callTool("mxt_write_map", buildJsonObject {
+                put("map_name", "LDORXN")
+                put("x_axis", kotlinx.serialization.json.JsonArray(listOf(1000, 1520, 2000, 2520, 3000, 4000, 5200, 6000).map { kotlinx.serialization.json.JsonPrimitive(it) }))
+                put("confirm_shared_axes", true)
+            })
+            assertTrue(written.ok, "$written")
+            val now = draft.readBytes()
+            assertEquals(130, now[0x1008B].toInt() and 0xFF, "5200 rpm")
+            assertEquals(112, now[0x19816 + 6 * 8].toInt(), "KFLDHBN at 5200 rpm")
+            assertContentEquals(stock.readBytes().copyOfRange(0x197B6, 0x197BE), now.copyOfRange(0x197B6, 0x197BE), "KFLDRXO's engine speeds")
+        }
+
+    /**
+     * The same stock file through the 2017 XDF, which lists KFURL and KFPRG only for the 5120 hPa sensor. It rounds KFTARX's
+     * and KFPBRK's factors to 0.000031, 1.6 % high, so the loads are 135.0 and 127.6 % x 1.0158, and with KFURL and
+     * KFPRG in the ECU's scale the formula gives 1569.5 and 1385.9 hPa.
+     */
+    @Test
+    fun `intake_temp asks for the same pressures through the 2017 XDF`(@TempDir tmp: File) =
+        onStock(tmp, File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf")) { engine, _ ->
+            val looked = engine.intakeTemp()
+            assertTrue(looked.ok, "$looked")
+            val at5000 = looked["cold_requests"]!!.jsonArray.map { it.jsonObject }.single { it["rpm"]!!.jsonPrimitive.double == 5000.0 }
+            assertEquals(137.1, at5000["reference_load_pct"]!!.jsonPrimitive.double, 0.06)
+            assertEquals(1569.5, at5000["reference_mbar"]!!.jsonPrimitive.double, 1.0)
+            assertEquals(129.6, at5000["cold_load_pct"]!!.jsonPrimitive.double, 0.06)
+            assertEquals(1385.9, at5000["cold_mbar"]!!.jsonPrimitive.double, 1.0)
+        }
+
     @Test
     fun `intake_temp reports the cold requests and writes them to the draft`(@TempDir tmp: File) = onStock(tmp) { engine, draft ->
         val looked = engine.intakeTemp()
@@ -100,7 +142,7 @@ class IntakeTempAgentTest {
         assertTrue("KFMI_UM" !in pending(), "KFMI_UM fits and is still proposed: ${pending()}")
     }
 
-    /** The 5120 file is the stock tune with its pressures halved; Setup's KFURL for it has the scale 0.00000229 rounded to 0.000003. */
+    /** The 5120 file is the stock tune with its pressures halved; the XDF has Setup's KFURL for it with the scale 0.00000229 rounded to 0.000003. */
     @Test
     fun `intake_temp on a stored 5120 car does not take the rounded scale of Setup's KFURL`(@TempDir tmp: File) {
         val bin = File("example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin").copyTo(File(tmp, "5120.bin"))
@@ -109,7 +151,7 @@ class IntakeTempAgentTest {
             customerId = store.addCustomer("Tuner").id, name = "S4", family = EcuPlatform.ME7, stockBin = bin,
             definitions = CarDefinitions(xdf = xdf.absolutePath), profileName = Car.NO_PROFILE, partNumber = null
         )
-        val rounded = xdf.inputStream().use { XdfParser.parseToList(it) }.second.single { it.tableName == "KFURL" && it.zAxis.equation.startsWith("0.000003") }
+        val rounded = xdf.inputStream().use { XdfParser.parseToList(it) }.second.single { it.tableName == "KFURL" && "2x value" in it.tableDescription }
         store.updateCar(car.id) {
             it.copy(hack5120 = true, setup = it.setup.copy(maps = mapOf(CalibrationMapSlot.KFURL.storageKey to MapAssignment(rounded.tableName, rounded.tableDescription, rounded.zAxis.unit))))
         }
@@ -167,9 +209,10 @@ class IntakeTempAgentTest {
             assertTrue(!low.ok && "50 to 480" in "$low", "$low")
             assertContentEquals(stock.readBytes(), draft.readBytes())
         }
-        onStock(File(tmp, "axis"), File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf")) { engine, draft ->
+        val elsewhere = ColdLogs.kftarxElsewhere(xdf, File(tmp, "elsewhere.xdf"))
+        onStock(File(tmp, "axis"), elsewhere) { engine, draft ->
             val axis = engine.intakeTemp(apply = true)
-            assertTrue(!axis.ok && "0x15FD8" in "$axis", "$axis")
+            assertTrue(!axis.ok && "0x1BDB6" in "$axis", "$axis")
             assertContentEquals(stock.readBytes(), draft.readBytes())
         }
         onStock(File(tmp, "family"), platform = "MED9") { engine, draft ->

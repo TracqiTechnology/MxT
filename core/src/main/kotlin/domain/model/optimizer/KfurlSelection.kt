@@ -2,7 +2,7 @@ package domain.model.optimizer
 
 /**
  * Which KFURL table the Optimizer reads. The definition file may hold the same table twice (the 551M
- * XDF has two at one address, scaled 0.000003 and 0.000005); MxT does not guess between them: the table
+ * XDF has two at one address, one with half the scale of the other); MxT does not guess between them: the table
  * the car's setup assigns is used, a single definition is used, and two or more with none assigned leave
  * the PLSOL and VE checks unjudged.
  */

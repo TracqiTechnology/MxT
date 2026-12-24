@@ -1,8 +1,17 @@
 package data.parser.xdf
 
 import data.parser.bin.BinParser
+import data.parser.kp.KpDefinitionAdapter
+import data.parser.kp.KpHintParser
+import data.project.MapAssignment
 import data.writer.BinWriter
 import domain.math.map.Map3d
+import data.model.EcuPlatform
+import domain.model.simulator.plant.EcuCalibrationSnapshot
+import domain.model.wdkugdn.WdkugdnSetup
+import domain.port.CalibrationMapSlot
+import ecu.registry.EcuModules
+import replay.RawXdf
 import java.io.ByteArrayInputStream
 import java.io.File
 import kotlin.math.abs
@@ -25,6 +34,7 @@ class Bundled551mDefinitionsTest {
         const val XDF_2019 = "example/me7/xdf/8D0907551M-20190711.xdf"
         const val XDF_2019_COPY = "example/me7/8D0907551M-20190711/8D0907551M-20190711.xdf"
         const val XDF_2017 = "example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf"
+        const val KP_2019 = "example/me7/kp/8D0907551M-20190711.kp"
         const val STOCK_BIN = "example/me7/bin/8D0907551M-0002.bin"
 
         val ALL = listOf(XDF_2019, XDF_2019_COPY, XDF_2017)
@@ -190,5 +200,100 @@ class Bundled551mDefinitionsTest {
         val kfzw8 = defs.first { it.tableName == "KFZW" && it.xAxis!!.address == 0x100FF }
         val sharers = BinWriter.sharedAxisSiblings(kfzw8, defs).map { it.tableName }.toSet()
         assertTrue("KFDZK" in sharers && "KFSWKFZK" in sharers, "the 8-bit KFZW's axes are shared with $sharers")
+    }
+
+    /**
+     * The 2017 XDFs, the 2019 KP and the 2019 XDF with the 16-bit KFLDHBN take these axes from another place than the
+     * ECU's code (the DAMOS, DamosW2Known); the 2019 XDF has them right. In the stock BIN every place here has its count
+     * in front (`xxd -s 0x12AB4 -l 18`: 08 00, a0 0f 70 17 40 1f ...), as ME7 reads it.
+     */
+    private fun assertEcuAxes(tables: List<Pair<TableDefinition, Map3d>>, what: String) = RawXdf.ECU_AXES.forEach { axis ->
+        val maps = tables.map { it.first }.filter { it.tableName == axis.name && it.zAxis.address == axis.map }
+        assertTrue(maps.isNotEmpty(), "$what has no ${axis.name}")
+        for (definition in maps) {
+            val places = listOfNotNull(definition.xAxis, definition.yAxis).map { it.address }
+            assertTrue(axis.right in places && axis.wrong !in places, "$what: ${axis.name}'s axes are at ${places.map { it.toString(16) }}")
+        }
+    }
+
+    @Test
+    fun `every bundled definition reads its axes where the ECU does`() {
+        for (xdf in ALL) assertEcuAxes(read(xdf), xdf)
+        assertEcuAxes(BinParser.parseToList(ByteArrayInputStream(bin), KpDefinitionAdapter.toTableDefinitions(KpHintParser.parseFileDefinitions(File(KP_2019)))), KP_2019)
+    }
+
+    // The words at 0x12AB6 are 4000, 6000, 8000, 10000, 12000, 16000, 20000 and 24000, in quarters of an rpm.
+    @Test
+    fun `KFTARX of the 2017 XDF is shown at the engine speeds the ECU uses`() {
+        assertEquals(listOf(1000.0, 1500.0, 2000.0, 2500.0, 3000.0, 4000.0, 5000.0, 6000.0), read(XDF_2017).single("KFTARX").second.yAxis.toList())
+    }
+
+    @Test
+    fun `in a BIN of other software the axes stay as the definition has them`() {
+        val other = bin.copyOf().also { it[0x10084] = 7 } // the count of the engine speeds at 0x10085
+        val kftarx = BinParser.parseToList(ByteArrayInputStream(other), definitions(XDF_2017)).single("KFTARX")
+        assertEquals(0x15FD8, kftarx.first.yAxis!!.address)
+    }
+
+    /**
+     * DAMOS KFURL /SPW is 0.3 / 65536 %/hPa per count, and a definition for the 5120 hPa sensor has half of it: rounded to
+     * 0.000003, 31 % high, in the 2019 XDF and to 0.0000025 in the 2017 one, which has no other. The word at 0x1BDCA is 21846.
+     */
+    @Test
+    fun `KFURL has Bosch's factor, or half of it for the 5120 sensor, in every bundled definition`() {
+        for (xdf in ALL) for ((definition, map) in read(xdf).named("KFURL")) {
+            val doubled = xdf == XDF_2017 || "2x value" in definition.tableDescription
+            assertClose((if (doubled) 0.15 else 0.3) / 65536 * 21846, map.zAxis[0][0], 1e-9, "$xdf ${definition.tableDescription}")
+        }
+    }
+
+    @Test
+    fun `Simulate and the Optimizer read the 5120 file's KFURL as 0_1 whichever of the two Setup names`() {
+        val file = File("example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin").readBytes()
+        assertEquals(43692, (file[0x1BDCA].toInt() and 0xff) or ((file[0x1BDCB].toInt() and 0xff) shl 8))
+        val tables = BinParser.parseToList(ByteArrayInputStream(file), definitions(XDF_2019))
+        val picks = tables.named("KFURL").also { assertEquals(2, it.size) }
+        for (pick in picks) {
+            val setup = mapOf(CalibrationMapSlot.KFURL.storageKey to MapAssignment(pick.first.tableName, pick.first.tableDescription, pick.first.zAxis.unit))
+            val simulated = EcuCalibrationSnapshot.fromMapList(tables, EcuPlatform.ME7, "5120", hack5120 = true, selectedMaps = setup)
+            assertClose(43692 * 0.15 / 65536, simulated.kfurl!!.zAxis[0][0], 1e-9, "Simulate, ${pick.first.tableDescription}")
+            val optimized = EcuModules.forPlatform(EcuPlatform.ME7).mapCatalog.normalizeOptimizerMaps(
+                mapList = tables, kfldimxPair = null, kfurlPair = pick, hack5120 = true, selectedMaps = setup
+            )
+            assertClose(43692 * 0.15 / 65536, optimized.kfurlForAnalysis!!.zAxis[0][0], 1e-9, "Optimizer, ${pick.first.tableDescription}")
+        }
+    }
+
+    /**
+     * The 2017 XDF lists KFURL and KFPRG only for the 5120 hPa sensor, at half and twice the ECU's scale. The stock file's
+     * first cells are 21846 and 3456 counts: 21846 x 0.3 / 65536 = 0.1 %/hPa and 3456 x 0.039063 = 135 hPa. In the 5120
+     * file they are 43692 and 1728, and the definition's own scale is right.
+     */
+    @Test
+    fun `KFURL and KFPRG listed only for the 5120 sensor are read in the ECU's scale in a stock file`() {
+        for ((file, hack5120) in listOf(STOCK_BIN to false, "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin" to true)) {
+            val tables = BinParser.parseToList(File(file).inputStream(), definitions(XDF_2017))
+            val simulated = EcuCalibrationSnapshot.fromMapList(tables, EcuPlatform.ME7, "car", hack5120 = hack5120)
+            val optimized = EcuModules.forPlatform(EcuPlatform.ME7).mapCatalog.normalizeOptimizerMaps(
+                mapList = tables, kfldimxPair = null, kfurlPair = tables.single("KFURL"), hack5120 = hack5120
+            )
+            val setup = WdkugdnSetup.resolve(tables, null, null)
+            val wdkugdn = setup.inputs(tables.single("WDKUGDN").second, tables.single("KFWDKMSN").second, hack5120)!!
+            for ((tool, map) in listOf("Simulate" to simulated.kfurl!!, "Optimizer" to optimized.kfurlForAnalysis!!, "WDKUGDN" to wdkugdn.kfurl))
+                assertClose(21846 * 0.3 / 65536, map.zAxis[0][0], 1e-9, "$tool, KFURL of $file")
+            for ((tool, map) in listOf("Simulate" to simulated.kfprg!!, "WDKUGDN" to wdkugdn.kfprg))
+                assertClose(3456 * 0.039063, map.zAxis[0][0], 1e-9, "$tool, KFPRG of $file")
+            assertEquals(1013.0, wdkugdn.referencePvdkHpa, file)
+            val listed = tables.single("KFURL").second.zAxis[0][0]
+            assertClose(21846 * 0.3 / 65536, optimized.normalizeKfurlScalar(listed, listed), 1e-9, "the Optimizer's one KFURL of $file")
+            if (!hack5120) assertClose(0.2, optimized.normalizeKfurlScalar(0.2, listed), 1e-9, "a KFURL typed by hand")
+        }
+    }
+
+    /** 0.1 %/hPa is 43690.7 counts of 0.15 / 65536, and MxT stores the whole ones. */
+    @Test
+    fun `a KFURL written through the 5120 definition is stored in Bosch's counts`() {
+        val definition = definitions(XDF_2019).single { it.tableName == "KFURL" && "2x value" in it.tableDescription }
+        assertClose(43690 * 0.15 / 65536, BinWriter.storedValue(definition.zAxis, 0.1), 1e-12, "0.1 %/hPa")
     }
 }

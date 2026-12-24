@@ -81,6 +81,9 @@ abstract class RealWiringTestBase(
         runBlocking { mutex.withLock { } }
     }
 
+    /** Changes the copy of the BIN before the app opens it. */
+    protected open fun change(bin: ByteArray) {}
+
     @BeforeTest
     open fun setUp() {
         val resolvedXdf = if (xdfRelPath.startsWith("example/med17/")) PrivateTestData.file(xdfRelPath)
@@ -94,9 +97,9 @@ abstract class RealWiringTestBase(
         }
 
         val source = File.createTempFile("replay_test_", ".bin")
-        resolvedBin.copyTo(source, overwrite = true)
+        source.writeBytes(resolvedBin.readBytes().also(::change))
         stockBinCopy = File.createTempFile("replay_stock_", ".bin")
-        resolvedBin.copyTo(stockBinCopy, overwrite = true)
+        source.copyTo(stockBinCopy, overwrite = true)
 
         fixture = TestCarFixture()
         ReplayHarness.setActiveFixture(fixture)

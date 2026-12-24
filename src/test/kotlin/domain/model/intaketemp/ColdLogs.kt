@@ -70,4 +70,12 @@ internal object ColdLogs {
         file.writeText((listOf("TimeStamp," + channels.joinToString(",") { it.first }) + lines).joinToString("\n"))
         return file
     }
+
+    /** [xdf] with KFTARX's engine speeds at 0x1BDB6, KFURL's: ten rising ones, so the byte pair in front is not KFTARX's count of 8. */
+    fun kftarxElsewhere(xdf: File, to: File): File = to.apply {
+        val text = xdf.readText(Charsets.ISO_8859_1)
+        val table = Regex("<XDFTABLE(?:(?!</XDFTABLE>).)*<title>KFTARX</title>.*?</XDFTABLE>", RegexOption.DOT_MATCHES_ALL).findAll(text).single().value
+        check("0x12AB6" in table) { "$xdf has KFTARX's engine speeds elsewhere" }
+        writeText(text.replace(table, table.replace("0x12AB6", "0x1BDB6")), Charsets.ISO_8859_1)
+    }
 }

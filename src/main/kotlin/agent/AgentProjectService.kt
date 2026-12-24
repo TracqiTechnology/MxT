@@ -10,6 +10,7 @@ import agent.AgentJson.str
 import data.model.EcuPlatform
 import data.parser.a2l.A2lParser
 import data.parser.bin.BinParser
+import data.parser.bin.InlineLayout
 import data.parser.csv.WinOlsCsvDefinitionAdapter
 import data.parser.csv.WinOlsCsvParser
 import data.parser.kp.KpDefinitionAdapter
@@ -574,8 +575,9 @@ internal object AgentProjectService {
         plat: EcuPlatform,
         is5120: Boolean,
     ) {
+        val bytes = binFile.readBytes()
         val visible = if (hidden.isEmpty()) defs else defs.filterNot { it in hidden }
-        val parsed = FileInputStream(binFile).use { BinParser.parseToList(it, visible) }
+        val parsed = BinParser.parseToList(bytes.inputStream(), visible)
         engine.definitionFile = primaryDefFile
         engine.definitionFormat = defFormat
         engine.baseBinFile = baseBin ?: binFile
@@ -583,8 +585,8 @@ internal object AgentProjectService {
         engine.platform = plat
         engine.hack5120 = is5120 ||
             (ecu.registry.EcuModules.forPlatform(plat).workflow.capabilities.has5120Hack && Hack5120Mode.detectHintFromBin(parsed) != null)
-        engine.excludedDefinitions = hidden
-        engine.tableDefs = visible
+        engine.excludedDefinitions = InlineLayout.onEcuAxes(bytes, hidden.toList()).toSet()
+        engine.tableDefs = InlineLayout.onEcuAxes(bytes, visible)
         engine.mapList = parsed
         engine.cachedPlant = null
         engine.cachedPlantKey = null
