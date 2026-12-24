@@ -5,7 +5,7 @@ import unittest
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
-from verify import application_jar, check_reports, required_cases, unpassed_cases
+from verify import application_jar, check_reports, required_cases, shard_of, unpassed_cases
 
 
 class AcceptanceChecks(unittest.TestCase):
@@ -54,6 +54,13 @@ class AcceptanceChecks(unittest.TestCase):
         self.suite.set("tests", "3")
         with self.assertRaises(ValueError):
             self.check()
+
+    def test_a_shard_is_the_one_gradle_runs_the_class_in(self):
+        # CRC-32 of the class name alone, as in build.gradle.kts: 1 for an even checksum, 2 for an odd one.
+        ran_in = {"replay.TunerSession404eTest": 1, "replay.OptimizerW9ReplayTest": 2,
+                  "ui.screens.replay.ReplayKfzwErrorAndNoDraftLayoutTest": 1}
+        self.assertEqual({name: shard_of(name) for name in ran_in}, ran_in)
+        self.assertEqual(shard_of("replay.TunerSession404eTest$Reopened"), ran_in["replay.TunerSession404eTest"])
 
     def test_only_windows_requires_both_lock_cases(self):
         windows = set(required_cases(True))

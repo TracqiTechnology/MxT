@@ -96,6 +96,9 @@ helpers (`editCell`, `pasteBlock`, `clickWriteAndConfirm`). Base-class notes:
 - `runReplayUiTest` doesn't paint the window, which is most of a replay's time. Everything else runs as in the
   app, drawing code included. A test that reads colours or takes a picture (`captureToImage`) passes
   `paint = true`; without it the picture is solid magenta.
+- In `runReplayUiTest`, `waitForIdle` and every look at the screen also wait for the app's background work
+  (`support.AppDispatchers`). To step through a screen while that work is unfinished, such as one that shows
+  "Loading", hold it with a `WorkGate`: give the fixture `GatedDispatchers(gate)`.
 - Each test runs inside an isolated temp `ProjectStore` and `KoinApplication`
   (`TestCarFixture`), which closes `StoreCalibrationRepository` and cancels/joins
   its parse scope in teardown.

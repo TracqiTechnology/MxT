@@ -10,6 +10,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
+import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 CASES = Path(__file__).with_name("cases.tsv")
@@ -27,6 +28,11 @@ def required_cases(windows):
             "Duplicate or malformed acceptance case")
     require(sum(c.startswith(LOCKS) for c in cases) == 2, "Missing Windows lock cases")
     return [c for c in cases if windows or not c.startswith(LOCKS)]
+
+
+def shard_of(test_class):
+    """1 or 2: the split of replayTest's -PreplayShard in build.gradle.kts."""
+    return zlib.crc32(test_class.split(".")[-1].split("$")[0].encode()) % 2 + 1
 
 
 def check_reports(folder, cases, since=None):
@@ -186,9 +192,7 @@ def main():
     if args.command == "reports":
         cases = [c for c in required_cases(True) if c.startswith(("replay.", "ui.screens."))]
         if args.shard:
-            # Same split as replayTest in build.gradle.kts.
-            slow = ("replay.LdrpidW4ReplayTest\t", "replay.TunerSession404eTest\t")
-            cases = [c for c in cases if c.startswith(slow) == (args.shard == 1)]
+            cases = [c for c in cases if shard_of(c.split("\t")[0]) == args.shard]
         check_reports(args.folder, cases, args.since)
         print(f"{len(cases)} required Gradle replays passed")
     else:

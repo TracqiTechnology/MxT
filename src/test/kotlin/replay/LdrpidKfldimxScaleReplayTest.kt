@@ -4,6 +4,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import domain.port.DispatcherProvider
 import org.junit.jupiter.api.Tag
 import replay.LdrpidW4Interactions.applyProfile
 import replay.ComposeInteractions.editCell
@@ -22,8 +23,11 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import support.AppDispatchers
+import support.GatedDispatchers
 import support.PrivateTestData
 import support.RequiresPrivateTestData
+import support.WorkGate
 import java.io.File
 import java.nio.file.Files
 import java.text.DecimalFormat
@@ -236,15 +240,18 @@ class LdrpidKfldimxScaleReplayTest {
         ).expected
         // #187: "0.00" pattern, "#.00" showed a zero breakpoint as ".00".
         val axisHpa = expected.newImxX.map { DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.ROOT)).format(it * 0.078126) }
-        withSession(pair) { open ->
+        val gate = WorkGate()
+        withSession(pair, dispatchers = GatedDispatchers(gate)) { open ->
             openTab("KFLDIMX")
+            gate.hold()
             onNodeWithTag("tool-logs-reload").performClick()
-            // no waitForIdle: the log read runs off the UI thread and the tables are dropped until it lands
+            // the log read runs off the UI thread and is held: the tables are dropped until it lands
             onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
             assertTrue(
                 !exists("ldrpid-kfldimx-x_cell_0_0"),
                 "the choice must be made while the logs are still loading (the tables must be gone)"
             )
+            gate.release()
             waitUntil(timeoutMillis = 120_000) { exists("ldrpid-kfldimx-x_cell_0_0") }
             waitForIdle()
             assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis once the reload lands")
@@ -261,13 +268,14 @@ class LdrpidKfldimxScaleReplayTest {
     private fun withSession(
         pair: LdrpidW4.Pair,
         file: (String) -> File = ReplayFixtures::file,
+        dispatchers: DispatcherProvider = AppDispatchers,
         body: ComposeUiTest.(ReplaySession) -> Unit
     ) {
         var logs: File? = null
         var session: ReplaySession? = null
         try {
             val xdf = file(pair.platform.xdf)
-            session = DraftSessions.open(xdf, file(pair.bin), family = pair.platform.ecu)
+            session = DraftSessions.open(xdf, file(pair.bin), family = pair.platform.ecu, dispatchers = dispatchers)
             assertTrue(session.xdfLoaded, "the app must load ${xdf.name}")
             applyProfile(pair)
             val directory = LdrpidW4Interactions.logDirectory(pair.platform.logs.map(file)).also { logs = it }

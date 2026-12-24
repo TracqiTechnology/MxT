@@ -11,18 +11,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import data.model.EcuPlatform
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Tag
 import replay.RevisionLogsInteractions.toolLogsLabel
+import support.GatedDispatchers
 import support.RequiresPrivateTestData
+import support.WorkGate
 import ui.screens.fueltrim.FuelTrimScreen
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -36,7 +30,7 @@ import support.runReplayUiTest
  *  - nothing above the grid appears or disappears when the read starts or ends, so the grid does not move
  *    under the pointer.
  *
- * The read is held by occupying every thread [Dispatchers.IO] may use (the screen reads on it), so the status
+ * The read is held by a [WorkGate] in front of `dispatchers.io` (the screen reads on it), so the status
  * stays "Loading 1 file(s)..." for as long as the test wants, with no hook in the app.
  *
  * Expected values (hand derivation, see [FuelTrimW3]): 404E_normal.xdf, "Rel fuel mass fac inj type corr HO1
@@ -159,24 +153,11 @@ class FuelTrimLoadStabilityReplayTest {
         )
     }
 
-    /** Every thread [Dispatchers.IO] may use, blocked until [release]: whatever the app puts on IO waits. */
-    private class IoHold : AutoCloseable {
-        private val limit = System.getProperty("kotlinx.coroutines.io.parallelism")?.toInt()
-            ?: maxOf(64, Runtime.getRuntime().availableProcessors())
-        private val started = CountDownLatch(limit)
-        private val gate = CountDownLatch(1)
-        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        private val jobs = mutableListOf<Job>()
+    private val gate = WorkGate()
 
-        fun engage() {
-            repeat(limit) {
-                jobs += scope.launch {
-                    started.countDown()
-                    gate.await()
-                }
-            }
-            check(started.await(60, TimeUnit.SECONDS)) { "Dispatchers.IO could not be occupied (${started.count} of $limit free)" }
-        }
+    /** Whatever the app puts on `dispatchers.io` waits until [release]. */
+    private inner class IoHold : AutoCloseable {
+        fun engage() = gate.hold()
 
         /** The hold works only if the screen is still loading well after it has settled. */
         fun assertStillLoading(test: ComposeUiTest) {
@@ -186,11 +167,7 @@ class FuelTrimLoadStabilityReplayTest {
             assertEquals(LOADING, test.textOfTag("fuel-trim-status"), "the read must still be held")
         }
 
-        fun release() {
-            gate.countDown()
-            runBlocking { jobs.forEach { it.join() } }
-            jobs.clear()
-        }
+        fun release() = gate.release()
 
         override fun close() = release()
     }
@@ -199,7 +176,8 @@ class FuelTrimLoadStabilityReplayTest {
         var session: ReplaySession? = null
         try {
             val open = DraftSessions.open(
-                FuelTrimW3.file(FuelTrimW3.XDF), FuelTrimW3.file(BIN), family = EcuPlatform.MED17
+                FuelTrimW3.file(FuelTrimW3.XDF), FuelTrimW3.file(BIN), family = EcuPlatform.MED17,
+                dispatchers = GatedDispatchers(gate, gateDefault = false),
             ).also { session = it }
             assertTrue(open.xdfLoaded, "the app must load the 404E XDF")
             FuelTrimW3.applyProfile()

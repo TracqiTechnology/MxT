@@ -17,10 +17,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import support.AppDispatchers
 import support.runReplayUiTest
 import data.project.Car
 import data.project.ProjectStore
-import di.SwingDispatcherProvider
 import domain.port.DispatcherProvider
 import support.PointerHooks
 import support.PointerProbe
@@ -62,7 +62,7 @@ abstract class ProjectReplayTest : ReplayTestBase() {
      * The dispatchers the next [restart] gives the real Koin graph: the app's own unless a test that controls
      * when background work finishes (the lost-click regressions) sets them first.
      */
-    protected var fixtureDispatchers: DispatcherProvider = SwingDispatcherProvider
+    protected var fixtureDispatchers: DispatcherProvider = AppDispatchers
 
     protected fun tempDir(prefix: String = "mxt-project"): File =
         Files.createTempDirectory(prefix).toFile().also { temps += it }

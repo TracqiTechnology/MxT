@@ -195,8 +195,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.replay_run == 'true'
     runs-on: ubuntu-latest
-    # One runner took about 43 minutes for the whole suite, so it runs in two shards
-    # (see replayShard in build.gradle.kts). A push to develop replays every BIN in scope, not one per platform.
+    # Two shards of about the same length (replayShard in build.gradle.kts). A push to develop replays every BIN in scope, not one per platform.
     timeout-minutes: ${{ github.event_name == 'push' && 120 || 45 }}
     strategy:
       fail-fast: false

@@ -7,6 +7,8 @@ import data.project.CarSetup
 import data.project.ProjectStore
 import data.project.draft.Draft
 import data.project.draft.DraftCar
+import domain.port.DispatcherProvider
+import support.AppDispatchers
 import support.DraftR0Guard
 import support.TestCarFixture
 import java.io.ByteArrayInputStream
@@ -45,6 +47,7 @@ object DraftSessions {
         timeoutMs: Long = ReplayHarness.DEFAULT_TIMEOUT_MS,
         family: EcuPlatform = EcuPlatform.ME7,
         setup: CarSetup = CarSetup(),
+        dispatchers: DispatcherProvider = AppDispatchers,
     ): ReplaySession {
         ReplayFixtures.require(xdf)
         ReplayFixtures.require(bin)
@@ -58,7 +61,7 @@ object DraftSessions {
             .second.map { it.tableName }
 
         val previous = ReplayHarness.activeFixture
-        val origin = startCar(dir, source, CarDefinitions(xdf = xdfCopy.absolutePath), family, setup)
+        val origin = startCar(dir, source, CarDefinitions(xdf = xdfCopy.absolutePath), family, setup, dispatchers)
         return ReplaySession(
             dir = dir,
             xdfFile = xdfCopy,
@@ -85,10 +88,11 @@ object DraftSessions {
         definitions: CarDefinitions,
         family: EcuPlatform = EcuPlatform.ME7,
         setup: CarSetup = CarSetup(),
+        dispatchers: DispatcherProvider = AppDispatchers,
     ): Origin {
         val storeRoot = Files.createTempDirectory("mxt-replay-store").toFile()
         val storeDir = File(storeRoot, "store")
-        val fixture = TestCarFixture(root = storeDir, deleteRootOnClose = false)
+        val fixture = TestCarFixture(root = storeDir, dispatchers = dispatchers, deleteRootOnClose = false)
         val customer = fixture.ensureCustomer("You")
         val car = fixture.controller.createCar(
             customerId = customer.id,

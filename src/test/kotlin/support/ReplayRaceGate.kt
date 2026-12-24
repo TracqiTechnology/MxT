@@ -7,7 +7,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import di.SwingDispatcherProvider
 import domain.port.DispatcherProvider
 import kotlinx.coroutines.CoroutineDispatcher
 import java.util.concurrent.CopyOnWriteArrayList
@@ -115,9 +114,9 @@ class WorkGate {
  * `gateDefault = false`; one that only publishes its result from `default` is held with both.
  */
 class GatedDispatchers(val gate: WorkGate = WorkGate(), gateDefault: Boolean = true) : DispatcherProvider {
-    private val gatedIo = gate.wrap(SwingDispatcherProvider.io, "io")
-    private val gatedDefault = if (gateDefault) gate.wrap(SwingDispatcherProvider.default, "default") else SwingDispatcherProvider.default
-    override val main: CoroutineDispatcher get() = SwingDispatcherProvider.main
+    private val gatedIo = gate.wrap(AppDispatchers.io, "io")
+    private val gatedDefault = if (gateDefault) gate.wrap(AppDispatchers.default, "default") else AppDispatchers.default
+    override val main: CoroutineDispatcher get() = AppDispatchers.main
     override val io: CoroutineDispatcher get() = gatedIo
     override val default: CoroutineDispatcher get() = gatedDefault
 }
