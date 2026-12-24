@@ -24,8 +24,10 @@ import kotlin.test.assertTrue
  * #192: the 2019 XDF no longer has this overlap. Bosch's DAMOS puts KFWPLGTA's rpm
  * axis at 0x12AB6, so the corrected 2019 definition has none, and its KFLDIMX y axis
  * is shared exactly with KFLDRL (the confirmable shared-axis refusal). The 2017
- * 16-bit-KFZW XDF keeps the old KFWPLGTA address and still carries the overlap, so
- * the rule is pinned there.
+ * 16-bit-KFZW XDF keeps the old KFWPLGTA address, and MxT moves it to 0x12AB6 in a BIN of
+ * the 551M's software. The rule is pinned in one of other software: there the count in front
+ * of 0x12AB6 is not 8, and the definition's addresses stand. In the stock 551M BIN the same
+ * edit takes KFLDRL along ([ReplayMe7OverlapInDefinitionOnlyTest]).
  */
 @Tag("replay")
 class ReplayMe7PartialOverlapTest : RealWiringTestBase(
@@ -35,6 +37,10 @@ class ReplayMe7PartialOverlapTest : RealWiringTestBase(
     RealWiringTestBase.ME7_PROFILE,
     probeTable = "KFZWOP"
 ) {
+
+    override fun change(bin: ByteArray) {
+        bin[0x12AB4] = 9
+    }
 
     @Test
     fun kfldimxYAxisEditRefusedBecauseItOverlapsKfwplgta() {
@@ -60,6 +66,33 @@ class ReplayMe7PartialOverlapTest : RealWiringTestBase(
             e !is data.writer.SharedAxisWriteRefusedException,
             "a partial overlap is a hard refusal, not the confirmable shared-axis exception"
         )
+        assertEquals(preWriteHash, sha256(tempBinFile), "refused write must leave the BIN byte-identical")
+    }
+}
+
+/** KFLDRL reads KFLDIMX's engine speeds at 0x12AE2 too, and KFWPLGTA does so only in the 2017 XDF, not in the ECU. */
+@Tag("replay")
+class ReplayMe7OverlapInDefinitionOnlyTest : RealWiringTestBase(
+    EcuPlatform.ME7,
+    "example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf",
+    RealWiringTestBase.ME7_BIN,
+    RealWiringTestBase.ME7_PROFILE,
+    probeTable = "KFZWOP"
+) {
+
+    @Test
+    fun kfldimxYAxisEditAsksToTakeKfldrlAlong() {
+        val (kfldimxDef, kfldimxMap) = parsedMap("KFLDIMX") ?: error("KFLDIMX not parsed")
+        val edited = domain.math.map.Map3d(
+            kfldimxMap.xAxis.copyOf(),
+            kfldimxMap.yAxis.copyOf().also { it[0] = it[0] - 50.0 },
+            kfldimxMap.zAxis
+        )
+        val preWriteHash = sha256(tempBinFile)
+        val e = assertFailsWith<data.writer.SharedAxisWriteRefusedException> {
+            fixture.binWriter.writeBatchToFile(tempBinFile, listOf(kfldimxDef to edited))
+        }
+        assertEquals(listOf("KFLDRL"), e.missing.map { it.tableName })
         assertEquals(preWriteHash, sha256(tempBinFile), "refused write must leave the BIN byte-identical")
     }
 }
