@@ -26,7 +26,6 @@ import di.ProvideCarScope
 import di.mxTStoreAppModule
 import domain.port.ClosedLoopLogOutcome
 import domain.port.DispatcherProvider
-import domain.port.OpenLoopLogOutcome
 import domain.session.CarSession
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -273,8 +272,9 @@ class OpenIssuesBatchTddTest {
             assertTrue("Setup → Log Headers" in clReason, "Closed-loop missing column reason must name Setup: $clReason")
             assertFalse("Configuration" in clReason, "Retired Configuration name in closed-loop reason: $clReason")
 
-            val olOutcome = runBlocking { logRepo.loadOpenLoopFile(badCsv) }
-            val olReason = (olOutcome as OpenLoopLogOutcome.Empty).reason
+            val olOutcome = runBlocking { logRepo.loadOpenLoopFiles(listOf(badCsv)) }
+            assertTrue(olOutcome.logs.isEmpty(), "a log without the columns must not be read")
+            val olReason = olOutcome.problems.single()
             assertTrue("Setup → Log Headers" in olReason, "Open-loop missing column reason must name Setup: $olReason")
             assertFalse("Configuration" in olReason, "Retired Configuration name in open-loop reason: $olReason")
         } finally {

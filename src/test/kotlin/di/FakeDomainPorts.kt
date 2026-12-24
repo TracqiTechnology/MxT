@@ -46,6 +46,7 @@ import domain.model.kfmiop.Kfmiop
 import domain.model.kfzw.KfzwKnockOverlayResult
 import domain.model.kfzw.KfzwKnockOverlays
 import domain.model.logplotter.LogTable
+import domain.model.openloopfueling.align.LogPairKey
 import domain.model.simulator.plant.BinComparisonResult
 import domain.model.simulator.plant.ClosedLoopEngineSimulator
 import domain.model.simulator.plant.EcuCalibrationSnapshot
@@ -53,10 +54,11 @@ import domain.model.simulator.plant.EnginePlantCalibrator
 import data.adapter.DefaultA2lToolsGateway
 import data.adapter.DefaultCalibrationExportGateway
 import data.adapter.DefaultRamSnifferGateway
+import domain.model.openloopfueling.align.OpenLoopMe7Log
+import domain.model.openloopfueling.align.OpenLoopWidebandLog
 import domain.model.optimizer.MapDelta
 import domain.model.optimizer.OptimizerCalculator
 import domain.port.A2lToolsGateway
-import domain.port.AfrLogOutcome
 import domain.port.AppProjectRepository
 import domain.port.BinWriteGateway
 import domain.port.BinWriteOutcome
@@ -77,7 +79,7 @@ import domain.port.LogPlotterRepository
 import domain.port.LogSessionRepository
 import domain.port.LoggerGateway
 import domain.port.OpenLoopFilterSettings
-import domain.port.OpenLoopLogOutcome
+import domain.port.OpenLoopLogsOutcome
 import domain.port.OptimizerSettings
 import domain.port.ParsedWdkugdnLogs
 import domain.port.PlsolModelSettings
@@ -92,6 +94,7 @@ import domain.port.SharedAxisWorkspace
 import domain.port.SimulationGateway
 import domain.port.SimulationRunRequest
 import domain.port.WdkugdnLogHeaders
+import domain.port.WidebandLogsOutcome
 import domain.session.CarSession
 import ecu.api.CalibrationStrategy
 import ecu.api.EcuLogAdapter
@@ -466,18 +469,18 @@ class FakeLogSessionRepository : LogSessionRepository {
     private val _closedLoopProgress = MutableStateFlow<LogLoadProgress?>(null)
     override val closedLoopProgress: StateFlow<LogLoadProgress?> = _closedLoopProgress.asStateFlow()
 
-    private val _openLoopLogs = MutableStateFlow<Map<Me7LogFileContract.Header, List<Double>>>(emptyMap())
-    override val openLoopLogs: StateFlow<Map<Me7LogFileContract.Header, List<Double>>> = _openLoopLogs.asStateFlow()
+    private val _openLoopLogs = MutableStateFlow<List<OpenLoopMe7Log>>(emptyList())
+    override val openLoopLogs: StateFlow<List<OpenLoopMe7Log>> = _openLoopLogs.asStateFlow()
 
-    private val _externalAfrLogs = MutableStateFlow<Map<String, List<Double>>>(emptyMap())
-    override val externalAfrLogs: StateFlow<Map<String, List<Double>>> = _externalAfrLogs.asStateFlow()
+    private val _widebandLogs = MutableStateFlow<List<OpenLoopWidebandLog>>(emptyList())
+    override val widebandLogs: StateFlow<List<OpenLoopWidebandLog>> = _widebandLogs.asStateFlow()
 
     private val _kfvpdksdLogs = MutableStateFlow<Map<Me7LogFileContract.Header, List<Double>>?>(null)
     override val kfvpdksdLogs: StateFlow<Map<Me7LogFileContract.Header, List<Double>>?> = _kfvpdksdLogs.asStateFlow()
 
     var nextClosedLoopOutcome: ClosedLoopLogOutcome = ClosedLoopLogOutcome.Empty("No logs")
-    var nextOpenLoopOutcome: OpenLoopLogOutcome = OpenLoopLogOutcome.Empty("No ME7 logs")
-    var nextAfrOutcome: AfrLogOutcome = AfrLogOutcome.Empty("No AFR logs")
+    var nextOpenLoopOutcome = OpenLoopLogsOutcome(emptyList(), listOf("No ME7 logs"))
+    var nextWidebandOutcome = WidebandLogsOutcome(emptyList(), listOf("No AFR logs"))
     var nextFuelTrimOutcome: FuelTrimLogOutcome = FuelTrimLogOutcome.Failed("No logs")
     var nextKfmiopEnvelope: Kfmiop.LoggedEnvelopeSummary? = null
     var nextPlsolLogs: EcuLogAdapter.ParsedPlsolLogs = EcuLogAdapter.ParsedPlsolLogs(
@@ -542,30 +545,37 @@ class FakeLogSessionRepository : LogSessionRepository {
         _closedLoopProgress.value = null
     }
 
-    override suspend fun loadOpenLoopFile(file: File): OpenLoopLogOutcome {
+    override suspend fun loadOpenLoopFiles(files: List<File>): OpenLoopLogsOutcome {
         openLoopLoadCalls++
         suspendGate?.await()
         val out = nextOpenLoopOutcome
-        _openLoopLogs.value = (out as? OpenLoopLogOutcome.Loaded)?.data ?: emptyMap()
+        _openLoopLogs.value = out.logs
         return out
     }
 
     override fun clearOpenLoopLogs() {
         openLoopClearCalls++
-        _openLoopLogs.value = emptyMap()
+        _openLoopLogs.value = emptyList()
     }
 
-    override suspend fun loadAfrFile(file: File): AfrLogOutcome {
+    private val _manualOffsets = MutableStateFlow<Map<LogPairKey, Double>>(emptyMap())
+    override val manualOffsets: StateFlow<Map<LogPairKey, Double>> = _manualOffsets.asStateFlow()
+
+    override fun setManualOffset(pair: LogPairKey, offsetSeconds: Double?) {
+        _manualOffsets.update { if (offsetSeconds == null) it - pair else it + (pair to offsetSeconds) }
+    }
+
+    override suspend fun loadWidebandFiles(files: List<File>): WidebandLogsOutcome {
         afrLoadCalls++
         suspendGate?.await()
-        val out = nextAfrOutcome
-        _externalAfrLogs.value = (out as? AfrLogOutcome.Loaded)?.data ?: emptyMap()
+        val out = nextWidebandOutcome
+        _widebandLogs.value = out.logs
         return out
     }
 
-    override fun clearAfrLogs() {
+    override fun clearWidebandLogs() {
         afrClearCalls++
-        _externalAfrLogs.value = emptyMap()
+        _widebandLogs.value = emptyList()
     }
 
     override fun extractEmbeddedAfr(

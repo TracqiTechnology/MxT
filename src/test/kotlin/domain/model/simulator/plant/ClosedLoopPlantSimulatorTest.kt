@@ -266,7 +266,8 @@ class ClosedLoopPlantSimulatorTest {
         val allSamples = PlantLogLoader.loadFiles(logFiles, EcuPlatform.ME7)
         // Exclude the 0%-WGDC wastegate-spring test log (20190120, tested separately below) so
         // the N75-controlled held-out backtest trains on active-N75 pulls of the same configuration.
-        val n75Samples = allSamples.filter { !it.sourceFile.contains("20190120") }
+        // The 20181230 log is no N75 log either: ldtvm is 0 in every row of a drive that reached 2662 mbar.
+        val n75Samples = allSamples.filter { s -> listOf("20190120", "20181230").none { it in s.sourceFile } }
         val allPulls = PlantLogLoader.segmentWotPulls(n75Samples)
         assertTrue(allPulls.size >= 2, "Expected >= 2 real ME7 WOT pulls across public N75 logs, found ${allPulls.size}")
 

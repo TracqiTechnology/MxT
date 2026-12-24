@@ -4,6 +4,7 @@ import data.contract.AfrLogFileContract
 import data.contract.Me7LogFileContract
 import data.parser.afrlog.AfrLogParser
 import domain.math.map.Map3d
+import domain.model.openloopfueling.align.AlignedLogs
 import domain.model.openloopfueling.correction.OpenLoopMlhfmCorrectionManager
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -252,7 +253,7 @@ class AfrLogParserTest {
             AfrLogFileContract.BOOST_HEADER to List(n) { 1000.0 },
         )
         val mgr = OpenLoopMlhfmCorrectionManager(80.0, 2000.0, 5, 5, 16.0)
-        mgr.correct(me7, afr, mlhfm)
+        mgr.correct(listOf(AlignedLogs(me7, afr, 0.0)), mlhfm)
         val corrected = mgr.openLoopCorrection!!.correctedMlhfm.zAxis.map { it[0] }
         for (i in baseFlow.indices) {
             assertEquals(

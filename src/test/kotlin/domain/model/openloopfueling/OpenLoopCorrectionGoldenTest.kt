@@ -1,9 +1,7 @@
 package domain.model.openloopfueling
 
 import data.contract.Me7LogFileContract
-import data.parser.afrlog.AfrLogParser
 import data.parser.bin.BinParser
-import data.parser.me7log.Me7LogParser
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import data.profile.ConfigurationProfile
@@ -14,6 +12,7 @@ import domain.model.calibration.MapSlotResolver
 import domain.model.mlhfm.MlhfmFitter
 import domain.model.openloopfueling.correction.OpenLoopMlhfmCorrectionManager
 import domain.port.CalibrationMapSlot
+import support.OpenLoopPair
 import support.TestCarFixture
 import ui.screens.med17.BinaryDiffHelper
 import java.io.File
@@ -39,8 +38,6 @@ class OpenLoopCorrectionGoldenTest {
         private val PROJECT_ROOT = File(System.getProperty("user.dir"))
         private val XDF_FILE = File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20190711.xdf")
         private val BIN_FILE = File(PROJECT_ROOT, "example/me7/bin/8D0907551M-0002.bin")
-        private val LOG_ALL = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20200825_141742.csv")
-        private val LOG_ZEIT = File(PROJECT_ROOT, "example/me7/logs/ziet/zeitronix.csv")
     }
 
     private lateinit var tableDefs: List<TableDefinition>
@@ -54,8 +51,6 @@ class OpenLoopCorrectionGoldenTest {
     fun setUp() {
         assertTrue(XDF_FILE.exists(), "XDF not found: ${XDF_FILE.absolutePath}")
         assertTrue(BIN_FILE.exists(), "BIN not found: ${BIN_FILE.absolutePath}")
-        assertTrue(LOG_ALL.exists(), "ME7 log not found: ${LOG_ALL.absolutePath}")
-        assertTrue(LOG_ZEIT.exists(), "Zeitronix log not found: ${LOG_ZEIT.absolutePath}")
 
         val (_, defs) = XdfParser.parseToList(FileInputStream(XDF_FILE))
         tableDefs = defs
@@ -81,23 +76,13 @@ class OpenLoopCorrectionGoldenTest {
 
     // ── Helper ──
 
-    private fun parseZeitronixFile(file: File): Map<String, List<Double>> {
-        val method = AfrLogParser::class.java.getDeclaredMethod("parseFile", File::class.java)
-        method.isAccessible = true
-        @Suppress("UNCHECKED_CAST")
-        return method.invoke(AfrLogParser, file) as Map<String, List<Double>>
-    }
-
     private fun runOpenLoopCorrection(): Triple<OpenLoopMlhfmCorrectionManager, TableDefinition, Map3d> {
         val (mlhfmDef, mlhfmMap) = mlhfmPair
 
-        val parser = Me7LogParser()
-        val me7Log = parser.parseLogFile(Me7LogParser.LogType.OPEN_LOOP, LOG_ALL)
-        val afrLog = parseZeitronixFile(LOG_ZEIT)
-
-        assertTrue(me7Log[Me7LogFileContract.Header.RPM_COLUMN_HEADER]!!.isNotEmpty(),
+        val logs = OpenLoopPair.read()
+        assertTrue(logs.me7[Me7LogFileContract.Header.RPM_COLUMN_HEADER]!!.isNotEmpty(),
             "ME7 log must have RPM data")
-        assertTrue(afrLog.isNotEmpty(), "Zeitronix log must parse")
+        assertTrue(logs.widebands.single().log.isNotEmpty(), "Zeitronix log must parse")
 
         val manager = OpenLoopMlhfmCorrectionManager(
             minThrottleAngle = 80.0,
@@ -106,7 +91,7 @@ class OpenLoopCorrectionGoldenTest {
             minPointsAfr = 150,
             maxAfr = 16.0
         )
-        manager.correct(me7Log, afrLog, mlhfmMap)
+        manager.correct(listOf(logs), mlhfmMap)
 
         assertNotNull(manager.openLoopCorrection, "Open-loop correction should be produced")
         return Triple(manager, mlhfmDef, mlhfmMap)
@@ -225,14 +210,33 @@ class OpenLoopCorrectionGoldenTest {
             // Physical constraints for automotive MAF sensors:
             // - At low voltage (< 1V): flow should be < 50 kg/h (idle/decel)
             // - At high voltage (> 4V): flow can be up to ~800 kg/h for large turbo engines
-            // - No value should exceed 1200 kg/h (physical sensor limit)
-            assertTrue(kgPerH < 1200.0,
-                "MLHFM[$i] = $kgPerH kg/h at ${voltage}V exceeds physical sensor limit of 1200 kg/h")
+            // - No value should exceed the stock curve's end by more than 1 %: `xxd -s 0x14652 -l 2` of the BIN
+            //   is `63 2f` = 12131 = 1213.1 kg/h
+            assertTrue(kgPerH < 1225.0,
+                "MLHFM[$i] = $kgPerH kg/h at ${voltage}V exceeds the end of the stock curve, 1213.1 kg/h, by over 1 %")
 
             if (voltage < 1.0) {
                 assertTrue(kgPerH < 100.0,
                     "MLHFM[$i] = $kgPerH kg/h at low voltage ${voltage}V should be < 100 kg/h")
             }
+        }
+    }
+
+    @Test
+    fun `corrected MLHFM matches the offline derivation`() {
+        val (manager, _, _) = runOpenLoopCorrection()
+        val corrected = manager.openLoopCorrection!!.correctedMlhfm
+
+        // src/test/resources/closedloop/derive_closedloop_expected.py, "as recorded" (no MxT code)
+        val expected = mapOf(
+            180 to 99.43383281665885,
+            200 to 108.83950208025486,
+            300 to 314.7442940776141,
+            375 to 551.230301221136,
+            400 to 648.5923169644109
+        )
+        for ((i, kgPerH) in expected) {
+            assertEquals(kgPerH, corrected.zAxis[i][0], kgPerH * 1e-6, "MLHFM[$i] at ${corrected.yAxis[i]}V")
         }
     }
 

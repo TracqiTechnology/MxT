@@ -21,6 +21,7 @@ import domain.model.me7.Me7ProtectionMaps
 import domain.model.me7.Me7ProtectionMaps.Me7MapSpec
 import domain.model.mlhfm.MlhfmCurve
 import domain.model.mlhfm.MlhfmFitter
+import domain.model.openloopfueling.align.AlignedLogs
 import domain.model.openloopfueling.correction.OpenLoopMlhfmCorrectionManager
 import domain.model.optimizer.OptimizerCalculator
 import domain.model.pfi.FuelRailDiagnostics
@@ -230,6 +231,7 @@ class DomainAuditImprovementsTest {
             Me7LogFileContract.Header.LTFT_COLUMN_HEADER to List(n) { 1.0 }
         )
         val afrLog = mapOf(
+            data.contract.AfrLogFileContract.TIMESTAMP to timestamps,
             data.contract.AfrLogFileContract.RPM_HEADER to List(n) { 3000.0 + it * 80.0 },
             data.contract.AfrLogFileContract.TPS_HEADER to List(n) { 100.0 },
             data.contract.AfrLogFileContract.BOOST_HEADER to List(n) { 15.0 },
@@ -245,7 +247,7 @@ class DomainAuditImprovementsTest {
             widebandMe75Mode = true,
             cleanBinning = true
         )
-        mgr.correct(me7Log, afrLog, mlhfm)
+        mgr.correct(listOf(AlignedLogs(me7Log, afrLog, 0.0)), mlhfm)
         val corrected = mgr.openLoopCorrection?.correctedMlhfm
         assertNotNull(corrected)
         val idx3v = voltages.indexOfFirst { abs(it - 3.0) < 0.01 }

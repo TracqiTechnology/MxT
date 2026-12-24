@@ -92,7 +92,7 @@ class LogDetailReplayTest : ReplayTestBase() {
             // Used by: the tools that read all of R0's logs say how many others they read with it.
             assertEquals("LDRPID — with 2 other logs →", textUnderTag("log-used-by-ldrpid"))
             assertEquals("Optimizer — with 2 other logs →", textUnderTag("log-used-by-optimizer"))
-            assertTrue(!tagExists("log-used-by-open-loop"), "Open Loop reads one log and has three to pick from: it reads none")
+            assertEquals("Open loop — with 2 other logs →", textUnderTag("log-used-by-open-loop"))
 
             // Raw header and signals: the file's own text.
             onNodeWithTag("log-detail-raw-toggle").performClick()

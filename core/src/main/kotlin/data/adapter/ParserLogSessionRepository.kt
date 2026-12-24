@@ -20,13 +20,16 @@ import domain.model.intaketemp.IntakeTempRow
 import domain.model.kfmiop.Kfmiop
 import domain.model.kfzw.KfzwKnockOverlay
 import domain.model.kfzw.KfzwKnockOverlays
-import domain.port.AfrLogOutcome
+import domain.model.openloopfueling.align.LogPairKey
+import domain.model.openloopfueling.align.OpenLoopMe7Log
+import domain.model.openloopfueling.align.OpenLoopWidebandLog
 import domain.port.ClosedLoopLogOutcome
 import domain.port.DispatcherProvider
 import domain.port.FuelTrimLogOutcome
 import domain.port.KfvpdksdLogOutcome
 import domain.port.LogSessionRepository
-import domain.port.OpenLoopLogOutcome
+import domain.port.OpenLoopLogsOutcome
+import domain.port.WidebandLogsOutcome
 import domain.port.ParsedWdkugdnLogs
 import domain.port.WdkugdnCamLog
 import domain.port.WdkugdnCamSample
@@ -39,6 +42,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.File
@@ -58,7 +62,7 @@ class ParserLogSessionRepository(
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.default)
     private val closedLoopGeneration = AtomicLong(0L)
     private val openLoopGeneration = AtomicLong(0L)
-    private val afrGeneration = AtomicLong(0L)
+    private val widebandGeneration = AtomicLong(0L)
     private val kfvpdksdGeneration = AtomicLong(0L)
 
     private val _closedLoopLogs = MutableStateFlow<Map<Me7LogFileContract.Header, List<Double>>>(emptyMap())
@@ -67,11 +71,11 @@ class ParserLogSessionRepository(
     private val _closedLoopProgress = MutableStateFlow<LogLoadProgress?>(null)
     override val closedLoopProgress: StateFlow<LogLoadProgress?> = _closedLoopProgress.asStateFlow()
 
-    private val _openLoopLogs = MutableStateFlow<Map<Me7LogFileContract.Header, List<Double>>>(emptyMap())
-    override val openLoopLogs: StateFlow<Map<Me7LogFileContract.Header, List<Double>>> = _openLoopLogs.asStateFlow()
+    private val _openLoopLogs = MutableStateFlow<List<OpenLoopMe7Log>>(emptyList())
+    override val openLoopLogs: StateFlow<List<OpenLoopMe7Log>> = _openLoopLogs.asStateFlow()
 
-    private val _externalAfrLogs = MutableStateFlow<Map<String, List<Double>>>(emptyMap())
-    override val externalAfrLogs: StateFlow<Map<String, List<Double>>> = _externalAfrLogs.asStateFlow()
+    private val _widebandLogs = MutableStateFlow<List<OpenLoopWidebandLog>>(emptyList())
+    override val widebandLogs: StateFlow<List<OpenLoopWidebandLog>> = _widebandLogs.asStateFlow()
 
     private val _kfvpdksdLogs = MutableStateFlow<Map<Me7LogFileContract.Header, List<Double>>?>(null)
     override val kfvpdksdLogs: StateFlow<Map<Me7LogFileContract.Header, List<Double>>?> = _kfvpdksdLogs.asStateFlow()
@@ -125,68 +129,71 @@ class ParserLogSessionRepository(
         _closedLoopLogs.value = emptyMap()
     }
 
-    override suspend fun loadOpenLoopFile(file: File): OpenLoopLogOutcome {
+    override suspend fun loadOpenLoopFiles(files: List<File>): OpenLoopLogsOutcome {
         val gen = openLoopGeneration.incrementAndGet()
-        return try {
-            withContext(dispatchers.io) {
-                val me7Headers = headersProvider().me7
-                val parser = Me7LogParser(me7Headers)
-                val logMap = parser.parseLogFile(Me7LogParser.LogType.OPEN_LOOP, file)
-                if (gen != openLoopGeneration.get()) {
-                    throw CancellationException("Superseded open-loop log load")
-                }
-                if (logMap[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER].isNullOrEmpty()) {
-                    _openLoopLogs.value = emptyMap()
-                    OpenLoopLogOutcome.Empty(noOpenLoopDataReason(file, parser.filesWithoutColumns[file.name], me7Headers))
-                } else {
-                    _openLoopLogs.value = logMap
-                    OpenLoopLogOutcome.Loaded(logMap)
+        return withContext(dispatchers.io) {
+            val me7Headers = headersProvider().me7
+            val problems = mutableListOf<String>()
+            val logs = files.mapNotNull { file ->
+                if (gen != openLoopGeneration.get()) throw CancellationException("Superseded open-loop log load")
+                try {
+                    val parser = Me7LogParser(me7Headers)
+                    val logMap = parser.parseLogFile(Me7LogParser.LogType.OPEN_LOOP, file)
+                    if (logMap[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER].isNullOrEmpty()) {
+                        problems += noOpenLoopDataReason(file, parser.filesWithoutColumns[file.name], me7Headers)
+                        null
+                    } else {
+                        OpenLoopMe7Log(file.path, file.name, logMap)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    problems += "No usable log data in ${file.name}: ${e.message ?: e.javaClass.simpleName}"
+                    null
                 }
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (gen == openLoopGeneration.get()) {
-                _openLoopLogs.value = emptyMap()
-            }
-            OpenLoopLogOutcome.Empty("No usable log data in ${file.name}: ${e.message ?: e.javaClass.simpleName}")
+            if (gen != openLoopGeneration.get()) throw CancellationException("Superseded open-loop log load")
+            _openLoopLogs.value = logs
+            OpenLoopLogsOutcome(logs, problems)
         }
     }
 
     override fun clearOpenLoopLogs() {
         openLoopGeneration.incrementAndGet()
-        _openLoopLogs.value = emptyMap()
+        _openLoopLogs.value = emptyList()
     }
 
-    override suspend fun loadAfrFile(file: File): AfrLogOutcome {
-        val gen = afrGeneration.incrementAndGet()
-        return try {
-            withContext(dispatchers.io) {
-                val logMap = AfrLogParser.parseFile(file)
-                if (gen != afrGeneration.get()) {
-                    throw CancellationException("Superseded AFR log load")
-                }
+    private val _manualOffsets = MutableStateFlow<Map<LogPairKey, Double>>(emptyMap())
+    override val manualOffsets: StateFlow<Map<LogPairKey, Double>> = _manualOffsets.asStateFlow()
+
+    override fun setManualOffset(pair: LogPairKey, offsetSeconds: Double?) {
+        _manualOffsets.update { if (offsetSeconds == null) it - pair else it + (pair to offsetSeconds) }
+    }
+
+    override suspend fun loadWidebandFiles(files: List<File>): WidebandLogsOutcome {
+        val gen = widebandGeneration.incrementAndGet()
+        return withContext(dispatchers.io) {
+            val problems = mutableListOf<String>()
+            val logs = files.mapNotNull { file ->
+                if (gen != widebandGeneration.get()) throw CancellationException("Superseded AFR log load")
+                // One unreadable export is named; the others are still read.
+                val logMap = runCatching { AfrLogParser.parseFile(file) }.getOrElse { if (it is Exception) emptyMap() else throw it }
                 if (logMap[AfrLogFileContract.TIMESTAMP].isNullOrEmpty()) {
-                    _externalAfrLogs.value = emptyMap()
-                    AfrLogOutcome.Empty(noAfrDataReason(file))
+                    problems += noAfrDataReason(file)
+                    null
                 } else {
-                    _externalAfrLogs.value = logMap
-                    AfrLogOutcome.Loaded(logMap)
+                    OpenLoopWidebandLog(file.path, file.name, logMap)
                 }
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (gen == afrGeneration.get()) {
-                _externalAfrLogs.value = emptyMap()
-            }
-            AfrLogOutcome.Empty(noAfrDataReason(file))
+            if (gen != widebandGeneration.get()) throw CancellationException("Superseded AFR log load")
+            _widebandLogs.value = logs
+            WidebandLogsOutcome(logs, problems)
         }
     }
 
-    override fun clearAfrLogs() {
-        afrGeneration.incrementAndGet()
-        _externalAfrLogs.value = emptyMap()
+    override fun clearWidebandLogs() {
+        widebandGeneration.incrementAndGet()
+        _widebandLogs.value = emptyList()
     }
 
     override fun extractEmbeddedAfr(
@@ -414,7 +421,7 @@ class ParserLogSessionRepository(
     override fun close() {
         closedLoopGeneration.incrementAndGet()
         openLoopGeneration.incrementAndGet()
-        afrGeneration.incrementAndGet()
+        widebandGeneration.incrementAndGet()
         kfvpdksdGeneration.incrementAndGet()
         scope.cancel()
     }

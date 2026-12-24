@@ -1,10 +1,9 @@
 package domain.model.openloopfueling
 
 import data.contract.Me7LogFileContract
-import data.parser.afrlog.AfrLogParser
-import data.parser.me7log.Me7LogParser
 import domain.math.map.Map3d
 import domain.model.openloopfueling.correction.OpenLoopMlhfmCorrectionManager
+import support.OpenLoopPair
 import java.io.File
 import kotlin.math.abs
 import kotlin.test.AfterTest
@@ -20,8 +19,8 @@ import kotlin.test.assertTrue
  *
  * No repo ME7 log carries rkukg_w, so the fixture
  * `src/test/resources/openloop/log_derived_openloop_rkukg.csv` is a DERIVED
- * fixture: data rows 5950..6350 of the real log_typical_20190105_094614.csv
- * (one WOT pull at local data rows 154..245) with a hand-added rkukg_w column
+ * fixture: 401 data rows of the real log_typical_20181230_101420.csv around
+ * its second WOT pull (from local data row 150) with a hand-added rkukg_w column
  * set to 0.75 for the pull's first 20 samples (tip-in transient compensation,
  * ME7 FR me7-raw.txt 158187, 163437) and 0 elsewhere. The filter must drop the
  * 19 interior flagged samples (pull index 0 is already edge-excluded) and
@@ -39,15 +38,18 @@ class OpenLoopDerivedFixtureTest {
     companion object {
         private val PROJECT_ROOT = File(System.getProperty("user.dir"))
         private val FIXTURE = File(PROJECT_ROOT, "src/test/resources/openloop/log_derived_openloop_rkukg.csv")
-        private val ZEIT = File(PROJECT_ROOT, "example/me7/logs/ziet/zeitronix.csv")
         private val XDF_FILE = File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20190711.xdf")
         private val BIN_FILE = File(PROJECT_ROOT, "example/me7/bin/8D0907551M-0002.bin")
 
+        /** What the derivation finds for this cut of the log, whose RPM fits best 0.01 s from the whole log's offset. */
+        private const val OFFSET_SECONDS = 18863.081
+
         /** bin index → offline-derived corrected g/s with the rkukg_w filter active. */
         private val EXPECTED = mapOf(
-            215 to 37.424808300333375,
-            219 to 38.93160970571888,
-            370 to 148.75691900414392
+            167 to 23.18396122321051,
+            168 to 23.685737765753448,
+            170 to 24.30440421932893,
+            362 to 144.37445807878902
         )
     }
 
@@ -60,26 +62,18 @@ class OpenLoopDerivedFixtureTest {
             .single().second
     }
 
-    private fun parseZeitronix(): Map<String, List<Double>> {
-        // Same seam the open-loop golden test uses: parseFile is private.
-        val method = AfrLogParser::class.java.getDeclaredMethod("parseFile", File::class.java)
-        method.isAccessible = true
-        @Suppress("UNCHECKED_CAST")
-        return method.invoke(AfrLogParser, ZEIT) as Map<String, List<Double>>
-    }
-
     @Test
     fun `open loop drops flagged transient samples and reports the count`() {
         assertTrue(FIXTURE.isFile, "Derived fixture missing: ${FIXTURE.absolutePath}")
-        val me7Log = Me7LogParser().parseLogFile(Me7LogParser.LogType.OPEN_LOOP, FIXTURE)
-        assertTrue(me7Log[Me7LogFileContract.Header.TRANSIENT_COMPENSATION_HEADER]!!.isNotEmpty(),
+        val logs = OpenLoopPair.withWideband(FIXTURE, OFFSET_SECONDS)
+        assertTrue(logs.me7[Me7LogFileContract.Header.TRANSIENT_COMPENSATION_HEADER]!!.isNotEmpty(),
             "Parser must pick up the added rkukg_w column")
 
         val manager = OpenLoopMlhfmCorrectionManager(
             minThrottleAngle = 80.0, minRpm = 2000.0,
             minPointsMe7 = 75, minPointsAfr = 150, maxAfr = 16.0
         )
-        manager.correct(me7Log, parseZeitronix(), realMlhfm())
+        manager.correct(listOf(logs), realMlhfm())
         val correction = manager.openLoopCorrection
         assertNotNull(correction)
 
@@ -93,7 +87,7 @@ class OpenLoopDerivedFixtureTest {
             val actual = correction.correctedMlhfm.zAxis[bin][0]
             assertTrue(abs(actual - expected) <= expected * 1e-6,
                 "corrected[$bin]: expected offline-derived $expected, got $actual — " +
-                    "with the flagged tip-in samples included this lands elsewhere")
+                    "with the flagged tip-in samples included bins 167 to 170 land about 1 % lower")
         }
     }
 }

@@ -25,6 +25,7 @@ import replay.AxisRescalerKfzwSession.tagText
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.keepOnly
 import replay.RevisionLogsInteractions.reloadTool
+import replay.RevisionLogsInteractions.screenText
 import replay.RevisionLogsInteractions.toolLogsLabel
 import replay.ClosedOpenLoopW8.exists
 import replay.ClosedOpenLoopW8.expectedRows
@@ -75,7 +76,7 @@ class ClosedOpenLoopW8ReplayTest {
         ClosedOpenLoopW8.onPlatform(EcuPlatform.MOTRONIC) {
             val xdf = File(ClosedOpenLoopW8.MOTRONIC_XDF)
             val closedLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG)
-            val openLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG)
+            val openLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.OPEN_LOG)
             val afrLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.AFR_LOG)
 
             motronic(xdf, File(ClosedOpenLoopW8.MOTRONIC_BIN)) { s ->
@@ -126,9 +127,10 @@ class ClosedOpenLoopW8ReplayTest {
                     openRail("Calibration")
                     openTab("Open Loop")
                     assertTrue(!exists("ol-platform-unavailable"), "Motronic has an MLHFM: no platform refusal")
-                    // The ME7 log closed loop read is the revision's one ME7 log: open loop reads it without a dialog.
+                    // The ME7 log closed loop read is there without a dialog. The Zeitronix export goes with the other one.
                     awaitLabel("1 log from R0")
-                    importOnTool(chooser, listOf(afrLog), prefix = AFR_BAR)
+                    importOnTool(chooser, listOf(openLog, afrLog), prefix = AFR_BAR)
+                    awaitLabel("2 logs from R0")
                     assertEquals(listOf("Import logs into R0", "Import logs into R0"), chooser.openTitles)
                     awaitLabel("1 log from R0", AFR_BAR)
                     openMlhfmTab("ol-tab-1")
@@ -171,7 +173,7 @@ class ClosedOpenLoopW8ReplayTest {
         ClosedOpenLoopW8.onPlatform(EcuPlatform.MOTRONIC) {
             val xdf = File(ClosedOpenLoopW8.MOTRONIC_XDF)
             val closedLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG)
-            val openLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG)
+            val openLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.OPEN_LOG)
             val afrLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.AFR_LOG)
             motronic(xdf, File(ClosedOpenLoopW8.MOTRONIC_BIN)) { s ->
                 val stock = s.bytes()
@@ -310,7 +312,7 @@ class ClosedOpenLoopW8ReplayTest {
         ClosedOpenLoopW8.onPlatform(EcuPlatform.MOTRONIC) {
             // The log names the injector time ti_b1 (`grep ti_ <log>`), the profile asks for ti_w; every other
             // open-loop column is there. The Zeitronix export has none of the ME7 columns.
-            val me7Log = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG)
+            val me7Log = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.OPEN_LOG)
             val afrLog = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.AFR_LOG)
             motronic(File(ClosedOpenLoopW8.MOTRONIC_XDF), File(ClosedOpenLoopW8.MOTRONIC_BIN)) { s ->
                 val stock = s.bytes()
@@ -335,11 +337,23 @@ class ClosedOpenLoopW8ReplayTest {
                     waitForIdle()
                     assertTrue(!exists("ol-log-problem"), "a usable log carries no refusal")
 
-                    // A second ME7 log after a good one: Open Loop reads one log, so it reads neither, and the
-                    // good one's correction goes with it. (A Zeitronix export never reaches the ME7 slot: the
-                    // revision keeps the two kinds apart.)
-                    importOnTool(chooser, listOf(ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG_2)))
-                    awaitLabel("Pick one of R0's 2 logs")
+                    // An ME7 log of another day next to it: its pulls have no wideband reading, and the good one's
+                    // correction stays. (A Zeitronix export never reaches the ME7 slot: the revision keeps the two
+                    // kinds apart.)
+                    val other = ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.ME7_LOG_2)
+                    importOnTool(chooser, listOf(other))
+                    awaitLabel("2 logs from R0")
+                    assertTrue(
+                        waitFor(30_000) { "${other.name}: 4 open-loop pulls, no matching Zeitronix log. ${afrLog.name}: " in screenText() },
+                        "the other log's refusal"
+                    )
+                    openMlhfmTab("ol-tab-1")
+                    onNodeWithTag("ol-tab-0").performClick()
+                    waitForIdle()
+
+                    // On its own the other log corrects nothing, and the good one's correction is gone.
+                    keepOnly(other.name)
+                    awaitLabel("1 log from R0")
                     waitFor(3_000) { false } // time for a correction to appear, if the screen were still to make one
                     onNodeWithTag("ol-tab-1").assertIsNotEnabled()
                     onNodeWithTag("ol-tab-2").assertIsNotEnabled()
@@ -363,7 +377,7 @@ class ClosedOpenLoopW8ReplayTest {
                     openRail("Calibration")
                     openTab("Open Loop")
                     importOnTool(chooser, listOf(me7Log), prefix = AFR_BAR)
-                    awaitLabel("No logs in R0 yet", AFR_BAR)
+                    awaitLabel("No Zeitronix logs yet", AFR_BAR)
                     awaitLabel("1 log from R0") // the ME7 slot reads what the revision filed as an ME7Logger log
                     assertTrue(!exists("ol-afr-log-problem"), "an ME7 log is not read as a Zeitronix export")
                     assertTrue(!textExists(me7Log.name + " "), "the Zeitronix slot does not name the ME7 log")

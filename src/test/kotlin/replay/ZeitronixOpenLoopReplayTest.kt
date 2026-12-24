@@ -4,7 +4,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -16,7 +15,6 @@ import domain.port.CalibrationMapSlot
 import domain.port.OpenLoopFilterSettings
 import org.apache.commons.csv.CSVFormat
 import org.junit.jupiter.api.Tag
-import replay.RevisionLogsInteractions.keepOnly
 import replay.RevisionLogsInteractions.screenText
 import replay.RevisionLogsInteractions.tagExists
 import replay.RevisionLogsInteractions.toolLogsLabel
@@ -32,6 +30,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import support.OpenLoopPair
 import support.runReplayUiTest
 
 /**
@@ -41,8 +40,7 @@ import support.runReplayUiTest
  * Covers real-world Zeitronix export formats seen in tuner logs:
  *  - Unquoted, reordered 5-column headers (`Time,Zt-2 Boost,Zt-2 TPS,Zt-2 RPM,Zt-2 AFR`)
  *    crossing an hour boundary (`09:59 -> 10:00`) imported alongside an ME7Logger CSV
- *  - Revisions with multiple ME7 logs + 1 Zeitronix CSV (auto-loading Zeitronix while prompting
- *    the user to pick 1 ME7 log via `Change logs`)
+ *  - Revisions with multiple ME7 logs + 1 Zeitronix CSV (paired with the log of its drive, without a pick)
  *  - Rejecting raw binary `.zdl` files alongside valid `.csv` exports on import
  */
 @OptIn(ExperimentalTestApi::class)
@@ -51,9 +49,9 @@ class ZeitronixOpenLoopReplayTest : ReplayTestBase() {
 
     private val bin = File("example/me7/bin/8D0907551M-0002.bin")
     private val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
-    private val me7OpenLoopLog = File("example/me7/logs/me7/me7logger.csv")
+    private val me7OpenLoopLog = OpenLoopPair.ME7_LOG // recorded with the export
     private val me7SecondaryLog = File("example/me7/logs/me7/log_typical_20190714_085416.csv")
-    private val stockZeitronixLog = File("example/me7/logs/ziet/zeitronix.csv")
+    private val stockZeitronixLog = OpenLoopPair.WIDEBAND_LOG
 
     private fun SkikoComposeUiTest.onUi(block: () -> Unit) {
         runOnUiThread(block)
@@ -66,7 +64,8 @@ class ZeitronixOpenLoopReplayTest : ReplayTestBase() {
     /**
      * Rewrites the committed public Zeitronix fixture into the unquoted, reordered 5-column
      * export format (`Time,Zt-2 Boost,Zt-2 TPS,Zt-2 RPM,Zt-2 AFR`) and shifts its clock times
-     * so the recording crosses `09:59:59 -> 10:00:00` while preserving every sensor sample.
+     * so the recording crosses `09:59:59 -> 10:00:00` while preserving every sensor sample. Its clock is
+     * then minutes off the ME7 log's in every time zone, so only the RPM of the whole drive can pair the two.
      */
     private fun writeUnquotedReorderedHourCrossZeitronix(destDir: File, name: String = "zeit.csv"): File {
         val out = File(destDir, name)
@@ -196,6 +195,10 @@ class ZeitronixOpenLoopReplayTest : ReplayTestBase() {
                     val afterWrite = car.fixture.findMap(CalibrationMapSlot.MLHFM)!!.second.zAxis.map { it[0] }
                     val changedBins = mlhfmBefore.indices.count { kotlin.math.abs(mlhfmBefore[it] - afterWrite[it]) > 0.1 }
                     assertTrue(changedBins > 20, "Open Loop MLHFM write must update high-voltage MAF bins (changed=$changedBins)")
+                    // derive_closedloop_expected.py, "as recorded": the re-clocked export measures the same pulls.
+                    for ((row, word) in mapOf(180 to 994, 200 to 1088, 300 to 3147, 375 to 5512, 400 to 6485)) {
+                        assertEquals(word * 0.1, afterWrite[row], 1e-6, "MLHFM kg/h of row $row")
+                    }
                     // Independently re-parse from disk with BinParser.parseToList and verify exact match with live map.
                     val mlhfmDef = car.fixture.findMap(CalibrationMapSlot.MLHFM)!!.first
                     val liveParsed = car.fixture.tables.single { it.first == mlhfmDef }
@@ -210,7 +213,7 @@ class ZeitronixOpenLoopReplayTest : ReplayTestBase() {
     }
 
     @Test
-    fun `multiple ME7 logs with one Zeitronix CSV auto-loads Zeitronix and enables Correction after picking ME7 log`() {
+    fun `of several ME7 logs the one recorded with the Zeitronix CSV is corrected without a pick`() {
         val tmpDir = Files.createTempDirectory("mxt-zeit-multi-me7").toFile()
         try {
             val zeitCsv = writeUnquotedReorderedHourCrossZeitronix(tmpDir, "zeit_r315_style.csv")
@@ -236,21 +239,22 @@ class ZeitronixOpenLoopReplayTest : ReplayTestBase() {
 
                     onUi { nav.navigateToCalibration(CalibrationTab.OPEN_LOOP) }
                     waitUntil(timeoutMillis = 30_000) { car.fixture.findMap(CalibrationMapSlot.MLHFM) != null }
-                    // Zeitronix auto-loads immediately, while ME7 prompts to pick 1 of 2 logs.
                     waitUntil(timeoutMillis = 30_000) {
-                        toolLogsLabel("tool-logs-afr") == "1 log from R0" &&
-                            toolLogsLabel("tool-logs") == "Pick one of R0's 2 logs"
+                        toolLogsLabel("tool-logs-afr") == "1 log from R0" && toolLogsLabel("tool-logs") == "2 logs from R0"
                     }
-                    waitUntil(timeoutMillis = 30_000) { zeitCsv.name in screenText() }
                     val correctionTab = hasText("Correction") and hasClickAction()
-                    onNode(correctionTab).assertIsNotEnabled()
-
-                    // Pick the matching ME7 log via Change logs -> Correction enables automatically.
-                    keepOnly(me7OpenLoopLog.name)
-                    waitUntil(timeoutMillis = 30_000) { toolLogsLabel("tool-logs") == "1 log from R0" }
                     waitUntil(timeoutMillis = 60_000) {
                         runCatching { onNode(correctionTab).assertIsEnabled(); true }.getOrDefault(false)
                     }
+                    assertTrue(
+                        "${me7OpenLoopLog.name}: 5 of 5 open-loop pulls measured by ${zeitCsv.name}" in screenText(),
+                        "the log of the drive: ${screenText()}"
+                    )
+                    assertTrue(
+                        Regex("${Regex.escape(me7SecondaryLog.name)}: (no open-loop pulls|\\d+ open-loop pulls?, no matching Zeitronix log)")
+                            .containsMatchIn(screenText()),
+                        "the log of another drive has no wideband: ${screenText()}"
+                    )
                     assertFalse("Not loaded" in screenText(), "both ME7 and Zeitronix rows must be loaded")
                 }
             }

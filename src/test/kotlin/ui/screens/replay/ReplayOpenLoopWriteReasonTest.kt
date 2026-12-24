@@ -32,7 +32,7 @@ import kotlin.test.assertTrue
 @Tag("replay")
 class ReplayOpenLoopWriteReasonTest : Me7RealWiringTestBase() {
 
-    private val me7Log get() = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20190105_094614.csv")
+    private val me7Log get() = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20181230_101420.csv")
     private val afrLog get() = File(PROJECT_ROOT, "example/me7/logs/ziet/zeitronix.csv")
 
     @BeforeTest

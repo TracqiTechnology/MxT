@@ -9,8 +9,11 @@ Files (all public, committed in example/me7/):
   BIN: example/me7/bin/8D0907551M-0002.bin
   XDF: example/me7/xdf/8D0907551M-20190711.xdf
   Logs:
-    - example/me7/logs/me7/me7logger.csv                    (Closed Loop + Open Loop)
-    - example/me7/logs/ziet/zeitronix.csv                   (Open Loop wideband AFR)
+    - example/me7/logs/me7/me7logger.csv                    (Closed Loop)
+    - example/me7/logs/me7/log_typical_20181230_101420.csv  (Open Loop)
+    - example/me7/logs/ziet/zeitronix.csv                   (Open Loop wideband AFR, recorded with it)
+
+Which AFR belongs to which ME7 sample: ../openloop/open_loop_pairing.py.
     - example/me7/logs/me7/log_typical_20180722_131032.csv  (WOT: KFVPDKSD, LDRPID, Optimizer)
     - example/me7/logs/me7/log_typical_20200922_105012.csv  (WOT: KFVPDKSD, LDRPID, Optimizer)
 """
@@ -19,13 +22,18 @@ import hashlib
 import math
 import re
 import struct
+import sys
 from collections import Counter
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "openloop"))
+from open_loop_pairing import measured_pulls
 
 ROOT = Path(__file__).resolve().parents[4]
 BIN_PATH = ROOT / "example/me7/bin/8D0907551M-0002.bin"
 XDF_PATH = ROOT / "example/me7/xdf/8D0907551M-20190711.xdf"
-CL_OL_LOG = ROOT / "example/me7/logs/me7/me7logger.csv"
+CL_LOG = ROOT / "example/me7/logs/me7/me7logger.csv"
+OL_LOG = ROOT / "example/me7/logs/me7/log_typical_20181230_101420.csv"
 AFR_LOG = ROOT / "example/me7/logs/ziet/zeitronix.csv"
 WOT_LOGS = [
     ROOT / "example/me7/logs/me7/log_typical_20180722_131032.csv",
@@ -55,34 +63,6 @@ def parse_me7_csv(path):
             continue
         for i, name in enumerate(hdr):
             cols[name].append(vals[i])
-    return cols
-
-
-def parse_zeitronix_csv(path):
-    lines = path.read_text(encoding="latin-1").splitlines()
-    hdr_idx = next(i for i, l in enumerate(lines) if '"Time"' in l or l.startswith("Time,"))
-    hdr = [h.strip().strip('"') for h in lines[hdr_idx].split(",")]
-    cols = {name: [] for name in hdr}
-    for line in lines[hdr_idx + 1:]:
-        if not line.strip():
-            continue
-        parts = [p.strip().strip('"') for p in line.split(",")]
-        if len(parts) < len(hdr):
-            continue
-        row_ok = True
-        vals = {}
-        for i, name in enumerate(hdr):
-            if name == "Time":
-                vals[name] = parts[i]
-            else:
-                try:
-                    vals[name] = float(parts[i])
-                except ValueError:
-                    row_ok = False
-                    break
-        if row_ok:
-            for name, v in vals.items():
-                cols[name].append(v)
     return cols
 
 
@@ -133,7 +113,7 @@ def main():
     mlhfm_stock_raw = [u16(img, 0x14254 + 2 * i) for i in range(512)]
     mlhfm_stock = [r * 0.1 for r in mlhfm_stock_raw]
 
-    me7_cl = parse_me7_csv(CL_OL_LOG)
+    me7_cl = parse_me7_csv(CL_LOG)
     u_log, t_log = me7_cl["uhfm_w"], me7_cl["TimeStamp"]
     fr_log, fra_log = me7_cl["fr_w"], me7_cl["fra_w"]
     blr_log, wdk_log, rpm_log = me7_cl["B_lr"], me7_cl["wdkba"], me7_cl["nmot"]
@@ -166,57 +146,23 @@ def main():
     print(f"         CL spots (100,110,120): {[(i, mlhfm_stock_raw[i], mlhfm_cl_raw[i]) for i in (100,110,120)]}")
 
     # ── Step 3: Open Loop MLHFM on top of Step 2 ──────────────────────────
-    afr_csv = parse_zeitronix_csv(AFR_LOG)
-    def find_end(start, tps, min_tps):
-        j = start
-        while j < len(tps) and tps[j] >= min_tps:
-            j += 1
-        return j
-
-    me7_pulls = []
-    i = 0
-    while i < len(wdk_log):
-        if wdk_log[i] >= 80.0 and blr_log[i] == 0.0 and rpm_log[i] >= 2000.0:
-            end = find_end(i, wdk_log, 80.0)
-            if end - i >= 75:
-                me7_pulls.append(list(range(i, end)))
-                i = end + 1
-                continue
-        i += 1
-
-    afr_tps, afr_rpm, afr_val = afr_csv["Zt-2 TPS"], afr_csv["Zt-2 RPM"], afr_csv["Zt-2 AFR"]
-    afr_pulls = []
-    i = 0
-    while i < len(afr_tps):
-        if afr_tps[i] >= 80.0 and afr_rpm[i] >= 2000.0 and afr_val[i] < 16.0:
-            end = find_end(i, afr_tps, 80.0)
-            if end - i >= 150:
-                afr_pulls.append(list(range(i, end)))
-                i = end + 1
-                continue
-        i += 1
+    ol = parse_me7_csv(OL_LOG)
+    pulls, pairing = measured_pulls(OL_LOG, AFR_LOG, ol["TimeStamp"], ol["nmot"], ol["wdkba"], ol["B_lr"])
+    print(f"[Step 3] pairing: {pairing}")
 
     ol_bins = {v: [] for v in voltages}
-    for p_idx in range(min(len(me7_pulls), len(afr_pulls))):
-        mp, ap = me7_pulls[p_idx], afr_pulls[p_idx]
-        pull_u = [u_log[k] for k in mp]
-        pull_rpm = [rpm_log[k] for k in mp]
-        pull_lamsbg = [me7_cl["lamsbg_w"][k] for k in mp]
-        pull_fr = [fr_log[k] for k in mp]
-        pull_fra = [fra_log[k] for k in mp]
-        ap_rpm = [afr_rpm[k] for k in ap]
-        ap_afr = [afr_val[k] for k in ap]
+    for start, end, afr in pulls:
         for j, v in enumerate(voltages):
             lo = voltages[j - 1] if j > 0 else v - 0.0001
             hi = voltages[j + 1] if j < len(voltages) - 1 else v + 0.0001
-            for mi, uv in enumerate(pull_u):
-                if lo < uv <= hi:
-                    if mi != 0 and mi != len(pull_u) - 1:
-                        ai = insert_index(ap_rpm, pull_rpm[mi])
-                        meas_lam = ap_afr[min(ai, len(ap_afr) - 1)] / 14.7
-                        ol_bins[v].append((meas_lam * pull_fr[mi] * pull_fra[mi]) / pull_lamsbg[mi] - 1.0)
-                    else:
-                        ol_bins[v].append(float("nan"))
+            for i in range(start, end):
+                if not lo < ol["uhfm_w"][i] <= hi:
+                    continue
+                if i == start or i == end - 1:
+                    ol_bins[v].append(float("nan"))
+                elif afr[i - start] is not None:
+                    raw = afr[i - start] / 14.7 * (ol["fr_w"][i] * ol["fra_w"][i])
+                    ol_bins[v].append(raw / ol["lamsbg_w"][i] - 1.0)
 
     ol_err = []
     for v in voltages:

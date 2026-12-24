@@ -3,6 +3,7 @@ package domain.model.openloopfueling
 import data.contract.AfrLogFileContract
 import data.contract.Me7LogFileContract
 import domain.math.map.Map3d
+import domain.model.openloopfueling.align.AlignedLogs
 import domain.model.openloopfueling.correction.OpenLoopMlhfmCorrectionManager
 import kotlin.math.abs
 import kotlin.test.Test
@@ -81,6 +82,7 @@ class OpenLoopProductFormulaTest {
     }
 
     private fun buildAfrLog(n: Int, afr: Double): Map<String, List<Double>> = mapOf(
+        AfrLogFileContract.TIMESTAMP to List(n) { it * 0.1 },
         AfrLogFileContract.RPM_HEADER to List(n) { 3000.0 },
         AfrLogFileContract.AFR_HEADER to List(n) { afr },
         AfrLogFileContract.TPS_HEADER to List(n) { 81.0 },
@@ -99,7 +101,8 @@ class OpenLoopProductFormulaTest {
             minThrottleAngle = 80.0, minRpm = 0.0,
             minPointsMe7 = 50, minPointsAfr = 50, maxAfr = 20.0
         )
-        manager.correct(buildMe7Log(100, stft, ltft, rk, rka, targetLambda, transient, purge), buildAfrLog(100, afr), mlhfm)
+        val me7Log = buildMe7Log(100, stft, ltft, rk, rka, targetLambda, transient, purge)
+        manager.correct(listOf(AlignedLogs(me7Log, buildAfrLog(100, afr), 0.0)), mlhfm)
         val correction = manager.openLoopCorrection
         assertNotNull(correction, "Correction should be produced")
         return correction

@@ -1,28 +1,31 @@
 package domain.model.openloopfueling.correction
 
-import data.contract.AfrLogFileContract
 import data.contract.Me7LogFileContract
 import domain.math.Index
 import domain.math.map.Map3d
 import domain.model.closedloopfueling.Me7FuelChain
 import domain.model.mlhfm.MlhfmCurve
-import domain.model.openloopfueling.util.AfrLogUtil
-import domain.model.openloopfueling.util.Me7LogUtil
+import domain.model.openloopfueling.align.AlignedLogs
+import domain.model.openloopfueling.align.OpenLoopPull
+import domain.model.openloopfueling.align.OpenLoopPullFilter
+import domain.model.openloopfueling.align.OpenLoopPulls
 import org.apache.commons.math3.stat.StatUtils
 import org.apache.commons.math3.stat.descriptive.moment.Mean
 
 class OpenLoopMlhfmCorrectionManager(
-    private val minThrottleAngle: Double,
-    private val minRpm: Double,
-    private val minPointsMe7: Int,
-    private val minPointsAfr: Int,
-    private val maxAfr: Double,
+    minThrottleAngle: Double,
+    minRpm: Double,
+    minPointsMe7: Int,
+    minPointsAfr: Int,
+    maxAfr: Double,
     private val mlofsKgH: Double = 0.0,
     private val stoichAfr: Double = 14.7,
-    private val transportLagMs: Double = 0.0,
-    private val widebandMe75Mode: Boolean = false,
+    transportLagMs: Double = 0.0,
+    widebandMe75Mode: Boolean = false,
     private val cleanBinning: Boolean = false
 ) {
+    private val filter =
+        OpenLoopPullFilter(minThrottleAngle, minRpm, minPointsMe7, minPointsAfr, maxAfr, transportLagMs, widebandMe75Mode)
     private val correctedMlhfm = Map3d()
     private val correctionsAfrMap = mutableMapOf<Double, MutableList<Double>>()
     val meanAfrMap = mutableMapOf<Double, Double>()
@@ -37,12 +40,13 @@ class OpenLoopMlhfmCorrectionManager(
     private var additiveAdaptationLogged = false
     private var additiveNotCorrectedSamples = 0
 
-    fun correct(me7Log: Map<Me7LogFileContract.Header, List<Double>>, afrLog: Map<String, List<Double>>, nativeMlhfm: Map3d) {
+    /** Corrects [nativeMlhfm] from every measured pull of [logs]; no correction when a wideband measured none of them. */
+    fun correct(logs: List<AlignedLogs>, nativeMlhfm: Map3d) {
+        openLoopCorrection = null
+        val pulls = logs.flatMap { OpenLoopPulls.measured(it, filter) }
+        if (pulls.isEmpty()) return
         val mlhfm = MlhfmCurve.toColumn(nativeMlhfm)
-        val lambdaFilter: Double? = if (widebandMe75Mode) null else LAMBDA_CONTROL_ENABLED
-        val me7LogList = Me7LogUtil.findMe7Logs(me7Log, minThrottleAngle, lambdaFilter, minRpm, minPointsMe7)
-        val afrLogList = AfrLogUtil.findAfrLogs(afrLog, minThrottleAngle, minRpm, maxAfr, minPointsAfr)
-        generateMlhfm(mlhfm, me7LogList, afrLogList)
+        generateMlhfm(mlhfm, pulls)
         openLoopCorrection = OpenLoopMlhfmCorrection(
             mlhfm, correctedMlhfm, correctedMlhfm, correctionsAfrMap, meanAfrMap,
             modeAfrMap, correctedAfrMap,
@@ -55,9 +59,9 @@ class OpenLoopMlhfmCorrectionManager(
         )
     }
 
-    private fun generateMlhfm(mlhfm: Map3d, me7LogList: List<Map<Me7LogFileContract.Header, List<Double>>>, afrLogList: List<Map<String, List<Double>>>) {
+    private fun generateMlhfm(mlhfm: Map3d, pulls: List<OpenLoopPull>) {
         val mlhfmVoltage = mlhfm.yAxis.toList()
-        calculateCorrections(me7LogList, afrLogList, mlhfmVoltage)
+        calculateCorrections(pulls, mlhfmVoltage)
         val correctedAfrList = processCorrections(mlhfmVoltage)
         postProcessCorrections(correctedAfrList)
         smooth(correctedAfrList, 5)
@@ -134,12 +138,7 @@ class OpenLoopMlhfmCorrectionManager(
         return correctedAfrList
     }
 
-    private fun calculateCorrections(me7LogList: List<Map<Me7LogFileContract.Header, List<Double>>>, afrLogList: List<Map<String, List<Double>>>, mlhfmVoltageList: List<Double>) {
-        val size = minOf(me7LogList.size, afrLogList.size)
-        if (me7LogList.size != afrLogList.size) {
-            System.err.println("[OpenLoopMlhfmCorrectionManager] Warning: ME7 pull count (${me7LogList.size}) does not match AFR pull count (${afrLogList.size}). Only the first $size pulls will be used.")
-        }
-
+    private fun calculateCorrections(pulls: List<OpenLoopPull>, mlhfmVoltageList: List<Double>) {
         for (mlhfmVoltage in mlhfmVoltageList) {
             correctionsAfrMap[mlhfmVoltage] = mutableListOf()
         }
@@ -149,9 +148,8 @@ class OpenLoopMlhfmCorrectionManager(
         additiveAdaptationLogged = false
         additiveNotCorrectedSamples = 0
 
-        for (i in 0 until size) {
-            val me7Log = me7LogList[i]
-            val afrLog = afrLogList[i]
+        for (pull in pulls) {
+            val me7Log = pull.me7
             // Tip-in transient compensation (rkukg_w != 0, typically at the start of a
             // pull) biases the measured AFR: drop those samples when the channel is
             // logged (ME7 FR me7-raw.txt 158187, 163437). Counted once per sample.
@@ -196,47 +194,19 @@ class OpenLoopMlhfmCorrectionManager(
             }
 
             val me7VoltageList = me7Log[Me7LogFileContract.Header.MAF_VOLTAGE_HEADER]!!
-            val me7RpmList = me7Log[Me7LogFileContract.Header.RPM_COLUMN_HEADER]!!
             val me7ReqLambdaList = me7Log[Me7LogFileContract.Header.REQUESTED_LAMBDA_HEADER]!!
-            val me7WidebandList = me7Log[Me7LogFileContract.Header.WIDE_BAND_O2_HEADER].orEmpty()
-            val me7TimeList = me7Log[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER].orEmpty()
-            val afrRpmList = afrLog[AfrLogFileContract.RPM_HEADER].orEmpty()
-            val afrList = afrLog[AfrLogFileContract.AFR_HEADER].orEmpty()
-            val afrTimeList = afrLog[AfrLogFileContract.TIMESTAMP].orEmpty()
             val safeStoich = if (stoichAfr.isFinite() && stoichAfr > 0.0) stoichAfr else 14.7
 
-            fun lookupMeasuredLambda(me7Index: Int): Double? {
-                // Direct embedded wideband path (ME7.5 lamsoni_w already in lambda)
-                if (widebandMe75Mode && me7WidebandList.size == pullSize) {
-                    val targetIdx = if (transportLagMs > 0.0 && me7TimeList.size == pullSize) {
-                        val targetT = me7TimeList[me7Index] + transportLagMs / 1000.0
-                        Index.getInsertIndex(me7TimeList, targetT).coerceIn(0, pullSize - 1)
-                    } else me7Index
-                    val lam = me7WidebandList[targetIdx]
-                    return if (lam.isFinite() && lam > 0.0) lam else null
-                }
-                if (afrList.isEmpty() || afrRpmList.isEmpty()) return null
-                val rpm = me7RpmList[me7Index]
-                val baseAfrIdx = Index.getInsertIndex(afrRpmList, rpm).coerceIn(0, afrList.size - 1)
-                if (cleanBinning && kotlin.math.abs(afrRpmList[minOf(baseAfrIdx, afrRpmList.size - 1)] - rpm) > 350.0) {
-                    return null
-                }
-                val shiftedIdx = if (transportLagMs > 0.0 && afrTimeList.size == afrList.size) {
-                    val targetT = afrTimeList[baseAfrIdx] + transportLagMs / 1000.0
-                    Index.getInsertIndex(afrTimeList, targetT).coerceIn(0, afrList.size - 1)
-                } else baseAfrIdx
-                val afr = afrList[shiftedIdx] / safeStoich
-                return if (afr.isFinite() && afr > 0.0) afr else null
-            }
+            fun measuredLambda(me7Index: Int): Double? = pull.measuredAfr[me7Index]?.let { it / safeStoich }
 
             if (cleanBinning) {
                 for (me7Index in 1 until me7VoltageList.size - 1) {
                     if (transientActive && transientInPull[me7Index] != 0.0) continue
                     val targetAfr = me7ReqLambdaList[me7Index]
                     if (!targetAfr.isFinite() || targetAfr <= 0.0) continue
-                    val measuredLambda = lookupMeasuredLambda(me7Index) ?: continue
+                    val lambda = measuredLambda(me7Index) ?: continue
                     val totalFactor = chainFactor(me7Index) ?: continue
-                    val rawLambda = measuredLambda * totalFactor
+                    val rawLambda = lambda * totalFactor
                     val afrCorrection = (rawLambda / targetAfr) - 1.0
                     if (!afrCorrection.isFinite()) continue
                     val nearestIdx = Index.getInsertIndex(mlhfmVoltageList, me7VoltageList[me7Index])
@@ -253,7 +223,7 @@ class OpenLoopMlhfmCorrectionManager(
                             val targetAfr = me7ReqLambdaList[me7Index]
                             if (!targetAfr.isFinite() || targetAfr <= 0.0) continue
 
-                            val afr = lookupMeasuredLambda(me7Index) ?: continue
+                            val afr = measuredLambda(me7Index) ?: continue
                             // rawAfr = afr · chain factor (see above).
                             val totalFactor = chainFactor(me7Index) ?: continue
                             val rawAfr = afr * totalFactor
@@ -278,9 +248,5 @@ class OpenLoopMlhfmCorrectionManager(
         val highValue = if (nextIndex <= mlhfmVoltageList.size - 1) mlhfmVoltageList[nextIndex] else mlhfmVoltageList[mlhfmVoltageToMatchIndex] + 0.0001
 
         return me7VoltageList.indices.filter { me7VoltageList[it] in (lowValue + Double.MIN_VALUE)..highValue }
-    }
-
-    companion object {
-        private const val LAMBDA_CONTROL_ENABLED = 0.0
     }
 }

@@ -1,23 +1,25 @@
 package domain.model.airflow
 
-import data.contract.AfrLogFileContract
 import data.contract.Me7LogFileContract
-import domain.math.Index
-import domain.model.openloopfueling.util.AfrLogUtil
-import domain.model.openloopfueling.util.Me7LogUtil
+import domain.model.openloopfueling.align.AlignedLogs
+import domain.model.openloopfueling.align.OpenLoopPullFilter
+import domain.model.openloopfueling.align.OpenLoopPulls
 
 class AirflowEstimationManager(
-    private val minThrottleAngle: Double,
-    private val minRpm: Double,
-    private val minPointsMe7: Int,
-    private val minPointsAfr: Int,
-    private val maxAfr: Double,
+    minThrottleAngle: Double,
+    minRpm: Double,
+    minPointsMe7: Int,
+    minPointsAfr: Int,
+    maxAfr: Double,
     fuelInjectorCubicCentimetersPerMinute: Double,
     numFuelInjectors: Double,
     gasolineGramsPerCubicCentimeter: Double,
     private val tvubDeadTimeMs: Double = 0.0,
-    private val widebandMe75Mode: Boolean = false
+    widebandMe75Mode: Boolean = false,
+    transportLagMs: Double = 0.0
 ) {
+    private val filter =
+        OpenLoopPullFilter(minThrottleAngle, minRpm, minPointsMe7, minPointsAfr, maxAfr, transportLagMs, widebandMe75Mode)
     private val totalFuelFlowGramsPerMinute = fuelInjectorCubicCentimetersPerMinute * numFuelInjectors * gasolineGramsPerCubicCentimeter
     private val estimatedAirflowGramsPerSecondLogs = mutableListOf<MutableList<Double>>()
     private val measuredAirflowGramsPerSecondLogs = mutableListOf<List<Double>>()
@@ -26,50 +28,29 @@ class AirflowEstimationManager(
     var airflowEstimation: AirflowEstimation? = null
         private set
 
-    fun estimate(me7LogMap: Map<Me7LogFileContract.Header, List<Double>>, afrLogMap: Map<String, List<Double>>) {
-        val lambdaFilter: Double? = if (widebandMe75Mode) null else LAMBDA_CONTROL_ENABLED
-        val me7LogList = Me7LogUtil.findMe7Logs(me7LogMap, minThrottleAngle, lambdaFilter, minRpm, minPointsMe7)
-        val afrLogList = AfrLogUtil.findAfrLogs(afrLogMap, minThrottleAngle, minRpm, maxAfr, minPointsAfr)
-
-        val dutyCycleLogs = mutableListOf<List<Double>>()
+    /** Compares the measured airflow with the one the fuel and the AFR give, on every measured pull of [logs]. */
+    fun estimate(logs: List<AlignedLogs>) {
+        val pulls = logs.flatMap { OpenLoopPulls.measured(it, filter) }
 
         // Auto-detect kg/h vs g/s on mshfm_w (peak > 650 strongly indicates kg/h rather than g/s)
-        val globalMaxMaf = me7LogList.flatMap { it[Me7LogFileContract.Header.MAF_GRAMS_PER_SECOND_HEADER].orEmpty() }
+        val globalMaxMaf = pulls.flatMap { it.me7[Me7LogFileContract.Header.MAF_GRAMS_PER_SECOND_HEADER].orEmpty() }
             .filter { it.isFinite() }
             .maxOrNull() ?: 0.0
         val mafScale = if (globalMaxMaf > 650.0) 1.0 / 3.6 else 1.0
 
-        for (me7log in me7LogList) {
-            val rpm = me7log[Me7LogFileContract.Header.RPM_COLUMN_HEADER]!!
-            val fuelInjectorOnTime = me7log[Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER]!!
-            val rawMaf = me7log[Me7LogFileContract.Header.MAF_GRAMS_PER_SECOND_HEADER]!!
-            val gramsPerSecond = if (mafScale == 1.0) rawMaf else rawMaf.map { it * mafScale }
+        for (pull in pulls) {
+            val rpm = pull.me7[Me7LogFileContract.Header.RPM_COLUMN_HEADER]!!
+            val fuelInjectorOnTime = pull.me7[Me7LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER]!!
+            val rawMaf = pull.me7[Me7LogFileContract.Header.MAF_GRAMS_PER_SECOND_HEADER]!!
 
-            dutyCycleLogs.add(getInjectorDutyCycle(rpm, fuelInjectorOnTime))
-            measuredAirflowGramsPerSecondLogs.add(gramsPerSecond)
+            measuredAirflowGramsPerSecondLogs.add(if (mafScale == 1.0) rawMaf else rawMaf.map { it * mafScale })
             measuredRpmLogs.add(rpm)
-        }
-
-        val size = minOf(dutyCycleLogs.size, afrLogList.size)
-        if (me7LogList.size != afrLogList.size) {
-            System.err.println("[AirflowEstimationManager] Warning: ME7 pull count (${me7LogList.size}) does not match AFR pull count (${afrLogList.size}). Only the first $size pulls will be used.")
-        }
-
-        for (i in 0 until size) {
-            estimatedAirflowGramsPerSecondLogs.add(mutableListOf())
-            val dutyCycleLog = dutyCycleLogs[i]
-            val me7RpmLog = me7LogList[i][Me7LogFileContract.Header.RPM_COLUMN_HEADER]!!
-            val afrRpmLog = afrLogList[i][AfrLogFileContract.RPM_HEADER]!!
-            val afrLog = afrLogList[i][AfrLogFileContract.AFR_HEADER]!!
-            if (afrLog.isEmpty() || afrRpmLog.isEmpty()) continue
-
-            for (j in dutyCycleLog.indices) {
-                val totalFuelGramsPerSecond = (dutyCycleLog[j] * totalFuelFlowGramsPerMinute) / 60
-                val afrIndex = Index.getInsertIndex(afrRpmLog, me7RpmLog[j])
-                val afr = afrLog[minOf(afrIndex, afrLog.size - 1)]
-                val airflowGramsPerSecond = totalFuelGramsPerSecond * afr
-                estimatedAirflowGramsPerSecondLogs[i].add(airflowGramsPerSecond)
-            }
+            estimatedAirflowGramsPerSecondLogs.add(
+                getInjectorDutyCycle(rpm, fuelInjectorOnTime).mapIndexedTo(mutableListOf()) { j, dutyCycle ->
+                    val totalFuelGramsPerSecond = (dutyCycle * totalFuelFlowGramsPerMinute) / 60
+                    totalFuelGramsPerSecond * (pull.measuredAfr[j] ?: Double.NaN)
+                }
+            )
         }
 
         airflowEstimation = AirflowEstimation(estimatedAirflowGramsPerSecondLogs, measuredAirflowGramsPerSecondLogs, measuredRpmLogs)
@@ -86,9 +67,5 @@ class AirflowEstimationManager(
                 effectiveOnTime / engineCycleMs
             }
         }
-    }
-
-    companion object {
-        private const val LAMBDA_CONTROL_ENABLED = 0.0
     }
 }

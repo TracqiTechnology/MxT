@@ -172,7 +172,7 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
     fun `ME7 workflow screens pass 1280x800 laptop layout audit and capture visual verification screenshots`() {
         val bin = prepareMe7CarFiles("mxt-r3-layout-me7-car")
         val clLog = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20200825_141742.csv")
-        val olMe7Log = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20190105_094614.csv")
+        val olMe7Log = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20181230_101420.csv")
         val olAfrLog = File(PROJECT_ROOT, "example/me7/logs/ziet/zeitronix.csv")
         val ldrLog = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20180722_131032.csv")
         val storeRoot = tempDir("mxt-r3-layout-me7-store")
@@ -217,11 +217,18 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             click("cl-tab-2")
             captureAndAudit("me7_06_closed_loop_correction")
 
-            // Open Loop on fresh R1 after creating R2? Or directly import AFR + select OL log on R0
             openTab("Open Loop")
             importOnTool(chooser, listOf(olMe7Log), revision = 0)
             importOnTool(chooser, listOf(olAfrLog), revision = 0, prefix = "tool-logs-afr")
+            waitUntil(timeoutMillis = WAIT_MS) {
+                exists("ol-tab-2") && runCatching {
+                    assertEnabled("ol-tab-2", true); true
+                }.getOrDefault(false)
+            }
             captureAndAudit("me7_07_open_loop_logs")
+            click("ol-log-tab-2")
+            waitUntil(timeoutMillis = WAIT_MS) { exists("ol-align-status") }
+            captureAndAudit("me7_07b_open_loop_alignment")
 
             openTab("PLSOL")
             captureAndAudit("me7_08_plsol")

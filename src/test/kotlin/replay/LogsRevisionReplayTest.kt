@@ -143,7 +143,7 @@ class LogsRevisionReplayTest : ReplayTestBase() {
         run(chooser, nav) {
             onUi { nav.navigateToCalibration(CalibrationTab.OPEN_LOOP) }
             awaitLabel("No logs in R0 yet")
-            awaitLabel("No logs in R0 yet", "tool-logs-afr")
+            awaitLabel("No Zeitronix logs yet", "tool-logs-afr")
             val results = importOnTool(chooser, listOf(me7Logs[0], zeitronix))
             assertEquals(2, results.count { it.startsWith("Imported ") }, "import results $results")
             awaitLabel("1 log from R0")

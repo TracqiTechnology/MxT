@@ -9,6 +9,9 @@ import domain.model.fkkvs.FkkvsAnalysisResult
 import domain.model.intaketemp.IntakeTempRow
 import domain.model.kfmiop.Kfmiop
 import domain.model.kfzw.KfzwKnockOverlays
+import domain.model.openloopfueling.align.LogPairKey
+import domain.model.openloopfueling.align.OpenLoopMe7Log
+import domain.model.openloopfueling.align.OpenLoopWidebandLog
 import ecu.api.EcuLogAdapter
 import ecu.api.EcuModule
 import kotlinx.coroutines.flow.StateFlow
@@ -35,21 +38,11 @@ sealed interface FuelTrimLogOutcome {
     data class Failed(val message: String) : FuelTrimLogOutcome
 }
 
-/**
- * Domain outcome of loading an ME7 open-loop log file.
- */
-sealed interface OpenLoopLogOutcome {
-    data class Loaded(val data: Map<Me7LogFileContract.Header, List<Double>>) : OpenLoopLogOutcome
-    data class Empty(val reason: String) : OpenLoopLogOutcome
-}
+/** The ME7 logs of Open Loop that were read, and why each of the others was not. */
+data class OpenLoopLogsOutcome(val logs: List<OpenLoopMe7Log>, val problems: List<String> = emptyList())
 
-/**
- * Domain outcome of loading an external wideband (Zeitronix) AFR log file.
- */
-sealed interface AfrLogOutcome {
-    data class Loaded(val data: Map<String, List<Double>>) : AfrLogOutcome
-    data class Empty(val reason: String) : AfrLogOutcome
-}
+/** The external wideband (Zeitronix) logs that were read, and why each of the others was not. */
+data class WidebandLogsOutcome(val logs: List<OpenLoopWidebandLog>, val problems: List<String> = emptyList())
 
 /**
  * Domain outcome of loading ME7 KFVPDKSD log files.
@@ -80,8 +73,8 @@ interface LogSessionRepository {
     val closedLoopLogs: StateFlow<Map<Me7LogFileContract.Header, List<Double>>>
     val closedLoopProgress: StateFlow<LogLoadProgress?>
 
-    val openLoopLogs: StateFlow<Map<Me7LogFileContract.Header, List<Double>>>
-    val externalAfrLogs: StateFlow<Map<String, List<Double>>>
+    val openLoopLogs: StateFlow<List<OpenLoopMe7Log>>
+    val widebandLogs: StateFlow<List<OpenLoopWidebandLog>>
 
     val kfvpdksdLogs: StateFlow<Map<Me7LogFileContract.Header, List<Double>>?>
 
@@ -93,11 +86,18 @@ interface LogSessionRepository {
 
     fun clearClosedLoopLogs()
 
-    suspend fun loadOpenLoopFile(file: File): OpenLoopLogOutcome
+    /** Reads each of [files] as a log of its own: Open Loop pairs every one with the wideband log recorded with it. */
+    suspend fun loadOpenLoopFiles(files: List<File>): OpenLoopLogsOutcome
     fun clearOpenLoopLogs()
 
-    suspend fun loadAfrFile(file: File): AfrLogOutcome
-    fun clearAfrLogs()
+    /** The pairs the user aligned by hand, wideband time minus ME7 time in seconds. They last as long as the car is open. */
+    val manualOffsets: StateFlow<Map<LogPairKey, Double>>
+
+    /** Sets the offset of [pair]; null goes back to the automatic alignment. */
+    fun setManualOffset(pair: LogPairKey, offsetSeconds: Double?)
+
+    suspend fun loadWidebandFiles(files: List<File>): WidebandLogsOutcome
+    fun clearWidebandLogs()
 
     fun extractEmbeddedAfr(
         me7Log: Map<Me7LogFileContract.Header, List<Double>>,

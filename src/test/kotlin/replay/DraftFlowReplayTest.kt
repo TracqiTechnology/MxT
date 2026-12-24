@@ -489,7 +489,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             waitForMap("MLHFM") { _, m -> m.zAxis[46][0] == kgh(expected[46]) }
             assertEquals(draft.canonicalFile, ReplayHarness.mapSource()?.value?.canonicalFile, "(c) the re-parse read the draft")
 
-            // The same draft takes the Open Loop correction of the curve Closed Loop just wrote: rows 86..255 of
+            // The same draft takes the Open Loop correction of the curve Closed Loop just wrote: rows 74..255 of
             // ClosedOpenLoopW8.OPEN_WRITE (derived there from the logs and the BIN's words, no MxT code), every other word kept
             val afterClosed = written
             openSection("Setup")   // the logs' injector column is ti_b1, not the profile's ti_w
@@ -499,10 +499,13 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             waitForIdle()
             openSection("Calibration")
             openTab("Open Loop")
-            // Open Loop reads R0's ME7 log that Closed Loop imported; the AFR log is imported on its own bar
+            // Open Loop reads R0's ME7 log that Closed Loop imported; the AFR log and the ME7 log of its drive are imported on its own bar
             with(RevisionLogsInteractions) {
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "1 log from R0" }
-                importOnTool(chooser, listOf(ClosedOpenLoopW8.logCopy(ClosedOpenLoopW8.AFR_LOG)), prefix = "tool-logs-afr")
+                importOnTool(
+                    chooser, listOf(ClosedOpenLoopW8.OPEN_LOG, ClosedOpenLoopW8.AFR_LOG).map(ClosedOpenLoopW8::logCopy), prefix = "tool-logs-afr"
+                )
+                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "2 logs from R0" }
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs-afr") == "1 log from R0" }
             }
             openMlhfmTab("ol-tab-1")

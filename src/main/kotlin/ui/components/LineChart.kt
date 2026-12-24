@@ -109,13 +109,14 @@ fun LineChart(
             )
         }
 
-        // Legend
-        if (series.size > 1) {
+        // Legend: one entry for the series that share a name and a look (every pull of a log).
+        val legend = remember(series) { series.distinctBy { it.copy(points = emptyList()) } }
+        if (legend.size > 1) {
             Row(
                 modifier = Modifier.align(Alignment.CenterHorizontally).padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                series.forEach { s ->
+                legend.forEach { s ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Canvas(modifier = Modifier.width(18.dp).height(10.dp)) {
                             val cy = size.height / 2f

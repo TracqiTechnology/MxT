@@ -38,9 +38,9 @@ import kotlin.test.fail
  * (Me7FuelChain; this log has no rk_w/rka_w, so that is fr · fra):
  *   rawAfr = afr · fr · fra
  * The code used to compute afr / (1 − ((fr−1)+(fra−1))) — a sum of the trim
- * deviations. On the chosen log the pulls run with fra ≈ 1.03, where the two
- * differ by up to ~5% of airflow at the affected bins — far beyond display
- * precision and BIN quantization.
+ * deviations. In the pulls of the real log fr = 1 and fra is 1.006 to 1.013, where
+ * the two agree, so the test reads a copy of the log with fr = 1.02 and fra = 1.05
+ * in every row: there they differ by 0.45 %, 18 to 23 raw words at the bins below.
  *
  * Wiring mirrors ClosedLoopReplayE2ETest (real XdfParser/BinParser.init(),
  * file preferences, MBox profile, g/s MLHFM selected through the app's own
@@ -52,9 +52,8 @@ import kotlin.test.fail
  * (src/test/resources/closedloop/derive_closedloop_expected.py, open_loop()
  * section) — stock curve decoded from the BIN bytes, pulls extracted and the
  * documented aggregation reimplemented from the FR semantics; no MxT code
- * produced an expected number. On the pre-fix code the displayed values are
- * 31.97 / 33.57 / 37.35 (words 1150 / 1208 / 1344), so the assertions below
- * fail (red) without the fix.
+ * produced an expected number. The pre-fix formula shows 127.47 / 150.36 / 165.86
+ * g/s (words 4588 / 5412 / 5970), so the assertions below fail (red) without the fix.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("replay")
@@ -64,7 +63,7 @@ class OpenLoopReplayE2ETest {
         private val PROJECT_ROOT = File(System.getProperty("user.dir"))
         private val XDF_FILE = File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20190711.xdf")
         private val BIN_FILE = File(PROJECT_ROOT, "example/me7/bin/8D0907551M-0002.bin")
-        private val ME7_LOG = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20190105_094614.csv")
+        private val ME7_LOG = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20181230_101420.csv")
         private val AFR_LOG = File(PROJECT_ROOT, "example/me7/logs/ziet/zeitronix.csv")
 
         private const val MLHFM_Z_ADDRESS = 0x14254
@@ -76,21 +75,36 @@ class OpenLoopReplayE2ETest {
          * are definition-independent (see ClosedLoopReplayE2ETest): the expected raw
          * word is the same under the kg/h (0.1·X) and g/s (0.027778·X) equations for
          * every chosen bin (checked offline). Offline derivation, open_loop():
-         *   bin 190 (1.8555 V, stock word 1041): g/s 31.20422210596111,
-         *        kg/h 112.33430090705275 → word 1123
-         *   bin 194 (1.8946 V, stock word 1089): g/s 32.8260599600624,
-         *        kg/h 118.17287047326087 → word 1181
-         *   bin 203 (1.9825 V, stock word 1206): g/s 36.83979311957644,
-         *        kg/h 132.62219425292116 → word 1326
+         *   bin 338 (3.3009 V): g/s 126.96418872190553, kg/h 457.06742285947706 → word 4570
+         *   bin 360 (3.5158 V): g/s 149.75939771747846, kg/h 539.1295187467725 → word 5391
+         *   bin 375 (3.6623 V): g/s 165.2022679518845, kg/h 594.7234068395295 → word 5947
          */
         private data class ExpectedBin(val displayGs: String, val displayKgh: String, val word: Int)
         private val EXPECTED = mapOf(
-            190 to ExpectedBin("31.2", "112.33", 1123),
-            194 to ExpectedBin("32.83", "118.17", 1181),
-            203 to ExpectedBin("36.84", "132.62", 1326)
+            338 to ExpectedBin("126.96", "457.07", 4570),
+            360 to ExpectedBin("149.76", "539.13", 5391),
+            375 to ExpectedBin("165.2", "594.72", 5947)
         )
 
         private const val AWAIT_MS = 300_000L
+
+        /** A copy of [log] with [values] in the named columns of every data row. */
+        private fun withColumns(log: File, values: Map<String, String>): File {
+            val lines = log.readLines(Charsets.ISO_8859_1)
+            val header = lines.indexOfFirst { it.startsWith("TimeStamp") }
+            val columns = lines[header].split(",").map(String::trim)
+            val replace = values.mapKeys { (name, _) -> columns.indexOf(name).also { assertTrue(it >= 0, "${log.name} has no $name") } }
+            val dataRow = Regex("""\s*\d+\.\d+\s*,.*""")
+            val copy = File(kotlin.io.path.createTempDirectory("mxt-ol-trims").toFile().also { it.deleteOnExit() }, log.name)
+            copy.writeText(
+                lines.mapIndexed { i, line ->
+                    if (i <= header || !dataRow.matches(line)) line
+                    else line.split(",").mapIndexed { c, cell -> replace[c] ?: cell }.joinToString(",")
+                }.joinToString("\n"),
+                Charsets.ISO_8859_1,
+            )
+            return copy.also { it.deleteOnExit() }
+        }
     }
 
     private val stockValues = mutableMapOf<Int, Double>()
@@ -169,7 +183,8 @@ class OpenLoopReplayE2ETest {
         )
 
         // The ME7 log and the Zeitronix export are the open car's R0 logs: the screen reads them with no dialog.
-        replay.CarLogs.open(listOf(ME7_LOG, AFR_LOG), fixture = session.fixture)
+        val me7Log = withColumns(ME7_LOG, mapOf("fr_w" to "1.02", "fra_w" to "1.05"))
+        replay.CarLogs.open(listOf(me7Log, AFR_LOG), fixture = session.fixture)
         setContent { session.fixture.ProvideKoin { OpenLoopScreen() } }
 
         val mlhfmTab = hasText("MLHFM") and hasClickAction()

@@ -13,8 +13,9 @@ No MxT code is executed. Inputs:
            0x7554, `4b 1b` (6987 -> 673.375 kg/h) at 0x7752, 8-bit data from 0x7754.
   voltage  M38x: 0.01953125 V per row (me7-internal motronic/Motronic-3.8.x-5.9.x.md, uhfm_w note).
   logs     public ME7 logs, from another car (no Motronic log exists): log_typical_20190105_094614.csv for
-           both closed and open loop, with ziet/zeitronix.csv for open loop. The numbers exercise the
-           write path and this MLHFM layout; the curve they produce is no calibration for this ECU.
+           closed loop, log_typical_20181230_101420.csv with the ziet/zeitronix.csv recorded with it for
+           open loop (../openloop/open_loop_pairing.py). The numbers exercise the write path and this MLHFM
+           layout; the curve they produce is no calibration for this ECU.
   filters  the Motronic_18T_AGU profile: closed loop TPS > 0, rpm > 0, dMAFv/dt < 50;
            open loop TPS 80, rpm 2000, 75 ME7 points, 150 AFR points, AFR < 16.
   trims    fr_w x fra_w (a product): the M38x/M592 Function Datasheet lists a multiplicative LR
@@ -40,6 +41,7 @@ ROOT = sys.argv[1] if len(sys.argv) > 1 else "."
 HERE = os.path.dirname(os.path.abspath(__file__))
 BIN = f"{ROOT}/example/motronic/06A906018CG.bin"
 LOG = f"{ROOT}/example/me7/logs/me7/log_typical_20190105_094614.csv"
+OPEN_LOG = f"{ROOT}/example/me7/logs/me7/log_typical_20181230_101420.csv"
 AFR_LOG = f"{ROOT}/example/me7/logs/ziet/zeitronix.csv"
 ADDRESS, ROWS, FACTOR, OFFSET, VOLTS = 0x7554, 256, 0.125, -200.0, 0.01953125
 
@@ -92,11 +94,11 @@ cl_written = [kgh(w) for w in cl_words]
 cl_again = [max(0.0, cl_written[k] * (1 + cl_corr[k])) for k in range(ROWS)]
 
 # ---- open loop on the closed-loop-written curve ----
-ol, ol_counts, pulls = me7.open_loop_pipeline(LOG, AFR_LOG, labels, cl_written, True)
+ol, ol_counts, pulls = me7.open_loop_pipeline(OPEN_LOG, AFR_LOG, labels, cl_written, True)
 ol_words = [word(v) for v in ol]
 ol_written = [kgh(w) for w in ol_words]
-ol_on_stock, _, _ = me7.open_loop_pipeline(LOG, AFR_LOG, labels, stock, True)
-ol_again, _, _ = me7.open_loop_pipeline(LOG, AFR_LOG, labels, ol_written, True)
+ol_on_stock, _, _ = me7.open_loop_pipeline(OPEN_LOG, AFR_LOG, labels, stock, True)
+ol_again, _, _ = me7.open_loop_pipeline(OPEN_LOG, AFR_LOG, labels, ol_written, True)
 # the reopened session: the closed-loop log loaded once more, on the curve both writes left in the BIN
 cl_reopened = [max(0.0, ol_written[k] * (1 + cl_corr[k])) for k in range(ROWS)]
 
@@ -117,12 +119,12 @@ def report(k):
 
 # The rows the test names: three that closed loop corrects (low, mid and high of its safe candidates) and
 # three that open loop corrects from the pulls.
-CL_BINS = [46, 57, 78]
-OL_BINS = [96, 100, 189]
+CL_BINS = [46, 50, 57]
+OL_BINS = [92, 112, 178]
 
 changed = [k for k in range(ROWS) if cl_words[k] != stock_words[k]]
 ol_changed = [k for k in range(ROWS) if ol_words[k] != cl_words[k]]
-print(f"{len(rows)} closed-loop log rows, open-loop pulls me7/afr {pulls}")
+print(f"{len(rows)} closed-loop log rows, open-loop pairing {pulls}")
 print(f"CL changes {len(changed)} words (bins {changed[0]}..{changed[-1]}), "
       f"OL changes {len(ol_changed)} words (bins {ol_changed[0]}..{ol_changed[-1]})")
 for k in CL_BINS:

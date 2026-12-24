@@ -329,9 +329,11 @@ The corrected kg/hr transformation for MLHFM is calculated as current_kg/hr * ((
 
 ### Usage
 
-Unlike closed loop, open loop requires precise synchronization between two loggers. Each WOT pull in the ME7Logger file must correspond 1:1 with a pull in the Zeitronix file — same order, same count. Both loggers need to be running before the first pull and stopped after the last pull. MxT detects pull boundaries using throttle position, matches pulls by order, and correlates data points within each pull by RPM.
+Open loop reads two logs of the same drive: one from ME7Logger, one from the Zeitronix. Record both on the same computer, so that their clocks agree. MxT finds the open-loop pulls in each ME7 log, finds the Zeitronix log recorded with it, and reads the AFR at the moment of each ME7 sample.
 
-This means: start both loggers, do your pulls, stop both loggers. Don't start one logger, do a pull, start the other logger, and wonder why the pull counts don't match.
+The clocks only have to agree to within a few seconds, and a Zeitronix export may be whole time zones off. The engine speed in the two logs then confirms the pair and sets the exact offset. Without matching clocks, MxT needs at least a minute of driving that fits at only one time.
+
+**A pair that doesn't match is refused**, and no AFR is read from it. Logs of two different drives never correct your MAF curve.
 
 * Get [ME7Logger](http://nefariousmotorsports.com/forum/index.php/topic,837.0title,.html)
 
@@ -352,13 +354,13 @@ Log the following parameters:
 
 Start both ME7Logger and the Zeitronix Logger. Do as many WOT pulls as possible — 2nd and 3rd gear from 2000 RPM gives the best RPM sweep. More pulls means more data points across the voltage range, and more data means better corrections. Stop both loggers when finished.
 
-Import both logs into the revision they were recorded on.
+Import both logs into the revision they were recorded on. The Zeitronix logs of every revision are compared, so an export filed on another revision is found too.
 
 #### In MxT
 
 Navigate to the **Open Loop** calibration tab.
 
-The **ME7 Logs** tab reads the revision's logs by itself and shows which **ME7 log** and which **Zeitronix log** it is using. Import both kinds with **Import logs into R0…**; **Change logs** picks a different pair.
+The **ME7 Logs** tab reads all ME7 logs of the revision on the car and every Zeitronix log of the car. For each ME7 log it shows how many open-loop pulls it holds and which Zeitronix log measured them, or why none did. The correction uses every measured pull. Import both kinds with **Import logs into R0…**; **Change logs** limits which logs are read.
 
 On the **Fueling** sub-tab, you should see the requested AFR from ME7 plotted in blue and the actual AFR from Zeitronix in red. *If the requested AFR doesn't match the actual AFR, the MAF scaling is incorrect.* That's the whole point — you're here to fix that.
 
@@ -367,6 +369,10 @@ On the **Fueling** sub-tab, you should see the requested AFR from ME7 plotted in
 The **Airflow** sub-tab shows MAF-measured airflow in blue and estimated airflow from AFR in red. These should overlap. If they don't, that's the error you're correcting.
 
 <img src="/documentation/images/open_loop_mlhfm_airflow.png" alt="Open Loop: airflow measured by the MAF against airflow estimated from AFR" width="800">
+
+The **Alignment** sub-tab draws the engine speed of both logs on one time axis. If MxT refused a pair that belongs together, or a pull looks shifted, move the Zeitronix log with **Shift Zeitronix by** until the two lines lie on top of each other. A shift of 0 is where the two clocks agree, or where both logs start if the clocks put them apart. **Automatic** goes back to the offset MxT found. A shift that doesn't make the engine speeds agree is refused as well. Shifts are kept until you close the car.
+
+<img src="/documentation/images/open_loop_mlhfm_alignment.png" alt="Open Loop, Alignment: the engine speed of the ME7 log and of the Zeitronix log on one time axis" width="800">
 
 Click **Configure Filter** to adjust the filter — minimum throttle angle, minimum RPM, minimum points per pull for ME7Logger and Zeitronix, and maximum AFR. Note that Zeitronix logs at 40Hz while ME7Logger typically runs at 20Hz, so adjust your point thresholds accordingly.
 

@@ -20,6 +20,7 @@ import domain.model.injector.InjectorSpec
 import domain.model.kfzw.Kfzw
 import domain.model.ldrpid.LdrpidCalculator
 import domain.model.mlhfm.MlhfmFitter
+import domain.model.openloopfueling.align.AlignedLogs
 import domain.model.openloopfueling.correction.OpenLoopMlhfmCorrectionManager
 import domain.model.plsol.Plsol
 import org.junit.jupiter.api.Assertions.*
@@ -167,7 +168,7 @@ class AdversarialMathAndParserBreakTest {
             data.contract.AfrLogFileContract.BOOST_HEADER to List(n) { 1500.0 }
         )
         val manager = OpenLoopMlhfmCorrectionManager(80.0, 2000.0, 5, 5, 16.0)
-        manager.correct(me7Log, afrLog, mlhfm)
+        manager.correct(listOf(AlignedLogs(me7Log, afrLog, 0.0)), mlhfm)
         val corr = manager.openLoopCorrection
         assertNotNull(corr)
         corr!!

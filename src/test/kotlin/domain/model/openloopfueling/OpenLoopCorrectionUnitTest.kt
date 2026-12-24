@@ -3,6 +3,7 @@ package domain.model.openloopfueling
 import data.contract.AfrLogFileContract
 import data.contract.Me7LogFileContract
 import domain.math.map.Map3d
+import domain.model.openloopfueling.align.AlignedLogs
 import domain.model.openloopfueling.correction.OpenLoopMlhfmCorrectionManager
 import kotlin.math.abs
 import kotlin.test.*
@@ -119,7 +120,7 @@ class OpenLoopCorrectionUnitTest {
             minPointsAfr = 1,
             maxAfr = 16.0
         )
-        manager.correct(me7Log, afrLog, mlhfm)
+        manager.correct(listOf(AlignedLogs(me7Log, afrLog, 0.0)), mlhfm)
 
         val correction = manager.openLoopCorrection
         assertNotNull(correction, "Correction should be produced")
@@ -173,7 +174,7 @@ class OpenLoopCorrectionUnitTest {
             minPointsAfr = 1,
             maxAfr = 16.0
         )
-        manager.correct(me7Log, afrLog, mlhfm)
+        manager.correct(listOf(AlignedLogs(me7Log, afrLog, 0.0)), mlhfm)
 
         val correction = manager.openLoopCorrection!!
         assertEquals(voltages.size, correction.correctedMlhfm.zAxis.size,
@@ -217,7 +218,7 @@ class OpenLoopCorrectionUnitTest {
             minPointsAfr = 1,
             maxAfr = 16.0
         )
-        manager.correct(me7Log, afrLog, mlhfm)
+        manager.correct(listOf(AlignedLogs(me7Log, afrLog, 0.0)), mlhfm)
         val correction = manager.openLoopCorrection!!
 
         for (i in correction.correctedMlhfm.zAxis.indices) {
@@ -264,7 +265,7 @@ class OpenLoopCorrectionUnitTest {
             minPointsAfr = 1,
             maxAfr = 16.0
         )
-        manager.correct(me7Log, afrLog, mlhfm)
+        manager.correct(listOf(AlignedLogs(me7Log, afrLog, 0.0)), mlhfm)
         val correction = manager.openLoopCorrection!!
 
         for (i in correction.correctedMlhfm.zAxis.indices) {
@@ -293,7 +294,7 @@ class OpenLoopCorrectionUnitTest {
         val timestamps = List(n) { it * 0.01 }
 
         val afrRpms = List(n) { 1000.0 }
-        val afrValues = List(n) { 18.0 }  // Very lean — would produce large correction if not filtered
+        val afrValues = List(n) { 15.5 }  // Lean, under maxAfr: only throttle and RPM keep it out
         val afrTimestamps = List(n) { it * 0.01 }
         val afrTps = List(n) { 50.0 }
         val afrBoost = List(n) { 0.0 }
@@ -309,11 +310,8 @@ class OpenLoopCorrectionUnitTest {
             minPointsAfr = 1,
             maxAfr = 16.0
         )
-        manager.correct(me7Log, afrLog, mlhfm)
+        manager.correct(listOf(AlignedLogs(me7Log, afrLog, 0.0)), mlhfm)
 
-        // The correction should be produced but the result should be close to original
-        // because the filter criteria excluded the data
-        val correction = manager.openLoopCorrection
-        assertNotNull(correction, "Correction object should still be produced")
+        assertNull(manager.openLoopCorrection, "no sample is an open-loop pull, so there is nothing to correct MLHFM with")
     }
 }

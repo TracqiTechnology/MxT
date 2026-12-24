@@ -1,8 +1,9 @@
 # ME7 datalogs
 
-Only the 12 logs the tests name are tracked here (83 MB):
+Only the 13 logs the tests name are tracked here (92 MB):
 
 - `me7/log_typical_20180722_131032.csv`
+- `me7/log_typical_20181230_101420.csv` (recorded with `ziet/zeitronix.csv`: the one real Open Loop pair)
 - `me7/log_typical_20190105_094614.csv`
 - `me7/log_typical_20190120_150427.csv`
 - `me7/log_typical_20190623_172212.csv`
