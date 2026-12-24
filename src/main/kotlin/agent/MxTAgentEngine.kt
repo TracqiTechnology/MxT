@@ -16,6 +16,7 @@ import data.project.draft.Draft
 import data.project.draft.DraftService
 import data.project.draft.StoreBackedDraftProjects
 import domain.math.map.Map3d
+import domain.model.openloopfueling.align.OpenLoopMe7Log
 import domain.model.logplotter.EtRangeSpec
 import domain.model.logplotter.LogTable
 import domain.model.logplotter.PullFilterConfig
@@ -301,6 +302,14 @@ class MxTAgentEngine(
         val parsed = Me7LogParser(currentLogHeaderConfig().me7).parseLogFiles(type, loadedLogFiles) { _, _ -> }
         if (type == Me7LogParser.LogType.OPTIMIZER) cachedMe7LogMap = parsed
         return parsed
+    }
+
+    /** Each loaded ME7 log on its own: Open Loop pairs every one with the wideband log recorded with it. */
+    internal fun openLoopMe7Logs(): List<OpenLoopMe7Log> {
+        require(loadedLogFiles.isNotEmpty()) { "No ME7 log files loaded." }
+        return loadedLogFiles.map {
+            OpenLoopMe7Log(it.path, it.name, Me7LogParser(currentLogHeaderConfig().me7).parseLogFile(Me7LogParser.LogType.OPEN_LOOP, it))
+        }
     }
 
     internal fun ensureMed17LogMap(type: Med17LogParser.LogType): Map<data.contract.Med17LogFileContract.Header, List<Double>> {

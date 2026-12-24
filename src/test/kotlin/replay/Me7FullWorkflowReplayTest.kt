@@ -57,6 +57,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import support.OpenLoopPair
 
 /**
  * Full chained end-to-end ME7 workflow through the real app shell ([ui.navigation.MxTApp]),
@@ -104,9 +105,9 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
         const val MLHFM_ADDR = 0x14254
         const val MLHFM_BYTES = 1024
         const val CL_MLHFM_SHA256 = "b3c8bcf4e012c1d5786dc722ff0ed8ef6bb0c882afa55a53e3b02e5f6327ce0b"
-        const val OL_MLHFM_SHA256 = "1deac436026d0f1ad2cc1d9d4303acc469e631c46d404ad2f270a61d9b7b00e0"
+        const val OL_MLHFM_SHA256 = "19173d915a55ba7c542f26103f6647869463b1069b49af1ea40927ecc06176b0"
         val CL_SPOTS = mapOf(100 to 358, 110 to 421, 120 to 491)
-        val OL_SPOTS = mapOf(100 to 358, 250 to 1971, 300 to 3215, 350 to 4742, 400 to 6387, 450 to 8390)
+        val OL_SPOTS = mapOf(100 to 358, 250 to 2009, 300 to 3147, 350 to 4604, 400 to 6485, 450 to 8793)
 
         // Step 4: PLSOL FR curve
         // (a) auto-filled from R0's me7logger.csv (172 WOT rows: mean pus_w=839.9 hPa, solved kfurl=0.1000, tans=20.0):
@@ -193,7 +194,8 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
         assertEquals(emptyList(), ThrottleW10.premise(stockBytes), "stock throttle premise")
 
         val logsDir = tempDir("mxt-me7-e2e-logs")
-        val clOlLog = File(PROJECT_ROOT, "example/me7/logs/me7/me7logger.csv").copyTo(File(logsDir, "me7logger.csv"))
+        val clLog = File(PROJECT_ROOT, "example/me7/logs/me7/me7logger.csv").copyTo(File(logsDir, "me7logger.csv"))
+        val olLog = OpenLoopPair.ME7_LOG.copyTo(File(logsDir, OpenLoopPair.ME7_LOG.name))
         val afrLog = File(PROJECT_ROOT, "example/me7/logs/ziet/zeitronix.csv").copyTo(File(logsDir, "zeitronix.csv"))
         val vpLog = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20190623_172212.csv")
             .copyTo(File(logsDir, "log_typical_20190623_172212.csv"))
@@ -291,7 +293,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
 
                 // ── STEP 3: Closed Loop (MLHFM on me7logger.csv) ──────────
                 openTab("Closed Loop")
-                importOnTool(chooser, listOf(clOlLog))
+                importOnTool(chooser, listOf(clLog))
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "1 log from R0" }
                 openMlhfmTab("cl-tab-1")
                 val beforeCl = r1.readBytes()
@@ -314,9 +316,10 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
 
                 // ── STEP 3: Open Loop (MLHFM chained ON TOP OF Step 2 CL) ─
                 openTab("Open Loop")
-                // me7logger.csv is already R0's sole ME7 log: Open Loop picks it up automatically!
+                // Open Loop reads both of R0's ME7 logs and pairs the Zeitronix export with the one of its drive.
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "1 log from R0" }
-                importOnTool(chooser, listOf(afrLog), prefix = "tool-logs-afr")
+                importOnTool(chooser, listOf(olLog, afrLog), prefix = "tool-logs-afr")
+                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "2 logs from R0" }
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs-afr") == "1 log from R0" }
                 openMlhfmTab("ol-tab-1")
                 val beforeOl = r1.readBytes()
@@ -333,12 +336,13 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 assertChangedOnly("Step 3 OL MLHFM", beforeOl, afterOl, MLHFM_ADDR until MLHFM_ADDR + MLHFM_BYTES)
                 awaitMapParsed {
                     val mlhfm = projectFixture!!.findMap(CalibrationMapSlot.MLHFM)?.second
-                    mlhfm != null && abs(mlhfm.zAxis[450][0] - 839.0) < 1e-6
+                    mlhfm != null && abs(mlhfm.zAxis[450][0] - 879.3) < 1e-6
                 }
 
-                // ── STEP 4: PLSOL (ME7 Funktionsrahmen curve + auto-loaded me7logger.csv, read-only) ──
+                // ── STEP 4: PLSOL (ME7 Funktionsrahmen curve + me7logger.csv, read-only) ──
                 openTab("PLSOL")
-                // me7logger.csv is already in R0 from Step 2: PLSOL auto-loads its 172 WOT rows, fills pu=839.9 & kfurl=0.1000.
+                // me7logger.csv is already in R0 from Step 2: PLSOL loads its 172 WOT rows, fills pu=839.9 & kfurl=0.1000.
+                keepOnly(clLog.name)
                 waitUntil(timeoutMillis = WAIT_MS) { InjectionW7.run { chartSeries() }.size == 3 }
                 for (autoVal in listOf("839.9", "0.1000")) {
                     waitUntil(timeoutMillis = 15_000L) {
@@ -446,7 +450,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 openTab("KFVPDKSD/E")
                 openTab("KFVPDKSD Table")
                 importOnTool(chooser, listOf(vpLog))
-                keepOnly(clOlLog.name, vpLog.name)
+                keepOnly(clLog.name, vpLog.name)
                 waitUntil(timeoutMillis = WAIT_MS) { exists("kfvpdksd-suggested-cell-11-11") }
                 assertEquals(ThrottleW10.KFVPDK_X_SUGGESTED, headers("kfvpdksd-suggested-x-", 12), "Step 9 suggested ratio axis")
                 val beforeVp = r1.readBytes()

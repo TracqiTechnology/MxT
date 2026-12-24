@@ -11,13 +11,18 @@ import domain.model.mlhfm.MlhfmCurve
 import domain.model.mlhfm.MlhfmFitter
 import domain.model.openloopfueling.correction.OpenLoopMlhfmCorrection
 import domain.model.openloopfueling.correction.OpenLoopMlhfmCorrectionManager
-import domain.model.openloopfueling.util.AfrLogUtil
-import domain.model.openloopfueling.util.Me7LogUtil
-import domain.port.AfrLogOutcome
+import domain.model.openloopfueling.align.LogAligner
+import domain.model.openloopfueling.align.LogAlignment
+import domain.model.openloopfueling.align.LogPairKey
+import domain.model.openloopfueling.align.OpenLoopLogMatcher
+import domain.model.openloopfueling.align.OpenLoopLogMatches
+import domain.model.openloopfueling.align.OpenLoopMe7Log
+import domain.model.openloopfueling.align.OpenLoopPullFilter
+import domain.model.openloopfueling.align.OpenLoopPulls
+import domain.model.openloopfueling.align.OpenLoopWidebandLog
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.port.OpenLoopFilterSettings
-import domain.port.OpenLoopLogOutcome
 import domain.session.CarSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -62,16 +67,21 @@ data class OpenLoopUiState(
     val binLoaded: Boolean = false,
     val mlhfmPair: Pair<TableDefinition, Map3d>? = null,
     val mapError: String? = null,
-    val me7LogMap: Map<Me7LogFileContract.Header, List<Double>> = emptyMap(),
-    val afrLogMap: Map<String, List<Double>> = emptyMap(),
+    val me7Logs: List<OpenLoopMe7Log> = emptyList(),
+    val widebandLogs: List<OpenLoopWidebandLog> = emptyList(),
+    /** Pairs whose offset the user set by hand. */
+    val manualOffsets: Map<LogPairKey, Double> = emptyMap(),
+    val matches: OpenLoopLogMatches = OpenLoopLogMatches.NONE,
+    /** [matches] are being worked out for the logs, offsets or filter just set. */
+    val matching: Boolean = false,
     val filterSettings: OpenLoopFilterSettings = OpenLoopFilterSettings(),
     val correction: OpenLoopMlhfmCorrection? = null,
     val airflowEstimation: AirflowEstimation? = null,
     val fuelingPlot: OpenLoopFuelingPlot = OpenLoopFuelingPlot(),
     val airflowPlot: OpenLoopAirflowPlot = OpenLoopAirflowPlot(),
-    val me7FileName: String? = null,
+    val me7FileNames: List<String> = emptyList(),
     val logProblem: String? = null,
-    val afrFileName: String? = null,
+    val afrFileNames: List<String> = emptyList(),
     val afrProblem: String? = null,
     val selectedTab: Int = 0,
     val fitError: String? = null,
@@ -79,9 +89,14 @@ data class OpenLoopUiState(
     val correctionWriteOutcome: BinWriteOutcome? = null
 ) {
     val hasMap: Boolean get() = mlhfmPair != null
-    val hasMe7Logs: Boolean get() = me7LogMap.isNotEmpty()
-    val hasAfrLogs: Boolean get() = afrLogMap.isNotEmpty()
+    val hasMe7Logs: Boolean get() = me7Logs.isNotEmpty()
+    val hasAfrLogs: Boolean get() = widebandLogs.isNotEmpty() || me7Logs.any { it.hasOwnWideband }
     val hasCorrection: Boolean get() = correction != null
+
+    /** Picked logs are still being read or compared. */
+    val readingLogs: Boolean
+        get() = matching || (me7FileNames.isNotEmpty() && me7Logs.isEmpty() && logProblem == null) ||
+            (afrFileNames.isNotEmpty() && widebandLogs.isEmpty() && afrProblem == null)
 
     fun isTabEnabled(index: Int): Boolean = when (index) {
         0 -> true
@@ -92,53 +107,86 @@ data class OpenLoopUiState(
 }
 
 /**
+ * One ME7 log and one wideband log on the Alignment tab. A shift of zero is where the two clocks agree, or where both
+ * logs start if the clocks put them apart.
+ */
+data class OpenLoopAlignmentView(
+    val key: LogPairKey,
+    val offsetSeconds: Double,
+    val clockOffsetSeconds: Double,
+    val alignment: LogAlignment,
+    val me7Rpm: List<Pair<Double, Double>>,
+    /** On the ME7 log's time. */
+    val widebandRpm: List<Pair<Double, Double>>,
+    /** Start and end of each open-loop pull of the ME7 log. */
+    val pulls: List<Pair<Double, Double>>,
+) {
+    val shiftSeconds: Double get() = offsetSeconds - clockOffsetSeconds
+}
+
+internal fun OpenLoopFilterSettings.pullFilter() = OpenLoopPullFilter(
+    minThrottleAngle, minRpm, minMe7Points, minAfrPoints, maxAfr, transportLagMs, widebandMe75Mode,
+)
+
+/**
  * Pure domain-to-UI mappers for Open Loop fueling and airflow charts.
  */
 object OpenLoopUiMapper {
 
+    /**
+     * Requested and measured AFR of every measured pull. While nothing is measured, the pulls of the ME7 logs (or of
+     * the wideband logs, without an ME7 log): AFR from another drive is never drawn against this one's request.
+     */
     fun mapFuelingPlot(
-        me7LogMap: Map<Me7LogFileContract.Header, List<Double>>,
-        afrLogMap: Map<String, List<Double>>,
+        me7Logs: List<OpenLoopMe7Log>,
+        widebandLogs: List<OpenLoopWidebandLog>,
+        matches: OpenLoopLogMatches,
         settings: OpenLoopFilterSettings
     ): OpenLoopFuelingPlot {
-        val desiredSeries = mutableListOf<Pair<String, List<Pair<Double, Double>>>>()
-        if (me7LogMap.isNotEmpty()) {
-            val lambdaFilter: Double? = if (settings.widebandMe75Mode) null else 0.0
-            val me7LogList = Me7LogUtil.findMe7Logs(
-                me7LogMap,
-                settings.minThrottleAngle,
-                lambdaFilter,
-                settings.minRpm,
-                settings.minMe7Points
-            )
-            var count = 1
-            for (log in me7LogList) {
-                val requestedAfr = log[Me7LogFileContract.Header.REQUESTED_LAMBDA_HEADER] ?: continue
-                val rpm = log[Me7LogFileContract.Header.RPM_COLUMN_HEADER] ?: continue
-                val points = rpm.indices.map { i -> rpm[i] to requestedAfr[i] * settings.stoichAfr }
-                desiredSeries.add("Desired AFR ${count++}" to points)
-            }
-        }
+        val filter = settings.pullFilter()
+        val measured = matches.aligned.flatMap { OpenLoopPulls.measured(it, filter) }
+        val me7Pulls = if (measured.isNotEmpty()) measured.map { it.me7 }
+        else me7Logs.flatMap { OpenLoopPulls.inMe7Log(it.data, filter) }
 
-        val actualSeries = mutableListOf<Pair<String, List<Pair<Double, Double>>>>()
-        if (afrLogMap.isNotEmpty()) {
-            val afrLogList = AfrLogUtil.findAfrLogs(
-                afrLogMap,
-                settings.minThrottleAngle,
-                settings.minRpm,
-                settings.maxAfr,
-                settings.minAfrPoints
-            )
-            var count = 1
-            for (log in afrLogList) {
-                val afr = log[AfrLogFileContract.AFR_HEADER] ?: continue
-                val rpm = log[AfrLogFileContract.RPM_HEADER] ?: continue
-                val points = rpm.indices.map { i -> rpm[i] to afr[i] }
-                actualSeries.add("Actual AFR ${count++}" to points)
-            }
+        val desired = me7Pulls.mapIndexedNotNull { i, pull ->
+            val requested = pull[Me7LogFileContract.Header.REQUESTED_LAMBDA_HEADER] ?: return@mapIndexedNotNull null
+            val rpm = pull[Me7LogFileContract.Header.RPM_COLUMN_HEADER] ?: return@mapIndexedNotNull null
+            "Desired AFR ${i + 1}" to rpm.indices.map { rpm[it] to requested[it] * settings.stoichAfr }
         }
+        val actual = when {
+            measured.isNotEmpty() -> measured.mapIndexed { i, pull ->
+                val rpm = pull.me7[Me7LogFileContract.Header.RPM_COLUMN_HEADER].orEmpty()
+                "Actual AFR ${i + 1}" to rpm.indices.mapNotNull { j -> pull.measuredAfr[j]?.let { rpm[j] to it } }
+            }
+            me7Logs.isEmpty() -> widebandLogs.flatMap { OpenLoopPulls.inWidebandLog(it.data, filter) }.mapIndexed { i, pull ->
+                val afr = pull[AfrLogFileContract.AFR_HEADER].orEmpty()
+                "Actual AFR ${i + 1}" to pull[AfrLogFileContract.RPM_HEADER].orEmpty().mapIndexed { j, rpm -> rpm to afr[j] }
+            }
+            else -> emptyList()
+        }
+        return OpenLoopFuelingPlot(desiredAfrSeries = desired, actualAfrSeries = actual)
+    }
 
-        return OpenLoopFuelingPlot(desiredAfrSeries = desiredSeries, actualAfrSeries = actualSeries)
+    /** The two engine speeds on the ME7 log's time, at the offset the pair has now. */
+    fun mapAlignment(state: OpenLoopUiState, key: LogPairKey): OpenLoopAlignmentView? {
+        val me7 = state.me7Logs.firstOrNull { it.id == key.me7Id } ?: return null
+        val wideband = state.widebandLogs.firstOrNull { it.id == key.widebandId } ?: return null
+        val match = state.matches.logs.firstOrNull { it.id == key.me7Id }
+            ?.widebands?.firstOrNull { it.id == key.widebandId } ?: return null
+        // A shift by hand does not move the zero it is counted from.
+        val clock = LogAligner.clockOffset(me7.rpm, wideband.rpm, me7.startClock, near = match.automaticOffset)
+        val offset = state.manualOffsets[key] ?: match.automaticOffset ?: clock
+        return OpenLoopAlignmentView(
+            key = key,
+            offsetSeconds = offset,
+            clockOffsetSeconds = clock,
+            alignment = match.alignment,
+            me7Rpm = List(me7.rpm.size) { me7.rpm.time(it) to me7.rpm.rpm(it) },
+            widebandRpm = List(wideband.rpm.size) { wideband.rpm.time(it) - offset to wideband.rpm.rpm(it) },
+            pulls = OpenLoopPulls.inMe7Log(me7.data, state.filterSettings.pullFilter()).mapNotNull { pull ->
+                pull[Me7LogFileContract.Header.TIME_STAMP_COLUMN_HEADER]?.let { it.first() to it.last() }
+            },
+        )
     }
 
     fun mapAirflowPlot(airflowEstimation: AirflowEstimation?): OpenLoopAirflowPlot {
@@ -185,6 +233,7 @@ class OpenLoopViewModel(
     val uiState: StateFlow<OpenLoopUiState> = _uiState.asStateFlow()
 
     private val filterTick = MutableStateFlow(0)
+    private val matcher = OpenLoopLogMatcher()
     private var calculationJob: Job? = null
     private var me7LoadJob: Job? = null
     private var afrLoadJob: Job? = null
@@ -197,15 +246,16 @@ class OpenLoopViewModel(
             combine(
                 session.calibration.state,
                 session.logs.openLoopLogs,
-                session.logs.externalAfrLogs,
+                session.logs.widebandLogs,
                 session.settings.profileVersion,
-                filterTick
-            ) { cal, me7Logs, externalAfr, _, _ ->
+                combine(filterTick, session.logs.manualOffsets) { _, offsets -> offsets }
+            ) { cal, me7Logs, widebandLogs, _, offsets ->
                 ObservedInputs(
                     binLoaded = cal.binLoaded,
                     nativeMlhfm = session.calibration.findMap(CalibrationMapSlot.MLHFM),
                     me7Logs = me7Logs,
-                    externalAfrLogs = externalAfr,
+                    widebandLogs = widebandLogs,
+                    manualOffsets = offsets,
                     filterSettings = session.settings.loadOpenLoopSettings()
                 )
             }.collect { inputs ->
@@ -217,8 +267,9 @@ class OpenLoopViewModel(
     private data class ObservedInputs(
         val binLoaded: Boolean,
         val nativeMlhfm: Pair<TableDefinition, Map3d>?,
-        val me7Logs: Map<Me7LogFileContract.Header, List<Double>>,
-        val externalAfrLogs: Map<String, List<Double>>,
+        val me7Logs: List<OpenLoopMe7Log>,
+        val widebandLogs: List<OpenLoopWidebandLog>,
+        val manualOffsets: Map<LogPairKey, Double>,
         val filterSettings: OpenLoopFilterSettings
     )
 
@@ -226,7 +277,8 @@ class OpenLoopViewModel(
         binLoaded = session.calibration.state.value.binLoaded,
         nativeMlhfm = session.calibration.findMap(CalibrationMapSlot.MLHFM),
         me7Logs = session.logs.openLoopLogs.value,
-        externalAfrLogs = session.logs.externalAfrLogs.value,
+        widebandLogs = session.logs.widebandLogs.value,
+        manualOffsets = session.logs.manualOffsets.value,
         filterSettings = session.settings.loadOpenLoopSettings()
     )
 
@@ -238,38 +290,18 @@ class OpenLoopViewModel(
         val mlhfmPair = curveResult.getOrNull().takeIf { hasCapability }
         val mapError = curveResult.exceptionOrNull()?.message
 
-        // Embedded wideband data belongs to this ME7 log, never to a previous load.
-        val effectiveAfrLogs = if (!inputs.me7Logs[Me7LogFileContract.Header.WIDE_BAND_O2_HEADER].isNullOrEmpty()) {
-            session.logs.extractEmbeddedAfr(inputs.me7Logs, inputs.filterSettings.stoichAfr)
-        } else {
-            inputs.externalAfrLogs
-        }
-
         val prev = _uiState.value
-        val inputsChanged = prev.mlhfmPair != mlhfmPair ||
-            prev.me7LogMap !== inputs.me7Logs ||
-            prev.afrLogMap != effectiveAfrLogs ||
+        val logsOrFilterChanged = prev.me7Logs != inputs.me7Logs ||
+            prev.widebandLogs != inputs.widebandLogs ||
+            prev.manualOffsets != inputs.manualOffsets ||
             prev.filterSettings != inputs.filterSettings
-        val shouldRecompute = inputsChanged ||
-            (mlhfmPair != null && inputs.me7Logs.isNotEmpty() && effectiveAfrLogs.isNotEmpty() &&
+        val shouldRecompute = logsOrFilterChanged || prev.mlhfmPair != mlhfmPair ||
+            (mlhfmPair != null && prev.matches.aligned.isNotEmpty() &&
                 prev.correction == null && calculationJob?.isActive != true)
-
-        val fuelingPlot = if (shouldRecompute ||
-            (prev.fuelingPlot.desiredAfrSeries.isEmpty() && prev.fuelingPlot.actualAfrSeries.isEmpty() &&
-                (inputs.me7Logs.isNotEmpty() || effectiveAfrLogs.isNotEmpty()))
-        ) {
-            OpenLoopUiMapper.mapFuelingPlot(inputs.me7Logs, effectiveAfrLogs, inputs.filterSettings)
-        } else {
-            prev.fuelingPlot
-        }
 
         val isPostWriteBinReread = mlhfmPair != null &&
             prev.mlhfmPair?.first == mlhfmPair.first &&
-            prev.me7LogMap === inputs.me7Logs &&
-            inputs.me7Logs.isNotEmpty() &&
-            prev.afrLogMap == effectiveAfrLogs &&
-            effectiveAfrLogs.isNotEmpty() &&
-            prev.filterSettings == inputs.filterSettings &&
+            !logsOrFilterChanged &&
             prev.correction != null
         val dropDerivedNow = shouldRecompute && !isPostWriteBinReread
 
@@ -279,39 +311,44 @@ class OpenLoopViewModel(
                 binLoaded = inputs.binLoaded,
                 mlhfmPair = mlhfmPair,
                 mapError = mapError,
-                me7LogMap = inputs.me7Logs,
-                afrLogMap = effectiveAfrLogs,
+                me7Logs = inputs.me7Logs,
+                widebandLogs = inputs.widebandLogs,
+                manualOffsets = inputs.manualOffsets,
                 filterSettings = inputs.filterSettings,
-                fuelingPlot = fuelingPlot,
                 correction = if (dropDerivedNow) null else state.correction,
                 airflowEstimation = if (dropDerivedNow) null else state.airflowEstimation,
                 airflowPlot = if (dropDerivedNow) OpenLoopAirflowPlot() else state.airflowPlot
             )
         }
 
-        if (shouldRecompute) {
-            recomputeCorrection(mlhfmPair, inputs.me7Logs, effectiveAfrLogs, inputs.filterSettings)
-        }
+        if (shouldRecompute) recompute(mlhfmPair, inputs)
     }
 
-    private fun recomputeCorrection(
-        pair: Pair<TableDefinition, Map3d>?,
-        me7Logs: Map<Me7LogFileContract.Header, List<Double>>,
-        afrLogs: Map<String, List<Double>>,
-        settings: OpenLoopFilterSettings
-    ) {
+    /** Pairs the logs, then corrects MLHFM from the pulls a wideband log recorded with the ME7 log measured. */
+    private fun recompute(pair: Pair<TableDefinition, Map3d>?, inputs: ObservedInputs) {
         calculationJob?.cancel()
-        if (pair == null || me7Logs.isEmpty() || afrLogs.isEmpty()) {
-            _uiState.update {
-                it.copy(
-                    correction = null,
-                    airflowEstimation = null,
-                    airflowPlot = OpenLoopAirflowPlot()
-                )
-            }
-            return
-        }
+        val settings = inputs.filterSettings
+        _uiState.update { it.copy(matching = true) }
         calculationJob = viewModelScope.launch(session.dispatchers.default) {
+            val matches = matcher.match(
+                inputs.me7Logs,
+                inputs.widebandLogs,
+                settings.pullFilter(),
+                settings.stoichAfr,
+                session.logs::extractEmbeddedAfr,
+                inputs.manualOffsets,
+                beforeEach = { ensureActive() },
+            )
+            val fuelingPlot = OpenLoopUiMapper.mapFuelingPlot(inputs.me7Logs, inputs.widebandLogs, matches, settings)
+            ensureActive()
+            _uiState.update { it.copy(matches = matches, matching = false, fuelingPlot = fuelingPlot) }
+            if (pair == null || matches.aligned.isEmpty()) {
+                _uiState.update {
+                    it.copy(correction = null, airflowEstimation = null, airflowPlot = OpenLoopAirflowPlot())
+                }
+                return@launch
+            }
+
             val manager = OpenLoopMlhfmCorrectionManager(
                 settings.minThrottleAngle,
                 settings.minRpm,
@@ -324,7 +361,7 @@ class OpenLoopViewModel(
                 widebandMe75Mode = settings.widebandMe75Mode,
                 cleanBinning = settings.cleanBinning
             )
-            manager.correct(me7Logs, afrLogs, pair.second)
+            manager.correct(matches.aligned, pair.second)
 
             val afManager = AirflowEstimationManager(
                 settings.minThrottleAngle,
@@ -336,9 +373,10 @@ class OpenLoopViewModel(
                 settings.numFuelInjectors,
                 settings.gasolineGramsPerCubicCentimeter,
                 tvubDeadTimeMs = settings.tvubDeadTimeMs,
-                widebandMe75Mode = settings.widebandMe75Mode
+                widebandMe75Mode = settings.widebandMe75Mode,
+                transportLagMs = settings.transportLagMs
             )
-            afManager.estimate(me7Logs, afrLogs)
+            afManager.estimate(matches.aligned)
 
             ensureActive()
             val computedCorrection = manager.openLoopCorrection
@@ -366,70 +404,53 @@ class OpenLoopViewModel(
     }
 
     /** Synchronize the open car's ME7 open-loop log selection with this ViewModel. */
-    fun onMe7ToolLogsChanged(signature: String, singleFile: File?, singleName: String?) {
+    fun onMe7ToolLogsChanged(signature: String, files: List<File>) {
         if (signature == lastMe7Signature) return
         lastMe7Signature = signature
 
         me7LoadJob?.cancel()
-        if (singleFile == null) {
-            _uiState.update { it.copy(me7FileName = null, logProblem = null, selectedTab = 0) }
+        _uiState.update { it.copy(me7FileNames = files.map(File::getName), logProblem = null) }
+        if (files.isEmpty()) {
+            _uiState.update { it.copy(selectedTab = 0) }
             session.logs.clearOpenLoopLogs()
             return
         }
-
-        _uiState.update { it.copy(me7FileName = singleName ?: singleFile.name, logProblem = null) }
         me7LoadJob = viewModelScope.launch {
-            try {
-                when (val outcome = session.logs.loadOpenLoopFile(singleFile)) {
-                    is OpenLoopLogOutcome.Loaded -> {
-                        ensureActive()
-                        _uiState.update { it.copy(logProblem = null) }
-                    }
-                    is OpenLoopLogOutcome.Empty -> {
-                        ensureActive()
-                        _uiState.update { it.copy(logProblem = outcome.reason) }
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _uiState.update { it.copy(logProblem = e.message ?: e.javaClass.simpleName) }
-            }
+            val problem = problemOf { session.logs.loadOpenLoopFiles(files).problems }
+            ensureActive()
+            _uiState.update { it.copy(logProblem = problem) }
         }
     }
 
     /** Synchronize the open car's external wideband (Zeitronix) AFR log selection with this ViewModel. */
-    fun onAfrToolLogsChanged(signature: String, singleFile: File?, singleName: String?) {
+    fun onAfrToolLogsChanged(signature: String, files: List<File>) {
         if (signature == lastAfrSignature) return
         lastAfrSignature = signature
 
         afrLoadJob?.cancel()
-        if (singleFile == null) {
-            _uiState.update { it.copy(afrFileName = null, afrProblem = null, selectedTab = 0) }
-            session.logs.clearAfrLogs()
+        _uiState.update { it.copy(afrFileNames = files.map(File::getName), afrProblem = null) }
+        if (files.isEmpty()) {
+            _uiState.update { it.copy(selectedTab = 0) }
+            session.logs.clearWidebandLogs()
             return
         }
-
-        _uiState.update { it.copy(afrFileName = singleName ?: singleFile.name, afrProblem = null) }
         afrLoadJob = viewModelScope.launch {
-            try {
-                when (val outcome = session.logs.loadAfrFile(singleFile)) {
-                    is AfrLogOutcome.Loaded -> {
-                        ensureActive()
-                        _uiState.update { it.copy(afrProblem = null) }
-                    }
-                    is AfrLogOutcome.Empty -> {
-                        ensureActive()
-                        _uiState.update { it.copy(afrProblem = outcome.reason) }
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _uiState.update { it.copy(afrProblem = e.message ?: e.javaClass.simpleName) }
-            }
+            val problem = problemOf { session.logs.loadWidebandFiles(files).problems }
+            ensureActive()
+            _uiState.update { it.copy(afrProblem = problem) }
         }
     }
+
+    private suspend fun problemOf(load: suspend () -> List<String>): String? = try {
+        load().joinToString("\n").ifEmpty { null }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        e.message ?: e.javaClass.simpleName
+    }
+
+    /** Places a wideband log on an ME7 log's time by hand; null goes back to the automatic alignment. */
+    fun setManualOffset(key: LogPairKey, offsetSeconds: Double?) = session.logs.setManualOffset(key, offsetSeconds)
 
     fun saveFilterSettings(settings: OpenLoopFilterSettings) {
         session.settings.saveOpenLoopSettings(settings)

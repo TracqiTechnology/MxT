@@ -18,7 +18,7 @@ class LogDetectorTest {
     @Test
     fun `every public ME7 log is ME7Logger CSV from 8D0907551M SW 0002`() {
         val files = logs("example/me7/logs/me7")
-        assertEquals(11, files.size)
+        assertEquals(12, files.size)
         for (f in files) {
             val facts = LogDetector.inspect(f)
             assertEquals(LogKind.ME7LOGGER_CSV, facts.kind, f.name)

@@ -26,7 +26,9 @@ object AfrLogUtil {
     }
 
     private fun getAfrLog(start: Int, end: Int, afrLog: Map<String, List<Double>>): Map<String, List<Double>> {
+        val timestamps = afrLog[AfrLogFileContract.TIMESTAMP].orEmpty()
         return mapOf(
+            AfrLogFileContract.TIMESTAMP to if (timestamps.size >= end) timestamps.subList(start, end) else emptyList(),
             AfrLogFileContract.RPM_HEADER to afrLog[AfrLogFileContract.RPM_HEADER]!!.subList(start, end),
             AfrLogFileContract.AFR_HEADER to afrLog[AfrLogFileContract.AFR_HEADER]!!.subList(start, end),
             AfrLogFileContract.TPS_HEADER to afrLog[AfrLogFileContract.TPS_HEADER]!!.subList(start, end),

@@ -464,7 +464,7 @@ private fun captureMe7Documentation() {
 
     // Open Loop MLHFM (needs paired ME7 + Zeitronix wideband logs; restore workflow logs immediately after)
     val openLoopLogs = listOf(
-        File("example/me7/logs/me7/log_typical_20190105_094614.csv"),
+        File("example/me7/logs/me7/log_typical_20181230_101420.csv"),
         File("example/me7/logs/ziet/zeitronix.csv"),
     )
     useLogs(openLoopLogs)
@@ -479,6 +479,13 @@ private fun captureMe7Documentation() {
         val navState = NavigationState()
         navState.openLoopTab = 0
         navState.openLoopLogSubTab = 1
+        navState.navigateToCalibration(CalibrationTab.OPEN_LOOP)
+        MxTApp(navState)
+    }
+    captureScreenWithLogData("open_loop_mlhfm_alignment.png") {
+        val navState = NavigationState()
+        navState.openLoopTab = 0
+        navState.openLoopLogSubTab = 2
         navState.navigateToCalibration(CalibrationTab.OPEN_LOOP)
         MxTApp(navState)
     }

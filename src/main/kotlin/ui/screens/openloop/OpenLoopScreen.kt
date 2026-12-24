@@ -11,11 +11,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import data.project.draft.WriteTarget
 import di.rememberOpenLoopViewModel
 import domain.math.CurveFitter
+import domain.model.openloopfueling.align.LogAlignment
+import domain.model.openloopfueling.align.LogPairKey
+import domain.model.openloopfueling.align.OpenLoopLogMatch
+import domain.model.openloopfueling.align.OpenLoopLogMatches
 import domain.model.openloopfueling.correction.OpenLoopMlhfmCorrection
 import domain.port.BinWriteOutcome
 import domain.port.OpenLoopFilterSettings
@@ -39,6 +47,7 @@ import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogs
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
+import ui.screens.projects.LinkText
 import ui.theme.ChartGreen
 import ui.theme.ChartMagenta
 import ui.theme.ChartRed
@@ -93,21 +102,11 @@ fun OpenLoopScreen(
     val afrLogs = rememberToolLogs(LogTool.OPEN_LOOP_AFR)
     LaunchedEffect(me7Logs?.signature) {
         val logs = me7Logs ?: return@LaunchedEffect
-        val single = logs.logs.singleOrNull()
-        vm.onMe7ToolLogsChanged(
-            signature = logs.signature,
-            singleFile = single?.file,
-            singleName = single?.name
-        )
+        vm.onMe7ToolLogsChanged(logs.signature, logs.files)
     }
     LaunchedEffect(afrLogs?.signature) {
         val logs = afrLogs ?: return@LaunchedEffect
-        val single = logs.logs.singleOrNull()
-        vm.onAfrToolLogsChanged(
-            signature = logs.signature,
-            singleFile = single?.file,
-            singleName = single?.name
-        )
+        vm.onAfrToolLogsChanged(logs.signature, logs.files)
     }
 
     val tabTitles = listOf("ME7 Logs", "MLHFM", "Correction")
@@ -144,16 +143,11 @@ fun OpenLoopScreen(
 
         when (state.selectedTab) {
             0 -> OpenLoopLogsTab(
-                fuelingPlot = state.fuelingPlot,
-                airflowPlot = state.airflowPlot,
-                filterSettings = state.filterSettings,
+                state = state,
                 me7Logs = me7Logs,
                 afrLogs = afrLogs,
-                me7FileName = state.me7FileName,
-                logProblem = state.logProblem,
-                afrFileName = state.afrFileName,
-                afrProblem = state.afrProblem,
                 onSaveFilter = { vm.saveFilterSettings(it) },
+                onOffset = vm::setManualOffset,
                 initialLogSubTab = initialLogSubTab
             )
             1 -> OpenLoopMlhfmTab(
@@ -182,21 +176,17 @@ fun OpenLoopScreen(
 
 @Composable
 private fun OpenLoopLogsTab(
-    fuelingPlot: OpenLoopFuelingPlot,
-    airflowPlot: OpenLoopAirflowPlot,
-    filterSettings: OpenLoopFilterSettings,
+    state: OpenLoopUiState,
     me7Logs: ToolLogs?,
     afrLogs: ToolLogs?,
-    me7FileName: String?,
-    logProblem: String?,
-    afrFileName: String?,
-    afrProblem: String?,
     onSaveFilter: (OpenLoopFilterSettings) -> Unit,
+    onOffset: (LogPairKey, Double?) -> Unit,
     initialLogSubTab: Int = 0
 ) {
     var showFilterDialog by remember { mutableStateOf(false) }
     var logSubTab by remember { mutableStateOf(initialLogSubTab) }
-    val logSubTabs = listOf("Fueling", "Airflow")
+    var alignmentPair by remember { mutableStateOf<LogPairKey?>(null) }
+    val logSubTabs = listOf("Fueling", "Airflow", "Alignment")
 
     Column(modifier = Modifier.fillMaxSize()) {
         PrimaryTabRow(selectedTabIndex = logSubTab) {
@@ -204,15 +194,25 @@ private fun OpenLoopLogsTab(
                 Tab(
                     selected = logSubTab == index,
                     onClick = { logSubTab = index },
+                    modifier = Modifier.testTag("ol-log-tab-$index"),
                     text = { Text(title, style = MaterialTheme.typography.bodySmall) }
                 )
             }
         }
 
+        if (logSubTab == 2) {
+            OpenLoopAlignmentTab(state, alignmentPair, onSelect = { alignmentPair = it }, onOffset = onOffset) {
+                LogProblem(state.logProblem, "ol-log-problem")
+                LogProblem(state.afrProblem, "ol-afr-log-problem")
+                LogBars(me7Logs, afrLogs)
+            }
+            return@Column
+        }
+
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (logSubTab) {
-                0 -> FuelingChart(fuelingPlot)
-                1 -> AirflowChart(airflowPlot)
+                0 -> FuelingChart(state.fuelingPlot)
+                1 -> AirflowChart(state.airflowPlot)
             }
         }
 
@@ -226,45 +226,28 @@ private fun OpenLoopLogsTab(
             Column(modifier = Modifier.padding(16.dp)) {
                 PrerequisiteRow(
                     label = "ME7 log",
-                    detail = me7FileName ?: "Not loaded",
-                    met = me7FileName != null && logProblem == null
+                    detail = state.me7FileNames.summary(),
+                    met = state.me7FileNames.isNotEmpty() && state.logProblem == null
                 )
 
-                logProblem?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.testTag("ol-log-problem")
-                    )
-                }
+                LogProblem(state.logProblem, "ol-log-problem")
 
                 PrerequisiteRow(
                     label = "Zeitronix log",
-                    detail = afrFileName ?: "Not loaded",
-                    met = afrFileName != null && afrProblem == null
+                    detail = state.afrFileNames.summary(),
+                    met = state.afrFileNames.isNotEmpty() && state.afrProblem == null
                 )
 
-                afrProblem?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.testTag("ol-afr-log-problem")
-                    )
+                LogProblem(state.afrProblem, "ol-afr-log-problem")
+
+                LogMatches(state.matches) { key ->
+                    alignmentPair = key
+                    logSubTab = 2
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                if (me7Logs != null || afrLogs != null) {
-                    Column(
-                        Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        me7Logs?.let { ToolLogsBar(it) }
-                        afrLogs?.let { ToolLogsBar(it) }
-                    }
-                }
+                LogBars(me7Logs, afrLogs)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -284,7 +267,7 @@ private fun OpenLoopLogsTab(
 
     if (showFilterDialog) {
         OpenLoopFilterDialog(
-            initial = filterSettings,
+            initial = state.filterSettings,
             onDismiss = { showFilterDialog = false },
             onApply = { updated ->
                 onSaveFilter(updated)
@@ -295,15 +278,87 @@ private fun OpenLoopLogsTab(
 }
 
 @Composable
+private fun LogProblem(problem: String?, tag: String) {
+    if (problem == null) return
+    Text(
+        text = problem,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.testTag(tag)
+    )
+}
+
+@Composable
+private fun LogBars(me7Logs: ToolLogs?, afrLogs: ToolLogs?) {
+    if (me7Logs == null && afrLogs == null) return
+    Column(
+        Modifier.fillMaxWidth().padding(bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        me7Logs?.let { ToolLogsBar(it) }
+        afrLogs?.let { ToolLogsBar(it) }
+    }
+}
+
+private fun List<String>.summary(): String = when (size) {
+    0 -> "Not loaded"
+    1 -> single()
+    else -> "$size logs"
+}
+
+/** One line per ME7 log: its open-loop pulls and the Zeitronix logs recorded with it. */
+@Composable
+private fun LogMatches(matches: OpenLoopLogMatches, onAlign: (LogPairKey) -> Unit) {
+    if (matches.logs.isEmpty()) return
+    val tq = TqTheme.colors
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(max = 120.dp).verticalScroll(rememberScrollState())) {
+        matches.logs.forEachIndexed { i, log ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    log.describe(),
+                    style = TqTheme.typography.bodySmall,
+                    color = when {
+                        log.measuredPulls > 0 -> tq.ok
+                        log.openLoopPulls > 0 && log.widebands.isNotEmpty() -> tq.bad
+                        else -> tq.text2
+                    },
+                    modifier = Modifier.weight(1f, fill = false).testTag("ol-match-$i"),
+                )
+                log.widebands.firstOrNull()?.let {
+                    LinkText(
+                        "Align", { onAlign(LogPairKey(log.id, it.id)) },
+                        Modifier.testTag("ol-match-align-$i").semantics { role = Role.Button; contentDescription = "Align ${log.name}" },
+                    )
+                }
+            }
+        }
+    }
+}
+
+internal fun OpenLoopLogMatch.describe(): String {
+    val pulls = if (openLoopPulls == 1) "1 open-loop pull" else "$openLoopPulls open-loop pulls"
+    return "$name: " + when {
+        openLoopPulls == 0 -> "no open-loop pulls"
+        hasOwnWideband -> "$measuredPulls of $pulls measured by its own wideband"
+        measuredPulls > 0 -> "$measuredPulls of $pulls measured by ${measuredBy.joinToString(" and ")}"
+        aligned.isNotEmpty() -> "$pulls, none of them in ${aligned.joinToString(" or ") { it.name }}"
+        widebands.isNotEmpty() -> "$pulls, no matching Zeitronix log. " + widebands.first().let {
+            "${it.name}: ${(it.alignment as LogAlignment.Refused).text}."
+        }
+        else -> pulls
+    }
+}
+
+@Composable
 private fun FuelingChart(fuelingPlot: OpenLoopFuelingPlot) {
     val tq = TqTheme.colors
     val series = remember(fuelingPlot, tq) {
         buildList {
-            for ((name, points) in fuelingPlot.desiredAfrSeries) {
-                add(ChartSeries(name, points, tq.violet, showLine = true, showPoints = false))
+            for ((_, points) in fuelingPlot.desiredAfrSeries) {
+                add(ChartSeries("Desired AFR", points, tq.violet, showLine = true, showPoints = false))
             }
-            for ((name, points) in fuelingPlot.actualAfrSeries) {
-                add(ChartSeries(name, points, tq.chartRed, showLine = true, showPoints = false))
+            for ((_, points) in fuelingPlot.actualAfrSeries) {
+                add(ChartSeries("Actual AFR", points, tq.chartRed, showLine = true, showPoints = false))
             }
         }
     }
@@ -321,11 +376,11 @@ private fun AirflowChart(airflowPlot: OpenLoopAirflowPlot) {
     val tq = TqTheme.colors
     val series = remember(airflowPlot, tq) {
         buildList {
-            for ((name, points) in airflowPlot.measuredSeries) {
-                add(ChartSeries(name, points, tq.violet, showLine = true, showPoints = false))
+            for ((_, points) in airflowPlot.measuredSeries) {
+                add(ChartSeries("Measured airflow", points, tq.violet, showLine = true, showPoints = false))
             }
-            for ((name, points) in airflowPlot.estimatedSeries) {
-                add(ChartSeries(name, points, tq.chartRed, showLine = true, showPoints = false))
+            for ((_, points) in airflowPlot.estimatedSeries) {
+                add(ChartSeries("Estimated airflow", points, tq.chartRed, showLine = true, showPoints = false))
             }
         }
     }

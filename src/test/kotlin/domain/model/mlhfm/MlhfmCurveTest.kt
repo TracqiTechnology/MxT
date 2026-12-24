@@ -2,13 +2,13 @@ package domain.model.mlhfm
 
 import data.parser.bin.BinParser
 import data.parser.me7log.Me7LogParser
-import data.parser.afrlog.AfrLogParser
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.writer.BinWriter
 import domain.math.map.Map3d
 import domain.model.closedloopfueling.ClosedLoopFuelingCorrectionManager
 import domain.model.openloopfueling.correction.OpenLoopMlhfmCorrectionManager
+import support.OpenLoopPair
 import java.io.File
 import kotlin.test.*
 
@@ -31,13 +31,10 @@ class MlhfmCurveTest {
             return manager.closedLoopMlhfmCorrection!!.correctedMlhfm
         }
         assertEquals(closed(column), closed(row))
-        val openLogs = parser.parseLogFile(Me7LogParser.LogType.OPEN_LOOP, logFile)
-        val method = AfrLogParser::class.java.getDeclaredMethod("parseFile", File::class.java).apply { isAccessible = true }
-        @Suppress("UNCHECKED_CAST")
-        val afr = method.invoke(AfrLogParser, File("example/me7/logs/ziet/zeitronix.csv")) as Map<String, List<Double>>
+        val openLogs = listOf(OpenLoopPair.read())
         fun open(map: Map3d): Map3d {
             val manager = OpenLoopMlhfmCorrectionManager(80.0, 2000.0, 75, 150, 16.0)
-            manager.correct(openLogs, afr, map)
+            manager.correct(openLogs, map)
             return manager.openLoopCorrection!!.correctedMlhfm
         }
         assertEquals(open(column), open(row))

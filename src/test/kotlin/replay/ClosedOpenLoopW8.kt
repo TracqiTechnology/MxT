@@ -35,10 +35,13 @@ object ClosedOpenLoopW8 {
     const val MOTRONIC_BIN = "example/motronic/06A906018CG.bin"
     const val MOTRONIC_PROFILE = "/profiles/Motronic_18T_AGU.mxtprofile.json"
 
-    /** Both loops read this log: its trims for closed loop, its pulls (with [AFR_LOG]) for open loop. */
+    /** Closed loop reads this log's trims. Its pulls are of another day than [AFR_LOG], so open loop refuses the pair. */
     const val ME7_LOG = "example/me7/logs/me7/log_typical_20190105_094614.csv"
 
-    /** A second public ME7Logger log: with [ME7_LOG] in one revision, Open Loop has two ME7 logs to choose from. */
+    /** The ME7Logger log recorded together with [AFR_LOG]: open loop reads its five pulls. */
+    const val OPEN_LOG = "example/me7/logs/me7/log_typical_20181230_101420.csv"
+
+    /** A public ME7Logger log of yet another day. */
     const val ME7_LOG_2 = "example/me7/logs/me7/log_typical_20190120_150427.csv"
     const val AFR_LOG = "example/me7/logs/ziet/zeitronix.csv"
 
@@ -93,25 +96,24 @@ object ClosedOpenLoopW8 {
         // Re-read, CL again: 17.25 -> 20.357742226984502. OL has no pull here and keeps 17.25 (half even
         // "17.25"); started from the stock curve it would show 14.62. Reopened, CL: 20.357742226984502.
         Row(46, 1717, "17.26", 1738, "20.36", "17.25", 1738, "17.25", "20.36"),
+        // Row 50, 0.9766 V, 0x75B8. xxd `cb 06` = 1739 = 17.375. CL (56 samples) c = 0.19503638492612518:
+        // 20.763757188091425, raw 1766.110 -> 1766 = 20.75 (sum: 1765). Re-read: 24.8.
+        // OL has no pull here and keeps 20.75 (from stock: 17.38).
+        Row(50, 1739, "20.76", 1766, "24.8", "20.75", 1766, "20.75", "24.8"),
         // Row 57, 1.1133 V, 0x75C6. xxd `f5 06` = 1781 = 22.625. CL (140 samples) c = 0.16761336812736363:
         // 26.417252453881606, raw 1811.338 -> 1811 = 26.375 (sum: 1810). Re-read: 30.79580258435922.
         // OL keeps 26.375 ("26.38"; from stock: 22.62).
         Row(57, 1781, "26.42", 1811, "30.8", "26.38", 1811, "26.38", "30.8"),
-        // Row 78, 1.5234 V, 0x75F0. xxd `a4 07` = 1956 = 44.5. CL (31 samples) c = 0.16873110772865937:
-        // 52.00853429392534, raw 2016.068 -> 2016 = 52.0 (sum: 2015). Re-read: 60.774017601890286.
-        // OL keeps 52.0 ("52"; from stock: 44.5).
-        Row(78, 1956, "52.01", 2016, "60.77", "52", 2016, "52", "60.77"),
-        // Row 96, 1.875 V, 0x7614. xxd `79 08` = 2169 = 71.125. No CL sample: 71.125 ("71.12"), word kept.
-        // OL (15 pull samples) c = 0.10739328630552314: 78.76334748848033, raw 2230.107 -> 2230 = 78.75.
-        // Re-read, OL again: 87.20722129655995. Reopened, CL: 78.75 as stored.
-        Row(96, 2169, "71.12", 2169, "71.12", "78.76", 2230, "87.21", "78.75"),
-        // Row 100, 1.9531 V, 0x761C. xxd `b2 08` = 2226 = 78.25. OL (8 samples) c = 0.09607114874574108:
-        // 85.76756738935424, raw 2286.141 -> 2286 = 85.75. Re-read: 93.9881010049473. Reopened: 85.75.
-        Row(100, 2226, "78.25", 2226, "78.25", "85.77", 2286, "93.99", "85.75"),
-        // Row 189, 3.6914 V, 0x76CE. xxd `38 11` = 4408 = 351.0. OL (20 samples) c = 0.011088270562237934:
-        // 354.89198296734554, raw 4439.136 -> 4439 = 354.875. Re-read: 358.8099500157742.
-        // Reopened: 354.875, half even "354.88".
-        Row(189, 4408, "351", 4408, "351", "354.89", 4439, "358.81", "354.88")
+        // Row 92, 1.7969 V, 0x760C. xxd `44 08` = 2116 = 64.5. Two CL samples, too few to correct: word kept.
+        // OL (13 pull samples) c = 0.06416999170990101: 68.63896446528861, raw 2149.112 -> 2149 = 68.625.
+        // Re-read, OL again: 73.03. Reopened, CL: 68.625 as stored, half even "68.62".
+        Row(92, 2116, "64.5", 2116, "64.5", "68.64", 2149, "73.03", "68.62"),
+        // Row 112, 2.1875 V, 0x7634. xxd `6e 09` = 2414 = 101.75. OL (13 samples) c = -0.026805882185060304:
+        // 99.02250148767011, raw 2392.180 -> 2392 = 99.0. Re-read: 96.35. Reopened: 99.0.
+        Row(112, 2414, "101.75", 2414, "101.75", "99.02", 2392, "96.35", "99"),
+        // Row 178, 3.4766 V, 0x76B8. xxd `c8 0f` = 4040 = 305.0. OL (25 samples) c = 0.015260630354692717:
+        // 309.6544922581813, raw 4077.236 -> 4077 = 309.625. Re-read: 314.35. Reopened: 309.625, "309.62".
+        Row(178, 4040, "305", 4040, "305", "309.65", 4077, "314.35", "309.62")
     )
 
     /** The words one write leaves in rows [firstRow] onwards; every other row keeps the word it held. */
@@ -132,22 +134,22 @@ object ClosedOpenLoopW8 {
         )
     )
 
-    /** Open loop, on that curve, corrects from row 86 to the last row, 255 (rows 86..255 listed). */
+    /** Open loop, on that curve, corrects from row 74 to the last row, 255. */
     val OPEN_WRITE = Write(
-        86, intArrayOf(
-            2084, 2109, 2134, 2164, 2192, 2200, 2204, 2211, 2213, 2223, 2230, 2238, 2249, 2270,
-            2286, 2300, 2311, 2315, 2319, 2321, 2326, 2332, 2342, 2356, 2371, 2388, 2407, 2425,
-            2445, 2467, 2486, 2503, 2520, 2535, 2551, 2567, 2582, 2597, 2613, 2629, 2647, 2667,
-            2694, 2720, 2745, 2776, 2802, 2825, 2849, 2876, 2897, 2920, 2946, 2973, 2994, 3017,
-            3045, 3066, 3087, 3114, 3140, 3163, 3193, 3219, 3247, 3280, 3305, 3331, 3362, 3392,
-            3420, 3452, 3483, 3512, 3540, 3565, 3593, 3625, 3652, 3677, 3712, 3739, 3762, 3790,
-            3816, 3838, 3866, 3895, 3925, 3958, 3996, 4035, 4068, 4103, 4146, 4181, 4212, 4253,
-            4296, 4330, 4362, 4393, 4410, 4439, 4463, 4488, 4520, 4562, 4591, 4626, 4662, 4698,
-            4734, 4771, 4807, 4844, 4880, 4917, 4953, 4990, 5027, 5064, 5101, 5139, 5177, 5214,
-            5252, 5290, 5328, 5366, 5404, 5443, 5482, 5521, 5560, 5599, 5638, 5677, 5717, 5756,
-            5796, 5837, 5877, 5917, 5957, 5998, 6038, 6079, 6120, 6161, 6202, 6243, 6284, 6326,
-            6367, 6408, 6450, 6492, 6534, 6576, 6618, 6661, 6703, 6745, 6788, 6830, 6874, 6917,
-            6959, 7002
+        74, intArrayOf(
+            1982, 1993, 2002, 2008, 2021, 2019, 2025, 2040, 2056, 2064, 2082, 2091, 2090, 2092,
+            2096, 2109, 2122, 2136, 2149, 2158, 2164, 2167, 2166, 2167, 2169, 2174, 2186, 2203,
+            2223, 2245, 2265, 2284, 2301, 2317, 2330, 2347, 2363, 2379, 2392, 2407, 2426, 2446,
+            2466, 2489, 2512, 2532, 2553, 2576, 2598, 2623, 2646, 2668, 2687, 2701, 2718, 2738,
+            2760, 2784, 2812, 2837, 2859, 2884, 2907, 2928, 2954, 2986, 3011, 3037, 3066, 3092,
+            3108, 3127, 3149, 3172, 3195, 3220, 3246, 3278, 3306, 3335, 3362, 3396, 3424, 3454,
+            3480, 3511, 3537, 3563, 3589, 3618, 3649, 3679, 3710, 3740, 3766, 3794, 3819, 3840,
+            3865, 3895, 3926, 3960, 4007, 4042, 4077, 4110, 4145, 4172, 4209, 4237, 4270, 4301,
+            4332, 4358, 4394, 4425, 4457, 4488, 4523, 4558, 4594, 4630, 4666, 4702, 4738, 4774,
+            4810, 4847, 4884, 4921, 4957, 4994, 5031, 5068, 5105, 5143, 5181, 5218, 5256, 5294,
+            5332, 5370, 5409, 5448, 5486, 5525, 5564, 5603, 5643, 5682, 5722, 5761, 5801, 5841,
+            5881, 5922, 5962, 6003, 6043, 6084, 6125, 6166, 6207, 6248, 6289, 6331, 6372, 6414,
+            6456, 6498, 6539, 6581, 6623, 6667, 6709, 6751, 6794, 6836, 6879, 6923, 6965, 7008
         )
     )
 
@@ -291,8 +293,13 @@ object ClosedOpenLoopW8 {
     fun ComposeUiTest.openMlhfmTab(tag: String) {
         val enabled = waitFor { onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         assertTrue(enabled, "the MLHFM tab never became available: no correction was calculated")
-        onNodeWithTag(tag).performClick()
-        assertTrue(waitFor { exists("map-cell-0-0") }, "the MLHFM tab shows no table")
+        // A log still loading drops the correction for a moment, and a click on the disabled tab does nothing: click again.
+        val shown = waitFor {
+            if (exists("map-cell-0-0")) return@waitFor true
+            if (onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()) onNodeWithTag(tag).performClick()
+            false
+        }
+        assertTrue(shown, "the MLHFM tab shows no table")
     }
 
     /** The MLHFM table cells of the checked rows, `bin=text`. */

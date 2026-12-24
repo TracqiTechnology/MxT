@@ -46,6 +46,7 @@ import replay.TunerSession404e.confirm
 import replay.TunerSession404e.headers
 import replay.TunerSession404e.listedSharers
 import replay.TunerSession404e.textUnder
+import support.OpenLoopPair
 import ui.components.ChartSeriesKey
 import java.io.File
 import java.io.FileInputStream
@@ -234,6 +235,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
 
         val logsDir = tempDir("mxt-me7-900hp-logs")
         val logMe7 = File(PROJECT_ROOT, "example/me7/logs/me7/me7logger.csv").copyTo(File(logsDir, "me7logger.csv"))
+        val logOl = OpenLoopPair.ME7_LOG.copyTo(File(logsDir, OpenLoopPair.ME7_LOG.name))
         val logWot1 = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20180722_131032.csv").copyTo(File(logsDir, "log_typical_20180722_131032.csv"))
         val logWot2 = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20190623_172212.csv").copyTo(File(logsDir, "log_typical_20190623_172212.csv"))
         val logWot3 = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20200922_105012.csv").copyTo(File(logsDir, "log_typical_20200922_105012.csv"))
@@ -369,9 +371,9 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
 
                 // ── R1 Step 3: Open Loop MLHFM + Zeitronix wideband chained ON TOP of Closed Loop ─
                 openTab("Open Loop")
-                keepOnly(logMe7.name)
-                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "1 log from R0" }
-                importOnTool(chooser, listOf(logAfr), prefix = "tool-logs-afr")
+                // The pair arrives next to the four Closed Loop logs, none of which was recorded with the Zeitronix export.
+                importOnTool(chooser, listOf(logOl, logAfr), prefix = "tool-logs-afr")
+                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "5 logs from R0" }
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs-afr") == "1 log from R0" }
 
                 click("ol-configure-filter")

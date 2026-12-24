@@ -90,7 +90,8 @@ These are the Motronic tools that work end to end. Both correct **MLHFM**, the M
 
 - Pairs an ME7Logger log with a **Zeitronix ZT-2** wideband log. Other wideband formats are not read. Filters come from the profile (throttle ≥ 80, rpm ≥ 2000, ≥ 75 ME7 points, ≥ 150 wideband points).
 - ME7Logger columns: `TIME`, RPM, `fr_w`, `fra_w`, `uhfm_w`, `mshfm_w`, `wdkba`, `B_lr`, `lamsbg_w`, `ti_w`, `rl_w`.
-- Log sub-tabs **Fueling** and **Airflow**; correction sub-tabs **MLHFM** and **AFR Correction %**.
+- The two logs have to come from the same drive: a pair whose clocks and engine speeds don't agree is refused. The **Alignment** sub-tab shifts a pair by hand.
+- Log sub-tabs **Fueling**, **Airflow** and **Alignment**; correction sub-tabs **MLHFM** and **AFR Correction %**.
 - *Write MLHFM to R<n>*.
 
 What the writer guarantees: the voltage breakpoints cannot change during a correction, a curve with non-increasing breakpoints is refused, and corrected airflow is clamped at zero. It does not check that the airflow values are monotonic. A test (`MotronicDefinitionsReplayTest`) shows that editing MLHFM row 0 changes only that row's bytes.

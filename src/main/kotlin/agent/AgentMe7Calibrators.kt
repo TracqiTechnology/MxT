@@ -32,6 +32,10 @@ import domain.model.me7.MonitorMap
 import domain.model.me7.TorqueMonitor
 import domain.model.mlhfm.MlhfmCurve
 import domain.model.mlhfm.MlhfmFitter
+import domain.model.openloopfueling.align.LogAlignment
+import domain.model.openloopfueling.align.OpenLoopLogMatcher
+import domain.model.openloopfueling.align.OpenLoopPullFilter
+import domain.model.openloopfueling.align.OpenLoopWidebandLog
 import domain.model.openloopfueling.correction.OpenLoopMlhfmCorrectionManager
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.wdkugdn.Wdkugdn
@@ -137,25 +141,32 @@ internal object AgentMe7Calibrators {
         val polyDegree = args.int("poly_degree")
 
         val corrected: Map3d = if (mode == "open") {
-            val me7Map = engine.ensureMe7LogMap(Me7LogParser.LogType.OPEN_LOOP)
-            val afrMap = if (engine.loadedAfrFiles.isNotEmpty()) {
-                AfrLogParser.parseFile(engine.loadedAfrFiles.first())
-            } else {
-                AfrLogParser.parseMe7Log(me7Map, stoichAfr = args.dbl("stoich_afr") ?: 14.7)
-            }
-            require(afrMap.isNotEmpty()) {
-                "Open-loop MLHFM requires either a Zeitronix AFR CSV (load via mxt_logs with afr_path) or wideband O2 in the ME7 log."
-            }
-            val mgr = OpenLoopMlhfmCorrectionManager(
+            val stoichAfr = args.dbl("stoich_afr") ?: 14.7
+            val filter = OpenLoopPullFilter(
                 minThrottleAngle = args.dbl("min_throttle_pct") ?: 80.0,
                 minRpm = args.dbl("min_rpm") ?: 2000.0,
                 minPointsMe7 = args.int("min_points_me7") ?: 30,
                 minPointsAfr = args.int("min_points_afr") ?: 30,
                 maxAfr = args.dbl("max_afr") ?: 16.0,
-                mlofsKgH = mlofsVal,
-                stoichAfr = args.dbl("stoich_afr") ?: 14.7,
             )
-            mgr.correct(me7Map, afrMap, mlhfmPair.second)
+            val me7Logs = engine.openLoopMe7Logs()
+            val widebandLogs = engine.loadedAfrFiles.map { OpenLoopWidebandLog(it.path, it.name, AfrLogParser.parseFile(it)) }
+            require(widebandLogs.any { it.data.isNotEmpty() } || me7Logs.any { it.hasOwnWideband }) {
+                "Open-loop MLHFM requires either a Zeitronix AFR CSV (load via mxt_logs with afr_path) or wideband O2 in the ME7 log."
+            }
+            val matches = OpenLoopLogMatcher().match(me7Logs, widebandLogs, filter, stoichAfr, AfrLogParser::parseMe7Log)
+            check(matches.aligned.isNotEmpty()) {
+                "No open-loop pull has a wideband reading. " + matches.logs.joinToString(" ") { log ->
+                    "${log.name}: ${log.openLoopPulls} open-loop pulls" +
+                        log.widebands.joinToString("") { w -> ", ${w.name}: ${(w.alignment as? LogAlignment.Refused)?.text ?: "no pull in common"}" } + "."
+                }
+            }
+            val mgr = OpenLoopMlhfmCorrectionManager(
+                filter.minThrottleAngle, filter.minRpm, filter.minPointsMe7, filter.minPointsAfr, filter.maxAfr,
+                mlofsKgH = mlofsVal,
+                stoichAfr = stoichAfr,
+            )
+            mgr.correct(matches.aligned, mlhfmPair.second)
             mgr.openLoopCorrection?.correctedMlhfm
                 ?: throw IllegalStateException("Open-loop MLHFM correction produced no usable WOT pulls.")
         } else {

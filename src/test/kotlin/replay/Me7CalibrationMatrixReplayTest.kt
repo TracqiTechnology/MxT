@@ -68,7 +68,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
         val ME7_XDF = File("example/me7/xdf/8D0907551M-20190711.xdf")
         val ME7_BIN = File("example/me7/bin/8D0907551M-0002.bin")
         val ME7_CL_LOG = File("example/me7/logs/me7/log_typical_20190120_150427.csv")
-        val ME7_OL_LOG = File("example/me7/logs/me7/me7logger.csv")
+        val ME7_OL_LOG = File("example/me7/logs/me7/log_typical_20181230_101420.csv")
         val ME7_ZEIT_LOG = File("example/me7/logs/ziet/zeitronix.csv")
         val ME7_WOT_LOG1 = File("example/me7/logs/me7/log_typical_20180722_131032.csv")
         val ME7_WOT_LOG2 = File("example/me7/logs/me7/log_typical_20200922_105012.csv")

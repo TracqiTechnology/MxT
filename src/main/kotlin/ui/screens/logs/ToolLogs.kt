@@ -63,6 +63,8 @@ class ToolLogs internal constructor(
     val customised: Boolean,
     /** The tool reads one log: with several in the default revision none is read until one is picked. */
     val single: Boolean = false,
+    /** The tool reads the logs of every revision unless the user picked some. */
+    val everyRevision: Boolean = false,
     /** How often the user asked to read the same logs again (a screen that dropped its results after a write). */
     val reloads: Int = 0,
     /** How the screen names the tool, in the line that says why a log it holds is not read. */
@@ -105,6 +107,7 @@ class ToolLogs internal constructor(
                 revisions.isEmpty() && otherEcu.isNotEmpty() ->
                     "No logs in R$defaultRevision for this car's ECU. Not read: " +
                         otherEcu.take(3).joinToString(", ") { it.name } + " (${LogVerdicts.OTHER_ECU})"
+                revisions.isEmpty() && everyRevision && defaultRevision != null -> "No ${kinds.joinToString(" or ") { it.label }} logs yet"
                 revisions.isEmpty() -> defaultRevision?.let { "No logs in R$it yet" } ?: "No revision to read logs from"
                 else -> "$n $noun from ${revisions.joinToString(", ") { "R$it" }}"
             }
@@ -116,16 +119,18 @@ enum class LogTool(
     val key: String,
     val label: String,
     val consumer: LogConsumer,
-    /** The tool reads one log, not all of a revision's (Open Loop's pair, Dual Injection's PFI log). */
+    /** The tool reads one log, not all of a revision's (Dual Injection's PFI log). */
     val single: Boolean = false,
+    /** The tool reads its logs from every revision: a wideband log says nothing about the BIN it was recorded on. */
+    val everyRevision: Boolean = false,
 ) {
     LDRPID("ldrpid", "LDRPID", LogConsumer.LDRPID),
     OPTIMIZER("optimizer", "Optimizer", LogConsumer.OPTIMIZER),
     FUEL_TRIM("fuel-trim", "Fuel trim", LogConsumer.FUEL_TRIM),
     PLSOL("plsol", "PLSOL", LogConsumer.PLSOL),
     CLOSED_LOOP("closed-loop", "Closed loop", LogConsumer.CLOSED_LOOP),
-    OPEN_LOOP("open-loop", "Open loop", LogConsumer.OPEN_LOOP, single = true),
-    OPEN_LOOP_AFR("open-loop-afr", "Open loop (Zeitronix)", LogConsumer.OPEN_LOOP_AFR, single = true),
+    OPEN_LOOP("open-loop", "Open loop", LogConsumer.OPEN_LOOP),
+    OPEN_LOOP_AFR("open-loop-afr", "Open loop (Zeitronix)", LogConsumer.OPEN_LOOP_AFR, everyRevision = true),
     KFVPDKSD("kfvpdksd", "KFVPDKSD/E", LogConsumer.KFVPDKSD),
     WDKUGDN("wdkugdn", "WDKUGDN", LogConsumer.WDKUGDN),
     DUAL_INJECTION("dual-injection", "Dual injection", LogConsumer.DUAL_INJECTION, single = true),
@@ -179,6 +184,7 @@ fun resolveToolLogs(
     val selected = when {
         choice != null -> all.values.flatten().filter { it.id in choice.ids }
         tool.single -> ofThisEcu.takeIf { it.size == 1 }.orEmpty()
+        tool.everyRevision -> all.toSortedMap().values.flatten().filterNot { LogVerdicts.otherEcu(car, it.facts) }
         else -> ofThisEcu
     }
     val otherEcu = default?.let { all[it] }.orEmpty().filter { LogVerdicts.otherEcu(car, it.facts) }
@@ -197,6 +203,7 @@ fun resolveToolLogs(
         available = all,
         customised = choice != null,
         single = tool.single,
+        everyRevision = tool.everyRevision,
         reloads = logLibrary.reloadCount(car.id, tool.key),
         toolLabel = tool.label,
         unread = unread,
@@ -394,7 +401,7 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (logs.customised) {
-                    TqOutlineButton("Use R${logs.defaultRevision}'s logs", {
+                    TqOutlineButton(if (logs.everyRevision) "Use every log" else "Use R${logs.defaultRevision}'s logs", {
                         logLibrary.resetChoice(car.id, logs.tool)
                         onDismiss()
                     }, modifier = Modifier.testTag("change-logs-reset"))

@@ -1,7 +1,6 @@
 package ui.screens.me7
 
 import data.contract.Me7LogFileContract
-import data.parser.afrlog.AfrLogParser
 import data.parser.me7log.Me7LogParser
 import data.writer.BinWriter
 import domain.math.map.Map3d
@@ -11,6 +10,7 @@ import domain.model.ldrpid.LdrpidCalculator
 import domain.model.mlhfm.MlhfmFitter
 import domain.model.openloopfueling.correction.OpenLoopMlhfmCorrectionManager
 import domain.port.CalibrationMapSlot
+import support.OpenLoopPair
 import ui.screens.med17.BinaryDiffHelper
 import java.io.File
 import kotlin.test.*
@@ -30,8 +30,6 @@ class Me7LogWorkflowTest : Me7TestBase() {
         val LOG_ALL = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20200825_141742.csv")
         // Secondary log (supports CLOSED_LOOP/OPEN_LOOP/LDRPID but not OPTIMIZER)
         val LOG_FUEL = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20190105_094614.csv")
-        // Zeitronix wideband AFR log
-        val LOG_ZEIT = File(PROJECT_ROOT, "example/me7/logs/ziet/zeitronix.csv")
     }
 
     private val parser = Me7LogParser()
@@ -119,22 +117,14 @@ class Me7LogWorkflowTest : Me7TestBase() {
     @Test
     fun `open-loop - Zeitronix AFR corrects MLHFM and writes to BIN`() {
         resetBin()
-        assertTrue(LOG_ALL.exists(), "ME7 log not found")
-        assertTrue(LOG_ZEIT.exists(), "Zeitronix log not found")
-
         val mlhfmPair = selectedMap(CalibrationMapSlot.MLHFM)
             ?: fail("MLHFM preference not resolved")
         val (mlhfmDef, mlhfmMap) = mlhfmPair
 
-        // 1. Parse ME7 log as OPEN_LOOP
-        val me7Log = parser.parseLogFile(Me7LogParser.LogType.OPEN_LOOP, LOG_ALL)
-        val rpm = me7Log[Me7LogFileContract.Header.RPM_COLUMN_HEADER]
-        assertNotNull(rpm, "ME7 log should contain RPM data")
-        assertTrue(rpm.isNotEmpty(), "RPM should not be empty")
-
-        // 2. Parse Zeitronix log via reflection (parseFile is private)
-        val afrLog = parseZeitronixFile(LOG_ZEIT)
-        assertTrue(afrLog.isNotEmpty(), "Zeitronix log should parse successfully")
+        // 1-2. Parse the ME7 log and the Zeitronix export recorded with it
+        val logs = OpenLoopPair.read()
+        assertTrue(logs.me7[Me7LogFileContract.Header.RPM_COLUMN_HEADER]!!.isNotEmpty(), "ME7 log should contain RPM data")
+        assertTrue(logs.widebands.single().log.isNotEmpty(), "Zeitronix log should parse successfully")
 
         // 3. Run open-loop correction manager
         val manager = OpenLoopMlhfmCorrectionManager(
@@ -144,7 +134,7 @@ class Me7LogWorkflowTest : Me7TestBase() {
             minPointsAfr = 150,
             maxAfr = 16.0
         )
-        manager.correct(me7Log, afrLog, mlhfmMap)
+        manager.correct(listOf(logs), mlhfmMap)
 
         val correction = manager.openLoopCorrection
         assertNotNull(correction, "Open-loop correction should be produced")
@@ -271,15 +261,5 @@ class Me7LogWorkflowTest : Me7TestBase() {
         val requestedLoad = logData[Me7LogFileContract.Header.REQUESTED_LOAD_HEADER]
         assertNotNull(requestedLoad, "Optimizer log should contain requested load")
         assertTrue(requestedLoad.isNotEmpty(), "Requested load should not be empty")
-    }
-
-    // ── Helpers ──────────────────────────────────────────────────────
-
-    /** Invoke the private `parseFile` method on AfrLogParser via reflection. */
-    private fun parseZeitronixFile(file: File): Map<String, List<Double>> {
-        val method = AfrLogParser::class.java.getDeclaredMethod("parseFile", File::class.java)
-        method.isAccessible = true
-        @Suppress("UNCHECKED_CAST")
-        return method.invoke(AfrLogParser, file) as Map<String, List<Double>>
     }
 }

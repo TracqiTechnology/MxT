@@ -4,7 +4,6 @@ import agent.MxTAgentEngine
 import data.contract.AfrLogFileContract
 import data.contract.Me7LogFileContract
 import data.model.EcuPlatform
-import data.parser.afrlog.AfrLogParser
 import data.parser.bin.BinParser
 import data.parser.me7log.Me7LogParser
 import data.parser.med17log.Med17LogParser
@@ -29,6 +28,7 @@ import domain.model.me7.Hack5120Mode
 import domain.model.me7.Me7ProtectionMaps
 import domain.model.mlhfm.MlhfmCurve
 import domain.model.mlhfm.MlhfmFitter
+import domain.model.openloopfueling.align.AlignedLogs
 import domain.model.openloopfueling.correction.OpenLoopMlhfmCorrectionManager
 import domain.model.optimizer.MapDelta
 import domain.model.pfi.PfiShareCalculator
@@ -50,6 +50,7 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.w3c.dom.Element
+import support.OpenLoopPair
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import java.io.File
@@ -3301,7 +3302,7 @@ class RealWorkflowBugHuntFixesTest {
                 arrayOf(arrayOf(120.0), arrayOf(200.0), arrayOf(212.0), arrayOf(320.0), arrayOf(600.0), arrayOf(1000.0))
             )
             val olNetMgr = OpenLoopMlhfmCorrectionManager(80.0, 2000.0, 5, 5, 16.0, mlofsKgH = 200.0)
-            olNetMgr.correct(olPosMe7, olPosAfr, olNetMap)
+            olNetMgr.correct(listOf(AlignedLogs(olPosMe7, olPosAfr, 0.0)), olNetMap)
             val olNetOut = olNetMgr.openLoopCorrection!!.correctedMlhfm
             assertEquals(120.0, olNetOut.zAxis[0][0], 1e-4)
             assertEquals(200.0, olNetOut.zAxis[1][0], 1e-4)
@@ -3317,12 +3318,12 @@ class RealWorkflowBugHuntFixesTest {
                 arrayOf(arrayOf(-10.0), arrayOf(0.0), arrayOf(100.0), arrayOf(250.0), arrayOf(500.0), arrayOf(800.0))
             )
             val olFloorZeroMgr = OpenLoopMlhfmCorrectionManager(80.0, 2000.0, 5, 5, 16.0, mlofsKgH = 0.0)
-            olFloorZeroMgr.correct(olNegMe7, olNegAfr, olFloorZeroMap)
+            olFloorZeroMgr.correct(listOf(AlignedLogs(olNegMe7, olNegAfr, 0.0)), olFloorZeroMap)
             assertEquals(-10.0, olFloorZeroMgr.openLoopCorrection!!.correctedMlhfm.zAxis[0][0], 1e-4)
             assertEquals(0.0, olFloorZeroMgr.openLoopCorrection!!.correctedMlhfm.zAxis[2][0], 1e-4, "Negative open-loop factor must floor forward cell at 0.0 (M2c)")
 
             val olFloor200Mgr = OpenLoopMlhfmCorrectionManager(80.0, 2000.0, 5, 5, 16.0, mlofsKgH = 200.0)
-            olFloor200Mgr.correct(olNegMe7, olNegAfr, olNetMap)
+            olFloor200Mgr.correct(listOf(AlignedLogs(olNegMe7, olNegAfr, 0.0)), olNetMap)
             assertEquals(120.0, olFloor200Mgr.openLoopCorrection!!.correctedMlhfm.zAxis[0][0], 1e-4)
             assertEquals(200.0, olFloor200Mgr.openLoopCorrection!!.correctedMlhfm.zAxis[2][0], 1e-4, "Negative open-loop factor must floor forward cell at mlofsKgH=200.0 (M2d)")
 
@@ -3385,8 +3386,8 @@ class RealWorkflowBugHuntFixesTest {
                 b[0x41] = ((2000 ushr 8) and 0xFF).toByte()
                 writeBytes(b)
             }
-            val olLogSrc = File("example/me7/logs/me7/me7logger.csv")
-            val olAfrSrc = File("example/me7/logs/ziet/zeitronix.csv")
+            val olLogSrc = OpenLoopPair.ME7_LOG
+            val olAfrSrc = OpenLoopPair.WIDEBAND_LOG
             assertTrue(olLogSrc.exists() && olAfrSrc.exists(), "Required public open-loop ME7/Zeitronix fixtures must exist")
             val openLoopLog = olLogSrc.copyTo(File(dir, "hfm5_ol.csv"), overwrite = true)
             val openLoopAfr = olAfrSrc.copyTo(File(dir, "hfm5_afr.csv"), overwrite = true)
@@ -4864,9 +4865,7 @@ class RealWorkflowBugHuntFixesTest {
         val mlhfmRich = editAndCompare("mlhfm_plus15", listOf(st3Mlhfm.first to scaleMap(st3Mlhfm.second, 1.15)))
         assertTrue(mlhfmRich.candidateResult.metrics.meanStftPct < mlhfmRich.baseResult.metrics.meanStftPct - 8.0)
         val me7LogFile = File("example/me7/logs/me7/me7logger.csv")
-        val zeitAfrFile = File("example/me7/logs/ziet/zeitronix.csv")
         assertTrue(me7LogFile.exists(), "Required public ME7 log not found: ${me7LogFile.path}")
-        assertTrue(zeitAfrFile.exists(), "Required public Zeitronix AFR log not found: ${zeitAfrFile.path}")
         val me7Parser = Me7LogParser()
         val clLog = me7Parser.parseLogFile(Me7LogParser.LogType.CLOSED_LOOP, me7LogFile)
         val clMgr = ClosedLoopFuelingCorrectionManager(0.0, 0.0, 50.0, mlofsKgH = MlhfmCurve.detectMlofsKgH(st3Mlhfm.second))
@@ -4876,18 +4875,17 @@ class RealWorkflowBugHuntFixesTest {
         val clDiff = clCmp.mapChanges.first { it.mapName == "MLHFM" }
         assertTrue(abs(clDiff.maxSignedDelta) > 1.0, "Closed-loop MLHFM fit must materially change MLHFM")
 
-        val olMe7 = me7Parser.parseLogFile(Me7LogParser.LogType.OPEN_LOOP, me7LogFile)
-        val olAfr = AfrLogParser.parseFile(zeitAfrFile)
         val olMgr = OpenLoopMlhfmCorrectionManager(80.0, 2000.0, 25, 25, 16.0, mlofsKgH = MlhfmCurve.detectMlofsKgH(st3Mlhfm.second))
-        olMgr.correct(olMe7, olAfr, st3Mlhfm.second)
+        olMgr.correct(listOf(OpenLoopPair.read()), st3Mlhfm.second)
         val olWrite = MlhfmCurve.forWrite(olMgr.openLoopCorrection!!.correctedMlhfm, st3Mlhfm.second)
         val olCmp = editAndCompare("mlhfm_ol_fit", listOf(st3Mlhfm.first to olWrite))
         val olDiff = olCmp.mapChanges.first { it.mapName == "MLHFM" }
         val stftDeltaOl = olCmp.candidateResult.metrics.meanStftPct - olCmp.baseResult.metrics.meanStftPct
-        // Committed me7logger+zeitronix WOT fixture runs richer than target -> OL MLHFM shifts down (meanSignedDelta < 0),
-        // which reduces reported airflow and raises simulated STFT (> +0.2%).
-        assertTrue(olDiff.meanSignedDelta < -1.0, "Expected negative OL MLHFM delta for committed rich WOT log, got ${olDiff.meanSignedDelta}")
-        assertTrue(stftDeltaOl > 0.2, "Lower OL MLHFM must shift simulated STFT positive, got $stftDeltaOl")
+        // The committed ME7 + Zeitronix pair runs a little leaner than its target: 0.4 to 2.1 % per pull but one, which is
+        // on it (open_loop_pairing.py). So the OL MLHFM moves up, which raises the reported airflow and the simulated
+        // fuel, and lowers the simulated STFT.
+        assertTrue(olDiff.meanSignedDelta > 1.0, "Expected positive OL MLHFM delta for the committed lean WOT log, got ${olDiff.meanSignedDelta}")
+        assertTrue(stftDeltaOl < -0.2, "Higher OL MLHFM must shift simulated STFT negative, got $stftDeltaOl")
     }
 
     // ── End-to-End Real Workflow Directional Simulator Verification (MED17 DAZA & DNWA) ──

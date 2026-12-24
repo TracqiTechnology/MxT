@@ -16,7 +16,7 @@ Documented algorithm:
   5-point moving average smoothing (interior points only)
   corrected_kg/h = stock_kg/h * (1 + total_correction), floored at 0
 """
-import csv, math, re, struct, sys
+import csv, math, os, re, struct, sys
 from collections import Counter
 
 ROOT = sys.argv[1] if len(sys.argv) > 1 else "."
@@ -292,22 +292,26 @@ def derived_fixture():
 
 # ───────────────────────────────────────────────────────────────────────────────
 # Open-loop correction derivation (OpenLoopReplayE2ETest):
-# ME7 log example/me7/logs/me7/log_typical_20190105_094614.csv (3 WOT pulls, fra≈1.03
-# in-pull) + Zeitronix AFR log
-# example/me7/logs/ziet/zeitronix.csv, filter values typed in the dialog:
+# ME7 log example/me7/logs/me7/log_typical_20181230_101420.csv (5 WOT pulls) and the Zeitronix export recorded with
+# it, example/me7/logs/ziet/zeitronix.csv, filter values typed in the dialog:
 # minTps 80, minRpm 2000, minMe7Points 75, minAfrPoints 150, maxAfr 16.
+# Which AFR belongs to which ME7 sample: ../openloop/open_loop_pairing.py.
 # rawAfr = afr · fr · fra (trims are multiplicative factors on the fuel mass);
 # the sum variant (afr / (1 − ((fr−1)+(fra−1)))) is what the code used to compute.
+# In the real pulls the trims are 1.0 and 1.006..1.013, where sum and product agree, so the test's copy of the log holds
+# fr_w = 1.02 and fra_w = 1.05 in every row (OL_TRIMS).
+# A sample with rkukg_w != 0 (tip-in transient compensation), where the log has it, is dropped.
 # ───────────────────────────────────────────────────────────────────────────────
-def open_loop_pipeline(me7_path, afr_path, labels, stock, product):
-    import math, bisect
+def open_loop_pipeline(me7_path, afr_path, labels, stock, product, transient=False, trims=None):
+    import math
     from collections import Counter
-    MIN_TPS_OL, MIN_RPM_OL, MIN_ME7, MIN_AFR, MAX_AFR = 80.0, 2000.0, 75, 150, 16.0
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "openloop"))
+    from open_loop_pairing import measured_pulls
+    names = ["TIME","nmot","fr_w","fra_w","uhfm_w","wdkba","B_lr","rl_w",
+             "mshfm_w","lamsbg_w","ti_b1"] + (["rkukg_w"] if transient else [])
     me7 = []
     with open(me7_path, newline="", encoding="latin-1") as f:
         rdr = csv.reader(f); idx = {}
-        names = ["TIME","nmot","fr_w","fra_w","uhfm_w","wdkba","B_lr","rl_w",
-                 "mshfm_w","lamsbg_w","ti_b1"]
         found = False
         for rec in rdr:
             if not found:
@@ -319,236 +323,34 @@ def open_loop_pipeline(me7_path, afr_path, labels, stock, product):
                 me7.append({n: float(rec[idx[n]]) for n in names})
             except (ValueError, IndexError):
                 pass
-    afr = {"TPS": [], "RPM": [], "AFR": []}
-    with open(afr_path, newline="", encoding="latin-1") as f:
-        rdr = csv.reader(f); idx = {}
-        found = False
-        for rec in rdr:
-            if not found:
-                for i,c in enumerate(rec):
-                    t = c.strip()
-                    if t == "Zt-2 TPS": idx["TPS"] = i
-                    elif t == "Zt-2 RPM": idx["RPM"] = i
-                    elif t == "Zt-2 AFR": idx["AFR"] = i
-                    elif t == "Time": idx["T"] = i
-                    elif t == "Zt-2 Boost": idx["B"] = i
-                if len(idx) == 5: found = True
-                continue
-            afr["TPS"].append(float(rec[idx["TPS"]]))
-            afr["RPM"].append(float(rec[idx["RPM"]]))
-            afr["AFR"].append(float(rec[idx["AFR"]]))
-
-    def find_pulls(tps, min_points, start_ok):
-        pulls = []
-        i = 0
-        n = len(tps)
-        while i < n:
-            if start_ok(i):
-                valid = i + min_points < n and all(tps[j] > MIN_TPS_OL for j in range(i, i + min_points))
-                if valid:
-                    end = next((j for j in range(i, n) if tps[j] < MIN_TPS_OL), n - 1)
-                    pulls.append((i, end))
-                    i = end + 1
-                    continue
-            i += 1
-        return pulls
-    # NB: isValidLogLength rejects when tps <= min, i.e. requires strictly greater.
-    me7_tps = [r["wdkba"] for r in me7]
-    me7_pulls = find_pulls(me7_tps, MIN_ME7,
-        lambda i: me7_tps[i] >= MIN_TPS_OL and me7[i]["B_lr"] == 0.0 and me7[i]["nmot"] >= MIN_RPM_OL)
-    afr_pulls = find_pulls(afr["TPS"], MIN_AFR,
-        lambda i: afr["TPS"][i] >= MIN_TPS_OL and afr["RPM"][i] >= MIN_RPM_OL and afr["AFR"][i] < MAX_AFR)
-    npulls = min(len(me7_pulls), len(afr_pulls))
-
-    def insert_index_general(vals, v):
-        asc = all(vals[i] >= vals[i-1] for i in range(1, len(vals)))
-        if not asc:
-            return min(range(len(vals)), key=lambda i: (abs(vals[i]-v), i))
-        i = bisect.bisect_left(vals, v)
-        i = min(i, len(vals)-1)
-        if i > 0:
-            a, b = vals[i-1], vals[i]
-            p = a if a == b else (v-a)/(b-a)
-            if p < 0.50: i -= 1
-        return i
+    if trims:
+        for r in me7: r["fr_w"], r["fra_w"] = trims
+    pulls, pairing = measured_pulls(me7_path, afr_path, *([r[n] for r in me7] for n in ("TIME", "nmot", "wdkba", "B_lr")))
 
     TINY = 4.9406564584124654e-324  # Double.MIN_VALUE
-    def pipeline():
-        per = [[] for _ in labels]
-        for p in range(npulls):
-            m0, m1 = me7_pulls[p]
-            a0, a1 = afr_pulls[p]
-            mv = [me7[i]["uhfm_w"] for i in range(m0, m1)]
-            arpm = afr["RPM"][a0:a1]
-            aafr = afr["AFR"][a0:a1]
-            for j, vbin in enumerate(labels):
-                low = labels[j-1] if j > 0 else vbin - 0.0001
-                high = labels[j+1] if j+1 < len(labels) else vbin + 0.0001
-                for mi in range(len(mv)):
-                    if not (low + TINY <= mv[mi] <= high): continue
-                    if mi == 0 or mi == len(mv) - 1:
-                        per[j].append(float("nan")); continue
-                    r = me7[m0 + mi]
-                    ai = insert_index_general(arpm, r["nmot"])
-                    a = aafr[min(ai, len(aafr)-1)] / 14.7
-                    if product:
-                        raw = a * r["fr_w"] * r["fra_w"]
-                    else:
-                        raw = a / (1 - ((r["fr_w"]-1) + (r["fra_w"]-1)))
-                    per[j].append(raw / r["lamsbg_w"] - 1)
-        corr = []
-        counts = []
-        for vals in per:
-            counts.append(len(vals))
-            if not vals or any(math.isnan(x) for x in vals):
-                corr.append(float("nan")); continue
-            mean = math.fsum(vals)/len(vals)
-            c = Counter(vals); mx = max(c.values())
-            modes = [x for x in c if c[x] == mx]
-            corr.append((mean + math.fsum(modes)) / (1 + len(modes)))
-        # post-process: zeros before first valid, carry last valid forward
-        found = False; lastv = 0.0
-        for i in range(len(corr)):
-            if math.isnan(corr[i]):
-                corr[i] = lastv if found else 0.0
-            else:
-                found = True; lastv = corr[i]
-        pre = corr[:]
-        for i in range(len(pre)):
-            if 2 < i < len(pre)-2:
-                corr[i] = math.fsum(pre[i-2:i+3]) / 5.0
-        out = [max(0.0, stock[i]*(1+corr[i])) for i in range(len(labels))]
-        return out, counts
-
-    out, counts = pipeline()
-    return out, counts, (len(me7_pulls), len(afr_pulls))
-
-def open_loop():
-    me7 = f"{ROOT}/example/me7/logs/me7/log_typical_20190105_094614.csv"
-    afr = f"{ROOT}/example/me7/logs/ziet/zeitronix.csv"
-    prod, counts, pulls = open_loop_pipeline(me7, afr, labels, stock, True)
-    print(f"me7 pulls: {pulls[0]}  afr pulls: {pulls[1]}")
-    summ, _, _ = open_loop_pipeline(me7, afr, labels, stock, False)
-    deltas = [(abs(prod[k]-summ[k])/stock[k]*100 if stock[k] > 0 else 0, k) for k in range(len(labels))]
-    dmax = max(deltas); nz = [d for d,_ in deltas if d > 0]
-    print(f"open loop sum-vs-product: max |delta| {dmax[0]:.3f}% at bin {dmax[1]}, "
-          f"mean over affected bins {sum(nz)/len(nz):.3f}% ({len(nz)} bins)")
-    cands = []
-    for k in range(len(labels)):
-        if counts[k] < 8: continue
-        wp, ws = prod[k]/LSB, summ[k]/LSB
-        if abs(int(wp)-int(ws)) < 2: continue
-        if abs((prod[k]*100) % 1 - 0.5) < 0.05: continue
-        if abs(wp - round(wp)) < 0.05: continue
-        cands.append(k)
-    print(f"{len(cands)} open-loop candidate bins")
-    pick = [cands[0], cands[len(cands)//2], cands[-1]] if cands else []
-    for k in pick:
-        print(f"bin {k}: {labels[k]} V n={counts[k]} stock={stock[k]!r} "
-              f"product={prod[k]!r} (disp '{disp(prod[k])}', word {int(prod[k]/LSB)}) "
-              f"sum={summ[k]!r} (disp '{disp(summ[k])}', word {int(summ[k]/LSB)})")
-
-
-
-# ───────────────────────────────────────────────────────────────────────────────
-# Derived open-loop fixture (src/test/resources/openloop/log_derived_openloop_rkukg.csv):
-# rows 5950..6350 of log_typical_20190105_094614.csv (one WOT pull at local data
-# rows 154..245) with a hand-added rkukg_w column = 0.75 for the pull's first 20
-# samples (154..173), else 0. The open-loop transient filter must drop the 19
-# interior flagged samples (pull index 0 is already edge-excluded).
-# ───────────────────────────────────────────────────────────────────────────────
-def derived_open_loop():
-    import math, bisect
-    from collections import Counter
-    MIN_TPS_OL, MIN_RPM_OL, MIN_ME7, MIN_AFR, MAX_AFR = 80.0, 2000.0, 75, 150, 16.0
-    me7 = []
-    with open(f"{ROOT}/src/test/resources/openloop/log_derived_openloop_rkukg.csv",
-              newline="", encoding="latin-1") as f:
-        rdr = csv.reader(f); idx = {}
-        names = ["TIME","nmot","fr_w","fra_w","uhfm_w","wdkba","B_lr","rl_w",
-                 "mshfm_w","lamsbg_w","ti_b1","rkukg_w"]
-        found = False
-        for rec in rdr:
-            if not found:
-                for i,c in enumerate(rec):
-                    if c.strip() in names: idx[c.strip()] = i
-                if len(idx) == len(names): found = True
-                continue
-            try:
-                me7.append({n: float(rec[idx[n]]) for n in names})
-            except (ValueError, IndexError):
-                pass
-    afr = {"TPS": [], "RPM": [], "AFR": []}
-    with open(f"{ROOT}/example/me7/logs/ziet/zeitronix.csv", newline="", encoding="latin-1") as f:
-        rdr = csv.reader(f); idx = {}
-        found = False
-        for rec in rdr:
-            if not found:
-                for i,c in enumerate(rec):
-                    t = c.strip()
-                    if t == "Zt-2 TPS": idx["TPS"] = i
-                    elif t == "Zt-2 RPM": idx["RPM"] = i
-                    elif t == "Zt-2 AFR": idx["AFR"] = i
-                    elif t == "Time": idx["T"] = i
-                    elif t == "Zt-2 Boost": idx["B"] = i
-                if len(idx) == 5: found = True
-                continue
-            afr["TPS"].append(float(rec[idx["TPS"]]))
-            afr["RPM"].append(float(rec[idx["RPM"]]))
-            afr["AFR"].append(float(rec[idx["AFR"]]))
-
-    def find_pulls(tps, min_points, start_ok):
-        pulls = []; i = 0; n = len(tps)
-        while i < n:
-            if start_ok(i):
-                valid = i + min_points < n and all(tps[j] > MIN_TPS_OL for j in range(i, i + min_points))
-                if valid:
-                    end = next((j for j in range(i, n) if tps[j] < MIN_TPS_OL), n - 1)
-                    pulls.append((i, end)); i = end + 1; continue
-            i += 1
-        return pulls
-    me7_tps = [r["wdkba"] for r in me7]
-    me7_pulls = find_pulls(me7_tps, MIN_ME7,
-        lambda i: me7_tps[i] >= MIN_TPS_OL and me7[i]["B_lr"] == 0.0 and me7[i]["nmot"] >= MIN_RPM_OL)
-    afr_pulls = find_pulls(afr["TPS"], MIN_AFR,
-        lambda i: afr["TPS"][i] >= MIN_TPS_OL and afr["RPM"][i] >= MIN_RPM_OL and afr["AFR"][i] < MAX_AFR)
-    npulls = min(len(me7_pulls), len(afr_pulls))
-    print(f"derived open loop: me7 pulls {len(me7_pulls)} (first at {me7_pulls[0] if me7_pulls else None}), afr pulls {len(afr_pulls)}")
-
-    def insert_index_general(vals, v):
-        asc = all(vals[i] >= vals[i-1] for i in range(1, len(vals)))
-        if not asc:
-            return min(range(len(vals)), key=lambda i: (abs(vals[i]-v), i))
-        i = bisect.bisect_left(vals, v); i = min(i, len(vals)-1)
-        if i > 0:
-            a, b = vals[i-1], vals[i]
-            p = a if a == b else (v-a)/(b-a)
-            if p < 0.50: i -= 1
-        return i
-
-    TINY = 4.9406564584124654e-324
     per = [[] for _ in labels]
     removed = 0
-    for p_ in range(npulls):
-        m0, m1 = me7_pulls[p_]; a0, a1 = afr_pulls[p_]
+    for m0, m1, aafr in pulls:
         mv = [me7[i]["uhfm_w"] for i in range(m0, m1)]
-        tr = [me7[i]["rkukg_w"] for i in range(m0, m1)]
-        removed += sum(1 for i in range(1, len(mv)-1) if tr[i] != 0.0)
-        arpm = afr["RPM"][a0:a1]; aafr = afr["AFR"][a0:a1]
+        dropped = [transient and me7[i]["rkukg_w"] != 0.0 for i in range(m0, m1)]
+        removed += sum(dropped[1:-1])
         for j, vbin in enumerate(labels):
             low = labels[j-1] if j > 0 else vbin - 0.0001
             high = labels[j+1] if j+1 < len(labels) else vbin + 0.0001
             for mi in range(len(mv)):
-                if not (low + TINY <= mv[mi] <= high): continue
-                if tr[mi] != 0.0: continue
-                if mi == 0 or mi == len(mv)-1:
+                if not (low + TINY <= mv[mi] <= high) or dropped[mi]: continue
+                if mi == 0 or mi == len(mv) - 1:
                     per[j].append(float("nan")); continue
-                r = me7[m0+mi]
-                ai = insert_index_general(arpm, r["nmot"])
-                a = aafr[min(ai, len(aafr)-1)] / 14.7
-                raw = a * r["fr_w"] * r["fra_w"]
+                if aafr[mi] is None: continue
+                r = me7[m0 + mi]
+                a = aafr[mi] / 14.7
+                if product:
+                    raw = a * (r["fr_w"] * r["fra_w"])
+                else:
+                    raw = a / (1 - ((r["fr_w"]-1) + (r["fra_w"]-1)))
                 per[j].append(raw / r["lamsbg_w"] - 1)
-    corr = []; counts = []
+    corr = []
+    counts = []
     for vals in per:
         counts.append(len(vals))
         if not vals or any(math.isnan(x) for x in vals):
@@ -557,25 +359,102 @@ def derived_open_loop():
         c = Counter(vals); mx = max(c.values())
         modes = [x for x in c if c[x] == mx]
         corr.append((mean + math.fsum(modes)) / (1 + len(modes)))
+    # post-process: zeros before first valid, carry last valid forward
     found = False; lastv = 0.0
     for i in range(len(corr)):
-        if math.isnan(corr[i]): corr[i] = lastv if found else 0.0
-        else: found = True; lastv = corr[i]
+        if math.isnan(corr[i]):
+            corr[i] = lastv if found else 0.0
+        else:
+            found = True; lastv = corr[i]
     pre = corr[:]
     for i in range(len(pre)):
         if 2 < i < len(pre)-2:
             corr[i] = math.fsum(pre[i-2:i+3]) / 5.0
     out = [max(0.0, stock[i]*(1+corr[i])) for i in range(len(labels))]
-    print("derived open loop removed:", removed)
-    best = sorted(range(len(labels)), key=lambda i: -counts[i])[:3]
-    for i in sorted(best):
-        print(f"bin {i}: {labels[i]} V n={counts[i]} stock={stock[i]!r} corrected={out[i]!r}")
+    pairing["removed"] = removed
+    return out, counts, pairing
+
+OL_TRIMS = (1.02, 1.05)
+
+def open_loop():
+    me7 = f"{ROOT}/example/me7/logs/me7/log_typical_20181230_101420.csv"
+    afr = f"{ROOT}/example/me7/logs/ziet/zeitronix.csv"
+    prod, counts, pulls = open_loop_pipeline(me7, afr, labels, stock, True, trims=OL_TRIMS)
+    print(f"pairing: {pulls}")
+    summ, _, _ = open_loop_pipeline(me7, afr, labels, stock, False, trims=OL_TRIMS)
+    deltas = [(abs(prod[k]-summ[k])/stock[k]*100 if stock[k] > 0 else 0, k) for k in range(len(labels))]
+    dmax = max(deltas); nz = [d for d,_ in deltas if d > 0]
+    print(f"open loop sum-vs-product: max |delta| {dmax[0]:.3f}% at bin {dmax[1]}, "
+          f"mean over affected bins {sum(nz)/len(nz):.3f}% ({len(nz)} bins)")
+    cands = []
+    for k in range(len(labels)):
+        if counts[k] < 8: continue
+        wp, ws = prod[k]/LSB, summ[k]/LSB
+        if abs(int(wp)-int(ws)) < 12: continue
+        if abs((prod[k]*100) % 1 - 0.5) < 0.05: continue
+        if abs(wp - round(wp)) < 0.05: continue
+        # the car can resolve the kg/h definition instead: same word there, and a display that rounds safely
+        kgh = prod[k] / LSB * 0.1
+        if int(kgh / 0.1) != int(wp) or abs((kgh*100) % 1 - 0.5) < 0.05: continue
+        cands.append(k)
+    print(f"{len(cands)} open-loop candidate bins")
+    pick = [cands[0], cands[len(cands)//2], cands[-1]] if cands else []
+    for k in pick:
+        print(f"bin {k}: {labels[k]} V n={counts[k]} stock={stock[k]!r} "
+              f"product={prod[k]!r} (disp '{disp(prod[k])}', word {int(prod[k]/LSB)}; "
+              f"{prod[k]/LSB*0.1!r} kg/h, disp '{disp(prod[k]/LSB*0.1)}') "
+              f"sum={summ[k]!r} (disp '{disp(summ[k])}', word {int(summ[k]/LSB)})")
+    # the pair as it was recorded, on the kg/h curve (OpenLoopCorrectionGoldenTest, ZeitronixOpenLoopReplayTest)
+    kgh = [w * 0.1 for w in words]
+    real, counts, _ = open_loop_pipeline(me7, afr, labels, kgh, True)
+    for k in (180, 200, 300, 375, 400):
+        print(f"as recorded, bin {k}: n={counts[k]} stock={kgh[k]:.1f} kg/h corrected={real[k]!r} kg/h word {int(real[k]/0.1)}")
+
+
+
+# ───────────────────────────────────────────────────────────────────────────────
+# Derived open-loop fixture (src/test/resources/openloop/log_derived_openloop_rkukg.csv): the header and 401 data rows
+# of log_typical_20181230_101420.csv around its second WOT pull, with a hand-added rkukg_w column = 0.75 for the
+# pull's first 20 samples, else 0. The open-loop transient filter must drop the 19 interior flagged samples (pull
+# index 0 is already edge-excluded).
+# ───────────────────────────────────────────────────────────────────────────────
+OL_FX = f"{ROOT}/src/test/resources/openloop/log_derived_openloop_rkukg.csv"
+
+def regenerate_derived_open_loop():
+    with open(f"{ROOT}/example/me7/logs/me7/log_typical_20181230_101420.csv", encoding="latin-1", newline="") as f:
+        lines = f.read().replace("\r\n", "\n").split("\n")
+    names = next(i for i, l in enumerate(lines) if l.startswith("TimeStamp"))
+    col = {c.strip(): i for i, c in enumerate(lines[names].split(","))}
+    data = next(i for i in range(names + 1, len(lines)) if re.match(r"\s*\d+\.\d+,", lines[i]))
+    def value(line, name): return float(line.split(",")[col[name]])
+    starts = [i for i in range(data + 1, len(lines) - 1) if lines[i]
+              and value(lines[i], "wdkba") >= 80 and value(lines[i], "nmot") >= 2000 and value(lines[i], "B_lr") == 0
+              and value(lines[i - 1], "wdkba") < 80
+              and all(value(l, "wdkba") > 80 for l in lines[i:i + 76])]
+    pull = starts[1]
+    out = [l.rstrip().rstrip(",") + "," + tail for l, tail in zip(lines[names:data], ("rkukg_w", "%", '"TransientCompensation"'))]
+    assert len(out) == data - names
+    rows = [lines[i].rstrip().rstrip(",") + (",0.75" if pull <= i < pull + 20 else ",0") for i in range(pull - 150, pull + 251)]
+    with open(OL_FX, "w", encoding="latin-1", newline="") as f:
+        f.write("\n".join(lines[:names] + out + rows) + "\n")
+    print(f"regenerated {OL_FX}: pull at data row 150")
+
+def derived_open_loop():
+    out, counts, pairing = open_loop_pipeline(OL_FX, f"{ROOT}/example/me7/logs/ziet/zeitronix.csv", labels, stock, True, transient=True)
+    kept, _, _ = open_loop_pipeline(OL_FX, f"{ROOT}/example/me7/logs/ziet/zeitronix.csv", labels, stock, True)
+    print(f"derived open loop: {pairing}")
+    # the bins that tell the filter apart: they hold samples, and the flagged ones would move them most
+    best = sorted((i for i in range(len(labels)) if counts[i]), key=lambda i: -abs(out[i] - kept[i]) / stock[i])[:3]
+    for i in sorted(best) + [max(range(len(labels)), key=lambda i: counts[i])]:
+        print(f"bin {i}: {labels[i]} V n={counts[i]} stock={stock[i]!r} corrected={out[i]!r} (flagged samples kept: {kept[i]!r})")
 
 
 if __name__ == "__main__":
     closed_loop_report()
     if "--regenerate-fixture" in sys.argv:
         regenerate_derived_fixture_rk()
+    if "--regenerate-open-loop-fixture" in sys.argv:
+        regenerate_derived_open_loop()
     derived_fixture()
     open_loop()
     derived_open_loop()

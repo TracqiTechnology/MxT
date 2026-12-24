@@ -458,11 +458,13 @@ class CalculatorDiskReadbackInvariantTest {
         val bin5120 = File("binaries/me7/8D0907551M-0002-5120-16bit-kfzw.bin")
         val xdf5120 = File("binaries/me7/8D0907551M-0002-5120-16bit-kfzw.xdf")
         val wotLog = File("example/me7/logs/me7/me7logger.csv")
-        val afrLog = File("example/me7/logs/ziet/zeitronix.csv")
+        val openLoopLog = File("example/me7/logs/me7/log_typical_20181230_101420.csv")
+        val afrLog = File("example/me7/logs/ziet/zeitronix.csv") // recorded with openLoopLog
         val clLog = File("example/me7/logs/me7/log_typical_20190623_172212.csv")
         assertTrue(bin5120.isFile, "BIN not found: ${bin5120.path}")
         assertTrue(xdf5120.isFile, "XDF not found: ${xdf5120.path}")
         assertTrue(wotLog.isFile, "WOT log not found: ${wotLog.path}")
+        assertTrue(openLoopLog.isFile, "Open-loop log not found: ${openLoopLog.path}")
         assertTrue(afrLog.isFile, "AFR log not found: ${afrLog.path}")
         assertTrue(clLog.isFile, "CL log not found: ${clLog.path}")
 
@@ -568,7 +570,7 @@ class CalculatorDiskReadbackInvariantTest {
             // Open-loop WOT + Zeitronix AFR log: mlhfm (open), kfvpdksd, ldrpid, mxt_optimize
             assertTrue(engine.callTool("mxt_logs", buildJsonObject {
                 put("action", "load")
-                putJsonArray("paths") { add(wotLog.absolutePath) }
+                putJsonArray("paths") { add(wotLog.absolutePath); add(openLoopLog.absolutePath) }
                 put("afr_path", afrLog.absolutePath)
             })["ok"]!!.jsonPrimitive.boolean)
 

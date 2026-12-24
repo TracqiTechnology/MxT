@@ -955,7 +955,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             if (pair.platform != "ME7" || projectFixture!!.findMap(slot) == null || pair.isKp) return false
             openSection("Calibration")
             tab("OPEN_LOOP")
-            val pull = ReplayFixtures.file("example/me7/logs/me7/me7logger.csv")
+            val pull = ReplayFixtures.file("example/me7/logs/me7/log_typical_20181230_101420.csv") // recorded with zeitronix.csv
             val lambda = 1 + tune.by(0.10)
             val dir = java.nio.file.Files.createTempDirectory("mxt-tune-wideband").toFile().also { it.deleteOnExit() }
             val wideband = File(dir, "zeitronix.csv").also { out ->

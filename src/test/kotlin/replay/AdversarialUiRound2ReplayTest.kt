@@ -455,7 +455,7 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
     fun `finishing a draft into a 0-log revision clears stale log data on ClosedLoopScreen, OpenLoopScreen, LdrpidScreen, and PlsolScreen`() {
         val bin = prepareMe7CarFiles("mxt-adv2-stale-car")
         val clLog = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20200825_141742.csv")
-        val olMe7Log = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20190105_094614.csv")
+        val olMe7Log = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20181230_101420.csv")
         val ldrLog = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20180722_131032.csv")
         val olAfrLog = File(PROJECT_ROOT, "example/me7/logs/ziet/zeitronix.csv")
         val badPlsolLog = File(tempDir("mxt-adv2-bad-plsol"), "empty_plsol.csv").apply {
@@ -538,7 +538,7 @@ class AdversarialUiRound2ReplayTest : ProjectReplayTest() {
     @Test
     fun `ClosedLoop and OpenLoop filter dialogs validate atomically and OpenLoop refuses invalid polynomial degree in the UI`() {
         val bin = prepareMe7CarFiles("mxt-adv2-clol-car")
-        val olMe7Log = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20190105_094614.csv")
+        val olMe7Log = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20181230_101420.csv")
         val olAfrLog = File(PROJECT_ROOT, "example/me7/logs/ziet/zeitronix.csv")
         val storeRoot = tempDir("mxt-adv2-clol-store")
         firstStart(storeRoot)
