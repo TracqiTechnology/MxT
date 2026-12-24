@@ -10,10 +10,10 @@ import kotlin.test.fail
  * What a session's logs ask of the boost and throttle maps, worked out from the CSV text and the BIN's bytes by the
  * rules of Bosch's Funktionsrahmen. The rules and their sources are written out in [LdrpidW4], [OptimizerW9] and
  * [ThrottleW10], which hold hand-derived tables for a few BINs; this works for every BIN. No code here is MxT's.
- * [pressureUnit] is what the BIN calls one logged hPa: 0.5 where it counts in halves for a bigger sensor. A [halved] BIN
- * whose definition shows those halves doubled has 1.
+ * [pressureUnit] is what the BIN calls one logged hPa: 0.5 where it counts in halves for a bigger sensor, 1 again
+ * where the definition shows those halves doubled.
  */
-class LogOracle(private val proof: TuneProof, private val logs: List<File>, private val pressureUnit: Double, private val halved: Boolean) {
+class LogOracle(private val proof: TuneProof, private val logs: List<File>, private val pressureUnit: Double) {
 
     /** One full-throttle row: engine speed, pressure before the throttle, ambient, the two duties and the requested boost over ambient. */
     private class Row(val rpm: Double, val pressure: Double, val ambient: Double, val duty: Double?, val steadyDuty: Double?, val request: Double?,
@@ -21,6 +21,9 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
 
     private val med17 = proof.pair.platform == "MED17"
     private val who = "${proof.pair} ${proof.tune.word}"
+
+    /** A BIN whose pressures are halved so that a sensor beyond 2560 hPa fits. */
+    private val halved = "5120" in proof.pair.toString()
 
     private val rows: List<Row> = logs.flatMap { log ->
         val lines = log.readLines(Charsets.ISO_8859_1)
@@ -169,11 +172,12 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
      * ftbr = 273 / (273 + T) * (tans + 673.425) / 731.334 and T = tans + 0.02 * (96 - tans) (BGSRM; see [OptimizerChain]).
      * A speed's row moves by the logged load over the model's, averaged over the rows within 200 rpm whose pressure is
      * within 30 hPa of the requested one. A [halved] BIN's KFURL is per half hPa in the ECU's own scale, 0.3 / 65536 a
-     * count, and per logged hPa in a definition's smaller one.
+     * count, and per logged hPa in a definition's smaller one, which is half of what a BIN with the stock sensor means.
      */
     fun filling(brk: RawXdf.Table, url: RawXdf.Table, before: ByteArray, after: ByteArray) {
         val old = Upright(brk, before); val new = Upright(brk, after)
-        val unit = (if (halved && url.z.oneCount(before) > 4e-6) 0.5 else 1.0) / pressureUnit
+        val ecuScale = url.z.oneCount(before) > 4e-6
+        val unit = (if (halved && ecuScale) 0.5 else if (!halved && !ecuScale) 2.0 else 1.0) / pressureUnit
         val slope = Upright(url, before)
         fun brakeAt(rpm: Double, load: Double) = at(old.rpm, old.z.map { at(old.x, it, load) }, rpm)
         fun model(row: Row): Double {
@@ -430,9 +434,11 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         /**
          * WDKUGDN: the throttle angle above which the plate no longer throttles (pressure ratio 0.95), from the engine's
          * own filling model at 1013 hPa and 0 °C: rl = KFURL (0.95 x 1013 - KFPRG), msn = rl KUMSRL n / KLAF(0.95),
-         * angle = KFWDKMSN(n, msn). Derivation and line numbers: derive_wdkugdn_161.py.
+         * angle = KFWDKMSN(n, msn). Derivation and line numbers: derive_wdkugdn_161.py. With KFURL and KFPRG at half and twice
+         * the ECU's scale, 1013 hPa is right for a [halved] BIN and 2026 for one with the stock sensor.
          */
-        fun unthrottledAngle(xdf: RawXdf, bin: ByteArray, wdkugdn: RawXdf.Table, url: RawXdf.Table, prg: RawXdf.Table): List<Double> {
+        fun unthrottledAngle(xdf: RawXdf, bin: ByteArray, wdkugdn: RawXdf.Table, url: RawXdf.Table, prg: RawXdf.Table, halved: Boolean): List<Double> {
+            val pressure = if (!halved && url.z.oneCount(bin) < 4e-6) 2026 else 1013
             fun map(name: String) = xdf.tables.first { it.name == name }
             fun firstCam(t: RawXdf.Table, rpm: Double) = Upright(t, bin).let { u -> at(u.rpm, u.z.map { it.first() }, rpm) }
             val klaf = xdf.tables.firstOrNull { it.name == "KLAF" }?.z?.values(bin)?.flatten()?.get(450) ?: 0.4493
@@ -440,7 +446,7 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
             val desired = map("KFWDKMSN") // columns: engine speed, rows: air mass
             val rpm = desired.x!!.values(bin).flatten(); val mass = desired.y!!.values(bin).flatten(); val angle = desired.z.values(bin)
             return listOfNotNull(wdkugdn.x, wdkugdn.y).first { it.values(bin).flatten().size == wdkugdn.z.values(bin).flatten().size }.values(bin).flatten().map { n ->
-                val msn = firstCam(url, n) * (0.95 * 1013 - firstCam(prg, n)) * kumsrl * n / klaf
+                val msn = firstCam(url, n) * (0.95 * pressure - firstCam(prg, n)) * kumsrl * n / klaf
                 at(mass, angle.map { row -> at(rpm, row, n) }, msn)
             }
         }

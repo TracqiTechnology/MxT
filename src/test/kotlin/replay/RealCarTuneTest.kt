@@ -122,7 +122,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         /** The recorded logs, as the engine this tune is for logs them: its learned correction asks for 15 % more fuel, or 13 % less. */
         val asked = if (tune == Tune.MORE) 1.15 else 0.87
         val logs: List<File> by lazy { asking(logsOf(pair.platform), asked) }
-        val oracle by lazy { LogOracle(proof, logs, pressureUnit(), halved) }
+        val oracle by lazy { LogOracle(proof, logs, pressureUnit()) }
 
         /** A 5120 BIN counts pressure in halves, on KFLDIMX's own axis too unless the definition shows it doubled again. The logs are from a stock sensor. */
         private fun pressureUnit(): Double {
@@ -743,7 +743,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val table = proof.xdf.tables.first { it.name == "WDKUGDN" }
             val before = bin()
             val shown = cells("wdkugdn-output")
-            val want = LogOracle.unthrottledAngle(proof.xdf, before, table, chosen[0], chosen[1])
+            val want = LogOracle.unthrottledAngle(proof.xdf, before, table, chosen[0], chosen[1], halved)
             // Without KLAF or KUMSRL in the KP, MxT takes constants for them.
             if (listOf("KLAF", "KUMSRL", "KFWDKMSN").all { proof.defines(it) }) for ((i, w) in want.withIndex()) assertEquals(w, number(shown[0][i]), 0.006 + w * 0.002, "$name: WDKUGDN[$i] from the engine's filling maps")
             clickText("Write WDKUGDN", startsWith = true)

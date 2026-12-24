@@ -8,6 +8,7 @@ import data.writer.BinWriter
 import domain.math.map.Map3d
 import data.model.EcuPlatform
 import domain.model.simulator.plant.EcuCalibrationSnapshot
+import domain.model.wdkugdn.WdkugdnSetup
 import domain.port.CalibrationMapSlot
 import ecu.registry.EcuModules
 import replay.RawXdf
@@ -260,6 +261,32 @@ class Bundled551mDefinitionsTest {
                 mapList = tables, kfldimxPair = null, kfurlPair = pick, hack5120 = true, selectedMaps = setup
             )
             assertClose(43692 * 0.15 / 65536, optimized.kfurlForAnalysis!!.zAxis[0][0], 1e-9, "Optimizer, ${pick.first.tableDescription}")
+        }
+    }
+
+    /**
+     * The 2017 XDF lists KFURL and KFPRG only for the 5120 hPa sensor, at half and twice the ECU's scale. The stock file's
+     * first cells are 21846 and 3456 counts: 21846 x 0.3 / 65536 = 0.1 %/hPa and 3456 x 0.039063 = 135 hPa. In the 5120
+     * file they are 43692 and 1728, and the definition's own scale is right.
+     */
+    @Test
+    fun `KFURL and KFPRG listed only for the 5120 sensor are read in the ECU's scale in a stock file`() {
+        for ((file, hack5120) in listOf(STOCK_BIN to false, "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin" to true)) {
+            val tables = BinParser.parseToList(File(file).inputStream(), definitions(XDF_2017))
+            val simulated = EcuCalibrationSnapshot.fromMapList(tables, EcuPlatform.ME7, "car", hack5120 = hack5120)
+            val optimized = EcuModules.forPlatform(EcuPlatform.ME7).mapCatalog.normalizeOptimizerMaps(
+                mapList = tables, kfldimxPair = null, kfurlPair = tables.single("KFURL"), hack5120 = hack5120
+            )
+            val setup = WdkugdnSetup.resolve(tables, null, null)
+            val wdkugdn = setup.inputs(tables.single("WDKUGDN").second, tables.single("KFWDKMSN").second, hack5120)!!
+            for ((tool, map) in listOf("Simulate" to simulated.kfurl!!, "Optimizer" to optimized.kfurlForAnalysis!!, "WDKUGDN" to wdkugdn.kfurl))
+                assertClose(21846 * 0.3 / 65536, map.zAxis[0][0], 1e-9, "$tool, KFURL of $file")
+            for ((tool, map) in listOf("Simulate" to simulated.kfprg!!, "WDKUGDN" to wdkugdn.kfprg))
+                assertClose(3456 * 0.039063, map.zAxis[0][0], 1e-9, "$tool, KFPRG of $file")
+            assertEquals(1013.0, wdkugdn.referencePvdkHpa, file)
+            val listed = tables.single("KFURL").second.zAxis[0][0]
+            assertClose(21846 * 0.3 / 65536, optimized.normalizeKfurlScalar(listed, listed), 1e-9, "the Optimizer's one KFURL of $file")
+            if (!hack5120) assertClose(0.2, optimized.normalizeKfurlScalar(0.2, listed), 1e-9, "a KFURL typed by hand")
         }
     }
 

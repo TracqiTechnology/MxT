@@ -36,6 +36,23 @@ object Hack5120Mode {
         }.getOrNull()
     }
 
+    /** Whether [def] shows a 16-bit KFURL at half the ECU's 0.3 / 65536 a count, as a 5120 hPa sensor makes it. */
+    fun is5120ScaledKfurl(def: TableDefinition): Boolean =
+        def.zAxis.sizeBits == 16 && (linearSlope(def.zAxis) ?: 0.0) in 1.5e-6..3.4e-6
+
+    /** Whether [def] shows a 16-bit KFPRG at twice the ECU's 2560 / 65536 hPa a count, as a 5120 hPa sensor makes it. */
+    fun is5120ScaledKfprg(def: TableDefinition): Boolean =
+        def.zAxis.sizeBits == 16 && (linearSlope(def.zAxis) ?: 0.0) in 0.060..0.120
+
+    /**
+     * Whether [kfurl], shown for the 5120 hPa sensor, is from a BIN with the stock one: some definitions list no other view.
+     * Its values are then half the ECU's, below 0.085 %/hPa, and those of a KFPRG shown the same way are twice the ECU's.
+     */
+    fun isStockSensorBehind5120View(kfurl: Pair<TableDefinition, Map3d>, hack5120: Boolean): Boolean {
+        val most = kfurl.second.zAxis.flatMap { it.asList() }.filter { it.isFinite() }.maxOrNull() ?: return false
+        return !hack5120 && is5120ScaledKfurl(kfurl.first) && most < 0.085
+    }
+
     /**
      * Inspects loaded ME7 maps and returns a non-null hint if the BIN looks like a 5120-hack calibration
      * (e.g. `KFURL` doubled to ~0.18–0.25 %/hPa, `DSLGRAD` halved in native ECU units, or halved

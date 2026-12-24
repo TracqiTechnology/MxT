@@ -74,6 +74,23 @@ class IntakeTempAgentTest {
             assertContentEquals(stock.readBytes().copyOfRange(0x197B6, 0x197BE), now.copyOfRange(0x197B6, 0x197BE), "KFLDRXO's engine speeds")
         }
 
+    /**
+     * The same stock file through the 2017 XDF, which lists KFURL and KFPRG only for the 5120 hPa sensor. It rounds KFTARX's
+     * and KFPBRK's factors to 0.000031, 1.6 % high, so the loads are 135.0 and 127.6 % x 1.0158, and with KFURL and
+     * KFPRG in the ECU's scale the formula gives 1569.5 and 1385.9 hPa.
+     */
+    @Test
+    fun `intake_temp asks for the same pressures through the 2017 XDF`(@TempDir tmp: File) =
+        onStock(tmp, File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf")) { engine, _ ->
+            val looked = engine.intakeTemp()
+            assertTrue(looked.ok, "$looked")
+            val at5000 = looked["cold_requests"]!!.jsonArray.map { it.jsonObject }.single { it["rpm"]!!.jsonPrimitive.double == 5000.0 }
+            assertEquals(137.1, at5000["reference_load_pct"]!!.jsonPrimitive.double, 0.06)
+            assertEquals(1569.5, at5000["reference_mbar"]!!.jsonPrimitive.double, 1.0)
+            assertEquals(129.6, at5000["cold_load_pct"]!!.jsonPrimitive.double, 0.06)
+            assertEquals(1385.9, at5000["cold_mbar"]!!.jsonPrimitive.double, 1.0)
+        }
+
     @Test
     fun `intake_temp reports the cold requests and writes them to the draft`(@TempDir tmp: File) = onStock(tmp) { engine, draft ->
         val looked = engine.intakeTemp()
