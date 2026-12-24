@@ -106,6 +106,7 @@ fun ConfigurationScreen(
         if (state.showHack5120Card) {
             Hack5120Card(
                 enabled = state.hack5120Enabled,
+                binLabel = state.hack5120Bin,
                 detectedHint = state.hack5120Hint,
                 onToggle = vm::onHack5120Changed
             )
@@ -779,6 +780,7 @@ private fun LogHeaderRow(
 @Composable
 private fun Hack5120Card(
     enabled: Boolean,
+    binLabel: String?,
     detectedHint: String?,
     onToggle: (Boolean) -> Unit
 ) {
@@ -800,6 +802,14 @@ private fun Hack5120Card(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (binLabel != null) {
+                        Text(
+                            "This setting is for $binLabel. Each revision has its own.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("setup-5120-bin")
+                        )
+                    }
                 }
                 Spacer(Modifier.width(12.dp))
                 Switch(

@@ -593,10 +593,11 @@ class FakeLogSessionRepository : LogSessionRepository {
         ecuModule: EcuModule,
         files: List<File>,
         label: String,
-        carIs5120: Boolean,
+        hack5120: (File) -> Boolean,
         onProgress: (Int, Int) -> Unit
     ): EcuLogAdapter.ParsedPlsolLogs {
         plsolLoadCalls++
+        plsolReadAs5120 = files.associateWith(hack5120)
         onProgress(0, files.size.coerceAtLeast(1))
         suspendGate?.await()
         onProgress(files.size.coerceAtLeast(1), files.size.coerceAtLeast(1))
@@ -655,7 +656,12 @@ class FakeLogSessionRepository : LogSessionRepository {
 
     var nextIntakeTempRows: List<IntakeTempRow> = emptyList()
 
-    override suspend fun loadIntakeTempRows(files: List<File>, hack5120: Boolean): List<IntakeTempRow> {
+    /** The 5120-hack mode the PLSOL logs were read with, and each intake-temperature log. */
+    var plsolReadAs5120: Map<File, Boolean> = emptyMap()
+    var intakeTempReadAs5120: Map<File, Boolean> = emptyMap()
+
+    override suspend fun loadIntakeTempRows(files: List<File>, hack5120: (File) -> Boolean): List<IntakeTempRow> {
+        intakeTempReadAs5120 = files.associateWith(hack5120)
         suspendGate?.await()
         return nextIntakeTempRows
     }
@@ -774,6 +780,14 @@ class FakeProjectWorkspaceRepository(
         updateState { it.copy(openCarHack5120 = enabled) }
     }
 
+    /** Logs from a revision whose 5120-hack mode is not the open BIN's. */
+    val logs5120 = mutableMapOf<File, Boolean>()
+    override fun hack5120Of(log: File): Boolean = logs5120[log] ?: super.hack5120Of(log)
+
+    /** The revision the user's own open file was copied into. */
+    var openedAs: Int? = null
+    override fun openBinRevision(): Int? = openedAs ?: super.openBinRevision()
+
     override fun setupSlots(platform: EcuPlatform): List<SetupMapSlotDescriptor> =
         customSetupSlots[platform] ?: EcuModules.forPlatform(platform).mapCatalog.setupSlots.map { slot ->
             SetupMapSlotDescriptor(
@@ -879,6 +893,8 @@ class FakeLogPlotterRepository : LogPlotterRepository {
     val tablesByPath = mutableMapOf<String, LogTable>()
     val folderFiles = mutableMapOf<String, List<File>>()
     val loadCalls = mutableListOf<String>()
+    /** The 5120-hack mode each log was last read with, by file name. */
+    val readAs5120 = mutableMapOf<String, Boolean>()
 
     fun bumpChanges() {
         _changes.update { it + 1 }
@@ -900,6 +916,7 @@ class FakeLogPlotterRepository : LogPlotterRepository {
         hack5120: Boolean
     ): LogTable? {
         loadCalls += file.absolutePath
+        readAs5120[file.name] = hack5120
         val template = tablesByPath[file.absolutePath] ?: tablesByPath[file.name] ?: return null
         return template.copy(id = id, label = label, revision = revision)
     }

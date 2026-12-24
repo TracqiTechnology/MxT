@@ -144,7 +144,7 @@ class IntakeTempCalibratorTest {
     @Test
     fun `a log file's missing channels are not read as no knock and mild air`(@TempDir tmp: File) {
         val cold = ColdLogs.pull(4000.0, 2.0)
-        fun of(vararg files: File) = analyze(IntakeTempLogs.load(files.toList(), hack5120 = false))
+        fun of(vararg files: File) = analyze(IntakeTempLogs.load(files.toList()) { false })
         val logged = of(ColdLogs.csv(File(tmp, "a/knock.csv"), cold))
         assertTrue(logged.notes.any { "20 full-pedal samples" in it && "2000, 2500, 3000, 5000, 6000 rpm" in it }, "${logged.notes}")
         val blind = of(ColdLogs.csv(File(tmp, "b/blind.csv"), cold, "dwkrz"))
@@ -162,8 +162,8 @@ class IntakeTempCalibratorTest {
     fun `logs in two revisions' folders are two tunes, and neither spans the temperature alone`(@TempDir tmp: File) {
         val (at5, at30) = ColdLogs.density(-0.001).chunked(10)
         fun files(warm: String) = at5.mapIndexed { i, s -> ColdLogs.csv(File(tmp, "$warm/R1/cold$i.csv"), s) } + at30.mapIndexed { i, s -> ColdLogs.csv(File(tmp, "$warm/$warm/warm$i.csv"), s) }
-        assertNotNull(analyze(IntakeTempLogs.load(files("R1"), hack5120 = false)).densityFit)
-        val apart = analyze(IntakeTempLogs.load(files("R2"), hack5120 = false))
+        assertNotNull(analyze(IntakeTempLogs.load(files("R1")) { false }).densityFit)
+        val apart = analyze(IntakeTempLogs.load(files("R2")) { false })
         assertNull(apart.densityFit)
         assertEquals(0, apart.fwftbrta!!.changedCells)
     }

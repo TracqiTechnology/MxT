@@ -72,8 +72,10 @@ private data class SimulationRunKey(
     val hack5120: Boolean,
     val baseId: String?,
     val baseFileMod: Long,
+    val baseHack5120: Boolean?,
     val candidateId: String?,
     val candidateFileMod: Long,
+    val candidateHack5120: Boolean?,
     val definitionCount: Int,
     val tableCount: Int,
     val readCommit: Long,
@@ -274,7 +276,7 @@ class SimulatorViewModel(
             val baseRevNumber = baseChoice?.id?.removePrefix("rev-")?.toIntOrNull()
 
             val logsInput = toolLogsInput
-            val effectiveLogs = resolveEffectiveLogs(logsInput, baseRevNumber)
+            val effectiveLogs = resolveEffectiveLogs(logsInput, baseRevNumber).withRevisionModes(ws)
             val fallbackLogRevisions = if (
                 logsInput != null &&
                 !logsInput.customised &&
@@ -285,7 +287,7 @@ class SimulatorViewModel(
             } else emptyList()
 
             val logSignature = "${logsInput?.reloads ?: 0}#" +
-                effectiveLogs.joinToString("|") { "${it.id}:${it.sha256}" }
+                effectiveLogs.joinToString("|") { "${it.id}:${it.sha256}:${it.hack5120}" }
 
             val runKey = SimulationRunKey(
                 carId = ws.openCarId,
@@ -293,8 +295,10 @@ class SimulatorViewModel(
                 hack5120 = hack5120,
                 baseId = baseChoice?.id,
                 baseFileMod = baseChoice?.file?.lastModified() ?: 0L,
+                baseHack5120 = baseChoice?.hack5120,
                 candidateId = candChoice?.id,
                 candidateFileMod = candChoice?.file?.lastModified() ?: 0L,
+                candidateHack5120 = candChoice?.hack5120,
                 definitionCount = cal.tableDefinitions.size,
                 tableCount = cal.tables.size,
                 readCommit = cal.readCommit,
@@ -328,7 +332,7 @@ class SimulatorViewModel(
                     baseRevisionNumber = baseRevNumber,
                     effectiveLogs = effectiveLogs,
                     allowSupplementalTurboScan = logsInput != null && !logsInput.customised,
-                    sameEcuLogsByRevision = logsInput?.sameEcuLogsByRevision.orEmpty(),
+                    sameEcuLogsByRevision = logsInput?.sameEcuLogsByRevision.orEmpty().mapValues { it.value.withRevisionModes(ws) },
                     baroOverrideMbar = nextBaroText.parseDecimalOrNull()?.takeIf { it in 650.0..1120.0 },
                     iatOverrideC = nextIatText.parseDecimalOrNull()?.takeIf { it in -20.0..110.0 },
                     injectorFlowRatio = nextInjRatioText.parseDecimalOrNull()?.takeIf { it in 0.3..3.5 } ?: 1.0,
@@ -420,7 +424,8 @@ class SimulatorViewModel(
                 list += SimulationBinChoice(
                     id = "draft-${draft.number}",
                     label = "R${draft.number} DRAFT (from R${draft.parent})",
-                    file = draft.binFile
+                    file = draft.binFile,
+                    hack5120 = draft.hack5120
                 )
             }
             for (rev in ws.revisions.sortedByDescending { it.number }) {
@@ -431,17 +436,22 @@ class SimulatorViewModel(
                     list += SimulationBinChoice(
                         id = "rev-${rev.number}",
                         label = "R${rev.number}$desc$tag",
-                        file = rev.file
+                        file = rev.file,
+                        hack5120 = rev.hack5120
                     )
                 }
             }
         }
         val activeBin = cal.binFile?.takeIf { it.isFile } ?: ws.binFile.takeIf { it.isFile }
         if (activeBin != null && list.none { sameFile(it.file, activeBin) }) {
-            list.add(0, SimulationBinChoice("active", activeBin.name, activeBin))
+            list.add(0, SimulationBinChoice("active", activeBin.name, activeBin, hack5120 = ws.openCarHack5120))
         }
         return list
     }
+
+    /** Each log with the 5120-hack mode of the revision it was recorded on. */
+    private fun List<SimulationLogRef>.withRevisionModes(ws: ProjectWorkspaceState): List<SimulationLogRef> =
+        map { it.copy(hack5120 = ws.hack5120For(it.revision)) }
 
     private fun resolveEffectiveLogs(
         input: SimulatorToolLogsInput?,

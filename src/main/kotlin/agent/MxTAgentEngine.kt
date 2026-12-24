@@ -8,6 +8,7 @@ import data.contract.LogHeaderConfig
 import data.contract.Me7LogFileContract
 import data.logs.RevisionLogStore
 import data.model.EcuPlatform
+import data.parser.bin.BinParser
 import data.parser.me7log.Me7LogParser
 import data.parser.med17log.Med17LogParser
 import data.parser.xdf.TableDefinition
@@ -32,6 +33,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import java.io.Closeable
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Shared headless stateful tuning & analysis engine backing BOTH:
@@ -94,7 +96,25 @@ class MxTAgentEngine(
     internal var definitionFile: File? = null
     internal var definitionFormat: String? = null
     internal var platform: EcuPlatform = EcuPlatform.ME7
+    /** 5120-hack mode of [activeBinFile]: set on its revision or draft, or detected from the BIN. */
     internal var hack5120: Boolean = false
+
+    /**
+     * 5120-hack mode of [file], a BIN or a log of the open car: set on its revision or draft, or detected from that BIN.
+     * Any other file follows the open BIN.
+     */
+    internal fun hack5120Of(file: File): Boolean {
+        val car = activeCar() ?: return hack5120
+        val set = store.hack5120Of(car, file) ?: return hack5120
+        return set || detects5120(store.revisionHolding(car, file)?.let { store.revisionBin(car.id, it.number) } ?: file)
+    }
+
+    private val detected5120 = ConcurrentHashMap<List<Any?>, Boolean>()
+
+    private fun detects5120(bin: File): Boolean = tableDefs.isNotEmpty() && bin.isFile &&
+        detected5120.getOrPut(listOf(bin.path, bin.lastModified(), bin.length(), definitionFile, platform)) {
+            AgentProjectService.detects5120(platform, bin.inputStream().use { BinParser.parseToList(it, tableDefs) })
+        }
 
     internal var tableDefs: List<TableDefinition> = emptyList()
     /** [tableDefs] on the axes [mapList] was read from, as in [domain.port.CalibrationState.definitionsInBin]. */

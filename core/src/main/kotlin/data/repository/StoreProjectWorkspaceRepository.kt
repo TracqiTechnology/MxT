@@ -142,6 +142,17 @@ class StoreProjectWorkspaceRepository(
         controller.setHack5120ForCar(carId, enabled)
     }
 
+    override fun hack5120Of(log: File): Boolean {
+        val car = currentCar() ?: return false
+        return controller.store.hack5120Of(car, log) ?: car.hack5120
+    }
+
+    override fun openBinRevision(): Int? {
+        val car = currentCar() ?: return null
+        val bin = car.workingBin?.takeIf { it.isNotEmpty() } ?: return null
+        return controller.store.revisionOpenAs(car, File(bin))?.number
+    }
+
     override fun setupSlots(platform: EcuPlatform): List<SetupMapSlotDescriptor> =
         EcuModules.forPlatform(platform).mapCatalog.setupSlots.map { slot ->
             SetupMapSlotDescriptor(
@@ -231,6 +242,7 @@ class StoreProjectWorkspaceRepository(
                         name = rev.name,
                         onTheCar = rev.onTheCar,
                         file = f,
+                        hack5120 = car.hack5120For(rev.number),
                     )
                 } else null
             }
@@ -260,7 +272,12 @@ class StoreProjectWorkspaceRepository(
             unresolvedKfzwSwitchRefs = unresolvedSwitch,
             revisions = revisions,
             openDraft = openDraft?.let {
-                WorkspaceOpenDraft(number = it.number, parent = it.parent, binFile = it.binFile)
+                WorkspaceOpenDraft(
+                    number = it.number,
+                    parent = it.parent,
+                    binFile = it.binFile,
+                    hack5120 = controller.store.hack5120Of(car, it.binFile) ?: car.hack5120,
+                )
             },
             draftVersion = drafts.version.value,
             logHeaders = Me7LogFileContract.Header.entries.associateWith { h ->

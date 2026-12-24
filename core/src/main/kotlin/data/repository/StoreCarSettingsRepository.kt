@@ -37,7 +37,7 @@ import java.io.Closeable
 
 /**
  * Pure store-backed [CarSettingsRepository] persisting every per-car calibration setting
- * synchronously into `Car.setup.settings` and `Car.hack5120` in [ProjectStore] (`car.json`).
+ * synchronously into `Car.setup.settings` and the open BIN's 5120-hack mode in [ProjectStore] (`car.json`).
  *
  * Zero `java.util.prefs` access — two cars can never leak numeric calibration settings across
  * car switches or restarts.

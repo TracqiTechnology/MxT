@@ -475,7 +475,7 @@ internal object AgentMe7Calibrators {
         val res = IntakeTempCalibrator.analyze(
             calibration = snapshot,
             tables = IntakeTempTables.resolve(engine.mapList, engine.findMap("KFLDRL"), requireNotNull(engine.activeBinFile) { "Load a BIN first." }.readBytes()),
-            rows = IntakeTempLogs.load(engine.loadedLogFiles, engine.hack5120),
+            rows = IntakeTempLogs.load(engine.loadedLogFiles, engine::hack5120Of),
             peakLoadPct = peak
         ) { definition, value -> engine.binWriteGateway.storedValue(definition.zAxis, value) }
         requireNotNull(res.kftarx) { res.notes.first() }

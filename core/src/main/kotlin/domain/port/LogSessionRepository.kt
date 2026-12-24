@@ -116,7 +116,7 @@ interface LogSessionRepository {
         ecuModule: EcuModule,
         files: List<File>,
         label: String,
-        carIs5120: Boolean,
+        hack5120: (File) -> Boolean,
         onProgress: (Int, Int) -> Unit = { _, _ -> }
     ): EcuLogAdapter.ParsedPlsolLogs
 
@@ -146,7 +146,7 @@ interface LogSessionRepository {
     ): FkkvsAnalysisResult
 
     /** The samples of ME7 [files] the intake temperature calibration reads; see [domain.model.intaketemp.IntakeTempLogs]. */
-    suspend fun loadIntakeTempRows(files: List<File>, hack5120: Boolean): List<IntakeTempRow>
+    suspend fun loadIntakeTempRows(files: List<File>, hack5120: (File) -> Boolean): List<IntakeTempRow>
 
     suspend fun parsePfiSplitFile(file: File): Map<Med17LogFileContract.Header, List<Double>>
 

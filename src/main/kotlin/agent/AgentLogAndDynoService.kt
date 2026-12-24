@@ -179,7 +179,7 @@ internal object AgentLogAndDynoService {
             }
         }
         engine.loadedLogTables = engine.loadedLogFiles.mapNotNull { f ->
-            runCatching { UniversalLogLoader.load(f, id = f.name, label = f.name, hack5120 = engine.hack5120) }
+            runCatching { UniversalLogLoader.load(f, id = f.name, label = f.name, hack5120 = engine.hack5120Of(f)) }
                 .getOrNull()?.takeIf { it.rowCount > 0 }
         }
         engine.cachedMe7LogMap = null
@@ -256,7 +256,7 @@ internal object AgentLogAndDynoService {
                 val f = File(p)
                 if (f.isDirectory) AggregateSetAnalyzer.scanLogFilesInFolder(f) else listOf(f)
             }.mapNotNull { f ->
-                runCatching { UniversalLogLoader.load(f, f.name, f.name, hack5120 = engine.hack5120) }
+                runCatching { UniversalLogLoader.load(f, f.name, f.name, hack5120 = engine.hack5120Of(f)) }
                     .getOrNull()?.takeIf { it.rowCount > 0 }
             }
         } else {
@@ -394,7 +394,7 @@ internal object AgentLogAndDynoService {
             }
 
             val tables = memberFiles.values.mapNotNull { (f, lbl) ->
-                runCatching { UniversalLogLoader.load(f, f.canonicalPath, lbl, hack5120 = engine.hack5120) }
+                runCatching { UniversalLogLoader.load(f, f.canonicalPath, lbl, hack5120 = engine.hack5120Of(f)) }
                     .getOrNull()?.takeIf { it.rowCount > 0 }
             }
 

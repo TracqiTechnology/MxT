@@ -56,6 +56,9 @@ interface DraftProjects {
     /** Records that revision [number] was flashed on [on] and is on the car now. */
     fun markFlashed(carId: String, number: Int, on: LocalDate)
 
+    /** Called before a draft is made from revision [parent], so what belongs to the BIN starts as the parent has it. */
+    fun draftStarting(carId: String, parent: Int) {}
+
     /** Points the car's working BIN (the one Calibration writes to) at [bin]. */
     fun setWorkingBin(carId: String, bin: File)
 

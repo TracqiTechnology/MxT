@@ -43,7 +43,7 @@ class PlantSimulationGateway : SimulationGateway {
         val activeBin = request.activeBinFile
 
         val samplesByLog = request.effectiveLogs.map {
-            PlantLogLoader.loadFiles(listOf(it.file), request.platform, hack5120Fallback = request.hack5120)
+            PlantLogLoader.loadFiles(listOf(it.file), request.platform, hack5120Fallback = it.hack5120)
         }
         val samples = samplesByLog.flatten()
 
@@ -96,7 +96,7 @@ class PlantSimulationGateway : SimulationGateway {
                 displacementLiters = disp,
                 cylinders = cyl,
                 ds1MapSwitchLabel = effectiveDs1Label,
-                hack5120 = request.hack5120,
+                hack5120 = choice?.hack5120 ?: request.hack5120,
                 selectedMaps = request.selectedMaps
             )
         }
@@ -125,13 +125,11 @@ class PlantSimulationGateway : SimulationGateway {
                 val usedRevs = mutableListOf<Int>()
                 var activeWotCount = 0
                 for ((rev, logs) in priorRevs) {
-                    val activeFiles = logs.map { it.file }.filter { PlantLogLoader.hasActiveWgdc(it) }
-                    if (activeFiles.isEmpty()) continue
-                    val loaded = PlantLogLoader.loadFiles(
-                        activeFiles.take(4),
-                        request.platform,
-                        hack5120Fallback = request.hack5120
-                    )
+                    val active = logs.filter { PlantLogLoader.hasActiveWgdc(it.file) }
+                    if (active.isEmpty()) continue
+                    val loaded = active.take(4).flatMap {
+                        PlantLogLoader.loadFiles(listOf(it.file), request.platform, hack5120Fallback = it.hack5120)
+                    }
                     val wotWithWgdc = loaded.count { it.isWot && it.wgdcPct.isFinite() && it.wgdcPct > 20.0 }
                     if (wotWithWgdc >= 12) {
                         collected += loaded

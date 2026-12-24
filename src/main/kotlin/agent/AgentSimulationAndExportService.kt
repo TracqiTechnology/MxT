@@ -49,23 +49,26 @@ internal object AgentSimulationAndExportService {
                 val mapSwitch = args.str("map_switch") ?: "Gasoline 0"
                 val baseSnap = EcuCalibrationSnapshot.fromBin(
                     baseBin, engine.tableDefs, engine.platform,
-                    label = baseBin.name, ds1MapSwitchLabel = mapSwitch, hack5120 = engine.hack5120, selectedMaps = selectedMaps
+                    label = baseBin.name, ds1MapSwitchLabel = mapSwitch, hack5120 = engine.hack5120Of(baseBin), selectedMaps = selectedMaps
                 )
                 val candSnap = EcuCalibrationSnapshot.fromBin(
                     candBin, engine.tableDefs, engine.platform,
-                    label = candBin.name, ds1MapSwitchLabel = mapSwitch, hack5120 = engine.hack5120, selectedMaps = selectedMaps
+                    label = candBin.name, ds1MapSwitchLabel = mapSwitch, hack5120 = engine.hack5120Of(candBin), selectedMaps = selectedMaps
                 )
 
                 val samples = if (engine.loadedLogFiles.isNotEmpty()) {
-                    PlantLogLoader.loadFiles(engine.loadedLogFiles, engine.platform, hack5120Fallback = engine.hack5120)
+                    engine.loadedLogFiles.flatMap {
+                        PlantLogLoader.loadFiles(listOf(it), engine.platform, hack5120Fallback = engine.hack5120Of(it))
+                    }
                 } else emptyList()
 
                 val plantCacheKey = buildString {
                     append(baseBin.canonicalPath).append('|').append(baseBin.lastModified()).append('|').append(baseBin.length())
-                    append('|').append(engine.platform.name).append('|').append(engine.hack5120).append('|').append(mapSwitch)
+                    append('|').append(engine.platform.name).append('|').append(engine.hack5120Of(baseBin)).append('|').append(mapSwitch)
                     append('|').append(engine.dynoProfile.hashCode())
                     for (lf in engine.loadedLogFiles) {
                         append(';').append(lf.canonicalPath).append(':').append(lf.lastModified()).append(':').append(lf.length())
+                        append(':').append(engine.hack5120Of(lf))
                     }
                 }
                 val plant = engine.cachedPlant?.takeIf { engine.cachedPlantKey == plantCacheKey }

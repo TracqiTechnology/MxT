@@ -127,6 +127,7 @@ data class OptimizerSettings(
  */
 interface CarSettingsRepository {
     val profileVersion: StateFlow<Int>
+    /** ME7 5120-hack mode of the BIN that is open. Each revision has its own. */
     val hack5120: StateFlow<Boolean>
     val wdkugdnLogHeaders: StateFlow<WdkugdnLogHeaders>
     val closedLoopSettings: StateFlow<ClosedLoopFilterSettings>
