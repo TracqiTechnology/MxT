@@ -68,7 +68,8 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                 points = state.boostChartPoints,
                 color = tq.violet,
                 showLine = true,
-                showPoints = true
+                showPoints = true,
+                showGaps = true
             )
         )
     }
