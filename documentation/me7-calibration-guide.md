@@ -24,6 +24,17 @@ Every write asks first and names the map and the revision it will change:
 
 When the draft is ready, choose **Finish R1**, then **Export R1…** to flash. You do not need a second editor to apply a result.
 
+### ME7Logger files for the 8D0907551M with the 5120-hack
+
+`binaries/me7/` has ME7Logger files to go with `8D0907551M-0002-5120-16bit-kfzw.bin` and its XDF:
+
+* `8D0907551M-0002-5120-16bit-kfzw.ecu` defines the channels. Copy it into ME7Logger's `ecus` folder.
+* `8D0907551M-0002-5120-16bit-kfzw.cfg` picks the ones to log. It logs every column the tools in this guide read from this ECU, `wnwsrm_w` for WDKUGDN included. Copy it into ME7Logger's `config` folder. Remove the `;` in front of a channel to log it too.
+
+The `.ecu` doubles the pressure factors, because the 5120-hack stores half the pressure. The logs hold real pressures, and MxT leaves them as they are. Do not use it with a BIN without the hack.
+
+`dwkrz_0` to `dwkrz_5` are cylinders 1, 4, 3, 6, 2 and 5, the firing order. This ECU has no wideband signal, so tools that need a measured lambda, such as Open Loop MLHFM, still need a separate wideband log.
+
 ---
 
 ## Do I Need Calibration? (ME7 Hardware Reference)

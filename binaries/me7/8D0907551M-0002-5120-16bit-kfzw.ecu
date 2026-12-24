@@ -1,0 +1,115 @@
+; ME7Logger definitions for 8D0907551M-0002-5120-16bit-kfzw.bin
+; 8D0907551M 0002 (2.7T, ME7.1) with the 5120-hack and a 16-bit KFZW
+;
+; Every channel MxT reads from an ME7 log, plus some that are useful in the plotter.
+; 8D0907551M-0002-5120-16bit-kfzw.cfg picks the ones to log.
+;
+; Pressures: the 5120-hack stores half the pressure. The factors here are twice the stock
+; ones, so logs hold real pressures. Do not use this file with a BIN without the hack.
+;
+; dwkrz_0 to dwkrz_5 and rkrn_w_0 to rkrn_w_5 count in firing order, 1-4-3-6-2-5. ME7Info names
+; them Cyl1, 5, 3, 2, 6, 4 instead, which does not fit the BIN: SENZZYL0 to SENZZYL5 (0x19436)
+; give the knock sensor for each, and they alternate between the banks.
+;
+; This ECU has no lamsoni_w (it has narrowband sensors) and no pvdxs_w.
+
+[Version]
+Version           = 1.20
+
+[Communication]
+Connect      = SLOW-0x11
+Communicate  = HM0
+LogSpeed     = 56000
+
+[Identification]
+HWNumber          = {0261207143}
+SWNumber          = {1037360857}
+PartNumber        = {8D0907551M  }
+SWVersion         = {0002}
+EngineId          = {2.7l V6/5VT     }
+
+[Measurements]
+; phys = A * internal - B; S = 1 for signed values
+;Name       , {Alias}                       , Address, Size, Bitmask, {Unit}, S, I, A, B, {Comment}
+
+; Engine and driver
+nmot        , {EngineSpeed}                 , 0x00F878, 1, 0x0000, {rpm}   , 0, 0,             40,  0, {Engine speed}
+wdkba       , {ThrottlePlateAngle}          , 0x380B13, 1, 0x0000, {% DK}  , 0, 0, 0.392156862745,  0, {Throttle plate angle}
+wped_w      , {AccelPedalPosition}          , 0x381FA4, 2, 0x0000, {% PED} , 0, 0,  0.00152590219,  0, {Accelerator pedal}
+gangi       , {SelectedGear}                , 0x380AF8, 1, 0x0000, {gear}  , 0, 0,              1,  0, {Gear}
+vfil_w      , {VehicleSpeed}                , 0x380E40, 2, 0x0000, {km/h}  , 0, 0,      0.0078125,  0, {Vehicle speed, filtered}
+tmot        , {CoolantTemperature}          , 0x380BCC, 1, 0x0000, {°C}    , 0, 0,           0.75, 48, {Coolant temperature}
+wub         , {BatteryVoltage}              , 0x3809C1, 1, 0x0000, {V}     , 0, 0,         0.0704,  0, {Battery voltage}
+nsol        , {RequestedEngineIdlingSpeed}  , 0x380C88, 1, 0x0000, {rpm}   , 0, 0,             10,  0, {Idle speed setpoint}
+B_kuppl     , {CondClutchPedalSwitch}       , 0x00FD56, 2, 0x0100, {}      , 0, 0,              1,  0, {Clutch pedal pressed}
+B_br        , {CondBrakePedalSwitch}        , 0x00FD56, 2, 0x0010, {}      , 0, 0,              1,  0, {Brake pedal pressed}
+
+; Air, load and cam
+mshfm_w     , {MassAirFlow}                 , 0x00F97C, 2, 0x0000, {g/s}   , 0, 0, 0.027777777778,  0, {Air mass measured by the MAF}
+msdk_w      , {}                            , 0x3821B2, 2, 0x0000, {g/s}   , 0, 0, 0.027777777778,  0, {Air mass past the throttle, from the throttle model}
+uhfm_w      , {MAFSensorVoltage}            , 0x38110A, 2, 0x0000, {V}     , 0, 0,   0.0048828125,  0, {MAF voltage}
+rl_w        , {EngineLoad}                  , 0x00F990, 2, 0x0000, {%}     , 0, 0,      0.0234375,  0, {Load}
+rl          , {EngineLoad}                  , 0x00F98B, 1, 0x0000, {%}     , 0, 0,           0.75,  0, {Load, one byte}
+rlsol_w     , {EngineLoadRequested}         , 0x3822D8, 2, 0x0000, {%}     , 0, 0,      0.0234375,  0, {Requested load}
+tans        , {IntakeAirTemperature}        , 0x380BBF, 1, 0x0000, {°C}    , 0, 0,           0.75, 48, {Intake air temperature}
+wnwsrm_w    , {}                            , 0x38217E, 2, 0x0000, {°KW}   , 0, 0,    0.001953125,  0, {Intake cam angle that KFURL and KFPRG are read at}
+fnwue       , {}                            , 0x380B45, 1, 0x0000, {-}     , 0, 0,     0.00390625,  0, {Cam changeover factor: 0 = KFZW, 1 = KFZW2}
+wnwi_w      , {CamshaftAngle}               , 0x380F8A, 2, 0x0000, {°KW}   , 1, 0,     0.00390625,  0, {Actual cam angle, bank 1}
+wnwi2_w     , {CamshaftAngleBank2}          , 0x380F88, 2, 0x0000, {°KW}   , 1, 0,     0.00390625,  0, {Actual cam angle, bank 2}
+rlmx_w      , {EngineLoadSpecified}         , 0x382782, 2, 0x0000, {%}     , 0, 0,      0.0234375,  0, {Highest load allowed, before corrections}
+rlmax_w     , {EngineLoadCorrected}         , 0x38277E, 2, 0x0000, {%}     , 0, 0,      0.0234375,  0, {Highest load allowed}
+
+; Boost (5120: twice the stock factor, so these are real pressures)
+pus_w       , {BaroPressure}                , 0x382206, 2, 0x0000, {mbar}  , 0, 0,       0.078125,  0, {Ambient pressure}
+pvdks_w     , {BoostPressureActual}         , 0x38221A, 2, 0x0000, {mbar}  , 0, 0,       0.078125,  0, {Pressure before the throttle}
+plsol_w     , {BoostPressureDesired}        , 0x382284, 2, 0x0000, {mbar}  , 0, 0,       0.078125,  0, {Boost setpoint}
+plsolr_w    , {}                            , 0x382758, 2, 0x0000, {mbar}  , 0, 0,       0.078125,  0, {Boost setpoint above ambient: the KFLDIMX axis}
+pssol_w     , {}                            , 0x38228A, 2, 0x0000, {mbar}  , 0, 0,       0.078125,  0, {Intake manifold pressure setpoint}
+ldtvm       , {WastegateDutyCycle}          , 0x380C76, 1, 0x0000, {%}     , 0, 0,       0.390625,  0, {Wastegate duty cycle}
+ps_w        , {}                            , 0x00F98E, 2, 0x0000, {mbar}  , 0, 0,       0.078125,  0, {Intake manifold pressure, modelled}
+pvdk_w      , {}                            , 0x3821C4, 2, 0x0000, {mbar}  , 0, 0,       0.078125,  0, {Pressure before the throttle, with fallback value}
+ldtvr_w     , {WastegateDutyCycleBeforeLin} , 0x382754, 2, 0x0000, {%}     , 1, 0,          0.005,  0, {Boost PID output before KFLDRL}
+lditv_w     , {BoostPID-I-Result}           , 0x382746, 2, 0x0000, {%}     , 1, 0,          0.005,  0, {Boost PID, I share}
+
+; Fuel and lambda
+ti_b1       , {FuelInjectorOnTime}          , 0x38238E, 2, 0x0000, {ms}    , 0, 0, 0.002666666667,  0, {Injector on-time, bank 1}
+fr_w        , {LambdaControl}               , 0x382E3A, 2, 0x0000, {-}     , 0, 0, 0.000030517578,  0, {Short-term fuel trim}
+frm_w       , {LambdaControlAvg}            , 0x382E34, 2, 0x0000, {-}     , 0, 0, 0.000030517578,  0, {Short-term fuel trim, averaged}
+fra_w       , {AdaptationPartial}           , 0x3823E2, 2, 0x0000, {-}     , 0, 0, 0.000030517578,  0, {Long-term fuel trim}
+lamsbg_w    , {AirFuelRatioDesired}         , 0x3823C4, 2, 0x0000, {-}     , 0, 0, 0.000244140625,  0, {Requested lambda}
+rk_w        , {}                            , 0x382366, 2, 0x0000, {%}     , 0, 0,       0.046875,  0, {Relative fuel mass}
+rka_w       , {}                            , 0x3823E6, 2, 0x0000, {%}     , 1, 0,       0.046875,  0, {Additive fuel trim}
+rkukg_w     , {}                            , 0x382462, 2, 0x0000, {%}     , 1, 0,       0.046875,  0, {Transient fuel correction}
+tabgm_w     , {EGTModelBeforeCat}           , 0x381CE8, 2, 0x0000, {°C}    , 0, 0,     0.01953125, 50, {Exhaust temperature before the catalyst, modelled}
+B_lr        , {}                            , 0x00FDB6, 2, 0x1000, {}      , 0, 0,              1,  0, {Closed loop active}
+B_te        , {}                            , 0x00FDB0, 2, 0x0008, {}      , 0, 0,              1,  0, {Canister purge active}
+B_vl        , {}                            , 0x00FDA2, 2, 0x2000, {}      , 0, 0,              1,  0, {Full load}
+B_kh        , {}                            , 0x00FD86, 2, 0x2000, {}      , 0, 0,              1,  0, {Catalyst heating active}
+B_sa        , {}                            , 0x00FDA4, 2, 0x8000, {}      , 0, 0,              1,  0, {Overrun fuel cut active}
+lamfa_w     , {}                            , 0x382436, 2, 0x0000, {-}     , 0, 0, 0.000244140625,  0, {Lambda requested by the driver}
+lambts_w    , {}                            , 0x3824D6, 2, 0x0000, {-}     , 0, 0, 0.000244140625,  0, {Lambda requested for component protection}
+
+; Ignition and knock
+zwout       , {IgnitionTimingAngleOverall}  , 0x00F9FC, 1, 0x0000, {°KW}   , 1, 0,           0.75,  0, {Ignition timing}
+dwkrz_0     , {IgnitionRetardCyl1}          , 0x380C2B, 1, 0x0000, {°KW}   , 1, 0,           0.75,  0, {Knock retard, cylinder 1}
+dwkrz_1     , {IgnitionRetardCyl4}          , 0x380C2C, 1, 0x0000, {°KW}   , 1, 0,           0.75,  0, {Knock retard, cylinder 4}
+dwkrz_2     , {IgnitionRetardCyl3}          , 0x380C2D, 1, 0x0000, {°KW}   , 1, 0,           0.75,  0, {Knock retard, cylinder 3}
+dwkrz_3     , {IgnitionRetardCyl6}          , 0x380C2E, 1, 0x0000, {°KW}   , 1, 0,           0.75,  0, {Knock retard, cylinder 6}
+dwkrz_4     , {IgnitionRetardCyl2}          , 0x380C2F, 1, 0x0000, {°KW}   , 1, 0,           0.75,  0, {Knock retard, cylinder 2}
+dwkrz_5     , {IgnitionRetardCyl5}          , 0x380C30, 1, 0x0000, {°KW}   , 1, 0,           0.75,  0, {Knock retard, cylinder 5}
+zwist       , {IgnitionTimingAngle}         , 0x00F9FA, 1, 0x0000, {°KW}   , 1, 0,           0.75,  0, {Actual ignition timing}
+rkrn_w_0    , {KnockVoltageCyl1}            , 0x382646, 2, 0x0000, {V}     , 0, 0,     0.01953125,  0, {Knock sensor reference level, cylinder 1}
+rkrn_w_1    , {KnockVoltageCyl4}            , 0x382648, 2, 0x0000, {V}     , 0, 0,     0.01953125,  0, {Knock sensor reference level, cylinder 4}
+rkrn_w_2    , {KnockVoltageCyl3}            , 0x38264A, 2, 0x0000, {V}     , 0, 0,     0.01953125,  0, {Knock sensor reference level, cylinder 3}
+rkrn_w_3    , {KnockVoltageCyl6}            , 0x38264C, 2, 0x0000, {V}     , 0, 0,     0.01953125,  0, {Knock sensor reference level, cylinder 6}
+rkrn_w_4    , {KnockVoltageCyl2}            , 0x38264E, 2, 0x0000, {V}     , 0, 0,     0.01953125,  0, {Knock sensor reference level, cylinder 2}
+rkrn_w_5    , {KnockVoltageCyl5}            , 0x382650, 2, 0x0000, {V}     , 0, 0,     0.01953125,  0, {Knock sensor reference level, cylinder 5}
+
+; Torque
+mifa_w      , {TorqueDesired}               , 0x38290A, 2, 0x0000, {%}     , 0, 0, 0.001525878906,  0, {Torque requested by the driver}
+mibas_w     , {}                            , 0x382968, 2, 0x0000, {%}     , 0, 0, 0.001525878906,  0, {Base torque}
+misol_w     , {}                            , 0x00F9BC, 2, 0x0000, {%}     , 0, 0, 0.001525878906,  0, {Requested torque}
+migs_w      , {}                            , 0x38117E, 2, 0x0000, {%}     , 0, 0, 0.001525878906,  0, {Torque limit from the gearbox}
+mimax_w     , {TorqueLimit}                 , 0x38293E, 2, 0x0000, {%}     , 0, 0, 0.001525878906,  0, {Highest torque allowed}
+miszul_w    , {}                            , 0x3829EC, 2, 0x0000, {%}     , 0, 0, 0.001525878906,  0, {Highest torque the monitor allows}
+mizsolv_w   , {TorqueForTimingIntervention} , 0x382950, 2, 0x0000, {%}     , 0, 0, 0.001525878906,  0, {Torque for the ignition path, before limits}
