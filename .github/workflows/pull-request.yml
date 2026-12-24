@@ -120,6 +120,7 @@ jobs:
         env:
           ORG_GRADLE_PROJECT_mxtInternalFixtures: ${{ env.MXT_PRIVATE_TEST_DATA_ROOT || format('{0}/no-private-test-data', github.workspace) }}
           ORG_GRADLE_PROJECT_requirePrivateTestData: ${{ env.MXT_REQUIRE_PRIVATE_TEST_DATA || 'false' }}
+          ORG_GRADLE_PROJECT_testForks: 2 # half the cores is one process on the macOS runners, which have three
         with:
           tools: gradle
           all: ${{ github.event_name == 'push' }}
@@ -203,8 +204,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.replay_run == 'true'
     runs-on: ubuntu-latest
-    # One runner took about 43 minutes for the whole suite, so it runs in two shards
-    # (see replayShard in build.gradle.kts). A push to develop replays every BIN in scope, not one per platform.
+    # Two shards of about the same length (replayShard in build.gradle.kts). A push to develop replays every BIN in scope, not one per platform.
     timeout-minutes: ${{ github.event_name == 'push' && 120 || 45 }}
     strategy:
       fail-fast: false

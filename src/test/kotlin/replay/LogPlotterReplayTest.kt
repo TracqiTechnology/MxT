@@ -416,7 +416,7 @@ class LogPlotterReplayTest : ProjectReplayTest() {
         val chooser = FakeFileChooser(saveAnswers = listOf(csvOut, pngOut))
 
         val nav = NavigationState()
-        runReplayUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes) {
+        runReplayUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes, paint = true) {
             mountApp(nav, chooser)
 
             // Navigate via left rail "Plotter"
@@ -516,7 +516,7 @@ class LogPlotterReplayTest : ProjectReplayTest() {
         )
 
         val nav = NavigationState()
-        runReplayUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes) {
+        runReplayUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes, paint = true) {
             mountApp(nav, chooser)
 
             click("rail-sub-Plotter")
@@ -640,7 +640,7 @@ class LogPlotterReplayTest : ProjectReplayTest() {
         projectFixture!!.logLibrary.import(car, 0, listOf(me7Fixture))
 
         val nav = NavigationState()
-        runReplayUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes) {
+        runReplayUiTest(size = Size(1440f, 900f), testTimeout = 5.minutes, paint = true) {
             mountApp(nav, FakeFileChooser())
 
             click("rail-sub-Plotter")

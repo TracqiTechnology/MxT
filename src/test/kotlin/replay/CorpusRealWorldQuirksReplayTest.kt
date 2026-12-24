@@ -1,6 +1,8 @@
 package replay
 
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.assertIsEnabled
@@ -18,8 +20,10 @@ import org.junit.jupiter.api.Tag
 import replay.RevisionLogsInteractions.screenText
 import replay.RevisionLogsInteractions.tagExists
 import replay.RevisionLogsInteractions.toolLogsLabel
+import support.GatedDispatchers
 import support.PrivateTestData
 import support.RequiresPrivateTestData
+import support.WorkGate
 import ui.navigation.CalibrationTab
 import ui.navigation.CarSection
 import ui.navigation.NavigationState
@@ -211,9 +215,15 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
         }
     }
 
+    private fun ComposeUiTest.showsSuggestion(): Boolean =
+        onAllNodesWithTag("kfvpdksd-suggested-root").fetchSemanticsNodes().isNotEmpty()
+
     @Test
     fun `KfvpdksdScreen finishing draft mid-parse into 0-log revision never lets stale R0 data overwrite R1`() {
-        LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf, partNumber = "8D0907551M").use { car ->
+        val gate = WorkGate()
+        LogsCar.install(
+            EcuPlatform.ME7, me7Bin, me7Xdf, partNumber = "8D0907551M", dispatchers = GatedDispatchers(gate)
+        ).use { car ->
             val mbox = car.fixture.controller.defaultProfiles.value.first { it.ecuPlatform == EcuPlatform.ME7.name }
             car.edit { it.copy(profileName = mbox.name) }
 
@@ -239,8 +249,14 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
                     runCatching { onNode(hasText("Write KFVPDKSD to R1") and hasClickAction()).assertIsEnabled(); true }.getOrDefault(false)
                 }
 
-                // Trigger Reload on R0 and immediately finish draft R1 (which has 0 logs).
-                onNodeWithTag("tool-logs-reload").performClick()
+                onNode(hasText("KFVPDKSD Table") and hasClickAction()).performClick()
+                assertTrue(showsSuggestion(), "R0's logs give a suggestion")
+
+                // Trigger Reload on R0 and finish draft R1 (which has 0 logs) while that load is unfinished.
+                gate.holdOnly {
+                    onNodeWithTag("tool-logs-reload").performClick()
+                    waitForIdle()
+                }
                 onNodeWithTag("draft-finish").performClick()
                 awaitTag("draft-finish-name")
                 onNodeWithTag("draft-finish-name").performTextReplacement("v1-empty")
@@ -248,10 +264,12 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
                 waitForIdle()
 
                 waitUntil(timeoutMillis = 30_000) { toolLogsLabel("tool-logs") == "No logs in R1 yet" }
-                // Give any racing background parse time to complete; it must be dropped by KfvpdksdLogParser.generation.
-                Thread.sleep(600)
+                // The racing background parse completes now; it must be dropped by KfvpdksdLogParser.generation.
+                gate.release()
+                gate.awaitQuiescent()
                 waitForIdle()
                 assertEquals("No logs in R1 yet", toolLogsLabel("tool-logs"))
+                assertFalse(showsSuggestion(), "stale R0 KFVPDKSD log data must never give a suggestion on 0-log R1")
                 assertFalse(
                     runCatching { onNode(hasText("Write KFVPDKSD") and hasClickAction()).assertIsEnabled(); true }.getOrDefault(false),
                     "stale R0 KFVPDKSD log data must never re-enable write on 0-log R1"

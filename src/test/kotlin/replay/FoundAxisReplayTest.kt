@@ -10,9 +10,9 @@ import di.FakeLogSessionRepository
 import di.FakeLoggerGateway
 import di.FakeSharedAxisWorkspace
 import di.FakeSimulationGateway
-import di.SwingDispatcherProvider
 import domain.math.map.Map3d
 import domain.session.CarSession
+import support.AppDispatchers
 import ui.screens.simulator.SimulatorToolLogsInput
 import ui.screens.simulator.SimulatorViewModel
 import java.io.File
@@ -60,7 +60,7 @@ class FoundAxisReplayTest : ReplayTestBase() {
             context = CarContext.forCar(tune.fixture.openCar!!), calibration = tune.fixture.calibration, binWriter = tune.fixture.binWriter,
             settings = tune.fixture.settings, logs = FakeLogSessionRepository(), sharedAxes = FakeSharedAxisWorkspace(),
             workspace = tune.fixture.workspace, simulator = simulator, plotter = FakeLogPlotterRepository(),
-            loggerGateway = FakeLoggerGateway(), exporter = FakeCalibrationExportGateway(), dispatchers = SwingDispatcherProvider
+            loggerGateway = FakeLoggerGateway(), exporter = FakeCalibrationExportGateway(), dispatchers = AppDispatchers
         )
         val page = SimulatorViewModel(session)
         try {
