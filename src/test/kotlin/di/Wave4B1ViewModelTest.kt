@@ -11,7 +11,10 @@ import domain.port.ProjectWorkspaceState
 import domain.port.SimulationLogRef
 import domain.port.WorkspaceOpenDraft
 import domain.port.WorkspaceRevisionBin
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -239,6 +242,37 @@ class Wave4B1ViewModelTest {
             advanceUntilIdle()
             assertFalse(vm.uiState.value.isRunning)
             assertEquals("Simulated plant failure", vm.uiState.value.errorMessage)
+
+            vm.close()
+            scope.close()
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    /** A change that comes in between working a run out and starting it, as one from another thread can: the later run counts. */
+    @Test
+    fun `the simulator ends its run when another change comes in while it starts one`(@TempDir tmp: File) = runTest {
+        val bin = File(tmp, "r1.bin").apply { writeBytes(ByteArray(32)) }
+        val cal = FakeCalibrationRepository().apply { updateState { it.copy(binFile = bin, mapSource = bin) } }
+        val gateway = FakeSimulationGateway()
+        val koinApp = MxTKoin.createApplication(
+            listOf(fakeMxTModule(dispatchers = TestDispatcherProvider(StandardTestDispatcher(testScheduler)), calibration = cal, simulator = gateway))
+        )
+        try {
+            val ctx = CarContext.forPlatform(EcuPlatform.ME7)
+            val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "sim-race")
+            val vm = scope.get<SimulatorViewModel> { parametersOf(ctx) }
+            vm.onToolLogsChanged(SimulatorToolLogsInput(reloads = 0, customised = false, selectedLogs = emptyList(), sameEcuLogsByRevision = emptyMap()))
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.isRunning)
+
+            val meanwhile = launch(Dispatchers.Unconfined) { vm.uiState.first { it.isRunning }; vm.onIatTextChanged("35") }
+            vm.onBaroTextChanged("950")
+            advanceUntilIdle()
+            assertTrue(meanwhile.isCompleted)
+            assertFalse(vm.uiState.value.isRunning, "nothing is running any more")
+            assertEquals(950.0 to 35.0, gateway.requests.last().let { it.baroOverrideMbar to it.iatOverrideC })
 
             vm.close()
             scope.close()
