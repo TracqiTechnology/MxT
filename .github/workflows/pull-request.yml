@@ -82,10 +82,19 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      - if: runner.os != 'macOS'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 17
+      # GitHub's macOS image brings the same Temurin 17, but setup-java looks for it under another
+      # architecture name (aarch64, not arm64) and downloads it from Adoptium on every run.
+      - name: Java 17 of the macOS image
+        if: runner.os == 'macOS'
+        run: |
+          "${JAVA_HOME_17_arm64:?this image has no Java 17}/bin/java" -version
+          echo "JAVA_HOME=$JAVA_HOME_17_arm64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_arm64/bin" >> "$GITHUB_PATH"
 
       - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
 
