@@ -166,6 +166,13 @@ class TurboDynamics internal constructor(private val theta: DoubleArray) {
 
         val DEFAULT = TurboDynamics(PRIOR)
 
+        /** The revisions of [history] (nearest first) that [fit] learns from: pulls beyond [MAX_PULLS] teach nothing more. */
+        fun taughtBy(base: List<LoggedWotPull>, history: List<RevisionPulls>): List<RevisionPulls> {
+            var pulls = base.size
+            return history.filter { it.pulls.isNotEmpty() }.take(MAX_REVISIONS - 1)
+                .takeWhile { r -> (pulls < MAX_PULLS).also { pulls += r.pulls.size } }
+        }
+
         /**
          * The turbo as [base]'s pulls show it, on top of what [history] (nearest revision first) taught: one revision's logs rarely cover enough
          * duties, gears and temperatures to tell what each of them does.
@@ -173,7 +180,7 @@ class TurboDynamics internal constructor(private val theta: DoubleArray) {
         fun fit(base: List<LoggedWotPull>, history: List<RevisionPulls> = emptyList()): TurboDynamics? {
             fun traces(pulls: List<LoggedWotPull>, weight: Double) = pulls.map { Trace(it, weight) }.filter { it.size >= 10 }
             val own = traces(base, 1.0)
-            val earlier = history.filter { it.pulls.isNotEmpty() }.take(MAX_REVISIONS - 1)
+            val earlier = taughtBy(base, history)
                 .flatMapIndexed { age, r -> traces(r.pulls, 0.5.pow((age + 1) / HALF_LIFE_REVISIONS)) }
             val all = (own + earlier).take(MAX_PULLS)
             if (all.isEmpty()) return null

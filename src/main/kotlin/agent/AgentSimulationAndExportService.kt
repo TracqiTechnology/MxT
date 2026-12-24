@@ -109,6 +109,7 @@ internal object AgentSimulationAndExportService {
                     }
                     put("highlights", JsonArray(cmp.highlights.map { JsonPrimitive(it) }))
                     put("calibration_warnings", JsonArray(plant.summary.warnings.map { JsonPrimitive(it) }))
+                    put("calibration_notes", JsonArray(plant.summary.notes.map { JsonPrimitive(it) }))
                     put("changed_maps_count", cmp.mapChanges.size)
                 }
             }

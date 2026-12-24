@@ -138,8 +138,8 @@ class ColdAirSimulatorTest {
         for (s in run.steps) assertEquals(s.pssolMbar, s.plsolMbar, 1e-9)
         val closed = run.steps.filter { it.throttleCloses }
         assertTrue(closed.size > 20 && closed.maxOf { it.pvdksMbar - it.pssolMbar } > 100.0, "${closed.size}")
-        // ps_w reaches the request at pvdks = pssol / 0.955; the fitted engine then takes in (pssol / 0.955 - 70) x 0.106 %.
-        for (s in closed) assertEquals((s.pssolMbar / 0.955 - 70.0) * 0.106, s.rlTruePct, 4.0, "at ${s.rpm} rpm")
+        for (s in closed) assertEquals(180.0, s.rlTruePct, 1.0, "at ${s.rpm} rpm")
+        assertEquals(180.0, run.metrics.peakLoadPct, 1.0)
         // The same engine without that rule breathes everything the turbo makes.
         val free = tune(EcuPlatform.MED9) { 95.0 }
         val unheld = ClosedLoopEngineSimulator.simulatePull(EnginePlantCalibrator.calibrate(logs, free), free, SimulationConditions(iatC = 25.0))

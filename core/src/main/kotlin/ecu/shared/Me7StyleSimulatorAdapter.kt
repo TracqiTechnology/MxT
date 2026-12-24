@@ -162,7 +162,8 @@ open class Me7StyleSimulatorAdapter(
             plsol = actualPressureMbar.coerceAtLeast(100.0),
             kfprg = me7Cal.kfprgAt(rpm),
             fpbrkds = me7Cal.kfpbrkAt(trueLoadPct.coerceIn(0.0, 480.0), rpm),
-            ftbr = calibration.ftbrAt(rpm, trueLoadPct, iatC, cltC)
+            ftbr = calibration.ftbrAt(rpm, trueLoadPct, iatC, cltC),
+            vpsspls = 1.0
         )
         return EcuSimulatorAdapter.MeasuredLoadResult(
             rlEcu = (baseModelRl * mlhfmRatio).coerceIn(5.0, 500.0),

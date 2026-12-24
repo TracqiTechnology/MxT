@@ -335,6 +335,11 @@ class ClosedLoopPlantSimulatorTest {
             sim.metrics.peakBoostMbar > 2350.0,
             "External boost plant must preserve full ~2550 mbar boost instead of clamping at 1400, got ${sim.metrics.peakBoostMbar}"
         )
+        // The warning's promise: the controller is not the ECU's, so its duty maps change nothing.
+        val shut = base.copy(kfldrl = Map3d(base.kfldrl!!).apply { zAxis.forEach { it.fill(0.0) } })
+        val open = base.copy(kfldrl = Map3d(base.kfldrl!!).apply { zAxis.forEach { it.fill(95.0) } })
+        val boost = listOf(shut, open).map { cal -> ClosedLoopEngineSimulator.simulatePull(plant, cal).steps.associate { it.rpm.toInt() / 250 to it.pvdksMbar } }
+        for ((rpm, pressure) in boost[0]) boost[1][rpm]?.let { assertEquals(pressure, it, 15.0, "at ${rpm * 250} rpm") }
     }
 
     @Test

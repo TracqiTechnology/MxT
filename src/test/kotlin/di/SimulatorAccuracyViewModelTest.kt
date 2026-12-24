@@ -10,6 +10,7 @@ import domain.port.WorkspaceRevisionBin
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
@@ -114,6 +115,39 @@ class SimulatorAccuracyViewModelTest {
             advanceUntilIdle()
             assertNotNull(vm.uiState.value.comparison)
             assertEquals(AccuracyCheck.NotPossible, vm.uiState.value.accuracy)
+        }
+    }
+
+    @Test
+    fun `a log filed under another revision runs the simulator again, unless the logs were picked by hand`(@TempDir tmp: File) = runTest {
+        withSimulator(tmp) { vm, gateway ->
+            fun runsAfter(customised: Boolean, vararg all: SimulationLogRef): Int {
+                vm.onToolLogsChanged(logs(listOf(ecu(tmp, 1)), customised, *all))
+                advanceUntilIdle()
+                return gateway.requests.size
+            }
+            assertEquals(1, runsAfter(false, ecu(tmp, 1)))
+            assertEquals(2, runsAfter(false, ecu(tmp, 1), ecu(tmp, 0)))
+            assertEquals(3, runsAfter(false, ecu(tmp, 1), ecu(tmp, 0), wideband(tmp, 0)))
+            val picked = runsAfter(true, ecu(tmp, 1), ecu(tmp, 0))
+            assertEquals(picked, runsAfter(true, ecu(tmp, 1), ecu(tmp, 0), wideband(tmp, 0)))
+        }
+    }
+
+    /** The check cannot be stopped, so it starts once the typing has. */
+    @Test
+    fun `typing makes one check, not one for every digit`(@TempDir tmp: File) = runTest {
+        withSimulator(tmp) { vm, gateway ->
+            var checks = 0
+            gateway.accuracy = { checks++; measured }
+            vm.onToolLogsChanged(logs(listOf(ecu(tmp, 1)), false, ecu(tmp, 1), ecu(tmp, 0)))
+            for (text in listOf("9", "95", "950")) {
+                vm.onBaroTextChanged(text)
+                advanceTimeBy(100)
+            }
+            advanceUntilIdle()
+            assertEquals(1, checks)
+            assertEquals(AccuracyCheck.Done(measured), vm.uiState.value.accuracy)
         }
     }
 

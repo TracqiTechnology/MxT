@@ -76,4 +76,13 @@ class TurboDynamicsTest {
         fun after(step: Double) = generateSequence(200.0 to 0) { (b, n) -> turbo.next(b, 4500.0, 60.0, 1000.0, 25.0, step) to n + 1 }.first { it.second * step >= 1.0 - 1e-9 }.first
         assertEquals(after(0.02), after(0.25), 15.0)
     }
+
+    /** 60 pulls are read at most: one of its own, 30 of revision 9 and 29 of revision 8. */
+    @Test
+    fun `the note names the revisions that were read, not all there are`() {
+        val thirty = List(30) { car.pull(40.0) }
+        val history = listOf(RevisionPulls(9, thirty), RevisionPulls(8, thirty), RevisionPulls(7, thirty))
+        assertEquals(listOf(9, 8), TurboDynamics.taughtBy(listOf(car.pull(50.0)), history).map { it.revision })
+        assertEquals((20 downTo 10).toList(), TurboDynamics.taughtBy(emptyList(), (20 downTo 1).map { RevisionPulls(it, thirty.take(1)) }).map { it.revision })
+    }
 }

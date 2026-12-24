@@ -128,7 +128,8 @@ fun SimulatorScreen() {
                     val srcPrefix = if (state.fallbackLogRevisions.isNotEmpty()) {
                         "Calibrated from ${state.fallbackLogRevisions.joinToString(", ") { revLabel(it) }} · "
                     } else ""
-                    "$srcPrefix${s.wotPullCount} WOT pulls · ${s.wotSamples} WOT pts · ${s.fuelSamples} fuel pts"
+                    "$srcPrefix${s.wotPullCount} WOT pulls · ${s.wotSamples} WOT pts · ${s.fuelSamples} fuel pts" +
+                        if (s.measuredLambdaSamples > 0) " · λ measured on ${s.measuredLambdaSamples} WOT pts" else ""
                 } else null
             }
             Surface(

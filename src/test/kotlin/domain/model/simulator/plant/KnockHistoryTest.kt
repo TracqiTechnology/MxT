@@ -1,5 +1,7 @@
 package domain.model.simulator.plant
 
+import data.model.EcuPlatform
+import domain.math.map.Map3d
 import org.junit.jupiter.api.Test
 import kotlin.math.max
 import kotlin.test.assertEquals
@@ -26,7 +28,7 @@ class KnockHistoryTest {
 
     @Test
     fun `a change of timing moves the retard as the car's own pulls did`() {
-        fun expected(change: Double) = assertNotNull(history.expectedRetard(5000.0, 200.0, change, 25.0))
+        fun expected(change: Double) = assertNotNull(history.expectedRetard(5000.0, 200.0, change, 25.0)).retardDeg
         assertEquals(2.0, expected(0.0), 0.7)
         assertEquals(5.0, expected(3.0), 1.0)
         assertEquals(0.0, expected(-3.0), 0.7)
@@ -52,8 +54,54 @@ class KnockHistoryTest {
         assertEquals(KnockRiskLevel.LOW, level(-3.0))
         val cell = model.assess(5000.0, 200.0, 12.0, 15.0)
         assertTrue(cell.reason.startsWith("About ") && cell.reason.contains("with +3.0° timing"), cell.reason)
-        assertEquals(assertNotNull(history.expectedRetard(5000.0, 200.0, 3.0, 25.0)), cell.expectedRetardDeg)
+        assertEquals(assertNotNull(history.expectedRetard(5000.0, 200.0, 3.0, 25.0)).retardDeg, cell.expectedRetardDeg)
         assertNull(model.assess(5000.0, 300.0, 12.0, 15.0).expectedRetardDeg)
         assertEquals(KnockRiskLevel.HIGH, model.assess(5000.0, 300.0, 12.0, 15.0).level, "3° more at a load without logs keeps the old rule")
+    }
+
+    /** The same 12° at 45 °C took 4° more retard than at 5 °C: 0 and 4°. */
+    @Test
+    fun `hot air brings the knock that hot pulls had`() {
+        val byAir = KnockHistory.of(
+            List(8) { listOf(pull(10.0, iat = 5.0), pull(14.0, iat = 45.0).let { p -> p.copy(samples = p.samples.map { it.copy(timingDeg = 6.0) }) }) }
+        )
+        val cold = assertNotNull(byAir.expectedRetard(5000.0, 200.0, 0.0, 5.0)).retardDeg
+        val hot = assertNotNull(byAir.expectedRetard(5000.0, 200.0, 0.0, 45.0)).retardDeg
+        assertEquals(0.0, cold, 0.6)
+        assertEquals(4.0, hot, 0.6)
+    }
+
+    /** From logs to the table: the pulls of this and earlier revisions, at the intake temperature the run is given. */
+    @Test
+    fun `the simulator's knock table comes from the pulls of the car's revisions`() {
+        fun map(z: Double) = Map3d(arrayOf(50.0, 200.0), arrayOf(3000.0, 5000.0), Array(2) { arrayOf(z, z) })
+        fun tune(timing: Double) = EcuCalibrationSnapshot(label = "$timing", platform = EcuPlatform.ME7, kfzw = map(timing), displacementLiters = 2.7, cylinders = 6)
+        fun file(p: LoggedWotPull, n: Int) = p.samples.map { it.copy(sourceFile = "$n.csv", actualMapMbar = 2000.0, wgdcPct = 40.0, pedalPct = 100.0) }
+        val earlier = listOf(16.0, 8.0, 14.0, 10.0, 15.0, 11.0).mapIndexed { i, asked -> RevisionPulls(5 - i, listOf(pull(asked, iat = 20.0 + i), pull(asked, iat = 30.0 - i))) }
+        val plant = EnginePlantCalibrator.calibrate(file(pull(12.0), 1) + file(pull(12.0), 2), tune(12.0), earlier)
+        fun cell(change: Double, iat: Double = 25.0) = ClosedLoopEngineSimulator.compareBins(plant, tune(12.0), tune(12.0 + change), SimulationConditions(iatC = iat))
+            .knockAudit.singleOrNull { it.rpm == 5000.0 && it.loadPct == 200.0 }
+        val more = assertNotNull(cell(3.0))
+        assertEquals(KnockRiskLevel.HIGH, more.level)
+        assertEquals(5.0, assertNotNull(more.expectedRetardDeg), 1.0)
+        assertNull(cell(0.0), "2° expected")
+        assertTrue(assertNotNull(cell(3.0, iat = 60.0)?.expectedRetardDeg) > assertNotNull(more.expectedRetardDeg) + 0.1, "hotter air")
+        val alone = EnginePlantCalibrator.calibrate(file(pull(12.0), 1) + file(pull(12.0), 2), tune(12.0))
+        assertNull(alone.knock.assess(5000.0, 200.0, 12.0, 15.0).expectedRetardDeg, "two pulls are too few")
+    }
+
+    /** Eight pulls at 8° and none with knock, at 160 % and no more. */
+    @Test
+    fun `pulls without knock do not vouch for a load or a timing none of them ran`() {
+        val quiet = KnockHistory.of(List(8) { listOf(pull(8.0, load = 160.0)) })
+        val cells = Array(2) { r -> Array(3) { l -> KnockCellStats(4000.0 + 1000 * r, 120.0 + 40 * l, if (l < 2) 20 else 0, 0, 0.0, 8.0) } }
+        val model = KnockEnvelopeModel(doubleArrayOf(4000.0, 5000.0), doubleArrayOf(120.0, 160.0, 200.0), cells, doubleArrayOf(160.0, 160.0), quiet)
+        assertEquals(KnockRiskLevel.LOW, model.assess(5000.0, 160.0, 8.0, 9.0).level, "1° more where eight pulls had none")
+        val untriedTiming = model.assess(5000.0, 160.0, 8.0, 12.0)
+        assertEquals(KnockRiskLevel.HIGH, untriedTiming.level, "4° more than any pull had")
+        assertTrue("no knock-free precedent" in untriedTiming.reason, untriedTiming.reason)
+        val untriedLoad = model.assess(5000.0, 190.0, 8.0, 10.0)
+        assertEquals(KnockRiskLevel.HIGH, untriedLoad.level, "2° more at 30 % over the highest load logged")
+        assertTrue("above max logged load" in untriedLoad.reason, untriedLoad.reason)
     }
 }

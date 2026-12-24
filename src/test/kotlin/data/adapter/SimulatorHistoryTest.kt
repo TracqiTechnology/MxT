@@ -92,6 +92,19 @@ class SimulatorHistoryTest {
         assertTrue(gateway.runComparison(request(dir, 2, logs)).plant.summary.maxLoggedBoostMbar > peak + 300.0)
     }
 
+    /** A change of the conditions asks again while the first check runs: the same check is not made twice. */
+    @Test
+    fun `the check is made once for the same logs and BINs, and again for another engine`(@TempDir dir: File) {
+        val logs = mapOf(1 to log(dir, 1, 80.0), 2 to log(dir, 2, 15.0, 65.0), 3 to log(dir, 3, 40.0))
+        val gateway = PlantSimulationGateway()
+        val asked = request(dir, 3, logs)
+        val answers = listOf(asked, asked.copy(iatOverrideC = 60.0), asked.copy(baroOverrideMbar = 900.0)).parallelStream().map { gateway.heldOutAccuracy(it) }.toList()
+        assertNotNull(answers[0])
+        assertTrue(answers.all { it === answers[0] })
+        val other = assertNotNull(gateway.heldOutAccuracy(asked.copy(hasOpenCar = false, primaryDisplacementLiters = 4.2)))
+        assertFalse(other === answers[0], "a 4.2 l engine is another check")
+    }
+
     @Test
     fun `other conditions and another BIN mode change the run although the logs are read once`(@TempDir dir: File) {
         val logs = mapOf(1 to log(dir, 1, 40.0, 70.0))

@@ -19,6 +19,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -95,6 +96,8 @@ private data class SimulationRunKey(
     val readCommit: Long,
     val profileVersion: Int,
     val logSignature: String,
+    val history: Map<Int, List<SimulationLogRef>>,
+    val revisionModes: List<Triple<Int, Boolean, Boolean>>,
     val baroText: String,
     val iatText: String,
     val injRatioText: String,
@@ -318,6 +321,8 @@ class SimulatorViewModel(
                 readCommit = cal.readCommit,
                 profileVersion = profileVersion,
                 logSignature = logSignature,
+                history = logsInput?.takeIf { !it.customised }?.sameEcuLogsByRevision.orEmpty(),
+                revisionModes = ws.revisions.map { Triple(it.number, it.hack5120, it.hasOpenDefinition) },
                 baroText = nextBaroText,
                 iatText = nextIatText,
                 injRatioText = nextInjRatioText,
@@ -417,6 +422,7 @@ class SimulatorViewModel(
                         }
                     }
                     if (!checkable) return@launch
+                    delay(CHECK_AFTER_MS)
                     val accuracy = withContext(session.dispatchers.io) { checkAccuracy(request) }
                     synchronized(stateLock) {
                         if (runId == runSequence) _uiState.update { it.copy(accuracy = accuracy) }
@@ -512,4 +518,9 @@ class SimulatorViewModel(
 
     private fun sameFile(a: File, b: File): Boolean =
         runCatching { a.canonicalFile == b.canonicalFile }.getOrDefault(a.absolutePath == b.absolutePath)
+
+    private companion object {
+        /** The check cannot be stopped once it runs, so it waits until the user has stopped typing. */
+        const val CHECK_AFTER_MS = 400L
+    }
 }

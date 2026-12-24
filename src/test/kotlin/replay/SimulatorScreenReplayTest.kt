@@ -42,9 +42,9 @@ class SimulatorScreenReplayTest : ProjectReplayTest() {
         val ME7_XDF = File("example/me7/xdf/8D0907551M-20190711.xdf")
         val ME7_BIN = File("example/me7/bin/8D0907551M-0002 (16Bit KFZW).bin")
         val ME7_LOG = File("example/me7/logs/me7/log_typical_20200922_105012.csv")
-        val ME7_DRIVE_R0 = File("example/me7/logs/me7/log_typical_20181230_101420.csv")
-        val ME7_WIDEBAND_R0 = File("example/me7/logs/ziet/zeitronix.csv")
-        val ME7_DRIVE_R1 = File("example/me7/logs/me7/log_typical_20190120_150427.csv")
+        val ME7_DRIVE_R0 = File("example/me7/logs/me7/log_typical_20190120_150427.csv")
+        val ME7_DRIVE_R1 = File("example/me7/logs/me7/log_typical_20181230_101420.csv")
+        val ME7_WIDEBAND = File("example/me7/logs/ziet/zeitronix.csv")
         const val MED17_XDF_REL = "example/med17/404E/404E_normal.xdf"
         const val MED17_STOCK_REL = "example/med17/404E/MED17_1_62_STOCK.bin"
         const val MED17_OTS2_REL = "example/med17/404E/ots/ots-stage-2.bin"
@@ -168,25 +168,27 @@ class SimulatorScreenReplayTest : ProjectReplayTest() {
     // ── 1b. The check on past revisions ──────────────────────────────────
 
     /**
-     * R0 and R1 hold the example drives of December 2018 and January 2019, R0 with the Zeitronix log of its drive. Both were
-     * driven at 1.8 bar and 270 % load on a tune that asked for 2880 hPa, so the turbo is predicted, but the stock BIN asks for
+     * R0 and R1 hold the example drives of January 2019 and December 2018, and R2, on the car, only the Zeitronix log of R1's
+     * drive: R1's log stands in for the base's and still gets its lambda. Both were driven at 1.8 bar and 270 % load on a tune that asked for 2880 hPa, so the turbo is predicted, but the stock BIN asks for
      * 1550 hPa and 150 % at 5000 rpm: the simulator closes the throttle at that, 120 % under the logs.
      */
     @Test
     fun `ME7 car with pulls on two revisions shows how far off the simulator was on the later one`() {
         val store = firstStart()
         val bin = prepareMe7CarFiles("sim-me7-history")
-        val drives = listOf(ME7_DRIVE_R0, ME7_WIDEBAND_R0, ME7_DRIVE_R1).onEach { assertTrue(it.isFile, "missing $it") }
+        val drives = listOf(ME7_DRIVE_R0, ME7_DRIVE_R1, ME7_WIDEBAND).onEach { assertTrue(it.isFile, "missing $it") }
         val chooser = FakeFileChooser()
 
         app(chooser, window = WINDOW) {
             addCustomer("SimHistory")
             val car = createCar(chooser, bin, "ME7 S4")
-            projectFixture!!.logLibrary.import(car, 0, drives.take(2))
-            store.importRevision(car.id, bin, "January", flashedOn = null, onTheCar = true)
-            projectFixture!!.logLibrary.import(projectFixture!!.controller.openCar.value!!, 1, drives.drop(2))
-            assertEquals(listOf(ME7_DRIVE_R1.name), projectFixture!!.logLibrary.list(car.id, 1).map { it.name })
-            projectFixture!!.controller.openRevision(1)
+            store.importRevision(car.id, bin, "December", flashedOn = null, onTheCar = false)
+            store.importRevision(car.id, bin, "Wideband only", flashedOn = null, onTheCar = true)
+            drives.forEachIndexed { revision, drive ->
+                projectFixture!!.logLibrary.import(projectFixture!!.controller.openCar.value!!, revision, listOf(drive))
+                assertEquals(listOf(drive.name), projectFixture!!.logLibrary.list(car.id, revision).map { it.name })
+            }
+            projectFixture!!.controller.openRevision(2)
             waitUntil(timeoutMillis = 60_000) { projectFixture!!.tables.isNotEmpty() }
             click("rail-sub-Calibration")
             click("draft-create")
@@ -199,6 +201,9 @@ class SimulatorScreenReplayTest : ProjectReplayTest() {
             assertTrue(load.toDouble() in 80.0..150.0, shown)
             assertTrue(boost.toInt() < 250, shown)
             assertChartHasData("sim-chart-boost")
+            val logBar = textUnder("tool-logs-label")
+            assertTrue("1 log from Rev. 2" in logBar && "Calibrated from Rev. 1" in logBar, logBar)
+            assertTrue("795 WOT pts" in logBar && "λ measured on 795 WOT pts" in logBar, "every full-throttle row of the drive: $logBar")
         }
     }
 

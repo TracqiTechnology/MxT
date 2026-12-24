@@ -49,7 +49,9 @@ data class PlantCalibrationSummary(
     val warnings: List<String> = emptyList(),
     val notes: List<String> = emptyList(),
     /** Median logged ethanol content (%) when present in logs (e.g. DS1 `ethanolpercent`). */
-    val refEthanolPct: Double? = null
+    val refEthanolPct: Double? = null,
+    /** Full-throttle rows with a measured lambda. */
+    val measuredLambdaSamples: Int = 0
 )
 
 /** The car's turbo: [dynamics] fitted on its full-pedal pulls. */
@@ -133,7 +135,8 @@ data class AirflowPlantModel(
             plsol = pSafe,
             kfprg = kfprg,
             fpbrkds = me7Cal.kfpbrkAt(100.0, rpm),
-            ftbr = baseCal.ftbrAt(rpm, 150.0, iatC, coolantC)
+            ftbr = baseCal.ftbrAt(rpm, 150.0, iatC, coolantC),
+            vpsspls = 1.0
         )
         val nominalRl = Rlsol.rlsol(
             pu = baroMbar,
@@ -144,7 +147,8 @@ data class AirflowPlantModel(
             plsol = pSafe,
             kfprg = kfprg,
             fpbrkds = me7Cal.kfpbrkAt(initialRl.coerceIn(0.0, 480.0), rpm),
-            ftbr = baseCal.ftbrAt(rpm, initialRl, iatC, coolantC)
+            ftbr = baseCal.ftbrAt(rpm, initialRl, iatC, coolantC),
+            vpsspls = 1.0
         )
         return (nominalRl * ve).coerceIn(5.0, 500.0)
     }
@@ -464,8 +468,9 @@ data class KnockEnvelopeModel(
     val refIatC: Double = 25.0
 ) {
     /**
-     * Knock risk of a candidate ignition angle at `(rpm, loadPct)`: the retard the car's pulls lead to expect there, or,
-     * where too few pulls went near, what the base revision's own cell and the size of the change say.
+     * Knock risk of a candidate ignition angle at `(rpm, loadPct)`: the retard the car's pulls lead to expect there. Where
+     * too few pulls went near, and at a load or a timing none of them had, what the base revision's own cell and the size
+     * of the change say.
      */
     fun assess(
         rpm: Double,
@@ -481,15 +486,7 @@ data class KnockEnvelopeModel(
         val maxLoggedLoad = interpolateGrid(rpmGrid, maxLoggedLoadByRpm, rpm)
         val exceedsLoggedLoad = maxLoggedLoad > 20.0 && loadPct > maxLoggedLoad + 15.0
 
-        val expected = history.expectedRetard(rpm, loadPct, delta, iatC)
-        val (level, reason) = if (expected != null) {
-            val change = if (abs(delta) > 0.5) " with ${if (delta > 0) "+" else "−"}${fmt1(abs(delta))}° timing" else ""
-            when {
-                expected >= HIGH_RETARD_DEG -> KnockRiskLevel.HIGH
-                expected >= MODERATE_RETARD_DEG -> if (delta > 0.5) KnockRiskLevel.HIGH else KnockRiskLevel.MODERATE
-                else -> KnockRiskLevel.LOW
-            } to "About ${fmt1(expected)}° retard expected$change, from this car's pulls near this speed and load"
-        } else when {
+        val byCell = when {
             delta > 0.5 && cell.maxKnockRetardDeg >= 1.5 ->
                 KnockRiskLevel.HIGH to "Advances +${fmt1(delta)}° in a cell that already logged ${fmt1(cell.maxKnockRetardDeg)}° KR"
             delta > 2.5 && loadPct >= 120.0 ->
@@ -507,6 +504,18 @@ data class KnockEnvelopeModel(
             else ->
                 KnockRiskLevel.LOW to "Within logged knock-safe envelope"
         }
+        val expected = history.expectedRetard(rpm, loadPct, delta, iatC)
+        val byHistory = expected?.let {
+            val change = if (abs(delta) > 0.5) " with ${if (delta > 0) "+" else "−"}${fmt1(abs(delta))}° timing" else ""
+            when {
+                it.retardDeg >= HIGH_RETARD_DEG -> KnockRiskLevel.HIGH
+                it.retardDeg >= MODERATE_RETARD_DEG -> if (delta > 0.5) KnockRiskLevel.HIGH else KnockRiskLevel.MODERATE
+                else -> KnockRiskLevel.LOW
+            } to "About ${fmt1(it.retardDeg)}° retard expected$change, from this car's pulls near this speed and load"
+        }
+        // Pulls without knock do not vouch for a load or a timing that none of them ran.
+        val untried = exceedsLoggedLoad || (expected != null && expected.timingBeyondDeg > UNTRIED_TIMING_DEG)
+        val (level, reason) = if (byHistory == null || (untried && byCell.first > byHistory.first)) byCell else byHistory
 
         return KnockRiskAssessment(
             rpm = rpm,
@@ -518,14 +527,15 @@ data class KnockEnvelopeModel(
             loggedSampleCount = cell.sampleCount,
             level = level,
             reason = reason,
-            expectedRetardDeg = expected
+            expectedRetardDeg = expected?.retardDeg
         )
     }
 
     /** Scans the entire KFZW table and returns all cells with MODERATE or HIGH knock risk (sorted worst first). */
     fun auditKfzwTable(
         base: EcuCalibrationSnapshot,
-        candidate: EcuCalibrationSnapshot
+        candidate: EcuCalibrationSnapshot,
+        iatC: Double = refIatC
     ): List<KnockRiskAssessment> {
         val kfzwBase = base.kfzw ?: return emptyList()
         val kfzwCand = candidate.kfzw ?: return emptyList()
@@ -541,7 +551,7 @@ data class KnockEnvelopeModel(
                 if (!load.isFinite() || load < 50.0) continue
                 val baseZw = base.kfzwAt(rpm, load) ?: continue
                 val candZw = candidate.kfzwAt(rpm, load) ?: continue
-                val assessment = assess(rpm, load, baseZw, candZw)
+                val assessment = assess(rpm, load, baseZw, candZw, iatC)
                 if (assessment.level != KnockRiskLevel.LOW) {
                     flagged += assessment
                 }
@@ -560,6 +570,7 @@ data class KnockEnvelopeModel(
     private companion object {
         const val HIGH_RETARD_DEG = 4.5
         const val MODERATE_RETARD_DEG = 3.0
+        const val UNTRIED_TIMING_DEG = 2.5
     }
 }
 

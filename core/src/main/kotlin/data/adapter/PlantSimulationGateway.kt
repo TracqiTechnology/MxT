@@ -139,14 +139,18 @@ class PlantSimulationGateway : SimulationGateway {
         val bins: List<Triple<String, Long, Boolean>>,
         val definitions: List<TableDefinition>,
         val selectedMaps: Map<String, MapAssignment>,
-        val profileName: String?
+        /** What else a snapshot of a BIN takes from the request. */
+        val settings: List<Any?>
     )
+
+    /** One check at a time: a change of the conditions asks for the same one again while the last is still running. */
+    private val checking = Any()
 
     @Volatile
     private var lastAccuracy: Pair<AccuracyKey, HeldOutAccuracy?>? = null
 
-    override fun heldOutAccuracy(request: SimulationRunRequest): HeldOutAccuracy? {
-        if (!request.useCarHistory || request.activeDefinitions.isEmpty()) return null
+    override fun heldOutAccuracy(request: SimulationRunRequest): HeldOutAccuracy? = synchronized(checking) {
+        if (!request.useCarHistory || request.activeDefinitions.isEmpty()) return@synchronized null
         val base = request.baseRevisionNumber
         val revisions = request.sameEcuLogsByRevision.filterValues { it.isNotEmpty() }.keys.filter { base == null || it <= base }.sortedDescending()
         val runs = pullsOf(revisions, request, HELD_OUT_REVISIONS + TurboDynamics.MAX_REVISIONS)
@@ -154,16 +158,20 @@ class PlantSimulationGateway : SimulationGateway {
         val key = AccuracyKey(
             runs.map { run -> run.revision to request.sameEcuLogsByRevision.getValue(run.revision).map { keyOf(it, request.platform) } },
             bins.map { Triple(it.file.absolutePath, it.file.lastModified(), it.hack5120) },
-            request.activeDefinitions, request.selectedMaps, request.openCarProfileName
+            request.activeDefinitions, request.selectedMaps,
+            listOf(
+                request.platform, request.openCarProfileName, request.allProfiles, request.primaryDisplacementLiters, request.primaryNumCylinders,
+                request.hasOpenCar, request.ds1MapSwitchLabel
+            )
         )
-        lastAccuracy?.let { (of, accuracy) -> if (of == key) return accuracy }
+        lastAccuracy?.let { (of, accuracy) -> if (of == key) return@synchronized accuracy }
         val calibrations = runs.take(HELD_OUT_REVISIONS + 1).parallelStream().map { run ->
             run.revision to request.revisionBins[run.revision]?.takeIf { it.file.isFile }?.let { bin ->
                 val maps = FileInputStream(bin.file).use { BinParser.parseToList(it, request.activeDefinitions) }
                 snapshotOf(request, bin, maps, "", detectDs1MapSwitchLabel(run.pulls.map { it.samples }, request.ds1MapSwitchLabel))
             }
         }.toList().toMap()
-        return PlantBacktestValidator.accuracyOf(PlantBacktestValidator.heldOut(runs, HELD_OUT_REVISIONS) { calibrations[it] })
+        PlantBacktestValidator.accuracyOf(PlantBacktestValidator.heldOut(runs, HELD_OUT_REVISIONS) { calibrations[it] })
             .also { lastAccuracy = key to it }
     }
 
@@ -200,6 +208,9 @@ class PlantSimulationGateway : SimulationGateway {
 
     private data class LogKey(val path: String, val modified: Long, val length: Long, val platform: EcuPlatform, val hack5120: Boolean)
 
+    /** Most of a car's logs hold no pull, and there can be hundreds between two revisions that do. */
+    private val logsWithoutPulls: MutableSet<LogKey> = ConcurrentHashMap.newKeySet()
+
     /** A car's logs are megabytes each and the same ones are read on every run, so their pulls are kept. */
     private val pullsByLog = object : LinkedHashMap<LogKey, List<LoggedWotPull>>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: Map.Entry<LogKey, List<LoggedWotPull>>) = size > 300
@@ -220,9 +231,10 @@ class PlantSimulationGateway : SimulationGateway {
 
     private fun pullsIn(log: SimulationLogRef, platform: EcuPlatform): List<LoggedWotPull> {
         val key = keyOf(log, platform)
+        if (key in logsWithoutPulls) return emptyList()
         synchronized(pullsByLog) { pullsByLog[key] }?.let { return it }
         val pulls = PlantLogLoader.segmentWotPulls(PlantLogLoader.loadFiles(listOf(log.file), platform, hack5120Fallback = log.hack5120))
-        synchronized(pullsByLog) { pullsByLog[key] = pulls }
+        if (pulls.isEmpty()) logsWithoutPulls += key else synchronized(pullsByLog) { pullsByLog[key] = pulls }
         return pulls
     }
 

@@ -201,7 +201,7 @@ object ClosedLoopEngineSimulator {
         val baseRes = simulatePull(plant, effBase, conditions, referenceBase = effBase)
         val candRes = simulatePull(plant, effCand, conditions, referenceBase = effBase)
         val changes = effBase.diffAgainst(effCand)
-        val knockAudit = plant.knock.auditKfzwTable(effBase, effCand)
+        val knockAudit = plant.knock.auditKfzwTable(effBase, effCand, conditions.iatC)
         val highlights = buildHighlights(baseRes, candRes, effBase, effCand, changes, knockAudit)
         return BinComparisonResult(
             plant = plant,
@@ -474,9 +474,10 @@ object ClosedLoopEngineSimulator {
         val nextPvdks = plant.turbo.nextAbsPressure(pvdksIn, rpm, wgdc, baro, iat, dt)
 
         // ── Link 4: Physical airflow & ECU measured load ───────────────
-        // Past the request the ECU closes the throttle, and the engine gets the load asked for whatever the turbo makes.
+        // Past the request the ECU closes the throttle, and the engine gets the pressure and load asked for whatever the turbo makes.
         val breathed = if (simAdapter.throttleHoldsRequest) plant.airflow.breathedPressure(pvdksIn, pssol) else pvdksIn
-        val rlTrue = plant.airflow.trueLoadPct(rpm, breathed, baro, iat, clt, referenceBase)
+        val drawn = plant.airflow.trueLoadPct(rpm, breathed, baro, iat, clt, referenceBase)
+        val rlTrue = if (simAdapter.throttleHoldsRequest) min(drawn, rlsol) else drawn
         val airflowKgH = plant.airflow.trueAirflowKgH(rpm, rlTrue)
         val measuredLoad = simAdapter.computeEcuMeasuredLoad(
             actualPressureMbar = breathed,

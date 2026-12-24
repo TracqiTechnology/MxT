@@ -12,19 +12,22 @@ import kotlin.math.roundToInt
  * What the car's logged pulls say about knock: how much timing the ECU pulled at each speed, load, timing and intake
  * temperature. [expectedRetard] reads the same off them for a pull that has not been driven.
  *
- * On 4,057 held-out cells of one S4 (the next revision each time) an expected retard of 4.5° or more found 79 % of the
- * cells that then knocked 6° or more and flagged 4 % of those that stayed under 3°.
+ * On 4,352 cells of one S4's pulls, each simulated from the revisions before it, the cells rated high held 76 % of those
+ * that then knocked 6° or more and 6 % of those that stayed under 3°.
  */
 class KnockHistory private constructor(private val cells: List<Cell>) {
 
     /** One pull over 500 rpm. [timing] is what the maps asked for, before the retard. */
     private class Cell(val age: Int, val rpm: Double, val load: Double, val timing: Double, val iat: Double, val maxRetard: Double)
 
+    /** [timingBeyondDeg] is how much more timing is asked for than any pull near had; negative when one had more. */
+    data class Expectation(val retardDeg: Double, val timingBeyondDeg: Double)
+
     /**
      * The largest knock retard to expect at [loadPct] with [timingChangeDeg] more timing than the base revision ran
      * there; null when too few pulls went near.
      */
-    fun expectedRetard(rpm: Double, loadPct: Double, timingChangeDeg: Double, iatC: Double): Double? {
+    fun expectedRetard(rpm: Double, loadPct: Double, timingChangeDeg: Double, iatC: Double): Expectation? {
         val near = cells.filter { abs(it.rpm - rpm) <= CELL_RPM && abs(it.load - loadPct) <= NEAR_LOAD }
         if (near.size < MIN_CELLS) return null
         val w = DoubleArray(near.size) {
@@ -50,7 +53,8 @@ class KnockHistory private constructor(private val cells: List<Cell>) {
             a[r][r] += HOLD[r]
             b[r] += HOLD[r] * USUAL[r]
         }
-        return LUDecomposition(Array2DRowRealMatrix(a, false)).solver.solve(ArrayRealVector(b, false)).getEntry(0).coerceIn(0.0, 15.0)
+        val retard = LUDecomposition(Array2DRowRealMatrix(a, false)).solver.solve(ArrayRealVector(b, false)).getEntry(0).coerceIn(0.0, 15.0)
+        return Expectation(retard, timing - near.maxOf { it.timing })
     }
 
     companion object {

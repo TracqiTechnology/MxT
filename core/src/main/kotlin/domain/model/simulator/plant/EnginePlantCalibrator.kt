@@ -98,7 +98,8 @@ object EnginePlantCalibrator {
             dominantGear = dyno.calibratedGear,
             warnings = warnings,
             notes = notes,
-            refEthanolPct = refEthanolPct
+            refEthanolPct = refEthanolPct,
+            measuredLambdaSamples = measuredWot
         )
 
         return EnginePlantModel(
@@ -130,7 +131,7 @@ object EnginePlantCalibrator {
             warnings += "No full-pedal pull with boost and WGDC in the logs; using a default turbo."
             return TurboPlantModel(TurboDynamics.DEFAULT, refBaro, refIat, Double.NaN)
         }
-        val used = history.filter { it.pulls.isNotEmpty() }.take(TurboDynamics.MAX_REVISIONS - 1).map { it.revision }
+        val used = TurboDynamics.taughtBy(pulls, history).map { it.revision }
         if (used.isNotEmpty()) {
             notes += "Turbo fitted on this revision's logs and those of " + used.joinToString(", ") { "Rev. $it" } + "."
         }
@@ -277,7 +278,8 @@ object EnginePlantCalibrator {
                     plsol = s.actualMapMbar,
                     kfprg = me7Cal.kfprgAt(s.rpm),
                     fpbrkds = me7Cal.kfpbrkAt(s.actualLoadPct.coerceIn(0.0, 480.0), s.rpm),
-                    ftbr = baseCal.ftbrAt(s.rpm, s.actualLoadPct, s.iatC, s.coolantC)
+                    ftbr = baseCal.ftbrAt(s.rpm, s.actualLoadPct, s.iatC, s.coolantC),
+                    vpsspls = 1.0
                 )
             }
             s.rpm to (if (modelRl > 5.0) (s.actualLoadPct / modelRl).coerceIn(0.50, 1.85) else 1.0)
