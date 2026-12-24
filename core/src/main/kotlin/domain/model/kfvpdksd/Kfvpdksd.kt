@@ -269,14 +269,17 @@ data class Kfvpdksd(val kfvpdksd: Array<Array<Double>>) {
             return top.sum() / top.size
         }
 
-        /** Boost (pvdks - pus, mbar) per [rpmAxis] row: the mean of the largest 5 % of its WOT samples. For the chart. */
+        /**
+         * Boost (pvdks - pus, mbar) per [rpmAxis] row: the mean of the largest 5 % of its WOT samples, NaN for a row
+         * without any. For the chart.
+         */
         fun parsePressure(
             log: Map<Me7LogFileContract.Header, List<Double>>,
             rpmAxis: Array<Double>,
             maxWgdcPercent: Double? = null
         ): Array<Double> {
             val bins = wotSamples(log, rpmAxis, maxWgdcPercent)
-            return Array(rpmAxis.size) { i -> topFiveMean(bins[i].map { it.boost }) }
+            return Array(rpmAxis.size) { i -> if (bins[i].isEmpty()) Double.NaN else topFiveMean(bins[i].map { it.boost }) }
         }
 
         /**

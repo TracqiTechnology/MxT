@@ -709,7 +709,7 @@ Required Logged Parameters:
 In MxT:
 
 * Import the logs into the revision; the logs bar names the logs the tab reads, and **Change logs** picks others
-* Wait for MxT to finish the parse and calculations. **Boost Chart** plots the maximum boost reached at each RPM
+* Wait for MxT to finish the parse and calculations. **Boost Chart** plots the maximum boost reached at each RPM. An RPM the logs never reached at full throttle is a gap in the line and a blank cell, not 0 psi
 * **KFVPDKSD Table** shows the current map beside the suggested one. **Write KFVPDKSD to R1** writes it
 
 <img src="/documentation/images/kfvpdksd_table.png" alt="KFVPDKSD Table: the current map beside the suggested one" width="800">

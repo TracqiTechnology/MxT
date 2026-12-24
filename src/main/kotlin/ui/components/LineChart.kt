@@ -42,7 +42,12 @@ data class ChartSeries(
     val showPoints: Boolean = false,
     val strokeWidth: Float = 2f,
     /** Draw the line dashed (a reference the actual series is measured against). */
-    val dashed: Boolean = false
+    val dashed: Boolean = false,
+    /**
+     * A point without a value (NaN) is a gap: the line stops before it and starts again after it, and the x axis
+     * still covers it. Otherwise the line joins the points on both sides, as sparse log channels need.
+     */
+    val showGaps: Boolean = false
 )
 
 /** The series a [LineChart] draws, published as semantics so the plotted points can be read. */
@@ -73,9 +78,11 @@ fun LineChart(
         return
     }
 
-    val bounds = remember(allPoints) {
-        val xMin = allPoints.minOf { it.first }
-        val xMax = allPoints.maxOf { it.first }
+    val gapXs = series.filter { it.showGaps }.flatMap { it.points }.map { it.first }.filter { it.isFinite() }
+    val bounds = remember(allPoints, gapXs) {
+        val xs = allPoints.map { it.first } + gapXs
+        val xMin = xs.min()
+        val xMax = xs.max()
         val yMin = allPoints.minOf { it.second }
         val yMax = allPoints.maxOf { it.second }
         val xPad = if (xMax - xMin == 0.0) 1.0 else (xMax - xMin) * 0.05
@@ -254,14 +261,22 @@ private fun DrawScope.drawChartArea(
     // Base vs Candidate traces remain clearly distinguishable instead of hidden under a solid line.
     val drawOrder = seriesList.filterNot { it.dashed } + seriesList.filter { it.dashed }
     for (series in drawOrder) {
-        val sorted = series.points.filter { it.first.isFinite() && it.second.isFinite() }.sortedBy { it.first }
+        val inOrder = series.points.filter { it.first.isFinite() }.sortedBy { it.first }
+        val sorted = inOrder.filter { it.second.isFinite() }
         if (sorted.isEmpty()) continue
 
         if (series.showLine && sorted.size > 1) {
             val path = Path().apply {
-                moveTo(mapX(sorted[0].first), mapY(sorted[0].second))
-                for (i in 1 until sorted.size) {
-                    lineTo(mapX(sorted[i].first), mapY(sorted[i].second))
+                var joined = false
+                for ((x, y) in if (series.showGaps) inOrder else sorted) {
+                    when {
+                        !y.isFinite() -> joined = false
+                        joined -> lineTo(mapX(x), mapY(y))
+                        else -> {
+                            moveTo(mapX(x), mapY(y))
+                            joined = true
+                        }
+                    }
                 }
             }
             val dash = if (series.dashed) PathEffect.dashPathEffect(floatArrayOf(14f, 10f)) else null
