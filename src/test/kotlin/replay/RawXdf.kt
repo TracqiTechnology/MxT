@@ -122,8 +122,8 @@ class RawXdf(file: File, extra: List<Table> = emptyList(), private val sixDecima
     }
 
     private fun kfurl(equation: String): String = when (equation.substringBefore('*').trim()) {
-        "0.000005" -> "0.3 / 65536 * X"
-        "0.000003", "0.0000025" -> "0.15 / 65536 * X"
+        "0.000005" -> "0.00000457763671875 * X"
+        "0.000003", "0.0000025" -> "0.000002288818359375 * X"
         else -> equation
     }
 

@@ -3,6 +3,7 @@ package data.repository
 import data.model.EcuPlatform
 import data.parser.a2l.A2lParser
 import data.parser.bin.BinParser
+import data.parser.bin.InlineLayout
 import data.parser.csv.WinOlsCsvMapDefinition
 import data.parser.csv.WinOlsCsvParser
 import data.parser.kp.KpHintParser
@@ -130,6 +131,8 @@ class StoreCalibrationRepository(
     private var lastDefKey: DefKey? = null
     private var inFlightDefKey: DefKey? = null
     private var cachedDefs: ParsedDefs = ParsedDefs()
+    /** [cachedDefs] on the axes the ECU reads in the BIN of [cachedTables]; null while no BIN is read. */
+    private var cachedOnEcuAxes: List<TableDefinition>? = null
     private var lastBinKey: BinKey? = null
     private var inFlightBinKey: BinKey? = null
     private var cachedTables: List<Pair<TableDefinition, Map3d>> = emptyList()
@@ -185,6 +188,7 @@ class StoreCalibrationRepository(
                 lastBinKey = null
                 inFlightBinKey = null
                 cachedTables = emptyList()
+                cachedOnEcuAxes = null
                 cachedMapSource = null
                 cachedXdfSource = null
                 cachedBinParseError = null
@@ -260,6 +264,7 @@ class StoreCalibrationRepository(
                     // #160 / #200: never show the previous BIN's or previous definition's maps while a new file is read.
                     lastBinKey = null
                     cachedTables = emptyList()
+                    cachedOnEcuAxes = null
                     cachedMapSource = null
                     cachedXdfSource = null
                     cachedBinParseError = null
@@ -289,9 +294,12 @@ class StoreCalibrationRepository(
                 } ?: parseDefinitions(xdfFile, csvFile, kpFile, a2lFile)
 
                 var binErr: String? = null
+                var onEcuAxes: List<TableDefinition>? = null
                 val parsedTables = if (!closed && generation == parseGeneration.get() && binFile != null && binFile.isFile && defs.merged.isNotEmpty()) {
                     try {
-                        BinParser.parseToList(ByteArrayInputStream(binFile.readBytes()), defs.merged)
+                        val bytes = binFile.readBytes()
+                        onEcuAxes = InlineLayout.onEcuAxes(bytes, defs.merged)
+                        BinParser.parseToList(ByteArrayInputStream(bytes), defs.merged)
                     } catch (e: Throwable) {
                         if (e is kotlinx.coroutines.CancellationException) throw e
                         binErr = e.message ?: e.javaClass.simpleName
@@ -311,6 +319,7 @@ class StoreCalibrationRepository(
                         lastBinKey = binKey
                         inFlightBinKey = null
                         cachedTables = parsedTables
+                        cachedOnEcuAxes = onEcuAxes
                         cachedMapSource = if (binErr == null && binFile != null && binFile.isFile && parsedTables.isNotEmpty()) binFile else null
                         cachedXdfSource = if (defs.xdfError == null && defs.xdfDefs.isNotEmpty()) xdfFile else null
                         cachedBinParseError = binErr
@@ -419,7 +428,7 @@ class StoreCalibrationRepository(
     private fun buildSnapshotLocked(binFile: File?, a2lFile: File?, writeCommit: Long): CalibrationState =
         CalibrationState(
             tables = cachedTables,
-            tableDefinitions = cachedDefs.merged,
+            tableDefinitions = cachedOnEcuAxes ?: cachedDefs.merged,
             binFile = binFile,
             mapSource = cachedMapSource,
             readCommit = cachedReadCommit,

@@ -63,6 +63,13 @@ object InlineLayout {
     private const val MAX_BLOCK_STEPS = 64
     private const val MAX_AXIS_POINTS = 64
 
+    /**
+     * [definitions] with the [Kind.KNOWN_AXIS] corrections alone, which hold for every BIN of that software. For the list
+     * that says which maps share an axis: with the axes as written, a write would leave out maps that the ECU reads there.
+     */
+    fun onEcuAxes(bytes: ByteArray, definitions: List<TableDefinition>): List<TableDefinition> =
+        if (Me7Axes551M.isIn(bytes)) definitions.map { Me7Axes551M.corrected(it) ?: it } else definitions
+
     fun resolve(bytes: ByteArray, definitions: List<TableDefinition>): Result {
         val adjustments = mutableListOf<Adjustment>()
         val known = Me7Axes551M.takeIf { it.isIn(bytes) }

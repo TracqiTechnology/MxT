@@ -43,7 +43,8 @@ import support.runReplayUiTest
  *
  *   R1  2019 XDF, no logs (first cam row), KLAF read from the BIN (#192: the bundled XDF has Bosch's KFURL, KUMSRL, KFPRG
  *       and KLAF, so it gives the DAMOS reading, 58.63 % at 6000 rpm; before #192 it gave 64.03 % with the isentropic curve)
- *   R2  the old rounded 2019 scales with a KLAF definition at 0x14766 (test-only XDF, unchanged by #192)
+ *   R2  the old rounded 2019 scales, but KFURL's, which MxT puts back at 0.3/65536, with a KLAF definition at 0x14766
+ *       (test-only XDF, unchanged by #192)
  *   R3  R1 with cam 20 at 4000 / 5000 / 6000 rpm
  *
  * The stock BIN holds 3308 ... 32899 (50.20 % at 6000 rpm) and the old model computed 53.73 % there.
@@ -70,8 +71,8 @@ class Wdkugdn161ReplayTest {
         // N1 equals the oracle's D1 (the DAMOS scales).
         val R1 = listOf(7.0744, 12.8631, 16.6378, 22.5654, 28.6325, 32.0974, 36.3424, 39.8973, 42.7682, 45.6928, 53.4783, 58.6273)
         val R1_WORDS = intArrayOf(4636, 8429, 10903, 14788, 18764, 21035, 23817, 26147, 28028, 29945, 35047, 38421)
-        val R2 = listOf(7.7632, 13.7891, 18.1759, 24.2729, 30.2493, 34.4174, 38.3514, 41.7158, 45.0129, 48.3459, 58.8077, 64.5672)
-        val R2_WORDS = intArrayOf(5087, 9036, 11910, 15906, 19822, 22554, 25131, 27336, 29497, 31681, 38537, 42311)
+        val R2 = listOf(7.2144, 13.0515, 16.9364, 23.0173, 28.9618, 32.5694, 36.7516, 40.2948, 43.2027, 46.2331, 54.5612, 59.8342)
+        val R2_WORDS = intArrayOf(4727, 8552, 11098, 15083, 18978, 21342, 24083, 26405, 28311, 30296, 35754, 39209)
         val R3 = R1.take(9) + listOf(44.6063, 49.9237, 58.1527)
         val R3_WORDS = R1_WORDS.take(9).toIntArray() + intArrayOf(29233, 32718, 38110)
         val R5 = R1.take(9) + listOf(45.1462, R1[10], R1[11])

@@ -10,9 +10,10 @@ import kotlin.test.fail
  * What a session's logs ask of the boost and throttle maps, worked out from the CSV text and the BIN's bytes by the
  * rules of Bosch's Funktionsrahmen. The rules and their sources are written out in [LdrpidW4], [OptimizerW9] and
  * [ThrottleW10], which hold hand-derived tables for a few BINs; this works for every BIN. No code here is MxT's.
- * [pressureUnit] is what the BIN calls one logged hPa: 0.5 where it counts in halves for a bigger sensor.
+ * [pressureUnit] is what the BIN calls one logged hPa: 0.5 where it counts in halves for a bigger sensor. A [halved] BIN
+ * whose definition shows those halves doubled has 1.
  */
-class LogOracle(private val proof: TuneProof, private val logs: List<File>, private val pressureUnit: Double) {
+class LogOracle(private val proof: TuneProof, private val logs: List<File>, private val pressureUnit: Double, private val halved: Boolean) {
 
     /** One full-throttle row: engine speed, pressure before the throttle, ambient, the two duties and the requested boost over ambient. */
     private class Row(val rpm: Double, val pressure: Double, val ambient: Double, val duty: Double?, val steadyDuty: Double?, val request: Double?,
@@ -170,7 +171,7 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
      * within 30 hPa of the requested one. A [halved] BIN's KFURL is per half hPa in the ECU's own scale, 0.3 / 65536 a
      * count, and per logged hPa in a definition's smaller one.
      */
-    fun filling(brk: RawXdf.Table, url: RawXdf.Table, before: ByteArray, after: ByteArray, halved: Boolean) {
+    fun filling(brk: RawXdf.Table, url: RawXdf.Table, before: ByteArray, after: ByteArray) {
         val old = Upright(brk, before); val new = Upright(brk, after)
         val unit = (if (halved && url.z.oneCount(before) > 4e-6) 0.5 else 1.0) / pressureUnit
         val slope = Upright(url, before)
@@ -370,15 +371,19 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         (if ((limit.x?.values(bin)?.flatten()?.size ?: 0) > 1) limit.x!! else limit.y!!).values(bin).flatten() to limit.z.values(bin).flatten()
     }
 
-    /** The pressure a load needs at an engine speed and an intake temperature, as [coldAir] gives the formula. */
+    /**
+     * The pressure a load needs at an engine speed and an intake temperature, as [coldAir] gives the formula. The 2017 XDFs
+     * and the 5120 definition list KFURL and KFPRG only as a doubled sensor reads them, in twice the BIN's own pressures.
+     */
     private fun pressures(bin: ByteArray): (Double, Double, Double) -> Double {
         fun first(name: String, rpm: Double) = Upright(map(name), bin).let { u -> at(u.rpm, u.z.map { it.first() }, rpm) }
         fun curve(name: String, x: Double) = map(name).let { t -> at(t.x!!.values(bin).flatten().takeIf { it.size > 1 } ?: t.y!!.values(bin).flatten(), t.z.values(bin).flatten(), x) }
+        val own = (if (map("KFURL").z.oneCount(bin) < 4e-6) 0.5 else 1.0) * (if (halved && pressureUnit == 1.0) 2 else 1)
         val coolant = Upright(map("KFFWTBR"), bin); val brake = Upright(map("KFPBRK"), bin)
         return { rpm, load, tans ->
             val air = tans + (90 - tans) * at(coolant.rpm, coolant.z.map { at(coolant.x, it, load) }, rpm)
             val warm = 273 / (273 + air) * curve("FWFTBRTA", tans)
-            (load / (first("KFURL", rpm) * warm) + first("KFPRG", rpm)) / at(brake.rpm, brake.z.map { at(brake.x, it, load) }, rpm)
+            own * (load / (first("KFURL", rpm) * warm) + first("KFPRG", rpm)) / at(brake.rpm, brake.z.map { at(brake.x, it, load) }, rpm)
         }
     }
 

@@ -49,6 +49,31 @@ class IntakeTempAgentTest {
         put("calculator", "intake_temp"); put("apply_to_draft", apply); put("dry_run", dryRun); if (peak != null) put("peak_load_pct", peak)
     })
 
+    /**
+     * The 2017 XDF points LDORXN and eight other maps at 0x197B6; the ECU reads them on the boost maps' engine speeds at
+     * 0x10085 (count 08, then 19 26 32 3f 4b 64 7d 96 x 40 rpm), where the 2019 XDF has them. KFLDHBN's 5000 and 6000 rpm
+     * rows start with 71 and 6d, so 5200 rpm is 113 - 4 / 5 = 112.2 counts.
+     */
+    @Test
+    fun `an engine speed moved through the 2017 XDF takes every map along that the ECU reads there`(@TempDir tmp: File) =
+        onStock(tmp, File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf")) { engine, draft ->
+            val shown = engine.callTool("mxt_inspect_map", buildJsonObject { put("action", "get"); put("map_name", "LDORXN") })
+            assertEquals(
+                setOf("KFLDIOPU", "TLDIAPN", "TLDOBN", "KFLDRQ2", "TABLDOBN", "TLDOBAN", "KFLDHBN", "KFLDHBN_PSI", "KFLDHBN_mBar", "LDPBN", "RLKRLDA"),
+                shown["shared_axis_tables"]!!.jsonArray.map { it.jsonPrimitive.content }.toSet()
+            )
+            val written = engine.callTool("mxt_write_map", buildJsonObject {
+                put("map_name", "LDORXN")
+                put("x_axis", kotlinx.serialization.json.JsonArray(listOf(1000, 1520, 2000, 2520, 3000, 4000, 5200, 6000).map { kotlinx.serialization.json.JsonPrimitive(it) }))
+                put("confirm_shared_axes", true)
+            })
+            assertTrue(written.ok, "$written")
+            val now = draft.readBytes()
+            assertEquals(130, now[0x1008B].toInt() and 0xFF, "5200 rpm")
+            assertEquals(112, now[0x19816 + 6 * 8].toInt(), "KFLDHBN at 5200 rpm")
+            assertContentEquals(stock.readBytes().copyOfRange(0x197B6, 0x197BE), now.copyOfRange(0x197B6, 0x197BE), "KFLDRXO's engine speeds")
+        }
+
     @Test
     fun `intake_temp reports the cold requests and writes them to the draft`(@TempDir tmp: File) = onStock(tmp) { engine, draft ->
         val looked = engine.intakeTemp()

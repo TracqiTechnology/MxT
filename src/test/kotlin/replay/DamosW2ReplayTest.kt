@@ -287,7 +287,7 @@ class DamosW2ReplayTest : ReplayTestBase() {
 
     private fun mapList(run: Run, pair: BinPair, def: Def, session: ReplaySession, bin: ByteArray): List<String> {
         val shown = session.shown
-        // What the parsers handed to BinParser, before it adjusts a definition to the layout this BIN has.
+        // What BinParser gets, before it adjusts a definition to the layout this BIN has; the axes of [RawXdf.ECU_AXES] are right by then.
         val parsed = session.definitions
         assertEquals(parsed.map { it.tableName }, shown.map { it.first.tableName }, "$pair: parsed and shown tables")
 

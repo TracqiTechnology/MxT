@@ -122,7 +122,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         /** The recorded logs, as the engine this tune is for logs them: its learned correction asks for 15 % more fuel, or 13 % less. */
         val asked = if (tune == Tune.MORE) 1.15 else 0.87
         val logs: List<File> by lazy { asking(logsOf(pair.platform), asked) }
-        val oracle by lazy { LogOracle(proof, logs, pressureUnit()) }
+        val oracle by lazy { LogOracle(proof, logs, pressureUnit(), halved) }
 
         /** A 5120 BIN counts pressure in halves, on KFLDIMX's own axis too unless the definition shows it doubled again. The logs are from a stock sensor. */
         private fun pressureUnit(): Double {
@@ -1119,7 +1119,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun fromLogs(maps: Map<String, RawXdf.Table>, before: ByteArray, after: ByteArray, throughKfldrl: Boolean) {
             // Not picked in Setup: the listing in the ECU's own scale, not the smaller one for a doubled sensor.
             val slope = if (projectFixture!!.findMap(CalibrationMapSlot.KFURL) != null) table(CalibrationMapSlot.KFURL) else proof.xdf.tables.filter { it.name == "KFURL" }.maxByOrNull { it.z.oneCount(before) }
-            maps["KFPBRK"]?.let { oracle.filling(it, slope ?: fail("$name: KFPBRK is corrected without a KFURL"), before, after, halved) }
+            maps["KFPBRK"]?.let { oracle.filling(it, slope ?: fail("$name: KFPBRK is corrected without a KFURL"), before, after) }
             maps["KFLDIMX"]?.let { proof.saw("Optimizer", "KFLDIMX cells the logs reach", 0.0, oracle.steadyDuty(it, table(CalibrationMapSlot.KFLDRL), before, after, throughKfldrl).toDouble()) }
         }
 
