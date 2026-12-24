@@ -79,7 +79,7 @@ class QuickCarExportReplayTest : QuickCarBase() {
         val store = firstStart()
         val chooser = FakeFileChooser()
 
-        app(chooser) {
+        app(chooser, paint = true) {
             openBin(chooser, userBin)
             waitForTag("copy-notice")
             val car = carsOf(store).single()

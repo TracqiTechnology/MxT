@@ -26,8 +26,10 @@ import org.junit.jupiter.api.Tag
 import replay.RevisionLogsInteractions.importOnTool
 import replay.TunerSession404e.allTexts
 import replay.TunerSession404e.sha256
+import support.GatedDispatchers
 import support.PrivateTestData
 import support.RequiresPrivateTestData
+import support.WorkGate
 import ui.components.FileChooser
 import ui.components.LocalFileChooser
 import ui.navigation.MxTApp
@@ -124,6 +126,15 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
         typeInto("draft-finish-name", note)
         click("draft-finish-confirm")
         waitUntil(timeoutMillis = WAIT_MS) { !exists("draft-banner") }
+        waitForIdle()
+    }
+
+    /** Clicks Reload and does [meanwhile] while the load it started is unfinished; returns once that load has ended. */
+    private fun SkikoComposeUiTest.reloadHeldUntil(gate: WorkGate, meanwhile: () -> Unit) {
+        gate.holdOnly { click("tool-logs-reload") }
+        meanwhile()
+        gate.release()
+        gate.awaitQuiescent()
         waitForIdle()
     }
 
@@ -428,6 +439,8 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
             writeBytes(ds1Log3.readBytes() + "\n\n".toByteArray())
         }
         val storeRoot = tempDir("mxt-r3-race-med17-store")
+        val gate = WorkGate()
+        fixtureDispatchers = GatedDispatchers(gate)
         firstStart(storeRoot)
         val chooser = FakeFileChooser()
         val clipboard = InMemoryClipboard()
@@ -453,12 +466,8 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
             importOnTool(chooser, listOf(ds1Log1, ds1Log2, ds1Log3), revision = 0)
             // Wait for initial load so Reload link is present
             waitUntil(timeoutMillis = WAIT_MS) { exists("tool-logs-reload") }
-            // Fire Reload AND immediately click Finish R1 WITHOUT waiting for parse to finish!
-            onNodeWithTag("tool-logs-reload").performClick()
-            finishDraftAndWait("R1 MidParse FT")
-            // Give any in-flight Dispatchers.IO parse plenty of time to finish and try to overwrite state!
-            Thread.sleep(2500)
-            waitForIdle()
+            // Finish R1 while the parse that Reload started is unfinished; then let it end and try to overwrite state!
+            reloadHeldUntil(gate) { finishDraftAndWait("R1 MidParse FT") }
             assertFalse(
                 exists("fuel-trim-status") && text("fuel-trim-status").contains("Loaded", ignoreCase = true),
                 "RACE BUG: stale Fuel Trim IO callback overwrote 0-log R1 with '${if (exists("fuel-trim-status")) text("fuel-trim-status") else ""}'"
@@ -473,10 +482,7 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
             openTab("LDRPID")
             importOnTool(chooser, listOf(ds1Log2Rev1, ds1Log3Rev1), revision = 1)
             waitUntil(timeoutMillis = WAIT_MS) { exists("tool-logs-reload") }
-            onNodeWithTag("tool-logs-reload").performClick()
-            finishDraftAndWait("R2 MidParse LDRPID")
-            Thread.sleep(2500)
-            waitForIdle()
+            reloadHeldUntil(gate) { finishDraftAndWait("R2 MidParse LDRPID") }
             assertFalse(
                 exists("ldrpid-nonlinear-root"),
                 "RACE BUG: stale LDRPID IO callback re-populated ldrpid-nonlinear-root on 0-log R2!"
@@ -486,13 +492,10 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
             createDraftAndWait()
             openSection("Optimizer")
             importOnTool(chooser, listOf(ds1Log2Rev2, ds1Log3Rev2), revision = 2)
-            waitUntil(timeoutMillis = WAIT_MS) { exists("tool-logs-reload") }
-            onNodeWithTag("tool-logs-reload").performClick()
-            finishDraftAndWait("R3 MidParse Opt")
-            Thread.sleep(2500)
-            waitForIdle()
+            waitUntil(timeoutMillis = WAIT_MS) { exists("tool-logs-reload") && exists("opt-analysis-summary") }
+            reloadHeldUntil(gate) { finishDraftAndWait("R3 MidParse Opt") }
             assertFalse(
-                exists("opt-signal-chain-root") && allTexts().any { it.contains("WOT pulls", ignoreCase = true) },
+                exists("opt-analysis-summary"),
                 "RACE BUG: stale Optimizer IO callback painted old results onto 0-log R3!"
             )
 
@@ -505,6 +508,8 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
         val (bin, _) = prepareMe7CarFiles("mxt-r3-race-me7-car")
         val clLog = File(PROJECT_ROOT, "example/me7/logs/me7/log_typical_20200825_141742.csv")
         val storeRoot = tempDir("mxt-r3-race-me7-store")
+        val gate = WorkGate()
+        fixtureDispatchers = GatedDispatchers(gate)
         firstStart(storeRoot)
         val chooser = FakeFileChooser()
         val clipboard = InMemoryClipboard()
@@ -521,11 +526,8 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
             openTab("Closed Loop")
             importOnTool(chooser, listOf(clLog), revision = 0)
             waitUntil(timeoutMillis = WAIT_MS) { exists("tool-logs-reload") }
-            // Fire Reload (starts background ClosedLoopLogParser.loadFiles) and immediately Finish R1!
-            onNodeWithTag("tool-logs-reload").performClick()
-            finishDraftAndWait("R1 MidParse CL")
-            Thread.sleep(2000)
-            waitForIdle()
+            // Finish R1 while the ClosedLoopLogParser.loadFiles that Reload started is unfinished!
+            reloadHeldUntil(gate) { finishDraftAndWait("R1 MidParse CL") }
             onNodeWithTag("cl-tab-2").assertIsNotEnabled()
         }
     }

@@ -8,6 +8,8 @@ import data.logger.LoggerManager
 import data.model.EcuPlatform
 import data.project.Car
 import data.project.CarDefinitions
+import domain.port.DispatcherProvider
+import support.AppDispatchers
 import support.TestCarFixture
 import ui.components.LocalFileChooser
 import ui.navigation.MxTApp
@@ -65,11 +67,12 @@ class LogsCar(
             name: String = "Test car",
             partNumber: String? = null,
             vin: String? = null,
+            dispatchers: DispatcherProvider = AppDispatchers,
         ): LogsCar {
             ReplayFixtures.require(bin)
             ReplayFixtures.require(xdf)
             val root = Files.createTempDirectory("mxt-logs-store").toFile().also { it.deleteOnExit() }
-            val fixture = TestCarFixture(root = root, deleteRootOnClose = false)
+            val fixture = TestCarFixture(root = root, dispatchers = dispatchers, deleteRootOnClose = false)
             val customer = fixture.ensureCustomer("You")
             val car = fixture.controller.createCar(
                 customerId = customer.id,

@@ -33,7 +33,7 @@ class QuickCarBinReplayTest : QuickCarBase() {
         val store = firstStart(root)
         val chooser = FakeFileChooser()
 
-        app(chooser) {
+        app(chooser, paint = true) {
             assertEquals("No customers yet.", text("customer-empty"))
             openBin(chooser, userBin)
             waitForTag("copy-notice")

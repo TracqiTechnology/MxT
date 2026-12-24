@@ -87,7 +87,7 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
     ) {
         val active = projectFixture ?: ReplayHarness.currentFixture()
         val navState = NavigationState()
-        runReplayUiTest(size = window, testTimeout = 10.minutes) {
+        runReplayUiTest(size = window, testTimeout = 10.minutes, paint = true) {
             setContent {
                 active.ProvideKoin {
                     MxTTheme(darkTheme = darkTheme) {

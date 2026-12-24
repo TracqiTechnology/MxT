@@ -7,7 +7,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import di.SwingDispatcherProvider
 import domain.port.DispatcherProvider
 import kotlinx.coroutines.CoroutineDispatcher
 import java.util.concurrent.CopyOnWriteArrayList
@@ -59,6 +58,20 @@ class WorkGate {
 
     /** From now on work dispatched to `io` waits until [release]. */
     fun hold() = synchronized(lock) { holding = true; log("hold") }
+
+    /**
+     * Holds what [start] sets off, and only that: what the app does afterwards runs as usual, so a test can go on
+     * with other steps before [release] lets the held work end. Fails if [start] set nothing off.
+     */
+    fun holdOnly(start: () -> Unit) {
+        hold()
+        start()
+        synchronized(lock) {
+            check(held.isNotEmpty()) { "nothing was started that could be held" }
+            holding = false
+            log("holds only these ${held.size}")
+        }
+    }
 
     val isHolding: Boolean get() = synchronized(lock) { holding }
     val heldCount: Int get() = synchronized(lock) { held.size }
@@ -115,9 +128,9 @@ class WorkGate {
  * `gateDefault = false`; one that only publishes its result from `default` is held with both.
  */
 class GatedDispatchers(val gate: WorkGate = WorkGate(), gateDefault: Boolean = true) : DispatcherProvider {
-    private val gatedIo = gate.wrap(SwingDispatcherProvider.io, "io")
-    private val gatedDefault = if (gateDefault) gate.wrap(SwingDispatcherProvider.default, "default") else SwingDispatcherProvider.default
-    override val main: CoroutineDispatcher get() = SwingDispatcherProvider.main
+    private val gatedIo = gate.wrap(AppDispatchers.io, "io")
+    private val gatedDefault = if (gateDefault) gate.wrap(AppDispatchers.default, "default") else AppDispatchers.default
+    override val main: CoroutineDispatcher get() = AppDispatchers.main
     override val io: CoroutineDispatcher get() = gatedIo
     override val default: CoroutineDispatcher get() = gatedDefault
 }
