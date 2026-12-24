@@ -9,7 +9,6 @@ import domain.model.rlsol.Rlsol
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.simulator.plant.EngineLogSample
 import domain.model.simulator.plant.EnginePlantCalibrator
-import domain.model.simulator.plant.interpolateGrid
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ln
@@ -471,7 +470,7 @@ object IntakeTempCalibrator {
             if (near.size < MIN_ROWS / 2) continue
             val over = median(near.map { s -> s.actualMapMbar - maxOf(s.requestedMapMbar, request(next, s.rpm, s.iatC) ?: 0.0) })
             if (over < (1 - OVER_REQUEST) * median(near.map { it.actualMapMbar })) continue
-            val perDuty = interpolateGrid(turbo.rpmGrid, turbo.wgdcGainMbarPerPct, rpm)
+            val perDuty = turbo.dynamics.gainMbarPerPct(rpm, median(near.map { it.iatC }))
             if (perDuty <= 0.0) continue
             val from = (median(near.map { it.wgdcPct }) - over / perDuty).coerceAtLeast(MIN_KFLDRL_DUTY_PCT)
             val knee = now.kfldrlAt(rpm, KFLDRL_KNEE_PCT) ?: continue

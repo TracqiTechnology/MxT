@@ -1,8 +1,10 @@
 package ui.screens.simulator
 
+import data.logs.LogKind
 import data.model.EcuPlatform
 import data.project.revLabel
 import domain.model.simulator.plant.BinComparisonResult
+import domain.model.simulator.plant.HeldOutAccuracy
 import domain.port.CalibrationState
 import domain.port.ProjectWorkspaceState
 import domain.port.SimulationBinChoice
@@ -35,6 +37,16 @@ data class SimulatorToolLogsInput(
     val sameEcuLogsByRevision: Map<Int, List<SimulationLogRef>>
 )
 
+/** The check of the simulator against revisions it did not learn from. */
+sealed interface AccuracyCheck {
+    data object Running : AccuracyCheck
+
+    /** Fewer than two revisions with full-throttle pulls up to the base revision, or the user picked the logs. */
+    data object NotPossible : AccuracyCheck
+    data class Failed(val reason: String) : AccuracyCheck
+    data class Done(val accuracy: HeldOutAccuracy) : AccuracyCheck
+}
+
 /**
  * Immutable presentation state for [SimulatorScreen].
  *
@@ -58,7 +70,8 @@ data class SimulatorUiState(
     val selectedTab: Int = 0,
     val isRunning: Boolean = false,
     val errorMessage: String? = null,
-    val comparison: BinComparisonResult? = null
+    val comparison: BinComparisonResult? = null,
+    val accuracy: AccuracyCheck = AccuracyCheck.NotPossible
 ) {
     val baseChoice: SimulationBinChoice?
         get() = binChoices.firstOrNull { it.id == selectedBaseId } ?: binChoices.lastOrNull()
@@ -281,8 +294,8 @@ class SimulatorViewModel(
             val fallbackLogRevisions = if (
                 logsInput != null &&
                 !logsInput.customised &&
-                logsInput.selectedLogs.isEmpty() &&
-                effectiveLogs.isNotEmpty()
+                effectiveLogs.isNotEmpty() &&
+                effectiveLogs.none { log -> logsInput.selectedLogs.any { it.id == log.id } }
             ) {
                 effectiveLogs.map { it.revision }.distinct().sorted()
             } else emptyList()
@@ -332,7 +345,7 @@ class SimulatorViewModel(
                     candidateChoice = candChoice,
                     baseRevisionNumber = baseRevNumber,
                     effectiveLogs = effectiveLogs,
-                    allowSupplementalTurboScan = logsInput != null && !logsInput.customised,
+                    useCarHistory = logsInput != null && !logsInput.customised,
                     sameEcuLogsByRevision = logsInput?.sameEcuLogsByRevision.orEmpty().mapValues { it.value.withRevisionModes(ws) },
                     baroOverrideMbar = nextBaroText.parseDecimalOrNull()?.takeIf { it in 650.0..1120.0 },
                     iatOverrideC = nextIatText.parseDecimalOrNull()?.takeIf { it in -20.0..110.0 },
@@ -341,7 +354,9 @@ class SimulatorViewModel(
                     gear = requestGear,
                     ds1MapSwitchLabel = requestDs1Label,
                     ds1SwitchAutoDetect = !ds1SwitchCustomized,
-                    selectedMaps = session.calibration.selectedMapAssignments()
+                    selectedMaps = session.calibration.selectedMapAssignments(),
+                    revisionBins = ws.revisions.filter { it.hasOpenDefinition }
+                        .mapNotNull { rev -> binChoices.firstOrNull { it.id == "rev-${rev.number}" }?.let { rev.number to it } }.toMap()
                 )
                 pendingRequest = runId to request
             }
@@ -368,6 +383,10 @@ class SimulatorViewModel(
         }
 
         val (runId, request) = pendingRequest ?: return
+        val newest = request.baseRevisionNumber ?: Int.MAX_VALUE
+        val checkable = request.useCarHistory && request.sameEcuLogsByRevision.count { (revision, logs) ->
+            revision <= newest && logs.any { it.kind != LogKind.WIDEBAND_CSV }
+        } >= 2
         synchronized(stateLock) {
             // Another thread's change was worked out since: its run is the one that counts, and cancelling it would leave none.
             if (runId != runSequence) return
@@ -388,6 +407,7 @@ class SimulatorViewModel(
                             _uiState.update {
                                 it.copy(
                                     comparison = result,
+                                    accuracy = if (checkable) AccuracyCheck.Running else AccuracyCheck.NotPossible,
                                     selectedGear = syncedGear,
                                     ds1MapSwitchLabel = syncedDs1,
                                     isRunning = false,
@@ -395,6 +415,11 @@ class SimulatorViewModel(
                                 )
                             }
                         }
+                    }
+                    if (!checkable) return@launch
+                    val accuracy = withContext(session.dispatchers.io) { checkAccuracy(request) }
+                    synchronized(stateLock) {
+                        if (runId == runSequence) _uiState.update { it.copy(accuracy = accuracy) }
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -404,6 +429,7 @@ class SimulatorViewModel(
                             _uiState.update {
                                 it.copy(
                                     errorMessage = e.message ?: e::class.simpleName ?: "Simulation failed",
+                                    accuracy = AccuracyCheck.NotPossible,
                                     isRunning = false
                                 )
                             }
@@ -412,6 +438,15 @@ class SimulatorViewModel(
                 }
             }
         }
+    }
+
+    /** The comparison stands without the check, so one that fails says so in its place. */
+    private fun checkAccuracy(request: SimulationRunRequest): AccuracyCheck = try {
+        session.simulator.heldOutAccuracy(request)?.let(AccuracyCheck::Done) ?: AccuracyCheck.NotPossible
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        AccuracyCheck.Failed(e.message ?: e::class.simpleName ?: "failed")
     }
 
     private fun buildBinChoices(
@@ -461,12 +496,14 @@ class SimulatorViewModel(
         if (input == null) return emptyList()
         if (input.customised) return input.selectedLogs
 
-        val fromBase = baseRevNumber?.let { input.sameEcuLogsByRevision[it] }.orEmpty()
+        // A wideband log alone calibrates nothing.
+        fun List<SimulationLogRef>.orNone() = takeIf { logs -> logs.any { it.kind != LogKind.WIDEBAND_CSV } }.orEmpty()
+        val fromBase = baseRevNumber?.let { input.sameEcuLogsByRevision[it] }.orEmpty().orNone()
         if (fromBase.isNotEmpty()) return fromBase
-        if (input.selectedLogs.isNotEmpty()) return input.selectedLogs
+        if (input.selectedLogs.orNone().isNotEmpty()) return input.selectedLogs
 
         val candidates = input.sameEcuLogsByRevision.entries
-            .mapNotNull { (rev, list) -> list.takeIf { it.isNotEmpty() }?.let { rev to it } }
+            .mapNotNull { (rev, list) -> list.orNone().takeIf { it.isNotEmpty() }?.let { rev to it } }
         val prior = baseRevNumber?.let { b ->
             candidates.filter { it.first <= b }.maxByOrNull { it.first }
         }

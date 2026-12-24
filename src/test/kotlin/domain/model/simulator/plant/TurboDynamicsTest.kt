@@ -1,0 +1,79 @@
+package domain.model.simulator.plant
+
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** The turbo fit against [TestTurbo], whose boost at any duty, gear and speed is known. */
+class TurboDynamicsTest {
+
+    private val car = TestTurbo()
+
+    @Test
+    fun `boost at duties and in a gear that no log ran is predicted from the ones that did`() {
+        val turbo = assertNotNull(TurboDynamics.fit(listOf(20.0, 50.0, 80.0).map { car.pull(it) }))
+        for (duty in listOf(35.0, 65.0)) assertTrue(TestTurbo.missOf(turbo, car.pull(duty)) < 40.0, "$duty %: ${TestTurbo.missOf(turbo, car.pull(duty))}")
+
+        // 2nd gear passes the same speeds in half the time and has hundreds of mbar less at 4000 rpm.
+        val second = car.pull(50.0, rpmPerSec = 900.0, gear = 2)
+        fun at4000(pull: LoggedWotPull) = pull.samples.first { it.rpm >= 4000.0 }.relativeBoostMbar
+        assertTrue(at4000(second) < at4000(car.pull(50.0)) - 300.0)
+        assertTrue(TestTurbo.missOf(turbo, second) < 60.0, "2nd gear: ${TestTurbo.missOf(turbo, second)}")
+    }
+
+    @Test
+    fun `earlier revisions teach what duty does when this one ran a single duty`() {
+        val base = listOf(car.pull(40.0))
+        val unseen = car.pull(85.0)
+        val alone = TestTurbo.missOf(assertNotNull(TurboDynamics.fit(base)), unseen)
+        val history = listOf(RevisionPulls(7, listOf(car.pull(15.0), car.pull(65.0))), RevisionPulls(6, listOf(car.pull(80.0))))
+        val taught = TestTurbo.missOf(assertNotNull(TurboDynamics.fit(base, history)), unseen)
+        assertTrue(taught < 50.0 && taught < alone / 2, "$taught against $alone alone")
+    }
+
+    /** A stiffer spring went in: 900 mbar where the earlier revisions had 600. At 40 % that is 900 + 14 x 40 = 1460 mbar. */
+    @Test
+    fun `a wastegate changed since the last revision shows in this one's logs`() {
+        val stiffer = car.copy(spring = 900.0)
+        val history = (1..6).map { RevisionPulls(10 - it, listOf(car.pull(20.0), car.pull(70.0))) }
+        val turbo = assertNotNull(TurboDynamics.fit(listOf(stiffer.pull(40.0), stiffer.pull(45.0)), history))
+        assertEquals(1460.0, turbo.gateBoostMbar(6000.0, 40.0), 60.0)
+        assertTrue(TestTurbo.missOf(turbo, stiffer.pull(55.0)) < 100.0, "${TestTurbo.missOf(turbo, stiffer.pull(55.0))}")
+    }
+
+    @Test
+    fun `more duty never makes less boost, whatever the logs seem to say`() {
+        val odd = listOf(car.copy(spring = 1500.0, gain = 0.0).pull(20.0), car.copy(spring = 1000.0, gain = 0.0).pull(80.0))
+        val turbo = assertNotNull(TurboDynamics.fit(odd))
+        for (rpm in 2000..7000 step 250) assertTrue(turbo.gainMbarPerPct(rpm.toDouble()) >= 2.0 - 1e-9, "$rpm rpm")
+    }
+
+    @Test
+    fun `colder air at the same duty makes the boost the logs show`() {
+        // 12 °C apart, 60 mbar apart at 50 %.
+        val warm = car.copy(spring = 600.0)
+        val cold = car.copy(spring = 660.0)
+        val turbo = assertNotNull(TurboDynamics.fit(listOf(20.0, 50.0, 80.0).flatMap { listOf(warm.pull(it, iat = 25.0), cold.pull(it, iat = 13.0)) }))
+        val more = turbo.gateBoostMbar(5500.0, 50.0, 13.0) - turbo.gateBoostMbar(5500.0, 50.0, 25.0)
+        assertEquals(60.0, more, 20.0)
+    }
+
+    @Test
+    fun `rows without duty or pressure are passed over, and without a pull there is no fit`() {
+        val holes = car.pull(50.0).let { p -> p.copy(samples = p.samples.mapIndexed { i, s -> if (i % 7 == 3) s.copy(wgdcPct = Double.NaN) else if (i % 11 == 5) s.copy(actualMapMbar = Double.NaN) else s }) }
+        val turbo = assertNotNull(TurboDynamics.fit(listOf(holes, car.pull(20.0), car.pull(80.0))))
+        assertTrue(TestTurbo.missOf(turbo, car.pull(50.0)) < 40.0)
+        assertNull(TurboDynamics.fit(emptyList()))
+        assertNull(TurboDynamics.fit(listOf(holes.copy(samples = holes.samples.map { it.copy(wgdcPct = Double.NaN) }))))
+    }
+
+    /** The pull the wastegate settled is the pull a coarser log shows too. */
+    @Test
+    fun `a slow log's steps do not change the boost`() {
+        val turbo = TurboDynamics.DEFAULT
+        fun after(step: Double) = generateSequence(200.0 to 0) { (b, n) -> turbo.next(b, 4500.0, 60.0, 1000.0, 25.0, step) to n + 1 }.first { it.second * step >= 1.0 - 1e-9 }.first
+        assertEquals(after(0.02), after(0.25), 15.0)
+    }
+}

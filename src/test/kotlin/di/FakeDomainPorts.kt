@@ -51,6 +51,7 @@ import domain.model.simulator.plant.BinComparisonResult
 import domain.model.simulator.plant.ClosedLoopEngineSimulator
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.simulator.plant.EnginePlantCalibrator
+import domain.model.simulator.plant.HeldOutAccuracy
 import data.adapter.DefaultA2lToolsGateway
 import data.adapter.DefaultCalibrationExportGateway
 import data.adapter.DefaultRamSnifferGateway
@@ -859,7 +860,8 @@ class FakeProjectWorkspaceRepository(
 }
 
 class FakeSimulationGateway(
-    var runner: (SimulationRunRequest) -> BinComparisonResult = { req -> defaultComparison(req) }
+    var runner: (SimulationRunRequest) -> BinComparisonResult = { req -> defaultComparison(req) },
+    var accuracy: (SimulationRunRequest) -> HeldOutAccuracy? = { null }
 ) : SimulationGateway {
     val requests = mutableListOf<SimulationRunRequest>()
     var nextFailure: Throwable? = null
@@ -869,6 +871,8 @@ class FakeSimulationGateway(
         nextFailure?.let { throw it }
         return runner(request)
     }
+
+    override fun heldOutAccuracy(request: SimulationRunRequest): HeldOutAccuracy? = accuracy(request)
 
     companion object {
         fun defaultComparison(request: SimulationRunRequest): BinComparisonResult {

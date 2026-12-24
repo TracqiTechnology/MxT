@@ -5,6 +5,7 @@ import data.logger.parseLogDouble
 import data.logs.LogDetector
 import data.logs.LogKind
 import data.model.EcuPlatform
+import data.parser.me7log.Me7LogParser
 import org.apache.commons.csv.CSVFormat
 import java.io.File
 import java.util.Locale
@@ -36,6 +37,7 @@ data class EngineLogSample(
     val mafFlowGs: Double = Double.NaN,        // mshfm_w (ME7, g/s)
     val timingDeg: Double = Double.NaN,        // zwout / zwist (°BTDC)
     val maxKnockRetardDeg: Double = 0.0,       // positive magnitude in °KW (e.g. 3.0 means -3° pulled)
+    val meanKnockRetardDeg: Double = 0.0,      // the same over all cylinders: what timingDeg is short of the maps
     val gear: Int = 0,                         // gangi
     val speedKmh: Double = Double.NaN,         // vfil_w
     val torqueNm: Double = Double.NaN,         // CoETS_trqInrLeadCo (MED17) or mifa_w
@@ -52,13 +54,22 @@ data class EngineLogSample(
     val injectionTimeMs: Double = Double.NaN,  // ME7 ti_b1 (ms)
     val knockLogged: Boolean = true,           // false: the log has no retard, and maxKnockRetardDeg is 0 for want of one
     val iatLogged: Boolean = true,             // false: the log has no intake temperature, and iatC is the usual one
-    val camFactor: Double = Double.NaN         // ME7 fnwue: 0 = intake cam at rest (KFZW), 1 = switched (KFZW2)
+    val camFactor: Double = Double.NaN,        // ME7 fnwue: 0 = intake cam at rest (KFZW), 1 = switched (KFZW2)
+    val manifoldMbar: Double = Double.NaN      // ME7 ps_w, after the throttle; actualMapMbar is the pressure before it
 ) {
     val relativeBoostMbar: Double
         get() = if (actualMapMbar.isFinite() && baroMbar.isFinite()) actualMapMbar - baroMbar else Double.NaN
 
+    /**
+     * Full pedal at pull speeds. Without a logged pedal the throttle plate stands in for it, but the ECU closes the plate
+     * under a floored pedal when boost runs past the request, and those rows are the ones that show the overboost.
+     */
     val isWot: Boolean
-        get() = throttlePct.isFinite() && throttlePct >= 75.0 && rpm.isFinite() && rpm >= 1800.0
+        get() = rpm.isFinite() && rpm >= 1800.0 && if (pedalPct.isFinite()) pedalPct >= 90.0 else throttleOpen
+
+    /** The throttle plate is out of the way, so the pressure before it is the pressure the engine breathes. */
+    val throttleOpen: Boolean
+        get() = throttlePct.isFinite() && throttlePct >= 75.0
 }
 
 /** A continuous WOT pull segmented from an [EngineLogSample] stream. */
@@ -84,91 +95,29 @@ object PlantLogLoader {
     /**
      * Load all compatible log files for [platform] into a flat list of [EngineLogSample]s.
      * Unreadable or unrelated files are skipped cleanly.
+     *
+     * An ME7 log has no lambda of its own at full throttle: it takes the one of [widebands] recorded with it.
      */
     fun loadFiles(
         files: List<File>,
         platform: EcuPlatform,
-        hack5120Fallback: Boolean = false
+        hack5120Fallback: Boolean = false,
+        widebands: List<WidebandLog> = emptyList()
     ): List<EngineLogSample> {
         val all = mutableListOf<EngineLogSample>()
         for (file in files) {
             if (!file.isFile) continue
-            val facts = LogDetector.inspect(file)
+            val kind = LogDetector.inspect(file).kind
             val useDs1StyleParser = LogKind.DS1_CSV in ecu.registry.EcuModules.forPlatform(platform).logs.acceptedLogKinds
-            if (facts.kind == LogKind.DS1_CSV || useDs1StyleParser) {
+            if (kind == LogKind.WIDEBAND_CSV) {
+                continue
+            } else if (kind == LogKind.DS1_CSV || useDs1StyleParser) {
                 all += parseDs1Csv(file)
             } else {
-                all += parseMe7Csv(file, hack5120Fallback)
+                all += WidebandPairing.withLambda(parseMe7Csv(file, hack5120Fallback), Me7LogParser.startClock(file), widebands)
             }
         }
         return all
-    }
-
-    /**
-     * Ultra-fast streaming probe to check whether [file] contains any active wastegate duty cycle
-     * (`ldtvm` / `ldtvm_w` / `tvldste_w`) above [thresholdPct] without allocating full samples.
-     */
-    fun hasActiveWgdc(file: File, thresholdPct: Double = 20.0): Boolean {
-        if (!file.isFile) return false
-        return try {
-            val delimiter = detectCsvDelimiter(file)
-            file.bufferedReader(Charsets.ISO_8859_1).use { reader ->
-                var wgIdx = -1
-                var headerFound = false
-                var skipUnits = 0
-                var line = reader.readLine()
-                while (line != null) {
-                    if (!headerFound) {
-                        val trimmed = line.trim().removePrefix("\uFEFF")
-                        val lower = trimmed.lowercase(Locale.ROOT)
-                        if (lower.startsWith("timestamp") || lower.startsWith("time,") || lower.startsWith("time;") ||
-                            lower.contains("nmot") || lower.contains("ldtvm") || lower.contains("tvldste")
-                        ) {
-                            val cols = trimmed.split(delimiter)
-                            for (i in cols.indices) {
-                                val c = cols[i].trim().removeSurrounding("\"").lowercase(Locale.ROOT)
-                                val paren = extractDs1SignalName(c)?.lowercase(Locale.ROOT)
-                                if (c == "ldtvm" || c == "ldtvm_w" || c == "tvldste_w" || c == "wgdc" ||
-                                    paren == "ldtvm" || paren == "ldtvm_w" || paren == "tvldste_w"
-                                ) {
-                                    wgIdx = i
-                                    break
-                                }
-                            }
-                            if (wgIdx < 0) return false
-                            headerFound = true
-                            // ME7Logger has 2 metadata lines after TimeStamp header (units + aliases); skip non-numeric rows cleanly.
-                            skipUnits = 2
-                        }
-                    } else if (skipUnits > 0 && !line.trimStart().firstOrNull().let { it != null && (it.isDigit() || it == '-') }) {
-                        skipUnits--
-                    } else {
-                        // Extract only the wgIdx-th delimited token without splitting the entire 86-column line
-                        var col = 0
-                        var start = 0
-                        val n = line.length
-                        var i = 0
-                        while (i <= n) {
-                            if (i == n || line[i] == delimiter) {
-                                if (col == wgIdx) {
-                                    val token = line.substring(start, i).trim().removeSurrounding("\"")
-                                    val v = parseLogDouble(token, delimiter)
-                                    if (v != null && v.isFinite() && v > thresholdPct && v <= 105.0) return true
-                                    break
-                                }
-                                col++
-                                start = i + 1
-                            }
-                            i++
-                        }
-                    }
-                    line = reader.readLine()
-                }
-            }
-            false
-        } catch (_: Exception) {
-            false
-        }
     }
 
     /**
@@ -178,8 +127,6 @@ object PlantLogLoader {
      */
     fun segmentWotPulls(
         samples: List<EngineLogSample>,
-        minThrottlePct: Double = 75.0,
-        minStartRpm: Double = 1800.0,
         minSamples: Int = 12,
         minRpmSpan: Double = 1200.0
     ): List<LoggedWotPull> {
@@ -220,9 +167,7 @@ object PlantLogLoader {
                     peakRpmSoFar = 0.0
                 }
 
-                val isWotPoint = s.throttlePct.isFinite() && s.throttlePct >= minThrottlePct &&
-                    s.rpm.isFinite() && s.rpm >= minStartRpm
-                if (isWotPoint) {
+                if (s.isWot) {
                     // Break cleanly on gear upshifts (including fast DSG shifts spanning several 10ms ticks)
                     if (current.isNotEmpty() && s.rpm < peakRpmSoFar - 450.0) {
                         flush()
@@ -339,10 +284,8 @@ object PlantLogLoader {
                     val speed = rec.firstDouble(cm, delimiter, "vfil_w", "vfzg_w")
                     val vBat = rec.firstDouble(cm, delimiter, "wub", "ub", "ubsq", "ubatt")
                     val egt = rec.firstDouble(cm, delimiter, "tabgm_w", "tabg_w")
-                    val maxKr = knockCols.mapNotNull { idx ->
-                        val v = rec.doubleAt(idx, delimiter)
-                        if (v.isFinite()) abs(v) else null
-                    }.maxOrNull()
+                    val retards = knockCols.map { abs(rec.doubleAt(it, delimiter)) }.filter { it.isFinite() }
+                    val maxKr = retards.maxOrNull()
 
                     result += EngineLogSample(
                         timeSec = time,
@@ -369,12 +312,14 @@ object PlantLogLoader {
                         mafFlowGs = mafGs,
                         timingDeg = timing,
                         maxKnockRetardDeg = maxKr ?: 0.0,
+                        meanKnockRetardDeg = if (retards.isEmpty()) 0.0 else retards.average(),
                         gear = gear,
                         speedKmh = speed,
                         sourceFile = file.name,
                         batteryVolts = vBat,
                         egtC = egt,
-                        camFactor = rec.firstDouble(cm, delimiter, "fnwue", "fnwue_w")
+                        camFactor = rec.firstDouble(cm, delimiter, "fnwue", "fnwue_w"),
+                        manifoldMbar = if (cm.containsKey("pvdks_w")) rec.firstDouble(cm, delimiter, "ps_w") * pScale else Double.NaN
                     )
                 }
             }
@@ -496,11 +441,11 @@ object PlantLogLoader {
                     val vBat = held(10.0, "ubsq", "ub", "wub", "ubatt")
                     val mapSwitch = held(30.0, "mapswitch").let { if (it.isFinite()) Math.round(it).toInt() else -1 }
                     val ethPct = held(30.0, "ethanolpercent", "eth", "ethanol", "injsys_rateth")
-                    val maxKr = knockCols.mapNotNull { idx ->
+                    val retards = knockCols.mapNotNull { idx ->
                         if (idx < colCount && lastVal[idx].isFinite() && (time - lastTime[idx]) in -0.05..0.50) {
                             abs(lastVal[idx])
                         } else null
-                    }.maxOrNull() ?: 0.0
+                    }
 
                     result += EngineLogSample(
                         timeSec = time,
@@ -520,7 +465,9 @@ object PlantLogLoader {
                         targetLambda = targetLam,
                         actualLambda = actualLam,
                         timingDeg = timing,
-                        maxKnockRetardDeg = maxKr,
+                        maxKnockRetardDeg = retards.maxOrNull() ?: 0.0,
+                        meanKnockRetardDeg = if (retards.isEmpty()) 0.0 else retards.average(),
+                        knockLogged = knockCols.isNotEmpty(),
                         gear = gear,
                         speedKmh = speed,
                         torqueNm = torque,

@@ -163,7 +163,9 @@ Work in passes. Address the first flagged link, then finish, flash and collect f
 
 <img src="/documentation/images/workflow/me7-simulate.png" alt="Simulator: base Rev. 0 against draft Rev. 1 with the calibration diff and simulated traces">
 
-It is an approximate preview. **Plant Fit** says how well the model matches the logs. Always verify with real logs after flashing.
+The model learns from the full-throttle pulls of all the car's revisions, the base revision's first. Put the Zeitronix log of a drive with its ME7 log and the simulator uses the measured lambda.
+
+It is an approximate preview. **Past revisions** at the top right says how far off it typically was on revisions it had not seen: each is predicted from the ones before it. It needs pulls on two revisions; until then you see how well the model fits its own logs, which says little about the next flash. **EXPECTED KNOCK** lists the cells where the car's own pulls lead to expect the ECU to pull timing. Always verify with real logs after flashing.
 
 ### 7. Finish, flash, log again
 

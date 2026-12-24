@@ -30,16 +30,13 @@ object EnginePlantCalibrator {
     /**
      * Fit all physical sub-models from [samples] recorded on [baseCalibration].
      *
-     * When [samples] have no active WGDC variation (e.g. a spring-pressure-only tune where
-     * `KFLDRL` was zeroed), [supplementalTurboSamples] from earlier N75-active logs of the same
-     * car may be supplied to identify the physical turbocharger's `boost = f(RPM, WGDC)` slope
-     * without affecting the base revision's fueling, VE, dyno, or knock calibration.
+     * [history] holds the pulls of the car's other revisions, the nearest first. The turbo and the knock expectation learn
+     * from them too: the engine is the same, while fueling, load and dyno belong to the base revision.
      */
     fun calibrate(
         samples: List<EngineLogSample>,
         baseCalibration: EcuCalibrationSnapshot,
-        supplementalTurboSamples: List<EngineLogSample> = emptyList(),
-        supplementalTurboSourceNote: String? = null,
+        history: List<RevisionPulls> = emptyList(),
         dynoProfile: VehicleDynoProfile = VehicleDynoProfile.defaultFor(baseCalibration.platform)
     ): EnginePlantModel {
         val warnings = mutableListOf<String>()
@@ -50,31 +47,19 @@ object EnginePlantCalibrator {
         val refBaro = medianOrNull(samples.map { it.baroMbar }.filter { it.isFinite() && it in 600.0..1150.0 }) ?: 1013.0
         val refIat = medianOrNull(samples.map { it.iatC }.filter { it.isFinite() && it in -20.0..110.0 }) ?: 25.0
 
-        val turboAll = if (supplementalTurboSamples.isNotEmpty()) samples + supplementalTurboSamples else samples
-        val turboWot = if (supplementalTurboSamples.isNotEmpty()) wotSamples + supplementalTurboSamples.filter { it.isWot } else wotSamples
-        val turboPulls = if (supplementalTurboSamples.isNotEmpty()) pulls + PlantLogLoader.segmentWotPulls(supplementalTurboSamples) else pulls
         val baseKfldrlZeroed = baseCalibration.kfldrl?.let { map ->
             val maxCell = map.zAxis.flatMap { row -> row.asList() }.filter { it.isFinite() }.maxOrNull()
             maxCell != null && maxCell <= 1.0
         } ?: false
 
-        val turbo = fitTurboPlant(
-            allSamples = turboAll,
-            wotSamples = turboWot,
-            pulls = turboPulls,
-            refBaro = refBaro,
-            refIat = refIat,
-            baseKfldrlZeroed = baseKfldrlZeroed,
-            warnings = warnings,
-            notes = notes
-        )
-        if (supplementalTurboSamples.isNotEmpty() && !turbo.isExternalBoostControl && !supplementalTurboSourceNote.isNullOrBlank()) {
-            notes += supplementalTurboSourceNote
-        }
+        val turbo = fitTurboPlant(pulls, history, refBaro, refIat, baseKfldrlZeroed, warnings, notes)
         val airflow = fitAirflowPlant(wotSamples, samples, baseCalibration, warnings)
         val fueling = fitFuelingPlant(samples, baseCalibration.platform, warnings)
+        val measuredWot = wotSamples.count { it.actualLambda.isFinite() }
+        if (measuredWot > 0) notes += "Full-throttle lambda measured by a wideband on $measuredWot of ${wotSamples.size} rows."
         val dyno = fitDynoPlant(pulls, wotSamples, baseCalibration, dynoProfile, refBaro, refIat, warnings)
         val knock = fitKnockEnvelope(samples)
+            .copy(history = KnockHistory.of(listOf(pulls) + history.filter { it.pulls.isNotEmpty() }.map { it.pulls }), refIatC = refIat)
 
         val validRpms = wotSamples.map { it.rpm }.filter { it.isFinite() }
         val maxRelBoost = wotSamples.map { it.relativeBoostMbar }.filter { it.isFinite() }.maxOrNull() ?: 0.0
@@ -128,309 +113,65 @@ object EnginePlantCalibrator {
         )
     }
 
-    // ── 1. Turbo / Boost Plant Identification ────────────────────────────
+    // ── 1. Turbo ─────────────────────────────────────────────────────────
 
     private fun fitTurboPlant(
-        allSamples: List<EngineLogSample>,
-        wotSamples: List<EngineLogSample>,
         pulls: List<LoggedWotPull>,
+        history: List<RevisionPulls>,
         refBaro: Double,
         refIat: Double,
         baseKfldrlZeroed: Boolean,
         warnings: MutableList<String>,
         notes: MutableList<String>
     ): TurboPlantModel {
-        // Use positive-boost WOT & high-load samples with valid WGDC + MAP
-        val boostPts = (if (wotSamples.size >= 20) wotSamples else allSamples).filter { s ->
-            s.rpm.isFinite() && s.rpm in 1200.0..7800.0 &&
-                s.wgdcPct.isFinite() && s.wgdcPct in 0.0..100.0 &&
-                s.actualMapMbar.isFinite() && s.actualMapMbar > s.baroMbar - 50.0 &&
-                s.throttlePct.isFinite() && s.throttlePct >= 50.0
+        val boosted = pulls.flatMap { it.samples }.filter { it.wgdcPct.isFinite() && it.actualMapMbar.isFinite() }
+        val fitted = TurboDynamics.fit(pulls, history)
+        if (fitted == null) {
+            warnings += "No full-pedal pull with boost and WGDC in the logs; using a default turbo."
+            return TurboPlantModel(TurboDynamics.DEFAULT, refBaro, refIat, Double.NaN)
+        }
+        val used = history.filter { it.pulls.isNotEmpty() }.take(TurboDynamics.MAX_REVISIONS - 1).map { it.revision }
+        if (used.isNotEmpty()) {
+            notes += "Turbo fitted on this revision's logs and those of " + used.joinToString(", ") { "Rev. $it" } + "."
         }
 
-        if (boostPts.size < 10) {
-            warnings += "Insufficient boosted WGDC samples (${boostPts.size}); using default turbo curve."
-            val p0 = DoubleArray(RPM_GRID.size) { i ->
-                val rpm = RPM_GRID[i]
-                (450.0 * ((rpm - 1500.0) / 1500.0).coerceIn(0.15, 1.0))
-            }
-            val ku = DoubleArray(RPM_GRID.size) { 14.0 }
-            val pMax = DoubleArray(RPM_GRID.size) { 2400.0 }
-            return TurboPlantModel(RPM_GRID, p0, ku, pMax, 0.28, 0.14, refBaro, refIat, Double.NaN)
-        }
-
-        // Pre-compute local dp/dt and time-since-pull-start per sample so steep initial tip-in
-        // transients don't contaminate the steady-state boost curve (double-lagging).
-        val dpDtBySample = IdentityHashMap<EngineLogSample, Double>()
-        val pullElapsedBySample = IdentityHashMap<EngineLogSample, Double>()
-        for (pull in pulls) {
-            val pts = pull.samples
-            if (pts.isEmpty()) continue
-            val t0 = pts.first().timeSec
-            for (i in pts.indices) {
-                pullElapsedBySample[pts[i]] = pts[i].timeSec - t0
-                if (i > 0) {
-                    val dt = pts[i].timeSec - pts[i - 1].timeSec
-                    if (dt in 0.005..0.25 && pts[i].actualMapMbar.isFinite() && pts[i - 1].actualMapMbar.isFinite()) {
-                        dpDtBySample[pts[i]] = (pts[i].actualMapMbar - pts[i - 1].actualMapMbar) / dt
-                    }
-                }
-            }
-        }
-
-        // Detect external / manual boost controller vs a spring-pressure-only base tune (zeroed KFLDRL):
-        // If logged WGDC stays flat near 0-15% under boost AND KFLDRL was NOT intentionally zeroed,
-        // treat as external/manual boost control. When KFLDRL IS zeroed on the base BIN, keep N75
-        // simulation active so enabling KFLDRL on a candidate BIN responds realistically.
-        val wgdcValues = boostPts.map { it.wgdcPct }
-        val wgdcMin = wgdcValues.minOrNull() ?: 0.0
-        val wgdcMax = wgdcValues.maxOrNull() ?: 0.0
-        val overallMaxRel = boostPts.maxOfOrNull { (it.actualMapMbar - it.baroMbar).coerceAtLeast(0.0) } ?: 0.0
-        val flatLowWgdc = overallMaxRel > 600.0 && wgdcMax <= 15.0 && (wgdcMax - wgdcMin) < 5.0
-        val isSpringOnlyZeroKfldrl = flatLowWgdc && baseKfldrlZeroed
-        val isExternalBoost = flatLowWgdc && !baseKfldrlZeroed
-        if (isExternalBoost) {
-            warnings += "Logged WGDC stayed near ${String.format(Locale.ROOT, "%.0f", wgdcMax)}% under boost — " +
+        // An external or manual boost controller: the duty stays near 0 under boost although KFLDRL asks for some. With
+        // KFLDRL zeroed on purpose the duty still works, and a candidate may switch it back on.
+        val duties = boosted.map { it.wgdcPct }
+        val dutyMax = duties.maxOrNull() ?: 0.0
+        val flat = duties.isNotEmpty() && boosted.maxOf { it.relativeBoostMbar } > 600.0 && dutyMax <= 15.0 && dutyMax - duties.min() < 5.0
+        val external = flat && !baseKfldrlZeroed
+        if (external) {
+            warnings += "Logged WGDC stayed near ${String.format(Locale.ROOT, "%.0f", dutyMax)}% under boost — " +
                 "calibrated as external/fixed boost control (KFLDRL/KFLDIMX edits will not change boost)."
-        } else if (isSpringOnlyZeroKfldrl) {
+        } else if (flat) {
             notes += "Base BIN has KFLDRL zeroed (0% WGDC logged) — spring boost calibrated from logs; " +
-                "using prior WGDC slope for N75-enabled candidates."
+                "what duty adds comes from " + (if (used.isEmpty()) "a usual turbo." else "the earlier revisions.")
         }
+        val dynamics = if (external) fitted.fixedAt(medianOrNull(duties) ?: 0.0) else fitted
 
-        val priorCrack = 420.0
-        val priorGain = 14.0
-
-        fun fitSteadySurface(tauForRpm: (Double) -> Double): Triple<DoubleArray, DoubleArray, DoubleArray> {
-            val p0Arr = DoubleArray(RPM_GRID.size)
-            val kuArr = DoubleArray(RPM_GRID.size)
-            val pMaxArr = DoubleArray(RPM_GRID.size)
-            val observed = BooleanArray(RPM_GRID.size)
-
-            for (idx in RPM_GRID.indices) {
-                val rpmBin = RPM_GRID[idx]
-                // Check whether this RPM bin has enough near-steady points so steep spool-up ramps
-                // don't drag the steady-state curve low.
-                var steadyCount = 0
-                for (s in boostPts) {
-                    if (abs(s.rpm - rpmBin) <= 500.0) {
-                        val dp = dpDtBySample[s] ?: 0.0
-                        val elapsed = pullElapsedBySample[s] ?: 1.0
-                        if (abs(dp) <= 500.0 && elapsed >= 0.25) steadyCount++
-                    }
-                }
-
-                var sw = 0.0
-                var su = 0.0
-                var sp = 0.0
-                var suu = 0.0
-                var sup = 0.0
-                var lowW = 0.0
-                var lowP = 0.0
-                var highW = 0.0
-                var highU = 0.0
-                var highP = 0.0
-                var localMaxBoost = 0.0
-
-                for (s in boostPts) {
-                    val dist = abs(s.rpm - rpmBin)
-                    if (dist > 750.0) continue
-                    val dpDt = dpDtBySample[s] ?: 0.0
-                    val elapsed = pullElapsedBySample[s] ?: 1.0
-                    val rawRel = (s.actualMapMbar - s.baroMbar).coerceAtLeast(0.0)
-                    // Heavily down-weight initial tip-in lag and steep spool-up transients when settled data exists
-                    val transientWeight = when {
-                        elapsed < 0.25 && steadyCount >= 4 -> 0.10
-                        abs(dpDt) > 650.0 && steadyCount >= 4 -> 0.15
-                        abs(dpDt) > 650.0 -> 0.45
-                        else -> 1.0
-                    }
-                    val w = gaussianWeight(dist, 280.0) * transientWeight
-                    val u = s.wgdcPct
-                    val leadComp = (dpDt.coerceIn(-400.0, 2800.0) * tauForRpm(s.rpm))
-                    val pRelSs = (rawRel + leadComp).coerceIn(0.0, 4500.0)
-                    sw += w
-                    su += w * u
-                    sp += w * pRelSs
-                    suu += w * u * u
-                    sup += w * u * pRelSs
-                    if (u <= 5.0) {
-                        lowW += w
-                        lowP += w * pRelSs
-                    } else if (u >= 25.0) {
-                        highW += w
-                        highU += w * u
-                        highP += w * pRelSs
-                    }
-                    if (dist <= 600.0 && rawRel > localMaxBoost) localMaxBoost = rawRel
-                }
-
-                if (sw >= 0.8) {
-                    observed[idx] = true
-                    val uBar = su / sw
-                    val pBar = sp / sw
-                    val spoolFloor = ((rpmBin - 1500.0) / 1400.0).coerceIn(0.25, 1.0)
-                    if (isExternalBoost) {
-                        p0Arr[idx] = pBar.coerceIn(0.0, 4200.0)
-                        kuArr[idx] = 0.0
-                        pMaxArr[idx] = max(localMaxBoost * 1.15, pBar * 1.10).coerceIn(1200.0, 4500.0)
-                    } else if (isSpringOnlyZeroKfldrl) {
-                        val p0 = pBar.coerceIn(0.0, 4200.0)
-                        val ku = (priorGain * 0.70 * spoolFloor).coerceIn(4.0, 20.0)
-                        p0Arr[idx] = p0
-                        kuArr[idx] = ku
-                        pMaxArr[idx] = max(localMaxBoost * 1.35, p0 + ku * 95.0).coerceIn(1200.0, 4500.0)
-                    } else if (lowW >= 0.8) {
-                        // Direct 0%-WGDC spring pressure observations exist in this RPM bin (e.g., from a
-                        // zeroed-KFLDRL baseline or high-RPM PID taper): preserve the measured spring boost
-                        // instead of artificially clamping p0 down, and fit ku directly to active-WGDC points.
-                        val p0 = (lowP / lowW).coerceIn(0.0, 4200.0)
-                        val ku = if (highW >= 0.8) {
-                            val hU = (highU / highW).coerceAtLeast(15.0)
-                            val hP = highP / highW
-                            ((hP - p0) / hU).coerceIn(3.5 * spoolFloor, 35.0)
-                        } else {
-                            (priorGain * 0.65 * spoolFloor).coerceIn(4.0, 20.0)
-                        }
-                        p0Arr[idx] = p0
-                        kuArr[idx] = ku
-                        pMaxArr[idx] = max(localMaxBoost * 1.40, p0 + ku * 95.0).coerceIn(1200.0, 4500.0)
-                    } else {
-                        val varU = (suu / sw) - uBar * uBar
-                        val covUP = (sup / sw) - uBar * pBar
-
-                        // Ridge-regularized slope toward priorGain so narrow WGDC clusters never invert or explode
-                        val ridgeLambda = 80.0
-                        val rawGain = (covUP + ridgeLambda * priorGain / max(sw, 1.0)) / (varU + ridgeLambda / max(sw, 1.0))
-                        val ku = rawGain.coerceIn(5.0 * spoolFloor, 35.0)
-
-                        // Anchor intercept to pass through the observed centroid (uBar, pBar).
-                        // Under active N75 control (uBar >= 35%), closed-loop PID pullback at peak boost
-                        // creates negative cov(u, p) that would collapse ku and inflate p0 to 90% of peak boost;
-                        // bound spring pressure p0 physically when N75 is active, while keeping full headroom
-                        // for low-WGDC / stiff-spring / hybrid-MBC setups (uBar < 25%).
-                        val maxSpringP0 = when {
-                            uBar >= 35.0 -> min(1200.0, pBar * 0.55)
-                            uBar >= 20.0 -> min(2000.0, pBar * 0.78)
-                            else -> 3800.0
-                        }.coerceAtLeast(0.0)
-                        val p0 = (pBar - ku * uBar).coerceIn(0.0, maxSpringP0)
-                        val finalKu = if (uBar > 5.0 && (p0 == 0.0 || p0 == maxSpringP0)) {
-                            ((pBar - p0) / uBar).coerceIn(5.0, 42.0)
-                        } else ku
-
-                        p0Arr[idx] = p0
-                        kuArr[idx] = finalKu
-                        val headroomMax = max(localMaxBoost * 1.45, p0 + finalKu * 95.0)
-                        pMaxArr[idx] = headroomMax.coerceIn(1200.0, 4500.0)
-                    }
-                }
-            }
-
-            // Fill unobserved RPM bins by carrying forward the car's own fitted envelope instead of
-            // dropping high-RPM bins back to generic stock-turbo defaults!
-            val firstObs = observed.indexOfFirst { it }
-            val lastObs = observed.indexOfLast { it }
-            if (firstObs < 0) {
-                for (i in RPM_GRID.indices) {
-                    val spoolFactor = ((RPM_GRID[i] - 1500.0) / 1500.0).coerceIn(0.15, 1.0)
-                    p0Arr[i] = priorCrack * spoolFactor
-                    kuArr[i] = if (isExternalBoost) 0.0 else priorGain * spoolFactor
-                    pMaxArr[i] = 2400.0
-                }
-            } else {
-                // Below lowest observed RPM: ramp smoothly down toward zero boost at idle/1200 RPM
-                for (i in 0 until firstObs) {
-                    val frac = ((RPM_GRID[i] - 1200.0) / max(RPM_GRID[firstObs] - 1200.0, 500.0)).coerceIn(0.05, 1.0)
-                    p0Arr[i] = p0Arr[firstObs] * frac
-                    kuArr[i] = kuArr[firstObs] * frac
-                    pMaxArr[i] = pMaxArr[firstObs]
-                }
-                // Above highest observed RPM: carry forward with mild high-RPM flow taper (2% per 500 RPM)
-                for (i in (lastObs + 1) until RPM_GRID.size) {
-                    val stepsAbove = (RPM_GRID[i] - RPM_GRID[lastObs]) / 500.0
-                    val taper = (1.0 - 0.02 * stepsAbove).coerceIn(0.85, 1.0)
-                    p0Arr[i] = p0Arr[lastObs] * taper
-                    kuArr[i] = kuArr[lastObs] * taper
-                    pMaxArr[i] = pMaxArr[lastObs]
-                }
-                // Interior gaps (rare): linearly interpolate between nearest observed neighbors
-                for (i in (firstObs + 1) until lastObs) {
-                    if (observed[i]) continue
-                    var l = i - 1
-                    while (l > firstObs && !observed[l]) l--
-                    var r = i + 1
-                    while (r < lastObs && !observed[r]) r++
-                    val f = (i - l).toDouble() / max(r - l, 1)
-                    p0Arr[i] = p0Arr[l] + (p0Arr[r] - p0Arr[l]) * f
-                    kuArr[i] = kuArr[l] + (kuArr[r] - kuArr[l]) * f
-                    pMaxArr[i] = pMaxArr[l] + (pMaxArr[r] - pMaxArr[l]) * f
-                }
-            }
-
-            smooth1d(p0Arr)
-            smooth1d(kuArr)
-            smooth1d(pMaxArr)
-            return Triple(p0Arr, kuArr, pMaxArr)
-        }
-
-        // Pass 1: provisional steady surface with conservative lead comp -> identify actual tauLow & tauHigh
-        val (p0Pass1, kuPass1, pMaxPass1) = fitSteadySurface { 0.18 }
-        val provisional = TurboPlantModel(
-            RPM_GRID, p0Pass1, kuPass1, pMaxPass1, 0.25, 0.14, refBaro, refIat, 0.0, isExternalBoost
-        )
-
-        val lowRpmTaus = mutableListOf<Double>()
-        val highRpmTaus = mutableListOf<Double>()
+        var squares = 0.0
+        var count = 0
         for (pull in pulls) {
-            val pts = pull.samples
-            for (i in 1 until pts.size) {
-                val prev = pts[i - 1]
-                val cur = pts[i]
-                val dt = cur.timeSec - prev.timeSec
-                if (dt !in 0.005..0.25) continue
-                if (!cur.actualMapMbar.isFinite() || !prev.actualMapMbar.isFinite() || !cur.wgdcPct.isFinite()) continue
-                val dpDt = (cur.actualMapMbar - prev.actualMapMbar) / dt
-                val pSs = provisional.steadyStateAbsPressure(cur.rpm, cur.wgdcPct, cur.baroMbar, cur.iatC)
-                val gap = pSs - cur.actualMapMbar
-                if (dpDt > 250.0 && gap > 80.0) {
-                    val tau = (gap / dpDt).coerceIn(0.06, 1.0)
-                    if (cur.rpm < 3600.0) lowRpmTaus += tau else highRpmTaus += tau
-                }
+            val rows = pull.samples.filter { it.actualMapMbar.isFinite() && it.wgdcPct.isFinite() }
+            if (rows.size < 5) continue
+            var boost = rows.first().relativeBoostMbar
+            for (i in 1 until rows.size) {
+                val before = rows[i - 1]
+                val dt = (rows[i].timeSec - before.timeSec).coerceIn(0.005, 0.25)
+                boost = dynamics.next(boost, before.rpm, before.wgdcPct, before.baroMbar, before.iatC, dt)
+                squares += (boost - rows[i].relativeBoostMbar).pow(2)
+                count++
             }
         }
-
-        val tauLow = (medianOrNull(lowRpmTaus) ?: 0.26).coerceIn(0.08, 0.60)
-        val tauHigh = (medianOrNull(highRpmTaus) ?: 0.14).coerceIn(0.06, 0.40)
-
-        // Pass 2: refine steady-state boost surface using bounded fitted tau(RPM) so steep low-RPM
-        // spool ramps cannot over-inflate steady-state boost.
-        val (springBoost, wgdcGain, maxRelBoost) = fitSteadySurface { rpm ->
-            val blend = ((rpm - 2600.0) / 1400.0).coerceIn(0.0, 1.0)
-            (tauLow + (tauHigh - tauLow) * blend).coerceAtMost(0.22)
-        }
-
-        // Compute open-loop replay RMSE across all logged WOT pulls to quantify plant accuracy
-        val fitted = TurboPlantModel(
-            RPM_GRID, springBoost, wgdcGain, maxRelBoost, tauLow, tauHigh, refBaro, refIat, 0.0, isExternalBoost
+        return TurboPlantModel(
+            dynamics = dynamics,
+            refBaroMbar = refBaro,
+            refIatC = refIat,
+            boostRmseMbar = if (count > 0) sqrt(squares / count) else Double.NaN,
+            startBoostMbar = medianOrNull(pulls.map { it.samples.first().relativeBoostMbar }.filter { it.isFinite() })?.coerceIn(0.0, 1500.0) ?: 50.0,
+            isExternalBoostControl = external
         )
-        var sqErrSum = 0.0
-        var rmseCount = 0
-        for (pull in pulls) {
-            val pts = pull.samples.filter { it.actualMapMbar.isFinite() && it.wgdcPct.isFinite() }
-            if (pts.size < 5) continue
-            var pSim = pts.first().actualMapMbar
-            for (i in 1 until pts.size) {
-                val dt = (pts[i].timeSec - pts[i - 1].timeSec).coerceIn(0.005, 0.25)
-                val pSs = fitted.steadyStateAbsPressure(pts[i].rpm, pts[i].wgdcPct, pts[i].baroMbar, pts[i].iatC)
-                val alpha = (dt / fitted.tauSec(pts[i].rpm)).coerceIn(0.0, 1.0)
-                pSim += (pSs - pSim) * alpha
-                val err = pSim - pts[i].actualMapMbar
-                sqErrSum += err * err
-                rmseCount++
-            }
-        }
-        val boostRmse = if (rmseCount > 0) sqrt(sqErrSum / rmseCount) else Double.NaN
-        return fitted.copy(boostRmseMbar = boostRmse)
     }
 
     // ── 2. Airflow / VE Plant Identification ─────────────────────────────
@@ -442,7 +183,8 @@ object EnginePlantCalibrator {
         warnings: MutableList<String>
     ): AirflowPlantModel {
         val me7Cal = baseCal.toMe7CalibrationSet()
-        val src = if (wotSamples.size >= 15) wotSamples else allSamples
+        val open = wotSamples.filter { it.throttleOpen }
+        val src = if (open.size >= 15) open else allSamples
         val validVe = src.filter {
             it.rpm.isFinite() && it.rpm >= 1500.0 &&
                 it.actualMapMbar.isFinite() && it.actualMapMbar > 300.0 &&
@@ -601,7 +343,8 @@ object EnginePlantCalibrator {
             loadRmsePct = 0.0,
             displacementLiters = baseCal.displacementLiters,
             med17FupsrlsByRpm = med17FupsByRpm,
-            med17PbrintsByRpm = med17PbrintsByRpm
+            med17PbrintsByRpm = med17PbrintsByRpm,
+            openThrottlePressureRatio = openThrottlePressureRatio(wotSamples)
         )
         var sqErr = 0.0
         var n = 0
@@ -616,6 +359,12 @@ object EnginePlantCalibrator {
             warnings += "Limited load/MAP samples (${validVe.size}); using nominal Bosch VE model."
         }
         return tempModel.copy(loadRmsePct = loadRmse)
+    }
+
+    private fun openThrottlePressureRatio(wotSamples: List<EngineLogSample>): Double {
+        val ratios = wotSamples.filter { it.throttleOpen && it.relativeBoostMbar > 300.0 && it.manifoldMbar.isFinite() }
+            .map { it.manifoldMbar / it.actualMapMbar }.filter { it in 0.85..1.0 }
+        return medianOrNull(ratios)?.takeIf { ratios.size >= 30 } ?: AirflowPlantModel.DEFAULT_OPEN_THROTTLE_PRESSURE_RATIO
     }
 
     // ── 3. Fueling / Trim Plant Identification ───────────────────────────

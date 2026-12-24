@@ -125,4 +125,24 @@ class ColdAirSimulatorTest {
         assertNull(run.metrics.throttleClosesRpm)
         assertTrue(run.steps.none { it.throttleCloses })
     }
+
+    /**
+     * The controller's set point is the requested manifold pressure: vpsspls_w is 1 with the throttle open under boost (#299).
+     * Real logs have pssol_w / plsol_w at a median of 1.0002. Load tops out at the 180 % asked for although the wastegate stays shut.
+     */
+    @Test
+    fun `past the request the closing throttle holds load and torque, and the set point is the request itself`() {
+        val shut = tune { 95.0 }
+        val plant = EnginePlantCalibrator.calibrate(logs, shut)
+        val run = ClosedLoopEngineSimulator.simulatePull(plant, shut, SimulationConditions(iatC = 25.0))
+        for (s in run.steps) assertEquals(s.pssolMbar, s.plsolMbar, 1e-9)
+        val closed = run.steps.filter { it.throttleCloses }
+        assertTrue(closed.size > 20 && closed.maxOf { it.pvdksMbar - it.pssolMbar } > 100.0, "${closed.size}")
+        // ps_w reaches the request at pvdks = pssol / 0.955; the fitted engine then takes in (pssol / 0.955 - 70) x 0.106 %.
+        for (s in closed) assertEquals((s.pssolMbar / 0.955 - 70.0) * 0.106, s.rlTruePct, 4.0, "at ${s.rpm} rpm")
+        // The same engine without that rule breathes everything the turbo makes.
+        val free = tune(EcuPlatform.MED9) { 95.0 }
+        val unheld = ClosedLoopEngineSimulator.simulatePull(EnginePlantCalibrator.calibrate(logs, free), free, SimulationConditions(iatC = 25.0))
+        assertTrue(unheld.metrics.peakLoadPct > run.metrics.peakLoadPct + 5.0, "${unheld.metrics.peakLoadPct} against ${run.metrics.peakLoadPct}")
+    }
 }

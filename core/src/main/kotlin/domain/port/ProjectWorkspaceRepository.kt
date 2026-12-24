@@ -25,6 +25,8 @@ data class WorkspaceRevisionBin(
     val onTheCar: Boolean,
     val file: File,
     val hack5120: Boolean = false,
+    /** The definition that is open describes this BIN too. */
+    val hasOpenDefinition: Boolean = true,
 )
 
 /** Metadata for an open draft BIN of the open car. */

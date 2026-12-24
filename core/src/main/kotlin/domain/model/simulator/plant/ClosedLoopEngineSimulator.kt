@@ -182,14 +182,8 @@ data class BinComparisonResult(
  */
 object ClosedLoopEngineSimulator {
 
-    private const val VPSSPLS = 1.016
     private const val MBAR_TO_PSI = 0.0145038
     private const val MAX_SIM_TIME_SEC = 20.0
-    /**
-     * Requested over actual boost pressure below which the ECU closes the throttle. In some 330 real ME7
-     * full-pedal logs it was closed in 4 to 11 % of the samples at 0.98 to 1, in about half at 0.92 and in nearly all below 0.85.
-     */
-    private const val THROTTLE_CLOSES_BELOW = 0.95
     /** Fewer steps than this (0.1 s) are the boost peak at the end of spool, not a cut. */
     private const val THROTTLE_CLOSES_MIN_STEPS = 5
 
@@ -252,7 +246,7 @@ object ClosedLoopEngineSimulator {
         var rpm = startRpm
         var timeSec = 0.0
         // Pre-spool initial pressure (slightly above atmospheric at WOT tip-in)
-        var pvdks = conditions.initialPressureMbar ?: (baro + 0.30 * (plant.turbo.steadyStateAbsPressure(startRpm, 0.0, baro, iat) - baro))
+        var pvdks = conditions.initialPressureMbar ?: (baro + plant.turbo.startBoostMbar)
         var lditv = 0.0
         var prevLde = 0.0
         var pidMode = PidSimulator.PidMode.DYNAMIC
@@ -477,15 +471,15 @@ object ClosedLoopEngineSimulator {
         }
 
         // Advance physical turbo plant one step
-        val pSteady = plant.turbo.steadyStateAbsPressure(rpm, wgdc, baro, iat)
-        val alpha = (dt / plant.turbo.tauSec(rpm)).coerceIn(0.0, 1.0)
-        val nextPvdks = (pvdksIn + (pSteady - pvdksIn) * alpha).coerceIn(baro * 0.8, 5500.0)
+        val nextPvdks = plant.turbo.nextAbsPressure(pvdksIn, rpm, wgdc, baro, iat, dt)
 
         // ── Link 4: Physical airflow & ECU measured load ───────────────
-        val rlTrue = plant.airflow.trueLoadPct(rpm, pvdksIn, baro, iat, clt, referenceBase)
+        // Past the request the ECU closes the throttle, and the engine gets the load asked for whatever the turbo makes.
+        val breathed = if (simAdapter.throttleHoldsRequest) plant.airflow.breathedPressure(pvdksIn, pssol) else pvdksIn
+        val rlTrue = plant.airflow.trueLoadPct(rpm, breathed, baro, iat, clt, referenceBase)
         val airflowKgH = plant.airflow.trueAirflowKgH(rpm, rlTrue)
         val measuredLoad = simAdapter.computeEcuMeasuredLoad(
-            actualPressureMbar = pvdksIn,
+            actualPressureMbar = breathed,
             rpm = rpm,
             baroMbar = baro,
             iatC = iat,
@@ -547,7 +541,7 @@ object ClosedLoopEngineSimulator {
         val baseTiming = referenceBase.kfzwAt(rpm, rlTrue) ?: 10.0
         val candTiming = calibration.kfzwAt(rpm, candLoadForTiming) ?: baseTiming
         val optTiming = calibration.kfzwopAt(rpm, rlTrue) ?: (baseTiming + 6.0)
-        val knockAssessment = plant.knock.assess(rpm, rlTrue, baseTiming, candTiming)
+        val knockAssessment = plant.knock.assess(rpm, rlTrue, baseTiming, candTiming, iat)
 
         val torqueNm = plant.dyno.predictTorqueNm(
             rpm = rpm,
@@ -597,7 +591,7 @@ object ClosedLoopEngineSimulator {
             torqueNm = torqueNm,
             powerHp = powerHp,
             dominantError = dominant,
-            throttleCloses = simAdapter.throttleHoldsRequest && pvdksIn > baro && pssol < THROTTLE_CLOSES_BELOW * pvdksIn
+            throttleCloses = breathed < pvdksIn
         )
 
         return StepTransition(step, nextPvdks, nextLditv, pidMode)
@@ -785,7 +779,7 @@ object ClosedLoopEngineSimulator {
 
         val highRiskCells = knockAudit.count { it.level == KnockRiskLevel.HIGH }
         if (highRiskCells > 0) {
-            out += "Knock risk warning: $highRiskCells KFZW cell(s) advance timing over previously knock-active or unlogged load regions."
+            out += "Knock risk warning: $highRiskCells KFZW cell(s) where heavy knock retard is expected, or where timing goes up although the car already knocks."
         }
         out += simAdapter.buildPlatformHighlights(baseSnapshot, candidate, base, cand)
         return out

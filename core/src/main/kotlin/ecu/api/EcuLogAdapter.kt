@@ -79,12 +79,12 @@ interface EcuLogAdapter {
     fun supportsConsumer(consumer: LogConsumer): Boolean
 
     /** Supported log kinds for [consumer] on this ECU family. */
-    fun supportedLogKinds(consumer: LogConsumer): Set<LogKind> =
-        if (consumer == LogConsumer.OPEN_LOOP_AFR) {
-            acceptedLogKinds.filter { it == LogKind.WIDEBAND_CSV }.toSet()
-        } else {
-            nativeLogKinds
-        }
+    fun supportedLogKinds(consumer: LogConsumer): Set<LogKind> = when (consumer) {
+        LogConsumer.OPEN_LOOP_AFR -> acceptedLogKinds.filter { it == LogKind.WIDEBAND_CSV }.toSet()
+        // The simulator reads full-throttle lambda from the wideband log recorded with an ECU log.
+        LogConsumer.SIMULATOR -> acceptedLogKinds.toSet()
+        else -> nativeLogKinds
+    }
 
     /** Parse & normalize log files for the Optimizer (including per-log summaries and 5120 handling). */
     fun parseOptimizerLogs(

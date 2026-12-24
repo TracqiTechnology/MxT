@@ -30,6 +30,7 @@ import domain.port.SimulationLogRef
 import ecu.registry.EcuModules
 import ui.components.ChartSeries
 import ui.components.HowToUseLink
+import ui.components.InfoTooltip
 import ui.components.LineChart
 import ui.components.StabilityBadge
 import ui.components.tq.Kicker
@@ -67,9 +68,9 @@ fun SimulatorScreen() {
             SimulatorToolLogsInput(
                 reloads = tl.reloads,
                 customised = tl.customised,
-                selectedLogs = tl.logs.map { SimulationLogRef(it.id, it.sha256, it.revision, it.file) },
+                selectedLogs = tl.logs.map { SimulationLogRef(it.id, it.sha256, it.revision, it.file, kind = it.facts.kind) },
                 sameEcuLogsByRevision = tl.sameEcuAvailable.mapValues { (_, list) ->
-                    list.map { SimulationLogRef(it.id, it.sha256, it.revision, it.file) }
+                    list.map { SimulationLogRef(it.id, it.sha256, it.revision, it.file, kind = it.facts.kind) }
                 }
             )
         }
@@ -90,7 +91,7 @@ fun SimulatorScreen() {
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // ── Header + Plant Confidence ────────────────────────────────────
+        // ── Header + how far off the simulator was ───────────────────────
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -116,7 +117,7 @@ fun SimulatorScreen() {
 
             HowToUseLink("README.md#6-preview-the-draft-in-the-simulator")
             comparison?.plant?.summary?.let { sum ->
-                PlantStatusBadge(sum, tq)
+                AccuracyBadge(sum, state.accuracy, tq)
             }
         }
 
@@ -679,10 +680,10 @@ private fun TimingAndKnockTab(cmp: BinComparisonResult) {
             modifier = Modifier.fillMaxWidth().border(1.dp, c.border, RoundedCornerShape(10.dp)).testTag("sim-knock-table")
         ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Kicker("KNOCK RISK AUDIT (KFZW DELTA VS LOGGED KNOCK RETARD)")
+                Kicker("EXPECTED KNOCK (CANDIDATE KFZW)")
                 if (cmp.knockAudit.isEmpty()) {
                     Text(
-                        "No elevated knock-risk KFZW cells detected against the car's logged knock envelope.",
+                        "No KFZW cell where these logs lead to expect knock.",
                         style = ProjectType.body(),
                         color = tq.lime
                     )
@@ -762,29 +763,42 @@ private fun ChartCard(
     }
 }
 
+/** How far off the simulator was on revisions it had not seen, or how well it fits these logs where that cannot be told. */
 @Composable
-private fun PlantStatusBadge(summary: PlantCalibrationSummary, tq: ui.theme.TqColors) {
+private fun AccuracyBadge(summary: PlantCalibrationSummary, check: AccuracyCheck, tq: ui.theme.TqColors) {
     val c = projectColors()
-    val dotColor = when {
-        summary.wotSamples >= 150 && summary.boostRmseMbar.isFinite() && summary.boostRmseMbar <= 150.0 -> tq.lime
-        summary.wotSamples >= 40 -> tq.amber
-        else -> c.text3
+    val fit = when {
+        summary.totalSamples == 0 -> "No logs"
+        summary.boostRmseMbar.isFinite() -> "Boost RMSE ${fmt0(summary.boostRmseMbar)} mbar on these logs"
+        else -> "No full-throttle pull in these logs"
     }
-    val rmseStr = if (summary.boostRmseMbar.isFinite()) " · Boost RMSE ${fmt0(summary.boostRmseMbar)} mbar" else ""
-    val loadStr = if (summary.loadRmsePct.isFinite()) " · Load RMSE ${fmt1(summary.loadRmsePct)}%" else ""
-    Box(
+    val (text, color) = when (check) {
+        is AccuracyCheck.Done -> with(check.accuracy) {
+            "Past revisions: boost ±${fmt0(boostErrorMbar)} mbar · load ±${fmt1(loadErrorPct)}%" to
+                if (boostErrorMbar < unchangedBoostErrorMbar && !(loadErrorPct >= unchangedLoadErrorPct)) tq.lime else tq.amber
+        }
+        AccuracyCheck.Running -> "$fit · checking past revisions" to c.text3
+        AccuracyCheck.NotPossible -> "$fit · not checked on other revisions" to c.text3
+        is AccuracyCheck.Failed -> "$fit · check failed: ${check.reason}" to tq.amber
+    }
+    Row(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
             .background(c.plate)
-            .border(1.dp, dotColor.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+            .border(1.dp, color.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
             .padding(horizontal = 12.dp, vertical = 8.dp)
-            .testTag("sim-plant-status")
+            .testTag("sim-plant-status"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            "Plant Fit: ${summary.confidenceLabel}$rmseStr$loadStr",
-            style = ProjectType.mono(),
-            color = dotColor
-        )
+        Text(text, style = ProjectType.mono(), color = color)
+        if (check is AccuracyCheck.Done) with(check.accuracy) {
+            InfoTooltip(
+                "Past revisions",
+                "Median over $pulls pulls of ${revisions.joinToString(", ") { revLabel(it) }}, each predicted from the revisions before it. " +
+                    "Expecting no change is off by ${fmt0(unchangedBoostErrorMbar)} mbar and ${fmt1(unchangedLoadErrorPct)}%."
+            )
+        }
     }
 }
 

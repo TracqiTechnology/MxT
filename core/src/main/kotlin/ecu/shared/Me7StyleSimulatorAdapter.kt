@@ -16,7 +16,7 @@ import kotlin.math.min
 
 /**
  * Reusable ME7-style closed-loop simulator adapter (`LDRXN * KFTARX` load ceiling,
- * `KFMIOP <-> KFMIRL` torque cap, `KFURL`/`KFPRG`/`KFPBRK` + `VPSSPLS` pressure conversion,
+ * `KFMIOP <-> KFMIRL` torque cap, `KFURL`/`KFPRG`/`KFPBRK` pressure conversion,
  * `KFLDHBN` compressor ratio cap, and MAF `MLHFM`-scaled `rl_w` measurement) shared by
  * `:ecu-me7`, `:ecu-med9`, and `:ecu-motronic`.
  */
@@ -124,7 +124,9 @@ open class Me7StyleSimulatorAdapter(
             fpbrkds = me7Cal.kfpbrkAt(rlsol.coerceIn(0.0, 480.0), rpm),
             ftbr = calibration.ftbrAt(rpm, rlsol, iatC, cltC)
         ).coerceIn(baroMbar, 5500.0)
-        var plsol = (rawPssol / VPSSPLS).coerceAtLeast(baroMbar)
+        // plsol = pssol / vpsspls_w, and vpsspls_w comes from KFVPDKSD/E: 1 with the throttle open under boost
+        // (logs: pssol_w / plsol_w 1.000, 10th to 90th percentile 1.000 to 1.003).
+        var plsol = rawPssol
 
         if (conditions.targetLoadOverridePct == null) {
             var pressureCeiling = 5500.0
@@ -133,8 +135,7 @@ open class Me7StyleSimulatorAdapter(
                 plsol = pressureCeiling.coerceAtLeast(baroMbar)
             }
         }
-        val pssol = (plsol * VPSSPLS).coerceAtLeast(baroMbar)
-        return EcuSimulatorAdapter.TargetPressureResult(plsol = plsol, pssol = pssol, ecuKfurl = ecuKfurl)
+        return EcuSimulatorAdapter.TargetPressureResult(plsol = plsol, pssol = plsol, ecuKfurl = ecuKfurl)
     }
 
     override fun computeEcuMeasuredLoad(
@@ -233,9 +234,5 @@ open class Me7StyleSimulatorAdapter(
             q2Native * (lde - prevLde) * dtScale / 100.0
         } else baseStep.ldrdtv
         return EcuPhysicsModel.PidStepResult(baseStep.ldptv, baseStep.deltaLditv, fullD)
-    }
-
-    companion object {
-        private const val VPSSPLS = 1.016
     }
 }

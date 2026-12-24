@@ -20,6 +20,7 @@ import domain.model.simulator.plant.EnginePlantCalibrator
 import domain.model.simulator.plant.PlantLogLoader
 import domain.model.simulator.plant.PullSimulationResult
 import domain.model.simulator.plant.SimulationConditions
+import domain.model.simulator.plant.WidebandLog
 import ecu.api.EcuPhysicsModel
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -57,8 +58,9 @@ internal object AgentSimulationAndExportService {
                 )
 
                 val samples = if (engine.loadedLogFiles.isNotEmpty()) {
+                    val widebands = engine.loadedAfrFiles.mapNotNull(WidebandLog::read)
                     engine.loadedLogFiles.flatMap {
-                        PlantLogLoader.loadFiles(listOf(it), engine.platform, hack5120Fallback = engine.hack5120Of(it))
+                        PlantLogLoader.loadFiles(listOf(it), engine.platform, hack5120Fallback = engine.hack5120Of(it), widebands = widebands)
                     }
                 } else emptyList()
 
@@ -66,7 +68,7 @@ internal object AgentSimulationAndExportService {
                     append(baseBin.canonicalPath).append('|').append(baseBin.lastModified()).append('|').append(baseBin.length())
                     append('|').append(engine.platform.name).append('|').append(engine.hack5120Of(baseBin)).append('|').append(mapSwitch)
                     append('|').append(engine.dynoProfile.hashCode())
-                    for (lf in engine.loadedLogFiles) {
+                    for (lf in engine.loadedLogFiles + engine.loadedAfrFiles) {
                         append(';').append(lf.canonicalPath).append(':').append(lf.lastModified()).append(':').append(lf.length())
                         append(':').append(engine.hack5120Of(lf))
                     }

@@ -309,7 +309,7 @@ class Hack5120PerRevisionTest {
                 platform = EcuPlatform.ME7, hack5120 = false, hasOpenCar = true, openCarProfileName = null, allProfiles = emptyList(),
                 primaryDisplacementLiters = 2.7, primaryNumCylinders = 6, activeBinFile = null, activeTables = emptyList(), activeDefinitions = definitions,
                 baseChoice = SimulationBinChoice("rev-0", "R0", r0, base), candidateChoice = SimulationBinChoice("rev-1", "R1", r1, candidate),
-                baseRevisionNumber = 0, effectiveLogs = listOf(SimulationLogRef("l", "sha", 0, log, logged)), allowSupplementalTurboScan = false,
+                baseRevisionNumber = 0, effectiveLogs = listOf(SimulationLogRef("l", "sha", 0, log, logged)), useCarHistory = false,
                 sameEcuLogsByRevision = emptyMap(), baroOverrideMbar = null, iatOverrideC = null, injectorFlowRatio = 1.0,
                 targetLoadOverridePct = null, gear = 3, ds1MapSwitchLabel = "Gasoline 0",
             )
