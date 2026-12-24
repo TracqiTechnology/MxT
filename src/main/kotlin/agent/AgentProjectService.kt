@@ -22,6 +22,7 @@ import data.project.CarDefinitions
 import data.project.ProjectStore
 import data.project.draft.DraftCar
 import data.project.excludedDefinitions
+import domain.math.map.Map3d
 import domain.model.logplotter.VehicleDynoProfile
 import domain.model.me7.Hack5120Mode
 import domain.model.simulator.plant.EcuCalibrationSnapshot
@@ -67,6 +68,7 @@ internal object AgentProjectService {
                                 put("name", rev.name)
                                 put("parent", rev.parent)
                                 put("on_the_car", rev.onTheCar)
+                                put("hack_5120", car.hack5120For(rev.number))
                                 put("flashed_on", rev.flashedOn?.toString())
                                 put("log_count", engine.logStore.count(car.id, rev.number))
                             }
@@ -119,11 +121,12 @@ internal object AgentProjectService {
                 engine.activeRevisionNumber = revNum
                 engine.activeDraft = if (binToLoad == existingDraft?.binFile) existingDraft else null
                 engine.platform = car.family
-                engine.hack5120 = car.hack5120
+                val hack5120 = binToLoad?.let { engine.store.hack5120Of(car, it) } ?: car.hack5120
+                engine.hack5120 = hack5120
                 engine.dynoProfile = VehicleDynoProfile.defaultFor(car.family)
 
                 if (defFile != null && binToLoad != null && binToLoad.isFile) {
-                    loadMergedCarDefinitionsAndBin(engine, carDefs, defFile, binToLoad, baseBin, car.family, car.hack5120)
+                    loadMergedCarDefinitionsAndBin(engine, carDefs, defFile, binToLoad, baseBin, car.family, hack5120)
                 }
 
                 // Auto-attach logs from the target revision (or all revisions if none on target)
@@ -163,19 +166,20 @@ internal object AgentProjectService {
                         }
                     val dc = DraftCar(car.id, engine.store.carDir(car.id))
                     val draft = engine.draftService.draftOf(dc) ?: engine.draftService.create(dc, fromParent = fromParent)
+                    val hack5120 = storedHack5120(engine, car.id, draft.binFile)
                     if (switchingCar) {
                         engine.resetSessionState()
                         engine.activeCarId = car.id
                         engine.activeRevisionNumber = draft.parent
                         engine.activeDraft = draft
                         engine.platform = car.family
-                        engine.hack5120 = car.hack5120
+                        engine.hack5120 = hack5120
                         engine.dynoProfile = VehicleDynoProfile.defaultFor(car.family)
                         val carDefs = car.definitionFor(draft.parent)?.definitions ?: car.definitions
                         val defFile = resolveCarDefinitionFile(car, draft.parent)
                         val baseBin = engine.store.revisionBin(car.id, draft.parent)
                         if (defFile != null && draft.binFile.isFile) {
-                            loadMergedCarDefinitionsAndBin(engine, carDefs, defFile, draft.binFile, baseBin, car.family, car.hack5120)
+                            loadMergedCarDefinitionsAndBin(engine, carDefs, defFile, draft.binFile, baseBin, car.family, hack5120)
                         } else {
                             engine.baseBinFile = baseBin
                             engine.activeBinFile = draft.binFile
@@ -186,7 +190,7 @@ internal object AgentProjectService {
                         engine.standaloneDraftBin = null
                         engine.baseBinFile = engine.store.revisionBin(car.id, draft.parent)
                         engine.activeBinFile = draft.binFile
-                        reparseActiveBin(engine)
+                        reparseActiveBin(engine, hack5120)
                     }
                     okObj {
                         put("action", "create_draft")
@@ -242,7 +246,7 @@ internal object AgentProjectService {
                 engine.activeRevisionNumber = finished.number
                 engine.baseBinFile = finished.binFile
                 engine.activeBinFile = finished.binFile
-                reparseActiveBin(engine)
+                reparseActiveBin(engine, storedHack5120(engine, car.id, finished.binFile))
                 okObj {
                     put("action", "finish_draft")
                     put("revision_number", finished.number)
@@ -262,7 +266,7 @@ internal object AgentProjectService {
                     engine.activeDraft = null
                     engine.activeBinFile = parentBin
                     engine.baseBinFile = parentBin
-                    reparseActiveBin(engine)
+                    reparseActiveBin(engine, storedHack5120(engine, car.id, parentBin))
                     okObj {
                         put("action", "discard_draft")
                         put("reverted_to_bin", parentBin.absolutePath)
@@ -583,8 +587,7 @@ internal object AgentProjectService {
         engine.baseBinFile = baseBin ?: binFile
         engine.activeBinFile = binFile
         engine.platform = plat
-        engine.hack5120 = is5120 ||
-            (ecu.registry.EcuModules.forPlatform(plat).workflow.capabilities.has5120Hack && Hack5120Mode.detectHintFromBin(parsed) != null)
+        engine.hack5120 = is5120 || detects5120(plat, parsed)
         engine.excludedDefinitions = if (hidden.isEmpty()) emptySet()
             else defs.zip(InlineLayout.resolve(bytes, defs).definitions).filter { (own, _) -> own in hidden }.map { it.second }.toSet()
         engine.tableDefs = InlineLayout.onEcuAxes(bytes, visible)
@@ -594,12 +597,27 @@ internal object AgentProjectService {
         engine.pendingProposals.clear()
     }
 
-    fun reparseActiveBin(engine: MxTAgentEngine) {
+    /** The 5120-hack mode set on [bin], a revision or the draft of car [carId], as the store has it now. */
+    private fun storedHack5120(engine: MxTAgentEngine, carId: String, bin: File): Boolean {
+        val car = engine.store.cars.value.first { it.id == carId }
+        return engine.store.hack5120Of(car, bin) ?: car.hack5120
+    }
+
+    fun detects5120(plat: EcuPlatform, maps: List<Pair<TableDefinition, Map3d>>): Boolean =
+        ecu.registry.EcuModules.forPlatform(plat).workflow.capabilities.has5120Hack && Hack5120Mode.detectHintFromBin(maps) != null
+
+    /** Reads the open BIN again. [hack5120] is the mode set for it when another BIN was opened; null keeps the mode in use. */
+    fun reparseActiveBin(engine: MxTAgentEngine, hack5120: Boolean? = null) {
+        val before = engine.hack5120
+        if (hack5120 != null) engine.hack5120 = hack5120
         val bin = engine.activeBinFile ?: return
         if (engine.tableDefs.isEmpty() || !bin.isFile) return
         engine.mapList = FileInputStream(bin).use { BinParser.parseToList(it, engine.tableDefs) }
+        if (hack5120 != null) engine.hack5120 = hack5120 || detects5120(engine.platform, engine.mapList)
         engine.cachedPlant = null
         engine.cachedPlantKey = null
+        // Loaded logs that belong to no revision follow the open BIN.
+        if (engine.hack5120 != before) AgentLogAndDynoService.setLogFiles(engine, emptyList(), replace = false)
     }
 
     private fun resolveCarDefinitionFile(car: Car, revNum: Int?): File? {

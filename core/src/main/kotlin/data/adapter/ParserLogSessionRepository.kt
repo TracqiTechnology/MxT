@@ -240,10 +240,40 @@ class ParserLogSessionRepository(
         ecuModule: EcuModule,
         files: List<File>,
         label: String,
-        carIs5120: Boolean,
+        hack5120: (File) -> Boolean,
         onProgress: (Int, Int) -> Unit
     ): EcuLogAdapter.ParsedPlsolLogs = withContext(dispatchers.io) {
-        ecuModule.logs.parsePlsolLogs(files, label, carIs5120, onProgress, headers = headersProvider())
+        val headers = headersProvider()
+        val byMode = files.groupBy(hack5120)
+        if (byMode.size < 2) {
+            ecuModule.logs.parsePlsolLogs(files, label, byMode.keys.singleOrNull() ?: false, onProgress, headers)
+        } else {
+            var done = 0
+            byMode.map { (halved, logs) ->
+                ecuModule.logs.parsePlsolLogs(logs, label, halved, { value, _ -> onProgress(done + value, files.size) }, headers)
+                    .also { done += logs.size }
+            }.inOnePressureScale()
+        }
+    }
+
+    /** Logs read at different pressure scales as one, in physical hPa. A row without a value a log lacks has NaN. */
+    private fun List<EcuLogAdapter.ParsedPlsolLogs>.inOnePressureScale(): EcuLogAdapter.ParsedPlsolLogs {
+        fun column(pressure: Boolean = false, of: (EcuLogAdapter.ParsedPlsolLogs) -> List<Double>) = flatMap { logs ->
+            val values = of(logs)
+            val scale = if (pressure) logs.pressureScale else 1.0
+            logs.loadValues.indices.map { (values.getOrNull(it) ?: Double.NaN) * scale }
+        }
+        return EcuLogAdapter.ParsedPlsolLogs(
+            loadValues = column { it.loadValues },
+            pressureValues = column(pressure = true) { it.pressureValues },
+            baroValues = column(pressure = true) { it.baroValues },
+            throttleValues = column { it.throttleValues },
+            fupsrlsValues = column { it.fupsrlsValues },
+            pbrintsValues = column { it.pbrintsValues },
+            intakeTempValues = column { it.intakeTempValues },
+            problem = if (all { it.problem != null }) first().problem else null,
+            diagnostics = firstNotNullOfOrNull { it.diagnostics },
+        )
     }
 
     override suspend fun loadKfvpdksdFiles(
@@ -317,7 +347,7 @@ class ParserLogSessionRepository(
         )
     }
 
-    override suspend fun loadIntakeTempRows(files: List<File>, hack5120: Boolean): List<IntakeTempRow> =
+    override suspend fun loadIntakeTempRows(files: List<File>, hack5120: (File) -> Boolean): List<IntakeTempRow> =
         withContext(dispatchers.io) { IntakeTempLogs.load(files, hack5120) }
 
     override suspend fun parsePfiSplitFile(file: File): Map<Med17LogFileContract.Header, List<Double>> =

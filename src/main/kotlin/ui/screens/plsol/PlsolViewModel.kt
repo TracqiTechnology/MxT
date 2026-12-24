@@ -303,7 +303,7 @@ class PlsolViewModel(
                     ecuModule = session.ecuModule,
                     files = files,
                     label = label,
-                    carIs5120 = hack5120
+                    hack5120 = session.workspace::hack5120Of
                 ) { value, max ->
                     if (runId == loadGeneration.get()) {
                         _uiState.update { it.copy(progressValue = value, progressMax = max) }

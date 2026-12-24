@@ -117,7 +117,7 @@ class ProjectStore(val root: File) {
             val file = File(dir, CAR_FILE)
             if (!file.isFile) return@forEach
             try {
-                readable += json.decodeFromString(Car.serializer(), readSharedText(file))
+                readable += json.decodeFromString(Car.serializer(), readSharedText(file)).withHack5120PerRevision()
             } catch (e: Exception) {
                 unreadable += UnreadableCar(dir.name, e.message?.lineSequence()?.firstOrNull() ?: e.javaClass.simpleName)
             }
@@ -203,7 +203,10 @@ class ProjectStore(val root: File) {
                 definitions = definitions, profileName = profileName,
                 partNumber = partNumber, setup = setup, createdAt = now, copyNoticePending = copyNoticePending,
                 revisions = listOf(
-                    Revision(0, r0Name, null, "R0.bin", stockBin.name, null, false, now, definitionId = initialDef?.id, sourcePath = stockBin.absolutePath)
+                    Revision(
+                        0, r0Name, null, "R0.bin", stockBin.name, null, false, now,
+                        definitionId = initialDef?.id, sourcePath = stockBin.absolutePath, hack5120 = false,
+                    )
                 ),
                 definitionLibrary = listOfNotNull(initialDef),
             )
@@ -257,6 +260,8 @@ class ProjectStore(val root: File) {
      * `R<n>/logs/` is created, and then `car.json` is written atomically with the new revision and
      * its parent. An `R<n>.bin` that car.json does not list (a crash between the move and the
      * write) is no revision: it is overwritten by the next import.
+     *
+     * The revision starts with its parent's 5120-hack mode, unless [bin] is the draft or the open BIN, which has one.
      */
     fun importRevision(
         carId: String,
@@ -298,6 +303,11 @@ class ProjectStore(val root: File) {
                 onTheCar = onTheCar,
                 createdAt = Instant.now().toString(),
                 definitionId = inheritedDefId,
+                hack5120 = when {
+                    isDraftBin(carId, bin) -> car.draftHack5120
+                    car.workingBin?.let { sameFile(File(it), bin) } == true -> car.hack5120
+                    else -> null
+                } ?: car.hack5120For(resolvedParent),
             )
             val target = revisionBin(carId, number)
             try {
@@ -413,11 +423,33 @@ class ProjectStore(val root: File) {
     /** Records the car's VIN, [Car.normalizeVin]ed (blank clears it). */
     fun setVin(carId: String, raw: String?): Car = updateCar(carId) { it.copy(vin = Car.normalizeVin(raw)) }
 
-    fun setHack5120(carId: String, enabled: Boolean): Car = updateCar(carId) { it.copy(hack5120 = enabled) }
+    /** Sets the 5120-hack mode of the car's open BIN: its revision's or its draft's, and no other revision's. */
+    fun setHack5120(carId: String, enabled: Boolean): Car = updateCar(carId) { car ->
+        val bin = car.workingBin?.takeIf { it.isNotEmpty() }?.let(::File)
+        val open = bin?.let { revisionOpenAs(car, it) }?.number
+        car.copy(
+            hack5120 = enabled,
+            draftHack5120 = if (bin != null && isDraftBin(carId, bin)) enabled else car.draftHack5120,
+            revisions = car.revisions.map { if (it.number == open) it.copy(hack5120 = enabled) else it },
+        )
+    }
 
+    /** A new draft made from revision [parent] starts with that revision's 5120-hack mode. */
+    fun startDraftHack5120(carId: String, parent: Int): Car =
+        updateCar(carId) { it.copy(draftHack5120 = it.hack5120For(parent)) }
+
+    /** 5120-hack mode of [file], a BIN or a log of [car]; null for a file that is not in the car's folder. */
+    fun hack5120Of(car: Car, file: File): Boolean? {
+        if (isDraftBin(car.id, file)) return car.draftHack5120 ?: car.hack5120
+        return revisionHolding(car, file)?.let { car.hack5120For(it.number) }
+    }
+
+    /** Applies [transform] and saves the car. A car whose open BIN changed takes that BIN's 5120-hack mode with it. */
     fun updateCar(carId: String, transform: (Car) -> Car): Car = locked {
         val car = requireCar(carId)
-        val updated = transform(car).copy(id = car.id)
+        val changed = transform(car).copy(id = car.id)
+        val sameBin = changed.workingBin == car.workingBin && changed.draftHack5120 == car.draftHack5120
+        val updated = if (sameBin) changed else changed.copy(hack5120 = openBinHack5120(changed))
         if (updated == car) car else persistCar(updated)
     }
 
@@ -462,6 +494,53 @@ class ProjectStore(val root: File) {
 
     private fun requireCar(carId: String): Car =
         published.value.firstOrNull { it.id == carId } ?: throw NoSuchElementException("No car $carId")
+
+    /** The mode of the BIN [car] has open. A file that is no revision and no draft keeps the mode that was in use. */
+    private fun openBinHack5120(car: Car): Boolean {
+        val bin = car.workingBin?.takeIf { it.isNotEmpty() }?.let(::File) ?: return car.hack5120
+        if (isDraftBin(car.id, bin)) return car.draftHack5120 ?: car.hack5120
+        return car.hack5120For(revisionOpenAs(car, bin)?.number)
+    }
+
+    /**
+     * The revision [bin] stands for: the one whose BIN it is, or the newest one copied from it. A car made in the
+     * New car screen has the user's own file open until a revision or a draft is opened. Revisions from before
+     * [Revision.sourcePath] only know that file's name, so there the file must also still be the same as the copy.
+     * null for the draft, and for a file that is no revision.
+     */
+    fun revisionOpenAs(car: Car, bin: File): Revision? {
+        if (isDraftBin(car.id, bin)) return null
+        revisionHolding(car, bin)?.let { return it }
+        return car.revisions.sortedByDescending { it.number }.firstOrNull { r ->
+            r.sourcePath?.let { sameFile(bin, File(it)) }
+                ?: (r.sourceFileName == bin.name && sameContent(bin, revisionBin(car.id, r.number)))
+        }
+    }
+
+    /** The revision of [car] whose BIN or log [file] is, by where it is in the car's folder. */
+    fun revisionHolding(car: Car, file: File): Revision? {
+        val path = canonical(file).relativeToOrNull(canonical(File(carDir(car.id), "revisions"))) ?: return null
+        val number = REVISION_FILE.matchEntire(path.invariantSeparatorsPath)?.groupValues?.get(1)?.toIntOrNull()
+        return car.revisions.firstOrNull { it.number == number }
+    }
+
+    private fun isDraftBin(carId: String, file: File): Boolean =
+        canonical(file).parentFile == canonical(File(carDir(carId), DRAFT_DIR))
+
+    private fun canonical(file: File): File = runCatching { file.canonicalFile }.getOrDefault(file.absoluteFile)
+
+    private fun sameFile(a: File, b: File): Boolean = canonical(a) == canonical(b)
+
+    private fun sameContent(a: File, b: File): Boolean =
+        a.isFile && b.isFile && Files.mismatch(a.toPath(), b.toPath()) == -1L
+
+    /** A car from before each revision had its own 5120-hack mode: the car's one setting was used for all of them. */
+    private fun Car.withHack5120PerRevision(): Car =
+        if (revisions.none { it.hack5120 == null }) this
+        else copy(
+            revisions = revisions.map { if (it.hack5120 == null) it.copy(hack5120 = hack5120) else it },
+            draftHack5120 = draftHack5120 ?: hack5120,
+        )
 
     private fun newCarId(customerId: String, name: String): String {
         require(name.isNotBlank()) { "A car needs a name" }
@@ -551,6 +630,8 @@ class ProjectStore(val root: File) {
         const val UNFILED_CUSTOMER_ID = "unfiled"
         const val UNFILED_CUSTOMER_NAME = "Unfiled"
         private const val DRAFT_DIR = "draft"
+        /** A revision's BIN or one of its logs, below `revisions/`. */
+        private val REVISION_FILE = Regex("""R(\d+)(?:\.bin|/logs/.+)""")
         private const val TRASH_DIR = "trash"
 
         private val json = Json {

@@ -102,6 +102,7 @@ data class LogPlotterUiState(
 }
 
 private data class LogLoadKey(
+    /** Each stored log's id, content and its revision's 5120-hack mode. */
     val storedKeys: List<String>,
     val externalPaths: List<String>,
     val hack5120: Boolean
@@ -109,7 +110,8 @@ private data class LogLoadKey(
 
 private data class CohortLoadKey(
     val carId: String,
-    val hack5120: Boolean,
+    /** 5120-hack mode of the open BIN, then of every revision. */
+    val hack5120: List<Boolean>,
     val members: List<Triple<String, Pair<Set<Int>, Set<String>>, Pair<List<String>, List<String>>>>,
     val repoChangeTick: Long
 )
@@ -784,13 +786,13 @@ class LogPlotterViewModel(
         val selectedStored = preview.allCarLogs.filter { it.id in preview.selectedLogIds }
         val selectedExternal = preview.externalLogs.filter { it.id in preview.selectedLogIds }
         val logKey = LogLoadKey(
-            storedKeys = selectedStored.map { "${it.id}:${it.sha256}" },
+            storedKeys = selectedStored.map { "${it.id}:${it.sha256}:${car.hack5120For(it.revision)}" },
             externalPaths = selectedExternal.map { it.file.absolutePath },
             hack5120 = car.hack5120
         )
         val hasSelectedLogs = selectedStored.isNotEmpty() || selectedExternal.isNotEmpty()
         var cancelLogs = forceCancelLogs
-        var logLoadRequest: Pair<Long, Triple<List<StoredLog>, List<ExternalLogSource>, Boolean>>? = null
+        var logLoadRequest: Pair<Long, Triple<List<StoredLog>, List<ExternalLogSource>, Car>>? = null
         var clearLoadedTables = false
         var nextIsLoadingLogs: Boolean? = null
         if (logKey != lastLogLoadKey) {
@@ -798,7 +800,7 @@ class LogPlotterViewModel(
             val seq = ++logLoadSeq
             if (hasSelectedLogs) {
                 nextIsLoadingLogs = true
-                logLoadRequest = seq to Triple(selectedStored, selectedExternal, car.hack5120)
+                logLoadRequest = seq to Triple(selectedStored, selectedExternal, car)
             } else {
                 cancelLogs = true
                 clearLoadedTables = true
@@ -810,7 +812,7 @@ class LogPlotterViewModel(
         val repoTick = session.plotter.changes.value
         val cohortKey = CohortLoadKey(
             carId = car.id,
-            hack5120 = car.hack5120,
+            hack5120 = listOf(car.hack5120) + car.revisions.map { car.hack5120For(it.number) },
             members = preview.cohorts.map { c ->
                 Triple(c.id, c.revisions to c.otherCarIds, c.folders.map { it.absolutePath } to c.files.map { it.absolutePath })
             },
@@ -959,9 +961,9 @@ class LogPlotterViewModel(
 
     private fun createLogLoadJob(
         seq: Long,
-        payload: Triple<List<StoredLog>, List<ExternalLogSource>, Boolean>,
+        payload: Triple<List<StoredLog>, List<ExternalLogSource>, Car>,
     ): Job {
-        val (stored, external, hack5120) = payload
+        val (stored, external, car) = payload
         return viewModelScope.launch(start = CoroutineStart.LAZY) {
             val outcome = try {
                 val tables = withContext(session.dispatchers.io) {
@@ -969,10 +971,10 @@ class LogPlotterViewModel(
                     for (log in stored) {
                         val revNum = log.revision.takeIf { it >= 0 }
                         val label = if (revNum != null) "R$revNum · ${log.name}" else log.name
-                        session.plotter.loadLogTable(log.file, log.id, label, revNum, hack5120)?.let { out += it }
+                        session.plotter.loadLogTable(log.file, log.id, label, revNum, car.hack5120For(log.revision))?.let { out += it }
                     }
                     for (ext in external) {
-                        session.plotter.loadLogTable(ext.file, ext.id, ext.file.name, null, hack5120)?.let { out += it }
+                        session.plotter.loadLogTable(ext.file, ext.id, ext.file.name, null, car.hack5120)?.let { out += it }
                     }
                     out
                 }
@@ -1039,7 +1041,7 @@ class LogPlotterViewModel(
                             for (log in session.plotter.listRevisionLogs(car.id, rev)) {
                                 val canon = runCatching { log.file.canonicalPath }.getOrDefault(log.file.absolutePath)
                                 val label = if (revNum != null) "R$revNum · ${log.name}" else log.name
-                                memberFiles.putIfAbsent(canon, CohortLogFile(log.id, log.file, label, revNum, car.hack5120))
+                                memberFiles.putIfAbsent(canon, CohortLogFile(log.id, log.file, label, revNum, car.hack5120For(rev)))
                             }
                         }
                         for (otherId in cohort.otherCarIds) {
@@ -1049,7 +1051,7 @@ class LogPlotterViewModel(
                                 for (log in logs) {
                                     val canon = runCatching { log.file.canonicalPath }.getOrDefault(log.file.absolutePath)
                                     val label = if (revNum != null) "${otherCar.name} R$revNum · ${log.name}" else "${otherCar.name} · ${log.name}"
-                                    memberFiles.putIfAbsent(canon, CohortLogFile("${otherCar.id}/${log.id}", log.file, label, revNum, otherCar.hack5120))
+                                    memberFiles.putIfAbsent(canon, CohortLogFile("${otherCar.id}/${log.id}", log.file, label, revNum, otherCar.hack5120For(rev)))
                                 }
                             }
                         }

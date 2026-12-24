@@ -53,6 +53,8 @@ data class ConfigurationUiState(
     val vinText: String = "",
     val showHack5120Card: Boolean = false,
     val hack5120Enabled: Boolean = false,
+    /** The BIN [hack5120Enabled] is for, as "R5", "R0 (mine.bin)" for the file R0 was copied from, "draft R6" or a file's name; null when none is open. */
+    val hack5120Bin: String? = null,
     val hack5120Hint: String? = null,
     val xdfFile: File = File(""),
     val xdfLoaded: Boolean = false,
@@ -281,6 +283,17 @@ class ConfigurationViewModel(
             } ?: false
             val hack5120Hint = if (showHack5120) Hack5120Mode.detectHintFromBin(cal.tables) else null
 
+            val openBin = ws.binFile.absoluteFile
+            val hack5120Bin = when {
+                !ws.binLoaded -> null
+                ws.openDraft?.binFile?.absoluteFile == openBin -> "draft R${ws.openDraft?.number}"
+                else -> {
+                    val revision = session.workspace.openBinRevision()
+                    val own = ws.revisions.none { it.number == revision && it.file.absoluteFile == openBin }
+                    if (revision == null) openBin.name else if (own) "R$revision (${openBin.name})" else "R$revision"
+                }
+            }
+
             val defs = cal.tableDefinitions
             fun isMissing(ref: MapDefinitionRef): Boolean =
                 defs.isNotEmpty() && session.workspace.resolveMapRef(ref, defs) == null
@@ -344,6 +357,7 @@ class ConfigurationViewModel(
                     vinText = vinDraft,
                     showHack5120Card = showHack5120,
                     hack5120Enabled = ws.openCarHack5120,
+                    hack5120Bin = hack5120Bin,
                     hack5120Hint = hack5120Hint,
                     xdfFile = ws.xdfFile,
                     xdfLoaded = ws.xdfLoaded,

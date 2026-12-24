@@ -72,8 +72,8 @@ data class TemperatureFit(val perC: Double, val se: Double, val rows: Int, val l
 
 object IntakeTempLogs {
     /** Reads [files]; logs in the same folder are taken to be of the same tune, as a revision's logs are. */
-    fun load(files: List<File>, hack5120: Boolean): List<IntakeTempRow> = files.flatMap { file ->
-        PlantLogLoader.loadFiles(listOf(file), EcuPlatform.ME7, hack5120)
+    fun load(files: List<File>, hack5120: (File) -> Boolean): List<IntakeTempRow> = files.flatMap { file ->
+        PlantLogLoader.loadFiles(listOf(file), EcuPlatform.ME7, hack5120(file))
             .map { IntakeTempRow(tune = file.absoluteFile.parent.orEmpty(), log = file.name, sample = it) }
     }
 }

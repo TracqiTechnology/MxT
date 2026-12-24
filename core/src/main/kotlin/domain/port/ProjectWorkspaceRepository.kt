@@ -23,14 +23,16 @@ data class WorkspaceRevisionBin(
     val number: Int,
     val name: String,
     val onTheCar: Boolean,
-    val file: File
+    val file: File,
+    val hack5120: Boolean = false,
 )
 
 /** Metadata for an open draft BIN of the open car. */
 data class WorkspaceOpenDraft(
     val number: Int,
     val parent: Int,
-    val binFile: File
+    val binFile: File,
+    val hack5120: Boolean = false,
 )
 
 /**
@@ -41,6 +43,7 @@ data class ProjectWorkspaceState(
     val openCarId: String? = null,
     val openCarFamily: EcuPlatform? = null,
     val openCarVin: String? = null,
+    /** 5120-hack mode of the BIN that is open; [hack5120For] has another revision's. */
     val openCarHack5120: Boolean = false,
     val openCarProfileName: String? = null,
     val xdfFile: File = File(""),
@@ -63,6 +66,9 @@ data class ProjectWorkspaceState(
     val med17LogHeaders: Map<Med17LogFileContract.Header, String> =
         Med17LogFileContract.Header.entries.associateWith { it.defaultHeader }
 ) {
+    /** 5120-hack mode of revision [number]; the open BIN's for logs that belong to no revision. */
+    fun hack5120For(number: Int): Boolean = revisions.firstOrNull { it.number == number }?.hack5120 ?: openCarHack5120
+
     val hasOpenCar: Boolean get() = openCarId != null
     val xdfLoaded: Boolean get() = xdfFile.exists() && xdfFile.isFile
     val binLoaded: Boolean get() = binFile.exists() && binFile.isFile
@@ -93,7 +99,15 @@ interface ProjectWorkspaceRepository {
     fun clearCsvFile() {}
 
     fun setVin(vin: String)
+
+    /** Sets the 5120-hack mode of the open BIN's revision or draft. The car's other revisions keep theirs. */
     fun setHack5120(enabled: Boolean)
+
+    /** 5120-hack mode of the revision [log] was recorded on; the open BIN's for a log stored with no revision. */
+    fun hack5120Of(log: File): Boolean = state.value.openCarHack5120
+
+    /** The revision the open BIN is, or was copied into; null for a draft and for a file that is no revision. */
+    fun openBinRevision(): Int? = state.value.run { revisions.firstOrNull { it.file == binFile }?.number }
 
     fun setupSlots(platform: EcuPlatform): List<SetupMapSlotDescriptor>
     fun selectedSetupMap(slotId: String, tables: List<Pair<TableDefinition, Map3d>>): Pair<TableDefinition, Map3d>?

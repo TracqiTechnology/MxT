@@ -185,9 +185,10 @@ class IntakeTempViewModel(
             var next: (IntakeTempUiState) -> IntakeTempUiState
             var file: Opened? = null
             try {
-                val key = logs.map { it to it.lastModified() } + hack5120
+                val halved = logs.associateWith(session.workspace::hack5120Of)
+                val key = logs.map { Triple(it, it.lastModified(), halved[it]) }
                 val rows = synchronized(lock) { readRows }?.takeIf { it.first == key }?.second
-                    ?: session.logs.loadIntakeTempRows(logs, hack5120).also { synchronized(lock) { readRows = key to it } }
+                    ?: session.logs.loadIntakeTempRows(logs, halved::getValue).also { synchronized(lock) { readRows = key to it } }
                 val bin = withContext(session.dispatchers.io) { source.readBytes() }
                 val tables = IntakeTempTables.resolve(calibration.tables, session.calibration.findMap(CalibrationMapSlot.KFLDRL), bin)
                 file = Opened(source.canonicalFile, bin, tables.kftarx?.first)

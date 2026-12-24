@@ -98,6 +98,10 @@ class StoreBackedDraftProjects(
         store.setOnTheCar(carId, number)
     }
 
+    override fun draftStarting(carId: String, parent: Int) {
+        store.startDraftHack5120(carId, parent)
+    }
+
     override fun setWorkingBin(carId: String, bin: File) {
         store.updateCar(carId) { it.copy(workingBin = bin.absolutePath) }
     }
@@ -347,6 +351,7 @@ class DraftService(
         val number = (revisions.maxOfOrNull { it.number } ?: -1) + 1
         val definitionId = projects.value.definitionIdForRevision(car.id, parent.number)
             ?: projects.value.activeDefinitionId(car.id)
+        projects.value.draftStarting(car.id, parent.number)
         val dir = File(car.dir, DRAFT_DIR)
         val bin = File(dir, "R$number.bin")
         val createdAt = Instant.now()

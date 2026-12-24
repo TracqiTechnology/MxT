@@ -98,6 +98,11 @@ data class Revision(
      * own BIN is never overwritten. null for revisions made before this was recorded.
      */
     val sourcePath: String? = null,
+    /**
+     * ME7 5120-hack mode of this BIN: it stores half the pressure (1 ECU hPa = 2 physical hPa). The patch is in the
+     * BIN, so each revision has its own. null only in a `car.json` from before that; [ProjectStore] fills it in on load.
+     */
+    val hack5120: Boolean? = null,
 ) {
     val locked: Boolean get() = number == 0
 }
@@ -128,8 +133,13 @@ data class Car(
     val definitionLibrary: List<DefinitionEntry> = emptyList(),
     /** Revision currently active for viewing/analyzing/drafting; null falls back to onTheCar / latest. */
     val activeRevision: Int? = null,
-    /** ME7 5120-hack mode: ECU operates on halved pressure space (1 ECU hPa = 2 physical hPa). */
+    /**
+     * 5120-hack mode of the open BIN ([workingBin]): the open revision's or draft's own value, which [ProjectStore]
+     * copies here whenever another BIN is opened. Ask [hack5120For] about any other revision.
+     */
     val hack5120: Boolean = false,
+    /** 5120-hack mode of the open draft, which the revision takes when the draft is finished. */
+    val draftHack5120: Boolean? = null,
     /**
      * True on a car started from a user's BIN or log until the user dismisses the "MxT copied <file> into this
      * car as R0" notice. Per-car state, so it lives here (D6) and survives a restart.
@@ -149,6 +159,9 @@ data class Car(
 
     /** The newest revision (highest number), or null before R0 exists. */
     val latestRevision: Revision? get() = revisions.maxByOrNull { it.number }
+
+    /** 5120-hack mode of revision [number]; the open BIN's when this car has no such revision (logs without one). */
+    fun hack5120For(number: Int?): Boolean = revisions.firstOrNull { it.number == number }?.hack5120 ?: hack5120
 
     /** The car's definition library, synthesizing one entry from [definitions] for legacy car records. */
     fun effectiveLibrary(): List<DefinitionEntry> = when {
