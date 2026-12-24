@@ -59,6 +59,20 @@ class WorkGate {
     /** From now on work dispatched to `io` waits until [release]. */
     fun hold() = synchronized(lock) { holding = true; log("hold") }
 
+    /**
+     * Holds what [start] sets off, and only that: what the app does afterwards runs as usual, so a test can go on
+     * with other steps before [release] lets the held work end. Fails if [start] set nothing off.
+     */
+    fun holdOnly(start: () -> Unit) {
+        hold()
+        start()
+        synchronized(lock) {
+            check(held.isNotEmpty()) { "nothing was started that could be held" }
+            holding = false
+            log("holds only these ${held.size}")
+        }
+    }
+
     val isHolding: Boolean get() = synchronized(lock) { holding }
     val heldCount: Int get() = synchronized(lock) { held.size }
 

@@ -55,7 +55,7 @@ class AcceptanceChecks(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.check()
 
-    def test_a_shard_is_the_one_gradle_runs_the_class_in(self):
+    def test_the_shards_agree_with_how_gradle_split_these_classes(self):
         # CRC-32 of the class name alone, as in build.gradle.kts: 1 for an even checksum, 2 for an odd one.
         ran_in = {"replay.TunerSession404eTest": 1, "replay.OptimizerW9ReplayTest": 2,
                   "ui.screens.replay.ReplayKfzwErrorAndNoDraftLayoutTest": 1}
