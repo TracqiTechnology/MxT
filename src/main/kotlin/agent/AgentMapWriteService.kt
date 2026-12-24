@@ -81,7 +81,7 @@ internal object AgentMapWriteService {
                 val includeValues = args.bool("include_values", default = true)
                 val maxRows = args.int("max_rows") ?: 64
                 val sharedNames = listOfNotNull(def.xAxis, def.yAxis)
-                    .flatMap { ax -> SharedAxisQuery.sharingTables(engine.tableDefs, ax, def.tableName) }
+                    .flatMap { ax -> SharedAxisQuery.sharingTables(engine.definitionsInBin, ax, def.tableName) }
                     .distinct()
                 okObj {
                     put("name", def.tableName)
@@ -267,7 +267,7 @@ internal object AgentMapWriteService {
             ?: return errorObj("No BIN file loaded", code = "no_bin")
 
         val plan = SharedAxisWritePlanner.planSingleWithSiblings(
-            tableDefinitions = engine.tableDefs,
+            tableDefinitions = engine.definitionsInBin,
             tables = engine.mapList,
             binFile = targetFile,
             primary = primary,
@@ -345,7 +345,7 @@ internal object AgentMapWriteService {
         }
         val targetFile = draftBin ?: engine.activeBinFile ?: return errorObj("No BIN file loaded", code = "no_bin")
         val plan = SharedAxisWritePlanner.planBatchWithSiblings(
-            tableDefinitions = engine.tableDefs,
+            tableDefinitions = engine.definitionsInBin,
             tables = engine.mapList,
             binFile = targetFile,
             writes = writes,

@@ -468,14 +468,14 @@ class KfmiopViewModel(
 
         val checkBatch: (File, List<Pair<TableDefinition, Map3d>>) -> Unit = { file, batch -> session.binWriter.checkBatch(file, batch) }
         val plan = if (writes.size == 1) SharedAxisWritePlanner.planSingleWithSiblings(
-            tableDefinitions = cal.tableDefinitions,
+            tableDefinitions = cal.definitionsInBin,
             tables = cal.tables,
             binFile = cal.binFile,
             primary = writes.single(),
             currentPrimary = if (kfmiop != null) state.kfmiopPair?.second else state.kfmirl.original?.let { KfmiopAxisConvention.denormalize(it, state.kfmirl.storedRpmOnX) },
             checkBatch = checkBatch
         ) else SharedAxisWritePlanner.planBatchWithSiblings(
-            tableDefinitions = cal.tableDefinitions,
+            tableDefinitions = cal.definitionsInBin,
             tables = cal.tables,
             binFile = cal.binFile,
             writes = writes,

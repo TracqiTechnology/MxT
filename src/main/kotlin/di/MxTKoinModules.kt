@@ -177,7 +177,7 @@ fun mxTStoreAppModule(
             activeCar = { controller.openCar.value },
             knownDefinitionsProvider = {
                 val st = get<StoreCalibrationRepository>().state.value
-                st.allTableDefinitions.ifEmpty { st.tables.map { it.first } }
+                st.definitionsInBin + st.excludedDefinitions
             },
         )
     }

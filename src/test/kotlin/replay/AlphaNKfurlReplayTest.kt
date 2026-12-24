@@ -1,0 +1,117 @@
+package replay
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import domain.port.CalibrationMapSlot
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import replay.RevisionLogsInteractions.importOnTool
+import java.io.File
+import java.util.Locale
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * The KFURL the Alpha-N Diagnostic writes, in the ECU's own counts, whichever scale the definition shows it in.
+ *
+ * The log is an engine with KFURL 0.105 %/hPa: rl = (pvdks * 1.016 - 70 * pus / 1013) * 0.105 * ftbr (FR l.54322) at 20 °C.
+ * A count of KFURL is 0.3 / 65536 %/hPa, so a stock ECU needs 0.105 * 65536 / 0.3 = 22938 counts. With a 5120 hPa sensor
+ * the ECU sees half the pressure, which is what it logs, and needs twice that, 45875. The file's KFPBRK is 1.0 to 1.0234
+ * (32768 to 33536 / 32768) where the log has 1.016, so a cell may be 1.6 % off, and one step of the search is 1 % more.
+ */
+@OptIn(ExperimentalTestApi::class)
+@Tag("replay")
+class AlphaNKfurlReplayTest : ProjectReplayTest() {
+
+    private val stock = "example/me7/bin/8D0907551M-0002.bin"
+    private val sensor5120 = "example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin"
+    private val xdf2019 = "example/me7/xdf/8D0907551M-20190711.xdf"
+    private val xdf2017 = "example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf"
+
+    /** The 2017 XDF has KFURL for the 5120 sensor alone, at half the ECU's scale. */
+    @Test
+    fun `a stock file with a definition for the 5120 sensor gets the stock counts`() = writes(stock, xdf2017, 22938)
+
+    @Test
+    fun `a 5120 file with a definition for the 5120 sensor gets twice the stock counts`() = writes(sensor5120, xdf2017, 45875)
+
+    /** The 2019 XDF has it twice, in the ECU's scale and as "2x value"; a new car reads one of them without a choice in Setup. */
+    @Test
+    fun `a new car with a stock file gets the stock counts`() = writes(stock, xdf2019, 22938)
+
+    @Test
+    fun `a 5120 file with KFURL chosen in the ECU's scale gets twice the stock counts`() = writes(sensor5120, xdf2019, 45875, ecuScale = true)
+
+    private fun writes(binPath: String, xdfPath: String, expected: Int, ecuScale: Boolean = false) {
+        val folder = tempDir("mxt-alpha-n")
+        val bin = ReplayFixtures.file(binPath).copyTo(File(folder, "car.bin"))
+        ReplayFixtures.file(xdfPath).copyTo(File(folder, "car.xdf"))
+        val log = File(folder, "pull.csv").apply { writeText(pull(halved = binPath == sensor5120)) }
+        val before = bin.readBytes()
+        val store = firstStart()
+        val chooser = FakeFileChooser()
+        app(chooser) {
+            addCustomer("Alpha")
+            val car = createCar(chooser, bin, "S4")
+            openSection("Calibration")
+            click("draft-create")
+            waitForTag("draft-banner")
+            val draft = File(store.carDir(car.id), "draft/R1.bin")
+            waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.calibration.state.value.mapSource?.canonicalFile == draft.canonicalFile }
+            if (ecuScale) projectFixture!!.selectMap(
+                CalibrationMapSlot.KFURL,
+                projectFixture!!.tables.map { it.first }.single { it.tableName == "KFURL" && "2x value" !in it.tableDescription }
+            )
+            openTab("WDKUGDN")
+            waitUntil("the tab is open", timeoutMillis = WAIT_MS) { shows("Alpha-N Diagnostic") }
+            onNode(hasText("Alpha-N Diagnostic") and hasClickAction()).performClick()
+            waitForIdle()
+            importOnTool(chooser, listOf(log))
+            val button = hasText("Write KFURL to R1") and hasClickAction() and isEnabled()
+            waitUntil("a KFURL is suggested", timeoutMillis = WAIT_MS) { onAllNodes(button).fetchSemanticsNodes().isNotEmpty() }
+            onNode(button).performScrollTo().performClick()
+            waitUntil("the question is asked", timeoutMillis = WAIT_MS) { shows("Yes") }
+            onNode(hasText("Yes") and hasClickAction()).performClick()
+            waitUntil("KFURL is written", timeoutMillis = WAIT_MS) { !draft.readBytes().contentEquals(before) }
+
+            val now = draft.readBytes()
+            val cells = (0 until 60).filter { count(before, it) != 0 }
+            assertEquals(30, cells.size, "premise: half of the cells of KFURL are empty")
+            for (cell in cells) {
+                assertTrue(count(now, cell) in (expected * 0.974).toInt()..(expected * 1.026).toInt(), "cell $cell: ${count(now, cell)} counts, not $expected")
+            }
+            val outside = SweepOracles.nonChecksumChangedOffsets(before, now).filter { it !in KFURL until KFURL + 120 }
+            assertTrue(outside.isEmpty(), "bytes outside KFURL changed, first at 0x${outside.firstOrNull()?.toString(16)}")
+        }
+    }
+
+    private fun SkikoComposeUiTest.shows(text: String): Boolean =
+        onAllNodes(hasText(text) and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
+
+    /** The word of a KFURL cell; the map is 6 x 10 words at 0x1BDCA. */
+    private fun count(bin: ByteArray, cell: Int): Int =
+        (bin[KFURL + 2 * cell].toInt() and 0xff) or ((bin[KFURL + 2 * cell + 1].toInt() and 0xff) shl 8)
+
+    /** 120 full-throttle rows from 1000 to 6000 rpm and 1000 to 2000 hPa; msdk_w reads 20 % low, so there is something to correct. */
+    private fun pull(halved: Boolean): String = buildString {
+        val ftbr = 273.0 / (20.0 + 76.0 * 0.02 + 273.0) * (20.0 + 673.425) / 731.334
+        val sensor = if (halved) 0.5 else 1.0
+        appendLine("TIME,nmot,mshfm_w,msdk_w,wdkba,pvdks_w,pus_w,rl_w,tans")
+        for (i in 0 until 120) {
+            val rpm = 1000 + 5000 * i / 119
+            val pressure = 1000.0 + 1000.0 * (i * 7 % 120) / 119
+            val load = (pressure * 1.016 - 70.0) * 0.105 * ftbr
+            val mass = 60.0 + 2.0 * i
+            appendLine(listOf(i * 0.05, rpm.toDouble(), mass, mass * 0.8, 90.0, pressure * sensor, 1013.0 * sensor, load, 20.0).joinToString(",") { String.format(Locale.ROOT, "%.3f", it) })
+        }
+    }
+
+    private companion object {
+        const val KFURL = 0x1BDCA
+    }
+}

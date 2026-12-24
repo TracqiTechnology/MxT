@@ -74,8 +74,11 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         /** z[0][8]: 0x11C7A = f2 -> (242 - 256) x 0.75 = -10.5; the edit stores f3 = -9.75. */
         const val CELL = 0x11C7A
 
-        /** The other maps on KFZW's load axis 0x100ff: CSV rows "KFZW2" and "KFZWMS (AR 12147)". */
-        val KFZW_LOAD_SHARERS = listOf("KFZW2", "KFZWMS")
+        /**
+         * The other maps on KFZW's load axis 0x100ff: CSV rows "KFZW2" and "KFZWMS (AR 12147)", and "KFZW 16" and "KFZW2 16",
+         * which MxT reads there because the stock BIN has no loads at the CSV's 0x10032 (`xxd -s 0x10030 -l 26`: all ff).
+         */
+        val KFZW_LOAD_SHARERS = listOf("KFZW 16", "KFZW2", "KFZW2 16", "KFZWMS")
 
         /** KFZWMS z[7][2] = 0x81 and z[7][3] = 0x01, on load breakpoints 27 and 39. */
         const val KFZWMS_CELL = 0x11C06
@@ -413,7 +416,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 waitForIdle()
                 onNodeWithTag("kfzw-switch-write-button").assertIsEnabled().performClick()
                 waitForIdle()
-                assertEquals(listOf("KFZWMS"), listedMaps(), "KFZWMS is the remaining sharer outside the switch batch")
+                assertEquals(KFZW_LOAD_SHARERS - "KFZW2", listedMaps().sorted(), "the sharers outside the switch batch")
                 assertTrue(RESAMPLES_LISTED in tagText("shared-axis-warning"), "dialog confirms resampling")
                 onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
                 waitForIdle()
@@ -451,7 +454,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 waitForIdle()
                 onNodeWithTag("kfzw-switch-write-button").assertIsEnabled().performClick()
                 waitForIdle()
-                assertEquals(listOf("KFZWMS"), listedMaps(), "KFZWMS listed as affected sharer")
+                assertEquals(KFZW_LOAD_SHARERS - "KFZW2", listedMaps().sorted(), "the sharers outside the switch batch")
                 assertTrue(DOES_NOT_RESAMPLE in tagText("shared-axis-warning"), "dialog does not claim resampling")
                 onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
                 waitForIdle()

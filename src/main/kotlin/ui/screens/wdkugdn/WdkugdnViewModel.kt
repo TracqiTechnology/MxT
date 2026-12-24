@@ -341,10 +341,14 @@ class WdkugdnViewModel(
                     alphaNGen.incrementAndGet()
                     _uiState.update { it.copy(alphaNResult = null, alphaNLoadedLabel = null, alphaNLoading = false) }
                 } else {
+                    val norm = session.ecuModule.mapCatalog.normalizeOptimizerMaps(
+                        mapList = cal.tables, kfldimxPair = null, kfurlPair = kfurlPair, hack5120 = hack5120, preferExplicitPairs = true
+                    )
                     launchAlphaN = AlphaNTrigger(
                         files = activeLogFiles.toList(),
                         label = activeLogLabel,
-                        currentKfurl = plsol.kfurl,
+                        currentKfurl = norm.normalizeKfurlScalar(plsol.kfurl, kfurlPair?.second?.zAxis?.firstOrNull()?.firstOrNull()),
+                        kfurlScale = norm.kfurlZScale,
                         displacement = plsol.displacement,
                         kfpbrkMap = kfpbrkPair?.second,
                         currentKfurlMap = kfurlPair?.second
@@ -363,6 +367,7 @@ class WdkugdnViewModel(
         val files: List<File>,
         val label: String?,
         val currentKfurl: Double,
+        val kfurlScale: Double,
         val displacement: Double,
         val kfpbrkMap: Map3d?,
         val currentKfurlMap: Map3d?
@@ -408,7 +413,8 @@ class WdkugdnViewModel(
                         currentKfurl = trigger.currentKfurl,
                         displacement = trigger.displacement,
                         kfpbrkMap = trigger.kfpbrkMap,
-                        currentKfurlMap = trigger.currentKfurlMap
+                        currentKfurlMap = trigger.currentKfurlMap,
+                        kfurlScale = trigger.kfurlScale
                     )
                 }
             } catch (e: CancellationException) {

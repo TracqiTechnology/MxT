@@ -91,6 +91,36 @@ class IntakeTempAgentTest {
             assertEquals(1385.9, at5000["cold_mbar"]!!.jsonPrimitive.double, 1.0)
         }
 
+    /** The loads at 0x100FF are 13 24 36 52 67 83 99 130 161 193 224 255 x 0.75 % ([replay.Kfzw16BitOnly] has the rest). */
+    @Test
+    fun `an ignition map whose load axis MxT had to find is named with the maps on that axis`(@TempDir tmp: File) =
+        onStock(tmp, replay.Kfzw16BitOnly.copyTo(File(tmp, "16bit.xdf"))) { engine, draft ->
+            fun onAxisOf(map: String) = engine.callTool("mxt_inspect_map", buildJsonObject { put("action", "get"); put("map_name", map) })["shared_axis_tables"]!!
+                .jsonArray.map { it.jsonPrimitive.content }.toSet()
+            val onLoad = setOf("KFZW", "KFZW2", "KFZWMS", "KFDZK", "KFSWKFZK")
+            for (map in onLoad) assertEquals(onLoad - map, onAxisOf(map).filter { it in onLoad }.toSet(), map)
+
+            val before = draft.readBytes()
+            val load = listOf(13, 24, 36, 52, 67, 83, 99, 130, 161, 193, 224, 240).map { kotlinx.serialization.json.JsonPrimitive(it * 0.75) }
+            val refused = engine.callTool("mxt_write_map", buildJsonObject {
+                put("map_name", "KFZWMS"); put("x_axis", kotlinx.serialization.json.JsonArray(load)); put("confirm_shared_axes", false)
+            })
+            assertTrue(!refused.ok, "$refused")
+            assertContentEquals(before, draft.readBytes())
+            val written = engine.callTool("mxt_write_map", buildJsonObject {
+                put("map_name", "KFZWMS"); put("x_axis", kotlinx.serialization.json.JsonArray(load)); put("confirm_shared_axes", true)
+            })
+            assertTrue(written.ok, "$written")
+            val now = draft.readBytes()
+            assertEquals(240, now[0x100FF + 11].toInt() and 0xff, "the last load")
+            // 240 is 16 / 31 of the way from 224 to 255, and a count of these maps is 0.75 degrees.
+            for ((name, z) in listOf("KFZW" to 0x11C72, "KFZW2" to 0x11D32)) for (row in 0 until 16) {
+                val at = z + row * 12
+                val expected = before[at + 10] + (before[at + 11] - before[at + 10]) * 16 / 31.0
+                assertTrue(kotlin.math.abs(now[at + 11] - expected) <= 1.0, "$name row $row at full load: ${now[at + 11]}, not $expected")
+            }
+        }
+
     @Test
     fun `intake_temp reports the cold requests and writes them to the draft`(@TempDir tmp: File) = onStock(tmp) { engine, draft ->
         val looked = engine.intakeTemp()

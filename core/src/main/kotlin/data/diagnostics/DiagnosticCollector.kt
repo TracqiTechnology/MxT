@@ -20,14 +20,15 @@ object DiagnosticCollector {
 
     /**
      * Counts every raw XDF table entry plus every merged non-XDF (CSV / KP / A2L) entry that is
-     * not already in [xdfDefinitions].
+     * not already in [xdfDefinitions], wherever MxT reads its axes from.
      */
     fun countMaps(
         xdfDefinitions: List<TableDefinition>,
         mergedDefinitions: List<TableDefinition>,
     ): Int {
-        val inXdf = xdfDefinitions.toHashSet()
-        return xdfDefinitions.size + mergedDefinitions.count { it !in inXdf }
+        fun withoutAxes(definition: TableDefinition) = definition.copy(xAxis = null, yAxis = null)
+        val inXdf = xdfDefinitions.mapTo(HashSet()) { withoutAxes(it) }
+        return xdfDefinitions.size + mergedDefinitions.count { withoutAxes(it) !in inXdf }
     }
 
     fun collect(

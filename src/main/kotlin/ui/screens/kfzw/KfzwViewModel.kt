@@ -660,7 +660,7 @@ class KfzwViewModel(
         val cal = session.calibration.state.value
 
         val plan = SharedAxisWritePlanner.planSingleWithSiblings(
-            tableDefinitions = cal.tableDefinitions,
+            tableDefinitions = cal.definitionsInBin,
             tables = cal.tables,
             binFile = cal.binFile,
             primary = tableDef to output,
@@ -705,7 +705,7 @@ class KfzwViewModel(
         // Bug #15: the switch maps' rescaled load axis is shared storage on MED17 (0x9D98D6 on 404E)
         // that dozens of other maps read; list them and require confirmation, like single-map write.
         val plan = SharedAxisWritePlanner.planBatchWithSiblings(
-            tableDefinitions = cal.tableDefinitions,
+            tableDefinitions = cal.definitionsInBin,
             tables = cal.tables,
             binFile = cal.binFile,
             writes = switchWrites,

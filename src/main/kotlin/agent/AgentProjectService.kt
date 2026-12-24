@@ -585,7 +585,8 @@ internal object AgentProjectService {
         engine.platform = plat
         engine.hack5120 = is5120 ||
             (ecu.registry.EcuModules.forPlatform(plat).workflow.capabilities.has5120Hack && Hack5120Mode.detectHintFromBin(parsed) != null)
-        engine.excludedDefinitions = InlineLayout.onEcuAxes(bytes, hidden.toList()).toSet()
+        engine.excludedDefinitions = if (hidden.isEmpty()) emptySet()
+            else defs.zip(InlineLayout.resolve(bytes, defs).definitions).filter { (own, _) -> own in hidden }.map { it.second }.toSet()
         engine.tableDefs = InlineLayout.onEcuAxes(bytes, visible)
         engine.mapList = parsed
         engine.cachedPlant = null

@@ -66,6 +66,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
         const val KP = "example/me7/kp/8D0907551M-20190711.kp"
         const val BIN = "example/me7/bin/8D0907551M-0002.bin"
         const val XDF = "example/me7/xdf/8D0907551M-20190711.xdf"
+        const val XDF_2017 = "example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf"
         const val NOTHING_SELECTED = "No Definition Selected"
 
         /** CSV rows "KFZW": z 0x11c72, x 0x100ff, y 0x100c2. "KFZW 16" has the same z and load axis 0x10032. */
@@ -84,15 +85,20 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
          */
         val KFZW_RPM_SHARERS = listOf("KFZW 16", "KFZW2", "KFZW2 16", "KFZWMS")
 
-        /** The other maps on KFZW's load axis 0x100ff: CSV rows "KFZW2" and "KFZWMS (AR 12147)". */
-        val KFZW_LOAD_SHARERS = listOf("KFZW2", "KFZWMS")
+        /**
+         * The other maps on KFZW's load axis 0x100ff: CSV rows "KFZW2" and "KFZWMS (AR 12147)", and "KFZW 16" and "KFZW2 16".
+         * The CSV has those two on the 16-bit loads at 0x10032, which the stock BIN has not (`xxd -s 0x10030 -l 26`: all ff),
+         * so MxT reads them at 0x100ff and a new breakpoint there is theirs too.
+         */
+        val KFZW_LOAD_SHARERS = listOf("KFZW 16", "KFZW2", "KFZW2 16", "KFZWMS")
 
         /**
          * With the 2019 XDF loaded the screen also lists KFDZK and KFSWKFZK (#184: the XDF defines them at the DAMOS
          * addresses on KFZW's 8-bit load and rpm axes, 0x100ff / 0x100c2).
          */
         val KFZW_RPM_SHARERS_WITH_XDF = (KFZW_RPM_SHARERS + listOf("KFDZK", "KFSWKFZK")).sorted()
-        val KFZW_LOAD_SHARERS_WITH_XDF = (KFZW_LOAD_SHARERS + listOf("KFDZK", "KFSWKFZK")).sorted()
+        val KFZW_LOAD_SHARERS_WITH_XDF = listOf("KFDZK", "KFSWKFZK", "KFZW2", "KFZWMS")
+        val KFZW_LOAD_SHARERS_WITH_XDF_AND_KP = (KFZW_LOAD_SHARERS + listOf("KFDZK", "KFSWKFZK")).sorted()
 
         /** KFZWMS: 16 x 12 signed bytes x 0.75 (DAMOS C22mb31g; this KP's CSV minimum -95.25 is byte 0x81). */
         val KFZWMS_BYTES = 0x11BB0 until 0x11C70
@@ -300,7 +306,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 openRail("Calibration")
                 openTab("KFZW")
                 assertKfzwShown("-10.5")
-                writeNewLoadBreakpoint(RESAMPLES_LISTED, KFZW_LOAD_SHARERS_WITH_XDF)
+                writeNewLoadBreakpoint(RESAMPLES_LISTED, KFZW_LOAD_SHARERS_WITH_XDF_AND_KP)
 
                 assertEquals("Written successfully", tagText("kfzw-write-status"), "write status")
                 assertEquals(0xC1, s.bytes().u8(KFZWMS_CELL), "KFZWMS z[7][2], resampled from signed bytes")
@@ -876,6 +882,17 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
     @Test
     fun `XDF only - the bug report counts the XDF's tables`() = ConfigurationW6.withOwnPreferences {
         val xdf = PrivateTestData.file(XDF)
+        val blocks = Regex("""<(XDFTABLE|XDFCONSTANT)[\s>]""").findAll(xdf.readText(Charsets.ISO_8859_1)).count()
+        DraftSessions.open(xdf, PrivateTestData.file(BIN), family = EcuPlatform.ME7).use { s ->
+            assertTrue(s.xdfLoaded, "the app never finished loading ${xdf.name}")
+            assertEquals(blocks, reportedMapCount(s), "Map count: one per <XDFTABLE> and <XDFCONSTANT> of ${xdf.name}")
+        }
+    }
+
+    /** The 2017 XDF has some maps on another map's axis, which MxT puts right in the list it counts. */
+    @Test
+    fun `XDF only - the bug report counts the tables of the 2017 XDF once`() = ConfigurationW6.withOwnPreferences {
+        val xdf = PrivateTestData.file(XDF_2017)
         val blocks = Regex("""<(XDFTABLE|XDFCONSTANT)[\s>]""").findAll(xdf.readText(Charsets.ISO_8859_1)).count()
         DraftSessions.open(xdf, PrivateTestData.file(BIN), family = EcuPlatform.ME7).use { s ->
             assertTrue(s.xdfLoaded, "the app never finished loading ${xdf.name}")
