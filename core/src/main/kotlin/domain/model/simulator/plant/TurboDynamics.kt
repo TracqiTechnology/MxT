@@ -35,12 +35,15 @@ class TurboDynamics internal constructor(private val theta: DoubleArray) {
     /** How much boost (mbar) one % of duty adds. */
     fun gainMbarPerPct(rpm: Double, iatC: Double = REFERENCE_IAT_C): Double = at(GAIN, rpm) * 10.0 * exp(theta[GATE_IAT] * warmth(iatC))
 
-    /** The boost [dtSec] after [boostMbar]. */
-    fun next(boostMbar: Double, rpm: Double, wgdcPct: Double, baroMbar: Double, iatC: Double, dtSec: Double): Double {
+    /**
+     * The boost [dtSec] after [boostMbar]. [flowShare] is the part of the air an open throttle would let through: the exhaust
+     * drives the turbine with the cube of its flow, so a closing throttle slows the turbo down.
+     */
+    fun next(boostMbar: Double, rpm: Double, wgdcPct: Double, baroMbar: Double, iatC: Double, dtSec: Double, flowShare: Double = 1.0): Double {
         val steps = kotlin.math.ceil(dtSec / MAX_STEP_SEC).toInt().coerceAtLeast(1)
         var boost = boostMbar
         repeat(steps) {
-            val spool = spoolMbarPerSec(rpm, baroMbar + boost, iatC)
+            val spool = spoolMbarPerSec(rpm, baroMbar + boost, iatC) * flowShare.pow(3)
             val gate = (gateBoostMbar(rpm, wgdcPct, iatC) - boost) / exp(theta[GATE_TAU])
             boost = (boost + slower(spool, gate) * dtSec / steps).coerceIn(MIN_BOOST, MAX_BOOST)
         }
@@ -128,7 +131,7 @@ class TurboDynamics internal constructor(private val theta: DoubleArray) {
         private const val SPOOL_IAT = 24
         private const val SIZE = 25
 
-        /** A K04-sized turbo, which a car without usable logs is taken to have. */
+        /** A K04-sized turbo on a tuned car, which the fit starts from. */
         private val PRIOR = DoubleArray(SIZE).also {
             doubleArrayOf(180.0, 260.0, 420.0, 700.0, 1000.0, 1200.0, 1300.0).forEachIndexed { i, v -> it[SPOOL + i] = ln(v) }
             it[SPOOL_PRESSURE] = 1.0
@@ -158,6 +161,7 @@ class TurboDynamics internal constructor(private val theta: DoubleArray) {
 
         /** What may change from one revision to the next: hardware moves spool and spring, hardly what duty does. */
         private val SAME_TURBO = spread(0.3, 0.05, 0.4, 0.1, 0.1, 0.005, 0.01)
+
         /** A pull with fewer rows of duty and pressure shows nothing of the turbo. */
         private const val MIN_ROWS = 10
         private const val HISTORY_PRIOR_WEIGHT = 0.0005
@@ -166,7 +170,13 @@ class TurboDynamics internal constructor(private val theta: DoubleArray) {
         private const val SCALE_MBAR = 150.0
         private const val OUTLIER_MBAR = 250.0
 
-        val DEFAULT = TurboDynamics(PRIOR)
+        /** The turbo of a car without usable logs: a stock one, whose wastegate holds 0.3 bar and makes 0.8 bar at half duty. */
+        val DEFAULT = TurboDynamics(PRIOR.copyOf().also {
+            for (k in KNOTS.indices) {
+                it[SPRING + k] = 0.3
+                it[GAIN + k] = 1.0
+            }
+        })
 
         /** The revisions of [history] (nearest first) that [fit] learns from: pulls beyond [MAX_PULLS] teach nothing more. */
         fun taughtBy(base: List<LoggedWotPull>, history: List<RevisionPulls>): List<RevisionPulls> {

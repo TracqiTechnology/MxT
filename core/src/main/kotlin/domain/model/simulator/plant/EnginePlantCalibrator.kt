@@ -128,7 +128,7 @@ object EnginePlantCalibrator {
         val boosted = pulls.flatMap { it.samples }.filter { it.wgdcPct.isFinite() && it.actualMapMbar.isFinite() }
         val fitted = TurboDynamics.fit(pulls, history)
         if (fitted == null) {
-            warnings += "No full-pedal pull with boost and WGDC in the logs; using a default turbo."
+            warnings += "No full-pedal pull with boost and WGDC in the logs; using a stock-sized turbo."
             return TurboPlantModel(TurboDynamics.DEFAULT, refBaro, refIat, Double.NaN)
         }
         val used = TurboDynamics.taughtBy(pulls, history).map { it.revision }

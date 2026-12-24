@@ -12,7 +12,7 @@ import kotlin.math.roundToInt
  * What the car's logged pulls say about knock: how much timing the ECU pulled at each speed, load, timing and intake
  * temperature. [expectedRetard] reads the same off them for a pull that has not been driven.
  *
- * On 4,352 cells of one S4's pulls, each simulated from the revisions before it, the cells rated high held 76 % of those
+ * On 4,352 cells of one S4's pulls, each simulated from the revisions before it, the cells rated high held 75 % of those
  * that then knocked 6° or more and 6 % of those that stayed under 3°.
  */
 class KnockHistory private constructor(private val cells: List<Cell>) {

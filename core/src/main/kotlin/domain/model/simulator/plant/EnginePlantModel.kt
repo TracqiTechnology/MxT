@@ -66,9 +66,9 @@ data class TurboPlantModel(
     /** True when logged WGDC stays ~0%/constant under boost (external/manual boost controller or spring-only). */
     val isExternalBoostControl: Boolean = false
 ) {
-    /** Absolute pressure before the throttle [dtSec] after [absMbar]. */
-    fun nextAbsPressure(absMbar: Double, rpm: Double, wgdcPct: Double, baroMbar: Double, iatC: Double, dtSec: Double): Double =
-        baroMbar + dynamics.next(absMbar - baroMbar, rpm, wgdcPct, baroMbar, iatC, dtSec)
+    /** Absolute pressure before the throttle [dtSec] after [absMbar]; [flowShare] as in [TurboDynamics.next]. */
+    fun nextAbsPressure(absMbar: Double, rpm: Double, wgdcPct: Double, baroMbar: Double, iatC: Double, dtSec: Double, flowShare: Double = 1.0): Double =
+        baroMbar + dynamics.next(absMbar - baroMbar, rpm, wgdcPct, baroMbar, iatC, dtSec, flowShare)
 }
 
 /**

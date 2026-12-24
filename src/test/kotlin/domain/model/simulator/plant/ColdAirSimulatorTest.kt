@@ -165,4 +165,19 @@ class ColdAirSimulatorTest {
         assertEquals(Me7Simulator.ErrorSource.ON_TARGET, right.metrics.dominantBottleneck)
         assertEquals(Me7Simulator.ErrorSource.VE_MISMATCH, pull(shut(0.13)).metrics.dominantBottleneck, "KFURL 10 % low")
     }
+
+    /**
+     * Held to 130 % instead of 180 %, the engine pulls more slowly, so the turbo has longer at every speed; but behind the closed
+     * throttle it gets less exhaust as well. Asking for less must not come out as more boost.
+     */
+    @Test
+    fun `asking for less load does not bring more boost`() {
+        fun asking(load: Double) = tune { 95.0 }.copy(ldrxn = Map3d(arrayOf(0.0), rpms, Array(rpms.size) { arrayOf(load) }))
+        val plant = EnginePlantCalibrator.calibrate(logs, asking(180.0))
+        fun boost(load: Double): Double {
+            val steps = ClosedLoopEngineSimulator.simulatePull(plant, asking(load), SimulationConditions(iatC = 25.0)).steps
+            return generateSequence(2500.0) { it + 100.0 }.takeWhile { it <= 6000.0 }.map { rpm -> steps.first { it.rpm >= rpm }.relativeBoostMbar }.average()
+        }
+        assertTrue(boost(130.0) < boost(180.0), "${boost(130.0)} against ${boost(180.0)}")
+    }
 }

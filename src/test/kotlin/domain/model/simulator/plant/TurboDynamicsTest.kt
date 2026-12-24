@@ -95,4 +95,22 @@ class TurboDynamicsTest {
         val turbo = assertNotNull(TurboDynamics.fit(List(70) { blind }, history))
         assertTrue(TestTurbo.missOf(turbo, car.pull(65.0)) < 40.0)
     }
+
+    /** At a low pressure ratio a turbine's power goes with the cube of the flow: 0.8 x 0.8 x 0.8 = 0.512. */
+    @Test
+    fun `a turbo that gets four fifths of the exhaust spools at half the pace`() {
+        val turbo = TurboDynamics.DEFAULT
+        fun gained(flowShare: Double) = turbo.next(0.0, 4250.0, 95.0, 1000.0, 25.0, 0.05, flowShare)
+        assertTrue(gained(1.0) > 10.0, "${gained(1.0)}")
+        assertEquals(0.512, gained(0.8) / gained(1.0), 0.02)
+    }
+
+    /** A stock car's wastegate opens at some 0.3 bar and a stock turbo makes 0.8 bar at half duty; not what an upgraded one holds. */
+    @Test
+    fun `without pulls the turbo is a stock one`() {
+        for (rpm in listOf(3000.0, 4500.0, 6000.0)) {
+            assertEquals(300.0, TurboDynamics.DEFAULT.gateBoostMbar(rpm, 0.0), 100.0, "0 % at $rpm")
+            assertEquals(800.0, TurboDynamics.DEFAULT.gateBoostMbar(rpm, 50.0), 150.0, "50 % at $rpm")
+        }
+    }
 }

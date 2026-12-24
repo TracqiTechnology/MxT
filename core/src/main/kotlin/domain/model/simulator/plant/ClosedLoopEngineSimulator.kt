@@ -470,14 +470,13 @@ object ClosedLoopEngineSimulator {
             wgdc = (calibration.kfldrlAt(rpm, ldtv) ?: ldtv).coerceIn(0.0, maxWgdcPct)
         }
 
-        // Advance physical turbo plant one step
-        val nextPvdks = plant.turbo.nextAbsPressure(pvdksIn, rpm, wgdc, baro, iat, dt)
-
         // ── Link 4: Physical airflow & ECU measured load ───────────────
         // Past the request the ECU closes the throttle, and the engine gets the pressure and load asked for whatever the turbo makes.
         val breathed = if (simAdapter.throttleHoldsRequest) plant.airflow.breathedPressure(pvdksIn, pssol) else pvdksIn
         val drawn = plant.airflow.trueLoadPct(rpm, breathed, baro, iat, clt, referenceBase)
         val rlTrue = if (simAdapter.throttleHoldsRequest) min(drawn, rlsol) else drawn
+        val open = if (breathed < pvdksIn) plant.airflow.trueLoadPct(rpm, pvdksIn, baro, iat, clt, referenceBase) else drawn
+        val nextPvdks = plant.turbo.nextAbsPressure(pvdksIn, rpm, wgdc, baro, iat, dt, flowShare = rlTrue / open)
         val airflowKgH = plant.airflow.trueAirflowKgH(rpm, rlTrue)
         val measuredLoad = simAdapter.computeEcuMeasuredLoad(
             actualPressureMbar = breathed,
