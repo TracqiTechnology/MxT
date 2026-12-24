@@ -300,7 +300,7 @@ class KfzwopViewModel(
         val output = state.outputKfzwop ?: return
 
         val cal = session.calibration.state.value
-        val impacts = SharedAxisQuery.affectedTables(cal.tableDefinitions, tableDef, output, state.kfzwopPair.second)
+        val impacts = SharedAxisQuery.affectedTables(cal.definitionsInBin, tableDef, output, state.kfzwopPair.second)
         val kfmiop = session.calibration.findMap(CalibrationMapSlot.KFMIOP)
         val kfmiopFirstRefused = kfmiop != null &&
             impacts.any { kfmiop.first.tableName in it.affectedTables } &&
@@ -313,7 +313,7 @@ class KfzwopViewModel(
             )
 
         val plan = SharedAxisWritePlanner.planSingleWithSiblings(
-            tableDefinitions = cal.tableDefinitions,
+            tableDefinitions = cal.definitionsInBin,
             tables = cal.tables,
             binFile = cal.binFile,
             primary = tableDef to output,

@@ -93,6 +93,8 @@ data class CalibrationState(
 ) {
     val allTableDefinitions: List<TableDefinition> get() =
         if (excludedDefinitions.isEmpty()) tableDefinitions else tableDefinitions + excludedDefinitions
+    /** [tableDefinitions] on the axes [tables] were read from: which maps share an axis, also where this BIN has it elsewhere. */
+    val definitionsInBin: List<TableDefinition> get() = tables.map { it.first }.ifEmpty { tableDefinitions }
     val binLoaded: Boolean get() = binFile != null && binFile.exists() && binFile.isFile
     val isReading: Boolean get() = binLoaded && mapSource != binFile
     val isRereadPending: Boolean get() = readCommit < writeCommit

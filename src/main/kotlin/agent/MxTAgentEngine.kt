@@ -67,7 +67,7 @@ class MxTAgentEngine(
             resolveTarget = { draftService.resolveWriteTarget() },
             lockedReasonForFile = { file -> draftService.lockedReason(file) },
             knownDefinitionsProvider = {
-                if (excludedDefinitions.isEmpty()) mapList.map { it.first } else tableDefs + excludedDefinitions
+                definitionsInBin + excludedDefinitions
             },
             activeCar = ::activeCar,
         )
@@ -97,6 +97,8 @@ class MxTAgentEngine(
     internal var hack5120: Boolean = false
 
     internal var tableDefs: List<TableDefinition> = emptyList()
+    /** [tableDefs] on the axes [mapList] was read from, as in [domain.port.CalibrationState.definitionsInBin]. */
+    internal val definitionsInBin: List<TableDefinition> get() = mapList.map { it.first }.ifEmpty { tableDefs }
     internal var excludedDefinitions: Set<TableDefinition> = emptySet()
     internal var mapList: List<Pair<TableDefinition, Map3d>> = emptyList()
 

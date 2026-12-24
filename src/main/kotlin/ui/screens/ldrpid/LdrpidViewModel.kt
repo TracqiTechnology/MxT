@@ -343,7 +343,7 @@ class LdrpidViewModel(
         }
         val cal = session.calibration.state.value
         val plan = SharedAxisWritePlanner.planSingleWithSiblings(
-            tableDefinitions = cal.tableDefinitions,
+            tableDefinitions = cal.definitionsInBin,
             tables = cal.tables,
             binFile = cal.binFile,
             primary = def to map,
