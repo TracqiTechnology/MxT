@@ -22,6 +22,8 @@ import support.PrivateTestData
 import support.RequiresPrivateTestData
 import ui.components.ChartSeriesKey
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.io.FileInputStream
 import kotlin.math.abs
 import kotlin.test.Test
@@ -55,6 +57,28 @@ class SimulatorScreenReplayTest : ProjectReplayTest() {
         val dir = tempDir(prefix)
         ME7_XDF.copyTo(File(dir, ME7_XDF.name))
         return ME7_BIN.copyTo(File(dir, ME7_BIN.name))
+    }
+
+    /**
+     * The BIN, asking for the load that the two drives' logs show in rlsol_w; the stock one asks for 137 % where they ran 230 %.
+     * Raw words from the XDF: LDRXN's values at 0x1DCF4, KFMIOP's load axis at 0x162E8 and KFMIRL's values at 0x14BEE, all
+     * little-endian with 0.0234375 % a step. Axis and values stretched alike keep the two torque maps each other's inverse.
+     * KFLDHBN, 64 bytes at 0x19816 with 1/64 a step, goes to a pressure ratio of 3.5: the logs ask for up to 3.2 bar.
+     * KFLDRL, 160 words at 0x1D7AE, goes to 0: ldtvm stays between 0 and 10 % in both logs.
+     */
+    private fun askForWhatTheDrivesRan(bin: File) {
+        val bytes = ByteBuffer.wrap(bin.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+        // at 1000, 1250, 1500, 1850, 2000, 2250, 2500, 3000, 3500, 4000, 4500, 5000, 5500, 5800, 6000 and 6700 rpm
+        listOf(110, 120, 133, 146, 144, 141, 140, 160, 185, 220, 255, 260, 265, 263, 262, 261).forEachIndexed { i, load ->
+            bytes.putShort(0x1DCF4 + 2 * i, (load / 0.0234375).toInt().toShort())
+        }
+        for ((address, words) in listOf(0x162E8 to 11, 0x14BEE to 16 * 12)) for (i in 0 until words) {
+            val at = address + 2 * i
+            bytes.putShort(at, ((bytes.getShort(at).toInt() and 0xFFFF) * 3 / 2).toShort())
+        }
+        for (i in 0 until 64) bytes.put(0x19816 + i, (3.5 * 64).toInt().toByte())
+        for (i in 0 until 160) bytes.putShort(0x1D7AE + 2 * i, 0)
+        bin.writeBytes(bytes.array())
     }
 
     private fun prepareMed17CarFiles(prefix: String): Pair<File, File> {
@@ -175,7 +199,7 @@ class SimulatorScreenReplayTest : ProjectReplayTest() {
     @Test
     fun `ME7 car with pulls on two revisions shows how far off the simulator was on the later one`() {
         val store = firstStart()
-        val bin = prepareMe7CarFiles("sim-me7-history")
+        val bin = prepareMe7CarFiles("sim-me7-history").also(::askForWhatTheDrivesRan)
         val drives = listOf(ME7_DRIVE_R0, ME7_DRIVE_R1, ME7_WIDEBAND).onEach { assertTrue(it.isFile, "missing $it") }
         val chooser = FakeFileChooser()
 
@@ -198,7 +222,7 @@ class SimulatorScreenReplayTest : ProjectReplayTest() {
 
             val shown = textUnder("sim-plant-status")
             val (boost, load) = assertNotNull(Regex("Past revisions: boost ±(\\d+) mbar · load ±([\\d.]+)%").find(shown), shown).destructured
-            assertTrue(load.toDouble() in 80.0..150.0, shown)
+            assertTrue(load.toDouble() < 35.0, shown)
             assertTrue(boost.toInt() < 250, shown)
             assertChartHasData("sim-chart-boost")
             val logBar = textUnder("tool-logs-label")

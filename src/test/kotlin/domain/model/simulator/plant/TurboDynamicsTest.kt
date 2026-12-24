@@ -73,8 +73,10 @@ class TurboDynamicsTest {
     @Test
     fun `a slow log's steps do not change the boost`() {
         val turbo = TurboDynamics.DEFAULT
-        fun after(step: Double) = generateSequence(200.0 to 0) { (b, n) -> turbo.next(b, 4500.0, 60.0, 1000.0, 25.0, step) to n + 1 }.first { it.second * step >= 1.0 - 1e-9 }.first
-        assertEquals(after(0.02), after(0.25), 15.0)
+        fun after(step: Double, from: Double, duty: Double) =
+            generateSequence(from to 0) { (b, n) -> turbo.next(b, 4500.0, duty, 1000.0, 25.0, step) to n + 1 }.first { it.second * step >= 1.0 - 1e-9 }.first
+        assertEquals(after(0.02, 200.0, 60.0), after(0.25, 200.0, 60.0), 15.0, "spooling up")
+        assertEquals(after(0.02, 1500.0, 0.0), after(0.25, 1500.0, 0.0), 15.0, "coming down to an open wastegate")
     }
 
     /** 60 pulls are read at most: one of its own, 30 of revision 9 and 29 of revision 8. */
