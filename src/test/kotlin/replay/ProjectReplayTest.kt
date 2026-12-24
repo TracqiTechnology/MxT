@@ -109,11 +109,12 @@ abstract class ProjectReplayTest : ReplayTestBase() {
         chooser: FileChooser,
         window: Size = WINDOW,
         pointer: PointerHooks? = null,
+        paint: Boolean = false,
         test: SkikoComposeUiTest.() -> Unit,
     ) {
         val active = projectFixture ?: ReplayHarness.currentFixture()
         val navState = NavigationState()
-        runReplayUiTest(size = window, testTimeout = 10.minutes) {
+        runReplayUiTest(size = window, testTimeout = 10.minutes, paint = paint) {
             setContent {
                 active.ProvideKoin {
                     CompositionLocalProvider(LocalFileChooser provides chooser) {

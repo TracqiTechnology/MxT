@@ -111,6 +111,7 @@ jobs:
         env:
           ORG_GRADLE_PROJECT_mxtInternalFixtures: ${{ env.MXT_PRIVATE_TEST_DATA_ROOT || format('{0}/no-private-test-data', github.workspace) }}
           ORG_GRADLE_PROJECT_requirePrivateTestData: ${{ env.MXT_REQUIRE_PRIVATE_TEST_DATA || 'false' }}
+          ORG_GRADLE_PROJECT_testForks: 2 # half the cores is one process on the macOS runners, which have three
         with:
           tools: gradle
           all: ${{ github.event_name == 'push' }}

@@ -93,6 +93,9 @@ helpers (`editCell`, `pasteBlock`, `clickWriteAndConfirm`). Base-class notes:
 
 - replay tests live under `src/test/kotlin/replay/` and are tagged `@Tag("replay")`
   (inherited from `ReplayTestBase`). The verify script routes them to `replayTest`.
+- `runReplayUiTest` doesn't paint the window, which is most of a replay's time. Everything else runs as in the
+  app, drawing code included. A test that reads colours or takes a picture (`captureToImage`) passes
+  `paint = true`; without it the picture is solid magenta.
 - Each test runs inside an isolated temp `ProjectStore` and `KoinApplication`
   (`TestCarFixture`), which closes `StoreCalibrationRepository` and cancels/joins
   its parse scope in teardown.

@@ -91,7 +91,9 @@ abstract class QuickCarBase : ProjectReplayTest() {
     protected fun SkikoComposeUiTest.fillOf(tag: String, atX: (Int) -> Int = { it / 2 }, atY: Int = 5): Int {
         runCatching { onNodeWithTag(tag).performScrollTo() }
         val image = onNodeWithTag(tag).captureToImage().toAwtImage()
-        return image.getRGB(atX(image.width), atY) and 0xFFFFFF
+        val colour = image.getRGB(atX(image.width), atY) and 0xFFFFFF
+        check(colour != 0xFF00FF) { "this replay paints nothing: start it with app(paint = true)" }
+        return colour
     }
 
     /** How far apart two colours are: the largest difference of any channel. */
