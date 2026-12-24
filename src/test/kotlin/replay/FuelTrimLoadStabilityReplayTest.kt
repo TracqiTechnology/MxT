@@ -184,7 +184,7 @@ class FuelTrimLoadStabilityReplayTest {
             CarLogs.open(listOf(FuelTrimW3.file(FuelTrimW3.REGRESSION_LOG)))
             runReplayUiTest(testTimeout = 5.minutes) {
                 steps()
-                assertEquals("1 log from R0", toolLogsLabel(), "the logs the screen reads")
+                assertEquals("1 log from Rev. 0", toolLogsLabel(), "the logs the screen reads")
             }
         } finally {
             session?.close()

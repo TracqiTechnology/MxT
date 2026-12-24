@@ -98,7 +98,7 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
             assertTrue(others.isNotEmpty())
 
             onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                .assertTextEquals("Apply to Selected (${switch2.size}) to R1 draft")
+                .assertTextEquals("Apply to Selected (${switch2.size}) to Rev. 1 draft")
             onNodeWithTag("fuel-trim-bulk-apply").performClick()
             waitUntil(timeoutMillis = 300_000) {
                 onAllNodesWithTag("fuel-trim-bulk-status").fetchSemanticsNodes().any { node ->
@@ -153,7 +153,7 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
                     node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.startsWith("✓ Loaded") } == true
                 }
             }
-            assertEquals("1 log from R0", with(replay.RevisionLogsInteractions) { toolLogsLabel() }, "the logs the screen reads")
+            assertEquals("1 log from Rev. 0", with(replay.RevisionLogsInteractions) { toolLogsLabel() }, "the logs the screen reads")
 
             // Corrections = frm·longft1 − 1 from the oracle; no rka applied.
             // The shown cell does not tell the product from the sum at "#.##",
@@ -223,9 +223,9 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
             setContent { session.fixture.ProvideKoin { FuelTrimScreen() } }
             // Both logs are R0's: the screen reads them together, then only the switch-2 log is kept.
             waitUntil(timeoutMillis = 120_000) { textOf("fuel-trim-status")?.startsWith("✓ Loaded 2 file(s)") == true }
-            assertEquals("2 logs from R0", with(replay.RevisionLogsInteractions) { toolLogsLabel() }, "R0's logs")
+            assertEquals("2 logs from Rev. 0", with(replay.RevisionLogsInteractions) { toolLogsLabel() }, "Rev. 0's logs")
             with(replay.RevisionLogsInteractions) { keepOnly(switch2Log.name) }
-            assertEquals("1 log from R0", with(replay.RevisionLogsInteractions) { toolLogsLabel() }, "the log kept")
+            assertEquals("1 log from Rev. 0", with(replay.RevisionLogsInteractions) { toolLogsLabel() }, "the log kept")
             waitUntil(timeoutMillis = 120_000) { textOf("fuel-trim-status")?.startsWith("✓ Loaded 1 file(s)") == true }
 
             onNodeWithText("Show (", substring = true).performScrollTo().performClick()
@@ -236,7 +236,7 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
 
             // Read the switch-1 log in the same screen session.
             with(replay.RevisionLogsInteractions) { keepOnly(switch1Log.name) }
-            assertEquals("1 log from R0", with(replay.RevisionLogsInteractions) { toolLogsLabel() }, "the log kept")
+            assertEquals("1 log from Rev. 0", with(replay.RevisionLogsInteractions) { toolLogsLabel() }, "the log kept")
             waitUntil(timeoutMillis = 120_000) {
                 onAllNodesWithTag("fuel-trim-active-switch-source").fetchSemanticsNodes().any { node ->
                     node.config.getOrNull(SemanticsProperties.Text)
@@ -247,7 +247,7 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
             assertEquals(switch1.names(), tickedTables(), "ticked tables after loading the switch-1 log")
 
             onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                .assertTextEquals("Apply to Selected (${switch1.size}) to R1 draft")
+                .assertTextEquals("Apply to Selected (${switch1.size}) to Rev. 1 draft")
             onNodeWithTag("fuel-trim-bulk-apply").performClick()
             waitUntil(timeoutMillis = 300_000) {
                 onAllNodesWithTag("fuel-trim-bulk-status").fetchSemanticsNodes().any { node ->
@@ -314,7 +314,7 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
                 "the DERIVED log has no mapswitch channel"
             )
             assertEquals(emptySet(), tickedTables(), "no switch detected, no index typed")
-            onNodeWithTag("fuel-trim-bulk-apply").performScrollTo().assertTextEquals("Apply to Selected (0) to R1 draft")
+            onNodeWithTag("fuel-trim-bulk-apply").performScrollTo().assertTextEquals("Apply to Selected (0) to Rev. 1 draft")
 
             // The screen's own "Write rk_w"; the app re-parses the BIN and
             // publishes a new rk_w table list.
@@ -337,7 +337,7 @@ class FuelTrimScreenReplayE2ETest : FuelTrimRealWiringE2EBase() {
             waitForIdle()
 
             assertEquals(emptySet(), tickedTables(), "selection after the table list changed")
-            onNodeWithTag("fuel-trim-bulk-apply").performScrollTo().assertTextEquals("Apply to Selected (0) to R1 draft")
+            onNodeWithTag("fuel-trim-bulk-apply").performScrollTo().assertTextEquals("Apply to Selected (0) to Rev. 1 draft")
             onNodeWithTag("fuel-trim-bulk-apply").performClick()
             waitForIdle()
         }

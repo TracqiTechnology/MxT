@@ -7,6 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import data.preferences.PickerIds
 import data.preferences.UiPreferencesStore
+import data.project.revLabel
 import di.rememberAppProjectRepository
 import di.rememberUiPreferences
 import domain.port.AppProjectRepository
@@ -33,18 +34,18 @@ class RevisionExport(
 
     fun export(carId: String, carName: String, revision: Int) {
         val remembered = prefs.lastDirectory(PickerIds.EXPORT_BIN).takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.isDirectory }
-        val target = chooser.save("Export R$revision", suggestedName(carName, revision), remembered) ?: return
+        val target = chooser.save("Export ${revLabel(revision)}", suggestedName(carName, revision), remembered) ?: return
         try {
             projectRepo.exportRevisionBin(carId, revision, target)
             target.absoluteFile.parent?.let { prefs.setLastDirectory(PickerIds.EXPORT_BIN, it) }
             failed = false
-            message = "Exported R$revision to ${target.path}"
+            message = "Exported ${revLabel(revision)} to ${target.path}"
         } catch (e: QuickStartRefused) {
             failed = true
             message = e.reason
         } catch (e: Exception) {
             failed = true
-            message = "Could not export R$revision: ${e.message ?: e.javaClass.simpleName}"
+            message = "Could not export ${revLabel(revision)}: ${e.message ?: e.javaClass.simpleName}"
         }
     }
 

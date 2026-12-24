@@ -243,7 +243,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             onNodeWithText("Show (", substring = true).performScrollTo().performClick()
             waitForIdle()
             onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                .assertTextEquals("Apply to Selected (3) to R1 draft")
+                .assertTextEquals("Apply to Selected (3) to Rev. 1 draft")
             val dnwaRkwRanges = FuelTrimBulkApply.enumerateRkwTables(projectFixture!!.tables).map { zByteRange(it.tableDefinition) }
             val beforeStep3 = r1.readBytes()
             onNodeWithTag("fuel-trim-bulk-apply").performClick()
@@ -371,7 +371,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             onNodeWithText("Show (", substring = true).performScrollTo().performClick()
             waitForIdle()
             onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                .assertTextEquals("Apply to Selected (63) to R1 draft")
+                .assertTextEquals("Apply to Selected (63) to Rev. 1 draft")
             val rkw63Ranges = FuelTrimBulkApply.enumerateRkwTables(projectFixture!!.tables).map { zByteRange(it.tableDefinition) }
             val beforeFt = r1.readBytes()
             onNodeWithTag("fuel-trim-bulk-apply").performClick()

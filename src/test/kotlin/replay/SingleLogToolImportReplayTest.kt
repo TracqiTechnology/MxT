@@ -64,7 +64,7 @@ class SingleLogToolImportReplayTest : ReplayTestBase() {
 
             val (a, b) = importInto(read(), 0, listOf(ds1(dir, "a.csv", 3000), ds1(dir, "b.csv", 4000)), library)
                 .map { (it as ImportResult.Imported).log }
-            assertEquals("Pick one of R0's 2 logs", read().label, "with two logs and no pick a single-log tool reads none")
+            assertEquals("Pick one of Rev. 0's 2 logs", read().label, "with two logs and no pick a single-log tool reads none")
             assertEquals(emptyList(), read().logs)
 
             library.setChoice(car.id, LogTool.DUAL_INJECTION.key, CarLogLibraryRepository.ToolLogChoice(read().defaultRevision!!, setOf(a.id)))
@@ -74,7 +74,7 @@ class SingleLogToolImportReplayTest : ReplayTestBase() {
             assertTrue(c is ImportResult.Imported, "the third log is imported: $c")
             assertEquals(3, library.count(car.id, 0), "the third log is filed into R0")
             assertEquals(listOf(a.id), read().logs.map { it.id }, "the pick stays the log ${a.name}, without ${b.name} or c.csv")
-            assertEquals("1 log from R0", read().label)
+            assertEquals("1 log from Rev. 0", read().label)
         }
     }
 
@@ -93,16 +93,16 @@ class SingleLogToolImportReplayTest : ReplayTestBase() {
                 waitForIdle()
 
                 onUi { nav.navigateToCalibration(CalibrationTab.OPEN_LOOP) }
-                waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from R0" }
+                waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from Rev. 0" }
                 keepOnly(a.name)
-                waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "1 log from R0" }
+                waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "1 log from Rev. 0" }
                 waitUntil(timeoutMillis = 30_000) { a.name in screenText() }
 
                 val results = importOnTool(chooser, listOf(c))
                 assertEquals(1, results.count { it.startsWith("Imported ") }, "the third log is imported: $results")
                 assertEquals(3, car.fixture.logLibrary.count(car.id, 0), "the third log is filed into R0")
 
-                waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from R0" }
+                waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from Rev. 0" }
                 waitUntil(timeoutMillis = 30_000) { a.name in screenText() && c.name in screenText() }
                 assertTrue(b.name !in screenText(), "the log left out of the pick stays out")
 

@@ -63,7 +63,7 @@ class RecordingGuardReplayTest : ReplayTestBase() {
                 onUi { car.fixture.recorder.request(RecordingCoordinator.Reason.QUIT) { quit = true } }
                 assertTrue(tagExists("recording-guard"), "the dialog asks")
                 assertTrue(!quit, "nothing quits before the answer")
-                assertEquals("Stop it and save it to R0 before quitting?", textUnderTag("recording-guard-text"))
+                assertEquals("Stop it and save it to Rev. 0 before quitting?", textUnderTag("recording-guard-text"))
                 // Keeping the recording closes the dialog and leaves it running.
                 onNodeWithTag("recording-guard-keep").performClick()
                 waitForIdle()
@@ -106,7 +106,7 @@ class RecordingGuardReplayTest : ReplayTestBase() {
 
                 addCustomerFromChooseCustomer("Customer B", "b@example.com")
                 assertTrue(tagExists("recording-guard"), "the dialog asks before the car closes")
-                assertEquals("Stop it and save it to R0 before opening another car?", textUnderTag("recording-guard-text"))
+                assertEquals("Stop it and save it to Rev. 0 before opening another car?", textUnderTag("recording-guard-text"))
                 assertEquals(car.id, car.fixture.openCar?.id, "the car is still open")
                 assertEquals("You", car.fixture.openCustomer?.name)
                 val b = customersNamed(car, "Customer B").single()

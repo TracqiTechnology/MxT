@@ -57,14 +57,14 @@ class ClosedOpenLoopW8Med9OpenLoopGuardTest {
                     openTab("Open Loop")
                     assertEquals(ClosedOpenLoopW8.MED9_REASON, tagText("ol-platform-unavailable"))
                     importOnTool(chooser, listOf(log))
-                    assertTrue(waitFor { toolLogsLabel() == "1 log from R0" }, "the car never took the log: ${toolLogsLabel()}")
+                    assertTrue(waitFor { toolLogsLabel() == "1 log from Rev. 0" }, "the car never took the log: ${toolLogsLabel()}")
                     waitFor(8_000) { false } // time for a correction to appear, if the screen were to make one
                     assertTrue(!exists("ol-log-problem"), "the MED9 log was read: " +
                         (if (exists("ol-log-problem")) tagText("ol-log-problem") else ""))
                     assertEquals(ClosedOpenLoopW8.MED9_REASON, tagText("ol-platform-unavailable"))
                     onNodeWithTag("ol-tab-1").assertIsNotEnabled()
                     onNodeWithTag("ol-tab-2").assertIsNotEnabled()
-                    onNodeWithText("Write MLHFM to R1").assertDoesNotExist()
+                    onNodeWithText("Write MLHFM to Rev. 1").assertDoesNotExist()
                 }
                 assertContentEquals(stock, s.bytes(), "nothing was written")
             }

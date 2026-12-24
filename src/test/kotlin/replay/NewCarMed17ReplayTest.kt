@@ -95,7 +95,7 @@ class NewCarMed17ReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) { exists(cell) && runCatching { text(cell) == "5500.00" }.getOrDefault(false) }   // the maps reload from the draft
             editCell(cell, "5000")
             onNodeWithTag(cell).assertTextEquals("5000.00")
-            onNodeWithText("Write KFLMIOP + KFLMIRL to R1").performClick()
+            onNodeWithText("Write KFLMIOP + KFLMIRL to Rev. 1").performClick()
             waitForIdle()
             onNodeWithText("Are you sure you want to write KFLMIOP and KFLMIRL to the binary?").assertExists()
             mainClock.autoAdvance = false   // keep the status text on screen long enough to read

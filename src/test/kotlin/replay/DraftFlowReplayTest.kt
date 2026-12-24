@@ -177,7 +177,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
     }
 
     private fun SkikoComposeUiTest.clickWrite(case: Case) {
-        onNode(hasText("Write ${case.writeLabel} to R1") and hasClickAction()).performClick()
+        onNode(hasText("Write ${case.writeLabel} to Rev. 1") and hasClickAction()).performClick()
         waitForIdle()
     }
 
@@ -201,12 +201,12 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             openWriteTab(case)
             waitForCell(case.stockText)
             onNode(hasText("Write ${case.writeLabel}") and hasClickAction()).assertIsNotEnabled()
-            assertEquals("Create a draft from R0 to write", text("write-target-reason"))
+            assertEquals("Create a draft from Rev. 0 to write", text("write-target-reason"))
 
             // Create draft from R0 (the bar offers it on Calibration)
             click("draft-create")
             waitForTag("draft-banner")
-            assertEquals("R1 DRAFT · From R0", text("draft-banner-summary"), "no log count is shown: nothing can be read")
+            assertEquals("Rev. 1 DRAFT · From Rev. 0", text("draft-banner-summary"), "no log count is shown: nothing can be read")
             val draft = draftBin(store, car.id, 1)
             assertTrue(draft.isFile && draft.canWrite(), "the draft's BIN is a writable copy")
             assertContentEquals(fixtureBytes, draft.readBytes(), "the draft starts as a byte copy of R0")
@@ -245,7 +245,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             root, carId, chooser, fixtureBytes,
             showWritten = { openWriteTab(case); waitForCell("%.2f".format(java.util.Locale.ROOT, case.firstRpm)) },
             assertViewOnly = {
-                waitUntil(timeoutMillis = WAIT_MS) { runCatching { text("write-target-reason") }.getOrNull() == "Create a draft from R1 to write" }
+                waitUntil(timeoutMillis = WAIT_MS) { runCatching { text("write-target-reason") }.getOrNull() == "Create a draft from Rev. 1 to write" }
                 onNode(hasText("Write ${case.writeLabel}") and hasClickAction()).assertIsNotEnabled()
             },
         )
@@ -265,7 +265,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         val shownText = text("krkte-result")
         val shown = shownText.toDouble()
         assertTrue(shown > 0.034719 * 2, "the profile's injectors give a KRKATE well above the stock word's $shown")
-        onNode(hasText("Write KRKATE to R1") and hasClickAction()).performScrollTo().performClick()
+        onNode(hasText("Write KRKATE to Rev. 1") and hasClickAction()).performScrollTo().performClick()
         waitForIdle()
         mainClock.autoAdvance = false
         onNodeWithText("Yes").performClick()
@@ -317,7 +317,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         val request = "kfmirl-calculated-cell-3-${irl.cols - 1}"
         val typed = "%.2f".format(java.util.Locale.ROOT, text(request).toDouble() + 5)
         editCell(request, typed)
-        onNode(hasText("Write ${irl.label} to R1") and hasClickAction()).assertIsEnabled()
+        onNode(hasText("Write ${irl.label} to Rev. 1") and hasClickAction()).assertIsEnabled()
         click("kfmiop-write-button")
         mainClock.autoAdvance = false
         confirmWrite()
@@ -352,7 +352,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         assertEquals(draft.canonicalFile, projectFixture!!.controller.openBinFlow.value.canonicalFile, "the draft is the open BIN again")
         app(chooser) {
             showWritten()
-            assertEquals("R1 DRAFT · From R0", text("draft-banner-summary"))
+            assertEquals("Rev. 1 DRAFT · From Rev. 0", text("draft-banner-summary"))
         }
         val r0 = restarted.revisionBin(carId, 0)
         assertContentEquals(fixtureBytes, r0.readBytes(), "(e) R0 after the restart")
@@ -389,7 +389,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             waitForTag("draft-create")
             click("draft-create")
             waitForTag("draft-banner")
-            assertEquals("R2 DRAFT · From R1", text("draft-banner-summary"))
+            assertEquals("Rev. 2 DRAFT · From Rev. 1", text("draft-banner-summary"))
             assertContentEquals(r1.readBytes(), draftBin(restarted, carId, 2).readBytes(), "R2 starts as R1's bytes")
             assertContentEquals(draftBytes, r1.readBytes(), "R1 keeps the bytes it was finished with")
             assertContentEquals(fixtureBytes, r0.readBytes(), "(e) R0 at the end")
@@ -457,7 +457,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             openClosedLoop()
             click("draft-create")
             waitForTag("draft-banner")
-            assertEquals("R1 DRAFT · From R0", text("draft-banner-summary"))
+            assertEquals("Rev. 1 DRAFT · From Rev. 0", text("draft-banner-summary"))
             val draft = draftBin(store, car.id, 1)
             assertContentEquals(fixtureBytes, draft.readBytes(), "the draft starts as a byte copy of R0")
 
@@ -501,16 +501,16 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             openTab("Open Loop")
             // Open Loop reads R0's ME7 log that Closed Loop imported; the AFR log and the ME7 log of its drive are imported on its own bar
             with(RevisionLogsInteractions) {
-                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "1 log from R0" }
+                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "1 log from Rev. 0" }
                 importOnTool(
                     chooser, listOf(ClosedOpenLoopW8.OPEN_LOG, ClosedOpenLoopW8.AFR_LOG).map(ClosedOpenLoopW8::logCopy), prefix = "tool-logs-afr"
                 )
-                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "2 logs from R0" }
-                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs-afr") == "1 log from R0" }
+                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "2 logs from Rev. 0" }
+                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs-afr") == "1 log from Rev. 0" }
             }
             openMlhfmTab("ol-tab-1")
             waitUntil(timeoutMillis = WAIT_MS) { runCatching { onNodeWithTag("ol-mlhfm-write").assertIsEnabled() }.isSuccess }
-            onNodeWithTag("ol-mlhfm-write").assertTextEquals("Write MLHFM to R1")
+            onNodeWithTag("ol-mlhfm-write").assertTextEquals("Write MLHFM to Rev. 1")
             click("ol-mlhfm-write")
             waitUntil(timeoutMillis = WAIT_MS) { !draft.readBytes().contentEquals(afterClosed) }
             waitForIdle()
@@ -531,7 +531,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
                 waitForMap("MLHFM") { _, m -> m.zAxis[46][0] == kgh(expected[46]) }
             },
             assertViewOnly = {
-                waitUntil(timeoutMillis = WAIT_MS) { hasTextOnScreen("Create a draft from R1 to write") }
+                waitUntil(timeoutMillis = WAIT_MS) { hasTextOnScreen("Create draft from Rev. 1") }
                 // no logs are loaded after the restart, so the write button is not offered at all; if it is, it is off
                 if (exists("cl-mlhfm-write")) onNodeWithTag("cl-mlhfm-write").assertIsNotEnabled()
             },
@@ -564,7 +564,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             assertContentEquals(case.stockBytes, readBinBytes(r1, case.offset, 2), "the late write did not reach R1")
             assertContentEquals(case.stockBytes, readBinBytes(store.revisionBin(car.id, 0), case.offset, 2), "nor R0")
             assertTrue(
-                hasTextOnScreen("Create a draft from R1 to write"),
+                hasTextOnScreen("Create a draft from Rev. 1 to write"),
                 "the refusal says why: a draft from R1 is needed",
             )
         }

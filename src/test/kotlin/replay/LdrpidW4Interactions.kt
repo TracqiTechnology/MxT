@@ -133,7 +133,7 @@ object LdrpidW4Interactions {
         val noun = if (files == 1) "log" else "logs"
         assertEquals(null, textUnder("ldrpid-log-status"), "a revision load shows no status line, only an error would")
         val line = with(RevisionLogsInteractions) { toolLogsLabel() }
-        assertTrue(Regex("$files $noun from R0 · [0-9,]+ WOT rows").matches(line ?: ""), "the tool's log-source line: $line")
+        assertTrue(Regex("$files $noun from Rev\\. 0 · [0-9,]+ WOT rows").matches(line ?: ""), "the tool's log-source line: $line")
     }
 
     /**

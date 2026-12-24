@@ -67,7 +67,7 @@ fun CarSectionContent(section: CarSection, car: Car, nav: NavigationState) {
     }
 }
 
-/** The draft bar above Calibration and Optimizer; `View R<n>` opens the car's Revisions. */
+/** The draft bar above Calibration and Optimizer; `View Rev. <n>` opens the car's Revisions. */
 @Composable
 private fun WithDraftBanner(nav: NavigationState, content: @Composable () -> Unit) {
     Column(modifier = Modifier.fillMaxSize()) {

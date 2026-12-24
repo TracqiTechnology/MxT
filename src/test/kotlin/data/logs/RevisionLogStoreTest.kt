@@ -64,7 +64,7 @@ class RevisionLogStoreTest {
         val already = assertIs<ImportResult.AlreadyIn>(again)
         assertEquals(0, already.revision)
         assertEquals(1, project.revisionLogDir(car.id, 0).listFiles()!!.count { it.name != RevisionLogStore.INDEX })
-        assertTrue(again.summary(0).contains("already in R0"))
+        assertTrue(again.summary(0).contains("already in Rev. 0"))
     }
 
     @Test

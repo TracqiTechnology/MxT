@@ -58,7 +58,7 @@ class KfmirlRealWiringE2ETest : KfmirlRealWiringTestBase(
     fun `write persists the ECU-style inverse to disk and the re-parse shows it`() = runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
         openKfmirl("KFMIRL")
 
-        onNodeWithText("Write KFMIRL to R1").performClick()
+        onNodeWithText("Write KFMIRL to Rev. 1").performClick()
         onNodeWithText("Are you sure you want to write KFMIRL to the binary?").assertExists()
         onNodeWithText("Yes").performClick()
         waitForIdle()

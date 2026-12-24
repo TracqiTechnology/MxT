@@ -81,7 +81,7 @@ class DraftCleanupTest {
         assertEquals(1, rev.number)
         assertContentEquals(ByteArray(256) { 1 }, rev.binFile.readBytes())
         assertEquals(DraftState.None, drafts.stateOf(car), "R1 is registered: the held folder is no draft")
-        assertEquals(WriteTarget.Refused("Create a draft from R1 to write"), drafts.resolveWriteTarget())
+        assertEquals(WriteTarget.Refused("Create a draft from Rev. 1 to write"), drafts.resolveWriteTarget())
         assertTrue(draftDir().exists(), "the folder is held, so it is still there")
 
         val before = drafts.version.value
@@ -149,13 +149,13 @@ class DraftCleanupTest {
         assertFalse(draft.binFile.exists())
 
         assertEquals(DraftState.None, drafts.stateOf(car))
-        assertEquals(WriteTarget.Refused("Create a draft from R1 to write"), drafts.resolveWriteTarget())
+        assertEquals(WriteTarget.Refused("Create a draft from Rev. 1 to write"), drafts.resolveWriteTarget())
 
         Thread.sleep(1_300) // the background retry has given up; the leftover waits for recover
         hold.release()
         drafts.recover(car)
         assertFalse(draftDir().exists())
         assertEquals(DraftState.None, drafts.stateOf(car))
-        assertEquals(WriteTarget.Refused("Create a draft from R1 to write"), drafts.resolveWriteTarget())
+        assertEquals(WriteTarget.Refused("Create a draft from Rev. 1 to write"), drafts.resolveWriteTarget())
     }
 }

@@ -63,7 +63,7 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
         assertTrue(!exists("kfzw-knock-no-cam"))
         click("kfzw-apply-knock-retard")
         assertTrue(Regex("Applied safe knock retard to 1 cell\\(s\\) of KFZW and 1 of KFZW2 \\(max pull 4\\.50°\\)").matches(text("kfzw-knock-applied-status")), text("kfzw-knock-applied-status"))
-        write("kfzw", "Write KFZW and KFZW2 to R1")
+        write("kfzw", "Write KFZW and KFZW2 to Rev. 1")
         val after = draft.readBytes()
         assertEquals(mapOf(row(before, 6000.0) to 4.5), lowered("KFZW", before, after), "KFZW, read at 6000 rpm")
         assertEquals(mapOf(row(before, 4000.0) to 3.0), lowered("KFZW2", before, after), "KFZW2, read at 4000 rpm")
@@ -79,7 +79,7 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
         waitForTag("kfzw-knock-no-cam")
         assertEquals("No fnwue in the logs: their knock counts for KFZW and KFZW2.", text("kfzw-knock-no-cam"))
         click("kfzw-apply-knock-retard")
-        write("kfzw", "Write KFZW and KFZW2 to R1")
+        write("kfzw", "Write KFZW and KFZW2 to Rev. 1")
         val after = draft.readBytes()
         val both = mapOf(row(before, 4000.0) to 3.0, row(before, 6000.0) to 4.5)
         for (map in listOf("KFZW", "KFZW2")) assertEquals(both, lowered(map, before, after), map)
@@ -93,7 +93,7 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
             val before = draft.readBytes()
             assertCells(first, page, before)
             type(page, 11, 8, table(first).z.values(before)[11][8] - 1.5)
-            write(page, "Write $first to R1") { assertEquals("$second stays as it is.", text("$page-untouched")) }
+            write(page, "Write $first to Rev. 1") { assertEquals("$second stays as it is.", text("$page-untouched")) }
             val one = draft.readBytes()
             assertEquals(mapOf(11 to 1.5), lowered(first, before, one))
             assertOnly(before, one, first)
@@ -101,7 +101,7 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
             click("$page-map-switched")
             assertCells(second, page, one)
             type(page, 5, 7, table(second).z.values(one)[5][7] - 3.0)
-            write(page, "Write $second to R1") { assertTrue(!exists("$page-untouched")) }
+            write(page, "Write $second to Rev. 1") { assertTrue(!exists("$page-untouched")) }
             val two = draft.readBytes()
             assertEquals(mapOf(5 to 3.0), lowered(second, one, two))
             assertOnly(one, two, second)
@@ -120,14 +120,14 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
         type("kfzw", 6, 5, table("KFZW").z.values(before)[6][5] - 2.25)
 
         openTab("KFZWOP")
-        write("kfzw", "Write KFZW to R1")
+        write("kfzw", "Write KFZW to Rev. 1")
         val timing = draft.readBytes()
         assertEquals(mapOf(6 to 2.25), lowered("KFZW", before, timing))
         assertOnly(before, timing, "KFZW")
 
         openTab("KFZW")
         assertCells("KFZW", "kfzw", timing)
-        write("kfzwop", "Write KFZWOP to R1")
+        write("kfzwop", "Write KFZWOP to Rev. 1")
         val both = draft.readBytes()
         assertEquals(mapOf(11 to 1.5), lowered("KFZWOP", timing, both))
         assertOnly(timing, both, "KFZWOP")
@@ -179,7 +179,7 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
             assertEquals(z[7][2], text("$page-original-cell-7-2").toDouble(), 0.006, "$map: the file's own cell")
 
             type(page, 9, 2, z[9][2] - 4.5)
-            write(page, "Write $map to R1")
+            write(page, "Write $map to Rev. 1")
             val after = draft.readBytes()
             val written = table(map).z.values(after)
             assertEquals(listOf(z[5][8] - 3.0, z[9][2] - 4.5), listOf(written[5][8], written[9][2]), "$map: as typed")
@@ -202,14 +202,14 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
         val r = optimal.speedAxis(opened).values(opened).flatten().indexOf(4000.0)
         val loads = optimal.otherAxis(opened).values(opened).flatten()
         for (c in loads.indices.filter { loads[it] > 100 }) type("kfzwop", r, c, optimal.z.values(opened)[r][c] + 6)
-        write("kfzwop", "Write KFZWOP2 to R1")
+        write("kfzwop", "Write KFZWOP2 to Rev. 1")
         waitUntil("the page warns", timeoutMillis = WAIT_MS) { exists("kfzwop-monitor-warning-text") }
         assertEquals("The torque monitor doesn't match this file: KFZW_UM.", text("kfzwop-monitor-warning-text"))
         val before = draft.readBytes()
         assertOnly(opened, before, "KFZWOP2")
 
         click("kfzwop-monitor-show")
-        assertEquals("Write KFZW_UM to R1", text("kfzwop-monitor-write"))
+        assertEquals("Write KFZW_UM to Rev. 1", text("kfzwop-monitor-write"))
         click("kfzwop-monitor-write")
         waitForTag("write-confirm-yes")
         click("write-confirm-yes")

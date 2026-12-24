@@ -126,7 +126,7 @@ class ThrottleW10ReplayTest {
                 assertRatioMap("stock KFVPDKSD", ThrottleW10.KFVPDK_X_STOCK, ThrottleW10.KFVPDKSD_STOCK, pair, "kfvpdksd-current")
                 importOnTool(chooser, logs.listFiles()!!.toList())
                 awaitScreen("a suggested KFVPDKSD after importing ${logs.name} into R0") { exists("kfvpdksd-suggested-cell-11-11") }
-                assertEquals(listOf("Import logs into R0"), chooser.openTitles)
+                assertEquals(listOf("Import logs into Rev. 0"), chooser.openTitles)
                 assertEquals(
                     ThrottleW10.KFVPDK_X_SUGGESTED, axisTexts("kfvpdksd-suggested-x", 12), "suggested ratio axis"
                 )
@@ -136,7 +136,7 @@ class ThrottleW10ReplayTest {
                 val pspvdkugNote = textsContaining("PSPVDKUG is not in")
 
                 // ── 4. Write: KFVPDKSE reads the same ratio axis, so both maps go in one write ──
-                onNodeWithText("Write KFVPDKSD to R1").performClick()
+                onNodeWithText("Write KFVPDKSD to Rev. 1").performClick()
                 waitForIdle()
                 onNodeWithText(SD_QUESTION).assertExists()
                 val warning = if (exists("shared-axis-warning")) tagText("shared-axis-warning") else null
@@ -206,7 +206,7 @@ class ThrottleW10ReplayTest {
         pair: Me7Pair, s: ReplaySession, before: ByteArray, case: WdkCase, scale: Double = ThrottleW10.WDKUGDN_XDF_SCALE
     ): ByteArray {
         assertWdkugdnOutput("output on screen", case)
-        clickWriteAndConfirm("Write WDKUGDN to R1", WDK_QUESTION)
+        clickWriteAndConfirm("Write WDKUGDN to Rev. 1", WDK_QUESTION)
         assertEquals("Written successfully", tagText("wdkugdn-write-status"), "write status")
         val after = s.bytes()
         val stored = words(after, ThrottleW10.WDKUGDN_Z, 12)
@@ -384,20 +384,20 @@ class ThrottleW10ReplayTest {
                     openTab("KFVPDKSD Table")
 
                     // Nothing imported: the revision has no log, the screen says so, offers nothing to write.
-                    awaitScreen("the empty tool") { toolLogsLabel() == "No logs in R0 yet" }
-                    assertEquals("No logs in R0 yet", toolLogsLabel(), "a revision without logs")
+                    awaitScreen("the empty tool") { toolLogsLabel() == "No logs in Rev. 0 yet" }
+                    assertEquals("No logs in Rev. 0 yet", toolLogsLabel(), "a revision without logs")
                     onNodeWithText(NO_SUGGESTION).assertExists()
-                    onNodeWithText("Write KFVPDKSD to R1").assertIsNotEnabled()
+                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertIsNotEnabled()
 
                     // A Zeitronix export is a log of the car that KFVPDKSD does not read: the screen names the file,
                     // what it is and what KFVPDKSD reads, and offers nothing to write.
                     importOnTool(chooser, foreign.listFiles()!!.toList())
-                    val notRead = "No logs in R0 that KFVPDKSD/E reads. Not read: zeitronix.csv (Zeitronix). " +
+                    val notRead = "No logs in Rev. 0 that KFVPDKSD/E reads. Not read: zeitronix.csv (Zeitronix). " +
                         "KFVPDKSD/E reads ME7Logger CSV, MxT Logger CSV."
                     awaitScreen("the reason for the Zeitronix log") { toolLogsLabel() == notRead }
                     assertEquals(notRead, toolLogsLabel(), "why the Zeitronix log is not read")
                     onNodeWithText(NO_SUGGESTION).assertExists()
-                    onNodeWithText("Write KFVPDKSD to R1").assertIsNotEnabled()
+                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertIsNotEnabled()
 
                     // Good logs afterwards: a suggestion appears.
                     importOnTool(chooser, good.listFiles()!!.toList())
@@ -411,7 +411,7 @@ class ThrottleW10ReplayTest {
                     // An ME7Logger log without the wdkba column: the screen names the file and the column.
                     importOnTool(chooser, listOf(noWdkba))
                     keepOnly(noWdkba.name)
-                    assertRefusedLogs(ThrottleW10.noColumnsReason("1 log from R0", noWdkba.name, "wdkba"))
+                    assertRefusedLogs(ThrottleW10.noColumnsReason("1 log from Rev. 0", noWdkba.name, "wdkba"))
                 }
                 assertContentEquals(stock, s.bytes(), "nothing was written")
             }
@@ -429,7 +429,7 @@ class ThrottleW10ReplayTest {
         )
         onNodeWithText("Loading logs...").assertDoesNotExist()
         onNodeWithText(NO_SUGGESTION).assertExists()
-        onNodeWithText("Write KFVPDKSD to R1").assertIsNotEnabled()
+        onNodeWithText("Write KFVPDKSD to Rev. 1").assertIsNotEnabled()
     }
 
     @Test
@@ -549,7 +549,7 @@ class ThrottleW10ReplayTest {
                     assertEquals(1, refusal.size, "the screen must refuse the map and name its count")
                     assertTrue(refusal.single().endsWith("nothing is written."), refusal.single())
                     assertTrue(!exists("kfvpdksd-suggested-cell-0-0"), "no suggestion for a map that is not KFVPDKSD")
-                    onNodeWithText("Write KFVPDKSD to R1").assertIsNotEnabled()
+                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertIsNotEnabled()
                 }
                 assertContentEquals(stock, s.bytes(), "nothing was written")
             }
@@ -584,7 +584,7 @@ class ThrottleW10ReplayTest {
                 importOnTool(chooser, logs.listFiles()!!.toList())
                 awaitScreen("a suggestion") { exists("kfvpdksd-suggested-cell-11-11") }
                 assertEquals(emptyList(), textsContaining("PSPVDKUG is not in"), "this definition has PSPVDKUG")
-                onNodeWithText("Write KFVPDKSD to R1").performClick()
+                onNodeWithText("Write KFVPDKSD to Rev. 1").performClick()
                 waitForIdle()
                 onNodeWithText(SD_QUESTION).assertExists()
                 onNode(hasText("Write anyway") and hasClickAction()).performClick()
@@ -612,7 +612,7 @@ class ThrottleW10ReplayTest {
             onNodeWithText("KFWDKMSN map:").assertExists()
             onNodeWithText("Not configured").assertExists()
             onNodeWithText("No data available. Ensure WDKUGDN and KFWDKMSN map definitions are configured.").assertExists()
-            onNodeWithText("Write WDKUGDN to R1").assertIsNotEnabled()
+            onNodeWithText("Write WDKUGDN to Rev. 1").assertIsNotEnabled()
         }
         assertContentEquals(stock, s.bytes(), "nothing was written")
     }
@@ -635,7 +635,7 @@ class ThrottleW10ReplayTest {
                     exists("kfvpdksd-suggested-cell-0-0")
             )
             onNodeWithText(NO_SUGGESTION).assertExists()
-            onNodeWithText("Write KFVPDKLD to R1").assertIsNotEnabled()
+            onNodeWithText("Write KFVPDKLD to Rev. 1").assertIsNotEnabled()
         }
         assertContentEquals(stock, s.bytes(), "nothing was written")
     }

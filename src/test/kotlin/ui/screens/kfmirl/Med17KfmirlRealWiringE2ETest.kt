@@ -67,7 +67,7 @@ class Med17KfmirlRealWiringE2ETest : KfmirlRealWiringTestBase(
         onNodeWithTag("kfmirl-reset").assertExists()
         onNodeWithTag("kfmirl-calculated-cell-0-10").assertTextEquals("351.3")
 
-        onNodeWithText("Write KFLMIRL to R1").performClick()
+        onNodeWithText("Write KFLMIRL to Rev. 1").performClick()
         onNodeWithText("Yes").performClick()
         waitForIdle()
         val written = readU16s(tempBinFile, KFMIRL_Z_OFFSET, COLS)
@@ -80,7 +80,7 @@ class Med17KfmirlRealWiringE2ETest : KfmirlRealWiringTestBase(
         openKfmirl("KFLMIRL")
 
         // Unedited screen: write the calculated map.
-        onNodeWithText("Write KFLMIRL to R1").performClick()
+        onNodeWithText("Write KFLMIRL to Rev. 1").performClick()
         onNodeWithText("Are you sure you want to write KFLMIRL to the binary?").assertExists()
         onNodeWithText("Yes").performClick()
         waitForIdle()

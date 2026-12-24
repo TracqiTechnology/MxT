@@ -27,6 +27,7 @@ import data.project.draft.DraftCar
 import data.project.draft.DraftService
 import data.project.draft.ParentLogs
 import data.project.draft.StoreBackedDraftProjects
+import data.project.revLabel
 import domain.math.map.Map3d
 import domain.port.AppProjectRepository
 import domain.port.DefaultDispatcherProvider
@@ -304,7 +305,7 @@ class AppProjectController(
         val openId = _openCar.value?.id ?: return
         val revBin = store.revisionBin(openId, revisionNumber)
         val updated = store.updateCar(openId) { c ->
-            require(c.revisions.any { it.number == revisionNumber }) { "No revision R$revisionNumber" }
+            require(c.revisions.any { it.number == revisionNumber }) { "No revision $revisionNumber" }
             val entry = c.definitionFor(revisionNumber)
             val nextDefs = entry?.definitions ?: c.definitions
             val defsChanged = entry != null && nextDefs.normalized() != c.definitions.normalized()
@@ -630,7 +631,7 @@ class AppProjectController(
             draftService.create(DraftCar(car.id, store.carDir(car.id)))
         } catch (e: Exception) {
             removeCarCompletely(car.id)
-            throw QuickStartRefused("Could not start R1 for ${bin.name}: ${(e as? data.project.draft.DraftRefused)?.reason ?: e.message ?: e.javaClass.simpleName}")
+            throw QuickStartRefused("Could not start Rev. 1 for ${bin.name}: ${(e as? data.project.draft.DraftRefused)?.reason ?: e.message ?: e.javaClass.simpleName}")
         }
         return store.cars.value.firstOrNull { it.id == car.id } ?: car
     }
@@ -686,9 +687,9 @@ class AppProjectController(
         val source = when {
             draft != null && draft.number == revision -> draft.binFile
             car.revisions.any { it.number == revision } -> store.revisionBin(carId, revision)
-            else -> throw QuickStartRefused("${car.name} has no R$revision")
+            else -> throw QuickStartRefused("${car.name} has no ${revLabel(revision)}")
         }
-        if (!source.isFile) throw QuickStartRefused("R$revision's BIN is missing: ${source.name}")
+        if (!source.isFile) throw QuickStartRefused("${revLabel(revision)}'s BIN is missing: ${source.name}")
         val canonicalTarget = runCatching { target.absoluteFile.canonicalFile }.getOrDefault(target.absoluteFile)
         val canonicalRoot = runCatching { store.root.absoluteFile.canonicalFile }.getOrDefault(store.root.absoluteFile)
         if (canonicalTarget.path.startsWith(canonicalRoot.path + File.separator)) {
@@ -710,7 +711,7 @@ class AppProjectController(
         try {
             ProjectStore.copyVerified(source, target)
         } catch (e: Exception) {
-            throw QuickStartRefused("Could not export R$revision: ${e.message ?: e.javaClass.simpleName}")
+            throw QuickStartRefused("Could not export ${revLabel(revision)}: ${e.message ?: e.javaClass.simpleName}")
         }
         return target
     }

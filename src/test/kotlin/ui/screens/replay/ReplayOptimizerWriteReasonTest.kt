@@ -66,7 +66,7 @@ class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
 
     @Test
     fun noKfldrlWriteIsOfferedForADutyAxis() = onOptimizerTab("Boost Control") {
-        onAllNodes(hasText("Write KFLDRL to R1") and hasClickAction()).fetchSemanticsNodes()
+        onAllNodes(hasText("Write KFLDRL to Rev. 1") and hasClickAction()).fetchSemanticsNodes()
             .let { assertTrue(it.isEmpty(), "a KFLDRL write is offered although KFLDRL's x axis is the controller duty") }
         onNode(hasText("No KFLDRL suggestion: its x axis is the controller duty ldtvr_w (%)", substring = true))
             .assertExists()
@@ -80,7 +80,7 @@ class ReplayOptimizerWriteReasonTest : Me7RealWiringTestBase() {
         onOptimizerTab(tab) {
             RandomAccessFile(tempBinFile, "rw").use { it.setLength(4096) }
             truncated = sha256(tempBinFile)
-            clickAndExpectReason("Write $table to R1", "Refusing to write '$table'", "outside the 4096-byte BIN")
+            clickAndExpectReason("Write $table to Rev. 1", "Refusing to write '$table'", "outside the 4096-byte BIN")
         }
         assertEquals(truncated, sha256(tempBinFile), "a refused write must not touch the file")
     }

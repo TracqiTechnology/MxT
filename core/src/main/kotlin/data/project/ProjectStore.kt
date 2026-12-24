@@ -275,7 +275,7 @@ class ProjectStore(val root: File) {
         locked {
             var car = requireCar(carId)
             val number = (car.revisions.maxOfOrNull { it.number } ?: -1) + 1
-            require(parent == null || car.revisions.any { it.number == parent }) { "No revision R$parent to import from" }
+            require(parent == null || car.revisions.any { it.number == parent }) { "No revision $parent to import from" }
             val resolvedParent = parent ?: car.revisions.maxOfOrNull { it.number }
             if (definitionId == Car.LEGACY_DEFINITION_ID) {
                 car = ensureLibrarySeeded(car)
@@ -359,7 +359,7 @@ class ProjectStore(val root: File) {
     /** Assigns which [DefinitionEntry] from the car's library revision [number] uses. */
     fun setRevisionDefinition(carId: String, number: Int, definitionId: String?) = locked {
         var car = ensureLibrarySeeded(requireCar(carId))
-        require(car.revisions.any { it.number == number }) { "No revision R$number" }
+        require(car.revisions.any { it.number == number }) { "No revision $number" }
         val targetId = if (definitionId == Car.LEGACY_DEFINITION_ID) car.definitionLibrary.firstOrNull()?.id else definitionId
         if (targetId != null) {
             require(car.definitionLibrary.any { it.id == targetId }) { "No definition $targetId on this car" }
@@ -371,7 +371,7 @@ class ProjectStore(val root: File) {
     /** Sets the car's active revision (the binary currently open for viewing/analyzing/drafting). */
     fun setActiveRevision(carId: String, number: Int?) = locked {
         val car = requireCar(carId)
-        if (number != null) require(car.revisions.any { it.number == number }) { "No revision R$number" }
+        if (number != null) require(car.revisions.any { it.number == number }) { "No revision $number" }
         persistCar(car.copy(activeRevision = number))
         Unit
     }
@@ -402,9 +402,9 @@ class ProjectStore(val root: File) {
 
     /** Re-parents a revision. R0 has no parent; a revision cannot be its own parent. */
     fun setRevisionParent(carId: String, number: Int, parent: Int?) {
-        require(number != 0 || parent == null) { "R0 has no parent" }
-        require(parent != number) { "R$number cannot be its own parent" }
-        if (parent != null) require(requireCar(carId).revisions.any { it.number == parent }) { "No revision R$parent" }
+        require(number != 0 || parent == null) { "Rev. 0 has no parent" }
+        require(parent != number) { "${revLabel(number)} cannot be its own parent" }
+        if (parent != null) require(requireCar(carId).revisions.any { it.number == parent }) { "No revision $parent" }
         updateRevision(carId, number) { it.copy(parent = parent) }
     }
 
@@ -415,7 +415,7 @@ class ProjectStore(val root: File) {
     /** Marks [number] as the revision on the car (null clears it); every other revision's flag is cleared. */
     fun setOnTheCar(carId: String, number: Int?) = locked {
         val car = requireCar(carId)
-        if (number != null) require(car.revisions.any { it.number == number }) { "No revision R$number" }
+        if (number != null) require(car.revisions.any { it.number == number }) { "No revision $number" }
         persistCar(car.copy(revisions = car.revisions.map { it.copy(onTheCar = it.number == number) }))
         Unit
     }
@@ -550,7 +550,7 @@ class ProjectStore(val root: File) {
 
     private fun updateRevision(carId: String, number: Int, change: (Revision) -> Revision) = locked {
         val car = requireCar(carId)
-        require(car.revisions.any { it.number == number }) { "No revision R$number" }
+        require(car.revisions.any { it.number == number }) { "No revision $number" }
         persistCar(car.copy(revisions = car.revisions.map { if (it.number == number) change(it) else it }))
         Unit
     }

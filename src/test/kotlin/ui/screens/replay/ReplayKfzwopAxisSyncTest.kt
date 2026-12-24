@@ -151,7 +151,7 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
             applies[0].performClick()
             waitForIdle()
 
-            onNode(hasText("Write KFZWOP to R1") and hasClickAction()).performClick()
+            onNode(hasText("Write KFZWOP to Rev. 1") and hasClickAction()).performClick()
             waitForIdle()
             // The applied axis is shared storage: before it is written, the
             // user must be shown another map that reads it. (Writing the applied

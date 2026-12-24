@@ -71,14 +71,14 @@ class DraftBannerTest {
     }
 
     @Test
-    fun `without a draft the bar says why and creates one from the latest revision`() = runComposeUiTest {
+    fun `without a draft the bar only offers to create one from the latest revision`() = runComposeUiTest {
         setContent { fixture.ProvideKoin { DraftBanner() } }
         awaitTag("draft-bar")
-        onNodeWithText("Create a draft from R0 to write").assertExists()
-        onNodeWithText("Create draft from R0").performClick()
+        assertFalse(onAllNodesWithTagExists("draft-bar-reason"), "the button says it")
+        onNodeWithText("Create draft from Rev. 0").performClick()
         awaitTag("draft-banner")
         onNodeWithTag("draft-banner-summary").assertExists()
-        onNodeWithText("R1 DRAFT · From R0").assertExists()
+        onNodeWithText("Rev. 1 DRAFT · From Rev. 0").assertExists()
         assertFalse(onAllNodesWithTagExists("draft-bar"))
         val target = fixture.drafts.resolveWriteTarget()
         assertIs<WriteTarget.ToDraft>(target)
@@ -98,7 +98,7 @@ class DraftBannerTest {
         fixture.drafts.create(car); fixture.drafts.open(car)
         setContent { fixture.ProvideKoin { DraftBanner() } }
         awaitTag("draft-banner")
-        onNodeWithText("R1 DRAFT · From R0 · R0's 2 logs loaded").assertExists()
+        onNodeWithText("Rev. 1 DRAFT · From Rev. 0 · Rev. 0's 2 logs loaded").assertExists()
     }
 
     @Test
@@ -107,7 +107,7 @@ class DraftBannerTest {
         var viewed: Int? = null
         setContent { fixture.ProvideKoin { DraftBanner(onViewRevision = { viewed = it }) } }
         awaitTag("draft-banner")
-        onNodeWithText("View R0").performClick()
+        onNodeWithText("View Rev. 0").performClick()
         assertEquals(0, viewed)
     }
 
@@ -116,7 +116,7 @@ class DraftBannerTest {
         fixture.drafts.create(car); fixture.drafts.open(car)
         setContent { fixture.ProvideKoin { DraftBanner() } }
         awaitTag("draft-banner")
-        onNodeWithText("Finish R1").performClick()
+        onNodeWithText("Finish Rev. 1").performClick()
         onNodeWithTag("draft-finish-confirm").assertIsNotEnabled()
         onNodeWithTag("draft-finish-name").performTextInput("   ")
         onNodeWithTag("draft-finish-confirm").assertIsNotEnabled()
@@ -125,7 +125,7 @@ class DraftBannerTest {
         onNodeWithTag("draft-finish-confirm").performClick()
         awaitTag("draft-bar")
         assertFalse(onAllNodesWithTagExists("draft-banner"))
-        onNodeWithText("Create a draft from R1 to write").assertExists()
+        onNodeWithText("Create draft from Rev. 1").assertExists()
         val r1 = fixture.openCar!!.revisions.single { it.number == 1 }
         assertEquals("Stage one", r1.name)
         assertEquals(
@@ -133,12 +133,12 @@ class DraftBannerTest {
             fixture.controller.openBinFlow.value.canonicalFile
         )
 
-        onNodeWithText("Mark R1 flashed").performClick()
+        onNodeWithText("Mark Rev. 1 flashed").performClick()
         awaitTag("draft-mark-flashed", present = false)
         assertEquals(1, fixture.controller.draftProjects.onTheCar(car.id))
-        onNodeWithText("Create draft from R1").performClick()
+        onNodeWithText("Create draft from Rev. 1").performClick()
         awaitTag("draft-banner")
-        onNodeWithText("R2 DRAFT · From R1").assertExists()
+        onNodeWithText("Rev. 2 DRAFT · From Rev. 1").assertExists()
     }
 
     @Test
@@ -147,8 +147,8 @@ class DraftBannerTest {
         fixture.controller.openRevision(0)
         setContent { fixture.ProvideKoin { DraftBanner() } }
         awaitTag("draft-bar")
-        onNodeWithText("Open the draft R1 to write").assertExists()
-        onNodeWithText("Continue R1").performClick()
+        onNodeWithText("Open the draft Rev. 1 to write").assertExists()
+        onNodeWithText("Continue Rev. 1").performClick()
         awaitTag("draft-banner")
         assertTrue(fixture.drafts.resolveWriteTarget() is WriteTarget.ToDraft)
     }
@@ -171,7 +171,7 @@ class DraftBannerTest {
         awaitTag("draft-banner")
         assertFalse(onAllNodesWithTagExists("draft-checksum-status"))
         assertFalse(onAllNodesWithTagExists("draft-checksum-fix"))
-        onNodeWithText("Finish R1").performClick()
+        onNodeWithText("Finish Rev. 1").performClick()
         awaitTag("draft-finish-name")
         assertFalse(onAllNodesWithTagExists("finish-checksum-status"))
     }
@@ -190,7 +190,7 @@ class DraftBannerTest {
         assertFalse(onAllNodesWithTagExists("draft-checksum-fix"))
 
         // Finish dialog confirms 68/68 valid
-        onNodeWithText("Finish R1").performClick()
+        onNodeWithText("Finish Rev. 1").performClick()
         awaitTag("finish-checksum-status")
         onNodeWithTag("finish-checksum-status").assertTextContains("ME7 checksums valid (68/68", substring = true)
         assertFalse(onAllNodesWithTagExists("finish-checksum-fix"))
@@ -208,7 +208,7 @@ class DraftBannerTest {
         onNodeWithTag("draft-checksum-status").assertTextEquals("CS 2 bad")
 
         // Fix via FinishDraftDialog button, then Cancel and verify banner updates to CS 68/68 OK!
-        onNodeWithText("Finish R1").performClick()
+        onNodeWithText("Finish Rev. 1").performClick()
         awaitTag("finish-checksum-fix")
         onNodeWithTag("finish-checksum-status").assertTextContains("ME7 checksums invalid (2/68", substring = true)
         onNodeWithTag("finish-checksum-fix").performClick()
@@ -245,7 +245,7 @@ class DraftBannerTest {
         onNodeWithTag("draft-checksum-status").assertTextEquals("CS manual")
         assertFalse(onAllNodesWithTagExists("draft-checksum-fix"))
 
-        onNodeWithText("Finish R1").performClick()
+        onNodeWithText("Finish Rev. 1").performClick()
         awaitTag("finish-checksum-status")
         onNodeWithTag("finish-checksum-status").assertTextContains("ME7 checksums NOT auto-updated", substring = true)
         onNodeWithTag("finish-checksum-status").assertTextContains("RSA", substring = true)

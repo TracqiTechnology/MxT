@@ -317,7 +317,7 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             // Bug 3 on MED17: KRKATE zero / negative / blank inputs must disable Write and NEVER write 0x0000!
             openTab("Fueling")
             waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-bin-value") && text("krkte-bin-value") == "In BIN: 0.238396 ms/%" }
-            val krkWriteBtn = hasText("Write KRKATE to R1") and hasClickAction()
+            val krkWriteBtn = hasText("Write KRKATE to Rev. 1") and hasClickAction()
 
             InjectionW7.run { fieldHolding("145.0") }.performScrollTo().performTextReplacement("0")
             waitForIdle()
@@ -401,13 +401,13 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("0")
             onNodeWithText("Calculate Port KRKATE Scale Factor").performScrollTo().performClick()
             waitForIdle()
-            onNodeWithText("Write KRKATE_PFI to R1").assertIsNotEnabled()
+            onNodeWithText("Write KRKATE_PFI to Rev. 1").assertIsNotEnabled()
 
             // B. Port Injector 16-bit overflow scaling: 145 -> 30 cc/min (4.83x * 0.238396 = 1.152 ms/% > 65535/96000 = 0.682656 ms/%)
             InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("30")
             onNodeWithText("Calculate Port KRKATE Scale Factor").performScrollTo().performClick()
             waitForIdle()
-            onNodeWithText("Write KRKATE_PFI to R1").performScrollTo().performClick()
+            onNodeWithText("Write KRKATE_PFI to Rev. 1").performScrollTo().performClick()
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
@@ -423,7 +423,7 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("-100")
             onNodeWithText("Calculate DI KRKATE Scale Factor").performScrollTo().performClick()
             waitForIdle()
-            onNodeWithText("Write KRKATE_GDI to R1").assertIsNotEnabled()
+            onNodeWithText("Write KRKATE_GDI to Rev. 1").assertIsNotEnabled()
 
             // D. Split Calculator invalid inputs:
             openTab("Split Calculator")

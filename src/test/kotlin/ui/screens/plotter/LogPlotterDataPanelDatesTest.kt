@@ -122,8 +122,8 @@ class LogPlotterDataPanelDatesTest {
     @Test
     fun `pulls panel puts the creation date after each revision label and the recording time under each pull`(@TempDir dir: File) =
         withPanel(dir) {
-            onNodeWithText("R2 · 14.10.2025").assertIsDisplayed()
-            onNodeWithText("R0 · 01.09.2025").assertIsDisplayed()
+            onNodeWithText("Rev. 2 · 14.10.2025").assertIsDisplayed()
+            onNodeWithText("Rev. 0 · 01.09.2025").assertIsDisplayed()
             assertTrue(
                 onAllNodesWithText("Car logs ·", substring = true).fetchSemanticsNodes().isEmpty(),
                 "Car logs is no revision and has no date",
@@ -137,8 +137,8 @@ class LogPlotterDataPanelDatesTest {
             onNodeWithTag("plotter-mode-FULL_LOG").performClick()
             mainClock.advanceTimeByFrame()
 
-            onNodeWithText("R2 · 14.10.2025").assertIsDisplayed()
-            onNodeWithText("R0 · 01.09.2025").assertIsDisplayed()
+            onNodeWithText("Rev. 2 · 14.10.2025").assertIsDisplayed()
+            onNodeWithText("Rev. 0 · 01.09.2025").assertIsDisplayed()
             onNodeWithTag("plotter-fulllog-rev--1").assertIsDisplayed()
             assertTrue(onAllNodesWithText("Car logs ·", substring = true).fetchSemanticsNodes().isEmpty())
 

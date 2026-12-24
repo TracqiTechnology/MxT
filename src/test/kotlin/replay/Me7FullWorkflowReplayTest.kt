@@ -238,12 +238,12 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 waitForTag("draft-bar")
                 openTab("Fueling")
                 onNode(hasText("Write KRKTE") and hasClickAction()).assertIsNotEnabled()
-                assertEquals("Create a draft from R0 to write", text("write-target-reason"))
+                assertEquals("Create a draft from Rev. 0 to write", text("write-target-reason"))
 
                 // Create draft R1 from R0.
                 click("draft-create")
                 waitForTag("draft-banner")
-                assertTrue(text("draft-banner-summary").startsWith("R1 DRAFT · From R0"))
+                assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT · From Rev. 0"))
                 val r1 = draftBin(store, carId, 1)
                 assertTrue(r1.isFile && r1.canWrite(), "R1 draft BIN must be writable")
                 assertContentEquals(stockBytes, r1.readBytes(), "R1 starts as a copy of R0")
@@ -265,7 +265,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                     "KRKTE $shownKrkte must match ME7 FR $KRKTE_550_FR"
                 )
                 val beforeKrkte = r1.readBytes()
-                onNodeWithText("Write KRKTE to R1").performScrollTo().performClick()
+                onNodeWithText("Write KRKTE to Rev. 1").performScrollTo().performClick()
                 waitForIdle()
                 onNodeWithText("Are you sure you want to write KRKTE to the binary?").assertExists()
                 onNodeWithText("Yes").performClick()
@@ -284,7 +284,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                     assertEquals(ThrottleW10.WDK_FR.percent[i], wdkShown[col].toDouble(), 0.0051, "Step 2 WDKUGDN[$col]")
                 }
                 val beforeWdk = r1.readBytes()
-                clickWriteAndConfirm("Write WDKUGDN to R1", "Are you sure you want to write WDKUGDN to the binary?")
+                clickWriteAndConfirm("Write WDKUGDN to Rev. 1", "Are you sure you want to write WDKUGDN to the binary?")
                 assertEquals("Written successfully", tagText("wdkugdn-write-status"), "Step 2 WDKUGDN status")
                 val afterWdk = r1.readBytes()
                 val storedWdk = ThrottleW10.words(afterWdk, ThrottleW10.WDKUGDN_Z, 12)
@@ -294,7 +294,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 // ── STEP 3: Closed Loop (MLHFM on me7logger.csv) ──────────
                 openTab("Closed Loop")
                 importOnTool(chooser, listOf(clLog))
-                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "1 log from R0" }
+                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "1 log from Rev. 0" }
                 openMlhfmTab("cl-tab-1")
                 val beforeCl = r1.readBytes()
                 click("cl-mlhfm-write")
@@ -317,10 +317,10 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 // ── STEP 3: Open Loop (MLHFM chained ON TOP OF Step 2 CL) ─
                 openTab("Open Loop")
                 // Open Loop reads both of R0's ME7 logs and pairs the Zeitronix export with the one of its drive.
-                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "1 log from R0" }
+                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "1 log from Rev. 0" }
                 importOnTool(chooser, listOf(olLog, afrLog), prefix = "tool-logs-afr")
-                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "2 logs from R0" }
-                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs-afr") == "1 log from R0" }
+                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "2 logs from Rev. 0" }
+                waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs-afr") == "1 log from Rev. 0" }
                 openMlhfmTab("ol-tab-1")
                 val beforeOl = r1.readBytes()
                 click("ol-mlhfm-write")
@@ -454,8 +454,8 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 waitUntil(timeoutMillis = WAIT_MS) { exists("kfvpdksd-suggested-cell-11-11") }
                 assertEquals(ThrottleW10.KFVPDK_X_SUGGESTED, headers("kfvpdksd-suggested-x-", 12), "Step 9 suggested ratio axis")
                 val beforeVp = r1.readBytes()
-                runCatching { onNodeWithText("Write KFVPDKSD to R1").performScrollTo() }
-                onNodeWithText("Write KFVPDKSD to R1").performClick()
+                runCatching { onNodeWithText("Write KFVPDKSD to Rev. 1").performScrollTo() }
+                onNodeWithText("Write KFVPDKSD to Rev. 1").performClick()
                 waitForIdle()
                 assertEquals("• KFVPDKSE", tagText("shared-axis-affected-list"), "Step 9 KFVPDKSE listed as sharer")
                 onNode(hasText("Write anyway") and hasClickAction()).performClick()
@@ -707,8 +707,8 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
             importOnTool(chooser, listOf(vpLog1, vpLog2))
             waitUntil(timeoutMillis = WAIT_MS) { exists("kfvpdksd-suggested-cell-11-11") }
             assertEquals(emptyList(), allTexts().filter { "PSPVDKUG is not in" in it }, "2017 XDF defines PSPVDKUG")
-            runCatching { onNodeWithText("Write KFVPDKSD to R1").performScrollTo() }
-            onNodeWithText("Write KFVPDKSD to R1").performClick()
+            runCatching { onNodeWithText("Write KFVPDKSD to Rev. 1").performScrollTo() }
+            onNodeWithText("Write KFVPDKSD to Rev. 1").performClick()
             waitForIdle()
             onNode(hasText("Write anyway") and hasClickAction()).performClick()
             waitForIdle()

@@ -103,7 +103,7 @@ object RevisionLogsInteractions {
                     "now $results (dialogs opened: ${chooser.openTitles.size - titlesBefore})", e
             )
         }
-        assertEquals("Import logs into R$revision", chooser.openTitles.last(), "the dialog the import link opens")
+        assertEquals("Import logs into Rev. $revision", chooser.openTitles.last(), "the dialog the import link opens")
         return results
     }
 
@@ -127,8 +127,8 @@ object RevisionLogsInteractions {
             reloadTool()
         }
         val noun = if (files.size == 1) "log" else "logs"
-        waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("${files.size} $noun from R$revision") == true }
-        assertTrue(toolLogsLabel()!!.startsWith("${files.size} $noun from R$revision"), toolLogsLabel()!!)
+        waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("${files.size} $noun from Rev. $revision") == true }
+        assertTrue(toolLogsLabel()!!.startsWith("${files.size} $noun from Rev. $revision"), toolLogsLabel()!!)
     }
 
     /**

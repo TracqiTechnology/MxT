@@ -397,7 +397,7 @@ class Step2LifecycleAndIsolationTest {
             val (scope, _) = MxTKoin.openCarScope(app.koin, carContext, keyPrefix = "opt-export")
             val vm = scope.get<OptimizerViewModel> { parametersOf(carContext) }
             try {
-                vm.onToolLogsChanged(OptimizerToolLogsInput("sig-1", listOf(fakeLog), "R0"))
+                vm.onToolLogsChanged(OptimizerToolLogsInput("sig-1", listOf(fakeLog), "Rev. 0"))
                 testScheduler.advanceUntilIdle()
                 val result = assertNotNull(vm.uiState.value.result, "OptimizerViewModel did not produce a result")
 

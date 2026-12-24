@@ -1,6 +1,7 @@
 package ui.screens.simulator
 
 import data.model.EcuPlatform
+import data.project.revLabel
 import domain.model.simulator.plant.BinComparisonResult
 import domain.port.CalibrationState
 import domain.port.ProjectWorkspaceState
@@ -423,7 +424,7 @@ class SimulatorViewModel(
             if (draft != null && draft.binFile.isFile) {
                 list += SimulationBinChoice(
                     id = "draft-${draft.number}",
-                    label = "R${draft.number} DRAFT (from R${draft.parent})",
+                    label = "${revLabel(draft.number)} DRAFT (from ${revLabel(draft.parent)})",
                     file = draft.binFile,
                     hack5120 = draft.hack5120
                 )
@@ -435,7 +436,7 @@ class SimulatorViewModel(
                         ?.let { " ($it)" } ?: ""
                     list += SimulationBinChoice(
                         id = "rev-${rev.number}",
-                        label = "R${rev.number}$desc$tag",
+                        label = "${revLabel(rev.number)}$desc$tag",
                         file = rev.file,
                         hack5120 = rev.hack5120
                     )

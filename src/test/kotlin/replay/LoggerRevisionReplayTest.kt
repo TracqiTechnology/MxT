@@ -131,7 +131,7 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
         run(nav) {
             onUi { nav.openCarSection(CarSection.Logger) }
             val revision = car.car.revisions.single()
-            assertEquals("Logs go to R0 · ${revision.name} · 0 logs", textUnderTag("logger-logs-go-to"))
+            assertEquals("Logs go to Rev. 0 · ${revision.name} · 0 logs", textUnderTag("logger-logs-go-to"))
             assertEquals("Not connected", textUnderTag("logger-state"))
             assertTrue(!tagExists("logger-tile-rpm"), "no tiles before a log has any channel")
 
@@ -142,7 +142,7 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
             assertEquals("software version: not checked", textUnderTag("logger-ecu-sw"))
 
             record(withBothBoostChannels, 40)
-            awaitTag("logger-state", "Saved to R0 as mxt_log_")
+            awaitTag("logger-state", "Saved to Rev. 0 as mxt_log_")
 
             // Tiles carry the last row of the log; the boost chart is there because both boost channels are.
             assertEquals("760 rpm", textUnderTag("logger-tile-rpm-value"))
@@ -165,23 +165,23 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
             assertEquals(LogOrigin.RECORDED, saved.origin)
             assertEquals(LogKind.MXT_LOGGER_CSV, saved.facts.kind)
             assertEquals(40, saved.facts.rows)
-            assertEquals("Logs go to R0 · ${revision.name} · 1 log", textUnderTag("logger-logs-go-to"))
+            assertEquals("Logs go to Rev. 0 · ${revision.name} · 1 log", textUnderTag("logger-logs-go-to"))
 
             // Log detail says MxT recorded it, and marks that fact with a dot.
             onUi { nav.openCarSection(CarSection.LogDetail(saved.id)) }
             waitUntil(timeoutMillis = 30_000) { tagExists("log-linked-car-how") }
             assertEquals("Recorded by MxT's Logger on this car", textUnderTag("log-linked-car-how"))
-            assertEquals("Recorded into R0 by the Logger", textUnderTag("log-linked-revision-how"))
+            assertEquals("Recorded into Rev. 0 by the Logger", textUnderTag("log-linked-revision-how"))
             assertTrue(tagExists("log-linked-car-dot") && tagExists("log-linked-revision-dot"), "MxT's own facts carry a dot")
 
             // The tools of the car read it now, with no dialog.
             onUi { nav.navigateToCalibration(CalibrationTab.LDRPID) }
-            waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("1 log from R0") == true }
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("1 log from Rev. 0") == true }
         }
 
         car.reopen()
         run(NavigationState().also { nav2 -> nav2.openCarSection(CarSection.Logger) }) {
-            assertEquals("Logs go to R0 · ${car.car.revisions.single().name} · 1 log", textUnderTag("logger-logs-go-to"))
+            assertEquals("Logs go to Rev. 0 · ${car.car.revisions.single().name} · 1 log", textUnderTag("logger-logs-go-to"))
             assertEquals(saved(car).name, car.fixture.logLibrary.list(car.id, 0).single().name)
         }
     }
@@ -195,7 +195,7 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
         run(nav) {
             onUi { nav.openCarSection(CarSection.Logger) }
             record(withoutRequestedBoost, 40)
-            awaitTag("logger-state", "Saved to R0 as mxt_log_")
+            awaitTag("logger-state", "Saved to Rev. 0 as mxt_log_")
             assertEquals("840 rpm", textUnderTag("logger-tile-rpm-value"))
             assertEquals("857.8 mbar", textUnderTag("logger-tile-boost-value"))
             assertTrue(!tagExists("logger-boost-chart"), "no requested boost channel, no chart")
@@ -222,7 +222,7 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
             awaitTag("logger-state", "Connected")
             click("Start Logging")
             awaitText("Replay complete. 150 samples.")
-            awaitTag("logger-state", "Saved to R0 as mxt_log_")
+            awaitTag("logger-state", "Saved to Rev. 0 as mxt_log_")
             assertEquals("6016.1 1/min", textUnderTag("logger-tile-rpm-value"))
             assertEquals("180.2 %", textUnderTag("logger-tile-load-value"))
             assertEquals("2022 hPa", textUnderTag("logger-tile-boost-value"))
@@ -261,7 +261,7 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
             }
             try {
                 record(withBothBoostChannels, 40)
-                awaitTag("logger-state", "Couldn't save to R0: ")
+                awaitTag("logger-state", "Couldn't save to Rev. 0: ")
                 assertEquals(0, car.fixture.logLibrary.list(car.id, 0).size, "nothing was stored")
                 assertTrue(tagExists("logger-retry-save"), "a failed save offers Retry")
             } finally {
@@ -273,7 +273,7 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
                 }
             }
             onNodeWithTag("logger-retry-save").performClick()
-            awaitTag("logger-state", "Saved to R0 as mxt_log_")
+            awaitTag("logger-state", "Saved to Rev. 0 as mxt_log_")
             assertNotNull(car.fixture.logLibrary.list(car.id, 0).singleOrNull(), "Retry stored the recording once")
             assertTrue(!tagExists("logger-retry-save"), "Retry is gone once saved")
         }
@@ -292,7 +292,7 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
             awaitSavedRows(car)
             assertEquals(40, car.fixture.logLibrary.list(car.id, 0).single().facts.rows)
             onUi { nav.openCarSection(CarSection.Logger) }
-            awaitTag("logger-state", "Saved to R0 as mxt_log_")
+            awaitTag("logger-state", "Saved to Rev. 0 as mxt_log_")
         }
     }
 
@@ -309,17 +309,17 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
             store.setOnTheCar(car.id, 1)
             waitForIdle()
             assertTrue(textUnderTag("logger-state") == "Recording", "still recording after the change")
-            assertEquals("Logs go to R0", textUnderTag("logger-logs-go-to")?.take("Logs go to R0".length), "the destination stays R0 while recording")
+            assertEquals("Logs go to Rev. 0", textUnderTag("logger-logs-go-to")?.take("Logs go to Rev. 0".length), "the destination stays R0 while recording")
             // Away and back: the plate still names R0.
             onUi { nav.navigateToCalibration(CalibrationTab.LDRPID) }
             onUi { nav.openCarSection(CarSection.Logger) }
-            assertEquals("Logs go to R0", textUnderTag("logger-logs-go-to")?.take("Logs go to R0".length))
+            assertEquals("Logs go to Rev. 0", textUnderTag("logger-logs-go-to")?.take("Logs go to Rev. 0".length))
             mock.release()
             awaitSavedRows(car, 0)
-            awaitTag("logger-state", "Saved to R0 as mxt_log_")
+            awaitTag("logger-state", "Saved to Rev. 0 as mxt_log_")
             assertEquals(0, car.fixture.logLibrary.count(car.id, 1), "nothing went into the revision marked later")
             // The next recording goes to R1, now on the car.
-            assertEquals("Logs go to R1", textUnderTag("logger-logs-go-to")?.take("Logs go to R1".length))
+            assertEquals("Logs go to Rev. 1", textUnderTag("logger-logs-go-to")?.take("Logs go to Rev. 1".length))
         }
     }
 
@@ -352,7 +352,7 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
         run(nav, replayDelayMs = 3) {
             onUi { nav.openCarSection(CarSection.Logger) }
             record(log, 700)
-            awaitTag("logger-state", "Saved to R0 as mxt_log_")
+            awaitTag("logger-state", "Saved to Rev. 0 as mxt_log_")
             assertEquals("Latest: 1699 mbar actual, 1199 mbar requested", textUnderTag("logger-boost-latest"))
             assertEquals(700, car.fixture.logLibrary.list(car.id, 0).single().facts.rows)
         }
@@ -394,7 +394,7 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
         run(nav, replayDelayMs = 3) {
             onUi { nav.openCarSection(CarSection.Logger) }
             record(pullsLog(withBothBoostChannels), 80)
-            awaitTag("logger-state", "Saved to R0 as mxt_log_")
+            awaitTag("logger-state", "Saved to Rev. 0 as mxt_log_")
             // Throttle at 80 % or more (inclusive): A 20, B 20, C 12, D 15 and E 8 rows. By hand with the constants of
             // the rule (a drop over 400 rpm splits, under 10 rows is no pull, span 1500 Good / 800 Incomplete, below Short):
             // A 2000-4850 span 2850 Good; B 2500-5350 span 2850 Good; C 3000-3550 span 550 Short; D 2000-2840 span 840
@@ -416,7 +416,7 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
         run(nav, replayDelayMs = 3) {
             onUi { nav.openCarSection(CarSection.Logger) }
             record(pullsLog(withBothBoostChannels, dropColumn = "wdkba"), 80)
-            awaitTag("logger-state", "Saved to R0 as mxt_log_")
+            awaitTag("logger-state", "Saved to Rev. 0 as mxt_log_")
             assertEquals("Pulls need nmot and wdkba", textUnderTag("logger-pulls-count"))
             assertTrue(!tagExists("logger-pulls-detail"), "no pull count without the channels")
         }
@@ -472,7 +472,7 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
         run(nav) {
             onUi { nav.openCarSection(CarSection.Logger) }
             record(log, 40)
-            awaitTag("logger-state", "Saved to R0 as mxt_log_")
+            awaitTag("logger-state", "Saved to Rev. 0 as mxt_log_")
             assertEquals("2 of 6 cylinders", textUnderTag("logger-tile-knock-value"))
             assertEquals("largest retard 4.5 °KW", textUnderTag("logger-tile-knock-largest"))
         }
@@ -492,7 +492,7 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
             waitForIdle()
             assertTrue(tagExists("recording-guard"), "the dialog asks")
             assertEquals(car.id, car.fixture.openCar?.id, "the first car is still open")
-            assertEquals("Stop it and save it to R0 before opening another car?", textUnderTag("recording-guard-text"))
+            assertEquals("Stop it and save it to Rev. 0 before opening another car?", textUnderTag("recording-guard-text"))
             onNodeWithTag("recording-guard-stop").performClick()
             waitUntil(timeoutMillis = 30_000) { car.fixture.openCar?.id == other.id }
             assertEquals(1, car.fixture.logLibrary.count(car.id, 0), "the recording is a log of the first car's R0")

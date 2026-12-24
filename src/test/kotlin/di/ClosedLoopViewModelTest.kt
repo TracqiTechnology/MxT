@@ -88,7 +88,7 @@ class ClosedLoopViewModelTest {
             assertTrue(vm.uiState.value.canWrite)
             assertFalse(vm.uiState.value.isTabEnabled(1))
 
-            vm.onToolLogsChanged(signature = "rev0:log1", files = listOf(File(tmp, "log.csv")), label = "R0", hasLogs = true)
+            vm.onToolLogsChanged(signature = "rev0:log1", files = listOf(File(tmp, "log.csv")), label = "Rev. 0", hasLogs = true)
             advanceUntilIdle()
 
             val state = vm.uiState.value
@@ -138,7 +138,7 @@ class ClosedLoopViewModelTest {
             assertFalse(vm.uiState.value.hasMlhfmCapability)
             assertFalse(vm.uiState.value.hasMap)
 
-            vm.onToolLogsChanged("rev0:log1", listOf(File("a.csv")), "R0", hasLogs = true)
+            vm.onToolLogsChanged("rev0:log1", listOf(File("a.csv")), "Rev. 0", hasLogs = true)
             advanceUntilIdle()
             assertEquals(0, logsRepo.closedLoopLoadCalls)
             assertEquals(1, logsRepo.closedLoopClearCalls)
@@ -169,7 +169,7 @@ class ClosedLoopViewModelTest {
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "cl-cancel")
             val vm = scope.get<ClosedLoopViewModel> { parametersOf(ctx) }
 
-            vm.onToolLogsChanged("rev0:log1", listOf(File("slow.csv")), "R0", hasLogs = true)
+            vm.onToolLogsChanged("rev0:log1", listOf(File("slow.csv")), "Rev. 0", hasLogs = true)
             testScheduler.runCurrent()
             assertEquals(1, logsRepo.closedLoopLoadCalls)
 
@@ -203,7 +203,7 @@ class ClosedLoopViewModelTest {
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "cl-reread")
             val vm = scope.get<ClosedLoopViewModel> { parametersOf(ctx) }
 
-            vm.onToolLogsChanged(signature = "rev0:log1", files = listOf(File(tmp, "log.csv")), label = "R0", hasLogs = true)
+            vm.onToolLogsChanged(signature = "rev0:log1", files = listOf(File(tmp, "log.csv")), label = "Rev. 0", hasLogs = true)
             advanceUntilIdle()
             val beforeReread = assertNotNull(vm.uiState.value.correction)
 

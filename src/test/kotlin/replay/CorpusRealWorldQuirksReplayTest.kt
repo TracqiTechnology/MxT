@@ -118,7 +118,7 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
                     onNodeWithTag("draft-create").performClick()
                     awaitTag("draft-banner")
 
-                    waitUntil(timeoutMillis = 30_000) { toolLogsLabel("tool-logs") == "1 log from R0" }
+                    waitUntil(timeoutMillis = 30_000) { toolLogsLabel("tool-logs") == "1 log from Rev. 0" }
                     assertFalse("another ECU" in screenText(), "Closed Loop must not complain about another ECU")
 
                     val correctionTab = hasText("Correction") and hasClickAction()
@@ -137,7 +137,7 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
 
                     val draftFile = car.fixture.controller.openBinFlow.value
                     val bytesBefore = draftFile.readBytes()
-                    val writeBtn = hasText("Write MLHFM to R1") and hasClickAction()
+                    val writeBtn = hasText("Write MLHFM to Rev. 1") and hasClickAction()
                     waitUntil(timeoutMillis = 30_000) {
                         runCatching { onNode(writeBtn).assertIsEnabled(); true }.getOrDefault(false)
                     }
@@ -203,7 +203,7 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
                     assertTrue(stored.facts.rows > 100)
 
                     onUi { nav.navigateToCalibration(CalibrationTab.FUEL_TRIM) }
-                    waitUntil(timeoutMillis = 30_000) { toolLogsLabel("tool-logs") == "1 log from R0" }
+                    waitUntil(timeoutMillis = 30_000) { toolLogsLabel("tool-logs") == "1 log from Rev. 0" }
                     waitUntil(timeoutMillis = 60_000) {
                         val t = screenText()
                         "cells" in t.lowercase() || "samples" in t.lowercase() || "stft" in t.lowercase()
@@ -244,9 +244,9 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
                 onNodeWithTag("draft-create").performClick()
                 awaitTag("draft-banner")
 
-                waitUntil(timeoutMillis = 30_000) { toolLogsLabel("tool-logs") == "1 log from R0" }
+                waitUntil(timeoutMillis = 30_000) { toolLogsLabel("tool-logs") == "1 log from Rev. 0" }
                 waitUntil(timeoutMillis = 60_000) {
-                    runCatching { onNode(hasText("Write KFVPDKSD to R1") and hasClickAction()).assertIsEnabled(); true }.getOrDefault(false)
+                    runCatching { onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsEnabled(); true }.getOrDefault(false)
                 }
 
                 onNode(hasText("KFVPDKSD Table") and hasClickAction()).performClick()
@@ -263,12 +263,12 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
                 onNodeWithTag("draft-finish-confirm").performClick()
                 waitForIdle()
 
-                waitUntil(timeoutMillis = 30_000) { toolLogsLabel("tool-logs") == "No logs in R1 yet" }
+                waitUntil(timeoutMillis = 30_000) { toolLogsLabel("tool-logs") == "No logs in Rev. 1 yet" }
                 // The racing background parse completes now; it must be dropped by KfvpdksdLogParser.generation.
                 gate.release()
                 gate.awaitQuiescent()
                 waitForIdle()
-                assertEquals("No logs in R1 yet", toolLogsLabel("tool-logs"))
+                assertEquals("No logs in Rev. 1 yet", toolLogsLabel("tool-logs"))
                 assertFalse(showsSuggestion(), "stale R0 KFVPDKSD log data must never give a suggestion on 0-log R1")
                 assertFalse(
                     runCatching { onNode(hasText("Write KFVPDKSD") and hasClickAction()).assertIsEnabled(); true }.getOrDefault(false),

@@ -395,7 +395,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             pasteTsvIntoCell(clipboard, "kfzw-calculated", 0, 0, "-3.75\t-1.5\n0.75\t6.0")
             val kfzwDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFZW)).first
             val kfzwShown = readDisplayedTable("kfzw-calculated", kfzwDef.zAxis.rowCount, kfzwDef.zAxis.columnCount)
-            writeAndWaitForCommit("Write KFZW to R1")
+            writeAndWaitForCommit("Write KFZW to Rev. 1")
 
             val kfzwDisk = parseMapFromDisk(r1Bin, xdf, kfzwDef)
             assertTableMatchesDisplayed("ME7 KFZW z", kfzwShown, kfzwDisk, tolerance = 0.76)
@@ -501,7 +501,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             pasteTsvIntoCell(clipboard, "kfzw-calculated", 0, 0, "-4.5\t-2.25\n1.5\t5.25")
             val kfzwDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFZW)).first
             val kfzwShown = readDisplayedTable("kfzw-calculated", kfzwDef.zAxis.rowCount, kfzwDef.zAxis.columnCount)
-            writeAndWaitForCommit("Write KFZW to R1")
+            writeAndWaitForCommit("Write KFZW to Rev. 1")
 
             val kfzwDisk = parseMapFromDisk(r1Bin, xdf, kfzwDef)
             assertTableMatchesDisplayed("MED17 KFZW z", kfzwShown, kfzwDisk, tolerance = 0.76)
@@ -515,7 +515,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             }
             val rkwDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.RKW)).first
             val rkwBeforeDisk = parseMapFromDisk(r1Bin, xdf, rkwDef)
-            writeAndWaitForCommit("to R1 draft")
+            writeAndWaitForCommit("to Rev. 1 draft")
             val rkwAfterDisk = parseMapFromDisk(r1Bin, xdf, rkwDef)
             var changedCount = 0
             for (r in rkwAfterDisk.zAxis.indices) {

@@ -235,7 +235,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                     openTab("LDRPID")
                     importOnTool(chooser, all6Logs)
                     waitUntil(timeoutMillis = 120_000L) {
-                        toolLogsLabel()?.startsWith("6 logs from R0 · ") == true &&
+                        toolLogsLabel()?.startsWith("6 logs from Rev. 0 · ") == true &&
                             onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
                     }
                     gate.hold()
@@ -291,7 +291,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                     openTab("LDRPID")
                     importOnTool(chooser, all6Logs)
                     waitUntil(timeoutMillis = 120_000L) {
-                        toolLogsLabel()?.startsWith("6 logs from R0 · ") == true && // LDRPID's analysis has put its facts on the bar
+                        toolLogsLabel()?.startsWith("6 logs from Rev. 0 · ") == true && // LDRPID's analysis has put its facts on the bar
                             onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
                     }
 
@@ -316,7 +316,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                     if (!workFinishesBeforeTheClick) {
                         assertTrue(!gate.isHolding, "the analysis has finished by now")
                     }
-                    waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel()?.startsWith("4 logs from R0") == true }
+                    waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel()?.startsWith("4 logs from Rev. 0") == true }
                     val chosen = projectFixture!!.logLibrary.getChoice(car.id, ui.screens.logs.LogTool.OPTIMIZER.key)
                     val chosenNames = projectFixture!!.logLibrary.list(car.id, 0).filter { it.id in chosen!!.ids }.map { it.name }
                     assertEquals(picks.sorted(), chosenNames.sorted(), "the Optimizer reads exactly the four picked logs")
@@ -397,11 +397,11 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 waitForTag("draft-bar")
                 openTab("Fueling")
                 onNode(hasText("Write KRKATE") and hasClickAction()).assertIsNotEnabled()
-                assertEquals("Create a draft from R0 to write", text("write-target-reason"))
+                assertEquals("Create a draft from Rev. 0 to write", text("write-target-reason"))
 
                 click("draft-create")
                 waitForTag("draft-banner")
-                assertTrue(text("draft-banner-summary").startsWith("R1 DRAFT · From R0"))
+                assertTrue(text("draft-banner-summary").startsWith("Rev. 1 DRAFT · From Rev. 0"))
                 val r1 = draftBin(store, carId, 1)
                 waitUntil(timeoutMillis = WAIT_MS) {
                     ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile &&
@@ -431,7 +431,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 onNodeWithTag("krkte-dual-fuel-toggle").performScrollTo().performClick()
                 waitForIdle()
 
-                safeClickText("Write KRKATE to R1")
+                safeClickText("Write KRKATE to Rev. 1")
                 safeClickText("Yes")
                 assertEquals("Written successfully", tagText("krkte-write-status"), "R1 KRKATE write status")
                 val diskPfiR1 = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.KRKTE_PFI, "KRKTE_PFI R1").zAxis[0][0]
@@ -485,7 +485,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 onNodeWithText("Show (", substring = true).performScrollTo().performClick()
                 waitForIdle()
                 onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                    .assertTextEquals("Apply to Selected (${FuelTrimW3.RKW_TABLES}) to R1 draft")
+                    .assertTextEquals("Apply to Selected (${FuelTrimW3.RKW_TABLES}) to Rev. 1 draft")
                 onNodeWithTag("fuel-trim-bulk-apply").performClick()
                 waitUntil(timeoutMillis = 300_000L) {
                     exists("fuel-trim-bulk-status") &&
@@ -536,7 +536,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 // =================================================================
                 click("draft-create")
                 waitForTag("draft-banner")
-                assertTrue(text("draft-banner-summary").startsWith("R2 DRAFT · From R1"))
+                assertTrue(text("draft-banner-summary").startsWith("Rev. 2 DRAFT · From Rev. 1"))
                 val r2 = draftBin(store, carId, 2)
                 waitUntil(timeoutMillis = WAIT_MS) {
                     ReplayHarness.mapSource()?.value?.canonicalFile == r2.canonicalFile &&
@@ -549,7 +549,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 waitForIdle()
                 val fr1700E85 = frKrkate(injCc = 1700.0, afr = 9.8, fuelDensity = 0.785)
                 assertEquals(fr1700E85, text("krkte-result").toDouble(), 0.0003, "R2 1700cc E85 KRKATE vs FR")
-                safeClickText("Write KRKATE to R2")
+                safeClickText("Write KRKATE to Rev. 2")
                 safeClickText("Yes")
                 assertEquals("Written successfully", tagText("krkte-write-status"), "R2 1700cc KRKATE write status")
                 val pfiAfterStep5 = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KRKTE_PFI, "KRKTE_PFI after Step 5").zAxis[0][0]
@@ -564,7 +564,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 InjectionW7.run { field("Fuel Pressure (bar, gauge)", 1) }.performScrollTo().performTextReplacement("5.0")
                 safeClickText("Calculate Port KRKATE Scale Factor")
                 expectedPfi900Hp = pfiAfterStep5 * (1700.0 / 2000.0) * sqrt(5.0 / 4.0)
-                safeClickText("Write KRKATE_PFI to R2")
+                safeClickText("Write KRKATE_PFI to Rev. 2")
                 safeClickText("Yes")
                 assertEquals("Written successfully", tagText("dual-injection-write-status"), "R2 Port 2000cc@5bar status")
                 val diskPfi900 = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KRKTE_PFI, "KRKTE_PFI 900HP").zAxis[0][0]
@@ -580,7 +580,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 InjectionW7.run { field("Fuel Pressure (bar, absolute)", 1) }.performScrollTo().performTextReplacement("250.0")
                 safeClickText("Calculate DI KRKATE Scale Factor")
                 expectedGdi900Hp = gdiBeforeStep6b * (380.0 / 650.0) * sqrt(250.0 / 200.0)
-                safeClickText("Write KRKATE_GDI to R2")
+                safeClickText("Write KRKATE_GDI to Rev. 2")
                 safeClickText("Yes")
                 assertEquals("Written successfully", tagText("dual-injection-write-status"), "R2 Direct 650cc@250bar status")
                 val diskGdi900 = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KRKTE_GDI, "KRKTE_GDI 900HP").zAxis[0][0]
@@ -619,7 +619,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 }
                 importOnTool(chooser, listOf(pass2AggLog), revision = 1)
                 waitUntil(timeoutMillis = 120_000L) {
-                    toolLogsLabel("tool-logs") == "1 log from R1" &&
+                    toolLogsLabel("tool-logs") == "1 log from Rev. 1" &&
                         exists("fuel-trim-status") && tagText("fuel-trim-status").startsWith("✓ Loaded 1 file(s)")
                 }
                 if (!exists("fuel-trim-bulk-apply")) {
@@ -627,7 +627,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                     waitForIdle()
                 }
                 onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                    .assertTextEquals("Apply to Selected (${FuelTrimW3.RKW_TABLES}) to R2 draft")
+                    .assertTextEquals("Apply to Selected (${FuelTrimW3.RKW_TABLES}) to Rev. 2 draft")
                 onNodeWithTag("fuel-trim-bulk-apply").performClick()
                 waitUntil(timeoutMillis = 300_000L) {
                     exists("fuel-trim-bulk-status") &&
@@ -869,7 +869,7 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 waitUntil(timeoutMillis = 60_000L) { exists("sim-kpi-boost") }
                 // Switch Base BIN picker to Stock R0 so we compare full Stock R0 -> 900 HP R2!
                 click("sim-base-picker")
-                onNode(hasText("R0", substring = true) and hasClickAction()).performClick()
+                onNode(hasText("Rev. 0", substring = true) and hasClickAction()).performClick()
                 waitForIdle()
                 waitUntil(timeoutMillis = 60_000L) {
                     exists("sim-plant-status") && textUnder("sim-plant-status").contains("Boost RMSE") &&

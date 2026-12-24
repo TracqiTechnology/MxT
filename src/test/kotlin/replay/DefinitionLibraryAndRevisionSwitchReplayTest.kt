@@ -71,7 +71,7 @@ class DefinitionLibraryAndRevisionSwitchReplayTest : ProjectReplayTest() {
             // Open Calibration: DraftBanner clearly shows both R1 · v1.9.6 and the 2nd XDF filename
             openSection("Calibration")
             waitForTag("draft-bar")
-            assertTrue(text("draft-context-bin").contains("R1"), "Calibration banner names active revision")
+            assertTrue(text("draft-context-bin").contains("Rev. 1"), "Calibration banner names active revision")
             assertTrue(text("draft-context-bin").contains("v1.9.6"), "Calibration banner names active binary name")
             assertTrue(text("draft-context-def").contains(secondXdf.name), "Calibration banner names active definition")
 
@@ -88,11 +88,11 @@ class DefinitionLibraryAndRevisionSwitchReplayTest : ProjectReplayTest() {
             // Back to Calibration: DraftBanner now shows R0 · Stock and the 1st XDF, and branches draft from R0
             openSection("Calibration")
             waitForTag("draft-bar")
-            assertTrue(text("draft-context-bin").contains("R0"))
+            assertTrue(text("draft-context-bin").contains("Rev. 0"))
             assertTrue(text("draft-context-def").contains(firstXdf.name))
             click("draft-create")
             waitForTag("draft-banner")
-            assertTrue(text("draft-banner-summary").startsWith("R2 DRAFT · From R0"))
+            assertTrue(text("draft-banner-summary").startsWith("Rev. 2 DRAFT · From Rev. 0"))
             assertTrue(text("draft-context-def").contains(firstXdf.name))
         }
     }

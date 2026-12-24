@@ -128,7 +128,7 @@ class Wave4B2ViewModelTest {
             assertTrue(vm.uiState.value.kfurlDefinedTwice)
 
             // Attach logs -> runs analysis and strips KFPBRK while KFURL is defined twice & unassigned
-            vm.onToolLogsChanged(OptimizerToolLogsInput("rev0:pull.csv", listOf(logFile), "1 log from R0"))
+            vm.onToolLogsChanged(OptimizerToolLogsInput("rev0:pull.csv", listOf(logFile), "1 log from Rev. 0"))
             advanceUntilIdle()
 
             val res = vm.uiState.value.result

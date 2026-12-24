@@ -36,6 +36,7 @@ import ui.navigation.CalibrationTab
 import data.logs.StoredLog
 import data.logs.summary
 import data.project.Car
+import data.project.revLabel
 import di.rememberAppProjectRepository
 import di.rememberCarLogLibrary
 import domain.port.CarLogLibraryRepository
@@ -49,7 +50,7 @@ import ui.screens.projects.ProjectType
 import ui.screens.projects.projectColors
 import java.io.File
 
-/** The logs a tool reads right now: "3 logs from R0". */
+/** The logs a tool reads right now: "3 logs from Rev. 0". */
 class ToolLogs internal constructor(
     val car: Car,
     val tool: String,
@@ -99,17 +100,18 @@ class ToolLogs internal constructor(
             val n = logs.size
             val noun = if (n == 1) "log" else "logs"
             val waiting = defaultRevision?.let { available[it].orEmpty().count { log -> !LogVerdicts.otherEcu(car, log.facts) } } ?: 0
+            val where = defaultRevision?.let(::revLabel) ?: "this car"
             return when {
-                revisions.isEmpty() && single && waiting > 1 -> "Pick one of R$defaultRevision's $waiting logs"
+                revisions.isEmpty() && single && waiting > 1 -> "Pick one of $where's $waiting logs"
                 revisions.isEmpty() && unread.isNotEmpty() ->
-                    "No logs in R$defaultRevision that $toolLabel reads. Not read: ${unreadNames()}. " +
+                    "No logs in $where that $toolLabel reads. Not read: ${unreadNames()}. " +
                         "$toolLabel reads ${kinds.joinToString(", ") { it.label }}."
                 revisions.isEmpty() && otherEcu.isNotEmpty() ->
-                    "No logs in R$defaultRevision for this car's ECU. Not read: " +
+                    "No logs in $where for this car's ECU. Not read: " +
                         otherEcu.take(3).joinToString(", ") { it.name } + " (${LogVerdicts.OTHER_ECU})"
                 revisions.isEmpty() && everyRevision && defaultRevision != null -> "No ${kinds.joinToString(" or ") { it.label }} logs yet"
-                revisions.isEmpty() -> defaultRevision?.let { "No logs in R$it yet" } ?: "No revision to read logs from"
-                else -> "$n $noun from ${revisions.joinToString(", ") { "R$it" }}"
+                revisions.isEmpty() -> defaultRevision?.let { "No logs in ${revLabel(it)} yet" } ?: "No revision to read logs from"
+                else -> "$n $noun from ${revisions.joinToString(", ") { revLabel(it) }}"
             }
         }
 }
@@ -229,7 +231,7 @@ fun rememberToolLogs(tool: LogTool): ToolLogs? {
 }
 
 /**
- * "3 logs from R0 · <facts>" and the "Change logs" link. With no log in the default revision it says so and
+ * "3 logs from Rev. 0 · <facts>" and the "Change logs" link. With no log in the default revision it says so and
  * offers the import. [facts] is only what the tool itself computed from the logs it loaded.
  */
 @Composable
@@ -260,7 +262,7 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
             }
             if (revision != null) {
                 val import = {
-                    val picked = chooser.openMultiple("Import logs into R$revision")
+                    val picked = chooser.openMultiple("Import logs into ${revLabel(revision)}")
                     if (picked.isNotEmpty()) {
                         val results = importInto(logs, revision, picked, logLibrary)
                         importMessages = results.map { it.summary(revision) }
@@ -268,9 +270,9 @@ fun ToolLogsBar(logs: ToolLogs, modifier: Modifier = Modifier, facts: String? = 
                 }
                 // With nothing to read yet, importing is the one thing to do here: the bar's filled action.
                 if (logs.logs.isEmpty() && logs.available.values.all { it.isEmpty() }) {
-                    TqPrimaryButton("Import logs into R$revision…", onClick = import, small = true, modifier = Modifier.testTag("$tag-import"))
+                    TqPrimaryButton("Import logs into ${revLabel(revision)}…", onClick = import, small = true, modifier = Modifier.testTag("$tag-import"))
                 } else {
-                    LinkText("Import logs into R$revision…", import, Modifier.testTag("$tag-import"))
+                    LinkText("Import logs into ${revLabel(revision)}…", import, Modifier.testTag("$tag-import"))
                 }
             }
             if (logs.logs.isNotEmpty()) {
@@ -337,11 +339,11 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
                     val revLogs = listing[rev.number].orEmpty()
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
-                            "R${rev.number} · ${rev.name}", style = ProjectType.title(), color = c.text,
+                            "${revLabel(rev.number)} · ${rev.name}", style = ProjectType.title(), color = c.text,
                             modifier = Modifier.weight(1f),
                         )
-                        LinkText("Import logs into R${rev.number}…", {
-                            val files = chooser.openMultiple("Import logs into R${rev.number}")
+                        LinkText("Import logs into ${revLabel(rev.number)}…", {
+                            val files = chooser.openMultiple("Import logs into ${revLabel(rev.number)}")
                             if (files.isNotEmpty()) {
                                 val results = logLibrary.import(car, rev.number, files)
                                 messages = results.map { it.summary(rev.number) }
@@ -401,7 +403,7 @@ internal fun ChangeLogsDialog(logs: ToolLogs, onDismiss: () -> Unit) {
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (logs.customised) {
-                    TqOutlineButton(if (logs.everyRevision) "Use every log" else "Use R${logs.defaultRevision}'s logs", {
+                    TqOutlineButton(if (logs.everyRevision) "Use every log" else "Use ${logs.defaultRevision?.let(::revLabel) ?: "this car"}'s logs", {
                         logLibrary.resetChoice(car.id, logs.tool)
                         onDismiss()
                     }, modifier = Modifier.testTag("change-logs-reset"))

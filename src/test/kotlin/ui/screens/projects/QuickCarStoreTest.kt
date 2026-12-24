@@ -125,7 +125,7 @@ class QuickCarStoreTest {
             val refused = assertFailsWith<QuickStartRefused> {
                 controller.startCarFromBin(me7Bin, "551M", EcuPlatform.ME7, CarDefinitions(), null, null)
             }
-            assertTrue(refused.reason.contains("R1"), refused.reason)
+            assertTrue(refused.reason.contains("Rev. 1"), refused.reason)
             assertTrue(store.cars.value.isEmpty())
             assertEquals(0, File(storeRoot, "cars").listFiles().orEmpty().size, "no car folder remains, no draft")
         } finally {

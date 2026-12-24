@@ -70,7 +70,7 @@ class DraftsTest {
         draft.binFile.appendBytes(byteArrayOf(9))
         val json = File(File(car.dir, "draft"), "draft.json").readText()
         val e = assertFailsWith<DraftRefused> { drafts.create(car) }
-        assertContains(e.reason, "R1 is already the draft")
+        assertContains(e.reason, "Rev. 1 is already the draft")
         assertEquals(stockBytes.size + 1L, draft.binFile.length(), "the draft's own bytes are untouched")
         assertEquals(json, File(File(car.dir, "draft"), "draft.json").readText())
     }
@@ -197,7 +197,7 @@ class DraftsTest {
         projects.close()
         assertEquals(WriteTarget.Refused("Open a car to write"), drafts.resolveWriteTarget())
         projects.open(car.id)
-        assertEquals(WriteTarget.Refused("Create a draft from R0 to write"), drafts.resolveWriteTarget())
+        assertEquals(WriteTarget.Refused("Create a draft from Rev. 0 to write"), drafts.resolveWriteTarget())
         val draft = drafts.create(car)
         assertEquals(WriteTarget.ToDraft(draft), drafts.resolveWriteTarget(), "creating a draft opens it")
         openBin.value = r0()
@@ -205,7 +205,7 @@ class DraftsTest {
         drafts.open(car)
         assertEquals(WriteTarget.ToDraft(draft), drafts.resolveWriteTarget())
         drafts.finish(car, "First")
-        assertEquals(WriteTarget.Refused("Create a draft from R1 to write"), drafts.resolveWriteTarget())
+        assertEquals(WriteTarget.Refused("Create a draft from Rev. 1 to write"), drafts.resolveWriteTarget())
     }
 
     @Test
@@ -215,7 +215,7 @@ class DraftsTest {
         openBin.value = r0()
         val target = drafts.resolveWriteTarget()
         assertIs<WriteTarget.Refused>(target)
-        assertContains(target.reason, "R${draft.number}")
+        assertContains(target.reason, "Rev. ${draft.number}")
     }
 
     @Test
@@ -242,10 +242,10 @@ class DraftsTest {
     @Test
     fun `lockedReason names R0 and finished revisions and nothing else`() {
         val draft = drafts.create(car)
-        assertContains(drafts.lockedReason(r0())!!, "R0 is the stock BIN")
+        assertContains(drafts.lockedReason(r0())!!, "Rev. 0 is the stock BIN")
         assertNull(drafts.lockedReason(draft.binFile))
         val rev = drafts.finish(car, "First")
-        assertEquals("R1 is finished; MxT writes only into the draft.", drafts.lockedReason(rev.binFile))
+        assertEquals("Rev. 1 is finished; MxT writes only into the draft.", drafts.lockedReason(rev.binFile))
         assertNull(drafts.lockedReason(File(root, "stock.bin")))
     }
 
@@ -300,7 +300,7 @@ class DraftsTest {
     fun `a leftover draft json whose BIN is gone and whose revision is registered is no draft and the next create succeeds`() {
         val draft = finishedLeftover()
         assertEquals(DraftState.None, drafts.stateOf(car))
-        assertEquals(WriteTarget.Refused("Create a draft from R1 to write"), drafts.resolveWriteTarget())
+        assertEquals(WriteTarget.Refused("Create a draft from Rev. 1 to write"), drafts.resolveWriteTarget())
         releaseLeftover()
         val next = drafts.create(car)
         assertEquals(2, next.number)

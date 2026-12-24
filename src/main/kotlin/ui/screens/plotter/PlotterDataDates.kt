@@ -33,7 +33,7 @@ internal fun logRecordedAt(log: StoredLog, dates: LocalizedDates): String? =
         ?.let { runCatching { LocalDateTime.parse(it) }.getOrNull() }
         ?.let(dates::dateTime)
 
-/** `R238 · 10/14/2025`; the label alone when there is no date. */
+/** `Rev. 238 · 10/14/2025`; the label alone when there is no date. */
 internal fun groupTitleText(label: String, date: String?): String =
     if (date == null) label else "$label$GROUP_DATE_SEPARATOR$date"
 

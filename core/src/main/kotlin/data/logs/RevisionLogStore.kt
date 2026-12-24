@@ -4,6 +4,7 @@ import data.logger.CsvExporter
 import data.logger.LogSession
 import data.project.Car
 import data.project.ProjectStore
+import data.project.revLabel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -144,7 +145,7 @@ class RevisionLogStore(private val project: ProjectStore) {
         val name = source.name
         try {
             if (revision != UNASSIGNED_REVISION && car.revisions.none { it.number == revision }) {
-                return ImportResult.Failed(name, "${car.name} has no R$revision")
+                return ImportResult.Failed(name, "${car.name} has no ${revLabel(revision)}")
             }
             val facts = LogDetector.inspect(source)
             when (val verdict = LogPolicy.judge(name, facts, car.family)) {
@@ -235,9 +236,9 @@ class RevisionLogStore(private val project: ProjectStore) {
         /** Sentinel revision number for logs recorded/imported on a car that has no BIN revision yet. */
         const val UNASSIGNED_REVISION = -1
 
-        /** Display label for a revision number (`"R0"`, `"R1"`, or `"Car logs"` when [UNASSIGNED_REVISION]). */
+        /** Display label for a revision number (`"Rev. 0"`, `"Rev. 1"`, or `"Car logs"` when [UNASSIGNED_REVISION]). */
         fun revisionLabel(revision: Int): String =
-            if (revision == UNASSIGNED_REVISION) "Car logs" else "R$revision"
+            if (revision == UNASSIGNED_REVISION) "Car logs" else revLabel(revision)
 
         private val WINDOWS_ILLEGAL_CHARS = Regex("""[<>:"/\\|?*\u0000-\u001F]""")
         private val WINDOWS_RESERVED_STEMS = setOf(

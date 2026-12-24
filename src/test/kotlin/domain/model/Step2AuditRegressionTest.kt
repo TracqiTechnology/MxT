@@ -488,7 +488,7 @@ class Step2AuditRegressionTest {
         val rows = linkedRows(car, "Customer", log)
         val revRow = rows.first { it.kicker == "Revision" }
         assertEquals(StatusKind.Bad, revRow.dot, "Filing an R1 flash log under R0 must show coral/Bad dot")
-        assertTrue(revRow.verdict!!.text.contains("R1"), "Verdict must identify mismatched R1")
+        assertTrue(revRow.verdict!!.text.contains("Rev. 1"), "Verdict must identify mismatched R1")
         val defRow = rows.first { it.kicker == "Definitions" }
         assertEquals("old.xdf", defRow.how, "Definitions row must show R0's definition (old.xdf), not currently active new.xdf")
     }

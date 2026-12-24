@@ -83,10 +83,10 @@ class LostDraftTest {
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithTagExists("draft-bar") }
         onNodeWithTag("draft-bar-reason").assertTextContains("lost", substring = true, ignoreCase = true)
         assertTrue(onAllNodesWithTagExists("draft-create"), "Create stays on offer")
-        onNodeWithText("Create draft from R1").performClick()
+        onNodeWithText("Create draft from Rev. 1").performClick()
 
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithTagExists("draft-banner") }
-        onNodeWithText("R2 DRAFT · From R1").assertExists()
+        onNodeWithText("Rev. 2 DRAFT · From Rev. 1").assertExists()
         assertContains(File(draftDir(), "draft.json").readText(), "\"number\": 2")
         assertContentEquals(r1Before, fixture.store.revisionBin(car.id, 1).readBytes(), "the imported R1 is untouched")
     }

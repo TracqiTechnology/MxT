@@ -63,11 +63,11 @@ class LogsRevisionReplayTest : ReplayTestBase() {
         val chooser = FakeFileChooser()
         run(chooser, nav) {
             onUi { nav.navigateToCalibration(CalibrationTab.LDRPID) }
-            awaitLabel("No logs in R0 yet")
+            awaitLabel("No logs in Rev. 0 yet")
 
             val results = importOnTool(chooser, me7Logs)
-            assertEquals(me7Logs.map { "Imported ${it.name} into R0" }.sorted(), results.sorted(), "what the import said")
-            awaitLabel("3 logs from R0")
+            assertEquals(me7Logs.map { "Imported ${it.name} into Rev. 0" }.sorted(), results.sorted(), "what the import said")
+            awaitLabel("3 logs from Rev. 0")
 
             // The copies are byte for byte the files the tuner picked.
             val stored = car.fixture.logLibrary.list(car.id, 0).associateBy { it.name }
@@ -75,18 +75,18 @@ class LogsRevisionReplayTest : ReplayTestBase() {
 
             for (tab in listOf(CalibrationTab.PLSOL, CalibrationTab.CLOSED_LOOP)) {
                 onUi { nav.navigateToCalibration(tab) }
-                awaitLabel("3 logs from R0")
+                awaitLabel("3 logs from Rev. 0")
             }
             onUi { nav.navigateToOptimizer() }
-            awaitLabel("3 logs from R0")
-            assertEquals(listOf("Import logs into R0"), chooser.openTitles, "the only file dialog of the session is the import")
+            awaitLabel("3 logs from Rev. 0")
+            assertEquals(listOf("Import logs into Rev. 0"), chooser.openTitles, "the only file dialog of the session is the import")
 
             // Change logs: tick two of the three. The pick is the Optimizer's; the other tools keep reading all three.
             keepOnly(me7Logs[0].name, me7Logs[1].name)
-            awaitLabel("2 logs from R0")
+            awaitLabel("2 logs from Rev. 0")
             onUi { nav.navigateToCalibration(CalibrationTab.PLSOL) }
-            awaitLabel("3 logs from R0")
-            assertEquals(listOf("Import logs into R0"), chooser.openTitles)
+            awaitLabel("3 logs from Rev. 0")
+            assertEquals(listOf("Import logs into Rev. 0"), chooser.openTitles)
         }
     }
 
@@ -98,14 +98,14 @@ class LogsRevisionReplayTest : ReplayTestBase() {
         run(first, nav) {
             onUi { nav.navigateToCalibration(CalibrationTab.LDRPID) }
             importOnTool(first, me7Logs)
-            awaitLabel("3 logs from R0")
+            awaitLabel("3 logs from Rev. 0")
         }
         car.reopen()
         val again = FakeFileChooser()
         val nav2 = NavigationState()
         run(again, nav2) {
             onUi { nav2.navigateToCalibration(CalibrationTab.LDRPID) }
-            awaitLabel("3 logs from R0")
+            awaitLabel("3 logs from Rev. 0")
             assertEquals(emptyList(), again.openTitles, "reading the logs asks for no file")
         }
     }
@@ -125,7 +125,7 @@ class LogsRevisionReplayTest : ReplayTestBase() {
             val reason = importOnTool(chooser, listOf(ds1)).single()
             assertTrue(reason.startsWith("Refused ${ds1.name}: a Dyno Spectrum DS1 log (MED17)."), reason)
             assertTrue("This car is MED9; it reads ME7Logger CSV" in reason, reason)
-            awaitLabel("No logs in R0 yet")
+            awaitLabel("No logs in Rev. 0 yet")
             assertEquals(0, car.fixture.logLibrary.count(car.id, 0), "a refused log is not stored")
         }
     }
@@ -142,13 +142,13 @@ class LogsRevisionReplayTest : ReplayTestBase() {
         val chooser = FakeFileChooser()
         run(chooser, nav) {
             onUi { nav.navigateToCalibration(CalibrationTab.OPEN_LOOP) }
-            awaitLabel("No logs in R0 yet")
+            awaitLabel("No logs in Rev. 0 yet")
             awaitLabel("No Zeitronix logs yet", "tool-logs-afr")
             val results = importOnTool(chooser, listOf(me7Logs[0], zeitronix))
             assertEquals(2, results.count { it.startsWith("Imported ") }, "import results $results")
-            awaitLabel("1 log from R0")
-            awaitLabel("1 log from R0", "tool-logs-afr")
-            assertEquals(listOf("Import logs into R0"), chooser.openTitles)
+            awaitLabel("1 log from Rev. 0")
+            awaitLabel("1 log from Rev. 0", "tool-logs-afr")
+            assertEquals(listOf("Import logs into Rev. 0"), chooser.openTitles)
         }
     }
 
@@ -162,24 +162,24 @@ class LogsRevisionReplayTest : ReplayTestBase() {
         val chooser = FakeFileChooser()
         run(chooser, nav) {
             onUi { nav.navigateToCalibration(CalibrationTab.FUEL_TRIM) }
-            awaitLabel("No logs in R0 yet")
+            awaitLabel("No logs in Rev. 0 yet")
             val refused = importOnTool(chooser, listOf(me7Logs[0])).single()
             assertEquals(
                 "Refused ${me7Logs[0].name}: a ME7Logger CSV file. This car is MED17; it reads Dyno Spectrum DS1, MxT Logger CSV.",
                 refused
             )
-            awaitLabel("No logs in R0 yet")
+            awaitLabel("No logs in Rev. 0 yet")
 
             val results = importOnTool(chooser, ds1)
             assertEquals(ds1.size, results.count { it.startsWith("Imported ") }, "import results $results")
-            awaitLabel("${ds1.size} logs from R0")
+            awaitLabel("${ds1.size} logs from Rev. 0")
             for (tab in listOf(CalibrationTab.PLSOL, CalibrationTab.LDRPID)) {
                 onUi { nav.navigateToCalibration(tab) }
-                awaitLabel("${ds1.size} logs from R0")
+                awaitLabel("${ds1.size} logs from Rev. 0")
             }
             onUi { nav.navigateToOptimizer() }
-            awaitLabel("${ds1.size} logs from R0")
-            assertEquals(List(2) { "Import logs into R0" }, chooser.openTitles, "one refused and one accepted import, no other dialog")
+            awaitLabel("${ds1.size} logs from Rev. 0")
+            assertEquals(List(2) { "Import logs into Rev. 0" }, chooser.openTitles, "one refused and one accepted import, no other dialog")
         }
     }
 }

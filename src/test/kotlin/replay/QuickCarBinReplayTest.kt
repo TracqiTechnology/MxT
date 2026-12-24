@@ -54,18 +54,18 @@ class QuickCarBinReplayTest : QuickCarBase() {
             assertNotEquals(userBin.absolutePath, car.workingBin)
             assertEquals(draftBin.absolutePath, projectFixture!!.openCar!!.workingBin)
 
-            assertEquals("MxT copied 8D0907551M-0002.bin into this car as R0. Your file is unchanged.", text("copy-notice-text"))
+            assertEquals("MxT copied 8D0907551M-0002.bin into this car as Rev. 0. Your file is unchanged.", text("copy-notice-text"))
             assertFalse(exists("quick-error-dialog"), "no question was asked")
             assertTrue(exists("draft-banner"), "Calibration is showing with the draft bar")
 
             waitForTag("tool-logs-label")
-            assertTrue(text("tool-logs-label").startsWith("No logs in R0 yet"), text("tool-logs-label"))
-            assertEquals("Import logs into R0…", text("tool-logs-import"))
+            assertTrue(text("tool-logs-label").startsWith("No logs in Rev. 0 yet"), text("tool-logs-label"))
+            assertEquals("Import logs into Rev. 0…", text("tool-logs-import"))
             assertEquals("Open Logger", text("tool-logs-open-logger"))
 
             // The one filled action of the landing is Import logs; nothing is written to R1 yet, so Finish waits.
             assertTrue(chroma(fillOf("tool-logs-import")) > 60, "Import logs is the filled action")
-            assertFalse(isFilledOn("draft-finish", "draft-banner"), "Finish R1 is not filled while R1 has nothing in it")
+            assertFalse(isFilledOn("draft-finish", "draft-banner"), "Finish Rev. 1 is not filled while R1 has nothing in it")
         }
     }
 
@@ -161,7 +161,7 @@ class QuickCarBinReplayTest : QuickCarBase() {
             assertEquals(EcuPlatform.MED9, car.family)
             assertEquals("MED9_STOCK", car.name)
             assertEquals(med9BinSha, ProjectStore.sha256(store.revisionBin(car.id, 0)))
-            assertEquals("MxT copied MED9_STOCK.bin into this car as R0. Your file is unchanged.", text("copy-notice-text"))
+            assertEquals("MxT copied MED9_STOCK.bin into this car as Rev. 0. Your file is unchanged.", text("copy-notice-text"))
             assertTrue(hasText("Setup Required"), "no definitions beside the BIN: the existing setup text")
         }
     }

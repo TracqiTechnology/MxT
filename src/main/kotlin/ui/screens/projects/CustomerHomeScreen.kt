@@ -32,6 +32,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import data.project.revLabel
 import ui.components.LocalFileChooser
 import di.rememberAppProjectRepository
 import di.rememberRecordingCoordinator
@@ -57,7 +58,7 @@ internal fun nextStep(car: Car): String = when {
 internal fun metaLine(car: Car): String {
     val latest = car.latestRevision ?: return "No revisions"
     if (car.revisions.size == 1 && latest.number == 0 && latest.name == "Stock") return "Stock BIN only"
-    return latest.flashedOn?.let { "R${latest.number} flashed $it" } ?: "R${latest.number} · ${latest.sourceFileName}"
+    return latest.flashedOn?.let { "${revLabel(latest.number)} flashed $it" } ?: "${revLabel(latest.number)} · ${latest.sourceFileName}"
 }
 
 @Composable

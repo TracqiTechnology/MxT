@@ -149,7 +149,7 @@ interface AppProjectRepository {
     /** Deletes [carId] with everything in its folder, its draft included; closes it first when open. */
     fun deleteCar(carId: String) { throw UnsupportedOperationException("Unfiled is not available") }
 
-    /** Clears the one-time "MxT copied <file> into this car as R0" notice of [carId]. */
+    /** Clears the one-time "MxT copied <file> into this car as Rev. 0" notice of [carId]. */
     fun dismissCopyNotice(carId: String) { throw UnsupportedOperationException("Unfiled is not available") }
 
     /**

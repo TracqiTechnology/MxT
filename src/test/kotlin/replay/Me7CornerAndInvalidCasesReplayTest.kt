@@ -146,7 +146,7 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
 
             openTab("Fueling")
             waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-bin-value") }
-            val writeBtn = hasText("Write KRKTE to R1") and hasClickAction()
+            val writeBtn = hasText("Write KRKTE to Rev. 1") and hasClickAction()
             onNode(writeBtn).assertExists()
 
             // Case A: Injector size = "0" -> division by zero (Infinity!) must disable Write and NOT show "∞"
@@ -348,7 +348,7 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 )
                 assertFalse(exists("wdkugdn-refusal"), "Non-cam log must be excluded, not refuse WDKUGDN")
                 assertTrue(exists("wdkugdn-output-cell-0-0"), "WDKUGDN must still calculate output using first cam row")
-                onNode(hasText("Write WDKUGDN to R1") and hasClickAction() and isEnabled()).assertExists()
+                onNode(hasText("Write WDKUGDN to Rev. 1") and hasClickAction() and isEnabled()).assertExists()
 
                 // On LDRPID: zero-WOT log has no WOT rows -> Write buttons stay disabled, zero bytes changed
                 openTab("LDRPID")

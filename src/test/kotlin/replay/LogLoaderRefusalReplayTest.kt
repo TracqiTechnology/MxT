@@ -64,7 +64,7 @@ class LogLoaderRefusalReplayTest {
         const val LOGGED_LEGEND = "Logged (WOT)"
 
         fun reason(file: String, lacks: String) =
-            "No usable log data in 1 log from R0. $file lacks $lacks. $WHERE_COLUMNS_ARE_SET"
+            "No usable log data in 1 log from Rev. 0. $file lacks $lacks. $WHERE_COLUMNS_ARE_SET"
     }
 
     // ── Optimizer ─────────────────────────────────────────────────────────
@@ -214,7 +214,7 @@ class LogLoaderRefusalReplayTest {
                 importOnTool(chooser, listOf(good))
                 keepOnly(good.name)
                 assertTrue(waitFor(30_000) { !exists("plsol-log-problem") }, "the reason of the earlier log is still shown")
-                assertEquals("1 log from R0", toolLogsLabel())
+                assertEquals("1 log from Rev. 0", toolLogsLabel())
             }
         }
     }
@@ -228,7 +228,7 @@ class LogLoaderRefusalReplayTest {
                 openRail("Calibration")
                 openTab("PLSOL")
                 importOnTool(chooser, listOf(good))
-                waitFor(30_000) { toolLogsLabel() == "1 log from R0" }
+                waitFor(30_000) { toolLogsLabel() == "1 log from Rev. 0" }
                 waitFor(3_000) { false } // time for a refusal to appear, if the screen were still to make one
                 assertTrue(!exists("plsol-log-problem"), "a usable log carries no refusal")
             }

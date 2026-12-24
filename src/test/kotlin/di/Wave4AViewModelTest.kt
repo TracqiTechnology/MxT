@@ -187,7 +187,7 @@ class Wave4AViewModelTest {
             assertTrue(vm.uiState.value.kfwdkmsnConfigured)
 
             val logFile = File(tmp, "cam.csv")
-            vm.onToolLogsChanged("rev0:cam.csv", listOf(logFile), "1 log from R0", hasLogs = true)
+            vm.onToolLogsChanged("rev0:cam.csv", listOf(logFile), "1 log from Rev. 0", hasLogs = true)
             testScheduler.runCurrent()
             assertTrue(vm.uiState.value.logsLoading)
             assertEquals(1, logsRepo.wdkugdnParseCalls)
@@ -205,7 +205,7 @@ class Wave4AViewModelTest {
             // Start a second load and close CarScope mid-flight -> must cancel cleanly
             val gate2 = CompletableDeferred<Unit>()
             logsRepo.suspendGate = gate2
-            vm.onToolLogsChanged("rev0:cam2.csv", listOf(File(tmp, "cam2.csv")), "1 log from R0", hasLogs = true)
+            vm.onToolLogsChanged("rev0:cam2.csv", listOf(File(tmp, "cam2.csv")), "1 log from Rev. 0", hasLogs = true)
             testScheduler.runCurrent()
             scope.close()
             gate2.complete(Unit)
@@ -278,7 +278,7 @@ class Wave4AViewModelTest {
             val vm = me7Scope.get<LdrpidViewModel> { parametersOf(me7Ctx) }
 
             assertNull(vm.uiState.value.writeBlockReason)
-            vm.onToolLogsChanged("rev0:wot.csv", listOf(File(tmp, "wot.csv")), "1 log from R0", hasLogs = true)
+            vm.onToolLogsChanged("rev0:wot.csv", listOf(File(tmp, "wot.csv")), "1 log from Rev. 0", hasLogs = true)
             advanceUntilIdle()
 
             assertEquals(1, logsRepo.ldrpidParseCalls)
@@ -303,7 +303,7 @@ class Wave4AViewModelTest {
 
             assertNotNull(motVm.uiState.value.writeBlockReason)
             val callsBefore = logsRepo.ldrpidParseCalls
-            motVm.onToolLogsChanged("rev0:wot.csv", listOf(File(tmp, "wot.csv")), "1 log from R0", hasLogs = true)
+            motVm.onToolLogsChanged("rev0:wot.csv", listOf(File(tmp, "wot.csv")), "1 log from Rev. 0", hasLogs = true)
             advanceUntilIdle()
             assertEquals(callsBefore, logsRepo.ldrpidParseCalls, "Motronic must not run mbar LDRPID log derivation")
             assertFalse(motVm.uiState.value.canWriteKfldrlBase)
@@ -369,7 +369,7 @@ class Wave4AViewModelTest {
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "ldrpid-kept")
             val vm = scope.get<LdrpidViewModel> { parametersOf(ctx) }
 
-            vm.onToolLogsChanged("rev0:flat.csv", listOf(File(tmp, "flat.csv")), "1 log from R0", hasLogs = true)
+            vm.onToolLogsChanged("rev0:flat.csv", listOf(File(tmp, "flat.csv")), "1 log from Rev. 0", hasLogs = true)
             advanceUntilIdle()
 
             assertTrue(vm.uiState.value.nothingToWrite)

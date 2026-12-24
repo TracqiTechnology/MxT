@@ -33,6 +33,7 @@ import data.logs.Verdict
 import data.logs.LogOrigin
 import data.logs.StoredLog
 import data.project.Car
+import data.project.revLabel
 import di.rememberAppProjectRepository
 import di.rememberCarLogLibrary
 import domain.port.CarLogLibraryRepository
@@ -113,12 +114,12 @@ internal fun linkedRows(car: Car, customerName: String?, log: StoredLog): List<L
         is FlashVerdict.Named -> if (flash.revision == log.revision) {
             LinkedRow(
                 "Revision", revLabel, filed, StatusKind.Ok, "log-linked-revision",
-                Verdict(Tone.OK, "Last-flashed file has the name of R${flash.revision}'s file"),
+                Verdict(Tone.OK, "Last-flashed file has the name of ${revLabel(flash.revision)}'s file"),
             )
         } else {
             LinkedRow(
                 "Revision", revLabel, filed, StatusKind.Bad, "log-linked-revision",
-                Verdict(Tone.BAD, "Filed under $revLabel, but last-flashed file has the name of R${flash.revision}'s file"),
+                Verdict(Tone.BAD, "Filed under $revLabel, but last-flashed file has the name of ${revLabel(flash.revision)}'s file"),
                 valueTone = Tone.BAD,
             )
         }

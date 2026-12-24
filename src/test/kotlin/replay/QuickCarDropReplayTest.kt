@@ -75,8 +75,8 @@ class QuickCarDropReplayTest : QuickCarBase() {
             runOnIdle { qs.onFilesDropped(listOf(File(me7Folder, me7Bin.name))) }
             waitUntil(timeoutMillis = WAIT_MS) { store.cars.value.size == 2 && projectFixture!!.openCar?.family == EcuPlatform.ME7 }
             waitForTag("tool-logs-label")
-            assertTrue(text("tool-logs-label").startsWith("No logs in R0 yet"), text("tool-logs-label"))
-            assertEquals("Import logs into R0…", text("tool-logs-import"))
+            assertTrue(text("tool-logs-label").startsWith("No logs in Rev. 0 yet"), text("tool-logs-label"))
+            assertEquals("Import logs into Rev. 0…", text("tool-logs-import"))
         }
     }
 

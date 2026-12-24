@@ -181,8 +181,8 @@ class LogPlotterAndVirtualDynoTest {
         val baseFile = writePullCsv("r1_base.csv", 350.0, gear = 3, includeSecondGearPull = true)
         val tunedFile = writePullCsv("r2_tuned.csv", 420.0, gear = 3, includeSecondGearPull = false)
 
-        val baseTable = UniversalLogLoader.load(baseFile, id = "R1/base", label = "R1 · base", revision = 1)
-        val tunedTable = UniversalLogLoader.load(tunedFile, id = "R2/tuned", label = "R2 · tuned", revision = 2)
+        val baseTable = UniversalLogLoader.load(baseFile, id = "R1/base", label = "Rev. 1 · base", revision = 1)
+        val tunedTable = UniversalLogLoader.load(tunedFile, id = "R2/tuned", label = "Rev. 2 · tuned", revision = 2)
 
         // Base file has 2 pulls (G2 + G3); gear filter = 3 keeps only G3
         val allBasePulls = VirtualDynoCalculator.segmentAndAnalyzePulls(baseTable, profile)
@@ -201,15 +201,15 @@ class LogPlotterAndVirtualDynoTest {
         // CSV summary export
         val csvOut = VirtualDynoCalculator.formatPullsSummaryCsv(listOf(g3BasePulls.single(), g3TunedPulls.single()), PlotterUnits.IMPERIAL)
         assertTrue(csvOut.contains("Peak_WHP"))
-        assertTrue(csvOut.contains("R1 · P1 (G3)"))
-        assertTrue(csvOut.contains("R2 · P1 (G3)"))
+        assertTrue(csvOut.contains("Rev. 1 · P1 (G3)"))
+        assertTrue(csvOut.contains("Rev. 2 · P1 (G3)"))
     }
 
     @Test
     fun `UniversalLogLoader loads real ME7Logger fixture and European semicolon decimal-comma CSV`(@TempDir tempDir: Path) {
         val realMe7 = File("example/me7/logs/me7/log_typical_20190105_094614.csv")
         assertTrue(realMe7.isFile, "Expected bundled ME7 fixture log")
-        val table = UniversalLogLoader.load(realMe7, id = "R0/typical", label = "R0 · typical", revision = 0)
+        val table = UniversalLogLoader.load(realMe7, id = "R0/typical", label = "Rev. 0 · typical", revision = 0)
         assertTrue(table.rowCount > 1000, "Expected >1000 rows in real ME7 log, got ${table.rowCount}")
         assertNotNull(table.canonical(CanonicalSignal.RPM))
         assertNotNull(table.canonical(CanonicalSignal.THROTTLE_PCT))

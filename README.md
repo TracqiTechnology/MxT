@@ -54,10 +54,10 @@ Download the latest release [here](https://github.com/TracqiTechnology/MxT/relea
 You need the car's stock BIN. A definition file for it (XDF, WinOLS KP or A2L) is what lets MxT read and write maps; keep it in the same folder as the BIN and MxT finds it.
 
 1. Open MxT and choose **I Accept the Risk** on first launch.
-2. Drop the stock BIN on the window, or choose **Open a BIN** on the start screen. MxT works out the ECU family, copies the BIN into a new car as **R0**, starts draft R1 and opens **Calibration**. If it needs a definition, add one from **Revisions**. Your own file is never changed.
-3. In a tool's logs bar choose **Import logs into R0…**. To record using **Logger**, mark R0 on the car first.
-4. Work through the tools in **Calibration**. Write buttons such as **Write KFMIOP + KFMIRL to R1** target the draft.
-5. **Finish R1**, then **Export R1…** to get the BIN to flash. After flashing, choose **Mark R1 flashed** so that new recordings are filed on R1.
+2. Drop the stock BIN on the window, or choose **Open a BIN** on the start screen. MxT works out the ECU family, copies the BIN into a new car as **Rev. 0**, starts draft Rev. 1 and opens **Calibration**. If it needs a definition, add one from **Revisions**. Your own file is never changed.
+3. In a tool's logs bar choose **Import logs into Rev. 0…**. To record using **Logger**, mark Rev. 0 on the car first.
+4. Work through the tools in **Calibration**. Write buttons such as **Write KFMIOP + KFMIRL to Rev. 1** target the draft.
+5. **Finish Rev. 1**, then **Export…** in its row on **Revisions** to get the BIN to flash. After flashing, choose **Mark Rev. 1 flashed** so that new recordings are filed on Rev. 1.
 
 <table>
   <tr>
@@ -66,7 +66,7 @@ You need the car's stock BIN. A definition file for it (XDF, WinOLS KP or A2L) i
       <sub>The start screen</sub>
     </td>
     <td width="50%" align="center">
-      <img src="/documentation/images/workflow/quick-car.png" alt="A car started from a dropped BIN: Calibration open on draft R1, filed under Unfiled"><br>
+      <img src="/documentation/images/workflow/quick-car.png" alt="A car started from a dropped BIN: Calibration open on draft Rev. 1, filed under Unfiled"><br>
       <sub>A moment after dropping a BIN</sub>
     </td>
   </tr>
@@ -91,15 +91,15 @@ On the customer's page choose **New car**, then **Choose BIN** and pick the stoc
 - **No BIN yet?** Under **Or start without a BIN**, pick the ECU family and name the car. It opens in the Logger so you can record straight away; import the BIN later with **Import BIN** on the Revisions page.
 - **MED17** cars carry a calibration strategy, **Dyno Spectrum DS1** or **OEM Bosch (experimental)**. MxT takes it from the definitions when they say; otherwise you choose. See [Choosing a calibration strategy](documentation/med17-calibration-guide.md#choosing-a-calibration-strategy).
 
-The car opens on **Revisions**: its definition files at the top, then **R0**, the locked copy of the stock BIN.
+The car opens on **Revisions**: its definition files at the top, then **Rev. 0**, the locked copy of the stock BIN.
 
 ### 2. Put logs on the revision
 
 A log belongs to the revision that was on the car when it was recorded. That is how each tool knows which BIN the logs describe.
 
-On **Revisions**, click the log count in the R0 row, then **Import logs into R0…** and pick your files. MxT reads ME7Logger, MxT Logger, Dyno Spectrum DS1 and Zeitronix logs. To record instead, use **Logger**: it saves each recording to the revision marked **On the car**. Choose **Mark on the car** on R0 if you are about to record on the stock BIN.
+On **Revisions**, click the log count in the Rev. 0 row, then **Import logs into Rev. 0…** and pick your files. MxT reads ME7Logger, MxT Logger, Dyno Spectrum DS1 and Zeitronix logs. To record instead, use **Logger**: it saves each recording to the revision marked **On the car**. Choose **Mark on the car** on Rev. 0 if you are about to record on the stock BIN.
 
-<img src="/documentation/images/workflow/me7-logs.png" alt="R0 logs: three imported ME7Logger logs, each with Plot and Details">
+<img src="/documentation/images/workflow/me7-logs.png" alt="Rev. 0 logs: three imported ME7Logger logs, each with Plot and Details">
 
 **Plot** opens a log in the Plotter. **Details** shows what MxT read from the log's header and which tools use it.
 
@@ -122,25 +122,25 @@ On **Revisions**, click the log count in the R0 row, then **Import logs into R0�
 
 ### 4. Calibrate into a draft
 
-Open **Calibration** and choose **Create draft from R0**. The bar across the top turns to **R1 DRAFT · From R0**: R1 is a copy of R0 that the tools write into. One draft is open at a time.
+Open **Calibration** and choose **Create draft from Rev. 0**. The bar across the top turns to **Rev. 1 DRAFT · From Rev. 0**: Rev. 1 is a copy of Rev. 0 that the tools write into. One draft is open at a time.
 
 **Calibration** holds the tools for this car's ECU, in the order to work through them. *Calibrate primary fueling first.* Everything downstream depends on it. Each tab is explained step by step in the guide for your ECU: [ME7](documentation/me7-calibration-guide.md), [MED17](documentation/med17-calibration-guide.md), [MED9](technical/med9/med9-tuning-workflow.md) or [Motronic](technical/motronic/motronic-tuning-workflow.md).
 
-<img src="/documentation/images/workflow/me7-calibration.png" alt="KFMIOP calculator on a draft, with the Write KFMIOP + KFMIRL to R1 button">
+<img src="/documentation/images/workflow/me7-calibration.png" alt="KFMIOP calculator on a draft, with the Write KFMIOP + KFMIRL to Rev. 1 button">
 
-Check the result before writing. For example, **Write KFMIOP + KFMIRL to R1** asks you to confirm the torque-table change. MxT stages the write, validates it and commits it in one step; *Written successfully* appears beside the button when it is done.
+Check the result before writing. For example, **Write KFMIOP + KFMIRL to Rev. 1** asks you to confirm the torque-table change. MxT stages the write, validates it and commits it in one step; *Written successfully* appears beside the button when it is done.
 
-Tools that read logs show a logs bar, for example *3 logs from R0*, with **Change logs**, **Import logs into R0…** and **Reload**. A draft made from R0 defaults to R0's logs, the logs recorded on the BIN you are correcting.
+Tools that read logs show a logs bar, for example *3 logs from Rev. 0*, with **Change logs**, **Import logs into Rev. 0…** and **Reload**. A draft made from Rev. 0 defaults to Rev. 0's logs, the logs recorded on the BIN you are correcting.
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="/documentation/images/workflow/me7-closed-loop.png" alt="ME7 Closed Loop: MAF voltage derivatives from the three logs on R0"><br>
-      <sub><b>ME7 · Closed Loop.</b> MAF voltage derivatives from R0's logs</sub>
+      <img src="/documentation/images/workflow/me7-closed-loop.png" alt="ME7 Closed Loop: MAF voltage derivatives from the three logs on Rev. 0"><br>
+      <sub><b>ME7 · Closed Loop.</b> MAF voltage derivatives from Rev. 0's logs</sub>
     </td>
     <td width="50%" align="center">
-      <img src="/documentation/images/workflow/med17-calibration.png" alt="MED17 KFLMIOP loaded from the 404E stock BIN on draft R1"><br>
-      <sub><b>MED17 · KFLMIOP.</b> Torque table from the 404E stock BIN on draft R1</sub>
+      <img src="/documentation/images/workflow/med17-calibration.png" alt="MED17 KFLMIOP loaded from the 404E stock BIN on draft Rev. 1"><br>
+      <sub><b>MED17 · KFLMIOP.</b> Torque table from the 404E stock BIN on draft Rev. 1</sub>
     </td>
   </tr>
 </table>
@@ -161,19 +161,19 @@ Work in passes. Address the first flagged link, then finish, flash and collect f
 
 **Simulate** (Beta) calibrates an engine model from the car's logs, then runs the same pull on the base revision and on the draft. **CALIBRATION DIFF** lists the maps you changed; the tabs compare **Boost & Load**, **Fueling & Trims**, **Virtual Dyno** and **Timing & Knock Risk**.
 
-<img src="/documentation/images/workflow/me7-simulate.png" alt="Simulator: base R0 against draft R1 with the calibration diff and simulated traces">
+<img src="/documentation/images/workflow/me7-simulate.png" alt="Simulator: base Rev. 0 against draft Rev. 1 with the calibration diff and simulated traces">
 
 It is an approximate preview. **Plant Fit** says how well the model matches the logs. Always verify with real logs after flashing.
 
 ### 7. Finish, flash, log again
 
-Choose **Finish R1** and name the revision. It is frozen from then on, and the next draft starts from it. On ME7 the dialog shows the checksum state before you confirm.
+Choose **Finish Rev. 1** and name the revision. It is frozen from then on, and the next draft starts from it. On ME7 the dialog shows the checksum state before you confirm.
 
-<img src="/documentation/images/workflow/me7-finish.png" alt="Finish R1: name the revision; ME7 checksums valid">
+<img src="/documentation/images/workflow/me7-finish.png" alt="Finish Rev. 1: name the revision; ME7 checksums valid">
 
-**Export R1…** saves a copy of the BIN to flash with your own tool. Once it is on the car, choose **Mark R1 flashed**, so that the Logger files new logs on R1. Then **Create draft from R1** to start another pass.
+**Export…** in the Rev. 1 row saves a copy of the BIN to flash with your own tool. Once it is on the car, choose **Mark Rev. 1 flashed**, so that the Logger files new logs on Rev. 1. Then **Create draft from Rev. 1** to start another pass.
 
-<img src="/documentation/images/workflow/me7-revisions.png" alt="Revisions: R1 finished from R0, with R0 still locked">
+<img src="/documentation/images/workflow/me7-revisions.png" alt="Revisions: Rev. 1 finished from Rev. 0, with Rev. 0 still locked">
 
 ## How MxT keeps your work
 
@@ -182,11 +182,11 @@ Choose **Finish R1** and name the revision. It is frozen from then on, and the n
 | **Customer** | Who the work is for. Cars are grouped under a customer by ECU family. |
 | **Car** | One ECU: its stock BIN, definition files, setup, revisions and logs. |
 | **Definitions** | The XDF, KP or A2L files, registered once for the car. Each revision uses one of them. |
-| **Revision** | A BIN that is frozen. **R0** is the stock BIN; every later revision names the one it came from. |
+| **Revision** | A BIN that is frozen. **Rev. 0** is the stock BIN; every later revision names the one it came from. |
 | **Draft** | The one revision you are writing. It becomes a revision when you finish it. |
 | **Logs** | Filed on the revision they were recorded on. Recordings made before the car had a BIN appear under Car logs in Revisions. |
 
-MxT works on copies. Your BIN is copied into the car and checked against the original, and R0 is read-only. Deleting a car removes it from MxT and leaves your own files alone.
+MxT works on copies. Your BIN is copied into the car and checked against the original, and Rev. 0 is read-only. Deleting a car removes it from MxT and leaves your own files alone.
 
 Back up the project store and any definition files it references outside that folder.
 
@@ -248,7 +248,7 @@ Before you change a map, read [How ME7 Actually Works](#how-me7-actually-works-r
 3. Pick what to record on the **Variables** tab.
 4. **Start Logging**. **Live Data** shows current values and **Chart** plots them; **Stop** saves the recording.
 
-<img src="/documentation/images/workflow/me7-logger.png" alt="Logger recording into R0, with live values">
+<img src="/documentation/images/workflow/me7-logger.png" alt="Logger recording into Rev. 0, with live values">
 
 Mark the flashed revision from **Revisions** before recording. When a recording is saved the Logger lists the pulls it found and offers to plot them. [Data Logger](#data-logger) has the setup in full.
 
@@ -284,7 +284,7 @@ MxT uses a three-tier stability system. The app displays badges on affected feat
 | You see | What to do |
 |---|---|
 | **Calibration**, **Optimizer** and **Simulate** are greyed out | Load the BIN and a definition in **Setup**, or add the definition from **Revisions**. |
-| *No logs in R0 yet* | Choose **Import logs into R0…** or **Open Logger** in the same bar. |
+| *No logs in Rev. 0 yet* | Choose **Import logs into Rev. 0…** or **Open Logger** in the same bar. |
 | A tool says it reads none of the revision's logs | The logs are of a kind that tool does not read. The message names the kinds it does. |
 | *No revision is marked as on the car* in the Logger | Open **Revisions** and choose **Mark on the car** on the revision that is flashed. |
 | **CS … bad** in the draft bar (ME7) | Choose **Fix CS**. |
@@ -397,7 +397,7 @@ A car shows only the tabs that apply to its ECU family. MxT detects the family f
 <details>
 <summary>Every Calibration tab, the ECU families that have it and what it is for</summary>
 
-If you've modified engine hardware, the base maps in your BIN no longer match reality. This is where things get real. Calibrate in order: start from the stock BIN (R0), create a draft and work through each tab.
+If you've modified engine hardware, the base maps in your BIN no longer match reality. This is where things get real. Calibrate in order: start from the stock BIN (Rev. 0), create a draft and work through each tab.
 
 *It is critical that you calibrate primary fueling first.* This is not a suggestion. This is not a "best practice." If you skip this, everything downstream is built on a lie.
 

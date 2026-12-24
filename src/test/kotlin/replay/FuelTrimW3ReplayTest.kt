@@ -99,7 +99,7 @@ class FuelTrimW3ReplayTest {
                 // The three logs are R0's: the screen reads them together before one is picked at a time. Nothing
                 // is selected before that read is done: it clears the selection and shifts the grid under the click.
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 3 file(s)") || it.startsWith("Error") }
-                assertEquals("3 logs from R0", with(RevisionLogsInteractions) { toolLogsLabel() }, "R0's logs")
+                assertEquals("3 logs from Rev. 0", with(RevisionLogsInteractions) { toolLogsLabel() }, "Rev. 0's logs")
                 assertInputShows(stockRaws())
 
                 // ── 1. Load logs; the shown corrections against the hand oracle ──
@@ -118,7 +118,7 @@ class FuelTrimW3ReplayTest {
                 // re-reading" does not depend on parser speed.
                 onNodeWithText("Show (", substring = true).performScrollTo().performClick()
                 onNodeWithTag("fuel-trim-bulk-apply").performScrollTo()
-                    .assertTextEquals("Apply to Selected (${FuelTrimW3.RKW_TABLES}) to R1 draft")
+                    .assertTextEquals("Apply to Selected (${FuelTrimW3.RKW_TABLES}) to Rev. 1 draft")
                 val parseMutex = checkNotNull(ReplayHarness.parseMutex()) { "StoreCalibrationRepository.parseMutex not found" }
                 val first: ByteArray
                 val second: ByteArray
@@ -159,10 +159,10 @@ class FuelTrimW3ReplayTest {
                 awaitTag("fuel-trim-no-cells", 120_000) { it == "Nothing to write" }
                 onNodeWithTag("fuel-trim-write").assertIsNotEnabled()
                 selectGridCell(5, 5)
-                onNodeWithTag("fuel-trim-keep").performScrollTo().assertTextEquals("Keep R0")
+                onNodeWithTag("fuel-trim-keep").performScrollTo().assertTextEquals("Keep Rev. 0")
                 onNodeWithTag("fuel-trim-keep").performClick()
                 waitForIdle()
-                assertEquals("Write 1 cell to R1 draft", textOfTag("fuel-trim-write"), "one kept cell differs from the draft")
+                assertEquals("Write 1 cell to Rev. 1 draft", textOfTag("fuel-trim-write"), "one kept cell differs from the draft")
                 onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
                 onNodeWithText(FuelTrimW3.WRITE_QUESTION).assertExists()
                 onNodeWithText("Yes").performClick()

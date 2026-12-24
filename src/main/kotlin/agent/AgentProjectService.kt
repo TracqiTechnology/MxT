@@ -22,6 +22,7 @@ import data.project.CarDefinitions
 import data.project.ProjectStore
 import data.project.draft.DraftCar
 import data.project.excludedDefinitions
+import data.project.revLabel
 import domain.math.map.Map3d
 import domain.model.logplotter.VehicleDynoProfile
 import domain.model.me7.Hack5120Mode
@@ -60,7 +61,7 @@ internal object AgentProjectService {
                     put("part_number", car.partNumber)
                     put("hack_5120", car.hack5120)
                     put("active_revision", car.activeRevision)
-                    put("open_draft", draft?.let { "R${it.number} (from R${it.parent})" })
+                    put("open_draft", draft?.let { "${revLabel(it.number)} (from ${revLabel(it.parent)})" })
                     putJsonArray("revisions") {
                         for (rev in car.revisions.sortedBy { it.number }) {
                             addJsonObject {
@@ -142,8 +143,8 @@ internal object AgentProjectService {
                     put("car_name", car.name)
                     put("family", car.family.name)
                     put("revision", revNum)
-                    put("open_draft", engine.activeDraft?.let { "R${it.number}" })
-                    put("existing_draft", existingDraft?.let { "R${it.number}" })
+                    put("open_draft", engine.activeDraft?.let { revLabel(it.number) })
+                    put("existing_draft", existingDraft?.let { revLabel(it.number) })
                     put("definition", defFile?.name)
                     put("maps_loaded", engine.mapList.size)
                     put("logs_loaded", engine.loadedLogFiles.size)

@@ -189,7 +189,7 @@ class SimulatorScreenReplayTest : ProjectReplayTest() {
             val plantText = textUnder("sim-plant-status")
             assertTrue(plantText.contains("Boost RMSE"), "Expected DS1 boost RMSE in plant status, got: $plantText")
             val logBarText = textUnder("tool-logs-label")
-            assertTrue(logBarText.contains("Calibrated from R0"), "Expected transparent R0 calibration fallback note, got: $logBarText")
+            assertTrue(logBarText.contains("Calibrated from Rev. 0"), "Expected transparent R0 calibration fallback note, got: $logBarText")
 
             // Changed maps detected between Stock R0 and OTS Stage 2 R1
             val diffText = textUnder("sim-changed-maps")
@@ -219,7 +219,7 @@ class SimulatorScreenReplayTest : ProjectReplayTest() {
         val draftBin = ME7_BIN.copyTo(File(dir, "draft.bin"))
 
         val (_, defs) = FileInputStream(ME7_XDF).use { XdfParser.parseToList(it) }
-        val baseSnap = EcuCalibrationSnapshot.fromBin(baseBin, defs, EcuPlatform.ME7, label = "R0")
+        val baseSnap = EcuCalibrationSnapshot.fromBin(baseBin, defs, EcuPlatform.ME7, label = "Rev. 0")
         val baseKrkte = baseSnap.krkte!!
         assertTrue(baseKrkte > 0.01, "Expected valid KRKTE scalar in 551M BIN")
 

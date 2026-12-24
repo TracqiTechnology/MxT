@@ -111,7 +111,7 @@ class FuelTrimW3WriteDuringRereadTest {
             selectGridCell(5, 5)
             onNodeWithTag("fuel-trim-keep").performScrollTo().performClick()
             waitUntil(timeoutMillis = 120_000) { isWriteEnabled() }
-            assertEquals("Write 1 cell to R1 draft", textOf("fuel-trim-write"))
+            assertEquals("Write 1 cell to Rev. 1 draft", textOf("fuel-trim-write"))
             onNodeWithTag("fuel-trim-write").performScrollTo().performClick()
             onNodeWithText("Yes").performClick()
             waitForIdle()
@@ -207,7 +207,7 @@ class FuelTrimW3WriteDuringRereadTest {
                 setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
                 waitUntil(timeoutMillis = 120_000) { textOf("fuel-trim-status")?.startsWith("✓ Loaded") == true }
                 assertEquals("✓ Loaded 1 file(s)", textOf("fuel-trim-status")?.substringBefore(" —"), "the log R0 holds")
-                assertEquals("1 log from R0", with(RevisionLogsInteractions) { toolLogsLabel() }, "the logs the screen reads")
+                assertEquals("1 log from Rev. 0", with(RevisionLogsInteractions) { toolLogsLabel() }, "the logs the screen reads")
                 steps(open, input, tables, held)
                 // Nothing may be left waiting on the lock when the screen goes away.
                 held.release()
@@ -245,7 +245,7 @@ class FuelTrimW3WriteDuringRereadTest {
     private fun ComposeUiTest.assertInputShows(bytes: ByteArray) {
         for (cell in cells) {
             selectGridCell(cell.row, cell.col)
-            val expected = "In R1 now: " + String.format(java.util.Locale.ROOT, "%.3f", word(bytes, cell.offset) * LSB)
+            val expected = "In Rev. 1 now: " + String.format(java.util.Locale.ROOT, "%.3f", word(bytes, cell.offset) * LSB)
             waitUntil(timeoutMillis = 120_000) { textOf("fuel-trim-inspector-in-draft") == expected }
         }
     }
@@ -271,6 +271,6 @@ class FuelTrimW3WriteDuringRereadTest {
         const val LOG = "example/med17/logs/2024-10-25_17.50.39_log.csv"
         const val LSB = 0.000030517578125
         const val WAITING = "Waiting for the BIN to re-read"
-        const val QUESTION = "Are you sure you want to write these rk_w cells to the R1 draft?"
+        const val QUESTION = "Are you sure you want to write these rk_w cells to the Rev. 1 draft?"
     }
 }

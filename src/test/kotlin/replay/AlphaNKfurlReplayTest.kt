@@ -72,7 +72,7 @@ class AlphaNKfurlReplayTest : ProjectReplayTest() {
             onNode(hasText("Alpha-N Diagnostic") and hasClickAction()).performClick()
             waitForIdle()
             importOnTool(chooser, listOf(log))
-            val button = hasText("Write KFURL to R1") and hasClickAction() and isEnabled()
+            val button = hasText("Write KFURL to Rev. 1") and hasClickAction() and isEnabled()
             waitUntil("a KFURL is suggested", timeoutMillis = WAIT_MS) { onAllNodes(button).fetchSemanticsNodes().isNotEmpty() }
             onNode(button).performScrollTo().performClick()
             waitUntil("the question is asked", timeoutMillis = WAIT_MS) { shows("Yes") }

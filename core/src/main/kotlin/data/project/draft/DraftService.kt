@@ -3,6 +3,7 @@ package data.project.draft
 import data.project.Car
 import data.project.ProjectStore
 import data.project.Revision
+import data.project.revLabel
 import domain.port.DefaultDispatcherProvider
 import domain.port.DispatcherProvider
 import kotlinx.coroutines.CoroutineScope
@@ -225,11 +226,11 @@ class DraftService(
             is DraftState.Unreadable -> WriteTarget.Refused(s.reason)
             is DraftState.Lost -> WriteTarget.Refused(s.reason)
             DraftState.None -> WriteTarget.Refused(
-                "Create a draft from R${baseRevision(car)?.number ?: 0} to write"
+                "Create a draft from ${revLabel(baseRevision(car)?.number ?: 0)} to write"
             )
             is DraftState.Open ->
                 if (sameFile(bin, s.draft.binFile)) WriteTarget.ToDraft(s.draft)
-                else WriteTarget.Refused("Open the draft R${s.draft.number} to write")
+                else WriteTarget.Refused("Open the draft ${revLabel(s.draft.number)} to write")
         }
     }
 
@@ -261,15 +262,15 @@ class DraftService(
         val createdAt = try {
             Instant.parse(parsed.createdAt)
         } catch (_: Exception) {
-            return DraftState.Unreadable("Draft R${parsed.number} can't be read: bad createdAt '${parsed.createdAt}'")
+            return DraftState.Unreadable("Draft ${revLabel(parsed.number)} can't be read: bad createdAt '${parsed.createdAt}'")
         }
         return when (val c = classify(car, jsonFile, text, parsed)) {
             Found.Finished, Found.Ended -> DraftState.None
             is Found.Live -> DraftState.Open(Draft(car.id, c.number, parsed.parent, c.bin, createdAt, parsed.definitionId))
             Found.Lost -> DraftState.Lost(
-                "Draft R${parsed.number} was lost: its BIN is missing. Creating a draft removes it."
+                "Draft ${revLabel(parsed.number)} was lost: its BIN is missing. Creating a draft removes it."
             )
-            Found.BinMissing -> DraftState.Unreadable("Draft R${parsed.number} can't be read: its BIN is missing")
+            Found.BinMissing -> DraftState.Unreadable("Draft ${revLabel(parsed.number)} can't be read: its BIN is missing")
         }
     }
 
@@ -340,14 +341,14 @@ class DraftService(
     fun create(car: DraftCar, fromParent: Int? = null): Draft {
         recover(car)
         when (val s = stateOf(car)) {
-            is DraftState.Open -> throw DraftRefused("R${s.draft.number} is already the draft of this car; continue it or finish it first")
+            is DraftState.Open -> throw DraftRefused("${revLabel(s.draft.number)} is already the draft of this car; continue it or finish it first")
             is DraftState.Unreadable -> throw DraftRefused(s.reason)
             is DraftState.Lost, DraftState.None -> Unit
         }
         val revisions = projects.value.revisions(car.id)
         val parent = (if (fromParent != null) revisions.firstOrNull { it.number == fromParent } else baseRevision(car))
             ?: throw DraftRefused("This car has no revision to start a draft from")
-        if (!parent.binFile.isFile) throw DraftRefused("R${parent.number}'s BIN is missing: ${parent.binFile.name}")
+        if (!parent.binFile.isFile) throw DraftRefused("${revLabel(parent.number)}'s BIN is missing: ${parent.binFile.name}")
         val number = (revisions.maxOfOrNull { it.number } ?: -1) + 1
         val definitionId = projects.value.definitionIdForRevision(car.id, parent.number)
             ?: projects.value.activeDefinitionId(car.id)
@@ -400,7 +401,7 @@ class DraftService(
             runCatching { File(File(car.dir, DRAFT_DIR), FINISHED_MARKER).writeText(registered.number.toString()) }
         }
         if (registered.number != draft.number) {
-            throw DraftRefused("R${registered.number} was registered but the draft was R${draft.number}; reopen the car")
+            throw DraftRefused("${revLabel(registered.number)} was registered but the draft was ${revLabel(draft.number)}; reopen the car")
         }
         projects.value.setWorkingBin(car.id, registered.binFile)
         projects.value.setActiveRevision(car.id, registered.number)
@@ -464,10 +465,10 @@ class DraftService(
     fun markFlashed(car: DraftCar, number: Int, on: LocalDate = LocalDate.now()) {
         val draft = (stateOf(car) as? DraftState.Open)?.draft
         if (draft != null && draft.number == number) {
-            throw DraftRefused("R$number is still a draft; finish it before marking it flashed")
+            throw DraftRefused("${revLabel(number)} is still a draft; finish it before marking it flashed")
         }
         if (projects.value.revisions(car.id).none { it.number == number }) {
-            throw DraftRefused("R$number is not a finished revision of this car")
+            throw DraftRefused("${revLabel(number)} is not a finished revision of this car")
         }
         projects.value.markFlashed(car.id, number, on)
         projects.value.changed()
@@ -482,9 +483,9 @@ class DraftService(
     fun lockedReason(file: File): String? {
         val (_, revision) = projects.value.revisionOwning(file) ?: return null
         return if (revision.number == 0) {
-            "R0 is the stock BIN and is locked; MxT writes only into the draft."
+            "Rev. 0 is the stock BIN and is locked; MxT writes only into the draft."
         } else {
-            "R${revision.number} is finished; MxT writes only into the draft."
+            "${revLabel(revision.number)} is finished; MxT writes only into the draft."
         }
     }
 

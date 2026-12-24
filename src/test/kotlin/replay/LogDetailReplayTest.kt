@@ -59,8 +59,8 @@ class LogDetailReplayTest : ReplayTestBase() {
         assertEquals("ME7Logger · 2019-07-14 08:54 · 0:02", textUnderTag("log-detail-sub"))
         assertEquals("Test car · You", textUnderTag("log-linked-car-value"))
         assertEquals("Imported into this car by you. ECU 8D0907551M · SW 0002 in this log", textUnderTag("log-linked-car-how"))
-        assertEquals("R0", textUnderTag("log-linked-revision-value"))
-        assertEquals("Filed into R0 by you. ME7Logger logs don't say which file was flashed", textUnderTag("log-linked-revision-how"))
+        assertEquals("Rev. 0", textUnderTag("log-linked-revision-value"))
+        assertEquals("Filed into Rev. 0 by you. ME7Logger logs don't say which file was flashed", textUnderTag("log-linked-revision-how"))
         assertEquals("This car's definitions", textUnderTag("log-linked-definitions-value"))
         assertEquals(xdf.name, textUnderTag("log-linked-definitions-how"))
         // The test car has no part number on record: the ECU check says so, in amber. MxT made no other fact here.
@@ -82,7 +82,7 @@ class LogDetailReplayTest : ReplayTestBase() {
             chooser.queueOpenMultiple(logs)
             onNodeWithTag("revision-logs-import").performClick()
             waitForIdle()
-            assertEquals("Import logs into R0", chooser.openTitles.single())
+            assertEquals("Import logs into Rev. 0", chooser.openTitles.single())
             val id = car.fixture.logLibrary.list(car.id, 0).first { it.name == logs[0].name }.id
             awaitTag("revision-log-detail-$id")
             onNodeWithTag("revision-log-detail-$id").performClick()
@@ -103,8 +103,8 @@ class LogDetailReplayTest : ReplayTestBase() {
 
             // A used-by link opens that tool on the same logs.
             onNodeWithTag("log-used-by-optimizer").performClick()
-            waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("3 logs from R0") == true }
-            assertEquals(listOf("Import logs into R0"), chooser.openTitles)
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("3 logs from Rev. 0") == true }
+            assertEquals(listOf("Import logs into Rev. 0"), chooser.openTitles)
         }
 
         car.reopen()
@@ -173,7 +173,7 @@ class LogDetailReplayTest : ReplayTestBase() {
             assertEquals("ECU in the log is not this car's", textUnderTag("log-linked-car-verdict"))
             assertEquals("coral", markUnderTag("log-linked-car-verdict"))
             assertEquals("coral", markUnderTag("log-linked-car-dot"))
-            assertEquals("Filed into R0 by you. ME7Logger logs don't say which file was flashed", textUnderTag("log-linked-revision-how"))
+            assertEquals("Filed into Rev. 0 by you. ME7Logger logs don't say which file was flashed", textUnderTag("log-linked-revision-how"))
             assertTrue(!tagExists("log-detail-banner"), "a log with no flash field has no banner")
             // Used by: the tools read only the 551M log.
             assertTrue(textUnderTag("log-used-by-none") != null, "no tool reads the MED9 log by default")
@@ -186,7 +186,7 @@ class LogDetailReplayTest : ReplayTestBase() {
 
             // The default "N logs from R0" leaves the MED9 log out; Change logs lists it, not ticked, with the reason.
             onUi { nav.navigateToOptimizer() }
-            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "1 log from R0" }
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "1 log from Rev. 0" }
             onNodeWithTag("tool-logs-change").performClick()
             awaitTag("change-logs-row-${med9.id}")
             onNodeWithTag("change-logs-check-${med9.id}").assertIsOff()
@@ -197,7 +197,7 @@ class LogDetailReplayTest : ReplayTestBase() {
             // Ticked by hand, it is read.
             onNodeWithTag("change-logs-check-${med9.id}").performClick()
             onNodeWithTag("change-logs-apply").performClick()
-            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from R0" }
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from Rev. 0" }
         }
     }
 
@@ -209,9 +209,9 @@ class LogDetailReplayTest : ReplayTestBase() {
         run(chooser, nav) {
             importIntoR0(chooser, nav, listOf(med9Log))
             onUi { nav.navigateToOptimizer() }
-            waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("No logs in R0 for this car's ECU") == true }
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("No logs in Rev. 0 for this car's ECU") == true }
             assertEquals(
-                "No logs in R0 for this car's ECU. Not read: ${med9Log.name} (ECU in the log is not this car's)", toolLogsLabel(),
+                "No logs in Rev. 0 for this car's ECU. Not read: ${med9Log.name} (ECU in the log is not this car's)", toolLogsLabel(),
             )
         }
     }
@@ -229,7 +229,7 @@ class LogDetailReplayTest : ReplayTestBase() {
             assertEquals("Not checked: this car has no part number on record", textUnderTag("log-linked-car-verdict"))
             assertEquals("amber", markUnderTag("log-linked-car-verdict"))
             onUi { nav.navigateToOptimizer() }
-            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from R0" }
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from Rev. 0" }
         }
     }
 
@@ -244,9 +244,9 @@ class LogDetailReplayTest : ReplayTestBase() {
         run(chooser, nav) {
             importIntoR0(chooser, nav, listOf(logs[0], logs[1]))
             onUi { nav.navigateToOptimizer() }
-            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from R0" }
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from Rev. 0" }
             keepOnly(logs[0].name)
-            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "1 log from R0" }
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "1 log from Rev. 0" }
             test(car, chooser, nav)
         }
     }
@@ -282,8 +282,8 @@ class LogDetailReplayTest : ReplayTestBase() {
             val results = importOnTool(chooser, listOf(med9Log, logs[2]))
             assertEquals(2, results.count { it.startsWith("Imported ") }, "both logs are imported: $results")
             // A + the imported 551M log; on master the MED9 log is read too ("3 logs from R0").
-            waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("2 logs from R0") == true || toolLogsLabel()?.startsWith("3 logs from R0") == true }
-            assertEquals("2 logs from R0", toolLogsLabel())
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("2 logs from Rev. 0") == true || toolLogsLabel()?.startsWith("3 logs from Rev. 0") == true }
+            assertEquals("2 logs from Rev. 0", toolLogsLabel())
             onNodeWithTag("tool-logs-change").performClick()
             assertPickAfterImport(car)
             onNodeWithTag("change-logs-cancel").performClick()
@@ -303,7 +303,7 @@ class LogDetailReplayTest : ReplayTestBase() {
             waitUntil(timeoutMillis = 30_000) { car.fixture.logLibrary.count(car.id, 0) == 4 }
             assertPickAfterImport(car)
             onNodeWithTag("change-logs-apply").performClick()
-            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from R0" }
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from Rev. 0" }
             // The pick the dialog applied still leaves the MED9 log unticked.
             onNodeWithTag("tool-logs-change").performClick()
             assertPickAfterImport(car)
@@ -318,7 +318,7 @@ class LogDetailReplayTest : ReplayTestBase() {
         withHandPick(null) { car, chooser, _ ->
             val results = importOnTool(chooser, listOf(med9Log))
             assertEquals(1, results.count { it.startsWith("Imported ") }, "$results")
-            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from R0" }
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from Rev. 0" }
             onNodeWithTag("tool-logs-change").performClick()
             val med9 = logNamed(car, med9Log)
             awaitTag("change-logs-row-${med9.id}")
@@ -342,7 +342,7 @@ class LogDetailReplayTest : ReplayTestBase() {
             onNodeWithTag("change-logs-check-${med9.id}").assertIsOn()
             assertTrue(!tagExists("change-logs-other-ecu-${med9.id}"), "a log that could not be checked carries no other-ECU reason")
             onNodeWithTag("change-logs-apply").performClick()
-            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from R0" }
+            waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from Rev. 0" }
         }
     }
 
@@ -383,7 +383,7 @@ class LogDetailReplayTest : ReplayTestBase() {
                 onUi { nav.openCarSection(CarSection.LogDetail(log.id)) }
                 awaitTag("log-detail-title")
                 assertEquals("Imported into this car by you. VIN ${facts.vin} in this log", textUnderTag("log-linked-car-how"))
-                assertEquals("Filed into R0 by you. Last flash in this log: ${facts.lastFlash}", textUnderTag("log-linked-revision-how"))
+                assertEquals("Filed into Rev. 0 by you. Last flash in this log: ${facts.lastFlash}", textUnderTag("log-linked-revision-how"))
                 assertTrue(textUnderTag("log-detail-sub")!!.startsWith("Dyno Spectrum"), textUnderTag("log-detail-sub"))
                 out = Ds1Screen(
                     textUnderTag("log-linked-car-verdict"), markUnderTag("log-linked-car-verdict"), markUnderTag("log-linked-car-dot"),
@@ -421,14 +421,14 @@ class LogDetailReplayTest : ReplayTestBase() {
     @RequiresPrivateTestData
     fun `a DS1 log's last-flashed file name is matched against the revisions - one match is lime, mismatch is coral, none is Unknown with a banner, several say which`() {
         val matched = ds1Screen({ car, f, bin -> nameRevisions(car, bin, f.flashBase, second = true, namedNumbers = setOf(0)) }, vin = null)
-        assertEquals("R0", matched.revisionValue)
-        assertEquals("Last-flashed file has the name of R0's file", matched.revisionVerdict)
+        assertEquals("Rev. 0", matched.revisionValue)
+        assertEquals("Last-flashed file has the name of Rev. 0's file", matched.revisionVerdict)
         assertEquals(listOf("lime", "lime"), listOf(matched.revisionMark, matched.revisionDot))
         assertEquals(null, matched.banner)
 
         val mismatched = ds1Screen({ car, f, bin -> nameRevisions(car, bin, f.flashBase, second = true, namedNumbers = setOf(1)) }, vin = null)
-        assertEquals("R0", mismatched.revisionValue)
-        assertEquals("Filed under R0, but last-flashed file has the name of R1's file", mismatched.revisionVerdict)
+        assertEquals("Rev. 0", mismatched.revisionValue)
+        assertEquals("Filed under Rev. 0, but last-flashed file has the name of Rev. 1's file", mismatched.revisionVerdict)
         assertEquals(listOf("coral", "coral"), listOf(mismatched.revisionMark, mismatched.revisionDot))
         assertEquals(null, mismatched.banner)
 
@@ -439,7 +439,7 @@ class LogDetailReplayTest : ReplayTestBase() {
         assertEquals("Last-flashed file's name isn't one of this car's revisions", none.banner)
 
         val several = ds1Screen({ car, f, bin -> nameRevisions(car, bin, f.flashBase, second = true, namedNumbers = setOf(0, 1)) }, vin = null)
-        assertEquals("Unknown: the name matches R0 and R1", several.revisionValue)
+        assertEquals("Unknown: the name matches Rev. 0 and Rev. 1", several.revisionValue)
         assertEquals("coral", several.revisionMark)
         assertEquals(null, several.banner)
     }

@@ -32,7 +32,7 @@ fun CopyNotice(car: Car, modifier: Modifier = Modifier) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                "MxT copied $fileName into this car as R0. Your file is unchanged.",
+                "MxT copied $fileName into this car as Rev. 0. Your file is unchanged.",
                 style = ProjectType.body(), color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).testTag("copy-notice-text"),
             )

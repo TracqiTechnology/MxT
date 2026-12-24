@@ -29,7 +29,7 @@ import support.runReplayUiTest
 
 /**
  * The Fuel trim grid (screens.md section 8) on the real 404E: the three views, the inspector's old to new,
- * change and reason, "Keep R0", and "Write N cells to R1 draft", with bytes and the app's own re-read checked
+ * change and reason, "Keep R0", and "Write N cells to Rev. 1 draft", with bytes and the app's own re-read checked
  * after every write. Stock and OTS Stage 1 BINs; the log is 2024-10-25_17.50.39, whose cells are derived by
  * hand in [FuelTrimW3] (REGRESSION_CELLS).
  *
@@ -76,7 +76,7 @@ class FuelTrimGridReplayTest {
                     key(f) { f.ProvideKoin { FuelTrimScreen() } }
                 }
                 awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") || it.startsWith("Error") }
-                assertEquals("1 log from R0", with(RevisionLogsInteractions) { toolLogsLabel() })
+                assertEquals("1 log from Rev. 0", with(RevisionLogsInteractions) { toolLogsLabel() })
 
                 // ── R0 | Draft | Change ──
                 for (view in listOf("parent", "draft", "change")) onNodeWithTag("fuel-trim-view-$view").assertExists()
@@ -105,8 +105,8 @@ class FuelTrimGridReplayTest {
                 val reason = Regex("Corrected from (\\d+) samples averaging −1[56]\\.\\d % trim\\.")
                     .matchEntire(textOfTag("fuel-trim-inspector-reason").orEmpty())
                 assertEquals(23, reason?.groupValues?.get(1)?.toInt(), "reason (5,5): ${textOfTag("fuel-trim-inspector-reason")}")
-                assertEquals("In R1 now: " + FuelTrimW3.shownText(31945), textOfTag("fuel-trim-inspector-in-draft"))
-                onNodeWithTag("fuel-trim-keep").assertTextEquals("Keep R0").assertIsEnabled()
+                assertEquals("In Rev. 1 now: " + FuelTrimW3.shownText(31945), textOfTag("fuel-trim-inspector-in-draft"))
+                onNodeWithTag("fuel-trim-keep").assertTextEquals("Keep Rev. 0").assertIsEnabled()
 
                 selectGridCell(6, 3)
                 assertEquals(
@@ -278,7 +278,7 @@ class FuelTrimGridReplayTest {
                 awaitTag("fuel-trim-base-refused", 120_000) { it.isNotEmpty() }
                 val said = textOfTag("fuel-trim-base-refused").orEmpty()
                 assertTrue(
-                    said.startsWith("These logs were taken on R1, but the draft R2 starts from R0."),
+                    said.startsWith("These logs were taken on Rev. 1, but the draft Rev. 2 starts from Rev. 0."),
                     "the screen says: $said"
                 )
                 onNodeWithTag("fuel-trim-write").assertIsNotEnabled()
@@ -418,16 +418,16 @@ class FuelTrimGridReplayTest {
                 // The tool opens on the revision the car shows (R1, whose log is not the draft's parent's): tick the
                 // regression log of R0 first, a single revision the draft starts from.
                 with(RevisionLogsInteractions) { keepOnly(File(FuelTrimW3.REGRESSION_LOG).name) }
-                awaitTag("fuel-trim-write", 120_000) { Regex("Write \\d+ cells? to R\\d+ draft").matches(it) }
-                assertEquals("1 log from R0", with(RevisionLogsInteractions) { toolLogsLabel() })
+                awaitTag("fuel-trim-write", 120_000) { Regex("Write \\d+ cells? to Rev\\. \\d+ draft").matches(it) }
+                assertEquals("1 log from Rev. 0", with(RevisionLogsInteractions) { toolLogsLabel() })
                 assertTrue(writeButtonCount()!! >= 2, "the R0 log gives a write: ${textOfTag("fuel-trim-write")}")
 
                 // Tick both revisions' logs in Change logs.
                 with(RevisionLogsInteractions) { keepOnly(File(FuelTrimW3.REGRESSION_LOG).name, File(FuelTrimW3.WARM_LOG).name) }
                 awaitTag("fuel-trim-base-refused", 120_000) { it.isNotEmpty() }
-                assertEquals("2 logs from R0, R1", with(RevisionLogsInteractions) { toolLogsLabel() })
+                assertEquals("2 logs from Rev. 0, Rev. 1", with(RevisionLogsInteractions) { toolLogsLabel() })
                 assertEquals(
-                    "These logs come from R0, R1. A correction is computed against one revision's map; " +
+                    "These logs come from Rev. 0, Rev. 1. A correction is computed against one revision's map; " +
                         "Change logs and pick logs from one revision.",
                     textOfTag("fuel-trim-base-refused")
                 )
@@ -441,8 +441,8 @@ class FuelTrimGridReplayTest {
                 // Back to one revision's logs: the refusal goes and the write is offered again.
                 with(RevisionLogsInteractions) { keepOnly(File(FuelTrimW3.REGRESSION_LOG).name) }
                 waitForIdle()
-                assertEquals("1 log from R0", with(RevisionLogsInteractions) { toolLogsLabel() })
-                awaitTag("fuel-trim-write", 120_000) { Regex("Write \\d+ cells? to R\\d+ draft").matches(it) }
+                assertEquals("1 log from Rev. 0", with(RevisionLogsInteractions) { toolLogsLabel() })
+                awaitTag("fuel-trim-write", 120_000) { Regex("Write \\d+ cells? to Rev\\. \\d+ draft").matches(it) }
                 assertTrue(onAllNodesWithTag("fuel-trim-base-refused").fetchSemanticsNodes().isEmpty(), "the refusal is gone")
             }
             assertTrue(stock.contentEquals(open.bytes()), "nothing was written")

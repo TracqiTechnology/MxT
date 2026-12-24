@@ -50,7 +50,7 @@ class Med17FuelTrimScreenTest : Med17ScreenTestBase() {
         onNodeWithTag("fuel-trim-title").assertTextEquals("Fuel trim")
 
         // The open car has no log yet: the screen says so and offers the import
-        assertEquals("No logs in R0 yet", with(replay.RevisionLogsInteractions) { toolLogsLabel() })
+        assertEquals("No logs in Rev. 0 yet", with(replay.RevisionLogsInteractions) { toolLogsLabel() })
         onNodeWithTag("tool-logs-import").assertExists()
 
         // The grid shows the table as it is, with nothing selected and nothing to explain yet
