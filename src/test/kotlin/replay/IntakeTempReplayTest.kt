@@ -9,6 +9,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -177,9 +178,15 @@ class IntakeTempReplayTest : ProjectReplayTest() {
         waitUntil("$map can be written", timeoutMillis = WAIT_MS) { offered(map) && text("iat-write-$map") == "Write $map to R1" }
         click("iat-write-$map")
         waitForTag("write-confirm-yes")
-        click("write-confirm-yes")
-        // The message stays for three seconds, the maps are worked out again meanwhile or after it.
-        waitUntil("$map is written", timeoutMillis = WAIT_MS) { exists("iat-write-status-$map") && "$map written" in text("iat-write-status-$map") }
+        // The message stays for three seconds of the test's clock, which the progress bar of the analysis that follows a write
+        // runs on by itself: frame by frame, it can't be missed.
+        mainClock.autoAdvance = false
+        onNodeWithTag("write-confirm-yes").performClick()
+        waitUntil("$map is written", timeoutMillis = WAIT_MS) {
+            mainClock.advanceTimeByFrame()
+            exists("iat-write-status-$map") && "$map written" in text("iat-write-status-$map")
+        }
+        mainClock.autoAdvance = true
         waitUntil("$map is read again", timeoutMillis = WAIT_MS) { !offered(map) && !exists("iat-progress") }
     }
 
