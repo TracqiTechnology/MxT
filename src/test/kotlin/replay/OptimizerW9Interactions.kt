@@ -46,8 +46,8 @@ object OptimizerW9Interactions {
     }
 
     /**
-     * The Setup choice of the KFURL table: the 551M XDF holds KFURL twice at one address (scaled 0.000005, and
-     * "2x value" scaled 0.000003), and the Optimizer reads neither unless the car's setup names one. A BIN with
+     * The Setup choice of the KFURL table: the 551M XDF holds KFURL twice at one address (at Bosch's scale, and
+     * "2x value" at half of it), and the Optimizer reads neither unless the car's setup names one. A BIN with
      * a 5120 hPa MAP sensor stores the words doubled, so it gets the "2x value" table, the stock BIN the other.
      * MED17 has no KFURL.
      */

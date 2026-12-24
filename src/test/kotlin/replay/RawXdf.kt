@@ -14,6 +14,9 @@ import kotlin.math.abs
  * axes that point at another table (`embedinfo type="3"`). [extra] are tables read by hand from another definition.
  * With [sixDecimals] the scales are rounded as WinOLS stores them in a KP, except those below 0.0001: MxT reads
  * Bosch's exact ones there, as this XDF writes them out (but for 1/16384, which it cuts to 0.000061 itself).
+ *
+ * MxT departs from the text in two places, where the ME7 551M's XDFs are wrong, and so does this: [ECU_AXES], and KFURL's
+ * factor, which is 0.3 / 65536 or half of that and not the rounded 0.000005, 0.000003 or 0.0000025.
  */
 class RawXdf(file: File, extra: List<Table> = emptyList(), private val sixDecimals: Boolean = false) {
 
@@ -112,7 +115,37 @@ class RawXdf(file: File, extra: List<Table> = emptyList(), private val sixDecima
         val byId = read.filter { it.id != null && it.id != 0 }.associateBy { it.id }
         // The table an axis points at may give any row and column count (the 404 XDFs write 14 x 14 for 14 loads): this axis's own count holds.
         fun follow(a: Axis?): Axis? = a?.link?.let { byId[it]?.z }?.copy(rows = 1, cols = a.cols) ?: a
-        tables = read.map { it.copy(x = follow(it.x), y = follow(it.y)) } + constants + extra
+        tables = read.map { it.copy(x = follow(it.x), y = follow(it.y)) }.map { t ->
+            fun ecu(a: Axis?): Axis? = ECU_AXES.firstOrNull { it.map == t.z.address && it.wrong == a?.address }?.let { a?.copy(address = it.right) } ?: a
+            t.copy(x = ecu(t.x), y = ecu(t.y), z = if (t.name == "KFURL") t.z.copy(equation = kfurl(t.z.equation)) else t.z)
+        } + constants + extra
+    }
+
+    private fun kfurl(equation: String): String = when (equation.substringBefore('*').trim()) {
+        "0.000005" -> "0.3 / 65536 * X"
+        "0.000003", "0.0000025" -> "0.15 / 65536 * X"
+        else -> equation
+    }
+
+    class EcuAxis(val name: String, val map: Int, val wrong: Int, val right: Int)
+
+    companion object {
+        /**
+         * The axes some 551M definitions take from another place than the ECU: the map and where its values are, the place in
+         * those definitions, and the ECU's, from the DAMOS (DamosW2) and the 2019 XDF. The BIN has the count in front of each.
+         */
+        val ECU_AXES: List<EcuAxis> = listOf(
+            EcuAxis("KFTARX", 0x1DBD2, 0x15FD8, 0x12AB6), EcuAxis("KFTARXZK", 0x1DC52, 0x15FD8, 0x12AB6),
+            EcuAxis("KFFLLDE", 0x1DA52, 0x15FD8, 0x12AB6), EcuAxis("KFFSLDE", 0x1DAD2, 0x15FD8, 0x12AB6),
+            EcuAxis("KFWPLGTA", 0x19749, 0x12AE2, 0x12AB6), EcuAxis("KFLDHBN", 0x19816, 0x197B6, 0x10085),
+            EcuAxis("TABLDOBN", 0x197E2, 0x197B6, 0x10085), EcuAxis("TLDOBAN", 0x197EA, 0x197B6, 0x10085),
+            EcuAxis("LDORXN", 0x19856, 0x197B6, 0x10085), EcuAxis("LDPBN", 0x1985E, 0x197B6, 0x10085),
+            EcuAxis("RLKRLDA", 0x19866, 0x197B6, 0x10085), EcuAxis("WPEDKO", 0x11F8D, 0x11F34, 0x11F40),
+            EcuAxis("KFFWL_0_A", 0x18CEF, 0x10165, 0x10158), EcuAxis("KFFWL_1_A", 0x18D7F, 0x10165, 0x10158),
+            EcuAxis("KFMDZOF_UM", 0x14129, 0x1407E, 0x14075), EcuAxis("KFDYES", 0x1CB3E, 0x18278, 0x18267),
+            EcuAxis("NFSM", 0x19A58, 0x1830A, 0x18303), EcuAxis("NLL2M_0_A", 0x19A5F, 0x1830A, 0x18303),
+            EcuAxis("NLL2M_1_A", 0x19A65, 0x1830A, 0x18303), EcuAxis("NLLM", 0x19A7C, 0x1830A, 0x18303),
+        )
     }
 
     /** The table called [title] whose values start at [address] of the BIN file. */

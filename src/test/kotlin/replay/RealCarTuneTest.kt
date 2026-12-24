@@ -824,17 +824,8 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             if (pair.platform != "ME7" || !proof.defines("KFTARX")) return
             tab("INTAKE_TEMP")
             useLogs()
-            val start = bin()
             val maps = listOf("FWFTBRTA", "KFTARX", "KFLDRL", "LDIATA")
             fun offered(map: String) = onAllNodes(hasTestTag("iat-write-$map") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
-            // An ME7 axis has its count in front; the 2017 XDFs and the .kp, whose own bytes say 0x15FD8, read KFTARX with one that has none.
-            val speeds = if (pair.isKp) 0x15FD8 else proof.xdf.tables.first { it.name == "KFTARX" }.speedAxis(start).address!!
-            if (start[speeds - 2].toInt() or (start[speeds - 1].toInt() shl 8) != 8) {
-                waitUntil("$name: the page refuses the axis", timeoutMillis = LOGS_MS) { exists("iat-note") && idle() }
-                assertTrue("an axis the ECU does not use (0x${speeds.toString(16).uppercase()})" in textUnder("iat-note"), "$name: ${textUnder("iat-note")}")
-                assertTrue(!exists("iat-target-cell-0-0") && maps.none(::offered), "$name: the page still offers a write")
-                return
-            }
             waitUntil("$name: the load in cold air is worked out", timeoutMillis = LOGS_MS) { exists("iat-target-cell-0-0") && idle() }
             val target = cells("iat-target")
             fun header(axis: String, i: Int) = number(textUnder("iat-target-$axis-$i"))

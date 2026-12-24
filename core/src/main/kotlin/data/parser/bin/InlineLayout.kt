@@ -14,9 +14,14 @@ import java.nio.ByteOrder
  * values following straight after. Those headers are what the ECU reads, so when
  * a definition (usually an XDF) disagrees with them, the BIN is right.
  *
- * Only definitions whose own breakpoints are out of order in this BIN are looked
- * at; a definition that already reads a sensible axis is never changed. Two
- * corrections are made, and only when the BIN leaves exactly one answer:
+ * One correction is made for a known software: [Kind.KNOWN_AXIS], an axis that
+ * some ME7 551M definitions take from another place than the ECU's code
+ * ([Me7Axes551M]).
+ *
+ * Otherwise only definitions whose own breakpoints are out of order in this BIN
+ * are looked at; a definition that already reads a sensible axis is never
+ * changed. Three corrections are made, and only when the BIN leaves exactly one
+ * answer:
  *
  * - [Kind.SHIFTED]: a table whose axes and values sit back to back in the
  *   definition, but at the wrong address. MxT moves the whole table to the one
@@ -45,7 +50,7 @@ import java.nio.ByteOrder
  */
 object InlineLayout {
 
-    enum class Kind { SHIFTED, AXIS_FROM_ALTERNATE, AXIS_FROM_BLOCK }
+    enum class Kind { KNOWN_AXIS, SHIFTED, AXIS_FROM_ALTERNATE, AXIS_FROM_BLOCK }
 
     data class Adjustment(val tableName: String, val kind: Kind, val detail: String)
 
@@ -60,7 +65,13 @@ object InlineLayout {
 
     fun resolve(bytes: ByteArray, definitions: List<TableDefinition>): Result {
         val adjustments = mutableListOf<Adjustment>()
+        val known = Me7Axes551M.takeIf { it.isIn(bytes) }
+        val corrected = LinkedHashSet<String>()
         val resolved = definitions.map { def ->
+            known?.corrected(def)?.let { fixed ->
+                corrected += def.tableName
+                return@map fixed
+            }
             if (axesUsable(bytes, def)) return@map def
             shifted(bytes, def)?.let { (fixed, delta) ->
                 adjustments += Adjustment(
@@ -90,6 +101,7 @@ object InlineLayout {
             }
             def
         }
+        if (corrected.isNotEmpty()) adjustments += Adjustment(corrected.joinToString(), Kind.KNOWN_AXIS, "the definition names another map's axis; using the one the ECU reads")
         return Result(resolved, adjustments)
     }
 

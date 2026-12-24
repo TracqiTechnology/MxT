@@ -100,7 +100,7 @@ class IntakeTempAgentTest {
         assertTrue("KFMI_UM" !in pending(), "KFMI_UM fits and is still proposed: ${pending()}")
     }
 
-    /** The 5120 file is the stock tune with its pressures halved; Setup's KFURL for it has the scale 0.00000229 rounded to 0.000003. */
+    /** The 5120 file is the stock tune with its pressures halved; the XDF has Setup's KFURL for it with the scale 0.00000229 rounded to 0.000003. */
     @Test
     fun `intake_temp on a stored 5120 car does not take the rounded scale of Setup's KFURL`(@TempDir tmp: File) {
         val bin = File("example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin").copyTo(File(tmp, "5120.bin"))
@@ -109,7 +109,7 @@ class IntakeTempAgentTest {
             customerId = store.addCustomer("Tuner").id, name = "S4", family = EcuPlatform.ME7, stockBin = bin,
             definitions = CarDefinitions(xdf = xdf.absolutePath), profileName = Car.NO_PROFILE, partNumber = null
         )
-        val rounded = xdf.inputStream().use { XdfParser.parseToList(it) }.second.single { it.tableName == "KFURL" && it.zAxis.equation.startsWith("0.000003") }
+        val rounded = xdf.inputStream().use { XdfParser.parseToList(it) }.second.single { it.tableName == "KFURL" && "2x value" in it.tableDescription }
         store.updateCar(car.id) {
             it.copy(hack5120 = true, setup = it.setup.copy(maps = mapOf(CalibrationMapSlot.KFURL.storageKey to MapAssignment(rounded.tableName, rounded.tableDescription, rounded.zAxis.unit))))
         }
@@ -167,9 +167,10 @@ class IntakeTempAgentTest {
             assertTrue(!low.ok && "50 to 480" in "$low", "$low")
             assertContentEquals(stock.readBytes(), draft.readBytes())
         }
-        onStock(File(tmp, "axis"), File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf")) { engine, draft ->
+        val elsewhere = ColdLogs.kftarxElsewhere(xdf, File(tmp, "elsewhere.xdf"))
+        onStock(File(tmp, "axis"), elsewhere) { engine, draft ->
             val axis = engine.intakeTemp(apply = true)
-            assertTrue(!axis.ok && "0x15FD8" in "$axis", "$axis")
+            assertTrue(!axis.ok && "0x1BDB6" in "$axis", "$axis")
             assertContentEquals(stock.readBytes(), draft.readBytes())
         }
         onStock(File(tmp, "family"), platform = "MED9") { engine, draft ->

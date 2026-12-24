@@ -229,7 +229,7 @@ class ThrottleW10ReplayTest {
 
     /**
      * The car's setup names the KFURL and KFPRG tables, as the Optimizer needs (OptimizerW9Interactions.assignKfurl). The 551M
-     * definitions hold both twice; the plain tables (KFURL 0.000005 / 5.0E-6, KFPRG 0.039063) suit the stock BIN, the "2x value"
+     * definitions hold both twice; the plain tables (KFURL 0.3 / 65536, KFPRG 0.039063) suit the stock BIN, the "2x value"
      * and "1/2 value" ones the 5120 BINs. Picked by factor, which XDF and KP both carry in the equation.
      */
     private fun assignKfurlAndKfprg() {

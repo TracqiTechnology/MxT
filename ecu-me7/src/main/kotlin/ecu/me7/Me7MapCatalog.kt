@@ -399,10 +399,8 @@ object Me7MapCatalog : EcuMapCatalog {
             (!Me7ProtectionMaps.isAxisOrPointerTable(def) && def.tableDescription.trim().equals(symbol, ignoreCase = true))
 
     /**
-     * Prefer the exact native Bosch KFURL definition (~4.58e-6 %/hPa per count, without "2x"
-     * display alias). Some community dual XDFs round the "2x" 5120 KFURL alias to 0.000003*X
-     * (+31% off true half-slope 0.0000022888*X); selecting the exact native definition keeps
-     * WDKUGDN, Optimizer, and writes exact in both stock and 5120 modes.
+     * Prefer the native Bosch KFURL definition (0.3/65536 %/hPa per count, without "2x" display
+     * alias), so KFURL and KFPRG always share identical ECU pressure scale.
      */
     private fun resolveNativeKfurl(mapList: List<Pair<TableDefinition, Map3d>>): Pair<TableDefinition, Map3d>? {
         fun isValidKfurl(d: TableDefinition, m: Map3d): Boolean {

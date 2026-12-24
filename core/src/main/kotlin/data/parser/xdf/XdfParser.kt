@@ -1,5 +1,6 @@
 package data.parser.xdf
 
+import data.parser.winols.WinOlsScale
 import org.jdom2.*
 import org.jdom2.input.SAXBuilder
 import java.io.*
@@ -495,6 +496,14 @@ object XdfParser {
         val axisLinks: Map<String, String>
     )
 
+    private val FACTOR = Regex("""\s*(\d*\.\d+)\s*\*\s*X\s*""")
+
+    private fun withExactFactor(map: String, z: AxisDefinition): AxisDefinition {
+        val written = FACTOR.matchEntire(z.equation)?.groupValues?.get(1)?.toDouble() ?: return z
+        val exact = WinOlsScale.exact(map, written)
+        return if (exact == written) z else z.copy(equation = "${exact.toBigDecimal().toPlainString()} * X")
+    }
+
     private fun parseTable(el: Element, header: XdfHeader): ParsedTable? {
         val uniqueId         = el.getAttributeValue("uniqueid") ?: "0x0"
         var tableName        = ""
@@ -537,7 +546,7 @@ object XdfParser {
         val cats = tableCategories.toList()
         val xAxisDef = xAcc?.let { accToAxisDef("x", it, header, cats) }
         val yAxisDef = yAcc?.let { accToAxisDef("y", it, header, cats) }
-        val zAxisDef = accToAxisDef("z", zAcc, header, cats)
+        val zAxisDef = accToAxisDef("z", zAcc, header, cats).let { z -> if (WinOlsScale.isKfurl(tableName)) withExactFactor(tableName, z) else z }
 
         // Collect type-3 axis links
         val links = mutableMapOf<String, String>()

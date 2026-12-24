@@ -775,7 +775,7 @@ Where each input comes from, and what MxT does when it is missing (the WDKUGDN t
 
 **Cam angle and WOT rule.** KFURL and KFPRG are addressed by the cam angle, which the ECU logs as `wnwsrm_w`. The column names come from Setup → Log Headers like every other log column (*Intake Cam Angle*, default `wnwsrm_w`): if you log `wnwi_w`, the actual angle, set it there; there is no automatic fallback. MxT reads every log of the WDKUGDN tool and keeps the full-throttle samples (`wdkba` at least 80, the same threshold as the Optimizer's default). Each sample belongs to the WDKUGDN breakpoint whose rpm bin holds it (bins end halfway between neighbouring breakpoints; the outer bins reach half a gap beyond the first and last), and a breakpoint's cam angle is the mean angle of its samples across all logs. KFURL and KFPRG are read at that mean angle. The tab shows the angle used at each breakpoint and the column it came from, and Write waits until the logs are read. If a loaded log lacks `nmot`, `wdkba` or the cam column, the tab does not calculate and names the file, the column and Setup → Log Headers.
 
-The calculation follows whatever the loaded definitions say. The bundled 2019 XDF and KP give KFURL and KUMSRL at Bosch's own scales (0.3/65536 and 1/128000), and the 6000 rpm value is about 58.6 % (58.2 % through the KP, which has no KLAF). The 2017 XDF rounds them (0.000005 and 0.000008), and through it the same BIN gives about 64 %. The KP file itself holds KFURL rounded too; MxT puts Bosch's scale back when it reads one.
+The calculation follows whatever the loaded definitions say. The bundled 2019 XDF and KP give KFURL and KUMSRL at Bosch's own scales (0.3/65536 and 1/128000), and the 6000 rpm value is about 58.6 % (58.2 % through the KP, which has no KLAF). The older XDFs and the KP hold KFURL rounded (0.000005, or 0.000003 for a 5120 hPa sensor); MxT puts Bosch's scale back when it reads them. The 2017 XDF rounds KUMSRL too (0.000008), and MxT leaves that as it is.
 
 The stock 0002 holds 50.2 % at 6000 rpm: that map was tuned empirically, and MxT does not reproduce it. The earlier choked-flow model (0.528 of the upstream pressure, from the displacement) matched neither the stock BIN nor the Funktionsrahmen, and is gone; the displacement field of the tab went with it, because the BIN's own KUMSRL fixes the mass flow (the tab shows the displacement it implies).
 
@@ -1029,8 +1029,8 @@ The maps that follow, each with its own view of what is in the file beside what 
 <img src="/documentation/images/me7_intake_temp_limits.png" alt="Intake Temp, Limits view: load and boost at 20 °C, in the coldest air now and as proposed, with the limit of each cell" width="800">
 
 KFTARX's engine speeds must be the ones the ECU uses. The 2017 551M XDFs, `8D0907551M-20190711-kfldhbn16.xdf` and the 2019
-KP point it at another axis (0x15FD8), and the page then says so and proposes nothing. `8D0907551M-20190711.xdf` has the
-right one.
+KP point KFTARX, KFLDHBN and 18 other maps at another map's axis. MxT reads and writes them on the ECU's own one. A
+definition that points KFTARX anywhere else gets no proposal.
 
 ---
 

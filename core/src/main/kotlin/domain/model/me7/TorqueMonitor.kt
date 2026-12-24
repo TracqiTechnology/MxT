@@ -138,8 +138,7 @@ object TorqueMonitor {
 
     /**
      * Null when the file's request and monitor maps do not stand on the same breakpoints. They are compared cell by cell:
-     * the monitor's pedal axis is a sensor value and not a percentage, and three 551M definitions name another map's
-     * engine speeds for KFMDZOF_UM.
+     * the monitor's pedal axis is a sensor value and not a percentage.
      */
     private fun limits(
         filter: Pair<TableDefinition, Map3d>?, offset: Pair<TableDefinition, Map3d>?,

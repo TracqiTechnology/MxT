@@ -479,19 +479,12 @@ class OptimizerChainReplayTest {
         if (expect.nodes.contains("pvdg1_w") || expect.nodes.contains("psrg_w")) {
             check("MED17 note", true, textOfTag("opt-chain-note")?.startsWith("Dashed steps are adapted by MED17 itself") == true)
         } else {
-            // KFURL is read at the first cam row (see OptimizerChain: 0 % of every row is bound-derived).
-            check("PLSOL card", "0 % of ${expect.wotRows} rows OK", cardText("opt-chain-ok-PLSOL"))
+            check("PLSOL card", expect.plsolCard, cardText("opt-chain-ok-PLSOL"))
             selectLink("PLSOL")
-            check(
-                "PLSOL finding", "${expect.wotRows} of ${expect.wotRows} WOT rows have a simulated pssol more than 30 mbar from the logged one.",
-                textOfTag("opt-link-finding")
-            )
-            check("VE card", "0 % of ${expect.wotRows} rows OK", cardText("opt-chain-ok-VE"))
+            check("PLSOL finding", expect.plsolFinding, textOfTag("opt-link-finding"))
+            check("VE card", expect.veCard, cardText("opt-chain-ok-VE"))
             selectLink("VE")
-            check(
-                "VE finding", "${expect.wotRows} of ${expect.wotRows} WOT rows have a logged rl more than 3 % off the VE model's load.",
-                textOfTag("opt-link-finding")
-            )
+            check("VE finding", expect.veFinding, textOfTag("opt-link-finding"))
             plotProblems(expect, expect.vePlots, problems)
         }
     }
