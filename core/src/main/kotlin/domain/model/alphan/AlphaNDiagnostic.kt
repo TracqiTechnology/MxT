@@ -116,7 +116,10 @@ object AlphaNDiagnostic {
         val errorReductionPercent: Double,
         /** Per-RPM optimal KFURL values (RPM → KFURL), or null if insufficient data */
         val perRpmValues: List<Pair<Double, Double>>?
-    )
+    ) {
+        internal fun dividedBy(scale: Double) =
+            copy(optimalKfurl = optimalKfurl / scale, perRpmValues = perRpmValues?.map { (rpm, kfurl) -> rpm to kfurl / scale })
+    }
 
     /** Suggested KFPRG correction with error metrics. */
     data class KfprgSuggestion(
@@ -219,6 +222,8 @@ object AlphaNDiagnostic {
      * @param kfpbrkMap Optional KFPBRK Map3d read from BIN for per-cell lookup
      * @param displacement Engine displacement in liters (default 2.7)
      * @param currentKfurlMap Optional KFURL Map3d read from BIN — used to build suggested output map with matching axes
+     * @param kfurlScale What a value of [currentKfurlMap] is multiplied by to get %/hPa of real pressure: not 1 where its
+     *   definition is for the other MAP sensor. The suggestion, its text and its map are in the scale of [currentKfurlMap].
      * @return AlphaNResult with diagnostics and VE suggestions, or null if required data missing
      */
     fun analyze(
@@ -229,7 +234,8 @@ object AlphaNDiagnostic {
         currentKfprg: Double = DEFAULT_KFPRG,
         kfpbrkMap: Map3d? = null,
         displacement: Double = 2.7,
-        currentKfurlMap: Map3d? = null
+        currentKfurlMap: Map3d? = null,
+        kfurlScale: Double = 1.0
     ): AlphaNResult? {
         val rpms = logData[Me7LogFileContract.Header.RPM_COLUMN_HEADER] ?: return null
         val mshfmValues = logData[Me7LogFileContract.Header.MAF_GRAMS_PER_SECOND_HEADER] ?: return null
@@ -430,6 +436,7 @@ object AlphaNDiagnostic {
                 kfprgSuggestion = solveKfprg(solverSamples, bestKfurl, currentKfprg, kfpbrkMap, rpmBinWidth)
                 val bestKfprg = kfprgSuggestion?.optimalKfprg ?: currentKfprg
                 kfpbrkCorrections = solveKfpbrk(solverSamples, bestKfurl, bestKfprg, kfpbrkMap, rpmBinWidth)
+                kfurlSuggestion = kfurlSuggestion?.dividedBy(kfurlScale)
             }
         }
 
@@ -437,7 +444,7 @@ object AlphaNDiagnostic {
         val recommendations = buildRecommendations(
             severity, errorType, avgError, rpmBins,
             multiplicativeCorrection, additiveCorrection,
-            kfurlSuggestion, kfprgSuggestion, kfpbrkCorrections, hasPressure
+            currentKfurl / kfurlScale, kfurlSuggestion, kfprgSuggestion, kfpbrkCorrections, hasPressure
         )
 
         // ── Build Map3d outputs for table display / BIN write ─────────
@@ -988,6 +995,7 @@ object AlphaNDiagnostic {
         rpmBins: List<RpmBinResult>,
         multiplicativeCorrection: Double?,
         additiveCorrection: Double?,
+        currentKfurl: Double,
         kfurlSuggestion: KfurlSuggestion?,
         kfprgSuggestion: KfprgSuggestion?,
         kfpbrkCorrections: List<KfpbrkCorrection>?,
@@ -1068,7 +1076,7 @@ object AlphaNDiagnostic {
         if (kfurlSuggestion != null && kfurlSuggestion.errorReductionPercent > 2.0) {
             recs.add("")
             recs.add("── VE Model Suggestions (from pressure data) ──")
-            recs.add("KFURL: current ~${String.format(java.util.Locale.ROOT, "%.4f", DEFAULT_KFURL)}, " +
+            recs.add("KFURL: current ~${String.format(java.util.Locale.ROOT, "%.4f", currentKfurl)}, " +
                 "suggested ${String.format(java.util.Locale.ROOT, "%.4f", kfurlSuggestion.optimalKfurl)} " +
                 "(${String.format(java.util.Locale.ROOT, "%.1f", kfurlSuggestion.errorReductionPercent)}% VE error reduction)")
             val perRpm = kfurlSuggestion.perRpmValues
