@@ -555,7 +555,8 @@ object ClosedLoopEngineSimulator {
 
         // ── 4-Link Chain Diagnosis ─────────────────────────────────────
         val boostError = pssol - pvdksIn
-        val veRatio = if (rlEcu > 5.0) rlTrue / rlEcu else 1.0
+        // Both at the same pressure: what the closing throttle takes away is no error of the VE model.
+        val veRatio = if (rlEcu > 5.0) drawn / rlEcu else 1.0
         val pssolErr = 0.0 // simulated pssol is self-consistent with candidate VE model
         val dominant = Me7Simulator.diagnoseChain(
             torqueLimited = torqueCapped,

@@ -158,6 +158,8 @@ class TurboDynamics internal constructor(private val theta: DoubleArray) {
 
         /** What may change from one revision to the next: hardware moves spool and spring, hardly what duty does. */
         private val SAME_TURBO = spread(0.3, 0.05, 0.4, 0.1, 0.1, 0.005, 0.01)
+        /** A pull with fewer rows of duty and pressure shows nothing of the turbo. */
+        private const val MIN_ROWS = 10
         private const val HISTORY_PRIOR_WEIGHT = 0.0005
         private const val BASE_PRIOR_WEIGHT = 0.02
         private const val SMOOTHNESS = 0.002
@@ -168,8 +170,9 @@ class TurboDynamics internal constructor(private val theta: DoubleArray) {
 
         /** The revisions of [history] (nearest first) that [fit] learns from: pulls beyond [MAX_PULLS] teach nothing more. */
         fun taughtBy(base: List<LoggedWotPull>, history: List<RevisionPulls>): List<RevisionPulls> {
-            var pulls = base.size
-            return history.filter { it.pulls.isNotEmpty() }.take(MAX_REVISIONS - 1)
+            var pulls = base.count { Trace(it, 1.0).size >= MIN_ROWS }
+            return history.map { r -> r.copy(pulls = r.pulls.filter { Trace(it, 1.0).size >= MIN_ROWS }) }
+                .filter { it.pulls.isNotEmpty() }.take(MAX_REVISIONS - 1)
                 .takeWhile { r -> (pulls < MAX_PULLS).also { pulls += r.pulls.size } }
         }
 
@@ -178,7 +181,7 @@ class TurboDynamics internal constructor(private val theta: DoubleArray) {
          * duties, gears and temperatures to tell what each of them does.
          */
         fun fit(base: List<LoggedWotPull>, history: List<RevisionPulls> = emptyList()): TurboDynamics? {
-            fun traces(pulls: List<LoggedWotPull>, weight: Double) = pulls.map { Trace(it, weight) }.filter { it.size >= 10 }
+            fun traces(pulls: List<LoggedWotPull>, weight: Double) = pulls.map { Trace(it, weight) }.filter { it.size >= MIN_ROWS }
             val own = traces(base, 1.0)
             val earlier = taughtBy(base, history)
                 .flatMapIndexed { age, r -> traces(r.pulls, 0.5.pow((age + 1) / HALF_LIFE_REVISIONS)) }

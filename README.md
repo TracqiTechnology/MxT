@@ -165,7 +165,7 @@ Work in passes. Address the first flagged link, then finish, flash and collect f
 
 The model learns from the full-throttle pulls of the base revision and of up to eleven others, the nearest first. Import the Zeitronix log of a drive too and the simulator uses the measured lambda. Logs you pick yourself with **Change logs** are used alone.
 
-It is an approximate preview. **Past revisions** at the top right says how far off it typically was on the last six revisions: each is predicted from the ones before it. It needs pulls on two revisions that use the open definition; until then you see how well the model fits its own logs, which says little about the next flash. **EXPECTED KNOCK** lists the cells where the car's own pulls lead to expect the ECU to pull timing. Always verify with real logs after flashing.
+It is an approximate preview. **Past revisions** at the top right says how far off it typically was on the last six revisions: each is predicted from the ones before it. It needs pulls on two revisions that use the open definition; until then you see how well the model fits its own logs, which says little about the next flash. **EXPECTED KNOCK** lists the cells where the car's own pulls lead to expect the ECU to pull timing. Where no pull ran that load or that much timing, it goes by the size of your change. Always verify with real logs after flashing.
 
 ### 7. Finish, flash, log again
 

@@ -20,8 +20,11 @@ class KnockHistory private constructor(private val cells: List<Cell>) {
     /** One pull over 500 rpm. [timing] is what the maps asked for, before the retard. */
     private class Cell(val age: Int, val rpm: Double, val load: Double, val timing: Double, val iat: Double, val maxRetard: Double)
 
-    /** [timingBeyondDeg] is how much more timing is asked for than any pull near had; negative when one had more. */
-    data class Expectation(val retardDeg: Double, val timingBeyondDeg: Double)
+    /**
+     * [untried] when none of the pulls near had such a load, or none at such a load had such a timing: that they did not
+     * knock says nothing about it.
+     */
+    data class Expectation(val retardDeg: Double, val untried: Boolean)
 
     /**
      * The largest knock retard to expect at [loadPct] with [timingChangeDeg] more timing than the base revision ran
@@ -54,13 +57,16 @@ class KnockHistory private constructor(private val cells: List<Cell>) {
             b[r] += HOLD[r] * USUAL[r]
         }
         val retard = LUDecomposition(Array2DRowRealMatrix(a, false)).solver.solve(ArrayRealVector(b, false)).getEntry(0).coerceIn(0.0, 15.0)
-        return Expectation(retard, timing - near.maxOf { it.timing })
+        val asLoaded = near.filter { it.load >= loadPct - UNTRIED_LOAD }
+        return Expectation(retard, asLoaded.isEmpty() || timing > asLoaded.maxOf { it.timing } + UNTRIED_TIMING_DEG)
     }
 
     companion object {
         private const val CELL_RPM = 500.0
         private const val NEAR_LOAD = 40.0
         private const val MIN_CELLS = 8
+        private const val UNTRIED_LOAD = 15.0
+        private const val UNTRIED_TIMING_DEG = 2.5
 
         /** Degrees of retard per degree of timing, per 10 % load and per 10 °C, and how firmly the fit is held to them. */
         private val USUAL = doubleArrayOf(0.0, 0.5, 0.2, 0.1)

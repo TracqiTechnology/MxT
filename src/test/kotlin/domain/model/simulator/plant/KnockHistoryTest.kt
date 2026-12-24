@@ -104,4 +104,23 @@ class KnockHistoryTest {
         assertEquals(KnockRiskLevel.HIGH, untriedLoad.level, "2° more at 30 % over the highest load logged")
         assertTrue("above max logged load" in untriedLoad.reason, untriedLoad.reason)
     }
+
+    /** The tune was turned down to 160 % for the base revision; the eight before it ran 8° at 200 % without knock. */
+    @Test
+    fun `a load that earlier revisions ran without knock is not an untried one`() {
+        val history = KnockHistory.of(List(2) { listOf(pull(8.0, load = 160.0)) } + List(8) { listOf(pull(8.0)) })
+        val cells = Array(2) { r -> Array(3) { l -> KnockCellStats(4000.0 + 1000 * r, 120.0 + 40 * l, if (l < 2) 20 else 0, 0, 0.0, 8.0) } }
+        val model = KnockEnvelopeModel(doubleArrayOf(4000.0, 5000.0), doubleArrayOf(120.0, 160.0, 200.0), cells, doubleArrayOf(160.0, 160.0), history)
+        assertEquals(KnockRiskLevel.LOW, model.assess(5000.0, 200.0, 8.0, 8.0).level)
+        assertEquals(KnockRiskLevel.MODERATE, model.assess(5000.0, 230.0, 8.0, 8.0).level, "30 % over what any of them ran")
+    }
+
+    /** 12° at 125 % says nothing about 12° at 160 %, where no pull had more than 8°. */
+    @Test
+    fun `timing that only a lower load ran is untried`() {
+        val history = KnockHistory.of(List(8) { listOf(pull(8.0, load = 160.0), pull(12.0, load = 125.0).let { p -> p.copy(samples = p.samples.map { it.copy(timingDeg = 12.0, maxKnockRetardDeg = 0.0, meanKnockRetardDeg = 0.0) }) }) })
+        val cells = Array(2) { r -> Array(2) { l -> KnockCellStats(4000.0 + 1000 * r, 120.0 + 40 * l, 20, 0, 0.0, 8.0) } }
+        val model = KnockEnvelopeModel(doubleArrayOf(4000.0, 5000.0), doubleArrayOf(120.0, 160.0), cells, doubleArrayOf(160.0, 160.0), history)
+        assertEquals(KnockRiskLevel.HIGH, model.assess(5000.0, 160.0, 8.0, 12.0).level)
+    }
 }

@@ -514,8 +514,7 @@ data class KnockEnvelopeModel(
             } to "About ${fmt1(it.retardDeg)}° retard expected$change, from this car's pulls near this speed and load"
         }
         // Pulls without knock do not vouch for a load or a timing that none of them ran.
-        val untried = exceedsLoggedLoad || (expected != null && expected.timingBeyondDeg > UNTRIED_TIMING_DEG)
-        val (level, reason) = if (byHistory == null || (untried && byCell.first > byHistory.first)) byCell else byHistory
+        val (level, reason) = if (byHistory == null || (expected.untried && byCell.first > byHistory.first)) byCell else byHistory
 
         return KnockRiskAssessment(
             rpm = rpm,
@@ -570,7 +569,6 @@ data class KnockEnvelopeModel(
     private companion object {
         const val HIGH_RETARD_DEG = 4.5
         const val MODERATE_RETARD_DEG = 3.0
-        const val UNTRIED_TIMING_DEG = 2.5
     }
 }
 

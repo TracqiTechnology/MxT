@@ -85,4 +85,14 @@ class TurboDynamicsTest {
         assertEquals(listOf(9, 8), TurboDynamics.taughtBy(listOf(car.pull(50.0)), history).map { it.revision })
         assertEquals((20 downTo 10).toList(), TurboDynamics.taughtBy(emptyList(), (20 downTo 1).map { RevisionPulls(it, thirty.take(1)) }).map { it.revision })
     }
+
+    /** 70 pulls logged without duty would fill the 60 that are read. */
+    @Test
+    fun `pulls that show nothing of the turbo take no room from older ones that do`() {
+        val blind = car.pull(50.0).let { p -> p.copy(samples = p.samples.map { it.copy(wgdcPct = Double.NaN) }) }
+        val history = listOf(RevisionPulls(9, List(70) { blind }), RevisionPulls(8, listOf(20.0, 50.0, 80.0).map { car.pull(it) }))
+        assertEquals(listOf(8), TurboDynamics.taughtBy(List(70) { blind }, history).map { it.revision })
+        val turbo = assertNotNull(TurboDynamics.fit(List(70) { blind }, history))
+        assertTrue(TestTurbo.missOf(turbo, car.pull(65.0)) < 40.0)
+    }
 }
