@@ -67,6 +67,7 @@ import domain.port.BinWriteGateway
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationRepository
+import ecu.registry.EcuModules
 import ui.components.ChartSeries
 import ui.components.tq.TqOutlineButton
 import ui.theme.TqTheme
@@ -93,8 +94,8 @@ internal fun openMapTab(link: SignalChain.LinkId, hasVeTab: Boolean): String = w
 /** The map names a family uses: MED17's KFMIOP/KFMIRL are KFLMIOP/KFLMIRL. */
 internal fun mapLabelsFor(platform: EcuPlatform): (SignalChain.MapKey) -> String = { key ->
     when (key) {
-        SignalChain.MapKey.KFMIOP -> ui.navigation.CalibrationTab.KFMIOP.labelFor(platform)
-        SignalChain.MapKey.KFMIRL -> ui.navigation.CalibrationTab.KFMIRL.labelFor(platform)
+        SignalChain.MapKey.KFMIOP -> EcuModules.forPlatform(platform).workflow.nomenclature.kfmiopLabel
+        SignalChain.MapKey.KFMIRL -> EcuModules.forPlatform(platform).workflow.nomenclature.kfmirlLabel
         else -> key.name
     }
 }

@@ -23,7 +23,7 @@ class Med17ProfileIntegrationTest : Med17ScreenTestBase() {
             "KRKTE PFI (KrkteScreen on MED17)" to CalibrationMapSlot.KRKTE_PFI,
             "KRKTE GDI (KrkteScreen on MED17)" to CalibrationMapSlot.KRKTE_GDI,
             "KFMIOP (KfmiopScreen)" to CalibrationMapSlot.KFMIOP,
-            "KFMIRL (KfmirlScreen)" to CalibrationMapSlot.KFMIRL,
+            "KFMIRL (torque page)" to CalibrationMapSlot.KFMIRL,
             "KFZWOP (KfzwopScreen)" to CalibrationMapSlot.KFZWOP,
             "KFZW (KfzwScreen)" to CalibrationMapSlot.KFZW,
             "KFLDRL (LdrpidScreen)" to CalibrationMapSlot.KFLDRL,

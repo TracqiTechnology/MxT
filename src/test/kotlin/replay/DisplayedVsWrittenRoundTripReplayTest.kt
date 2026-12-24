@@ -274,33 +274,31 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             openTab("KFZW")
             awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.KFZW) != null }
 
-            // 1A. Open inline editor on kfzw-input-cell-0-0 (originally 25.5), then paste 2x2 TSV while editor is open,
+            // 1A. Open inline editor on kfzw-calculated-cell-0-0 (originally 25.5), then paste 2x2 TSV while editor is open,
             //     then press Enter -> pasted values MUST survive (stale editText must NOT overwrite (0,0)!)
-            openTab("KFZW (Input)")
-            waitForTag("kfzw-input-cell-0-0")
-            onNodeWithTag("kfzw-input-cell-0-0").performClick()
+            waitForTag("kfzw-calculated-cell-0-0")
+            onNodeWithTag("kfzw-calculated-cell-0-0").performClick()
             waitForIdle()
-            onNodeWithTag("kfzw-input-cell-0-0").performClick() // opens BasicTextField with "25.5"
+            onNodeWithTag("kfzw-calculated-cell-0-0").performClick() // opens BasicTextField with "25.5"
             waitForIdle()
             clipboard.setText(AnnotatedString("12.0\t12.75\n13.5\t14.25"))
-            onNodeWithTag("kfzw-input-root").performKeyInput {
+            onNodeWithTag("kfzw-calculated-root").performKeyInput {
                 withKeyDown(Key.MetaLeft) { pressKey(Key.V) }
             }
             mainClock.advanceTimeBy(300)
             Thread.sleep(200)
             waitForIdle()
             // Press Enter after paste: if editingRow wasn't cleared on paste, old "25.5" would clobber "12"
-            onNodeWithTag("kfzw-input-root").performKeyInput { pressKey(Key.Enter) }
+            onNodeWithTag("kfzw-calculated-root").performKeyInput { pressKey(Key.Enter) }
             waitForIdle()
 
-            assertEquals(12.0, text("kfzw-input-cell-0-0").toDouble(), 0.01, "Pasted (0,0) must not be clobbered by stale editor text")
-            assertEquals(12.75, text("kfzw-input-cell-0-1").toDouble(), 0.01)
-            assertEquals(13.5, text("kfzw-input-cell-1-0").toDouble(), 0.01)
-            assertEquals(14.25, text("kfzw-input-cell-1-1").toDouble(), 0.01)
+            assertEquals(12.0, text("kfzw-calculated-cell-0-0").toDouble(), 0.01, "Pasted (0,0) must not be clobbered by stale editor text")
+            assertEquals(12.75, text("kfzw-calculated-cell-0-1").toDouble(), 0.01)
+            assertEquals(13.5, text("kfzw-calculated-cell-1-0").toDouble(), 0.01)
+            assertEquals(14.25, text("kfzw-calculated-cell-1-1").toDouble(), 0.01)
 
-            // 1B. Switch to Comparison tab and press Cmd+V with garbage on READ-ONLY kfzw-original ->
+            // 1B. Press Cmd+V with garbage on READ-ONLY kfzw-original ->
             //     must be silently ignored (no validation error shown, cell value untouched!)
-            openTab("KFZW (Comparison)")
             waitForTag("kfzw-original-cell-0-0")
             val origBefore = text("kfzw-original-cell-0-0")
             onNodeWithTag("kfzw-original-cell-0-0").performClick()
@@ -372,23 +370,19 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
                 assertEquals(kfmiopShownY[r], kfmiopDisk.yAxis[r], 0.5, "ME7 KFMIOP y[$r]")
             }
 
-            // ── B. KFMIRL: TSV paste into input table -> displayed calculated == disk BIN ──
+            // ── B. KFMIRL: TSV paste into the load requests -> displayed calculated == disk BIN ──
             openTab("KFMIRL")
-            openTab("KFMIOP (Input)")
-            pasteTsvIntoCell(clipboard, "kfmirl-input", 0, 0, "14.5\t18.25\n15.0\t19.0")
-            openTab("KFMIRL (Comparison)")
+            pasteTsvIntoCell(clipboard, "kfmirl-calculated", 0, 1, "14.5\t28.25\n15.0\t29.0")
             val kfmirlDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)).first
             val kfmirlShown = readDisplayedTable("kfmirl-calculated", kfmirlDef.zAxis.rowCount, kfmirlDef.zAxis.columnCount)
-            writeAndWaitForCommit("Write KFMIRL")
+            writeAndWaitForCommit("Write KFMIOP + KFMIRL")
 
             val kfmirlDisk = parseMapFromDisk(r1Bin, xdf, kfmirlDef)
             assertTableMatchesDisplayed("ME7 KFMIRL z", kfmirlShown, kfmirlDisk, tolerance = 0.05)
 
             // ── C. KFZWOP: manual cell edit -> displayed calculated == disk BIN ──
             openTab("KFZWOP")
-            openTab("KFZWOP (Input)")
-            editCell("kfzwop-input", 0, 0, "24.0")
-            openTab("KFZWOP (Comparison)")
+            editCell("kfzwop-calculated", 0, 0, "24.0")
             val kfzwopDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFZWOP)).first
             val kfzwopShown = readDisplayedTable("kfzwop-calculated", kfzwopDef.zAxis.rowCount, kfzwopDef.zAxis.columnCount)
             writeAndWaitForCommit("Write KFZWOP")
@@ -398,12 +392,10 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
 
             // ── D. KFZW: TSV paste including negative signed ignition timing -> displayed calculated == disk BIN ──
             openTab("KFZW")
-            openTab("KFZW (Input)")
-            pasteTsvIntoCell(clipboard, "kfzw-input", 0, 0, "-3.75\t-1.5\n0.75\t6.0")
-            openTab("KFZW (Comparison)")
+            pasteTsvIntoCell(clipboard, "kfzw-calculated", 0, 0, "-3.75\t-1.5\n0.75\t6.0")
             val kfzwDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFZW)).first
             val kfzwShown = readDisplayedTable("kfzw-calculated", kfzwDef.zAxis.rowCount, kfzwDef.zAxis.columnCount)
-            writeAndWaitForCommit("Write KFZW")
+            writeAndWaitForCommit("Write KFZW to R1")
 
             val kfzwDisk = parseMapFromDisk(r1Bin, xdf, kfzwDef)
             assertTableMatchesDisplayed("ME7 KFZW z", kfzwShown, kfzwDisk, tolerance = 0.76)
@@ -494,26 +486,22 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
                 assertEquals(kfmiopShownY[r], kfmiopDisk.yAxis[r], 0.5, "MED17 KFLMIOP y[$r]")
             }
 
-            // ── B. MED17 KFLMIRL: TSV paste -> displayed calculated == disk BIN ──
+            // ── B. MED17 KFLMIRL: TSV paste into the load requests -> displayed calculated == disk BIN ──
             openTab("KFLMIRL")
-            openTab("KFLMIOP (Input)")
-            pasteTsvIntoCell(clipboard, "kfmirl-input", 0, 0, "16.0\t22.5\n17.5\t24.0")
-            openTab("KFLMIRL (Comparison)")
+            pasteTsvIntoCell(clipboard, "kfmirl-calculated", 0, 1, "16.0\t32.5\n17.5\t34.0")
             val kfmirlDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)).first
             val kfmirlShown = readDisplayedTable("kfmirl-calculated", kfmirlDef.zAxis.rowCount, kfmirlDef.zAxis.columnCount)
-            writeAndWaitForCommit("Write KFLMIRL")
+            writeAndWaitForCommit("Write KFLMIOP + KFLMIRL")
 
             val kfmirlDisk = parseMapFromDisk(r1Bin, xdf, kfmirlDef)
             assertTableMatchesDisplayed("MED17 KFLMIRL z", kfmirlShown, kfmirlDisk, tolerance = 0.06)
 
             // ── C. MED17 KFZW: TSV paste with negative timing -> displayed calculated == disk BIN ──
             openTab("KFZW")
-            openTab("KFZW (Input)")
-            pasteTsvIntoCell(clipboard, "kfzw-input", 0, 0, "-4.5\t-2.25\n1.5\t5.25")
-            openTab("KFZW (Comparison)")
+            pasteTsvIntoCell(clipboard, "kfzw-calculated", 0, 0, "-4.5\t-2.25\n1.5\t5.25")
             val kfzwDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFZW)).first
             val kfzwShown = readDisplayedTable("kfzw-calculated", kfzwDef.zAxis.rowCount, kfzwDef.zAxis.columnCount)
-            writeAndWaitForCommit("Write KFZW")
+            writeAndWaitForCommit("Write KFZW to R1")
 
             val kfzwDisk = parseMapFromDisk(r1Bin, xdf, kfzwDef)
             assertTableMatchesDisplayed("MED17 KFZW z", kfzwShown, kfzwDisk, tolerance = 0.76)

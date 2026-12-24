@@ -73,7 +73,7 @@ class ReplayKfzwErrorAndNoDraftLayoutTest : Med17RealWiringTestBase() {
                 MxTTheme(darkTheme = darkTheme) {
                     if (inShell) {
                         val navigation = androidx.compose.runtime.remember {
-                            NavigationState().also { it.navigateToCalibration(CalibrationTab.KFZW) }
+                            NavigationState().also { it.navigateToCalibration(CalibrationTab.TIMING); it.optimalTimingShown = false }
                         }
                         MxTApp(navigation)
                     } else {
@@ -82,9 +82,9 @@ class ReplayKfzwErrorAndNoDraftLayoutTest : Med17RealWiringTestBase() {
                 }
             }
             waitForIdle()
-            if (inShell) waitUntil(timeoutMillis = 60_000) { onAllNodesWithTag("kfzw-input-cell-0-0").fetchSemanticsNodes().isNotEmpty() }
+            if (inShell) waitUntil(timeoutMillis = 60_000) { onAllNodesWithTag("kfzw-calculated-cell-0-0").fetchSemanticsNodes().isNotEmpty() }
             // One ignition cell the 8-bit signed storage (hand max 127 * 0.75 = 95.25) cannot encode.
-            val cell = onNodeWithTag("kfzw-input-cell-0-0")
+            val cell = onNodeWithTag("kfzw-calculated-cell-0-0")
             cell.performClick()
             waitForIdle()
             cell.performClick()

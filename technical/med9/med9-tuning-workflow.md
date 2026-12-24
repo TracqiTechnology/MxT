@@ -133,9 +133,9 @@ KFMIOP's rescaled axes also feed KFZWOP and KFZW; write KFMIOP first.
 
 ## KFMIRL (torque to load)
 
-KFMIRL is the inverse of KFMIOP. The KFMIRL tab computes it automatically from the KFMIOP selected for the car (sub-tabs **KFMIOP (Input)**, **KFMIRL (Comparison)** and **Charts**), and *Use in KFMIRL* takes over the KFMIOP result calculated on the KFMIOP tab. There is no "Invert" button.
+KFMIRL is the inverse of KFMIOP. The **KFMIRL** view of the **KFMIOP / KFMIRL** page works it out from the KFMIOP on that page, beside the map in the file, and one button writes both.
 
-**Unverified on MED9.** The inverse (`KfmirlInverse`) expects KFMIOP with RPM on y and torque on x, but the KFMIRL tab hands it the KFMIOP as stored. MED9 stores RPM on x, so the rows cannot be paired by RPM and the result can come out equal to the stock KFMIRL. No MED9 test covers it. Compare the output with the stock table before you write.
+**Unverified on MED9.** MED9 stores both maps with RPM on x. MxT turns them for the calculation and back for the write, but no MED9 test checks the KFMIRL it writes. Compare it with the stock table first.
 
 In the example XDF, KFMIRL has 16 RPM columns and 12 torque rows. Keep KFMIRL's load ceiling at or above KFMIOP's top load, or the ECU never requests the extra load.
 
@@ -154,7 +154,7 @@ The example XDF carries these ignition tables:
 Some MED9.1 software versions select between the KFZW and KFZW2 sets through VKKRAQU, the long-coding fuel-quality selector; see the [README](../../README.md#how-med9-works-direct-injection-me7). Selecting maps in MxT does not change how the ECU selects them.
 
 - **KFZWOP** resamples the optimal-ignition map onto the rescaled load and RPM axes. While KFMIOP's recalculated axes are unwritten, the write is refused (*Write KFMIOP first: KFZWOP and KFZWOP2 share its axis*); afterwards it goes through the shared-axis confirmation.
-- **KFZW** runs in single-map mode, or in **multi-map mode** when the profile's `KFZW_SWITCH` list is loaded (the bundled profile lists `KFZW_0_A`, `KFZW_1_A`, `KFZW_2_A`; the `KFZW2_*` maps are not in the list). Multi-map mode has an *Active Map* selector, *+ Add Switch Map*, *Apply to All* and *Write All Switch Maps*.
+- **KFZW** runs in single-map mode, or in **multi-map mode** when the profile's `KFZW_SWITCH` list is loaded (the bundled profile lists `KFZW_0_A`, `KFZW_1_A`, `KFZW_2_A`; the `KFZW2_*` maps are not in the list). Multi-map mode has an *Active Map* selector, *+ Add Switch Map* and *Write All Switch Maps*.
 
 MxT rescales the axes. It does not tune the ignition values: validate timing with knock logging.
 

@@ -44,10 +44,7 @@ class KfmirlRealWiringE2ETest : KfmirlRealWiringTestBase(
 
     @Test
     fun `calculated table preserves the stock past-top and 7000 rpm values`() = runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
-        setFixtureContent { KfmirlScreen() }
-
-        onNodeWithText("KFMIRL (Comparison)").performClick()
-        waitForIdle()
+        openKfmirl("KFMIRL")
         // (440 rpm, 60.01 % torque) is past the row's KFMIOP max torque 55.76:
         // stock raw 8149 * 0.023438 = 190.99.. -> rendered "191".
         // Old code clamped to the load-axis top 191.25 -> rendered "191.25".
@@ -59,7 +56,7 @@ class KfmirlRealWiringE2ETest : KfmirlRealWiringTestBase(
 
     @Test
     fun `write persists the ECU-style inverse to disk and the re-parse shows it`() = runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
-        setFixtureContent { KfmirlScreen() }
+        openKfmirl("KFMIRL")
 
         onNodeWithText("Write KFMIRL to R1").performClick()
         onNodeWithText("Are you sure you want to write KFMIRL to the binary?").assertExists()
@@ -92,8 +89,6 @@ class KfmirlRealWiringE2ETest : KfmirlRealWiringTestBase(
                 ?.second?.zAxis?.getOrNull(0)?.getOrNull(7)
                 ?.let { abs(it - 8149 * 0.023438) < 0.02 } == true
         }
-        waitForIdle()
-        onNodeWithText("KFMIRL (Comparison)").performClick()
         waitForIdle()
         onNodeWithTag("kfmirl-original-cell-0-7").assertTextEquals("191") // not 191.25 — the clamp never reached the disk
         onNodeWithTag("kfmirl-original-cell-15-3").assertTextEquals("30.38") // 7000 rpm row untouched after the round trip

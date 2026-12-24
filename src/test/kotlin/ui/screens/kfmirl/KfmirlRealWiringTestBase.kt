@@ -3,6 +3,10 @@ package ui.screens.kfmirl
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import data.model.EcuPlatform
 import replay.DraftSessions
 import replay.ReplaySession
@@ -40,6 +44,15 @@ abstract class KfmirlRealWiringTestBase(
     @OptIn(ExperimentalTestApi::class)
     protected fun ComposeUiTest.setFixtureContent(content: @Composable () -> Unit) {
         setContent { session.fixture.ProvideKoin(content) }
+    }
+
+    /** The torque page on its KFMIRL view, with KFMIOP left as the file holds it. */
+    @OptIn(ExperimentalTestApi::class)
+    protected fun ComposeUiTest.openKfmirl(label: String) {
+        setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
+        onNodeWithTag("kfmiop-keep").performClick()
+        onNode(hasText(label) and hasClickAction()).performClick()
+        waitForIdle()
     }
 
     /** Raw little-endian u16s read from [file] at [offset]. */

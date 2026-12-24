@@ -39,9 +39,9 @@ class NavigationContractTest {
     @Test
     fun theOldNavigateCallsAreWrappersOverOpen() {
         val nav = open()
-        nav.navigateToCalibration(CalibrationTab.KFMIOP)
+        nav.navigateToCalibration(CalibrationTab.TORQUE)
         assertEquals(AppScreen.Car(CarSection.Calibration), nav.screen)
-        assertEquals(CalibrationTab.KFMIOP, nav.calibrationTab)
+        assertEquals(CalibrationTab.TORQUE, nav.calibrationTab)
         nav.navigateToOptimizer()
         assertEquals(AppScreen.Car(CarSection.Optimizer), nav.screen)
         nav.navigateToTools(ToolsTab.AXIS_RESCALER)

@@ -36,7 +36,6 @@ import ui.screens.fueling.FuelingViewModel
 import ui.screens.fueltrim.FuelTrimViewModel
 import ui.screens.intaketemp.IntakeTempViewModel
 import ui.screens.kfmiop.KfmiopViewModel
-import ui.screens.kfmirl.KfmirlViewModel
 import ui.screens.kfvpdksd.KfvpdksdViewModel
 import ui.screens.kfzw.KfzwViewModel
 import ui.screens.kfzwop.KfzwopViewModel
@@ -177,10 +176,6 @@ fun rememberFuelTrimViewModel(): FuelTrimViewModel =
 @Composable
 fun rememberKfmiopViewModel(): KfmiopViewModel =
     rememberCarScopedViewModel("standalone-kfmiop")
-
-@Composable
-fun rememberKfmirlViewModel(): KfmirlViewModel =
-    rememberCarScopedViewModel("standalone-kfmirl")
 
 @Composable
 fun rememberKfzwopViewModel(): KfzwopViewModel =

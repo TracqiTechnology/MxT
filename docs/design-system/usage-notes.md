@@ -17,7 +17,8 @@
   pill is 36 dp inside a 44 dp row for that reason.
 - The draft bar sits above every calibration and optimizer screen, so its actions are 28 dp and the bar
   32 dp; form buttons there pushed the KFZW table's first row out of view at 1100 x 800
-  (`DraftBannerStyle.kt`).
+  (`DraftBannerStyle.kt`). Reset in the title row of a calculated table is 28 dp for the same reason
+  (`OriginalAndCalculated.kt`).
 - Text actions (Material `TextButton`) draw in `primary`. In the light theme `primary` is the readable
   `warn` colour rather than amber; `TextActionContrastTest` requires 4.5:1 on the dialog surface in both
   themes.

@@ -329,7 +329,7 @@ class Med9EndToEndTuneWorkflowTest {
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test
-    fun `Desktop UI KfmirlViewModel normalizes transposed MED9 KFMIRL for display and denormalizes back to RPM-on-X on disk`(
+    fun `Desktop UI torque page normalizes transposed MED9 KFMIRL for display and denormalizes back to RPM-on-X on disk`(
         @TempDir tmp: File
     ) {
         val dispatcher = kotlinx.coroutines.test.UnconfinedTestDispatcher()
@@ -382,23 +382,24 @@ class Med9EndToEndTuneWorkflowTest {
         try {
             val ctx = data.project.CarContext.forPlatform(EcuPlatform.MED9)
             val (scope, _) = di.MxTKoin.openCarScope(koinApp.koin, ctx, "med9-kfmirl-ui")
-            val vm = scope.get<ui.screens.kfmirl.KfmirlViewModel> { org.koin.core.parameter.parametersOf(ctx) }
+            val vm = scope.get<ui.screens.kfmiop.KfmiopViewModel> { org.koin.core.parameter.parametersOf(ctx) }
             val state = vm.uiState.value
 
-            val uiOut = assertNotNull(state.finalOutputKfmirl, "KfmirlViewModel must compute finalOutputKfmirl on MED9")
+            val uiOut = assertNotNull(state.kfmirl.output, "the torque page must work KFMIRL out on MED9")
             // In UI display convention: X = 12 Torque % cols (< 100%), Y = 16 RPM rows (up to ~6500 RPM)
             assertEquals(12, uiOut.xAxis.size, "UI KFMIRL X-axis must be normalized to 12 Torque % cols")
             assertEquals(16, uiOut.yAxis.size, "UI KFMIRL Y-axis must be normalized to 16 RPM rows")
-            assertEquals(16, state.editedYAxis[0].size, "UI editedYAxis must hold 16 RPM breakpoints for KFMIOP sync")
+            assertEquals(16, state.kfmirl.rpmAxis[0].size, "UI rpm axis must hold 16 RPM breakpoints for KFMIOP sync")
 
-            // Scale KFMIOP load axis upward to 215% in UI and write KFMIRL back to disk!
-            val scaledLoadAxis = domain.math.RescaleAxis.rescaleAxis(state.editedXAxis[0], 215.0)
-            vm.updateXAxis(arrayOf(scaledLoadAxis))
-            assertTrue(vm.uiState.value.canWrite, "KfmirlViewModel must allow writing rescaled MED9 KFMIRL: ${vm.uiState.value.writeRefusal}")
+            // 2328 mbar is about 215 % load, (2328 - 300) x 0.106: one write puts KFMIOP and its inverse on disk.
+            vm.updateDesiredMaxMapPressure("2600")
+            vm.updateDesiredMaxBoostPressure("2328")
+            assertTrue(vm.uiState.value.canWrite, "the torque page must write rescaled MED9 maps: ${vm.uiState.value.writeRefusal}")
+            assertEquals(listOf("KFMIOP", "KFMIRL"), vm.uiState.value.writtenMaps)
 
             vm.requestWrite()
             val outcome = vm.confirmWrite()
-            assertEquals(domain.port.BinWriteOutcome.Success, outcome, "KfmirlViewModel MED9 write failed: $outcome")
+            assertEquals(domain.port.BinWriteOutcome.Success, outcome, "MED9 KFMIOP and KFMIRL write failed: $outcome")
 
             val afterDisk = FileInputStream(draftBin).use { BinParser.parseToList(it, defs) }.associateBy { it.first.tableName }
             val irlDisk = afterDisk["Specified Load (KFMIRL)"]!!.second

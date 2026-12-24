@@ -30,9 +30,7 @@ import ui.components.SettingsAndComparison
 import ui.components.SharedAxisConfirmationText
 import ui.components.StabilityBadge
 import ui.components.TimingCharts
-import ui.components.WriteStatusLine
 import ui.components.WriteTargetNote
-import ui.components.isWritable
 import ui.components.rememberWriteTarget
 import ui.components.writeLabel
 import ui.screens.logs.LogTool
@@ -43,7 +41,11 @@ import ui.theme.TqTheme
 import java.util.Locale
 
 @Composable
-fun KfzwScreen(viewModel: KfzwViewModel? = null) {
+fun KfzwScreen(
+    viewModel: KfzwViewModel? = null,
+    /** The timing page's write buttons, in place of this map's own. */
+    writes: (@Composable () -> Unit)? = null
+) {
     val vm = viewModel ?: rememberKfzwViewModel()
     val state by vm.uiState.collectAsState()
 
@@ -56,31 +58,17 @@ fun KfzwScreen(viewModel: KfzwViewModel? = null) {
     var dropdownExpanded by remember { mutableStateOf(false) }
     var selectedTab by remember(state.useMultiSwitchMode) { mutableStateOf(0) }
 
-    // Drive write-success toast auto-dismiss on Compose's frame clock for deterministic UI tests.
-    LaunchedEffect(state.writeOutcome) {
-        if (state.writeOutcome is BinWriteOutcome.Success) {
-            delay(3000)
-            vm.clearSuccessWriteOutcome()
-        }
-    }
-
-    // Refresh knock-retard overlay whenever revision logs or target dimensions change.
+    // Refresh knock-retard overlay whenever revision logs, the maps that are written or their breakpoints change.
     val activeKnockTarget = state.activeKnockTarget
     LaunchedEffect(
         vm,
         toolLogs?.signature,
-        activeKnockTarget?.xAxis?.size,
-        activeKnockTarget?.yAxis?.size,
+        activeKnockTarget?.xAxis?.toList(),
+        activeKnockTarget?.yAxis?.toList(),
         state.knockMarginFactor,
-        state.useMultiSwitchMode
+        state.knockMaps
     ) {
         vm.refreshKnockOverlay(toolLogs?.files.orEmpty())
-    }
-
-    val writeStatus = when (val outcome = state.writeOutcome) {
-        null -> BinWriteStatus.Idle
-        is BinWriteOutcome.Success -> BinWriteStatus.Success
-        is BinWriteOutcome.Error -> BinWriteStatus.Error(outcome.message)
     }
 
     // ── Map Pickers ───────────────────────────────────────────────────
@@ -110,6 +98,54 @@ fun KfzwScreen(viewModel: KfzwViewModel? = null) {
             onSelected = { vm.addSwitchMap(it) },
             onDismiss = { showSwitchMapPicker = false }
         )
+    }
+
+    if (state.useMultiSwitchMode) {
+        KfzwMultiSwitchContent(
+            state = state,
+            toolLogs = toolLogs,
+            writeTarget = writeTarget,
+            writes = writes,
+            selectedTab = selectedTab,
+            onTabSelected = { selectedTab = it },
+            dropdownExpanded = dropdownExpanded,
+            onDropdownExpandedChange = { dropdownExpanded = it },
+            onAddMap = { showSwitchMapPicker = true },
+            onSwitchToSingleMap = if (state.canToggleMultiSwitch) ({ vm.setForceMultiSwitch(false) }) else null,
+            vm = vm
+        )
+    } else {
+        KfzwSingleMapContent(
+            state = state,
+            toolLogs = toolLogs,
+            writeTarget = writeTarget,
+            writes = writes,
+            selectedTab = selectedTab,
+            onTabSelected = { selectedTab = it },
+            onSelectKfzw = { showKfzwPicker = true },
+            onSelectKfmiop = { showKfmiopPicker = true },
+            onSwitchToMultiSwitch = if (state.canToggleMultiSwitch) ({ vm.setForceMultiSwitch(true) }) else null,
+            vm = vm
+        )
+    }
+}
+
+/** The write button for KFZW, or for the DS1 switch maps, with what it asks and what came of it. */
+@Composable
+internal fun KfzwWrite(vm: KfzwViewModel, writeTarget: WriteTarget) {
+    val state by vm.uiState.collectAsState()
+    // The frame clock takes a "written" away again, so a UI test can wait for it.
+    LaunchedEffect(state.writeOutcome) {
+        if (state.writeOutcome is BinWriteOutcome.Success) {
+            delay(3000)
+            vm.clearSuccessWriteOutcome()
+        }
+    }
+
+    val writeStatus = when (val outcome = state.writeOutcome) {
+        null -> BinWriteStatus.Idle
+        is BinWriteOutcome.Success -> BinWriteStatus.Success
+        is BinWriteOutcome.Error -> BinWriteStatus.Error(outcome.message)
     }
 
     // ── Write Confirmation Dialog ─────────────────────────────────────
@@ -174,34 +210,13 @@ fun KfzwScreen(viewModel: KfzwViewModel? = null) {
         )
     }
 
-    if (state.useMultiSwitchMode) {
-        KfzwMultiSwitchContent(
-            state = state,
-            toolLogs = toolLogs,
-            writeTarget = writeTarget,
-            writeStatus = writeStatus,
-            selectedTab = selectedTab,
-            onTabSelected = { selectedTab = it },
-            dropdownExpanded = dropdownExpanded,
-            onDropdownExpandedChange = { dropdownExpanded = it },
-            onAddMap = { showSwitchMapPicker = true },
-            onSwitchToSingleMap = if (state.canToggleMultiSwitch) ({ vm.setForceMultiSwitch(false) }) else null,
-            vm = vm
-        )
-    } else {
-        KfzwSingleMapContent(
-            state = state,
-            toolLogs = toolLogs,
-            writeTarget = writeTarget,
-            writeStatus = writeStatus,
-            selectedTab = selectedTab,
-            onTabSelected = { selectedTab = it },
-            onSelectKfzw = { showKfzwPicker = true },
-            onSelectKfmiop = { showKfmiopPicker = true },
-            onSwitchToMultiSwitch = if (state.canToggleMultiSwitch) ({ vm.setForceMultiSwitch(true) }) else null,
-            vm = vm
-        )
-    }
+    val switchMaps = state.useMultiSwitchMode
+    val tag = if (switchMaps) "kfzw-switch-write" else "kfzw-write"
+    TimingWriteButton(
+        label = writeTarget.writeLabel(if (switchMaps) "All Switch Maps" else state.writtenMaps),
+        onClick = { if (switchMaps) vm.requestSwitchWrite(writeTarget) else vm.requestSingleWrite(writeTarget) },
+        writeTarget = writeTarget, offReason = state.writeOffReason, status = writeStatus, tag = tag
+    )
 }
 
 // ============================================================================
@@ -213,7 +228,7 @@ private fun KfzwMultiSwitchContent(
     state: KfzwUiState,
     toolLogs: ToolLogs?,
     writeTarget: WriteTarget,
-    writeStatus: BinWriteStatus,
+    writes: (@Composable () -> Unit)?,
     selectedTab: Int,
     onTabSelected: (Int) -> Unit,
     dropdownExpanded: Boolean,
@@ -280,8 +295,7 @@ private fun KfzwMultiSwitchContent(
                     syncYAxis = state.kfmiopSyncYAxis,
                     onApplySyncXAxis = { vm.applySyncXAxisToSwitch(it) },
                     onApplySyncYAxis = { vm.applySyncYAxisToSwitch(it) },
-                    upwardExtrapolationWarning = state.switchUpwardExtrapolationWarning,
-                    onApplyToAll = { vm.applyToAllSwitchMaps() }
+                    upwardExtrapolationWarning = state.switchUpwardExtrapolationWarning
                 )
             },
             comparison = {
@@ -289,8 +303,8 @@ private fun KfzwMultiSwitchContent(
                     modifier = Modifier.fillMaxSize(),
                     selectedTab = selectedTab,
                     onTabSelected = onTabSelected,
-                    editedInputMap = state.activeSwitchEdited,
-                    onInputMapChanged = { vm.updateSwitchInputMap(it) },
+                    onEdited = { vm.updateSwitchCalculated(it) },
+                    onReset = if (state.activeSwitchIsEdited) vm::resetSwitch else null,
                     onMapPasted = { vm.pasteSwitchMap(it) },
                     originalKfzw = state.activeSwitchOriginal,
                     outputKfzw = state.activeSwitchOutput,
@@ -299,7 +313,7 @@ private fun KfzwMultiSwitchContent(
                     knockMarginFactor = state.knockMarginFactor,
                     onKnockMarginFactorChange = { vm.setKnockMarginFactor(it) },
                     knockAppliedNote = state.knockAppliedNote,
-                    onApplyKnockRetard = { vm.applyKnockRetard() }
+                    onApplyKnockRetard = if (state.canApplyKnock) vm::applyKnockRetard else null
                 )
             }
         )
@@ -308,10 +322,8 @@ private fun KfzwMultiSwitchContent(
             binLoaded = state.binLoaded,
             binFileName = state.binFileName,
             switchMapCount = state.resolvedSwitchMapCount,
-            canWrite = state.canWriteSwitch,
             writeTarget = writeTarget,
-            writeStatus = writeStatus,
-            onWriteClick = { vm.requestSwitchWrite(writeTarget) }
+            writes = writes ?: { KfzwWrite(vm, writeTarget) }
         )
     }
 }
@@ -325,7 +337,7 @@ private fun KfzwSingleMapContent(
     state: KfzwUiState,
     toolLogs: ToolLogs?,
     writeTarget: WriteTarget,
-    writeStatus: BinWriteStatus,
+    writes: (@Composable () -> Unit)?,
     selectedTab: Int,
     onTabSelected: (Int) -> Unit,
     onSelectKfzw: () -> Unit,
@@ -413,9 +425,8 @@ private fun KfzwSingleMapContent(
                     selectedTab = selectedTab,
                     onTabSelected = onTabSelected,
                     map = state.shownName,
-                    onMapShown = if (state.switched != null) ({ vm.showSwitched(it) }) else null,
-                    editedInputMap = state.shownEdited,
-                    onInputMapChanged = { vm.updateSingleInputMap(it) },
+                    onEdited = { vm.updateSingleCalculated(it) },
+                    onReset = if (state.shownIsEdited) vm::resetSingle else null,
                     onMapPasted = if (state.kfmiopIsScalar) null else { pasted -> vm.pasteSingleMap(pasted) },
                     originalKfzw = state.shownOriginal,
                     outputKfzw = state.shownOutput,
@@ -425,7 +436,7 @@ private fun KfzwSingleMapContent(
                     knockMarginFactor = state.knockMarginFactor,
                     onKnockMarginFactorChange = { vm.setKnockMarginFactor(it) },
                     knockAppliedNote = state.knockAppliedNote,
-                    onApplyKnockRetard = { vm.applyKnockRetard() }
+                    onApplyKnockRetard = if (state.canApplyKnock) vm::applyKnockRetard else null
                 )
             }
         )
@@ -437,11 +448,8 @@ private fun KfzwSingleMapContent(
             kfzwMapName = state.kfzwMapName,
             kfmiopMapConfigured = state.kfmiopMapConfigured,
             kfmiopMapName = state.kfmiopMapName,
-            canWrite = state.canWriteSingle,
-            writtenMaps = state.writtenMaps,
             writeTarget = writeTarget,
-            writeStatus = writeStatus,
-            onWriteClick = { vm.requestSingleWrite(writeTarget) }
+            writes = writes ?: { KfzwWrite(vm, writeTarget) }
         )
     }
 }

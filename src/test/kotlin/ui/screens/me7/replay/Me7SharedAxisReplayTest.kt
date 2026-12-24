@@ -186,6 +186,9 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
             if (allowKfmiopZ) {
                 add(KFMIOP_Z until KFMIOP_Z + 352)
                 add(MDNORM until MDNORM + 1)
+                // KFMIRL is KFMIOP's inverse; the others hold torques in % of MDNORM.
+                val tables = replay.RawXdf(replay.ReplayFixtures.file(STOCK_XDF)).tables
+                for (map in listOf("KFMIRL", "KFMRES", "KFMRESK", "KFDMDARO", "KFDMDADP")) add(tables.first { it.name == map }.z.bytes!!)
             }
             addAll(domain.model.me7.Me7Checksum.checksumByteRanges(after))
         }
@@ -256,9 +259,9 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
         // resampled values; an immediate write is an identity rewrite.
         runReplayUiTest {
             setContent { ProvideSharedCar { KfzwopScreen() } }
-            onNodeWithTag("kfzwop-input-cell-0-1").assertTextEquals("23.25")
-            onNodeWithTag("kfzwop-input-cell-0-2").assertTextEquals("18")
-            onNodeWithTag("kfzwop-input-cell-15-10").assertTextEquals("23.25")
+            onNodeWithTag("kfzwop-calculated-cell-0-1").assertTextEquals("23.25")
+            onNodeWithTag("kfzwop-calculated-cell-0-2").assertTextEquals("18")
+            onNodeWithTag("kfzwop-calculated-cell-15-10").assertTextEquals("23.25")
             onNodeWithTag("kfzwop-write-button").performClick()
             waitForIdle()
             onNodeWithTag("write-confirm-yes").performClick()
@@ -271,8 +274,8 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
         awaitReparsedNewAxis()
         runReplayUiTest {
             setContent { ProvideSharedCar { KfzwopScreen() } }
-            onNodeWithTag("kfzwop-input-cell-0-1").assertTextEquals("23.25")
-            onNodeWithTag("kfzwop-input-cell-15-10").assertTextEquals("23.25")
+            onNodeWithTag("kfzwop-calculated-cell-0-1").assertTextEquals("23.25")
+            onNodeWithTag("kfzwop-calculated-cell-15-10").assertTextEquals("23.25")
         }
     }
 
@@ -293,13 +296,12 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
             onNodeWithText("KFMIOP load axis was recalculated.").assertExists()
             onNodeWithText("Apply to KFZWOP").performClick()
             waitForIdle()
-            onNodeWithText("KFZWOP (Comparison)").performClick()
             waitForIdle()
-            // Hand-computed unquantized resample of stock row 0 at the new breakpoints (re-derived for the PLSOL FR fix):
-            // new[1] = 20.3629 lies between stock 18.0004 (25.5) and 27.0006 (19.5): 23.9250; cell 15-10 is the
-            // linear extrapolation of stock row 15 past 191.25 % to 243.2298: 19.8968.
+            // Hand-computed resample of stock row 0 at the new breakpoints as KFMIOP's axis stores them, in counts of
+            // 0.023438 %: new[1] = 20.3629 is stored as 868 counts = 20.3442 and lies between stock 18.0004 (25.5) and
+            // 27.0006 (19.5): 23.9375; cell 15-10 is the linear extrapolation of stock row 15 past 191.25 % to 243.2161: 19.8977.
             onNodeWithTag("kfzwop-calculated-cell-0-0").assertTextEquals("25.5")
-            onNodeWithTag("kfzwop-calculated-cell-0-1").assertTextEquals("23.93")
+            onNodeWithTag("kfzwop-calculated-cell-0-1").assertTextEquals("23.94")
             onNodeWithTag("kfzwop-calculated-cell-15-10").assertTextEquals("19.9")
             onNodeWithText("Write KFZWOP to R1").performClick()
             waitForIdle()

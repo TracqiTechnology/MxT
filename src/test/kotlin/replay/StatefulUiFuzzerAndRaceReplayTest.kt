@@ -213,11 +213,11 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
                                 val probe = listOf("2200", "NaN", "-50", "2550", "")[rng.nextInt(5)]
                                 typeInto("kfmiop-target-boost-pressure", probe)
                             }
-                            "KFZW" -> if (exists("kfzw-input-cell-0-0")) {
-                                onNodeWithTag("kfzw-input-cell-0-0").performClick()
+                            "KFZW" -> if (exists("kfzw-calculated-cell-0-0")) {
+                                onNodeWithTag("kfzw-calculated-cell-0-0").performClick()
                                 waitForIdle()
                                 clipboard.setText(AnnotatedString(if (rng.nextBoolean()) "15.0\t16.5" else "NaN\tbad"))
-                                onNodeWithTag("kfzw-input-root").performKeyInput {
+                                onNodeWithTag("kfzw-calculated-root").performKeyInput {
                                     withKeyDown(Key.MetaLeft) { pressKey(Key.V) }
                                 }
                                 mainClock.advanceTimeBy(150)

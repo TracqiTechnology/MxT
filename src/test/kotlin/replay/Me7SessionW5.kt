@@ -120,7 +120,7 @@ object Me7SessionW5 {
      * hand, the count 12 first. The top one, 10377 * 0.023438 = 243.21 %, is the stretched rl(2500).
      */
     // PLSOL FR fix: re-derived from the Funktionsrahmen (top was 9650 = 226.18 %, rl without pirg, psagr 250).
-    val HEX_VIEW_WRITTEN = listOf(12, 416, 868, 1362, 2021, 2639, 3297, 3955, 5231, 6507, 7825, 9102, 10377)
+    val HEX_VIEW_WRITTEN = listOf(12, 416, 868, 1362, 2021, 2638, 3297, 3955, 5231, 6507, 7824, 9102, 10377)
 
     /** The bytes under [HEX_VIEW] (xxd -s 0x10030 -l 26 of the written BIN) are the count and the new axis. */
     fun assertHexViewBytes(what: String, image: ByteArray) = assertBytes(what, image, ZW_X16.at - 2, ZW_X16_WRITTEN)
@@ -322,15 +322,15 @@ object Me7SessionW5 {
     private const val ZW_X16_STOCK =
         "0c00a0010003800480066008600a5f0c3f101f141f18001cdf1f"
 
-    // the 8-bit KFZW load axis stretched to rl(2500), as typed (before storage)
-    val ZW_X8_STRETCHED = doubleArrayOf(9.750000, 20.362720, 31.940232, 47.376915, 61.848805, 77.285488, 92.722171, 122.630745, 152.539318, 183.412684, 213.321257, 243.229831)
+    // the 8-bit KFZW load axis stretched to KFMIOP's top in the file (before storage)
+    val ZW_X8_STRETCHED = doubleArrayOf(9.750000, 20.362097, 31.938929, 47.374706, 61.845747, 77.281524, 92.717301, 122.624119, 152.530937, 183.402490, 213.309308, 243.216126)
 
-    // the 16-bit KFZW load axis stretched to rl(2500), as typed (before storage)
-    val ZW_X16_STRETCHED = doubleArrayOf(9.750208, 20.364289, 31.943286, 47.381949, 61.855695, 77.294358, 92.702867, 122.615277, 152.527686, 183.405012, 213.347575, 243.229831)
+    // the 16-bit KFZW load axis stretched to KFMIOP's top in the file (before storage)
+    val ZW_X16_STRETCHED = doubleArrayOf(9.750208, 20.363666, 31.941983, 47.379740, 61.852637, 77.290393, 92.697998, 122.608652, 152.519305, 183.394819, 213.335624, 243.216126)
 
     // 16-bit KFZW load axis after the KFZW write
     private const val ZW_X16_WRITTEN =
-        "0c00a00164035205e5074f0ae10c730f6f146b19911e8e238928"
+        "0c00a00164035205e5074e0ae10c730f6f146b19901e8e238928"
 
     // KFZW z after the 16-bit KFZW write
     private const val ZW_Z_WRITTEN =
@@ -395,7 +395,22 @@ object Me7SessionW5 {
         .also { image -> for (map in IN_PERCENT.values) image.with(map.at, map.written) }
 
     /**
-     * The BIN the KFZW write on a 16-bit load axis must leave: [pre] with the axis stretched to rl(2500),
+     * The BIN the torque page's one write must leave: KFMIOP and what goes with it as [kfmiopWritten] has them, and KFMIRL's
+     * loads. Those are read from [actual], whose KFMIRL must then be the inverse of its KFMIOP and nothing else of it may
+     * change: its two axes, its 0 % torque column, and rows that rise with torque.
+     */
+    fun torqueWritten(what: String, pre: ByteArray, actual: ByteArray, damosOnlyMaps: Boolean): ByteArray {
+        inverseViolation(actual)?.let { fail("$what: $it") }
+        for (r in 0 until 16) {
+            assertEquals(IRL.z.raw(pre, r * 12), IRL.z.raw(actual, r * 12), "$what: KFMIRL[$r][0] (0 % torque) is kept")
+            for (j in 1 until 12) if (IRL.z.raw(actual, r * 12 + j) < IRL.z.raw(actual, r * 12 + j - 1))
+                fail("$what: KFMIRL row $r falls between torque columns ${j - 1} and $j")
+        }
+        return TunerSession404e.withRegions(kfmiopWritten(pre, damosOnlyMaps), actual, IRL.z)
+    }
+
+    /**
+     * The BIN the KFZW write on a 16-bit load axis must leave: [pre] with the axis stretched to KFMIOP's new top,
      * rpm[15] = 7000 / 40 = 175 = "af", KFZW and KFZW2 on the new axis. KFZWMS, KFDZK and KFSWKFZK read the 8-bit
      * load axis, which does not move, and their new rpm breakpoint lies past the old end: their bytes stay.
      */

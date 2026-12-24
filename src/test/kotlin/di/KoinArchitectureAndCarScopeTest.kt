@@ -27,7 +27,6 @@ import ui.screens.fueling.FuelingViewModel
 import ui.screens.fueltrim.FuelTrimViewModel
 import ui.screens.intaketemp.IntakeTempViewModel
 import ui.screens.kfmiop.KfmiopViewModel
-import ui.screens.kfmirl.KfmirlViewModel
 import ui.screens.kfvpdksd.KfvpdksdViewModel
 import ui.screens.kfzw.KfzwViewModel
 import ui.screens.kfzwop.KfzwopViewModel
@@ -79,7 +78,6 @@ class KoinArchitectureAndCarScopeTest {
                 val clVm = me7Scope.get<ClosedLoopViewModel> { parametersOf(me7Ctx) }
                 val olVm = me7Scope.get<OpenLoopViewModel> { parametersOf(me7Ctx) }
                 val kfmiopVm = me7Scope.get<KfmiopViewModel> { parametersOf(me7Ctx) }
-                val kfmirlVm = me7Scope.get<KfmirlViewModel> { parametersOf(me7Ctx) }
                 val kfzwopVm = me7Scope.get<KfzwopViewModel> { parametersOf(me7Ctx) }
                 val mlhfmVm = me7Scope.get<MlhfmViewModel> { parametersOf(me7Ctx) }
                 val plsolVm = me7Scope.get<PlsolViewModel> { parametersOf(me7Ctx) }
@@ -111,7 +109,7 @@ class KoinArchitectureAndCarScopeTest {
                 assertTrue(clVm.uiState.value.hasMlhfmCapability)
                 assertTrue(olVm.uiState.value.hasMlhfmCapability)
                 assertEquals("KFMIOP", kfmiopVm.uiState.value.mapLabel)
-                assertEquals("KFMIRL", kfmirlVm.uiState.value.kfmirlLabel)
+                assertEquals("KFMIRL", kfmiopVm.uiState.value.kfmirl.label)
                 assertFalse(kfzwopVm.uiState.value.hasDualInjectionVariants)
                 assertEquals("No Definition Selected", mlhfmVm.uiState.value.statusText)
                 assertFalse(plsolVm.uiState.value.usesAdaptiveVe)
@@ -143,7 +141,6 @@ class KoinArchitectureAndCarScopeTest {
                 clVm.close()
                 olVm.close()
                 kfmiopVm.close()
-                kfmirlVm.close()
                 kfzwopVm.close()
                 mlhfmVm.close()
                 plsolVm.close()
@@ -270,7 +267,6 @@ class KoinArchitectureAndCarScopeTest {
                     me7Scope.get<ClosedLoopViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<OpenLoopViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<KfmiopViewModel> { parametersOf(me7Ctx) },
-                    me7Scope.get<KfmirlViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<KfzwopViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<MlhfmViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<PlsolViewModel> { parametersOf(me7Ctx) },

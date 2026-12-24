@@ -155,14 +155,7 @@ class MapPickerDialogFilterTest {
     @Test
     fun `CalibrationTab base labels match XDF calibration codes`() {
         // These are the base labels that should be used as initialFilter
-        assertEquals("KFMIOP", CalibrationTab.KFMIOP.label)
-        assertEquals("KFMIRL", CalibrationTab.KFMIRL.label)
-        assertEquals("KFZWOP", CalibrationTab.KFZWOP.label)
         assertEquals("KFVPDKSD/E", CalibrationTab.KFVPDKSD.label)
         assertEquals("WDKUGDN", CalibrationTab.WDKUGDN.label)
-
-        // Platform overrides are different (this is what was being passed as filter before the fix)
-        assertEquals("KFLMIOP", CalibrationTab.KFMIOP.labelFor(EcuPlatform.MED17))
-        assertEquals("KFLMIRL", CalibrationTab.KFMIRL.labelFor(EcuPlatform.MED17))
     }
 }

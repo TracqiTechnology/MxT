@@ -158,7 +158,7 @@ enum class LogTool(
         WDKUGDN -> CalibrationTab.WDKUGDN
         DUAL_INJECTION -> CalibrationTab.DUAL_INJECTION
         FKKVS -> CalibrationTab.FUELING
-        KFZW -> CalibrationTab.KFZW
+        KFZW -> CalibrationTab.TIMING
         INTAKE_TEMP -> CalibrationTab.INTAKE_TEMP
         OPTIMIZER, SIMULATOR -> null
     }

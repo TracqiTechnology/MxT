@@ -296,18 +296,9 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             assertTrue("exceeds the maximum encodable" in postEditStatus, "Editing after write must clear Success and surface refusal: '$postEditStatus'")
             assertFalse("Write failed:" in postEditStatus, "Pre-write refusal must never show false 'Write failed:' prefix: '$postEditStatus'")
 
-            // 5. KFLMIOP -> KFLMIRL transfer + write with byte-change proof
-            openTab("KFLMIRL")
-            waitForTag("kfmirl-use-kfmiop")
-            onNodeWithTag("kfmirl-use-kfmiop").performClick()
-            waitForIdle()
-            val beforeStep5 = r1.readBytes()
+            // 5. KFLMIRL went into the file with KFLMIOP
             val kfmirlDef = projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)!!.first
-            clickWrite("kfmirl-write-button")
-            confirm("Yes")
-            assertTrue(textUnder("kfmirl-write-status").contains("Written successfully"), "DNWA KFLMIRL write failed")
-            val afterStep5 = r1.readBytes()
-            assertTrue(zByteRange(kfmirlDef).any { afterStep5[it] != beforeStep5[it] }, "KFLMIRL Z bytes must update on disk")
+            assertTrue(zByteRange(kfmirlDef).any { afterStep4[it] != beforeStep4[it] }, "KFLMIRL Z bytes must update on disk")
 
             // 6. DNWA KFZW write with Z + edited X-axis (475) disk proof
             openTab("KFZW")

@@ -231,8 +231,8 @@ class Med17KfzwopSharedAxisReplayTest : ReplayTestBase() {
         runReplayUiTest {
             setContent { workspace.fixture.ProvideKoin { KfzwopScreen() } }
             waitForIdle()
-            onNodeWithTag("kfzwop-input-cell-0-${COLS - 1}").assertTextEquals(ROW0_LAST_DISPLAY)
-            onNodeWithTag("kfzwop-input-cell-15-${COLS - 1}").assertTextEquals(ROW15_LAST_DISPLAY)
+            onNodeWithTag("kfzwop-calculated-cell-0-${COLS - 1}").assertTextEquals(ROW0_LAST_DISPLAY)
+            onNodeWithTag("kfzwop-calculated-cell-15-${COLS - 1}").assertTextEquals(ROW15_LAST_DISPLAY)
         }
     }
 }

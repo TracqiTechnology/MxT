@@ -375,18 +375,18 @@ class Wave3AViewModelTest {
         val logs = FakeLogSessionRepository().apply {
             nextKfzwKnockOverlay = KfzwKnockOverlayResult(
                 rpmOnXAxis = false,
-                xAxis = kfzwMap.xAxis.toDoubleArray(),
+                xAxis = doubleArrayOf(50.0, 125.0, 200.0), // the breakpoints KFZW is moved to below
                 yAxis = kfzwMap.yAxis.toDoubleArray(),
                 cells = arrayOf(
                     arrayOf(
                         KfzwKnockCell(2000.0, 50.0, 0, 0, 0.0, 0.0, null, 0.0),
-                        KfzwKnockCell(2000.0, 100.0, 0, 0, 0.0, 0.0, null, 0.0),
-                        KfzwKnockCell(2000.0, 150.0, 5, 5, 3.0, 2.5, 11.0, 3.0)
+                        KfzwKnockCell(2000.0, 125.0, 0, 0, 0.0, 0.0, null, 0.0),
+                        KfzwKnockCell(2000.0, 200.0, 5, 5, 3.0, 2.5, 11.0, 3.0)
                     ),
                     arrayOf(
                         KfzwKnockCell(5000.0, 50.0, 0, 0, 0.0, 0.0, null, 0.0),
-                        KfzwKnockCell(5000.0, 100.0, 0, 0, 0.0, 0.0, null, 0.0),
-                        KfzwKnockCell(5000.0, 150.0, 0, 0, 0.0, 0.0, null, 0.0)
+                        KfzwKnockCell(5000.0, 125.0, 0, 0, 0.0, 0.0, null, 0.0),
+                        KfzwKnockCell(5000.0, 200.0, 0, 0, 0.0, 0.0, null, 0.0)
                     )
                 ),
                 totalSamples = 5,
@@ -426,7 +426,8 @@ class Wave3AViewModelTest {
             advanceUntilIdle()
             assertEquals(1, me7Vm.uiState.value.knockOverlay?.affectedCellCount)
             me7Vm.applyKnockRetard()
-            assertEquals(9.0, me7Vm.uiState.value.editedInputMap!!.zAxis[0][2], 1e-6)
+            // 24, 18, 12 at 50, 100, 150 % run on to 6 at 200 %; 3 degrees of knock leave 3 there and nothing else changes.
+            assertEquals(listOf(24.0, 15.0, 3.0), me7Vm.uiState.value.outputKfzw!!.zAxis[0].toList())
             assertNotNull(me7Vm.uiState.value.knockAppliedNote)
 
             me7Vm.requestSingleWrite()
@@ -472,8 +473,8 @@ class Wave3AViewModelTest {
 
             // User edits slot 0 locally
             val userEdited = Map3d(sw0MapBin1).apply { zAxis[0][0] = 99.0 }
-            med17Vm.updateSwitchInputMap(userEdited)
-            assertEquals(99.0, med17Vm.uiState.value.activeSwitchEdited!!.zAxis[0][0], 1e-6)
+            med17Vm.updateSwitchCalculated(userEdited)
+            assertEquals(99.0, med17Vm.uiState.value.activeSwitchOutput!!.zAxis[0][0], 1e-6)
 
             // Switching to bin2 (#199) MUST drop the stale edited copy from bin1 immediately
             cal.updateState {
@@ -484,7 +485,7 @@ class Wave3AViewModelTest {
                 )
             }
             advanceUntilIdle()
-            assertEquals(16.0, med17Vm.uiState.value.activeSwitchEdited!!.zAxis[0][0], 1e-6)
+            assertEquals(16.0, med17Vm.uiState.value.activeSwitchOutput!!.zAxis[0][0], 1e-6)
 
             // Batch write succeeds
             med17Vm.requestSwitchWrite()

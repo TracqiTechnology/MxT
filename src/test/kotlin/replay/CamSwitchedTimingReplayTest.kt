@@ -3,6 +3,8 @@ package replay
 import agent.MxTAgentEngine
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
 import kotlinx.serialization.json.buildJsonObject
@@ -15,6 +17,7 @@ import replay.ComposeInteractions.editCell
 import replay.RevisionLogsInteractions.importOnTool
 import java.io.File
 import java.util.Locale
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -108,6 +111,83 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
         }
     }
 
+    @Test
+    fun `both write buttons work whichever map is shown, and one write leaves the other map's edit waiting`() = onDraft { draft, _ ->
+        val before = draft.readBytes()
+        openTab("KFZWOP")
+        type("kfzwop", 11, 8, table("KFZWOP").z.values(before)[11][8] - 1.5)
+        openTab("KFZW")
+        type("kfzw", 6, 5, table("KFZW").z.values(before)[6][5] - 2.25)
+
+        openTab("KFZWOP")
+        write("kfzw", "Write KFZW to R1")
+        val timing = draft.readBytes()
+        assertEquals(mapOf(6 to 2.25), lowered("KFZW", before, timing))
+        assertOnly(before, timing, "KFZW")
+
+        openTab("KFZW")
+        assertCells("KFZW", "kfzw", timing)
+        write("kfzwop", "Write KFZWOP to R1")
+        val both = draft.readBytes()
+        assertEquals(mapOf(11 to 1.5), lowered("KFZWOP", timing, both))
+        assertOnly(timing, both, "KFZWOP")
+        openTab("KFZWOP")
+        assertCells("KFZWOP", "kfzwop", both)
+    }
+
+    /** KFZW needs KFMIOP for its load, KFZWOP doesn't. */
+    @Test
+    fun `a write that is off says why whichever map is shown`() = onDraft(without = "KFMIOP") { draft, _ ->
+        val before = draft.readBytes()
+        openTab("KFZWOP")
+        assertEquals("Select the KFMIOP map definition.", text("kfzw-write-off"))
+        onNodeWithTag("kfzw-write-button").assertIsNotEnabled()
+        assertTrue(!exists("kfzwop-write-off"))
+        onNodeWithTag("kfzwop-write-button").assertIsEnabled()
+        openTab("KFZW")
+        assertEquals("Select the KFMIOP map definition.", text("kfzw-write-off"))
+        assertContentEquals(before, draft.readBytes())
+    }
+
+    /**
+     * The calculated table is the one that is typed into. The third load breakpoint moves from 27 to 33 % (the fourth is x3): a
+     * cell typed at 27 % then counts for as much of itself as 33 lies short of x3, and a cell typed at 33 % for all of it.
+     */
+    @Test
+    fun `typed cells keep their load when the axis moves, are written as typed, and Reset takes them back`() = onDraft { draft, _ ->
+        for ((page, map) in listOf("kfzw" to "KFZW", "kfzwop" to "KFZWOP")) {
+            openTab(map)
+            val before = draft.readBytes()
+            val z = table(map).z.values(before)
+            val loads = table(map).otherAxis(before).values(before).flatten()
+            fun shown(r: Int, c: Int) = text("$page-calculated-cell-$r-$c").toDouble()
+
+            type(page, 3, 5, z[3][5] - 6)
+            click("$page-reset")
+            assertCells(map, page, before)
+            assertTrue(!exists("$page-reset"), "nothing left to take back")
+
+            type(page, 5, 8, z[5][8] - 3.0)
+            type(page, 7, 2, z[7][2] - 6.0)
+            val moved = loads[2] + 6
+            editCell(if (page == "kfzw") "kfzw-input-x_cell_0_2" else "kfzwop-output-x_cell_0_2", "%.2f".format(Locale.ROOT, moved))
+            val left = (loads[3] - moved) / (loads[3] - loads[2])
+            fun between(r: Int) = z[r][3] + (z[r][2] - z[r][3]) * left
+            assertEquals(z[5][8] - 3.0, shown(5, 8), 0.006, "$map: typed on a breakpoint that stays")
+            assertEquals(between(7) - 6.0 * left, shown(7, 2), 0.006, "$map: typed at ${loads[2]} %, now at $moved %")
+            assertEquals(between(8), shown(8, 2), 0.006, "$map: not typed")
+            assertEquals(z[7][2], text("$page-original-cell-7-2").toDouble(), 0.006, "$map: the file's own cell")
+
+            type(page, 9, 2, z[9][2] - 4.5)
+            write(page, "Write $map to R1")
+            val after = draft.readBytes()
+            val written = table(map).z.values(after)
+            assertEquals(listOf(z[5][8] - 3.0, z[9][2] - 4.5), listOf(written[5][8], written[9][2]), "$map: as typed")
+            assertEquals(moved, table(map).otherAxis(after).values(after).flatten()[2], 0.0235, "$map: the load breakpoint, to a count of KFZWOP's axis")
+            assertCells(map, page, after)
+        }
+    }
+
     /** The monitor (%UFMIST) works torque out with KFZW_UM, its own optimal timing: more timing in KFZWOP2 alone makes it read too much. */
     @Test
     fun `KFZW_UM follows optimal timing, on the page and on the command line`() = onDraft { draft, _ ->
@@ -115,7 +195,7 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
         assertTrue(!exists("kfzwop-monitor-warning"), "the stock file fits")
         openTab("Torque Monitor")
         assertEquals("KFZW_UM fits.", text("kfzwop-monitor-note"))
-        openTab("KFZWOP (Input)")
+        openTab("Tables")
         click("kfzwop-map-switched")
         val opened = draft.readBytes()
         val optimal = table("KFZWOP2")
@@ -187,14 +267,16 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
     private fun SkikoComposeUiTest.assertCells(map: String, page: String, bin: ByteArray) {
         val z = table(map).z.values(bin)
         waitUntil("$page shows $map of the file", timeoutMillis = WAIT_MS) {
-            z.indices.all { r -> z[r].indices.all { c -> text("$page-input-cell-$r-$c").toDoubleOrNull()?.let { kotlin.math.abs(it - z[r][c]) < 0.006 } == true } }
+            listOf("original", "calculated").all { side ->
+                z.indices.all { r -> z[r].indices.all { c -> text("$page-$side-cell-$r-$c").toDoubleOrNull()?.let { kotlin.math.abs(it - z[r][c]) < 0.006 } == true } }
+            }
         }
     }
 
     private fun SkikoComposeUiTest.type(page: String, r: Int, c: Int, value: Double) {
-        runCatching { onNodeWithTag("$page-input-y-$r").performScrollTo() }
-        runCatching { onNodeWithTag("$page-input-x-$c").performScrollTo() }
-        editCell("$page-input-cell-$r-$c", "%.2f".format(Locale.ROOT, value))
+        runCatching { onNodeWithTag("$page-calculated-y-$r").performScrollTo() }
+        runCatching { onNodeWithTag("$page-calculated-x-$c").performScrollTo() }
+        editCell("$page-calculated-cell-$r-$c", "%.2f".format(Locale.ROOT, value))
     }
 
     private fun SkikoComposeUiTest.write(page: String, label: String, dialog: () -> Unit = {}) {
@@ -212,10 +294,10 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
     }
 
     /** Imports the stock 551M, creates the draft and opens Calibration. */
-    private fun onDraft(test: SkikoComposeUiTest.(File, FakeFileChooser) -> Unit) {
+    private fun onDraft(without: String? = null, test: SkikoComposeUiTest.(File, FakeFileChooser) -> Unit) {
         val folder = tempDir("mxt-cam")
         val bin = File(folder, "stock.bin").apply { writeBytes(stock.readBytes()) }
-        definition.copyTo(File(folder, "2019.xdf"))
+        File(folder, "2019.xdf").writeText(definition.readText().replace("<title>$without</title>", "<title>Unnamed</title>"))
         val store = firstStart()
         val chooser = FakeFileChooser()
         app(chooser) {

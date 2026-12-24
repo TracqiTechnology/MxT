@@ -170,8 +170,8 @@ fun main() {
         calibrationTabs = listOf(
             CalibrationTab.FUELING,
             CalibrationTab.CLOSED_LOOP,
-            CalibrationTab.KFMIOP,
-            CalibrationTab.KFZW,
+            CalibrationTab.TORQUE,
+            CalibrationTab.TIMING,
             CalibrationTab.LDRPID,
         ),
         toolsTabs = listOf(ToolsTab.XDF_GENERATOR),
@@ -190,7 +190,7 @@ fun main() {
         calibrationTabs = listOf(
             CalibrationTab.FUELING,
             CalibrationTab.CLOSED_LOOP,
-            CalibrationTab.KFMIOP,
+            CalibrationTab.TORQUE,
             CalibrationTab.WDKUGDN,
             CalibrationTab.LDRPID,
         ),
@@ -539,7 +539,7 @@ private fun captureMe7Documentation() {
     }
 
     // KFMIOP + Boost Comparison + Write Confirmation dialog for KFMIOP on draft R1
-    captureScreen("workflow/me7-calibration.png") { AppBehindDialog(CalibrationTab.KFMIOP) }
+    captureScreen("workflow/me7-calibration.png") { AppBehindDialog(CalibrationTab.TORQUE) }
     captureInteractive(
         filename = "kfmiop_boost.png",
         waitMs = 600,
@@ -548,7 +548,7 @@ private fun captureMe7Documentation() {
             renderFor(scene, 600) { frame[0]++ }
         },
     ) {
-        AppBehindDialog(CalibrationTab.KFMIOP)
+        AppBehindDialog(CalibrationTab.TORQUE)
     }
     captureInteractive(
         filename = "dialogs/write_confirmation.png",
@@ -558,39 +558,37 @@ private fun captureMe7Documentation() {
             renderFor(scene, 500) { frame[0]++ }
         },
     ) {
-        AppBehindDialog(CalibrationTab.KFMIOP)
+        AppBehindDialog(CalibrationTab.TORQUE)
     }
 
-    // KFMIRL, KFZWOP, KFZW (Comparison sub-tabs show original beside rescaled/inverted) + Knock overlay
+    // KFMIRL, KFZWOP, KFZW (original beside calculated) + Knock overlay
     captureInteractive(
         filename = "kfmirl.png",
         waitMs = 600,
         interact = { scene, frame ->
-            scene.clickText("KFMIRL (Comparison)", frame)
+            scene.clickText("KFMIRL", frame)
             renderFor(scene, 500) { frame[0]++ }
         },
     ) {
-        AppBehindDialog(CalibrationTab.KFMIRL)
+        AppBehindDialog(CalibrationTab.TORQUE)
     }
     captureInteractive(
         filename = "kfzwop.png",
         waitMs = 600,
         interact = { scene, frame ->
-            scene.clickText("KFZWOP (Comparison)", frame)
             renderFor(scene, 500) { frame[0]++ }
         },
     ) {
-        AppBehindDialog(CalibrationTab.KFZWOP)
+        AppBehindDialog(CalibrationTab.TIMING)
     }
     captureInteractive(
         filename = "kfzw.png",
         waitMs = 600,
         interact = { scene, frame ->
-            scene.clickText("KFZW (Comparison)", frame)
             renderFor(scene, 500) { frame[0]++ }
         },
     ) {
-        AppBehindDialog(CalibrationTab.KFZW)
+        AppBehindDialog(CalibrationTab.TIMING, optimalTiming = false)
     }
     captureInteractive(
         filename = "kfzw_knock.png",
@@ -600,7 +598,7 @@ private fun captureMe7Documentation() {
             renderFor(scene, 1000) { frame[0]++ }
         },
     ) {
-        AppBehindDialog(CalibrationTab.KFZW)
+        AppBehindDialog(CalibrationTab.TIMING, optimalTiming = false)
     }
 
     // KFVPDKSD (Boost Chart + KFVPDKSD Table with R0's logs)
@@ -727,7 +725,7 @@ private fun captureMe7Documentation() {
             renderFor(scene, 600) { frame[0]++ }
         },
     ) {
-        AppBehindDialog(CalibrationTab.KFMIOP)
+        AppBehindDialog(CalibrationTab.TORQUE)
     }
     write(stock)
     write(edited)
@@ -738,7 +736,7 @@ private fun captureMe7Documentation() {
         MxTApp(NavigationState().also { it.navigateToSimulate() })
     }
     captureScreen("workflow/me7-finish.png") {
-        AppBehindDialog(CalibrationTab.KFMIOP)
+        AppBehindDialog(CalibrationTab.TORQUE)
         FinishDraftDialog(draft, onFinished = {}, onDismiss = {})
     }
     val finished = harnessDrafts.finish(draft, "Example calibration")
@@ -859,7 +857,7 @@ private fun captureMe7TestSuite() {
         MxTApp(NavigationState().also { it.navigateToCar(CarSection.Setup) })
     }
     captureScreen("narrow/kfzw_1100x800.png", width = 1100, height = 800) {
-        MxTApp(NavigationState().also { it.navigateToCalibration(CalibrationTab.KFZW) })
+        MxTApp(timingState())
     }
     val kfmiopForApplyBar = harnessCalibration.state.value.tables.firstOrNull { it.first.tableName == "KFMIOP" }?.second
     if (kfmiopForApplyBar != null) {
@@ -873,7 +871,7 @@ private fun captureMe7TestSuite() {
                 )
             }
         ) {
-            MxTApp(NavigationState().also { it.navigateToCalibration(CalibrationTab.KFZW) })
+            MxTApp(timingState())
         }
         harnessSharedAxis.setKfmiopEditedXAxis(null)
     }
@@ -881,7 +879,7 @@ private fun captureMe7TestSuite() {
     captureLogsAndLogger()
 
     captureScreen("draft/kfzw_no_draft.png") {
-        MxTApp(NavigationState().also { it.navigateToCalibration(CalibrationTab.KFZW) })
+        MxTApp(timingState())
     }
     val me7Draft = openDraft()
     captureLdrpidPid("draft/ldrpid_pid_551m.png", Ldrpid.me7Logs)
@@ -943,7 +941,7 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
     check(harnessLogs.list(car.id, 0).isEmpty())
     openDraft()
 
-    captureScreen("workflow/med17-calibration.png") { AppBehindDialog(CalibrationTab.KFMIOP) }
+    captureScreen("workflow/med17-calibration.png") { AppBehindDialog(CalibrationTab.TORQUE) }
     captureScreen("med17/fueling_med17.png") { AppBehindDialog(CalibrationTab.FUELING) }
 
     // Dual Injection: Port Injector tab (scaled constant computed)
@@ -969,21 +967,20 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
         filename = "med17/kfmirl_med17.png",
         waitMs = 600,
         interact = { scene, frame ->
-            scene.clickText("KFLMIRL (Comparison)", frame)
+            scene.clickText("KFLMIRL", frame)
             renderFor(scene, 500) { frame[0]++ }
         },
     ) {
-        AppBehindDialog(CalibrationTab.KFMIRL)
+        AppBehindDialog(CalibrationTab.TORQUE)
     }
     captureInteractive(
         filename = "med17/kfzwop_med17.png",
         waitMs = 600,
         interact = { scene, frame ->
-            scene.clickText("KFZWOP (Comparison)", frame)
             renderFor(scene, 500) { frame[0]++ }
         },
     ) {
-        AppBehindDialog(CalibrationTab.KFZWOP)
+        AppBehindDialog(CalibrationTab.TIMING)
     }
     captureInteractive(
         filename = "med17/kfzw_med17.png",
@@ -995,7 +992,7 @@ private fun captureMed17Documentation(med17Bin: File, med17Xdf: File) {
             }
         },
     ) {
-        AppBehindDialog(CalibrationTab.KFZW)
+        AppBehindDialog(CalibrationTab.TIMING, optimalTiming = false)
     }
 
     // WOT DS1 logs: Dual Injection Split Calculator + PLSOL (Load, Airflow, Power) + Optimizer (Signal chain & Boost Control)
@@ -1819,9 +1816,12 @@ private fun captureOtherPlatform(
     }
     openDraft()
     calibrationTabs.forEach { tab ->
-        captureScreen("$dir/${tab.name.lowercase()}_$dir.png") {
-            MxTApp(NavigationState().also { it.navigateToCalibration(tab) })
+        val name = when (tab) {
+            CalibrationTab.TORQUE -> "kfmiop"
+            CalibrationTab.TIMING -> "kfzw"
+            else -> tab.name.lowercase()
         }
+        captureScreen("$dir/${name}_$dir.png") { if (tab == CalibrationTab.TIMING) MxTApp(timingState()) else AppBehindDialog(tab) }
     }
     toolsTabs.forEach { tab ->
         captureScreen("$dir/tools_${tab.name.lowercase()}_$dir.png") {
@@ -1848,7 +1848,7 @@ private fun captureTestDialogs() {
         )
     }
     captureScreen("dialogs/write_confirmation_plain.png") {
-        AppBehindDialog(CalibrationTab.KFZW)
+        AppBehindDialog(CalibrationTab.TIMING, optimalTiming = false)
         AlertDialog(
             onDismissRequest = {},
             title = { Text("Write KFZW") },
@@ -1884,9 +1884,16 @@ private fun captureTestDialogs() {
     }
 }
 
+/** The timing page with KFZW on it. */
+private fun timingState() = NavigationState().also {
+    it.optimalTimingShown = false
+    it.navigateToCalibration(CalibrationTab.TIMING)
+}
+
 @Composable
-private fun AppBehindDialog(tab: CalibrationTab) {
+private fun AppBehindDialog(tab: CalibrationTab, optimalTiming: Boolean = true) {
     val navState = NavigationState()
+    navState.optimalTimingShown = optimalTiming
     navState.navigateToCalibration(tab)
     MxTApp(navState)
 }

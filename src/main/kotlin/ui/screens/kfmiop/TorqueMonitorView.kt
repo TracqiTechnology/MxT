@@ -15,6 +15,7 @@ import domain.model.me7.MonitorTable
 import domain.port.BinWriteOutcome
 import kotlinx.coroutines.delay
 import ui.components.BoundedWriteStatusLine
+import ui.components.SideBySideTables
 import ui.components.isWritable
 import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqSegmented

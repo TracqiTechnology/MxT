@@ -1,0 +1,271 @@
+package di
+
+import data.model.EcuPlatform
+import data.parser.xdf.TableDefinition
+import data.project.CarContext
+import data.project.draft.Draft
+import data.project.draft.WriteTarget
+import domain.math.map.Map3d
+import domain.model.kfzw.KfzwKnockCell
+import domain.model.kfzw.KfzwKnockOverlayResult
+import domain.port.BinWriteOutcome
+import domain.port.CalibrationMapSlot
+import domain.port.CalibrationState
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.koin.core.parameter.parametersOf
+import ui.screens.kfzw.KfzwViewModel
+import ui.screens.kfzwop.KfzwopViewModel
+import java.io.File
+import java.time.Instant
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private typealias Table = Pair<TableDefinition, Map3d>
+
+/** What the timing page keeps, drops and writes, on made-up maps whose cells are told apart by hand. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class TimingPageViewModelTest {
+
+    private val load = arrayOf(50.0, 100.0, 150.0)
+    private val rpm = arrayOf(2000.0, 5000.0)
+    private val atRest = arrayOf(arrayOf(24.0, 18.0, 12.0), arrayOf(28.0, 20.0, 14.0))
+    private val switched = arrayOf(arrayOf(21.0, 15.0, 9.0), arrayOf(25.0, 17.0, 11.0))
+
+    /** A 2 x 3 map; the ones that share [axes] stand on the same breakpoints in the file. */
+    private fun table(name: String, cells: Array<Array<Double>>, z: Int, axes: Int = 0x100, load: Array<Double> = this.load): Table =
+        fakeTableDef(name, name, "deg", rows = 2, cols = 3, xAddress = axes, yAddress = axes + 0x10, zAddress = z) to Map3d(load, rpm, cells)
+
+    private val kfmiop = table("KFMIOP", arrayOf(arrayOf(30.0, 60.0, 85.0), arrayOf(32.0, 62.0, 88.0)), z = 0x220, axes = 0x200)
+    private val scalarKfmiop: Table = fakeTableDef("KFMIOP", "Scalar", "%", rows = 1, cols = 1) to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(150.0)))
+
+    private class Page(val scope: TestScope, val cal: FakeCalibrationRepository, val writer: FakeBinWriteGateway, val logs: FakeLogSessionRepository) {
+        fun written(name: String): Map3d = writer.writtenBatches.last().second.single { it.first.tableName == name }.second
+    }
+
+    private inline fun <reified VM : Any> page(tmp: File, slot: CalibrationMapSlot, family: EcuPlatform, vararg tables: Table, crossinline check: Page.(VM) -> Unit) = runTest {
+        val bin = File(tmp, "r1.bin").apply { writeBytes(ByteArray(64)) }
+        val cal = FakeCalibrationRepository(CalibrationState(tables = tables.toList(), tableDefinitions = tables.map { it.first }, binFile = bin, mapSource = bin))
+        cal.assignSlot(slot, tables[0])
+        cal.assignSlot(CalibrationMapSlot.KFMIOP, tables.last())
+        val writer = FakeBinWriteGateway(WriteTarget.ToDraft(Draft(carId = "car-1", number = 1, parent = 0, binFile = bin, createdAt = Instant.EPOCH)))
+        val logs = FakeLogSessionRepository()
+        val koinApp = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal, writer, logsFactory = { logs }))
+        )
+        try {
+            val ctx = CarContext.forPlatform(family)
+            val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "timing-page")
+            Page(this, cal, writer, logs).check(scope.get<VM> { parametersOf(ctx) })
+            scope.close()
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    private fun Map3d.typed(row: Int, column: Int, value: Double) = Map3d(this).also { it.zAxis[row][column] = value }
+    private fun Map3d?.cells() = this!!.zAxis.map { it.toList() }
+    private fun Array<Array<Double>>.cells() = map { it.toList() }
+    private fun flat(value: Double) = Map3d(load, rpm, Array(2) { Array(3) { value } })
+
+    /** Knock of [retard] degrees in the cell at 5000 rpm and 150 % load. */
+    private fun knock(retard: Double) = KfzwKnockOverlayResult(
+        rpmOnXAxis = false, xAxis = load.toDoubleArray(), yAxis = rpm.toDoubleArray(),
+        cells = Array(2) { r -> Array(3) { c -> if (r == 1 && c == 2) KfzwKnockCell(5000.0, 150.0, 5, 5, retard, retard, null, retard) else KfzwKnockCell(rpm[r], load[c], 0, 0, 0.0, 0.0, null, 0.0) } },
+        totalSamples = 5, knockEventSamples = 5, maxKrObservedDeg = retard, affectedCellCount = 1
+    )
+
+    // ── The maps for the two cam positions ────────────────────────────────
+
+    @Test
+    fun `paste and reset on KFZW2 leave KFZW alone`(@TempDir tmp: File) =
+        page<KfzwViewModel>(tmp, CalibrationMapSlot.KFZW, EcuPlatform.ME7, table("KFZW", atRest, 0x120), table("KFZW2", switched, 0x140), kfmiop) { vm ->
+            vm.updateSingleCalculated(vm.uiState.value.calculated!!.typed(0, 0, 30.0))
+            vm.showSwitched(true)
+            assertNull(vm.pasteSingleMap(flat(5.0)))
+            assertEquals(flat(5.0).cells(), vm.uiState.value.switched!!.output.cells())
+            assertEquals(listOf(30.0, 18.0, 12.0), vm.uiState.value.outputKfzw.cells()[0], "KFZW keeps what was typed")
+            vm.requestSingleWrite()
+            assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+            assertEquals(flat(5.0).cells(), written("KFZW2").cells())
+            assertEquals(listOf(30.0, 18.0, 12.0), written("KFZW").cells()[0])
+
+            vm.resetSingle()
+            assertEquals(switched.cells(), vm.uiState.value.switched!!.output.cells())
+            assertEquals(30.0, vm.uiState.value.outputKfzw.cells()[0][0], "Reset is for the map that is shown")
+            vm.showSwitched(false)
+            assertNull(vm.pasteSingleMap(flat(6.0)))
+            vm.resetSingle()
+            assertEquals(atRest.cells(), vm.uiState.value.outputKfzw.cells(), "Reset takes a pasted map back")
+        }
+
+    @Test
+    fun `paste and reset on KFZWOP2 leave KFZWOP alone`(@TempDir tmp: File) =
+        page<KfzwopViewModel>(tmp, CalibrationMapSlot.KFZWOP, EcuPlatform.ME7, table("KFZWOP", atRest, 0x120), table("KFZWOP2", switched, 0x140), kfmiop) { vm ->
+            vm.updateCalculated(vm.uiState.value.calculated!!.typed(0, 0, 30.0))
+            vm.showSwitched(true)
+            assertNull(vm.pasteMap(flat(5.0)))
+            assertEquals(flat(5.0).cells(), vm.uiState.value.switched!!.output.cells())
+            assertEquals(listOf(30.0, 18.0, 12.0), vm.uiState.value.outputKfzwop.cells()[0])
+            vm.resetShown()
+            assertEquals(switched.cells(), vm.uiState.value.switched!!.output.cells())
+            assertEquals(30.0, vm.uiState.value.outputKfzwop.cells()[0][0])
+            vm.showSwitched(false)
+            assertNull(vm.pasteMap(flat(6.0)))
+            vm.resetShown()
+            assertEquals(atRest.cells(), vm.uiState.value.outputKfzwop.cells())
+        }
+
+    // ── What the edits belong to ──────────────────────────────────────────
+
+    @Test
+    fun `typed timing does not go to another map that holds the same values`(@TempDir tmp: File) {
+        val other = table("KFZW copy", atRest, 0x920, axes = 0x900)
+        page<KfzwViewModel>(tmp, CalibrationMapSlot.KFZW, EcuPlatform.ME7, table("KFZW", atRest, 0x120), other, kfmiop) { vm ->
+            vm.updateSingleCalculated(vm.uiState.value.calculated!!.typed(0, 0, 30.0))
+            vm.selectKfzwMap(other.first)
+            assertEquals("KFZW copy", vm.uiState.value.kfzwMapName)
+            assertEquals(atRest.cells(), vm.uiState.value.outputKfzw.cells())
+        }
+        page<KfzwopViewModel>(tmp, CalibrationMapSlot.KFZWOP, EcuPlatform.ME7, table("KFZWOP", atRest, 0x120), other, kfmiop) { vm ->
+            vm.updateCalculated(vm.uiState.value.calculated!!.typed(0, 0, 30.0))
+            vm.selectKfzwopMap(other.first)
+            assertEquals("KFZW copy", vm.uiState.value.kfzwopMapName)
+            assertEquals(atRest.cells(), vm.uiState.value.outputKfzwop.cells())
+        }
+    }
+
+    @Test
+    fun `typed timing stays when a draft of the same revision is opened`(@TempDir tmp: File) =
+        page<KfzwViewModel>(tmp, CalibrationMapSlot.KFZW, EcuPlatform.ME7, table("KFZW", atRest, 0x120), kfmiop) { vm ->
+            vm.updateSingleCalculated(vm.uiState.value.calculated!!.typed(0, 0, 30.0))
+            val draft = File(tmp, "r2.bin").apply { writeBytes(ByteArray(64)) }
+            cal.updateState { it.copy(binFile = draft, mapSource = draft) }
+            assertEquals(30.0, vm.uiState.value.outputKfzw.cells()[0][0])
+        }
+
+    @Test
+    fun `the file's rpm axis typed back after a paste is the axis that is written`(@TempDir tmp: File) =
+        page<KfzwViewModel>(tmp, CalibrationMapSlot.KFZW, EcuPlatform.ME7, table("KFZW", atRest, 0x120), kfmiop) { vm ->
+            // Rows of 10 and 20 degrees at 3000 and 5000 rpm.
+            assertNull(vm.pasteSingleMap(Map3d(load, arrayOf(3000.0, 5000.0), arrayOf(Array(3) { 10.0 }, Array(3) { 20.0 }))))
+            vm.updateSingleYAxis(arrayOf(arrayOf(4000.0, 5000.0)))
+            assertEquals(listOf(15.0, 20.0), vm.uiState.value.outputKfzw.cells().map { it[0] }, "4000 rpm is halfway")
+            vm.updateSingleYAxis(arrayOf(rpm.copyOf()))
+            assertEquals(rpm.toList(), vm.uiState.value.outputKfzw!!.yAxis.toList())
+            vm.requestSingleWrite()
+            assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+            assertEquals(rpm.toList(), written("KFZW").yAxis.toList())
+        }
+
+    // ── Knock ─────────────────────────────────────────────────────────────
+
+    @Test
+    fun `knock is not taken out while the logs are being read again`(@TempDir tmp: File) =
+        page<KfzwViewModel>(tmp, CalibrationMapSlot.KFZW, EcuPlatform.ME7, table("KFZW", atRest, 0x120), kfmiop) { vm ->
+            logs.nextKfzwKnockOverlay = knock(3.0)
+            vm.refreshKnockOverlay(listOf(File("pull.csv")))
+            scope.advanceUntilIdle()
+            assertTrue(vm.uiState.value.canApplyKnock)
+
+            val gate = CompletableDeferred<Unit>()
+            logs.suspendGate = gate
+            logs.nextKfzwKnockOverlay = knock(4.5)
+            vm.setKnockMarginFactor(1.25)
+            assertFalse(vm.uiState.value.canApplyKnock, "what is there was worked out with the other margin")
+            vm.applyKnockRetard()
+            assertEquals(atRest.cells(), vm.uiState.value.outputKfzw.cells())
+
+            gate.complete(Unit)
+            scope.advanceUntilIdle()
+            assertTrue(vm.uiState.value.canApplyKnock)
+            vm.applyKnockRetard()
+            assertEquals(14.0 - 4.5, vm.uiState.value.outputKfzw.cells()[1][2])
+            vm.resetSingle()
+            assertEquals(atRest.cells(), vm.uiState.value.outputKfzw.cells(), "Reset puts the knock back too")
+            assertNull(vm.uiState.value.knockAppliedNote)
+        }
+
+    @Test
+    fun `knock found for KFZW alone is not used once the definition brings KFZW2`(@TempDir tmp: File) =
+        page<KfzwViewModel>(tmp, CalibrationMapSlot.KFZW, EcuPlatform.ME7, table("KFZW", atRest, 0x120), kfmiop) { vm ->
+            logs.nextKfzwKnockOverlay = knock(3.0)
+            vm.refreshKnockOverlay(listOf(File("pull.csv")))
+            scope.advanceUntilIdle()
+            val second = table("KFZW2", switched, 0x140)
+            cal.updateState { it.copy(tables = it.tables + second, tableDefinitions = it.tableDefinitions + second.first) }
+            assertNotNull(vm.uiState.value.switched)
+            assertFalse(vm.uiState.value.canApplyKnock, "the logs were not told apart by the cam")
+        }
+
+    // ── DS1's switch maps ─────────────────────────────────────────────────
+
+    private val gas = table("KFZW Gas 0", atRest, 0x320, axes = 0x300)
+    private val ethanol = table("KFZW Ethanol 0", switched, 0x420, axes = 0x400)
+
+    private fun switchPage(tmp: File, vararg maps: Table, check: Page.(KfzwViewModel) -> Unit) =
+        page<KfzwViewModel>(tmp, CalibrationMapSlot.KFZW, EcuPlatform.MED17, *maps, scalarKfmiop) { vm ->
+            cal.replaceAllKfzwSwitchMaps(maps.map { it.first })
+            assertTrue(vm.uiState.value.useMultiSwitchMode)
+            check(vm)
+        }
+
+    @Test
+    fun `reset takes back a switch map's typed, pasted and pulled cells`(@TempDir tmp: File) = switchPage(tmp, gas, ethanol) { vm ->
+        vm.updateSwitchCalculated(vm.uiState.value.activeSwitchCalculated!!.typed(0, 0, 30.0))
+        vm.setActiveSwitchIndex(1)
+        vm.updateSwitchCalculated(vm.uiState.value.activeSwitchCalculated!!.typed(0, 0, 31.0))
+        assertTrue(vm.uiState.value.activeSwitchIsEdited)
+        vm.resetSwitch()
+        assertEquals(switched.cells(), vm.uiState.value.activeSwitchOutput.cells())
+        assertNull(vm.pasteSwitchMap(flat(5.0)))
+        assertEquals(flat(5.0).cells(), vm.uiState.value.activeSwitchOutput.cells())
+        vm.resetSwitch()
+        assertEquals(switched.cells(), vm.uiState.value.activeSwitchOutput.cells())
+
+        logs.nextKfzwKnockOverlay = knock(3.0)
+        vm.refreshKnockOverlay(listOf(File("pull.csv")))
+        scope.advanceUntilIdle()
+        vm.applyKnockRetard()
+        assertEquals(listOf(25.0, 17.0, 8.0), vm.uiState.value.activeSwitchOutput.cells()[1], "3 degrees out of the 11 at 150 %")
+        vm.resetSwitch()
+        assertEquals(switched.cells(), vm.uiState.value.activeSwitchOutput.cells())
+        vm.setActiveSwitchIndex(0)
+        assertEquals(30.0, vm.uiState.value.activeSwitchOutput.cells()[0][0], "the other map keeps its own")
+    }
+
+    @Test
+    fun `a switch map keeps its typed cells when the list around it changes`(@TempDir tmp: File) = switchPage(tmp, gas, ethanol) { vm ->
+        vm.setActiveSwitchIndex(1)
+        vm.updateSwitchCalculated(vm.uiState.value.activeSwitchCalculated!!.typed(0, 0, 31.0))
+        vm.removeSwitchMap(0)
+        vm.setActiveSwitchIndex(0)
+        assertEquals(listOf(31.0, 15.0, 9.0), vm.uiState.value.activeSwitchOutput.cells()[0], "it moved up")
+        cal.replaceAllKfzwSwitchMaps(listOf(gas.first, ethanol.first))
+        vm.setActiveSwitchIndex(1)
+        assertEquals(listOf(31.0, 15.0, 9.0), vm.uiState.value.activeSwitchOutput.cells()[0], "and down again")
+        vm.setActiveSwitchIndex(0)
+        assertEquals(atRest.cells(), vm.uiState.value.activeSwitchOutput.cells())
+    }
+
+    @Test
+    fun `the switch maps are written together or not at all`(@TempDir tmp: File) {
+        val late = table("KFZW Late", switched, 0x420, axes = 0x400, load = arrayOf(80.0, 100.0, 150.0))
+        switchPage(tmp, gas, late) { vm ->
+            assertTrue(vm.uiState.value.canWriteSwitch)
+            vm.updateSwitchTargetMaxLoad("70") // above gas's first breakpoint, below the other's
+            assertFalse(vm.uiState.value.canWriteSwitch)
+            vm.requestSwitchWrite()
+            assertNull(vm.uiState.value.pendingWrite)
+        }
+    }
+}

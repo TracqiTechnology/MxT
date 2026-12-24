@@ -138,7 +138,7 @@ class EuropeanInputAndKfzwWarningReplayTest : ProjectReplayTest() {
             openTab("KFZW")
             assertFalse(exists("kfzw-upward-extrap-warning"), "Stock KFZW has no upward-extrapolation warning")
             editCell("kfzw-input-x_cell_0_11", "390,0")
-            editCell("kfzw-input-cell-15-11", "11,25")
+            editCell("kfzw-calculated-cell-15-11", "11,25")
             waitForTag("kfzw-upward-extrap-warning")
             assertTrue(
                 textUnder("kfzw-upward-extrap-warning").contains("advance timing above the source max-load column"),
@@ -153,9 +153,9 @@ class EuropeanInputAndKfzwWarningReplayTest : ProjectReplayTest() {
             )
             safeClickText("No")
 
-            // Fix input to a safe E85 retard slope using comma decimals -> warning must disappear & write cleanly!
-            editCell("kfzw-input-cell-15-10", "9,00")
-            editCell("kfzw-input-cell-15-11", "8,25")
+            // Less timing at 390 % than the stock map's -1.5 deg at its last breakpoint -> warning must disappear & write cleanly!
+            editCell("kfzw-calculated-cell-15-10", "9,00")
+            editCell("kfzw-calculated-cell-15-11", "-2,25")
             waitUntil(timeoutMillis = WAIT_MS) { !exists("kfzw-upward-extrap-warning") }
             clickWrite("kfzw-write-button")
             assertFalse(exists("kfzw-upward-extrap-dialog-warning"), "Safe slope must not warn in write dialog")
@@ -163,7 +163,7 @@ class EuropeanInputAndKfzwWarningReplayTest : ProjectReplayTest() {
             assertEquals("Written successfully", textUnder("kfzw-write-status"))
             val diskZw = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.KFZW, "KFZW")
             assertEquals(390.0, diskZw.xAxis[11], 0.5, "Comma-decimal KFZW load[11]=390% on disk")
-            assertTrue(diskZw.zAxis[15][11] in -13.5..5.0, "Safe extrapolated KFZW timing on disk: ${diskZw.zAxis[15][11]}")
+            assertEquals(listOf(9.0, -2.25), diskZw.zAxis[15].takeLast(2), "KFZW on disk is what was typed")
 
             // 4. Tools -> Axis Rescaler with comma-decimal axis & map entries
             openSection("Tools")

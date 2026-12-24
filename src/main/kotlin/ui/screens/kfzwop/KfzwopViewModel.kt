@@ -6,10 +6,12 @@ import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import domain.math.AxisRescaler
+import domain.math.CellEdits
 import domain.math.RescaleAxis
 import domain.math.SharedAxisResample
 import domain.math.map.Map3d
 import domain.math.map.snappedTo
+import domain.math.with
 import domain.model.kfzw.CamTiming
 import domain.model.me7.MonitorMap
 import domain.model.me7.MonitorTable
@@ -67,7 +69,11 @@ data class KfzwopUiState(
     val med17Variants: List<Pair<String, TableDefinition?>> = emptyList(),
     val editedXAxis: Array<Array<Double>> = arrayOf(emptyArray()),
     val editedYAxis: Array<Array<Double>> = arrayOf(emptyArray()),
-    val editedInputMap: Map3d? = null,
+    /** The map that is put on the axes above: the file's, or one that was pasted. */
+    val source: Map3d? = null,
+    /** [source] on the axes above, and what the user typed into it. */
+    val calculated: Map3d? = null,
+    val edits: CellEdits? = null,
     val sourceAxesUnusable: Boolean = false,
     val rescaleResult: AxisRescaler.RescaleResult? = null,
     val outputKfzwop: Map3d? = null,
@@ -85,6 +91,14 @@ data class KfzwopUiState(
     val monitorOutcomes: Map<MonitorMap, BinWriteOutcome> = emptyMap()
 ) {
     val kfzwopMapConfigured: Boolean get() = kfzwopPair != null
+    /** What is missing for the write, whether or not a draft is open for it. */
+    val writeOffReason: String? get() = when {
+        canWrite -> null
+        sourceAxesUnusable -> "Nothing can be calculated: this KFZWOP map's axes are not strictly increasing."
+        !binLoaded -> "Load a BIN file to write."
+        !kfzwopMapConfigured -> "Select the KFZWOP map definition."
+        else -> "An axis is not valid."
+    }
     val kfzwopMapName: String? get() = kfzwopPair?.first?.tableName
     val originalKfzwop: Map3d? get() = kfzwopPair?.second
     val extrapolatedCount: Int get() = rescaleResult?.extrapolatedCount ?: 0
@@ -95,7 +109,7 @@ data class KfzwopUiState(
     private val shownSwitched: SwitchedTiming? get() = switched.takeIf { showSwitched }
     val shownName: String get() = if (shownSwitched != null) "KFZWOP2" else "KFZWOP"
     val shownOriginal: Map3d? get() = shownSwitched?.original ?: originalKfzwop
-    val shownEdited: Map3d? get() = shownSwitched?.edited ?: editedInputMap
+    val shownIsEdited: Boolean get() = shownSwitched?.changed ?: (edits != null || source != originalKfzwop)
     val shownOutput: Map3d? get() = shownSwitched.let { if (it != null) it.output else outputKfzwop }
     val writtenMaps: String get() = timingMapsWritten("KFZWOP", originalKfzwop, outputKfzwop, switched)
 }
@@ -182,7 +196,7 @@ class KfzwopViewModel(
     )
     val uiState: StateFlow<KfzwopUiState> = _uiState.asStateFlow()
 
-    private var lastInputKfzwop: Map3d? = null
+    private var lastKfzwopPair: Pair<TableDefinition, Map3d>? = null
     private var kfmiopSyncYAxis: Array<Double>? = null
     private var kfmiopSyncXAxis: Array<Double>? = null
 
@@ -219,8 +233,18 @@ class KfzwopViewModel(
         rebuildState { it.copy(editedYAxis = newData) }
     }
 
-    fun updateInputMap(newMap: Map3d) {
-        rebuildState { it.withShown(newMap) }
+    /** Takes the cells the user typed into the calculated table that is shown. */
+    fun updateCalculated(typed: Map3d) {
+        rebuildState { state ->
+            val switched = state.switched
+            if (state.showSwitched && switched != null) state.copy(switched = switched.withCells(typed))
+            else state.copy(edits = state.calculated?.let { CellEdits.between(it, typed) })
+        }
+    }
+
+    /** Takes back what was typed or pasted into the table that is shown; the axes stay. */
+    fun resetShown() {
+        rebuildState { state -> state.shownOriginal?.let { state.withShown(Map3d(it)) } ?: state }
     }
 
     /** Shows KFZWOP2, the map for the switched cam, in the place of KFZWOP. */
@@ -229,7 +253,7 @@ class KfzwopViewModel(
     }
 
     private fun KfzwopUiState.withShown(map: Map3d): KfzwopUiState =
-        if (showSwitched && switched != null) copy(switched = switched.copy(edited = map)) else copy(editedInputMap = map)
+        if (showSwitched && switched != null) copy(switched = switched.copy(source = map, edits = null)) else copy(source = map, edits = null)
 
     fun applySyncYAxis(syncAxis: Array<Double>) {
         rebuildState { it.copy(editedYAxis = arrayOf(syncAxis.copyOf())) }
@@ -366,8 +390,9 @@ class KfzwopViewModel(
         val switchedPair = if (camSwitches) CamTiming.switched(kfzwopPair, cal.tables) else null
         val monitor = if (monitorsTorque) TorqueMonitor.timing(listOfNotNull(inputKfzwop, switchedPair?.second), cal.tables) else null
         val med17Variants = KfzwopUiMapper.resolveMed17Variants(cal.tables, hasDualInjectionVariants)
-        val inputChanged = inputKfzwop != lastInputKfzwop
-        lastInputKfzwop = inputKfzwop
+        // Another map with the same values is another map: what was typed stays with the one it was typed for.
+        val inputChanged = kfzwopPair != lastKfzwopPair
+        lastKfzwopPair = kfzwopPair
 
         val sourceAxesUnusable = inputKfzwop != null && !KfzwopUiMapper.canResampleFrom(inputKfzwop)
         val syncRefusal = if (kfmiopPair?.first?.kpAddressNote == true) {
@@ -386,26 +411,25 @@ class KfzwopViewModel(
                 else arrayOf(emptyArray())
             } else state.editedYAxis
 
-            val editedInputMap = if (inputChanged) {
-                inputKfzwop?.let { Map3d(it) }
-            } else state.editedInputMap
+            val source = if (inputChanged) inputKfzwop?.let { Map3d(it) } else state.source
+            val edits = if (inputChanged) null else state.edits
 
             val rescaleResult = if (
-                editedInputMap != null && !sourceAxesUnusable &&
+                source != null && !sourceAxesUnusable &&
                 editedXAxis.isNotEmpty() && editedXAxis[0].isNotEmpty()
             ) {
                 val newXAxis = editedXAxis[0]
                 val newYAxis = if (editedYAxis.isNotEmpty() && editedYAxis[0].isNotEmpty()) editedYAxis[0] else null
-                runCatching { SharedAxisResample.resample(editedInputMap, newXAxis, newYAxis) }.getOrNull()
+                runCatching { SharedAxisResample.resample(source, newXAxis, newYAxis) }.getOrNull()
             } else null
 
-            val outputKfzwop = rescaleResult?.rescaledMap
+            val calculated = rescaleResult?.rescaledMap
+            val outputKfzwop = calculated?.with(edits)
             val switched = switchedPair?.let { (definition, original) ->
-                val edited = state.switched?.takeIf { it.definition == definition && it.original == original }?.edited ?: Map3d(original)
-                val output = if (rescaleResult == null) null else runCatching {
-                    SharedAxisResample.resample(edited, editedXAxis[0], editedYAxis.firstOrNull()?.takeIf { it.isNotEmpty() }).rescaledMap
-                }.getOrNull()
-                SwitchedTiming(definition, original, edited, output)
+                val kept = state.switched?.takeIf { it.definition == definition && it.original == original } ?: SwitchedTiming(definition, original, Map3d(original))
+                kept.copy(calculated = if (rescaleResult == null) null else runCatching {
+                    SharedAxisResample.resample(kept.source, editedXAxis[0], editedYAxis.firstOrNull()?.takeIf { it.isNotEmpty() }).rescaledMap
+                }.getOrNull())
             }
             val canWrite = cal.binLoaded && kfzwopPair != null && outputKfzwop != null && (switched == null || switched.output != null)
 
@@ -418,7 +442,9 @@ class KfzwopViewModel(
                 med17Variants = med17Variants,
                 editedXAxis = editedXAxis,
                 editedYAxis = editedYAxis,
-                editedInputMap = editedInputMap,
+                source = source,
+                edits = edits,
+                calculated = calculated,
                 sourceAxesUnusable = sourceAxesUnusable,
                 rescaleResult = rescaleResult,
                 outputKfzwop = outputKfzwop,

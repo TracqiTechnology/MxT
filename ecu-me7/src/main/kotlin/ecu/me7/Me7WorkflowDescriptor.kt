@@ -58,10 +58,8 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationWorkflowId.CLOSED_LOOP,
         CalibrationWorkflowId.OPEN_LOOP,
         CalibrationWorkflowId.PLSOL,
-        CalibrationWorkflowId.KFMIOP,
-        CalibrationWorkflowId.KFMIRL,
-        CalibrationWorkflowId.KFZWOP,
-        CalibrationWorkflowId.KFZW,
+        CalibrationWorkflowId.TORQUE,
+        CalibrationWorkflowId.TIMING,
         CalibrationWorkflowId.KFVPDKSD,
         CalibrationWorkflowId.WDKUGDN,
         CalibrationWorkflowId.LDRPID,
@@ -80,10 +78,8 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationWorkflowId.CLOSED_LOOP -> "#closed-loop-mlhfm"
         CalibrationWorkflowId.OPEN_LOOP -> "#open-loop-mlhfm"
         CalibrationWorkflowId.PLSOL -> "#plsol---pressure-to-load-conversion"
-        CalibrationWorkflowId.KFMIOP -> "#kfmiop-loadfill-to-torque"
-        CalibrationWorkflowId.KFMIRL -> "#kfmirl-torque-request-to-loadfill-request"
-        CalibrationWorkflowId.KFZWOP -> "#kfzwop-optimal-ignition-timing"
-        CalibrationWorkflowId.KFZW -> "#kfzw2-ignition-timing"
+        CalibrationWorkflowId.TORQUE -> "#kfmiop-loadfill-to-torque"
+        CalibrationWorkflowId.TIMING -> "#kfzwop-optimal-ignition-timing"
         CalibrationWorkflowId.KFVPDKSD -> "#kfvpdksd-throttle-transition"
         CalibrationWorkflowId.WDKUGDN -> "#wdkugdn-throttle-body-choke-point"
         CalibrationWorkflowId.LDRPID -> "#ldrpid-feed-forward-pid"

@@ -182,11 +182,24 @@ abstract class ProjectReplayTest : ReplayTestBase() {
         }
     }
 
-    protected fun SkikoComposeUiTest.openTab(label: String) {
-        val tab = onNode(hasText(label) and hasClickAction())
-        runCatching { tab.performScrollTo() } // the rail scrolls, the tabs inside a screen do not
-        tab.performClick()
-        waitForIdle()
+    protected fun SkikoComposeUiTest.openTab(label: String) = openCalibrationTab(label)
+
+    /** The torque page's one write put KFMIRL in the file too: read again, it is the inverse of the KFMIOP shown, to a count. */
+    protected fun SkikoComposeUiTest.assertKfmirlFollows(tab: String = "KFMIRL") {
+        openTab(tab)
+        val cell = Regex("kfmirl-(original|calculated)-cell-(\\d+)-(\\d+)")
+        fun shown(): Map<String, Map<String, Double>> = onAllNodes(SemanticsMatcher("a KFMIRL cell") { node ->
+            node.config.getOrNull(SemanticsProperties.TestTag)?.matches(cell) == true
+        }).fetchSemanticsNodes().map { node ->
+            val (table, r, c) = cell.matchEntire(node.config[SemanticsProperties.TestTag])!!.destructured
+            Triple(table, "$r-$c", node.config[SemanticsProperties.Text].joinToString("") { it.text }.toDouble())
+        }.groupBy { it.first }.mapValues { (_, cells) -> cells.associate { it.second to it.third } }
+        waitUntil("the file holds the $tab the page works out", timeoutMillis = 30_000) {
+            val tables = shown()
+            val file = tables["original"].orEmpty()
+            val calculated = tables["calculated"].orEmpty()
+            file.size > 50 && file.keys == calculated.keys && file.all { (at, load) -> kotlin.math.abs(load - calculated.getValue(at)) <= 0.05 }
+        }
     }
 
     /** Add customer → the dialog → Add; lands on the customer's home. */

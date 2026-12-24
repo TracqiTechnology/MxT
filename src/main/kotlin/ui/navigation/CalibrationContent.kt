@@ -23,10 +23,8 @@ import ui.screens.fueling.FuelingScreen
 import ui.screens.fueltrim.FuelTrimScreen
 import ui.screens.intaketemp.IntakeTempScreen
 import ui.screens.kfmiop.KfmiopScreen
-import ui.screens.kfmirl.KfmirlScreen
 import ui.screens.kfvpdksd.KfvpdksdScreen
-import ui.screens.kfzw.KfzwScreen
-import ui.screens.kfzwop.KfzwopScreen
+import ui.screens.kfzw.TimingScreen
 import ui.screens.ldrpid.LdrpidScreen
 import ui.screens.me7maps.Me7ProtectionScreen
 import ui.screens.openloop.OpenLoopScreen
@@ -99,10 +97,12 @@ fun CalibrationContent(navState: NavigationState) {
                 )
                 CalibrationTab.FUEL_TRIM -> FuelTrimScreen()
                 CalibrationTab.PLSOL -> PlsolScreen(initialTab = navState.plsolTab)
-                CalibrationTab.KFMIOP -> KfmiopScreen()
-                CalibrationTab.KFMIRL -> KfmirlScreen()
-                CalibrationTab.KFZWOP -> KfzwopScreen()
-                CalibrationTab.KFZW -> KfzwScreen()
+                CalibrationTab.TORQUE -> KfmiopScreen()
+                CalibrationTab.TIMING -> TimingScreen(
+                    kfzwopLabel = EcuModules.forPlatform(platform).workflow.nomenclature.kfzwopLabel,
+                    optimalShown = navState.optimalTimingShown,
+                    onShow = { navState.optimalTimingShown = it }
+                )
                 CalibrationTab.KFVPDKSD -> KfvpdksdScreen()
                 CalibrationTab.WDKUGDN -> WdkugdnScreen()
                 CalibrationTab.LDRPID -> LdrpidScreen()

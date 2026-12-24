@@ -74,7 +74,7 @@ class Med17KfmiopScreenTest : Med17ScreenTestBase() {
     fun kfmiopWriteButtonEnabledFor2DMode() = runComposeUiTest {
         setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
         // 2D mode: write button uses the platform-aware label
-        onNodeWithText("Write KFLMIOP to R1").assertIsEnabled()
+        onNodeWithText("Write KFLMIOP + KFLMIRL to R1").assertIsEnabled()
     }
 
     @Test
@@ -83,15 +83,15 @@ class Med17KfmiopScreenTest : Med17ScreenTestBase() {
 
         val kfmiopPair = selectedMap(CalibrationMapSlot.KFMIOP)!!
 
-        // Click Write KFLMIOP
-        onNodeWithText("Write KFLMIOP to R1").performClick()
-        onNodeWithText("Are you sure you want to write KFLMIOP to the binary?").assertExists()
+        // Click Write KFLMIOP + KFLMIRL
+        onNodeWithText("Write KFLMIOP + KFLMIRL to R1").performClick()
+        onNodeWithText("Are you sure you want to write KFLMIOP and KFLMIRL to the binary?").assertExists()
         onNodeWithText("Yes").performClick()
         waitForIdle()
 
-        // Binary diff: only KFMIOP address range should be modified
+        // Binary diff: only the address ranges of KFMIOP and the KFMIRL that follows it should be modified
         BinaryDiffHelper.assertOnlyExpectedBytesChanged(
-            stockBinCopy, tempBinFile, kfmiopPair.first
+            stockBinCopy, tempBinFile, listOf(kfmiopPair.first, selectedMap(CalibrationMapSlot.KFMIRL)!!.first)
         )
     }
 
@@ -100,7 +100,7 @@ class Med17KfmiopScreenTest : Med17ScreenTestBase() {
         clearMap(CalibrationMapSlot.KFMIOP)
         setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
         onNodeWithText("Not configured").assertExists()
-        onNodeWithText("Write KFLMIOP to R1").assertIsNotEnabled()
+        onNodeWithText("Write KFLMIOP + KFLMIRL to R1").assertIsNotEnabled()
     }
 
     @Test

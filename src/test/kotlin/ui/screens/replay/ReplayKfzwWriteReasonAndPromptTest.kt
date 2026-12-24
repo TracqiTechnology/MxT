@@ -115,7 +115,7 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
 
             // Edit one KFZW ignition cell to a value the 8-bit signed storage
             // (eq X*0.75, hand max = 127 * 0.75 = 95.25) cannot encode.
-            val cell = onNodeWithTag("kfzw-input-cell-0-0")
+            val cell = onNodeWithTag("kfzw-calculated-cell-0-0")
             cell.performClick()
             waitForIdle()
             cell.performClick()

@@ -183,7 +183,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 openKfzwAndSelect()
                 assertKfzwShown("-10.5")
 
-                editCell("kfzw-input-cell-0-8", "-9.75")
+                editCell("kfzw-calculated-cell-0-8", "-9.75")
                 onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
                 waitForIdle()
                 assertTrue(!exists("shared-axis-warning"), "no axis changes, so no map is written along")
@@ -194,7 +194,6 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
                 waitForIdle()
-                openTab("KFZW (Comparison)")
                 assertEquals("-9.75", tagText("kfzw-original-cell-0-8"), "the re-read KFZW")
             }
             reopened(s) { fresh ->
@@ -263,7 +262,6 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
                 waitForIdle()
-                openTab("KFZW (Comparison)")
                 assertEquals("33", tagText("kfzw-original-x-2"), "the re-read third load breakpoint")
                 assertEquals(33.0, parsed("KFZW 16").xAxis[2], 1e-9, "the re-read third load breakpoint of KFZW 16")
             }
@@ -271,8 +269,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 app {
                     openRail("Calibration")
                     openTab("KFZW")
-                    openTab("KFZW (Input)")
-                    assertEquals("33", tagText("kfzw-input-x-2"), "the third load breakpoint after reopening")
+                    assertEquals("33", tagText("kfzw-calculated-x-2"), "the third load breakpoint after reopening")
                 }
                 assertEquals(33.0, parsed("KFZW 16").xAxis[2], 1e-9, "KFZW 16's third load breakpoint after reopening")
                 assertImage(want, fresh.bytes())
@@ -310,7 +307,6 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
                 waitForIdle()
-                openTab("KFZW (Comparison)")
                 assertEquals("33", tagText("kfzw-original-x-2"), "the re-read third load breakpoint")
                 assertEquals(33.0, parsed("KFZW 16").xAxis[2], 1e-9, "the re-read third load breakpoint of KFZW 16")
             }
@@ -318,8 +314,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 app {
                     openRail("Calibration")
                     openTab("KFZW")
-                    openTab("KFZW (Input)")
-                    assertEquals("33", tagText("kfzw-input-x-2"), "the third load breakpoint after reopening")
+                    assertEquals("33", tagText("kfzw-calculated-x-2"), "the third load breakpoint after reopening")
                 }
                 assertEquals(33.0, parsed("KFZW 16").xAxis[2], 1e-9, "KFZW 16's third load breakpoint after reopening")
                 assertImage(want, fresh.bytes())
@@ -368,7 +363,6 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
                 waitForIdle()
-                openTab("KFZW (Comparison)")
                 assertEquals("4760", tagText("kfzw-original-y-12"), "the re-read rpm breakpoint 12")
                 assertRow12Written16Bit()
             }
@@ -376,8 +370,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 app {
                     openRail("Calibration")
                     openTab("KFZW")
-                    openTab("KFZW (Input)")
-                    assertEquals("4760", tagText("kfzw-input-y-12"), "rpm breakpoint 12 after reopening")
+                    assertEquals("4760", tagText("kfzw-calculated-y-12"), "rpm breakpoint 12 after reopening")
                 }
                 assertRow12Written16Bit()
                 assertImage(want, fresh.bytes())
@@ -438,7 +431,6 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
                 waitForIdle()
-                openTab("KFZW (Comparison)")
                 assertEquals("4760", tagText("kfzw-original-y-12"), "the re-read rpm breakpoint 12")
                 assertRow12()
             }
@@ -446,8 +438,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 app {
                     openRail("Calibration")
                     openTab("KFZW")
-                    openTab("KFZW (Input)")
-                    assertEquals("4760", tagText("kfzw-input-y-12"), "rpm breakpoint 12 after reopening")
+                    assertEquals("4760", tagText("kfzw-calculated-y-12"), "rpm breakpoint 12 after reopening")
                 }
                 assertRow12()
                 assertImage(want, fresh.bytes())
@@ -475,7 +466,6 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             assertImage(want, s.bytes())
             s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
             waitForIdle()
-            openTab("KFZW (Comparison)")
             assertEquals("4760", tagText("kfzw-original-y-12"), "the re-read rpm breakpoint 12")
             assertRow12()
         }
@@ -483,8 +473,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             app {
                 openRail("Calibration")
                 openTab("KFZW")
-                openTab("KFZW (Input)")
-                assertEquals("4760", tagText("kfzw-input-y-12"), "rpm breakpoint 12 after reopening")
+                assertEquals("4760", tagText("kfzw-calculated-y-12"), "rpm breakpoint 12 after reopening")
             }
             assertRow12()
             assertImage(want, fresh.bytes())
@@ -552,15 +541,13 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
                 waitForIdle()
-                openTab("KFZW (Comparison)")
                 assertEquals("33", tagText("kfzw-original-x-2"), "the re-read third load breakpoint")
             }
             reopenedWithTheXdf(s, xdf, withKp = false) { fresh ->
                 app {
                     openRail("Calibration")
                     openTab("KFZW")
-                    openTab("KFZW (Input)")
-                    assertEquals("33", tagText("kfzw-input-x-2"), "the third load breakpoint after reopening")
+                    assertEquals("33", tagText("kfzw-calculated-x-2"), "the third load breakpoint after reopening")
                 }
                 assertImage(want, fresh.bytes())
             }
@@ -570,7 +557,6 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
     private fun ComposeUiTest.assertStockLoadAxisHeld(s: ReplaySession) {
         s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
         waitForIdle()
-        openTab("KFZW (Comparison)")
         assertEquals("27", tagText("kfzw-original-x-2"), "the third load breakpoint the app holds")
         assertEquals("-10.5", tagText("kfzw-original-cell-0-8"), "the KFZW the app holds")
     }
@@ -740,10 +726,9 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 awaitProfileSelection(CalibrationMapSlot.KFZWOP, "KFZWOP")
                 openRail("Calibration")
                 openTab("KFZWOP")
-                openTab("KFZWOP (Input)")
-                assertEquals("9.75", tagText("kfzwop-input-x-0"), "KFZWOP first load breakpoint")
-                assertEquals("440", tagText("kfzwop-input-y-0"), "KFZWOP first rpm breakpoint")
-                assertEquals("25.5", tagText("kfzwop-input-cell-0-0"), "KFZWOP z[0][0] = 34 x 0.75")
+                assertEquals("9.75", tagText("kfzwop-calculated-x-0"), "KFZWOP first load breakpoint")
+                assertEquals("440", tagText("kfzwop-calculated-y-0"), "KFZWOP first rpm breakpoint")
+                assertEquals("25.5", tagText("kfzwop-calculated-cell-0-0"), "KFZWOP z[0][0] = 34 x 0.75")
                 assertEquals("5000.00", tagText("kfzwop-output-y_cell_0_12"), "stock KFZWOP rpm[12]")
 
                 editCell("kfzwop-output-y_cell_0_12", "4760")
@@ -762,7 +747,6 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZWOP)))
                 waitForIdle()
-                openTab("KFZWOP (Comparison)")
                 assertEquals("4760", tagText("kfzwop-original-y-12"), "re-read KFZWOP rpm[12]")
                 assertEquals("45", tagText("kfzwop-original-cell-12-0"), "re-read KFZWOP z[12][0] = 60 x 0.75")
             }
@@ -770,9 +754,8 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 app {
                     openRail("Calibration")
                     openTab("KFZWOP")
-                    openTab("KFZWOP (Input)")
-                    assertEquals("4760", tagText("kfzwop-input-y-12"), "KFZWOP rpm[12] after reopening")
-                    assertEquals("45", tagText("kfzwop-input-cell-12-0"), "KFZWOP z[12][0] after reopening")
+                    assertEquals("4760", tagText("kfzwop-calculated-y-12"), "KFZWOP rpm[12] after reopening")
+                    assertEquals("45", tagText("kfzwop-calculated-cell-12-0"), "KFZWOP z[12][0] after reopening")
                 }
                 assertImage(want, fresh.bytes())
             }
@@ -981,12 +964,11 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
 
     /** 0x100FF = 0d ... ff x 0.75 = 9.75 ... 191.25; 0x100C2 = 0b x 40 = 440; 0x11C72 = 22 x 0.75 = 25.5. */
     private fun ComposeUiTest.assertKfzwShown(cell: String, lastLoad: String = "191.25") {
-        openTab("KFZW (Input)")
-        assertEquals("9.75", tagText("kfzw-input-x-0"), "KFZW first load breakpoint")
-        assertEquals(lastLoad, tagText("kfzw-input-x-11"), "KFZW last load breakpoint")
-        assertEquals("440", tagText("kfzw-input-y-0"), "KFZW first rpm breakpoint")
-        assertEquals("25.5", tagText("kfzw-input-cell-0-0"), "KFZW z[0][0]")
-        assertEquals(cell, tagText("kfzw-input-cell-0-8"), "KFZW z[0][8]")
+        assertEquals("9.75", tagText("kfzw-calculated-x-0"), "KFZW first load breakpoint")
+        assertEquals(lastLoad, tagText("kfzw-calculated-x-11"), "KFZW last load breakpoint")
+        assertEquals("440", tagText("kfzw-calculated-y-0"), "KFZW first rpm breakpoint")
+        assertEquals("25.5", tagText("kfzw-calculated-cell-0-0"), "KFZW z[0][0]")
+        assertEquals(cell, tagText("kfzw-calculated-cell-0-8"), "KFZW z[0][8]")
     }
 
     /** Opens the screen's [button]th "Select Map" picker, clicks the row [table] and sets it. */

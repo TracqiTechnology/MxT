@@ -231,15 +231,15 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             captureAndAudit("me7_09_kfmiop")
 
             openTab("KFMIRL")
-            assertTableUncollapsed("kfmirl-input-root", "me7_10_kfmirl")
+            assertTableUncollapsed("kfmirl-calculated-root", "me7_10_kfmirl")
             captureAndAudit("me7_10_kfmirl")
 
             openTab("KFZWOP")
-            assertTableUncollapsed("kfzwop-input-root", "me7_11_kfzwop")
+            assertTableUncollapsed("kfzwop-calculated-root", "me7_11_kfzwop")
             captureAndAudit("me7_11_kfzwop")
 
             openTab("KFZW")
-            assertTableUncollapsed("kfzw-input-root", "me7_12_kfzw")
+            assertTableUncollapsed("kfzw-calculated-root", "me7_12_kfzw")
             captureAndAudit("me7_12_kfzw")
             onNodeWithTag("kfzw-tab-knock-overlay").performScrollTo()
             click("kfzw-tab-knock-overlay")

@@ -9,7 +9,9 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -28,6 +30,7 @@ import kotlinx.coroutines.sync.withLock
 import org.junit.jupiter.api.Tag
 import replay.ReplayFixtures
 import replay.DraftSessions
+import replay.RawXdf
 import replay.ReplaySession
 import replay.ReplayTestBase
 import support.PrivateTestData
@@ -35,39 +38,19 @@ import support.RequiresPrivateTestData
 import support.nodeText
 import ui.screens.med17.BinaryDiffHelper
 import java.io.File
-import java.io.RandomAccessFile
 import kotlin.math.abs
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.test.fail
 
 /**
- * Bug #13 reproduction (the tuner, Apr/Jul/Dec: "KFLMIOP calculated doesn't
- * transfer over to KFMIRL"): the calculated KFMIOP published by the KFMIOP
- * screen must still reach KFMIRL after MxT's own writes to the same BIN, and
- * must be dropped with a visible reason when the BIN changes outside MxT or a
- * different BIN is loaded.
+ * KFMIOP and KFMIRL on the torque page: KFMIRL is worked out from the KFMIOP shown beside it, and one write puts both in the file.
  *
- * Real wiring end to end on [ReplayTestBase] (#127): the parser collectors run
- * as in Main.kt, and [ReplayHarness.open] loads private copies of the real XDF
- * + BIN through the file preferences and waits until what the screens show
- * matches the bytes on disk. Screens are driven by test tag / visible text.
- * Each flow uses one compose block per app "screen visit"; the write and the
- * app's own asynchronous re-parse complete between the visits, exactly like a
- * user writing on the KFMIOP tab and then opening the KFMIRL tab.
- *
- * The flows live here as plain functions; the @Test methods are declared in
- * the concrete @Tag("replay") classes below so Gradle (and
- * scripts/verify-test-catches-bug) can select them by their declaring class.
- *
- * Expected transfer values are screen-to-screen displayed values (FR
- * MED17.1.62 ~1847119-1847120 / 1847415: KFMIRL is populated as the inverse of
- * KFMIOP, so what KFMIOP shows is what KFMIRL must consume). The anti-vacuity
- * anchor is the stock KFMIOP cell hand-decoded from the BIN bytes at the
- * XDF-declared address — never computed by MxT code.
+ * Real wiring end to end on [ReplayTestBase] (#127): [DraftSessions] loads private copies of the real XDF + BIN, and the page is
+ * driven by test tag and visible text. What was written is read back with [RawXdf], which shares no code with the app, and the
+ * stock KFMIOP cell the targets must move is hand-decoded from the BIN bytes at the XDF-declared address.
  */
 @OptIn(ExperimentalTestApi::class)
 abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
@@ -80,6 +63,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
     protected abstract val kfmiopTitle: String
     /** Platform display label of the KFMIOP tab ("KFLMIOP" on MED17). */
     protected abstract val kfmiopLabel: String
+    protected abstract val kfmirlLabel: String
     /** XDF title of the KFMIRL table (for byte-level write verification). */
     protected abstract val kfmirlTitle: String
     /** Last (highest-load) column index of the KFMIOP table. */
@@ -104,11 +88,9 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
          */
         const val UI_TIMEOUT_MS = 30_000L
 
-        const val NO_STATUS = "<no hand-off status shown on KFMIRL>"
-
         /**
          * Test window for every screen visit. The default 1024x768 is too short
-         * for the MED17 KFMIRL screen: its Write button is squeezed to 10 px on
+         * for the MED17 screens: their Write button is squeezed to 10 px on
          * macOS and to 0x0 with the larger font metrics of the Linux CI runner
          * (reproduced locally with fontScale 1.15), so the click misses and the
          * confirm dialog never opens. The screens have no scroll container, so
@@ -173,12 +155,6 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
     private fun ComposeUiTest.textOf(tag: String): String =
         onNodeWithTag(tag).fetchSemanticsNode()
             .config[SemanticsProperties.Text].joinToString("") { it.text }
-
-    /** The KFMIRL hand-off status line, or [NO_STATUS] when the screen shows none. */
-    private fun ComposeUiTest.kfmirlStatusText(): String =
-        onAllNodesWithTag("kfmirl-workspace-status").fetchSemanticsNodes().singleOrNull()
-            ?.config?.get(SemanticsProperties.Text)?.joinToString("") { it.text }
-            ?: NO_STATUS
 
     private fun ComposeUiTest.awaitNode(matcher: SemanticsMatcher, what: String) {
         try {
@@ -246,16 +222,8 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
         listOf(kfmiopDef()) + if (kfmiopAxesShared) {
             data.writer.BinWriter.sharedAxisSiblings(
                 kfmiopDef(), session.fixture.tables.map { it.first }
-            ) + session.shown("MDNORM").first // the Nm of 100 % torque goes with the torque scale
+            ) + listOf("MDNORM", "KFMRES", "KFMRESK", "KFDMDARO", "KFDMDADP").map { session.shown(it).first } // the torque scale and what is in % of it
         } else emptyList()
-
-    /** Ages the temp BIN so any subsequent write visibly changes lastModified. */
-    private fun ageBin() {
-        assertTrue(
-            tempBinFile.setLastModified(tempBinFile.lastModified() - 60_000),
-            "could not age the temp BIN"
-        )
-    }
 
     private fun kfmiopDef(): TableDefinition = session.shown(kfmiopTitle).first
     private fun kfmirlDef(): TableDefinition = session.shown(kfmirlTitle).first
@@ -266,249 +234,133 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
         return BinaryDiffHelper.readBytes(tempBinFile, z.address.toLong(), length)
     }
 
-    private fun readKfmiopZBytes(): ByteArray = readZBytes(kfmiopDef())
-
-    /** Opens the KFMIRL screen, asserts the hand-off banner, applies it. */
-    private fun ComposeUiTest.openKfmirlAndUseResult() {
-        setContent { ProvideSessionCar { ui.screens.kfmirl.KfmirlScreen() } }
-        waitForIdle()
-        assertTrue(
-            onAllNodesWithTag("kfmirl-use-kfmiop").fetchSemanticsNodes().isNotEmpty(),
-            "the calculated $kfmiopLabel hand-off banner must be offered on KFMIRL"
-        )
-        onNodeWithTag("kfmirl-use-kfmiop").performClick()
+    private fun ComposeUiTest.view(label: String) {
+        onNode(hasText(label) and hasClickAction()).performClick()
         waitForIdle()
     }
 
-    // ── (a) KFMIOP calculate → Write → KFMIRL shows and uses the result ────
+    private fun ComposeUiTest.editCell(tag: String, value: String) {
+        onNodeWithTag(tag).performClick(); waitForIdle()
+        onNodeWithTag(tag).performClick(); waitForIdle()
+        val editor = onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(tag)))
+        editor.performTextReplacement(value)
+        editor.performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        mainClock.advanceTimeBy(300)
+        waitForIdle()
+    }
 
-    protected fun calculatedKfmiopSurvivesItsOwnWriteAndReachesKfmirlFlow() {
-        ageBin()
-        var capturedText = ""
-
-        // Visit 1: KFMIOP tab — type raised targets, write to the BIN. The
-        // app's background re-parse is held back (parse lock) until the screen
-        // is closed, pinning the user flow where navigation happens before the
-        // re-parse — the exact window the tuner's reports describe.
-        val parseLock = session.fixture.storeCalibration.parseMutex
-        runBlocking { parseLock.lock() }
-        try {
-            screenVisit {
-                setContent { ProvideSessionCar { ui.screens.kfmiop.KfmiopScreen() } }
-                typeRaisedTargets()
-                capturedText = textOf("kfmiop-output-cell-0-$lastCol")
-                assertTrue(
-                    abs(capturedText.toDouble() - stockAnchorLastCol) > 0.05,
-                    "anti-vacuity: calculated $capturedText must differ from hand-decoded stock $stockAnchorLastCol"
-                )
-                writeKfmiopThroughScreen()
+    /** Every load KFMIRL asks for within KFMIOP's reach gives, looked up in KFMIOP, the torque it was asked for. */
+    private fun assertKfmirlInvertsKfmiop() {
+        val xdf = RawXdf(xdfFixture)
+        val bin = tempBinFile.readBytes()
+        val iop = xdf.tables.first { it.name == kfmiopTitle }
+        val irl = xdf.tables.first { it.name == kfmirlTitle }
+        val loads = iop.otherAxis(bin).values(bin).flatten()
+        val speeds = iop.speedAxis(bin).values(bin).flatten()
+        var compared = 0
+        for (rpm in irl.speedAxis(bin).values(bin).flatten().filter { it in speeds.first()..speeds.last() }) {
+            val reach = iop.at(bin, loads.first(), rpm)..iop.at(bin, loads.last(), rpm)
+            for (torque in irl.otherAxis(bin).values(bin).flatten().drop(1).filter { it > reach.start + 0.1 && it < reach.endInclusive - 0.1 }) {
+                assertEquals(torque, iop.at(bin, irl.at(bin, torque, rpm), rpm), 0.03, "$kfmirlLabel at $rpm rpm, $torque %")
+                compared++
             }
-        } finally {
-            parseLock.unlock()
         }
+        assertTrue(compared >= 60, "only $compared cells compared")
+    }
 
-        // Bytes on disk: only the KFMIOP table's regions changed (plus the
-        // shared-axis sharers' regions where KFMIOP's axes are shared).
-        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinFile, tempBinFile, kfmiopWriteTables())
+    // ── (a) one write puts KFMIOP and its inverse in the file ──────────────
+
+    protected fun oneWritePutsBothMapsInTheFileFlow() {
+        var kfmiopShown = ""
+        screenVisit {
+            setContent { ProvideSessionCar { ui.screens.kfmiop.KfmiopScreen() } }
+            typeRaisedTargets()
+            kfmiopShown = textOf("kfmiop-output-cell-0-$lastCol")
+            assertTrue(
+                abs(kfmiopShown.toDouble() - stockAnchorLastCol) > 0.05,
+                "anti-vacuity: calculated $kfmiopShown must differ from hand-decoded stock $stockAnchorLastCol"
+            )
+            onNodeWithText("Write $kfmiopLabel + $kfmirlLabel to R1").assertExists()
+            writeKfmiopThroughScreen()
+        }
+        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinFile, tempBinFile, kfmiopWriteTables() + kfmirlDef())
         // Shared-axis resample fix: on ME7 the confirmed batch rewrote the
         // sharers' z data (resampled onto the moved breakpoints).
-        if (kfmiopAxesShared) {
-            for (sharer in kfmiopWriteTables().drop(1)) {
-                val z = sharer.zAxis
-                val length = maxOf(z.rowCount, 1) * maxOf(z.columnCount, 1) * (z.sizeBits / 8)
-                assertTrue(
-                    !BinaryDiffHelper.readBytes(stockBinFile, z.address.toLong(), length)
-                        .contentEquals(readZBytes(sharer)),
-                    "${sharer.tableName} z must be resampled by the KFMIOP batch"
-                )
-            }
-        }
-
-        // Let the app's own re-parse of the written BIN finish.
-        session.awaitShownMatchesDisk(listOf(kfmiopDef()))
-
-        // Visit 2: KFMIRL tab — the result survived MxT's own write.
-        screenVisit {
-            openKfmirlAndUseResult()
-            val applied = textOf("kfmirl-input-cell-0-$lastCol").toDouble()
+        for (written in kfmiopWriteTables().drop(1) + kfmirlDef()) {
+            val z = written.zAxis
+            val length = maxOf(z.rowCount, 1) * maxOf(z.columnCount, 1) * (z.sizeBits / 8)
             assertTrue(
-                abs(applied - capturedText.toDouble()) <= 0.05,
-                "KFMIRL must consume the displayed $kfmiopLabel result: got $applied, " +
-                    "expected $capturedText (±0.05 display quantum)"
+                !BinaryDiffHelper.readBytes(stockBinFile, z.address.toLong(), length).contentEquals(readZBytes(written)),
+                "${written.tableName} must be rewritten by the one write"
             )
+        }
+        assertKfmirlInvertsKfmiop()
+
+        // Bug #13: opened again, the page shows what it wrote, not a second rescale of it.
+        session.awaitShownMatchesDisk(listOf(kfmiopDef(), kfmirlDef()))
+        screenVisit {
+            setContent { ProvideSessionCar { ui.screens.kfmiop.KfmiopScreen() } }
+            waitForIdle()
+            assertEquals(kfmiopShown.toDouble(), textOf("kfmiop-output-cell-0-$lastCol").toDouble(), 0.05, "$kfmiopLabel after its own write")
         }
     }
 
-    // ── (b) KFMIOP Write/Yes, then a screen-driven unrelated write ──────────
+    // ── (b) load requests of the user's own, and KFMIRL written alone ──────
 
-    /**
-     * The Admiral's binding sequence: KFMIOP calculate → KFMIOP Write → Yes →
-     * an unrelated write driven through another screen's Write → Yes (here the
-     * KFMIRL table write on the KFMIRL tab, which never touches the KFMIOP
-     * bytes) → the KFMIRL hand-off banner still offers the result and Use
-     * applies it. Every write goes through a production screen by test tag.
-     */
-    protected fun calculatedKfmiopSurvivesAnUnrelatedWriteFlow() {
-        ageBin()
-        var capturedText = ""
-
-        // Visit 1: KFMIOP tab — type targets, edit the RPM (Y) axis through
-        // the screen (pins the axis-sync flow KFZW/KFZWOP also rely on), then
-        // write KFMIOP through the screen's Write → Yes. The parse lock is
-        // held through the visit so the app's re-parse cannot re-publish the
-        // workspace before the screen is closed (navigation-before-re-parse,
-        // the user flow the tuner reported).
-        val parseLock = session.fixture.storeCalibration.parseMutex
-        runBlocking { parseLock.lock() }
-        try {
-            screenVisit {
-                setContent { ProvideSessionCar { ui.screens.kfmiop.KfmiopScreen() } }
-                typeRaisedTargets()
-
-                val yCellTag = "kfmiop-output-y_cell_0_0"
-                val originalY0 = textOf(yCellTag).toDouble()
-                onNodeWithTag(yCellTag).performClick(); waitForIdle()
-                onNodeWithTag(yCellTag).performClick(); waitForIdle()
-                val editor = onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(yCellTag)))
-                editor.performTextReplacement("%.2f".format(java.util.Locale.ROOT, originalY0 + 24.0))
-                editor.performKeyInput { pressKey(Key.Enter) }
-                waitForIdle()
-                mainClock.advanceTimeBy(300)
-                waitForIdle()
-
-                capturedText = textOf("kfmiop-output-cell-0-$lastCol")
-                writeKfmiopThroughScreen()
-            }
-        } finally {
-            parseLock.unlock()
-        }
-
-        // Bytes on disk: only the KFMIOP table's regions changed so far (plus
-        // the shared-axis sharers' regions where KFMIOP's axes are shared).
-        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinFile, tempBinFile, kfmiopWriteTables())
-        // Let the app's own re-parse of the written BIN finish.
-        session.awaitShownMatchesDisk(listOf(kfmiopDef()))
-
-        val kfmiopBytesAfterOwnWrite = readKfmiopZBytes()
-        val kfmirlBytesBefore = readZBytes(kfmirlDef())
-        val modifiedBefore = tempBinFile.lastModified()
-
-        // Visit 2: KFMIRL tab — the unrelated write, driven through this
-        // screen's own Write → Yes (writes the KFMIRL table; KFMIOP bytes
-        // untouched), then the surviving banner is used.
+    protected fun editedLoadRequestIsWrittenAndKfmirlCanBeWrittenAloneFlow() {
         screenVisit {
-            setContent { ProvideSessionCar { ui.screens.kfmirl.KfmirlScreen() } }
-            waitForIdle()
+            setContent { ProvideSessionCar { ui.screens.kfmiop.KfmiopScreen() } }
+            typeRaisedTargets()
+            val firstRpm = textOf("kfmiop-output-y_cell_0_0").toDouble() + 24.0
+            editCell("kfmiop-output-y_cell_0_0", "%.2f".format(java.util.Locale.ROOT, firstRpm))
 
-            writeThroughScreen("kfmirl-write-button")
-
-            assertTrue(
-                onAllNodesWithTag("kfmirl-use-kfmiop").fetchSemanticsNodes().isNotEmpty(),
-                "the calculated $kfmiopLabel hand-off banner must survive an unrelated MxT write"
-            )
-            // The RPM-axis sync (same survival mechanism KFZW/KFZWOP rely on).
-            onNodeWithText("$kfmiopLabel RPM axis was edited.").assertExists()
-
-            onNodeWithTag("kfmirl-use-kfmiop").performClick()
-            waitForIdle()
-            // No re-publish was possible (KFMIOP screen closed before its
-            // re-parse, KFMIOP bytes untouched by the KFMIRL write), so the
-            // transfer must be text-exact.
-            assertEquals(
-                capturedText, textOf("kfmirl-input-cell-0-$lastCol"),
-                "KFMIRL must consume exactly the value the $kfmiopLabel screen displayed"
-            )
+            view(kfmirlLabel)
+            assertEquals(firstRpm, textOf("kfmirl-output-y_cell_0_0").toDouble(), 0.01, "$kfmirlLabel takes the rpm axis $kfmiopLabel gets")
+            editCell("kfmirl-calculated-cell-3-4", "111")
+            writeKfmiopThroughScreen()
         }
+        val irl = RawXdf(xdfFixture).tables.first { it.name == kfmirlTitle }
+        fun edited(): Double = tempBinFile.readBytes().let { bin ->
+            irl.at(bin, irl.otherAxis(bin).values(bin).flatten()[4], irl.speedAxis(bin).values(bin).flatten()[3])
+        }
+        assertEquals(111.0, edited(), 0.0235, "the load request typed on the page")
+        session.awaitShownMatchesDisk(listOf(kfmiopDef(), kfmirlDef()))
 
-        // The unrelated write committed: lastModified moved, the KFMIRL region
-        // changed on disk, and the KFMIOP bytes are untouched.
-        assertTrue(
-            tempBinFile.lastModified() != modifiedBefore,
-            "the unrelated write must change the BIN's lastModified"
-        )
-        assertTrue(
-            !kfmirlBytesBefore.contentEquals(readZBytes(kfmirlDef())),
-            "the unrelated write must change the KFMIRL bytes on disk"
-        )
-        assertTrue(
-            kfmiopBytesAfterOwnWrite.contentEquals(readKfmiopZBytes()),
-            "the unrelated write must leave the KFMIOP bytes untouched"
-        )
-        // And the screen state after the app's own re-parse matches the disk.
+        val before = tempBinFile.copyTo(File.createTempFile("both_", ".bin").also { it.deleteOnExit() }, overwrite = true)
+        screenVisit {
+            setContent { ProvideSessionCar { ui.screens.kfmiop.KfmiopScreen() } }
+            onNodeWithTag("kfmiop-keep").performClick()
+            view(kfmirlLabel)
+            editCell("kfmirl-calculated-cell-3-4", "112")
+            onNodeWithText("Write $kfmirlLabel to R1").assertExists()
+            writeThroughScreen("kfmiop-write-button") { onNodeWithTag("shared-axis-affected-list").assertDoesNotExist() }
+        }
+        assertEquals(112.0, edited(), 0.0235)
+        BinaryDiffHelper.assertOnlyExpectedBytesChanged(before, tempBinFile, listOf(kfmirlDef()))
         session.awaitShownMatchesDisk(listOf(kfmirlDef()))
     }
 
-    // ── (c) external modification → dropped with a visible reason ──────────
+    // ── (c) another BIN takes the load requests typed for this one away ────
 
-    protected fun externalBinModificationDropsTheResultWithAVisibleReasonFlow() {
-        ageBin()
-
-        // Visit 1: KFMIOP tab — publish a calculated result.
-        screenVisit {
-            setContent { ProvideSessionCar { ui.screens.kfmiop.KfmiopScreen() } }
-            typeRaisedTargets()
-        }
-
-        // Between visits: modify the BIN outside MxT — flip the last byte and
-        // force a different lastModified (avoids same-millisecond flakiness).
-        RandomAccessFile(tempBinFile, "rw").use { raf ->
-            raf.seek(raf.length() - 1)
-            val b = raf.read()
-            raf.seek(raf.length() - 1)
-            raf.write(b xor 0x01)
-        }
-        assertTrue(tempBinFile.setLastModified(tempBinFile.lastModified() + 5_000))
-
-        // Visit 2: KFMIRL tab — dropped, with the reason visible, no Use button.
-        screenVisit {
-            setContent { ProvideSessionCar { ui.screens.kfmirl.KfmirlScreen() } }
-            waitForIdle()
-            assertEquals(
-                "The calculated $kfmiopLabel result was discarded: the BIN was modified outside MxT.",
-                kfmirlStatusText(),
-                "KFMIRL must say why the calculated $kfmiopLabel result was dropped"
-            )
-            assertEquals(
-                0, onAllNodesWithTag("kfmirl-use-kfmiop").fetchSemanticsNodes().size,
-                "a dropped result must not offer the Use button"
-            )
-        }
-    }
-
-    // ── (d) different BIN selected → dropped with a visible reason ──────────
-
-    /**
-     * Bug #13, expected behaviour 2: selecting a different BIN while a
-     * calculated KFMIOP is waiting must not silently clear it — KFMIRL shows
-     * the reason, with no Use button.
-     */
-    protected fun selectingADifferentBinDropsTheResultWithAVisibleReasonFlow() {
-        // Visit 1: KFMIOP tab — publish a calculated result.
-        screenVisit {
-            setContent { ProvideSessionCar { ui.screens.kfmiop.KfmiopScreen() } }
-            typeRaisedTargets()
-        }
-
-        // Between visits: the user loads a different BIN file (a byte-identical
-        // copy at another path — only the path/identity changes).
+    protected fun anotherBinDropsTheEditedLoadRequestsFlow() {
+        // The user loads a different BIN file: a byte-identical copy at another path, so only the file changes.
         val otherBin = File.createTempFile("handoff_other_", ".bin")
         try {
-            otherBin.writeBytes(tempBinFile.readBytes())
-            session.fixture.controller.setWorkingBin(otherBin)
-
-            // Visit 2: KFMIRL tab — dropped with the reason, no Use button.
             screenVisit {
-                setContent { ProvideSessionCar { ui.screens.kfmirl.KfmirlScreen() } }
-                waitForIdle()
-                assertEquals(
-                    "The calculated $kfmiopLabel result was discarded: a different BIN file is loaded.",
-                    kfmirlStatusText(),
-                    "KFMIRL must say why the calculated $kfmiopLabel result was dropped"
-                )
-                assertEquals(
-                    0, onAllNodesWithTag("kfmirl-use-kfmiop").fetchSemanticsNodes().size,
-                    "a dropped result must not offer the Use button"
-                )
+                setContent { ProvideSessionCar { ui.screens.kfmiop.KfmiopScreen() } }
+                view(kfmirlLabel)
+                val calculated = textOf("kfmirl-calculated-cell-3-4")
+                editCell("kfmirl-calculated-cell-3-4", "111")
+                onNodeWithTag("kfmirl-reset").assertExists()
+
+                otherBin.writeBytes(tempBinFile.readBytes())
+                session.fixture.controller.setWorkingBin(otherBin)
+                // The page has no maps while the other file is read: Reset is gone then, and the cell too.
+                waitUntil(timeoutMillis = UI_TIMEOUT_MS) {
+                    onAllNodesWithTag("kfmirl-reset").fetchSemanticsNodes().isEmpty() && onAllNodesWithTag("kfmirl-calculated-cell-3-4").fetchSemanticsNodes().isNotEmpty()
+                }
+                assertEquals(calculated, textOf("kfmirl-calculated-cell-3-4"))
             }
         } finally {
             // The app re-parses the selected file: let it finish before the file goes.
@@ -536,25 +388,19 @@ class Med17KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     override val kfmiopTitle = "Opt eng tq"
     override val kfmirlTitle = "Tgt filling"
     override val kfmiopLabel = "KFLMIOP"
+    override val kfmirlLabel = "KFLMIRL"
     override val lastCol = 13
     override val stockAnchorLastCol = 68.37921142578125
     override val kfmiopAxesShared = false // 404E KFMIOP's axes are not shared
 
     @Test
-    fun calculatedKfmiopSurvivesItsOwnWriteAndReachesKfmirl() =
-        calculatedKfmiopSurvivesItsOwnWriteAndReachesKfmirlFlow()
+    fun oneWritePutsBothMapsInTheFile() = oneWritePutsBothMapsInTheFileFlow()
 
     @Test
-    fun calculatedKfmiopSurvivesAnUnrelatedWrite() =
-        calculatedKfmiopSurvivesAnUnrelatedWriteFlow()
+    fun editedLoadRequestIsWrittenAndKfmirlCanBeWrittenAlone() = editedLoadRequestIsWrittenAndKfmirlCanBeWrittenAloneFlow()
 
     @Test
-    fun externalBinModificationDropsTheResultWithAVisibleReason() =
-        externalBinModificationDropsTheResultWithAVisibleReasonFlow()
-
-    @Test
-    fun selectingADifferentBinDropsTheResultWithAVisibleReason() =
-        selectingADifferentBinDropsTheResultWithAVisibleReasonFlow()
+    fun anotherBinDropsTheEditedLoadRequests() = anotherBinDropsTheEditedLoadRequestsFlow()
 }
 
 /**
@@ -571,23 +417,17 @@ class Me7KfmiopKfmirlHandoffReplayTest : KfmiopKfmirlHandoffReplayTest() {
     override val kfmiopTitle = "KFMIOP"
     override val kfmirlTitle = "KFMIRL"
     override val kfmiopLabel = "KFMIOP"
+    override val kfmirlLabel = "KFMIRL"
     override val lastCol = 10
     override val stockAnchorLastCol = 55.755462
     override val kfmiopAxesShared = true // KFZWOP/KFZWOP2 share 0x162E8 / 0x12B04
 
     @Test
-    fun calculatedKfmiopSurvivesItsOwnWriteAndReachesKfmirl() =
-        calculatedKfmiopSurvivesItsOwnWriteAndReachesKfmirlFlow()
+    fun oneWritePutsBothMapsInTheFile() = oneWritePutsBothMapsInTheFileFlow()
 
     @Test
-    fun calculatedKfmiopSurvivesAnUnrelatedWrite() =
-        calculatedKfmiopSurvivesAnUnrelatedWriteFlow()
+    fun editedLoadRequestIsWrittenAndKfmirlCanBeWrittenAlone() = editedLoadRequestIsWrittenAndKfmirlCanBeWrittenAloneFlow()
 
     @Test
-    fun externalBinModificationDropsTheResultWithAVisibleReason() =
-        externalBinModificationDropsTheResultWithAVisibleReasonFlow()
-
-    @Test
-    fun selectingADifferentBinDropsTheResultWithAVisibleReason() =
-        selectingADifferentBinDropsTheResultWithAVisibleReasonFlow()
+    fun anotherBinDropsTheEditedLoadRequests() = anotherBinDropsTheEditedLoadRequestsFlow()
 }

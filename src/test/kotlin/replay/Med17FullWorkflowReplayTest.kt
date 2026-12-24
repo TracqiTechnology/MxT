@@ -483,24 +483,17 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                     variant.iop.y.put(it, literals404.yAfter)
                     variant.iop.z.put(it, literals404.zAfter)
                 }
-                assertImage("Step 5 KFLMIOP write", wantIop, afterIop)
+                assertImage("Step 5 KFLMIOP and KFLMIRL write", withRegions(wantIop, afterIop, variant.irl.y, variant.irl.z), afterIop)
                 awaitMapParsed {
                     val iop = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.second
                     iop != null && abs(iop.yAxis[15] - 9000.0) < 0.5 && abs(iop.xAxis[13] - 513.35) < 0.1
                 }
                 assertEquals(listOf("5200", "5200"), analyzedPressures(), "Step 5 analyzed pressures")
 
-                // ── STEP 6: KFLMIRL (exact inverse of Step 5 KFLMIOP) ─────
-                openTab("KFLMIRL")
-                onNodeWithTag("kfmirl-use-kfmiop").performClick()
-                waitForIdle()
-                val beforeIrl = r1.readBytes()
-                clickWrite("kfmirl-write-button")
-                confirm("Yes")
-                assertTrue(textUnder("kfmirl-write-status").contains("Written successfully"))
-                val afterIrl = r1.readBytes()
+                // ── STEP 6: KFLMIRL (exact inverse of Step 5 KFLMIOP) went with it ─
+                assertKfmirlFollows("KFLMIRL")
+                val afterIrl = afterIop
                 assertEquals(36000, variant.irl.y.raw(afterIrl, 15), "Step 6 KFLMIRL rpm[15] synced to 9000 RPM")
-                assertImage("Step 6 KFLMIRL y+z", withRegions(beforeIrl, afterIrl, variant.irl.y, variant.irl.z), afterIrl)
                 TunerSession404e.inverseViolation(variant, afterIrl)?.let { fail("Step 6 KFLMIRL inverse violation: $it") }
                 kflmirlWrittenBytes = afterIrl.copyOfRange(variant.irl.z.at, variant.irl.z.bytes.last + 1)
 
@@ -806,20 +799,12 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
             assertTrue(textUnder("kfmiop-write-status").contains("Written successfully"))
             val afterIop = r1.readBytes()
             assertEquals(expected.iopAfter, sha256(TunerSession404e.iopBytes(variant, afterIop)), "$pairLabel KFLMIOP SHA-256")
-            assertImage("$pairLabel KFLMIOP regions", withRegions(beforeIop, afterIop, variant.iop.x, variant.iop.y, variant.iop.z), afterIop)
+            assertImage("$pairLabel KFLMIOP and KFLMIRL regions", withRegions(beforeIop, afterIop, variant.iop.x, variant.iop.y, variant.iop.z, variant.irl.y, variant.irl.z), afterIop)
 
-            // 2. KFLMIRL inverse
-            openTab("KFLMIRL")
-            onNodeWithTag("kfmirl-use-kfmiop").performClick()
-            waitForIdle()
-            val beforeIrl = r1.readBytes()
-            clickWrite("kfmirl-write-button")
-            confirm("Yes")
-            assertTrue(textUnder("kfmirl-write-status").contains("Written successfully"))
-            val afterIrl = r1.readBytes()
-            assertEquals(36000, variant.irl.y.raw(afterIrl, 15), "$pairLabel KFLMIRL rpm[15] synced to 9000 RPM")
-            assertImage("$pairLabel KFLMIRL regions", withRegions(beforeIrl, afterIrl, variant.irl.y, variant.irl.z), afterIrl)
-            TunerSession404e.inverseViolation(variant, afterIrl)?.let { fail("$pairLabel KFLMIRL inverse: $it") }
+            // 2. KFLMIRL went with it
+            assertKfmirlFollows("KFLMIRL")
+            assertEquals(36000, variant.irl.y.raw(afterIop, 15), "$pairLabel KFLMIRL rpm[15] synced to 9000 RPM")
+            TunerSession404e.inverseViolation(variant, afterIop)?.let { fail("$pairLabel KFLMIRL inverse: $it") }
 
             // 3. KFZW 475% / 9000 RPM
             openTab("KFZW")
@@ -830,7 +815,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
             confirm("Write anyway")
             assertTrue(textUnder("kfzw-write-status").contains("Written successfully"))
             val afterZw = r1.readBytes()
-            assertImage("$pairLabel KFZW write", TunerSession404e.kfzwWritten(variant, expected, afterIrl), afterZw)
+            assertImage("$pairLabel KFZW write", TunerSession404e.kfzwWritten(variant, expected, afterIop), afterZw)
 
             // 4. Finish R1
             click("draft-finish")

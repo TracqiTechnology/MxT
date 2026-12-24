@@ -29,7 +29,7 @@ class HowToUseTest {
             assertSection(guide, "${module.platform} ${tab.label}")
             checked++
         }
-        assertEquals(41, checked, "13 tabs on ME7, 9 on MED17, 11 on MED9 and 8 on Motronic")
+        assertEquals(34, checked, "11 tabs on ME7, 7 on MED17, 9 on MED9 and 7 on Motronic")
     }
 
     @Test

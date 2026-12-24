@@ -43,6 +43,7 @@ object MotronicWorkflowDescriptor : EcuWorkflowDescriptor {
         hasTeminCard = true,
         hasFkkvsTab = false,
         hasTorqueMonitor = false,
+        hasKfmirl = false,
         usesFgat0InsteadOfKrkte = true,
         supportsPressureBasedKfmiop = false,
         supportsPressureBasedLdrpid = false,
@@ -58,9 +59,8 @@ object MotronicWorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationWorkflowId.FUELING,
         CalibrationWorkflowId.CLOSED_LOOP,
         CalibrationWorkflowId.OPEN_LOOP,
-        CalibrationWorkflowId.KFMIOP,
-        CalibrationWorkflowId.KFZWOP,
-        CalibrationWorkflowId.KFZW,
+        CalibrationWorkflowId.TORQUE,
+        CalibrationWorkflowId.TIMING,
         CalibrationWorkflowId.WDKUGDN,
         CalibrationWorkflowId.LDRPID
     )
@@ -74,9 +74,8 @@ object MotronicWorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationWorkflowId.FUELING -> "#fueling"
         CalibrationWorkflowId.CLOSED_LOOP -> "#closed-loop-and-open-loop-mlhfm-correction"
         CalibrationWorkflowId.OPEN_LOOP -> "#closed-loop-and-open-loop-mlhfm-correction"
-        CalibrationWorkflowId.KFMIOP -> "#kfmdopt-kfmiop"
-        CalibrationWorkflowId.KFZWOP -> "#kfzwopt-and-kfzw-ignition"
-        CalibrationWorkflowId.KFZW -> "#kfzwopt-and-kfzw-ignition"
+        CalibrationWorkflowId.TORQUE -> "#kfmdopt-kfmiop"
+        CalibrationWorkflowId.TIMING -> "#kfzwopt-and-kfzw-ignition"
         CalibrationWorkflowId.WDKUGDN -> "#kftlws-wdkugdn"
         CalibrationWorkflowId.LDRPID -> "#ldrpid"
         else -> ""

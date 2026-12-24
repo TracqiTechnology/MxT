@@ -61,10 +61,8 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationWorkflowId.DUAL_INJECTION,
         CalibrationWorkflowId.FUEL_TRIM,
         CalibrationWorkflowId.PLSOL,
-        CalibrationWorkflowId.KFMIOP,
-        CalibrationWorkflowId.KFMIRL,
-        CalibrationWorkflowId.KFZWOP,
-        CalibrationWorkflowId.KFZW,
+        CalibrationWorkflowId.TORQUE,
+        CalibrationWorkflowId.TIMING,
         CalibrationWorkflowId.LDRPID
     )
 
@@ -78,10 +76,8 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationWorkflowId.DUAL_INJECTION -> "#dual-injection-krkate_pfi--krkate_gdi"
         CalibrationWorkflowId.FUEL_TRIM -> "#fuel-trim-rk_w-correction"
         CalibrationWorkflowId.PLSOL -> "#plsol-pressure-to-load-conversion"
-        CalibrationWorkflowId.KFMIOP -> "#kflmiop-loadfill-to-torque"
-        CalibrationWorkflowId.KFMIRL -> "#kflmirl-torque-to-loadfill"
-        CalibrationWorkflowId.KFZWOP -> "#kfzwop-optimal-ignition-timing"
-        CalibrationWorkflowId.KFZW -> "#kfzw2-ignition-timing"
+        CalibrationWorkflowId.TORQUE -> "#kflmiop-loadfill-to-torque"
+        CalibrationWorkflowId.TIMING -> "#kfzwop-optimal-ignition-timing"
         CalibrationWorkflowId.LDRPID -> "#ldrpid-feed-forward-pid"
         else -> ""
     }

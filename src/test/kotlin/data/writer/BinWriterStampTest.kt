@@ -5,7 +5,6 @@ import data.parser.xdf.TableDefinition
 import data.repository.CarSharedAxisWorkspace
 import domain.math.map.Map3d
 import domain.port.CalibrationMapSlot
-import domain.port.SharedWorkspaceValue
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import support.TestCarFixture
@@ -15,7 +14,6 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertIs
 
 /**
  * Bug #13: FileBinWriteGateway.writeBatchToFile must advance the shared workspace stamps
@@ -34,8 +32,8 @@ class BinWriterStampTest {
         arrayOf(arrayOf(1.0, 2.0), arrayOf(3.0, 4.0))
     )
 
-    private fun calculated(): SharedWorkspaceValue<Map3d> =
-        runBlocking { workspace.kfmiopCalculatedMap.first() }
+    private fun loads(): List<Double>? =
+        runBlocking { workspace.kfmiopEditedXAxis.first() }?.toList()
 
     @BeforeTest
     fun setUp() {
@@ -81,32 +79,26 @@ class BinWriterStampTest {
 
     @Test
     fun `a value captured before writeBatch survives the committed write`() {
-        workspace.setKfmiopCalculatedMap(map())
+        workspace.setKfmiopEditedXAxis(arrayOf(10.0, 20.0))
         // Force a visibly different post-write timestamp even on coarse filesystems.
         bin.setLastModified(bin.lastModified() - 10_000)
         val preModified = bin.lastModified()
-        workspace.setKfmiopCalculatedMap(map())
+        workspace.setKfmiopEditedXAxis(arrayOf(10.0, 20.0))
 
         fixture.binWriter.writeBatchToFile(bin, listOf(kfmiopDef to map()))
         assertEquals(true, bin.lastModified() != preModified, "precondition: committed write must advance BIN mtime")
 
-        val result = calculated()
-        assertIs<SharedWorkspaceValue.Available<Map3d>>(
-            result, "calculated KFMIOP must survive MxT's own writeBatch commit"
-        )
-        assertEquals(1.0, result.value.zAxis[0][0])
+        assertEquals(listOf(10.0, 20.0), loads(), "the edited axis must survive MxT's own writeBatch commit")
     }
 
     @Test
     fun `a failed batch does not advance stamps`() {
-        workspace.setKfmiopCalculatedMap(map())
+        workspace.setKfmiopEditedXAxis(arrayOf(10.0, 20.0))
         val badMap = Map3d(arrayOf(10.0, 20.0), arrayOf(1000.0, 2000.0), arrayOf(arrayOf(1.0)))
         assertFailsWith<IllegalArgumentException> {
             fixture.binWriter.writeBatchToFile(bin, listOf(kfmiopDef to badMap))
         }
         // Nothing was committed: the stored value must still be consumable as-is.
-        assertIs<SharedWorkspaceValue.Available<Map3d>>(
-            calculated(), "a refused batch must leave the workspace untouched"
-        )
+        assertEquals(listOf(10.0, 20.0), loads(), "a refused batch must leave the workspace untouched")
     }
 }

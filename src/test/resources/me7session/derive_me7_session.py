@@ -43,7 +43,7 @@ Relations:
   range, the edge value outside it. (x resampled onto the unquantized new axis, as
   ui/screens/me7/replay/Me7SharedAxisReplayTest derives it.)
 
-  KFZW, and KFZW2 for the switched cam: load axis stretched linearly to KFMIOP's new top rl(2500), first point kept;
+  KFZW, and KFZW2 for the switched cam: load axis stretched linearly to KFMIOP's new top, rl(2500) as the file holds it, first point kept;
   values linear along load, extrapolated from the last two points past the old end and
   floored at -13.5 deg, or at the row's own lowest value where that is below it (KFZW2 stock reaches -18); rpm past the old end held.
 
@@ -334,7 +334,7 @@ def kfzw_axis(b):
 
 def kfzw_stretched(b):
     old = kfzw_axis(b)
-    top = rlsol(2500.0)
+    top = store(rlsol(2500.0), LOAD_XDF, "KFMIOP x") * LOAD_XDF
     return old, [old[0] + (v - old[0]) / (old[-1] - old[0]) * (top - old[0]) for v in old]
 
 
@@ -488,7 +488,7 @@ def main():
         print(f"    // {label}")
         kotlin_hex(name, hexs(tuned, at, n))
     for label, name, image in (("8-bit", "ZW_X8_STRETCHED", stock), ("16-bit", "ZW_X16_STRETCHED", tuned)):
-        print(f"    // the {label} KFZW load axis stretched to rl(2500), as typed (before storage)")
+        print(f"    // the {label} KFZW load axis stretched to KFMIOP's top in the file (before storage)")
         print(f"    val {name} = doubleArrayOf({', '.join(f'{v:.6f}' for v in kfzw_stretched(image)[1])})\n")
     for label, name, at, n in (
         ("16-bit KFZW load axis after the KFZW write", "ZW_X16_WRITTEN", ZW_X16 - 2, 26),

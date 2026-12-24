@@ -59,10 +59,8 @@ object Med9WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationWorkflowId.CLOSED_LOOP,
         CalibrationWorkflowId.OPEN_LOOP,
         CalibrationWorkflowId.PLSOL,
-        CalibrationWorkflowId.KFMIOP,
-        CalibrationWorkflowId.KFMIRL,
-        CalibrationWorkflowId.KFZWOP,
-        CalibrationWorkflowId.KFZW,
+        CalibrationWorkflowId.TORQUE,
+        CalibrationWorkflowId.TIMING,
         CalibrationWorkflowId.KFVPDKSD,
         CalibrationWorkflowId.WDKUGDN,
         CalibrationWorkflowId.LDRPID
@@ -80,10 +78,8 @@ object Med9WorkflowDescriptor : EcuWorkflowDescriptor {
         CalibrationWorkflowId.CLOSED_LOOP -> "#closed-loop-and-open-loop-not-available"
         CalibrationWorkflowId.OPEN_LOOP -> "#closed-loop-and-open-loop-not-available"
         CalibrationWorkflowId.PLSOL -> "#plsol-pressure-to-load"
-        CalibrationWorkflowId.KFMIOP -> "#kfmiop-optimal-torque"
-        CalibrationWorkflowId.KFMIRL -> "#kfmirl-torque-to-load"
-        CalibrationWorkflowId.KFZWOP -> "#kfzwop-and-kfzw-ignition"
-        CalibrationWorkflowId.KFZW -> "#kfzwop-and-kfzw-ignition"
+        CalibrationWorkflowId.TORQUE -> "#kfmiop-optimal-torque"
+        CalibrationWorkflowId.TIMING -> "#kfzwop-and-kfzw-ignition"
         CalibrationWorkflowId.KFVPDKSD -> "#kfvpdkld-max-permissible-pressure-ratio"
         CalibrationWorkflowId.WDKUGDN -> "#wdkugdn-throttle-angle-without-restriction"
         CalibrationWorkflowId.LDRPID -> "#ldrpid-boost-control-linearization"

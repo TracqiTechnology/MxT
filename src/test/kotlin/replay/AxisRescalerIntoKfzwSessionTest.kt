@@ -278,7 +278,7 @@ class AxisRescalerIntoKfzwSessionTest {
 
     /** What the screen must show for a BIN image: the KFZW as hand-decoded from the bytes. */
     private fun ComposeUiTest.assertScreenShows(what: String, layout: Layout, image: ByteArray) {
-        assertGrid("$what input", layout.z(image).map { row -> row.map(::table) }, grid("kfzw-input", layout.rows, layout.cols))
+        assertGrid("$what input", layout.z(image).map { row -> row.map(::table) }, grid("kfzw-calculated", layout.rows, layout.cols))
         assertEquals(layout.x.decode(image).map(::axis), axisTexts("kfzw-input-x", layout.cols), "$what load axis")
         assertEquals(layout.y.decode(image).map(::axis), axisTexts("kfzw-output-y", layout.rows), "$what rpm axis")
     }
@@ -344,11 +344,9 @@ class AxisRescalerIntoKfzwSessionTest {
                 openTab("KFZW")
                 pasteIntoKfzwInput(clipboard, copied)
                 // Values first, then the axes, then the table that is written.
-                assertGrid("${sc.title} input after paste", sc.shownZ, grid("kfzw-input", layout.rows, layout.cols))
+                assertGrid("${sc.title} input after paste", sc.shownZ, grid("kfzw-calculated", layout.rows, layout.cols))
                 assertEquals(sc.targetX.map(::axis), axisTexts("kfzw-input-x", layout.cols), "${sc.title}: load axis after paste")
                 assertEquals(sc.targetY.map(::axis), axisTexts("kfzw-output-y", layout.rows), "${sc.title}: rpm axis after paste")
-                openTab("KFZW (Comparison)")
-                assertGrid("${sc.title} calculated", sc.shownZ, grid("kfzw-calculated", layout.rows, layout.cols))
 
                 // 3. Write: the axis moved, so the shared-axis prompt must name the maps that read it.
                 assertTrue(openWriteDialog(), "${sc.title}: a changed axis must show the shared-axis warning")
@@ -361,13 +359,12 @@ class AxisRescalerIntoKfzwSessionTest {
                 // 4. The app's own re-parse: the screen now shows what the BIN holds (quantized).
                 s.awaitShownMatchesDisk(listOf(kfzwDef))
                 waitForIdle()
-                openTab("KFZW (Input)")
                 assertScreenShows("${sc.title} after re-parse", layout, sc.afterWrite)
 
                 // 5. The tuner pulls one cell and writes again: no axis change, no shared-axis prompt.
                 mainClock.advanceTimeBy(3500) // the success text clears itself after 3 s
                 waitForIdle()
-                val cellTag = "kfzw-input-cell-${sc.editRow}-${sc.editCol}"
+                val cellTag = "kfzw-calculated-cell-${sc.editRow}-${sc.editCol}"
                 editCell(cellTag, sc.editTyped)
                 assertEquals(sc.editTyped, tagText(cellTag), "typed value is shown")
                 assertFalse(openWriteDialog(), "${sc.title}: an edit that keeps the axes must not show the shared-axis warning")
@@ -425,10 +422,10 @@ class AxisRescalerIntoKfzwSessionTest {
                 pasteIntoKfzwInput(clipboard, copied)
 
                 // The BIN's values are still what the screen shows (a paste that went in would move them) ...
-                assertGrid("$pair input after the refused paste", z.map { row -> row.map(::table) }, grid("kfzw-input", layout.rows, layout.cols))
+                assertGrid("$pair input after the refused paste", z.map { row -> row.map(::table) }, grid("kfzw-calculated", layout.rows, layout.cols))
                 assertEquals(x.map(::axis), axisTexts("kfzw-input-x", layout.cols), "$pair: load axis after the refused paste")
                 // ... and the reason names both sizes.
-                val reason = tagText("kfzw-input-error")
+                val reason = tagText("kfzw-calculated-error")
                 assertTrue(
                     reason.contains("${layout.rows}×${layout.cols + 1}") && reason.contains("${layout.rows}×${layout.cols}"),
                     "$pair: the refusal must name both sizes, got '$reason'"
@@ -470,7 +467,7 @@ class AxisRescalerIntoKfzwSessionTest {
                 pasteIntoKfzwInput(clipboard, copied)
                 // Clamped: the 300 % column holds the stock edge column's values; the other columns keep theirs.
                 val expectedZ = z.map { row -> row.map(::table) }
-                assertGrid("$pair input after paste", expectedZ, grid("kfzw-input", layout.rows, layout.cols))
+                assertGrid("$pair input after paste", expectedZ, grid("kfzw-calculated", layout.rows, layout.cols))
                 assertEquals(targetX.map(::axis), axisTexts("kfzw-input-x", layout.cols), "$pair: load axis after paste")
 
                 assertTrue(openWriteDialog(), "$pair: a changed axis must show the shared-axis warning")

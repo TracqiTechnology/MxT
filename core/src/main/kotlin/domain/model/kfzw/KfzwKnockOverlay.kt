@@ -47,6 +47,9 @@ data class KfzwKnockOverlayResult(
     /** Samples counted for this map only because the log does not say where the cam was. */
     val samplesWithoutCam: Int = 0
 ) {
+    /** Whether the cells stand on [map]'s breakpoints. */
+    fun isOn(map: Map3d?): Boolean = map != null && xAxis.contentEquals(map.xAxis.toDoubleArray()) && yAxis.contentEquals(map.yAxis.toDoubleArray())
+
     /** Builds a [Map3d] holding `maxKrDeg` at each `(row, col)` on the exact same axes as KFZW. */
     fun toMaxKrMap3d(): Map3d = Map3d(
         xAxis.toTypedArray(),

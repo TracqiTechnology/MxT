@@ -56,7 +56,7 @@ You need the car's stock BIN. A definition file for it (XDF, WinOLS KP or A2L) i
 1. Open MxT and choose **I Accept the Risk** on first launch.
 2. Drop the stock BIN on the window, or choose **Open a BIN** on the start screen. MxT works out the ECU family, copies the BIN into a new car as **R0**, starts draft R1 and opens **Calibration**. If it needs a definition, add one from **Revisions**. Your own file is never changed.
 3. In a tool's logs bar choose **Import logs into R0…**. To record using **Logger**, mark R0 on the car first.
-4. Work through the tools in **Calibration**. Write buttons such as **Write KFMIOP to R1** target the draft.
+4. Work through the tools in **Calibration**. Write buttons such as **Write KFMIOP + KFMIRL to R1** target the draft.
 5. **Finish R1**, then **Export R1…** to get the BIN to flash. After flashing, choose **Mark R1 flashed** so that new recordings are filed on R1.
 
 <table>
@@ -126,9 +126,9 @@ Open **Calibration** and choose **Create draft from R0**. The bar across the top
 
 **Calibration** holds the tools for this car's ECU, in the order to work through them. *Calibrate primary fueling first.* Everything downstream depends on it. Each tab is explained step by step in the guide for your ECU: [ME7](documentation/me7-calibration-guide.md), [MED17](documentation/med17-calibration-guide.md), [MED9](technical/med9/med9-tuning-workflow.md) or [Motronic](technical/motronic/motronic-tuning-workflow.md).
 
-<img src="/documentation/images/workflow/me7-calibration.png" alt="KFMIOP calculator on a draft, with the Write KFMIOP to R1 button">
+<img src="/documentation/images/workflow/me7-calibration.png" alt="KFMIOP calculator on a draft, with the Write KFMIOP + KFMIRL to R1 button">
 
-Check the result before writing. For example, **Write KFMIOP to R1** asks you to confirm the torque-table change. MxT stages the write, validates it and commits it in one step; *Written successfully* appears beside the button when it is done.
+Check the result before writing. For example, **Write KFMIOP + KFMIRL to R1** asks you to confirm the torque-table change. MxT stages the write, validates it and commits it in one step; *Written successfully* appears beside the button when it is done.
 
 Tools that read logs show a logs bar, for example *3 logs from R0*, with **Change logs**, **Import logs into R0…** and **Reload**. A draft made from R0 defaults to R0's logs, the logs recorded on the BIN you are correcting.
 
@@ -207,7 +207,7 @@ Each ECU family has its own Calibration and Tools tabs. The table lists supporte
 | | ME7 | MED17 | MED9 | Motronic 3.8x–5.9x |
 |---|---|---|---|---|
 | **Status** | Stable | Beta | Alpha | Alpha |
-| **Calibration** | Fueling · Closed Loop · Open Loop · PLSOL · KFMIOP · KFMIRL · KFZWOP · KFZW · KFVPDKSD/E · WDKUGDN · LDRPID · Intake Temp · Limits & MAP | Fueling · Dual Injection · Fuel Trim · PLSOL · KFLMIOP · KFLMIRL · KFZWOP · KFZW · LDRPID | Fueling · Closed Loop · Open Loop · PLSOL · KFMIOP · KFMIRL · KFZWOP · KFZW · KFVPDKLD · WDKUGDN · LDRPID | Fueling · Closed Loop · Open Loop · KFMDOPT · KFZWOPT · KFZW · KFTLWS · LDRPID |
+| **Calibration** | Fueling · Closed Loop · Open Loop · PLSOL · KFMIOP / KFMIRL · KFZWOP / KFZW · KFVPDKSD/E · WDKUGDN · LDRPID · Intake Temp · Limits & MAP | Fueling · Dual Injection · Fuel Trim · PLSOL · KFLMIOP / KFLMIRL · KFZWOP / KFZW · LDRPID | Fueling · Closed Loop · Open Loop · PLSOL · KFMIOP / KFMIRL · KFZWOP / KFZW · KFVPDKLD · WDKUGDN · LDRPID | Fueling · Closed Loop · Open Loop · KFMDOPT · KFZWOPT / KFZW · KFTLWS · LDRPID |
 | **Optimizer** | Yes | Yes | Yes | Not yet |
 | **Simulate** | Yes | Yes | Yes | Not yet |
 | **Tools** | Axis Rescaler · A2L → ECU Generator · RAM Sniffer | Axis Rescaler · A2L → ECU Generator | Axis Rescaler · A2L → ECU Generator · A2L → XDF Generator · RAM Sniffer | Axis Rescaler · RAM Sniffer |

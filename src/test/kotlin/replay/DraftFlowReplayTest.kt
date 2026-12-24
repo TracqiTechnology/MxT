@@ -86,7 +86,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         label = label,
         bin = { File(PROJECT_ROOT, "example/me7/bin/$binName") },
         xdf = { File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20190711.xdf") },
-        profileOption = null, tab = "KFMIOP", writeLabel = "KFMIOP", offset = 0x12B1C,
+        profileOption = null, tab = "KFMIOP", writeLabel = "KFMIOP + KFMIRL", offset = 0x12B1C,
         stockBytes = byteArrayOf(0x20, 0x4E), firstBytes = byteArrayOf(0x40, 0x51), firstText = "5200", firstRpm = 5200.0,
         stockText = "5000.00", secondBytes = byteArrayOf(0xD0.toByte(), 0x52), secondText = "5300",
         sharedAxis = true, mapTitle = "KFMIOP",
@@ -97,7 +97,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         label = label,
         bin = { PrivateTestData.file(binRel) },
         xdf = { PrivateTestData.file("example/med17/404E/404E_normal.xdf") },
-        profileOption = 0, tab = "KFLMIOP", writeLabel = "KFLMIOP", offset = 0x4FCD6,
+        profileOption = 0, tab = "KFLMIOP", writeLabel = "KFLMIOP + KFLMIRL", offset = 0x4FCD6,
         stockBytes = byteArrayOf(0xF0.toByte(), 0x55), firstBytes = byteArrayOf(0x20, 0x4E), firstText = "5000", firstRpm = 5000.0,
         stockText = "5500.00", secondBytes = byteArrayOf(0xB0.toByte(), 0x4F), secondText = "5100",
         sharedAxis = false, mapTitle = "Opt eng tq",
@@ -115,7 +115,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         label = "MED9 stock",
         bin = { File(PROJECT_ROOT, "example/med9/MED9_STOCK.bin") },
         xdf = { File(PROJECT_ROOT, "example/med9/1K090711S.xdf") },
-        profileOption = null, tab = "KFMIOP", writeLabel = "KFMIOP", offset = 0x1CD68A,
+        profileOption = null, tab = "KFMIOP", writeLabel = "KFMIOP + KFMIRL", offset = 0x1CD68A,
         stockBytes = byteArrayOf(0x4E, 0x20), firstBytes = byteArrayOf(0x51, 0x40), firstText = "5200", firstRpm = 5200.0,
         stockText = "5000.00", secondBytes = byteArrayOf(0x52, 0xD0.toByte()), secondText = "5300",
         sharedAxis = false, mapTitle = "Optimal Engine Torque (KFMIOP)",
@@ -236,8 +236,8 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             waitForIdle()
             onNodeWithTag(cell).assertTextEquals("%.2f".format(java.util.Locale.ROOT, case.firstRpm))
 
-            // The same draft takes a second map: the filling map, calculated from the KFMIOP on screen
-            case.irl?.let { writeFilling(case, it, draft, fixtureBytes) } ?: writeKrkate(draft)
+            // The filling map went with it; the same draft then takes a second write: a load request typed into it
+            case.irl?.let { assertFillingFollowed(case, it, fixtureBytes, draft.readBytes()); writeLoadRequest(case, it, draft) } ?: writeKrkate(draft)
             assertContentEquals(fixtureBytes, r0.readBytes(), "(e) R0 after the second write")
         }
 
@@ -289,20 +289,36 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         if (irl.bigEndian) (lo shl 8) or hi else (hi shl 8) or lo
     }
 
+    /** The KFMIOP write put the filling map beside it: its own rpm and load words, the same breakpoint, rows that rise with torque. */
+    private fun assertFillingFollowed(case: Case, irl: Irl, before: ByteArray, after: ByteArray) {
+        val zBytes = irl.zAt until irl.zAt + 2 * irl.rows * irl.cols
+        assertTrue(zBytes.any { before[it] != after[it] }, "(b) the write changed ${irl.label}'s loads")
+        val rpm12 = irl.yAt + 2 * 12
+        assertContentEquals(case.firstBytes, after.copyOfRange(rpm12, rpm12 + 2), "(b) ${irl.label} rpm[12] synced to KFMIOP's edited breakpoint")
+        assertRowsRise(irl, after)
+    }
+
+    private fun assertRowsRise(irl: Irl, image: ByteArray) {
+        val words = irlWords(irl, image)
+        for (r in 0 until irl.rows) {
+            val row = words.subList(r * irl.cols, (r + 1) * irl.cols)
+            assertEquals(row.sorted(), row, "(b) ${irl.label} row $r rises with torque")
+        }
+    }
+
     /**
-     * Second write of the chain: the filling map, on the draft that already holds the KFMIOP write. Only the
-     * map's own words may change (every other byte of the draft, the KFMIOP breakpoint included, stays), a row
-     * still rises with torque, and the first write's bytes survive.
+     * Second write of the chain, on the draft that already holds the first: KFMIOP kept, and one load request, the last
+     * of its row, typed 5 % load higher. Only its word may change (both formats store 0.0234375 % per count).
      */
-    private fun SkikoComposeUiTest.writeFilling(case: Case, irl: Irl, draft: File, fixtureBytes: ByteArray) {
+    private fun SkikoComposeUiTest.writeLoadRequest(case: Case, irl: Irl, draft: File) {
         val before = draft.readBytes()
         openTab(irl.tab)
-        waitForTag("kfmirl-write-button")
-        if (exists("kfmirl-use-kfmiop")) click("kfmirl-use-kfmiop")
-        waitForIdle()
-        waitUntil(timeoutMillis = WAIT_MS) { runCatching { onNodeWithTag("kfmirl-write-button").assertIsEnabled() }.isSuccess }
+        click("kfmiop-keep")
+        val request = "kfmirl-calculated-cell-3-${irl.cols - 1}"
+        val typed = "%.2f".format(java.util.Locale.ROOT, text(request).toDouble() + 5)
+        editCell(request, typed)
         onNode(hasText("Write ${irl.label} to R1") and hasClickAction()).assertIsEnabled()
-        click("kfmirl-write-button")
+        click("kfmiop-write-button")
         mainClock.autoAdvance = false
         confirmWrite()
         mainClock.advanceTimeByFrame()
@@ -311,19 +327,13 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         waitForIdle()
 
         val after = draft.readBytes()
-        val yBytes = irl.yAt until irl.yAt + 2 * irl.rows
-        val zBytes = irl.zAt until irl.zAt + 2 * irl.rows * irl.cols
+        val word = 3 * irl.cols + irl.cols - 1
+        val at = irl.zAt + 2 * word
         val changed = SweepOracles.nonChecksumChangedOffsets(before, after)
-        assertTrue(changed.isNotEmpty(), "(b) the ${irl.label} write changed the draft")
-        assertTrue(changed.all { it in yBytes || it in zBytes }, "(b) only ${irl.label}'s y/z words change, not ${changed.filter { it !in yBytes && it !in zBytes }.take(5)}")
-        assertContentEquals(case.firstBytes, readBinBytes(draft, (irl.yAt + 2 * 12).toLong(), 2), "(b) ${irl.label} rpm[12] synced to KFMIOP's edited breakpoint")
+        assertTrue(changed.isNotEmpty() && changed.all { it == at || it == at + 1 }, "(b) only the typed load request changes, not $changed")
+        assertEquals(typed.toDouble(), irlWords(irl, after)[word] * 0.0234375, 0.0235, "(b) the typed load is in the draft")
         assertContentEquals(case.firstBytes, readBinBytes(draft, case.offset, 2), "the KFMIOP write survives the second write")
-        val words = irlWords(irl, after)
-        for (r in 0 until irl.rows) {
-            val row = words.subList(r * irl.cols, (r + 1) * irl.cols)
-            assertEquals(row.sorted(), row, "(b) ${irl.label} row $r rises with torque")
-        }
-        assertFalse(fixtureBytes.contentEquals(after), "the draft differs from R0")
+        assertRowsRise(irl, after)
     }
 
     /**

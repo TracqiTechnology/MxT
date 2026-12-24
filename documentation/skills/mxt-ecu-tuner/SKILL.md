@@ -39,7 +39,7 @@ Follow Bosch Funktionsrahmen dependency order — downstream torque/boost/timing
    - If upgrading MAP sensor (3-bar / 4-bar / 5120 mod): `mxt_calibrate_me7(step="map_5120")`.
    - `mxt_calibrate_me7(step="plsol")` — sanity-check target boost ↔ load (`rl`) ↔ airflow (`g/s`) ↔ HP.
 5. **Torque-to-load chain (atomic order):**
-   - `mxt_calibrate_me7(step="kfmiop")` → rescale load axis & optimal torque (auto-resamples shared-axis siblings `KFZWOP`, `KFZWOP2`, `KFMDS`, and puts `KFMDS` and `MDNORM` on the new torque scale: see `torque_reference`).
+   - `mxt_calibrate_me7(step="kfmiop")` → rescale load axis & optimal torque (auto-resamples shared-axis siblings `KFZWOP`, `KFZWOP2`, `KFMDS`, and puts `MDNORM` and the maps in percent of it, `KFMDS`, `KFMRES`, `KFMRESK`, `KFDMDARO` and `KFDMDADP`, on the new torque scale: see `torque_reference`).
    - `mxt_calibrate_me7(step="kfmirl")` → invert the new `KFMIOP` so `KFMIRL(KFMIOP(rl)) ≈ rl`.
    - `mxt_calibrate_me7(calculator="torque_monitor")` → after `KFMIOP` is written, put the monitor's copy `KFMI_UM` on the new torque scale. Without it ME7 can cut the fuel at part throttle.
    - `mxt_calibrate_me7(step="kfzwop")` and `mxt_calibrate_me7(step="kfzw")` → sync axes and apply knock-retard overlay from logs.

@@ -132,12 +132,7 @@ class Med9AndThinScreensReplayTest : ProjectReplayTest() {
                     iop != null && abs(iop.yAxis.last() - expectedLoad) < 0.3
                 }
 
-                openTab("KFMIRL")
-                onNodeWithTag("kfmirl-use-kfmiop").performClick()
-                waitForIdle()
-                clickWrite("kfmirl-write-button")
-                confirm("Yes")
-                assertTrue(textUnder("kfmirl-write-status").contains("Written successfully"), "MED9 KFMIRL write $mapStr/$boostStr")
+                assertKfmirlFollows()
             }
 
             // Finish R1 at 3100/2650, open R2, scale BACK DOWN to 2400/2100

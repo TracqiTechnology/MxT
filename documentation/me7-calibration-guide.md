@@ -543,12 +543,12 @@ The pattern is clear: once you exceed what the stock 2.5 bar MAP sensor can meas
 
 * Under **Current (Analyzed)**, MxT reads the current KFMIOP and estimates the MAP sensor upper limit and the real-world pressure limit (usually turbo-limited) of the existing calibration
 * Under **Target (Desired)**, enter your new MAP sensor upper limit and desired pressure limit
-* MxT rescales the table and its load axis. **Torque** shows the current table beside the rescaled one
+* MxT rescales the table and its load axis. The **KFMIOP** view shows the current table beside the rescaled one, and the **KFMIRL** view the KFMIRL that follows from it
 * **Boost** and **Boost Comparison** convert each torque cell to the boost pressure it stands for, so you can check the target against your MAP sensor and your logs before you write
-* **Write KFMIOP to R1**. MxT then warns that the torque monitor no longer matches: open **Torque Monitor** and write `KFMI_UM` (see below)
-* There is nothing to copy across: the KFMIRL, KFZWOP and KFZW tabs take the rescaled table and load axis from here
+* **Write KFMIOP + KFMIRL to R1** writes both in one go. MxT then warns that the torque monitor no longer matches: open **Torque Monitor** and write `KFMI_UM` (see below)
+* There is nothing to copy across: KFZWOP and KFZW take the rescaled load axis from here
 
-<img src="/documentation/images/workflow/me7-calibration.png" alt="KFMIOP: the analyzed calibration, the target, and the current table beside the rescaled one" width="800">
+<img src="/documentation/images/workflow/me7-calibration.png" alt="KFMIOP / KFMIRL: the analyzed calibration, the target, and the current table beside the rescaled one" width="800">
 
 <img src="/documentation/images/kfmiop_boost.png" alt="KFMIOP, Boost Comparison: the boost each torque cell stands for, before and after" width="800">
 
@@ -572,14 +572,14 @@ The **Torque Monitor** tab compares three maps with the file as it is now, so it
 
 Do not open `KFMIZUFIL` and `KFMIZUOF` to 99.6 % to get rid of a torque limit. They hold the request below the monitor's limit; without them the first thing that reacts is the fuel cut.
 
-### KFMDS and MDNORM
+### MDNORM and the Torques Measured in It
 
-`KFMDS` (drag torque) is a percentage of `MDNORM`, the Nm that 100 % torque stands for. When a rescale changes what 100 % means, both have to change with it. MxT writes them together with KFMIOP and names the new values in the write dialog.
+`MDNORM` is the Nm that 100 % torque stands for. When a rescale changes what 100 % means, it has to change too, and so does every map that holds a torque in percent of it. MxT writes them together with KFMIOP and names the new values in the write dialog.
 
-- `KFMDS` is multiplied by the change in scale, for example × 0.73 from the stock 2.5 bar sensor to 3 bar.
+- `KFMDS` (drag torque), `KFMRES` and `KFMRESK` (the idle reserve) and `KFDMDARO` and `KFDMDADP` (the anti-jerk limits) are multiplied by the change in scale, for example × 0.73 from the stock 2.5 bar sensor to 3 bar.
 - `MDNORM` is divided by it: 600 Nm becomes 830 Nm in the same example. It stops at 1270 Nm, the most the Motor 1 CAN message can carry. Above 630 Nm the ECU sends torque in steps of 20 Nm and sets a flag in Motor 5 that says so. The ABS and gearbox controllers have to read that flag.
 
-If your definition lacks one of the two maps, the dialog says by how much to change it yourself. MxT cannot tell from the file whether an older rescale left them behind, so check them when you start from someone else's tune.
+If your definition lacks one of these maps, the dialog says by how much to change it yourself. MxT cannot tell from the file whether an older rescale left them behind, so check them when you start from someone else's tune.
 
 ---
 
@@ -587,7 +587,7 @@ If your definition lacks one of the two maps, the dialog says by how much to cha
 
 KFMIRL is the inverse of KFMIOP. It exists entirely as a lookup optimization — so the ECU doesn't have to search KFMIOP every time it wants to convert a torque request into a load request. If KFMIOP says "at this load and RPM, optimum torque is X%," then KFMIRL says "for X% torque at this RPM, the required load is Y%."
 
-This means KFMIRL is mechanically derived from KFMIOP. If you change KFMIOP, you must regenerate KFMIRL or the ECU's torque-to-load conversion won't match its load-to-torque conversion. ME7 will notice this inconsistency and it will not be subtle about letting you know.
+This means KFMIRL is mechanically derived from KFMIOP. If you change KFMIOP, you must regenerate KFMIRL or the ECU's torque-to-load conversion won't match its load-to-torque conversion. ME7 will notice this inconsistency and it will not be subtle about letting you know. That is why both maps share the **KFMIOP / KFMIRL** page and its one write button.
 
 <img src="/documentation/images/kfmirl.png" alt="KFMIRL: the original map beside the one inverted from the rescaled KFMIOP" width="800">
 
@@ -597,10 +597,10 @@ Inverts the input for the output. That's it. It's a matrix inversion, not a pers
 
 ### Usage
 
-* KFMIOP is the input and KFMIRL is the output
-* KFMIOP from the binary will be displayed by default. After you rescale KFMIOP, the tab says a calculated result is available: choose **Use in KFMIRL** to invert that one
-* Optionally modify KFMIOP, or its load and RPM axes, to the desired values
-* On **KFMIRL (Comparison)**, check **KFMIRL (Calculated)** against **KFMIRL (Original)**, then **Write KFMIRL to R1**
+* Open the **KFMIRL** view of the **KFMIOP / KFMIRL** page. **KFMIRL (Calculated)** is the inverse of the KFMIOP on the page; check it against **KFMIRL (Original)**
+* To ask for another load at a torque request, type it into **KFMIRL (Calculated)**. **Reset** goes back to the inverse. A later KFMIOP write works KFMIRL out afresh, so do this last
+* The RPM axis follows KFMIOP's. Type a breakpoint to change it
+* **Write KFMIOP + KFMIRL to R1**. Tick **Keep KFMIOP as it is** to write KFMIRL alone, for example to put right a tune whose KFMIRL was never regenerated
 
 ---
 
@@ -620,9 +620,18 @@ If you extrapolate ignition timing and flash it without checking, you deserve wh
 
 ### Usage
 
-* The tab reads KFZWOP from the BIN and takes its new load axis from the KFMIOP tab; edit the load and RPM axes if you need other breakpoints
-* Check the rescaled map on **KFZWOP (Comparison)** and **Charts**. MxT says how many cells were extrapolated past the original axis range
-* **Write KFZWOP to R1**. Write KFMIOP first: KFZWOP shares its load axis
+KFZWOP and KFZW share the **KFZWOP / KFZW** page. Pick the map at the top; each has its own write button, and both buttons are there whichever map is shown.
+
+* Write KFMIOP first: KFZWOP shares its load axis, so that write already puts KFZWOP and KFZWOP2 on the new one
+* The page reads KFZWOP from the BIN and takes its new load axis from KFMIOP; edit the load and RPM axes if you need other breakpoints
+* **KFZWOP (Original)** is the map in the file and **KFZWOP (Calculated, Editable)** the one that is written. Type or paste into it to change the timing. **Reset** takes back what you typed. **Charts** shows both
+* A cell you typed keeps its load and RPM when you move an axis afterwards. MxT says how many cells were extrapolated past the original axis range
+* **KFZWOP2** is optimal timing with the intake cam switched. The ECU blends the two maps by the cam factor `fnwue`, so an edit usually belongs in both
+* **Write KFZWOP to R1**
+
+### Torque Monitor and Optimal Timing
+
+The torque monitor works torque out with an optimal timing map of its own, `KFZW_UM`. If you raise KFZWOP or KFZWOP2 and leave it alone, the monitor reads more torque than the engine makes and can cut the fuel. MxT warns when `KFZW_UM` is more than 0.75° below or 4.5° above the higher of the two maps, which is the range the stock file keeps. The **Torque Monitor** view shows the map in the file beside the one that follows, with its own write button.
 
 ---
 
@@ -640,8 +649,10 @@ The input KFZW/2 is extrapolated to the input KFZW/2 x-axis range (engine load f
 
 ### Usage
 
-* The tab reads KFZW/2 from the BIN and takes its new load axis from the KFMIOP tab; edit the load and RPM axes if you need other breakpoints
-* Check the rescaled map on **KFZW (Comparison)** and **Charts**. MxT says how many cells were extrapolated past the original axis range
+* Pick **KFZW** or **KFZW2** on the **KFZWOP / KFZW** page. KFZW is used with the intake cam at rest, KFZW2 with it switched, and the ECU blends them by `fnwue`. They share their axes: moving one moves both
+* The page reads the map from the BIN and takes its new load axis from KFMIOP; edit the load and RPM axes if you need other breakpoints
+* **KFZW (Original)** is the map in the file and **KFZW (Calculated, Editable)** the one that is written. Type or paste into it to change the timing. **Reset** takes back what you typed. **Charts** shows both
+* A cell you typed keeps its load and RPM when you move an axis afterwards. MxT says how many cells were extrapolated past the original axis range
 * **Write KFZW to R1**
 
 ### Knock overlay (Beta)
@@ -649,8 +660,9 @@ The input KFZW/2 is extrapolated to the input KFZW/2 x-axis range (engine load f
 The **Knock** sub-tab projects the knock retard in the revision's logs onto the KFZW grid, so you can see which timing cells the engine was pulling back from. It reads `dwkrz_0` to `dwkrz_5` (or `dwkrz_1` to `dwkrz_6`) from the logs and counts samples at 40% load or more.
 
 * Green cells were logged knock-free, amber cells saw 0.75 to 2.25° of retard, and red cells 3.0° or more. The line above the grid gives the samples scanned, the knock events, the peak retard and the number of affected cells
+* A sample counts for the map the ECU was reading: KFZW with `fnwue` at 0, KFZW2 at 1, both in between. Without `fnwue` in the log it counts for both, so log it
 * **1.0× KR** takes out the retard that was logged; **1.25× Safe** takes out a quarter more
-* **Apply Safe Knock Retard** lowers the affected cells; write the result with **Write KFZW to R1**
+* **Apply Safe Knock Retard** lowers the affected cells of both calculated maps; write the result with **Write KFZW to R1**
 
 <img src="/documentation/images/kfzw_knock.png" alt="KFZW, Knock: logged knock retard projected onto the timing map" width="800">
 

@@ -152,6 +152,9 @@ class NavigationState(
     var openLoopLogSubTab by mutableStateOf(0)
     var openLoopCorrectionSubTab by mutableStateOf(0)
     var plsolTab by mutableStateOf(0)
+
+    /** The timing page shows KFZWOP, not KFZW. */
+    var optimalTimingShown by mutableStateOf(true)
     var dualInjectionTab by mutableStateOf(0)
     var dualInjectionKrktePfi: String? = null
     var dualInjectionKrkteGdi: String? = null

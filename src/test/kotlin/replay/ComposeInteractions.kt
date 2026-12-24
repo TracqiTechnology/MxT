@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import java.awt.Toolkit
@@ -33,6 +34,7 @@ object ComposeInteractions {
      */
     fun ComposeUiTest.editCell(cellTag: String, text: String) {
         val cell = onNodeWithTag(cellTag)
+        runCatching { cell.performScrollTo() }   // a wide table shows its last columns only once it is scrolled
         cell.performClick()          // select
         waitForIdle()
         cell.performClick()          // enter edit mode

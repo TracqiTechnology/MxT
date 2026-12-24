@@ -46,7 +46,7 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
         assertEquals("The torque monitor doesn't match this file: KFMI_UM.", text("kfmiop-monitor-warning-text"))
         val rescaled = draft.readBytes()
         assertReference(stock, rescaled)
-        assertOnly(stock, rescaled, "KFMIOP", "KFZWOP", "KFZWOP2", "MDNORM", *inPercent)
+        assertOnly(stock, rescaled, "KFMIOP", "KFMIRL", "KFZWOP", "KFZWOP2", "MDNORM", *inPercent)
         assertEquals(table("KFMI_UM").z.values(stock), table("KFMI_UM").z.values(rescaled), "writing KFMIOP leaves the monitor alone")
 
         click("kfmiop-monitor-show")

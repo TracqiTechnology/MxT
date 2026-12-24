@@ -9,7 +9,6 @@ import di.FakeCalibrationRepository
 import domain.math.map.Map3d
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
-import domain.port.SharedWorkspaceValue
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import java.io.File
@@ -17,7 +16,6 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -53,8 +51,8 @@ class SharedAxisPreferencesStampTest {
     ): FileBinWriteGateway.WriteCommitStamp =
         FileBinWriteGateway.WriteCommitStamp(file, preLen, preMod, postLen, postMod)
 
-    private fun calculated(): SharedWorkspaceValue<Map3d> =
-        runBlocking { workspace.kfmiopCalculatedMap.first() }
+    private fun loads(): List<Double>? =
+        runBlocking { workspace.kfmiopEditedXAxis.first() }?.toList()
 
     private fun yAxis(): Array<Double>? =
         runBlocking { workspace.kfmiopEditedYAxis.first() }
@@ -95,48 +93,44 @@ class SharedAxisPreferencesStampTest {
 
     @Test
     fun `value survives an MxT-committed write via rebase`() {
-        workspace.setKfmiopCalculatedMap(map())
+        workspace.setKfmiopEditedXAxis(arrayOf(10.0, 20.0))
         workspace.setKfmiopEditedYAxis(arrayOf(1000.0, 2000.0))
         val preLen = bin.length()
         val preMod = bin.lastModified()
         modifyExternally(bin)                     // stands in for the committed write
         workspace.onBinWriteCommitted(commitOf(bin, preLen, preMod))
 
-        val result = calculated()
-        assertIs<SharedWorkspaceValue.Available<Map3d>>(result, "calculated map must survive MxT's own write")
-        assertEquals(1.5, result.value.zAxis[0][0])
+        assertEquals(listOf(10.0, 20.0), loads(), "edited load axis must survive MxT's own write")
         assertEquals(listOf(1000.0, 2000.0), yAxis()?.toList(), "edited axis must survive too")
     }
 
     @Test
     fun `rebase chains across two consecutive commits`() {
-        workspace.setKfmiopCalculatedMap(map())
+        workspace.setKfmiopEditedXAxis(arrayOf(10.0, 20.0))
         repeat(2) {
             val preLen = bin.length()
             val preMod = bin.lastModified()
             modifyExternally(bin)
             workspace.onBinWriteCommitted(commitOf(bin, preLen, preMod))
         }
-        assertIs<SharedWorkspaceValue.Available<Map3d>>(calculated(), "value must survive chained commits")
+        assertEquals(listOf(10.0, 20.0), loads(), "value must survive chained commits")
     }
 
     @Test
     fun `rebase is refused when the pre-stamp does not match`() {
-        workspace.setKfmiopCalculatedMap(map())
+        workspace.setKfmiopEditedXAxis(arrayOf(10.0, 20.0))
         modifyExternally(bin)                     // external edit BEFORE the write
         val stalePreLen = bin.length()            // != stored stamp
         val stalePreMod = bin.lastModified()
         modifyExternally(bin)
         workspace.onBinWriteCommitted(commitOf(bin, stalePreLen, stalePreMod))
 
-        val result = calculated()
-        assertIs<SharedWorkspaceValue.Dropped>(result)
-        assertEquals("the BIN was modified outside MxT", result.reason)
+        assertNull(loads(), "the BIN was modified outside MxT")
     }
 
     @Test
     fun `rebase ignores a write to a different file`() {
-        workspace.setKfmiopCalculatedMap(map())
+        workspace.setKfmiopEditedXAxis(arrayOf(10.0, 20.0))
         val other = File.createTempFile("stamp_other_", ".bin").also { tmpFiles.add(it) }
         other.writeBytes(ByteArray(0x200))
         val otherPreLen = other.length()
@@ -144,80 +138,68 @@ class SharedAxisPreferencesStampTest {
         modifyExternally(bin)                     // our BIN changed without a matching commit
         workspace.onBinWriteCommitted(commitOf(other, otherPreLen, otherPreMod))
 
-        val result = calculated()
-        assertIs<SharedWorkspaceValue.Dropped>(result)
-        assertEquals("the BIN was modified outside MxT", result.reason)
+        assertNull(loads(), "the BIN was modified outside MxT")
     }
 
     @Test
-    fun `external modification drops the value with a reason`() {
-        workspace.setKfmiopCalculatedMap(map())
+    fun `external modification drops the value`() {
+        workspace.setKfmiopEditedXAxis(arrayOf(10.0, 20.0))
         modifyExternally(bin)
-        val result = calculated()
-        assertIs<SharedWorkspaceValue.Dropped>(result)
-        assertEquals("the BIN was modified outside MxT", result.reason)
+        assertNull(loads(), "the BIN was modified outside MxT")
     }
 
     @Test
-    fun `selecting a different KFMIOP map drops the value with a reason`() {
-        workspace.setKfmiopCalculatedMap(map())
+    fun `selecting a different KFMIOP map drops the value`() {
+        workspace.setKfmiopEditedXAxis(arrayOf(10.0, 20.0))
         calibration.selectMap(CalibrationMapSlot.KFMIOP, table("OTHER"))
-        val result = calculated()
-        assertIs<SharedWorkspaceValue.Dropped>(result)
-        assertEquals("a different KFMIOP map is selected", result.reason)
+        assertNull(loads(), "a different KFMIOP map is selected")
     }
 
-    // Bug #13 (expected behaviour 2): clear() / BIN switch leaves a Dropped
-    // tombstone carrying the capture identity so the reason stays visible.
     @Test
-    fun `loading a different BIN leaves a Dropped tombstone with the reason`() {
-        workspace.setKfmiopCalculatedMap(map())
+    fun `loading a different BIN drops the value until a new one is set`() {
+        workspace.setKfmiopEditedXAxis(arrayOf(10.0, 20.0))
         val other = File.createTempFile("stamp_other_bin_", ".bin").also { tmpFiles.add(it) }
         other.writeBytes(ByteArray(0x200))
         calibration.updateState { it.copy(binFile = other, mapSource = other) }
 
-        val result = calculated()
-        assertIs<SharedWorkspaceValue.Dropped>(result)
-        assertEquals("a different BIN file is loaded", result.reason)
+        assertNull(loads(), "a different BIN file is loaded")
         assertNull(yAxis(), "axis flows must not serve a tombstoned value")
 
         // A new emission against the new BIN replaces the tombstone.
-        workspace.setKfmiopCalculatedMap(map())
-        assertIs<SharedWorkspaceValue.Available<Map3d>>(calculated())
+        workspace.setKfmiopEditedXAxis(arrayOf(10.0, 20.0))
+        assertEquals(listOf(10.0, 20.0), loads())
     }
 
     @Test
-    fun `changing the ECU platform leaves a Dropped tombstone with the reason`() {
-        workspace.setKfmiopCalculatedMap(map())
+    fun `changing the ECU platform drops the value`() {
+        workspace.setKfmiopEditedXAxis(arrayOf(10.0, 20.0))
         currentPlatform = EcuPlatform.MED17
         workspace.clear()
 
-        val result = calculated()
-        assertIs<SharedWorkspaceValue.Dropped>(result)
-        assertEquals("a different ECU platform is selected", result.reason)
+        assertNull(loads(), "a different ECU platform is selected")
     }
 
     @Test
     fun `a tombstone is never rebased by a committed write`() {
-        workspace.setKfmiopCalculatedMap(map())
+        workspace.setKfmiopEditedXAxis(arrayOf(10.0, 20.0))
         workspace.clear()
         val preLen = bin.length()
         val preMod = bin.lastModified()
         modifyExternally(bin)
         workspace.onBinWriteCommitted(commitOf(bin, preLen, preMod))
-        assertIs<SharedWorkspaceValue.Dropped>(calculated())
+        assertNull(loads())
     }
 
     @Test
-    fun `reset results in Empty`() {
-        workspace.setKfmiopCalculatedMap(map())
+    fun `reset after a clear leaves nothing`() {
+        workspace.setKfmiopEditedXAxis(arrayOf(10.0, 20.0))
         workspace.clear()                         // tombstone first…
         workspace.reset()                         // …explicit reset discards it
-        assertEquals(SharedWorkspaceValue.Empty, calculated())
+        assertNull(loads())
     }
 
     @Test
-    fun `axis flows return null in every non-Available state`() {
+    fun `axis flows return null when stale and after a clear`() {
         workspace.setKfmiopEditedYAxis(arrayOf(1000.0))
         modifyExternally(bin)                     // stamp mismatch
         assertNull(yAxis(), "axis flow must be null when the stored stamp is stale")
@@ -227,12 +209,12 @@ class SharedAxisPreferencesStampTest {
     }
 
     @Test
-    fun `new emission replaces a Dropped tombstone`() {
-        workspace.setKfmiopCalculatedMap(map())
+    fun `a new axis replaces a dropped one`() {
+        workspace.setKfmiopEditedXAxis(arrayOf(10.0, 20.0))
         modifyExternally(bin)
-        assertIs<SharedWorkspaceValue.Dropped>(calculated())
-        workspace.setKfmiopCalculatedMap(map())   // recalculated against new bytes
-        assertIs<SharedWorkspaceValue.Available<Map3d>>(calculated())
+        assertNull(loads())
+        workspace.setKfmiopEditedXAxis(arrayOf(10.0, 20.0))   // recalculated against new bytes
+        assertEquals(listOf(10.0, 20.0), loads())
     }
 
     @Test
@@ -242,7 +224,7 @@ class SharedAxisPreferencesStampTest {
         val preMod = bin.lastModified()
         modifyExternally(bin)
         workspace.onBinWriteCommitted(commitOf(bin, preLen, preMod))
-        assertEquals(SharedWorkspaceValue.Empty, calculated())
+        assertNull(loads())
         assertTrue(yAxis() == null)
     }
 }

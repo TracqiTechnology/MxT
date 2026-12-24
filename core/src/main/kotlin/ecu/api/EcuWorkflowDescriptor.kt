@@ -21,10 +21,10 @@ interface EcuWorkflowDescriptor {
         DUAL_INJECTION,
         FUEL_TRIM,
         PLSOL,
-        KFMIOP,
-        KFMIRL,
-        KFZWOP,
-        KFZW,
+        /** KFMIOP and its inverse, KFMIRL. */
+        TORQUE,
+        /** KFZWOP, the timing the torque model takes as best, and KFZW, the timing the engine runs. */
+        TIMING,
         KFVPDKSD,
         WDKUGDN,
         LDRPID,
@@ -83,6 +83,8 @@ interface EcuWorkflowDescriptor {
         val hasTeminCard: Boolean = true,
         val hasFkkvsTab: Boolean = false,
         val hasTorqueMonitor: Boolean = false,
+        /** The torque request goes to load through KFMIRL, the inverse of KFMIOP. */
+        val hasKfmirl: Boolean = true,
         /** MDNORM and KFMDS are written along with a KFMIOP that goes onto another torque scale. */
         val scalesTorqueReference: Boolean = false,
         /** The intake cam switches between two timing maps: KFZW and KFZW2, KFZWOP and KFZWOP2. */
@@ -110,9 +112,8 @@ interface EcuWorkflowDescriptor {
 
     /** Label override for a calibration workflow, or null to use its default label. */
     fun calibrationLabel(id: CalibrationWorkflowId): String? = when (id) {
-        CalibrationWorkflowId.KFMIOP -> nomenclature.kfmiopLabel
-        CalibrationWorkflowId.KFMIRL -> nomenclature.kfmirlLabel
-        CalibrationWorkflowId.KFZWOP -> nomenclature.kfzwopLabel
+        CalibrationWorkflowId.TORQUE -> listOfNotNull(nomenclature.kfmiopLabel, nomenclature.kfmirlLabel.takeIf { capabilities.hasKfmirl }).joinToString(" / ")
+        CalibrationWorkflowId.TIMING -> "${nomenclature.kfzwopLabel} / KFZW"
         CalibrationWorkflowId.KFVPDKSD -> nomenclature.kfvpdksdLabel
         CalibrationWorkflowId.WDKUGDN -> nomenclature.wdkugdnLabel
         else -> null

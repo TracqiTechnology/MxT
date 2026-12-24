@@ -213,6 +213,12 @@ data class Kfmiop(
             return rounded.coerceIn(currentMdnormNm, maxEncodableNm)
         }
 
+        /** The load at which [kfmiop], on (load, rpm), reaches 100 % torque; NaN where it holds no torque. */
+        fun fullTorqueLoad(kfmiop: Map3d): Double {
+            val maxTorque = kfmiop.zAxis.maxOfOrNull { row -> row.filter { it.isFinite() }.maxOrNull() ?: 0.0 } ?: 0.0
+            return if (maxTorque > 0.0 && kfmiop.xAxis.isNotEmpty()) (kfmiop.xAxis.last() / maxTorque) * 100 else Double.NaN
+        }
+
         fun calculateKfmiop(
             baseKfmiop: Map3d,
             maxMapSensorLoad: Double,
@@ -238,15 +244,8 @@ data class Kfmiop(
             val cols = minOf(xAxis.size, zAxis.minOf { it.size })
             if (rows == 0 || cols == 0) return null
 
-            var maxTorque = 0.0
-            for (i in 0 until rows) {
-                for (j in 0 until cols) {
-                    if (zAxis[i][j].isFinite()) maxTorque = maxOf(zAxis[i][j], maxTorque)
-                }
-            }
-
             val topLoad = xAxis[xAxis.size - 1]
-            val currentMaxLoad = if (maxTorque > 0.0) (topLoad / maxTorque) * 100 else Double.NaN
+            val currentMaxLoad = fullTorqueLoad(baseKfmiop)
             // The sensor limit is the load of 100 % torque; the pressure limit is where the load axis
             // ends, as a rescale writes them. An axis that ends at no load (blank flash) has none.
             val maxBoost = if (topLoad > 0.0) loadToPressureFn(topLoad) else Double.NaN
