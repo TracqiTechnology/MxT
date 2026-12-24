@@ -20,7 +20,6 @@ import data.repository.StoreCalibrationRepository
 import di.CarScopeOwner
 import di.LocalMxTKoin
 import di.MxTKoin
-import di.SwingDispatcherProvider
 import di.mxTStoreAppModule
 import domain.math.map.Map3d
 import domain.port.BinWriteGateway
@@ -57,7 +56,7 @@ import java.security.MessageDigest
  */
 class TestCarFixture(
     val root: File = Files.createTempDirectory("mxt-test-fixture-").toFile(),
-    dispatchers: DispatcherProvider = SwingDispatcherProvider,
+    dispatchers: DispatcherProvider = AppDispatchers,
     val uiPrefs: InMemoryUiPreferencesStore = InMemoryUiPreferencesStore(),
     extraModules: List<Module> = emptyList(),
     sharedAxisOverride: CarSharedAxisWorkspace? = null,

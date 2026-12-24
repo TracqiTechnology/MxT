@@ -1,5 +1,6 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import java.security.MessageDigest
+import java.util.zip.CRC32
 
 plugins {
     kotlin("jvm")
@@ -180,18 +181,13 @@ tasks.register<Test>("replayTest") {
     }
     // CI hands both shards every picked class with --tests, so a shard may hold none.
     filter.isFailOnNoMatchingTests = !providers.gradleProperty("replayShard").isPresent
-    // -PreplayShard=1|2 splits the PR replay job: shard 1 runs the slow classes listed
-    // here, shard 2 excludes the same list, so a new class always lands in shard 2.
+    // -PreplayShard=1|2 splits the PR replay job by the checksum of the class name, which deals the classes out
+    // evenly and puts a new class in one of the two by itself. tools/acceptance/verify.py splits the same way.
     providers.gradleProperty("replayShard").orNull?.let { shard ->
-        val slow = listOf(
-            "replay/ConfigurationW6ReplayTest", "replay/ClosedOpenLoopW8ReplayTest",
-            "replay/TunerSession404eTest", "replay/InjectionW7ReplayTest",
-            "replay/Me7SessionW5ReplayTest", "replay/LdrpidW4ReplayTest",
-        ).flatMap { listOf("$it.class", "$it\$*.class") }
-        when (shard) {
-            "1" -> include(slow)
-            "2" -> exclude(slow)
-            else -> throw GradleException("replayShard must be 1 or 2, not '$shard'")
+        if (shard !in setOf("1", "2")) throw GradleException("replayShard must be 1 or 2, not '$shard'")
+        include { file ->
+            val name = file.name.removeSuffix(".class").substringBefore('$')
+            file.isDirectory || CRC32().apply { update(name.toByteArray()) }.value % 2 + 1 == shard.toLong()
         }
     }
     shouldRunAfter(tasks.named("test"))
