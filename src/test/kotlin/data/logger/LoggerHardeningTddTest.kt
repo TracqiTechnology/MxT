@@ -13,6 +13,7 @@ import data.logger.uds.StandardUdsDids
 import data.logger.uds.UdsNativeLogger
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -20,6 +21,7 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 
 class LoggerHardeningTddTest {
 
@@ -137,8 +139,9 @@ class LoggerHardeningTddTest {
         override var stopBits: Int = 1
         override var parity: Int = 0
 
-        val baudHistory = mutableListOf<Int>()
-        val writesAtBaud = mutableListOf<Pair<Int, ByteArray>>()
+        // The logger's polling thread adds to these while the test reads them.
+        val baudHistory = CopyOnWriteArrayList<Int>()
+        val writesAtBaud = CopyOnWriteArrayList<Pair<Int, ByteArray>>()
         private val rxQueue = ArrayDeque<Byte>()
 
         fun queueBytes(bytes: ByteArray) = bytes.forEach { rxQueue.addLast(it) }
@@ -221,8 +224,10 @@ class LoggerHardeningTddTest {
         port.queueBytes(encodeHm0Frame(pollReq))
         port.queueBytes(encodeHm0Frame(byteArrayOf(0xF8.toByte(), 0xF0.toByte(), 0x0F, 0xA0.toByte())))
 
+        val expectedDefineFrame = encodeHm0Frame(defineReq)
         logger.startLogging()
-        delay(250)
+        // The define frame is the later of the two checked below; without it the assertions say what was sent instead.
+        withTimeoutOrNull(5_000) { while (port.writesAtBaud.none { (_, bytes) -> bytes.contentEquals(expectedDefineFrame) }) delay(10) }
 
         val expectedSessionFrame = encodeHm0Frame(expectedSessionReq)
         val sessionWrite = port.writesAtBaud.firstOrNull { (_, bytes) -> bytes.contentEquals(expectedSessionFrame) }
@@ -233,7 +238,6 @@ class LoggerHardeningTddTest {
         )
         assertEquals(10400, sessionWrite!!.first, "StartDiagnosticSession with baud code must be sent at 10400 baud")
 
-        val expectedDefineFrame = encodeHm0Frame(defineReq)
         val defineWrite = port.writesAtBaud.firstOrNull { (_, bytes) -> bytes.contentEquals(expectedDefineFrame) }
         assertNotNull(defineWrite, "Expected 0xB7 DefineVariables after session start")
         assertEquals(56000, defineWrite!!.first, "0xB7 DefineVariables must be sent AFTER switching host UART to 56000 baud")
