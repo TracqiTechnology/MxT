@@ -89,7 +89,7 @@ class InjectionW7ReplayTest {
             assertEquals(InjectionW7.LOAD_AXIS, kfzwop.xAxis?.address, "KFZWOP load axis address")
             assertLoadAxisShown("stock", InjectionW7.LOAD_RAW.map { it * InjectionW7.LOAD_SCALE })
             assertColumnsShown(
-                "stock", "kfzwop-input",
+                "stock", "kfzwop-calculated",
                 mapOf(9 to InjectionW7.COL9, 10 to InjectionW7.COL10, 11 to InjectionW7.COL11).mapValues { (_, words) ->
                     listOf(0, 4, 6, 11, 15).associateWith { words[it] }
                 }
@@ -97,7 +97,6 @@ class InjectionW7ReplayTest {
 
             // ── 1. Move the last load breakpoint ──
             editCell("kfzwop-output-x_cell_0_11", InjectionW7.EDIT1)
-            openTab("KFZWOP (Comparison)")
             assertColumnsShown("calculated, edit 1", "kfzwop-calculated", mapOf(11 to InjectionW7.EXACT1))
             writeKfzwop(s)
             val first = s.bytes()
@@ -106,18 +105,16 @@ class InjectionW7ReplayTest {
             assertExact("first write", first, 11, InjectionW7.EXACT1)
 
             s.awaitShownMatchesDisk(listOf(kfzwop))
-            openTab("KFZWOP (Input)")
             val axis1 = InjectionW7.LOAD_RAW.map { it * InjectionW7.LOAD_SCALE }.dropLast(1) + 205.0078125
-            awaitCell("kfzwop-input-cell-4-11", degrees(24))
+            awaitCell("kfzwop-calculated-cell-4-11", degrees(24))
             assertLoadAxisShown("after the first write", axis1)
-            assertColumnsShown("after the first write", "kfzwop-input", mapOf(11 to InjectionW7.EXACT1))
+            assertColumnsShown("after the first write", "kfzwop-calculated", mapOf(11 to InjectionW7.EXACT1))
 
             // ── 2. Then the one before it, on what was just written ──
             mainClock.advanceTimeBy(3500) // the success text clears itself after 3 s
             waitForIdle()
             assertTrue(!exists("kfzwop-write-status"), "the first write's status is gone before the second")
             editCell("kfzwop-output-x_cell_0_10", InjectionW7.EDIT2)
-            openTab("KFZWOP (Comparison)")
             assertColumnsShown("calculated, edit 2", "kfzwop-calculated", mapOf(10 to InjectionW7.EXACT2))
             writeKfzwop(s)
             written = s.bytes()
@@ -128,8 +125,7 @@ class InjectionW7ReplayTest {
             assertExact("second write keeps column 11", written, 11, InjectionW7.EXACT1)
 
             s.awaitShownMatchesDisk(listOf(kfzwop))
-            openTab("KFZWOP (Input)")
-            awaitCell("kfzwop-input-cell-4-10", degrees(26))
+            awaitCell("kfzwop-calculated-cell-4-10", degrees(26))
             assertKfzwopAfterBoth("after the second write")
         }
         // ── 3. Reopen the written BIN ──
@@ -138,7 +134,7 @@ class InjectionW7ReplayTest {
             app {
                 openRail("Calibration")
                 openTab("KFZWOP")
-                awaitCell("kfzwop-input-cell-4-10", degrees(26))
+                awaitCell("kfzwop-calculated-cell-4-10", degrees(26))
                 assertKfzwopAfterBoth("reopened")
             }
             assertContentEquals(written, fresh.bytes(), "looking changes nothing")
@@ -209,7 +205,7 @@ class InjectionW7ReplayTest {
         val axis = InjectionW7.LOAD_RAW.map { it * InjectionW7.LOAD_SCALE }.dropLast(2) + 175.0078125 + 205.0078125
         assertLoadAxisShown(what, axis)
         assertColumnsShown(
-            what, "kfzwop-input",
+            what, "kfzwop-calculated",
             mapOf(9 to listOf(4, 6, 11, 15).associateWith { InjectionW7.COL9[it] }, 10 to InjectionW7.EXACT2, 11 to InjectionW7.EXACT1)
         )
     }

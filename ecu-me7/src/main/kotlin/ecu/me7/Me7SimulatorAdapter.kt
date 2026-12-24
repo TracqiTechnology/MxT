@@ -11,4 +11,6 @@ object Me7SimulatorAdapter : Me7StyleSimulatorAdapter(
     defaultProfileResourcePath = "/profiles/MBox.mxtprofile.json",
     defaultLogPlotterPreset = VehicleDynoProfile.B5_S4,
     applyKftarx = true
-)
+) {
+    override val throttleHoldsRequest: Boolean = true
+}

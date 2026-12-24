@@ -133,10 +133,7 @@ object AxisRescalerKfzwSession {
         waitForIdle()
     }
 
-    fun ComposeUiTest.openTab(label: String) {
-        onNode(hasText(label) and hasClickAction()).performClick()
-        waitForIdle()
-    }
+    fun ComposeUiTest.openTab(label: String) = openCalibrationTab(label)
 
     // ── reading what the screen shows ─────────────────────────────────────
 
@@ -246,9 +243,9 @@ object AxisRescalerKfzwSession {
 
     /** Selects the first input cell and presses Ctrl+V on the input table; the clipboard is the test's own. */
     fun ComposeUiTest.pasteIntoKfzwInput(clipboard: ClipboardManager, text: String) {
-        onNodeWithTag("kfzw-input-cell-0-0").performClick()
+        onNodeWithTag("kfzw-calculated-cell-0-0").performClick()
         waitForIdle()
-        paste("kfzw-input-root", clipboard, text)
+        paste("kfzw-calculated-root", clipboard, text)
     }
 
     /** Clicks Write KFZW and returns the dialog's confirm button label ("Yes" or "Write anyway"). */

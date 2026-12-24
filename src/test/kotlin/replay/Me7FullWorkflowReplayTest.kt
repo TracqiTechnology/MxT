@@ -387,27 +387,17 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 confirm("Write anyway")
                 assertEquals("Written successfully", textUnder("kfmiop-write-status"), "Step 5 KFMIOP status")
                 val afterIop = r1.readBytes()
-                assertImage("Step 5 KFMIOP + resampled siblings", Me7SessionW5.kfmiopWritten(beforeIop, damosOnlyMaps = true), afterIop)
+                assertImage("Step 5 KFMIOP, KFMIRL and resampled siblings", Me7SessionW5.torqueWritten("Step 5", beforeIop, afterIop, damosOnlyMaps = true), afterIop)
                 awaitMapParsed {
                     val iop = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.second
                     iop != null && abs(iop.yAxis[15] - 7000.0) < 0.5 && abs(iop.xAxis[10] - 243.216) < 0.1
                 }
                 assertEquals(listOf("3000", "2500"), analyzedPressures(), "Step 5 analyzed pressures after write")
 
-                // ── STEP 6: KFMIRL (exact inverse of Step 5's KFMIOP) ─────
-                openTab("KFMIRL")
-                assertEquals("A calculated KFMIOP result is available from the KFMIOP tab.", textUnder("kfmirl-workspace-status"))
-                onNodeWithTag("kfmirl-use-kfmiop").performClick()
-                waitForIdle()
-                val beforeIrl = r1.readBytes()
-                clickWrite("kfmirl-write-button")
-                assertEquals("", textUnder("shared-axis-affected-list"), "KFMIRL has inline axes")
-                confirm("Yes")
-                assertEquals("Written successfully", textUnder("kfmirl-write-status"), "Step 6 KFMIRL status")
-                val afterIrl = r1.readBytes()
-                assertImage("Step 6 KFMIRL z-only", withRegions(beforeIrl, afterIrl, Me7SessionW5.IRL.z), afterIrl)
-                Me7SessionW5.inverseViolation(afterIrl)?.let { fail("Step 6 KFMIRL inverse violation: $it") }
+                // ── STEP 6: KFMIRL (exact inverse of Step 5's KFMIOP) went with it ─
+                val afterIrl = afterIop
                 kfmirlWrittenBytes = afterIrl.copyOfRange(Me7SessionW5.IRL.z.at, Me7SessionW5.IRL.z.bytes.last + 1)
+                assertKfmirlFollows()
                 awaitMapParsed {
                     val irl = projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.second
                     irl != null && abs(irl.zAxis[15][11] - Me7SessionW5.IRL.rows(afterIrl)[15][11]) < 0.05
@@ -416,9 +406,9 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 // ── STEP 7: KFZWOP (verify resampled by Step 5 KFMIOP) ────
                 openTab("KFZWOP")
                 assertEquals(Me7SessionW5.ZWOP.z.at, projectFixture!!.findMap(CalibrationMapSlot.KFZWOP)?.first?.zAxis?.address)
-                assertGrid("Step 7 KFZWOP resampled grid", Me7SessionW5.ZWOP.table(afterIrl), grid("kfzwop-input", 16, 11))
-                assertEquals(Me7SessionW5.ZWOP.x.decode(afterIrl).map(AxisRescalerKfzwSession::table), headers("kfzwop-input-x-", 11))
-                assertEquals(Me7SessionW5.ZWOP.y.decode(afterIrl).map(AxisRescalerKfzwSession::table), headers("kfzwop-input-y-", 16))
+                assertGrid("Step 7 KFZWOP resampled grid", Me7SessionW5.ZWOP.table(afterIrl), grid("kfzwop-calculated", 16, 11))
+                assertEquals(Me7SessionW5.ZWOP.x.decode(afterIrl).map(AxisRescalerKfzwSession::table), headers("kfzwop-calculated-x-", 11))
+                assertEquals(Me7SessionW5.ZWOP.y.decode(afterIrl).map(AxisRescalerKfzwSession::table), headers("kfzwop-calculated-y-", 16))
 
                 // ── STEP 8: KFZW (8-bit load ceiling refused; RPM 7000 OK) ─
                 openTab("KFZW")
@@ -594,7 +584,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
             openTab("KFMIOP")
             assertEquals(listOf("3000", "2500"), analyzedPressures(), "KFMIOP analyzed pressures survive restart")
             openTab("KFZWOP")
-            assertGrid("KFZWOP after restart", Me7SessionW5.ZWOP.table(finalR1Bytes), grid("kfzwop-input", 16, 11))
+            assertGrid("KFZWOP after restart", Me7SessionW5.ZWOP.table(finalR1Bytes), grid("kfzwop-calculated", 16, 11))
             openTab("KFVPDKSD/E")
             openTab("KFVPDKSD Table")
             assertEquals(
@@ -683,19 +673,11 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
             confirm("Write anyway")
             assertEquals("Written successfully", textUnder("kfmiop-write-status"))
             val afterIop = r1.readBytes()
-            assertImage("16-bit KFMIOP write", Me7SessionW5.kfmiopWritten(beforeIop, damosOnlyMaps = true), afterIop)
+            assertImage("16-bit KFMIOP and KFMIRL write", Me7SessionW5.torqueWritten("16-bit", beforeIop, afterIop, damosOnlyMaps = true), afterIop)
 
-            // 2. KFMIRL inverse
-            openTab("KFMIRL")
-            onNodeWithTag("kfmirl-use-kfmiop").performClick()
-            waitForIdle()
-            val beforeIrl = r1.readBytes()
-            clickWrite("kfmirl-write-button")
-            confirm("Yes")
-            assertEquals("Written successfully", textUnder("kfmirl-write-status"))
-            val afterIrl = r1.readBytes()
-            assertImage("16-bit KFMIRL write", withRegions(beforeIrl, afterIrl, Me7SessionW5.IRL.z), afterIrl)
-            Me7SessionW5.inverseViolation(afterIrl)?.let { fail("16-bit KFMIRL inverse violation: $it") }
+            // 2. KFMIRL went with it
+            assertKfmirlFollows()
+            val afterIrl = afterIop
 
             // 3. 16-bit KFZW: BOTH load (243.23%) AND RPM (7000) stretch succeed and write cleanly!
             openTab("KFZW")

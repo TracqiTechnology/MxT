@@ -97,8 +97,7 @@ internal fun OverviewTab(result: OptimizerCalculator.OptimizerResult, usesAdapti
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            "DS1 typically reduces KFMIOP/KFMIRL to scalar values, bypassing the torque model. " +
-                                "Low torque capping is expected when using DS1.",
+                            "Low torque capping is normal on DS1.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

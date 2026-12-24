@@ -373,9 +373,9 @@ class MxTMcpServer(
         )
         tool(
             name = "mxt_calibrate_me7",
-            description = "Run any Bosch ME7 calibration calculator (krkte, mlhfm, plsol, kfmiop, kfmirl, kfzw, kfzwop, kfvpdksd, wdkugdn, ldrpid, map_5120, fkkvs, protection) with optional dry_run or apply_to_draft.",
+            description = "Run any Bosch ME7 calibration calculator (krkte, mlhfm, plsol, kfmiop, kfmirl, kfzw, kfzwop, kfvpdksd, wdkugdn, ldrpid, map_5120, fkkvs, intake_temp, torque_monitor, protection) with optional dry_run or apply_to_draft.",
             properties = {
-                prop("calculator", "string", "One of: krkte, mlhfm, plsol, kfmiop, kfmirl, kfzw, kfzwop, kfvpdksd, wdkugdn, ldrpid, map_5120, fkkvs, protection")
+                prop("calculator", "string", "One of: krkte, mlhfm, plsol, kfmiop, kfmirl, kfzw, kfzwop, kfvpdksd, wdkugdn, ldrpid, map_5120, fkkvs, intake_temp, torque_monitor, protection")
                 prop("apply_to_draft", "boolean", "Commit calculated map(s) to the active draft BIN (default false)")
                 prop("dry_run", "boolean", "Validate round-trip encode & shared-axis impacts without writing (default false)")
                 prop("map_name", "string", "Optional explicit map name override")
@@ -385,6 +385,7 @@ class MxTMcpServer(
                 prop("cylinders", "integer", "For krkte: cylinder count (default 6)")
                 prop("injector_cc", "number", "For krkte: injector flow rate in cc/min")
                 prop("stoich_afr", "number", "Stoichiometric AFR (14.7 gas, 9.765 E85)")
+                prop("peak_load_pct", "number", "For intake_temp: the most load cold air may add up to, in % (default: LDRXN's own peak)")
                 prop("target_map_mbar", "number", "For kfmiop: target MAP sensor ceiling in mbar")
                 prop("target_boost_mbar", "number", "For kfmiop: target max boost pressure in mbar")
                 prop("target_max_rpm", "number", "For kfmiop/kfzw: optional RPM axis ceiling stretch")

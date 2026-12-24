@@ -146,16 +146,6 @@ fun PlsolScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(horizontal = 12.dp)
                     ) {
-                        val guideToggleLabel = state.plsolCopy.guideToggleLabel
-                        val guideText = state.plsolCopy.guideText
-                        if (guideToggleLabel != null && guideText != null) {
-                            FilterChip(
-                                selected = state.showMed17Guide,
-                                onClick = { vm.toggleMed17Guide() },
-                                label = { Text(if (state.showMed17Guide) "Hide Guide" else guideToggleLabel) },
-                                modifier = Modifier.padding(end = 8.dp).testTag("plsol-med17-guide-toggle")
-                            )
-                        }
                         Text(
                             text = if (state.showMbar) "mbar" else "PSI",
                             style = MaterialTheme.typography.labelSmall,
@@ -167,22 +157,6 @@ fun PlsolScreen(
                             onCheckedChange = { vm.setShowMbar(it) }
                         )
                     }
-                }
-            }
-            val bodyGuideText = state.plsolCopy.guideText
-            if (bodyGuideText != null && state.showMed17Guide) {
-                Surface(
-                    tonalElevation = 1.dp,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
-                        .testTag("plsol-med17-guide-body")
-                ) {
-                    Text(
-                        bodyGuideText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(10.dp)
-                    )
                 }
             }
 

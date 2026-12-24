@@ -59,6 +59,7 @@ import ui.components.ChartSeriesKey
 import java.io.File
 import java.io.FileInputStream
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -507,12 +508,8 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 }
                 assertEquals("3500", analyzedPressures()[1], "R1 KFLMIOP analyzed boost pressure exact 3500 mbar")
 
-                // ── R1 Step 4: KFLMIRL transfer & write ──────────────────────────
-                openTab("KFLMIRL")
-                click("kfmirl-use-kfmiop")
-                clickWrite("kfmirl-write-button")
-                confirm("Yes")
-                assertTrue(textUnder("kfmirl-write-status").contains("Written successfully"), "R1 KFLMIRL write status")
+                // ── R1 Step 4: KFLMIRL came with it ──────────────────────────────
+                assertKfmirlFollows("KFLMIRL")
                 awaitMapParsed {
                     val irl = projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.second
                     irl != null && irl.zAxis.maxOf { row -> row.max() } > 300.0
@@ -715,31 +712,20 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 }
                 assertEquals(listOf("5200", "5200"), analyzedPressures(), "R2 KFLMIOP analyzed pressures exact 5200/5200 (no offset!)")
 
-                // ── R2 Step 10: KFLMIRL transfer + 540% load stretch + 8800 RPM + cell edit ─
-                openTab("KFLMIRL")
-                assertEquals("A calculated KFLMIOP result is available from the KFLMIOP tab.", textUnder("kfmirl-workspace-status"))
-                click("kfmirl-use-kfmiop")
+                // ── R2 Step 10: KFLMIRL came with the KFLMIOP write; 540 % typed in at the top, and KFLMIRL written alone ─
+                assertKfmirlFollows("KFLMIRL")
+                click("kfmiop-keep")
                 val irlMapShape = checkNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.second)
                 val irlRows = irlMapShape.yAxis.size
                 val irlCols = irlMapShape.xAxis.size
-                val iopCols = r2KflmiopWritten.xAxis.size
-                val iopRows = r2KflmiopWritten.yAxis.size
-                // Post-write KFLMIOP -> KFLMIRL handoff now syncs KFLMIOP's 8800 RPM axis immediately
-                assertEquals("8800.00", textUnder("kfmirl-output-y_cell_0_${irlRows - 1}"), "KFLMIRL RPM top synced from KFLMIOP")
-                openTab("KFLMIRL (Comparison)")
+                assertEquals("8800.00", textUnder("kfmirl-output-y_cell_0_${irlRows - 1}"), "KFLMIRL RPM top is KFLMIOP's")
                 val irlPeakBefore = grid("kfmirl-calculated", irlRows, irlCols)[irlRows - 1][irlCols - 1].toDouble()
-                openTab("KFLMIOP (Input)")
-                editCell("kfmirl-input-x_cell_0_${iopCols - 1}", "540.0")
-                editCell("kfmirl-input-cell-${iopRows - 1}-${iopCols - 2}", "88.0")
-                openTab("KFLMIRL (Comparison)")
+                editCell("kfmirl-calculated-cell-${irlRows - 1}-${irlCols - 1}", "540")
                 val irlPeakAfter = grid("kfmirl-calculated", irlRows, irlCols)[irlRows - 1][irlCols - 1].toDouble()
-                assertTrue(
-                    irlPeakAfter > irlPeakBefore + 5.0 && irlPeakAfter > 500.0,
-                    "KFLMIRL load stretch (540%) + cell edit must strictly increase peak load past 500% (was $irlPeakBefore, now $irlPeakAfter)"
-                )
-                clickWrite("kfmirl-write-button")
+                assertEquals(540.0, irlPeakAfter, "typed over $irlPeakBefore")
+                clickWrite("kfmiop-write-button")
                 confirm("Yes")
-                assertTrue(textUnder("kfmirl-write-status").contains("Written successfully"), "R2 900HP KFLMIRL status")
+                assertTrue(textUnder("kfmiop-write-status").contains("Written successfully"), "R2 900HP KFLMIRL status")
                 r2KflmirlWritten = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFMIRL, "KFLMIRL R2")
                 assertEquals(8800.0, r2KflmirlWritten.yAxis[irlRows - 1], 1.0, "R2 KFLMIRL RPM top=8800 on disk")
                 assertEquals(irlPeakAfter, r2KflmirlWritten.zAxis[irlRows - 1][irlCols - 1], 0.2, "R2 KFLMIRL peak load matches UI")
@@ -754,9 +740,9 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 val zwopLastRow = zwopShape.yAxis.size - 1
                 val zwopLastCol = zwopShape.xAxis.size - 1
                 editCell("kfzwop-output-x_cell_0_$zwopLastCol", "340.0")
-                val origZwopCell = grid("kfzwop-input", zwopShape.yAxis.size, zwopShape.xAxis.size)[zwopLastRow][zwopLastCol].toDouble()
+                val origZwopCell = grid("kfzwop-calculated", zwopShape.yAxis.size, zwopShape.xAxis.size)[zwopLastRow][zwopLastCol].toDouble()
                 val editedZwopCell = (origZwopCell - 2.25).coerceAtLeast(10.0)
-                editCell("kfzwop-input-cell-$zwopLastRow-$zwopLastCol", String.format(java.util.Locale.ROOT, "%.2f", editedZwopCell))
+                editCell("kfzwop-calculated-cell-$zwopLastRow-$zwopLastCol", String.format(java.util.Locale.ROOT, "%.2f", editedZwopCell))
                 click("kfzwop-write-button")
                 assertTrue(InjectionW7.SHARER in tagText("shared-axis-affected-list"), "R2 KFZWOP lists shared-axis sibling")
                 onNodeWithTag("write-confirm-yes").performClick()
@@ -770,16 +756,15 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 val zwOrig = checkNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFZW)?.second)
                 val zwRows = zwOrig.yAxis.size
                 val zwCols = zwOrig.xAxis.size
-                val zwXPrev = zwOrig.xAxis[zwCols - 2]
-                val zwXLast = zwOrig.xAxis[zwCols - 1]
+                val zwInFile = TunerSession404e.VARIANTS.getValue("404E").zw
+                val beforeZw = r2.readBytes()
                 editCell("kfzw-input-x_cell_0_${zwCols - 1}", "490")
                 editCell("kfzw-output-y_cell_0_${zwRows - 1}", "8800")
-                // Edit top interior row (row 17) & top RPM row (row 19) with a safe E85 retard slope (-0.75 deg across last load step)
-                scrollAndEditTableCell("kfzw-input", 17, zwCols - 2, "9.75")
-                scrollAndEditTableCell("kfzw-input", 17, zwCols - 1, "9.00")
-                scrollAndEditTableCell("kfzw-input", zwRows - 1, zwCols - 2, "11.25")
-                scrollAndEditTableCell("kfzw-input", zwRows - 1, zwCols - 1, "10.50")
-                val expectedZwTop = 10.50 + ((10.50 - 11.25) / (zwXLast - zwXPrev)) * (490.0 - zwXLast)
+                // Type the timing of the top two breakpoints in an interior row (17) and the top RPM row (19)
+                scrollAndEditTableCell("kfzw-calculated", 17, zwCols - 2, "9.75")
+                scrollAndEditTableCell("kfzw-calculated", 17, zwCols - 1, "1.50")
+                scrollAndEditTableCell("kfzw-calculated", zwRows - 1, zwCols - 2, "11.25")
+                scrollAndEditTableCell("kfzw-calculated", zwRows - 1, zwCols - 1, "2.25")
                 clickWrite("kfzw-write-button")
                 assertEquals(TunerSession404e.SHARERS_404E.sorted(), listedSharers().sorted(), "R2 KFZW lists all 6 ignition siblings")
                 confirm("Write anyway")
@@ -787,7 +772,14 @@ class Med17StockTo900HpReplayTest : ProjectReplayTest() {
                 r2KfzwWritten = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFZW, "KFZW R2")
                 assertEquals(490.0, r2KfzwWritten.xAxis[zwCols - 1], 0.5, "R2 KFZW load[15]=490% on disk")
                 assertEquals(8800.0, r2KfzwWritten.yAxis[zwRows - 1], 1.0, "R2 KFZW RPM[19]=8800 on disk")
-                assertEquals(expectedZwTop.coerceAtLeast(-13.5), r2KfzwWritten.zAxis[zwRows - 1][zwCols - 1], 0.8, "R2 KFZW extrapolated E85 cell on disk")
+                for ((row, typed) in mapOf(17 to listOf(9.75, 1.5), zwRows - 1 to listOf(11.25, 2.25))) {
+                    assertEquals(typed, r2KfzwWritten.zAxis[row].takeLast(2), "R2 KFZW row $row on disk is what was typed")
+                }
+                // Row 18 was not typed: its last two breakpoints drawn out to 490 %, never above the last one nor below -13.5, in whole counts.
+                val (z14, z15) = zwInFile.rows(beforeZw)[18].takeLast(2)
+                val (x14, x15) = zwInFile.x.decode(beforeZw).takeLast(2)
+                val drawnOut = (z15 + (z15 - z14) / (x15 - x14) * (490 - x15)).coerceIn(-13.5, z15)
+                assertEquals(floor(drawnOut / 0.75 + 1e-9) * 0.75, r2KfzwWritten.zAxis[18][15], "R2 KFZW row 18 on disk")
 
                 // ── R2 Step 13: LDRPID Multi-Log DS1 (incl. 4200 mbar aggressive log!) + Cell Edits + KFLDRL & KFLDIMX ─
                 openTab("LDRPID")

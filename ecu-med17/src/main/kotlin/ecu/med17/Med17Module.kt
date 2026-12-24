@@ -38,8 +38,6 @@ internal object OemMed17Module : EcuModule by Med17Module {
         override val capabilities = Med17WorkflowDescriptor.capabilities.copy(
             hasDs1FlexMapSwitch = false, hasMultiSwitchKfzw = false,
         )
-        override fun kfmiopPlatformNote(isScalar: Boolean): String? = null
-        override fun kfmirlPlatformNote(isScalar: Boolean): String? = null
     }
 }
 

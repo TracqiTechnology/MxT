@@ -71,7 +71,7 @@ the next.
   reads the same customer and car throughout: *2000 Audi S4 551M* for ME7, *MED17 404E* for MED17, and the
   example cars of MED9 and Motronic.
 - **A draft is open** on every Calibration screen, so the draft bar shows and each write button names the
-  revision (*Write KFMIOP to R1*).
+  revision (*Write KFMIOP + KFMIRL to R1*).
 - **The logs are read** on every screen that uses logs: data in the charts and tables, and the logs bar
   naming the logs. An empty state is shown only where the document is about that state.
 - **One subject per picture.** A dialog is open only when the dialog is the subject.
@@ -103,7 +103,7 @@ When auditing the documentation against the current app:
 1. **Enumerate the tabs.** Read `src/main/kotlin/ui/navigation/CalibrationTab.kt` and `ToolsTab.kt` for the
    authoritative lists and their platform assignments. `EcuPlatform` (`core/src/main/kotlin/data/model/EcuPlatform.kt`)
    defines the platforms: `ME7`, `MED17`, `MED9`, `MOTRONIC`. A tab's label and tooltip can differ per
-   platform (`labelOverrides`, `tooltipOverrides`: `KFMIOP` is `KFLMIOP` on MED17 and `KFMDOPT` on Motronic).
+   platform (`labelOverrides`, `tooltipOverrides`: `KFMIOP / KFMIRL` is `KFLMIOP / KFLMIRL` on MED17 and `KFMDOPT` on Motronic).
 2. **Cross-reference `README.md`.** Every tab and tool needs, as applicable to its platforms:
    - its name in the table under "What you get for your ECU" (the lists come from each ECU module's
      `calibrationWorkflows` and `toolsWorkflows`, and the labels from its nomenclature);

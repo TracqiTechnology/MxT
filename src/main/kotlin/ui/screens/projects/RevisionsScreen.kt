@@ -153,10 +153,6 @@ fun RevisionsScreen(navState: NavigationState) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Definitions", style = ProjectType.title(), color = c.text)
-                            Text(
-                                "Registered once for this car; each revision picks which definition it uses.",
-                                style = ProjectType.small(), color = c.text2,
-                            )
                         }
                         TqOutlineButton("Add definition", onClick = {
                             if (addDefinitionFromChooser() != null) error = null

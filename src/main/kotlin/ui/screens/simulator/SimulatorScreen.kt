@@ -28,6 +28,7 @@ import domain.port.SimulationBinChoice
 import domain.port.SimulationLogRef
 import ecu.registry.EcuModules
 import ui.components.ChartSeries
+import ui.components.HowToUseLink
 import ui.components.LineChart
 import ui.components.StabilityBadge
 import ui.components.tq.Kicker
@@ -110,13 +111,9 @@ fun SimulatorScreen() {
                     )
                     StabilityBadge(StabilityLevel.BETA, compact = true)
                 }
-                Text(
-                    "Beta · Log-calibrated closed-loop 50 Hz digital twin — approximate preview of Base vs Draft BIN changes; always verify with live logs after flashing.",
-                    style = ProjectType.small(),
-                    color = c.text2
-                )
             }
 
+            HowToUseLink("README.md#6-preview-the-draft-in-the-simulator")
             comparison?.plant?.summary?.let { sum ->
                 PlantStatusBadge(sum, tq)
             }

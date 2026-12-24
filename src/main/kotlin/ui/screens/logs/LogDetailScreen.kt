@@ -244,7 +244,10 @@ fun LogDetailScreen(car: Car, logId: String, nav: NavigationState) {
                         } + " →"
                         LinkText(text, {
                             when (val sec = tool.section()) {
-                                CarSection.Calibration -> tool.calibrationTab()?.let { nav.navigateToCalibration(it) }
+                                CarSection.Calibration -> tool.calibrationTab()?.let {
+                                    if (tool == LogTool.KFZW) nav.optimalTimingShown = false
+                                    nav.navigateToCalibration(it)
+                                }
                                 CarSection.Optimizer -> nav.navigateToOptimizer()
                                 else -> nav.openCarSection(sec)
                             }

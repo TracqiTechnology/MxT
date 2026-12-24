@@ -534,7 +534,8 @@ object EnginePlantCalibrator {
                     kfurl = me7Cal.kfurlAt(s.rpm),
                     plsol = s.actualMapMbar,
                     kfprg = me7Cal.kfprgAt(s.rpm),
-                    fpbrkds = me7Cal.kfpbrkAt(s.actualLoadPct.coerceIn(0.0, 480.0), s.rpm)
+                    fpbrkds = me7Cal.kfpbrkAt(s.actualLoadPct.coerceIn(0.0, 480.0), s.rpm),
+                    ftbr = baseCal.ftbrAt(s.rpm, s.actualLoadPct, s.iatC, s.coolantC)
                 )
             }
             s.rpm to (if (modelRl > 5.0) (s.actualLoadPct / modelRl).coerceIn(0.50, 1.85) else 1.0)

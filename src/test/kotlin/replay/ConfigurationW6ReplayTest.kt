@@ -296,8 +296,8 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
                     assertConfiguredCount()
                     openRail("Calibration")
                     openTab("KFZW")
-                    assertEquals("191.23", tagText("kfzw-input-x-11"), "KFZW 16's last load breakpoint")
-                    assertEquals("-10.5", tagText("kfzw-input-cell-0-8"), "KFZW z[0][8]")
+                    assertEquals("191.23", tagText("kfzw-calculated-x-11"), "KFZW 16's last load breakpoint")
+                    assertEquals("-10.5", tagText("kfzw-calculated-cell-0-8"), "KFZW z[0][8]")
                 }
             }
         }
@@ -640,12 +640,12 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         openRail("Calibration")
         openTab("KFZW")
         if (kfzw != null) {
-            assertEquals(kfzw.x0, tagText("kfzw-input-x-0"), "KFZW first load breakpoint")
-            kfzw.xLast?.let { assertEquals(it, tagText("kfzw-input-x-11"), "KFZW last load breakpoint") }
-            assertEquals(kfzw.y0, tagText("kfzw-input-y-0"), "KFZW first rpm breakpoint")
-            assertEquals(kfzw.z00, tagText("kfzw-input-cell-0-0"), "KFZW z[0][0]")
+            assertEquals(kfzw.x0, tagText("kfzw-calculated-x-0"), "KFZW first load breakpoint")
+            kfzw.xLast?.let { assertEquals(it, tagText("kfzw-calculated-x-11"), "KFZW last load breakpoint") }
+            assertEquals(kfzw.y0, tagText("kfzw-calculated-y-0"), "KFZW first rpm breakpoint")
+            assertEquals(kfzw.z00, tagText("kfzw-calculated-cell-0-0"), "KFZW z[0][0]")
             val cell = kfzw.cell
-            assertEquals(cell.shown, tagText("kfzw-input-cell-${cell.row}-${cell.col}"), "KFZW z[${cell.row}][${cell.col}]")
+            assertEquals(cell.shown, tagText("kfzw-calculated-cell-${cell.row}-${cell.col}"), "KFZW z[${cell.row}][${cell.col}]")
             if (pair.binPath == ME7_BIN) assertAgainstDamos(opened.session.bytes())
         }
         plan.refusal?.let {
@@ -665,17 +665,16 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
             // The XDF rounds the DAMOS load scale 191.3/255 to 0.75.
             assertTrue(abs(shown - expected) <= abs(expected) * 5e-4 + 1e-9, "$what: DAMOS $expected, screen $shown")
         }
-        near("z[0][0]", bin[offset].toInt() * perCount, "kfzw-input-cell-0-0")
-        near("z[0][8]", bin[offset + 8].toInt() * perCount, "kfzw-input-cell-0-8")
+        near("z[0][0]", bin[offset].toInt() * perCount, "kfzw-calculated-cell-0-0")
+        near("z[0][8]", bin[offset + 8].toInt() * perCount, "kfzw-calculated-cell-0-8")
         // SNM16ZUUB 0x100C1 and SRL12ZUUB 0x100FE: a count byte, then the breakpoints.
-        near("rpm[0]", bin.u8(0x100C2) * 10200.0 / 255, "kfzw-input-y-0")
-        near("load[0]", bin.u8(0x100FF) * 191.3 / 255, "kfzw-input-x-0")
-        near("load[11]", bin.u8(0x100FF + 11) * 191.3 / 255, "kfzw-input-x-11")
+        near("rpm[0]", bin.u8(0x100C2) * 10200.0 / 255, "kfzw-calculated-y-0")
+        near("load[0]", bin.u8(0x100FF) * 191.3 / 255, "kfzw-calculated-x-0")
+        near("load[11]", bin.u8(0x100FF + 11) * 191.3 / 255, "kfzw-calculated-x-11")
     }
 
     private fun ComposeUiTest.assertNyetKfmirl(plan: ConfigurationW6.Plan) {
         openTab("KFMIRL")
-        openTab("KFMIRL (Comparison)")
         for ((r, c, shown) in ConfigurationW6.NYET_KFMIRL_CELLS) {
             assertEquals(shown, tagText("kfmirl-original-cell-$r-$c"), "KFMIRL z[$r][$c]")
         }
@@ -685,7 +684,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
             assertEquals(ConfigurationW6.NYET_KFMIRL_Y0, tagText("kfmirl-original-y-0"), "KFMIRL y[0]")
         }
         onNodeWithText(ConfigurationW6.NO_KFMIOP).assertExists()
-        onNodeWithTag("kfmirl-write-button").assertIsNotEnabled()
+        onNodeWithTag("kfmiop-write-button").assertIsNotEnabled()
     }
 
     /** No Motronic screen shows MLHFM without logs, so its values are read from the map list the screens use. */
@@ -708,12 +707,11 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         val switchScreen = plan.keepAxisMaxLoad != null
         val button = if (switchScreen) "kfzw-switch-write-button" else "kfzw-write-button"
         val status = if (switchScreen) "kfzw-switch-write-status" else "kfzw-write-status"
-        openTab("KFZW (Input)")
         plan.keepAxisMaxLoad?.let {
             onNodeWithTag("kfzw-switch-target-max-load").performTextReplacement(it)
             waitForIdle()
         }
-        val tag = "kfzw-input-cell-${cell.row}-${cell.col}"
+        val tag = "kfzw-calculated-cell-${cell.row}-${cell.col}"
         editCell(tag, text)
         assertEquals(text, tagText(tag), "the typed value")
         onNodeWithTag(button).assertIsEnabled().performClick()
@@ -733,9 +731,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         val def = if (plan.kfzw != null) s.fixture.findMap(CalibrationMapSlot.KFZW)!!.first else error("no KFZW")
         s.awaitShownMatchesDisk(listOf(def))
         waitForIdle()
-        openTab("KFZW (Comparison)")
         assertEquals(text, tagText("kfzw-original-cell-${cell.row}-${cell.col}"), "the re-read KFZW")
-        openTab("KFZW (Input)")
     }
 
     // ── small helpers ─────────────────────────────────────────────────────

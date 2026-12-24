@@ -32,6 +32,7 @@ import data.project.Customer
 import data.project.DefinitionEntry
 import data.project.Detection
 import data.project.FoundDefinitions
+import data.project.MapAssignment
 import data.project.Revision
 import data.project.UnreadableCar
 import data.project.draft.WriteTarget
@@ -40,8 +41,10 @@ import domain.math.map.Map3d
 import domain.model.fkkvs.FkkvsAnalysisResult
 import domain.model.fkkvs.FkkvsAnalyzer
 import domain.model.fueltrim.FuelTrimSettings
+import domain.model.intaketemp.IntakeTempRow
 import domain.model.kfmiop.Kfmiop
 import domain.model.kfzw.KfzwKnockOverlayResult
+import domain.model.kfzw.KfzwKnockOverlays
 import domain.model.logplotter.LogTable
 import domain.model.simulator.plant.BinComparisonResult
 import domain.model.simulator.plant.ClosedLoopEngineSimulator
@@ -86,7 +89,6 @@ import domain.port.RamSnifferGateway
 import domain.port.RecordingCoordinator
 import domain.port.SetupMapSlotDescriptor
 import domain.port.SharedAxisWorkspace
-import domain.port.SharedWorkspaceValue
 import domain.port.SimulationGateway
 import domain.port.SimulationRunRequest
 import domain.port.WdkugdnLogHeaders
@@ -113,8 +115,8 @@ import ui.screens.configuration.ConfigurationViewModel
 import ui.screens.dualinjection.DualInjectionViewModel
 import ui.screens.fueling.FuelingViewModel
 import ui.screens.fueltrim.FuelTrimViewModel
+import ui.screens.intaketemp.IntakeTempViewModel
 import ui.screens.kfmiop.KfmiopViewModel
-import ui.screens.kfmirl.KfmirlViewModel
 import ui.screens.kfvpdksd.KfvpdksdViewModel
 import ui.screens.kfzw.KfzwViewModel
 import ui.screens.kfzwop.KfzwopViewModel
@@ -151,6 +153,10 @@ class FakeCalibrationRepository(
     override suspend fun recommendStrategy(family: EcuPlatform, definitions: CarDefinitions): CalibrationStrategy? = null
 
     val slotMaps = mutableMapOf<CalibrationMapSlot, Pair<TableDefinition, Map3d>>()
+    override fun selectedMapAssignments(): Map<String, MapAssignment> = slotMaps.entries.associate { (slot, map) ->
+        slot.storageKey to MapAssignment(map.first.tableName, map.first.tableDescription, map.first.zAxis.unit)
+    }
+
     val switchMapSlots = mutableListOf<TableDefinition>()
     val binTables = mutableMapOf<File, List<Pair<TableDefinition, Map3d>>>()
     val revisionBins = mutableMapOf<Pair<String, Int>, File>()
@@ -420,43 +426,23 @@ class FakeCarSettingsRepository(
     }
 }
 
-/** Pure in-memory [SharedAxisWorkspace] fake supporting cross-screen sync and Dropped injection. */
+/** Pure in-memory [SharedAxisWorkspace] fake supporting cross-screen sync. */
 class FakeSharedAxisWorkspace : SharedAxisWorkspace {
     private val _kfmiopEditedYAxis = MutableStateFlow<Array<Double>?>(null)
     override val kfmiopEditedYAxis: Flow<Array<Double>?> = _kfmiopEditedYAxis.asStateFlow()
 
-    private val _kfmirlEditedYAxis = MutableStateFlow<Array<Double>?>(null)
-    override val kfmirlEditedYAxis: Flow<Array<Double>?> = _kfmirlEditedYAxis.asStateFlow()
-
     private val _kfmiopEditedXAxis = MutableStateFlow<Array<Double>?>(null)
     override val kfmiopEditedXAxis: Flow<Array<Double>?> = _kfmiopEditedXAxis.asStateFlow()
 
-    private val _kfmiopCalculatedMap = MutableStateFlow<SharedWorkspaceValue<Map3d>>(SharedWorkspaceValue.Empty)
-    override val kfmiopCalculatedMap: Flow<SharedWorkspaceValue<Map3d>> = _kfmiopCalculatedMap.asStateFlow()
-
     val currentKfmiopYAxis: Array<Double>? get() = _kfmiopEditedYAxis.value
-    val currentKfmirlYAxis: Array<Double>? get() = _kfmirlEditedYAxis.value
     val currentKfmiopXAxis: Array<Double>? get() = _kfmiopEditedXAxis.value
-    val currentKfmiopCalculated: SharedWorkspaceValue<Map3d> get() = _kfmiopCalculatedMap.value
 
     override fun setKfmiopEditedYAxis(axis: Array<Double>?) {
         _kfmiopEditedYAxis.value = axis?.copyOf()
     }
 
-    override fun setKfmirlEditedYAxis(axis: Array<Double>?) {
-        _kfmirlEditedYAxis.value = axis?.copyOf()
-    }
-
     override fun setKfmiopEditedXAxis(axis: Array<Double>?) {
         _kfmiopEditedXAxis.value = axis?.copyOf()
-    }
-
-    override fun setKfmiopCalculatedMap(map: Map3d?) {
-        _kfmiopCalculatedMap.value = if (map == null) SharedWorkspaceValue.Empty else SharedWorkspaceValue.Available(Map3d(map))
-    }
-
-    fun dropKfmiopCalculated(reason: String) {
-        _kfmiopCalculatedMap.value = SharedWorkspaceValue.Dropped(reason)
     }
 
     private var exportedKfldrl: Map3d? = null
@@ -641,11 +627,12 @@ class FakeLogSessionRepository : LogSessionRepository {
         files: List<File>,
         platform: EcuPlatform,
         target: Map3d,
+        switchedTarget: Map3d?,
         safetyMarginFactor: Double
-    ): KfzwKnockOverlayResult? {
+    ): KfzwKnockOverlays? {
         kfzwKnockCalls++
         suspendGate?.await()
-        return nextKfzwKnockOverlay
+        return nextKfzwKnockOverlay?.let { KfzwKnockOverlays(it, null) }
     }
 
     override suspend fun analyzeFkkvsFiles(
@@ -664,6 +651,13 @@ class FakeLogSessionRepository : LogSessionRepository {
             trimThresholdPercent = trimThresholdPercent,
             dampingFactor = dampingFactor
         )
+    }
+
+    var nextIntakeTempRows: List<IntakeTempRow> = emptyList()
+
+    override suspend fun loadIntakeTempRows(files: List<File>, hack5120: Boolean): List<IntakeTempRow> {
+        suspendGate?.await()
+        return nextIntakeTempRows
     }
 
     override suspend fun parsePfiSplitFile(file: File): Map<Med17LogFileContract.Header, List<Double>> {
@@ -1261,9 +1255,6 @@ fun fakeMxTModule(
             KfmiopViewModel(session = get { parametersOf(carContext) })
         }
         factory { (carContext: CarContext) ->
-            KfmirlViewModel(session = get { parametersOf(carContext) })
-        }
-        factory { (carContext: CarContext) ->
             KfzwopViewModel(session = get { parametersOf(carContext) })
         }
         factory { (carContext: CarContext) ->
@@ -1295,6 +1286,9 @@ fun fakeMxTModule(
         }
         factory { (carContext: CarContext) ->
             LdrpidViewModel(session = get { parametersOf(carContext) })
+        }
+        factory { (carContext: CarContext) ->
+            IntakeTempViewModel(session = get { parametersOf(carContext) })
         }
         factory { (carContext: CarContext) ->
             ConfigurationViewModel(session = get { parametersOf(carContext) })

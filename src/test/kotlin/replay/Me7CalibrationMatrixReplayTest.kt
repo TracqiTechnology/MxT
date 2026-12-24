@@ -213,12 +213,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
                     iop != null && abs(iop.xAxis.last() - expectedLoad) < 0.3
                 }
 
-                openTab("KFMIRL")
-                onNodeWithTag("kfmirl-use-kfmiop").performClick()
-                waitForIdle()
-                clickWrite("kfmirl-write-button")
-                confirm("Yes")
-                assertTrue(textUnder("kfmirl-write-status").contains("Written successfully"), "KFMIRL write $mapStr/$boostStr")
+                assertKfmirlFollows()
                 awaitMapParsed {
                     val irl = projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.second
                     irl != null && irl.zAxis.all { row -> row.all { it.isFinite() && it >= 0.0 } }
@@ -250,12 +245,7 @@ class Me7CalibrationMatrixReplayTest : ProjectReplayTest() {
                 iop != null && abs(iop.xAxis.last() - expectedDown) < 0.3
             }
 
-            openTab("KFMIRL")
-            onNodeWithTag("kfmirl-use-kfmiop").performClick()
-            waitForIdle()
-            clickWrite("kfmirl-write-button")
-            confirm("Yes")
-            assertTrue(textUnder("kfmirl-write-status").contains("Written successfully"), "R2 downscale KFMIRL")
+            assertKfmirlFollows()
 
             assertFalse(r2.readBytes().contentEquals(r1Final), "R2 downscale must differ from R1 4000 BIN")
             assertContentEquals(stockBytes, store.revisionBin(car.id, 0).readBytes(), "R0 untouched")

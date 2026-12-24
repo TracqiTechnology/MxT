@@ -66,7 +66,9 @@ data class SimulatedStep(
     val knockRisk: KnockRiskLevel,
     val torqueNm: Double,
     val powerHp: Double,
-    val dominantError: Me7Simulator.ErrorSource
+    val dominantError: Me7Simulator.ErrorSource,
+    /** Boost is so far over the request that the ECU holds the manifold at it with the throttle. */
+    val throttleCloses: Boolean = false
 )
 
 /** High-level KPI metrics summarizing a simulated pull. */
@@ -89,7 +91,9 @@ data class PullMetrics(
     val highKnockRiskSteps: Int,
     val moderateKnockRiskSteps: Int,
     val torqueCappedSteps: Int,
-    val dominantBottleneck: Me7Simulator.ErrorSource
+    val dominantBottleneck: Me7Simulator.ErrorSource,
+    /** Engine speeds, lowest and highest, between which the throttle closes on boost over the request; null when it never does. */
+    val throttleClosesRpm: Pair<Double, Double>? = null
 )
 
 /** Complete output of a closed-loop WOT pull simulation for a single BIN. */
@@ -181,6 +185,13 @@ object ClosedLoopEngineSimulator {
     private const val VPSSPLS = 1.016
     private const val MBAR_TO_PSI = 0.0145038
     private const val MAX_SIM_TIME_SEC = 20.0
+    /**
+     * Requested over actual boost pressure below which the ECU closes the throttle. In some 330 real ME7
+     * full-pedal logs it was closed in 4 to 11 % of the samples at 0.98 to 1, in about half at 0.92 and in nearly all below 0.85.
+     */
+    private const val THROTTLE_CLOSES_BELOW = 0.95
+    /** Fewer steps than this (0.1 s) are the boost peak at the end of spool, not a cut. */
+    private const val THROTTLE_CLOSES_MIN_STEPS = 5
 
     /**
      * Simulates BOTH [base] and [candidate] BINs on the same calibrated [plant] under identical
@@ -585,7 +596,8 @@ object ClosedLoopEngineSimulator {
             knockRisk = knockAssessment.level,
             torqueNm = torqueNm,
             powerHp = powerHp,
-            dominantError = dominant
+            dominantError = dominant,
+            throttleCloses = simAdapter.throttleHoldsRequest && pvdksIn > baro && pssol < THROTTLE_CLOSES_BELOW * pvdksIn
         )
 
         return StepTransition(step, nextPvdks, nextLditv, pidMode)
@@ -633,6 +645,7 @@ object ClosedLoopEngineSimulator {
         val highKr = steps.count { it.knockRisk == KnockRiskLevel.HIGH }
         val modKr = steps.count { it.knockRisk == KnockRiskLevel.MODERATE }
         val tqCapped = steps.count { it.torqueCapped }
+        val closing = steps.filter { it.throttleCloses }
 
         val dominantCounts = postSpool.groupingBy { it.dominantError }.eachCount()
         val bottleneck = dominantCounts.entries
@@ -659,7 +672,8 @@ object ClosedLoopEngineSimulator {
             highKnockRiskSteps = highKr,
             moderateKnockRiskSteps = modKr,
             torqueCappedSteps = tqCapped,
-            dominantBottleneck = bottleneck
+            dominantBottleneck = bottleneck,
+            throttleClosesRpm = if (closing.size >= THROTTLE_CLOSES_MIN_STEPS) closing.first().rpm to closing.last().rpm else null
         )
     }
 
@@ -722,6 +736,21 @@ object ClosedLoopEngineSimulator {
                 java.util.Locale.ROOT,
                 "Boost overshoot warning: peaks %.0f mbar above plsol — review KFLDRL/KFLDIMX.",
                 cm.maxOvershootMbar
+            )
+        }
+        val closes = cm.throttleClosesRpm
+        val closedBefore = bm.throttleClosesRpm
+        if (closes != null) {
+            out += String.format(
+                java.util.Locale.ROOT,
+                "At %.0f °C intake the throttle closes between %.0f and %.0f RPM: boost runs over the request.",
+                cand.conditions.iatC, closes.first, closes.second
+            )
+        } else if (closedBefore != null) {
+            out += String.format(
+                java.util.Locale.ROOT,
+                "At %.0f °C intake the throttle stays open; before, boost over the request closed it between %.0f and %.0f RPM.",
+                cand.conditions.iatC, closedBefore.first, closedBefore.second
             )
         }
         val candFeedForward = OptimizerCalculator.detectBoostControlMode(

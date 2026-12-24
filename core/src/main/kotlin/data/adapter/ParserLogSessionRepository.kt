@@ -15,9 +15,11 @@ import domain.math.map.Map3d
 import domain.model.fkkvs.FkkvsAnalysisResult
 import domain.model.fkkvs.FkkvsAnalyzer
 import domain.model.fueltrim.FuelTrimAnalyzer
+import domain.model.intaketemp.IntakeTempLogs
+import domain.model.intaketemp.IntakeTempRow
 import domain.model.kfmiop.Kfmiop
 import domain.model.kfzw.KfzwKnockOverlay
-import domain.model.kfzw.KfzwKnockOverlayResult
+import domain.model.kfzw.KfzwKnockOverlays
 import domain.port.AfrLogOutcome
 import domain.port.ClosedLoopLogOutcome
 import domain.port.DispatcherProvider
@@ -292,14 +294,10 @@ class ParserLogSessionRepository(
         files: List<File>,
         platform: EcuPlatform,
         target: Map3d,
+        switchedTarget: Map3d?,
         safetyMarginFactor: Double
-    ): KfzwKnockOverlayResult? = withContext(dispatchers.io) {
-        KfzwKnockOverlay.analyzeFiles(
-            files = files,
-            platform = platform,
-            targetMap = target,
-            safetyMarginFactor = safetyMarginFactor
-        )
+    ): KfzwKnockOverlays? = withContext(dispatchers.io) {
+        KfzwKnockOverlay.analyzeFiles(files, platform, target, switchedTarget, safetyMarginFactor)
     }
 
     override suspend fun analyzeFkkvsFiles(
@@ -318,6 +316,9 @@ class ParserLogSessionRepository(
             dampingFactor = dampingFactor
         )
     }
+
+    override suspend fun loadIntakeTempRows(files: List<File>, hack5120: Boolean): List<IntakeTempRow> =
+        withContext(dispatchers.io) { IntakeTempLogs.load(files, hack5120) }
 
     override suspend fun parsePfiSplitFile(file: File): Map<Med17LogFileContract.Header, List<Double>> =
         withContext(dispatchers.io) {

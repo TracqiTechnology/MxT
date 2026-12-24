@@ -20,7 +20,7 @@ class Med9WorkflowContractTest : Med9ScreenTestBase() {
         val visibleTabs = CalibrationTab.entries.filter { EcuPlatform.MED9 in it.platforms }
         val expectedNames = setOf(
             "FUELING", "CLOSED_LOOP", "OPEN_LOOP", "PLSOL",
-            "KFMIOP", "KFMIRL", "KFZWOP", "KFZW",
+            "TORQUE", "TIMING",
             "KFVPDKSD", "WDKUGDN", "LDRPID"
         )
         for (name in expectedNames) {
@@ -53,21 +53,15 @@ class Med9WorkflowContractTest : Med9ScreenTestBase() {
     }
 
     @Test
-    fun `KFMIOP tab shows KFMIOP label for MED9 (same as ME7)`() {
-        val label = CalibrationTab.KFMIOP.labelFor(EcuPlatform.MED9)
-        assertEquals("KFMIOP", label, "KFMIOP should keep its default label on MED9")
+    fun `the torque tab shows KFMIOP and KFMIRL for MED9 (same as ME7)`() {
+        val label = CalibrationTab.TORQUE.labelFor(EcuPlatform.MED9)
+        assertEquals("KFMIOP / KFMIRL", label, "KFMIOP and KFMIRL should keep their names on MED9")
     }
 
     @Test
-    fun `KFMIRL tab shows KFMIRL label for MED9 (same as ME7)`() {
-        val label = CalibrationTab.KFMIRL.labelFor(EcuPlatform.MED9)
-        assertEquals("KFMIRL", label, "KFMIRL should keep its default label on MED9")
-    }
-
-    @Test
-    fun `KFMIOP tab shows KFLMIOP label for MED17`() {
-        val label = CalibrationTab.KFMIOP.labelFor(EcuPlatform.MED17)
-        assertEquals("KFLMIOP", label, "KFMIOP should display as KFLMIOP on MED17")
+    fun `the torque tab shows KFLMIOP and KFLMIRL for MED17`() {
+        val label = CalibrationTab.TORQUE.labelFor(EcuPlatform.MED17)
+        assertEquals("KFLMIOP / KFLMIRL", label, "KFMIOP and KFMIRL should display as KFLMIOP and KFLMIRL on MED17")
     }
 
     // ── Profile engine parameters ───────────────────────────────────────

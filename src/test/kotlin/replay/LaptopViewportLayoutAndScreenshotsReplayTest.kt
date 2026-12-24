@@ -11,10 +11,12 @@ import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
+import kotlin.test.assertEquals
 import ui.components.FileChooser
 import ui.components.LocalFileChooser
 import ui.navigation.MxTApp
@@ -229,15 +231,15 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             captureAndAudit("me7_09_kfmiop")
 
             openTab("KFMIRL")
-            assertTableUncollapsed("kfmirl-input-root", "me7_10_kfmirl")
+            assertTableUncollapsed("kfmirl-calculated-root", "me7_10_kfmirl")
             captureAndAudit("me7_10_kfmirl")
 
             openTab("KFZWOP")
-            assertTableUncollapsed("kfzwop-input-root", "me7_11_kfzwop")
+            assertTableUncollapsed("kfzwop-calculated-root", "me7_11_kfzwop")
             captureAndAudit("me7_11_kfzwop")
 
             openTab("KFZW")
-            assertTableUncollapsed("kfzw-input-root", "me7_12_kfzw")
+            assertTableUncollapsed("kfzw-calculated-root", "me7_12_kfzw")
             captureAndAudit("me7_12_kfzw")
             onNodeWithTag("kfzw-tab-knock-overlay").performScrollTo()
             click("kfzw-tab-knock-overlay")
@@ -264,6 +266,18 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             onNodeWithTag("ldrpid-kfldimx-root").performScrollTo()
             assertTableUncollapsed("ldrpid-kfldimx-root", "me7_16_ldrpid_kfldimx")
             captureAndAudit("me7_16_ldrpid_kfldimx")
+
+            openTab("Intake Temp")
+            waitForTag("iat-target-root", timeoutMs = WAIT_MS)
+            onNodeWithTag("iat-target-root").performScrollTo()
+            assertTableUncollapsed("iat-target-root", "me7_23_intake_temp")
+            // The two tables stand side by side under their titles, and the file's name is on one line.
+            val titles = listOf("Logged load (%)", "Load to ask for (%, editable)").map { onNode(hasText(it)).fetchSemanticsNode().boundsInRoot }
+            assertEquals(titles[0].top, titles[1].top)
+            assertTrue(titles[0].right <= titles[1].left, "the titles $titles overlap")
+            val name = onNode(hasText("R1.bin")).fetchSemanticsNode().boundsInRoot
+            assertTrue(name.width > name.height, "the file's name in the write section is squeezed to $name")
+            captureAndAudit("me7_23_intake_temp")
 
             openTab("Limits & MAP")
             waitForTag("map-wizard-result", timeoutMs = WAIT_MS)

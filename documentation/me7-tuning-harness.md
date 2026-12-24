@@ -241,7 +241,7 @@ map <name> [--no-values]                # Show map values
 logs load <paths...>                    # Load log files or folders
 logs limits                             # Mechanical limits and safety checks
 optimize [--dry-run] [--apply]          # Run optimizer
-calibrate-me7 <calc> [--key val ...]    # ME7 calculators: krkte, mlhfm, kfmiop, kfmirl, ldrpid, ...
+calibrate-me7 <calc> [--key val ...]    # ME7 calculators: krkte, mlhfm, kfmiop, kfmirl, ldrpid, torque_monitor, intake_temp, ...
 write-map <name> [--scalar V] [--dry-run]
 checksum <verify|fix> [in.bin] [out.bin]
 export <map_csv|dyno_csv|xdf_patch> <out_path> [--map name]

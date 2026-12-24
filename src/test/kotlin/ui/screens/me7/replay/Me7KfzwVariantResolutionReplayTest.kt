@@ -86,12 +86,12 @@ class Me7KfzwVariantResolutionReplayTest : ReplayTestBase() {
         setContent { workspace.fixture.ProvideKoin { KfzwScreen() } }
         waitForIdle()
         val shown: List<String?> = expected.indices.map { c ->
-            onNodeWithTag("kfzw-input-x-$c").onChild().fetchSemanticsNode()
+            onNodeWithTag("kfzw-calculated-x-$c").onChild().fetchSemanticsNode()
                 .config.getOrNull(SemanticsProperties.Text)
                 ?.joinToString("") { it.text }
         }
         assertEquals(expected, shown, "KFZW screen load axis ($what)")
-        onNodeWithTag("kfzw-input-x-${expected.lastIndex}").onChild().assertTextEquals(expected.last())
+        onNodeWithTag("kfzw-calculated-x-${expected.lastIndex}").onChild().assertTextEquals(expected.last())
     }
 
     /** The KFZW slot reads the 2019 XDF's 8-bit KFZW storage: its z and its load axis @0x100FF. */

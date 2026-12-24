@@ -6,8 +6,9 @@ import data.model.EcuPlatform
 import data.parser.me7log.LogLoadProgress
 import domain.math.map.Map3d
 import domain.model.fkkvs.FkkvsAnalysisResult
+import domain.model.intaketemp.IntakeTempRow
 import domain.model.kfmiop.Kfmiop
-import domain.model.kfzw.KfzwKnockOverlayResult
+import domain.model.kfzw.KfzwKnockOverlays
 import ecu.api.EcuLogAdapter
 import ecu.api.EcuModule
 import kotlinx.coroutines.flow.StateFlow
@@ -132,8 +133,9 @@ interface LogSessionRepository {
         files: List<File>,
         platform: EcuPlatform,
         target: Map3d,
+        switchedTarget: Map3d?,
         safetyMarginFactor: Double
-    ): KfzwKnockOverlayResult?
+    ): KfzwKnockOverlays?
 
     suspend fun analyzeFkkvsFiles(
         files: List<File>,
@@ -142,6 +144,9 @@ interface LogSessionRepository {
         trimThresholdPercent: Double,
         dampingFactor: Double
     ): FkkvsAnalysisResult
+
+    /** The samples of ME7 [files] the intake temperature calibration reads; see [domain.model.intaketemp.IntakeTempLogs]. */
+    suspend fun loadIntakeTempRows(files: List<File>, hack5120: Boolean): List<IntakeTempRow>
 
     suspend fun parsePfiSplitFile(file: File): Map<Med17LogFileContract.Header, List<Double>>
 

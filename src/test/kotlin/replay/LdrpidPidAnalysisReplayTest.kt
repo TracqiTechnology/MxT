@@ -203,20 +203,12 @@ class LdrpidPidAnalysisReplayTest {
                 )
                 onNodeWithTag("ldrpid-view-3").assertIsSelected()
                 assertEquals("LDRPID", textUnder("ldrpid-title"))
-                assertEquals(
-                    "Feed-forward boost control: wastegate pre-control (KFLDRL) and the PID I-limiter (KFLDIMX).",
-                    textUnder("ldrpid-subtitle")
-                )
                 // "Write KFLDIMX to Rn" (outline) then "Write KFLDRL to Rn" (primary): one row, right-aligned
                 val imx = boundsOf("ldrpid-write-kfldimx")
                 val drl = boundsOf("ldrpid-write-kfldrl")
                 assertTrue(imx.right <= drl.left && kotlin.math.abs(imx.top - drl.top) < 2f, "side by side: $imx, $drl")
-                val card = boundsOf("ldrpid-pid-note")
-                assertTrue(drl.right >= card.right - 24f, "right-aligned with the card: button $drl, card text $card")
-                assertEquals(
-                    "Measured from these logs' WOT rows (throttle 80 % or more), by RPM. They say nothing about PID stability.",
-                    textUnder("ldrpid-pid-note")
-                )
+                val card = boundsOf("ldrpid-diagnostic-${rows.first().rpm.toInt()}")
+                assertTrue(drl.right >= card.right - 24f, "right-aligned with the card: button $drl, row of the card $card")
 
                 // The header counts the logs and the WOT rows of the table
                 val wot = rows.sumOf { it.samples }

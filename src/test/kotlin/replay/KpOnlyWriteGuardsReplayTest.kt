@@ -163,14 +163,16 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 assertFalse(selected(CalibrationMapSlot.KFMIRL).kpAddressNote, "counted KFMIRL clears kpAddressNote")
                 assertEquals("5000.00", tagText("kfmirl-output-y_cell_0_12"), "stock KFMIRL rpm[12]")
 
+                onNodeWithTag("kfmiop-keep").performClick()
+                waitForIdle()
                 editCell("kfmirl-output-y_cell_0_12", "4760")
-                onNodeWithTag("kfmirl-write-button").assertIsEnabled().performClick()
+                onNodeWithTag("kfmiop-write-button").assertIsEnabled().performClick()
                 waitForIdle()
                 assertTrue(!exists("shared-axis-warning"), "KFMIRL's inline 0x14bb6 rpm axis has no sharers")
                 onNodeWithTag("write-confirm-yes").performClick()
                 waitForIdle()
 
-                assertEquals("Written successfully", tagText("kfmirl-write-status"), "write status")
+                assertEquals("Written successfully", tagText("kfmiop-write-status"), "write status")
                 val after = s.bytes()
                 assertImage(withRegions(stock, after, Me7SessionW5.IRL.y, Me7SessionW5.IRL.z), after)
                 assertEquals(19040, ThrottleW10.u16(after, KFMIRL_RPM_12), "KFMIRL rpm[12] = 4760 / 0.25")
@@ -179,7 +181,6 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
 
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFMIRL)))
                 waitForIdle()
-                openTab("KFMIRL (Comparison)")
                 assertEquals("4760", tagText("kfmirl-original-y-12"), "re-read KFMIRL rpm[12]")
                 assertEquals("4.22", tagText("kfmirl-original-cell-12-0"), "re-read KFMIRL z[12][0] = 180 x 0.023438")
                 assertEquals("17.67", tagText("kfmirl-original-cell-12-1"), "re-read KFMIRL z[12][1] = 754 x 0.023438")
@@ -189,8 +190,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 app {
                     openRail("Calibration")
                     openTab("KFMIRL")
-                    openTab("KFMIRL (Comparison)")
-                    assertEquals("4760", tagText("kfmirl-original-y-12"), "KFMIRL rpm[12] after reopening")
+                        assertEquals("4760", tagText("kfmirl-original-y-12"), "KFMIRL rpm[12] after reopening")
                     assertEquals("4.22", tagText("kfmirl-original-cell-12-0"), "KFMIRL z[12][0] after reopening")
                     assertEquals("17.67", tagText("kfmirl-original-cell-12-1"), "KFMIRL z[12][1] after reopening")
                 }
@@ -198,7 +198,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
             }
         }
 
-    /** #284: pin the KFMIOP-noted branch of `KfmirlScreen.unreliableKpAxesRefusal` in isolation (KFMIRL counted-read). */
+    /** #284: pin the KFMIOP-noted branch of `KfmirlUiMapper.guessedLayoutReason` in isolation (KFMIRL counted-read). */
     @Test
     fun `KP only - Write on the KFMIRL screen is refused naming KFMIOP alone when only KFMIOP carries the legacy address note`() =
         kpOnly(kp = LegacyKpFixtures.legacyKfmiopOnly(publicFixture(KP))) { s ->
@@ -210,19 +210,22 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 pick(1, "Select KFMIRL Map", "KFMIRL")
                 assertTrue(selected(CalibrationMapSlot.KFMIOP).kpAddressNote, "legacy-scanned KFMIOP carries kpAddressNote")
                 assertFalse(selected(CalibrationMapSlot.KFMIRL).kpAddressNote, "counted KFMIRL clears kpAddressNote")
-                onNodeWithTag("kfmirl-write-button").assertIsNotEnabled()
+                assertTrue(exists("kfmirl-left-out"), "the page says why KFMIRL is not written")
+                onNodeWithTag("kfmiop-keep").performClick()
+                waitForIdle()
+                onNodeWithTag("kfmiop-write-button").assertIsNotEnabled()
                 assertEquals(
-                    "Write failed: MxT reads this KP's KFMIOP only by guessing its layout (the KP stores no counted " +
+                    "KFMIRL stays as it is: MxT reads this KP's KFMIOP only by guessing its layout (the KP stores no counted " +
                         "record for it), so its axes can't be trusted, and the KFMIRL it would write is " +
                         "calculated from them",
-                    tagText("kfmirl-write-status"),
+                    tagText("kfmirl-left-out"),
                     "refusal names KFMIOP alone"
                 )
             }
             assertImage(stock, s.bytes())
         }
 
-    /** #284: pin the KFMIRL-noted branch of `KfmirlScreen.unreliableKpAxesRefusal` in isolation (KFMIOP counted-read). */
+    /** #284: pin the KFMIRL-noted branch of `KfmirlUiMapper.guessedLayoutReason` in isolation (KFMIOP counted-read). */
     @Test
     fun `KP only - Write on the KFMIRL screen is refused naming KFMIRL alone when only KFMIRL carries the legacy address note`() =
         kpOnly(kp = LegacyKpFixtures.legacyKfmirlOnly(publicFixture(KP))) { s ->
@@ -234,12 +237,15 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 pick(1, "Select KFMIRL Map", "KFMIRL")
                 assertFalse(selected(CalibrationMapSlot.KFMIOP).kpAddressNote, "counted KFMIOP clears kpAddressNote")
                 assertTrue(selected(CalibrationMapSlot.KFMIRL).kpAddressNote, "legacy-scanned KFMIRL carries kpAddressNote")
-                onNodeWithTag("kfmirl-write-button").assertIsNotEnabled()
+                assertTrue(exists("kfmirl-left-out"), "the page says why KFMIRL is not written")
+                onNodeWithTag("kfmiop-keep").performClick()
+                waitForIdle()
+                onNodeWithTag("kfmiop-write-button").assertIsNotEnabled()
                 assertEquals(
-                    "Write failed: MxT reads this KP's KFMIRL only by guessing its layout (the KP stores no counted " +
+                    "KFMIRL stays as it is: MxT reads this KP's KFMIRL only by guessing its layout (the KP stores no counted " +
                         "record for it), so its axes can't be trusted, and the KFMIRL it would write is " +
                         "calculated from them",
-                    tagText("kfmirl-write-status"),
+                    tagText("kfmirl-left-out"),
                     "refusal names KFMIRL alone"
                 )
             }
@@ -271,7 +277,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                     exists("kfzw-sync-x-kp-refused") || exists("kfzw-sync-y-kp-refused"),
                     "KFZW explains why it refuses the legacy KFMIOP axes"
                 )
-                editCell("kfzw-input-cell-0-8", "-9.75")
+                editCell("kfzw-calculated-cell-0-8", "-9.75")
                 onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
                 waitForIdle()
                 onNodeWithTag("write-confirm-yes").performClick()
@@ -329,7 +335,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 )
                 val refusalTag = if (exists("kfzwop-sync-x-kp-refused")) "kfzwop-sync-x-kp-refused" else "kfzwop-sync-y-kp-refused"
                 assertEquals(SYNC_REFUSAL, tagText(refusalTag), "KFZWOP banner gives the exact KFZW refusal message")
-                editCell("kfzwop-input-cell-0-0", "24.75")
+                editCell("kfzwop-calculated-cell-0-0", "24.75")
                 onNodeWithTag("kfzwop-write-button").assertIsEnabled()
             }
             assertImage(stock, s.bytes())
@@ -417,14 +423,12 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk()
                 waitForIdle()
-                openTab("KFZW (Comparison)")
                 assertEquals("100.5", tagText("kfzw-original-x-11"), "re-read top load breakpoint")
             }
             reopened(s, platform = EcuPlatform.MED17) { fresh ->
                 app {
                     openRail("Calibration")
                     openTab("KFZW")
-                    openTab("KFZW (Comparison)")
                     assertEquals("100.5", tagText("kfzw-original-x-11"), "top load breakpoint after reopening")
                 }
                 assertEquals(-95 * 0.75, parsed("KFZWMS").zAxis[7][4], 1e-9, "KFZWMS z[7][4] signed after reopening")
@@ -464,7 +468,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
     /**
      * #209 (KFMIOP allowed + reopen): on the counted-read 2019 KP, rescaling KFMIOP for a 3000 mbar MAP sensor,
      * 2500 mbar boost, and 7000 rpm top breakpoint writes `0x162e8`, `0x12b04`, `KFMIOP`, and resampled `KFZWOP` and
-     * `KFZWOP2` matching [Me7SessionW5.kfmiopWritten], and persists after reopen.
+     * `KFZWOP2` matching [Me7SessionW5.kfmiopWritten], and persists after reopen. This KP has no KFMDS.
      */
     @Test
     fun `KP only - KFMIOP writes rescaled axes and cells resampling counted KFZWOP and KFZWOP2, and reopens`() =
@@ -486,6 +490,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 waitForIdle()
                 assertEquals(listOf("KFZWOP", "KFZWOP2"), listedMaps().sorted(), "KFZWOP and KFZWOP2 share KFMIOP's axes")
                 assertTrue(RESAMPLES_LISTED in tagText("shared-axis-warning"), "dialog confirms resampling")
+                onNode(hasText("Written with it: KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.726, MDNORM 600 → 830 Nm. Not in this definition: KFMDS × 0.726.", substring = true)).assertExists()
                 onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
                 waitForIdle()
 
@@ -554,14 +559,16 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 pick(1, "Select KFMIRL Map", "KFMIRL")
                 assertFalse(selected(CalibrationMapSlot.KFMIOP).kpAddressNote)
                 assertFalse(selected(CalibrationMapSlot.KFMIRL).kpAddressNote)
+                onNodeWithTag("kfmiop-keep").performClick()
+                waitForIdle()
                 editCell("kfmirl-output-y_cell_0_12", "4760")
-                onNodeWithTag("kfmirl-write-button").assertIsEnabled().performClick()
+                onNodeWithTag("kfmiop-write-button").assertIsEnabled().performClick()
                 waitForIdle()
                 assertEquals(listOf("KFLDIMX"), listedMaps(), "KFLDIMX shares 0x14bb6")
                 assertTrue(DOES_NOT_RESAMPLE in tagText("shared-axis-warning"), "dialog does not claim resampling")
                 onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
                 waitForIdle()
-                val status = tagText("kfmirl-write-status")
+                val status = tagText("kfmiop-write-status")
                 assertTrue(
                     "Refusing to write 'KFMIRL': it would resample 'KFLDIMX' onto the new breakpoints." in status &&
                         REFUSAL in status,
@@ -735,7 +742,6 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 )
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
                 waitForIdle()
-                openTab("KFZW (Comparison)")
                 assertEquals("33", tagText("kfzw-original-x-2"), "the re-read third load breakpoint")
             }
         }
@@ -768,7 +774,6 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
             app {
                 openRail("Calibration")
                 openTab("KFZW")
-                openTab("KFZW (Input)")
                 assertEquals("5000.00", tagText("kfzw-output-y_cell_0_12"), "the stock 13th rpm breakpoint")
                 editCell("kfzw-output-y_cell_0_12", "4760")
                 onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
@@ -945,12 +950,11 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
 
     /** 0x100FF = 0d ... ff x 0.75 = 9.75 ... 191.25; 0x100C2 = 0b x 40 = 440; 0x11C72 = 22 x 0.75 = 25.5. */
     private fun ComposeUiTest.assertKfzwShown(cell: String, lastLoad: String = "191.25") {
-        openTab("KFZW (Input)")
-        assertEquals("9.75", tagText("kfzw-input-x-0"), "KFZW first load breakpoint")
-        assertEquals(lastLoad, tagText("kfzw-input-x-11"), "KFZW last load breakpoint")
-        assertEquals("440", tagText("kfzw-input-y-0"), "KFZW first rpm breakpoint")
-        assertEquals("25.5", tagText("kfzw-input-cell-0-0"), "KFZW z[0][0]")
-        assertEquals(cell, tagText("kfzw-input-cell-0-8"), "KFZW z[0][8]")
+        assertEquals("9.75", tagText("kfzw-calculated-x-0"), "KFZW first load breakpoint")
+        assertEquals(lastLoad, tagText("kfzw-calculated-x-11"), "KFZW last load breakpoint")
+        assertEquals("440", tagText("kfzw-calculated-y-0"), "KFZW first rpm breakpoint")
+        assertEquals("25.5", tagText("kfzw-calculated-cell-0-0"), "KFZW z[0][0]")
+        assertEquals(cell, tagText("kfzw-calculated-cell-0-8"), "KFZW z[0][8]")
     }
 
     /** Opens the screen's [button]th "Select Map" picker, clicks the row [table] and sets it. */

@@ -69,9 +69,9 @@ class DamosW2ReplayTest : ReplayTestBase() {
 
         /** The calibration screens read cell by cell: tab, its table's tag prefix, and the profile's choice of map. */
         val SCREENS: List<Triple<List<String>, String, CalibrationMapSlot>> = listOf(
-            Triple(listOf("KFZW"), "kfzw-input", CalibrationMapSlot.KFZW),
+            Triple(listOf("KFZW"), "kfzw-calculated", CalibrationMapSlot.KFZW),
             Triple(listOf("KFMIOP"), "kfmiop-input", CalibrationMapSlot.KFMIOP),
-            Triple(listOf("KFMIRL", "KFMIRL (Comparison)"), "kfmirl-original", CalibrationMapSlot.KFMIRL)
+            Triple(listOf("KFMIRL"), "kfmirl-original", CalibrationMapSlot.KFMIRL)
         )
 
         fun defOf(pair: BinPair): Def = Def.entries.single { it.file == pair.xdfPath.substringAfterLast('/') }

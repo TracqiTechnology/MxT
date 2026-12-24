@@ -97,8 +97,9 @@ Note that a stock M-box has a maximum load request of 191%, but can be increased
 10. [WDKUGDN (Throttle Body Choke Point)](#wdkugdn-throttle-body-choke-point)
 11. [Alpha-N Calibration & Diagnostic Tool](#alpha-n-calibration--diagnostic-tool)
 12. [LDRPID (Feed-Forward PID)](#ldrpid-feed-forward-pid)
-13. [Limits & MAP (Beta)](#limits--map-beta)
-14. [Optimizer](#optimizer)
+13. [Intake Temp (Beta)](#intake-temp-beta)
+14. [Limits & MAP (Beta)](#limits--map-beta)
+15. [Optimizer](#optimizer)
 
 ---
 
@@ -153,6 +154,10 @@ The KRKTE tab computes the absolute value from first principles. The Injector Sc
 #### TVUB — Dead Time Table
 
 TVUB is a 1D Kennlinie: battery voltage (V) → dead time (ms). Dead time (Ventilverzugszeit) is the electrical opening delay of the injector solenoid — it does NOT scale with flow rate. Each injector model has a unique dead time curve from the manufacturer's data sheet. If you only have the dead time at 14V, the calculator estimates the full curve using 1/V scaling.
+
+#### TEMIN / TEMINVA — Minimum Pulse Width
+
+The ECU never opens an injector for less than TEMIN. Bigger injectors need shorter pulses at idle, so when TEMIN is longer than the pulse idle needs, idle runs rich all the time.
 
 #### KFLF Clarification
 
@@ -538,16 +543,43 @@ The pattern is clear: once you exceed what the stock 2.5 bar MAP sensor can meas
 
 * Under **Current (Analyzed)**, MxT reads the current KFMIOP and estimates the MAP sensor upper limit and the real-world pressure limit (usually turbo-limited) of the existing calibration
 * Under **Target (Desired)**, enter your new MAP sensor upper limit and desired pressure limit
-* MxT rescales the table and its load axis. **Torque** shows the current table beside the rescaled one
+* MxT rescales the table and its load axis. The **KFMIOP** view shows the current table beside the rescaled one, and the **KFMIRL** view the KFMIRL that follows from it
 * **Boost** and **Boost Comparison** convert each torque cell to the boost pressure it stands for, so you can check the target against your MAP sensor and your logs before you write
-* **Write KFMIOP to R1**. If KFMIZUFIL no longer covers the rescaled cells, MxT warns you and offers **Sync & Write KFMIZUFIL**
-* There is nothing to copy across: the KFMIRL, KFZWOP and KFZW tabs take the rescaled table and load axis from here
+* **Write KFMIOP + KFMIRL to R1** writes both in one go. MxT then warns that the torque monitor no longer matches: open **Torque Monitor** and write `KFMI_UM` (see below)
+* There is nothing to copy across: KFZWOP and KFZW take the rescaled load axis from here
 
-<img src="/documentation/images/workflow/me7-calibration.png" alt="KFMIOP: the analyzed calibration, the target, and the current table beside the rescaled one" width="800">
+<img src="/documentation/images/workflow/me7-calibration.png" alt="KFMIOP / KFMIRL: the analyzed calibration, the target, and the current table beside the rescaled one" width="800">
 
 <img src="/documentation/images/kfmiop_boost.png" alt="KFMIOP, Boost Comparison: the boost each torque cell stands for, before and after" width="800">
 
 Note that KFMIOP also produces axes for KFMIOP, KFZWOP, and KFZW so you can scale your ignition timing correctly.
+
+### Torque Monitor
+
+ME7 works the engine's torque out twice. The second time it uses `KFMI_UM`, a coarser copy of KFMIOP, and compares the result with what the pedal allows: `KFMPED_UM` plus the tolerance in `KFMDZOF_UM`. When the torque stays above that, the ECU cuts the fuel.
+
+A rescale puts KFMIOP on a new torque scale. If `KFMI_UM` stays on the old one, the monitor reads more torque than the engine is asked for. At full pedal nothing happens, because the monitor allows 99.6 % there. At part throttle the tolerance is mostly 12 %. Worked out from the stock 551M's maps, with LDRXN raised in proportion, a rescale for a 4 bar sensor uses it up around 40 % pedal and 1500 to 2000 rpm; one for 3.5 bar does not.
+
+The **Torque Monitor** tab compares three maps with the file as it is now, so it also finds what an older tune left behind. Each has its own write button:
+
+| Map | What MxT checks |
+|---|---|
+| `KFMI_UM` | It reads the same torque as KFMIOP, within 1 %. Cells that do not get KFMIOP's value at their own load and RPM |
+| `KFMIZUFIL` | The torque request it allows at each pedal position stays within the monitor's limit, and its full-pedal row does not hold torque below KFMIOP |
+| `KFMIZUOF` | The offset on top of it, against `KFMDZOF_UM` |
+
+<img src="/documentation/images/kfmiop_torque_monitor.png" alt="KFMIOP, Torque Monitor: KFMI_UM in the file beside the values that follow the rescaled KFMIOP" width="800">
+
+Do not open `KFMIZUFIL` and `KFMIZUOF` to 99.6 % to get rid of a torque limit. They hold the request below the monitor's limit; without them the first thing that reacts is the fuel cut.
+
+### MDNORM and the Torques Measured in It
+
+`MDNORM` is the Nm that 100 % torque stands for. When a rescale changes what 100 % means, it has to change too, and so does every map that holds a torque in percent of it. MxT writes them together with KFMIOP and names the new values in the write dialog.
+
+- `KFMDS` (drag torque), `KFMRES` and `KFMRESK` (the idle reserve) and `KFDMDARO` and `KFDMDADP` (the anti-jerk limits) are multiplied by the change in scale, for example × 0.73 from the stock 2.5 bar sensor to 3 bar.
+- `MDNORM` is divided by it: 600 Nm becomes 830 Nm in the same example. It stops at 1270 Nm, the most the Motor 1 CAN message can carry. Above 630 Nm the ECU sends torque in steps of 20 Nm and sets a flag in Motor 5 that says so. The ABS and gearbox controllers have to read that flag.
+
+If your definition lacks one of these maps, the dialog says by how much to change it yourself. MxT cannot tell from the file whether an older rescale left them behind, so check them when you start from someone else's tune.
 
 ---
 
@@ -555,7 +587,7 @@ Note that KFMIOP also produces axes for KFMIOP, KFZWOP, and KFZW so you can scal
 
 KFMIRL is the inverse of KFMIOP. It exists entirely as a lookup optimization — so the ECU doesn't have to search KFMIOP every time it wants to convert a torque request into a load request. If KFMIOP says "at this load and RPM, optimum torque is X%," then KFMIRL says "for X% torque at this RPM, the required load is Y%."
 
-This means KFMIRL is mechanically derived from KFMIOP. If you change KFMIOP, you must regenerate KFMIRL or the ECU's torque-to-load conversion won't match its load-to-torque conversion. ME7 will notice this inconsistency and it will not be subtle about letting you know.
+This means KFMIRL is mechanically derived from KFMIOP. If you change KFMIOP, you must regenerate KFMIRL or the ECU's torque-to-load conversion won't match its load-to-torque conversion. ME7 will notice this inconsistency and it will not be subtle about letting you know. That is why both maps share the **KFMIOP / KFMIRL** page and its one write button.
 
 <img src="/documentation/images/kfmirl.png" alt="KFMIRL: the original map beside the one inverted from the rescaled KFMIOP" width="800">
 
@@ -565,10 +597,10 @@ Inverts the input for the output. That's it. It's a matrix inversion, not a pers
 
 ### Usage
 
-* KFMIOP is the input and KFMIRL is the output
-* KFMIOP from the binary will be displayed by default. After you rescale KFMIOP, the tab says a calculated result is available: choose **Use in KFMIRL** to invert that one
-* Optionally modify KFMIOP, or its load and RPM axes, to the desired values
-* On **KFMIRL (Comparison)**, check **KFMIRL (Calculated)** against **KFMIRL (Original)**, then **Write KFMIRL to R1**
+* Open the **KFMIRL** view of the **KFMIOP / KFMIRL** page. **KFMIRL (Calculated)** is the inverse of the KFMIOP on the page; check it against **KFMIRL (Original)**
+* To ask for another load at a torque request, type it into **KFMIRL (Calculated)**. **Reset** goes back to the inverse. A later KFMIOP write works KFMIRL out afresh, so do this last
+* The RPM axis follows KFMIOP's. Type a breakpoint to change it
+* **Write KFMIOP + KFMIRL to R1**. Tick **Keep KFMIOP as it is** to write KFMIRL alone, for example to put right a tune whose KFMIRL was never regenerated
 
 ---
 
@@ -588,9 +620,18 @@ If you extrapolate ignition timing and flash it without checking, you deserve wh
 
 ### Usage
 
-* The tab reads KFZWOP from the BIN and takes its new load axis from the KFMIOP tab; edit the load and RPM axes if you need other breakpoints
-* Check the rescaled map on **KFZWOP (Comparison)** and **Charts**. MxT says how many cells were extrapolated past the original axis range
-* **Write KFZWOP to R1**. Write KFMIOP first: KFZWOP shares its load axis
+KFZWOP and KFZW share the **KFZWOP / KFZW** page. Pick the map at the top; each has its own write button, and both buttons are there whichever map is shown.
+
+* Write KFMIOP first: KFZWOP shares its load axis, so that write already puts KFZWOP and KFZWOP2 on the new one
+* The page reads KFZWOP from the BIN and takes its new load axis from KFMIOP; edit the load and RPM axes if you need other breakpoints
+* **KFZWOP (Original)** is the map in the file and **KFZWOP (Calculated, Editable)** the one that is written. Type or paste into it to change the timing. **Reset** takes back what you typed. **Charts** shows both
+* A cell you typed keeps its load and RPM when you move an axis afterwards. MxT says how many cells were extrapolated past the original axis range
+* **KFZWOP2** is optimal timing with the intake cam switched. The ECU blends the two maps by the cam factor `fnwue`, so an edit usually belongs in both
+* **Write KFZWOP to R1**
+
+### Torque Monitor and Optimal Timing
+
+The torque monitor works torque out with an optimal timing map of its own, `KFZW_UM`. If you raise KFZWOP or KFZWOP2 and leave it alone, the monitor reads more torque than the engine makes and can cut the fuel. MxT warns when `KFZW_UM` is more than 0.75° below or 4.5° above the higher of the two maps, which is the range the stock file keeps. The **Torque Monitor** view shows the map in the file beside the one that follows, with its own write button.
 
 ---
 
@@ -608,8 +649,10 @@ The input KFZW/2 is extrapolated to the input KFZW/2 x-axis range (engine load f
 
 ### Usage
 
-* The tab reads KFZW/2 from the BIN and takes its new load axis from the KFMIOP tab; edit the load and RPM axes if you need other breakpoints
-* Check the rescaled map on **KFZW (Comparison)** and **Charts**. MxT says how many cells were extrapolated past the original axis range
+* Pick **KFZW** or **KFZW2** on the **KFZWOP / KFZW** page. KFZW is used with the intake cam at rest, KFZW2 with it switched, and the ECU blends them by `fnwue`. They share their axes: moving one moves both
+* The page reads the map from the BIN and takes its new load axis from KFMIOP; edit the load and RPM axes if you need other breakpoints
+* **KFZW (Original)** is the map in the file and **KFZW (Calculated, Editable)** the one that is written. Type or paste into it to change the timing. **Reset** takes back what you typed. **Charts** shows both
+* A cell you typed keeps its load and RPM when you move an axis afterwards. MxT says how many cells were extrapolated past the original axis range
 * **Write KFZW to R1**
 
 ### Knock overlay (Beta)
@@ -617,8 +660,9 @@ The input KFZW/2 is extrapolated to the input KFZW/2 x-axis range (engine load f
 The **Knock** sub-tab projects the knock retard in the revision's logs onto the KFZW grid, so you can see which timing cells the engine was pulling back from. It reads `dwkrz_0` to `dwkrz_5` (or `dwkrz_1` to `dwkrz_6`) from the logs and counts samples at 40% load or more.
 
 * Green cells were logged knock-free, amber cells saw 0.75 to 2.25° of retard, and red cells 3.0° or more. The line above the grid gives the samples scanned, the knock events, the peak retard and the number of affected cells
+* A sample counts for the map the ECU was reading: KFZW with `fnwue` at 0, KFZW2 at 1, both in between. Without `fnwue` in the log it counts for both, so log it
 * **1.0× KR** takes out the retard that was logged; **1.25× Safe** takes out a quarter more
-* **Apply Safe Knock Retard** lowers the affected cells; write the result with **Write KFZW to R1**
+* **Apply Safe Knock Retard** lowers the affected cells of both calculated maps; write the result with **Write KFZW to R1**
 
 <img src="/documentation/images/kfzw_knock.png" alt="KFZW, Knock: logged knock retard projected onto the timing map" width="800">
 
@@ -807,7 +851,7 @@ where:
 | **KFURL** | VE slope (%/hPa per RPM) — how much load each hPa of pressure produces | Yes | No — read from BIN |
 | **KFPBRK** | Combustion chamber correction (RPM × load → factor) — accounts for chamber shape, valve timing, flow losses | Yes | Previously used constant `1.016`, now parameterized |
 | **KFPRG** | Residual gas offset (hPa per RPM) — the manifold pressure at which cylinder filling = 0 | Yes | Previously hardcoded `70.0 hPa`, now parameterized |
-| **FWFTBRTA** | IAT → ftbr weighting — how intake air temp blends with coolant temp for combustion chamber temp correction | No | Simplified formula (minor impact at WOT) |
+| **FWFTBRTA** | Weighting of the filling over intake air temperature; KFFWTBR says how far the coolant warms the air | Yes, from logs on [Intake Temp](#load-and-boost-in-cold-air) | A simplified formula only where the definition has neither map |
 | **PSMXN** | Max manifold pressure cap — physical limit on pressure in the VE model | No | N/A |
 | **KUMSRL** | Mass flow → load conversion constant — depends on displacement and cylinder count | No | Implicit in KFURL calculation |
 
@@ -919,12 +963,83 @@ One practical tip: at RPM ranges where the turbo can't produce enough boost to c
 
 ---
 
+## Intake Temp (Beta)
+
+Cold air is denser. The turbo spools faster and the same boost puts more air in the cylinders. A file that lowers the
+load request in the cold (KFTARX below 1) asks for less boost just when the turbo makes more, and the ECU then closes
+the throttle to hold the request. You see it in a log as `pssol_w` well below `pvdks_w` with `wdkba` falling at full pedal.
+
+**Intake Temp** works like LDRPID: load the logs, look at the load they made, set the load to ask for, check the maps that
+follow and write them one by one.
+
+<img src="/documentation/images/me7_intake_temp.png" alt="Intake Temp, Load view: the logged load on the left and the load to ask for on the right, by RPM and intake air temperature" width="800">
+
+### Algorithm
+
+The page holds the boost the file asks for at 20 °C (68 °F) and lets the denser air add the load that comes with it. That
+stops at the first limit an engine speed reaches, and the **Limits** view names it for every cold cell:
+
+| Limit | The load goes no higher than |
+|---|---|
+| same boost | what the 20 °C boost request fills; boost never goes above it |
+| peak load | the highest load in LDRXN, or the **Peak load** you enter. Lower it to protect the gearbox or rods |
+| knock | LDRXN (KFTARX 1.0), where 10 % or more of the cold full-pedal samples have 3° or more of retard |
+| injectors | 85 % injector duty, from the logged injection time |
+| airflow meter | the end of MLHFM |
+| KFMIRL | the most KFMIRL can ask for |
+| KFLDHBN | the compressor pressure ratio the file allows at that temperature |
+
+These limits hold back what cold air adds, not the tune itself: no cold cell goes below the load the file asks for at
+20 °C, and a note says where that load is past a limit already. The 20 °C cells, warmer ones and engine speeds below
+2000 rpm stay unless you change them.
+
+The maps that follow, each with its own view of what is in the file beside what is proposed, and why:
+
+- **KFTARX** for the load request.
+- **LDIATA** lowers the boost controller's integrator limit by the extra boost the same duty makes in dense air.
+- **KFLDRL**, only where a row holds one duty whatever the controller asks and cold logs ran over the request. Below 30 %
+  demand the wastegate may then open; from 30 % on, spool stays as it was.
+- **FWFTBRTA**, only when the logs of one tune span 15 °C or more and the load at the same boost is off by more than twice
+  its standard error over at least five logs. It moves the cold side only, by 3 % at most each time and never further than
+  3 % from the ECU's standard curve.
+
+<img src="/documentation/images/me7_intake_temp_kftarx.png" alt="Intake Temp, KFTARX view: the factors in the file beside the proposed ones" width="800">
+
+### Usage
+
+1. Import full-pedal logs from cold and mild days on the car. Keep the logs of different tunes on their own revisions.
+   Log `nmot`, `rl_w`, `tans`, `tmot`, `pvdks_w`, `pssol_w`, `pus_w`, `ldtvm`, `wped_w`, `wdkba`, `ti_b1` and
+   `dwkrz_0` to `dwkrz_5`. Without logs the page uses the ECU's own model and cannot check knock or injectors. With logs
+   it names the engine speeds that have too few cold samples with `dwkrz` to check.
+2. If the drivetrain cannot take LDRXN's own peak at every engine speed, open **Options** and enter a **Peak load**. The
+   card always shows the one in use.
+3. On **Load**, compare **Logged load** with **Load to ask for (editable)**. A logged cell is the median of the samples
+   nearest to it, darker with more of them and blank without any.
+4. Type another load into any cell you want to change. The maps follow it at once. A cell over a limit is tinted and
+   named under the table with the limit and its load. That is a warning, and the cell can still be written. A change at
+   20 °C moves the colder cells of that engine speed with it. **Reset** brings the proposal back.
+5. If the **FWFTBRTA** button is on, write that map first. KFTARX is worked out with the FWFTBRTA that is in the file, and
+   is worked out again after the write.
+6. Look through the other views and write each map whose button is on. A button is off when its map has nothing to
+   change. Your loads stay after a write, with new logs and with another peak load. They go when you open another car,
+   file or definition, or leave the tab.
+7. Open **Simulate**, set **IAT (°C)** to the cold day and look for the note about the throttle closing.
+8. Flash it, log the first cold pulls and check knock before a hard one.
+
+<img src="/documentation/images/me7_intake_temp_limits.png" alt="Intake Temp, Limits view: load and boost at 20 °C, in the coldest air now and as proposed, with the limit of each cell" width="800">
+
+KFTARX's engine speeds must be the ones the ECU uses. The 2017 551M XDFs, `8D0907551M-20190711-kfldhbn16.xdf` and the 2019
+KP point it at another axis (0x15FD8), and the page then says so and proposes nothing. `8D0907551M-20190711.xdf` has the
+right one.
+
+---
+
 ## Limits & MAP (Beta)
 
 Open **Limits & MAP** from **Calibration** on an ME7 car with a draft. The screen reads the
 values in the draft BIN and resolves maps against the car's active definition.
 
-<img src="/documentation/images/me7_limits_and_map.png" alt="ME7 Limits & MAP on draft R1, with the MAP Sensor, Boost & Protection, and WOT Fueling tabs">
+<img src="/documentation/images/me7_limits_and_map.png" alt="ME7 Limits & MAP on draft R1, with the MAP Sensor, Boost & Protection and WOT Fueling tabs">
 
 - **MAP Sensor** calculates DSLGRAD and DSLOFS from two voltage and pressure points. Review the calculated
   linearization against the current values before writing the pair.

@@ -39,7 +39,11 @@ private val CELL_HEIGHT = 24.dp
 // value row, so a table squeezed between two cards keeps more of its data rows.
 private val HEADER_HEIGHT = 18.dp
 private val HEADER_WIDTH = 54.dp
-private val formatter = DecimalFormat("#.##", DecimalFormatSymbols(Locale.ROOT))
+private fun upTo(decimals: Int) = DecimalFormat("#." + "#".repeat(decimals), DecimalFormatSymbols(Locale.ROOT))
+private val formatter = upTo(2)
+
+/** A value a table has none for (NaN) is a blank cell. */
+private fun DecimalFormat.shown(value: Double): String = if (value.isNaN()) "" else format(value)
 
 /**
  * Refreshed TracQi heatmap fill shared by [MapTable] and [MapAxis] (matching `FuelTrimGrid`):
@@ -79,8 +83,11 @@ fun MapTable(
      * Without a handler such a paste is refused: its x row would otherwise land in the first row of values.
      */
     onMapPasted: ((Map3d) -> String?)? = null,
-    testTagPrefix: String = "map"
+    testTagPrefix: String = "map",
+    /** The most decimals a value shows: factors near 1 differ in the third and fourth. */
+    decimals: Int = 2
 ) {
+    val valueFormatter = remember(decimals) { upTo(decimals) }
     val zAxis = map.zAxis
     if (zAxis.isEmpty() || zAxis[0].isEmpty()) return
 
@@ -172,7 +179,7 @@ fun MapTable(
     fun handleCopy() {
         if (selectedRow < 0 || selectedCol < 0) return
         val sb = StringBuilder()
-        sb.append(formatter.format(zAxis[selectedRow][selectedCol]))
+        sb.append(valueFormatter.shown(zAxis[selectedRow][selectedCol]))
         clipboardManager.setText(AnnotatedString(sb.toString()))
     }
 
@@ -338,7 +345,7 @@ fun MapTable(
                                             if (editable && selectedRow == r && selectedCol == c) {
                                                 editingRow = r
                                                 editingCol = c
-                                                editText = formatter.format(value)
+                                                editText = valueFormatter.shown(value)
                                             } else {
                                                 commitEdit()
                                                 selectedRow = r
@@ -374,7 +381,7 @@ fun MapTable(
                                         LaunchedEffect(Unit) { focusRequester.requestFocus() }
                                     } else {
                                         Text(
-                                            text = formatter.format(value),
+                                            text = valueFormatter.shown(value),
                                             style = TqTheme.typography.monoNumbers,
                                             fontSize = 11.sp,
                                             textAlign = TextAlign.Center,

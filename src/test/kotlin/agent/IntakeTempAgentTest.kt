@@ -1,0 +1,181 @@
+package agent
+
+import data.model.EcuPlatform
+import data.parser.xdf.XdfParser
+import data.project.Car
+import data.project.CarDefinitions
+import data.project.MapAssignment
+import data.project.ProjectStore
+import domain.model.intaketemp.ColdLogs
+import domain.port.CalibrationMapSlot
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import replay.RawXdf
+import replay.SweepOracles
+import java.io.File
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** `mxt_calibrate_me7` with `intake_temp`, read back from the draft's bytes; IntakeTempCalibratorTest derives the numbers. */
+class IntakeTempAgentTest {
+    private val stock = File("example/me7/bin/8D0907551M-0002.bin")
+    private val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
+
+    private fun <T> onStock(tmp: File, definition: File = xdf, platform: String = "ME7", change: (ByteArray) -> Unit = {}, test: (MxTAgentEngine, File) -> T): T {
+        val bin = File(tmp, "stock.bin").also { it.parentFile.mkdirs() }
+        bin.writeBytes(stock.readBytes().also(change))
+        val draft = File(tmp, "draft.bin")
+        return MxTAgentEngine(File(tmp, "store")).use { engine ->
+            val loaded = engine.callTool("mxt_load_ecu", buildJsonObject {
+                put("definition_path", definition.absolutePath); put("bin_path", bin.absolutePath); put("platform", platform)
+                put("create_draft", true); put("draft_path", draft.absolutePath)
+            })
+            assertTrue(loaded.ok, "$loaded")
+            test(engine, draft)
+        }
+    }
+
+    private val JsonObject.ok get() = this["ok"]!!.jsonPrimitive.boolean
+    private fun MxTAgentEngine.intakeTemp(peak: Double? = null, apply: Boolean = false, dryRun: Boolean = false) = callTool("mxt_calibrate_me7", buildJsonObject {
+        put("calculator", "intake_temp"); put("apply_to_draft", apply); put("dry_run", dryRun); if (peak != null) put("peak_load_pct", peak)
+    })
+
+    @Test
+    fun `intake_temp reports the cold requests and writes them to the draft`(@TempDir tmp: File) = onStock(tmp) { engine, draft ->
+        val looked = engine.intakeTemp()
+        assertTrue(looked.ok, "$looked")
+        val at5000 = looked["cold_requests"]!!.jsonArray.map { it.jsonObject }.single { it["rpm"]!!.jsonPrimitive.double == 5000.0 }
+        fun value(key: String) = at5000[key]!!.jsonPrimitive.double
+        assertEquals(135.0, value("reference_load_pct"), 0.06)
+        assertEquals(1570.0, value("reference_mbar"), 1.0)
+        assertEquals(127.6, value("cold_load_pct"), 0.06)
+        assertEquals(1388.0, value("cold_mbar"), 1.0)
+        assertEquals(145.25, value("proposed_cold_load_pct"), 0.06)
+        assertEquals("same boost", at5000["limited_by"]!!.jsonPrimitive.content)
+        assertContentEquals(stock.readBytes(), draft.readBytes(), "looking writes nothing")
+
+        val applied = engine.intakeTemp(peak = 137.0, apply = true)
+        assertTrue(applied.ok && applied["write_result"]!!.jsonObject.ok, "$applied")
+        val raw = RawXdf(xdf)
+        val kftarx = raw.tables.first { it.name == "KFTARX" }
+        val ldiata = raw.tables.first { it.name == "LDIATA" }
+        val now = draft.readBytes()
+        assertEquals(137.0 / 135.003, kftarx.z.values(now)[6][0], 6e-5)
+        assertEquals(137.0 / 139.011, kftarx.z.values(now)[4][0], 6e-5)
+        assertTrue(ldiata.z.values(now).flatten()[0] < -4.0)
+        assertTrue(SweepOracles.nonChecksumChangedOffsets(stock.readBytes(), now).all { it in kftarx.z.bytes!! || it in ldiata.z.bytes!! })
+    }
+
+    @Test
+    fun `torque_monitor puts KFMI_UM on the rescaled KFMIOP`(@TempDir tmp: File) = onStock(tmp) { engine, draft ->
+        fun run(calculator: String, apply: Boolean, vararg numbers: Pair<String, Double>) = engine.callTool("mxt_calibrate_me7", buildJsonObject {
+            put("calculator", calculator); put("apply_to_draft", apply); numbers.forEach { (k, v) -> put(k, v) }
+        })
+        fun JsonObject.changes() = this["tables"]!!.jsonArray.associate { it.jsonObject["map"]!!.jsonPrimitive.content to it.jsonObject["changed_cells"]!!.jsonPrimitive.content.toInt() }
+        assertEquals(mapOf("KFMI_UM" to 0, "KFMIZUFIL" to 0, "KFMIZUOF" to 0, "KFZW_UM" to 0), run("torque_monitor", apply = true).changes(), "stock fits")
+        assertContentEquals(stock.readBytes(), draft.readBytes())
+
+        val rescaled = run("kfmiop", apply = true, "target_map_mbar" to 4000.0, "target_boost_mbar" to 3800.0)
+        assertTrue(rescaled.ok && "torque_monitor" in rescaled["next"]!!.jsonPrimitive.content, "$rescaled")
+        assertTrue("Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and KFDMDADP × " in rescaled["torque_reference"]!!.jsonPrimitive.content && "MDNORM 600 → " in rescaled["torque_reference"]!!.jsonPrimitive.content, "$rescaled")
+        val norm = RawXdf(xdf).tables.first { it.name == "MDNORM" }.z.values(draft.readBytes())[0][0]
+        assertTrue("MDNORM 600 → ${norm.toInt()} Nm" in rescaled["torque_reference"]!!.jsonPrimitive.content && norm > 800, "$norm Nm: $rescaled")
+        val before = draft.readBytes()
+        val applied = run("torque_monitor", apply = true)
+        assertTrue(applied.ok && applied["write_result"]!!.jsonObject.ok && applied.changes().getValue("KFMI_UM") > 0, "$applied")
+        val raw = RawXdf(xdf)
+        raw.tables.first { it.name == "KFMI_UM" }.assertFollows(raw.tables.first { it.name == "KFMIOP" }, before, draft.readBytes(), "draft")
+        fun pending() = engine.callTool("mxt_status", buildJsonObject {})["pending_proposals"]!!.jsonArray.map { it.jsonPrimitive.content }
+        assertTrue("KFMI_UM" in pending(), "${pending()}")
+        run("torque_monitor", apply = false)
+        assertTrue("KFMI_UM" !in pending(), "KFMI_UM fits and is still proposed: ${pending()}")
+    }
+
+    /** The 5120 file is the stock tune with its pressures halved; Setup's KFURL for it has the scale 0.00000229 rounded to 0.000003. */
+    @Test
+    fun `intake_temp on a stored 5120 car does not take the rounded scale of Setup's KFURL`(@TempDir tmp: File) {
+        val bin = File("example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin").copyTo(File(tmp, "5120.bin"))
+        val store = ProjectStore(File(tmp, "store"))
+        val car = store.createCar(
+            customerId = store.addCustomer("Tuner").id, name = "S4", family = EcuPlatform.ME7, stockBin = bin,
+            definitions = CarDefinitions(xdf = xdf.absolutePath), profileName = Car.NO_PROFILE, partNumber = null
+        )
+        val rounded = xdf.inputStream().use { XdfParser.parseToList(it) }.second.single { it.tableName == "KFURL" && it.zAxis.equation.startsWith("0.000003") }
+        store.updateCar(car.id) {
+            it.copy(hack5120 = true, setup = it.setup.copy(maps = mapOf(CalibrationMapSlot.KFURL.storageKey to MapAssignment(rounded.tableName, rounded.tableDescription, rounded.zAxis.unit))))
+        }
+        MxTAgentEngine(File(tmp, "store")).use { engine ->
+            val opened = engine.callTool("mxt_project", buildJsonObject { put("action", "open_car"); put("car_id", car.id) })
+            assertTrue(opened.ok, "$opened")
+            val looked = engine.intakeTemp()
+            assertTrue(looked.ok, "$looked")
+            val at5000 = looked["cold_requests"]!!.jsonArray.map { it.jsonObject }.single { it["rpm"]!!.jsonPrimitive.double == 5000.0 }
+            assertEquals(1570.0, at5000["reference_mbar"]!!.jsonPrimitive.double, 1.0)
+        }
+    }
+
+    /**
+     * Logs that say something about each limit, read from ME7Logger files: cold knock at 4000 rpm, 19.5 ms of injection at
+     * 130 % and 5000 rpm (85 % of 24 ms are 20.4 ms, 136 %), and boost over the request at 3000 rpm with KFLDRL shut.
+     */
+    @Test
+    fun `intake_temp writes what the loaded logs allow`(@TempDir tmp: File) {
+        val raw = RawXdf(xdf)
+        val duty = raw.tables.first { it.name == "KFLDRL" }.z
+        val kftarx = raw.tables.first { it.name == "KFTARX" }.z
+        // 95 % at 1000 to 3500 rpm: 19000 x 0.005, two bytes with the low one first.
+        fun shut(bytes: ByteArray) { for (i in 0 until 100) { bytes[duty.address!! + 2 * i] = (19000 and 255).toByte(); bytes[duty.address + 2 * i + 1] = (19000 shr 8).toByte() } }
+        val logs = File(tmp, "logs")
+        ColdLogs.turbo.forEachIndexed { i, samples -> ColdLogs.csv(File(logs, "turbo$i.csv"), samples) }
+        ColdLogs.csv(File(logs, "shut.csv"), ColdLogs.shut(3000.0, request = 1700.0))
+        ColdLogs.csv(File(logs, "knock.csv"), ColdLogs.pull(4000.0, 2.0, knock = 3.75))
+        ColdLogs.csv(File(logs, "fuel.csv"), ColdLogs.pull(5000.0, 25.0, ti = 19.5))
+        onStock(tmp, change = ::shut) { engine, draft ->
+            val before = draft.readBytes()
+            assertTrue(duty.values(before)[8].all { it == 95.0 }, "the fixture's KFLDRL is shut at 3000 rpm")
+            assertTrue(engine.callTool("mxt_logs", buildJsonObject { put("action", "load"); put("path", logs.absolutePath) }).ok)
+            val dry = engine.intakeTemp(dryRun = true)
+            assertTrue(dry.ok, "$dry")
+            assertContentEquals(before, draft.readBytes(), "a dry run writes nothing")
+            val applied = engine.intakeTemp(apply = true)
+            assertTrue(applied.ok && applied["write_result"]!!.jsonObject.ok, "$applied")
+            val limits = applied["cold_requests"]!!.jsonArray.map { it.jsonObject }.associate { it["rpm"]!!.jsonPrimitive.double to it["limited_by"]!!.jsonPrimitive.content }
+            assertEquals("knock", limits[4000.0])
+            assertEquals("injectors", limits[5000.0])
+            val now = draft.readBytes()
+            assertEquals(1.0, kftarx.values(now)[5][0], 1e-9)
+            assertEquals(136.0 / 135.003, kftarx.values(now)[6][0], 1e-3)
+            val row = duty.values(now)[8]
+            for ((d, want) in listOf(72.5, 80.0, 87.5).withIndex()) assertEquals(want, row[d], 1.5, "KFLDRL at 3000 rpm and ${d * 10} %")
+            assertEquals(duty.values(before)[8].drop(3), row.drop(3))
+        }
+    }
+
+    @Test
+    fun `intake_temp refuses what it cannot answer and leaves the draft alone`(@TempDir tmp: File) {
+        onStock(File(tmp, "peak")) { engine, draft ->
+            val low = engine.intakeTemp(peak = 20.0, apply = true)
+            assertTrue(!low.ok && "50 to 480" in "$low", "$low")
+            assertContentEquals(stock.readBytes(), draft.readBytes())
+        }
+        onStock(File(tmp, "axis"), File("example/me7/xdf/8D0907551M-20170411-16bit-kfzw.xdf")) { engine, draft ->
+            val axis = engine.intakeTemp(apply = true)
+            assertTrue(!axis.ok && "0x15FD8" in "$axis", "$axis")
+            assertContentEquals(stock.readBytes(), draft.readBytes())
+        }
+        onStock(File(tmp, "family"), platform = "MED9") { engine, draft ->
+            val family = engine.intakeTemp(apply = true)
+            assertTrue(!family.ok && "ME7" in "$family", "$family")
+            assertContentEquals(stock.readBytes(), draft.readBytes())
+        }
+    }
+}

@@ -47,6 +47,8 @@ class Plsol private constructor(val points: Array<Point>) {
          * @param rlsol Target relative load (%)
          * @param kfprg Internal residual gas partial pressure (hPa) at 1013 hPa — from KFPRG or default 70.0
          * @param fpbrkds Combustion chamber pressure correction factor — from KFPBRK or default 1.016
+         * @param ftbr Air temperature factor from the car's own KFFWTBR and FWFTBRTA
+         *   ([domain.model.simulator.plant.EcuCalibrationSnapshot.ftbrAt]); null for the built-in curve
          */
         @Suppress("UNUSED_PARAMETER")
         fun plsol(
@@ -54,11 +56,12 @@ class Plsol private constructor(val points: Array<Point>) {
             kfprg: Double = 70.0,
             fpbrkds: Double = 1.016,
             kffwtbr: Double = KFFWTBR,
-            vpsspls: Double = VPSSPLS
+            vpsspls: Double = VPSSPLS,
+            ftbr: Double? = null
         ): Double {
             val fallback = if (pu.isFinite()) pu.coerceIn(0.0, 6000.0) else 0.0
             // Guard: if fupsrl is zero/near-zero or any input is non-finite, return safe baro
-            val pssol = unclampedPssol(pu, tans, tmot, kfurl, rlsol, kfprg, fpbrkds, kffwtbr) ?: return fallback
+            val pssol = unclampedPssol(pu, tans, tmot, kfurl, rlsol, kfprg, fpbrkds, kffwtbr, ftbr) ?: return fallback
             // Clamp to physically reasonable range (0 to 6000 mBar ≈ 87 PSI abs)
             val safeVps = if (vpsspls.isFinite() && vpsspls > 0.01) vpsspls else VPSSPLS
             return (pssol / safeVps).coerceIn(0.0, 6000.0)
@@ -78,10 +81,11 @@ class Plsol private constructor(val points: Array<Point>) {
             pu: Double, ps: Double, tans: Double, tmot: Double, kfurl: Double, rlsol: Double,
             kfprg: Double = 70.0,
             fpbrkds: Double = 1.016,
-            kffwtbr: Double = KFFWTBR
+            kffwtbr: Double = KFFWTBR,
+            ftbr: Double? = null
         ): Double {
             val fallback = if (pu.isFinite()) pu.coerceIn(0.0, 6000.0) else 0.0
-            val pssol = unclampedPssol(pu, tans, tmot, kfurl, rlsol, kfprg, fpbrkds, kffwtbr) ?: return fallback
+            val pssol = unclampedPssol(pu, tans, tmot, kfurl, rlsol, kfprg, fpbrkds, kffwtbr, ftbr) ?: return fallback
             // Clamp to physically reasonable range (0 to 6000 mBar ≈ 87 PSI abs)
             return pssol.coerceIn(0.0, 6000.0)
         }
@@ -125,7 +129,7 @@ class Plsol private constructor(val points: Array<Point>) {
         /** (rlsol / fupsrl + pirg) / fpbrkds, or null when fupsrl is zero/near-zero or inputs are non-finite. */
         private fun unclampedPssol(
             pu: Double, tans: Double, tmot: Double, kfurl: Double, rlsol: Double,
-            kfprg: Double, fpbrkds: Double, kffwtbr: Double = KFFWTBR
+            kfprg: Double, fpbrkds: Double, kffwtbr: Double = KFFWTBR, ftbr: Double? = null
         ): Double? {
             if (!pu.isFinite() || !tans.isFinite() || !tmot.isFinite() ||
                 !kfurl.isFinite() || !rlsol.isFinite() || !kfprg.isFinite() || !fpbrkds.isFinite() || !kffwtbr.isFinite()
@@ -135,7 +139,7 @@ class Plsol private constructor(val points: Array<Point>) {
             val tempDenom = evtmod + 273.0
             if (tempDenom <= 1e-6) return null
             val fwft = (tans + 673.425) / 731.334
-            val fupsrl = kfurl * (273.0 / tempDenom * fwft)
+            val fupsrl = kfurl * (ftbr ?: (273.0 / tempDenom * fwft))
             if (!fupsrl.isFinite() || fupsrl < 1e-6) return null
             val res = (rlsol / fupsrl + pirg) / maxOf(fpbrkds, 0.001)
             return if (res.isFinite()) res else null

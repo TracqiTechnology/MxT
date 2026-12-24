@@ -124,7 +124,11 @@ object BinaryDiffHelper {
         val modBytes = modified.readBytes()
         val result = diff(original, modified)
         val me7CsRanges = Me7Checksum.checksumByteRanges(modBytes).map { it.first.toLong()..it.last.toLong() }
-        val expected = tableDefs.flatMap { expectedWriteRanges(it) } + me7CsRanges
+        // Maps that lie next to each other in the BIN make one range.
+        val expected = (tableDefs.flatMap { expectedWriteRanges(it) } + me7CsRanges).sortedBy { it.first }.fold(emptyList<LongRange>()) { merged, range ->
+            val last = merged.lastOrNull()
+            if (last != null && range.first <= last.last + 1) merged.dropLast(1) + listOf(last.first..maxOf(last.last, range.last)) else merged + listOf(range)
+        }
 
         if (requireChanges && !result.hasChanges) {
             fail("Expected BIN to change after writing '${tableDef.tableName}' but no bytes were modified")

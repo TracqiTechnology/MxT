@@ -100,7 +100,7 @@ class Med17KfzwScreenTest : Med17ScreenTestBase() {
     @Test
     fun kfzwScreenShowsDs1Banner() = runComposeUiTest {
         setFixtureContent { ui.screens.kfzw.KfzwScreen() }
-        onNodeWithText("DS1 Note", substring = true).assertExists()
+        onNodeWithText("DS1 reads its switch maps, not native KFZW.").assertExists()
     }
 
     @Test
@@ -113,8 +113,7 @@ class Med17KfzwScreenTest : Med17ScreenTestBase() {
         setFixtureContent { ui.screens.kfzw.KfzwScreen() }
 
         onNodeWithTag("kfzw-input-x_cell_0_0").assertTextEquals(expectedAxis)
-        onNodeWithTag("kfzw-input-cell-0-0").assertTextEquals(expectedCell)
-        onNodeWithText("KFZW (Comparison)").performClick()
+        onNodeWithTag("kfzw-calculated-cell-0-0").assertTextEquals(expectedCell)
         waitForIdle()
         onNodeWithTag("kfzw-original-cell-0-0").assertTextEquals(expectedCell)
         onNodeWithTag("kfzw-calculated-cell-0-0").assertTextEquals(expectedCell)

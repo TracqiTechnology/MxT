@@ -25,8 +25,8 @@ import ui.screens.configuration.ConfigurationViewModel
 import ui.screens.dualinjection.DualInjectionViewModel
 import ui.screens.fueling.FuelingViewModel
 import ui.screens.fueltrim.FuelTrimViewModel
+import ui.screens.intaketemp.IntakeTempViewModel
 import ui.screens.kfmiop.KfmiopViewModel
-import ui.screens.kfmirl.KfmirlViewModel
 import ui.screens.kfvpdksd.KfvpdksdViewModel
 import ui.screens.kfzw.KfzwViewModel
 import ui.screens.kfzwop.KfzwopViewModel
@@ -78,7 +78,6 @@ class KoinArchitectureAndCarScopeTest {
                 val clVm = me7Scope.get<ClosedLoopViewModel> { parametersOf(me7Ctx) }
                 val olVm = me7Scope.get<OpenLoopViewModel> { parametersOf(me7Ctx) }
                 val kfmiopVm = me7Scope.get<KfmiopViewModel> { parametersOf(me7Ctx) }
-                val kfmirlVm = me7Scope.get<KfmirlViewModel> { parametersOf(me7Ctx) }
                 val kfzwopVm = me7Scope.get<KfzwopViewModel> { parametersOf(me7Ctx) }
                 val mlhfmVm = me7Scope.get<MlhfmViewModel> { parametersOf(me7Ctx) }
                 val plsolVm = me7Scope.get<PlsolViewModel> { parametersOf(me7Ctx) }
@@ -89,6 +88,7 @@ class KoinArchitectureAndCarScopeTest {
                 val me7ProtVm = me7Scope.get<Me7ProtectionViewModel> { parametersOf(me7Ctx) }
                 val wdkugdnVm = me7Scope.get<WdkugdnViewModel> { parametersOf(me7Ctx) }
                 val ldrpidVm = me7Scope.get<LdrpidViewModel> { parametersOf(me7Ctx) }
+                val intakeTempVm = me7Scope.get<IntakeTempViewModel> { parametersOf(me7Ctx) }
                 val cfgVm = me7Scope.get<ConfigurationViewModel> { parametersOf(me7Ctx) }
                 val simVm = me7Scope.get<SimulatorViewModel> { parametersOf(me7Ctx) }
                 val optVm = me7Scope.get<OptimizerViewModel> { parametersOf(me7Ctx) }
@@ -109,7 +109,7 @@ class KoinArchitectureAndCarScopeTest {
                 assertTrue(clVm.uiState.value.hasMlhfmCapability)
                 assertTrue(olVm.uiState.value.hasMlhfmCapability)
                 assertEquals("KFMIOP", kfmiopVm.uiState.value.mapLabel)
-                assertEquals("KFMIRL", kfmirlVm.uiState.value.kfmirlLabel)
+                assertEquals("KFMIRL", kfmiopVm.uiState.value.kfmirl.label)
                 assertFalse(kfzwopVm.uiState.value.hasDualInjectionVariants)
                 assertEquals("No Definition Selected", mlhfmVm.uiState.value.statusText)
                 assertFalse(plsolVm.uiState.value.usesAdaptiveVe)
@@ -123,6 +123,7 @@ class KoinArchitectureAndCarScopeTest {
                 assertTrue(me7ProtVm.uiState.value.protectionEditor.specs.isNotEmpty())
                 assertEquals("wnwsrm_w", wdkugdnVm.uiState.value.camColumn)
                 assertEquals(null, ldrpidVm.uiState.value.writeBlockReason)
+                assertFalse(intakeTempVm.uiState.value.binLoaded)
                 assertEquals(null, med17LdrpidVm.uiState.value.writeBlockReason)
                 assertFalse(cfgVm.uiState.value.usesAutoDetectedLogs)
                 assertTrue(med17CfgVm.uiState.value.usesAutoDetectedLogs)
@@ -140,7 +141,6 @@ class KoinArchitectureAndCarScopeTest {
                 clVm.close()
                 olVm.close()
                 kfmiopVm.close()
-                kfmirlVm.close()
                 kfzwopVm.close()
                 mlhfmVm.close()
                 plsolVm.close()
@@ -151,6 +151,7 @@ class KoinArchitectureAndCarScopeTest {
                 me7ProtVm.close()
                 wdkugdnVm.close()
                 ldrpidVm.close()
+                intakeTempVm.close()
                 cfgVm.close()
                 simVm.close()
                 optVm.close()
@@ -266,7 +267,6 @@ class KoinArchitectureAndCarScopeTest {
                     me7Scope.get<ClosedLoopViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<OpenLoopViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<KfmiopViewModel> { parametersOf(me7Ctx) },
-                    me7Scope.get<KfmirlViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<KfzwopViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<MlhfmViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<PlsolViewModel> { parametersOf(me7Ctx) },
@@ -277,6 +277,7 @@ class KoinArchitectureAndCarScopeTest {
                     me7Scope.get<Me7ProtectionViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<WdkugdnViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<LdrpidViewModel> { parametersOf(me7Ctx) },
+                    me7Scope.get<IntakeTempViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<ConfigurationViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<SimulatorViewModel> { parametersOf(me7Ctx) },
                     me7Scope.get<OptimizerViewModel> { parametersOf(me7Ctx) },

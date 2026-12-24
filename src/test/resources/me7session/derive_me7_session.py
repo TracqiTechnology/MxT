@@ -33,16 +33,19 @@ Relations:
       ceiling_old = x_old[last] / max(z) * 100
       x_new       = x_old stretched linearly, first point kept, last = rl(boost)
       z_new[i][j] = z[i][j] * ceiling_old / rl(MAP) * x_new[j] / x_old[j]
+  KFMDS (drag torque, % of MDNORM) and MDNORM (the Nm of 100 %, u8 x 10 Nm at 0x101A3) keep their Nm on the new
+  torque scale s = ceiling_old / rl(MAP): KFMDS is the resampled map * s, MDNORM is 600 / s to the nearest 10 Nm.
+  KFMRES, KFMRESK (idle reserve), KFDMDARO and KFDMDADP (anti-jerk) are * s as well, each to the nearest count.
   RPM breakpoint [15] -> 7000 is past the old end: the row is held.
 
-  A map that only shares a moved axis (KFZWOP, KFZWOP2, KFZW2, KFZWMS) holds what the
+  A map that only shares a moved axis (KFZWOP, KFZWOP2, KFZWMS) holds what the
   ECU's own lookup of the old map gives at the new breakpoint: linear inside the old
   range, the edge value outside it. (x resampled onto the unquantized new axis, as
   ui/screens/me7/replay/Me7SharedAxisReplayTest derives it.)
 
-  KFZW: load axis stretched linearly to KFMIOP's new top rl(2500), first point kept;
+  KFZW, and KFZW2 for the switched cam: load axis stretched linearly to KFMIOP's new top, rl(2500) as the file holds it, first point kept;
   values linear along load, extrapolated from the last two points past the old end and
-  floored at -13.5 deg (the KFZW screen's stated rule); rpm past the old end held.
+  floored at -13.5 deg, or at the row's own lowest value where that is below it (KFZW2 stock reaches -18); rpm past the old end held.
 
   Storing a value: a value between two counts keeps the count toward zero
   (BinWriterRoundTripRulesTest "values between two steps still truncate"). A value
@@ -65,6 +68,10 @@ ZW_Z, ZW2_Z, ZWMS_Z = 0x11C72, 0x11D32, 0x11BB0
 ZW_X8, ZW_Y = 0x100FF, 0x100C2
 MDS_Z, DZK_Z, SWKFZK_Z = 0x1E302, 0x1A1B3, 0x1A273
 MDS_SCALE = 100.0 / 65536
+MDNORM = 0x101A3
+# Idle reserve (0.097647 %, u8) and what the anti-jerk control may add (0.001526 %, u16): name -> (at, values, bytes, %).
+IN_PERCENT = {"KFMRES": (0x112AB, 24, 1, 0.097647), "KFMRESK": (0x112C3, 24, 1, 0.097647),
+              "KFDMDARO": (0x1DE7C, 48, 2, 0.001526), "KFDMDADP": (0x1DE1C, 48, 2, 0.001526)}
 ZW_X16 = 0x10032
 
 LOAD_XDF, TORQUE_XDF, RPM16, DEG, RPM8, LOAD8 = 0.023438, 0.001526, 0.25, 0.75, 40.0, 0.75
@@ -234,9 +241,23 @@ def check_damos_only_definitions():
             assert ax["x"][:2] == x and ax["y"][:2] == y, (path, name, ax)
 
 
+def check_in_percent_definitions():
+    """Every XDF in scope defines the four maps at these addresses with these factors."""
+    for path in XDFS:
+        found = {}
+        for t in re.findall(r"<XDFTABLE.*?</XDFTABLE>", open(path, encoding="latin-1").read(), re.S):
+            title = re.search(r"<title>(.*?)</title>", t, re.S).group(1)
+            if title in IN_PERCENT:
+                z = re.search(r'<XDFAXIS id="z".*?</XDFAXIS>', t, re.S).group(0)
+                at, bits = (re.search(rf'{key}="([^"]*)"', z).group(1) for key in ("mmedaddress", "mmedelementsizebits"))
+                found[title] = (int(at, 16), int(bits), float(re.search(r'equation="([0-9.]+) \* X"', z).group(1)))
+        assert found == {name: (at, size * 8, factor) for name, (at, _, size, factor) in IN_PERCENT.items()}, (path, found)
+
+
 def check_definitions():
     """Every XDF in scope puts the maps at the DAMOS addresses and encodes them with these factors."""
     check_damos_only_definitions()
+    check_in_percent_definitions()
     for path in XDFS:
         tables = xdf_tables(path)
         seen = set()
@@ -292,9 +313,16 @@ def session(b):
         old = rows([r * DEG for r in s8(b, at, 176)], 11)
         new = resample(old, x, y, x_new, y_new)
         put8(out, at, [store(v, DEG, f"z 0x{at:x}") for row in new for v in row])
-    # #184: KFMDS only shares KFMIOP's axes, so it is resampled the same way (u16, 100/65536).
+    # #184: KFMDS stands on KFMIOP's axes, so it is resampled the same way (u16, 100/65536), then put on the new scale.
+    scale = x[-1] / (max(u16(b, IOP_Z, 176)) * TORQUE_XDF) * 100.0 / rlsol(3000.0)
     old = rows([r * MDS_SCALE for r in u16(b, MDS_Z, 176)], 11)
-    put16(out, MDS_Z, [store(v, MDS_SCALE, "KFMDS z") for row in resample(old, x, y, x_new, y_new) for v in row])
+    put16(out, MDS_Z, [int(v * scale / MDS_SCALE + 0.5) for row in resample(old, x, y, x_new, y_new) for v in row])
+    # The other torques in % of MDNORM keep their Nm too. They stand on axes of their own, and a count goes to the nearest.
+    for at, n, size, _ in IN_PERCENT.values():
+        read, put = (u8, put8) if size == 1 else (u16, put16)
+        put(out, at, [int(v * scale + 0.5) for v in read(b, at, n)])
+    assert b[MDNORM] == 60
+    out[MDNORM] = int(60 / scale + 0.5)
     return out
 
 
@@ -306,7 +334,7 @@ def kfzw_axis(b):
 
 def kfzw_stretched(b):
     old = kfzw_axis(b)
-    top = rlsol(2500.0)
+    top = store(rlsol(2500.0), LOAD_XDF, "KFMIOP x") * LOAD_XDF
     return old, [old[0] + (v - old[0]) / (old[-1] - old[0]) * (top - old[0]) for v in old]
 
 
@@ -323,16 +351,16 @@ def kfzw_write(b):
     def calculated(row, point):
         i = 0 if point <= old_x[0] else next((k for k in range(11) if point <= old_x[k + 1]), 10)
         v = row[i] + (row[i + 1] - row[i]) * (point - old_x[i]) / (old_x[i + 1] - old_x[i])
-        return max(v, -13.5)
+        return max(v, min(-13.5, min(row)))
 
     along_x = [[calculated(row, p) for p in new_x] for row in z]
     along_x[15] = list(along_x[15])  # 7000 rpm is past the old end: the 6520 row is held
     put16(out, ZW_X16, [store(v, LOAD_XDF, "KFZW x") for v in new_x])
     put8(out, ZW_Y + 15, [store(7000.0, RPM8, "KFZW y")])
     put8(out, ZW_Z, [store(v, DEG, "KFZW z") for row in along_x for v in row])
-    # KFZW2 reads the 16-bit axis and the rpm axis.
+    # KFZW2 reads the 16-bit axis and the rpm axis, and is calculated as KFZW is; its 6520 row is held at 7000 too.
     old2 = rows([r * DEG for r in s8(b, ZW2_Z, 192)], 12)
-    put8(out, ZW2_Z, [store(v, DEG, "KFZW2 z") for row in resample(old2, old_x, y, new_x, new_y) for v in row])
+    put8(out, ZW2_Z, [store(calculated(row, p), DEG, "KFZW2 z") for row in old2 for p in new_x])
     # KFZWMS reads the 8-bit load axis (untouched) and the rpm axis: its last row is held.
     x8 = [r * LOAD8 for r in u8(b, ZW_X8, 12)]
     ms = rows([r * DEG for r in s8(b, ZWMS_Z, 192)], 12)
@@ -376,7 +404,7 @@ def main():
     stock = images["stock"]
     shared = [(IOP_X, 22), (IOP_Y, 32), (IOP_Z, 352), (IRL_Y - 4, 4 + 32 + 24 + 384), (ZWOP_Z, 176),
               (ZWOP2_Z, 176), (ZW_Z, 192), (ZW2_Z, 192), (ZWMS_Z, 192), (ZW_X8 - 1, 13), (ZW_Y - 1, 17),
-              (MDS_Z, 352), (DZK_Z, 192), (SWKFZK_Z, 192)]
+              (MDS_Z, 352), (DZK_Z, 192), (SWKFZK_Z, 192), *((at, n * size) for at, n, size, _ in IN_PERCENT.values())]
     for label, b in images.items():
         for at, n in shared:
             assert b[at:at + n] == stock[at:at + n], (label, hex(at))
@@ -438,6 +466,8 @@ def main():
         ("KFMIOP load axis", "IOP_X", IOP_X, 22), ("KFMIOP rpm axis", "IOP_Y", IOP_Y, 32),
         ("KFMIOP z", "IOP_Z", IOP_Z, 352), ("KFZWOP z", "ZWOP_Z", ZWOP_Z, 176),
         ("KFZWOP2 z", "ZWOP2_Z", ZWOP2_Z, 176), ("KFMDS z", "MDS_Z", MDS_Z, 352),
+        ("MDNORM", "MDNORM", MDNORM, 1),
+        *((name, name, at, n * size) for name, (at, n, size, _) in IN_PERCENT.items()),
     ):
         print(f"    // {label}, stock")
         kotlin_hex(f"{name}_STOCK", hexs(stock, at, n))
@@ -458,7 +488,7 @@ def main():
         print(f"    // {label}")
         kotlin_hex(name, hexs(tuned, at, n))
     for label, name, image in (("8-bit", "ZW_X8_STRETCHED", stock), ("16-bit", "ZW_X16_STRETCHED", tuned)):
-        print(f"    // the {label} KFZW load axis stretched to rl(2500), as typed (before storage)")
+        print(f"    // the {label} KFZW load axis stretched to KFMIOP's top in the file (before storage)")
         print(f"    val {name} = doubleArrayOf({', '.join(f'{v:.6f}' for v in kfzw_stretched(image)[1])})\n")
     for label, name, at, n in (
         ("16-bit KFZW load axis after the KFZW write", "ZW_X16_WRITTEN", ZW_X16 - 2, 26),

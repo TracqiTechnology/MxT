@@ -38,6 +38,7 @@ import java.io.File
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -47,8 +48,8 @@ import support.runReplayUiTest
  * Full-wiring UI adversarial break-it tests covering real bugs uncovered during red-team testing:
  *  1. European/Swedish comma-decimal locale (`sv_SE`): editing/committing cells in `MapTable` &
  *     `MapAxis` and Copy->Paste in `AxisRescalerScreen` must NEVER break on decimal commas.
- *  2. `KfmirlScreen` RPM Y-axis inversion order: when `KFMIOP` RPM axis is edited to 9000 RPM and
- *     handed off via `Use in KFLMIRL`, row 15 must be inverted directly from `KFMIOP`'s 9000 RPM row
+ *  2. KFMIRL RPM Y-axis inversion order: when `KFMIOP` RPM axis is edited to 9000 RPM and
+ *     KFMIRL follows it, row 15 must be inverted directly from `KFMIOP`'s 9000 RPM row
  *     rather than clamped to an interpolated 6520/7000 RPM row.
  *  3. `ClosedLoopScreen` invalid polynomial degrees (-1, 500) must show an inline error instead of
  *     crashing the Compose UI thread.
@@ -159,13 +160,13 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
                 )
 
                 // Double-click fractional MapTable cell and press Enter without modifying
-                val tableCell = onNodeWithTag("kfzw-input-cell-0-0")
+                val tableCell = onNodeWithTag("kfzw-calculated-cell-0-0")
                 tableCell.performClick()
                 tableCell.performClick()
                 waitForIdle()
                 tableCell.performKeyInput { pressKey(Key.Enter) }
                 waitForIdle()
-                val tableErrors = onAllNodes(hasTestTag("kfzw-input-error")).fetchSemanticsNodes()
+                val tableErrors = onAllNodes(hasTestTag("kfzw-calculated-error")).fetchSemanticsNodes()
                 assertTrue(
                     tableErrors.isEmpty(),
                     "Double-clicking & pressing Enter on MapTable under sv_SE produced validation error: $tableErrors"
@@ -176,10 +177,10 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
         }
     }
 
-    // ── UI Break 2: KfmirlScreen RPM Y-axis inversion order ───────────────────
+    // ── UI Break 2: KFMIRL RPM Y-axis inversion order ───────────────────
 
     @Test
-    fun `KfmirlScreen inverts KFMIOP directly at edited 9000 RPM row instead of clamping to 7000 RPM`() {
+    fun `KFMIRL inverts KFMIOP directly at edited 9000 RPM row instead of clamping to 7000 RPM`() {
         val bin = prepareMe7CarFiles("mxt-adv-rpm-car")
         val storeRoot = tempDir("mxt-adv-rpm-store")
         firstStart(storeRoot)
@@ -196,7 +197,6 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
             val kfmiopPair = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFMIOP))
             val kfmirlPair = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFMIRL))
             val rpmRowLast = kfmiopPair.second.yAxis.lastIndex
-            val colLast = kfmiopPair.second.xAxis.lastIndex
             val kfmirlRowLast = kfmirlPair.second.yAxis.lastIndex
 
             openTab("KFMIOP")
@@ -208,23 +208,9 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
             editCell("kfmiop-output-y_cell_0_$rpmRowLast", "9000")
             waitForIdle()
 
+            // KFMIRL takes the 9000 rpm of the KFMIOP beside it
             openTab("KFMIRL")
-            waitForTag("kfmirl-use-kfmiop")
-            click("kfmirl-use-kfmiop")
-            waitForIdle()
-
-            // Edit KFMIRL's top RPM breakpoint to 9000 as well
-            editCell("kfmirl-output-y_cell_0_$kfmirlRowLast", "9000")
-            waitForIdle()
-
-            // In KFMIOP (Input), lower top RPM row's top torque to 40% so 9000 RPM differs starkly from 6000 RPM
-            onNodeWithText("KFMIOP (Input)").performClick()
-            waitForIdle()
-            editCell("kfmirl-input-cell-$rpmRowLast-$colLast", "40")
-            waitForIdle()
-
-            onNodeWithText("KFMIRL (Comparison)").performClick()
-            waitForIdle()
+            assertEquals(9000.0, tagText("kfmirl-output-y_cell_0_$kfmirlRowLast").toDouble(), 0.5)
 
             // Compute expected direct inverse of KFMIOP at 9000 RPM
             val calcKfmiop = Kfmiop.calculateKfmiop(
@@ -235,11 +221,7 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
             val kfmiopAt9000 = Map3d(
                 calcKfmiop.outputKfmiop.xAxis,
                 calcKfmiop.outputKfmiop.yAxis.copyOf().also { it[rpmRowLast] = 9000.0 },
-                Array(calcKfmiop.outputKfmiop.zAxis.size) { r ->
-                    calcKfmiop.outputKfmiop.zAxis[r].copyOf().also { row ->
-                        if (r == rpmRowLast) row[colLast] = 40.0
-                    }
-                }
+                calcKfmiop.outputKfmiop.zAxis
             )
             val kfmirlWith9000 = Map3d(
                 kfmirlPair.second.xAxis,

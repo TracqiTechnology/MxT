@@ -283,7 +283,7 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             waitForIdle()
             assertContentEquals(afterKrkte1, r1.readBytes(), "Second identical KRKTE write must produce identical BIN bytes")
 
-            // KFMIOP + KFMIRL write -> wait for re-parse -> KFMIRL write again -> identical bytes
+            // KFMIOP + KFMIRL write -> wait for re-parse -> the same write again, and KFMIRL alone -> identical bytes
             openTab("KFMIOP")
             onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
@@ -296,20 +296,19 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
                 iop != null && iop.xAxis.last() > 240.0
             }
 
-            openTab("KFMIRL")
-            onNodeWithTag("kfmirl-use-kfmiop").performClick()
-            waitForIdle()
-            clickWrite("kfmirl-write-button")
-            confirm("Yes")
-            assertTrue(textUnder("kfmirl-write-status").contains("Written successfully"))
+            assertKfmirlFollows()
             val afterIrl1 = r1.readBytes()
 
-            // Wait for re-parse and write KFMIRL again without editing -> exact byte match!
-            waitForIdle()
-            clickWrite("kfmirl-write-button")
+            // Write both again without editing, then KFMIRL alone -> exact byte match!
+            clickWrite("kfmiop-write-button")
             confirm("Yes")
-            assertTrue(textUnder("kfmirl-write-status").contains("Written successfully"))
-            assertContentEquals(afterIrl1, r1.readBytes(), "Second KFMIRL write after BIN re-parse must produce identical BIN bytes")
+            assertTrue(textUnder("kfmiop-write-status").contains("Written successfully"))
+            assertContentEquals(afterIrl1, r1.readBytes(), "Second KFMIOP and KFMIRL write after BIN re-parse must produce identical BIN bytes")
+            click("kfmiop-keep")
+            clickWrite("kfmiop-write-button")
+            confirm("Yes")
+            assertTrue(textUnder("kfmiop-write-status").contains("Written successfully"))
+            assertContentEquals(afterIrl1, r1.readBytes(), "KFMIRL written alone after that must produce identical BIN bytes")
         }
     }
 

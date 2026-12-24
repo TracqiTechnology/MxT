@@ -53,11 +53,6 @@ fun A2lToXdfScreen() {
                 text = "A2L → XDF Generator",
                 style = MaterialTheme.typography.headlineSmall
             )
-            Text(
-                text = "Generate a TunerPro-compatible XDF calibration file from MED9.1 A2L CHARACTERISTIC blocks.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
 
         HorizontalDivider()
@@ -143,12 +138,6 @@ fun A2lToXdfScreen() {
                 InfoRow("1D curves (CURVE)",       curveCount)
                 InfoRow("2D maps (MAP)",           mapCount)
                 InfoRow("Total XDFTABLE entries",  tableDefs.size)
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Encoding: PowerPC Big-Endian (MED9 MPC562) · BASEOFFSET = 0",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
 

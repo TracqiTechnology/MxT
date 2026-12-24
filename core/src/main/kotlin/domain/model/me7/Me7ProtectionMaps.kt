@@ -8,7 +8,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 
-/** Audit comparing a rescaled ME7 `KFMIOP` map against Level-2 torque monitor `KFMIZUFIL`. */
+/** Audit comparing a rescaled ME7 `KFMIOP` map against the full-pedal torque `KFMIZUFIL` allows. */
 data class TorqueMonitorAudit(
     val totalCells: Int,
     val exceededCellCount: Int,
@@ -141,9 +141,8 @@ object Me7ProtectionMaps {
     /**
      * Checks whether [calculatedKfmiop] exceeds [kfmizufil] anywhere across the operating grid.
      *
-     * On Bosch ME7, Level-2 monitoring compares calculated optimal torque against `KFMIZUFIL`
-     * (permissible indicated torque). If a rescaled `KFMIOP` exceeds `KFMIZUFIL`, the ECU
-     * triggers torque intervention / throttle cut.
+     * On Bosch ME7 `KFMIZUFIL` (%MDZUL) is the most torque the ECU requests for a pedal position. Where its full-pedal
+     * row is below `KFMIOP`, the ECU holds the request down there. [TorqueMonitor] checks it against the monitor.
      */
     fun checkKfmizufil(
         calculatedKfmiop: Map3d,
@@ -220,7 +219,7 @@ object Me7ProtectionMaps {
         val warning = if (exceeded > 0) {
             String.format(
                 Locale.ROOT,
-                "Level-2 torque monitor warning: rescaled KFMIOP exceeds KFMIZUFIL in %d of %d cell(s) (by up to +%.1f%%). Sync KFMIZUFIL to prevent throttle cut / torque intervention.",
+                "KFMIOP exceeds the torque KFMIZUFIL allows in %d of %d cell(s) (by up to +%.1f%%): the ECU limits torque there.",
                 exceeded, total, maxExceed
             )
         } else null
@@ -247,7 +246,7 @@ object Me7ProtectionMaps {
         KFLDHBN("KFLDHBN", "KFLDHBN", "Max compressor pressure ratio (p2/p1) vs RPM × IAT"),
         KFDLULS("KFDLULS", "KFDLULS", "Overboost deviation ceiling (hPa) before limp mode"),
         KFTARX("KFTARX", "KFTARX", "IAT-based LDRXN load derating factor vs RPM × IAT"),
-        KFMIZUFIL("KFMIZUFIL", "KFMIZUFIL", "Level-2 permissible indicated torque ceiling (%)"),
+        KFMIZUFIL("KFMIZUFIL", "KFMIZUFIL", "Most torque requested by pedal position (%)"),
         LDRQ0DY("LDRQ0DY", "LDRQ0DY", "ME7.1 Dynamic P-gain vs RPM"),
         LDRQ1DY("LDRQ1DY", "LDRQ1DY", "ME7.1 Dynamic I-gain vs RPM"),
         LDRQ1ST("LDRQ1ST", "LDRQ1ST", "ME7.1 Quasi-stationary I-gain vs RPM"),

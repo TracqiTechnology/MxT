@@ -362,7 +362,10 @@ class SimulatorViewModel(
             }
         }
 
-        pendingRequest?.let { (runId, request) ->
+        val (runId, request) = pendingRequest ?: return
+        synchronized(stateLock) {
+            // Another thread's change was worked out since: its run is the one that counts, and cancelling it would leave none.
+            if (runId != runSequence) return
             simulationJob?.cancel()
             simulationJob = viewModelScope.launch {
                 try {

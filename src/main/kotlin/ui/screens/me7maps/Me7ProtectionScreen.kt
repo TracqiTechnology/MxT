@@ -12,7 +12,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import data.model.StabilityLevel
 import data.project.draft.WriteTarget
 import di.rememberMe7ProtectionViewModel
 import domain.model.me7.MapSensorWizard
@@ -20,7 +19,6 @@ import domain.port.BinWriteOutcome
 import kotlinx.coroutines.delay
 import ui.components.BinWriteStatus
 import ui.components.MapTable
-import ui.components.StabilityBadge
 import ui.components.WriteStatusLine
 import ui.components.WriteTargetNote
 import ui.components.isWritable
@@ -91,23 +89,6 @@ fun Me7ProtectionScreen(
             }
         }
 
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-            modifier = Modifier.fillMaxWidth().testTag("me7-maps-beta-note")
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                StabilityBadge(StabilityLevel.BETA, compact = true)
-                Text(
-                    "Cross-check MAP scaling (5120 mode), boost limits, and fueling tables in your editor and verify on low-boost logs before full-boost pulls.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
 
         Box(modifier = Modifier.fillMaxSize().weight(1f)) {
             when (state.selectedTab) {
@@ -171,12 +152,6 @@ private fun MapSensorWizardTab(
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("ME7 MAP Sensor Linearization (DSLGRAD / DSLOFS)", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "Compute exact DSLGRAD (slope, hPa/V) and DSLOFS (offset, hPa) from a 2-point sensor datasheet curve " +
-                        "and write both scalars atomically to the BIN.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
 
                 Text("Sensor Presets", style = MaterialTheme.typography.labelMedium)
                 FlowRow(
@@ -245,7 +220,7 @@ private fun MapSensorWizardTab(
                         modifier = Modifier.testTag("map-wizard-5120")
                     )
                     Text(
-                        "5120-Hack Mode (halves DSLGRAD & DSLOFS into ECU space so 3–5 bar sensors fit below 2560 hPa)",
+                        "5120-Hack Mode (halves DSLGRAD & DSLOFS)",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }

@@ -2,7 +2,6 @@ package ui.screens.kfzwop
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,16 +18,20 @@ import kotlinx.coroutines.delay
 import ui.components.BinWriteStatus
 import ui.components.MapAxis
 import ui.components.MapPickerDialog
-import ui.components.MapTable
+import ui.components.OriginalAndCalculated
 import ui.components.SettingsAndComparison
 import ui.components.SharedAxisConfirmationText
 import ui.components.TimingCharts
-import ui.components.WriteStatusLine
 import ui.components.WriteTargetNote
-import ui.components.isWritable
 import ui.components.rememberWriteTarget
 import ui.components.writeLabel
+import ui.screens.kfmiop.ClearWrittenMonitors
+import ui.screens.kfmiop.MonitorView
+import ui.screens.kfmiop.MonitorWarning
 import ui.screens.kfzw.AxisSyncBanner
+import ui.screens.kfzw.Prerequisite
+import ui.screens.kfzw.Prerequisites
+import ui.screens.kfzw.TimingWriteButton
 
 private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
     null -> BinWriteStatus.Idle
@@ -46,7 +49,9 @@ private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
  */
 @Composable
 fun KfzwopScreen(
-    viewModel: KfzwopViewModel? = null
+    viewModel: KfzwopViewModel? = null,
+    /** The timing page's write buttons, in place of this map's own. */
+    writes: (@Composable () -> Unit)? = null
 ) {
     val vm = viewModel ?: rememberKfzwopViewModel()
     val state by vm.uiState.collectAsState()
@@ -55,13 +60,7 @@ fun KfzwopScreen(
     var showKfzwopPicker by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableStateOf(0) }
 
-    val writeStatus = state.writeOutcome.toWriteStatus()
-    LaunchedEffect(state.writeOutcome) {
-        if (state.writeOutcome is BinWriteOutcome.Success) {
-            delay(3000)
-            vm.clearSuccessWriteOutcome()
-        }
-    }
+    ClearWrittenMonitors(state.monitorOutcomes, vm::clearSuccessMonitorOutcome)
 
     // Dialogs
     if (showKfzwopPicker) {
@@ -74,17 +73,99 @@ fun KfzwopScreen(
         )
     }
 
+    // Main layout: Configure -> Compare -> Write
+    Column(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        state.monitor?.takeIf { it.changedCells > 0 }?.let { off ->
+            MonitorWarning("kfzwop", listOf(off), onShow = { selectedTab = MONITOR_TAB })
+        }
+        SettingsAndComparison(
+            modifier = Modifier.weight(1f),
+            settings = {
+                ConfigurationCard(
+                    kfzwopMapName = state.kfzwopMapName,
+                    onSelectKfzwop = { showKfzwopPicker = true },
+                    med17Variants = state.med17Variants,
+                    selectedTableDef = state.kfzwopPair?.first,
+                    onSelectVariant = { vm.selectKfzwopMap(it) },
+                    editedXAxis = state.editedXAxis,
+                    onXAxisChanged = { vm.updateXAxis(it) },
+                    editedYAxis = state.editedYAxis,
+                    onYAxisChanged = { vm.updateYAxis(it) },
+                    extrapolatedCount = state.extrapolatedCount,
+                    totalCells = state.totalCells,
+                    syncYAxis = state.kfmiopSyncYAxis,
+                    onApplySyncYAxis = { vm.applySyncYAxis(it) },
+                    syncXAxis = state.kfmiopSyncXAxis,
+                    stretchLoadAxis = state.stretchLoadAxis,
+                    syncRefusal = state.syncRefusal,
+                    onApplySyncXAxis = { vm.applySyncXAxis(it) }
+                )
+            },
+            comparison = {
+                ComparisonArea(
+                    modifier = Modifier.fillMaxSize(),
+                    selectedTab = selectedTab,
+                    onTabSelected = { selectedTab = it },
+                    map = state.shownName,
+                    onEdited = { vm.updateCalculated(it) },
+                    onReset = if (state.shownIsEdited) vm::resetShown else null,
+                    onMapPasted = { vm.pasteMap(it) },
+                    originalKfzwop = state.shownOriginal,
+                    outputKfzwop = state.shownOutput,
+                    monitor = state.monitor?.let { table ->
+                        { MonitorView("kfzwop", listOf(table), table.map, onChoose = {}, state.monitorOutcomes, writeTarget, onWrite = { vm.writeMonitor(it) }) }
+                    }
+                )
+            }
+        )
+
+        WriteToBinarySection(
+            binLoaded = state.binLoaded,
+            binFileName = state.binFileName,
+            kfzwopMapConfigured = state.kfzwopMapConfigured,
+            kfzwopMapName = state.kfzwopMapName,
+            writeTarget = writeTarget,
+            writes = writes ?: { KfzwopWrite(vm, writeTarget) }
+        )
+    }
+}
+
+/** The write button for KFZWOP, with what it asks and what came of it. */
+@Composable
+internal fun KfzwopWrite(vm: KfzwopViewModel, writeTarget: WriteTarget) {
+    val state by vm.uiState.collectAsState()
+    val writeStatus = state.writeOutcome.toWriteStatus()
+    LaunchedEffect(state.writeOutcome) {
+        if (state.writeOutcome is BinWriteOutcome.Success) {
+            delay(3000)
+            vm.clearSuccessWriteOutcome()
+        }
+    }
+
     state.pendingWrite?.let { pending ->
         AlertDialog(
             onDismissRequest = { vm.dismissWrite() },
             title = { Text(pending.title) },
             text = {
-                SharedAxisConfirmationText(
-                    baseText = pending.baseText,
-                    impacts = pending.plan.impacts,
-                    listedMapsResampled = pending.plan.listedMapsResampled,
-                    listEntries = pending.plan.listEntries
-                )
+                Column {
+                    SharedAxisConfirmationText(
+                        baseText = pending.baseText,
+                        impacts = pending.plan.impacts,
+                        listedMapsResampled = pending.plan.listedMapsResampled,
+                        listEntries = pending.plan.listEntries
+                    )
+                    pending.untouched?.let {
+                        Text(
+                            "$it stays as it is.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp).testTag("kfzwop-untouched")
+                        )
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
@@ -114,78 +195,10 @@ fun KfzwopScreen(
         )
     }
 
-    // Main layout: Configure -> Compare -> Write
-    Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        SettingsAndComparison(
-            modifier = Modifier.weight(1f),
-            settings = {
-                if (state.hasDualInjectionVariants && ui.navigation.currentCarContext().module.workflow.capabilities.hasDs1FlexMapSwitch) {
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        tonalElevation = 1.dp,
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            "DS1 Note — MED17 Optimal Ignition (KFZWOP / TrqMod_agOpt): MED17 maintains 4 mode-specific " +
-                                "optimal ignition reference maps (Native, GDI, PFI, GDI+PFI) for torque-model efficiency " +
-                                "η_zw. Unlike KFZW, DS1 does not replace these with map-switch tables — select any mode below " +
-                                "to inspect or rescale it (shared-axis siblings are resampled together on write).",
-                            modifier = Modifier.padding(12.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer
-                        )
-                    }
-                }
-                ConfigurationCard(
-                    kfzwopMapName = state.kfzwopMapName,
-                    onSelectKfzwop = { showKfzwopPicker = true },
-                    med17Variants = state.med17Variants,
-                    selectedTableDef = state.kfzwopPair?.first,
-                    onSelectVariant = { vm.selectKfzwopMap(it) },
-                    editedXAxis = state.editedXAxis,
-                    onXAxisChanged = { vm.updateXAxis(it) },
-                    editedYAxis = state.editedYAxis,
-                    onYAxisChanged = { vm.updateYAxis(it) },
-                    extrapolatedCount = state.extrapolatedCount,
-                    totalCells = state.totalCells,
-                    syncYAxis = state.kfmiopSyncYAxis,
-                    onApplySyncYAxis = { vm.applySyncYAxis(it) },
-                    syncXAxis = state.kfmiopSyncXAxis,
-                    stretchLoadAxis = state.stretchLoadAxis,
-                    syncRefusal = state.syncRefusal,
-                    onApplySyncXAxis = { vm.applySyncXAxis(it) }
-                )
-            },
-            comparison = {
-                ComparisonArea(
-                    modifier = Modifier.fillMaxSize(),
-                    selectedTab = selectedTab,
-                    onTabSelected = { selectedTab = it },
-                    editedInputMap = state.editedInputMap,
-                    onInputMapChanged = { vm.updateInputMap(it) },
-                    onMapPasted = { vm.pasteMap(it) },
-                    originalKfzwop = state.originalKfzwop,
-                    outputKfzwop = state.outputKfzwop
-                )
-            }
-        )
-
-        WriteToBinarySection(
-            binLoaded = state.binLoaded,
-            binFileName = state.binFileName,
-            kfzwopMapConfigured = state.kfzwopMapConfigured,
-            kfzwopMapName = state.kfzwopMapName,
-            canWrite = state.canWrite,
-            writeTarget = writeTarget,
-            sourceAxesUnusable = state.sourceAxesUnusable,
-            writeStatus = writeStatus,
-            onWriteClick = { vm.requestWrite(writeTarget) }
-        )
-    }
+    TimingWriteButton(
+        label = writeTarget.writeLabel(state.writtenMaps), onClick = { vm.requestWrite(writeTarget) },
+        writeTarget = writeTarget, offReason = state.writeOffReason, status = writeStatus, tag = "kfzwop-write"
+    )
 }
 
 @Composable
@@ -217,12 +230,6 @@ private fun ConfigurationCard(
             Text(
                 text = "KFZWOP Calculator",
                 style = MaterialTheme.typography.titleMedium
-            )
-            Text(
-                text = "Rescale optimal ignition timing for new load and RPM axes",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 12.dp)
             )
 
             MapSelectorRow(
@@ -390,51 +397,48 @@ private fun ComparisonArea(
     modifier: Modifier = Modifier,
     selectedTab: Int,
     onTabSelected: (Int) -> Unit,
-    editedInputMap: Map3d?,
-    onInputMapChanged: (Map3d) -> Unit,
+    map: String,
+    onEdited: (Map3d) -> Unit,
+    onReset: (() -> Unit)?,
     onMapPasted: ((Map3d) -> String?)? = null,
     originalKfzwop: Map3d?,
-    outputKfzwop: Map3d?
+    outputKfzwop: Map3d?,
+    monitor: (@Composable () -> Unit)?
 ) {
     Column(modifier = modifier) {
-        PrimaryTabRow(selectedTabIndex = selectedTab) {
+        // The monitor's tab goes when another definition has no KFZW_UM.
+        val shown = if (selectedTab == MONITOR_TAB && monitor == null) 0 else selectedTab
+        PrimaryTabRow(selectedTabIndex = shown) {
             Tab(
-                selected = selectedTab == 0,
+                selected = shown == 0,
                 onClick = { onTabSelected(0) },
-                text = { Text("KFZWOP (Input)") }
+                text = { Text("Tables") }
             )
             Tab(
-                selected = selectedTab == 1,
+                selected = shown == 1,
                 onClick = { onTabSelected(1) },
-                text = { Text("KFZWOP (Comparison)") }
-            )
-            Tab(
-                selected = selectedTab == 2,
-                onClick = { onTabSelected(2) },
                 text = { Text("Charts") }
+            )
+            if (monitor != null) Tab(
+                selected = shown == MONITOR_TAB,
+                onClick = { onTabSelected(MONITOR_TAB) },
+                text = { Text("Torque Monitor") }
             )
         }
 
-        when (selectedTab) {
-            0 -> EditableInputSection(
-                editedInputMap = editedInputMap,
-                onInputMapChanged = onInputMapChanged,
+        when (shown) {
+            MONITOR_TAB -> monitor?.invoke()
+            0 -> OriginalAndCalculated(
+                name = map,
+                original = originalKfzwop,
+                calculated = outputKfzwop,
+                onEdited = onEdited,
+                onReset = onReset,
+                tag = "kfzwop",
                 onMapPasted = onMapPasted,
                 modifier = Modifier.fillMaxWidth().weight(1f)
             )
-            1 -> SideBySideTables(
-                originalKfzwop = originalKfzwop,
-                calculatedKfzwop = outputKfzwop,
-                modifier = Modifier.fillMaxWidth().weight(1f)
-            )
-            2 -> Column(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                Text(
-                    "Chart Guide: KFZWOP is Bosch's theoretical MBT reference (not live spark advance — values are intentionally high). " +
-                        "The ECU compares actual KFZW against KFZWOP to calculate torque efficiency; contour lines show smooth timing gradients vs RPM & load, and the delta view highlights cells changed by rescaling.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 4.dp).testTag("kfzwop-chart-guide")
-                )
+            1 -> Column(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 TimingCharts(
                     originalMap = originalKfzwop,
                     calculatedMap = outputKfzwop,
@@ -445,97 +449,7 @@ private fun ComparisonArea(
     }
 }
 
-@Composable
-private fun EditableInputSection(
-    editedInputMap: Map3d?,
-    onInputMapChanged: (Map3d) -> Unit,
-    onMapPasted: ((Map3d) -> String?)? = null,
-    modifier: Modifier = Modifier
-) {
-    Column(modifier = modifier) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(vertical = 4.dp)
-        ) {
-            Text(
-                text = "KFZWOP Values",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = "Edit values or paste a map to adjust the interpolation.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        if (editedInputMap != null) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                MapTable(
-                    map = editedInputMap,
-                    editable = true,
-                    onMapChanged = onInputMapChanged,
-                    onMapPasted = onMapPasted,
-                    testTagPrefix = "kfzwop-input"
-                )
-            }
-        } else {
-            Text("No map loaded", style = MaterialTheme.typography.bodyMedium)
-        }
-    }
-}
-
-@Composable
-private fun SideBySideTables(
-    originalKfzwop: Map3d?,
-    calculatedKfzwop: Map3d?,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-            Text(
-                text = "KFZWOP (Original)",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
-            if (originalKfzwop != null) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    MapTable(
-                        map = originalKfzwop,
-                        editable = false,
-                        testTagPrefix = "kfzwop-original"
-                    )
-                }
-            } else {
-                Text("No map loaded", style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-
-        Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-            Text(
-                text = "KFZWOP (Calculated)",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
-            if (calculatedKfzwop != null) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    MapTable(
-                        map = calculatedKfzwop,
-                        editable = false,
-                        testTagPrefix = "kfzwop-calculated"
-                    )
-                }
-            } else {
-                Text("No data", style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-    }
-}
+private const val MONITOR_TAB = 2
 
 @Composable
 private fun WriteToBinarySection(
@@ -543,11 +457,8 @@ private fun WriteToBinarySection(
     binFileName: String?,
     kfzwopMapConfigured: Boolean,
     kfzwopMapName: String?,
-    canWrite: Boolean,
     writeTarget: WriteTarget,
-    sourceAxesUnusable: Boolean,
-    writeStatus: BinWriteStatus,
-    onWriteClick: () -> Unit
+    writes: @Composable () -> Unit
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -561,88 +472,16 @@ private fun WriteToBinarySection(
                 modifier = Modifier.padding(bottom = 12.dp)
             )
 
-            PrerequisiteRow(
-                label = "BIN file",
-                detail = if (binLoaded) binFileName!! else "Not loaded",
-                met = binLoaded
-            )
-
-            PrerequisiteRow(
-                label = "KFZWOP map",
-                detail = if (kfzwopMapConfigured) kfzwopMapName!! else "Not configured",
-                met = kfzwopMapConfigured
+            Prerequisites(
+                Prerequisite("BIN file", if (binLoaded) binFileName!! else "Not loaded", binLoaded),
+                Prerequisite("KFZWOP map", if (kfzwopMapConfigured) kfzwopMapName!! else "Not configured", kfzwopMapConfigured)
             )
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Button(
-                    onClick = onWriteClick,
-                    enabled = canWrite && writeTarget.isWritable,
-                    modifier = Modifier.testTag("kfzwop-write-button")
-                ) {
-                    Text(writeTarget.writeLabel("KFZWOP"))
-                }
-
-                Spacer(modifier = Modifier.width(12.dp))
-
-                WriteStatusLine(
-                    status = writeStatus,
-                    modifier = Modifier.testTag("kfzwop-write-status")
-                )
-            }
+            writes()
 
             WriteTargetNote(writeTarget)
-
-            if (!canWrite) {
-                val message = when {
-                    sourceAxesUnusable ->
-                        "Nothing can be calculated: this KFZWOP map's axes are not strictly increasing."
-                    !binLoaded && !kfzwopMapConfigured ->
-                        "Load a BIN file and select the KFZWOP map definition."
-                    !binLoaded -> "Load a BIN file to write."
-                    !kfzwopMapConfigured -> "Select the KFZWOP map definition above."
-                    else -> "Configure all prerequisites above."
-                }
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
         }
-    }
-}
-
-@Composable
-private fun PrerequisiteRow(label: String, detail: String, met: Boolean) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = if (met) Icons.Default.Check else Icons.Default.Warning,
-            contentDescription = if (met) "Ready" else "Not ready",
-            tint = if (met) MaterialTheme.colorScheme.tertiary
-            else MaterialTheme.colorScheme.error,
-            modifier = Modifier.size(16.dp)
-        )
-
-        Spacer(modifier = Modifier.width(8.dp))
-
-        Text(
-            text = "$label:",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.width(100.dp)
-        )
-
-        Text(
-            text = detail,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }

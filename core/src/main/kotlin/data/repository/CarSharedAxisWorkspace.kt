@@ -8,7 +8,6 @@ import domain.port.BinWriteGateway
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationRepository
 import domain.port.SharedAxisWorkspace
-import domain.port.SharedWorkspaceValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -27,11 +26,10 @@ import java.io.File
  * Scoped to one `CarScope`: automatically torn down when the car closes or switches, eliminating
  * both `SharedAxisPreferences` and `LdrpidOptimizerBridge` global singletons.
  *
- * Preserves Bug #13 identity + freshness-stamp semantics: a stored KFMIOP calculated map or edited
- * axis is tagged with `(binPath, platform, kfmiopMapName)` and `(binLength, binModified)`. MxT's
- * own committed draft writes advance the stamp synchronously so the calculate -> write -> KFMIRL
- * workflow survives, while switching BINs, switching KFMIOP definitions, or external file edits
- * drop stale values with a user-visible [SharedWorkspaceValue.Dropped] reason.
+ * Preserves Bug #13 identity + freshness-stamp semantics: a stored KFMIOP axis is tagged with
+ * `(binPath, platform, kfmiopMapName)` and `(binLength, binModified)`. MxT's own committed draft
+ * writes advance the stamp synchronously, so the axis survives them, while switching BINs, switching
+ * KFMIOP definitions, or external file edits drop it.
  */
 class CarSharedAxisWorkspace(
     private val calibration: CalibrationRepository? = null,
@@ -69,27 +67,13 @@ class CarSharedAxisWorkspace(
     private var lastObservedBinPath: String? = null
 
     private val _kfmiopY = MutableStateFlow<Revisioned<Array<Double>>>(Revisioned(0L, null))
-    private val _kfmirlY = MutableStateFlow<Revisioned<Array<Double>>>(Revisioned(0L, null))
     private val _kfmiopX = MutableStateFlow<Revisioned<Array<Double>>>(Revisioned(0L, null))
-    private val _kfmiopCalc = MutableStateFlow<Revisioned<Map3d>>(Revisioned(0L, null))
 
     override val kfmiopEditedYAxis: Flow<Array<Double>?> =
         _kfmiopY.map { availableAxisOrNull(it.entry) }
 
-    override val kfmirlEditedYAxis: Flow<Array<Double>?> =
-        _kfmirlY.map { availableAxisOrNull(it.entry) }
-
     override val kfmiopEditedXAxis: Flow<Array<Double>?> =
         _kfmiopX.map { availableAxisOrNull(it.entry) }
-
-    override val kfmiopCalculatedMap: Flow<SharedWorkspaceValue<Map3d>> =
-        _kfmiopCalc.map { rev ->
-            when (val result = classify(rev.entry)) {
-                is SharedWorkspaceValue.Available -> SharedWorkspaceValue.Available(Map3d(result.value))
-                is SharedWorkspaceValue.Dropped -> result
-                SharedWorkspaceValue.Empty -> SharedWorkspaceValue.Empty
-            }
-        }
 
     @Volatile private var exportedKfldrl: Map3d? = null
     @Volatile private var exportedKfldimx: Map3d? = null
@@ -136,33 +120,10 @@ class CarSharedAxisWorkspace(
         )
     }
 
-    private fun <T : Any> classify(stored: ScopedValue<T>?): SharedWorkspaceValue<T> {
-        if (stored == null) return SharedWorkspaceValue.Empty
-        if (calibration == null) {
-            return if (stored.tombstoned) {
-                SharedWorkspaceValue.Dropped("the BIN or platform selection changed")
-            } else {
-                SharedWorkspaceValue.Available(stored.value)
-            }
-        }
-        val identity = currentIdentity()
-        return when {
-            stored.identity.binPath != identity.binPath ->
-                SharedWorkspaceValue.Dropped("a different BIN file is loaded")
-            stored.identity.platform != identity.platform ->
-                SharedWorkspaceValue.Dropped("a different ECU platform is selected")
-            stored.identity.kfmiopMapName != identity.kfmiopMapName ->
-                SharedWorkspaceValue.Dropped("a different KFMIOP map is selected")
-            stored.tombstoned ->
-                SharedWorkspaceValue.Dropped("the BIN or platform selection changed")
-            stored.stamp != currentStamp() ->
-                SharedWorkspaceValue.Dropped("the BIN was modified outside MxT")
-            else -> SharedWorkspaceValue.Available(stored.value)
-        }
-    }
-
-    private fun availableAxisOrNull(stored: ScopedValue<Array<Double>>?): Array<Double>? =
-        (classify(stored) as? SharedWorkspaceValue.Available)?.value?.copyOf()
+    /** Null once the axis belongs to another BIN, family or KFMIOP map, or the BIN was changed outside MxT. */
+    private fun availableAxisOrNull(stored: ScopedValue<Array<Double>>?): Array<Double>? = stored
+        ?.takeIf { !it.tombstoned && (calibration == null || (it.identity == currentIdentity() && it.stamp == currentStamp())) }
+        ?.value?.copyOf()
 
     private fun nextSeqLocked(): Long {
         seqCounter += 1L
@@ -175,9 +136,7 @@ class CarSharedAxisWorkspace(
             flow.value = Revisioned(nextSeqLocked(), cur.copy(tombstoned = true))
         }
         mark(_kfmiopY)
-        mark(_kfmirlY)
         mark(_kfmiopX)
-        mark(_kfmiopCalc)
     }
 
     private fun bumpAllLocked() {
@@ -186,14 +145,12 @@ class CarSharedAxisWorkspace(
             flow.value = Revisioned(nextSeqLocked(), cur)
         }
         bump(_kfmiopY)
-        bump(_kfmirlY)
         bump(_kfmiopX)
-        bump(_kfmiopCalc)
     }
 
     /**
      * Bug #13: synchronously advances any matching workspace stamps after an MxT-committed BIN write
-     * so calculated values survive MxT's own writes without racing concurrent publishers.
+     * so the axes survive MxT's own writes without racing concurrent publishers.
      */
     fun onBinWriteCommitted(commit: FileBinWriteGateway.WriteCommitStamp) {
         val writtenPath = commit.file.absoluteFile.path
@@ -208,15 +165,12 @@ class CarSharedAxisWorkspace(
         }
         synchronized(lock) {
             rebase(_kfmiopY)
-            rebase(_kfmirlY)
             rebase(_kfmiopX)
-            rebase(_kfmiopCalc)
         }
     }
 
     /**
-     * Bug #13: marks any waiting workspace values as tombstoned rather than empty so screens can
-     * still surface why a previously calculated value was dropped.
+     * Bug #13: marks any waiting axis as tombstoned, so a later write by MxT does not bring it back.
      */
     fun clear() {
         synchronized(lock) {
@@ -224,13 +178,11 @@ class CarSharedAxisWorkspace(
         }
     }
 
-    /** Explicitly clears every workspace slot back to [SharedWorkspaceValue.Empty] / `null`. */
+    /** Explicitly clears every workspace slot back to `null`. */
     fun reset() {
         synchronized(lock) {
             _kfmiopY.value = Revisioned(nextSeqLocked(), null)
-            _kfmirlY.value = Revisioned(nextSeqLocked(), null)
             _kfmiopX.value = Revisioned(nextSeqLocked(), null)
-            _kfmiopCalc.value = Revisioned(nextSeqLocked(), null)
         }
     }
 
@@ -241,24 +193,10 @@ class CarSharedAxisWorkspace(
         }
     }
 
-    override fun setKfmirlEditedYAxis(axis: Array<Double>?) {
-        synchronized(lock) {
-            val entry = axis?.let { ScopedValue(currentIdentity(), currentStamp(), it.copyOf()) }
-            _kfmirlY.value = Revisioned(nextSeqLocked(), entry)
-        }
-    }
-
     override fun setKfmiopEditedXAxis(axis: Array<Double>?) {
         synchronized(lock) {
             val entry = axis?.let { ScopedValue(currentIdentity(), currentStamp(), it.copyOf()) }
             _kfmiopX.value = Revisioned(nextSeqLocked(), entry)
-        }
-    }
-
-    override fun setKfmiopCalculatedMap(map: Map3d?) {
-        synchronized(lock) {
-            val entry = map?.let { ScopedValue(currentIdentity(), currentStamp(), Map3d(it)) }
-            _kfmiopCalc.value = Revisioned(nextSeqLocked(), entry)
         }
     }
 

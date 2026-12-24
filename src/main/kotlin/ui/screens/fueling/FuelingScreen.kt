@@ -149,30 +149,6 @@ private fun InjectorScalingTab(
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("Injector Scaling Calculator", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    "Compute $krkteLabel scale factor and TVUB dead time table when swapping " +
-                        "injectors. ${copy.formulaIntro}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    copy.formulaEquation,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "$krkteLabel is a scalar constant [ms/%]. When changing injectors:",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    "Q_eff = Q_rated × √(P_operating / P_rated)   ⇒   ${krkteLabel}_new = ${krkteLabel}_old × (Q_eff_old / Q_eff_new)",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace
-                )
             }
         }
 
@@ -335,11 +311,6 @@ private fun InjectorScalingTab(
                         style = MaterialTheme.typography.bodyMedium,
                         fontFamily = FontFamily.Monospace
                     )
-                    Text(
-                        "Or use the $krkteLabel tab to compute the absolute value from first principles.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
 
                     if (result.warnings.isNotEmpty()) {
                         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
@@ -360,12 +331,6 @@ private fun InjectorScalingTab(
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("TVUB (Dead Time Table)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text(
-                        "Voltage-dependent injector opening delay (Ventilverzugszeit). " +
-                            "Enter these values in your BIN for the new injectors.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
 
                     Row(modifier = Modifier.fillMaxWidth()) {
                         Text("Voltage (V)", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -431,11 +396,6 @@ private fun InjectorScalingTab(
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("TEMIN / TEMINVA (Minimum Effective Pulse Width)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Text(
-                        "ME7 clamps effective injection time te ≥ TEMIN. Oversized injectors lower idle te; if TEMIN exceeds idle te, idle runs permanently rich.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     if (teminRec != null) {
                         Text(
                             String.format(
@@ -511,41 +471,6 @@ private fun InjectorScalingTab(
             }
         }
 
-        // --- Instructions ---
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            tonalElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("How to Use", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Text(
-                    "1. Enter stock injector flow rate (cc/min at rated pressure)\n" +
-                        "2. Enter new injector flow rate, fuel pressure, and dead time\n" +
-                        "3. Optionally provide TVUB voltage table from the injector data sheet\n" +
-                        "4. Click Calculate to get the $krkteLabel scale factor and TVUB table\n" +
-                        "5. Update $krkteLabel in your BIN (or use the $krkteLabel tab for absolute calculation)\n" +
-                        "6. Update TVUB values in your BIN\n" +
-                        copy.finalUsageStep,
-                    style = MaterialTheme.typography.bodySmall
-                )
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-                Text("Important Notes", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Text(copy.importantNotes, style = MaterialTheme.typography.bodySmall)
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-                Text(copy.architectureTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Text(
-                    copy.architectureDetails,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
         Spacer(modifier = Modifier.height(32.dp))
     }
 }
@@ -585,17 +510,6 @@ private fun FkkvsTab(
                     Text("FKKVS — Fuel Supply System Linearization (16×16)", style = MaterialTheme.typography.titleMedium)
                     StabilityBadge(StabilityLevel.BETA, compact = true)
                 }
-                Text(
-                    "Bins closed-loop fuel trims (fr_w × fra_w) onto the BIN's FKKVS(ti_b1, nmot) grid to fix returnless rail pulsations and non-linear injector regions after KRKTE, TVUB, and MLHFM are calibrated.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    "Beta: review every modified cell in the proposed 16×16 grid before writing and confirm closed-loop trims on a fresh log after flashing.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.testTag("fkkvs-beta-note")
-                )
                 toolLogs?.let { ToolLogsBar(logs = it, facts = null) }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(

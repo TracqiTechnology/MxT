@@ -5,13 +5,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -29,11 +27,13 @@ import ui.components.BoundedWriteStatusLine
 import ui.components.MapAxis
 import ui.components.MapTable
 import ui.components.PidGainOptimizationCard
+import ui.components.PrerequisiteRow
 import ui.components.SettingsAndComparison
 import ui.components.SharedAxisConfirmationText
 import ui.components.WriteTargetNote
 import ui.components.isWritable
 import ui.components.rememberWriteTarget
+import ui.components.sampleCountColorProvider
 import ui.components.tq.Kicker
 import ui.components.tq.Plate
 import ui.components.tq.TqOutlineButton
@@ -44,7 +44,6 @@ import ui.components.writeLabel
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
-import ui.theme.TqColors
 import ui.theme.TqTheme
 import java.util.Locale
 
@@ -278,12 +277,6 @@ private fun LdrpidConfigCard(
                         color = TqTheme.colors.text,
                         modifier = Modifier.testTag("ldrpid-title")
                     )
-                    Text(
-                        text = "Feed-forward boost control: wastegate pre-control (KFLDRL) and the PID I-limiter (KFLDIMX).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 12.dp).testTag("ldrpid-subtitle")
-                    )
                 }
                 TqOutlineButton(
                     text = if (showOptions) "Hide options" else "Options",
@@ -373,18 +366,6 @@ private fun LdrpidConfigCard(
 }
 
 // ── Tabbed Comparison Area ────────────────────────────────────────────
-
-private fun sampleCountColorProvider(counts: Array<IntArray>?, tq: TqColors): ((Int, Int) -> Color?)? {
-    if (counts == null) return null
-    return { rowIdx, colIdx ->
-        val count = counts.getOrNull(rowIdx)?.getOrNull(colIdx) ?: 0
-        when {
-            count >= 5 -> tq.lime.copy(alpha = 0.25f)
-            count >= 1 -> tq.chart[8].copy(alpha = 0.25f)
-            else -> null
-        }
-    }
-}
 
 @Composable
 private fun LdrpidComparisonArea(
@@ -680,12 +661,6 @@ private fun PidAnalysisTab(
     Plate(modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()), contentPadding = PaddingValues(16.dp)) {
         Kicker("Measured WOT log diagnostics")
         Spacer(Modifier.height(6.dp))
-        Text(
-            text = "Measured from these logs' WOT rows (throttle 80 % or more), by RPM. They say nothing about PID stability.",
-            style = TqTheme.typography.bodySmall,
-            color = tq.text2,
-            modifier = Modifier.testTag("ldrpid-pid-note")
-        )
         if (setpointLine != null) {
             Text(
                 text = setpointLine,
@@ -861,24 +836,6 @@ private fun LdrpidWriteSection(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun PrerequisiteRow(label: String, detail: String, met: Boolean) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = if (met) Icons.Default.Check else Icons.Default.Warning,
-            contentDescription = if (met) "Ready" else "Not ready",
-            tint = if (met) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error,
-            modifier = Modifier.size(16.dp)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(text = "$label:", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(120.dp))
-        Text(text = detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

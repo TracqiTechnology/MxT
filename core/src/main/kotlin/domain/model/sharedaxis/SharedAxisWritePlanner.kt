@@ -16,7 +16,13 @@ data class SharedAxisWritePlan(
     val listEntries: List<String>,
     val listedMapsResampled: Boolean,
     val buildBatch: () -> List<Pair<TableDefinition, Map3d>>
-)
+) {
+    /** This plan with [map] in the place of the resampled copy of it, or beside the others when the axes stay and it was [edited]. */
+    fun with(map: Pair<TableDefinition, Map3d>, edited: Boolean): SharedAxisWritePlan = copy(buildBatch = {
+        val (same, others) = buildBatch().partition { it.first.zAxis.address == map.first.zAxis.address }
+        if (same.isEmpty() && !edited) others else others + map
+    })
+}
 
 /**
  * Pure domain planner for shared-axis sibling resolution, KP reliability checks, and
@@ -37,14 +43,16 @@ object SharedAxisWritePlanner {
             }
         }.distinctBy { it.first.tableName to it.first.zAxis.address }
 
+    /** The maps to name in the confirmation: not the ones in [written], and by address where a title alone does not tell. */
     fun listEntries(
         impacts: List<SharedAxisQuery.SharedAxisImpact>,
-        tables: List<Pair<TableDefinition, Map3d>>
+        tables: List<Pair<TableDefinition, Map3d>>,
+        written: Set<Pair<String, Int>> = emptySet()
     ): List<String> {
-        val maps = siblingPairs(impacts, tables).map { it.first }
+        val maps = siblingPairs(impacts, tables).map { it.first }.filter { (it.tableName to it.zAxis.address) !in written }
         return impacts.flatMap { it.affectedTables }.distinct().flatMap { title ->
             val zAddresses = maps.filter { it.tableName == title }.map { it.zAxis.address }.distinct().sorted()
-            if (zAddresses.size > 1) zAddresses.map { "$title (z 0x${it.toString(16)})" } else listOf(title)
+            if (zAddresses.size > 1 || zAddresses.isNotEmpty() && written.any { it.first == title }) zAddresses.map { "$title (z 0x${it.toString(16)})" } else listOf(title)
         }
     }
 
@@ -127,12 +135,15 @@ object SharedAxisWritePlanner {
         postProcessSibling: ((TableDefinition, Map3d, Map3d) -> Map3d)? = null,
         checkBatch: (File, List<Pair<TableDefinition, Map3d>>) -> Unit
     ): SharedAxisWritePlan {
-        val inBatch = writes.map { it.first.tableName }.toSet()
+        // A title can name several maps: the ones that are written are told apart by their cells.
+        val inBatch = writes.mapTo(HashSet()) { it.first.tableName to it.first.zAxis.address }
         val merged = LinkedHashMap<Int, Pair<String, LinkedHashSet<String>>>()
         for ((def, map) in writes) {
             val current = tables.find { it.first == def }?.second
             for (impact in SharedAxisQuery.affectedTables(tableDefinitions, def, map, current)) {
-                val outside = impact.affectedTables.filterNot { it in inBatch }
+                val axis = listOfNotNull(def.xAxis, def.yAxis).first { it.address == impact.address }
+                val outside = SharedAxisQuery.sharingDefinitions(tableDefinitions, axis, def)
+                    .filterNot { (it.tableName to it.zAxis.address) in inBatch }.map { it.tableName }
                 if (outside.isEmpty()) continue
                 merged.getOrPut(impact.address) { impact.axisLabel to LinkedHashSet() }.second += outside
             }
@@ -140,7 +151,7 @@ object SharedAxisWritePlanner {
         val impacts = merged.map { (address, entry) ->
             SharedAxisQuery.SharedAxisImpact(entry.first, address, entry.second.toList())
         }
-        val entries = listEntries(impacts, tables)
+        val entries = listEntries(impacts, tables, written = inBatch)
         val buildBatch: () -> List<Pair<TableDefinition, Map3d>> = {
             val result = writes.toMutableList()
             if (impacts.isNotEmpty()) {
@@ -155,7 +166,8 @@ object SharedAxisWritePlanner {
                     } ?: continue
                     val currentOwner = findOriginalSiblingMap(tables, owner.first)
                     val siblings = siblingPairs(listOf(impact), tables)
-                        .filter { (it.first.tableName to it.first.zAxis.address) !in explicitKeys }
+                        // Another definition of a map in [writes] (the KP's "KFZW2 16" beside the XDF's KFZW2) reads those bytes.
+                        .filter { (def, _) -> (def.tableName to def.zAxis.address) !in explicitKeys && writes.none { it.first.zAxis.address == def.zAxis.address } }
                         .map { pair ->
                             val key = pair.first.tableName to pair.first.zAxis.address
                             stagedSiblings[key] ?: pair

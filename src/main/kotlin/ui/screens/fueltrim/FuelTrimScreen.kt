@@ -343,7 +343,7 @@ fun FuelTrimScreen(
                             OutlinedTextField(
                                 state.outlierToleranceText,
                                 { vm.updateOutlierToleranceText(it) },
-                                label = { Text("Outlier tolerance (±%)") },
+                                label = { Text("Outlier tolerance (±%, not a cap)") },
                                 modifier = Modifier.weight(1f).testTag("fuel-trim-max-stddev"),
                                 singleLine = true
                             )
@@ -391,12 +391,6 @@ fun FuelTrimScreen(
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
-                        Text(
-                            "Outlier tolerance (±%) downweights individual samples farther than this from each cell's median — it does not cap correction size.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.testTag("fuel-trim-outlier-hint")
-                        )
                         Button(
                             modifier = Modifier.testTag("fuel-trim-apply-settings"),
                             onClick = { vm.applySettingsFromInputs() }
@@ -596,14 +590,6 @@ fun FuelTrimScreen(
 
                     AnimatedVisibility(visible = showBulkApply) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                "Apply the same corrections to additional rk_w tables in this BIN. " +
-                                    "On DS1 tunes, each fuel type / map switch / HO variant has its own table. " +
-                                    "Every table is corrected from the revision the logs were taken on, so " +
-                                    "applying the same logs again changes nothing.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
 
                             Spacer(modifier = Modifier.height(4.dp))
                             val hasSwitchSlots = state.availableRkwTables.any { it.metadata.isMapSwitch && it.metadata.mapSwitchIndex >= 0 }

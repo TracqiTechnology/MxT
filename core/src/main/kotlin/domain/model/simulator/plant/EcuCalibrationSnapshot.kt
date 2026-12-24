@@ -10,6 +10,7 @@ import domain.math.map.Map3d
 import domain.model.calibration.MapSlotResolver
 import domain.model.fkkvs.FkkvsAnalyzer
 import domain.model.mlhfm.MlhfmCurve
+import domain.model.simulator.EnvironmentalCorrector
 import domain.model.simulator.Me7Simulator
 import domain.port.CalibrationMapSlot
 import kotlinx.serialization.json.Json
@@ -32,6 +33,9 @@ data class EcuCalibrationSnapshot(
     val ldrxnFallback: Double? = null,
     val kfldhbn: Map3d? = null,
     val kftarx: Map3d? = null,
+    /** ME7: how far coolant warms the intake air (KFFWTBR), and what that does to the filling (FWFTBRTA). */
+    val kffwtbr: Map3d? = null,
+    val fwftbrta: Map3d? = null,
     // MED17 torque, load, and compressor pressure-ratio ceilings
     val klmdmxnmot: Map3d? = null,
     val kfmdrlmxnmot: Map3d? = null,
@@ -50,6 +54,7 @@ data class EcuCalibrationSnapshot(
     val kfldrl: Map3d? = null,
     val kfldimx: Map3d? = null,
     val imxAmbOffset: Map3d? = null,
+    val imxAmbOffsetName: String = "BstCtl_rIntglLimAmbT_M",
     val kfldrq0: Map3d? = null,
     val kfldrq1: Map3d? = null,
     val kfldrq2: Map3d? = null,
@@ -227,7 +232,15 @@ data class EcuCalibrationSnapshot(
         return lookupByRpmAndSecondary(map, rpm, iatC).takeIf { it.isFinite() && it in 1.1..6.0 }
     }
 
-    /** Look up MED17 ambient-temp I-term limit offset (`BstCtl_rIntglLimAmbT_M`, %) at [rpm] and [iatC]. */
+    /**
+     * ME7's air temperature factor ftbr from this BIN's KFFWTBR and FWFTBRTA (me7-raw.txt l.54859-54885), or null when
+     * the definition has neither and the pressure model has to use its built-in curve.
+     */
+    fun ftbrAt(rpm: Double, loadPct: Double, iatC: Double, coolantC: Double): Double? =
+        if (kffwtbr == null && fwftbrta == null) null
+        else EnvironmentalCorrector.computeFtbr(iatC, coolantC, rpm, loadPct, kffwtbr, fwftbrta)
+
+    /** The intake temperature's I-term limit offset (%) at [rpm] and [iatC]: ME7 `LDIATA`, MED17 `BstCtl_rIntglLimAmbT_M`. */
     fun imxAmbOffsetAt(rpm: Double, iatC: Double): Double {
         val map = imxAmbOffset ?: return 0.0
         if (map.zAxis.isEmpty() || map.zAxis[0].isEmpty()) return 0.0
@@ -474,6 +487,8 @@ data class EcuCalibrationSnapshot(
         compareMap("LDRXN", "%", ldrxn, candidate.ldrxn)
         compareMap("KFLDHBN", "PR", kfldhbn, candidate.kfldhbn)
         compareMap("KFTARX", "", kftarx, candidate.kftarx)
+        compareMap("KFFWTBR", "", kffwtbr, candidate.kffwtbr)
+        compareMap("FWFTBRTA", "", fwftbrta, candidate.fwftbrta)
         compareMap("KLMDMXNMOT", "%", klmdmxnmot, candidate.klmdmxnmot)
         compareMap("KFMDRLMXNMOT", "%", kfmdrlmxnmot, candidate.kfmdrlmxnmot)
         compareMap("KFRLXTSRN", "%", kfrlxtsrn, candidate.kfrlxtsrn)
@@ -485,7 +500,7 @@ data class EcuCalibrationSnapshot(
         compareMap("KFMIRL", "%", kfmirl, candidate.kfmirl)
         compareMap("KFLDRL", "%", kfldrl, candidate.kfldrl)
         compareMap("KFLDIMX", "%", kfldimx, candidate.kfldimx)
-        compareMap("BstCtl_rIntglLimAmbT_M", "%", imxAmbOffset, candidate.imxAmbOffset)
+        compareMap(imxAmbOffsetName, "%", imxAmbOffset, candidate.imxAmbOffset)
         compareMap("KFLDRQ0", "", kfldrq0, candidate.kfldrq0)
         compareMap("KFLDRQ1", "", kfldrq1, candidate.kfldrq1)
         compareMap("KFLDRQ2", "", kfldrq2, candidate.kfldrq2)
@@ -853,6 +868,8 @@ data class EcuCalibrationSnapshot(
             val kfldrq2 = extras.kfldrq2 ?: fallbackKfldrq2
             val lamfa = if (extras.lamfaAuthoritative) extras.lamfa else (extras.lamfa ?: fallbackLamfa)
             val kftarx = extras.kftarx
+            val kffwtbr = extras.kffwtbr
+            val fwftbrta = extras.fwftbrta
             val klmdmxnmot = extras.klmdmxnmot
             val kfmdrlmxnmot = extras.kfmdrlmxnmot
             val kfrlxtsrn = extras.kfrlxtsrn
@@ -881,6 +898,8 @@ data class EcuCalibrationSnapshot(
                 ldrxn = ldrxn,
                 kfldhbn = kfldhbn,
                 kftarx = kftarx,
+                kffwtbr = kffwtbr,
+                fwftbrta = fwftbrta,
                 klmdmxnmot = klmdmxnmot,
                 kfmdrlmxnmot = kfmdrlmxnmot,
                 kfrlxtsrn = kfrlxtsrn,
@@ -895,6 +914,7 @@ data class EcuCalibrationSnapshot(
                 kfldrl = kfldrl,
                 kfldimx = kfldimx,
                 imxAmbOffset = imxAmbOffset,
+                imxAmbOffsetName = extras.imxAmbOffsetName,
                 kfldrq0 = kfldrq0,
                 kfldrq1 = kfldrq1,
                 kfldrq2 = kfldrq2,
@@ -955,6 +975,14 @@ data class EcuCalibrationSnapshot(
             } else {
                 map.lookup(secondary, rpm)
             }
+        }
+
+        /** The value at [query] of a curve stored as one row or one column; null for a table that is neither. */
+        fun lookup1d(map: Map3d, query: Double): Double? = when {
+            map.zAxis.isEmpty() || map.zAxis[0].isEmpty() -> null
+            map.xAxis.size > 1 && map.zAxis.size == 1 -> interpolate1d(map.xAxis, map.zAxis[0], query)
+            map.yAxis.size > 1 && map.zAxis[0].size == 1 -> interpolate1d(map.yAxis, Array(map.zAxis.size) { map.zAxis[it][0] }, query)
+            else -> null
         }
 
         fun lookup1dByRpm(map: Map3d, rpm: Double): Double? {

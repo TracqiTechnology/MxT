@@ -156,7 +156,9 @@ object RealCars {
                 pair.isKp && "16Bit" in pair.xdfPath -> peaks
                 else -> listOf("KRKTE", "TVUB", "TEMIN", "WDKUGDN", "MLHFM", "MLHFM (open loop)", "FKKVS", "KFVPDKSD", "DSLGRAD", "LDRXN", "LDRXNZK", "KFLDHBN", "KFDLULS", "KFTARX",
                     "KFMIZUFIL", "LAMFA", "KFLBTS", "TABGBTS", "KFLDRQ") +
-                    boost + optimizer + "KFPBRK (Optimizer)" + simulator + fitted - (if (pair.isKp) setOf("MLHFM", "MLHFM (open loop)", "KFLDRQ") else emptySet())
+                    boost + optimizer + "KFPBRK (Optimizer)" + simulator + fitted +
+                    // The 2017 XDFs, the kfldhbn16 one and the KPs read KFTARX with an axis the ECU does not use, which Intake Temp refuses.
+                    (if (Regex("(20190711|0002|5120-16bit-kfzw)\\.xdf$").containsMatchIn(pair.xdfPath)) setOf("LDIATA | no duty in mild air for LDIATA to take out") else emptySet()) - (if (pair.isKp) setOf("MLHFM", "MLHFM (open loop)", "KFLDRQ") else emptySet())
             }
             // The big definitions leave out Dyno Spectrum's ignition maps, and KFLDRL, without which LDRPID cannot work.
             "MED17" -> listOf("KRKTE", "TVUB", "TVUB (Dual Injection)", "KRKTE_PFI", "KRKTE_GDI", "KFLDRQ") + switched + trims + optimizer + boost + simulator + fitted -

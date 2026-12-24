@@ -341,11 +341,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             // Open Analysis Settings -> verify explicit non-cap hint is visible and test 5% vs 25%
             onNodeWithText("Analysis Settings").performScrollTo().performClick()
             waitForIdle()
-            assertTrue(exists("fuel-trim-outlier-hint"), "Must show non-cap explanation under Outlier tolerance")
-            assertTrue(
-                "does not cap correction size" in tagText("fuel-trim-outlier-hint"),
-                "Hint must clarify outlier tolerance is not a correction cap"
-            )
+            onNodeWithText("Outlier tolerance (±%, not a cap)").assertExists("the field must say that the tolerance is no correction cap")
 
             // Read corrections from the displayed Change grid at default 5%: must see full ~-20% pull & ~+13.5% add
             // (UI renders Unicode minus '−' U+2212; NEVER capped at 5% and NEVER dropped to 0%!)
@@ -563,38 +559,21 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
                 "KFLMIOP Boost tab must NOT show the old 5186 mbar offset!"
             )
 
-            // Back to Torque tab, edit RPM 7000 -> 9000 (DO NOT write KFLMIOP yet!)
-            onNode(hasText("Torque") and hasClickAction()).performClick()
+            // Back to the KFLMIOP view, edit RPM 7000 -> 9000 (DO NOT write KFLMIOP yet!)
+            onAllNodes(hasText("KFLMIOP") and hasClickAction())[0].performClick()
             waitForIdle()
             editCell("kfmiop-output-y_cell_0_15", "9000")
 
-            // B. Pre-write KFLMIOP -> KFLMIRL transfer: must work EVEN BEFORE KFLMIOP is written!
+            // B. KFLMIRL follows the KFLMIOP on the page, EVEN BEFORE it is written: the 5200-mbar load at 100 % torque AND the edited 9000 RPM.
             openTab("KFLMIRL")
-            waitForTag("kfmirl-use-kfmiop")
-            assertEquals(
-                "A calculated KFLMIOP result is available from the KFLMIOP tab.",
-                textUnder("kfmirl-workspace-status")
+            assertEquals(9000.0, tagText("kfmirl-output-y_cell_0_15").toDouble(), 0.5, "Edited 9000 RPM axis must reach KFLMIRL")
+            assertTrue(
+                (0 until 16).any { r -> (0 until 14).any { c -> tagText("kfmirl-calculated-cell-$r-$c").toDouble() in 420.0..loadAt5200 + 0.1 } },
+                "KFLMIRL must ask for loads up to $loadAt5200 % (stock ends at 409.41 %)"
             )
-            onNodeWithTag("kfmirl-use-kfmiop").performClick()
-            waitForIdle()
-            assertEquals("Using calculated KFLMIOP output", textUnder("kfmirl-workspace-status"))
-            // Verify BOTH the 5200-mbar load (~513.37% on 404E's 14th column, index 13) AND the edited 9000 RPM row transferred!
-            val transferredXLast = tagText("kfmirl-input-x_cell_0_13").toDouble()
-            assertEquals(loadAt5200, transferredXLast, 0.1, "Calculated 5200 mbar load axis must transfer to KFLMIRL")
-            assertEquals(9000.0, tagText("kfmirl-output-y_cell_0_15").toDouble(), 0.5, "Edited 9000 RPM axis must transfer on Use in KFLMIRL")
 
-            // Write KFLMIRL (pre-KFLMIOP-write) -> MUST succeed (zero "Write failed"!)
-            clickWrite("kfmirl-write-button")
-            confirm("Yes")
-            assertTrue(textUnder("kfmirl-write-status").contains("Written successfully"), "Pre-write KFLMIRL write must succeed")
-
-            // C. Now write KFLMIOP 5200/5200 + 9000 RPM -> wait for re-read -> Current (Analyzed) MUST read back 5200/5200!
+            // C. One write -> wait for re-read -> Current (Analyzed) MUST read back 5200/5200!
             openTab("KFLMIOP")
-            waitForTag("kfmiop-output-y_cell_0_15")
-            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
-            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
-            waitForIdle()
-            editCell("kfmiop-output-y_cell_0_15", "9000")
             clickWrite("kfmiop-write-button")
             confirm("Yes")
             assertTrue(textUnder("kfmiop-write-status").contains("Written successfully"), "KFLMIOP 5200/5200 write must succeed")
@@ -606,14 +585,8 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             onNode(hasTestTag("kfmiop-current-map-pressure") and hasText("5200")).assertExists()
             onNode(hasTestTag("kfmiop-current-boost-pressure") and hasText("5200")).assertExists()
 
-            // D. Post-write KFLMIOP -> KFLMIRL hand-off still works + KFLMIRL write succeeds
-            openTab("KFLMIRL")
-            waitForTag("kfmirl-use-kfmiop")
-            onNodeWithTag("kfmirl-use-kfmiop").performClick()
-            waitForIdle()
-            clickWrite("kfmirl-write-button")
-            confirm("Yes")
-            assertTrue(textUnder("kfmirl-write-status").contains("Written successfully"), "Post-write KFLMIRL write must succeed")
+            // D. KFLMIRL is in the file with it
+            assertKfmirlFollows("KFLMIRL")
 
             // E. KFZW write succeeds cleanly (with 475% load + 9000 RPM)
             openTab("KFZW")
@@ -678,13 +651,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
                         onAllNodes(hasTestTag("kfmiop-current-boost-pressure") and hasText("5200")).fetchSemanticsNodes().isNotEmpty()
                 }
 
-                openTab("KFLMIRL")
-                waitForTag("kfmirl-use-kfmiop")
-                onNodeWithTag("kfmirl-use-kfmiop").performClick()
-                waitForIdle()
-                clickWrite("kfmirl-write-button")
-                confirm("Yes")
-                assertTrue(textUnder("kfmirl-write-status").contains("Written successfully"), "$label: KFLMIRL write failed: ${textUnder("kfmirl-write-status")}")
+                assertKfmirlFollows("KFLMIRL")
 
                 openTab("KFZW")
                 editCell("kfzw-input-x_cell_0_15", "475")

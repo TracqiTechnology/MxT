@@ -21,7 +21,6 @@ import domain.model.kfzw.KfzwKnockOverlay
 import domain.model.kfzw.KfzwKnockOverlayResult
 import domain.port.BinWriteOutcome
 import kotlinx.coroutines.delay
-import ui.components.BinWriteStatus
 import ui.components.MapAxis
 import ui.components.MapPickerDialog
 import ui.components.MapTable
@@ -30,11 +29,8 @@ import ui.components.SettingsAndComparison
 import ui.components.SharedAxisConfirmationText
 import ui.components.StabilityBadge
 import ui.components.TimingCharts
-import ui.components.WriteStatusLine
 import ui.components.WriteTargetNote
-import ui.components.isWritable
 import ui.components.rememberWriteTarget
-import ui.components.writeLabel
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogs
 import ui.screens.logs.ToolLogsBar
@@ -70,7 +66,6 @@ internal fun SwitchMapConfigCard(
     onApplySyncXAxis: (Array<Double>) -> Unit = {},
     onApplySyncYAxis: (Array<Double>) -> Unit = {},
     upwardExtrapolationWarning: String? = null,
-    onApplyToAll: () -> Unit
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -81,12 +76,6 @@ internal fun SwitchMapConfigCard(
             Text(
                 text = "KFZW \u2014 Rescale Ignition Switch Maps",
                 style = MaterialTheme.typography.titleMedium
-            )
-            Text(
-                text = "Manage and rescale DS1 map-switch ignition tables.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 12.dp)
             )
 
             // Active map dropdown
@@ -216,10 +205,6 @@ internal fun SwitchMapConfigCard(
                     textStyle = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.width(130.dp).testTag("kfzw-switch-target-max-load")
                 )
-
-                OutlinedButton(onClick = onApplyToAll) {
-                    Text("Apply to All")
-                }
             }
 
             if (editedXAxis.isNotEmpty() && editedXAxis[0].isNotEmpty()) {
@@ -304,10 +289,8 @@ internal fun SwitchMapWriteSection(
     binLoaded: Boolean,
     binFileName: String?,
     switchMapCount: Int,
-    canWrite: Boolean,
     writeTarget: WriteTarget,
-    writeStatus: BinWriteStatus,
-    onWriteClick: () -> Unit
+    writes: @Composable () -> Unit
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -321,51 +304,16 @@ internal fun SwitchMapWriteSection(
                 modifier = Modifier.padding(bottom = 12.dp)
             )
 
-            PrerequisiteRow(
-                label = "BIN file",
-                detail = if (binLoaded) binFileName!! else "Not loaded",
-                met = binLoaded
-            )
-
-            PrerequisiteRow(
-                label = "Switch maps",
-                detail = if (switchMapCount > 0) "$switchMapCount map(s) configured" else "None configured",
-                met = switchMapCount > 0
+            Prerequisites(
+                Prerequisite("BIN file", if (binLoaded) binFileName!! else "Not loaded", binLoaded),
+                Prerequisite("Switch maps", if (switchMapCount > 0) "$switchMapCount map(s) configured" else "None configured", switchMapCount > 0)
             )
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Button(
-                    onClick = onWriteClick,
-                    enabled = canWrite && writeTarget.isWritable,
-                    modifier = Modifier.testTag("kfzw-switch-write-button")
-                ) {
-                    Text(writeTarget.writeLabel("All Switch Maps"))
-                }
-
-                Spacer(modifier = Modifier.width(12.dp))
-
-                WriteStatusLine(
-                    status = writeStatus,
-                    modifier = Modifier.testTag("kfzw-switch-write-status")
-                )
-            }
+            writes()
 
             WriteTargetNote(writeTarget)
-
-            if (!canWrite) {
-                Text(
-                    text = when {
-                        !binLoaded -> "Load a BIN file to write."
-                        switchMapCount == 0 -> "Add at least one switch map above."
-                        else -> "Configure all prerequisites above."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
         }
     }
 }
@@ -391,12 +339,6 @@ internal fun ScalarRescaleConfigCard(
             Text(
                 text = "KFZW \u2014 Rescale Load Axis",
                 style = MaterialTheme.typography.titleMedium
-            )
-            Text(
-                text = "Rescale KFZW's load axis to match a new max load ceiling.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 12.dp)
             )
 
             Row(
@@ -531,12 +473,6 @@ internal fun ConfigurationCard(
                 text = "KFZW Calculator",
                 style = MaterialTheme.typography.titleMedium
             )
-            Text(
-                text = "Rescale ignition timing for new load axis from KFMIOP",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 12.dp)
-            )
 
             MapSelectorRow(
                 label = "KFZW:",
@@ -562,11 +498,6 @@ internal fun ConfigurationCard(
                         text = if (isDs1MapSwitch) "KFZW Load Axis (Editable)" else "KFMIOP Load Axis (Editable)",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "(provides the target load breakpoints for rescaling)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 MapAxis(

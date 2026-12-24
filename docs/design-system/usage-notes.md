@@ -17,10 +17,20 @@
   pill is 36 dp inside a 44 dp row for that reason.
 - The draft bar sits above every calibration and optimizer screen, so its actions are 28 dp and the bar
   32 dp; form buttons there pushed the KFZW table's first row out of view at 1100 x 800
-  (`DraftBannerStyle.kt`).
+  (`DraftBannerStyle.kt`). Reset in the title row of a calculated table is 28 dp for the same reason
+  (`OriginalAndCalculated.kt`).
 - Text actions (Material `TextButton`) draw in `primary`. In the light theme `primary` is the readable
   `warn` colour rather than amber; `TextActionContrastTest` requires 4.5:1 on the dialog surface in both
   themes.
+
+## Words on a screen
+
+- A screen does not explain itself: no intro line under a title, no formulas, how-to steps, chart guides or general
+  advice. That belongs in the guides, and `HowToUseLink` (`ui.components`) opens the right section on GitHub.
+  Calibration tabs name theirs in `EcuWorkflowDescriptor.calibrationGuide`; `HowToUseTest` checks that it is there.
+- What stays: labels, values, what is missing and where to set it, why a write is off, and a warning that comes from
+  this car's own data ("DS1 reads its switch maps, not native KFZW."). One short sentence.
+- A field that needs a definition has a tooltip (`ParameterField`, `InfoTooltip`).
 
 ## Themes
 

@@ -343,12 +343,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
                 assertEquals(boostStr, analyzed[1], "Analyzed Boost pressure after $mapStr/$boostStr")
 
                 // Chain to KFLMIRL and verify exact inverse on disk for this regime!
-                openTab("KFLMIRL")
-                onNodeWithTag("kfmirl-use-kfmiop").performClick()
-                waitForIdle()
-                clickWrite("kfmirl-write-button")
-                confirm("Yes")
-                assertTrue(textUnder("kfmirl-write-status").contains("Written successfully"), "KFLMIRL write $mapStr/$boostStr")
+                assertKfmirlFollows("KFLMIRL")
                 val r1Bytes = r1.readBytes()
                 val minReachable = if (mapStr == boostStr) 150 else 100
                 val invErr = TunerSession404e.inverseViolation(variant, r1Bytes, minChecked = minReachable)
@@ -383,12 +378,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
                 iop != null && abs(iop.xAxis.last() - expectedDownLoad) < 0.25 && abs(iop.yAxis.last() - 7500.0) < 1.0
             }
 
-            openTab("KFLMIRL")
-            onNodeWithTag("kfmirl-use-kfmiop").performClick()
-            waitForIdle()
-            clickWrite("kfmirl-write-button")
-            confirm("Yes")
-            assertTrue(textUnder("kfmirl-write-status").contains("Written successfully"), "R2 downscale KFLMIRL")
+            assertKfmirlFollows("KFLMIRL")
 
             val r2Bytes = r2.readBytes()
             val downInvErr = TunerSession404e.inverseViolation(variant, r2Bytes, minChecked = 100)

@@ -49,39 +49,35 @@ class Med17KfmirlRealWiringE2ETest : KfmirlRealWiringTestBase(
     }
 
     @Test
-    fun `calculated table shows stock past-top values and recomputes from a screen edit`() = runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
-        setFixtureContent { KfmirlScreen() }
+    fun `calculated table shows stock past-top values and a load request typed on it is written`() = runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
+        openKfmirl("KFLMIRL")
 
-        // Comparison tab: the calculated inverse must preserve the stock
-        // past-top cells, not clamp them to KFMIOP's 259.99 load top.
-        onNodeWithText("KFLMIRL (Comparison)").performClick()
-        waitForIdle()
+        // The calculated inverse must preserve the stock past-top cells, not clamp them to KFMIOP's 259.99 load top.
         onNodeWithTag("kfmirl-calculated-cell-0-13").assertTextEquals("409.41") // raw 17468 * 0.0234375; old code: 259.99
         onNodeWithTag("kfmirl-calculated-cell-0-10").assertTextEquals("351.3") // raw 14989 * 0.0234375
 
-        // Edit KFMIOP through the screen: top torque of the 750 rpm row
-        // 68.379211 -> 80. Hand arithmetic from stock bytes: f(70) =
-        // 240.0 + (70 − 63.877869) / (80 − 63.877869) * (259.992188 − 240.0) = 247.59.
-        onNodeWithText("KFLMIOP (Input)").performClick()
-        waitForIdle()
-        val cell = onNodeWithTag("kfmirl-input-cell-0-13")
+        // A load request typed on the screen is what gets written; the others stay calculated. 250.0 / 0.0234375 = raw 10666.67.
+        val cell = onNodeWithTag("kfmirl-calculated-cell-0-8")
         cell.performClick()
         cell.performClick()
         val editor = onNode(hasSetTextAction() and isFocused())
-        editor.performTextReplacement("80.00")
+        editor.performTextReplacement("250.00")
         editor.performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-
-        onNodeWithText("KFLMIRL (Comparison)").performClick()
-        waitForIdle()
-        onNodeWithTag("kfmirl-calculated-cell-0-8").assertTextEquals("247.59")
-        // 90 % torque still exceeds the row's max (80) -> base cell preserved.
+        onNodeWithTag("kfmirl-reset").assertExists()
         onNodeWithTag("kfmirl-calculated-cell-0-10").assertTextEquals("351.3")
+
+        onNodeWithText("Write KFLMIRL to R1").performClick()
+        onNodeWithText("Yes").performClick()
+        waitForIdle()
+        val written = readU16s(tempBinFile, KFMIRL_Z_OFFSET, COLS)
+        assertTrue(abs(written[8] - 10667) <= 1, "250 % typed for (750 rpm, 70 %), raw ${written[8]}")
+        assertEquals(14989, written[10], "(750, 90 %) past-top must stay stock")
     }
 
     @Test
     fun `write persists the ECU-style inverse to disk and the re-parse shows it`() = runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
-        setFixtureContent { KfmirlScreen() }
+        openKfmirl("KFLMIRL")
 
         // Unedited screen: write the calculated map.
         onNodeWithText("Write KFLMIRL to R1").performClick()
@@ -115,8 +111,6 @@ class Med17KfmirlRealWiringE2ETest : KfmirlRealWiringTestBase(
                 ?.second?.zAxis?.getOrNull(0)?.getOrNull(7)
                 ?.let { abs(it - writtenLoad) < 1e-6 } == true
         }
-        waitForIdle()
-        onNodeWithText("KFLMIRL (Comparison)").performClick()
         waitForIdle()
         onNodeWithTag("kfmirl-original-cell-0-13").assertTextEquals("409.41") // preserved past-top survives the round trip
         onNodeWithTag("kfmirl-original-cell-0-7")

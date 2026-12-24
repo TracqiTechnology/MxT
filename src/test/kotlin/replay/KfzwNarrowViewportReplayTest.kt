@@ -26,7 +26,7 @@ import kotlin.test.assertTrue
 /**
  * The KFZW screen on ME7 551M 0002 (16-bit-load KFZW pair) in a 1100 x 800 window, the narrow
  * capture of the design review, with the calculator's "Apply to KFZW" bar showing: the
- * KFZW (Input) table must show a whole first data row (24 dp) under its axis header, in both
+ * KFZW (Calculated, Editable) table must show a whole first data row (24 dp) under its axis header, in both
  * themes. The table gets what the fixed calculator card above it and the Write-to-Binary card
  * below it leave over, so this guards the theme's type and control sizes against crowding it out.
  */
@@ -34,7 +34,7 @@ import kotlin.test.assertTrue
 @Tag("replay")
 class KfzwNarrowViewportReplayTest : ReplayTestBase() {
 
-    /** The part of the first data row of the KFZW (Input) table that is visible in a 1100 x 800 window, in px. */
+    /** The part of the first data row of the KFZW (Calculated, Editable) table that is visible in a 1100 x 800 window, in px. */
     private fun visibleFirstRowPx(
         testFixture: TestCarFixture,
         darkTheme: Boolean,
@@ -47,7 +47,7 @@ class KfzwNarrowViewportReplayTest : ReplayTestBase() {
                 testFixture.ProvideKoin {
                     MxTTheme(darkTheme = darkTheme) {
                         val navigation = androidx.compose.runtime.remember {
-                            NavigationState().also { it.navigateToCalibration(CalibrationTab.KFZW) }
+                            NavigationState().also { it.navigateToCalibration(CalibrationTab.TIMING); it.optimalTimingShown = false }
                         }
                         MxTApp(navigation)
                     }
@@ -55,7 +55,7 @@ class KfzwNarrowViewportReplayTest : ReplayTestBase() {
             }
             waitForIdle()
             // Opening the car re-reads its BIN; the table is there once that has landed.
-            waitUntil(timeoutMillis = 60_000) { onAllNodesWithTag("kfzw-input-cell-0-0").fetchSemanticsNodes().isNotEmpty() }
+            waitUntil(timeoutMillis = 60_000) { onAllNodesWithTag("kfzw-calculated-cell-0-0").fetchSemanticsNodes().isNotEmpty() }
             // The calculator's edit is recorded once the open car has settled its BIN.
             recordCalculatorEdit()
             // The calculator's "Apply to KFZW" bar arrives from the shared-axis flow after the table: measure with it showing.
@@ -65,7 +65,7 @@ class KfzwNarrowViewportReplayTest : ReplayTestBase() {
             if (expectNoDraft) assertTrue(onAllNodesWithTag("write-target-reason").fetchSemanticsNodes().isNotEmpty(), "no write-target reason shown")
             // boundsInWindow is clipped by every ancestor, so a row that the cards around the table
             // squeeze out of view reports a short height.
-            visible = onNodeWithTag("kfzw-input-cell-0-0").fetchSemanticsNode().layoutInfo.coordinates.boundsInWindow().height
+            visible = onNodeWithTag("kfzw-calculated-cell-0-0").fetchSemanticsNode().layoutInfo.coordinates.boundsInWindow().height
         }
         return visible
     }
@@ -139,7 +139,7 @@ class KfzwNarrowViewportReplayTest : ReplayTestBase() {
                     assertNotNull(activeSharedAxes, "CarScope SharedAxisWorkspace not initialized")
                         .setKfmiopEditedXAxis(kfmiop.second.xAxis.copyOf().also { it[it.lastIndex] += 5.0 })
                 }
-                assertTrue(visible >= 23.5f, "KFZW (Input) first data row shows only $visible of 24 px at 1100x800 ($bar)")
+                assertTrue(visible >= 23.5f, "KFZW (Calculated, Editable) first data row shows only $visible of 24 px at 1100x800 ($bar)")
             }
         } finally {
             tempXdf.delete()

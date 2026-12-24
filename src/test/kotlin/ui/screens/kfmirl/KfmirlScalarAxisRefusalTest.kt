@@ -3,6 +3,7 @@ package ui.screens.kfmirl
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
 import data.parser.xdf.AxisDefinition
@@ -89,12 +90,15 @@ class KfmirlScalarAxisRefusalTest {
 
     @Test
     fun scalarPathRefusesUnencodableTorqueAxisWithReason() = runComposeUiTest {
-        setContent { fixture.ProvideKoin { ui.screens.kfmirl.KfmirlScreen() } }
+        setContent { fixture.ProvideKoin { ui.screens.kfmiop.KfmiopScreen() } }
         waitForIdle()
 
-        // Default target = the KFMIOP scalar (400 %). Stretching the torque
+        // Untouched, KFMIRL stays out of the write. The target typed is the KFMIOP scalar (400 %): stretching the torque
         // axis [10, 50, 99] to end at 400 gives 10, 10 + 40/89 * 390 = 185.281
         // and 400: the last two exceed the encodable max 99.998474 %.
+        assertEquals(0, textsContaining("exceeds the maximum encodable").size)
+        onNodeWithTag("kfmirl-target-max-load").performTextReplacement("400")
+        waitForIdle()
         val shown = textsContaining("exceeds the maximum encodable")
         assertEquals(1, shown.size, "the scalar path must refuse the unencodable torque axis and say why")
         val reason = shown.single()
@@ -104,11 +108,11 @@ class KfmirlScalarAxisRefusalTest {
         assertTrue("MDNORM" in reason && "torque scale" in reason, "reason must point at MDNORM: $reason")
         assertTrue("check MDNORM or reduce the target max load" in reason, reason)
 
-        val status = nodeText("kfmirl-write-status")
+        val status = nodeText("kfmiop-write-status")
         assertTrue(
             status.contains("exceeds the maximum encodable"),
             "scalar path must refuse with the encodable-max reason, got: $status"
         )
-        onNodeWithTag("kfmirl-write-button").assertIsNotEnabled()
+        onNodeWithTag("kfmiop-write-button").assertIsNotEnabled()
     }
 }

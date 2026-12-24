@@ -37,6 +37,7 @@ class Rlsol(pu: Double, tans: Double, kfurl: Double, pressure: List<Double>) {
          * @param plsol Manifold pressure setpoint (mbar)
          * @param kfprg Internal residual gas partial pressure (hPa) at 1013 hPa — from KFPRG or default 70.0
          * @param fpbrkds Combustion chamber pressure correction factor — from KFPBRK or default 1.016
+         * @param ftbr Air temperature factor from the car's own KFFWTBR and FWFTBRTA; null for the built-in curve
          */
         @Suppress("UNUSED_PARAMETER")
         fun rlsol(
@@ -44,7 +45,8 @@ class Rlsol(pu: Double, tans: Double, kfurl: Double, pressure: List<Double>) {
             kfprg: Double = 70.0,
             fpbrkds: Double = 1.016,
             kffwtbr: Double = 0.02,
-            vpsspls: Double = 1.016
+            vpsspls: Double = 1.016,
+            ftbr: Double? = null
         ): Double {
             val fho = pu / 1013.0
             val pirg = fho * kfprg
@@ -53,9 +55,7 @@ class Rlsol(pu: Double, tans: Double, kfurl: Double, pressure: List<Double>) {
             val fwft = (tans + 673.425) / 731.334
             val denom = evtmod + 273.0
             if (!denom.isFinite() || denom <= 0.0) return Double.NaN
-            val ftbr = 273.0 / denom * fwft
-
-            val fupsrl = kfurl * ftbr
+            val fupsrl = kfurl * (ftbr ?: (273.0 / denom * fwft))
 
             return (plsol * vpsspls * fpbrkds - pirg) * fupsrl
         }

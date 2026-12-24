@@ -49,8 +49,7 @@ internal fun assignedMapSlots(car: Car): Int =
 
 @Composable
 fun ConfigurationScreen(
-    navState: NavigationState,
-    trailingContent: (@Composable ColumnScope.() -> Unit)? = null
+    navState: NavigationState
 ) {
     val vm = rememberConfigurationViewModel()
     val context = ui.navigation.currentCarContext()
@@ -153,12 +152,6 @@ fun ConfigurationScreen(
                 )
             }
 
-            if (trailingContent != null) {
-                Spacer(modifier = Modifier.height(24.dp))
-                HorizontalDivider()
-                Spacer(modifier = Modifier.height(16.dp))
-                trailingContent()
-            }
         }
     }
 }
@@ -373,12 +366,6 @@ private fun QuickSetupSection(
         Text(
             text = "Quick Setup",
             style = MaterialTheme.typography.titleMedium
-        )
-        Text(
-            text = "Apply a preset profile to configure all map definitions and log headers at once.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 12.dp)
         )
 
         Surface(
@@ -668,8 +655,7 @@ private fun LogHeadersSection(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    "Dyno Spectrum (DS1) logs are auto-detected — signal names are matched " +
-                        "automatically from CSV headers. No manual log header configuration is needed.",
+                    "Read from the DS1 log's own headers.",
                     modifier = Modifier.padding(16.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onTertiaryContainer
@@ -810,7 +796,7 @@ private fun Hack5120Card(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("ME7 5120-Hack Mode", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Halves internal ECU pressure scaling (1 ECU hPa = 2 physical hPa) for 3–5 bar MAP sensors above 2560 hPa.",
+                        "For 3–5 bar MAP sensors: the file stores half the pressure.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

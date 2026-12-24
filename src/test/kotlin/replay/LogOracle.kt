@@ -317,6 +317,96 @@ class LogOracle(private val proof: TuneProof, private val logs: List<File>, priv
         }
     }
 
+    /**
+     * KFTARX for cold air, by BGSRM (me7-raw.txt l.54322) and LDRLMX (l.142472): the load limit is LDRXN x KFTARX, and
+     * the pressure it needs is (load / (KFURL ftbr) + KFPRG) / KFPBRK with ftbr = 273 / (273 + air) x FWFTBRTA(tans),
+     * air = tans + (90 - tans) KFFWTBR. Each cold cell must ask for the pressure the file asks for at 20 °C, or for less where
+     * [limits] (the page's words, by engine speed and temperature) says what holds it; never for less load than at 20 °C.
+     * The cell typed on the page, [byHand] (rpm, °C, %), asks for just that. Warmer cells and those below 2000 rpm stay. All pressures are the BIN's own, halved or not.
+     */
+    fun coldAir(tarx: RawXdf.Table, before: ByteArray, after: ByteArray, limits: Map<Double, List<String>>, byHand: Triple<Double, Double, Double>) {
+        val torque = Upright(map("KFMIRL"), after)
+        val (limitAt, loads) = loadLimit(after)
+        val pressure = pressures(after)
+        val old = Upright(tarx, before); val new = Upright(tarx, after)
+        val mild = old.x.minBy { abs(it - 20) }
+        for ((r, rpm) in old.rpm.withIndex()) for ((c, tans) in old.x.withIndex()) {
+            val where = "$who: KFTARX at ${rpm.toInt()} rpm and $tans °C"
+            if (rpm < 2000 || tans >= mild) { assertEquals(old.z[r][c], new.z[r][c], 1e-9, "$where is not cold air under boost"); continue }
+            val full = at(limitAt, loads, rpm); val asked = new.z[r][c] * full
+            val least = old.z[r][old.x.indexOf(mild)] * full
+            val count = new.count * full + 0.02
+            val want = pressure(rpm, least, mild); val got = pressure(rpm, asked, tans)
+            val slack = pressure(rpm, asked + count, tans) - got + 1e-3 * want
+            if (abs(rpm - byHand.first) < 1 && abs(tans - byHand.second) < 0.01) {
+                assertEquals("set by hand", limits[rpm]?.getOrNull(old.x.sorted().indexOf(tans)), where)
+                assertEquals(byHand.third, asked, count, "$where was set by hand")
+                continue
+            }
+            assertTrue(asked >= least - count, "$where asks for $asked %, less than the $least of $mild °C")
+            val why = limits[rpm]?.getOrNull(old.x.sorted().indexOf(tans)) ?: fail("$where: the page gives no limit, only $limits")
+            val held = when (why) {
+                "same boost" -> null
+                "peak load" -> maxOf(least, loads.max())
+                "KFMIRL" -> maxOf(least, at(torque.rpm, torque.z.map { it.last() }, rpm))
+                "knock" -> maxOf(least, full)
+                "KFLDHBN" -> {
+                    val most = Upright(map("KFLDHBN"), after).let { u -> at(u.rpm, u.z.map { at(u.x, it, tans) }, rpm) } * 1013 * pressureUnit
+                    if (asked > least + count) assertEquals(most, got, slack + 1e-3 * most, "$where is held by KFLDHBN")
+                    asked
+                }
+                "injectors", "airflow meter" -> asked
+                else -> fail("$where: the page gives '$why' for its limit")
+            }
+            if (held == null) assertEquals(want, got, slack, "$where asks for $asked %: the pressure of $least % at $mild °C")
+            else { assertEquals(held, asked, count, "$where is held by $why"); assertTrue(got <= want + slack || asked <= least + count, "$where: held by $why, but at $got it asks for more than the $want of $mild °C") }
+        }
+    }
+
+    private fun map(name: String) = proof.xdf.tables.first { it.name == name || name == "LDRXN" && it.name.startsWith("LDRXN_") }
+
+    /** LDRXN's engine speeds and loads. */
+    private fun loadLimit(bin: ByteArray): Pair<List<Double>, List<Double>> = map("LDRXN").let { limit ->
+        (if ((limit.x?.values(bin)?.flatten()?.size ?: 0) > 1) limit.x!! else limit.y!!).values(bin).flatten() to limit.z.values(bin).flatten()
+    }
+
+    /** The pressure a load needs at an engine speed and an intake temperature, as [coldAir] gives the formula. */
+    private fun pressures(bin: ByteArray): (Double, Double, Double) -> Double {
+        fun first(name: String, rpm: Double) = Upright(map(name), bin).let { u -> at(u.rpm, u.z.map { it.first() }, rpm) }
+        fun curve(name: String, x: Double) = map(name).let { t -> at(t.x!!.values(bin).flatten().takeIf { it.size > 1 } ?: t.y!!.values(bin).flatten(), t.z.values(bin).flatten(), x) }
+        val coolant = Upright(map("KFFWTBR"), bin); val brake = Upright(map("KFPBRK"), bin)
+        return { rpm, load, tans ->
+            val air = tans + (90 - tans) * at(coolant.rpm, coolant.z.map { at(coolant.x, it, load) }, rpm)
+            val warm = 273 / (273 + air) * curve("FWFTBRTA", tans)
+            (load / (first("KFURL", rpm) * warm) + first("KFPRG", rpm)) / at(brake.rpm, brake.z.map { at(brake.x, it, load) }, rpm)
+        }
+    }
+
+    /** The boost (psi) the page gives each engine speed under boost, at 20 °C and in the coldest air of [tarx], is what [bin] asks for there. */
+    fun coldRequests(tarx: RawXdf.Table, bin: ByteArray, shown: Map<Double, List<Double>>) {
+        val factors = Upright(tarx, bin); val pressure = pressures(bin)
+        val (limitAt, loads) = loadLimit(bin)
+        val columns = listOf(factors.x.minBy { abs(it - 20) }, factors.x.min())
+        assertEquals(factors.rpm.filter { it >= 2000 }, shown.keys.sorted(), "$who: the engine speeds of the Limits view")
+        for ((rpm, psi) in shown) for ((i, tans) in columns.withIndex()) {
+            val load = at(limitAt, loads, rpm) * factors.z[factors.rpm.indexOf(rpm)][factors.x.indexOf(tans)]
+            assertEquals((pressure(rpm, load, tans) / pressureUnit - 1013) * PSI, psi[i], 0.1, "$who: psi asked for at ${rpm.toInt()} rpm and $tans °C")
+        }
+    }
+
+    /** The page may leave LDIATA alone only where [bin]'s KFLDIMX holds 0 % up to 50 hPa over the boost asked for in mild air, at each speed of KFTARX under boost. */
+    fun noDutyInMildAir(tarx: RawXdf.Table, bin: ByteArray) {
+        val factors = Upright(tarx, bin); val duty = Upright(map("KFLDIMX"), bin)
+        val (limitAt, loads) = loadLimit(bin)
+        val mild = factors.x.minBy { abs(it - 20) }
+        for ((r, rpm) in factors.rpm.withIndex()) if (rpm >= 2000) {
+            val boost = pressures(bin)(rpm, at(limitAt, loads, rpm) * factors.z[r][factors.x.indexOf(mild)], mild) - 1013 * pressureUnit
+            val held = at(duty.rpm, duty.z.map { at(duty.x, it, boost + 50 * pressureUnit) }, rpm)
+            assertEquals(0.0, held, duty.count * 0.5, "$who: LDIATA stays, but KFLDIMX gives $held % at ${rpm.toInt()} rpm and 50 hPa over the $boost asked for at $mild °C")
+        }
+        proof.saw("Cold air", "no duty in mild air for LDIATA to take out", 0.0, 0.0)
+    }
+
     companion object {
         /** 1 hPa in psi, as the boost tables show it. */
         const val PSI = 0.0145038

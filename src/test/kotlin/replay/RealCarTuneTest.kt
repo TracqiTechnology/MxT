@@ -183,11 +183,13 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     step("throttle pressure ratio") { throttleRatio() }
                     step("boost ceiling") { boostTorque() }
                     step("load request") { loadRequest() }
+                    step("the monitor follows the torque model") { torqueMonitor() }
                     step("requested load limit") { limit("LDRXN", "protection", "me7-prot", 1 + tune.by(0.15), tune.sign) }
                     step("pressure ratio limit") { limit("KFLDHBN", "protection", "me7-prot", 1 + tune.by(0.10), tune.sign) }
                     step("load limit under knock") { limit("LDRXNZK", "protection", "me7-prot", 1 + tune.by(0.15), tune.sign) }
                     step("overboost limit") { limit("KFDLULS", "protection", "me7-prot", 1 + tune.by(0.10), tune.sign) }
                     step("load limit by intake temperature") { limit("KFTARX", "protection", "me7-prot", 1 + tune.by(0.05), tune.sign) }
+                    step("load and boost in cold air") { coldAir() }
                     step("torque monitor") { limit("KFMIZUFIL", "protection", "me7-prot", 1 + tune.by(0.05), tune.sign) }
                     step("full-load fuel") { limit("LAMFA", "fueling", "me7-fuelmap", 1 - tune.by(0.05), -tune.sign) }
                     step("protection fuel") { limit("KFLBTS", "fueling", "me7-fuelmap", 1 - tune.by(0.05), -tune.sign) }
@@ -195,6 +197,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                     step("boost sensor") { boostSensor() }
                     step("map-switch ignition") { switchIgnition() }
                     step("optimal ignition") { ignition(CalibrationMapSlot.KFZWOP) }
+                    step("the monitor follows optimal timing") { timingMonitor() }
                     step("ignition") { ignition(CalibrationMapSlot.KFZW) }
                     step("Simulate the tune") { simulate() }
                     step("boost control") { boostControl() }
@@ -351,7 +354,11 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             proof.saw("Injectors ${"%+.0f".format(Locale.ROOT, tune.by(25.0))} %", "FGAT0 factor (not writable)", 1.0, factor)
         }
 
-        /** KFMIOP / KFLMIOP for a higher or lower boost ceiling: its load axis must follow. */
+        /** The BIN before and after the torque page's one write, and the load requests the page showed for it. */
+        private var torqueWrite: Pair<ByteArray, ByteArray>? = null
+        private var requestsShown: List<List<String>> = emptyList()
+
+        /** KFMIOP / KFLMIOP for a higher or lower boost ceiling: its load axis must follow. KFMIRL / KFLMIRL goes into the file with it. */
         private fun SkikoComposeUiTest.boostTorque() {
             if (projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) == null) return
             tab("KFMIOP")
@@ -370,30 +377,118 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             waitForIdle()
             val shownLoad = axis("kfmiop-shared-x")
             val shown = cells("kfmiop-output")
+            val requests = projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.let { table(CalibrationMapSlot.KFMIRL) }
+            if (requests != null) {
+                tab("KFMIRL")
+                proof.assertShows("KFMIRL on opening", requests.z, before, cells("kfmirl-original"))
+                requestsShown = cells("kfmirl-calculated")
+                tab("KFMIOP")
+            }
             val listed = write("kfmiop-write-button", "kfmiop-write-status")
             val after = bin()
+            torqueWrite = before to after
             val step = "Boost ceiling x ${"%.2f".format(Locale.ROOT, factor)}"
-            proof.wrote(step, "KFMIOP", table, before, after, shown, direction = 0, listed = listed, movesAxes = true)
-            proof.assertTorqueRescaled(step, table, before, after, sensor)
+            val perLoad = proof.assertTorqueRescaled(step, table, before, after, sensor)
+            proof.wrote(step, "KFMIOP", table, before, after, shown, direction = 0, shares = listOfNotNull(requests), listed = listed, movesAxes = true, torqueScale = perLoad.takeIf { pair.platform == "ME7" })
             proof.wroteAxis(step, "KFMIOP load axis", table.otherAxis(before), before, after, shownLoad, tune.sign)
             awaitApp(CalibrationMapSlot.KFMIOP)
         }
 
-        /** KFMIRL / KFLMIRL as the inverse of the torque map just calculated: the requested load follows the boost. */
+        /** KFMIOP is on another torque scale now: ME7's monitor has its own copy, KFMI_UM, and cuts the fuel by it. */
+        private fun SkikoComposeUiTest.torqueMonitor() {
+            if (pair.platform != "ME7" || projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) == null) return
+            tab("KFMIOP")
+            val maps = listOf("KFMI_UM", "KFMIZUFIL", "KFMIZUOF")
+            if (projectFixture!!.tables.none { it.first.tableName.trim() == "KFMI_UM" }) {
+                assertTrue(!exists("kfmiop-monitor-warning"), "$name: ${textUnder("kfmiop-monitor-warning-text")}")
+                return
+            }
+            waitUntil("$name: the page warns about KFMI_UM", timeoutMillis = WAIT_MS) { exists("kfmiop-monitor-warning-text") && "KFMI_UM" in textUnder("kfmiop-monitor-warning-text") }
+            press("kfmiop-monitor-show")
+            fun offered() = onAllNodes(hasTestTag("kfmiop-monitor-write") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            for (map in maps) {
+                if (!exists("kfmiop-monitor-$map")) continue
+                click("kfmiop-monitor-$map")
+                if (!offered()) {
+                    assertTrue(map != "KFMI_UM", "$name: KFMI_UM cannot be written: ${textUnder("kfmiop-monitor-note")}")
+                    assertEquals("$map fits.", textUnder("kfmiop-monitor-note"), name)
+                    assertEquals(cells("kfmiop-monitor-input"), cells("kfmiop-monitor-output"), "$name: $map changes and cannot be written")
+                    continue
+                }
+                val before = bin()
+                val table = proof.shownTable(map, before, cells("kfmiop-monitor-input"))
+                val shown = cells("kfmiop-monitor-output")
+                press("kfmiop-monitor-write")
+                confirmWrite()
+                awaitWritten("kfmiop-monitor-status-$map", "$map written")
+                proof.wrote("Torque monitor", map, table, before, bin(), shown, direction = 0)
+                if (map == "KFMI_UM") table.assertFollows(table(CalibrationMapSlot.KFMIOP), before, bin(), name)
+                waitUntil("$name: the page has read the $map it wrote", timeoutMillis = WAIT_MS) { !offered() }
+            }
+            assertTrue(!exists("kfmiop-monitor-warning"), "$name: ${textUnder("kfmiop-monitor-warning-text")}")
+        }
+
+        /** KFZWOP and KFZWOP2 have other values now: the monitor's own optimal timing is KFZW_UM. */
+        private fun SkikoComposeUiTest.timingMonitor() {
+            if (pair.platform != "ME7" || projectFixture!!.findMap(CalibrationMapSlot.KFZWOP) == null) return
+            tab("KFZWOP")
+            val table = proof.xdf.tables.firstOrNull { it.name == "KFZW_UM" && it.x?.address != null && it.y?.address != null && proof.defines("KFZW_UM") }
+            if (table == null) {
+                assertTrue(!exists("kfzwop-monitor-warning"), "$name: ${textUnder("kfzwop-monitor-warning-text")}")
+                return
+            }
+            val second = if (exists("kfzwop-map-switched")) proof.xdf.tables.first { Regex("^KFZWOP2(?![A-Z0-9_])").containsMatchIn(it.name) } else null
+            val optimal = listOfNotNull(table(CalibrationMapSlot.KFZWOP), second)
+            /** By how much each cell is off what the monitor has to allow for. */
+            fun distances(bin: ByteArray) = table.otherAxis(bin).values(bin).flatten().flatMap { load ->
+                table.speedAxis(bin).values(bin).flatten().map { rpm -> table.at(bin, load, rpm) - optimal.maxOf { it.at(bin, load, rpm) } }
+            }
+            val before = bin()
+            val off = distances(before).any { it < -0.80 || it > 4.55 }
+            waitUntil("$name: the page ${if (off) "warns" else "doesn't warn"} about KFZW_UM", timeoutMillis = WAIT_MS) { exists("kfzwop-monitor-warning") == off }
+            if (!off) return
+            press("kfzwop-monitor-show")
+            val shown = cells("kfzwop-monitor-output")
+            press("kfzwop-monitor-write")
+            confirmWrite()
+            awaitWritten("kfzwop-monitor-status-KFZW_UM", "KFZW_UM written")
+            proof.wrote("Torque monitor", "KFZW_UM", table, before, bin(), shown, direction = 0)
+            assertTrue(distances(bin()).all { it in -0.76..4.51 }, "$name: KFZW_UM is off optimal timing: ${distances(bin())}")
+            waitUntil("$name: the warning about KFZW_UM is gone", timeoutMillis = WAIT_MS) { !exists("kfzwop-monitor-warning") }
+            openTab("Tables")
+        }
+
+        /**
+         * KFMIRL / KFLMIRL is the inverse of the torque map it was written with: the requested load follows the boost. Then
+         * one request is typed over, with KFMIOP kept, and only that cell of the file changes.
+         */
         private fun SkikoComposeUiTest.loadRequest() {
             if (projectFixture!!.findMap(CalibrationMapSlot.KFMIRL) == null || projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) == null) return
-            tab("KFMIRL")
             val table = table(CalibrationMapSlot.KFMIRL)
-            val before = bin()
-            click("kfmirl-use-kfmiop")
-            openTab("${if (med17) "KFLMIRL" else "KFMIRL"} (Comparison)")
-            proof.assertShows("KFMIRL on opening", table.z, before, cells("kfmirl-original"))
-            val shown = cells("kfmirl-calculated")
-            val listed = write("kfmirl-write-button", "kfmirl-write-status")
-            val after = bin()
-            proof.wrote("Load request", "KFMIRL", table, before, after, shown, direction = 0, listed = listed)
+            val (before, after) = torqueWrite ?: fail("$name: KFMIOP was not written")
+            // The file as it would be with KFMIRL alone written, its checksums too: the write itself was checked with KFMIOP.
+            val withRequests = SweepOracles.expectedChecksummedImage(before.copyOf().also { image -> for (at in table.z.bytes!!) image[at] = after[at] })
+            for (axis in listOfNotNull(table.x, table.y)) assertEquals(axis.values(before), axis.values(after), "$name: KFMIRL's axes stay")
+            proof.wrote("Load request", "KFMIRL", table, before, withRequests, requestsShown, direction = 0)
             proof.inverse("Load request", table, table(CalibrationMapSlot.KFMIOP), after, before)
             awaitApp(CalibrationMapSlot.KFMIRL)
+
+            tab("KFMIRL")
+            click("kfmiop-keep")
+            val offered = cells("kfmirl-calculated")
+            val row = offered.size / 2; val column = offered[row].lastIndex
+            val typed = "%.1f".format(Locale.ROOT, number(offered[row][column]) * (1 + tune.by(0.01)))
+            editCell("kfmirl-calculated-cell-$row-$column", typed)
+            val shown = cells("kfmirl-calculated")
+            assertEquals(number(typed), number(shown[row][column]), 0.0501, "$name: the typed load request")
+            val held = bin()
+            val listed = write("kfmiop-write-button", "kfmiop-write-status")
+            val edited = bin()
+            proof.wrote("Load request typed", "KFMIRL", table, held, edited, shown, direction = tune.sign, listed = listed)
+            val changed = table.z.values(held).flatten().zip(table.z.values(edited).flatten()).count { (old, new) -> old != new }
+            assertEquals(1, changed, "$name: only the typed load request changes")
+            awaitApp(CalibrationMapSlot.KFMIRL)
+            click("kfmiop-keep")
         }
 
         /** Limits & MAP: the table behind [spec] is scaled by [factor], or typed in where it is one value. */
@@ -427,7 +522,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             waitForIdle()
         }
 
-        /** KFZW and KFZWOP: ±1.5° in the high-load cells of three engine speeds, typed into the cells. */
+        /** KFZW and KFZWOP, then KFZW2 and KFZWOP2 where the page has them: ±1.5° in the high-load cells of three engine speeds, typed into the cells. */
         private fun SkikoComposeUiTest.ignition(slot: CalibrationMapSlot) {
             if (projectFixture!!.findMap(slot) == null) return
             val map = slot.name; val prefix = map.lowercase()
@@ -441,15 +536,29 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             }
             if (exists("$prefix-mode-single-map") && !exists("$prefix-write-button")) press("$prefix-mode-single-map")
             val table = table(slot)
+            typeTiming(map, prefix, table)
+            awaitApp(slot)
+            // The ME7's map for the switched cam. The small KPs don't have it on the same breakpoints, and then the page shows KFZW alone.
+            val second = proof.xdf.tables.filter { t ->
+                pair.platform == "ME7" && Regex("^${map}2(?![A-Z0-9_])").containsMatchIn(t.name) && t.x?.address == table.x?.address && t.y?.address == table.y?.address
+            }
+            if (!pair.isKp) assertEquals(second.isNotEmpty(), exists("$prefix-map-switched"), "$name: $map offers the map for the switched cam")
+            if (!exists("$prefix-map-switched")) return
+            click("$prefix-map-switched")
+            typeTiming("${map}2", prefix, second.firstOrNull() ?: fail("$name: the definition has no ${map}2 beside $map"))
+            click("$prefix-map-at-rest")
+        }
+
+        private fun SkikoComposeUiTest.typeTiming(map: String, prefix: String, table: RawXdf.Table) {
             val before = bin()
-            val opened = cells("$prefix-input")
+            val opened = cells("$prefix-calculated")
             proof.assertShows("$map on opening", table.z, before, opened)
             val rows = opened.size; val cols = opened[0].size
             val edited = (rows - 4..rows - 2).flatMap { r -> (cols - 3 until cols).map { c -> r to c } }
             for ((r, c) in edited) {
-                typeCell("$prefix-input", r, c, "%.2f".format(Locale.ROOT, number(opened[r][c]) + tune.by(1.5)))
+                typeCell("$prefix-calculated", r, c, "%.2f".format(Locale.ROOT, number(opened[r][c]) + tune.by(1.5)))
             }
-            val typed = cells("$prefix-input")
+            val typed = cells("$prefix-calculated")
             for (r in 0 until rows) for (c in 0 until cols) {
                 val want = number(opened[r][c]) + if (r to c in edited) tune.by(1.5) else 0.0
                 assertEquals(want, number(typed[r][c]), 0.0051, "$name: $map[$r][$c] on screen after typing")
@@ -459,7 +568,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             proof.wrote("Ignition ${"%+.1f".format(Locale.ROOT, tune.by(1.5))}°", map, table, before, after, typed, tune.sign, listed = listed)
             val stored = table.z.values(before).let { a -> table.z.values(after).let { b -> a.indices.sumOf { r -> a[r].indices.count { c -> a[r][c] != b[r][c] } } } }
             assertEquals(edited.size, stored, "$name: only the typed $map cells change")
-            awaitApp(slot)
+            awaitApp(table) { projectFixture!!.tables.firstOrNull { (def, _) -> def.zAxis.address == table.z.address }?.second }
         }
 
         /** Dead times: every voltage of the BIN's own table is typed in 10 % longer or shorter. */
@@ -707,6 +816,71 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             oracle.fuelSupply(table, before, after)
         }
 
+        /**
+         * Intake Temp: the load to ask for in cold air, on top of the load limits just scaled, with one cell of it set by hand:
+         * 3 % above what the page proposes, which it has to warn about, or 3 % below. Then a write for every map that changes.
+         */
+        private fun SkikoComposeUiTest.coldAir() {
+            if (pair.platform != "ME7" || !proof.defines("KFTARX")) return
+            tab("INTAKE_TEMP")
+            useLogs()
+            val start = bin()
+            val maps = listOf("FWFTBRTA", "KFTARX", "KFLDRL", "LDIATA")
+            fun offered(map: String) = onAllNodes(hasTestTag("iat-write-$map") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            // An ME7 axis has its count in front; the 2017 XDFs and the .kp, whose own bytes say 0x15FD8, read KFTARX with one that has none.
+            val speeds = if (pair.isKp) 0x15FD8 else proof.xdf.tables.first { it.name == "KFTARX" }.speedAxis(start).address!!
+            if (start[speeds - 2].toInt() or (start[speeds - 1].toInt() shl 8) != 8) {
+                waitUntil("$name: the page refuses the axis", timeoutMillis = LOGS_MS) { exists("iat-note") && idle() }
+                assertTrue("an axis the ECU does not use (0x${speeds.toString(16).uppercase()})" in textUnder("iat-note"), "$name: ${textUnder("iat-note")}")
+                assertTrue(!exists("iat-target-cell-0-0") && maps.none(::offered), "$name: the page still offers a write")
+                return
+            }
+            waitUntil("$name: the load in cold air is worked out", timeoutMillis = LOGS_MS) { exists("iat-target-cell-0-0") && idle() }
+            val target = cells("iat-target")
+            fun header(axis: String, i: Int) = number(textUnder("iat-target-$axis-$i"))
+            val row = target.indices.minBy { abs(header("y", it) - 5000) }
+            val column = target[row].indices.minBy { header("x", it) }
+            val byHand = "%.1f".format(Locale.ROOT, number(target[row][column]) * (1 + tune.by(0.03)))
+            typeCell("iat-target", row, column, byHand)
+            waitUntil("$name: the page takes $byHand % over", timeoutMillis = LOGS_MS) { idle() && exists("iat-reset") && cells("iat-target")[row][column].toDouble() == byHand.toDouble() }
+            val (rpm, tans) = header("y", row) to header("x", column)
+            assertEquals(tune == Tune.MORE, exists("iat-over-limit") && "${rpm.toInt()} rpm" in textUnder("iat-over-limit"), "$name: a load of $byHand % set by hand for ${target[row][column]} % proposed")
+
+            val limits = mutableMapOf<Double, List<String>>()
+            for (map in maps) {
+                val view = "iat-view-${listOf("KFTARX", "LDIATA", "KFLDRL", "FWFTBRTA").indexOf(map) + 1}"
+                if (!offered(map)) {
+                    assertTrue(map != "KFTARX", "$name: cold air changes nothing: ${textUnder("iat-note")}")
+                    if (!proof.defines(map)) continue
+                    click(view)
+                    val reason = textUnder("iat-view-note")
+                    println("    $name: $map stays: $reason")
+                    assertTrue(reason.startsWith("Unchanged: "), "$name: $map cannot be written, and the page gives the reason '$reason'")
+                    if (map == "LDIATA") oracle.noDutyInMildAir(proof.xdf.tables.first { it.name == "KFTARX" }, bin())
+                    if (exists("iat-$map-proposed-cell-0-0")) assertEquals(cells("iat-$map-current"), cells("iat-$map-proposed"), "$name: $map changes and cannot be written")
+                    continue
+                }
+                if (map == "KFTARX") {
+                    click("iat-view-5")
+                    val asked = proof.xdf.tables.first { it.name == "KFTARX" }.speedAxis(bin()).values(bin()).flatten().filter { it >= 2000 }
+                        .associateWith { rpm -> Regex("(-?\\d+\\.\\d) psi").findAll(textUnder("iat-request-${rpm.toInt()}")).map { it.groupValues[1].toDouble() }.toList() }
+                    oracle.coldRequests(proof.xdf.tables.first { it.name == "KFTARX" }, bin(), asked)
+                    byTag(Regex("iat-limit-(\\d+)-(\\d+)")).entries.groupBy({ it.key.first.toDouble() }, { it.key.second to it.value }).mapValuesTo(limits) { (_, v) -> v.sortedBy { it.first }.map { it.second } }
+                }
+                click(view)
+                val before = bin()
+                val table = proof.shownTable(map, before, cells("iat-$map-current"))
+                val shown = cells("iat-$map-proposed")
+                press("iat-write-$map")
+                confirmWrite()
+                awaitWritten("iat-write-status-$map", "$map written")
+                proof.wrote("Cold air", map, table, before, bin(), shown, direction = 0)
+                waitUntil("$name: the page has read the $map it wrote", timeoutMillis = LOGS_MS) { idle() && !offered(map) }
+                if (map == "KFTARX") oracle.coldAir(table, before, bin(), limits, Triple(rpm, tans, byHand.toDouble()))
+            }
+            assertTrue(maps.none(::offered), "$name: every map is written, and the page still offers ${maps.filter(::offered)}")
+        }
+
         /** The boost sensor (DSLGRAD, DSLOFS): two points of the data sheet of one with 5 % more or less range. A 5120 BIN stores half. */
         private fun SkikoComposeUiTest.boostSensor() {
             if (pair.platform != "ME7" || !proof.defines("DSLGRAD") || !proof.defines("DSLOFS")) return
@@ -752,7 +926,6 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val top = number(axis("kfzw-switch-x").last())
             val target = "%.0f".format(Locale.ROOT, top * (1 + tune.by(0.10)))
             onNodeWithTag("kfzw-switch-target-max-load").performScrollTo().performTextReplacement(target)
-            clickText("Apply to All", startsWith = false)
             val shown = axis("kfzw-switch-x")
             val warned = exists("kfzw-switch-upward-extrap-warning")
             val listed = write("kfzw-switch-write-button", "kfzw-switch-write-status")
@@ -1054,7 +1227,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 openSection("Calibration")
                 if (projectFixture!!.findMap(CalibrationMapSlot.KFZW) != null) {
                     tab("KFZW")
-                    proof.assertShows("KFZW after a restart", table(CalibrationMapSlot.KFZW).z, finished, cells("kfzw-input"))
+                    proof.assertShows("KFZW after a restart", table(CalibrationMapSlot.KFZW).z, finished, cells("kfzw-calculated"))
                 }
                 if (projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null) {
                     tab("KFMIOP")
@@ -1062,7 +1235,6 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 }
                 if (projectFixture!!.findMap(CalibrationMapSlot.KFMIRL) != null && projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null) {
                     tab("KFMIRL")
-                    openTab("${if (med17) "KFLMIRL" else "KFMIRL"} (Comparison)")
                     proof.assertShows("KFMIRL after a restart", table(CalibrationMapSlot.KFMIRL).z, finished, cells("kfmirl-original"))
                 }
                 listOf(CalibrationMapSlot.KRKTE_PFI, CalibrationMapSlot.KRKTE).firstOrNull { projectFixture!!.findMap(it) != null }?.let { slot ->
@@ -1086,7 +1258,14 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
 
         private fun SkikoComposeUiTest.tab(id: String) {
             val family = projectFixture!!.openCar!!.family
-            openTab(ui.navigation.CalibrationTab.valueOf(id).labelFor(family))
+            val names = ecu.registry.EcuModules.forPlatform(family).workflow.nomenclature
+            openTab(when (id) {
+                "KFMIOP" -> names.kfmiopLabel
+                "KFMIRL" -> names.kfmirlLabel
+                "KFZWOP" -> names.kfzwopLabel
+                "KFZW" -> "KFZW"
+                else -> ui.navigation.CalibrationTab.valueOf(id).labelFor(family)
+            })
         }
 
         private fun SkikoComposeUiTest.ticked(tag: String): Boolean =

@@ -129,9 +129,10 @@ class NewCarReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) { runCatching { text(cell) == "5000.00" }.getOrDefault(false) }
             editCell(cell, "5200")
             onNodeWithTag(cell).assertTextEquals("5200.00")
-            onNodeWithText("Write KFMIOP to R1").performClick()
+            onNodeWithText("Write KFMIOP + KFMIRL to R1").performClick()
             waitForIdle()
-            onNodeWithText("Are you sure you want to write KFMIOP to the binary?").assertExists()
+            // 100 % torque stood for 212.93 % load and now for 248.23 %, rl of 2550 mbar: x 0.858, and 600 Nm / 0.858 = 699.
+            onNodeWithText("Are you sure you want to write KFMIOP and KFMIRL to the binary? Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.858, MDNORM 600 → 700 Nm.").assertExists()
             mainClock.autoAdvance = false   // keep "Written successfully" on screen long enough to read
             onNodeWithText("Write anyway").performClick()
             mainClock.advanceTimeByFrame()

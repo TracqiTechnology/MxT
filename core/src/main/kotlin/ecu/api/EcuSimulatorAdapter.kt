@@ -71,6 +71,9 @@ interface EcuSimulatorAdapter {
     /** Maximum WGDC ceiling (%) permitted by the ECU boost controller (100% MED17, 95% ME7/MED9). */
     val maxWgdcPct: Double
 
+    /** True when the ECU closes its throttle to hold the manifold at the request once boost runs over it (ME7 BGPSSOL, KFVPDKSD/E). */
+    val throttleHoldsRequest: Boolean get() = false
+
     /** Primary bundled `.mxtprofile.json` resource path for headless snapshot loading. */
     val defaultProfileResourcePath: String
 

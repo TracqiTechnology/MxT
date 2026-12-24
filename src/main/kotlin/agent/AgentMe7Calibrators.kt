@@ -19,17 +19,25 @@ import domain.math.RescaleAxis
 import domain.math.map.Map3d
 import domain.model.closedloopfueling.ClosedLoopFuelingCorrectionManager
 import domain.model.fkkvs.FkkvsAnalyzer
+import domain.model.intaketemp.IntakeTempCalibrator
+import domain.model.intaketemp.IntakeTempLogs
+import domain.model.intaketemp.IntakeTempTables
 import domain.model.kfvpdksd.Kfvpdksd
 import domain.model.krkte.KrkteCalculator
 import domain.model.ldrpid.LdrpidCalculator
 import domain.model.me7.MapSensorWizard
 import domain.model.me7.Me7ProtectionMaps
+import domain.model.kfzw.CamTiming
+import domain.model.me7.MonitorMap
+import domain.model.me7.TorqueMonitor
 import domain.model.mlhfm.MlhfmCurve
 import domain.model.mlhfm.MlhfmFitter
 import domain.model.openloopfueling.correction.OpenLoopMlhfmCorrectionManager
+import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.wdkugdn.Wdkugdn
 import domain.model.wdkugdn.WdkugdnCam
 import domain.model.wdkugdn.WdkugdnSetup
+import ecu.api.EcuLogAdapter
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -65,9 +73,11 @@ internal object AgentMe7Calibrators {
             "ldrpid" -> me7Ldrpid(engine, args, apply, dryRun)
             "map_5120" -> me7Map5120(engine, args, apply, dryRun)
             "fkkvs" -> me7Fkkvs(engine, args, apply, dryRun)
+            "intake_temp" -> me7IntakeTemp(engine, args, apply, dryRun)
+            "torque_monitor" -> me7TorqueMonitor(engine, apply, dryRun)
             "protection" -> me7ProtectionAudit(engine)
             else -> errorObj(
-                "Unknown ME7 calculator '$calc'. Use: krkte, mlhfm, plsol, kfmiop, kfmirl, kfzw, kfzwop, kfvpdksd, wdkugdn, ldrpid, map_5120, fkkvs, protection"
+                "Unknown ME7 calculator '$calc'. Use: krkte, mlhfm, plsol, kfmiop, kfmirl, kfzw, kfzwop, kfvpdksd, wdkugdn, ldrpid, map_5120, fkkvs, intake_temp, torque_monitor, protection"
             )
         }
     }
@@ -440,6 +450,99 @@ internal object AgentMe7Calibrators {
             put("min_delta", num(delta.minDelta, 4))
             put("max_delta", num(delta.maxDelta, 4))
             put("warnings", JsonArray(res.warnings.map { JsonPrimitive(it) }))
+            writeRes?.let { put("write_result", it) }
+        }
+    }
+
+    /** KFTARX, LDIATA, KFLDRL and FWFTBRTA for cold air, from the ECU's own model and, when logs are loaded, what they show. */
+    private fun me7IntakeTemp(engine: MxTAgentEngine, args: JsonObject, apply: Boolean, dryRun: Boolean): JsonObject {
+        val logs = ecu.registry.EcuModules.forPlatform(engine.platform).logs
+        require(logs.supportsConsumer(EcuLogAdapter.LogConsumer.INTAKE_TEMP)) { "intake_temp is for ME7 only; this is ${engine.platform}." }
+        val peak = args.dbl("peak_load_pct")
+        require(peak == null || peak in 50.0..480.0) { "peak_load_pct must be a load in percent, 50 to 480." }
+        val physics = ecu.registry.EcuModules.forPlatform(engine.platform).physics
+        val fueling = engine.activeCar()?.setup?.settings?.primaryFueling
+        val snapshot = EcuCalibrationSnapshot.fromMapList(
+            mapList = engine.mapList,
+            platform = engine.platform,
+            label = engine.activeBinFile?.name ?: "Active BIN",
+            binFile = engine.activeBinFile,
+            displacementLiters = fueling?.let { data.profile.ProfileCatalog.totalDisplacement(it.displacement, it.numCylinders) } ?: physics.defaultDisplacementLiters,
+            cylinders = fueling?.numCylinders ?: physics.defaultCylinders,
+            hack5120 = engine.hack5120,
+            selectedMaps = IntakeTempTables.exactPicks(engine.activeCar()?.setup?.maps.orEmpty(), engine.mapList)
+        )
+        val res = IntakeTempCalibrator.analyze(
+            calibration = snapshot,
+            tables = IntakeTempTables.resolve(engine.mapList, engine.findMap("KFLDRL"), requireNotNull(engine.activeBinFile) { "Load a BIN first." }.readBytes()),
+            rows = IntakeTempLogs.load(engine.loadedLogFiles, engine.hack5120),
+            peakLoadPct = peak
+        ) { definition, value -> engine.binWriteGateway.storedValue(definition.zAxis, value) }
+        requireNotNull(res.kftarx) { res.notes.first() }
+        res.changed.forEach { engine.pendingProposals[it.definition.tableName] = it.definition to it.proposed }
+        val writeRes = if ((apply || dryRun) && res.changed.isNotEmpty()) {
+            engine.commitMultiTableBatch(res.changed.map { it.definition to it.proposed }, dryRun = dryRun)
+        } else null
+        return okObj {
+            put("calculator", "me7.intake_temp")
+            put("reference_iat_c", num(res.referenceC, 2))
+            put("cold_iat_c", num(res.coldC, 2))
+            put("peak_load_pct", num(res.peakLoadPct, 1))
+            put("cold_full_pedal_samples", res.coldRows)
+            putJsonArray("cold_requests") {
+                res.requests.forEach { q ->
+                    addJsonObject {
+                        put("rpm", num(q.rpm, 0))
+                        put("reference_load_pct", num(q.referenceLoadPct, 1))
+                        put("reference_mbar", num(q.referencePressure, 0))
+                        put("cold_load_pct", num(q.coldLoadPct, 1))
+                        put("cold_mbar", num(q.coldPressure, 0))
+                        put("proposed_cold_load_pct", num(q.proposedColdLoadPct, 1))
+                        put("proposed_cold_mbar", num(q.proposedColdPressure, 0))
+                        put("limited_by", q.limit.label)
+                    }
+                }
+            }
+            putJsonArray("tables") {
+                listOfNotNull(res.kftarx, res.ldiata, res.kfldrl, res.fwftbrta).forEach { t ->
+                    addJsonObject {
+                        put("map", t.definition.tableName)
+                        put("changed_cells", t.changedCells)
+                        put("note", t.note)
+                    }
+                }
+            }
+            put("notes", JsonArray(res.notes.map { JsonPrimitive(it) }))
+            writeRes?.let { put("write_result", it) }
+        }
+    }
+
+    /** KFMI_UM, KFMIZUFIL and KFMIZUOF for the KFMIOP that is in the file, and KFZW_UM for its KFZWOP: it runs after those are written. */
+    private fun me7TorqueMonitor(engine: MxTAgentEngine, apply: Boolean, dryRun: Boolean): JsonObject {
+        val module = ecu.registry.EcuModules.forPlatform(engine.platform)
+        require(module.workflow.capabilities.hasTorqueMonitor) { "torque_monitor is for ME7 only; this is ${engine.platform}." }
+        val (definition, stored) = requireNotNull(engine.findMap("KFMIOP")) { "KFMIOP map not found" }
+        val optimal = engine.findMap("KFZWOP")
+        val tables = TorqueMonitor.check(module.physics.normalizeKfmiop(stored, definition), engine.mapList) { engine.binWriteGateway.encodableRange(it.zAxis)?.endInclusive } +
+            listOfNotNull(TorqueMonitor.timing(listOfNotNull(optimal?.second, CamTiming.switched(optimal, engine.mapList)?.second), engine.mapList))
+        require(tables.isNotEmpty()) { "This definition has none of ${MonitorMap.entries.joinToString()}." }
+        val off = tables.filter { it.changedCells > 0 }
+        (tables - off.toSet()).forEach { engine.pendingProposals.remove(it.definition.tableName) }
+        off.forEach { engine.pendingProposals[it.definition.tableName] = it.definition to it.proposed }
+        val writeRes = if ((apply || dryRun) && off.isNotEmpty()) {
+            engine.commitMultiTableBatch(off.map { it.definition to it.proposed }, dryRun = dryRun)
+        } else null
+        return okObj {
+            put("calculator", "me7.torque_monitor")
+            putJsonArray("tables") {
+                tables.forEach { t ->
+                    addJsonObject {
+                        put("map", t.definition.tableName)
+                        put("changed_cells", t.changedCells)
+                        put("note", t.note)
+                    }
+                }
+            }
             writeRes?.let { put("write_result", it) }
         }
     }

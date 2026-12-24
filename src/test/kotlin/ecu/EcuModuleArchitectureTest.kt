@@ -226,8 +226,8 @@ class EcuModuleArchitectureTest {
         }
 
         // Spot-check key nomenclature and capability distinctions
-        assertEquals("KFLMIOP", CalibrationTab.KFMIOP.labelFor(EcuPlatform.MED17))
-        assertEquals("KFMDOPT", CalibrationTab.KFMIOP.labelFor(EcuPlatform.MOTRONIC))
+        assertEquals("KFLMIOP / KFLMIRL", CalibrationTab.TORQUE.labelFor(EcuPlatform.MED17))
+        assertEquals("KFMDOPT", CalibrationTab.TORQUE.labelFor(EcuPlatform.MOTRONIC))
         assertEquals("KFVPDKLD", CalibrationTab.KFVPDKSD.labelFor(EcuPlatform.MED9))
         assertEquals("KRKATE", EcuModules.forPlatform(EcuPlatform.MED17).workflow.nomenclature.krkteLabel)
         assertEquals("FGAT0", EcuModules.forPlatform(EcuPlatform.MOTRONIC).workflow.nomenclature.fuelingPrimaryTabLabel)
@@ -2611,7 +2611,9 @@ class EcuModuleArchitectureTest {
             "ui/screens/fueling/FuelingScreen.kt",
             "ui/screens/krkte/KrkteScreen.kt",
             "ui/screens/kfmiop/KfmiopScreen.kt",
-            "ui/screens/kfmirl/KfmirlScreen.kt",
+            "ui/screens/kfmirl/KfmirlView.kt",
+            "ui/screens/kfmirl/KfmirlState.kt",
+            "ui/screens/kfzw/TimingScreen.kt",
             "ui/screens/plsol/PlsolScreen.kt",
             "ui/screens/ldrpid/LdrpidScreen.kt",
             "ui/screens/kfzw/KfzwScreen.kt",

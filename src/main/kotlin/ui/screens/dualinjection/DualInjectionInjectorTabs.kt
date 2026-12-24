@@ -53,19 +53,6 @@ internal fun PortInjectorTab(
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("Port Injector (PFI) Scaling", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    "MED17 2.5T dual-fuel: port injectors deliver fuel into the intake manifold. " +
-                        "Compute KRKATE_PFI scale factor when upgrading port injectors.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "te_pfi = rk_w × KRKATE_PFI × portShare + TVUB_PFI(ubat)",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace
-                )
             }
         }
 
@@ -226,8 +213,7 @@ internal fun PortInjectorTab(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "On DS1, map-switch KRKATE_PFI scalars overwrite the native scalar. Each slot scales " +
-                            "from its own current BIN value × scaleFactor, preserving E0 vs E100 ratios.",
+                        "DS1 reads these slots, not the native scalar.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
@@ -350,26 +336,6 @@ internal fun DirectInjectorTab(
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("Direct Injector (GDI) Scaling", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    "MED17 2.5T dual-fuel: direct injectors deliver fuel into the combustion chamber " +
-                        "at high pressure (nominal 240 bar abs at full load). Compute KRKATE_GDI scale factor when upgrading DI injectors.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "te_gdi = rk_w × KRKATE_GDI × (1 − portShare)",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "Note: DI dead time (TVUB_GDI) is not tunable on MED17. " +
-                        "The DI driver firmware handles injector timing internally.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.tertiary
-                )
             }
         }
 
@@ -521,8 +487,7 @@ internal fun DirectInjectorTab(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "On DS1, map-switch KRKATE_GDI scalars overwrite the native scalar. Each slot scales " +
-                            "from its own current BIN value × scaleFactor, preserving E0 vs E100 ratios.",
+                        "DS1 reads these slots, not the native scalar.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)

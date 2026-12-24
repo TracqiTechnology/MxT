@@ -152,7 +152,7 @@ internal object ConfigurationW6 {
 
     // ── nyet ──────────────────────────────────────────────────────────────
     // Neither the nyet XDF nor the nyet KP defines KFZW or KFMIOP.
-    private const val NO_KFZW = "Select both KFZW and KFMIOP map definitions above."
+    private const val NO_KFZW = "Select both KFZW and KFMIOP map definitions."
 
     /** KFMIRL on the nyet 5120 BIN: z u16 LE x 0.023438 at 0x14BEE, 16 x 12. [0][0] = `39 01` = 313 -> 7.34;
      *  [0][11] (0x14C04) = 8149 -> 190.996 ("191"); [8][5] (0x14CB8) = 3251 -> 76.2. */
@@ -162,7 +162,7 @@ internal object ConfigurationW6 {
     const val NYET_KFMIRL_X0 = "0"
     const val NYET_KFMIRL_X11 = "99.91"
     const val NYET_KFMIRL_Y0 = "440"
-    const val NO_KFMIOP = "Select the KFMIOP map definition above."
+    const val NO_KFMIOP = "Select the KFMIOP map definition."
 
     // ── Motronic ──────────────────────────────────────────────────────────
     /** 06A906018CG.xdf MLHFM: u16 LE at 0x7554, 0.125 x X - 200. Rows 0, 50, 100, 255: `40 06` = 1600 -> 0,

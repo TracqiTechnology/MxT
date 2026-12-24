@@ -407,12 +407,8 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                     iop != null && abs(iop.yAxis[15] - 7200.0) < 0.5 && iop.xAxis[10] > 270.0
                 }
 
-                // ── R1 Step 5: KFMIRL transfer & write ───────────────────────────
-                openTab("KFMIRL")
-                click("kfmirl-use-kfmiop")
-                clickWrite("kfmirl-write-button")
-                confirm("Yes")
-                assertEquals("Written successfully", textUnder("kfmirl-write-status"))
+                // ── R1 Step 5: KFMIRL came with it ───────────────────────────────
+                assertKfmirlFollows()
                 awaitMapParsed {
                     val irl = projectFixture!!.findMap(CalibrationMapSlot.KFMIRL)?.second
                     irl != null && irl.zAxis[15][11] > 260.0
@@ -496,26 +492,17 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 }
                 assertEquals(listOf("4500", "4200"), analyzedPressures(), "R2 KFMIOP analyzed pressures on 4.5-bar MAP")
 
-                // ── R2 Step 9: KFMIRL 900 HP transfer + Input Load axis edit + RPM axis edit + Input cell edit ─
-                openTab("KFMIRL")
-                assertEquals("A calculated KFMIOP result is available from the KFMIOP tab.", textUnder("kfmirl-workspace-status"))
-                click("kfmirl-use-kfmiop")
-                openTab("KFMIRL (Comparison)")
+                // ── R2 Step 9: KFMIRL came with the KFMIOP write; one load request typed in, and KFMIRL written alone ─
+                assertKfmirlFollows()
+                click("kfmiop-keep")
+                assertEquals("7600", textUnder("kfmirl-output-y_cell_0_15").toDouble().toInt().toString(), "KFMIRL takes KFMIOP's 7600 rpm")
                 val peakLoadBeforeEdit = grid("kfmirl-calculated", 16, 12)[15][11].toDouble()
-                openTab("KFMIOP (Input)")
-                // Stretch input KFMIOP top load breakpoint to 395%, RPM breakpoint to 7600, and edit top-load input torque cell!
-                editCell("kfmirl-input-x_cell_0_10", "395.0")
-                editCell("kfmirl-output-y_cell_0_15", "7600")
-                editCell("kfmirl-input-cell-15-10", "96.0")
-                openTab("KFMIRL (Comparison)")
+                editCell("kfmirl-calculated-cell-15-11", "390")
                 val peakLoadAfterEdit = grid("kfmirl-calculated", 16, 12)[15][11].toDouble()
-                assertTrue(
-                    abs(peakLoadAfterEdit - peakLoadBeforeEdit) > 1.0 && peakLoadAfterEdit > 375.0,
-                    "Editing KFMIRL input load axis (395%) + torque cell (96%) must recalculate peak load (was $peakLoadBeforeEdit, now $peakLoadAfterEdit)"
-                )
-                clickWrite("kfmirl-write-button")
+                assertEquals(390.0, peakLoadAfterEdit, "typed over $peakLoadBeforeEdit")
+                clickWrite("kfmiop-write-button")
                 confirm("Yes")
-                assertEquals("Written successfully", textUnder("kfmirl-write-status"), "R2 900HP KFMIRL status")
+                assertEquals("Written successfully", textUnder("kfmiop-write-status"), "R2 900HP KFMIRL status")
                 r2KfmirlWritten = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFMIRL, "KFMIRL R2")
                 assertEquals(7600.0, r2KfmirlWritten.yAxis[15], 1.0, "R2 KFMIRL edited RPM[15]=7600 on disk")
                 assertEquals(peakLoadAfterEdit, r2KfmirlWritten.zAxis[15][11], 0.15, "R2 900HP KFMIRL peak load on disk must match recalculated UI cell")
@@ -526,10 +513,10 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
 
                 // ── R2 Step 10: KFZWOP 900 HP axis sync + high-load MBT cell edit + write ─
                 openTab("KFZWOP")
-                // Edit a top-load MBT timing cell in kfzwop-input and write KFZWOP cleanly!
-                val origZwopCell = grid("kfzwop-input", 16, 11)[15][10].toDouble()
+                // Edit a top-load MBT timing cell and write KFZWOP cleanly!
+                val origZwopCell = grid("kfzwop-calculated", 16, 11)[15][10].toDouble()
                 val editedZwopVal = (origZwopCell - 3.0).coerceAtLeast(10.0)
-                editCell("kfzwop-input-cell-15-10", String.format(java.util.Locale.ROOT, "%.2f", editedZwopVal))
+                editCell("kfzwop-calculated-cell-15-10", String.format(java.util.Locale.ROOT, "%.2f", editedZwopVal))
                 clickWrite("kfzwop-write-button")
                 // Shared X/Y axes were already updated by Step 8 KFMIOP, so editing only Z-cells has no axis impact -> "Yes"
                 confirm("Yes")
@@ -543,25 +530,23 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 openTab("KFZW")
                 click("kfzw-sync-x-apply")
                 click("kfzw-sync-y-apply")
-                // Stretch top 16-bit load breakpoint to 390% and edit input high-load timing cells
-                // with a realistic E85 retard slope (-0.75 deg across 168% -> 191.23% load) so linear
-                // extrapolation out to 390% load lands at a safe high-boost E85 timing value!
+                // Stretch the top 16-bit load breakpoint to 390% and type the timing the top two breakpoints get there.
                 editCell("kfzw-input-x_cell_0_11", "390.0")
-                editCell("kfzw-input-cell-13-10", "6.75")
-                editCell("kfzw-input-cell-13-11", "6.00")
-                editCell("kfzw-input-cell-15-10", "9.00")
-                editCell("kfzw-input-cell-15-11", "8.25")
-                val expectedZwRow13 = 6.00 + ((6.00 - 6.75) / (191.23 - 168.0)) * (390.0 - 191.23)
-                val expectedZwRow15 = 8.25 + ((8.25 - 9.00) / (191.23 - 168.0)) * (390.0 - 191.23)
+                editCell("kfzw-calculated-cell-13-10", "6.75")
+                editCell("kfzw-calculated-cell-13-11", "-0.75")
+                editCell("kfzw-calculated-cell-15-10", "9.00")
+                editCell("kfzw-calculated-cell-15-11", "1.50")
                 clickWrite("kfzw-write-button")
                 confirm("Write anyway")
                 assertEquals("Written successfully", textUnder("kfzw-write-status"), "R2 16-bit KFZW write status")
                 r2KfzwWritten = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KFZW, "KFZW 16-bit R2")
                 assertEquals(390.0, r2KfzwWritten.xAxis[11], 0.5, "R2 16-bit KFZW load[11]=390% on disk")
                 assertEquals(7600.0, r2KfzwWritten.yAxis[15], 45.0, "R2 16-bit KFZW RPM[15]~7600 on disk")
-                assertEquals(expectedZwRow13, r2KfzwWritten.zAxis[13][11], 0.8, "R2 KFZW interior RPM cell[13][11] extrapolated on disk")
-                assertEquals(expectedZwRow15, r2KfzwWritten.zAxis[14][11], 0.8, "R2 KFZW extended 7000 RPM cell[14][11] holds top-RPM extrapolated value")
-                assertEquals(expectedZwRow15, r2KfzwWritten.zAxis[15][11], 0.8, "R2 KFZW extended 7600 RPM cell[15][11] extrapolated on disk")
+                assertEquals(listOf(6.75, -0.75), r2KfzwWritten.zAxis[13].takeLast(2), "R2 KFZW row 13 on disk is what was typed")
+                // Not typed. The file's last speed row ends in raw 3 and -2 (x0.75) at 168.0 and 191.2 %: 2.25 to -1.5 degrees over 23.2 %
+                // comes to about -33.6 at 390 %, and MxT doesn't stretch timing below -13.5.
+                assertEquals(-13.5, r2KfzwWritten.zAxis[14][11], "R2 KFZW 7000 RPM cell[14][11] on disk")
+                assertEquals(listOf(9.0, 1.5), r2KfzwWritten.zAxis[15].takeLast(2), "R2 KFZW row 15 on disk is what was typed")
 
                 // ── R2 Step 12: KFVPDKSD/E multi-log + high-boost write (shared KFVPDKSE) ─
                 openTab("KFVPDKSD/E")

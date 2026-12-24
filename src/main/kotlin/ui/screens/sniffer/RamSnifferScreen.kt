@@ -64,12 +64,6 @@ fun RamSnifferScreen() {
             style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.padding(bottom = 4.dp)
         )
-        Text(
-            text = "Discover RAM addresses in unknown ECU binaries using byte-pattern signatures from a reference binary with known addresses (DAMOS/A2L/.ecu).",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 16.dp)
-        )
 
         // Platform selector
         Row(

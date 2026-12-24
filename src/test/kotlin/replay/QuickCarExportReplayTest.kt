@@ -50,7 +50,7 @@ class QuickCarExportReplayTest : QuickCarBase() {
             waitUntil(timeoutMillis = WAIT_MS) { runCatching { text(cell) == "5000.00" }.getOrDefault(false) }
             editCell(cell, "5200")
             onNodeWithTag(cell).assertTextEquals("5200.00")
-            onNodeWithText("Write KFMIOP to R1").performClick()
+            onNodeWithText("Write KFMIOP + KFMIRL to R1").performClick()
             waitForIdle()
             onNodeWithText("Write anyway").performClick()
             val draftBin = File(store.carDir(car.id), "draft/R1.bin")
@@ -90,7 +90,7 @@ class QuickCarExportReplayTest : QuickCarBase() {
             waitForTag(cell)
             waitUntil(timeoutMillis = WAIT_MS) { runCatching { text(cell) == "5000.00" }.getOrDefault(false) }
             editCell(cell, "5200")
-            onNodeWithText("Write KFMIOP to R1").performClick()
+            onNodeWithText("Write KFMIOP + KFMIRL to R1").performClick()
             waitForIdle()
             onNodeWithText("Write anyway").performClick()
             val draftBin = File(store.carDir(car.id), "draft/R1.bin")

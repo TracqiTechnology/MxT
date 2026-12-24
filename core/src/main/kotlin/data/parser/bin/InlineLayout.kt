@@ -139,6 +139,9 @@ object InlineLayout {
     private fun ownCountMatches(bytes: ByteArray, axis: AxisDefinition, address: Int): Boolean =
         countBefore(bytes, axis, address) == axis.indexCount.toLong()
 
+    /** Whether ME7 can be reading [axis] where the definition puts it: the count it takes the size from is in front. */
+    fun hasEcuCount(bytes: ByteArray, axis: AxisDefinition): Boolean = simple(axis) && ownCountMatches(bytes, axis, axis.address)
+
     /** MED9 style: `[nx][ny]` in front of x, with y straight after x. */
     private fun mapHeaderMatches(bytes: ByteArray, x: AxisDefinition, y: AxisDefinition, xAddress: Int, yAddress: Int): Boolean =
         x.sizeBits == y.sizeBits && x.lsbFirst == y.lsbFirst &&

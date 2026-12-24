@@ -30,6 +30,7 @@ interface EcuLogAdapter {
         WDKUGDN,
         FKKVS,
         KFZW_KNOCK,
+        INTAKE_TEMP,
         SIMULATOR
     }
 

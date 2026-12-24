@@ -94,8 +94,8 @@ class Med17KfmiopReplayTest : ReplayTestBase() {
 
             // 3. Write through the production dialog.
             clickWriteAndConfirm(
-                "Write KFLMIOP to R1",
-                "Are you sure you want to write KFLMIOP to the binary?"
+                "Write KFLMIOP + KFLMIRL to R1",
+                "Are you sure you want to write KFLMIOP and KFLMIRL to the binary?"
             )
 
             // 4. Exact hand-derived bytes on disk.

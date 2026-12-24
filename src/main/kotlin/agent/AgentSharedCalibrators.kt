@@ -14,7 +14,9 @@ import domain.math.AxisRescaler
 import domain.math.RescaleAxis
 import domain.math.map.Map3d
 import domain.model.kfmiop.Kfmiop
+import domain.model.me7.TorqueReference
 import domain.model.kfmirl.KfmirlInverse
+import domain.model.kfzw.CamTiming
 import domain.model.kfzw.Kfzw
 import domain.model.kfzw.KfzwKnockOverlay
 import ecu.api.EcuPhysicsModel
@@ -231,11 +233,17 @@ internal object AgentSharedCalibrators {
                 mDef to Map3d(mMap).apply { zAxis[0][0] = effectiveMdnormNm!! }
             }
         } else emptyList()
+        val reference = if (ecuModule.workflow.capabilities.scalesTorqueReference) {
+            TorqueReference.of(calc, engine.mapList, engine.binWriteGateway::storedValue)
+        } else null
         val writeRes = if (apply || dryRun) {
             if (mdnormWrites.isNotEmpty()) {
                 engine.commitMultiTableBatch(listOf(def to writeMap) + mdnormWrites, dryRun = dryRun)
             } else {
-                engine.commitOrPreviewBatch(def to writeMap, baseMap, dryRun = dryRun)
+                engine.commitOrPreviewBatch(
+                    def to writeMap, baseMap, dryRun = dryRun,
+                    complete = { batch -> reference?.addTo(batch) ?: batch },
+                )
             }
         } else null
         if (!encodableOverflow && (writeRes == null || writeRes["ok"]?.jsonPrimitive?.booleanOrNull == true)) {
@@ -257,6 +265,7 @@ internal object AgentSharedCalibrators {
             put("current_max_boost_mbar", num(calc.maxBoostPressure, 1))
             currentMdnormNm?.let { put("current_mdnorm_nm", num(it, 1)) }
             if (mdnormChanged) put("target_mdnorm_nm", num(requestedMdnormNm, 1))
+            reference?.let { put("torque_reference", it.toString()) }
             recommendedMdnormNm?.let { put("recommended_mdnorm_nm", num(it, 1)) }
             put("rescaled_load_axis", doubleArrayJson(outputKfmiop.xAxis, 2))
             put("rpm_axis", doubleArrayJson(outputKfmiop.yAxis, 0))
@@ -266,6 +275,7 @@ internal object AgentSharedCalibrators {
                 put("z_values", matrixJson(outputKfmiop.zAxis, 2))
             }
             writeRes?.let { put("write_result", it) }
+            if (apply && !dryRun && ecuModule.workflow.capabilities.hasTorqueMonitor) put("next", "Run torque_monitor: KFMI_UM has to follow KFMIOP.")
         }
     }
 
@@ -374,6 +384,10 @@ internal object AgentSharedCalibrators {
                 listOfNotNull(engine.findMap(explicitMapName ?: defaultName))
             }
         if (targets.isEmpty()) throw IllegalArgumentException("$defaultName map not found")
+        // The ECU fires from KFZW2 with the intake cam switched: it takes the same axes, and the knock logged on it.
+        val switchedTiming = if (!isKfzwop && isCanonicalKfzwAlias && ecuModule.workflow.capabilities.hasCamSwitchedTiming) {
+            CamTiming.switched(targets.first(), engine.mapList)
+        } else null
 
         val normalizedKfmiopPair by lazy {
             engine.pendingProposals["KFMIOP"]
@@ -418,7 +432,7 @@ internal object AgentSharedCalibrators {
             if (s.isFinite() && s > 0.0) s else null
         }.getOrNull()
 
-        val computedTargets = targets.map { (def, baseMap) ->
+        val computedTargets = (targets + listOfNotNull(switchedTiming)).map { (def, baseMap) ->
             var res = Map3d(baseMap)
             var axesChanged = false
             var loadAxisChanged = false
@@ -486,6 +500,7 @@ internal object AgentSharedCalibrators {
                     targetMap = res,
                     knockThresholdDeg = knockThreshold,
                     safetyMarginFactor = knockSafety,
+                    camSwitched = if (switchedTiming == null) null else def == switchedTiming.first,
                 )
                 res = KfzwKnockOverlay.applySafeKnockRetard(res, overlay)
                 targetKnockPulled = overlay.affectedCellCount
@@ -532,9 +547,11 @@ internal object AgentSharedCalibrators {
             put("y_axis", doubleArrayJson(result.yAxis, 0))
             put("changed_cells", delta.changedCells)
             put("knock_cells_pulled", primary.knockPulled)
+            if (switchedTiming != null) put("knock_cells_pulled_kfzw2", computedTargets.last().knockPulled)
             put("min_delta_deg", num(delta.minDelta, 2))
             put("max_delta_deg", num(delta.maxDelta, 2))
             writeRes?.let { put("write_result", it) }
+            if (isKfzwop && apply && !dryRun && ecuModule.workflow.capabilities.hasTorqueMonitor) put("next", "Run torque_monitor: KFZW_UM has to follow KFZWOP and KFZWOP2.")
         }
     }
 

@@ -114,7 +114,6 @@ class SharedAxisScaleConflictReplayTest : ReplayTestBase() {
             app(s) {
                 openRail("Calibration")
                 openTab("KFZW")
-                openTab("KFZW (Input)")
                 assertEquals("27.00", tagText("kfzw-input-x_cell_0_2"), "the stock third load breakpoint")
                 editCell("kfzw-input-x_cell_0_2", "33")
                 onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()

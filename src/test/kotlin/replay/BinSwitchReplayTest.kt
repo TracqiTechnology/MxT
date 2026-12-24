@@ -54,14 +54,14 @@ class BinSwitchReplayTest : ReplayTestBase() {
         const val XDF = "example/me7/xdf/8D0907551M-20190711.xdf"
         const val BIN = "example/me7/bin/8D0907551M-0002.bin"
         const val OFFSET = 0x11C7A
-        const val CELL = "kfzw-input-cell-0-8"
+        const val CELL = "kfzw-calculated-cell-0-8"
 
         // 1K090711S.xdf "Ignition Timing KFZW_0_A": z 0x1C8724, signed byte x 0.75; z[0][4] = `fd` = -3 -> -2.25.
         // The second BIN has `fc` = -4 -> -3 there (derivation in [ConfigurationW6]).
         const val MED9_XDF = "example/med9/1K090711S.xdf"
         const val MED9_BIN = "example/med9/MED9_STOCK.bin"
         const val MED9_OFFSET = 0x1C8728
-        const val MED9_CELL = "kfzw-input-cell-0-4"
+        const val MED9_CELL = "kfzw-calculated-cell-0-4"
     }
 
     /** The XDF, the BIN as shipped and the second BIN, as private copies. */
@@ -112,7 +112,6 @@ class BinSwitchReplayTest : ReplayTestBase() {
                 assertContentEquals(original, files.first.readBytes(), "the first file")
                 second.awaitShownMatchesDisk(listOf(assertNotNull(ReplayHarness.currentFixture().findMap(CalibrationMapSlot.KFZW)).first))
                 waitForIdle()
-                openTab("KFZW (Comparison)")
                 assertEquals("-10.5", tagText("kfzw-original-cell-0-8"), "the re-read KFZW")
             }
 

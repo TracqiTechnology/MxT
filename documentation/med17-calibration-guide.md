@@ -104,6 +104,15 @@ The 2.5T TFSI (and other MED17 dual-fuel platforms) fire both port injectors and
 
 ME7 has one injector bank, one KRKTE, and one TVUB. MED17 splits fuel delivery across two injector banks with separate `KRKATE_PFI` and `KRKATE_GDI` constants plus `TVUB_PFI`.
 
+The ECU works out each bank's injection time from the same fuel mass:
+
+```
+te_pfi = rk_w × KRKATE_PFI × portShare + TVUB_PFI(ubat)
+te_gdi = rk_w × KRKATE_GDI × (1 − portShare)
+```
+
+On a DS1 car the map-switch KRKATE slots replace the native constants. MxT scales each slot from its own value, so the gasoline and ethanol slots keep their ratio.
+
 ### Port Injector Scaling
 
 Port injectors (`Qstat_PFI`) are typically flow-rated by manufacturers at **3.0 bar** differential pressure, while the 2.5T low-pressure rail operates around **4.0 bar** differential at low load (dropping as manifold boost rises unless manifold-referenced). The `KRKATE_PFI` calculation follows the Bosch injector-constant formula:
@@ -246,6 +255,10 @@ Understanding this normalization is the key to everything that follows. Get it r
 
 Note that KFLMIRL is the inverse of KFLMIOP, not the other way around.
 
+### MDNORM (2D table)
+
+Where KFLMIOP is a full table, its values are normalised to MDNORM (Nm). Raise MDNORM when you extend load past about 400 %, or the top cells run out of range at 99.998 %.
+
 ### Tuning Philosophy
 
 KFLMIOP describes the optimum engine torque at each load/RPM point, but it does so as a normalization relative to the MAP sensor's maximum measurement capability.
@@ -265,9 +278,9 @@ Additional empirical tuning points:
 
 * Under **Current (Analyzed)**, MxT reads the current KFLMIOP and estimates the MAP sensor upper limit and the real-world pressure limit of the existing calibration
 * Under **Target (Desired)**, enter your new MAP sensor upper limit and desired pressure limit
-* MxT rescales the table and its load axis. **Torque** shows the current table beside the rescaled one
+* MxT rescales the table and its load axis. The **KFLMIOP** view shows the current table beside the rescaled one, and the **KFLMIRL** view the KFLMIRL that follows from it
 * **Boost** and **Boost Comparison** convert each torque cell to the boost pressure it stands for, so you can check the target against your MAP sensor and your logs before you write
-* **Write KFLMIOP to R1**. There is nothing to copy across: the KFLMIRL, KFZWOP and KFZW tabs take the rescaled table and load axis from here
+* **Write KFLMIOP + KFLMIRL to R1** writes both in one go. There is nothing to copy across: KFZWOP and KFZW take the rescaled load axis from here
 
 <img src="/documentation/images/workflow/med17-calibration.png" alt="KFLMIOP on a DS1 car: the max load ceiling and the rescaled table" width="800">
 
@@ -279,11 +292,11 @@ Note that KFLMIOP also produces axes for KFLMIOP, KFZWOP, and KFZW so you can sc
 
 KFLMIRL is the inverse of KFLMIOP. It exists entirely as a lookup optimization — so the ECU doesn't have to search KFLMIOP every time it wants to convert a torque request into a load request. If KFLMIOP says "at this load and RPM, optimum torque is X%," then KFLMIRL says "for X% torque at this RPM, the required load is Y%."
 
-This means KFLMIRL is mechanically derived from KFLMIOP. If you change KFLMIOP, you must regenerate KFLMIRL or the ECU's torque-to-load conversion won't match its load-to-torque conversion. The ECU will notice this inconsistency and it will not be subtle about letting you know.
+This means KFLMIRL is mechanically derived from KFLMIOP. If you change KFLMIOP, you must regenerate KFLMIRL or the ECU's torque-to-load conversion won't match its load-to-torque conversion. The ECU will notice this inconsistency and it will not be subtle about letting you know. That is why both maps share the **KFLMIOP / KFLMIRL** page and its one write button.
 
 ### DS1 Scalar Mode
 
-When KFLMIOP is a DS1 scalar, KFLMIRL is rescaled along its own load axis to the target max load ceiling. MxT detects the scalar condition automatically and presents a simplified interface — enter the target max load (defaults to the KFLMIOP scalar value) and the rescaled KFLMIRL is generated. No table inversion needed when the input is a single number.
+When KFLMIOP is a DS1 scalar, KFLMIRL is rescaled along its own load axis to the target max load ceiling. MxT detects the scalar condition automatically and shows KFLMIRL under the max load ceiling — enter the target max load and the rescaled KFLMIRL is generated. No table inversion needed when the input is a single number. Until you change something on it, KFLMIRL stays as it is in the file and only the ceiling is written.
 
 <img src="/documentation/images/med17/kfmirl_med17.png" alt="KFLMIRL on a DS1 car: the load axis rescaled to the new ceiling" width="800">
 
@@ -293,10 +306,10 @@ Inverts the input for the output. That's it. It's a matrix inversion, not a pers
 
 ### Usage
 
-* KFLMIOP is the input and KFLMIRL is the output
-* KFLMIOP from the binary will be displayed by default. After you rescale KFLMIOP, the tab says a calculated result is available: choose **Use in KFLMIRL** to work from that one
-* Optionally modify KFLMIOP, or its load and RPM axes, to the desired values
-* On **KFLMIRL (Comparison)**, check **KFLMIRL (Calculated)** against **KFLMIRL (Original)**, then **Write KFLMIRL to R1**
+* Open the **KFLMIRL** view of the **KFLMIOP / KFLMIRL** page. **KFLMIRL (Calculated)** is the inverse of the KFLMIOP on the page; check it against **KFLMIRL (Original)**
+* To ask for another load at a torque request, type it into **KFLMIRL (Calculated)**. **Reset** goes back to the inverse. A later KFLMIOP write works KFLMIRL out afresh, so do this last
+* The RPM axis follows KFLMIOP's. Type a breakpoint to change it
+* **Write KFLMIOP + KFLMIRL to R1**. Tick **Keep KFLMIOP as it is** to write KFLMIRL alone
 
 ---
 
@@ -314,10 +327,17 @@ The input KFZWOP is extrapolated to the input KFZWOP x-axis range (engine load f
 
 If you extrapolate ignition timing and flash it without checking, you deserve whatever happens next.
 
+### The four mode maps
+
+MED17 keeps one KFZWOP per injection mode: native, GDI, PFI and GDI+PFI. DS1 does not replace them with map-switch tables, as it does with KFZW. Maps that share an axis are resampled together when you write.
+
 ### Usage
 
-* The tab reads KFZWOP from the BIN and takes its new load axis from the KFLMIOP tab; edit the load and RPM axes if you need other breakpoints
-* Check the rescaled map on **KFZWOP (Comparison)** and **Charts**. MxT says how many cells were extrapolated past the original axis range
+KFZWOP and KFZW share the **KFZWOP / KFZW** page. Pick the map at the top; each has its own write button, and both buttons are there whichever map is shown.
+
+* The page reads KFZWOP from the BIN and takes its new load axis from KFLMIOP; edit the load and RPM axes if you need other breakpoints
+* **KFZWOP (Original)** is the map in the file and **KFZWOP (Calculated, Editable)** the one that is written. Type or paste into it to change the timing. **Reset** takes back what you typed. **Charts** shows both
+* A cell you typed keeps its load and RPM when you move an axis afterwards. MxT says how many cells were extrapolated past the original axis range
 * **Write KFZWOP to R1**. Write KFLMIOP first: KFZWOP shares its load axis
 
 ---
@@ -348,8 +368,10 @@ This matters because when you rescale the load axis, *every* active ignition swi
 
 ### Usage
 
-* The tab reads KFZW/2 from the BIN and takes its new load axis from the KFLMIOP tab; edit the load and RPM axes if you need other breakpoints
-* Check the rescaled map on **KFZW (Comparison)** and **Charts**, then **Write KFZW to R1**
+* Pick **KFZW** on the **KFZWOP / KFZW** page. It takes its new load axis from KFLMIOP; edit the load and RPM axes if you need other breakpoints
+* **KFZW (Original)** is the map in the file and **KFZW (Calculated, Editable)** the one that is written. Type or paste into it to change the timing. **Reset** takes back what you typed. **Charts** shows both
+* A cell you typed keeps its load and RPM when you move an axis afterwards. MxT says how many cells were extrapolated past the original axis range
+* **Write KFZW to R1**
 * **DS1 multi-switch:** Open **Multi-Switch**, add each fuel-blend map from your XDF with **+ Add Switch Map** (or take them all with **Load All DS1 Switch Maps**), enter the new max load ceiling, and write them all to the draft at once
 
 ---

@@ -86,12 +86,12 @@ class Med17KfzwopScreenTest : Med17ScreenTestBase() {
     }
 
     @Test
-    fun kfzwopScreenShowsDs1Banner() = runComposeUiTest {
+    fun kfzwopScreenDoesNotExplainDs1() = runComposeUiTest {
         setFixtureContent {
             ui.screens.kfzwop.KfzwopScreen()
         }
 
-        onNodeWithText("DS1 Note", substring = true).assertExists()
+        onNodeWithText("DS1 Note", substring = true).assertDoesNotExist()
     }
 
     @Test
@@ -104,8 +104,7 @@ class Med17KfzwopScreenTest : Med17ScreenTestBase() {
         setFixtureContent { ui.screens.kfzwop.KfzwopScreen() }
 
         onNodeWithTag("kfzwop-output-x_cell_0_0").assertTextEquals(expectedAxis)
-        onNodeWithTag("kfzwop-input-cell-0-0").assertTextEquals(expectedCell)
-        onNodeWithText("KFZWOP (Comparison)").performClick()
+        onNodeWithTag("kfzwop-calculated-cell-0-0").assertTextEquals(expectedCell)
         waitForIdle()
         onNodeWithTag("kfzwop-original-cell-0-0").assertTextEquals(expectedCell)
         onNodeWithTag("kfzwop-calculated-cell-0-0").assertTextEquals(expectedCell)

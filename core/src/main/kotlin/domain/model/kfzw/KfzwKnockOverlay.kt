@@ -43,8 +43,13 @@ data class KfzwKnockOverlayResult(
     val totalSamples: Int,
     val knockEventSamples: Int,
     val maxKrObservedDeg: Double,
-    val affectedCellCount: Int
+    val affectedCellCount: Int,
+    /** Samples counted for this map only because the log does not say where the cam was. */
+    val samplesWithoutCam: Int = 0
 ) {
+    /** Whether the cells stand on [map]'s breakpoints. */
+    fun isOn(map: Map3d?): Boolean = map != null && xAxis.contentEquals(map.xAxis.toDoubleArray()) && yAxis.contentEquals(map.yAxis.toDoubleArray())
+
     /** Builds a [Map3d] holding `maxKrDeg` at each `(row, col)` on the exact same axes as KFZW. */
     fun toMaxKrMap3d(): Map3d = Map3d(
         xAxis.toTypedArray(),
@@ -63,6 +68,9 @@ data class KfzwKnockOverlayResult(
         }
     )
 }
+
+/** The overlay of the shown KFZW and, on an engine whose cam switches the timing map, the one of KFZW2. */
+data class KfzwKnockOverlays(val atRest: KfzwKnockOverlayResult, val switched: KfzwKnockOverlayResult?)
 
 /**
  * Parses ME7 (`dwkrz_0..5`, `dwkrz_1..6`, `wkrdya`) and MED17 (`wkrv_0..4`, `wkrmav`)
@@ -94,7 +102,8 @@ object KfzwKnockOverlay {
         knockThresholdDeg: Double = DEFAULT_KNOCK_THRESHOLD_DEG,
         safetyMarginFactor: Double = 1.0,
         quantizeStepDeg: Double = BOSCH_TIMING_STEP_DEG,
-        minLoadPct: Double = 40.0
+        minLoadPct: Double = 40.0,
+        camSwitched: Boolean? = null
     ): KfzwKnockOverlayResult {
         val samples = PlantLogLoader.loadFiles(files, platform)
         return analyzeSamples(
@@ -103,12 +112,27 @@ object KfzwKnockOverlay {
             knockThresholdDeg = knockThresholdDeg,
             safetyMarginFactor = safetyMarginFactor,
             quantizeStepDeg = quantizeStepDeg,
-            minLoadPct = minLoadPct
+            minLoadPct = minLoadPct,
+            camSwitched = camSwitched
+        )
+    }
+
+    /** Both maps of a cam-switched engine from one reading of the logs; [switchedMap] is null where KFZW is alone. */
+    fun analyzeFiles(
+        files: List<File>, platform: EcuPlatform, targetMap: Map3d, switchedMap: Map3d?, safetyMarginFactor: Double
+    ): KfzwKnockOverlays {
+        val samples = PlantLogLoader.loadFiles(files, platform)
+        return KfzwKnockOverlays(
+            analyzeSamples(samples, targetMap, safetyMarginFactor = safetyMarginFactor, camSwitched = if (switchedMap == null) null else false),
+            switchedMap?.let { analyzeSamples(samples, it, safetyMarginFactor = safetyMarginFactor, camSwitched = true) }
         )
     }
 
     /**
      * Bin in-memory [samples] onto [targetMap]'s exact `[row][col]` layout.
+     *
+     * [camSwitched] says which of the two maps of a cam-switched engine [targetMap] is ([CamTiming]): only the samples
+     * that ran on it count. Null for a map that is alone.
      */
     fun analyzeSamples(
         samples: List<EngineLogSample>,
@@ -116,7 +140,8 @@ object KfzwKnockOverlay {
         knockThresholdDeg: Double = DEFAULT_KNOCK_THRESHOLD_DEG,
         safetyMarginFactor: Double = 1.0,
         quantizeStepDeg: Double = BOSCH_TIMING_STEP_DEG,
-        minLoadPct: Double = 40.0
+        minLoadPct: Double = 40.0,
+        camSwitched: Boolean? = null
     ): KfzwKnockOverlayResult {
         require(knockThresholdDeg.isFinite() && knockThresholdDeg > 0.0) {
             "knockThresholdDeg must be finite and positive"
@@ -159,6 +184,7 @@ object KfzwKnockOverlay {
         var totalUsed = 0
         var totalKnockEvents = 0
         var peakKr = 0.0
+        var withoutCam = 0
 
         for (s in samples) {
             if (!s.rpm.isFinite() || s.rpm < 600.0) continue
@@ -170,6 +196,10 @@ object KfzwKnockOverlay {
             val row = if (rpmOnX) lIdx else rIdx
             val col = if (rpmOnX) rIdx else lIdx
             if (row !in 0 until rows || col !in 0 until cols) continue
+            if (camSwitched != null) {
+                if (!CamTiming.counts(s.camFactor, camSwitched)) continue
+                if (!s.camFactor.isFinite()) withoutCam++
+            }
 
             totalUsed++
             sampleCounts[row][col]++
@@ -224,7 +254,8 @@ object KfzwKnockOverlay {
             totalSamples = totalUsed,
             knockEventSamples = totalKnockEvents,
             maxKrObservedDeg = peakKr,
-            affectedCellCount = affectedCells
+            affectedCellCount = affectedCells,
+            samplesWithoutCam = withoutCam
         )
     }
 
@@ -252,7 +283,7 @@ object KfzwKnockOverlay {
                 val current = map.zAxis[r][c]
                 val retard = overlay.cells.getOrNull(r)?.getOrNull(c)?.suggestedRetardDeg ?: 0.0
                 if (retard > 0.0 && current.isFinite()) {
-                    (current - retard).coerceAtLeast(minFloorDeg)
+                    (current - retard).coerceAtLeast(minOf(minFloorDeg, current))
                 } else {
                     current
                 }
@@ -276,7 +307,7 @@ object KfzwKnockOverlay {
                             val prev = outZ[r][c - 1]
                             val cur = outZ[r][c]
                             if (prev.isFinite() && cur.isFinite() && cur > prev) {
-                                outZ[r][c] = prev.coerceAtLeast(minFloorDeg)
+                                outZ[r][c] = prev.coerceAtLeast(minOf(minFloorDeg, cur))
                             }
                         }
                     }
@@ -298,7 +329,7 @@ object KfzwKnockOverlay {
                             val prev = outZ[r - 1][c]
                             val cur = outZ[r][c]
                             if (prev.isFinite() && cur.isFinite() && cur > prev) {
-                                outZ[r][c] = prev.coerceAtLeast(minFloorDeg)
+                                outZ[r][c] = prev.coerceAtLeast(minOf(minFloorDeg, cur))
                             }
                         }
                     }
