@@ -944,6 +944,10 @@ Log these channels simultaneously across various RPM and load conditions (idle, 
 - KFPRG keeps the file's offsets between cam rows. Where that would put a cell below 0 hPa, KFPRG is not offered. Nothing is clamped: a cell the table cannot hold is refused at the write
 - KFURL is always the open file's. Without one there is no fit and no line on the chart
 - VE Model keeps its own choice of logs, apart from the Optimizer's
+- KFPRG and KFPBRK are fitted to what is left after KFURL's shape over engine speed, so one write does not correct the same error twice
+- Maps written from a set of logs are not offered again from the same logs. Log the car again for a further correction. A hand edit can still be written
+- A fit needs 20 usable samples
+- Logs from a 5120 hPa sensor put the page in 5120 mode, whatever the car's setting
 - Nothing is written while KFURL is defined twice; choose one in Setup
 
 The Optimizer's VE Model tab is still there and works from requested-pressure logs.

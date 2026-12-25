@@ -114,6 +114,14 @@ class VeModelReplayTest : ProjectReplayTest() {
             waitForTag("draft-banner")
             val draft = File(store.carDir(car.id), "draft/R1.bin")
             waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.calibration.state.value.mapSource?.canonicalFile == draft.canonicalFile }
+            // The file lists KFURL and KFPRG twice: the car's setup names the ones in the ECU's scale.
+            for ((slot, name, other) in listOf(
+                Triple(CalibrationMapSlot.KFURL, "KFURL", "2x value"), Triple(CalibrationMapSlot.KFPRG, "KFPRG", "1/2 value")
+            )) {
+                projectFixture!!.selectMap(
+                    slot, projectFixture!!.tables.map { it.first }.single { it.tableName == name && other !in it.tableDescription }
+                )
+            }
             openStep(CalibrationStepId.VE_MODEL)
             importOnTool(chooser, listOf(csv))
             test(draft, before)
