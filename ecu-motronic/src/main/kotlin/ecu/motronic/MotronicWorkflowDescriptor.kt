@@ -6,6 +6,7 @@ import ecu.api.EcuWorkflowDescriptor
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroup
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+import ecu.api.EcuWorkflowDescriptor.EcuFileSource
 import ecu.api.EcuWorkflowDescriptor.ToolsWorkflowId
 import ecu.shared.StandardWorkflowCopy
 
@@ -77,9 +78,10 @@ object MotronicWorkflowDescriptor : EcuWorkflowDescriptor {
     )
 
     override val toolsWorkflows: List<ToolsWorkflowId> = listOf(
-        ToolsWorkflowId.AXIS_RESCALER,
-        ToolsWorkflowId.RAM_SNIFFER
+        ToolsWorkflowId.AXIS_RESCALER
     )
+
+    override val ecuFileSources: List<EcuFileSource> = listOf(EcuFileSource.BIN_SNIFFER)
 
     override fun stepGuide(step: CalibrationStepId, view: String?): String = "technical/motronic/motronic-tuning-workflow.md" + when (step) {
         CalibrationStepId.INJECTORS -> "#fueling"

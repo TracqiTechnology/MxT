@@ -14,11 +14,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import ui.components.StabilityBadge
 import ui.theme.TqTheme
-import ui.screens.a2lecu.A2lToEcuScreen
 import ui.screens.a2ltoxdf.A2lToXdfScreen
 import ui.screens.axisrescaler.AxisRescalerScreen
 import ui.screens.me7maps.LimitMapsScreen
-import ui.screens.sniffer.RamSnifferScreen
 
 @Composable
 fun ToolsContent(navState: NavigationState) {
@@ -72,9 +70,7 @@ fun ToolsContent(navState: NavigationState) {
 
         Box(modifier = Modifier.fillMaxSize().weight(1f)) {
             when (selectedTab) {
-                ToolsTab.A2L_GENERATOR -> A2lToEcuScreen()
                 ToolsTab.XDF_GENERATOR -> A2lToXdfScreen()
-                ToolsTab.RAM_SNIFFER -> RamSnifferScreen()
                 ToolsTab.AXIS_RESCALER -> AxisRescalerScreen(preloadedMap = navState.axisRescalerPreloadMap)
                 ToolsTab.LIMIT_MAPS -> LimitMapsScreen()
             }

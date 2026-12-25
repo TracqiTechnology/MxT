@@ -51,11 +51,18 @@ interface EcuWorkflowDescriptor {
 
     /** Platform-agnostic identifiers for Tools tabs. */
     enum class ToolsWorkflowId {
-        A2L_GENERATOR,
         XDF_GENERATOR,
-        RAM_SNIFFER,
         AXIS_RESCALER,
         LIMIT_MAPS
+    }
+
+    /** A way to make an `.ecu` file for the Logger. */
+    enum class EcuFileSource {
+        /** Read the variables and their addresses from an A2L. */
+        A2L,
+
+        /** Find the addresses of a reference BIN's variables in another BIN. */
+        BIN_SNIFFER
     }
 
     /** Platform-specific map and parameter nomenclature. */
@@ -127,6 +134,9 @@ interface EcuWorkflowDescriptor {
 
     /** Ordered list of Tools workflows visible for this ECU family. */
     val toolsWorkflows: List<ToolsWorkflowId>
+
+    /** The ways this family's `.ecu` can be made from the Logger's Variables, in menu order. */
+    val ecuFileSources: List<EcuFileSource>
 
     /** False hides a listed step for this file (e.g., PFI Share without port injection). Default true. */
     fun offersStep(step: CalibrationStepId, tables: List<Pair<TableDefinition, Map3d>>): Boolean = true

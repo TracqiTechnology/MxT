@@ -201,9 +201,9 @@ Unverified on MED9: the Optimizer's KFMIOP suggestion reads KFMIOP with RPM on y
 | Tool | Notes on MED9 |
 |---|---|
 | **Data Logger** | ME7Logger.exe wrapper (Windows; needs the program path, an `.ecu` and a `.cfg`) or **Native KWP** (K-line over a serial port; needs an `.ecu` and a COM port, the `.cfg` is optional). Native UDS over CAN is MED17-only. *Export CSV* saves the session, and Ctrl+Shift+D starts a demo mode that replays the example logs in `example/med9/logs/`. |
-| **A2L → ECU Generator** | Writes the `.ecu` and `.cfg` files from a DAMOS A2L. See [A2L → ECU Pipeline](../a2l-ecu-pipeline.md). |
+| **Make from an A2L** | Under the Logger's **Variables**: writes the `.ecu` and `.cfg` files from a DAMOS A2L. See [A2L → ECU Pipeline](../a2l-ecu-pipeline.md). |
 | **A2L → XDF Generator** | MED9 only. Generates a TunerPro XDF from MED9.1 A2L CHARACTERISTIC blocks (PowerPC big-endian, no base offset). |
-| **RAM Sniffer** | Finds relocated RAM addresses in another software version's binary. MED9 uses 4-byte addresses and the RAM range `0x7F0000` to `0x7FFFFF`. |
+| **Find addresses in a BIN** | Under the Logger's **Variables**: finds relocated RAM addresses in another software version's binary. MED9 uses 4-byte addresses and the RAM range `0x7F0000` to `0x7FFFFF`. |
 | **Axis Rescaler** | Stable. Paste a map, edit its axes and rescale it (bilinear or monotone cubic interpolation); *Copy to Clipboard* returns the result. It does not write the BIN. |
 
 ## Maps that MxT does not edit on MED9

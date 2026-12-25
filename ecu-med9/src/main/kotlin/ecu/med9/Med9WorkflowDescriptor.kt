@@ -6,6 +6,7 @@ import ecu.api.EcuWorkflowDescriptor
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroup
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+import ecu.api.EcuWorkflowDescriptor.EcuFileSource
 import ecu.api.EcuWorkflowDescriptor.ToolsWorkflowId
 import ecu.shared.StandardWorkflowCopy
 
@@ -82,10 +83,10 @@ object Med9WorkflowDescriptor : EcuWorkflowDescriptor {
 
     override val toolsWorkflows: List<ToolsWorkflowId> = listOf(
         ToolsWorkflowId.AXIS_RESCALER,
-        ToolsWorkflowId.A2L_GENERATOR,
-        ToolsWorkflowId.XDF_GENERATOR,
-        ToolsWorkflowId.RAM_SNIFFER
+        ToolsWorkflowId.XDF_GENERATOR
     )
+
+    override val ecuFileSources: List<EcuFileSource> = listOf(EcuFileSource.A2L, EcuFileSource.BIN_SNIFFER)
 
     override fun stepGuide(step: CalibrationStepId, view: String?): String = "technical/med9/med9-tuning-workflow.md" + when (step) {
         CalibrationStepId.INJECTORS -> "#fueling-krkate-and-injector-scaling"

@@ -93,6 +93,7 @@ fun ProjectRail(
         } else null
         CarSection.Simulate -> if (isConfigured) "Simulate" to SIMULATE_GUIDE else null
         CarSection.Tools -> navState.toolsTab.label to navState.toolsTab.guide
+        CarSection.Logger -> "Logger" to "README.md#data-logger"
         else -> null
     }
 
