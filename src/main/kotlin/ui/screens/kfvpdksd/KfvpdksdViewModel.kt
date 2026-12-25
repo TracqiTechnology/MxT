@@ -381,9 +381,9 @@ class KfvpdksdViewModel(
             wgdcSafety.totalWotSamples > 0 &&
             wgdcSafety.lowWgdcWotSamples == 0
 
-        // MED9's diagnostic-table refusal is not a layout problem: its boost chart waits for the 0 % run too.
+        // MED9's KFVPDKLD is refused whatever the logs hold, but its boost chart waits for the 0 % run too.
         val needsBaseBoostRun = kfvpdksdPair != null &&
-            baseLayoutProblem == null &&
+            (baseLayoutProblem == null || isDiagnosticRatioTable) &&
             missingAxis == null &&
             !isLoading &&
             ((log == null && logProblem == null) || (boostedRunsOnly && !sessionState.useBoostedLogs))

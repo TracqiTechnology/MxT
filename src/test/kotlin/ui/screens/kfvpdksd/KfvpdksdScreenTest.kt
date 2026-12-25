@@ -15,6 +15,8 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runSkikoComposeUiTest
 import data.contract.Me7LogFileContract.Header
 import data.model.EcuPlatform
+import data.parser.bin.BinParser
+import data.parser.xdf.XdfParser
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
 import data.project.CarContext
@@ -155,6 +157,53 @@ class KfvpdksdScreenTest {
                 onNodeWithTag("kfvpdksd-open-setup").performClick()
                 waitForIdle()
                 assertEquals(CarSection.Setup, nav.carSection)
+            }
+            vm.close()
+        } finally {
+            scope.close()
+            koinApp.close()
+        }
+    }
+
+    /** The stock MED9 definition's KFVPDKLD is refused as a layout, which must not leave the chart blank. */
+    @Test
+    fun `MED9 with no logs needs the 0 percent run although its KFVPDKLD is refused`(@TempDir tmp: Path) {
+        val bin = File("example/med9/MED9_STOCK.bin").copyTo(tmp.resolve("R1.bin").toFile())
+        val defs = File("example/med9/1K090711S.xdf").inputStream().use { XdfParser.parseToList(it) }.second
+        val tables = bin.inputStream().use { BinParser.parseToList(it, defs) }
+        val kfvpdkld = tables.first { it.first.tableName.contains("KFVPDKLD") }
+        val cal = FakeCalibrationRepository(
+            CalibrationState(tables = tables, tableDefinitions = defs, binFile = bin, mapSource = bin)
+        ).apply { assignSlot(CalibrationMapSlot.KFVPDKSD, kfvpdkld) }
+        val writer = FakeBinWriteGateway(WriteTarget.ToDraft(Draft("gti", 1, 0, bin, Instant.EPOCH)))
+        val koinApp = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(Dispatchers.Unconfined), cal, writer))
+        )
+        val ctx = CarContext.forPlatform(EcuPlatform.MED9)
+        val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "kfvpdkld-no-logs")
+        try {
+            val vm = scope.get<KfvpdksdViewModel> { parametersOf(ctx) }
+            val nav = NavigationState(initialEcuPlatform = EcuPlatform.MED9, initialCustomerOpen = true, initialCarOpen = true)
+            nav.openStep(CalibrationStepId.THROTTLE_HANDOFF)
+            runSkikoComposeUiTest(size = Size(1100f, 800f)) {
+                setContent {
+                    MxTTheme(darkTheme = true) {
+                        CompositionLocalProvider(LocalMxTKoin provides koinApp.koin, LocalNavigationState provides nav) {
+                            KfvpdksdScreen(vm)
+                        }
+                    }
+                }
+                waitForIdle()
+                onNodeWithText("Needs the 0 % run").assertExists()
+                onNode(hasText("Write KFVPDKLD to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+                val refusal = vm.uiState.value.problem.orEmpty()
+                assertTrue("not a KFVPDKSD layout" in refusal, refusal)
+                onNodeWithTag("kfvpdksd-open-boost-control").performClick()
+                waitForIdle()
+                assertEquals(
+                    CalibrationStepId.BOOST_CONTROL,
+                    nav.stepOf(ecu.api.EcuWorkflowDescriptor.CalibrationGroupId.BOOST),
+                )
             }
             vm.close()
         } finally {

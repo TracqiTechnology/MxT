@@ -115,7 +115,8 @@ private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
 /**
  * Intake Temp (BETA): single scrollable page with the `Boost against intake temperature` chart,
  * the `Load` / `Limits` panel, and four separate map panels (`KFTARX`, `LDIATA`, `FWFTBRTA`,
- * `KFLDRL`), each showing `OriginalAndCalculated` and its own `WriteBand`.
+ * `KFLDRL`), each showing the file's table beside the editable one and its own `WriteBand`.
+ * The panels draw the pair themselves: `OriginalAndCalculated` takes no `decimals`.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -326,7 +327,7 @@ fun IntakeTempScreen(viewModel: IntakeTempViewModel? = null) {
                 }
             }
 
-            // ── Panels 3..6: Four separate map panels, each with OriginalAndCalculated + own WriteBand ──
+            // ── Panels 3..6: Four separate map panels, each with original beside calculated + own WriteBand ──
             for (map in PANEL_ORDER) {
                 MapPanelPlate(
                     map = map,
