@@ -23,6 +23,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -179,7 +184,18 @@ private fun LogsGoToPlate(car: Car, state: LoggerUiState, recording: LoggerRecor
     }
 
     Plate(Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            // Escape closes the revision menu from anywhere in the panel.
+            Modifier.onPreviewKeyEvent { event ->
+                if (open && event.key == Key.Escape && event.type == KeyEventType.KeyDown) {
+                    open = false
+                    true
+                } else {
+                    false
+                }
+            },
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 FlowRow(
                     Modifier.weight(1f),
