@@ -21,14 +21,6 @@ jobs:
         run: |
           test "$RELEASE_REF" = "refs/heads/master"
 
-  determine-runner:
-    needs: verify-source
-    uses: ./.github/workflows/select-runner.yml
-    secrets: inherit
-    with:
-      labels: '["self-hosted", "macOS"]'
-      hosted: macos-latest
-
   test:
     name: Regression and public contributor tests (Linux)
     needs: verify-source
@@ -111,8 +103,8 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
   build-macos:
-    needs: [determine-runner, check-version, test, internal-fixture-test, windows-verification]
-    runs-on: ${{ fromJSON(needs.determine-runner.outputs.runner) }}
+    needs: [check-version, test, internal-fixture-test, windows-verification]
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 

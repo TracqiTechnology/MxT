@@ -12,22 +12,22 @@ MxT is a desktop application for tuners who are not necessarily developers, on W
 **What is built.**
 
 - Compose's `nativeDistributions` targets `Dmg`, `Msi` and `Deb` with `includeAllModules = true` and per-OS icons and shortcuts (`build.gradle.kts:338-362`). `5e4c6538` records why all modules are included: jlink's minimal module detection missed `java.scripting` (GraalVM JS) and `java.prefs`, which caused "Failed to launch JVM" on Windows.
-- Each OS runner builds its own uber JAR, because a JAR built on Linux bundles only the Linux Skiko natives (`5e4c6538`; `release.yml:117`, `:146`, `:183`). On CI the Compose platform artifact is chosen explicitly (`build.gradle.kts:31-43`).
-- Windows also ships a portable ZIP and Linux a tar.gz made with `createDistributable` (`release.yml:154-159`, `:185-191`). `1dc3e6d8` records the reason for the ZIP: Windows users ran the bare JAR on a stale Java 8 JRE and hit "A Java Exception has occurred", and a bare JAR lacks the `--add-opens` flags that only the native launchers carry.
-- macOS ships arm64 only (`release.yml:122`): "GitHub removed macos-13 runners in Dec 2025. Ship ARM64 DMG only; Intel users can use the cross-platform uber JAR" (`da185497`).
+- Each OS runner builds its own uber JAR, because a JAR built on Linux bundles only the Linux Skiko natives (`5e4c6538`; `release.yml:127`, `:156`, `:212`). On CI the Compose platform artifact is chosen explicitly (`build.gradle.kts:31-43`).
+- Windows also ships a portable ZIP and Linux a tar.gz made with `createDistributable` (`release.yml:170-188`, `:214-220`). `1dc3e6d8` records the reason for the ZIP: Windows users ran the bare JAR on a stale Java 8 JRE and hit "A Java Exception has occurred", and a bare JAR lacks the `--add-opens` flags that only the native launchers carry.
+- macOS ships arm64 only (`release.yml:132`): "GitHub removed macos-13 runners in Dec 2025. Ship ARM64 DMG only; Intel users can use the cross-platform uber JAR" (`da185497`).
 - `build.gradle.kts` has no code-signing or notarization settings; the macOS block sets only `bundleID` and the icon (`build.gradle.kts:346-349`).
 
 **Versions.**
 
-- The release version is the greater of the latest stable tag with its patch incremented and `app.version` in `gradle.properties`, which acts as a manual floor for minor and major bumps (`release.yml:81-101`; `0b96ea49`, `8c804340`). `-beta` tags are ignored when finding the latest stable tag.
+- The release version is the greater of the latest stable tag with its patch incremented and `app.version` in `gradle.properties`, which acts as a manual floor for minor and major bumps (`release.yml:83-103`; `0b96ea49`, `8c804340`). `-beta` tags are ignored when finding the latest stable tag.
 - The package version strips any pre-release suffix (`build.gradle.kts:11-13`).
 
 **Channels.**
 
-- A push to `develop` builds a beta and publishes a GitHub pre-release tagged with a `-beta.N` version, replacing earlier betas (`.github/workflows/pre-release.yml:3-5`, `:64-90`, `:207-232`, `:250-257`; introduced with `682167e3`, "beta builds on develop branch pushes").
-- A stable release runs only by manual dispatch on `master` (`release.yml:3-4`, `:14-22`). It requires the regression suite and public contributor fixtures (`release.yml:32-63`), and the private MED17 corpus through a read-only deploy key (`release.yml:48-51`, `:65-69`; the private corpus entered the tests in `d0a3d391`). All three platform builds run only after those pass (`release.yml:104`, `:132`, `:170`).
-- The result is a **draft** GitHub release pinned to the tested commit (`target_commitish: ${{ github.sha }}`, `draft: true`, `release.yml:217-225`). A person inspects the assets, smoke-tests the package and publishes with `gh release edit <tag> --draft=false --latest` ([release.md](../../release.md)). The draft, the pinned commit and the contributor-fixture gate were added together in `e80501a0`.
-- Package jobs prefer an idle self-hosted macOS runner and fall back to GitHub-hosted `macos-latest` (`release.yml:24-30`, `.github/workflows/select-runner.yml`). `659ba082` gives the reason: hosted macOS minutes are billed at ten times the base rate.
+- A push to `develop` builds a beta and publishes a GitHub pre-release tagged with a `-beta.N` version, replacing earlier betas (`.github/workflows/pre-release.yml:3-5`, `:67-93`, `:250-276`, `:299-304`; introduced with `682167e3`, "beta builds on develop branch pushes").
+- A stable release runs only by manual dispatch on `master` (`release.yml:3-4`, `:14-22`). It requires the regression suite and public contributor fixtures (`release.yml:24-56`), and the private MED17 corpus through a read-only deploy key (`release.yml:41-44`, `:67-71`; the private corpus entered the tests in `d0a3d391`). All three platform builds run only after those pass (`release.yml:106`, `:142`, `:199`).
+- The result is a **draft** GitHub release pinned to the tested commit (`target_commitish: ${{ github.sha }}`, `draft: true`, `release.yml:248-256`). A person inspects the assets, smoke-tests the package and publishes with `gh release edit <tag> --draft=false --latest` ([release.md](../../release.md)). The draft, the pinned commit and the contributor-fixture gate were added together in `e80501a0`.
+- Package jobs run on GitHub-hosted runners, the macOS one on `macos-latest`. Until 2026-12-24 the macOS job took an idle self-hosted Mac first (`659ba082`), because hosted macOS minutes are billed at ten times the base rate. That doesn't apply to this repository: it is public, and hosted runners are free for public repositories.
 
 ## Consequences
 
