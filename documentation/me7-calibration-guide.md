@@ -116,7 +116,7 @@ Note that a stock M-box has a maximum load request of 191%, but can be increased
 
 ## Fueling (KRKTE & Injector Scaling)
 
-The Fueling tab consolidates all fuel-injector-related calibration into one place with three sub-tabs: **KRKTE**, **Injector Scaling** and **FKKVS** (Beta).
+The **Injectors** step consolidates fuel-injector calibration into three views: **KRKTE**, **Injector Scaling** and **FKKVS** (Beta). **KRKTE** writes directly from the pinned write band (`In Rev. n <bin> → Calculated <calc> ms/% <change>`); when a value is not in the file it shows only the calculated side. On **Injector Scaling**, **TVUB** and **TEMIN** stay in view together, so each keeps its own write button inside its own panel. On **FKKVS**, the original and editable, paste-able calculated table appear side by side with a pinned write band.
 
 ### KRKTE (Primary Fueling)
 
@@ -270,36 +270,31 @@ Import the log into the revision it was recorded on (along with other closed-loo
 
 #### In MxT
 
-Navigate to the **Closed Loop** calibration tab.
+Navigate to the **Closed Loop** calibration step. Its views are **MLHFM** (default), **Correction**, and **Logs**.
 
-The **ME7 Logs** tab reads the revision's logs by itself, and the logs bar at the bottom names them. Use **Import logs into Rev. 0…** to add your closed loop logs, or **Change logs** to pick which ones are read. The derivative (dMAFv/dt) of the logged MAF voltages will plot on screen. Those vertical clusters represent data at different rates of change for a given MAF voltage. You want to select data under the smallest derivative possible while still covering the widest voltage range. A derivative of 1 is usually a good starting point.
+The header stays stationary while logs load: pick or import logs from the revision log bar (**Import logs into Rev. 0…** or **Change logs**), and click **Configure Filter** to adjust minimum throttle angle, minimum RPM, and maximum derivative (start with 1).
 
-* Green samples are included by the filter
-* Red samples are excluded by the filter
+On the **MLHFM** view, the chart plots `In Rev. <n>` against the corrected and fitted curves above the original table beside the editable, paste-able calculated table. The pinned write band holds the polynomial degree stepper, **Monotone**, **Fit MLHFM**, and **Write MLHFM to Rev. 1**.
 
-<img src="/documentation/images/workflow/me7-closed-loop.png" alt="Closed Loop, ME7 Logs: the derivative of MAF voltage, included samples green and excluded samples red" width="800">
-
-Click **Configure Filter** to adjust the filter parameters — minimum throttle angle, minimum RPM, maximum derivative (start with 1).
+<img src="/documentation/images/closed_loop_mlhfm_corrected.png" alt="Closed Loop, MLHFM: the current MLHFM and the corrected one" width="800">
 
 <img src="/documentation/images/closed_loop_mlhfm_filter.png" alt="Closed Loop: the Configure Filter dialog" width="800">
 
-Click the **Correction** tab and select the **MLHFM** sub-tab. You'll see the current MLHFM in blue and the corrected MLHFM in red. The corrected curve is also displayed in a table on the right. Use **Write MLHFM to Rev. 1** to write the corrected values into the draft.
+The **Correction** view holds the **AFR Correction %** and **dMAFv/dt** sub-views.
 
-<img src="/documentation/images/closed_loop_mlhfm_corrected.png" alt="Closed Loop, Correction: the current MLHFM and the corrected one" width="800">
-
-The **dMAFv/dt** sub-tab shows the derivative of the filtered data used to calculate corrections. Smaller derivatives are better — they mean the MAF's rate of change was low (more stable readings).
+<img src="/documentation/images/closed_loop_mlhfm_corrected_percentage.png" alt="Closed Loop, Correction: correction error per voltage with mean, mode and final correction" width="800">
 
 <img src="/documentation/images/closed_loop_mlhfm_derivative.png" alt="Closed Loop, Correction: the derivative of the filtered samples" width="800">
 
-The **AFR Correction %** sub-tab shows the raw point cloud of Correction Errors with the Mean, Mode, and Final AFR correction plotted on top. Note how noisy the individual Correction Errors are — this is why you need so much data. The averaging is doing the heavy lifting.
+The **Logs** view shows the `dMAFv/dt` included/excluded scatter plot (green included, red excluded) and the loaded revision log summary rows.
 
-<img src="/documentation/images/closed_loop_mlhfm_corrected_percentage.png" alt="Closed Loop, Correction: correction error per voltage with mean, mode and final correction" width="800">
+<img src="/documentation/images/workflow/me7-closed-loop.png" alt="Closed Loop, Logs: the derivative of MAF voltage, included samples green and excluded samples red" width="800">
 
 #### Iterate
 
 Write the corrected MLHFM into the draft, **Finish** the draft, export it and flash it. Mark the new revision as flashed so that the next logs are filed on it, drive another set of logs, then create the next draft from that revision and repeat until your STFT/LTFT look clean at idle and part throttle.
 
-If you notice MLHFM getting "bumpy" after several iterations — peaks and valleys that don't correspond to real airflow non-linearities — that's accumulated noise. MxT has a polynomial fit option for exactly this. On the **MLHFM** sub-tab, click **Fit MLHFM** with a reasonable degree (6th degree works well in practice) to smooth the curve while preserving the overall shape.
+If you notice MLHFM getting "bumpy" after several iterations — peaks and valleys that don't correspond to real airflow non-linearities — that's accumulated noise. MxT has a polynomial fit option for exactly this. In the **MLHFM** write band, click **Fit MLHFM** with a reasonable degree (6th degree works well in practice) to smooth the curve while preserving the overall shape.
 
 <img src="/documentation/images/closed_loop_mlhfm_corrected_best_fit.png" alt="Closed Loop: the corrected MLHFM after a sixth-degree polynomial fit" width="800">
 
@@ -358,31 +353,29 @@ Import both logs into the revision they were recorded on. The Zeitronix logs of 
 
 #### In MxT
 
-Navigate to the **Open Loop** calibration tab.
+Navigate to the **Open Loop** calibration step. Its views are **MLHFM** (default), **Correction**, and **Logs**.
 
-The **ME7 Logs** tab reads all ME7 logs of the revision on the car and every Zeitronix log of the car. For each ME7 log it shows how many open-loop pulls it holds and which Zeitronix log measured them, or why none did. The correction uses every measured pull. Import both kinds with **Import logs into Rev. 0…**; **Change logs** limits which logs are read.
+The stationary header holds both log bars (ME7 and Zeitronix) and **Configure Filter** (minimum throttle angle, minimum RPM, minimum points per pull for ME7Logger and Zeitronix, and maximum AFR). Note that Zeitronix logs at 40Hz while ME7Logger typically runs at 20Hz, so adjust your point thresholds accordingly.
 
-On the **Fueling** sub-tab, you should see the requested AFR from ME7 plotted in blue and the actual AFR from Zeitronix in red. *If the requested AFR doesn't match the actual AFR, the MAF scaling is incorrect.* That's the whole point — you're here to fix that.
+The **MLHFM** view shows the chart (`In Rev. <n>`, corrected, and fitted curves) above the original table beside the editable, paste-able calculated table. The pinned write band holds the polynomial degree stepper, **Monotone**, **Fit MLHFM**, and **Write MLHFM to Rev. 1**. Missing-column warnings appear above the view body immediately on the default view.
 
-<img src="/documentation/images/open_loop_mlhfm.png" alt="Open Loop, ME7 Logs: requested AFR from ME7 against actual AFR from the wideband" width="800">
+<img src="/documentation/images/open_loop_mlhfm_correction.png" alt="Open Loop, MLHFM: the current MLHFM and the corrected one" width="800">
 
-The **Airflow** sub-tab shows MAF-measured airflow in blue and estimated airflow from AFR in red. These should overlap. If they don't, that's the error you're correcting.
-
-<img src="/documentation/images/open_loop_mlhfm_airflow.png" alt="Open Loop: airflow measured by the MAF against airflow estimated from AFR" width="800">
-
-The **Alignment** sub-tab draws the engine speed of both logs on one time axis. If MxT refused a pair that belongs together, or a pull looks shifted, move the Zeitronix log with **Shift Zeitronix by** until the two lines lie on top of each other. A shift of 0 is where the two clocks agree, or where both logs start if the clocks put them apart. **Automatic** goes back to the offset MxT found. A shift that doesn't make the engine speeds agree is refused as well. Shifts are kept until you close the car.
-
-<img src="/documentation/images/open_loop_mlhfm_alignment.png" alt="Open Loop, Alignment: the engine speed of the ME7 log and of the Zeitronix log on one time axis" width="800">
-
-Click **Configure Filter** to adjust the filter — minimum throttle angle, minimum RPM, minimum points per pull for ME7Logger and Zeitronix, and maximum AFR. Note that Zeitronix logs at 40Hz while ME7Logger typically runs at 20Hz, so adjust your point thresholds accordingly.
-
-Click the **Correction** tab. The **MLHFM** sub-tab shows the current MLHFM in blue and the corrected MLHFM in red. Use **Write MLHFM to Rev. 1** to write the corrected values into the draft.
-
-<img src="/documentation/images/open_loop_mlhfm_correction.png" alt="Open Loop, Correction: the current MLHFM and the corrected one" width="800">
-
-The **AFR Correction %** sub-tab shows the raw Correction Error point cloud with Mean, Mode, and Final correction overlaid. Same story as closed loop — individual points are noisy, averaging does the work.
+The **Correction** view shows the **AFR Correction %** scatter plot and Mean/Mode/Final correction lines.
 
 <img src="/documentation/images/open_loop_mlhfm_correction_percentage.png" alt="Open Loop, Correction: correction error with mean, mode and final correction" width="800">
+
+The **Logs** view holds the **Fueling**, **Airflow**, and **Alignment** sub-views and the per-log pull-match lines:
+
+- **Fueling**: requested AFR from ME7 against actual AFR from Zeitronix.
+- **Airflow**: MAF-measured airflow against airflow estimated from AFR.
+- **Alignment**: engine speed of both logs on one time axis, with **ME7 log** / **Zeitronix log** pickers, **Shift Zeitronix by**, and **Automatic**.
+
+<img src="/documentation/images/open_loop_mlhfm.png" alt="Open Loop, Logs: requested AFR from ME7 against actual AFR from the wideband" width="800">
+
+<img src="/documentation/images/open_loop_mlhfm_airflow.png" alt="Open Loop, Airflow: airflow measured by the MAF against airflow estimated from AFR" width="800">
+
+<img src="/documentation/images/open_loop_mlhfm_alignment.png" alt="Open Loop, Alignment: the engine speed of the ME7 log and of the Zeitronix log on one time axis" width="800">
 
 #### Iterate
 

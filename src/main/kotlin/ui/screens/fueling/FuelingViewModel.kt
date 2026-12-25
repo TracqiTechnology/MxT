@@ -69,6 +69,8 @@ sealed interface FuelingPendingWrite {
 data class FuelingUiState(
     val primaryTabLabel: String = "KRKTE",
     val krkteLabel: String = "KRKTE",
+    val hasDualInjection: Boolean = false,
+    val usesFgat0: Boolean = false,
     val hasFkkvsTab: Boolean = false,
     val hasTeminCard: Boolean = true,
     val fuelingCopy: EcuWorkflowDescriptor.FuelingCopy,
@@ -106,6 +108,7 @@ data class FuelingUiState(
     val fkkvsThresholdText: String = "1.5",
     val fkkvsDampingText: String = "1.0",
     val fkkvsAnalysis: FkkvsAnalysisResult? = null,
+    val editedFkkvs: Map3d? = null,
     val isAnalyzingFkkvs: Boolean = false,
     val fkkvsWriteOutcome: BinWriteOutcome? = null,
     // Pending confirmation dialog
@@ -117,6 +120,25 @@ data class FuelingUiState(
 
     val parsedTargetTemin: Double?
         get() = targetTeminText.parseDecimalOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+
+    val effectiveFkkvs: Map3d?
+        get() = editedFkkvs ?: fkkvsAnalysis?.proposedFkkvs ?: fkkvsPair?.second
+
+    val fkkvsModifiedCount: Int
+        get() {
+            val base = fkkvsPair?.second?.zAxis ?: return 0
+            val next = effectiveFkkvs?.zAxis ?: return 0
+            var count = 0
+            for (r in base.indices) {
+                val baseRow = base[r]
+                val nextRow = next.getOrNull(r) ?: continue
+                for (c in baseRow.indices) {
+                    val v = nextRow.getOrNull(c) ?: continue
+                    if (kotlin.math.abs(v - baseRow[c]) > 1e-4) count++
+                }
+            }
+            return count
+        }
 }
 
 /**
@@ -238,10 +260,13 @@ class FuelingViewModel(
     val uiState: StateFlow<FuelingUiState>
 
     init {
+        val primaryTabLabel = if (caps.usesFgat0InsteadOfKrkte) "FGAT0 · KHFM" else workflow.nomenclature.fuelingPrimaryTabLabel
         val initial = projectCalibration(
             FuelingUiState(
-                primaryTabLabel = workflow.nomenclature.fuelingPrimaryTabLabel,
+                primaryTabLabel = primaryTabLabel,
                 krkteLabel = workflow.nomenclature.krkteLabel,
+                hasDualInjection = caps.hasDualInjection,
+                usesFgat0 = caps.usesFgat0InsteadOfKrkte,
                 hasFkkvsTab = caps.hasFkkvsTab,
                 hasTeminCard = caps.hasTeminCard,
                 fuelingCopy = workflow.fuelingCopy
@@ -396,7 +421,7 @@ class FuelingViewModel(
         val state = _uiState.value
         val baseMap = state.fkkvsPair?.second
         if (baseMap == null || files.isEmpty()) {
-            _uiState.update { it.copy(fkkvsAnalysis = null, isAnalyzingFkkvs = false) }
+            _uiState.update { it.copy(fkkvsAnalysis = null, editedFkkvs = null, isAnalyzingFkkvs = false) }
             return
         }
         val minSamples = state.fkkvsMinSamplesText.trim().toIntOrNull()?.coerceAtLeast(1) ?: 5
@@ -406,15 +431,18 @@ class FuelingViewModel(
 
         fkkvsJob = viewModelScope.launch {
             try {
-                val result = session.logs.analyzeFkkvsFiles(
+                val rawResult = session.logs.analyzeFkkvsFiles(
                     files = files,
                     baseFkkvs = baseMap,
                     minSamplesPerCell = minSamples,
                     trimThresholdPercent = threshold,
                     dampingFactor = damping
                 )
+                val skipped = FkkvsAnalyzer.findSkippedFileWarnings(files)
+                    .filter { it !in rawResult.warnings }
+                val result = if (skipped.isEmpty()) rawResult else rawResult.copy(warnings = rawResult.warnings + skipped)
                 if (gen == fkkvsGeneration.get()) {
-                    _uiState.update { it.copy(fkkvsAnalysis = result, isAnalyzingFkkvs = false) }
+                    _uiState.update { it.copy(fkkvsAnalysis = result, editedFkkvs = null, isAnalyzingFkkvs = false) }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -424,6 +452,34 @@ class FuelingViewModel(
                 }
             }
         }
+    }
+
+    fun editFkkvs(updated: Map3d) {
+        val base = _uiState.value.fkkvsPair?.second ?: return
+        if (updated.zAxis.size != base.zAxis.size ||
+            (updated.zAxis.firstOrNull()?.size ?: 0) != (base.zAxis.firstOrNull()?.size ?: 0)
+        ) return
+        _uiState.update { it.copy(editedFkkvs = updated) }
+    }
+
+    fun pasteFkkvs(pasted: Map3d): String? {
+        val base = _uiState.value.fkkvsPair?.second ?: return "FKKVS is not in this definition."
+        val expectedRows = base.zAxis.size
+        val expectedCols = base.zAxis.firstOrNull()?.size ?: 0
+        val actualRows = pasted.zAxis.size
+        val actualCols = pasted.zAxis.firstOrNull()?.size ?: 0
+        if (actualRows != expectedRows || actualCols != expectedCols) {
+            return "Pasted table size ($actualRows×$actualCols) does not match FKKVS ($expectedRows×$expectedCols)."
+        }
+        val clamped = Array(expectedRows) { r ->
+            Array(expectedCols) { c -> pasted.zAxis[r][c] }
+        }
+        _uiState.update { it.copy(editedFkkvs = Map3d(base.xAxis.copyOf(), base.yAxis.copyOf(), clamped)) }
+        return null
+    }
+
+    fun resetEditedFkkvs() {
+        _uiState.update { it.copy(editedFkkvs = null) }
     }
 
     // ── Writes ────────────────────────────────────────────────────────────
@@ -469,14 +525,16 @@ class FuelingViewModel(
     fun requestFkkvsWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         val state = _uiState.value
         val def = state.fkkvsPair?.first ?: return
-        val analysis = state.fkkvsAnalysis ?: return
+        val effective = state.effectiveFkkvs ?: return
+        val modifiedCount = state.fkkvsModifiedCount
+        if (modifiedCount <= 0) return
         _uiState.update {
             it.copy(
                 pendingWrite = FuelingPendingWrite.Fkkvs(
                     title = writeTarget.writeQuestion("FKKVS"),
-                    message = "Write ${analysis.modifiedCells} updated FKKVS cell(s) to the draft BIN? (Axes remain untouched.)",
+                    message = "Write $modifiedCount updated FKKVS cell(s) to the draft BIN? (Axes remain untouched.)",
                     definition = def,
-                    zOnlyMap = Map3d(emptyArray(), emptyArray(), analysis.proposedFkkvs.zAxis)
+                    zOnlyMap = Map3d(emptyArray(), emptyArray(), effective.zAxis)
                 )
             )
         }

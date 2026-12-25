@@ -24,6 +24,11 @@ import replay.ComposeInteractions.editCell
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import java.io.File
+import replay.FuelingBandTestHelpers.bandBefore
+import replay.FuelingBandTestHelpers.clickBandWrite
+import replay.FuelingBandTestHelpers.isBandWriteEnabled
+import replay.FuelingBandTestHelpers.krkteResultString
+import replay.FuelingBandTestHelpers.writeButtonMatcher
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -262,8 +267,8 @@ class DraftFlowReplayTest : ProjectReplayTest() {
     private fun SkikoComposeUiTest.writeKrkate(draft: File) {
         val before = draft.readBytes()
         openStep(CalibrationStepId.INJECTORS)   // MED9 has no sub-tab: the screen is KRKATE's
-        waitUntil(timeoutMillis = WAIT_MS) { runCatching { text("krkte-bin-value") }.getOrNull() == "In BIN: 0.034719 ms/%" }
-        val shownText = text("krkte-result")
+        waitUntil(timeoutMillis = WAIT_MS) { bandBefore("krkte-write-band") == "0.034719" }
+        val shownText = krkteResultString()
         val shown = shownText.toDouble()
         assertTrue(shown > 0.034719 * 2, "the profile's injectors give a KRKATE well above the stock word's $shown")
         onNode(hasText("Write KRKATE to Rev. 1") and hasClickAction()).performScrollTo().performClick()
@@ -463,9 +468,9 @@ class DraftFlowReplayTest : ProjectReplayTest() {
 
             // Closed Loop reads its revision's logs: they are imported into R0, the draft's revision
             with(RevisionLogsInteractions) { provideLogs(chooser, logDir.listFiles()!!.filter { it.isFile }) }
-            openMlhfmTab("cl-tab-1")
-            waitUntil(timeoutMillis = WAIT_MS) { runCatching { onNodeWithTag("cl-mlhfm-write").assertIsEnabled() }.isSuccess }
-            click("cl-mlhfm-write")
+            openMlhfmTab("cl-tab-0")
+            waitUntil(timeoutMillis = WAIT_MS) { isBandWriteEnabled("cl-write-band") }
+            clickBandWrite("cl-write-band")
             mainClock.autoAdvance = false
             onNodeWithTag("cl-write-confirm-yes").performClick()
             // Fast re-parse can briefly drop correction to null while rememberFuelingCalculation
@@ -507,10 +512,10 @@ class DraftFlowReplayTest : ProjectReplayTest() {
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "2 logs from Rev. 0" }
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel("tool-logs-afr") == "1 log from Rev. 0" }
             }
-            openMlhfmTab("ol-tab-1")
-            waitUntil(timeoutMillis = WAIT_MS) { runCatching { onNodeWithTag("ol-mlhfm-write").assertIsEnabled() }.isSuccess }
-            onNodeWithTag("ol-mlhfm-write").assertTextEquals("Write MLHFM to Rev. 1")
-            click("ol-mlhfm-write")
+            openMlhfmTab("ol-tab-0")
+            waitUntil(timeoutMillis = WAIT_MS) { isBandWriteEnabled("ol-write-band") }
+            onNode(writeButtonMatcher("ol-write-band")).assertTextEquals("Write MLHFM to Rev. 1")
+            clickBandWrite("ol-write-band")
             waitUntil(timeoutMillis = WAIT_MS) { !draft.readBytes().contentEquals(afterClosed) }
             waitForIdle()
             val afterOpen = draft.readBytes()
@@ -531,8 +536,8 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             },
             assertViewOnly = {
                 waitUntil(timeoutMillis = WAIT_MS) { hasTextOnScreen("Create draft from Rev. 1") }
-                // no logs are loaded after the restart, so the write button is not offered at all; if it is, it is off
-                if (exists("cl-mlhfm-write")) onNodeWithTag("cl-mlhfm-write").assertIsNotEnabled()
+                // no logs are loaded after the restart, so the write button is disabled
+                onNode(writeButtonMatcher("cl-write-band")).assertIsNotEnabled()
             },
         )
     }

@@ -37,7 +37,6 @@ import replay.OptimizerW9Interactions.exportSelected
 import replay.OptimizerW9Interactions.offeredExports
 import replay.OptimizerW9Interactions.selectLink
 import replay.OptimizerW9Interactions.uncheckExport
-import replay.RevisionLogsInteractions.awaitSettledControl
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.keepOnly
 import replay.RevisionLogsInteractions.reloadTool
@@ -53,6 +52,9 @@ import ui.components.ChartSeriesKey
 import java.io.File
 import java.io.FileInputStream
 import kotlin.math.abs
+import replay.FuelingBandTestHelpers.bandHasText
+import replay.FuelingBandTestHelpers.clickBandWrite
+import replay.FuelingBandTestHelpers.krkteResultString
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -137,10 +139,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
 
     /** One click on "Configure Filter" of the open Closed Loop tab, then the dialog's fields. */
     private fun SkikoComposeUiTest.openClosedLoopFilter() {
-        // The tab shows "Loading log n of 4…" and a progress bar in the row of the button while the four logs are read,
-        // and the button moves when that ends (#362): the click is made on the settled tab.
-        runCatching { onNodeWithTag("cl-configure-filter").performScrollTo() }
-        awaitSettledControl("cl-configure-filter", noProgress = true)
+        // #370: Configure Filter stays stationary while the four-log import progress clears.
         click("cl-configure-filter")
         waitForTag("cl-filter-tps")
     }
@@ -215,7 +214,7 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                     click("cl-filter-apply")
                     waitUntil(timeoutMillis = WAIT_MS) { !exists("cl-filter-tps") }
                     waitUntil(timeoutMillis = 60_000L) {
-                        onAllNodes(hasTestTag("cl-tab-2") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+                        onAllNodes(hasTestTag("cl-tab-1") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
                     }
                 }
             }
@@ -310,10 +309,10 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 InjectionW7.run { fieldHolding("349.0") }.performScrollTo().performTextReplacement("850")
                 waitForIdle()
                 val r1KrkteFr = frKrkte(injCc = 850.0, afr = 14.7, fuelDensity = 0.70)
-                assertEquals(r1KrkteFr, text("krkte-result").toDouble(), 0.0003, "R1 850cc KRKTE vs FR")
+                assertEquals(r1KrkteFr, krkteResultString().toDouble(), 0.0003, "R1 850cc KRKTE vs FR")
                 safeClickText("Write KRKTE to Rev. 1")
                 safeClickText("Yes")
-                assertEquals("Written successfully", tagText("krkte-write-status"), "R1 KRKTE write status")
+                assertTrue(bandHasText("krkte-write-band", "Written successfully"), "R1 KRKTE write status")
                 val diskKrkteR1 = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.KRKTE, "KRKTE R1").zAxis[0][0]
                 assertEquals(r1KrkteFr, diskKrkteR1, 0.0002, "R1 KRKTE round-trip on disk")
 
@@ -342,23 +341,18 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 typeInto("cl-filter-maxdt", "40")
                 click("cl-filter-apply")
 
-                // Wait for 4-log background parse to finish, then open Correction -> MLHFM sub-tab, fit degree 6, and write!
+                // Wait for 4-log background parse to finish, fit degree 6 from WriteBand, and write!
                 waitUntil(timeoutMillis = 60_000L) {
-                    onAllNodes(hasTestTag("cl-tab-2") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
-                }
-                click("cl-tab-2")
-                if (!exists("cl-poly-degree")) {
-                    onAllNodes(hasText("MLHFM") and hasClickAction())[1].performClick()
-                    waitForIdle()
+                    onAllNodes(hasTestTag("cl-tab-1") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
                 }
                 waitForTag("cl-poly-degree")
                 typeInto("cl-poly-degree", "6")
                 click("cl-fit-mlhfm")
                 val mlhfmBeforeCl = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.MLHFM, "MLHFM before CL")
-                click("cl-correction-write")
+                clickBandWrite("cl-write-band")
                 click("cl-write-confirm-yes")
                 waitUntil(timeoutMillis = WAIT_MS) {
-                    exists("mlhfm-write-status") && tagText("mlhfm-write-status") == "Written successfully"
+                    bandHasText("cl-write-band", "Written successfully")
                 }
                 val mlhfmAfterCl = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.MLHFM, "MLHFM after CL")
                 assertTrue(
@@ -383,10 +377,10 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 typeInto("ol-filter-rpm", "2000")
                 click("ol-filter-apply")
 
-                openMlhfmTab("ol-tab-1")
-                click("ol-mlhfm-write")
+                openMlhfmTab("ol-tab-0")
+                clickBandWrite("ol-write-band")
                 waitUntil(timeoutMillis = WAIT_MS) {
-                    exists("ol-mlhfm-write-status") && tagText("ol-mlhfm-write-status") == "Written successfully"
+                    bandHasText("ol-write-band", "Written successfully")
                 }
                 val mlhfmAfterOl = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.MLHFM, "MLHFM after OL")
                 assertTrue(
@@ -449,10 +443,10 @@ class Me7StockTo900HpReplayTest : ProjectReplayTest() {
                 InjectionW7.run { fieldHolding("0.7") }.performScrollTo().performTextReplacement("0.785")
                 InjectionW7.run { fieldHolding("850.0") }.performScrollTo().performTextReplacement("1700")
                 waitForIdle()
-                assertEquals(expectedKrkte900Hp, text("krkte-result").toDouble(), 0.0003, "R2 1700cc E85 KRKTE vs FR")
+                assertEquals(expectedKrkte900Hp, krkteResultString().toDouble(), 0.0003, "R2 1700cc E85 KRKTE vs FR")
                 safeClickText("Write KRKTE to Rev. 2")
                 safeClickText("Yes")
-                assertEquals("Written successfully", tagText("krkte-write-status"), "R2 KRKTE write status")
+                assertTrue(bandHasText("krkte-write-band", "Written successfully"), "R2 KRKTE write status")
                 val diskKrkteR2 = findDiskMap(parseFromDisk(r2, defs), CalibrationMapSlot.KRKTE, "KRKTE R2").zAxis[0][0]
                 assertEquals(expectedKrkte900Hp, diskKrkteR2, 0.0002, "R2 900HP E85 KRKTE round-trip on disk")
 

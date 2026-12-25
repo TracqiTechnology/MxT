@@ -84,12 +84,12 @@ The profile names the columns MxT expects. They are ME7Logger names: RPM is `nmo
 
 MED9 injects directly, so injection time is `te = rk_w × KRKATE + TVUB(ubat)`. KRKATE is a scalar in ms/% and plays the role of ME7's KRKTE. In the XDF it is *Conversion of Relative Fuel Mass into Effective Injection time (KRKATE)*, a 1×1 map.
 
-**KRKTE sub-tab** (the calculator for KRKATE; the tab keeps the ME7 label):
+**KRKATE view** (the calculator for KRKATE on MED9):
 
-1. Inputs: injector size (cc/min), displacement (dm³, the engine total), number of cylinders, gasoline density, stoichiometric AFR, and an *Injector Offset* slider of −25 % to +25 %. Air density is read-only (1.2929).
+1. Inputs: injector size (cc/min), displacement (dm³, the engine total), number of cylinders, gasoline density, stoichiometric AFR, rail-pressure adjustment, and an *Injector Offset* slider of −25 % to +25 %. Air density is read-only (1.2929).
 2. *Apply Engine Preset* offers EA855 EVO 2.5T, EA825 4.0T, 5.2 V10 FSI, EA113 1.8T and EA835 2.7T. There is **no EA113 2.0 TFSI preset**: the MED9 profile preloads 1.984 dm³ and 4 cylinders instead.
-3. *Apply Fuel Preset* offers E0 (0.755 g/cc, AFR 14.7), E85 (0.78, 9.765), E100 (0.789, 9.0), Race Gas 100 and Race Gas 116 (leaded). *Ethanol Blend (E0–E100 slider)* interpolates between the E0 and E100 endpoints, and *Expert* edits those endpoints. A dual-fuel mode shows E0 and E100 side by side.
-4. *Write KRKATE to R<n>* writes the value to the KRKTE slot.
+3. *Apply Fuel Preset* offers E0 (0.755 g/cc, AFR 14.7), E85 (0.78, 9.765), E100 (0.789, 9.0), Race Gas 100 and Race Gas 116 (leaded). *Ethanol Blend (E0–E100 slider)* interpolates between the E0 and E100 endpoints, and *Expert* edits those endpoints.
+4. The pinned write band shows `In Rev. <n> <bin> → Calculated <calc> ms/% <change>` (or only the calculated side when the file value is unknown) and *Write KRKATE to Rev. <n>* writes the value to the KRKTE slot.
 
 The calculator has **no rail-pressure term**: it works from the nominal injector flow, air density, cylinder displacement (the engine total divided by the cylinder count), fuel density and AFR.
 

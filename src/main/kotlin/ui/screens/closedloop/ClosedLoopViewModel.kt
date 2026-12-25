@@ -3,6 +3,7 @@ package ui.screens.closedloop
 import data.contract.Me7LogFileContract
 import data.parser.me7log.LogLoadProgress
 import data.parser.xdf.TableDefinition
+import data.project.revLabel
 import domain.derivative.Derivative
 import domain.math.CurveFitter
 import domain.math.map.Map3d
@@ -60,6 +61,10 @@ data class ClosedLoopUiState(
     val logProblem: String? = null,
     val filterSettings: ClosedLoopFilterSettings = ClosedLoopFilterSettings(),
     val correction: ClosedLoopFuelingCorrection? = null,
+    val editedMlhfm: Map3d? = null,
+    val polynomialDegreeText: String = "6",
+    val enforceMonotone: Boolean = false,
+    val activeRevisionLabel: String = "BIN",
     val derivativePlot: ClosedLoopDerivativePlot = ClosedLoopDerivativePlot(),
     val selectedTab: Int = 0,
     val fitError: String? = null,
@@ -72,10 +77,15 @@ data class ClosedLoopUiState(
     val canWrite: Boolean get() = binLoaded && hasMap
     val detectedMlofsKgH: Double get() = mlhfmPair?.second?.let { MlhfmCurve.detectMlofsKgH(it) } ?: 0.0
 
+    val effectiveMlhfm: Map3d?
+        get() = editedMlhfm ?: correction?.let { c ->
+            c.fitMlhfm.takeIf { it.yAxis.isNotEmpty() } ?: c.correctedMlhfm
+        }
+
     fun isTabEnabled(index: Int): Boolean = when (index) {
-        0 -> true
-        1 -> hasMap && hasCorrection
-        2 -> hasMap && hasLogs && hasCorrection
+        0 -> hasMlhfmCapability
+        1 -> hasMlhfmCapability && hasMap && hasLogs && hasCorrection
+        2 -> hasMlhfmCapability
         else -> true
     }
 }
@@ -138,12 +148,13 @@ class ClosedLoopViewModel(
                 session.calibration.state,
                 session.logs.closedLoopLogs,
                 session.logs.closedLoopProgress,
-                session.settings.profileVersion,
-                filterTick
+                session.workspace.state,
+                combine(session.settings.profileVersion, filterTick) { p, f -> p to f }
             ) { cal, logs, progress, _, _ ->
                 ObservedInputs(
                     binLoaded = cal.binLoaded,
                     binFileName = if (cal.binLoaded) cal.binFile?.name else null,
+                    activeRevisionLabel = resolveActiveRevisionLabel(),
                     nativeMlhfm = session.calibration.findMap(CalibrationMapSlot.MLHFM),
                     logs = logs,
                     progress = progress,
@@ -155,11 +166,17 @@ class ClosedLoopViewModel(
         }
     }
 
+    private fun resolveActiveRevisionLabel(): String =
+        session.workspace.state.value.openDraft?.number?.let(::revLabel)
+            ?: session.workspace.openBinRevision()?.let(::revLabel)
+            ?: "BIN"
+
     private fun currentInputs(): ObservedInputs {
         val cal = session.calibration.state.value
         return ObservedInputs(
             binLoaded = cal.binLoaded,
             binFileName = if (cal.binLoaded) cal.binFile?.name else null,
+            activeRevisionLabel = resolveActiveRevisionLabel(),
             nativeMlhfm = session.calibration.findMap(CalibrationMapSlot.MLHFM),
             logs = session.logs.closedLoopLogs.value,
             progress = session.logs.closedLoopProgress.value,
@@ -170,6 +187,7 @@ class ClosedLoopViewModel(
     private data class ObservedInputs(
         val binLoaded: Boolean,
         val binFileName: String?,
+        val activeRevisionLabel: String,
         val nativeMlhfm: Pair<TableDefinition, Map3d>?,
         val logs: Map<Me7LogFileContract.Header, List<Double>>,
         val progress: LogLoadProgress?,
@@ -211,13 +229,15 @@ class ClosedLoopViewModel(
                 hasMlhfmCapability = hasCapability,
                 binLoaded = inputs.binLoaded,
                 binFileName = inputs.binFileName,
+                activeRevisionLabel = inputs.activeRevisionLabel,
                 mlhfmPair = mlhfmPair,
                 mapError = mapError,
                 logs = inputs.logs,
                 loadProgress = inputs.progress,
                 filterSettings = inputs.filterSettings,
                 derivativePlot = derivativePlot,
-                correction = if (shouldRecompute && !isPostWriteBinReread) null else state.correction
+                correction = if (shouldRecompute && !isPostWriteBinReread) null else state.correction,
+                editedMlhfm = if (shouldRecompute && !isPostWriteBinReread) null else state.editedMlhfm
             )
         }
 
@@ -233,7 +253,7 @@ class ClosedLoopViewModel(
     ) {
         correctionJob?.cancel()
         if (pair == null || logsSnapshot.isEmpty()) {
-            _uiState.update { it.copy(correction = null) }
+            _uiState.update { it.copy(correction = null, editedMlhfm = null) }
             return
         }
         correctionJob = viewModelScope.launch(session.dispatchers.default) {
@@ -247,7 +267,7 @@ class ClosedLoopViewModel(
             manager.correct(logsSnapshot, pair.second)
             ensureActive()
             val computed = manager.closedLoopMlhfmCorrection
-            _uiState.update { it.copy(correction = computed, fitError = null) }
+            _uiState.update { it.copy(correction = computed, editedMlhfm = null, fitError = null) }
         }
     }
 
@@ -300,6 +320,48 @@ class ClosedLoopViewModel(
         filterTick.update { it + 1 }
     }
 
+    fun updatePolynomialDegreeText(text: String) {
+        _uiState.update { it.copy(polynomialDegreeText = text, fitError = null) }
+    }
+
+    fun stepPolynomialDegree(delta: Int) {
+        _uiState.update { state ->
+            val current = state.polynomialDegreeText.toIntOrNull() ?: 6
+            val next = (current + delta).coerceIn(1, CurveFitter.MAX_POLYNOMIAL_DEGREE)
+            state.copy(polynomialDegreeText = next.toString(), fitError = null)
+        }
+    }
+
+    fun setEnforceMonotone(enabled: Boolean) {
+        _uiState.update { it.copy(enforceMonotone = enabled) }
+    }
+
+    fun editMlhfm(updated: Map3d) {
+        val base = _uiState.value.effectiveMlhfm ?: return
+        if (updated.zAxis.size != base.zAxis.size ||
+            (updated.zAxis.firstOrNull()?.size ?: 0) != (base.zAxis.firstOrNull()?.size ?: 0)
+        ) return
+        _uiState.update { it.copy(editedMlhfm = updated) }
+    }
+
+    fun pasteMlhfm(pasted: Map3d): String? {
+        val base = _uiState.value.correction?.inputMlhfm ?: return "No MLHFM loaded."
+        val expectedRows = base.zAxis.size
+        val expectedCols = base.zAxis.firstOrNull()?.size ?: 0
+        val actualRows = pasted.zAxis.size
+        val actualCols = pasted.zAxis.firstOrNull()?.size ?: 0
+        if (actualRows != expectedRows || actualCols != expectedCols) {
+            return "Pasted table size ($actualRows×$actualCols) does not match MLHFM ($expectedRows×$expectedCols)."
+        }
+        val nextZ = Array(expectedRows) { r -> Array(expectedCols) { c -> pasted.zAxis[r][c] } }
+        _uiState.update { it.copy(editedMlhfm = Map3d(base.xAxis.copyOf(), base.yAxis.copyOf(), nextZ)) }
+        return null
+    }
+
+    fun resetEditedMlhfm() {
+        _uiState.update { it.copy(editedMlhfm = null) }
+    }
+
     fun fitPolynomial(degreeText: String, enforceMonotone: Boolean) {
         val current = _uiState.value.correction ?: return
         val parsedDegree = degreeText.toIntOrNull()
@@ -322,6 +384,9 @@ class ClosedLoopViewModel(
             _uiState.update {
                 it.copy(
                     correction = current.copy(fitMlhfm = fitMlhfm),
+                    editedMlhfm = null,
+                    polynomialDegreeText = parsedDegree.toString(),
+                    enforceMonotone = enforceMonotone,
                     fitError = null
                 )
             }
@@ -334,7 +399,14 @@ class ClosedLoopViewModel(
         val current = _uiState.value.correction ?: return
         if (current.correctedMlhfm.yAxis.isEmpty()) return
         val fitMlhfm = MlhfmFitter.fitMlhfm(current.correctedMlhfm, degree)
-        _uiState.update { it.copy(correction = current.copy(fitMlhfm = fitMlhfm), fitError = null) }
+        _uiState.update {
+            it.copy(
+                correction = current.copy(fitMlhfm = fitMlhfm),
+                editedMlhfm = null,
+                polynomialDegreeText = degree.toString(),
+                fitError = null
+            )
+        }
     }
 
     fun clearFitError() {
@@ -346,11 +418,8 @@ class ClosedLoopViewModel(
     }
 
     fun writeMlhfmToDraft(): BinWriteOutcome? {
-        val current = _uiState.value.correction ?: return null
+        val mlhfmToWrite = _uiState.value.effectiveMlhfm ?: return null
         val nativePair = session.calibration.findMap(CalibrationMapSlot.MLHFM) ?: return null
-        val mlhfmToWrite = current.fitMlhfm.let {
-            if (it.yAxis.isNotEmpty()) it else current.correctedMlhfm
-        }
         val outcome = session.binWriter.writeToDraft(
             nativePair.first,
             MlhfmCurve.forWrite(mlhfmToWrite, nativePair.second)

@@ -1,6 +1,7 @@
 package ui.screens.krkte
 
 import data.parser.xdf.TableDefinition
+import data.project.revLabel
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
 import domain.model.krkte.KrkteCalculator
@@ -97,6 +98,7 @@ data class KrkteUiState(
     // BIN & write state
     val binLoaded: Boolean = false,
     val binFileName: String? = null,
+    val activeRevisionLabel: String = "BIN",
     val krkteMapPair: Pair<TableDefinition, Map3d>? = null,
     val binValue: Double? = null,
     val ds1Slots: KrkteCalculator.Ds1KrkteSlots = KrkteCalculator.Ds1KrkteSlots(emptyList(), emptyList()),
@@ -158,6 +160,11 @@ class KrkteViewModel(
 
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
             session.calibration.state.collect {
+                _uiState.update { current -> projectDerived(current) }
+            }
+        }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.workspace.state.collect {
                 _uiState.update { current -> projectDerived(current) }
             }
         }
@@ -502,6 +509,10 @@ class KrkteViewModel(
         val canWriteDs1Slots = supportsDualFuelFlex && cal.binLoaded && ds1Slots.hasSlots && inputsValid &&
             e0Krkte.isFinite() && e0Krkte > 0.0 && e100Krkte.isFinite() && e100Krkte > 0.0
 
+        val activeRevisionLabel = session.workspace.state.value.openDraft?.number?.let(::revLabel)
+            ?: session.workspace.openBinRevision()?.let(::revLabel)
+            ?: "BIN"
+
         return state.copy(
             label = baseLabel,
             activeLabel = activeLabel,
@@ -518,6 +529,7 @@ class KrkteViewModel(
             valueToWrite = valueToWrite,
             binLoaded = cal.binLoaded,
             binFileName = if (cal.binLoaded) cal.binFile?.name else null,
+            activeRevisionLabel = activeRevisionLabel,
             krkteMapPair = krkteMap,
             binValue = binValue,
             ds1Slots = ds1Slots,

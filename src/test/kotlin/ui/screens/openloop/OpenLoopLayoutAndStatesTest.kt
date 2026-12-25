@@ -1,0 +1,116 @@
+package ui.screens.openloop
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import data.model.EcuPlatform
+import di.CarScopeOwner
+import di.FakeCalibrationRepository
+import di.FakeLogSessionRepository
+import di.TestDispatcherProvider
+import domain.math.map.Map3d
+import domain.port.CalibrationMapSlot
+import domain.port.CalibrationRepository
+import domain.port.CalibrationState
+import domain.port.LogSessionRepository
+import domain.port.OpenLoopLogsOutcome
+import kotlinx.coroutines.Dispatchers
+import org.junit.jupiter.api.io.TempDir
+import org.koin.dsl.module
+import support.TestCarFixture
+import ui.theme.MxTTheme
+import java.io.File
+import kotlin.test.Test
+
+@OptIn(ExperimentalTestApi::class)
+class OpenLoopLayoutAndStatesTest {
+
+    private fun mlhfmPair(): Pair<data.parser.xdf.TableDefinition, Map3d> {
+        val voltages = Array(4) { i -> 0.5 + i * 0.5 }
+        val z = Array(4) { i -> arrayOf(10.0 + i * 20.0) }
+        return di.fakeTableDef("MLHFM", "MAF curve", "kg/h", rows = 4, cols = 1) to Map3d(emptyArray(), voltages, z)
+    }
+
+    @Test
+    fun `default MLHFM view surfaces missing-column warnings and keeps band reason null without logs`(@TempDir dir: File) {
+        val bin = File(dir, "stock.bin").apply { writeBytes(ByteArray(256)) }
+        val mlhfm = mlhfmPair()
+        val cal = FakeCalibrationRepository(CalibrationState(tables = listOf(mlhfm), binFile = bin, mapSource = bin))
+            .apply { assignSlot(CalibrationMapSlot.MLHFM, mlhfm) }
+        val logsRepo = FakeLogSessionRepository().apply {
+            nextOpenLoopOutcome = OpenLoopLogsOutcome(
+                logs = emptyList(),
+                problems = listOf("bad.csv lacks lamsbg_w. Column names are set in Setup → Log Headers."),
+            )
+        }
+        TestCarFixture(
+            root = File(dir, "store"),
+            dispatchers = TestDispatcherProvider(Dispatchers.Unconfined),
+            extraModules = listOf(
+                module {
+                    single<CalibrationRepository> { cal }
+                    scope<CarScopeOwner> {
+                        scoped<LogSessionRepository> { logsRepo }
+                    }
+                }
+            ),
+        ).use { fixture ->
+            fixture.openCar(family = EcuPlatform.ME7, bin = bin, openDraft = true)
+            val badLog = File(dir, "bad.csv").apply {
+                writeText(
+                    "ECU identified with following data:\n" +
+                        "VW/Audi part number: 8D0907551M\n" +
+                        "TimeStamp,nmot,wdkba\n" +
+                        "s,rpm,%\n" +
+                        "0.0,2000,50.0\n"
+                )
+            }
+            replay.CarLogs.open(listOf(badLog), fixture = fixture)
+
+            runDesktopComposeUiTest(width = 1100, height = 800) {
+                setContent {
+                    fixture.ProvideKoin {
+                        MxTTheme(darkTheme = true) { OpenLoopScreen() }
+                    }
+                }
+                waitForIdle()
+                onNodeWithTag("ol-tab-0").assertExists()
+                onNodeWithTag("ol-tab-1").assertIsNotEnabled()
+                onNodeWithTag("ol-tab-2").assertIsEnabled()
+                onNodeWithTag("ol-log-problem").assertExists()
+                onNodeWithText("bad.csv lacks lamsbg_w", substring = true).assertExists()
+                onNodeWithTag("write-target-reason").assertDoesNotExist()
+                onNodeWithTag("ol-fit-mlhfm").assertIsNotEnabled()
+                onNode(hasText("Write MLHFM to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+            }
+        }
+    }
+
+    @Test
+    fun `MED9 hides write band and disables Correction and Logs views`(@TempDir dir: File) {
+        val bin = File(dir, "med9.bin").apply { writeBytes(ByteArray(256)) }
+        TestCarFixture(
+            root = File(dir, "store"),
+            dispatchers = TestDispatcherProvider(Dispatchers.Unconfined),
+        ).use { fixture ->
+            fixture.openCar(family = EcuPlatform.MED9, bin = bin, openDraft = true)
+            runDesktopComposeUiTest(width = 1100, height = 800) {
+                setContent {
+                    fixture.ProvideKoin {
+                        MxTTheme(darkTheme = false) { OpenLoopScreen() }
+                    }
+                }
+                waitForIdle()
+                onNodeWithTag("ol-platform-unavailable").assertExists()
+                onNodeWithTag("ol-write-band").assertDoesNotExist()
+                onNodeWithTag("ol-tab-1").assertIsNotEnabled()
+                onNodeWithTag("ol-tab-2").assertIsNotEnabled()
+            }
+        }
+    }
+}

@@ -293,9 +293,8 @@ object ClosedOpenLoopW8 {
     fun ComposeUiTest.openMlhfmTab(tag: String) {
         val enabled = waitFor { onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         assertTrue(enabled, "the MLHFM tab never became available: no correction was calculated")
-        // A log still loading drops the correction for a moment, and a click on the disabled tab does nothing: click again.
         val shown = waitFor {
-            if (exists("map-cell-0-0")) return@waitFor true
+            if (exists("mlhfm-calculated-cell-0-0")) return@waitFor true
             if (onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()) onNodeWithTag(tag).performClick()
             false
         }
@@ -304,7 +303,7 @@ object ClosedOpenLoopW8 {
 
     /** The MLHFM table cells of the checked rows, `bin=text`. */
     @OptIn(ExperimentalTestApi::class)
-    fun ComposeUiTest.shownRows(): List<String> = ROWS_CHECKED.map { "${it.bin}=${tagText("map-cell-${it.bin}-0")}" }
+    fun ComposeUiTest.shownRows(): List<String> = ROWS_CHECKED.map { "${it.bin}=${tagText("mlhfm-calculated-cell-${it.bin}-0")}" }
 
     fun expectedRows(text: (Row) -> String): List<String> = ROWS_CHECKED.map { "${it.bin}=${text(it)}" }
 }

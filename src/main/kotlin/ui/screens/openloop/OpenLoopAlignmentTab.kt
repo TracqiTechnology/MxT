@@ -4,19 +4,13 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,7 +30,10 @@ import domain.model.openloopfueling.align.OpenLoopLogMatch
 import ui.components.ChartSeries
 import ui.components.LineChart
 import ui.components.parseDecimalOrNull
+import ui.components.tq.Plate
+import ui.components.tq.TqButtonSize
 import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqPicker
 import ui.components.tq.TqPillField
 import ui.components.tq.TqSegmented
 import ui.theme.TqTheme
@@ -65,6 +62,7 @@ private fun shiftText(seconds: Double): String =
  * The engine speed of an ME7 log and of a wideband log on one time axis, and the shift between their clocks. The
  * wideband log follows every change at once, and so does the correction.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun OpenLoopAlignmentTab(
     state: OpenLoopUiState,
@@ -79,17 +77,19 @@ internal fun OpenLoopAlignmentTab(
         ?: comparable.firstOrNull()?.let { LogPairKey(it.id, it.widebands.first().id) }
     val view = remember(state, key) { key?.let { OpenLoopUiMapper.mapAlignment(state, it) } }
     if (key == null || view == null) {
-        Column(
-            Modifier.fillMaxSize().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                if (state.readingLogs) "Matching the logs…" else "An ME7 log with open-loop pulls and a Zeitronix log are needed.",
-                color = TqTheme.colors.text3,
-                modifier = Modifier.testTag("ol-align-empty"),
-            )
-            logs()
+        Plate(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    if (state.readingLogs) "Matching the logs…" else "An ME7 log with open-loop pulls and a Zeitronix log are needed.",
+                    color = TqTheme.colors.text3,
+                    modifier = Modifier.testTag("ol-align-empty"),
+                )
+                logs()
+            }
         }
         return
     }
@@ -106,29 +106,33 @@ internal fun OpenLoopAlignmentTab(
         )
     }
 
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            TqSegmented(
-                options = (0..view.pulls.size).toList(),
-                selected = window.coerceAtMost(view.pulls.size),
-                onSelect = { window = it },
-                label = { if (it == 0) "Whole log" else "Pull $it" },
-                optionTag = { "ol-align-window-$it" },
-            )
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Plate(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.Start,
+                ) {
+                    TqSegmented(
+                        options = (0..view.pulls.size).toList(),
+                        selected = window.coerceAtMost(view.pulls.size),
+                        onSelect = { window = it },
+                        label = { if (it == 0) "Whole log" else "Pull $it" },
+                        optionTag = { "ol-align-window-$it" },
+                    )
+                }
+                Box(modifier = Modifier.fillMaxWidth().height(340.dp)) {
+                    LineChart(series = series, xAxisLabel = "ME7 log time (s)", yAxisLabel = "RPM")
+                }
+            }
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            LineChart(series = series, xAxisLabel = "ME7 log time (s)", yAxisLabel = "RPM")
-        }
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            tonalElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth().padding(8.dp),
-        ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+        Plate(modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
                     val match = comparable.first { it.id == key.me7Id }
                     LogPicker("ME7 log", comparable.map { it.id to it.name }, key.me7Id, "ol-align-me7") { id ->
                         onSelect(LogPairKey(id, comparable.first { it.id == id }.bestWideband(key.widebandId)))
@@ -198,25 +202,23 @@ private fun StepButton(step: Double, view: OpenLoopAlignmentView, onOffset: (Log
 
 @Composable
 private fun LogPicker(label: String, options: List<Pair<String, String>>, selected: String, tag: String, onSelect: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("$label:", style = TqTheme.typography.bodyMedium, color = TqTheme.colors.text2)
-        val name = options.first { it.first == selected }.second
+        val current = options.first { it.first == selected }
         if (options.size == 1) {
-            Text(name, style = TqTheme.typography.bodyMedium, color = TqTheme.colors.text, modifier = Modifier.testTag(tag))
-        } else Box {
-            TqOutlineButton(
-                name, { open = true }, small = true,
-                leadingIcon = Icons.Default.ArrowDropDown, modifier = Modifier.testTag(tag),
-            )
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                options.forEach { (id, name) ->
-                    DropdownMenuItem(
-                        text = { Text(name, style = TqTheme.typography.bodyMedium) },
-                        onClick = { open = false; onSelect(id) },
-                        modifier = Modifier.testTag("$tag-$name"),
-                    )
-                }
+            Text(current.second, style = TqTheme.typography.bodyMedium, color = TqTheme.colors.text, modifier = Modifier.testTag(tag))
+        } else {
+            // Wrap TqPicker in a Box because TqPicker applies its modifier directly to the inner trigger pill.
+            Box {
+                TqPicker(
+                    options = options,
+                    selected = current,
+                    onSelect = { onSelect(it.first) },
+                    label = { it.second },
+                    size = TqButtonSize.SMALL,
+                    optionTag = { "$tag-${it.second}" },
+                    modifier = Modifier.testTag(tag),
+                )
             }
         }
     }

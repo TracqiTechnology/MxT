@@ -21,6 +21,12 @@ data class FkkvsSample(
     val coolantC: Double = 90.0
 )
 
+/** Result of reading ME7 CSV files for FKKVS, including warnings for files missing required columns. */
+data class FkkvsLoadResult(
+    val samples: List<FkkvsSample>,
+    val skippedWarnings: List<String> = emptyList()
+)
+
 /** Result of analyzing closed-loop fuel trims across an ME7 BIN's `FKKVS(ti_b1, nmot)` grid. */
 data class FkkvsAnalysisResult(
     val tiAxisMs: DoubleArray,
@@ -75,8 +81,15 @@ object FkkvsAnalyzer {
     }
 
     /** Parse ME7Logger CSV files directly for FKKVS analysis (requires `nmot`, `ti_b1`, `fr_w`). */
-    fun loadMe7Files(files: List<File>): List<FkkvsSample> {
+    fun loadMe7Files(files: List<File>): List<FkkvsSample> = loadMe7FilesWithReport(files).samples
+
+    /**
+     * Parse ME7Logger CSV files for FKKVS analysis and report any files lacking required columns
+     * (`nmot`, `ti_b1`/`te_w`, `fr_w`).
+     */
+    fun loadMe7FilesWithReport(files: List<File>): FkkvsLoadResult {
         val out = mutableListOf<FkkvsSample>()
+        val skipped = mutableListOf<String>()
         for (file in files) {
             if (!file.isFile) continue
             runCatching {
@@ -84,6 +97,7 @@ object FkkvsAnalyzer {
                 file.bufferedReader(Charsets.ISO_8859_1).use { reader ->
                     val parser = CSVFormat.RFC4180.withDelimiter(delimiter).parse(reader)
                     var colMap: Map<String, Int>? = null
+                    var missingCols: List<String> = emptyList()
                     for (rec in parser) {
                         if (colMap == null) {
                             val first = if (rec.size() > 0) {
@@ -96,6 +110,8 @@ object FkkvsAnalyzer {
                                     if (h.isNotEmpty()) map.putIfAbsent(h.lowercase(Locale.ROOT), i)
                                 }
                                 colMap = map
+                                missingCols = missingRequiredColumns(map)
+                                if (missingCols.isNotEmpty()) break
                             }
                             continue
                         }
@@ -129,10 +145,51 @@ object FkkvsAnalyzer {
                             coolantC = clt
                         )
                     }
+                    if (missingCols.isNotEmpty()) {
+                        skipped += "Skipped ${file.name}: lacks ${missingCols.joinToString(", ")}."
+                    }
                 }
             }
         }
-        return out
+        return FkkvsLoadResult(samples = out, skippedWarnings = skipped)
+    }
+
+    /** Header-only scan returning `"Skipped <file>: lacks <cols>."` warnings for files missing required columns. */
+    fun findSkippedFileWarnings(files: List<File>): List<String> {
+        val skipped = mutableListOf<String>()
+        for (file in files) {
+            if (!file.isFile) continue
+            runCatching {
+                val delimiter = detectCsvDelimiter(file)
+                file.bufferedReader(Charsets.ISO_8859_1).use { reader ->
+                    val parser = CSVFormat.RFC4180.withDelimiter(delimiter).parse(reader)
+                    for (rec in parser) {
+                        val first = if (rec.size() > 0) {
+                            rec.get(0).trim().removePrefix("\uFEFF").removePrefix("\u00EF\u00BB\u00BF").removeSurrounding("\"").trim()
+                        } else ""
+                        if (first.equals("TimeStamp", ignoreCase = true) || first.equals("TIME", ignoreCase = true)) {
+                            val map = mutableMapOf<String, Int>()
+                            for (i in 0 until rec.size()) {
+                                val h = rec.get(i).trim().removePrefix("\uFEFF").removeSurrounding("\"").trim()
+                                if (h.isNotEmpty()) map.putIfAbsent(h.lowercase(Locale.ROOT), i)
+                            }
+                            val missing = missingRequiredColumns(map)
+                            if (missing.isNotEmpty()) {
+                                skipped += "Skipped ${file.name}: lacks ${missing.joinToString(", ")}."
+                            }
+                            break
+                        }
+                    }
+                }
+            }
+        }
+        return skipped
+    }
+
+    private fun missingRequiredColumns(colMap: Map<String, Int>): List<String> = buildList {
+        if ("nmot" !in colMap && "nmot_w" !in colMap) add("nmot")
+        if ("ti_b1" !in colMap && "te_w" !in colMap && "ti_b2" !in colMap) add("ti_b1")
+        if ("fr_w" !in colMap && "frm_w" !in colMap) add("fr_w")
     }
 
     /**
@@ -144,7 +201,8 @@ object FkkvsAnalyzer {
         baseFkkvs: Map3d,
         minSamplesPerCell: Int = 5,
         trimThresholdPercent: Double = 1.5,
-        dampingFactor: Double = 1.0
+        dampingFactor: Double = 1.0,
+        skippedWarnings: List<String> = emptyList()
     ): FkkvsAnalysisResult {
         require(minSamplesPerCell >= 1) { "minSamplesPerCell must be >= 1" }
         require(trimThresholdPercent.isFinite() && trimThresholdPercent >= 0.0) {
@@ -235,6 +293,7 @@ object FkkvsAnalyzer {
                 used, samples.size, modified, minSamplesPerCell, trimThresholdPercent
             )
         }
+        warnings.addAll(skippedWarnings)
 
         val proposed = Map3d(baseFkkvs.xAxis.copyOf(), baseFkkvs.yAxis.copyOf(), outZ)
         return FkkvsAnalysisResult(

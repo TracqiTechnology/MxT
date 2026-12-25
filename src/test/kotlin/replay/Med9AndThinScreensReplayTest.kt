@@ -31,6 +31,7 @@ import replay.TunerSession404e.textUnder
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.sqrt
+import replay.FuelingBandTestHelpers.krkteResultString
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -105,8 +106,8 @@ class Med9AndThinScreensReplayTest : ProjectReplayTest() {
 
             // Sweep KRKTE on MED9 (e.g. upgraded RS4 / S3 DI injector)
             openStep(CalibrationStepId.INJECTORS)
-            waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-result") }
-            val stockKrkateShown = text("krkte-result")
+            waitUntil(timeoutMillis = WAIT_MS) { krkteResultString().isNotBlank() }
+            val stockKrkateShown = krkteResultString()
             assertTrue(stockKrkateShown.toDoubleOrNull()?.let { it > 0.0 } == true, "MED9 stock KRKATE must be positive")
             onNodeWithText("Write KRKATE to Rev. 1").performScrollTo().performClick()
             waitForIdle()
