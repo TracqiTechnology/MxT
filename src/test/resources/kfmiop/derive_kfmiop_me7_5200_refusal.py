@@ -63,9 +63,9 @@ def rlsol(ps, pu=1030.0, tans=0.0, tmot=96.0, kfurl=0.106, kfprg=70.0, fpbrkds=1
     #   l.130334-130337 pssol = ((rlsol + rfagr)/fupsrl + pirg) / fpbrkds (internal residual gas correction pirg)
     #   l.130343       plsol = pssol/vpsspls
     # so plsol = (rl/fupsrl + pirg)/fpbrkds/vpsspls and, solved for rl, rl = (plsol*vpsspls*fpbrkds - pirg)*fupsrl.
-    # The calibration constants (KFFWTBR 0.02, FWFTBRTA (tans + 673.425)/731.334, KFPRG 70, FPBRKDS = VPSSPLS = 1.016)
-    # are the stock values the screens use, not FR text.
-    vpsspls, kffwtbr = 1.016, 0.02
+    # The calibration constants (KFFWTBR 0.02, FWFTBRTA (tans + 673.425)/731.334, KFPRG 70, FPBRKDS 1.016) are
+    # the stock values the screens use, not FR text. vpsspls is KFVPDKSD/E's ratio, 1 with the throttle open (#299).
+    vpsspls, kffwtbr = 1.0, 0.02
     evtmod = tans + (tmot - tans) * kffwtbr                       # l.54878-54886, KFFWTBR blend
     ftbr = 273.0 / (evtmod + 273.0) * (tans + 673.425) / 731.334  # l.54878-54886
     fupsrl = kfurl * ftbr                                         # l.54327

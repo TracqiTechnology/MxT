@@ -91,7 +91,7 @@ class Me7SessionW5ReplayTest {
         /** KFMIOP's rpm axis ends at 6520; only row 15 (11 cells) lies past it. */
         const val KFMIOP_PAST = "11 of 176 cells were extrapolated beyond the original axis range — edge values were held constant"
 
-        /** KFZW 16 rpm x 12 load. Two stretched breakpoints (213.31, 243.22) lie past the old 191.2 %: 32 cells. */
+        /** KFZW 16 rpm x 12 load. Two stretched breakpoints (209.88, 239.28) lie past the old 191.2 %: 32 cells. */
         const val KFZW_PAST_LOAD =
             "32 of 192 cells are past the original axis range. Past the load axis: extrapolated linearly, floored at −13.5°."
         /** Those two columns plus rpm row 15 (7000 past 6520): 192 - 15 * 10 = 42. */
@@ -102,9 +102,9 @@ class Me7SessionW5ReplayTest {
         const val KFZW_PAST_RPM = "12 of 192 cells are past the original axis range. Past the RPM axis: edge values held constant."
 
         /**
-         * Analyzed MAP sensor max and boost max of the written KFMIOP: top load raw 10377 = 243.2 %,
-         * torque maximum 82.94115 %, so 100 % torque is reached at 293.23939 % load. rlsol gives those two
-         * loads at 2999.839 and 2499.863 mbar (derive_me7_session.py), shown to the nearest mbar.
+         * Analyzed MAP sensor max and boost max of the written KFMIOP: top load raw 10209 = 239.3 %,
+         * torque maximum 82.93352 %, so 100 % torque is reached at 288.51849 % load. rlsol gives those two
+         * loads at 2999.896 and 2499.876 mbar (derive_me7_session.py), shown to the nearest mbar.
          */
         val ANALYZED_AFTER_WRITE = listOf("3000", "2500")
     }
@@ -153,14 +153,15 @@ class Me7SessionW5ReplayTest {
      * The PLSOL curve on the 551M with the profile's inputs (1013 / 20 / 0.1037), against the ME7 Funktionsrahmen
      * (me7-internal me7/me7-raw.txt l.54322, l.130334-130337, l.130343; no external EGR on this ECU, so psagr = 0):
      *
-     *     plsol = (rlsol / fupsrl + pirg) / fpbrkds / vpsspls
+     *     pssol = (rlsol / fupsrl + pirg) / fpbrkds
      *
+     * plsol = pssol / vpsspls, and vpsspls (KFVPDKSD/E) is 1 with the throttle open under boost (#299).
      * ftbr at 20 degC intake, 96 degC coolant: evtmod = 20 + (96 - 20) * 0.02 = 21.52,
      * ftbr = 273 / (21.52 + 273) * (20 + 673.425) / 731.334 = 0.926993 * 0.948150 = 0.878884, so
-     * fupsrl = 0.1037 * 0.878884 = 0.091140. pirg = 70 (1013 / 1013). Divisor 1.016 * 1.016 = 1.032256:
-     *  - load 50:  (50 / 0.091140 + 70) / 1.032256 = (548.606 + 70) / 1.032256 = 599.275 hPa
-     *  - load 100: (1097.213 + 70) / 1.032256 = 1130.737 hPa
-     *  - load 150: (1645.819 + 70) / 1.032256 = 1662.199 hPa
+     * fupsrl = 0.1037 * 0.878884 = 0.091140. pirg = 70 (1013 / 1013). fpbrkds = 1.016:
+     *  - load 50:  (50 / 0.091140 + 70) / 1.016 = (548.60 + 70) / 1.016 = 608.863 hPa
+     *  - load 100: (1097.21 + 70) / 1.016 = 1148.828 hPa
+     *  - load 150: (1645.81 + 70) / 1.016 = 1688.794 hPa
      * Before the PLSOL FR fix the screen read 754.7 / 1295.8 / 1831.1 hPa. The relative curve is that minus the
      * barometric pressure and PSI is x 0.0145038. The inputs and the curve are what the screen shows again after
      * leaving it. PLSOL writes nothing.
@@ -168,7 +169,7 @@ class Me7SessionW5ReplayTest {
     @Test
     fun `PLSOL curve follows the ME7 Funktionsrahmen at the profile's inputs and after navigating away`() {
         val pair = BinSweepPairs.all.single { it.label == "551M 0002" }
-        val expectedHpa = listOf(599.275, 1130.737, 1662.199)
+        val expectedHpa = listOf(608.863, 1148.828, 1688.794)
         Me7SessionW5.session(pair) { s ->
             val stock = s.bytes()
             app {
@@ -290,9 +291,9 @@ class Me7SessionW5ReplayTest {
         val shownX = axisTexts("kfmiop-shared-x", 11)
 
         clickWrite("kfmiop-write-button")
-        // 100 % torque at 212.97 % load before and 293.26 % (rl of 3000 mbar) after: x 0.726, and 600 Nm / 0.726 = 826.
-        val reference = if (Me7SessionW5.titlesOf(pair).damosOnlyMaps) "Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.726, MDNORM 600 → 830 Nm."
-            else "Written with it: KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.726, MDNORM 600 → 830 Nm. Not in this definition: KFMDS × 0.726."
+        // 100 % torque at 212.97 % load before and 288.53 % (rl of 3000 mbar) after: x 0.738, and 600 Nm / 0.738 = 813.
+        val reference = if (Me7SessionW5.titlesOf(pair).damosOnlyMaps) "Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.738, MDNORM 600 → 810 Nm."
+            else "Written with it: KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.738, MDNORM 600 → 810 Nm. Not in this definition: KFMDS × 0.738."
         assertTrue(
             allTexts().any { it == "Are you sure you want to write KFMIOP and KFMIRL to the binary? $reference" },
             "$pair: KFMIOP confirmation text: ${allTexts().filter { "KFMIOP to" in it }}"
@@ -378,7 +379,7 @@ class Me7SessionW5ReplayTest {
         assertTrue(allTexts().contains("KFMIOP load axis was recalculated."), "$pair: the load banner is offered")
         onNodeWithTag("kfzw-sync-x-apply").performClick()
         waitForIdle()
-        // KFZW's own axis stretched to KFMIOP's top in the file, 10377 counts = 243.22 % (before storage).
+        // KFZW's own axis stretched to KFMIOP's top in the file, 10209 counts = 239.28 % (before storage).
         assertClose("$pair: stretched KFZW load axis", stretched, axisTexts("kfzw-input-x", 12), 0.005 + 1e-6)
     }
 
@@ -454,10 +455,10 @@ class Me7SessionW5ReplayTest {
         assertKfzwNotice(KFZW_PAST_BOTH)
 
         writeKfzw(pair)
-        // The 8-bit axis ends at 255 * 0.75 = 191.25 %; the first breakpoint past it is [10] = 213.3093082 %.
+        // The 8-bit axis ends at 255 * 0.75 = 191.25 %; the first breakpoint past it is [10] = 209.8761254 %.
         val status = textUnder("kfzw-write-status")
         val title = Me7SessionW5.titlesOf(pair).kfzw
-        assertTrue(status.startsWith("Write failed: Refusing to write '$title': Value 213.3093082"), "$pair: '$status'")
+        assertTrue(status.startsWith("Write failed: Refusing to write '$title': Value 209.8761254"), "$pair: '$status'")
         assertTrue(
             "outside 8-bit unsigned range for 'x'; the maximum encodable value is 191.25 (minimum 0.0)" in status,
             "$pair: '$status'"

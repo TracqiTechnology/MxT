@@ -486,7 +486,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 waitForIdle()
                 assertEquals(listOf("KFZWOP", "KFZWOP2"), listedMaps().sorted(), "KFZWOP and KFZWOP2 share KFMIOP's axes")
                 assertTrue(RESAMPLES_LISTED in tagText("shared-axis-warning"), "dialog confirms resampling")
-                onNode(hasText("Written with it: KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.726, MDNORM 600 → 830 Nm. Not in this definition: KFMDS × 0.726.", substring = true)).assertExists()
+                onNode(hasText("Written with it: KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.738, MDNORM 600 → 810 Nm. Not in this definition: KFMDS × 0.738.", substring = true)).assertExists()
                 onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
                 waitForIdle()
 
@@ -495,13 +495,13 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFMIOP)))
                 waitForIdle()
                 assertEquals("7000", tagText("kfmiop-input-y-15"), "re-read KFMIOP rpm[15]")
-                assertEquals("243.22", tagText("kfmiop-input-x-10"), "re-read KFMIOP load[10] = 10377 x 0.023438")
+                assertEquals("239.28", tagText("kfmiop-input-x-10"), "re-read KFMIOP load[10] = 10209 x 0.023438")
             }
             reopened(s) { fresh ->
                 app {
                     openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
                     assertEquals("7000", tagText("kfmiop-input-y-15"), "KFMIOP rpm[15] after reopening")
-                    assertEquals("243.22", tagText("kfmiop-input-x-10"), "KFMIOP load[10] after reopening")
+                    assertEquals("239.28", tagText("kfmiop-input-x-10"), "KFMIOP load[10] after reopening")
                 }
                 assertImage(want, fresh.bytes())
             }

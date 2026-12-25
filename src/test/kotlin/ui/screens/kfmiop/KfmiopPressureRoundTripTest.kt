@@ -69,13 +69,13 @@ class KfmiopPressureRoundTripTest {
 
     /**
      * The screen's pressure-to-load conversion at the app's ambient 1030 mbar against the Funktionsrahmen, by hand
-     * (re-derived for the PLSOL FR fix; me7-raw.txt l.54322, l.130334-130343, no external EGR):
-     * rl = (p * 1.016 * 1.016 - 70 * 1030 / 1013) * 0.106 * ftbr, ftbr(tans 0, tmot 96) = 0.914386, pirg = 71.1747.
-     * 3000 mbar: (3096.768 - 71.175) * 0.096925 = 293.256 %.
+     * (me7-raw.txt l.54322, l.130334-130343, no external EGR, vpsspls 1 with the throttle open: #299):
+     * rl = (p * 1.016 - 70 * 1030 / 1013) * 0.106 * ftbr, ftbr(tans 0, tmot 96) = 0.914386, pirg = 71.1747.
+     * 3000 mbar: (3048 - 71.175) * 0.096925 = 288.529 %.
      */
     @Test
     fun `the screen's pressure-to-load conversion follows the Funktionsrahmen`() {
-        val expected = mapOf(2500.0 to 243.230, 3000.0 to 293.256, 5200.0 to 513.369)
+        val expected = mapOf(2500.0 to 239.291, 3000.0 to 288.529, 5200.0 to 505.175)
         for ((mbar, load) in expected) {
             assertEquals(load, Rlsol.rlsol(Kfmiop.AMBIENT_PRESSURE_MBAR, mbar, 0.0, 96.0, 0.106, mbar), 0.001, "rl at $mbar mbar")
         }

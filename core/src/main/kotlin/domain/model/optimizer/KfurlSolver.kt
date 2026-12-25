@@ -266,8 +266,8 @@ object KfurlSolver {
      *
      * Used for ME7 PLSOL log auto-fill where requestedLoad/requestedMap aren't logged.
      *
-     * The model value here is plsol, the pre-throttle setpoint (pssol / vpsspls_w, me7-raw.txt l.130343), and
-     * pvdks_w is the pre-throttle pressure, so it compares like with like (unlike the pssol_w fits above, #218).
+     * pvdks_w is the pre-throttle pressure, whose setpoint is plsol = pssol / vpsspls_w (me7-raw.txt l.130343). In WOT
+     * rows the throttle is open and vpsspls_w is 1 (#299), so the model value is pssol, as on the PLSOL page's curve.
      */
     fun solveFromActuals(
         loadValues: List<Double>,
@@ -289,7 +289,7 @@ object KfurlSolver {
             var totalSquaredError = 0.0
 
             for (j in 0 until n) {
-                val simPssol = Plsol.plsol(
+                val simPssol = Plsol.pssol(
                     baroValues[j],
                     pressureValues[j],
                     20.0, 96.0,

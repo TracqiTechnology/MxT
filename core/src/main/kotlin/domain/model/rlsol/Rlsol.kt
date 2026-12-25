@@ -1,6 +1,7 @@
 package domain.model.rlsol
 
 import domain.math.Point
+import domain.model.plsol.Plsol
 
 class Rlsol(pu: Double, tans: Double, kfurl: Double, pressure: List<Double>) {
     val points: Array<Point>
@@ -45,7 +46,7 @@ class Rlsol(pu: Double, tans: Double, kfurl: Double, pressure: List<Double>) {
             kfprg: Double = 70.0,
             fpbrkds: Double = 1.016,
             kffwtbr: Double = 0.02,
-            vpsspls: Double = 1.016,
+            vpsspls: Double = Plsol.VPSSPLS_THROTTLE_OPEN,
             ftbr: Double? = null
         ): Double {
             val fho = pu / 1013.0

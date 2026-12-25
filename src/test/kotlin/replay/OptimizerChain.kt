@@ -53,10 +53,10 @@ package replay
  *     ftbr    273 / (tans + (96 - tans) * 0.02 + 273) * (tans + 673.425) / 731.334, tans from the log
  *   Over all 1488 rows:
  *     PLSOL : |(rlsol_w / (KFURL * ftbr) + KFPRG) / KFPBRK(rlsol_w) - pssol_w| > 30 mbar on 1060
- *             -> 428 / 1488 = 28.76 % -> 29     (#218: pssol_w is before vpsspls_w, so not divided by 1.016)
- *     VE    : rl / ((pvdks_w * 1.016 * KFPBRK(load) - KFPRG) * KFURL * ftbr) is more than 3 % from 1 on 904,
+ *             -> 428 / 1488 = 28.76 % -> 29     (#218: pssol_w is before vpsspls_w, so not divided by it)
+ *     VE    : rl / ((pvdks_w * KFPBRK(load) - KFPRG) * KFURL * ftbr) is more than 3 % from 1 on 984,
  *             load being the same formula with 1.016 for KFPBRK
- *             -> 584 / 1488 = 39.25 % -> 39
+ *             -> 504 / 1488 = 33.87 % -> 34     (#299: no vpsspls_w either; these logs record it at 1.0001 to 1.0002)
  *   (With the other table no row passes either check.)
  */
 object OptimizerChain {
@@ -117,8 +117,8 @@ object OptimizerChain {
         vePlots = listOf(Plot("rl (logged)", 1488, null, 1880.0 to 60.0)),
         plsolPercent = 29,
         plsolOff = 1060,
-        vePercent = 39,
-        veOff = 904
+        vePercent = 34,
+        veOff = 984
     )
 
     val MED17_PVDG1 = Expect(

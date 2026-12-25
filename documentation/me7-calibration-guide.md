@@ -398,6 +398,8 @@ PLSOL is your reality-check calculator. It answers the question every tuner even
 
 The model is deliberately simple. The *only* parameter that affects load is pressure. Barometric pressure, intake air temperature, and the pressure-to-load conversion factor (KFURL) are all treated as constants. This means the model says 16 psi is 16 psi no matter what turbo produces it — a K03 making 16 psi and a GT35R making 16 psi produce the same load at the same RPM.
 
+The chart shows `pssol`, the manifold pressure ME7 asks for. Under boost with the throttle open, the boost controller's target `plsol` is the same pressure, because KFVPDKSD/E is about 100% there.
+
 Despite the simplicity, this model is remarkably consistent with real-world results. The reason it works is that ME7 *itself* uses this simplified model — so even if the physics are more complex, the ECU's behavior follows this math.
 
 You can edit barometric pressure, intake air temperature, and the pressure-to-load conversion to see how ME7 would respond to these parameters changing in the real world.
@@ -593,8 +595,8 @@ Do not open `KFMIZUFIL` and `KFMIZUOF` to 99.6 % to get rid of a torque limit. T
 
 `MDNORM` is the Nm that 100 % torque stands for. When a rescale changes what 100 % means, it has to change too, and so does every map that holds a torque in percent of it. MxT writes them together with KFMIOP and names the new values in the write dialog.
 
-- `KFMDS` (drag torque), `KFMRES` and `KFMRESK` (the idle reserve) and `KFDMDARO` and `KFDMDADP` (the anti-jerk limits) are multiplied by the change in scale, for example × 0.73 from the stock 2.5 bar sensor to 3 bar.
-- `MDNORM` is divided by it: 600 Nm becomes 830 Nm in the same example. It stops at 1270 Nm, the most the Motor 1 CAN message can carry. Above 630 Nm the ECU sends torque in steps of 20 Nm and sets a flag in Motor 5 that says so. The ABS and gearbox controllers have to read that flag.
+- `KFMDS` (drag torque), `KFMRES` and `KFMRESK` (the idle reserve) and `KFDMDARO` and `KFDMDADP` (the anti-jerk limits) are multiplied by the change in scale, for example × 0.74 from the stock 2.5 bar sensor to 3 bar.
+- `MDNORM` is divided by it: 600 Nm becomes 810 Nm in the same example. It stops at 1270 Nm, the most the Motor 1 CAN message can carry. Above 630 Nm the ECU sends torque in steps of 20 Nm and sets a flag in Motor 5 that says so. The ABS and gearbox controllers have to read that flag.
 
 If your definition lacks one of these maps, the dialog says by how much to change it yourself. MxT cannot tell from the file whether an older rescale left them behind, so check them when you start from someone else's tune.
 
@@ -850,8 +852,8 @@ The BGSRM (Brennraum-Grundmodell Saugrohr-Modell — combustion chamber base mod
 
 The BGSRM formula:
 ```
-rl = fupsrl_w × (ps × FPBRKDS - pirg_w)        (ps = plsol × VPSSPLS; no external EGR, so rfagr = 0)
-plsol = (rlsol / fupsrl_w + pirg_w) / FPBRKDS / VPSSPLS   (the inverse, me7-raw.txt l.130334-130343)
+rl = fupsrl_w × (ps × FPBRKDS - pirg_w)        (ps = plsol × vpsspls_w; no external EGR, so rfagr = 0)
+plsol = (rlsol / fupsrl_w + pirg_w) / FPBRKDS / vpsspls_w   (the inverse, me7-raw.txt l.130334-130343)
 
 where:
   fupsrl_w = KFURL(nmot) × fho_w × ftbr    → VE slope corrected for altitude + temp
@@ -859,6 +861,7 @@ where:
   FPBRKDS  = KFPBRK(nmot, wnw)             → Volumetric efficiency correction factor
   ftbr     = f(tans, tmot, FWFTBRTA)        → Combustion chamber temperature correction
   fho_w    = pu / 1013.0                     → Altitude correction (barometric)
+  vpsspls_w = KFVPDKSD/E                     → Ratio across the throttle, about 1 with it open under boost; MxT uses 1
 ```
 
 #### The 6 Calibratable Components

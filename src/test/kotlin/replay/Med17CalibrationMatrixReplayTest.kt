@@ -311,10 +311,10 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             // Sweep asymmetric boost regimes + high boost inside R1:
             //  (4000 MAP / 3200 Boost), (5000 MAP / 3800 Boost), (5200 MAP / 5200 Boost)
             // Hand-derived for the DAZA profile (FR load equation, 1030 mbar ambient).
-            // (boost * 1.016² - 70 * 1030/1013) * 0.106 * 273/274.92 * 673.425/731.334.
+            // (boost * 1.016 - 70 * 1030/1013) * 0.106 * 273/274.92 * 673.425/731.334 (vpsspls 1, #299).
             // 404E KFLMIOP X[13] at 0x4FCDE + 26 is a truncated LE word, 0.0234375 % per count.
-            val loadByBoost = mapOf("3200" to (313.265793 to 13366), "3800" to (373.296619 to 15927),
-                "5200" to (513.368544 to 21903))
+            val loadByBoost = mapOf("3200" to (308.223834 to 13150), "3800" to (367.309292 to 15671),
+                "5200" to (505.175361 to 21554))
             val regimes = listOf(
                 Triple("4000", "3200", 8000.0),
                 Triple("5000", "3800", 8500.0),
