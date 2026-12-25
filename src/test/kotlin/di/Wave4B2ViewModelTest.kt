@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
 import ui.components.BinWriteStatus
+import ui.screens.configuration.ConfigurationViewModel
 import ui.screens.optimizer.OptimizerToolLogsInput
 import ui.screens.optimizer.OptimizerViewModel
 import java.io.File
@@ -138,11 +139,12 @@ class Wave4B2ViewModelTest {
             assertTrue(res.warnings.firstOrNull()?.contains("KFURL is defined twice") == true)
             assertEquals(1, logsRepo.optimizerParseCalls)
 
-            // Invalid/non-finite inputs must NOT poison saved OptimizerSettings
-            vm.onToleranceMbarChanged("NaN")
+            // Invalid/non-finite inputs must NOT poison saved OptimizerSettings (the first three are typed in Setup)
+            val setup = scope.get<ConfigurationViewModel> { parametersOf(ctx) }
+            setup.onMapToleranceChanged("NaN")
             vm.onLdrxnTargetChanged("-50")
-            vm.onKfldimxOverheadChanged("Infinity")
-            vm.onMinThrottleAngleChanged("999")
+            setup.onKfldimxOverheadChanged("Infinity")
+            setup.onMinThrottleChanged("999")
             vm.onKfurlChanged("0")
             assertEquals(30.0, settings.loadOptimizerSettings().mapToleranceMbar)
             assertEquals(191.0, settings.loadOptimizerSettings().ldrxnTarget)
@@ -157,6 +159,24 @@ class Wave4B2ViewModelTest {
                 assertEquals(1, writer.writtenSingles.size)
                 assertEquals("KFLDIMX", writer.writtenSingles.single().first.tableName)
             }
+
+            // A value set in Setup reaches the open Optimizer, and survives its own LDRXN and KFURL edits
+            setup.onMinThrottleChanged("100")
+            setup.onKfldimxOverheadChanged("15")
+            setup.onMapToleranceChanged("25,5")
+            advanceUntilIdle()
+            assertEquals(40, vm.uiState.value.result?.wotEntries?.size, "throttle 100 % meets a threshold of 100")
+            setup.onMinThrottleChanged("80")
+            vm.onLdrxnTargetChanged("220")
+            vm.onKfurlChanged("0.11")
+            advanceUntilIdle()
+            val kept = settings.loadOptimizerSettings()
+            assertEquals(25.5, kept.mapToleranceMbar)
+            assertEquals(15.0, kept.kfldimxOverheadPercent)
+            assertEquals(80.0, kept.minThrottleAngle)
+            assertEquals(220.0, kept.ldrxnTarget)
+            assertEquals(0.11, kept.kfurl)
+            setup.close()
 
             // #201: switching mapSource to a new BIN drops the old BIN's results synchronously!
             val gate = CompletableDeferred<Unit>()

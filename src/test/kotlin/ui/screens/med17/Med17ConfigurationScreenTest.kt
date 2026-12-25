@@ -1,6 +1,8 @@
 package ui.screens.med17
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -11,15 +13,14 @@ import kotlin.test.assertTrue
 class Med17ConfigurationScreenTest : Med17ScreenTestBase() {
 
     companion object {
-        // MED17-only entries — these use colon suffix in UI
-        val MED17_ONLY_DEFS = listOf("KRKATE (Port):", "KRKATE (Direct):", "TVUB (Port):", "rk_w (Fuel Trim):")
+        // MED17-only slot labels
+        val MED17_ONLY_DEFS = listOf("KRKATE (Port)", "KRKATE (Direct)", "TVUB (Port)", "rk_w (Fuel Trim)")
 
-        // Shared entries — also with colon suffix in UI
-        // Use exact "KFZW:" (with colon) to not match "KFZWOP:"
+        // Shared slot labels
         val SHARED_DEFS = listOf(
-            "KFMIOP:", "KFMIRL:", "KFZWOP:", "KFZW:",
-            "KFLDRL:", "KFLDIMX:", "KFLDIOPU:",
-            "KFLDRQ0:", "KFLDRQ1:", "KFLDRQ2:"
+            "KFMIOP", "KFMIRL", "KFZWOP", "KFZW",
+            "KFLDRL", "KFLDIMX", "KFLDIOPU",
+            "KFLDRQ0", "KFLDRQ1", "KFLDRQ2"
         )
 
         // ME7-only entries (should NOT appear for MED17)
@@ -35,7 +36,7 @@ class Med17ConfigurationScreenTest : Med17ScreenTestBase() {
         // All MED17-only definitions should be present
         for (def in MED17_ONLY_DEFS) {
             assertTrue(
-                onAllNodesWithText(def, substring = false).fetchSemanticsNodes().isNotEmpty(),
+                onAllNodesWithTag("config-map-row-$def", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(),
                 "MED17-only definition '$def' should be visible"
             )
         }
@@ -43,7 +44,7 @@ class Med17ConfigurationScreenTest : Med17ScreenTestBase() {
         // All shared definitions should be present
         for (def in SHARED_DEFS) {
             assertTrue(
-                onAllNodesWithText(def, substring = false).fetchSemanticsNodes().isNotEmpty(),
+                onAllNodesWithTag("config-map-row-$def", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty(),
                 "Shared definition '$def' should be visible"
             )
         }
@@ -69,7 +70,7 @@ class Med17ConfigurationScreenTest : Med17ScreenTestBase() {
         }
 
         // Map definitions section title
-        onNodeWithText("Map Definitions", substring = true).assertExists()
+        onNodeWithText("Maps in the definition").assertExists()
     }
 
     @Test
@@ -78,8 +79,15 @@ class Med17ConfigurationScreenTest : Med17ScreenTestBase() {
             ui.screens.configuration.ConfigurationScreen(navState = ui.navigation.NavigationState())
         }
 
-        // "Select Definition" buttons should exist for each visible map definition
-        val selectButtons = onAllNodesWithText("Select Definition")
-        selectButtons.assertCountEquals(MED17_ONLY_DEFS.size + SHARED_DEFS.size)
+        // Every visible slot offers its map picker: "Change" when assigned, "Choose" when not found
+        for (def in MED17_ONLY_DEFS + SHARED_DEFS) {
+            onNodeWithTag("config-map-select-$def").assertExists().assertHasClickAction()
+        }
+        onAllNodes(
+            SemanticsMatcher("a map picker link") {
+                it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("config-map-select-") == true
+            },
+            useUnmergedTree = true,
+        ).assertCountEquals(MED17_ONLY_DEFS.size + SHARED_DEFS.size)
     }
 }

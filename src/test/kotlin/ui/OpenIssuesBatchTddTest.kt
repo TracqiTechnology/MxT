@@ -243,7 +243,7 @@ class OpenIssuesBatchTddTest {
             // Setup screen on Motronic must not offer "Start Optimizing".
             onNodeWithTag("rail-sub-Setup").performClick()
             waitForIdle()
-            onNodeWithText("Map Definitions", substring = true).assertExists()
+            onNodeWithText("Maps in the definition").assertExists()
             onNodeWithText("Start Optimizing").assertDoesNotExist()
 
             // Switch to ME7: Signal Chain and Simulate appear and are enabled.

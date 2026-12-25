@@ -378,8 +378,10 @@ class DraftBannerTest {
                 waitForIdle()
                 release.countDown()
 
-                waitUntil(timeoutMillis = 5_000) {
-                    gatedFixture.drafts.stateOf(draftCar) is DraftState.Open
+                // The draft reads as open before the copy's last step, pointing the car at it, has run.
+                waitUntil(timeoutMillis = 30_000) {
+                    gatedFixture.drafts.stateOf(draftCar) is DraftState.Open &&
+                        gatedFixture.store.cars.value.first { it.id == draftCar.id }.workingBin?.endsWith("R1.bin") == true
                 }
             }
 

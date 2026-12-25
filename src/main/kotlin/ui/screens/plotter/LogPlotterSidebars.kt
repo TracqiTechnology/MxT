@@ -113,6 +113,7 @@ internal fun PlotterDataPanel(
     onPickFolderForCohort: (String) -> Unit,
     onPickFilesForCohort: (String) -> Unit,
     onImportBin: (() -> Unit)? = null,
+    importBinError: String? = null,
 ) {
     val tq = TqTheme.colors
     val panelBg = if (tq.isDark) tq.nav.copy(alpha = 0.55f) else tq.nav.copy(alpha = 0.94f)
@@ -211,6 +212,7 @@ internal fun PlotterDataPanel(
                 onClearPulls = onClearPulls,
                 onAddExternalCsv = onAddExternalCsv,
                 onImportBin = onImportBin,
+                importBinError = importBinError,
                 onToggleExpanded = onToggleExpanded,
                 tq = tq,
                 modifier = Modifier.weight(1f),
@@ -250,6 +252,7 @@ internal fun PlotterDataPanel(
                 onAddExternalCsv = onAddExternalCsv,
                 onRemoveExternal = onRemoveExternal,
                 onImportBin = onImportBin,
+                importBinError = importBinError,
                 onToggleExpanded = onToggleExpanded,
                 tq = tq,
                 modifier = Modifier.weight(1f),
@@ -284,6 +287,7 @@ private fun PullsPanelBody(
     onClearPulls: () -> Unit,
     onAddExternalCsv: () -> Unit,
     onImportBin: (() -> Unit)?,
+    importBinError: String?,
     onToggleExpanded: () -> Unit,
     tq: TqColors,
     modifier: Modifier = Modifier,
@@ -554,6 +558,14 @@ private fun PullsPanelBody(
     if (onImportBin != null) {
         PlotterNoBinFooter(onImportBin = onImportBin, tq = tq)
     }
+    if (importBinError != null) {
+        Text(
+            text = importBinError,
+            style = TqTheme.typography.bodySmall,
+            color = tq.bad,
+            modifier = Modifier.testTag("plotter-import-error"),
+        )
+    }
 
     // Bottom footer: + Add CSV…   ‹ Hide
     Row(
@@ -731,6 +743,7 @@ private fun FullLogPanelBody(
     onAddExternalCsv: () -> Unit,
     onRemoveExternal: (String) -> Unit,
     onImportBin: (() -> Unit)?,
+    importBinError: String?,
     onToggleExpanded: () -> Unit,
     tq: TqColors,
     modifier: Modifier = Modifier,
@@ -865,6 +878,14 @@ private fun FullLogPanelBody(
 
     if (onImportBin != null) {
         PlotterNoBinFooter(onImportBin = onImportBin, tq = tq)
+    }
+    if (importBinError != null) {
+        Text(
+            text = importBinError,
+            style = TqTheme.typography.bodySmall,
+            color = tq.bad,
+            modifier = Modifier.testTag("plotter-import-error"),
+        )
     }
 
     Row(modifier = Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {

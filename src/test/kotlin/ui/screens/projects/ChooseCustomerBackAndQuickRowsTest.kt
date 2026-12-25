@@ -57,12 +57,12 @@ class ChooseCustomerBackAndQuickRowsTest {
         assertFalse(onAllNodesWithTagExists("customer-back-to-car"), "no back link when no car is open")
 
         // QuickCustomers icon badges & chevrons are present.
-        onNodeWithTag("quick-open-bin-icon").assertExists()
-        onNodeWithTag("quick-open-bin-chevron").assertExists()
-        onNodeWithTag("quick-open-log-icon").assertExists()
-        onNodeWithTag("quick-open-log-chevron").assertExists()
-        onNodeWithTag("quick-unfiled-icon").assertExists()
-        assertFalse(onAllNodesWithTagExists("quick-unfiled-chevron"))
+        onNodeWithTag("quick-open-bin-icon", useUnmergedTree = true).assertExists()
+        onNodeWithTag("quick-open-bin-chevron", useUnmergedTree = true).assertExists()
+        onNodeWithTag("quick-open-log-icon", useUnmergedTree = true).assertExists()
+        onNodeWithTag("quick-open-log-chevron", useUnmergedTree = true).assertExists()
+        onNodeWithTag("quick-unfiled-icon", useUnmergedTree = true).assertExists()
+        onNodeWithTag("quick-unfiled-chevron", useUnmergedTree = true).assertDoesNotExist()
 
         // Open a car and navigate to ChooseCustomer from it.
         val bin = File(fixture.root, "stock.bin").apply { writeBytes(ByteArray(64) { it.toByte() }) }
@@ -116,6 +116,8 @@ class ChooseCustomerBackAndQuickRowsTest {
         onNodeWithTag("plotter-no-bin-notice").assertExists()
         onNodeWithText("This car has no BIN yet.").assertExists()
         onNodeWithTag("plotter-import-bin").performClick()
+        waitForIdle()
+        onNodeWithTag("import-confirm").performClick()
         waitForIdle()
 
         val updated = fixture.controller.openCar.value!!

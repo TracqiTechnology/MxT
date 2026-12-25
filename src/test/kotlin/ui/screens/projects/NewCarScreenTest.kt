@@ -89,7 +89,8 @@ class NewCarScreenTest {
             runCatching { onNodeWithTag("new-car-file-name").assertTextEquals("second-stock.bin"); true }.getOrDefault(false)
         }
 
-        // Fill car name -> Create car becomes enabled.
+        // Fill car name -> Create car becomes enabled. The field returns once the new BIN is detected.
+        waitUntil(timeoutMillis = 30_000) { onAllNodesWithTagExists("new-car-name") }
         onNodeWithTag("new-car-name").performTextReplacement("2001 Audi S4")
         waitForIdle()
         onNodeWithTag("new-car-create").assertIsEnabled()

@@ -751,7 +751,8 @@ internal fun AutoApplyProfile(navState: NavigationState, onlyWhenRecorded: Boole
         when (profileName) {
             null -> if (onlyWhenRecorded) null else wsState.defaultProfiles.firstOrNull { it.ecuPlatform == platform.name }
             Car.NO_PROFILE -> null
-            else -> (wsState.defaultProfiles + wsState.userProfiles)
+            // A loaded or saved profile wins a name clash with a bundled one (#331).
+            else -> (wsState.userProfiles + wsState.defaultProfiles)
                 .firstOrNull { it.name == profileName && it.ecuPlatform == platform.name }
         }
     }

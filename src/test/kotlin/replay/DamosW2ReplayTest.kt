@@ -190,7 +190,7 @@ class DamosW2ReplayTest : ReplayTestBase() {
         session.awaitShownMatchesDisk()
         // The ME7 default profile applies itself once both files are in.
         waitUntil("the default profile to assign KFZW, KFMIOP and KFMIRL", 60_000) {
-            listOf("KFZW", "KFMIOP", "KFMIRL").all { tagText("$ROW_NAME$it") != "Undefined" }
+            listOf("KFZW", "KFMIOP", "KFMIRL").all { tagText("$ROW_NAME$it") != "Not found" }
         }
     }
 

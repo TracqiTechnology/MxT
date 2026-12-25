@@ -90,7 +90,7 @@ internal object ConfigurationW6 {
     /** 404H and 404L have no "GDI (MAIN)" table, so the profile's KFZW stays Undefined and the user picks it.
      *  Changed by the fix for the name-prefix match: this row used to pin the profile falling back to
      *  "Ignition GDI ex cam control/std valve lift" (XDF IgCtl_agGDIout_GM[0], not a MAIN map). */
-    private val KFZW_ROW_404H_404L = "Undefined" to "-"
+    private val KFZW_ROW_404H_404L = "Not found" to "-"
     private const val MED17_UNIT = "Grad KW"
 
     /** What Configuration says where the definition file lacks [table], the profile's KFZW. */
@@ -169,14 +169,14 @@ internal object ConfigurationW6 {
      *  `cb 06` = 1739 -> 17.375, `b2 08` = 2226 -> 78.25, `4b 1b` = 6987 -> 673.375 kg/h. */
     val MOTRONIC_MLHFM = listOf(0 to 0.0, 50 to 17.375, 100 to 78.25, 255 to 673.375)
     private val MOTRONIC =
-        Plan(EcuPlatform.MOTRONIC, "Undefined", "-", reason = noKfzwTable("KFZW"), refusal = NO_KFZW)
+        Plan(EcuPlatform.MOTRONIC, "Not found", "-", reason = noKfzwTable("KFZW"), refusal = NO_KFZW)
 
     // ── which plan a pair gets ────────────────────────────────────────────
 
     private fun me7Plan(pair: BinPair): Plan {
         if (pair.xdfPath.contains("nyet")) {
             return Plan(
-                EcuPlatform.ME7, "Undefined", "-", reason = noKfzwTable("KFZW"), refusal = NO_KFZW, nyet = true,
+                EcuPlatform.ME7, "Not found", "-", reason = noKfzwTable("KFZW"), refusal = NO_KFZW, nyet = true,
                 kfmirlAxes = true
             )
         }

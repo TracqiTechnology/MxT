@@ -14,15 +14,17 @@ The calibration tools in this guide are tabs of **Calibration** on a car's rail.
 
 The tools share the same car, draft and logs:
 
-* **Setup holds the definitions.** The map each tool reads and writes, and the log column names, are assigned in **Setup** under Map Definitions and Log Headers. **Quick Setup** applies the assignments bundled in a profile.
-* **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. Choose **Create draft from Rev. 0**, and write buttons name the draft, for example **Write KRKTE to Rev. 1**. Without a draft the tool disables writes and tells you to create one. MxT updates supported ME7 checksums on each write. The draft bar shows their state, for example **CS 68/68 OK**.
+* **Setup holds the car.** Its name, customer, BIN and definitions are on **Setup**. **In use** marks the definition the tools read, **Use** switches, and **Add definition** registers another. **Attach KP / A2L…** adds a file on top of the XDF. The map each tool reads and writes is assigned under **Maps in the definition** (**Choose** where it says **Not found**, **Change** otherwise), and the log column names under **Log Headers**. A profile under **Profiles** applies its assignments; a profile loaded from a file is kept for the next start.
+* **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. Choose **Create draft from Rev. 0**, and write buttons name the draft, for example **Write KRKTE to Rev. 1**. Without a draft the tool disables writes and tells you to create one. MxT updates supported ME7 checksums on each write. The draft bar at the top of the window shows their state: **Checksums OK**, **2 of 68 checksums to fix · Fix**, or **Checksums not updated · run ME7Sum before flashing**.
 * **Tools read the revision's logs.** Logs are filed on the revision that was on the car when they were recorded. A tool that uses logs shows a logs bar that names them, for example *3 logs from Rev. 0*. **Import logs into Rev. 0…** adds more, **Change logs** picks which ones are read, and **Open Logger** takes you to the Logger when no logs are selected.
 
 Every write asks first and names the map and the revision it will change:
 
 <img src="/documentation/images/dialogs/write_confirmation.png" alt="The confirmation MxT shows before it writes KFMIOP to draft Rev. 1" width="800">
 
-When the draft is ready, choose **Finish Rev. 1**, then **Export…** in its row on **Revisions** to flash. You do not need a second editor to apply a result.
+When the draft is ready, choose **Finish Rev. 1**, then **Export Rev. 1…** in its row on **Revisions** to flash. You do not need a second editor to apply a result.
+
+**New car** takes a BIN, which decides the workflow and finds the definition beside it; a car can also be made without one and given a BIN later with **Import BIN**. If a draft's BIN is deleted or damaged outside MxT, the draft bar offers **Discard draft…**, which removes that draft only; finished revisions stay.
 
 ### ME7Logger files for the 8D0907551M with the 5120-hack
 
@@ -1091,9 +1093,9 @@ The Optimizer refines the boost control and VE model *after* these foundations a
 
 ### Setup
 
-#### Map Definitions
+#### Maps in the definition
 
-In **Setup** under Map Definitions, you must select map definitions for the following maps. The Optimizer uses these to read the current map values from the BIN and to write corrections back:
+In **Setup** under Maps in the definition, you must select map definitions for the following maps. The Optimizer uses these to read the current map values from the BIN and to write corrections back:
 
 | Map | Purpose | Required? |
 |-----|---------|-----------|
@@ -1171,6 +1173,10 @@ Sometimes LDRXN won't be reached because a torque monitor or intervention is sec
 1. Open **Setup**
 2. Select map definitions for KFLDRL, KFLDIMX, KFPBRK (and optionally KFPBRKNW)
 3. Ensure the log header definitions include `pssol_w`, `rlsol_w`, and `rl_w`
+4. Under **Optimizer Parameters**, adjust if needed (each car keeps its own values):
+   * **MAP Tolerance (mbar):** How close actual boost must be to requested boost for a data point to count as "on-target" (default: 30 mbar)
+   * **KFLDIMX Overhead (%):** How much headroom above KFLDRL to give the PID I-limiter (default: 8%)
+   * **Min Throttle Angle:** Minimum throttle angle to qualify as WOT data (default: 80°)
 
 #### Step 2: Collect WOT Logs
 
@@ -1191,10 +1197,8 @@ Get WOT pulls across the full RPM range. More data points produce better suggest
 
 1. Open **Optimizer** on the car's rail
 2. Open **Settings** and adjust the parameters if needed:
-   * **MAP Tolerance (mbar):** How close actual boost must be to requested boost for a data point to count as "on-target" (default: 30 mbar)
    * **LDRXN Target (%):** Your maximum specified load target for the intervention check (default: 191%)
-   * **KFLDIMX Overhead (%):** How much headroom above KFLDRL to give the PID I-limiter (default: 8%)
-   * **Min Throttle Angle:** Minimum throttle angle to qualify as WOT data (default: 80°)
+   * MAP Tolerance, KFLDIMX Overhead and Min Throttle Angle are on **Setup**, under **Optimizer Parameters**
 3. The Optimizer reads the revision's WOT logs by itself. The logs bar names them, for example *3 logs from Rev. 0 · 1,660 WOT rows*; use **Import logs into Rev. 0…** or **Change logs** to choose others
 
 #### Step 4: Review Results
