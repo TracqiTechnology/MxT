@@ -65,8 +65,9 @@ class QuickCarBinReplayTest : QuickCarBase() {
             assertEquals("Import logs into Rev. 0…", text("tool-logs-import"))
             assertEquals("Open Logger", text("tool-logs-open-logger"))
 
-            // The one filled action of the landing is Import logs; nothing is written to R1 yet, so Finish waits.
-            assertTrue(chroma(fillOf("tool-logs-import")) > 60, "Import logs is the filled action")
+            // One primary, amber-outlined action on the landing (Import logs); Open Logger is secondary and nothing is written to R1 yet, so Finish waits.
+            assertTrue(chroma(outlineOf("tool-logs-import")) > 60, "Import logs is the amber-outlined primary action")
+            assertTrue(chroma(outlineOf("tool-logs-open-logger")) < 60, "Open Logger is not a primary action")
             assertFalse(isFilledOn("draft-finish", "draft-banner"), "Finish Rev. 1 is not filled while R1 has nothing in it")
         }
     }

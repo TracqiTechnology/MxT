@@ -96,6 +96,10 @@ abstract class QuickCarBase : ProjectReplayTest() {
         return colour
     }
 
+    /** The outline colour of [tag]: the top edge pixel at its horizontal midpoint. */
+    protected fun SkikoComposeUiTest.outlineOf(tag: String): Int =
+        fillOf(tag, atY = 0)
+
     /** How far apart two colours are: the largest difference of any channel. */
     protected fun colourDistance(a: Int, b: Int): Int =
         listOf(16, 8, 0).maxOf { shift -> kotlin.math.abs(((a shr shift) and 0xFF) - ((b shr shift) and 0xFF)) }
