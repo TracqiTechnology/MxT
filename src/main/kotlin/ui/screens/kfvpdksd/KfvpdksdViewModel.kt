@@ -64,6 +64,8 @@ data class KfvpdksdUiState(
     val isPspvdkugMissingFromDefinition: Boolean = false,
     val manualPspvdkugText: String = "",
     val needsBaseBoostRun: Boolean = false,
+    /** The empty state holds logs with no base-boost run, which the tuner may calculate from anyway. */
+    val canUseBoostedLogs: Boolean = false,
     val isLoading: Boolean = false,
     val loadProgress: Float = 0f,
     val logFilePath: String = "No Directory Selected",
@@ -86,6 +88,16 @@ data class KfvpdksdUiState(
 }
 
 /**
+ * Per-open-car choices on Throttle Handoff (`CarScopeOwner`-scoped), so leaving the page and coming
+ * back keeps them: the hand-typed `PSPVDKUG` (#293) and "Use these logs" for [logSelection].
+ */
+class KfvpdksdSessionState {
+    var manualPspvdkugText: String = ""
+    var logSelection: String? = null
+    var useBoostedLogs: Boolean = false
+}
+
+/**
  * Pure domain-to-UI mapping helpers for [KfvpdksdViewModel].
  */
 object KfvpdksdUiMapper {
@@ -100,7 +112,8 @@ object KfvpdksdUiMapper {
  * pre-button writer validation (#294), and shared-axis sibling writing — scoped to [CarSession].
  */
 class KfvpdksdViewModel(
-    private val session: CarSession
+    private val session: CarSession,
+    private val sessionState: KfvpdksdSessionState = KfvpdksdSessionState()
 ) : Closeable {
     private val viewModelScope = CoroutineScope(
         SupervisorJob(session.scope.coroutineContext[Job]) + session.dispatchers.default
@@ -119,7 +132,6 @@ class KfvpdksdViewModel(
     private var loadProgress: Float = 0f
     private var filterBaseSpringWgdc: Boolean = false
     private var smoothRamp: Boolean = false
-    private var manualPspvdkugText: String = ""
     private var editedOutputMap: Map3d? = null
     private var lastAutoSignature: Int = 0
 
@@ -151,6 +163,8 @@ class KfvpdksdViewModel(
 
     fun setFilterBaseSpringWgdc(enabled: Boolean) {
         filterBaseSpringWgdc = enabled
+        // Base-spring only leaves boosted logs with no rows: that is the empty state again.
+        if (enabled) sessionState.useBoostedLogs = false
         editedOutputMap = null
         rebuildState()
     }
@@ -161,8 +175,16 @@ class KfvpdksdViewModel(
         rebuildState()
     }
 
+    /** Calculates from logs that hold no base-boost run, with the active-duty warning. */
+    fun useTheseLogs() {
+        sessionState.useBoostedLogs = true
+        filterBaseSpringWgdc = false
+        editedOutputMap = null
+        rebuildState()
+    }
+
     fun updateManualPspvdkug(text: String) {
-        manualPspvdkugText = text
+        sessionState.manualPspvdkugText = text
         editedOutputMap = null
         rebuildState()
     }
@@ -201,6 +223,8 @@ class KfvpdksdViewModel(
         loadJob?.cancel()
         loadJob = null
         session.logs.clearKfvpdksdLogs()
+        sessionState.logSelection = null
+        sessionState.useBoostedLogs = false
         lastLog = null
         logProblem = null
         logFilePath = "No Directory Selected"
@@ -210,9 +234,19 @@ class KfvpdksdViewModel(
         rebuildState()
     }
 
-    fun loadLogFiles(files: List<File>, label: String, holder: String = "it") {
+    /** [selection] names the logs picked: a different one starts again without "Use these logs". */
+    fun loadLogFiles(
+        files: List<File>,
+        label: String,
+        holder: String = "it",
+        selection: String = files.joinToString("|") { it.path },
+    ) {
         val runId = loadGeneration.incrementAndGet()
         loadJob?.cancel()
+        if (selection != sessionState.logSelection) {
+            sessionState.logSelection = selection
+            sessionState.useBoostedLogs = false
+        }
         // Clear stale suggestion while the new log selection parses so the table and Write
         // button never reflect an earlier selection during background loading.
         lastLog = null
@@ -324,7 +358,7 @@ class KfvpdksdViewModel(
         val definitionPspvdkug = Kfvpdksd.readPspvdkug(cal.tables)
         val isPspvdkugMissing = definitionPspvdkug is Kfvpdksd.Companion.Pspvdkug.Missing
         val effectivePspvdkug = if (isPspvdkugMissing) {
-            Kfvpdksd.parseManualPspvdkug(manualPspvdkugText)
+            Kfvpdksd.parseManualPspvdkug(sessionState.manualPspvdkugText)
         } else {
             definitionPspvdkug
         }
@@ -342,22 +376,22 @@ class KfvpdksdViewModel(
         val wgdcSafety = log?.let { Kfvpdksd.analyzeWgdcSafety(it) }
         val activeMaxWgdc = if (filterBaseSpringWgdc) 5.0 else null
 
-        val noBaseSpringInFilteredLog = filterBaseSpringWgdc &&
-            wgdcSafety != null &&
+        val boostedRunsOnly = wgdcSafety != null &&
             wgdcSafety.hasWgdcChannel &&
             wgdcSafety.totalWotSamples > 0 &&
             wgdcSafety.lowWgdcWotSamples == 0
 
+        // MED9's diagnostic-table refusal is not a layout problem: its boost chart waits for the 0 % run too.
         val needsBaseBoostRun = kfvpdksdPair != null &&
-            layoutProblem == null &&
+            baseLayoutProblem == null &&
             missingAxis == null &&
             !isLoading &&
-            ((log == null && logProblem == null) || noBaseSpringInFilteredLog)
+            ((log == null && logProblem == null) || (boostedRunsOnly && !sessionState.useBoostedLogs))
 
         val maxPressure: Array<Double>?
         val achievedRatio: Array<Double>?
         val unsampledRows: List<Int>
-        if (log != null && inputKfvpdksd != null && missingAxis == null && !noBaseSpringInFilteredLog) {
+        if (log != null && inputKfvpdksd != null && missingAxis == null && !needsBaseBoostRun) {
             val rpmAxis = inputKfvpdksd.yAxis
             maxPressure = Kfvpdksd.parsePressure(log, rpmAxis, activeMaxWgdc)
             achievedRatio = Kfvpdksd.parseRatio(log, rpmAxis, activeMaxWgdc)
@@ -461,7 +495,7 @@ class KfvpdksdViewModel(
                 "Using entered PSPVDKUG (stored ${Kfvpdksd.throttledCounts(effectivePspvdkug)})."
             else -> null
         }
-        val wgdcWarning = if (!filterBaseSpringWgdc) wgdcSafety?.warningMessage else null
+        val wgdcWarning = if (!filterBaseSpringWgdc && !needsBaseBoostRun) wgdcSafety?.warningMessage else null
 
         val writeBlockedReason = when {
             kfvpdksdPair == null -> "$mapLabel is not in this definition"
@@ -489,8 +523,9 @@ class KfvpdksdViewModel(
                 outputMap = effectiveOutputMap,
                 isOutputEdited = isOutputEdited,
                 isPspvdkugMissingFromDefinition = isPspvdkugMissing && !isDiagnosticRatioTable,
-                manualPspvdkugText = manualPspvdkugText,
+                manualPspvdkugText = sessionState.manualPspvdkugText,
                 needsBaseBoostRun = needsBaseBoostRun,
+                canUseBoostedLogs = needsBaseBoostRun && log != null,
                 isLoading = isLoading,
                 loadProgress = loadProgress,
                 logFilePath = logFilePath,

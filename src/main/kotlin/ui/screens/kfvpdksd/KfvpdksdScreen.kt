@@ -66,6 +66,8 @@ import ui.screens.logs.rememberToolLogs
 import ui.theme.TqTheme
 import kotlin.math.abs
 
+private enum class ThrottlePill { CHART, PRIMARY, SIBLING }
+
 private fun mapPanelTableHeight(rowCount: Int): Dp =
     (rowCount * 24 + 88).coerceIn(180, 420).dp
 
@@ -87,17 +89,14 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
 
     var showMapPicker by remember { mutableStateOf(false) }
 
-    val primaryPillLabel = state.mapLabel
-    val siblingPillLabel = state.siblingPair?.first?.tableName
-    val pills = remember(primaryPillLabel, siblingPillLabel) {
-        buildList {
-            add("Boost Chart")
-            add(primaryPillLabel)
-            if (siblingPillLabel != null) add(siblingPillLabel)
-        }
+    // The picked map's own short name (KFVPDKSE may be picked), so the two map pills never read the same.
+    val primaryLabel = state.kfvpdksdMapName?.takeIf { it.startsWith("KFVPDK") } ?: state.mapLabel
+    val siblingLabel = state.siblingPair?.first?.tableName
+    val pills = remember(siblingLabel != null) {
+        if (siblingLabel != null) ThrottlePill.entries.toList() else listOf(ThrottlePill.CHART, ThrottlePill.PRIMARY)
     }
-    var selectedPill by remember { mutableStateOf("Boost Chart") }
-    if (selectedPill !in pills) selectedPill = "Boost Chart"
+    var selectedPill by remember { mutableStateOf(ThrottlePill.CHART) }
+    if (selectedPill !in pills) selectedPill = ThrottlePill.CHART
 
     val toolLogs = rememberToolLogs(LogTool.KFVPDKSD)
     val writeTarget = rememberWriteTarget()
@@ -108,7 +107,11 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
         if (!state.kfvpdksdConfigured || logs.logs.isEmpty()) {
             vm.clearLogs()
         } else {
-            vm.loadLogFiles(logs.files, logs.label)
+            vm.loadLogFiles(
+                logs.files,
+                logs.label,
+                selection = logs.logs.joinToString("|") { it.id + ":" + it.sha256 },
+            )
         }
     }
 
@@ -176,9 +179,15 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
         )
     }
 
-    val bandTitle = remember(state.mapLabel, siblingPillLabel) {
-        if (siblingPillLabel != null) "${state.mapLabel} · $siblingPillLabel" else state.mapLabel
+    val bandTitle = if (siblingLabel != null) "$primaryLabel · $siblingLabel" else primaryLabel
+    // The empty state says what is missing; the band only adds a refusal that no log would lift (MED9).
+    val bandReason = when {
+        !state.kfvpdksdConfigured -> null
+        state.needsBaseBoostRun -> state.problem
+        else -> state.writeBlockedReason
     }
+    // The band drops its options while it shows a refusal: "Select Map" then sits in the top bar.
+    val bandShowsSelectMap = bandReason.isNullOrBlank() && writeTarget.isWritable
 
     PageWithWriteBand(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -197,11 +206,6 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                             modifier = Modifier.testTag("kfvpdksd-write-status"),
                         )
                     }
-                }
-                val bandReason = if (!state.kfvpdksdConfigured || state.needsBaseBoostRun) {
-                    null
-                } else {
-                    state.writeBlockedReason
                 }
                 WriteBand(
                     title = bandTitle,
@@ -241,14 +245,14 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                     views = pills,
                     selected = selectedPill,
                     onSelect = { selectedPill = it },
-                    label = { it },
-                    optionTag = { pill ->
-                        when (pill) {
-                            "Boost Chart" -> "kfvpdksd-pill-chart"
-                            primaryPillLabel -> "kfvpdksd-pill-primary"
-                            else -> "kfvpdksd-pill-sibling"
+                    label = {
+                        when (it) {
+                            ThrottlePill.CHART -> "Boost Chart"
+                            ThrottlePill.PRIMARY -> primaryLabel
+                            ThrottlePill.SIBLING -> siblingLabel.orEmpty()
                         }
                     },
+                    optionTag = { "kfvpdksd-pill-${it.name.lowercase()}" },
                     modifier = Modifier.testTag("kfvpdksd-view-pills"),
                 )
                 FlowRow(
@@ -257,7 +261,6 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     toolLogs?.let { ToolLogsBar(it) }
-                    val bandShowsSelectMap = state.writeBlockedReason == null && writeTarget.isWritable
                     if (state.kfvpdksdConfigured && !bandShowsSelectMap) {
                         TqOutlineButton(
                             text = "Select Map",
@@ -419,18 +422,32 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                         color = tq.text,
                     )
                     Spacer(Modifier.height(14.dp))
-                    TqPrimaryButton(
-                        text = "Open Boost Control",
-                        onClick = { navState?.openStep(CalibrationStepId.BOOST_CONTROL) },
-                        size = TqButtonSize.MEDIUM,
-                        modifier = Modifier.testTag("kfvpdksd-open-boost-control"),
-                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TqPrimaryButton(
+                            text = "Open Boost Control",
+                            onClick = { navState?.openStep(CalibrationStepId.BOOST_CONTROL) },
+                            size = TqButtonSize.MEDIUM,
+                            modifier = Modifier.testTag("kfvpdksd-open-boost-control"),
+                        )
+                        if (state.canUseBoostedLogs) {
+                            TqOutlineButton(
+                                text = "Use these logs",
+                                onClick = vm::useTheseLogs,
+                                size = TqButtonSize.MEDIUM,
+                                modifier = Modifier.testTag("kfvpdksd-use-these-logs"),
+                            )
+                        }
+                    }
                 }
             }
 
             // ── Active pill content ───────────────────────────────────────
             when (selectedPill) {
-                "Boost Chart" -> {
+                ThrottlePill.CHART -> {
                     if (chartSeries.isNotEmpty()) {
                         Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
                             Box(modifier = Modifier.fillMaxWidth().height(320.dp)) {
@@ -459,14 +476,14 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                         }
                     }
                 }
-                primaryPillLabel -> {
+                ThrottlePill.PRIMARY -> {
                     val original = state.inputKfvpdksd
                     val calculated = state.outputMap.takeIf { state.hasResult }
                     val rows = maxOf(original?.zAxis?.size ?: 0, calculated?.zAxis?.size ?: 0, 6)
                     val tableHeight = mapPanelTableHeight(rows)
                     Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
                         OriginalAndCalculated(
-                            name = state.mapLabel,
+                            name = primaryLabel,
                             original = original,
                             calculated = calculated,
                             onEdited = vm::editCalculatedMap,
@@ -478,7 +495,7 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
                         )
                     }
                 }
-                else -> {
+                ThrottlePill.SIBLING -> {
                     val sibling = state.siblingPair
                     if (sibling != null) {
                         val original = sibling.second

@@ -266,6 +266,8 @@ class PlsolViewModel(
             session.settings.profileVersion.collect { ver ->
                 if (ver != lastProfileVersion) {
                     lastProfileVersion = ver
+                    sessionState.pbrintsTypedInSession = false
+                    sessionState.typedPbrintsText = null
                     val prefs = session.settings.loadPlsolSettings()
                     _uiState.update { current -> stateFromSettings(prefs, current) }
                 }
@@ -598,16 +600,15 @@ class PlsolViewModel(
     }
 
     private fun stateFromSettings(prefs: PlsolSettings, base: PlsolUiState): PlsolUiState {
-        val restoredPbrintsSource = if (usesAdaptiveVe && sessionState.pbrintsTypedInSession) {
+        // The typed value stands only while it is still the saved one: a profile may have set another since.
+        val typed = sessionState.typedPbrintsText?.parseDecimalOrNull()
+        val keepTyped = usesAdaptiveVe && sessionState.pbrintsTypedInSession && (typed == null || typed == prefs.pbrints)
+        val restoredPbrintsSource = if (keepTyped) {
             PbrintsSource.TYPED
         } else {
             PlsolUiMapper.unloggedPbrintsSource(prefs.pbrints)
         }
-        val restoredPbrintsText = if (usesAdaptiveVe && sessionState.pbrintsTypedInSession) {
-            sessionState.typedPbrintsText?.parseDecimalOrNull()?.toString() ?: prefs.pbrints.toString()
-        } else {
-            prefs.pbrints.toString()
-        }
+        val restoredPbrintsText = prefs.pbrints.toString()
         val next = base.copy(
             barometricPressure = prefs.barometricPressure.toString(),
             intakeAirTemp = prefs.intakeAirTemperature.toString(),

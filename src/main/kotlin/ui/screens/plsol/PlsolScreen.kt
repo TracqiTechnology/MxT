@@ -1,5 +1,6 @@
 package ui.screens.plsol
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,13 +30,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import di.rememberPlsolViewModel
-import domain.math.map.Map3d
 import domain.model.load.EngineLoad
 import domain.model.plsol.RpmBoostRequestCurve
 import ui.components.ChartSeries
 import ui.components.ColumnParameterField
 import ui.components.LineChart
-import ui.components.MapTable
 import ui.components.parseDecimalOrNull
 import ui.components.tq.ChipKind
 import ui.components.tq.Kicker
@@ -46,6 +45,9 @@ import ui.components.tq.StatusKind
 import ui.components.tq.TqChip
 import ui.components.tq.TqPillField
 import ui.components.tq.TqSegmented
+import ui.components.tq.TqTableCell
+import ui.components.tq.TqTableHeaderCell
+import ui.components.tq.TqTableRowDivider
 import ui.components.tq.TqViewPills
 import ui.screens.logs.LogTool
 import ui.screens.logs.ToolLogsBar
@@ -261,40 +263,7 @@ private fun StaticVeBoostRequestBody(
     // ── Read-only LDRXN / LDRXNZK row (leaves the clean slot for boost-limits) ──
     if (activeCurve != null) {
         Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Kicker("${activeCurve.sourceName} · % load")
-                Text(
-                    text = if (state.showMbar) "Boost · mbar over ambient" else "Boost · psi over ambient",
-                    style = TqTheme.typography.bodySmall,
-                    color = tq.text3,
-                )
-            }
-            val summaryTable = remember(activeCurve, state.showMbar) {
-                val boostValues = if (state.showMbar) {
-                    activeCurve.boostOverAmbientMbar().map { it.second }.toTypedArray()
-                } else {
-                    activeCurve.boostOverAmbientPsi().map { it.second }.toTypedArray()
-                }
-                Map3d(
-                    activeCurve.rpmAxis.toTypedArray(),
-                    arrayOf(1.0, 2.0),
-                    arrayOf(
-                        activeCurve.loadPct.toTypedArray(),
-                        boostValues,
-                    ),
-                )
-            }
-            MapTable(
-                map = summaryTable,
-                editable = false,
-                testTagPrefix = "plsol-ldrxn",
-                decimals = 1,
-                modifier = Modifier.fillMaxWidth().height(104.dp),
-            )
+            RequestByRpmTable(curve = activeCurve, showMbar = state.showMbar)
         }
     }
 
@@ -351,7 +320,7 @@ private fun StaticVeBoostRequestBody(
                 label = "Target Load",
                 value = state.targetLoad,
                 unit = "%",
-                tooltip = "Target relative load (%) converted to boost pressure via Plsol.pssol.",
+                tooltip = "The boost this relative load asks for.",
                 onValueChange = vm::updateTargetLoad,
                 modifier = Modifier.width(148.dp).testTag("plsol-target-load"),
             )
@@ -377,6 +346,42 @@ private fun StaticVeBoostRequestBody(
                     color = tq.text,
                     modifier = Modifier.testTag("plsol-target-boost"),
                 )
+            }
+        }
+    }
+}
+
+private val ROW_LABEL_COLUMN = 148.dp
+private val RPM_VALUE_COLUMN = 76.dp
+
+/** The load the ECU asks for at each of the table's engine speeds, and the boost that is; read only. */
+@Composable
+private fun RequestByRpmTable(curve: RpmBoostRequestCurve, showMbar: Boolean) {
+    val boost = if (showMbar) curve.boostOverAmbientMbar() else curve.boostOverAmbientPsi()
+    val rows = listOf(
+        "${curve.sourceName} · % load" to curve.loadPct.map { String.format(Locale.ROOT, "%.1f", it) },
+        "Boost · ${if (showMbar) "mbar" else "psi"}" to
+            boost.map { String.format(Locale.ROOT, if (showMbar) "%.0f" else "%.1f", it.second) },
+    )
+    Column(
+        Modifier
+            .testTag("plsol-ldrxn-root")
+            .horizontalScroll(rememberScrollState())
+            .width(ROW_LABEL_COLUMN + RPM_VALUE_COLUMN * curve.rpmAxis.size),
+    ) {
+        Row {
+            TqTableHeaderCell("rpm", Modifier.width(ROW_LABEL_COLUMN))
+            curve.rpmAxis.forEach {
+                TqTableHeaderCell(String.format(Locale.ROOT, "%.0f", it), Modifier.width(RPM_VALUE_COLUMN), numeric = true)
+            }
+        }
+        rows.forEachIndexed { r, (label, values) ->
+            TqTableRowDivider()
+            Row {
+                TqTableCell(label, Modifier.width(ROW_LABEL_COLUMN))
+                values.forEachIndexed { c, value ->
+                    TqTableCell(value, Modifier.width(RPM_VALUE_COLUMN).testTag("plsol-ldrxn-cell-$r-$c"), numeric = true)
+                }
             }
         }
     }

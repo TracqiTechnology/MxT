@@ -246,6 +246,10 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
                 awaitTag("draft-banner")
 
                 waitUntil(timeoutMillis = 30_000) { toolLogsLabel("tool-logs") == "1 log from Rev. 0" }
+                // The log holds no base-boost run: its table is behind "Use these logs".
+                awaitTag("kfvpdksd-use-these-logs")
+                onNodeWithTag("kfvpdksd-use-these-logs").performClick()
+                waitForIdle()
                 waitUntil(timeoutMillis = 60_000) {
                     runCatching { onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsEnabled(); true }.getOrDefault(false)
                 }

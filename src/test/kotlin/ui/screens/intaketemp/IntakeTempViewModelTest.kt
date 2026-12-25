@@ -291,6 +291,20 @@ class IntakeTempViewModelTest {
         assertNull(state.pendingWrite)
     }
 
+    /** #294: the writer's own batch check, not only the cell encoding, is asked before the button is offered. */
+    @Test
+    fun `a proposal the writer would refuse disables its own panel only, before the button`(@TempDir tmp: File) = onStock(tmp) {
+        assertTrue(state.canWrite(IntakeTempMap.KFTARX))
+        writer.failingTableNames += "KFTARX"
+        vm.updatePeakLoad("")
+        settle()
+
+        assertEquals("Out of range on KFTARX", state.writeBlockedReason(IntakeTempMap.KFTARX))
+        assertTrue(state.canWrite(IntakeTempMap.LDIATA))
+        vm.requestWrite(IntakeTempMap.KFTARX)
+        assertNull(state.pendingWrite)
+    }
+
     @Test
     fun `direct map edits and pastes validate storable range per panel without clamping and reset cleanly`(@TempDir tmp: File) = onStock(tmp) {
         assertNotNull(state.boostChart)

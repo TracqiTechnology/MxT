@@ -603,6 +603,87 @@ class ThrottleW10ReplayTest {
         }
     }
 
+    // ── the 0 % run ───────────────────────────────────────────────────────
+
+    /** 131032 has 777 full-throttle rows and none at or below 5 % duty; all 800 of 101420 are at 0 %. */
+    @Test
+    fun `KFVPDKSD logs without a base-boost run need the 0 percent run until Use these logs is taken`() {
+        onPlatform(EcuPlatform.ME7) {
+            val pair = ThrottleW10.me7InScope.first { it.xdfPath == ThrottleW10.ME7_XDF }
+            val boosted = File("example/me7/logs/me7/log_typical_20180722_131032.csv")
+            val base = File("example/me7/logs/me7/log_typical_20181230_101420.csv")
+            val logs = logDirectory(listOf(boosted, base))
+            openMe7(pair, PrivateTestData.file(pair.xdfPath), PrivateTestData.file(pair.binPath)).use { s ->
+                val stock = s.bytes()
+                val chooser = FakeFileChooser()
+                app(chooser) {
+                    openStep(CalibrationStepId.THROTTLE_HANDOFF)
+                    onNodeWithTag("kfvpdksd-pill-primary").performClick()
+                    waitForIdle()
+                    importOnTool(chooser, listOf(File(logs, boosted.name)))
+                    awaitScreen("the end of the boosted log's load") { exists("kfvpdksd-use-these-logs") }
+                    assertTrue(textExists(NEEDS_BASE_RUN), "no base-boost run in the boosted log")
+                    assertTrue(!exists("kfvpdksd-calculated-cell-11-11"), "nothing is calculated yet")
+                    assertTrue(!exists("kfvpdksd-wgdc-warning"), "the warning comes with the calculation")
+                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertIsNotEnabled()
+
+                    onNodeWithTag("kfvpdksd-use-these-logs").performClick()
+                    awaitScreen("the table from the boosted log") { exists("kfvpdksd-calculated-cell-11-11") }
+                    assertEquals(1, textsContaining("Active WGDC detected at WOT").size, "today's active-duty warning")
+                    assertTrue(!textExists(NEEDS_BASE_RUN), "the empty state is gone")
+                    onNodeWithText("Write KFVPDKSD to Rev. 1").assertIsEnabled()
+
+                    // Leaving the page keeps the choice for the same logs.
+                    openStep(CalibrationStepId.ALPHA_N)
+                    openStep(CalibrationStepId.THROTTLE_HANDOFF)
+                    onNodeWithTag("kfvpdksd-pill-primary").performClick()
+                    waitForIdle()
+                    awaitScreen("the table again after leaving the page") { exists("kfvpdksd-calculated-cell-11-11") }
+                    assertTrue(!textExists(NEEDS_BASE_RUN), "the choice stays")
+
+                    // A log that is 0 % duty throughout calculates on its own, with no warning.
+                    importOnTool(chooser, listOf(File(logs, base.name)))
+                    keepOnly(base.name)
+                    awaitScreen("the table from the 0 % log") {
+                        exists("kfvpdksd-calculated-cell-11-11") && !exists("kfvpdksd-wgdc-warning")
+                    }
+                    assertTrue(!textExists(NEEDS_BASE_RUN), "the 0 % run is there")
+
+                    // Picking the boosted log again is a new selection: the earlier choice does not carry over.
+                    keepOnly(boosted.name)
+                    awaitScreen("the empty state for the new selection") { exists("kfvpdksd-use-these-logs") }
+                    assertTrue(!exists("kfvpdksd-calculated-cell-11-11"), "nothing is calculated again")
+                }
+                assertContentEquals(stock, s.bytes(), "nothing was written")
+            }
+        }
+    }
+
+    /** #293: the 2019 XDF has no PSPVDKUG, so the tuner types it; the page keeps it for the car. */
+    @Test
+    fun `KFVPDKSD keeps a typed PSPVDKUG when the tuner leaves the page and comes back`() {
+        onPlatform(EcuPlatform.ME7) {
+            val pair = ThrottleW10.me7InScope.first { it.xdfPath == ThrottleW10.ME7_XDF }
+            val logs = logDirectory(ThrottleW10.ME7_LOGS.map(::File))
+            openMe7(pair, PrivateTestData.file(pair.xdfPath), PrivateTestData.file(pair.binPath)).use { s ->
+                val chooser = FakeFileChooser()
+                app(chooser) {
+                    openStep(CalibrationStepId.THROTTLE_HANDOFF)
+                    importOnTool(chooser, logs.listFiles()!!.toList())
+                    awaitScreen("the PSPVDKUG field") { exists("kfvpdksd-pspvdkug-input") }
+                    onNodeWithTag("kfvpdksd-pspvdkug-input").performTextReplacement("0.90")
+                    waitForIdle()
+
+                    openStep(CalibrationStepId.ALPHA_N)
+                    openStep(CalibrationStepId.THROTTLE_HANDOFF)
+                    awaitScreen("the note for the typed ratio") {
+                        textsContaining("Using entered PSPVDKUG (stored 29490).").isNotEmpty()
+                    }
+                }
+            }
+        }
+    }
+
     // ── MED9 ──────────────────────────────────────────────────────────────
 
     @Test

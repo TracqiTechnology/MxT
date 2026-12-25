@@ -251,4 +251,51 @@ class KfvpdksdScreenTest {
             koinApp.close()
         }
     }
+
+    /** #294: the check before the button is the writer's batch, the KFVPDKSE rewritten with the shared axis included. */
+    @Test
+    fun `a refusal of the shared-axis sibling disables Write before the button`(@TempDir tmp: Path) {
+        val bin = tmp.resolve("me7.bin").toFile().apply { writeBytes(ByteArray(512)) }
+        val sdDef = makeDef("KFVPDKSD", 0x140)
+        val seDef = makeDef("KFVPDKSE", 0x240)
+        val cal = FakeCalibrationRepository(
+            CalibrationState(
+                tables = listOf(sdDef to makeMap(), seDef to makeMap()),
+                tableDefinitions = listOf(sdDef, seDef),
+                binFile = bin,
+                mapSource = bin,
+            )
+        ).apply { assignSlot(CalibrationMapSlot.KFVPDKSD, sdDef to makeMap()) }
+        val writer = FakeBinWriteGateway(WriteTarget.ToDraft(Draft("c1", 1, 0, bin, Instant.EPOCH))).apply {
+            encodableRangeResolver = { 0.0..3.99 }
+            failingTableNames += "KFVPDKSE"
+        }
+        val log = mapOf(
+            Header.TIME_STAMP_COLUMN_HEADER to listOf(0.1, 0.2, 0.3),
+            Header.RPM_COLUMN_HEADER to listOf(2000.0, 4000.0, 6000.0),
+            Header.THROTTLE_PLATE_ANGLE_HEADER to listOf(99.0, 99.0, 99.0),
+            Header.BAROMETRIC_PRESSURE_HEADER to listOf(1000.0, 1000.0, 1000.0),
+            Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to listOf(1500.0, 2100.0, 2000.0),
+        )
+        val logs = FakeLogSessionRepository().apply { nextKfvpdksdOutcome = KfvpdksdLogOutcome.Loaded(log) }
+        val koinApp = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(Dispatchers.Unconfined), cal, writer, logsFactory = { logs }))
+        )
+        val ctx = CarContext.forPlatform(EcuPlatform.ME7)
+        val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "kfvpdksd-294-sibling")
+        try {
+            val vm = scope.get<KfvpdksdViewModel> { parametersOf(ctx) }
+            vm.loadLogFiles(listOf(File("base_run.csv")), "Rev. 0")
+
+            val state = vm.uiState.value
+            assertEquals("Out of range on KFVPDKSE", state.writeBlockedReason)
+            assertEquals(false, state.canWrite)
+            vm.requestWrite()
+            assertEquals(null, vm.uiState.value.pendingWrite)
+            vm.close()
+        } finally {
+            scope.close()
+            koinApp.close()
+        }
+    }
 }

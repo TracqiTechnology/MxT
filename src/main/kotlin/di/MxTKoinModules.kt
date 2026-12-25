@@ -52,6 +52,7 @@ import ui.screens.fueling.FuelingViewModel
 import ui.screens.fueltrim.FuelTrimViewModel
 import ui.screens.intaketemp.IntakeTempViewModel
 import ui.screens.kfmiop.KfmiopViewModel
+import ui.screens.kfvpdksd.KfvpdksdSessionState
 import ui.screens.kfvpdksd.KfvpdksdViewModel
 import ui.screens.kfzw.KfzwViewModel
 import ui.screens.kfzwop.KfzwopViewModel
@@ -97,8 +98,9 @@ private fun ScopeDSL.registerCarViewModels() {
             sessionState = get()
         )
     }
+    scoped { KfvpdksdSessionState() }
     factory { (carContext: CarContext) ->
-        KfvpdksdViewModel(session = get { parametersOf(carContext) })
+        KfvpdksdViewModel(session = get { parametersOf(carContext) }, sessionState = get())
     }
     factory { (carContext: CarContext) ->
         KfzwViewModel(session = get { parametersOf(carContext) })

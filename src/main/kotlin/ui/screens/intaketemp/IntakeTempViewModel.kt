@@ -78,7 +78,7 @@ data class IntakeTempUiState(
     val edits: Map<LoadCell, Double> = emptyMap(),
     /** Direct hand edits / pastes on any of the four calculated map panels. */
     val editedMaps: Map<IntakeTempMap, Map3d> = emptyMap(),
-    /** Pre-button writer validation refusals for hand-edited / pasted map tables (never clamping, W5). */
+    /** What the writer would refuse of each map's proposal or edit, found before the button (#294; never clamping, W5). */
     val mapWriteBlockedReasons: Map<IntakeTempMap, String> = emptyMap(),
     val isAnalyzing: Boolean = false,
     /** Why there is no [result] for the open file. */
@@ -113,11 +113,10 @@ data class IntakeTempUiState(
         if (!validPeakLoad) return "Enter a peak load from 50 to 480 %, or clear it."
         if (isAnalyzing) return "Working out the load."
         val table = map.of(result) ?: return "${map.name} is not in this definition"
-        mapWriteBlockedReasons[map]?.let { return it }
         if (effectiveChangedCells(map) <= 0) {
             return table.note.takeIf { it.startsWith("Unchanged") } ?: "Nothing to write: ${map.name} is unchanged."
         }
-        return null
+        return mapWriteBlockedReasons[map]
     }
 
     fun canWrite(map: IntakeTempMap): Boolean = writeBlockedReason(map) == null
@@ -207,7 +206,7 @@ class IntakeTempViewModel(
         val state = _uiState.value
         val table = map.of(state.result) ?: return@synchronized
         val copy = Map3d(edited)
-        val reason = validateMapEdit(table.definition, copy, session.calibration.state.value.binFile)
+        val reason = editRefusal(table.definition, copy, session.calibration.state.value.binFile)
         _uiState.update { prev ->
             val nextReasons = if (reason != null) {
                 prev.mapWriteBlockedReasons + (map to reason)
@@ -243,16 +242,23 @@ class IntakeTempViewModel(
     }
 
     fun resetMapEdit(map: IntakeTempMap) = synchronized(lock) {
+        val proposed = map.of(_uiState.value.result)
+        val reason = proposed?.let { batchRefusal(it.definition, it.proposed, session.calibration.state.value.binFile) }
         _uiState.update { prev ->
             prev.copy(
                 editedMaps = prev.editedMaps - map,
-                mapWriteBlockedReasons = prev.mapWriteBlockedReasons - map,
+                mapWriteBlockedReasons = if (reason != null) {
+                    prev.mapWriteBlockedReasons + (map to reason)
+                } else {
+                    prev.mapWriteBlockedReasons - map
+                },
                 pendingWrite = prev.pendingWrite?.takeUnless { it.map == map },
             )
         }
     }
 
-    private fun validateMapEdit(def: TableDefinition, values: Map3d, binFile: File?): String? {
+    /** Why the writer would refuse hand-edited [values]: the cell it cannot store, else its [batchRefusal]. */
+    private fun editRefusal(def: TableDefinition, values: Map3d, binFile: File?): String? {
         val fmt = DecimalFormat("0.####", DecimalFormatSymbols(Locale.ROOT))
         val zRange = session.binWriter.encodableRange(def.zAxis)
         for (r in values.zAxis.indices) {
@@ -266,13 +272,14 @@ class IntakeTempViewModel(
                 }
             }
         }
-        if (binFile != null && binFile.isFile) {
-            val err = session.binWriter.changedCellCount(binFile, def, values).exceptionOrNull()
-            if (err != null) {
-                return err.message ?: "Refusing to write '${def.tableName}': invalid encoding."
-            }
-        }
-        return null
+        return batchRefusal(def, values, binFile)
+    }
+
+    /** What the writer's own batch check says of [values] (#294): the whole check the write runs. */
+    private fun batchRefusal(def: TableDefinition, values: Map3d, binFile: File?): String? {
+        if (binFile == null || !binFile.isFile) return null
+        val error = runCatching { session.binWriter.checkBatch(binFile, listOf(def to values)) }.exceptionOrNull() ?: return null
+        return error.message ?: "Refusing to write '${def.tableName}'."
     }
 
     /** Works everything out again from the open file, its logs and the edits; the logs are only read again when they change. */
@@ -331,9 +338,15 @@ class IntakeTempViewModel(
                     prop != null && prop.zAxis.size == map3d.zAxis.size &&
                         prop.zAxis.firstOrNull()?.size == map3d.zAxis.firstOrNull()?.size
                 }
-                val retainedReasons = retainedEditedMaps.mapNotNull { (m, map3d) ->
-                    val def = m.of(result)?.definition ?: return@mapNotNull null
-                    validateMapEdit(def, map3d, calibration.binFile)?.let { m to it }
+                val refusals = IntakeTempMap.entries.mapNotNull { m ->
+                    val table = m.of(result) ?: return@mapNotNull null
+                    val edited = retainedEditedMaps[m]
+                    val refusal = if (edited != null) {
+                        editRefusal(table.definition, edited, calibration.binFile)
+                    } else {
+                        batchRefusal(table.definition, table.proposed, calibration.binFile)
+                    }
+                    refusal?.let { m to it }
                 }.toMap()
                 next = {
                     it.copy(
@@ -343,7 +356,7 @@ class IntakeTempViewModel(
                         target = result.loads?.target,
                         edits = edits,
                         editedMaps = retainedEditedMaps,
-                        mapWriteBlockedReasons = retainedReasons,
+                        mapWriteBlockedReasons = refusals,
                         failure = null,
                         isAnalyzing = false
                     )
