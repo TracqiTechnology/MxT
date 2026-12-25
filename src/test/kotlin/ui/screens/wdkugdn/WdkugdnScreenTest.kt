@@ -97,6 +97,14 @@ class WdkugdnScreenTest {
         assertEquals(calculated.zAxis[0][4], written.zAxis[0][4])
     }
 
+    @Test
+    fun `a WDKUGDN equal to the file's offers nothing to write`(@TempDir tmp: File) = screen(tmp) { vm, _ ->
+        val file = vm.uiState.value.wdkugdnPair!!.second
+        vm.editWdkugdn(Map3d(file.xAxis, file.yAxis, file.zAxis))
+        waitForIdle()
+        onNode(hasText("Write WDKUGDN to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+    }
+
     /** #312: until the logs are in, the cam angles are not the car's. */
     @Test
     fun `WDKUGDN cannot be written while the logs are still being read`(@TempDir tmp: File) {

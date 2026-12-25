@@ -24,6 +24,7 @@ import di.LocalMxTKoin
 import di.MxTKoin
 import di.TestDispatcherProvider
 import di.fakeMxTModule
+import domain.math.map.Map3d
 import domain.port.CalibrationState
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.jupiter.api.Test
@@ -38,8 +39,11 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class MapSensorAndLimitMapsScreenTest {
 
-    private fun load551MStock(tmp: File): Pair<FakeCalibrationRepository, File> {
-        val binSrc = File("example/me7/bin/8D0907551M-0002.bin")
+    private fun load551MStock(
+        tmp: File,
+        binName: String = "8D0907551M-0002.bin"
+    ): Pair<FakeCalibrationRepository, File> {
+        val binSrc = File("example/me7/bin/$binName")
         val xdfSrc = File("example/me7/xdf/8D0907551M-20190711.xdf")
         assertTrue(binSrc.isFile && xdfSrc.isFile, "Missing 551M fixture files")
         val binCopy = binSrc.copyTo(File(tmp, "R1.bin"), overwrite = true)
@@ -127,6 +131,70 @@ class MapSensorAndLimitMapsScreenTest {
             koinApp.close()
         }
     }
+
+    /** The sensor already in the file: what MAP Sensor shows before anything is picked, with nothing to write. */
+    private fun withSensorPage(
+        tmp: File,
+        transform: (CalibrationState) -> CalibrationState,
+        binName: String = "8D0907551M-0002.bin",
+        test: androidx.compose.ui.test.ComposeUiTest.(Me7ProtectionViewModel) -> Unit
+    ) {
+        val (cal, binCopy) = load551MStock(tmp, binName)
+        cal.updateState(transform)
+        val writer = FakeBinWriteGateway(
+            WriteTarget.ToDraft(Draft(carId = "s4", number = 1, parent = 0, binFile = binCopy, createdAt = Instant.EPOCH))
+        )
+        val koinApp = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher()), cal, writer, FakeCarSettingsRepository()))
+        )
+        val ctx = CarContext.forPlatform(EcuPlatform.ME7)
+        val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "map-sensor-ui")
+        val vm = scope.get<Me7ProtectionViewModel> { parametersOf(ctx) }
+        try {
+            runDesktopComposeUiTest(width = 1100, height = 760) {
+                setContent {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
+                        MxTTheme(darkTheme = true) { Me7ProtectionScreen(viewModel = vm) }
+                    }
+                }
+                waitForIdle()
+                test(vm)
+            }
+        } finally {
+            vm.close()
+            scope.close()
+            koinApp.close()
+        }
+    }
+
+    private val write = hasText("Write DSLGRAD + DSLOFS to Rev. 1") and hasClickAction()
+
+    /** 1200 hPa/V with the stock -16.41 hPa: 463.59 hPa at 0.40 V and 5563.59 hPa at 4.65 V, no preset. */
+    @Test
+    fun `a sensor of no preset is shown from the file, not as Stock`(@TempDir tmp: File) = withSensorPage(
+        tmp,
+        transform = { state ->
+            state.copy(tables = state.tables.map { (def, map) ->
+                if (def.tableName != "DSLGRAD") def to map
+                else def to Map3d(map.xAxis, map.yAxis, arrayOf(arrayOf(1200.0)))
+            })
+        }
+    ) { vm ->
+        assertEquals(null, vm.uiState.value.selectedPill)
+        onNodeWithText("463.59").assertExists()
+        onNodeWithText("5563.59").assertExists()
+        onNode(write).assertIsNotEnabled()
+    }
+
+    /** A 5120 file opened with the setting off: turning it on changes how the file reads, not what is in it. */
+    @Test
+    fun `turning 5120 on over the file's own sensor offers nothing to write`(@TempDir tmp: File) =
+        withSensorPage(tmp, transform = { it }, binName = "8D0907551M-0002 (stock MAP 5120).bin") {
+            onNode(write).assertIsNotEnabled()
+            onNodeWithTag("map-wizard-5120").performClick()
+            waitForIdle()
+            onNode(write).assertIsNotEnabled()
+        }
 
     @Test
     fun `Limit Maps exposes the 12 raw limit specs and excludes KFTARX, KFMIZUFIL, DSLGRAD, and DSLOFS`(

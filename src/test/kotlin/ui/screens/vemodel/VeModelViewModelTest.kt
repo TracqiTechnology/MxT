@@ -103,6 +103,90 @@ class VeModelViewModelTest {
             assertTrue("KFURL" in names && "KFPRG" !in names, "batch: $names")
         }
 
+    /**
+     * The engine's KFURL climbs from 0.095 to 0.115 over the rev range and everything else is as the file has it.
+     * KFURL follows that rise, so KFPBRK, written in the same batch, has nothing left to correct.
+     */
+    @Test
+    fun `KFPBRK does not correct again what the new KFURL already corrects`(@TempDir tmp: File) =
+        model(tmp, pull = pull(kfurlAt = { 0.095 + 0.020 * (it - 1000.0) / 5000.0 })) {
+            val state = state()
+            val file = state.kfpbrkOriginal!!
+            val suggested = state.kfpbrkCalculated ?: file
+            for (r in file.zAxis.indices) for (c in file.zAxis[r].indices) {
+                assertEquals(file.zAxis[r][c], suggested.zAxis[r][c], 0.02 * file.zAxis[r][c] + 1e-9, "KFPBRK cell $r,$c")
+            }
+            val kfurl = state.kfurlCalculated!!.zAxis[0].filter { it > 0.0 }
+            assertTrue(kfurl.last() - kfurl.first() > 0.010, "premise: KFURL follows the engine, $kfurl")
+        }
+
+    /**
+     * A 5120 car logs half the pressure, and its file holds twice the KFURL and half the KFPRG. The logs say so
+     * even when the car's 5120 setting is off: KFPRG is then 70 hPa of the engine, stored as 35.
+     */
+    @Test
+    fun `5120 logs make KFPRG half the pressure the engine has, with the car's setting off`(@TempDir tmp: File) =
+        model(tmp, pull = pull(sensor = 0.5)) {
+            open(tables.scaled("KFURL", 2.0).scaled("KFPRG", 0.5), File(tmp, "B.bin"))
+            val state = state()
+
+            assertTrue(state.hack5120, "the page is in 5120 mode")
+            val kfprg = state.kfprgCalculated!!.zAxis[0].first { it != 0.0 }
+            assertEquals(35.0, kfprg, 8.0, "KFPRG in the file's half-pressure hPa")
+        }
+
+    @Test
+    fun `part-throttle rows do not change the fit of a log with enough full-throttle ones`(@TempDir tmp: File) {
+        var clean: Pair<List<Double>, List<Double>>? = null
+        fun VeModelUiState.fit() = kfurlCalculated!!.zAxis[0].toList() to kfprgCalculated!!.zAxis.map { it[0] }
+        model(File(tmp, "clean").apply { mkdirs() }) { clean = state().fit() }
+
+        val full = pull()
+        val partThrottle = full.mapValues { (header, values) ->
+            values + when (header) {
+                Header.THROTTLE_PLATE_ANGLE_HEADER -> values.map { 30.0 }
+                Header.ENGINE_LOAD_HEADER -> values.map { it * 0.5 }
+                else -> values
+            }
+        }
+        model(File(tmp, "mixed").apply { mkdirs() }, pull = partThrottle) {
+            assertEquals(clean, state().fit())
+        }
+    }
+
+    @Test
+    fun `a hand edit does not survive Open BIN`(@TempDir tmp: File) = model(tmp) {
+        val calculated = state().kfurlCalculated!!
+        vm.editKfurl(Map3d(calculated.xAxis, calculated.yAxis, Array(calculated.zAxis.size) { r ->
+            DoubleArray(calculated.zAxis[r].size) { calculated.zAxis[r][it] * 1.5 }.toTypedArray()
+        }))
+        assertNotNull(state().kfurlEdited, "premise: the edit is held")
+
+        open(tables.scaled("KFURL", 1.3), File(tmp, "B.bin"))
+
+        assertNull(state().kfurlEdited)
+        val offered = state().writeBatch.single { it.first == "KFURL" }.second.second
+        assertTrue(offered.zAxis[0].contentEquals(state().kfurlCalculated!!.zAxis[0]))
+    }
+
+    /** The fake's file does not change on a write, as the logs do not: offering the same maps again would repeat it. */
+    @Test
+    fun `maps written from these logs are not offered again`(@TempDir tmp: File) = model(tmp) {
+        state()
+        vm.requestWrite()
+        assertNotNull(state().pendingWrite, "premise: there is something to write")
+        vm.confirmWrite()
+
+        assertTrue(state().writeBatch.isEmpty(), "offered again: ${state().writeBatch.map { it.first }}")
+        assertEquals("Written from these logs. Log the car again for a further correction", state().writeBandReason)
+    }
+
+    @Test
+    fun `too few samples to fit say how many there are and are needed`(@TempDir tmp: File) =
+        model(tmp, pull = pull().mapValues { it.value.take(12) }) {
+            assertEquals("12 usable samples in these logs, 20 are needed", state().writeBandReason)
+        }
+
     // ── harness ───────────────────────────────────────────────────────────
 
     private class Model(
@@ -130,7 +214,13 @@ class VeModelViewModelTest {
         )
     }
 
-    private fun model(tmp: File, engineKfprg: Double = 70.0, bothKfurl: Boolean = false, test: Model.() -> Unit) {
+    private fun model(
+        tmp: File,
+        engineKfprg: Double = 70.0,
+        bothKfurl: Boolean = false,
+        pull: Map<Header, List<Double>> = pull(engineKfprg),
+        test: Model.() -> Unit
+    ) {
         val bin = File("example/me7/bin/8D0907551M-0002.bin").copyTo(File(tmp, "A.bin"))
         val defs = File("example/me7/xdf/8D0907551M-20190711.xdf").inputStream().use { XdfParser.parseToList(it) }.second
         // The file lists KFURL and KFPRG twice: the plain ones are what a stock sensor's car has set up.
@@ -144,7 +234,7 @@ class VeModelViewModelTest {
         )
         assignMaps(calibration, tables)
 
-        val logs = FakeLogSessionRepository().apply { nextAlphaNLogs = pull(engineKfprg) }
+        val logs = FakeLogSessionRepository().apply { nextAlphaNLogs = pull }
         val dispatcher = StandardTestDispatcher()
         val koinApp = MxTKoin.createApplication(
             listOf(
@@ -168,17 +258,25 @@ class VeModelViewModelTest {
         }
     }
 
-    /** 120 full-throttle samples of an engine with KFURL 0.105 and [kfprg], from 1000 to 6000 rpm and 1000 to 2000 hPa. */
-    private fun pull(kfprg: Double): Map<Header, List<Double>> {
+    /**
+     * 120 full-throttle samples of an engine with [kfurlAt] each rpm and [kfprg], from 1000 to 6000 rpm and 1000 to
+     * 2000 hPa, as a [sensor] that reads that part of the pressure logs them.
+     */
+    private fun pull(
+        kfprg: Double = 70.0,
+        kfurlAt: (Double) -> Double = { 0.105 },
+        sensor: Double = 1.0
+    ): Map<Header, List<Double>> {
         val ftbr = 273.0 / (20.0 + 76.0 * 0.02 + 273.0) * (20.0 + 673.425) / 731.334
         val rows = 0 until 120
         val pressures = rows.map { 1000.0 + 1000.0 * (it * 7 % 120) / 119 }
+        val rpms = rows.map { 1000.0 + 5000.0 * it / 119 }
         return mapOf(
-            Header.RPM_COLUMN_HEADER to rows.map { 1000.0 + 5000.0 * it / 119 },
+            Header.RPM_COLUMN_HEADER to rpms,
             Header.THROTTLE_PLATE_ANGLE_HEADER to rows.map { 90.0 },
-            Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to pressures,
-            Header.BAROMETRIC_PRESSURE_HEADER to rows.map { 1013.0 },
-            Header.ENGINE_LOAD_HEADER to pressures.map { (it * 1.016 - kfprg) * 0.105 * ftbr },
+            Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to pressures.map { it * sensor },
+            Header.BAROMETRIC_PRESSURE_HEADER to rows.map { 1013.0 * sensor },
+            Header.ENGINE_LOAD_HEADER to rows.map { (pressures[it] * 1.016 - kfprg) * kfurlAt(rpms[it]) * ftbr },
             Header.INTAKE_TEMPERATURE_HEADER to rows.map { 20.0 },
         )
     }
