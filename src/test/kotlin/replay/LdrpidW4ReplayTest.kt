@@ -338,7 +338,7 @@ class LdrpidW4ReplayTest {
 
     // ── KFLDRL ────────────────────────────────────────────────────────────
 
-    private fun ComposeUiTest.kfldrlCells() = cells("ldrpid-kfldrl", ROWS, DRL_COLS)
+    private fun ComposeUiTest.kfldrlCells() = cells("ldrpid-kfldrl-calculated", ROWS, DRL_COLS)
 
     /**
      * The duty range (%) in which KFLDRL[row][col] must lie: between the two points of the
@@ -420,7 +420,7 @@ class LdrpidW4ReplayTest {
 
     // ── KFLDIMX ───────────────────────────────────────────────────────────
 
-    private fun ComposeUiTest.kfldimxCells() = cells("ldrpid-kfldimx", ROWS, IMX_COLS)
+    private fun ComposeUiTest.kfldimxCells() = cells("ldrpid-kfldimx-calculated", ROWS, IMX_COLS)
 
     private fun ComposeUiTest.kfldimxAxis() = texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS)
 
@@ -437,8 +437,8 @@ class LdrpidW4ReplayTest {
         val expected = pair.expected
         val x = expected.newImxX.map { it * pair.platform.imxXFactor }
         assertEquals(imxAxisTexts(pair), kfldimxAxis(), "$what: load axis (hPa)")
-        assertEquals(x.map(::cell), texts("ldrpid-kfldimx-x-", IMX_COLS), "$what: table load axis")
-        assertEquals(expected.rpm.map { it.toString() }, texts("ldrpid-kfldimx-y-", ROWS), "$what: rpm axis")
+        assertEquals(x.map(::cell), texts("ldrpid-kfldimx-calculated-x-", IMX_COLS), "$what: table load axis")
+        assertEquals(expected.rpm.map { it.toString() }, texts("ldrpid-kfldimx-calculated-y-", ROWS), "$what: rpm axis")
         val shown = kfldimxCells()
         val lastDuty = tvAxis(pair).last()
         var onLine = 0

@@ -1033,7 +1033,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 openView(map.first)
                 val table = table(map.second)
                 val before = bin()
-                val shown = cells("ldrpid-${map.first.lowercase()}")
+                val shown = cells("ldrpid-${map.first.lowercase()}-calculated")
                 val load = if (map.first == "KFLDIMX") axis("ldrpid-kfldimx-x") else null
                 with(LdrpidW4Interactions) { pressWrite(map.first) }
                 mainClock.autoAdvance = false // the success line goes after 3 s

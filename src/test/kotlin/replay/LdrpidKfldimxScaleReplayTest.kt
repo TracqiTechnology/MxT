@@ -156,7 +156,7 @@ class LdrpidKfldimxScaleReplayTest {
                 for (edit in expected.edits) editCell("ldrpid-nonlinear-cell-${edit.row}-${edit.col}", edit.text)
                 openView("KFLDIMX")
                 assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis shown at SPL08LDUW's scale")
-                val shown = cells("ldrpid-kfldimx", ROWS, IMX_COLS)
+                val shown = cells("ldrpid-kfldimx-calculated", ROWS, IMX_COLS)
 
                 assertEquals("Written", with(LdrpidW4Interactions) { write("KFLDIMX") }, "KFLDIMX write status")
                 val written = open.bytes()
@@ -198,7 +198,7 @@ class LdrpidKfldimxScaleReplayTest {
                 for (edit in expected.edits) editCell("ldrpid-nonlinear-cell-${edit.row}-${edit.col}", edit.text)
                 openView("KFLDIMX")
                 assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis reopened")
-                val reopened = cells("ldrpid-kfldimx", ROWS, IMX_COLS)
+                val reopened = cells("ldrpid-kfldimx-calculated", ROWS, IMX_COLS)
                 for (row in 0 until ROWS) {
                     if (row in expected.computedAfterEdit) {
                         assertEquals(shown[row], reopened[row], "KFLDIMX row $row reopened (computed)")

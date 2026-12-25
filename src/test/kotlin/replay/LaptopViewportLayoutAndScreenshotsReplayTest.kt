@@ -270,9 +270,9 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             waitForTag("ldrpid-nonlinear-root", timeoutMs = WAIT_MS)
             captureAndAudit("me7_15_ldrpid_boost")
             click("ldrpid-view-2")
-            waitForTag("ldrpid-kfldimx-root", timeoutMs = WAIT_MS)
-            onNodeWithTag("ldrpid-kfldimx-root").performScrollTo()
-            assertTableUncollapsed("ldrpid-kfldimx-root", "me7_16_ldrpid_kfldimx")
+            waitForTag("ldrpid-kfldimx-calculated-root", timeoutMs = WAIT_MS)
+            onNodeWithTag("ldrpid-kfldimx-calculated-root").performScrollTo()
+            assertTableUncollapsed("ldrpid-kfldimx-calculated-root", "me7_16_ldrpid_kfldimx")
             captureAndAudit("me7_16_ldrpid_kfldimx")
 
             openStep(CalibrationStepId.INTAKE_TEMP)

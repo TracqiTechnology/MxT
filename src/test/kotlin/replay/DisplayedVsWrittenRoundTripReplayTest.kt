@@ -412,7 +412,7 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
 
             openView("KFLDRL")
             val kfldrlDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFLDRL)).first
-            val kfldrlShown = readDisplayedTable("ldrpid-kfldrl", kfldrlDef.zAxis.rowCount, kfldrlDef.zAxis.columnCount)
+            val kfldrlShown = readDisplayedTable("ldrpid-kfldrl-calculated", kfldrlDef.zAxis.rowCount, kfldrlDef.zAxis.columnCount)
             assertEquals("Written", writeLdrpidMap("KFLDRL"), "ME7 KFLDRL write status")
             val kfldrlDisk = parseMapFromDisk(r1Bin, xdf, kfldrlDef)
             assertTableMatchesDisplayed("ME7 KFLDRL z", kfldrlShown, kfldrlDisk, tolerance = 0.05)
@@ -421,9 +421,9 @@ class DisplayedVsWrittenRoundTripReplayTest : ProjectReplayTest() {
             onNodeWithTag("tool-logs-reload").performClick()
             waitForIdle()
             openView("KFLDIMX")
-            waitForTag("ldrpid-kfldimx-root", timeoutMs = WAIT_MS)
+            waitForTag("ldrpid-kfldimx-calculated-root", timeoutMs = WAIT_MS)
             val kfldimxDef = assertNotNull(projectFixture!!.findMap(CalibrationMapSlot.KFLDIMX)).first
-            val kfldimxShown = readDisplayedTable("ldrpid-kfldimx", kfldimxDef.zAxis.rowCount, kfldimxDef.zAxis.columnCount)
+            val kfldimxShown = readDisplayedTable("ldrpid-kfldimx-calculated", kfldimxDef.zAxis.rowCount, kfldimxDef.zAxis.columnCount)
             val kfldimxShownX = readDisplayedAxis("ldrpid-kfldimx-x", kfldimxDef.zAxis.columnCount)
             assertEquals("Written", writeLdrpidMap("KFLDIMX"), "ME7 KFLDIMX write status")
             val kfldimxDisk = parseMapFromDisk(r1Bin, xdf, kfldimxDef)

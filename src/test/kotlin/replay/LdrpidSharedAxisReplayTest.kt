@@ -61,7 +61,7 @@ class LdrpidSharedAxisReplayTest {
                 openLdrpid()
                 loadLogs(chooser, logs, "Load DS1 Logs")
                 openView("KFLDIMX")
-                val shown = cells("ldrpid-kfldimx", ROWS, COLS)
+                val shown = cells("ldrpid-kfldimx-calculated", ROWS, COLS)
                 val (listed, status) = write()
                 assertEquals("Written", status, "${ecu.name}: KFLDIMX write status")
                 assertTrue(LOW_LIFT in listed.orEmpty(), "${ecu.name}: the confirmation names the map on the same axis: $listed")
