@@ -243,6 +243,7 @@ class StoreProjectWorkspaceRepository(
                         onTheCar = rev.onTheCar,
                         file = f,
                         hack5120 = car.hack5120For(rev.number),
+                        hasOpenDefinition = car.definitionFor(rev.number)?.definitions?.normalized() == car.definitions.normalized(),
                     )
                 } else null
             }

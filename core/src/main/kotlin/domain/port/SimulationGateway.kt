@@ -1,11 +1,13 @@
 package domain.port
 
+import data.logs.LogKind
 import data.model.EcuPlatform
 import data.parser.xdf.TableDefinition
 import data.profile.ConfigurationProfile
 import data.project.MapAssignment
 import domain.math.map.Map3d
 import domain.model.simulator.plant.BinComparisonResult
+import domain.model.simulator.plant.HeldOutAccuracy
 import java.io.File
 
 /** Lightweight, parser-decoupled handle to a stored log file for closed-loop simulation. */
@@ -16,6 +18,8 @@ data class SimulationLogRef(
     val file: File,
     /** The log is from a BIN in ME7 5120-hack mode; used only when the log has no barometer to tell. */
     val hack5120: Boolean = false,
+    /** What the log is, where that is known already; null leaves it to be read from the file. */
+    val kind: LogKind? = null,
 )
 
 /** Selectable BIN source for Base or Candidate comparison in the simulator. */
@@ -44,7 +48,8 @@ data class SimulationRunRequest(
     val candidateChoice: SimulationBinChoice?,
     val baseRevisionNumber: Int?,
     val effectiveLogs: List<SimulationLogRef>,
-    val allowSupplementalTurboScan: Boolean,
+    /** Learn the turbo from the car's other revisions too; off when the user picked the logs to read. */
+    val useCarHistory: Boolean,
     val sameEcuLogsByRevision: Map<Int, List<SimulationLogRef>>,
     val baroOverrideMbar: Double?,
     val iatOverrideC: Double?,
@@ -53,7 +58,9 @@ data class SimulationRunRequest(
     val gear: Int,
     val ds1MapSwitchLabel: String,
     val ds1SwitchAutoDetect: Boolean = false,
-    val selectedMaps: Map<String, MapAssignment> = emptyMap()
+    val selectedMaps: Map<String, MapAssignment> = emptyMap(),
+    /** The BIN of each revision of the car, for the check against logs the simulator has not seen. */
+    val revisionBins: Map<Int, SimulationBinChoice> = emptyMap()
 )
 
 /**
@@ -61,4 +68,10 @@ data class SimulationRunRequest(
  */
 interface SimulationGateway {
     fun runComparison(request: SimulationRunRequest): BinComparisonResult
+
+    /**
+     * How far off the simulator is on this car: it predicts the last revisions up to the base revision, each from the ones
+     * before it, and compares with their logs. Null without two revisions with full-throttle pulls and a BIN.
+     */
+    fun heldOutAccuracy(request: SimulationRunRequest): HeldOutAccuracy?
 }

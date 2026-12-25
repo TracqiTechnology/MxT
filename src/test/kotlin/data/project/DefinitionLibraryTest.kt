@@ -88,6 +88,32 @@ class DefinitionLibraryTest {
     }
 
     @Test
+    fun `the workspace says which revisions the open definition describes`() {
+        val store = ProjectStore(root)
+        val controller = AppProjectController(store)
+        try {
+            val car = store.createCar(
+                customerId = store.addCustomer("Shop").id, name = "2000 Audi S4", family = EcuPlatform.ME7, stockBin = bin0,
+                definitions = CarDefinitions(xdf = xdfA.absolutePath), profileName = null, partNumber = null,
+            )
+            val defB = store.addDefinition(car.id, CarDefinitions(xdf = xdfB.absolutePath))
+            store.importRevision(car.id, bin1, "R1", null, onTheCar = false)
+            store.importRevision(car.id, bin2, "R2", null, onTheCar = false, definitionId = defB.id)
+            controller.openCar(car.id)
+            val workspace = data.repository.StoreProjectWorkspaceRepository(
+                controller, di.FakeCalibrationRepository(), data.repository.StoreDraftRepository(controller.draftService, controller.logStore), data.preferences.InMemoryUiPreferencesStore()
+            )
+            fun described() = workspace.state.value.revisions.filter { it.hasOpenDefinition }.map { it.number }.toSet()
+            controller.openRevision(0)
+            assertEquals(setOf(0, 1), described())
+            controller.openRevision(2)
+            assertEquals(setOf(2), described())
+        } finally {
+            controller.close()
+        }
+    }
+
+    @Test
     fun `openRevision and markRevisionOnTheCar switch binary, definition, map assignments, and default logs together`() {
         val store = ProjectStore(root)
         val controller = AppProjectController(store)

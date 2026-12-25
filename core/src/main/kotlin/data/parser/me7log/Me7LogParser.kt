@@ -35,6 +35,19 @@ class Me7LogParser(
     val filesWithoutColumns: Map<String, List<Me7LogFileContract.Header>> get() = unusableFiles
 
     companion object {
+        private val startTimeClockRegex = Regex("""\b\d{1,2}:(\d{2}):(\d{2}(?:\.\d+)?)\b""")
+
+        /** The start time in ME7Logger's "Log started at:" [line], in seconds past the hour; null in any other line. */
+        private fun startClockIn(line: String): Double? {
+            if (!line.contains("Log started at:")) return null
+            val (minutes, seconds) = startTimeClockRegex.find(line.substringAfter("Log started at:"))?.destructured ?: return null
+            return minutes.toDouble() * 60 + seconds.toDouble()
+        }
+
+        /** When the log in [file] started, in seconds past the hour; null when it does not say. */
+        fun startClock(file: File): Double? =
+            file.bufferedReader(Charsets.ISO_8859_1).useLines { lines -> lines.take(40).firstNotNullOfOrNull(::startClockIn) }
+
         /**
          * What a tool says when none of [source]'s logs gave it a row: which columns the files lack, else that no
          * file has a data row that can be read. [lacking] is [filesWithoutColumns] of the parse.
@@ -123,8 +136,6 @@ class Me7LogParser(
         return map
     }
 
-    private val startTimeClockRegex = Regex("""\b\d{1,2}:(\d{2}):(\d{2}(?:\.\d+)?)\b""")
-
     private var currentDelimiter: Char = ','
 
     private fun parse(file: File, logType: LogType, map: Map<Me7LogFileContract.Header, MutableList<Double>>) {
@@ -143,16 +154,7 @@ class Me7LogParser(
                         if (string.contains("Used EcuDefinition file:")) {
                             ecuDefinitionName = string.substringAfter("Used EcuDefinition file:").trim().ifEmpty { null }
                         }
-                        if (string.contains("Log started at:")) {
-                            val match = startTimeClockRegex.find(string.substringAfter("Log started at:"))
-                            if (match != null) {
-                                val min = match.groupValues[1].toDoubleOrNull()
-                                val sec = match.groupValues[2].toDoubleOrNull()
-                                if (min != null && sec != null && min.isFinite() && sec.isFinite()) {
-                                    map[Me7LogFileContract.Header.START_TIME_HEADER]!!.add(min * 60 + sec)
-                                }
-                            }
-                        }
+                        startClockIn(string)?.let { map[Me7LogFileContract.Header.START_TIME_HEADER]!!.add(it) }
                     }
 
                     for (i in 0 until record.size()) {

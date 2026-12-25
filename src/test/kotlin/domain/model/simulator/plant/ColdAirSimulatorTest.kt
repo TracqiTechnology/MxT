@@ -2,6 +2,7 @@ package domain.model.simulator.plant
 
 import data.model.EcuPlatform
 import domain.math.map.Map3d
+import domain.model.simulator.Me7Simulator
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -67,10 +68,14 @@ class ColdAirSimulatorTest {
         fun request(iat: Double) = ClosedLoopEngineSimulator.simulatePull(plant, cal, SimulationConditions(iatC = iat)).steps.map { it.pssolMbar }
         for (p in request(-20.0)) assertEquals(2366.9, p, 0.5)
         for (p in request(25.0)) assertEquals(2506.0, p, 0.5)
+        // With the throttle open the ECU's own load is (p - 50) x 0.1 x 273 / 298 x 0.80, without a factor of 1.016 on the pressure.
+        val open = ClosedLoopEngineSimulator.simulatePull(plant, cal, SimulationConditions(iatC = 25.0)).steps.filter { !it.throttleCloses }
+        assertTrue(open.size > 20, "${open.size}")
+        for (s in open) assertEquals((s.pvdksMbar - 50.0) * 0.0732886, s.rlEcuPct, 0.01, "at ${s.rpm} rpm")
 
         // The logs at 25 °C have (p - 70) x 0.106 %, and the same pressure fills 298 / 253 x 0.72 / 0.80 = 1.0601 times that at -20 °C.
         fun load(iat: Double) = plant.airflow.trueLoadPct(4000.0, 2300.0, 1013.0, iat, 92.0, cal)
-        assertEquals((2300.0 - 70.0) * 0.106, load(25.0), 4.0)
+        assertEquals((2300.0 - 70.0) * 0.106, load(25.0), 2.0)
         assertEquals(1.0601, load(-20.0) / load(25.0), 1e-3)
     }
 
@@ -124,5 +129,55 @@ class ColdAirSimulatorTest {
         val run = ClosedLoopEngineSimulator.simulatePull(EnginePlantCalibrator.calibrate(logs, shut), shut, SimulationConditions(iatC = -10.0))
         assertNull(run.metrics.throttleClosesRpm)
         assertTrue(run.steps.none { it.throttleCloses })
+    }
+
+    /**
+     * The controller's set point is the requested manifold pressure: vpsspls_w is 1 with the throttle open under boost (#299).
+     * Real logs have pssol_w / plsol_w at a median of 1.0002. Load tops out at the 180 % asked for although the wastegate stays shut.
+     */
+    @Test
+    fun `past the request the closing throttle holds load and torque, and the set point is the request itself`() {
+        val shut = tune { 95.0 }
+        val plant = EnginePlantCalibrator.calibrate(logs, shut)
+        val run = ClosedLoopEngineSimulator.simulatePull(plant, shut, SimulationConditions(iatC = 25.0))
+        for (s in run.steps) assertEquals(s.pssolMbar, s.plsolMbar, 1e-9)
+        val closed = run.steps.filter { it.throttleCloses }
+        assertTrue(closed.size > 20 && closed.maxOf { it.pvdksMbar - it.pssolMbar } > 100.0, "${closed.size}")
+        for (s in closed) assertEquals(180.0, s.rlTruePct, 1.0, "at ${s.rpm} rpm")
+        assertEquals(180.0, run.metrics.peakLoadPct, 1.0)
+        // The same engine without that rule breathes everything the turbo makes.
+        val free = tune(EcuPlatform.MED9) { 95.0 }
+        val unheld = ClosedLoopEngineSimulator.simulatePull(EnginePlantCalibrator.calibrate(logs, free), free, SimulationConditions(iatC = 25.0))
+        assertTrue(unheld.metrics.peakLoadPct > run.metrics.peakLoadPct + 5.0, "${unheld.metrics.peakLoadPct} against ${run.metrics.peakLoadPct}")
+    }
+
+    /** The logs have (p - 70) x 0.106 %, and so has this tune at 25 °C: 0.106 / (273 / 298 x 0.80) = 0.144634. */
+    @Test
+    fun `a throttle that holds boost at the request is no fault of the pressure model`() {
+        fun shut(kfurl: Double) = tune { 95.0 }.copy(
+            kffwtbr = byRpm(arrayOf(20.0, 150.0)) { 0.0 }, fwftbrta = Map3d(arrayOf(-20.0, 20.0), arrayOf(0.0), arrayOf(arrayOf(0.72, 0.80))),
+            kfurl = byRpm(arrayOf(0.0)) { kfurl }, kfprg = byRpm(arrayOf(0.0)) { 70.0 }, kfpbrk = byRpm(arrayOf(20.0, 240.0)) { 1.0 }
+        )
+        fun pull(cal: EcuCalibrationSnapshot) =
+            ClosedLoopEngineSimulator.simulatePull(EnginePlantCalibrator.calibrate(logs, cal), cal, SimulationConditions(iatC = 25.0))
+        val right = pull(shut(0.144634))
+        assertTrue(right.steps.count { it.throttleCloses } > right.steps.size / 2, "${right.steps.count { it.throttleCloses }}")
+        assertEquals(Me7Simulator.ErrorSource.ON_TARGET, right.metrics.dominantBottleneck)
+        assertEquals(Me7Simulator.ErrorSource.VE_MISMATCH, pull(shut(0.13)).metrics.dominantBottleneck, "KFURL 10 % low")
+    }
+
+    /**
+     * Held to 130 % instead of 180 %, the engine pulls more slowly, so the turbo has longer at every speed; but behind the closed
+     * throttle it gets less exhaust as well. Asking for less must not come out as more boost.
+     */
+    @Test
+    fun `asking for less load does not bring more boost`() {
+        fun asking(load: Double) = tune { 95.0 }.copy(ldrxn = Map3d(arrayOf(0.0), rpms, Array(rpms.size) { arrayOf(load) }))
+        val plant = EnginePlantCalibrator.calibrate(logs, asking(180.0))
+        fun boost(load: Double): Double {
+            val steps = ClosedLoopEngineSimulator.simulatePull(plant, asking(load), SimulationConditions(iatC = 25.0)).steps
+            return generateSequence(2500.0) { it + 100.0 }.takeWhile { it <= 6000.0 }.map { rpm -> steps.first { it.rpm >= rpm }.relativeBoostMbar }.average()
+        }
+        assertTrue(boost(130.0) < boost(180.0), "${boost(130.0)} against ${boost(180.0)}")
     }
 }

@@ -1,15 +1,24 @@
 package data.adapter
 
+import data.logs.LogDetector
+import data.logs.LogKind
+import data.model.EcuPlatform
 import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
-import data.project.revLabel
+import data.project.MapAssignment
 import domain.math.map.Map3d
 import domain.model.simulator.plant.BinComparisonResult
 import domain.model.simulator.plant.ClosedLoopEngineSimulator
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.simulator.plant.EngineLogSample
 import domain.model.simulator.plant.EnginePlantCalibrator
+import domain.model.simulator.plant.HeldOutAccuracy
+import domain.model.simulator.plant.LoggedWotPull
+import domain.model.simulator.plant.PlantBacktestValidator
 import domain.model.simulator.plant.PlantLogLoader
+import domain.model.simulator.plant.RevisionPulls
+import domain.model.simulator.plant.TurboDynamics
+import domain.model.simulator.plant.WidebandLog
 import domain.port.SimulationBinChoice
 import domain.port.SimulationGateway
 import domain.port.SimulationLogRef
@@ -17,6 +26,8 @@ import domain.port.SimulationRunRequest
 import ecu.registry.EcuModules
 import java.io.File
 import java.io.FileInputStream
+import java.util.Optional
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Production [SimulationGateway] executing closed-loop plant calibration and 50 Hz
@@ -26,26 +37,14 @@ import java.io.FileInputStream
 class PlantSimulationGateway : SimulationGateway {
 
     override fun runComparison(request: SimulationRunRequest): BinComparisonResult {
-        val activeProfile = request.openCarProfileName?.takeIf { it.isNotBlank() }?.let { name ->
-            request.allProfiles.firstOrNull { it.name == name }
-        } ?: EcuCalibrationSnapshot.defaultProfileFor(request.platform)
-
-        // Prefer the open car's profile displacement/cylinders so an ME7 global preference (2.7L/6-cyl)
-        // never leaks into a MED17 RS3 (2.48L/5-cyl) or vice versa.
         val ecuModule = EcuModules.forPlatform(request.platform)
-        val disp = activeProfile?.primaryFueling?.displacement?.takeIf { it in 0.5..10.0 }
-            ?: request.primaryDisplacementLiters.takeIf { it in 0.5..10.0 && !request.hasOpenCar }
-            ?: ecuModule.physics.defaultDisplacementLiters
-        val cyl = activeProfile?.primaryFueling?.numCylinders?.takeIf { it in 2..16 }
-            ?: request.primaryNumCylinders.takeIf { it in 2..16 && !request.hasOpenCar }
-            ?: ecuModule.physics.defaultCylinders
-
-        val resolvedProfile = activeProfile ?: EcuCalibrationSnapshot.defaultProfileFor(request.platform)
         val activeBin = request.activeBinFile
 
-        val samplesByLog = request.effectiveLogs.map {
-            PlantLogLoader.loadFiles(listOf(it.file), request.platform, hack5120Fallback = it.hack5120)
-        }
+        val (widebandLogs, ecuLogs) = request.effectiveLogs.partition { it.isWideband() }
+        // A wideband log is filed under any revision: the drive it was recorded on is found by its engine speed.
+        val filedElsewhere = if (request.useCarHistory) request.sameEcuLogsByRevision.values.flatten().filter { it.kind == LogKind.WIDEBAND_CSV } else emptyList()
+        val widebands = (widebandLogs + filedElsewhere).distinctBy { it.file.absolutePath }.mapNotNull(::widebandIn)
+        val samplesByLog = samplesOf(ecuLogs, request.platform, widebands)
         val samples = samplesByLog.flatten()
 
         fun loadMapsFor(
@@ -82,78 +81,11 @@ class PlantSimulationGateway : SimulationGateway {
             request.ds1MapSwitchLabel
         }
 
-        fun snapshotFor(
-            choice: SimulationBinChoice?,
-            maps: List<Pair<TableDefinition, Map3d>>,
-            fallbackLabel: String
-        ): EcuCalibrationSnapshot {
-            val fileForSnap = choice?.file?.takeIf { it.isFile } ?: activeBin?.takeIf { it.isFile }
-            return EcuCalibrationSnapshot.fromMapList(
-                mapList = maps,
-                platform = request.platform,
-                label = choice?.label ?: fallbackLabel,
-                binFile = fileForSnap,
-                profile = resolvedProfile,
-                displacementLiters = disp,
-                cylinders = cyl,
-                ds1MapSwitchLabel = effectiveDs1Label,
-                hack5120 = choice?.hack5120 ?: request.hack5120,
-                selectedMaps = request.selectedMaps
-            )
-        }
+        val baseSnap = snapshotOf(request, request.baseChoice, baseMaps, "Base BIN", effectiveDs1Label)
+        val candSnap = snapshotOf(request, request.candidateChoice, candMaps, "Active BIN", effectiveDs1Label)
 
-        val baseSnap = snapshotFor(request.baseChoice, baseMaps, "Base BIN")
-        val candSnap = snapshotFor(request.candidateChoice, candMaps, "Active BIN")
-
-        // If the base revision's logs ran 0% WGDC (e.g. a wastegate-spring tune with KFLDRL zeroed),
-        // automatically scan prior same-ECU revisions of this car for active N75 WGDC logs so the
-        // turbo boost-vs-WGDC curve is still calibrated from the car's real history.
-        var supplementalTurboSamples: List<EngineLogSample> = emptyList()
-        var supplementalTurboNote: String? = null
-        if (request.allowSupplementalTurboScan && samples.isNotEmpty()) {
-            val baseWotWgdc = samples.filter { it.isWot && it.wgdcPct.isFinite() }.map { it.wgdcPct }
-            val wgMin = baseWotWgdc.minOrNull() ?: 0.0
-            val wgMax = baseWotWgdc.maxOrNull() ?: 0.0
-            if (baseWotWgdc.isNotEmpty() && wgMax <= 15.0 && (wgMax - wgMin) < 5.0) {
-                val baseRev = request.baseRevisionNumber
-                val priorRevs = request.sameEcuLogsByRevision.entries
-                    .filter { (rev, list) -> rev != baseRev && list.isNotEmpty() }
-                    .sortedWith(
-                        compareByDescending<Map.Entry<Int, List<SimulationLogRef>>> { baseRev != null && it.key < baseRev }
-                            .thenByDescending { it.key }
-                    )
-                val collected = mutableListOf<EngineLogSample>()
-                val usedRevs = mutableListOf<Int>()
-                var activeWotCount = 0
-                for ((rev, logs) in priorRevs) {
-                    val active = logs.filter { PlantLogLoader.hasActiveWgdc(it.file) }
-                    if (active.isEmpty()) continue
-                    val loaded = active.take(4).flatMap {
-                        PlantLogLoader.loadFiles(listOf(it.file), request.platform, hack5120Fallback = it.hack5120)
-                    }
-                    val wotWithWgdc = loaded.count { it.isWot && it.wgdcPct.isFinite() && it.wgdcPct > 20.0 }
-                    if (wotWithWgdc >= 12) {
-                        collected += loaded
-                        usedRevs += rev
-                        activeWotCount += wotWithWgdc
-                    }
-                    if (activeWotCount >= 220 || usedRevs.size >= 4) break
-                }
-                if (collected.isNotEmpty()) {
-                    supplementalTurboSamples = collected
-                    val revText = usedRevs.joinToString(", ") { revLabel(it) }
-                    val baseLabel = baseRev?.let { revLabel(it) } ?: "base"
-                    supplementalTurboNote = "Turbo WGDC response calibrated from $revText ($baseLabel logs ran 0% WGDC)."
-                }
-            }
-        }
-
-        val plant = EnginePlantCalibrator.calibrate(
-            samples = samples,
-            baseCalibration = baseSnap,
-            supplementalTurboSamples = supplementalTurboSamples,
-            supplementalTurboSourceNote = supplementalTurboNote
-        )
+        val history = if (request.useCarHistory && samples.isNotEmpty()) pullsOfOtherRevisions(request) else emptyList()
+        val plant = EnginePlantCalibrator.calibrate(samples = samples, baseCalibration = baseSnap, history = history)
         val defaultCond = ClosedLoopEngineSimulator.defaultConditionsFor(plant)
         val cond = defaultCond.copy(
             baroMbar = request.baroOverrideMbar ?: defaultCond.baroMbar,
@@ -164,6 +96,146 @@ class PlantSimulationGateway : SimulationGateway {
         )
 
         return ClosedLoopEngineSimulator.compareBins(plant, baseSnap, candSnap, cond)
+    }
+
+    private fun snapshotOf(
+        request: SimulationRunRequest,
+        choice: SimulationBinChoice?,
+        maps: List<Pair<TableDefinition, Map3d>>,
+        fallbackLabel: String,
+        ds1Label: String
+    ): EcuCalibrationSnapshot {
+        val activeProfile = request.openCarProfileName?.takeIf { it.isNotBlank() }?.let { name ->
+            request.allProfiles.firstOrNull { it.name == name }
+        } ?: EcuCalibrationSnapshot.defaultProfileFor(request.platform)
+
+        // Prefer the open car's profile displacement/cylinders so an ME7 global preference (2.7L/6-cyl)
+        // never leaks into a MED17 RS3 (2.48L/5-cyl) or vice versa.
+        val ecuModule = EcuModules.forPlatform(request.platform)
+        val disp = activeProfile?.primaryFueling?.displacement?.takeIf { it in 0.5..10.0 }
+            ?: request.primaryDisplacementLiters.takeIf { it in 0.5..10.0 && !request.hasOpenCar }
+            ?: ecuModule.physics.defaultDisplacementLiters
+        val cyl = activeProfile?.primaryFueling?.numCylinders?.takeIf { it in 2..16 }
+            ?: request.primaryNumCylinders.takeIf { it in 2..16 && !request.hasOpenCar }
+            ?: ecuModule.physics.defaultCylinders
+
+        val resolvedProfile = activeProfile ?: EcuCalibrationSnapshot.defaultProfileFor(request.platform)
+        return EcuCalibrationSnapshot.fromMapList(
+            mapList = maps,
+            platform = request.platform,
+            label = choice?.label ?: fallbackLabel,
+            binFile = choice?.file?.takeIf { it.isFile } ?: request.activeBinFile?.takeIf { it.isFile },
+            profile = resolvedProfile,
+            displacementLiters = disp,
+            cylinders = cyl,
+            ds1MapSwitchLabel = ds1Label,
+            hack5120 = choice?.hack5120 ?: request.hack5120,
+            selectedMaps = request.selectedMaps
+        )
+    }
+
+    private data class AccuracyKey(
+        val logs: List<Pair<Int, List<LogKey>>>,
+        val bins: List<Triple<String, Long, Boolean>>,
+        val definitions: List<TableDefinition>,
+        val selectedMaps: Map<String, MapAssignment>,
+        /** What else a snapshot of a BIN takes from the request. */
+        val settings: List<Any?>
+    )
+
+    /** One check at a time: a change of the conditions asks for the same one again while the last is still running. */
+    private val checking = Any()
+
+    @Volatile
+    private var lastAccuracy: Pair<AccuracyKey, HeldOutAccuracy?>? = null
+
+    override fun heldOutAccuracy(request: SimulationRunRequest): HeldOutAccuracy? = synchronized(checking) {
+        if (!request.useCarHistory || request.activeDefinitions.isEmpty()) return@synchronized null
+        val base = request.baseRevisionNumber
+        val revisions = request.sameEcuLogsByRevision.filterValues { it.isNotEmpty() }.keys.filter { base == null || it <= base }.sortedDescending()
+        val runs = pullsOf(revisions, request, HELD_OUT_REVISIONS + TurboDynamics.MAX_REVISIONS)
+        val bins = runs.take(HELD_OUT_REVISIONS + 1).mapNotNull { request.revisionBins[it.revision] }.filter { it.file.isFile }
+        val key = AccuracyKey(
+            runs.map { run -> run.revision to request.sameEcuLogsByRevision.getValue(run.revision).map { keyOf(it, request.platform) } },
+            bins.map { Triple(it.file.absolutePath, it.file.lastModified(), it.hack5120) },
+            request.activeDefinitions, request.selectedMaps,
+            listOf(
+                request.platform, request.openCarProfileName, request.allProfiles, request.primaryDisplacementLiters, request.primaryNumCylinders,
+                request.hasOpenCar, request.ds1MapSwitchLabel
+            )
+        )
+        lastAccuracy?.let { (of, accuracy) -> if (of == key) return@synchronized accuracy }
+        val calibrations = runs.take(HELD_OUT_REVISIONS + 1).parallelStream().map { run ->
+            run.revision to request.revisionBins[run.revision]?.takeIf { it.file.isFile }?.let { bin ->
+                val maps = FileInputStream(bin.file).use { BinParser.parseToList(it, request.activeDefinitions) }
+                snapshotOf(request, bin, maps, "", detectDs1MapSwitchLabel(run.pulls.map { it.samples }, request.ds1MapSwitchLabel))
+            }
+        }.toList().toMap()
+        PlantBacktestValidator.accuracyOf(PlantBacktestValidator.heldOut(runs, HELD_OUT_REVISIONS) { calibrations[it] })
+            .also { lastAccuracy = key to it }
+    }
+
+    private fun SimulationLogRef.isWideband() = (kind ?: LogDetector.inspect(file).kind) == LogKind.WIDEBAND_CSV
+
+    /** The pulls of the car's other revisions, nearest to the base revision first: older ones before newer ones. */
+    private fun pullsOfOtherRevisions(request: SimulationRunRequest): List<RevisionPulls> {
+        val base = request.baseRevisionNumber
+        val read = request.effectiveLogs.map { it.revision }
+        val (older, newer) = request.sameEcuLogsByRevision.filterValues { it.isNotEmpty() }.keys
+            .filter { it != base && it !in read }.partition { base == null || it < base }
+        return pullsOf(older.sortedDescending() + newer.sorted(), request, TurboDynamics.MAX_REVISIONS - 1)
+    }
+
+    /** The first [count] of [revisions] that hold a pull. */
+    private fun pullsOf(revisions: List<Int>, request: SimulationRunRequest, count: Int): List<RevisionPulls> {
+        val found = mutableListOf<RevisionPulls>()
+        for (some in revisions.chunked(count)) {
+            found += some.parallelStream()
+                .map { rev -> RevisionPulls(rev, request.sameEcuLogsByRevision[rev].orEmpty().filter { it.kind != LogKind.WIDEBAND_CSV }.flatMap { pullsIn(it, request.platform) }) }
+                .toList().filter { it.pulls.isNotEmpty() }
+            if (found.size >= count) break
+        }
+        return found.take(count)
+    }
+
+    private fun keyOf(log: SimulationLogRef, platform: EcuPlatform) =
+        LogKey(log.file.absolutePath, log.file.lastModified(), log.file.length(), platform, log.hack5120)
+
+    private val widebandByLog = ConcurrentHashMap<Pair<String, Long>, Optional<WidebandLog>>()
+
+    private fun widebandIn(log: SimulationLogRef): WidebandLog? =
+        widebandByLog.computeIfAbsent(log.file.absolutePath to log.file.lastModified()) { Optional.ofNullable(WidebandLog.read(log.file)) }.orElse(null)
+
+    private data class LogKey(val path: String, val modified: Long, val length: Long, val platform: EcuPlatform, val hack5120: Boolean)
+
+    /** Most of a car's logs hold no pull, and there can be hundreds between two revisions that do. */
+    private val logsWithoutPulls: MutableSet<LogKey> = ConcurrentHashMap.newKeySet()
+
+    /** A car's logs are megabytes each and the same ones are read on every run, so their pulls are kept. */
+    private val pullsByLog = object : LinkedHashMap<LogKey, List<LoggedWotPull>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<LogKey, List<LoggedWotPull>>) = size > 300
+    }
+
+    private data class SamplesKey(val logs: List<LogKey>, val widebands: List<WidebandLog>)
+
+    @Volatile
+    private var lastSamples: Pair<SamplesKey, List<List<EngineLogSample>>>? = null
+
+    /** The samples of each of [logs]. A change of the conditions or of a BIN runs on the ones read last. */
+    private fun samplesOf(logs: List<SimulationLogRef>, platform: EcuPlatform, widebands: List<WidebandLog>): List<List<EngineLogSample>> {
+        val key = SamplesKey(logs.map { keyOf(it, platform) }, widebands)
+        lastSamples?.let { (of, samples) -> if (of == key) return samples }
+        return logs.map { PlantLogLoader.loadFiles(listOf(it.file), platform, hack5120Fallback = it.hack5120, widebands = widebands) }
+            .also { lastSamples = key to it }
+    }
+
+    private fun pullsIn(log: SimulationLogRef, platform: EcuPlatform): List<LoggedWotPull> {
+        val key = keyOf(log, platform)
+        if (key in logsWithoutPulls) return emptyList()
+        synchronized(pullsByLog) { pullsByLog[key] }?.let { return it }
+        val pulls = PlantLogLoader.segmentWotPulls(PlantLogLoader.loadFiles(listOf(log.file), platform, hack5120Fallback = log.hack5120))
+        if (pulls.isEmpty()) logsWithoutPulls += key else synchronized(pullsByLog) { pullsByLog[key] = pulls }
+        return pulls
     }
 
     private fun sameFile(a: File, b: File): Boolean =
@@ -204,5 +276,10 @@ class PlantSimulationGateway : SimulationGateway {
         val mid = sorted.size / 2
         val median = if (sorted.size % 2 == 1) sorted[mid] else (sorted[mid - 1] + sorted[mid]) / 2.0
         return if (median >= 50.0) "Ethanol" else "Gasoline"
+    }
+
+    private companion object {
+        /** How many revisions the simulator is checked against. */
+        const val HELD_OUT_REVISIONS = 6
     }
 }

@@ -1,6 +1,8 @@
 package domain.model.simulator.plant
 
+import java.util.stream.Stream
 import kotlin.math.abs
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
@@ -22,6 +24,18 @@ data class BacktestReport(
     val predictedPeakBoostMbar: Double,
     val loggedDurationSec: Double,
     val predictedDurationSec: Double
+)
+
+/** How far the simulator was off on revisions it had not seen, each predicted from the ones before it. */
+data class HeldOutAccuracy(
+    val revisions: List<Int>,
+    val pulls: Int,
+    /** Median over the pulls of the RMS boost error after spool. */
+    val boostErrorMbar: Double,
+    /** The same for a prediction that every revision drives like the one before it. */
+    val unchangedBoostErrorMbar: Double,
+    val loadErrorPct: Double,
+    val unchangedLoadErrorPct: Double
 )
 
 /**
@@ -130,4 +144,64 @@ object PlantBacktestValidator {
             predictedDurationSec = dynSim.steps.lastOrNull()?.timeSec ?: 0.0
         )
     }
+
+    /** What one held-out pull shows. NaN where the pull or the revision before it does not cover the speeds. */
+    data class HeldOutPull(val revision: Int, val pull: LoggedWotPull, val replay: PullSimulationResult,
+        val boostError: Double, val unchangedBoostError: Double, val loadError: Double, val unchangedLoadError: Double)
+
+    /**
+     * Predicts the pulls of the newest [count] of [runs] (newest first), each from the revision before it and the history
+     * before that, with the BIN it ran.
+     */
+    fun heldOut(runs: List<RevisionPulls>, count: Int, calibrationOf: (Int) -> EcuCalibrationSnapshot?): List<HeldOutPull> =
+        (0 until min(count, runs.size - 1)).toList().parallelStream().flatMap { i ->
+            val before = runs[i + 1]
+            val trainCal = calibrationOf(before.revision)
+            val testCal = calibrationOf(runs[i].revision)
+            if (trainCal == null || testCal == null) return@flatMap Stream.empty<HeldOutPull>()
+            val (base, candidate) = trainCal.reconcilePairForComparison(testCal)
+            val plant = EnginePlantCalibrator.calibrate(before.pulls.flatMap { it.samples }, base, runs.drop(i + 2))
+            val boostBefore = curve(before.pulls) { it.relativeBoostMbar }
+            val loadBefore = curve(before.pulls) { it.actualLoadPct }
+            runs[i].pulls.stream().map { pull ->
+                val replay = ClosedLoopEngineSimulator.replayPullOverLoggedRpm(plant, candidate, pull, base)
+                fun error(logged: (EngineLogSample) -> Double, predicted: (Int, EngineLogSample) -> Double): Double {
+                    val squares = pull.samples.indices.filter { pull.samples[it].rpm >= AFTER_SPOOL_RPM }
+                        .map { k -> (predicted(k, pull.samples[k]) - logged(pull.samples[k])).let { it * it } }.filter { it.isFinite() }
+                    return if (squares.size >= 5) sqrt(squares.average()) else Double.NaN
+                }
+                HeldOutPull(
+                    runs[i].revision, pull, replay,
+                    boostError = error({ it.relativeBoostMbar }) { k, s -> replay.steps[k].pvdksMbar - s.baroMbar },
+                    unchangedBoostError = error({ it.relativeBoostMbar }) { _, s -> boostBefore(s.rpm) },
+                    loadError = error({ it.actualLoadPct }) { k, _ -> replay.steps[k].rlTruePct },
+                    unchangedLoadError = error({ it.actualLoadPct }) { _, s -> loadBefore(s.rpm) }
+                )
+            }
+        }.toList()
+
+    fun accuracyOf(pulls: List<HeldOutPull>): HeldOutAccuracy? {
+        val both = pulls.filter { it.boostError.isFinite() && it.unchangedBoostError.isFinite() }
+        if (both.isEmpty()) return null
+        fun median(of: (HeldOutPull) -> Double): Double = both.map(of).filter { it.isFinite() }.sorted().let {
+            if (it.isEmpty()) Double.NaN else (it[(it.size - 1) / 2] + it[it.size / 2]) / 2
+        }
+        return HeldOutAccuracy(
+            both.map { it.revision }.distinct().sorted(), both.size,
+            median { it.boostError }, median { it.unchangedBoostError }, median { it.loadError }, median { it.unchangedLoadError }
+        )
+    }
+
+    /** The median of [value] over engine speed in [pulls]; NaN where they do not reach. */
+    private fun curve(pulls: List<LoggedWotPull>, value: (EngineLogSample) -> Double): (Double) -> Double {
+        val bins = pulls.flatMap { it.samples }.filter { value(it).isFinite() }.groupBy { (it.rpm / CURVE_STEP_RPM).toInt() }
+            .filterValues { it.size >= 2 }.toSortedMap()
+        if (bins.isEmpty()) return { Double.NaN }
+        val rpm = bins.keys.map { (it + 0.5) * CURVE_STEP_RPM }.toDoubleArray()
+        val at = bins.values.map { rows -> rows.map(value).sorted()[rows.size / 2] }.toDoubleArray()
+        return { if (it < rpm.first() - CURVE_STEP_RPM || it > rpm.last() + CURVE_STEP_RPM) Double.NaN else interpolateGrid(rpm, at, it) }
+    }
+
+    private const val AFTER_SPOOL_RPM = 3500.0
+    private const val CURVE_STEP_RPM = 250.0
 }

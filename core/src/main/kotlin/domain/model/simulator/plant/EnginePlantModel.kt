@@ -49,65 +49,26 @@ data class PlantCalibrationSummary(
     val warnings: List<String> = emptyList(),
     val notes: List<String> = emptyList(),
     /** Median logged ethanol content (%) when present in logs (e.g. DS1 `ethanolpercent`). */
-    val refEthanolPct: Double? = null
-) {
-    /** Qualitative confidence rating based on sample count and turbo/load residuals. */
-    val confidenceLabel: String
-        get() = when {
-            wotSamples >= 150 && boostRmseMbar.isFinite() && boostRmseMbar <= 150.0 -> "High"
-            wotSamples >= 40 -> "Moderate"
-            totalSamples > 0 -> "Low (limited WOT data)"
-            else -> "Uncalibrated (physics defaults)"
-        }
-}
+    val refEthanolPct: Double? = null,
+    /** Full-throttle rows with a measured lambda. */
+    val measuredLambdaSamples: Int = 0
+)
 
-/**
- * Identified turbocharger boost delivery and transient spool dynamics:
- * `dp/dt = (p_ss(RPM, WGDC) - p) / tau(RPM)`
- */
+/** The car's turbo: [dynamics] fitted on its full-pedal pulls. */
 data class TurboPlantModel(
-    val rpmGrid: DoubleArray,
-    /** Steady-state relative boost intercept at WGDC = 0% (wastegate spring pressure, mbar). */
-    val springBoostMbar: DoubleArray,
-    /** Steady-state boost slope vs WGDC (mbar per % WGDC), strictly positive. */
-    val wgdcGainMbarPerPct: DoubleArray,
-    /** Physical ceiling relative boost (mbar) at each RPM to prevent non-physical extrapolation. */
-    val maxRelBoostMbar: DoubleArray,
-    /** Low-RPM (<3500) spool time constant (seconds). */
-    val spoolTauLowRpmSec: Double,
-    /** High-RPM (>=3500) response time constant (seconds). */
-    val spoolTauHighRpmSec: Double,
+    val dynamics: TurboDynamics,
     val refBaroMbar: Double,
     val refIatC: Double,
+    /** How far [dynamics] misses the pulls it was fitted on, given their duty. Not how well it predicts: see [PlantBacktestValidator]. */
     val boostRmseMbar: Double,
+    /** Boost in the first moment of a logged full-pedal pull. */
+    val startBoostMbar: Double = 50.0,
     /** True when logged WGDC stays ~0%/constant under boost (external/manual boost controller or spring-only). */
     val isExternalBoostControl: Boolean = false
 ) {
-    /** Steady-state absolute pressure (mbar) at given [rpm], [wgdcPct], [baroMbar], and [iatC]. */
-    fun steadyStateAbsPressure(
-        rpm: Double,
-        wgdcPct: Double,
-        baroMbar: Double = refBaroMbar,
-        iatC: Double = refIatC
-    ): Double {
-        val u = wgdcPct.coerceIn(0.0, 100.0)
-        val p0 = interpolateGrid(rpmGrid, springBoostMbar, rpm)
-        val ku = interpolateGrid(rpmGrid, wgdcGainMbarPerPct, rpm)
-        val pMax = interpolateGrid(rpmGrid, maxRelBoostMbar, rpm)
-        // Ambient density effect: thinner air reduces compressor pressure build modestly
-        val baroRatio = (baroMbar / refBaroMbar.coerceAtLeast(700.0)).coerceIn(0.7, 1.15)
-        val tempRatio = ((refIatC + 273.15) / (iatC + 273.15).coerceAtLeast(220.0)).coerceIn(0.8, 1.15)
-        val densityScale = sqrt(baroRatio * tempRatio)
-        val rawRel = (p0 + ku * u) * densityScale
-        val cappedRel = rawRel.coerceIn(0.0, pMax * baroRatio)
-        return baroMbar + cappedRel
-    }
-
-    /** First-order turbo time constant (seconds) smoothly transitioning between low and high RPM. */
-    fun tauSec(rpm: Double): Double {
-        val blend = ((rpm - 2600.0) / 1400.0).coerceIn(0.0, 1.0)
-        return spoolTauLowRpmSec + (spoolTauHighRpmSec - spoolTauLowRpmSec) * blend
-    }
+    /** Absolute pressure before the throttle [dtSec] after [absMbar]; [flowShare] as in [TurboDynamics.next]. */
+    fun nextAbsPressure(absMbar: Double, rpm: Double, wgdcPct: Double, baroMbar: Double, iatC: Double, dtSec: Double, flowShare: Double = 1.0): Double =
+        baroMbar + dynamics.next(absMbar - baroMbar, rpm, wgdcPct, baroMbar, iatC, dtSec, flowShare)
 }
 
 /**
@@ -125,8 +86,17 @@ data class AirflowPlantModel(
     /** MED17 native logged `fupsrls_w` (%/hPa) by RPM, when present in DS1 logs. */
     val med17FupsrlsByRpm: DoubleArray? = null,
     /** MED17 native logged `pbrints_w` (hPa) residual-gas pressure by RPM, when present in DS1 logs. */
-    val med17PbrintsByRpm: DoubleArray? = null
+    val med17PbrintsByRpm: DoubleArray? = null,
+    /** Pressure after the wide open throttle over the pressure before it. */
+    val openThrottlePressureRatio: Double = DEFAULT_OPEN_THROTTLE_PRESSURE_RATIO
 ) {
+    /**
+     * The pressure before the throttle at which the engine would draw what it draws now: [absPressureMbar], until that
+     * would fill it past the requested manifold pressure and the ECU closes the plate to hold [requestedMbar].
+     */
+    fun breathedPressure(absPressureMbar: Double, requestedMbar: Double): Double =
+        min(absPressureMbar, requestedMbar / openThrottlePressureRatio)
+
     /** Native MED17 VE slope `fupsrls_w` (%/hPa) at [rpm], or null if not logged. */
     fun med17FupsrlsAt(rpm: Double): Double? =
         med17FupsrlsByRpm?.let { interpolateGrid(rpmGrid, it, rpm).takeIf { v -> v.isFinite() && v > 0.01 } }
@@ -165,7 +135,8 @@ data class AirflowPlantModel(
             plsol = pSafe,
             kfprg = kfprg,
             fpbrkds = me7Cal.kfpbrkAt(100.0, rpm),
-            ftbr = baseCal.ftbrAt(rpm, 150.0, iatC, coolantC)
+            ftbr = baseCal.ftbrAt(rpm, 150.0, iatC, coolantC),
+            vpsspls = 1.0
         )
         val nominalRl = Rlsol.rlsol(
             pu = baroMbar,
@@ -176,7 +147,8 @@ data class AirflowPlantModel(
             plsol = pSafe,
             kfprg = kfprg,
             fpbrkds = me7Cal.kfpbrkAt(initialRl.coerceIn(0.0, 480.0), rpm),
-            ftbr = baseCal.ftbrAt(rpm, initialRl, iatC, coolantC)
+            ftbr = baseCal.ftbrAt(rpm, initialRl, iatC, coolantC),
+            vpsspls = 1.0
         )
         return (nominalRl * ve).coerceIn(5.0, 500.0)
     }
@@ -192,6 +164,11 @@ data class AirflowPlantModel(
     /** Baseline WOT requested load envelope at [rpm]. */
     fun baselineWotLoadAt(rpm: Double): Double =
         interpolateGrid(rpmGrid, loggedWotRlsolByRpm, rpm)
+
+    companion object {
+        /** Median ps_w / pvdks_w with the throttle open, in some 330 ME7 full-pedal logs. */
+        const val DEFAULT_OPEN_THROTTLE_PRESSURE_RATIO = 0.955
+    }
 }
 
 /**
@@ -474,7 +451,9 @@ data class KnockRiskAssessment(
     val loggedMaxKrDeg: Double,
     val loggedSampleCount: Int,
     val level: KnockRiskLevel,
-    val reason: String
+    val reason: String,
+    /** Largest retard to expect there, from the car's pulls; null when too few went near. */
+    val expectedRetardDeg: Double? = null
 )
 
 /**
@@ -484,14 +463,21 @@ data class KnockEnvelopeModel(
     val rpmGrid: DoubleArray,
     val loadGrid: DoubleArray,
     val cells: Array<Array<KnockCellStats>>,
-    val maxLoggedLoadByRpm: DoubleArray
+    val maxLoggedLoadByRpm: DoubleArray,
+    val history: KnockHistory = KnockHistory.of(emptyList()),
+    val refIatC: Double = 25.0
 ) {
-    /** Evaluates knock risk for a candidate ignition angle at `(rpm, loadPct)`. */
+    /**
+     * Knock risk of a candidate ignition angle at `(rpm, loadPct)`: the retard the car's pulls lead to expect there. Where
+     * too few pulls went near, and at a load or a timing none of them had, what the base revision's own cell and the size
+     * of the change say.
+     */
     fun assess(
         rpm: Double,
         loadPct: Double,
         baseTimingDeg: Double,
-        draftTimingDeg: Double
+        draftTimingDeg: Double,
+        iatC: Double = refIatC
     ): KnockRiskAssessment {
         val rIdx = nearestIndex(rpmGrid, rpm)
         val lIdx = nearestIndex(loadGrid, loadPct)
@@ -500,7 +486,7 @@ data class KnockEnvelopeModel(
         val maxLoggedLoad = interpolateGrid(rpmGrid, maxLoggedLoadByRpm, rpm)
         val exceedsLoggedLoad = maxLoggedLoad > 20.0 && loadPct > maxLoggedLoad + 15.0
 
-        val (level, reason) = when {
+        val byCell = when {
             delta > 0.5 && cell.maxKnockRetardDeg >= 1.5 ->
                 KnockRiskLevel.HIGH to "Advances +${fmt1(delta)}° in a cell that already logged ${fmt1(cell.maxKnockRetardDeg)}° KR"
             delta > 2.5 && loadPct >= 120.0 ->
@@ -518,6 +504,17 @@ data class KnockEnvelopeModel(
             else ->
                 KnockRiskLevel.LOW to "Within logged knock-safe envelope"
         }
+        val expected = history.expectedRetard(rpm, loadPct, delta, iatC)
+        val byHistory = expected?.let {
+            val change = if (abs(delta) > 0.5) " with ${if (delta > 0) "+" else "−"}${fmt1(abs(delta))}° timing" else ""
+            when {
+                it.retardDeg >= HIGH_RETARD_DEG -> KnockRiskLevel.HIGH
+                it.retardDeg >= MODERATE_RETARD_DEG -> if (delta > 0.5) KnockRiskLevel.HIGH else KnockRiskLevel.MODERATE
+                else -> KnockRiskLevel.LOW
+            } to "About ${fmt1(it.retardDeg)}° retard expected$change, from this car's pulls near this speed and load"
+        }
+        // Pulls without knock do not vouch for a load or a timing that none of them ran.
+        val (level, reason) = if (byHistory == null || (expected.untried && byCell.first > byHistory.first)) byCell else byHistory
 
         return KnockRiskAssessment(
             rpm = rpm,
@@ -528,14 +525,16 @@ data class KnockEnvelopeModel(
             loggedMaxKrDeg = cell.maxKnockRetardDeg,
             loggedSampleCount = cell.sampleCount,
             level = level,
-            reason = reason
+            reason = reason,
+            expectedRetardDeg = expected?.retardDeg
         )
     }
 
     /** Scans the entire KFZW table and returns all cells with MODERATE or HIGH knock risk (sorted worst first). */
     fun auditKfzwTable(
         base: EcuCalibrationSnapshot,
-        candidate: EcuCalibrationSnapshot
+        candidate: EcuCalibrationSnapshot,
+        iatC: Double = refIatC
     ): List<KnockRiskAssessment> {
         val kfzwBase = base.kfzw ?: return emptyList()
         val kfzwCand = candidate.kfzw ?: return emptyList()
@@ -551,7 +550,7 @@ data class KnockEnvelopeModel(
                 if (!load.isFinite() || load < 50.0) continue
                 val baseZw = base.kfzwAt(rpm, load) ?: continue
                 val candZw = candidate.kfzwAt(rpm, load) ?: continue
-                val assessment = assess(rpm, load, baseZw, candZw)
+                val assessment = assess(rpm, load, baseZw, candZw, iatC)
                 if (assessment.level != KnockRiskLevel.LOW) {
                     flagged += assessment
                 }
@@ -559,13 +558,18 @@ data class KnockEnvelopeModel(
         }
         return flagged.sortedWith(
             compareByDescending<KnockRiskAssessment> { it.level.ordinal }
-                .thenByDescending { it.loggedMaxKrDeg }
+                .thenByDescending { it.expectedRetardDeg ?: it.loggedMaxKrDeg }
                 .thenByDescending { it.timingDeltaDeg }
         )
     }
 
     private fun fmt1(v: Double): String = String.format(java.util.Locale.ROOT, "%.1f", v)
     private fun fmt0(v: Double): String = String.format(java.util.Locale.ROOT, "%.0f", v)
+
+    private companion object {
+        const val HIGH_RETARD_DEG = 4.5
+        const val MODERATE_RETARD_DEG = 3.0
+    }
 }
 
 // ── Shared fast interpolation helpers ────────────────────────────────────
