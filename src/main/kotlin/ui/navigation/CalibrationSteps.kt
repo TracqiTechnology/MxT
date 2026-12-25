@@ -78,6 +78,10 @@ fun EcuWorkflowDescriptor.offersGroup(
     tables: List<Pair<TableDefinition, Map3d>>,
 ): Boolean = offeredSteps(group, tables).isNotEmpty()
 
+/** The two interim pills on [CalibrationStepId.INJECTORS] where the family has dual injection. */
+internal const val FUELING_VIEW = "Fueling"
+internal const val DUAL_INJECTION_VIEW = "Dual Injection"
+
 /** Interim torque pill label on [CalibrationStepId.TORQUE_TIMING]. */
 fun EcuWorkflowDescriptor.torquePillLabel(): String =
     listOfNotNull(nomenclature.kfmiopLabel, nomenclature.kfmirlLabel.takeIf { capabilities.hasKfmirl })

@@ -6,13 +6,17 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
+import data.parser.xdf.AxisDefinition
+import data.parser.xdf.TableDefinition
 import data.project.CarDefinitions
+import domain.math.map.Map3d
 import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.registry.EcuModules
 import org.junit.jupiter.api.io.TempDir
 import support.TestCarFixture
 import ui.screens.logs.LogTool
+import ui.screens.logs.openTool
 import ui.theme.MxTTheme
 import java.io.File
 import kotlin.test.Test
@@ -136,6 +140,37 @@ class NavigationContractTest {
             nav.stepOf(CalibrationGroupId.FUELING, emptyList()),
             "PFI_SHARE without port-injection tables must fall back to the group's first offered step"
         )
+    }
+
+    /** "Used by Dual injection" on a log: PFI Share where the file has port injection, else the Dual Injection page under Injectors. */
+    @Test
+    fun aLogsDualInjectionLinkOpensDualInjectionWhetherOrNotTheFileOffersPfiShare() {
+        val scalar = AxisDefinition(
+            id = "z", type = 0, address = 0x1000, indexCount = 1, sizeBits = 16, rowCount = 1, columnCount = 1,
+            unit = "", equation = "X", varId = "", axisValues = emptyList(),
+        )
+        val portInjection = listOf(
+            TableDefinition("Port injector constant", "KRKATEPFI", null, null, scalar) to
+                Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(0.02))),
+        )
+
+        val without = open(EcuPlatform.MED17)
+        assertTrue(without.openStep(CalibrationStepId.INJECTORS, "Fueling"))
+        without.openTool(LogTool.DUAL_INJECTION, emptyList())
+        assertEquals(AppScreen.Car(CarSection.Calibration(CalibrationGroupId.FUELING)), without.screen)
+        assertEquals(CalibrationStepId.INJECTORS, without.stepOf(CalibrationGroupId.FUELING, emptyList()))
+        assertEquals("Dual Injection", without.viewOf(CalibrationStepId.INJECTORS), "the page the link names, not Fueling")
+
+        val with = open(EcuPlatform.MED17)
+        with.openTool(LogTool.DUAL_INJECTION, portInjection)
+        assertEquals(CalibrationStepId.PFI_SHARE, with.stepOf(CalibrationGroupId.FUELING, portInjection))
+        assertNull(with.viewOf(CalibrationStepId.INJECTORS), "Injectors keeps its own page")
+
+        with.openTool(LogTool.SIMULATOR, portInjection)
+        assertEquals(AppScreen.Car(CarSection.Simulate), with.screen)
+        with.openTool(LogTool.KFZW, portInjection)
+        assertEquals(AppScreen.Car(CarSection.Calibration(CalibrationGroupId.TORQUE_TIMING)), with.screen)
+        assertFalse(with.optimalTimingShown, "a KFZW link shows KFZW")
     }
 
     @Test

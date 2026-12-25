@@ -218,6 +218,19 @@ class NavigationState(
     /** The remembered view (pill) for [step] on the open car, or null when the default applies. */
     fun viewOf(step: CalibrationStepId): String? = rememberedViews[openCarId to step]
 
+    /**
+     * The pill showing on [step] for the open car: the last one picked, else the one the step opens on. Null for a
+     * step with a single page.
+     *
+     * Torque & Timing opens on timing: the torque page publishes its recalculated KFMIOP axis as soon as it
+     * opens, and KFZWOP then refuses shared-axis writes until KFMIOP is written.
+     */
+    fun shownView(step: CalibrationStepId): String? = viewOf(step) ?: when (step) {
+        CalibrationStepId.TORQUE_TIMING -> currentWorkflow().timingPillLabel()
+        CalibrationStepId.INJECTORS -> FUELING_VIEW.takeIf { currentWorkflow().capabilities.hasDualInjection }
+        else -> null
+    }
+
     /** Selects [step] within [group] for the open car. */
     fun selectStep(group: CalibrationGroupId, step: CalibrationStepId) {
         rememberedSteps[openCarId to group] = step
@@ -294,8 +307,8 @@ class NavigationState(
         when (step) {
             CalibrationStepId.INJECTORS -> if (workflow.capabilities.hasDualInjection) {
                 when {
-                    matchesPillLabel("Fueling", view) -> rememberedViews[openCarId to step] = "Fueling"
-                    matchesPillLabel("Dual Injection", view) -> rememberedViews[openCarId to step] = "Dual Injection"
+                    matchesPillLabel(FUELING_VIEW, view) -> rememberedViews[openCarId to step] = FUELING_VIEW
+                    matchesPillLabel(DUAL_INJECTION_VIEW, view) -> rememberedViews[openCarId to step] = DUAL_INJECTION_VIEW
                 }
             }
             CalibrationStepId.TORQUE_TIMING -> {

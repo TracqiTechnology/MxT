@@ -30,6 +30,7 @@ import data.logs.LogPolicy
 import data.logs.LogVerdicts
 import data.logs.Tone
 import data.model.EcuPlatform
+import data.parser.xdf.TableDefinition
 import ecu.api.EcuLogAdapter.LogConsumer
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.registry.EcuModules
@@ -39,12 +40,15 @@ import data.project.Car
 import data.project.revLabel
 import di.rememberAppProjectRepository
 import di.rememberCarLogLibrary
+import domain.math.map.Map3d
 import domain.port.CarLogLibraryRepository
 import ui.components.LocalFileChooser
 import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqPrimaryButton
 import ui.navigation.CarSection
+import ui.navigation.DUAL_INJECTION_VIEW
 import ui.navigation.LocalNavigationState
+import ui.navigation.NavigationState
 import ui.screens.projects.LinkText
 import ui.screens.projects.ProjectType
 import ui.screens.projects.projectColors
@@ -169,6 +173,20 @@ enum class LogTool(
     fun stepView(): String? = when (this) {
         KFZW -> "KFZW"
         else -> null
+    }
+}
+
+/**
+ * Opens the page [tool] is on. Where the open car's [tables] have no port injection, PFI Share is not offered and
+ * Dual injection is a page of Injectors.
+ */
+fun NavigationState.openTool(tool: LogTool, tables: List<Pair<TableDefinition, Map3d>>) {
+    val step = tool.step()
+    when {
+        step == null -> openCarSection(CarSection.Simulate)
+        step == CalibrationStepId.PFI_SHARE && !EcuModules.forPlatform(ecuPlatform).workflow.offersStep(step, tables) ->
+            openStep(CalibrationStepId.INJECTORS, DUAL_INJECTION_VIEW)
+        else -> openStep(step, tool.stepView())
     }
 }
 

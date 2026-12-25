@@ -184,6 +184,68 @@ class HowToUseTest {
         }
     }
 
+    /** The step opens on the timing page, so its guide has to be the timing section until the user picks the torque pill. */
+    @Test
+    fun `on Torque and Timing the footer leads to the section of the page that is showing`(@TempDir dir: File) {
+        val timingAndTorque = mapOf(
+            EcuPlatform.ME7 to ("documentation/me7-calibration-guide.md#kfzwop-optimal-ignition-timing" to
+                "documentation/me7-calibration-guide.md#kfmiop-loadfill-to-torque"),
+            EcuPlatform.MED17 to ("documentation/med17-calibration-guide.md#kfzwop-optimal-ignition-timing" to
+                "documentation/med17-calibration-guide.md#kflmiop-loadfill-to-torque"),
+            EcuPlatform.MED9 to ("technical/med9/med9-tuning-workflow.md#kfzwop-and-kfzw-ignition" to
+                "technical/med9/med9-tuning-workflow.md#kfmiop-optimal-torque"),
+            EcuPlatform.MOTRONIC to ("technical/motronic/motronic-tuning-workflow.md#kfzwopt-and-kfzw-ignition" to
+                "technical/motronic/motronic-tuning-workflow.md#kfmdopt-kfmiop"),
+        )
+        assertEquals(EcuModules.all.map { it.platform }.toSet(), timingAndTorque.keys)
+        for ((family, guides) in timingAndTorque) {
+            val fixture = TestCarFixture(File(dir, family.name).apply { mkdirs() })
+            try {
+                val customer = fixture.ensureCustomer("Owner")
+                fixture.controller.openCustomer(customer.id)
+                val bin = File(dir, "${family.name}.bin").apply { writeBytes(ByteArray(16)) }
+                val xdf = File(dir, "${family.name}.xdf").apply { writeText("<XDFFORMAT/>") }
+                val car = fixture.store.createCar(
+                    customerId = customer.id, name = family.name, family = family, stockBin = bin,
+                    definitions = CarDefinitions(xdf = xdf.absolutePath), profileName = null, partNumber = null,
+                )
+                fixture.controller.openCar(car.id)
+                val nav = NavigationState(initialEcuPlatform = family).apply {
+                    syncOpen(hasCustomer = true, hasCar = true)
+                    syncCar(car.id)
+                    openStep(CalibrationStepId.TORQUE_TIMING)
+                }
+                val opened = mutableListOf<String>()
+                runComposeUiTest {
+                    setContent {
+                        fixture.ProvideKoin {
+                            MxTTheme(darkTheme = true) {
+                                CompositionLocalProvider(LocalUriHandler provides object : UriHandler {
+                                    override fun openUri(uri: String) { opened += uri }
+                                }) {
+                                    ProjectRail(navState = nav, screen = nav.screen, isConfigured = true)
+                                }
+                            }
+                        }
+                    }
+                    waitForIdle()
+                    onNodeWithTag("how-to-use").performClick()
+                    val torquePill = EcuModules.forPlatform(family).workflow.torquePillLabel()
+                    runOnUiThread { nav.selectStepView(CalibrationStepId.TORQUE_TIMING, torquePill) }
+                    waitForIdle()
+                    onNodeWithTag("how-to-use").performClick()
+                }
+                assertEquals(
+                    listOf(guides.first, guides.second).map { "https://github.com/TracqiTechnology/MxT/blob/master/$it" },
+                    opened,
+                    "$family: the timing page the step opens on, then the torque pill",
+                )
+            } finally {
+                fixture.close()
+            }
+        }
+    }
+
     /** GitHub's anchor of a heading: lower case, punctuation dropped, every space a hyphen. */
     private fun assertSection(guide: String, what: String) {
         val file = File(guide.substringBefore('#'))

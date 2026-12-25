@@ -88,7 +88,7 @@ fun ProjectRail(
         is CarSection.Calibration -> if (isConfigured) {
             val workflow = EcuModules.forPlatform(openCar?.family ?: navState.ecuPlatform).workflow
             val step = navState.stepOf(sec.group, calState.tables)
-            val guide = workflow.stepGuide(step, navState.viewOf(step))
+            val guide = workflow.stepGuide(step, navState.shownView(step))
             if (guide.isNotEmpty()) step.label to guide else null
         } else null
         CarSection.Simulate -> if (isConfigured) "Simulate" to SIMULATE_GUIDE else null

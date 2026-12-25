@@ -55,11 +55,8 @@ fun CalibrationContent(navState: NavigationState, group: CalibrationGroupId) {
     val lineColor = TqTheme.colors.line
     val torqueLabel = workflow.torquePillLabel()
     val timingLabel = workflow.timingPillLabel()
-    // Timing until the user picks torque: the torque page publishes its recalculated KFMIOP axis as soon
-    // as it opens, and KFZWOP then refuses shared-axis writes until KFMIOP is written.
-    val savedPill = navState.viewOf(CalibrationStepId.TORQUE_TIMING)
     val torqueTimingSelected =
-        if (savedPill != null && matchesPillLabel(torqueLabel, savedPill)) torqueLabel else timingLabel
+        if (navState.shownView(CalibrationStepId.TORQUE_TIMING) == torqueLabel) torqueLabel else timingLabel
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -147,8 +144,8 @@ private fun InjectorsStep(navState: NavigationState, workflow: EcuWorkflowDescri
         FuelingScreen()
         return
     }
-    val pills = listOf("Fueling", "Dual Injection")
-    val selected = navState.viewOf(CalibrationStepId.INJECTORS).takeIf { it in pills } ?: pills.first()
+    val pills = listOf(FUELING_VIEW, DUAL_INJECTION_VIEW)
+    val selected = navState.shownView(CalibrationStepId.INJECTORS) ?: FUELING_VIEW
     Column(modifier = Modifier.fillMaxSize()) {
         TqSegmented(
             options = pills,
@@ -159,7 +156,7 @@ private fun InjectorsStep(navState: NavigationState, workflow: EcuWorkflowDescri
             optionTag = { "injectors-view-${it.lowercase().replace(' ', '-')}" },
         )
         Box(modifier = Modifier.fillMaxSize().weight(1f)) {
-            if (selected == "Dual Injection") {
+            if (selected == DUAL_INJECTION_VIEW) {
                 DualInjectionScreen(
                     initialTab = navState.dualInjectionTab,
                     initialKrktePfi = navState.dualInjectionKrktePfi,
