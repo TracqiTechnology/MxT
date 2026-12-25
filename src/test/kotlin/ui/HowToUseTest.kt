@@ -5,6 +5,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
@@ -171,6 +172,15 @@ class HowToUseTest {
                 onNodeWithTag("how-to-use").assertIsDisplayed().performClick()
                 assertEquals(
                     "https://github.com/TracqiTechnology/MxT/blob/master/README.md#axis-rescaler",
+                    opened.last(),
+                )
+
+                // Logger
+                runOnUiThread { nav.openCarSection(CarSection.Logger) }
+                waitForIdle()
+                onNodeWithTag("how-to-use").assertIsDisplayed().assertTextContains("Logger", substring = true).performClick()
+                assertEquals(
+                    "https://github.com/TracqiTechnology/MxT/blob/master/README.md#data-logger",
                     opened.last(),
                 )
 
