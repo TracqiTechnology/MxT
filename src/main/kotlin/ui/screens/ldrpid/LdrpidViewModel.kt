@@ -283,8 +283,7 @@ class LdrpidViewModel(
 
     init {
         val initialCal = computeCalibrationSnapshotLocked()
-        // Only the cars with a second injection path (MED17) read boost as the absolute pressure they log.
-        val start = LdrpidUiState(absoluteBoost = session.ecuModule.workflow.capabilities.hasDualInjection)
+        val start = LdrpidUiState(absoluteBoost = session.ecuModule.workflow.capabilities.displaysAbsoluteBoostMbar)
         _uiState = MutableStateFlow(applyCalibrationSnapshot(start, initialCal))
         uiState = _uiState.asStateFlow()
 

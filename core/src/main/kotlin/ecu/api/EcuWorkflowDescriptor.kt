@@ -118,7 +118,9 @@ interface EcuWorkflowDescriptor {
         val supportsPressureBasedLdrpid: Boolean = true,
         val supportsOptimizer: Boolean = true,
         val supportsSimulator: Boolean = false,
-        val supportsNativeChecksums: Boolean = false
+        val supportsNativeChecksums: Boolean = false,
+        /** Boost is shown as the absolute pressure the car logs, in mbar; else in psi over ambient. */
+        val displaysAbsoluteBoostMbar: Boolean = false
     )
 
     val platform: EcuPlatform
