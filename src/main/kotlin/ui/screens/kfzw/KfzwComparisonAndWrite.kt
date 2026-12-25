@@ -12,6 +12,7 @@ internal fun KfzwNotices(
     onApplyYAxis: (Array<Double>) -> Unit,
 ) {
     val multi = !switched && state.useMultiSwitchMode
+    state.loadAxisNote?.let { PageNotice(it, "kfzw-load-axis-left") }
     if (!multi) state.pastAxisNotice?.let { PageNotice(it, "kfzw-past-axis-notice") }
     val warning = if (multi) state.switchUpwardExtrapolationWarning else state.singleUpwardExtrapolationWarning
     warning?.let {

@@ -3,7 +3,7 @@ package ui.screens.kfmirl
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
+import replay.pageWriteButton
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import data.model.EcuPlatform
@@ -98,7 +98,7 @@ class KfmirlScalarAxisRefusalTest {
         // axis [10, 50, 99] to end at 400 gives 10, 10 + 40/89 * 390 = 185.281
         // and 400: the last two exceed the encodable max 99.998474 %.
         assertEquals(0, textsContaining("exceeds the maximum encodable").size)
-        onNodeWithTag("kfmiop-scalar-value").performTextReplacement("400")
+        onNodeWithTag("kfmirl-target-max-load").performTextReplacement("400")
         waitForIdle()
         val shown = textsContaining("exceeds the maximum encodable")
         assertEquals(1, shown.size, "the scalar path must refuse the unencodable torque axis and say why")
@@ -114,6 +114,6 @@ class KfmirlScalarAxisRefusalTest {
             status.contains("exceeds the maximum encodable"),
             "scalar path must refuse with the encodable-max reason, got: $status"
         )
-        onNodeWithText("Write", substring = true).assertIsNotEnabled()
+        pageWriteButton().assertIsNotEnabled()
     }
 }

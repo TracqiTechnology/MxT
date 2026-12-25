@@ -91,7 +91,10 @@ internal fun TorqueTimingKnockView(
                     missingKfzw -> MissingMapEmptyState(mapLabel = "KFZW", onOpenSetup = onOpenSetup)
                     hasNoLogsAtAll -> KnockEmptyState("No logs yet")
                     hasNoSelectedLogs -> KnockEmptyState("No logs selected")
-                    overlay == null || overlay.totalSamples == 0 -> KnockEmptyState("No logs yet")
+                    toolLogs == null -> KnockEmptyState("No logs yet")
+                    // Still being read: neither a grid nor a verdict on the logs yet.
+                    !zw.knockIsRead -> Box(Modifier.heightIn(min = 220.dp))
+                    overlay == null || overlay.totalSamples == 0 -> KnockEmptyState("No knock retard in these logs")
                     else -> Box(modifier = Modifier.fillMaxWidth().heightIn(min = 360.dp)) {
                         MapTable(
                             map = overlay.toMaxKrMap3d(),

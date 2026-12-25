@@ -547,7 +547,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             waitForIdle()
 
             // Verify Boost tab in mbar abs scales to 5200 mbar (NOT 5186!)
-            openView("Boost")
+            openView("Charts")
             onNode(hasText("mbar abs") and hasClickAction()).performClick()
             waitForIdle()
             val boostTexts = allTexts()
@@ -575,9 +575,9 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
 
             // C. One write -> wait for re-read -> Current (Analyzed) MUST read back 5200/5200!
             openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
-            clickWrite("kfmiop-write-button")
+            clickPageWrite()
             confirm("Yes")
-            assertTrue(textUnder("kfmiop-write-status").contains("Written successfully"), "KFLMIOP 5200/5200 write must succeed")
+            assertTrue(pageStatus().contains("Written successfully"), "KFLMIOP 5200/5200 write must succeed")
 
             waitUntil(timeoutMillis = WAIT_MS) {
                 onAllNodes(hasTestTag("kfmiop-current-map-pressure") and hasText("5200")).fetchSemanticsNodes().isNotEmpty() &&
@@ -593,9 +593,9 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             editCell("kfzw-input-x_cell_0_15", "475")
             editCell("kfzw-output-y_cell_0_19", "9000")
-            clickWrite("kfzw-write-button")
+            clickPageWrite()
             confirm("Write anyway")
-            assertTrue(textUnder("kfzw-write-status").contains("Written successfully"), "KFZW write must succeed")
+            assertTrue(pageStatus().contains("Written successfully"), "KFZW write must succeed")
 
             // Finish R1 and verify R0 untouched
             click("draft-finish")
@@ -644,9 +644,9 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
                 onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
                 waitForIdle()
-                clickWrite("kfmiop-write-button")
+                clickPageWrite()
                 confirm("Yes")
-                assertTrue(textUnder("kfmiop-write-status").contains("Written successfully"), "$label: KFLMIOP write failed: ${textUnder("kfmiop-write-status")}")
+                assertTrue(pageStatus().contains("Written successfully"), "$label: KFLMIOP write failed: ${pageStatus()}")
                 waitUntil(timeoutMillis = WAIT_MS) {
                     onAllNodes(hasTestTag("kfmiop-current-map-pressure") and hasText("5200")).fetchSemanticsNodes().isNotEmpty() &&
                         onAllNodes(hasTestTag("kfmiop-current-boost-pressure") and hasText("5200")).fetchSemanticsNodes().isNotEmpty()
@@ -657,9 +657,9 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 editCell("kfzw-input-x_cell_0_15", "475")
                 editCell("kfzw-output-y_cell_0_19", "9000")
-                clickWrite("kfzw-write-button")
+                clickPageWrite()
                 confirm("Write anyway")
-                assertTrue(textUnder("kfzw-write-status").contains("Written successfully"), "$label: KFZW write failed: ${textUnder("kfzw-write-status")}")
+                assertTrue(pageStatus().contains("Written successfully"), "$label: KFZW write failed: ${pageStatus()}")
             }
         }
     }

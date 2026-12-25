@@ -388,10 +388,10 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
                 waitForIdle()
                 editCell("kfmiop-output-y_cell_0_15", "7000")
-                clickWrite("kfmiop-write-button")
+                clickPageWrite()
                 assertEquals(listOf("KFMDS", "KFZWOP", "KFZWOP2"), listedSharers().sorted(), "KFMIOP shared-axis siblings")
                 confirm("Write anyway")
-                assertEquals("Written successfully", textUnder("kfmiop-write-status"), "Step 5 KFMIOP status")
+                assertEquals("Written successfully", pageStatus(), "Step 5 KFMIOP status")
                 val afterIop = r1.readBytes()
                 assertImage("Step 5 KFMIOP, KFMIRL and resampled siblings", Me7SessionW5.torqueWritten("Step 5", beforeIop, afterIop, damosOnlyMaps = true), afterIop)
                 awaitMapParsed {
@@ -423,10 +423,10 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 waitForIdle()
                 onNodeWithTag("kfzw-sync-y-apply").performClick()
                 waitForIdle()
-                clickWrite("kfzw-write-button")
+                clickPageWrite()
                 assertEquals(listOf("KFDZK", "KFSWKFZK", "KFZW2", "KFZWMS"), listedSharers().sorted(), "KFZW sharers")
                 confirm("Write anyway")
-                val refusedStatus = textUnder("kfzw-write-status")
+                val refusedStatus = pageStatus()
                 assertTrue(
                     "outside 8-bit unsigned range for 'x'" in refusedStatus && "191.25" in refusedStatus,
                     "Step 8 8-bit KFZW load overflow must be refused, got: $refusedStatus"
@@ -438,9 +438,9 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 onNodeWithTag("kfzw-sync-y-apply").performClick()
                 waitForIdle()
-                clickWrite("kfzw-write-button")
+                clickPageWrite()
                 confirm("Write anyway")
-                assertEquals("Written successfully", textUnder("kfzw-write-status"), "Step 8 KFZW RPM write status")
+                assertEquals("Written successfully", pageStatus(), "Step 8 KFZW RPM write status")
                 val afterZw = r1.readBytes()
                 assertImage("Step 8 KFZW RPM-only write", Me7SessionW5.kfzwRpmWritten(beforeZw), afterZw)
                 awaitMapParsed {
@@ -674,9 +674,9 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
             waitForIdle()
             editCell("kfmiop-output-y_cell_0_15", "7000")
-            clickWrite("kfmiop-write-button")
+            clickPageWrite()
             confirm("Write anyway")
-            assertEquals("Written successfully", textUnder("kfmiop-write-status"))
+            assertEquals("Written successfully", pageStatus())
             val afterIop = r1.readBytes()
             assertImage("16-bit KFMIOP and KFMIRL write", Me7SessionW5.torqueWritten("16-bit", beforeIop, afterIop, damosOnlyMaps = true), afterIop)
 
@@ -691,10 +691,10 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
             waitForIdle()
             onNodeWithTag("kfzw-sync-y-apply").performClick()
             waitForIdle()
-            clickWrite("kfzw-write-button")
+            clickPageWrite()
             assertEquals(listOf("KFDZK", "KFSWKFZK", "KFZW2 (16-bit load)", "KFZWMS"), listedSharers().sorted())
             confirm("Write anyway")
-            assertEquals("Written successfully", textUnder("kfzw-write-status"))
+            assertEquals("Written successfully", pageStatus())
             val afterZw = r1.readBytes()
             assertImage("16-bit KFZW full load+RPM write", Me7SessionW5.kfzw16Written(afterIrl), afterZw)
             awaitMapParsed {

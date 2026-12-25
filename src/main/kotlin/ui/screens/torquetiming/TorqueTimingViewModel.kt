@@ -781,10 +781,10 @@ class TorqueTimingViewModel(
                 it.pair!!.first to KfmiopAxisConvention.denormalize(it.output!!, it.storedRpmOnX)
             }
             val kfmirlCurrent = iopState.kfmirl.pair?.first?.let { findTableInBin(cal.tables, it) }
-            // KFMIRL follows a KFMIOP that is written, or goes by itself once the tuner changed it. The inverse of an
-            // untouched KFMIOP is never exactly the file's KFMIRL, so opening the page must not write it.
+            // KFMIRL follows a KFMIOP the tuner acted on, or goes by itself once they changed it or ticked Keep. The
+            // inverse of an untouched KFMIOP is never exactly the file's KFMIRL, so opening the page must not write it.
             val kfmirlTouched = iopState.kfmirl.run { isEdited || targetTyped || ownRpmAxis != null || scaleLoadZValues }
-            val kfmirlChanged = (iopChanged || kfmirlTouched) && kfmirlCandidate != null &&
+            val kfmirlChanged = (iopActedOn || iopState.keepKfmiop || kfmirlTouched) && kfmirlCandidate != null &&
                 kfmirlCurrent != null && differsFromBin(kfmirlCandidate.first, kfmirlCandidate.second, kfmirlCurrent)
 
             if (iopActedOn && iopState.writeRefusal != null) {
@@ -1076,6 +1076,7 @@ class TorqueTimingViewModel(
         }
 
         val untouchedNote = buildList {
+            listOfNotNull(opState.loadAxisNote, zwState.loadAxisNote).forEach(::add)
             if (opState.switched != null && !switchedKfzwopChanged && kfzwopChangedLabels.isNotEmpty()) {
                 add("KFZWOP2 stays as it is.")
             }
@@ -1256,7 +1257,8 @@ class TorqueTimingViewModel(
                 title = workflow.nomenclature.kfmiopLabel,
                 what = workflow.nomenclature.kfmiopLabel,
                 canWrite = false,
-                refusal = "Load a BIN file to write.",
+                // An input that cannot be worked out is said whether or not there is a file to write.
+                refusal = iopSt.writeRefusal ?: "Load a BIN file to write.",
             )
         } else {
             PendingBatchSummary(

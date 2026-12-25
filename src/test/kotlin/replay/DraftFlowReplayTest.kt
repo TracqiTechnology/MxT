@@ -319,7 +319,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         val typed = "%.2f".format(java.util.Locale.ROOT, text(request).toDouble() + 5)
         editCell(request, typed)
         onNode(hasText("Write ${irl.label} to Rev. 1") and hasClickAction()).assertIsEnabled()
-        click("kfmiop-write-button")
+        pressPageWrite()
         mainClock.autoAdvance = false
         confirmWrite()
         mainClock.advanceTimeByFrame()

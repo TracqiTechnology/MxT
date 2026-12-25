@@ -159,7 +159,8 @@ class TorqueTimingWriteProofTest {
             advanceUntilIdle()
 
             ttVm.updateDesiredMaxMapPressure("3500")
-            ttVm.updateDesiredMaxBoostPressure("2800")
+            // Below the file's: every timing map's load axis can hold the load this asks for.
+            ttVm.updateDesiredMaxBoostPressure("1800")
             ttVm.requestWrite()
             val pending = assertNotNull(ttVm.uiState.value.pendingWrite)
             val batch = pending.plan.buildBatch()
@@ -181,6 +182,42 @@ class TorqueTimingWriteProofTest {
             val iopRaw = rawXdf.tables.first { it.name == "KFMIOP" }
             val umRaw = rawXdf.tables.first { it.name == "KFMI_UM" }
             umRaw.assertFollows(iopRaw, before, after, "ME7 full target write")
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    @Test
+    fun `me7 target past KFZW's 8-bit load axis writes the rest and leaves KFZW as it is`(@TempDir tmp: File) = runTest {
+        val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
+        val draftBin = File(tmp, "me7_raise.bin").apply { File("example/me7/bin/8D0907551M-0002.bin").copyTo(this, overwrite = true) }
+        val before = draftBin.readBytes()
+
+        val (koinApp, pair) = openRealWriterApp(EcuPlatform.ME7, xdf, draftBin, StandardTestDispatcher(testScheduler))
+        val (ttVm, cal) = pair
+        try {
+            val tables = cal.state.value.tables
+            listOf(
+                CalibrationMapSlot.KFMIOP to "KFMIOP", CalibrationMapSlot.KFMIRL to "KFMIRL",
+                CalibrationMapSlot.KFZWOP to "KFZWOP", CalibrationMapSlot.KFZW to "KFZW",
+            ).forEach { (slot, name) -> cal.assignSlot(slot, tables.first { it.first.tableName.trim() == name }) }
+            advanceUntilIdle()
+
+            ttVm.updateDesiredMaxMapPressure("3500")
+            ttVm.updateDesiredMaxBoostPressure("2550")
+            ttVm.requestWrite()
+            val pending = assertNotNull(ttVm.uiState.value.pendingWrite)
+            assertTrue("KFZW keeps its load axis: it ends at 191.25 %" in pending.untouchedNote.orEmpty(), "${pending.untouchedNote}")
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+
+            val after = draftBin.readBytes()
+            val raw = RawXdf(xdf).tables
+            val kfzw = raw.first { it.name == "KFZW" }
+            val changed = SweepOracles.nonChecksumChangedOffsets(before, after).toSet()
+            val kfzwOwn = kfzw.z.bytes!!.toSet() + kfzw.otherAxis(before).bytes!!.toSet()
+            assertEquals(emptyList(), changed.filter { it in kfzwOwn }, "KFZW and its load axis stay byte-identical")
+            val iop = raw.first { it.name == "KFMIOP" }
+            assertTrue(iop.otherAxis(after).values(after).flatten().last() > iop.otherAxis(before).values(before).flatten().last())
         } finally {
             koinApp.close()
         }
@@ -255,6 +292,9 @@ class TorqueTimingWriteProofTest {
             ttVm.requestWrite()
             val pending = assertNotNull(ttVm.uiState.value.pendingWrite)
             val batch = pending.plan.buildBatch()
+            batch.filter { (_, m) -> m.xAxis.any { !it.isFinite() } || m.yAxis.any { !it.isFinite() } }.forEach { (d, m) ->
+                println("DBG " + d.tableName + " x=" + d.xAxis + " y=" + d.yAxis + " | " + m.xAxis.toList().take(4) + " | " + m.yAxis.toList().take(4))
+            }
             assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
 
             val after = draftBin.readBytes()

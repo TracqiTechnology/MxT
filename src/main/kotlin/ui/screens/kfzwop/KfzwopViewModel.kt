@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ui.screens.kfmiop.KfmiopAxisConvention
+import ui.screens.kfzw.loadAxisLeftOut
 import ui.screens.kfzw.SwitchedTiming
 import ui.screens.kfzw.timingMapsWritten
 import java.io.Closeable
@@ -43,6 +44,8 @@ import kotlin.math.abs
  * `SharedAxisPreferences`, `BinFilePreferences`, or `EcuPlatformPreference`.
  */
 data class KfzwopUiState(
+    /** Why KFZWOP is not stretched to the target load typed on the page. */
+    val loadAxisNote: String? = null,
     val hasDualInjectionVariants: Boolean = false,
     val binLoaded: Boolean = false,
     val binFileName: String? = null,
@@ -227,7 +230,10 @@ class KfzwopViewModel(
 
     /** Propagates a unified Target load ceiling from [TorqueTimingViewModel] onto KFZWOP (+ KFZWOP2 / MED17 4 modes). */
     internal fun applyTargetLoad(targetMaxLoad: Double?, sharedLoadAxis: Array<Double>? = null) {
-        val nextTarget = targetMaxLoad?.takeIf { it.isFinite() && it > 0.0 }
+        val asked = targetMaxLoad?.takeIf { it.isFinite() && it > 0.0 }
+        val leftOut = asked?.let { session.binWriter.loadAxisLeftOut(_uiState.value.kfzwopPair?.first, it) }
+        _uiState.update { it.copy(loadAxisNote = leftOut) }
+        val nextTarget = asked.takeIf { leftOut == null }
         val native = _uiState.value.originalKfzwop?.xAxis
         if (nextTarget == null) {
             if (!propagatedFromKfmiopX && coordinatorTargetMaxLoad == null) return

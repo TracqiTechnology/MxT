@@ -116,7 +116,7 @@ class SharedAxisScaleConflictReplayTest : ReplayTestBase() {
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 assertEquals("27.00", tagText("kfzw-input-x_cell_0_2"), "the stock third load breakpoint")
                 editCell("kfzw-input-x_cell_0_2", "33")
-                onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
+                pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
                 assertEquals(LOAD_SHARERS, listedMaps().sorted(), "maps listed in the confirmation")
                 val said = tagText("shared-axis-warning")
@@ -124,7 +124,7 @@ class SharedAxisScaleConflictReplayTest : ReplayTestBase() {
                 onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
                 waitForIdle()
 
-                assertEquals("Written successfully", tagText("kfzw-write-status"), "write status")
+                assertEquals("Written successfully", pageStatus(), "write status")
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(s)))
                 waitForIdle()

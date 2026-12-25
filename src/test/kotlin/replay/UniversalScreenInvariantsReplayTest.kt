@@ -290,9 +290,9 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
             waitForIdle()
-            clickWrite("kfmiop-write-button")
+            clickPageWrite()
             confirm("Write anyway")
-            assertTrue(textUnder("kfmiop-write-status").contains("Written successfully"))
+            assertTrue(pageStatus().contains("Written successfully"))
             awaitMapParsed {
                 val iop = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.second
                 iop != null && kotlin.math.abs(iop.xAxis.last() - 239.279) < 0.1 // rl(2500 mbar) as the file holds it: 10209 x 0.023438
@@ -302,14 +302,14 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             val afterIrl1 = r1.readBytes()
 
             // Write both again without editing, then KFMIRL alone -> exact byte match!
-            clickWrite("kfmiop-write-button")
+            clickPageWrite()
             confirm("Yes")
-            assertTrue(textUnder("kfmiop-write-status").contains("Written successfully"))
+            assertTrue(pageStatus().contains("Written successfully"))
             assertContentEquals(afterIrl1, r1.readBytes(), "Second KFMIOP and KFMIRL write after BIN re-parse must produce identical BIN bytes")
             click("kfmiop-keep")
-            clickWrite("kfmiop-write-button")
+            clickPageWrite()
             confirm("Yes")
-            assertTrue(textUnder("kfmiop-write-status").contains("Written successfully"))
+            assertTrue(pageStatus().contains("Written successfully"))
             assertContentEquals(afterIrl1, r1.readBytes(), "KFMIRL written alone after that must produce identical BIN bytes")
         }
     }
@@ -353,9 +353,9 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
                 val shownX = axisTexts("kfmiop-shared-x", 11)
                 assertTrue(shownX.all { "," !in it && it.toDoubleOrNull() != null }, "KFMIOP axis cells must use dot decimals in sv_SE: $shownX")
 
-                clickWrite("kfmiop-write-button")
+                clickPageWrite()
                 confirm("Write anyway")
-                assertTrue(textUnder("kfmiop-write-status").contains("Written successfully"), "KFMIOP write must succeed in sv_SE")
+                assertTrue(pageStatus().contains("Written successfully"), "KFMIOP write must succeed in sv_SE")
                 assertFalse(r1.readBytes().contentEquals(stockBin.readBytes()), "KFMIOP write in sv_SE must modify BIN")
             }
         } finally {

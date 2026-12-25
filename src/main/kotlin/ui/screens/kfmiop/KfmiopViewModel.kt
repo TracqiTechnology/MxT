@@ -495,11 +495,8 @@ class KfmiopViewModel(
         }
         rebuildState { prev ->
             if (outcome is BinWriteOutcome.Success) {
-                prev.copy(
-                    writeOutcome = outcome,
-                    userEditedTarget = false,
-                    userActedOnKfmiop = false,
-                )
+                // The typed target stays on the page; only acting on it again puts KFMIOP back in a write.
+                prev.copy(writeOutcome = outcome, userActedOnKfmiop = false)
             } else {
                 prev.copy(writeOutcome = outcome)
             }

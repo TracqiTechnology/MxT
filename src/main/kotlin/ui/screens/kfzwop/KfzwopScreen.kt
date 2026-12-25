@@ -13,6 +13,7 @@ internal fun KfzwopNotices(
     onApplyXAxis: (Array<Double>) -> Unit,
     onApplyYAxis: (Array<Double>) -> Unit,
 ) {
+    state.loadAxisNote?.let { PageNotice(it, "kfzwop-load-axis-left") }
     if (state.extrapolatedCount > 0) {
         PageNotice(extrapolationText(state.extrapolatedCount, state.totalCells), "kfzwop-extrapolated")
     }

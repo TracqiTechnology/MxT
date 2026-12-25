@@ -192,13 +192,13 @@ class TunerSession404eTest {
         val shown = allTexts().filter { it.contains("16-bit maximum") }
         assertEquals(
             listOf(maximumNotice(count)), shown,
-            "the write section must say what it writes at the maximum; status: '${textUnder("kfmiop-write-status")}'"
+            "the write section must say what it writes at the maximum; status: '${pageStatus()}'"
         )
     }
 
     /** The peak of the Boost tab's [prefix] table, in mbar absolute; returns to the KFLMIOP view. */
     private fun ComposeUiTest.peakBoost(prefix: String, label: String): Double {
-        openView("Boost")
+        openView("Charts")
         onNode(hasText("mbar abs") and hasClickAction()).performClick()
         waitForIdle()
         assertTrue(allTexts().any { it == label }, "'$label' table is not shown")
@@ -208,19 +208,19 @@ class TunerSession404eTest {
     }
 
     private fun ComposeUiTest.confirmKflmiopWrite(pair: BinPair) {
-        clickWrite("kfmiop-write-button")
+        clickPageWrite()
         assertTrue(
             allTexts().any { it.startsWith("Are you sure you want to write KFLMIOP and KFLMIRL to the binary?") },
             "$pair: KFLMIOP confirmation text"
         )
         assertTrue(textUnder("shared-axis-affected-list").isEmpty(), "$pair: no other map reads the axes of KFLMIOP or KFLMIRL")
         confirm("Yes")
-        assertWritten(pair, "kfmiop-write-status")
+        assertWritten(pair)
     }
 
-    private fun ComposeUiTest.assertWritten(pair: BinPair, statusTag: String) {
-        val status = textUnder(statusTag)
-        assertTrue(status.contains("Written successfully"), "$pair: $statusTag: '$status'")
+    private fun ComposeUiTest.assertWritten(pair: BinPair) {
+        val status = pageStatus()
+        assertTrue(status.contains("Written successfully"), "$pair: '$status'")
     }
 
     /**
@@ -265,8 +265,8 @@ class TunerSession404eTest {
         val oneOver = expected.oneOverRows.count()
         assertMaximumNotice(oneOver)
         assertTrue(
-            onAllNodes(hasTestTag("kfmiop-write-button") and isEnabled()).fetchSemanticsNodes().isNotEmpty(),
-            "$pair: Write KFLMIOP must be enabled; status: '${textUnder("kfmiop-write-status")}'"
+            onAllNodes(pageWriteMatcher and isEnabled()).fetchSemanticsNodes().isNotEmpty(),
+            "$pair: Write KFLMIOP must be enabled; status: '${pageStatus()}'"
         )
 
         editCell("kfmiop-output-y_cell_0_15", "9000")
@@ -323,7 +323,7 @@ class TunerSession404eTest {
 
     private fun ComposeUiTest.assertWriteButtonOnScreen() {
         val host = onNodeWithTag(TunerSession404e.HOST_TAG).fetchSemanticsNode().boundsInRoot
-        val node = onNodeWithTag("kfmiop-write-button").fetchSemanticsNode()
+        val node = pageWriteButton().fetchSemanticsNode()
         val shown = node.boundsInRoot
         assertTrue(
             shown.width > 0 && shown.height >= 40f && shown.height >= node.size.height &&
@@ -332,7 +332,7 @@ class TunerSession404eTest {
                 "laid out ${node.size}, window $host"
         )
         assertTrue(
-            onAllNodes(hasTestTag("kfmiop-write-button") and isEnabled()).fetchSemanticsNodes().isNotEmpty(),
+            onAllNodes(pageWriteMatcher and isEnabled()).fetchSemanticsNodes().isNotEmpty(),
             "The write button must be enabled"
         )
     }
@@ -439,12 +439,12 @@ class TunerSession404eTest {
         }
 
         val kfzw = s.fixture.findMap(CalibrationMapSlot.KFZW)!!.first
-        clickWrite("kfzw-write-button")
+        clickPageWrite()
         val listed = listedSharers().sorted()
         if (pair.label.startsWith("404E")) assertEquals(TunerSession404e.SHARERS_404E.sorted(), listed, "$pair: sharers")
         assertEquals(variant.sharersSha, sha256(listed.joinToString("\n").toByteArray()), "$pair: sharers listed: $listed")
         confirm("Write anyway")
-        assertWritten(pair, "kfzw-write-status")
+        assertWritten(pair)
         assertImage("$pair after the KFZW write", after, s.bytes())
 
         s.awaitShownMatchesDisk(listOf(kfzw))
@@ -548,9 +548,9 @@ class TunerSession404eTest {
                             "$pair: no cell of a blank map is above the maximum"
                         )
                         // Its rescaled load axis is 0 / 0 too, which the writer refuses with that reason.
-                        clickWrite("kfmiop-write-button")
+                        clickPageWrite()
                         confirm("Yes")
-                        val status = textUnder("kfmiop-write-status")
+                        val status = pageStatus()
                         for (part in listOf("Write failed", "Refusing to write", "finite")) {
                             assertTrue(status.contains(part), "$pair: the refusal must say '$part', got '$status'")
                         }
@@ -580,11 +580,11 @@ class TunerSession404eTest {
                         "$pair: torque several counts above the maximum must not be written as the maximum"
                     )
                     assertTrue(
-                        onAllNodes(hasTestTag("kfmiop-write-button") and isEnabled()).fetchSemanticsNodes().isEmpty(),
+                        onAllNodes(pageWriteMatcher and isEnabled()).fetchSemanticsNodes().isEmpty(),
                         "$pair: Write KFLMIOP must be disabled"
                     )
-                    awaitTag("kfmiop-write-status")
-                    val status = textUnder("kfmiop-write-status")
+                    awaitPageWriteStatus()
+                    val status = pageStatus()
                     for (part in listOf("exceeds the maximum encodable", "99.998 %", "MDNORM", "reduce the target")) {
                         assertTrue(status.contains(part), "$pair: the refusal must say '$part', got '$status'")
                     }
@@ -655,15 +655,15 @@ class TunerSession404eTest {
                 app {
                     openStep(CalibrationStepId.INJECTORS)
                     openKflmiopWithTargets(variant, pre, boost = "5300")
-                    awaitTag("kfmiop-write-status")
-                    val status = textUnder("kfmiop-write-status")
+                    awaitPageWriteStatus()
+                    val status = pageStatus()
                     val parts = listOf(
                         "exceeds the maximum encodable", "99.998 %", "in ${over.size} cell(s)", "MDNORM", "reduce the target"
                     ) + over.map { (rpm, torque) -> "($rpm rpm, 515.0 % load) = $torque %" }
                     for (part in parts) assertTrue(status.contains(part), "$pair: the refusal must say '$part', got '$status'")
                     assertEquals(emptyList(), allTexts().filter { it.contains("16-bit maximum") }, "$pair: no maximum notice")
                     assertTrue(
-                        onAllNodes(hasTestTag("kfmiop-write-button") and isEnabled()).fetchSemanticsNodes().isEmpty(),
+                        onAllNodes(pageWriteMatcher and isEnabled()).fetchSemanticsNodes().isEmpty(),
                         "$pair: Write KFLMIOP must be disabled"
                     )
                 }
@@ -686,9 +686,9 @@ class TunerSession404eTest {
                     openKfzw(variant, pre, "$pair")
                     editCell("kfzw-input-x_cell_0_15", "475")
                     editCell("kfzw-input-x_cell_0_14", "474.99")
-                    clickWrite("kfzw-write-button")
+                    clickPageWrite()
                     confirm("Write anyway")
-                    val status = textUnder("kfzw-write-status")
+                    val status = pageStatus()
                     for (part in listOf("Write failed", "Refusing to write", "x-axis must be strictly increasing")) {
                         assertTrue(status.contains(part), "$pair: the refusal must say '$part', got '$status'")
                     }
@@ -757,9 +757,9 @@ class TunerSession404eTest {
                 )
 
                 editCell(LAST_RPM_CELL, "7200")
-                clickWrite("kfmiop-write-button")
+                clickPageWrite()
                 confirm("Yes")
-                assertWritten(pair, "kfmiop-write-status")
+                assertWritten(pair)
                 val after = s.bytes()
                 assertEquals(28800, variant.irl.y.raw(after, 15), "$pair: rpm[15] written as 7200 / 0.25")
                 for (i in 0 until 15) assertEquals(variant.irl.y.raw(pre, i), variant.irl.y.raw(after, i), "$pair: rpm[$i]")

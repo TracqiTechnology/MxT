@@ -113,7 +113,7 @@ class InjectionW7ReplayTest {
             // ── 2. Then the one before it, on what was just written ──
             mainClock.advanceTimeBy(3500) // the success text clears itself after 3 s
             waitForIdle()
-            assertTrue(!exists("kfzwop-write-status"), "the first write's status is gone before the second")
+            assertEquals("", pageStatus(), "the first write's status is gone before the second")
             editCell("kfzwop-output-x_cell_0_10", InjectionW7.EDIT2)
             assertColumnsShown("calculated, edit 2", "kfzwop-calculated", mapOf(10 to InjectionW7.EXACT2))
             writeKfzwop(s)
@@ -144,7 +144,7 @@ class InjectionW7ReplayTest {
     private fun SkikoComposeUiTest.writeKfzwop(s: ReplaySession) {
         val kfzwop = s.fixture.findMap(CalibrationMapSlot.KFZWOP)!!.first
         val sharers = BinWriter.sharedAxisSiblings(kfzwop, s.shown.map { it.first })
-        onNodeWithTag("kfzwop-write-button").performClick()
+        pageWriteButton().performClick()
         waitForIdle()
         onNodeWithText(KFZWOP_QUESTION, substring = true).assertExists()
         val listed = tagText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
@@ -155,7 +155,7 @@ class InjectionW7ReplayTest {
         onNodeWithTag("write-confirm-yes").assertTextEquals("Write anyway")
         onNodeWithTag("write-confirm-yes").performClick()
         waitForIdle()
-        assertStatus("kfzwop-write-status")
+        assertEquals("Written successfully", pageStatus(), "write status")
     }
 
     private fun assertLoadWrite(what: String, before: ByteArray, after: ByteArray, col: Int, means: Pair<List<Int>, List<Int>>) {

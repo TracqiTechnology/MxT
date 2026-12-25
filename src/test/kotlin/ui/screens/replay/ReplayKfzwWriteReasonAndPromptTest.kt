@@ -1,5 +1,6 @@
 package ui.screens.replay
 
+import replay.pageStatus
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -136,7 +137,7 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
                 1, textsContaining("outside 8-bit signed range").size,
                 "the screen must show the writer's refusal reason, 'outside 8-bit signed range'"
             )
-            val text = nodeText("kfzw-write-status")
+            val text = pageStatus()
             assertTrue(
                 text.contains("outside 8-bit signed range") && text.contains("'$KFZW_TITLE'"),
                 "status must carry the writer's refusal reason naming the table, got: $text"
@@ -146,7 +147,7 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
             mainClock.advanceTimeBy(4000)
             waitForIdle()
             assertTrue(
-                nodeText("kfzw-write-status").contains("outside 8-bit signed range"),
+                pageStatus().contains("outside 8-bit signed range"),
                 "error status must persist until the next write attempt"
             )
         }
@@ -259,7 +260,7 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
             onNodeWithText("Write anyway").performClick()
             waitForIdle()
             assertTrue(
-                nodeText("kfzw-write-status").contains("Written successfully"),
+                pageStatus().contains("Written successfully"),
                 "confirming the prompt must write"
             )
         }

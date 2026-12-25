@@ -649,7 +649,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         }
         plan.refusal?.let {
             onNodeWithText(it).assertExists()
-            onNodeWithTag("kfzw-write-button").assertIsNotEnabled()
+            pageWriteButton().assertIsNotEnabled()
         }
         if (plan.nyet) assertNyetKfmirl(plan)
         if (plan.platform == EcuPlatform.MOTRONIC) assertMotronicMlhfm(opened.session)
@@ -683,7 +683,7 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
             assertEquals(ConfigurationW6.NYET_KFMIRL_Y0, tagText("kfmirl-original-y-0"), "KFMIRL y[0]")
         }
         onNodeWithText(ConfigurationW6.NO_KFMIOP).assertExists()
-        onNodeWithTag("kfmiop-write-button").assertIsNotEnabled()
+        pageWriteButton().assertIsNotEnabled()
     }
 
     /** No Motronic screen shows MLHFM without logs, so its values are read from the map list the screens use. */
@@ -704,8 +704,6 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         val s = opened.session
         val before = s.bytes()
         val switchScreen = plan.keepAxisMaxLoad != null
-        val button = if (switchScreen) "kfzw-switch-write-button" else "kfzw-write-button"
-        val status = if (switchScreen) "kfzw-switch-write-status" else "kfzw-write-status"
         plan.keepAxisMaxLoad?.let {
             onNodeWithTag("kfzw-switch-target-max-load").performTextReplacement(it)
             waitForIdle()
@@ -713,11 +711,11 @@ class ConfigurationW6ReplayTest : ReplayTestBase() {
         val tag = "kfzw-calculated-cell-${cell.row}-${cell.col}"
         editCell(tag, text)
         assertEquals(text, tagText(tag), "the typed value")
-        onNodeWithTag(button).assertIsEnabled().performClick()
+        pageWriteButton().assertIsEnabled().performClick()
         waitForIdle()
         onNodeWithTag("write-confirm-yes").performClick()
         waitForIdle()
-        assertEquals("Written successfully", tagText(status), "write status")
+        assertEquals("Written successfully", pageStatus(), "write status")
 
         val after = s.bytes()
         assertEquals(stored, after.u8(cell.offset), "byte at 0x${cell.offset.toString(16)}")

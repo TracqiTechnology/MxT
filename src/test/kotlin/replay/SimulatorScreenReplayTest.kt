@@ -137,10 +137,10 @@ class SimulatorScreenReplayTest : ProjectReplayTest() {
             openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             typeInto("kfmiop-target-map-pressure", "2900")
             typeInto("kfmiop-target-boost-pressure", "2700")
-            click("kfmiop-write-button")
+            pressPageWrite()
             click("write-confirm-yes")
             waitUntil(timeoutMillis = WAIT_MS) {
-                onAllNodesWithTag("kfmiop-write-status").fetchSemanticsNodes().isNotEmpty()
+                pageStatus().isNotEmpty()
             }
 
             // Now navigate to Simulate in the left rail!

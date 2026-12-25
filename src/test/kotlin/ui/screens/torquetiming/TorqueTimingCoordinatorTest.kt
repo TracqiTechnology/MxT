@@ -136,6 +136,15 @@ class TorqueTimingCoordinatorTest {
         }
     }
 
+    /** What the store does after a write: the file is read again, with the written maps in it. */
+    private fun FakeCalibrationRepository.reread(writer: FakeBinWriteGateway) {
+        val written = writer.writtenBatches.last().second.associateBy { it.first.zAxis.address }
+        updateState { state -> state.copy(tables = state.tables.map { written[it.first.zAxis.address] ?: it }) }
+        CalibrationMapSlot.entries.forEach { slot ->
+            findMap(slot)?.let { pair -> written[pair.first.zAxis.address]?.let { assignSlot(slot, it) } }
+        }
+    }
+
     @Test
     fun `opening with stored non-default target leaves zero maps pending and publishes no axis`(@TempDir tmp: File) =
         me7Setup(
@@ -153,7 +162,7 @@ class TorqueTimingCoordinatorTest {
 
     @Test
     fun `change scoping writes only KFZW after cell edit and all affected maps after new target`(@TempDir tmp: File) =
-        me7Setup(tmp = tmp) { ttVm, writer, _, _ ->
+        me7Setup(tmp = tmp) { ttVm, writer, cal, _ ->
             val zwVm = assertNotNull(ttVm.kfzw)
             val edited = Map3d(zwVm.uiState.value.outputKfzw!!).also { it.zAxis[1][2] -= 1.5 }
             zwVm.updateSingleCalculated(edited)
@@ -168,6 +177,7 @@ class TorqueTimingCoordinatorTest {
             assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
             assertEquals(1, writer.writtenBatches.size)
             assertEquals(listOf("KFZW"), writer.writtenBatches.single().second.map { it.first.tableName })
+            cal.reread(writer)
             assertEquals(0, ttVm.uiState.value.batchSummary.logicalCount, "Pending count returns to 0 after write")
 
             // Now enter a new target -> all torque, inverse, timing, and monitor maps enter ONE batch
@@ -199,7 +209,8 @@ class TorqueTimingCoordinatorTest {
             ttVm.setKeepKfmiop(true)
             assertContentEquals(fileOpAxis, ttVm.kfzwop!!.uiState.value.editedXAxis[0], "Keep must revert KFZWOP x-axis")
             assertContentEquals(fileZwAxis, ttVm.kfzw!!.uiState.value.editedXAxis[0], "Keep must revert KFZW x-axis")
-            assertEquals(0, ttVm.uiState.value.batchSummary.logicalCount)
+            // Keep leaves KFMIRL alone to be written: the inverse of the KFMIOP in the file.
+            assertEquals(listOf("KFMIRL"), ttVm.uiState.value.batchSummary.labels)
 
             // Now edit only KFZWOP cell and write -> KFMIOP stays completely out of the batch!
             val opEdited = Map3d(ttVm.kfzwop!!.uiState.value.outputKfzwop!!).also { it.zAxis[0][0] -= 1.5 }
@@ -264,8 +275,9 @@ class TorqueTimingCoordinatorTest {
     @Test
     fun `refuses torque exceeding single count tolerance and never clamps`(@TempDir tmp: File) =
         me7Setup(tmp = tmp) { ttVm, writer, _, _ ->
+            // Full torque at a sensor limit well below the file's, with the load axis stretched far past it.
             ttVm.updateDesiredMaxMapPressure("1200")
-            ttVm.updateDesiredMaxBoostPressure("1100")
+            ttVm.updateDesiredMaxBoostPressure("3000")
             val summary = ttVm.uiState.value.batchSummary
             assertFalse(summary.canWrite, "Excessive torque must refuse rather than clamp")
             assertNotNull(summary.refusal)

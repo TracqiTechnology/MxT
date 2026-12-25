@@ -339,7 +339,7 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             // Bug 4 on MED17: KFLMIOP invalid / sub-pirg target pressures (0, -100, 50 mbar) must disable Write!
             openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             waitForTag("kfmiop-output-y_cell_0_15")
-            val iopWriteBtn = hasTestTag("kfmiop-write-button")
+            val iopWriteBtn = pageWriteMatcher
 
             for ((mapP, boostP) in listOf("0" to "5200", "-100" to "5200", "50" to "5200", "5200" to "0", "5200" to "-50", "5200" to "50")) {
                 onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement(mapP)
@@ -353,7 +353,7 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5201")
             waitForIdle()
             onNode(iopWriteBtn).assertIsNotEnabled()
-            assertTrue("exceeds the maximum encodable" in textUnder("kfmiop-write-status"))
+            assertTrue("exceeds the maximum encodable" in pageStatus())
 
             assertContentEquals(stockBytes, r1.readBytes(), "Invalid KRKATE / KFLMIOP inputs must never touch R1.bin")
         }
@@ -560,10 +560,10 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 // C2. Quantization-collision inversion (col 11 = 190.01 > 190.0078125 as Double, so MapAxis accepts it,
                 //     but BOTH quantize to raw 16-bit word 8107 = 190.0078125 on disk -> BinWriter MUST refuse!)
                 editCell("kfzwop-output-x_cell_0_11", "190.01")
-                click("kfzwop-write-button")
+                pressPageWrite()
                 onNodeWithTag("write-confirm-yes").performClick()
                 waitForIdle()
-                val zwopStatus = tagText("kfzwop-write-status")
+                val zwopStatus = pageStatus()
                 assertTrue(
                     "Write failed" in zwopStatus && "strictly increasing" in zwopStatus,
                     "Quantization-colliding KFZWOP load axis must be refused by BinWriter: '$zwopStatus'"

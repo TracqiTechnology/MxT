@@ -235,6 +235,14 @@ private fun KfmiopPillContent(state: TorqueTimingUiState) {
                     optionTag = { "kfmiop-boost-unit-${it.name.lowercase()}" },
                 )
             }
+            SideBySideTables(
+                inputLabel = "Boost (Current) — ${unit.label}",
+                inputMap = inputBoost,
+                outputLabel = "Boost (Rescaled) — ${unit.label}",
+                outputMap = outputBoost ?: iop.kfmiopResult?.outputBoost?.let(unit::convertMap),
+                tag = "kfmiop",
+                modifier = Modifier.fillMaxWidth().heightIn(min = 360.dp),
+            )
             LineChart(
                 series = listOfNotNull(
                     currentPoints.takeIf { it.isNotEmpty() }?.let {

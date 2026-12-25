@@ -184,8 +184,9 @@ class KfmiopKfmirlKfzwopViewModelTest {
         cal.assignSlot(CalibrationMapSlot.KFMIOP, definition to Map3d(iop).also { it.zAxis[0][2] = it.zAxis[0][2] - 5.0 })
         ttVm.updateDesiredMaxMapPressure("3000")
         ttVm.updateDesiredMaxBoostPressure("2500")
-        val (again, inverse) = write()
-        assertInverse(again, inverse)
+        // KFMIOP already is what that target gives, so it stays out of the write: KFMIRL alone follows it.
+        val inverse = write().single()
+        assertInverse(cal.findMap(CalibrationMapSlot.KFMIOP)!!.second, inverse)
     }
 
     @Test
@@ -392,8 +393,8 @@ class KfmiopKfmirlKfzwopViewModelTest {
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "med17-mdnorm")
             val ttVm = scope.get<ui.screens.torquetiming.TorqueTimingViewModel> { parametersOf(ctx) }
             val vm = assertNotNull(ttVm.kfmiop)
-            ttVm.updateDesiredMaxMapPressure("3500")
-            ttVm.updateDesiredMaxBoostPressure("2800")
+            ttVm.updateDesiredMaxMapPressure("3000")
+            ttVm.updateDesiredMaxBoostPressure("3600")
 
             assertTrue(vm.uiState.value.supportsMdnormScaling)
             assertEquals(600.0, vm.uiState.value.currentMdnormNm)
@@ -412,8 +413,8 @@ class KfmiopKfmirlKfzwopViewModelTest {
             assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
             val batchNames = writer.writtenBatches.single().second.map { it.first.tableName }
             assertEquals(listOf("KFMIOP", "MDNORM"), batchNames)
-            ttVm.updateDesiredMaxMapPressure("3500")
-            ttVm.updateDesiredMaxBoostPressure("2800")
+            ttVm.updateDesiredMaxMapPressure("3000")
+            ttVm.updateDesiredMaxBoostPressure("3600")
             ttVm.autoFitMdnorm()
             ttVm.setKeepKfmiop(true)
             assertFalse(vm.uiState.value.mdnormChanged, "MDNORM is the scale KFMIOP is in: it stays with it")
@@ -627,6 +628,8 @@ class KfmiopKfmirlKfzwopViewModelTest {
             val ctx = CarContext.forPlatform(EcuPlatform.MED17)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "med17-trunc-slope")
             val vm = scope.get<KfmiopViewModel> { parametersOf(ctx) }
+            vm.updateDesiredMaxMapPressure("3000")
+            vm.updateDesiredMaxBoostPressure("3000")
             val state = vm.uiState.value
             assertNull(state.torqueRefusal, "100% torque on truncated 16-bit slope must not be refused: ${state.torqueRefusal}")
             assertFalse(state.needsHigherMdnorm, "100% torque on truncated 16-bit slope must not demand higher MDNORM")

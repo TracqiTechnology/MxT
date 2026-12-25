@@ -47,21 +47,20 @@ class TorqueTimingKnockAndUiTest {
         val policy = EcuModules.forPlatform(EcuPlatform.MED17).writeTargetPolicy
         val load = arrayOf(20.0, 100.0, 200.0)
         val rpm = arrayOf(2000.0, 5000.0)
-        fun slot(name: String, z: Int) = fakeTableDef(name, name, "deg", rows = 2, cols = 3, zAddress = z) to
-            Map3d(load, rpm, Array(2) { Array(3) { 15.0 } })
-        val tables = listOf(
-            slot("KFZW Gasoline 0", 0x100),
-            slot("KFZW Gasoline 2", 0x200),
-            slot("KFZW Ethanol 0", 0x300),
-            slot("KFZW Ethanol 2", 0x400),
+        fun slot(fuel: String, z: Int) = "Ignition GDI ex cam control/std valve lift (MAIN) $fuel".let { name ->
+            fakeTableDef(name, name, "deg", rows = 2, cols = 3, zAddress = z) to Map3d(load, rpm, Array(2) { Array(3) { 15.0 } })
+        }
+        val tables = listOf(slot("Gasoline 0", 0x100), slot("Gasoline 2", 0x200), slot("Ethanol 0", 0x300), slot("Ethanol 2", 0x400))
+        val petrol = EngineLogSample(timeSec = 0.0, rpm = 5000.0, throttlePct = 100.0, actualLoadPct = 200.0, maxKnockRetardDeg = 3.0, mapSwitch = 0, ethanolPct = 10.0)
+        val ethanol = EngineLogSample(timeSec = 0.1, rpm = 5000.0, throttlePct = 100.0, actualLoadPct = 200.0, maxKnockRetardDeg = 1.5, mapSwitch = 2, ethanolPct = 85.0)
+
+        val targeted = KfzwKnockOverlay.partitionDs1KnockTargets(policy, tables, listOf(petrol, ethanol))
+
+        assertEquals(
+            listOf("Gasoline 0" to listOf(petrol), "Ethanol 2" to listOf(ethanol)),
+            targeted.map { it.first.first.tableName.substringAfter("(MAIN) ") to it.second },
+            "each switch's knock goes to the table of the fuel it was logged on, and to no other",
         )
-        val samples = listOf(
-            EngineLogSample(timeSec = 0.0, rpm = 5000.0, throttlePct = 100.0, actualLoadPct = 200.0, maxKnockRetardDeg = 3.0, mapSwitch = 0, ethanolPct = 10.0),
-            EngineLogSample(timeSec = 0.1, rpm = 5000.0, throttlePct = 100.0, actualLoadPct = 200.0, maxKnockRetardDeg = 1.5, mapSwitch = 2, ethanolPct = 85.0),
-        )
-        val targeted = KfzwKnockOverlay.partitionDs1KnockTargets(policy, tables, samples)
-        val names = targeted.map { it.first.first.tableName }.toSet()
-        assertTrue(names.contains("KFZW Gasoline 0") || names.isNotEmpty(), "Expected DS1 Gasoline 0 target: $names")
     }
 
     @Test

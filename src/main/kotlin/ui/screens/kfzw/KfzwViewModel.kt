@@ -72,6 +72,8 @@ data class KfzwUiState(
     val binFileName: String? = null,
     val tableDefinitions: List<TableDefinition> = emptyList(),
     val kfzwPair: Pair<TableDefinition, Map3d>? = null,
+    /** Why KFZW is not stretched to the target load typed on the page. */
+    val loadAxisNote: String? = null,
     val kfmiopPair: Pair<TableDefinition, Map3d>? = null,
     val kfmiopIsScalar: Boolean = false,
     val canToggleMultiSwitch: Boolean = false,
@@ -569,12 +571,16 @@ class KfzwViewModel(
 
     /** Propagates a unified Target load ceiling from [TorqueTimingViewModel] onto KFZW (single & switch modes). */
     internal fun applyTargetLoad(targetMaxLoad: Double?) {
+        val shown = _uiState.value
+        val moved = if (shown.useMultiSwitchMode) shown.switchMaps.firstNotNullOfOrNull { it.second }?.first else shown.kfzwPair?.first
+        val leftOut = targetMaxLoad?.takeIf { it.isFinite() }?.let { session.binWriter.loadAxisLeftOut(moved, it) }
+        _uiState.update { it.copy(loadAxisNote = leftOut) }
         val cal = session.calibration.state.value
         val inputKfmiop = session.calibration.findMap(CalibrationMapSlot.KFMIOP)?.second
         val isScalar = inputKfmiop != null && inputKfmiop.xAxis.isEmpty() && inputKfmiop.yAxis.isEmpty()
         val native = _uiState.value.originalKfzw?.xAxis
         val firstSwitch = lastFirstSwitchMap
-        if (targetMaxLoad == null || !targetMaxLoad.isFinite() || targetMaxLoad <= 0.0) {
+        if (targetMaxLoad == null || !targetMaxLoad.isFinite() || targetMaxLoad <= 0.0 || leftOut != null) {
             if (!propagatedFromKfmiop) return
             propagatedFromKfmiop = false
             if (isScalar) {

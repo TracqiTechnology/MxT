@@ -124,9 +124,9 @@ class Med9AndThinScreensReplayTest : ProjectReplayTest() {
                 val shownLastX = axisTexts("kfmiop-shared-x", loadCols).last().toDouble()
                 assertEquals(expectedLoad, shownLastX, 0.3, "MED9 KFMIOP max load for $mapStr/$boostStr")
 
-                clickWrite("kfmiop-write-button")
+                clickPageWrite()
                 confirm("Yes")
-                assertTrue(textUnder("kfmiop-write-status").contains("Written successfully"), "MED9 KFMIOP write $mapStr/$boostStr")
+                assertTrue(pageStatus().contains("Written successfully"), "MED9 KFMIOP write $mapStr/$boostStr")
                 awaitMapParsed {
                     val iop = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.second
                     // Stored yAxis holds load on MED9
@@ -152,9 +152,9 @@ class Med9AndThinScreensReplayTest : ProjectReplayTest() {
             onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("2400")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2100")
             waitForIdle()
-            clickWrite("kfmiop-write-button")
+            clickPageWrite()
             confirm("Yes")
-            assertTrue(textUnder("kfmiop-write-status").contains("Written successfully"), "MED9 R2 downscale KFMIOP")
+            assertTrue(pageStatus().contains("Written successfully"), "MED9 R2 downscale KFMIOP")
             val expectedDown = Rlsol.rlsol(Kfmiop.AMBIENT_PRESSURE_MBAR, 2100.0, 0.0, 96.0, 0.106, 2100.0)
             awaitMapParsed {
                 val iop = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.second

@@ -352,7 +352,7 @@ class AxisRescalerIntoKfzwSessionTest {
                 val listed = tagText("shared-axis-affected-list")
                 sc.siblings.forEach { assertTrue(listed.contains(it), "prompt must list '$it', got: ${listed.take(300)}") }
                 confirmWrite("Write anyway")
-                assertTrue(tagText("kfzw-write-status").contains("Written successfully"), "status: ${tagText("kfzw-write-status")}")
+                assertTrue(pageStatus().contains("Written successfully"), "status: ${pageStatus()}")
                 assertBin("${sc.title} after the first write", sc.afterWrite, s)
 
                 // 4. The app's own re-parse: the screen now shows what the BIN holds (quantized).
@@ -368,7 +368,7 @@ class AxisRescalerIntoKfzwSessionTest {
                 assertEquals(sc.editTyped, tagText(cellTag), "typed value is shown")
                 assertFalse(openWriteDialog(), "${sc.title}: an edit that keeps the axes must not show the shared-axis warning")
                 confirmWrite("Yes")
-                assertTrue(tagText("kfzw-write-status").contains("Written successfully"), "second write status: ${tagText("kfzw-write-status")}")
+                assertTrue(pageStatus().contains("Written successfully"), "second write status: ${pageStatus()}")
                 val afterEdit = sc.afterWrite.copyOf().also { it[sc.editOffset] = sc.editByte.toByte() }
                 assertBin("${sc.title} after the second write", afterEdit, s)
                 s.awaitShownMatchesDisk(listOf(kfzwDef))
@@ -467,7 +467,7 @@ class AxisRescalerIntoKfzwSessionTest {
 
                 assertTrue(openWriteDialog(), "$pair: a changed axis must show the shared-axis warning")
                 confirmWrite("Write anyway")
-                val status = tagText("kfzw-write-status")
+                val status = pageStatus()
                 assertTrue(
                     status.contains("outside 8-bit unsigned range") && status.contains("191.25"),
                     "$pair: the writer's reason must be on screen, got '$status'"

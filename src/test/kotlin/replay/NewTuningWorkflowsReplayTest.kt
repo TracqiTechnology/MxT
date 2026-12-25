@@ -270,9 +270,9 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             }
             safeClick("kfzw-apply-knock-retard")
             waitForTag("kfzw-knock-applied-status")
-            safeClick("kfzw-write-button")
+            pressPageWrite()
             confirmYes()
-            waitUntil(timeoutMillis = WAIT_MS) { tagText("kfzw-write-status") == "Written successfully" }
+            waitUntil(timeoutMillis = WAIT_MS) { pageStatus() == "Written successfully" }
             val kfzwAfter = projectFixture!!.storeCalibration.findMapByStorageKey(
                 CalibrationMapSlot.KFZW.storageKey,
                 parseFromDisk(r1, defs),
@@ -292,7 +292,7 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             safeReplace("kfmiop-target-boost-pressure", "3200")
             waitForIdle()
             val beforeMonitor = r1.readBytes()
-            safeClick("kfmiop-write-button")
+            pressPageWrite()
             confirmYes()
             waitForTag("kfmiop-monitor-warning")
             assertTrue("KFMI_UM" in tagText("kfmiop-monitor-warning-text"), tagText("kfmiop-monitor-warning-text"))
@@ -397,7 +397,7 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
                     safeClick(variantTag)
                 }
             }
-            waitForTag("kfzwop-write-button")
+            pageWriteButton().assertExists()
         }
     }
 }

@@ -1,5 +1,7 @@
 package ui.screens.replay
 
+import replay.pageWriteButton
+import replay.pageWriteMatcher
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.key.Key
@@ -177,19 +179,18 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
      * the dialog exists before Yes is clicked. No sleeps.
      */
     private fun ComposeUiTest.writeThroughScreen(
-        writeButtonTag: String,
         checkDialog: ComposeUiTest.() -> Unit = {}
     ) {
-        awaitNode(hasTestTag(writeButtonTag) and isEnabled(), "'$writeButtonTag' to be enabled")
-        val button = onNodeWithTag(writeButtonTag).fetchSemanticsNode().boundsInRoot
+        awaitNode(pageWriteMatcher and isEnabled(), "the page's write button to be enabled")
+        val button = pageWriteButton().fetchSemanticsNode().boundsInRoot
         val window = onRoot().fetchSemanticsNode().boundsInRoot
         assertTrue(
             !button.isEmpty && window.contains(button.center),
-            "'$writeButtonTag' is not laid out inside the ${WINDOW_WIDTH}x$WINDOW_HEIGHT test window " +
+            "the write button is not laid out inside the ${WINDOW_WIDTH}x$WINDOW_HEIGHT test window " +
                 "($button in $window): a click would miss it"
         )
-        onNodeWithTag(writeButtonTag).performClick()
-        awaitNode(hasTestTag("write-confirm-yes"), "the write confirmation after clicking '$writeButtonTag'")
+        pageWriteButton().performClick()
+        awaitNode(hasTestTag("write-confirm-yes"), "the write confirmation after clicking Write")
         checkDialog()
         onNodeWithTag("write-confirm-yes").performClick()
         waitForIdle()
@@ -203,7 +204,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
      * shared (404E), the dialog lists none.
      */
     private fun ComposeUiTest.writeKfmiopThroughScreen() =
-        writeThroughScreen("kfmiop-write-button") {
+        writeThroughScreen {
             if (kfmiopAxesShared) {
                 val listed = nodeText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
                 // #184: KFMDS is on the same axes in the bundled XDF
@@ -334,7 +335,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
             view(kfmirlLabel)
             editCell("kfmirl-calculated-cell-3-4", "112")
             onNodeWithText("Write $kfmirlLabel to Rev. 1").assertExists()
-            writeThroughScreen("kfmiop-write-button") { onNodeWithTag("shared-axis-affected-list").assertDoesNotExist() }
+            writeThroughScreen { onNodeWithTag("shared-axis-affected-list").assertDoesNotExist() }
         }
         assertEquals(112.0, edited(), 0.0235)
         BinaryDiffHelper.assertOnlyExpectedBytesChanged(before, tempBinFile, listOf(kfmirlDef()))

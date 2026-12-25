@@ -1,5 +1,6 @@
 package ui.screens.replay
 
+import replay.pageStatus
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -89,7 +90,7 @@ class ReplayMe7KfzwAxisSyncTest : Me7RealWiringTestBase() {
             assertEquals(0, newerReference)
             assertEquals(1, warned, "the shared-axis prompt must have been shown")
             assertTrue("KFZW2" in listed && "KFZWMS" in listed, "prompt must list KFZW2 and KFZWMS; got: $listed")
-            val status = nodeText("kfzw-write-status")
+            val status = pageStatus()
             assertTrue(
                 status.contains("Refusing to write 'KFZW'") &&
                     status.contains("outside 8-bit unsigned range") && status.contains("191.25"),

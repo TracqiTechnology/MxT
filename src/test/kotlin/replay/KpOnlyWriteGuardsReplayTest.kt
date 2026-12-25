@@ -169,13 +169,13 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 onNodeWithTag("kfmiop-keep").performClick()
                 waitForIdle()
                 editCell("kfmirl-output-y_cell_0_12", "4760")
-                onNodeWithTag("kfmiop-write-button").assertIsEnabled().performClick()
+                pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
                 assertTrue(!exists("shared-axis-warning"), "KFMIRL's inline 0x14bb6 rpm axis has no sharers")
                 onNodeWithTag("write-confirm-yes").performClick()
                 waitForIdle()
 
-                assertEquals("Written successfully", tagText("kfmiop-write-status"), "write status")
+                assertEquals("Written successfully", pageStatus(), "write status")
                 val after = s.bytes()
                 assertImage(withRegions(stock, after, Me7SessionW5.IRL.y, Me7SessionW5.IRL.z), after)
                 assertEquals(19040, ThrottleW10.u16(after, KFMIRL_RPM_12), "KFMIRL rpm[12] = 4760 / 0.25")
@@ -214,7 +214,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 assertTrue(exists("kfmirl-left-out"), "the page says why KFMIRL is not written")
                 onNodeWithTag("kfmiop-keep").performClick()
                 waitForIdle()
-                onNodeWithTag("kfmiop-write-button").assertIsNotEnabled()
+                pageWriteButton().assertIsNotEnabled()
                 assertEquals(
                     "KFMIRL stays as it is: MxT reads this KP's KFMIOP only by guessing its layout (the KP stores no counted " +
                         "record for it), so its axes can't be trusted, and the KFMIRL it would write is " +
@@ -240,7 +240,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 assertTrue(exists("kfmirl-left-out"), "the page says why KFMIRL is not written")
                 onNodeWithTag("kfmiop-keep").performClick()
                 waitForIdle()
-                onNodeWithTag("kfmiop-write-button").assertIsNotEnabled()
+                pageWriteButton().assertIsNotEnabled()
                 assertEquals(
                     "KFMIRL stays as it is: MxT reads this KP's KFMIRL only by guessing its layout (the KP stores no counted " +
                         "record for it), so its axes can't be trusted, and the KFMIRL it would write is " +
@@ -278,11 +278,11 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                     "KFZW explains why it refuses the legacy KFMIOP axes"
                 )
                 editCell("kfzw-calculated-cell-0-8", "-9.75")
-                onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
+                pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
                 onNodeWithTag("write-confirm-yes").performClick()
                 waitForIdle()
-                assertEquals("Written successfully", tagText("kfzw-write-status"))
+                assertEquals("Written successfully", pageStatus())
             }
             assertImage(want, s.bytes())
         }
@@ -335,7 +335,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 val refusalTag = if (exists("kfzwop-sync-x-kp-refused")) "kfzwop-sync-x-kp-refused" else "kfzwop-sync-y-kp-refused"
                 assertEquals(SYNC_REFUSAL, tagText(refusalTag), "KFZWOP banner gives the exact KFZW refusal message")
                 editCell("kfzwop-calculated-cell-0-0", "24.75")
-                onNodeWithTag("kfzwop-write-button").assertIsEnabled()
+                pageWriteButton().assertIsEnabled()
             }
             assertImage(stock, s.bytes())
         }
@@ -378,13 +378,13 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 openKfzwAndSelect()
                 assertKfzwShown("-10.5")
                 editCell("kfzw-input-x_cell_0_2", "33")
-                onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
+                pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
                 assertEquals(KFZW_LOAD_SHARERS, listedMaps().sorted(), "maps sharing 0x100ff")
                 assertTrue(DOES_NOT_RESAMPLE in tagText("shared-axis-warning"), "dialog does not claim resampling")
                 onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
                 waitForIdle()
-                val status = tagText("kfzw-write-status")
+                val status = pageStatus()
                 assertTrue("'KFZWMS'" in status && REFUSAL in status, "refused naming KFZWMS; got '$status'")
             }
             assertImage(stock, s.bytes())
@@ -409,14 +409,14 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 openSwitchMapsAndAddKfzwPair()
                 onNode(hasSetTextAction() and hasText("%")).performTextReplacement("100.5")
                 waitForIdle()
-                onNodeWithTag("kfzw-switch-write-button").assertIsEnabled().performClick()
+                pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
                 assertEquals(KFZW_LOAD_SHARERS - "KFZW2", listedMaps().sorted(), "the sharers outside the switch batch")
                 assertTrue(RESAMPLES_LISTED in tagText("shared-axis-warning"), "dialog confirms resampling")
                 onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
                 waitForIdle()
 
-                assertEquals("Written successfully", tagText("kfzw-switch-write-status"), "write status")
+                assertEquals("Written successfully", pageStatus(), "write status")
                 assertEquals(0xA1 to 0xE1, s.bytes().u8(0x11C08) to s.bytes().u8(0x11C09), "signed KFZWMS z[7][4..5]")
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk()
@@ -446,13 +446,13 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 openSwitchMapsAndAddKfzwPair()
                 onNode(hasSetTextAction() and hasText("%")).performTextReplacement("100.5")
                 waitForIdle()
-                onNodeWithTag("kfzw-switch-write-button").assertIsEnabled().performClick()
+                pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
                 assertEquals(KFZW_LOAD_SHARERS - "KFZW2", listedMaps().sorted(), "the sharers outside the switch batch")
                 assertTrue(DOES_NOT_RESAMPLE in tagText("shared-axis-warning"), "dialog does not claim resampling")
                 onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
                 waitForIdle()
-                val status = tagText("kfzw-switch-write-status")
+                val status = pageStatus()
                 assertTrue(
                     "Refusing to write 'KFZW', 'KFZW2': it would resample 'KFZWMS' onto the new breakpoints." in status &&
                         REFUSAL in status,
@@ -482,7 +482,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
                 waitForIdle()
                 editCell("kfmiop-output-y_cell_0_15", "7000")
-                onNodeWithTag("kfmiop-write-button").assertIsEnabled().performClick()
+                pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
                 assertEquals(listOf("KFZWOP", "KFZWOP2"), listedMaps().sorted(), "KFZWOP and KFZWOP2 share KFMIOP's axes")
                 assertTrue(RESAMPLES_LISTED in tagText("shared-axis-warning"), "dialog confirms resampling")
@@ -490,7 +490,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
                 waitForIdle()
 
-                assertEquals("Written successfully", tagText("kfmiop-write-status"), "write status")
+                assertEquals("Written successfully", pageStatus(), "write status")
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFMIOP)))
                 waitForIdle()
@@ -521,13 +521,13 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 pick(0, "Select KFMIOP Map", "KFMIOP")
                 assertFalse(selected(CalibrationMapSlot.KFMIOP).kpAddressNote, "KFMIOP itself is counted-read")
                 editCell("kfmiop-output-y_cell_0_15", "7000")
-                onNodeWithTag("kfmiop-write-button").assertIsEnabled().performClick()
+                pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
                 assertEquals(listOf("KFLDIMX", "KFZWOP", "KFZWOP2"), listedMaps().sorted(), "maps sharing 0x12b04")
                 assertTrue(DOES_NOT_RESAMPLE in tagText("shared-axis-warning"), "dialog does not claim resampling")
                 onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
                 waitForIdle()
-                val status = tagText("kfmiop-write-status")
+                val status = pageStatus()
                 assertTrue(
                     "Refusing to write 'KFMIOP': it would resample 'KFLDIMX' onto the new breakpoints." in status &&
                         REFUSAL in status,
@@ -555,13 +555,13 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 onNodeWithTag("kfmiop-keep").performClick()
                 waitForIdle()
                 editCell("kfmirl-output-y_cell_0_12", "4760")
-                onNodeWithTag("kfmiop-write-button").assertIsEnabled().performClick()
+                pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
                 assertEquals(listOf("KFLDIMX"), listedMaps(), "KFLDIMX shares 0x14bb6")
                 assertTrue(DOES_NOT_RESAMPLE in tagText("shared-axis-warning"), "dialog does not claim resampling")
                 onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
                 waitForIdle()
-                val status = tagText("kfmiop-write-status")
+                val status = pageStatus()
                 assertTrue(
                     "Refusing to write 'KFMIRL': it would resample 'KFLDIMX' onto the new breakpoints." in status &&
                         REFUSAL in status,
@@ -628,13 +628,13 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 pick(0, "Select KFZWOP Map", "KFZWOP")
                 assertFalse(selected(CalibrationMapSlot.KFZWOP).kpAddressNote, "KFZWOP itself is counted-read")
                 editCell("kfzwop-output-y_cell_0_12", "4760")
-                onNodeWithTag("kfzwop-write-button").assertIsEnabled().performClick()
+                pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
                 assertEquals(listOf("KFLDIMX", "KFMIOP", "KFZWOP2"), listedMaps().sorted(), "maps sharing 0x12b04")
                 assertTrue(DOES_NOT_RESAMPLE in tagText("shared-axis-warning"), "dialog does not claim resampling")
                 onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
                 waitForIdle()
-                val status = tagText("kfzwop-write-status")
+                val status = pageStatus()
                 assertTrue(
                     "Refusing to write 'KFZWOP': it would resample 'KFLDIMX' onto the new breakpoints." in status &&
                         REFUSAL in status,
@@ -702,7 +702,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 pickKfzw8Bit()
                 assertKfzwShown("-10.5")
                 editCell("kfzw-input-x_cell_0_2", "33")
-                onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
+                pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
                 assertTrue(
                     exists("kfzw-other-axis-warning"),
@@ -719,12 +719,12 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 assertImage(stock, s.bytes())
 
                 // Write anyway: the write is the one the stock BIN takes, and the 16-bit axis stays as it is.
-                onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
+                pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
                 assertTrue(exists("kfzw-other-axis-warning"), "the warning is shown again")
                 onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
                 waitForIdle()
-                assertEquals("Written successfully", tagText("kfzw-write-status"), "write status")
+                assertEquals("Written successfully", pageStatus(), "write status")
                 assertImage(want, s.bytes())
                 assertContentEquals(
                     stock.copyOfRange(0x10030, 0x1004A), s.bytes().copyOfRange(0x10030, 0x1004A), "the 16-bit load axis"
@@ -744,7 +744,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 assertKfzwShown("-10.5")
                 editCell("kfzw-input-x_cell_0_2", "33")
-                onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
+                pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
                 assertTrue(exists("write-confirm-yes"), "the write confirmation is open")
                 assertTrue(!exists("kfzw-other-axis-warning"), "no other KFZW reads a different load axis on this BIN")
@@ -763,7 +763,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 assertEquals("5000.00", tagText("kfzw-output-y_cell_0_12"), "the stock 13th rpm breakpoint")
                 editCell("kfzw-output-y_cell_0_12", "4760")
-                onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
+                pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
                 assertTrue(exists("write-confirm-yes"), "the write confirmation is open")
                 assertTrue(!exists("kfzw-other-axis-warning"), "both KFZW read the same rpm axis")

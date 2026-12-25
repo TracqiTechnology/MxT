@@ -191,13 +191,13 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertKfzwShown("-10.5")
 
                 editCell("kfzw-calculated-cell-0-8", "-9.75")
-                onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
+                pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
                 assertTrue(!exists("shared-axis-warning"), "no axis changes, so no map is written along")
                 onNodeWithTag("write-confirm-yes").performClick()
                 waitForIdle()
 
-                assertEquals("Written successfully", tagText("kfzw-write-status"), "write status")
+                assertEquals("Written successfully", pageStatus(), "write status")
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
                 waitForIdle()
@@ -226,7 +226,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
         app {
             openKfzwAndSelect()
             editCell("kfzw-output-y_cell_0_15", "7000")
-            onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
+            pageWriteButton().assertIsEnabled().performClick()
             waitForIdle()
             assertEquals(
                 KFZW_RPM_SHARERS, if (exists("shared-axis-affected-list")) listedMaps().sorted() else emptyList(),
@@ -263,7 +263,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertKfzwShown("-10.5")
                 writeNewLoadBreakpoint(RESAMPLES_LISTED, KFZW_LOAD_SHARERS)
 
-                assertEquals("Written successfully", tagText("kfzw-write-status"), "write status")
+                assertEquals("Written successfully", pageStatus(), "write status")
                 assertEquals(0xC1, s.bytes().u8(KFZWMS_CELL), "KFZWMS z[7][2], resampled from signed bytes")
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
@@ -306,7 +306,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertKfzwShown("-10.5")
                 writeNewLoadBreakpoint(RESAMPLES_LISTED, KFZW_LOAD_SHARERS_WITH_XDF_AND_KP)
 
-                assertEquals("Written successfully", tagText("kfzw-write-status"), "write status")
+                assertEquals("Written successfully", pageStatus(), "write status")
                 assertEquals(0xC1, s.bytes().u8(KFZWMS_CELL), "KFZWMS z[7][2], resampled from signed bytes")
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
@@ -361,7 +361,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertKfzwShown("-10.5", lastLoad = "191.23") // 1fdf = 8159 x 0.023438
                 writeNewRpmBreakpoint(RESAMPLES_LISTED, KFZW_RPM_SHARERS_WITH_XDF)
 
-                assertEquals("Written successfully", tagText("kfzw-write-status"), "write status")
+                assertEquals("Written successfully", pageStatus(), "write status")
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
                 waitForIdle()
@@ -427,7 +427,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertKfzwShown("-10.5")
                 writeNewRpmBreakpoint(RESAMPLES_LISTED, KFZW_RPM_SHARERS)
 
-                assertEquals("Written successfully", tagText("kfzw-write-status"), "write status")
+                assertEquals("Written successfully", pageStatus(), "write status")
                 assertEquals(0x01, s.bytes().u8(KFZWMS_ROW_12_CELL), "KFZWMS z[12][3], resampled from signed bytes")
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
@@ -460,7 +460,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
             assertKfzwShown("-10.5")
             writeNewRpmBreakpoint(RESAMPLES_LISTED, KFZW_RPM_SHARERS_WITH_XDF)
 
-            assertEquals("Written successfully", tagText("kfzw-write-status"), "write status")
+            assertEquals("Written successfully", pageStatus(), "write status")
             assertEquals(0x01, s.bytes().u8(KFZWMS_ROW_12_CELL), "KFZWMS z[12][3], resampled from signed bytes")
             assertImage(want, s.bytes())
             s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
@@ -503,7 +503,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
     private fun ComposeUiTest.writeNewRpmBreakpoint(warning: String? = null, sharers: List<String> = KFZW_RPM_SHARERS) {
         assertEquals("5000.00", tagText("kfzw-output-y_cell_0_12"), "the stock 13th rpm breakpoint")
         editCell("kfzw-output-y_cell_0_12", "4760")
-        onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
+        pageWriteButton().assertIsEnabled().performClick()
         waitForIdle()
         assertEquals(
             sharers, if (exists("shared-axis-affected-list")) listedMaps().sorted() else emptyList(),
@@ -533,7 +533,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertKfzwShown("-10.5")
                 writeNewLoadBreakpoint(sharers = KFZW_LOAD_SHARERS_WITH_XDF)
 
-                assertEquals("Written successfully", tagText("kfzw-write-status"), "write status")
+                assertEquals("Written successfully", pageStatus(), "write status")
                 assertEquals(0xC1, s.bytes().u8(KFZWMS_CELL), "KFZWMS z[7][2], resampled from signed bytes")
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZW)))
@@ -593,7 +593,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
     private fun ComposeUiTest.writeNewLoadBreakpoint(warning: String? = null, sharers: List<String> = KFZW_LOAD_SHARERS) {
         assertEquals("27.00", tagText("kfzw-input-x_cell_0_2"), "the stock third load breakpoint")
         editCell("kfzw-input-x_cell_0_2", "33")
-        onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
+        pageWriteButton().assertIsEnabled().performClick()
         waitForIdle()
         assertEquals(
             sharers, if (exists("shared-axis-affected-list")) listedMaps().sorted() else emptyList(),
@@ -723,7 +723,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 assertEquals("5000.00", tagText("kfzwop-output-y_cell_0_12"), "stock KFZWOP rpm[12]")
 
                 editCell("kfzwop-output-y_cell_0_12", "4760")
-                onNodeWithTag("kfzwop-write-button").assertIsEnabled().performClick()
+                pageWriteButton().assertIsEnabled().performClick()
                 waitForIdle()
                 assertEquals(
                     listOf("KFMIOP", "KFZWOP2"),
@@ -734,7 +734,7 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
                 onNode(hasTestTag("write-confirm-yes") and hasText("Write anyway")).performClick()
                 waitForIdle()
 
-                assertEquals("Written successfully", tagText("kfzwop-write-status"), "write status")
+                assertEquals("Written successfully", pageStatus(), "write status")
                 assertImage(want, s.bytes())
                 s.awaitShownMatchesDisk(listOf(selected(CalibrationMapSlot.KFZWOP)))
                 waitForIdle()

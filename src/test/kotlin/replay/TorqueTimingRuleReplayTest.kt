@@ -39,13 +39,17 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
     private companion object {
         val ME7_XDF = File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20190711.xdf")
         val ME7_BIN = File(PROJECT_ROOT, "example/me7/bin/8D0907551M-0002.bin")
-        const val KFMIOP_LOAD_AXIS = 0x12AFC
-        const val KFMIOP_RPM_AXIS = 0x12B04
-        const val KFMIOP_Z = 0x12B24
-        const val KFZWOP_Z = 0x114EA
-        const val KFZW_UM_Z = 0x11258
-        const val KFMI_UM_Z = 0x112AA
     }
+
+    // Addresses from the definition, read by the test's own XDF reader.
+    private val xdf by lazy { RawXdf(ME7_XDF) }
+    private fun map(name: String) = xdf.tables.first { it.name == name }
+    private val kfmiopLoadAxis by lazy { map("KFMIOP").x!!.bytes!! }
+    private val kfmiopRpmAxis by lazy { map("KFMIOP").y!!.bytes!! }
+    private val kfmiop by lazy { map("KFMIOP").z.bytes!! }
+    private val kfzwop by lazy { map("KFZWOP").z.bytes!! }
+    private val kfzwUm by lazy { map("KFZW_UM").z.bytes!! }
+    private val kfmiUm by lazy { map("KFMI_UM").z.bytes!! }
 
     private fun openMe7(): ByteArray {
         val tune = loadTune(
@@ -61,11 +65,7 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
 
     private fun readBinBytes(): ByteArray = draftCar!!.draftBin.readBytes()
 
-    private fun rawIopRanges(): List<IntRange> = listOf(
-        KFMIOP_LOAD_AXIS until (KFMIOP_LOAD_AXIS + 22),
-        KFMIOP_RPM_AXIS until (KFMIOP_RPM_AXIS + 32),
-        KFMIOP_Z until (KFMIOP_Z + 352),
-    )
+    private fun rawIopRanges(): List<IntRange> = listOf(kfmiopLoadAxis, kfmiopRpmAxis, kfmiop)
 
     @Test
     fun `opening all pills then editing only KFZWOP leaves KFMIOP and both its axes byte-identical`() {
@@ -108,9 +108,36 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
                 "KFMIOP region ${range.first.toString(16)}..${range.last.toString(16)} must remain byte-identical"
             )
         }
-        val nonCs = SweepOracles.nonChecksumChangedOffsets(stock, after)
-        assertTrue(nonCs.isNotEmpty(), "KFZWOP edit must write bytes")
-        assertTrue(nonCs.all { it >= 0x11000 && it < 0x12000 }, "Unexpected changed offsets: ${nonCs.map { it.toString(16) }}")
+        assertOnlyTimingBytes(stock, after)
+    }
+
+    /** KFZWOP[0][0] changed, and nothing but KFZWOP and the KFZW_UM that follows it. */
+    private fun assertOnlyTimingBytes(stock: ByteArray, after: ByteArray) {
+        val changed = SweepOracles.nonChecksumChangedOffsets(stock, after)
+        assertTrue(kfzwop.first in changed, "the typed KFZWOP cell must be written")
+        assertEquals(emptyList(), changed.filter { it !in kfzwop && it !in kfzwUm }, "bytes outside KFZWOP and KFZW_UM")
+    }
+
+    @Test
+    fun `an entered target writes KFMIOP and the timing map on its new load axis in one commit`() {
+        val stock = openMe7()
+
+        runReplayUiTest {
+            setFixtureContent { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFMIOP) }
+            waitForIdle()
+            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3500")
+            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2800")
+            waitForIdle()
+            onNodeWithText("Write", substring = true).performClick()
+            waitForIdle()
+            onNodeWithTag("write-confirm-yes").performClick()
+            waitForIdle()
+        }
+
+        val changed = SweepOracles.nonChecksumChangedOffsets(stock, readBinBytes())
+        assertTrue(changed.any { it in kfmiopLoadAxis }, "KFMIOP's load axis, which KFZWOP reads, moves")
+        assertTrue(changed.any { it in kfmiop }, "KFMIOP is in the write")
+        assertTrue(changed.any { it in kfzwop }, "KFZWOP takes the axis in the same write")
     }
 
     @Test
@@ -197,8 +224,8 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
 
         val after = readBinBytes()
         val nonCs = SweepOracles.nonChecksumChangedOffsets(stock, after)
-        assertTrue(nonCs.any { it in KFMIOP_LOAD_AXIS until (KFMIOP_LOAD_AXIS + 22) }, "Shared load axis must change")
-        assertTrue(nonCs.any { it in KFMIOP_Z until (KFMIOP_Z + 352) }, "KFMIOP z must be resampled")
-        assertTrue(nonCs.any { it in KFMI_UM_Z until (KFMI_UM_Z + 176) }, "KFMI_UM must follow resampled KFMIOP")
+        assertTrue(nonCs.any { it in kfmiopLoadAxis }, "Shared load axis must change")
+        assertTrue(nonCs.any { it in kfmiop }, "KFMIOP z must be resampled")
+        assertTrue(nonCs.any { it in kfmiUm }, "KFMI_UM must follow resampled KFMIOP")
     }
 }

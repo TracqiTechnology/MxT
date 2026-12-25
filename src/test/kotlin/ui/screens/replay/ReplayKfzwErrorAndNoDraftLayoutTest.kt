@@ -1,5 +1,8 @@
 package ui.screens.replay
 
+import replay.pageWriteButton
+import replay.pageWriteMatcher
+import replay.pageStatus
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -47,8 +50,8 @@ class ReplayKfzwErrorAndNoDraftLayoutTest : Med17RealWiringTestBase() {
         fixture.drafts.finish(DraftCar(car.id, fixture.store.carDir(car.id)), "Layout check")
     }
 
-    private fun ComposeUiTest.rowHeightOf(buttonTag: String): Int =
-        onNodeWithTag(buttonTag).fetchSemanticsNode().layoutInfo.parentInfo!!.height
+    private fun ComposeUiTest.writeRowHeight(): Int =
+        pageWriteButton().fetchSemanticsNode().layoutInfo.parentInfo!!.height
 
     /** The Write row at 001cebb with the error showing: the 48 px of the button's row (test windows are density 1). */
     private val normalRowPx = 48
@@ -98,15 +101,15 @@ class ReplayKfzwErrorAndNoDraftLayoutTest : Med17RealWiringTestBase() {
             waitForIdle()
             onNode(hasText("Yes") and hasClickAction()).performClick()
             waitForIdle()
-            assertTrue(nodeText("kfzw-write-status").contains("outside 8-bit signed range"), "the refused write's reason is showing")
-            val rowBefore = rowHeightOf("kfzw-write-button")
+            assertTrue(pageStatus().contains("outside 8-bit signed range"), "the refused write's reason is showing")
+            val rowBefore = writeRowHeight()
 
             finishDraft()
             waitForIdle()
             mainClock.advanceTimeBy(500)
             waitForIdle()
-            assertTrue(nodeText("kfzw-write-status").contains("outside 8-bit signed range"), "the error stays after Finish")
-            assertReasonReadable(rowBefore, rowHeightOf("kfzw-write-button"), "KFZW write row ${width}x$height dark=$darkTheme shell=$inShell")
+            assertTrue(pageStatus().contains("outside 8-bit signed range"), "the error stays after Finish")
+            assertReasonReadable(rowBefore, writeRowHeight(), "KFZW write row ${width}x$height dark=$darkTheme shell=$inShell")
             saveScreenshot("kfzw_write_error_no_draft_${if (inShell) "shell_" else ""}${width}x${height}_${if (darkTheme) "dark" else "light"}.png")
         }
     }
@@ -140,16 +143,16 @@ class ReplayKfzwErrorAndNoDraftLayoutTest : Med17RealWiringTestBase() {
         runDesktopComposeUiTest(width = width, height = height) {
             setFixtureContent { MxTTheme(darkTheme = darkTheme) { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) } }
             waitForIdle()
-            val rowBefore = rowHeightOf("kfzw-switch-write-button")
+            val rowBefore = writeRowHeight()
             val car = fixture.openCar!!
             fixture.controller.setWorkingBin(fixture.store.revisionBin(car.id, 0))
             // Changing the BIN drops the DS1 setup; the user's setup is applied again.
             enterDs1MultiSwitchMode()
-            waitUntil(timeoutMillis = 30_000) { onAllNodesWithTag("kfzw-switch-write-button").fetchSemanticsNodes().isNotEmpty() }
+            waitUntil(timeoutMillis = 30_000) { onAllNodes(pageWriteMatcher).fetchSemanticsNodes().isNotEmpty() }
             waitForIdle()
             mainClock.advanceTimeBy(500)
             waitForIdle()
-            assertReasonReadable(rowBefore, rowHeightOf("kfzw-switch-write-button"), "switch-maps write row ${width}x$height dark=$darkTheme")
+            assertReasonReadable(rowBefore, writeRowHeight(), "switch-maps write row ${width}x$height dark=$darkTheme")
         }
     }
 

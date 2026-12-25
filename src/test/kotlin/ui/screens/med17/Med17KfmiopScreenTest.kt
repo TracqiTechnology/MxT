@@ -94,14 +94,18 @@ class Med17KfmiopScreenTest : Med17ScreenTestBase() {
         onNodeWithTag("write-confirm-yes").performClick()
         waitForIdle()
 
-        val expectedDefs = listOfNotNull(kfmiopPair.first, kfmirlPair.first, kfzwopPair?.first, kfzwPair?.first)
+        val torqueDefs = listOfNotNull(kfmiopPair.first, kfmirlPair.first, kfzwopPair?.first, kfzwPair?.first)
+        val timingDefs = fixture.tables.map { it.first }.filter {
+            it.tableDescription.contains("TrqMod_agOpt", true) || it.tableName.contains("KFZW", true)
+        }
+        // A map that reads one of the axes the write moves is resampled with it (e.g. a timing correction map).
+        val movedAxes = (torqueDefs + timingDefs).flatMap { listOfNotNull(it.xAxis?.address, it.yAxis?.address) }.filter { it > 0 }.toSet()
+        val expectedDefs = torqueDefs + timingDefs + fixture.tables.map { it.first }.filter {
+            it.xAxis?.address in movedAxes || it.yAxis?.address in movedAxes
+        }
         assertTrue(!stockBinCopy.readBytes().contentEquals(tempBinFile.readBytes()), "Write must modify draft BIN")
         // Verify KFLMIOP and KFLMIRL changed and no unexpected region outside Torque & Timing was touched.
-        BinaryDiffHelper.assertOnlyExpectedBytesChanged(
-            stockBinCopy, tempBinFile, expectedDefs + fixture.tables.map { it.first }.filter {
-                it.tableDescription.contains("TrqMod_agOpt", true) || it.tableName.contains("KFZW", true)
-            }
-        )
+        BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinCopy, tempBinFile, expectedDefs)
     }
 
     @Test

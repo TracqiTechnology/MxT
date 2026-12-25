@@ -1,5 +1,7 @@
 package ui.screens.replay
 
+import replay.pageWriteButton
+import replay.pageStatus
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -93,13 +95,13 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
             // Write KFZWOP — should succeed without touching the shared axis.
             screen = 1
             waitForIdle()
-            onNodeWithTag("kfzwop-write-button").performClick()
+            pageWriteButton().performClick()
             waitForIdle()
             onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
             assertTrue(
-                nodeText("kfzwop-write-status").contains("Written successfully"),
-                "KFZWOP write must succeed, got: ${nodeText("kfzwop-write-status")}"
+                pageStatus().contains("Written successfully"),
+                "KFZWOP write must succeed, got: ${pageStatus()}"
             )
         }
 
@@ -178,8 +180,8 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
                 "the applied 7200 rpm breakpoint must be on disk"
             )
             assertTrue(
-                nodeText("kfzwop-write-status").contains("Written successfully"),
-                "KFZWOP write after RPM sync must succeed, got: ${nodeText("kfzwop-write-status")}"
+                pageStatus().contains("Written successfully"),
+                "KFZWOP write after RPM sync must succeed, got: ${pageStatus()}"
             )
         }
     }

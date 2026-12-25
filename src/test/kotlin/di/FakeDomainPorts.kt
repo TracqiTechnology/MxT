@@ -114,6 +114,8 @@ import kotlinx.coroutines.flow.update
 import org.koin.core.module.Module
 import org.koin.core.parameter.parametersOf
 import org.koin.dsl.module
+import org.koin.dsl.onClose
+import ui.screens.torquetiming.TorqueTimingViewModel
 import ui.screens.closedloop.ClosedLoopViewModel
 import ui.screens.configuration.ConfigurationViewModel
 import ui.screens.dualinjection.DualInjectionViewModel
@@ -1288,6 +1290,16 @@ fun fakeMxTModule(
         factory { (carContext: CarContext) ->
             KfzwopViewModel(session = get { parametersOf(carContext) })
         }
+        scoped { (carContext: CarContext) ->
+            val session = get<CarSession> { parametersOf(carContext) }
+            TorqueTimingViewModel(
+                session = session,
+                kfmiop = KfmiopViewModel(session = session),
+                kfzwop = KfzwopViewModel(session = session),
+                kfzw = KfzwViewModel(session = session),
+                ownsChildren = true,
+            )
+        } onClose { it?.close() }
         factory { (carContext: CarContext) ->
             MlhfmViewModel(session = get { parametersOf(carContext) })
         }

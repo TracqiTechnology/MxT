@@ -386,7 +386,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 requestsShown = cells("kfmirl-calculated")
                 tab("KFMIOP")
             }
-            val listed = write("kfmiop-write-button", "kfmiop-write-status")
+            val listed = writeTorquePage()
             val after = bin()
             torqueWrite = before to after
             val step = "Boost ceiling x ${"%.2f".format(Locale.ROOT, factor)}"
@@ -484,7 +484,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val shown = cells("kfmirl-calculated")
             assertEquals(number(typed), number(shown[row][column]), 0.0501, "$name: the typed load request")
             val held = bin()
-            val listed = write("kfmiop-write-button", "kfmiop-write-status")
+            val listed = writeTorquePage()
             val edited = bin()
             proof.wrote("Load request typed", "KFMIRL", table, held, edited, shown, direction = tune.sign, listed = listed)
             val changed = table.z.values(held).flatten().zip(table.z.values(edited).flatten()).count { (old, new) -> old != new }
@@ -911,7 +911,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun SkikoComposeUiTest.switchIgnition() {
             if (!med17 || projectFixture!!.findMap(CalibrationMapSlot.KFZW) == null) return
             tab("KFZW")
-            if (!exists("kfzw-switch-write-button")) { if (exists("kfzw-mode-multi-switch")) press("kfzw-mode-multi-switch") else return }
+            if (!exists("kfzw-switch-active-map")) { if (exists("kfzw-mode-multi-switch")) press("kfzw-mode-multi-switch") else return }
             if (exists("kfzw-switch-discover-all")) press("kfzw-switch-discover-all")
             val maps = number(textUnder("kfzw-switch-coverage-note")).toInt()
             assertTrue(textUnder("kfzw-switch-coverage-note").startsWith("$maps of $maps "), "$name: not every switch map is active: ${textUnder("kfzw-switch-coverage-note")}")
@@ -921,7 +921,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             onNodeWithTag("kfzw-switch-target-max-load").performScrollTo().performTextReplacement(target)
             val shown = axis("kfzw-switch-x")
             val warned = exists("kfzw-switch-upward-extrap-warning")
-            val listed = write("kfzw-switch-write-button", "kfzw-switch-write-status")
+            val listed = writeTorquePage()
             proof.rescaledCopies("Map-switch ignition", before, bin(), maps, target.toDouble(), shown, listed, warned)
             awaitApp(CalibrationMapSlot.KFZW)
         }
@@ -1309,6 +1309,15 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             click(button)
             val listed = confirmWrite()
             awaitWritten(status)
+            return listed
+        }
+
+        /** The one write of the Torque & Timing page; returns the other maps the dialog said it would also move. */
+        private fun SkikoComposeUiTest.writeTorquePage(): List<String> {
+            clickPageWrite()
+            val listed = confirmWrite()
+            awaitPageWriteStatus()
+            assertEquals("Written successfully", pageStatus(), "$name: write status")
             return listed
         }
 

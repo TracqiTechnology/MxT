@@ -129,9 +129,9 @@ class EuropeanInputAndKfzwWarningReplayTest : ProjectReplayTest() {
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("4200,5")
             waitForIdle()
             editCell("kfmiop-output-y_cell_0_15", "7600,0")
-            clickWrite("kfmiop-write-button")
+            clickPageWrite()
             confirm("Write anyway")
-            assertEquals("Written successfully", textUnder("kfmiop-write-status"))
+            assertEquals("Written successfully", pageStatus())
             val diskIop = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.KFMIOP, "KFMIOP")
             assertEquals(7600.0, diskIop.yAxis[15], 1.0, "Comma-decimal KFMIOP RPM[15] persisted on disk")
             assertTrue(diskIop.xAxis[10] > 370.0, "Comma-decimal KFMIOP 4500,5/4200,5 mbar rescaled load > 370%")
@@ -147,7 +147,7 @@ class EuropeanInputAndKfzwWarningReplayTest : ProjectReplayTest() {
                 "Card warning must describe upward ignition extrapolation"
             )
             // Also verify the warning appears inside the Write Confirmation dialog, then cancel with No!
-            clickWrite("kfzw-write-button")
+            clickPageWrite()
             waitForTag("kfzw-upward-extrap-dialog-warning")
             assertTrue(
                 textUnder("kfzw-upward-extrap-dialog-warning").contains("verify KFZW (Calculated)"),
@@ -159,10 +159,10 @@ class EuropeanInputAndKfzwWarningReplayTest : ProjectReplayTest() {
             editCell("kfzw-calculated-cell-15-10", "9,00")
             editCell("kfzw-calculated-cell-15-11", "-2,25")
             waitUntil(timeoutMillis = WAIT_MS) { !exists("kfzw-upward-extrap-warning") }
-            clickWrite("kfzw-write-button")
+            clickPageWrite()
             assertFalse(exists("kfzw-upward-extrap-dialog-warning"), "Safe slope must not warn in write dialog")
             confirm("Write anyway")
-            assertEquals("Written successfully", textUnder("kfzw-write-status"))
+            assertEquals("Written successfully", pageStatus())
             val diskZw = findDiskMap(parseFromDisk(r1, defs), CalibrationMapSlot.KFZW, "KFZW")
             assertEquals(390.0, diskZw.xAxis[11], 0.5, "Comma-decimal KFZW load[11]=390% on disk")
             assertEquals(listOf(9.0, -2.25), diskZw.zAxis[15].takeLast(2), "KFZW on disk is what was typed")

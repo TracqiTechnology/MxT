@@ -265,11 +265,11 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             val beforeStep4 = r1.readBytes()
             val mdAddr = mdnormDef.zAxis.address
             val rawMdBeforeNm = (beforeStep4[mdAddr].toInt() and 0xFF) * 10.0
-            clickWrite("kfmiop-write-button")
+            clickPageWrite()
             confirm("Yes")
             assertTrue(
-                textUnder("kfmiop-write-status").contains("Written successfully"),
-                "DNWA KFLMIOP + MDNORM atomic write failed: ${textUnder("kfmiop-write-status")}"
+                pageStatus().contains("Written successfully"),
+                "DNWA KFLMIOP + MDNORM atomic write failed: ${pageStatus()}"
             )
             // Verify raw MDNORM byte at XDF address increased (independent of BinParser) and KFLMIOP Z bytes updated
             val afterStep4 = r1.readBytes()
@@ -279,22 +279,22 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             assertTrue(zByteRange(kfmiopDef).any { afterStep4[it] != beforeStep4[it] }, "KFLMIOP Z bytes must update on disk")
             // Await async post-write BIN re-parse so the refusal note renders deterministically alongside the green success banner;
             // then edit target boost -> refusal note disappears and primary status surfaces the refusal WITHOUT false "Write failed:" prefix.
-            waitForTag("kfmiop-write-refusal-note")
+            waitForTag("write-target-reason")
             assertTrue(
-                textUnder("kfmiop-write-status").contains("Written successfully"),
+                pageStatus().contains("Written successfully"),
                 "Success banner must stay green alongside refusal note after post-write reparse"
             )
             assertTrue(
-                "exceeds the maximum encodable" in textUnder("kfmiop-write-refusal-note"),
-                "Refusal note must explain disabled repeat-write state: ${textUnder("kfmiop-write-refusal-note")}"
+                "exceeds the maximum encodable" in pageOffReason().orEmpty(),
+                "Refusal note must explain disabled repeat-write state: ${pageOffReason().orEmpty()}"
             )
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5250")
             waitForIdle()
             assertTrue(
-                onAllNodesWithTag("kfmiop-write-refusal-note").fetchSemanticsNodes().isEmpty(),
+                onAllNodesWithTag("write-target-reason").fetchSemanticsNodes().isEmpty(),
                 "Refusal note below button must disappear once writeOutcome clears so refusal is not duplicated"
             )
-            val postEditStatus = textUnder("kfmiop-write-status")
+            val postEditStatus = pageStatus()
             assertTrue("exceeds the maximum encodable" in postEditStatus, "Editing after write must clear Success and surface refusal: '$postEditStatus'")
             assertFalse("Write failed:" in postEditStatus, "Pre-write refusal must never show false 'Write failed:' prefix: '$postEditStatus'")
 
@@ -307,9 +307,9 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             val beforeStep6 = r1.readBytes()
             val kfzwDef = projectFixture!!.findMap(CalibrationMapSlot.KFZW)!!.first
             editCell("kfzw-input-x_cell_0_15", "475")
-            clickWrite("kfzw-write-button")
+            clickPageWrite()
             confirm("Write anyway")
-            assertTrue(textUnder("kfzw-write-status").contains("Written successfully"), "DNWA KFZW write failed")
+            assertTrue(pageStatus().contains("Written successfully"), "DNWA KFZW write failed")
             val afterStep6 = r1.readBytes()
             assertTrue(zByteRange(kfzwDef).any { afterStep6[it] != beforeStep6[it] }, "DNWA KFZW Z bytes must update on disk")
             awaitMapParsed {
@@ -391,7 +391,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
             waitForIdle()
-            openView("Boost")
+            openView("Charts")
             onNode(hasText("mbar abs") and hasClickAction()).performClick()
             waitForIdle()
 

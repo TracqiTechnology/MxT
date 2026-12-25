@@ -240,9 +240,8 @@ class Me7SessionW5ReplayTest {
         }
     }
 
-    private fun ComposeUiTest.assertWritten(pair: BinPair, statusTag: String) {
-        val status = textUnder(statusTag)
-        assertEquals("Written successfully", status, "$pair: $statusTag")
+    private fun ComposeUiTest.assertWritten(pair: BinPair) {
+        assertEquals("Written successfully", pageStatus(), "$pair")
     }
 
     /** What a [Grid] of [image] looks like in the MapTable tagged [prefix]: cells and both headers. */
@@ -256,7 +255,7 @@ class Me7SessionW5ReplayTest {
 
     /** The peak of the Boost tab's [prefix] table in mbar absolute; returns to the KFMIOP view. */
     private fun ComposeUiTest.peakBoost(prefix: String, label: String): Double {
-        openView("Boost")
+        openView("Charts")
         onNode(hasText("mbar abs") and hasClickAction()).performClick()
         waitForIdle()
         assertTrue(allTexts().any { it == label }, "'$label' table is not shown")
@@ -290,7 +289,7 @@ class Me7SessionW5ReplayTest {
         val shownZ = grid("kfmiop-output", 16, 11)
         val shownX = axisTexts("kfmiop-shared-x", 11)
 
-        clickWrite("kfmiop-write-button")
+        clickPageWrite()
         // 100 % torque at 212.97 % load before and 288.53 % (rl of 3000 mbar) after: x 0.738, and 600 Nm / 0.738 = 813.
         val reference = if (Me7SessionW5.titlesOf(pair).damosOnlyMaps) "Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.738, MDNORM 600 → 810 Nm."
             else "Written with it: KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.738, MDNORM 600 → 810 Nm. Not in this definition: KFMDS × 0.738."
@@ -302,7 +301,7 @@ class Me7SessionW5ReplayTest {
         val warning = textUnder("shared-axis-warning")
         assertTrue("resampled onto the new breakpoints" in warning, "$pair: the dialog says what it does: $warning")
         confirm("Write anyway")
-        assertWritten(pair, "kfmiop-write-status")
+        assertWritten(pair)
 
         val after = s.bytes()
         assertImage("$pair after the write", Me7SessionW5.torqueWritten("$pair", pre, after, Me7SessionW5.titlesOf(pair).damosOnlyMaps), after)
@@ -392,14 +391,14 @@ class Me7SessionW5ReplayTest {
 
     /** Clicks Write KFZW, checks the dialog's shared-axis list and confirms it. */
     private fun ComposeUiTest.writeKfzw(pair: BinPair) {
-        clickWrite("kfzw-write-button")
+        clickPageWrite()
         assertEquals(Me7SessionW5.titlesOf(pair).kfzwSharers, listedSharers().sorted(), "$pair: maps that share KFZW's axes")
         confirm("Write anyway")
     }
 
     /** After a KFZW write: status, the whole image, and the re-parsed input. */
     private fun ComposeUiTest.assertKfzwWritten(pair: BinPair, sixteenBit: Boolean, s: ReplaySession, want: ByteArray) {
-        assertWritten(pair, "kfzw-write-status")
+        assertWritten(pair)
         assertImage("$pair after the KFZW write", want, s.bytes())
         val kfzw = s.fixture.findMap(CalibrationMapSlot.KFZW)!!.first
         s.awaitShownMatchesDisk(listOf(kfzw))
@@ -456,7 +455,7 @@ class Me7SessionW5ReplayTest {
 
         writeKfzw(pair)
         // The 8-bit axis ends at 255 * 0.75 = 191.25 %; the first breakpoint past it is [10] = 209.8761254 %.
-        val status = textUnder("kfzw-write-status")
+        val status = pageStatus()
         val title = Me7SessionW5.titlesOf(pair).kfzw
         assertTrue(status.startsWith("Write failed: Refusing to write '$title': Value 209.8761254"), "$pair: '$status'")
         assertTrue(
