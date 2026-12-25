@@ -153,4 +153,80 @@ class TqSemanticsTest {
         onNode(hasText("Card title") and hasClickAction() and hasRole(Role.Button)).performClick()
         assertEquals(1, clicks)
     }
+
+    @Test
+    fun `links carry Role Button and honour disabled state`() = runComposeUiTest {
+        var linkClicks = 0
+        var quietClicks = 0
+        var disabledClicks = 0
+        setContent {
+            MxTTheme {
+                Column {
+                    TqLink("Change logs", onClick = { linkClicks++ })
+                    TqQuietLink("Rev. 323", onClick = { quietClicks++ }, underline = true)
+                    TqLink("Disabled link", onClick = { disabledClicks++ }, enabled = false)
+                    TqQuietLink("Disabled quiet", onClick = { disabledClicks++ }, enabled = false)
+                }
+            }
+        }
+        onNode(hasText("Change logs") and hasClickAction() and hasRole(Role.Button)).assertIsEnabled().performClick()
+        onNode(hasText("Rev. 323") and hasClickAction() and hasRole(Role.Button)).assertIsEnabled().performClick()
+        onNode(hasText("Disabled link") and hasClickAction() and hasRole(Role.Button)).assertIsNotEnabled().performClick()
+        onNode(hasText("Disabled quiet") and hasClickAction() and hasRole(Role.Button)).assertIsNotEnabled().performClick()
+        assertEquals(1, linkClicks)
+        assertEquals(1, quietClicks)
+        assertEquals(0, disabledClicks)
+    }
+
+    @Test
+    fun `picker exposes Role DropdownList current value and honours disabled state`() = runComposeUiTest {
+        val choices = listOf("Map switch 1", "Map switch 2", "Map switch 3")
+        var selected by mutableStateOf("Map switch 2")
+        setContent {
+            MxTTheme {
+                Column {
+                    TqPicker(options = choices, selected = selected, onSelect = { selected = it })
+                    TqPicker(options = choices, selected = "Map switch 1", onSelect = {}, enabled = false)
+                }
+            }
+        }
+        onNode(hasText("Map switch 2") and hasClickAction() and hasRole(Role.DropdownList))
+            .assertIsEnabled()
+            .performClick()
+        onNodeWithText("Map switch 3").performClick()
+        assertEquals("Map switch 3", selected)
+
+        onNode(hasText("Map switch 1") and hasClickAction() and hasRole(Role.DropdownList))
+            .assertIsNotEnabled()
+            .performClick()
+        onNodeWithText("Map switch 2").assertDoesNotExist()
+    }
+
+    @Test
+    fun `view pills expose Role Tab selection and keep decorative status dots text-free`() = runComposeUiTest {
+        val views = listOf("KFMIOP", "KFMIRL", "Torque Monitor")
+        var selected by mutableStateOf("KFMIOP")
+        setContent {
+            MxTTheme {
+                TqViewPills(
+                    views = views,
+                    selected = selected,
+                    onSelect = { selected = it },
+                    dividerBefore = { it == "Torque Monitor" },
+                    status = {
+                        when (it) {
+                            "KFMIOP" -> TqStepStatus.DONE
+                            "KFMIRL" -> TqStepStatus.READY
+                            else -> TqStepStatus.NONE
+                        }
+                    },
+                )
+            }
+        }
+        onNode(hasText("KFMIOP") and hasClickAction() and hasRole(Role.Tab)).assertIsSelected()
+        onNode(hasText("KFMIRL") and hasClickAction() and hasRole(Role.Tab)).assertIsNotSelected().performClick()
+        assertEquals("KFMIRL", selected)
+        onNode(hasText("KFMIRL") and hasClickAction() and hasRole(Role.Tab)).assertIsSelected()
+        onNode(hasText("Torque Monitor") and hasClickAction() and hasRole(Role.Tab)).assertIsNotSelected()
+    }
 }

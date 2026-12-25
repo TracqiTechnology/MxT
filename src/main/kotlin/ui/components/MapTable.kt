@@ -14,11 +14,16 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -35,6 +40,9 @@ import java.util.Locale
 
 private val CELL_WIDTH = 58.dp
 private val CELL_HEIGHT = 24.dp
+
+/** Semantics marker set on [MapTable] cells whose `ringed(row, col)` predicate is true. */
+internal val MapCellRingedKey = SemanticsPropertyKey<Boolean>("MapCellRinged")
 // The axis-header row is a kicker-sized strip (design-system.md table header), a little shorter than a
 // value row, so a table squeezed between two cards keeps more of its data rows.
 private val HEADER_HEIGHT = 18.dp
@@ -85,7 +93,9 @@ fun MapTable(
     onMapPasted: ((Map3d) -> String?)? = null,
     testTagPrefix: String = "map",
     /** The most decimals a value shows: factors near 1 differ in the third and fourth. */
-    decimals: Int = 2
+    decimals: Int = 2,
+    /** Marks cells a write would change with an inset 1.5 dp amber ring without shifting layout or selection border. */
+    ringed: ((row: Int, col: Int) -> Boolean)? = null
 ) {
     val valueFormatter = remember(decimals) { upTo(decimals) }
     val zAxis = map.zAxis
@@ -327,12 +337,27 @@ fun MapTable(
                                 val baseColor = tqHeatFill(value, minValue, maxValue, colors)
                                 val overlay = cellColorProvider?.invoke(r, c)
                                 val bgColor = if (overlay != null) blendColors(baseColor, overlay) else baseColor
+                                val isRinged = ringed?.invoke(r, c) == true
 
                                 Box(
                                     modifier = Modifier
                                         .size(CELL_WIDTH, CELL_HEIGHT)
                                         .testTag("$testTagPrefix-cell-$r-$c")
-                                        .drawBehind { drawRect(bgColor) }
+                                        .semantics { if (isRinged) set(MapCellRingedKey, true) }
+                                        .drawBehind {
+                                            drawRect(bgColor)
+                                            if (isRinged && !isSelected) {
+                                                val borderPx = 1.dp.toPx()
+                                                val strokePx = 1.5.dp.toPx()
+                                                val inset = borderPx + strokePx / 2f
+                                                drawRect(
+                                                    color = colors.cellChanged,
+                                                    topLeft = Offset(inset, inset),
+                                                    size = Size(size.width - inset * 2f, size.height - inset * 2f),
+                                                    style = Stroke(width = strokePx),
+                                                )
+                                            }
+                                        }
                                         .border(1.dp, colors.bg)
                                         .then(
                                             if (isSelected) Modifier.border(2.dp, selectedRing) else Modifier

@@ -23,7 +23,8 @@ internal fun OriginalAndCalculated(
     tag: String,
     modifier: Modifier = Modifier,
     onMapPasted: ((Map3d) -> String?)? = null,
-    cellColorProvider: ((row: Int, col: Int) -> Color?)? = null
+    cellColorProvider: ((row: Int, col: Int) -> Color?)? = null,
+    ringed: ((row: Int, col: Int) -> Boolean)? = null
 ) = TwoTables(
     "$name (Original)", original, "$tag-original", "$name (Calculated, Editable)", calculated, modifier,
     action = {
@@ -34,7 +35,7 @@ internal fun OriginalAndCalculated(
 ) {
     MapTable(
         map = it, editable = true, onMapChanged = onEdited, onMapPasted = onMapPasted,
-        testTagPrefix = "$tag-calculated", cellColorProvider = cellColorProvider
+        testTagPrefix = "$tag-calculated", cellColorProvider = cellColorProvider, ringed = ringed
     )
 }
 

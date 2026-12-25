@@ -8,15 +8,18 @@ type from `TqTheme` (see [tokens.md](tokens.md)). Import each by name, for examp
 |---|---|---|
 | `ScreenGround` | `ScreenGround.kt` | Screen background: `bg`, a violet radial glow at the top-right, a 32 px grid of 1 px `grid` lines. `MxTApp` and the two start-up dialogs (`EulaDialog`, `AlphaBetaDisclaimer`) use it; content color defaults to `text`. |
 | `Plate` | `Plate.kt` | Card. `PlateVariant` is `Normal`, `Highlighted` (violet border) or `Amber` (amber border). Pass `onClick` to make the whole plate a `Role.Button` with merged text. Default `contentPadding` is 20 dp. |
-| `TqPrimaryButton` | `Buttons.kt` | Amber pill, `onAccent` label in `labelLarge` uppercase. 48 dp high, `small = true` for 38 dp. In dark, an amber glow when enabled. Optional `leadingIcon`. A `Role.Button` that carries `text` as its label. |
-| `TqOutlineButton` | `Buttons.kt` | Transparent pill, 1 px `outlineBorder`, `text` label. Same sizes and parameters as the primary button. |
+| `TqPrimaryButton` | `Buttons.kt` | Transparent pill with a 1 dp amber outline (`primaryEdge`) and uppercase `primaryText` label (no filled background or outer glow). Takes `size: TqButtonSize` (`LARGE` 48 dp, `MEDIUM` 38 dp, `SMALL` 28 dp; legacy `small = true` maps to `MEDIUM`). Distinct default, hover (`primaryHover`), pressed (`primaryPressed`), unclipped 2 dp focus ring, and disabled (`0.45f`) states. Optional `leadingIcon`. `Role.Button` carrying source-case `text`. |
+| `TqOutlineButton` | `Buttons.kt` | Transparent pill with a 1 dp `outlineBorder` and uppercase `text` label. Same `TqButtonSize` / `small` parameters, interaction states (`controlHover`, `controlPressed`, `controlEdgeHover`, focus ring, disabled) and semantics as `TqPrimaryButton`. |
+| `TqLink`, `TqQuietLink` | `Links.kt` | Inline mixed-case mono text actions (`labelMedium`, `Role.Button`, focus ring, disabled state). `TqLink` draws in `primaryText` brightening to `primaryTextHover`; `TqQuietLink` draws in `text3` lifting to `text` on hover with optional `underline` for inline prose (`from Rev. 323`). |
+| `TqPicker` | `Picker.kt` | Rounded pill trigger (`TqButtonSize`, default `MEDIUM` = 38 dp) showing the current choice in mixed-case mono with a trailing chevron, opening a themed `DropdownMenu` (`plate1` container, `bandEdge` border, violet selected item, 2 dp `text` ring on the option the keyboard is on). Both generic `<T>` option-list and controlled `menuContent` overloads. `Role.DropdownList`; disabled blocks opening. |
 | `TqChip` | `Chip.kt` | Tag, 24 dp high (`small = true`: 18 dp), chamfered. `ChipKind` is `Ok`, `Warn`, `Bad`, `Info` or `Neutral`; fill and text come from the matching `ok`, `warn`, `bad`, `info` tokens. |
 | `Kicker` | `Kicker.kt` | Small uppercase mono label (`labelSmall`) in `text3`; optional `trailing` slot, for example a tier chip. |
 | `StatusDot` | `StatusDot.kt` | 8 dp circle (`size` parameter). `StatusKind` is `Ok` (lime), `Warn` (amber), `Bad` (coral) or `Recording` (violet). Decorative: no semantics. |
 | `TqPillField` | `Fields.kt` | Text input pill, 48 dp, 1 px `fieldBorder`. `singleLine = false` grows it with a 24 dp radius. Optional `placeholder`, `leadingIcon`, `trailing`. Editable-text semantics. |
 | `TqSearchField` | `Fields.kt` | `TqPillField` with a leading magnifier. |
 | `TqSegmented` | `Segmented.kt` | Generic segmented control and sub-tabs: `options`, `selected`, `onSelect`, `label`. The selected pill has a 16 % violet fill. A radio group (`Role.RadioButton`); `optionTag` adds a test tag per option. |
-| `TqTabStrip`, `TqTab` | `Tabs.kt` | Horizontally scrolling tab row with a `line` hairline. A tab is at least 44 dp high; the selected one is `text` with a 2 dp violet underline. `Role.Tab`; optional `trailing` badge. |
+| `TqViewPills`, `TqStepStatus` | `ViewPills.kt` | Wrapping `FlowRow` of 36 dp view-switcher pills inside 44 dp touch targets (`Role.Tab` inside `selectableGroup()`). Selected pill uses violet 16 % fill and `text`; inactive uses `text2` lifting to `text` on hover. Optional `dividerBefore` inserts a 1 dp x 18 dp vertical divider between groups; optional `status: (T) -> TqStepStatus` draws a decorative 6 dp dot (`NONE` absent, `READY` amber, `DONE` lime); optional `trailing`, `enabled` and `optionTag`. |
+| `TqTabStrip`, `TqTab` | `Tabs.kt` | Horizontally scrolling tab row with a `line` hairline. A tab is at least 44 dp high; the selected one is `text` with a 2 dp violet underline, unselected lifts to `text` on hover, and keyboard focus draws a focus ring. `Role.Tab`; optional `trailing` badge and optional `status: TqStepStatus = TqStepStatus.NONE` (6 dp dot). |
 | `NavRailItem` | `NavRail.kt` | Navigation rail item: at least 40 dp, 16 dp radius, violet 15 % background when selected, optional `icon` and `trailing`. `Role.Tab`. |
 | `NavRailSubItem` | `NavRail.kt` | Nested rail item (the car sub-items): mono 12 sp, indented, with a violet 35 % line at its left. |
 | `TqNavDefaults` | `NavRail.kt` | `Width` (232 dp) and `ItemMinHeight` (40 dp). |
@@ -25,15 +28,19 @@ type from `TqTheme` (see [tokens.md](tokens.md)). Import each by name, for examp
 
 Internal helpers: `UppercaseLabel` (`Labels.kt`) draws text in upper case while keeping the source
 string as the accessibility text, so a test that looks for `hasText("Write KFZW")` still finds a button
-that draws "WRITE KFZW". `pillGlow` (`Glow.kt`) draws the soft glow behind a pill.
+that draws "WRITE KFZW". `tqFocusRing` (`FocusRing.kt`) draws the unclipped 2 dp outer focus ring at
+2 dp offset. `pillGlow` (`Glow.kt`) draws a soft glow behind a pill when needed.
 
 ## Semantics contract
 
-- Buttons, tabs, segmented options and nav items expose a role (`Role.Button`, `Role.Tab`,
-  `Role.RadioButton`) and carry their label, so tests select them by label text.
+- Buttons and links expose `Role.Button`, tabs and view pills expose `Role.Tab`, segmented options
+  expose `Role.RadioButton`, and pickers expose `Role.DropdownList`, each carrying its source label
+  text so tests select controls by label and role.
 - Kickers, chips and button labels keep their source string as semantics text even though they draw
   upper case.
-- `TqSemanticsTest` (`src/test/kotlin/ui/components/tq/`) is the executable form of this contract.
+- Decorative status dots (`StatusDot`, `TqStepStatus`) add no semantics text.
+- `TqSemanticsTest` and `TqButtonsAndControlsTest` (`src/test/kotlin/ui/components/tq/`) are the
+  executable form of this contract.
 
 ## Shared components built on the design system
 
@@ -41,7 +48,8 @@ that draws "WRITE KFZW". `pillGlow` (`Glow.kt`) draws the soft glow behind a pil
 |---|---|---|
 | `StabilityBadge` | `src/main/kotlin/ui/components/StabilityBadge.kt` | `StabilityLevel.BETA` draws `TqChip("BETA", ChipKind.Warn)`, `ALPHA` draws `TqChip("ALPHA", ChipKind.Bad)`, `STABLE` draws nothing. `compact` selects the small chip. |
 | `EulaDialog`, `AlphaBetaDisclaimer` | `src/main/kotlin/ui/components/` | Dialogs composed from the tq components. |
-| `MapTable`, `MapAxis` | `src/main/kotlin/ui/components/` | Map editing tables; colours through `TqTheme`. |
+| `MapTable`, `MapAxis`, `OriginalAndCalculated` | `src/main/kotlin/ui/components/` | Map editing tables; colours through `TqTheme`. `MapTable` (and `OriginalAndCalculated`) accepts `ringed: ((row: Int, col: Int) -> Boolean)? = null` to draw a 1.5 dp inset `cellChanged` amber ring on cells a write would change without shifting layout or selection border. |
+| `WriteBand`, `WriteBandValue`, `PageWithWriteBand` | `src/main/kotlin/ui/components/WriteBand.kt` | Calculator write band and pinned-band page layout. `WriteBand` renders title, optional before -> after `WriteBandValue` blocks, trailing `options` (replaced by an amber refusal reason when `reason` is non-blank or `target` is `WriteTarget.Refused`), `BinWriteStatus` (`"Written successfully"` on `Success`, copyable refusal/error text on `Blocked`/`Error`), and a `MEDIUM` `TqPrimaryButton` labelled `target.writeLabel(what)` (`"Write <what> to Rev. <n>"`). `PageWithWriteBand` pins the band below a scrolling viewport with an 18 dp upward fade (`WriteBandShadowHeight`) and matching scroll bottom padding so the last row always clears the shadow. |
 | `LineChart`, `ScatterPlot`, `HeatmapChart`, `ContourChart`, `TimingCharts` | `src/main/kotlin/ui/components/` | Charts; axis and grid colours come from the composition's tokens, not from process state (`ChartThemeScopeTest`). |
 | `WriteStatusLine`, `BoundedWriteStatusLine` | `src/main/kotlin/ui/components/` | Status line next to a Write button; shows the writer's refusal reason on error. |
 | Optimizer screen styling | `src/main/kotlin/ui/screens/optimizer/OptimizerStyle.kt` | The reference for a screen built only from the design system: it holds no token, font or component of its own and defines `OptTone` (`Ok`, `Warn`, `Bad`, `Info`, `Neutral`) over the tq tokens. |

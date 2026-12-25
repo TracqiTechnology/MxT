@@ -20,7 +20,7 @@ Property names are those of `TqColors`. Translucent values show the colour and i
 | `text2` | `tq-text-2` | `#B4ADC6` | `#4A4558` | Secondary text |
 | `text3` | `tq-text-3` | `#8C85A0` | `#6B6580` | Meta text, kickers, outlines |
 | `line` | `tq-line` | `#FFFFFF` at 8% | `#15121D` at 10% | Hairlines and dividers |
-| `amber` | `tq-amber` | `#F9B925` | `#E8A80E` | Brand and primary action fill (text on it: `onAccent`) |
+| `amber` | `tq-amber` | `#F9B925` | `#E8A80E` | Brand and accent amber (outlined primary buttons and `TqLink` read `primaryText` / `primaryEdge`) |
 | `amberHover` |  | `#FFE08A` | `#E8A80E` | Amber link hover; the light theme has none, so it equals `amber` |
 | `lime` | `tq-lime` | `#B8F516` | `#3DAA00` | Good, validated, connected |
 | `mint` | `tq-mint` | `#4FF0C1` | `#0E8C6B` | Efficiency accent |
@@ -46,6 +46,20 @@ Property names are those of `TqColors`. Translucent values show the colour and i
 | `outlineBorder` |  | `#FFFFFF` at 16% | `#15121D` at 22% | Outline button border |
 | `fieldBorder` |  | `#FFFFFF` at 14% | `#15121D` at 20% | Input and search border |
 | `rowLine` |  | `#FFFFFF` at 7% | `#15121D` at 8% | Table row hairline |
+| `primaryText` | `mxt-link` | `#F9B925` | `#7A5000` | Outlined primary button label/icon and `TqLink` default text (>= 4.5:1 in both themes) |
+| `primaryTextHover` | `mxt-link-hover` | `#FFE08A` | `#5C3C00` | Outlined primary button and `TqLink` hover text |
+| `primaryEdge` | `mxt-primary-edge` | `#F9B925` at 72% | `#9E6800` at 75% | Outlined primary button default 1 dp border |
+| `primaryHover` | `mxt-primary-hover` | `#F9B925` at 10% | `#E8A80E` at 12% | Outlined primary button hover fill |
+| `primaryPressed` |  | `#F9B925` at 18% | `#E8A80E` at 20% | Outlined primary button pressed fill |
+| `controlEdgeHover` | `mxt-control-edge-hover` | `#FFFFFF` at 28% | `#15121D` at 36% | Outline button and `TqPicker` hover/open border |
+| `controlHover` | `mxt-control-hover` | `#FFFFFF` at 5% | `#15121D` at 5% | Outline button, `TqPicker` and view-pill hover fill |
+| `controlPressed` |  | `#FFFFFF` at 9% | `#15121D` at 9% | Outline button, `TqPicker` and view-pill pressed fill |
+| `quietFill` | `mxt-quiet-fill` | `#FFFFFF` at 2.5% | `#15121D` at 3% | `TqPicker` default interior fill |
+| `band1` | `mxt-band-1` | `#110E1C` | `#FFFFFF` | `WriteBand` vertical gradient top stop |
+| `band2` | `mxt-band-2` | `#0A0811` | `#F7F5FB` | `WriteBand` vertical gradient bottom stop |
+| `bandEdge` | `mxt-band-edge` | `#FFFFFF` at 13% | `#15121D` at 16% | `WriteBand` 1 dp border and `TqPicker` menu border |
+| `bandShadow` | `shadow-band` | `#09090B` at 78% | `#15121D` at 12% | Upward fade above a pinned `PageWithWriteBand` |
+| `cellChanged` | `mxt-cell-changed` | `#F9B925` | `#C98A00` | `MapTable` 1.5 dp inset ring on cells a write would change |
 
 `TqColors` also carries `isDark: Boolean` and `chart: List<Color>`.
 
@@ -124,11 +138,15 @@ ships its OFL text.
 | `TqShapes.ChipSmall` | `ChamferShape(4.dp)` | |
 | `TqShapes.Pill` | `RoundedCornerShape(percent = 50)` | |
 | Minimum interactive size | 44 dp (`LocalMinimumInteractiveComponentSize`) | `MxTTheme.kt` |
-| Button height | 48 dp; small 38 dp | `Buttons.kt` |
+| Button & picker sizes (`TqButtonSize`) | `LARGE` 48 dp (22 dp padding), `MEDIUM` 38 dp (16 dp padding), `SMALL` 28 dp (12 dp padding, 11 sp mono bold 1.2 sp tracking) | `Buttons.kt`, `Picker.kt` |
+| Keyboard focus ring | 2 dp solid `text` stroke, 2 dp outside bounds (unclipped) | `FocusRing.kt` |
 | Pill field height | 48 dp, 18 dp side padding | `Fields.kt` |
 | Chip height | 24 dp; small 18 dp | `Chip.kt` |
 | Segmented pill | 36 dp pill in a 44 dp row | `Segmented.kt` |
-| Tab | at least 44 dp high, 16 dp side padding, 2 dp violet underline when selected | `Tabs.kt` |
+| View pills (`TqViewPills`) | 36 dp pill inside a 44 dp touch target, optional 1 dp x 18 dp vertical divider, optional 6 dp status dot | `ViewPills.kt` |
+| Tab | at least 44 dp high, 16 dp side padding, 2 dp violet underline when selected, optional 6 dp status dot | `Tabs.kt` |
+| Write band (`WriteBand`, `PageWithWriteBand`) | `TqShapes.Plate` with 24 x 14 dp padding, 38 dp primary CTA, 18 dp upward shadow fade (`WriteBandShadowHeight`) paired with 18 dp scroll bottom clearance | `WriteBand.kt` |
+| Map table changed-cell ring | 1.5 dp inset `cellChanged` stroke inside the 1 dp cell separator | `MapTable.kt` |
 | Nav rail | width 232 dp (`TqNavDefaults.Width`), item at least 40 dp (`TqNavDefaults.ItemMinHeight`) | `NavRail.kt` |
 | Plate content padding | 20 dp default | `Plate.kt` |
 | Table cell padding | 15 dp horizontal, 11 dp vertical (`TqTableDefaults.CellPadding`) | `Table.kt` |
