@@ -5,19 +5,20 @@ import domain.math.Point
 /**
  * The requested manifold pressure over load: [points] are (rlsol %, hPa absolute).
  *
- * ME7 curves come from the public constructors ([plsol]); MED17 curves from [med17], which follows the MED17
+ * ME7 curves come from the public constructors ([pssol], which plsol equals under boost with the throttle open:
+ * vpsspls_w is KFVPDKSD/E's and 1 there, #299); MED17 curves from [med17], which follows the MED17
  * Funktionsrahmen's psrs_w ([psrs]) and shares nothing of ME7's pirg, fpbrkds and vpsspls constants (#220).
  */
 class Plsol private constructor(val points: Array<Point>) {
 
     /** ME7: 400 points, rlsol 0..399 %. */
     constructor(pu: Double, tans: Double, kfurl: Double) : this(
-        Array(400) { i -> Point(i.toDouble(), plsol(pu, pu, tans, 96.0, kfurl, i.toDouble())) }
+        Array(400) { i -> Point(i.toDouble(), pssol(pu, pu, tans, 96.0, kfurl, i.toDouble())) }
     )
 
     /** ME7: one point per entry of [load]. */
     constructor(pu: Double, tans: Double, kfurl: Double, load: List<Double>) : this(
-        Array(load.size) { i -> Point(load[i], plsol(pu, pu, tans, 96.0, kfurl, load[i])) }
+        Array(load.size) { i -> Point(load[i], pssol(pu, pu, tans, 96.0, kfurl, load[i])) }
     )
 
     companion object {
@@ -56,14 +57,14 @@ class Plsol private constructor(val points: Array<Point>) {
             kfprg: Double = 70.0,
             fpbrkds: Double = 1.016,
             kffwtbr: Double = KFFWTBR,
-            vpsspls: Double = VPSSPLS,
+            vpsspls: Double = VPSSPLS_THROTTLE_OPEN,
             ftbr: Double? = null
         ): Double {
             val fallback = if (pu.isFinite()) pu.coerceIn(0.0, 6000.0) else 0.0
             // Guard: if fupsrl is zero/near-zero or any input is non-finite, return safe baro
             val pssol = unclampedPssol(pu, tans, tmot, kfurl, rlsol, kfprg, fpbrkds, kffwtbr, ftbr) ?: return fallback
             // Clamp to physically reasonable range (0 to 6000 mBar ≈ 87 PSI abs)
-            val safeVps = if (vpsspls.isFinite() && vpsspls > 0.01) vpsspls else VPSSPLS
+            val safeVps = if (vpsspls.isFinite() && vpsspls > 0.01) vpsspls else VPSSPLS_THROTTLE_OPEN
             return (pssol / safeVps).coerceIn(0.0, 6000.0)
         }
 
@@ -146,6 +147,11 @@ class Plsol private constructor(val points: Array<Point>) {
         }
 
         private const val KFFWTBR = 0.02
-        private const val VPSSPLS = 1.016
+
+        /**
+         * vpsspls_w, the setpoint ratio across the throttle: KFVPDKSD/E, about 1 with the throttle open under boost,
+         * where MxT converts between load and pressure. It is not a constant 1.016 (#299).
+         */
+        const val VPSSPLS_THROTTLE_OPEN = 1.0
     }
 }

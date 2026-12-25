@@ -51,21 +51,19 @@ class SharedAxisWriteRefusalTest {
         private const val LOAD_SCALE = 0.023438
         private const val Z_SCALE = 0.75
 
-        // Hand-derived target: max boost 2500 mbar abs, ambient 1030 -> rlsol load 243.22983066828698 %
+        // Hand-derived target: max boost 2500 mbar abs, ambient 1030 -> rlsol load 239.29080013826285 %
         // (ME7 Funktionsrahmen me7-raw.txt l.54322, l.130334-130343, no external EGR:
-        // rl = (ps * vpsspls * fpbrkds - pirg) * fupsrl = (2500 * 1.016 * 1.016 - 71.1747) * 0.096925).
-        // The PLSOL FR fix re-derived this from 226.19935864270857 %, which had omitted the pirg term and
-        // used the external EGR offset psagr = 250 (it still passed because the axis was a literal, not
-        // computed). The new load axis is the RescaleAxis proportional stretch keeping the first breakpoint:
-        //   new[i] = a0 + (stock[i] − a0)/(stock[10] − a0) × (243.22983066828698 − a0)
+        // rl = (ps * vpsspls * fpbrkds - pirg) * fupsrl = (2500 * 1 * 1.016 - 71.1747) * 0.096925, vpsspls 1: #299).
+        // The new load axis is the RescaleAxis proportional stretch keeping the first breakpoint:
+        //   new[i] = a0 + (stock[i] − a0)/(stock[10] − a0) × (239.29080013826285 − a0)
         val NEW_LOAD_AXIS = arrayOf(
-            9.750208, 20.362918121285773, 31.940420071779343, 61.848966777221065,
-            77.28563604454583, 92.7223053118706, 122.63085201731232, 152.53939872275407,
-            183.4127372574036, 213.32128396284526, 243.22983066828698
+            9.750208, 20.18387127901195, 31.56604940157044, 60.9700095515132,
+            76.14624704825785, 91.32248454500251, 120.72644469494529, 150.13040484488806,
+            180.48287983837736, 209.8868399883201, 239.29080013826285
         )
-        // new[i] / 0.023438 truncated (writer encode rule: 868.80, 1362.76, 2638.83, 3297.45, 3956.07,
-        // 5232.14, 6508.21, 7825.44, 9101.51, 10377.58)
-        val NEW_LOAD_AXIS_RAW = intArrayOf(416, 868, 1362, 2638, 3297, 3956, 5232, 6508, 7825, 9101, 10377)
+        // new[i] / 0.023438 truncated (writer encode rule: 861.16, 1346.79, 2601.33, 3248.84, 3896.34,
+        // 5150.89, 6405.43, 7700.44, 8954.98, 10209.52)
+        val NEW_LOAD_AXIS_RAW = intArrayOf(416, 861, 1346, 2601, 3248, 3896, 5150, 6405, 7700, 8954, 10209)
     }
 
     private lateinit var merged: List<TableDefinition>

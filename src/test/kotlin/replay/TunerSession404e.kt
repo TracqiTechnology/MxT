@@ -166,133 +166,133 @@ object TunerSession404e {
         "404A stock" to Expected(
             15..15,
             "8c2babd40db6eaea95577cd108379b90c055510c83c13d90656fce8608c08626",
-            "be700833c7ffac1096ae6ddb6e4f3b542b413936fdabe01c2936f5cc16d7f79a",
+            "edff42d366c13d362b4fc1cb662b6ea8c02f6547de08fb014062385172c7437e",
             intArrayOf(-18, -18, -18, -17, -18, -18, -11, -9, -8, -6, -4, -2, -1, 0, 0, -11, 0, 1, 2, 3)
         ),
         "404A OTS stage-2-850cc" to Expected(
             0..15,
             "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
-            "e98b1a8f38f2ab789af622948d0854fcdd91f677ad74689be1a307e2c77a8176",
+            "f8a4193f5c681be66bfc50f1f3fa30d867f8eea1d6cdabaa8257a8add34a4283",
             intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
         ),
         "404A OTS stage-2-980cc" to Expected(
             0..15,
             "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
-            "e98b1a8f38f2ab789af622948d0854fcdd91f677ad74689be1a307e2c77a8176",
+            "f8a4193f5c681be66bfc50f1f3fa30d867f8eea1d6cdabaa8257a8add34a4283",
             intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
         ),
         "404A OTS stage-2x-980cc" to Expected(
             0..15,
             "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
-            "e98b1a8f38f2ab789af622948d0854fcdd91f677ad74689be1a307e2c77a8176",
+            "f8a4193f5c681be66bfc50f1f3fa30d867f8eea1d6cdabaa8257a8add34a4283",
             intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
         ),
         "404E stock" to Expected(
             15..15,
             "8c2babd40db6eaea95577cd108379b90c055510c83c13d90656fce8608c08626",
-            "be700833c7ffac1096ae6ddb6e4f3b542b413936fdabe01c2936f5cc16d7f79a",
+            "edff42d366c13d362b4fc1cb662b6ea8c02f6547de08fb014062385172c7437e",
             intArrayOf(-18, -18, -18, -17, -18, -18, -11, -9, -8, -6, -4, -2, -1, 0, 0, -11, 0, 1, 2, 3)
         ),
         "404E OTS stage-1" to Expected(
             0..15,
             "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
-            "e98b1a8f38f2ab789af622948d0854fcdd91f677ad74689be1a307e2c77a8176",
+            "f8a4193f5c681be66bfc50f1f3fa30d867f8eea1d6cdabaa8257a8add34a4283",
             intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
         ),
         "404E OTS stage-2" to Expected(
             0..15,
             "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
-            "e98b1a8f38f2ab789af622948d0854fcdd91f677ad74689be1a307e2c77a8176",
+            "f8a4193f5c681be66bfc50f1f3fa30d867f8eea1d6cdabaa8257a8add34a4283",
             intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
         ),
         "404E OTS stage-2-850cc" to Expected(
             0..15,
             "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
-            "e98b1a8f38f2ab789af622948d0854fcdd91f677ad74689be1a307e2c77a8176",
+            "f8a4193f5c681be66bfc50f1f3fa30d867f8eea1d6cdabaa8257a8add34a4283",
             intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
         ),
         "404E OTS stage-2-980cc" to Expected(
             0..15,
             "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
-            "e98b1a8f38f2ab789af622948d0854fcdd91f677ad74689be1a307e2c77a8176",
+            "f8a4193f5c681be66bfc50f1f3fa30d867f8eea1d6cdabaa8257a8add34a4283",
             intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
         ),
         "404E OTS stage-2x-850cc" to Expected(
             0..15,
             "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
-            "e98b1a8f38f2ab789af622948d0854fcdd91f677ad74689be1a307e2c77a8176",
+            "f8a4193f5c681be66bfc50f1f3fa30d867f8eea1d6cdabaa8257a8add34a4283",
             intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
         ),
         "404E OTS stage-2x-980cc" to Expected(
             0..15,
             "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
-            "e98b1a8f38f2ab789af622948d0854fcdd91f677ad74689be1a307e2c77a8176",
+            "f8a4193f5c681be66bfc50f1f3fa30d867f8eea1d6cdabaa8257a8add34a4283",
             intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
         ),
         "404E OTS stage-3-alpha" to Expected(
             0..15,
             "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
-            "e98b1a8f38f2ab789af622948d0854fcdd91f677ad74689be1a307e2c77a8176",
+            "f8a4193f5c681be66bfc50f1f3fa30d867f8eea1d6cdabaa8257a8add34a4283",
             intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
         ),
         "404E OTS stage-4-alpha" to Expected(
             0..15,
             "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
-            "e98b1a8f38f2ab789af622948d0854fcdd91f677ad74689be1a307e2c77a8176",
+            "f8a4193f5c681be66bfc50f1f3fa30d867f8eea1d6cdabaa8257a8add34a4283",
             intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
         ),
         "404G stock" to Expected(
             15..15,
             "8c2babd40db6eaea95577cd108379b90c055510c83c13d90656fce8608c08626",
-            "be700833c7ffac1096ae6ddb6e4f3b542b413936fdabe01c2936f5cc16d7f79a",
+            "edff42d366c13d362b4fc1cb662b6ea8c02f6547de08fb014062385172c7437e",
             intArrayOf(-18, -18, -18, -17, -18, -18, -11, -9, -8, -6, -4, -2, -1, 0, 0, -11, 0, 1, 2, 3)
         ),
         "404H stock" to Expected(
             15..15,
             "9aeec208de66ef37cbb486c0262466d3d101d1d5a4a924ccaa1d6d3fef216113",
-            "6901333b53ea8325e1d3beb35ce2725386d5d47b7b6f6411f19f70dd01ac1536",
+            "aaa102121cf0133906f054064e0983d61a438587cff9949ee0010c758af64088",
             intArrayOf(-18, -18, -18, -15, -18, -18, -18, -18, -18, -6, -4, -2, -1, 0, -11, -11, 0, 1, 2, 3)
         ),
         "404H OTS stage-2x-980cc" to Expected(
             0..15,
             "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
-            "e98b1a8f38f2ab789af622948d0854fcdd91f677ad74689be1a307e2c77a8176",
+            "f8a4193f5c681be66bfc50f1f3fa30d867f8eea1d6cdabaa8257a8add34a4283",
             intArrayOf(-18, -18, -18, -15, -18, -18, -18, -18, -18, -6, -4, -2, -1, 0, -11, -11, 0, 1, 2, 3)
         ),
         "404J stock" to Expected(
             15..15,
             "8c2babd40db6eaea95577cd108379b90c055510c83c13d90656fce8608c08626",
-            "be700833c7ffac1096ae6ddb6e4f3b542b413936fdabe01c2936f5cc16d7f79a",
+            "edff42d366c13d362b4fc1cb662b6ea8c02f6547de08fb014062385172c7437e",
             intArrayOf(-18, -18, -18, -17, -18, -18, -11, -9, -8, -6, -4, -2, -1, 0, 0, -11, 0, 1, 2, 3)
         ),
         "404J OTS stage-2-980cc" to Expected(
             0..15,
             "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
-            "e98b1a8f38f2ab789af622948d0854fcdd91f677ad74689be1a307e2c77a8176",
+            "f8a4193f5c681be66bfc50f1f3fa30d867f8eea1d6cdabaa8257a8add34a4283",
             intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
         ),
         "404J OTS stage-2x-980cc" to Expected(
             0..15,
             "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
-            "e98b1a8f38f2ab789af622948d0854fcdd91f677ad74689be1a307e2c77a8176",
+            "f8a4193f5c681be66bfc50f1f3fa30d867f8eea1d6cdabaa8257a8add34a4283",
             intArrayOf(-18, -18, -17, -16, -18, -18, -11, -11, -9, -7, -5, 7, -3, -2, -2, -13, -1, -1, 0, 0)
         ),
         "404L stock" to Expected(
             11..15,
             "1f8e806f59843c16f0a00421e2afd41f2e403898670a07c2025bfbd728ee17ab",
-            "b79c131b84ae31f1f4bf4000d57ccf24f0a6bab51d66c254939c6029bfd36f2a",
+            "aae1eb61d1ae18b31b61f1c10d34554609541a74e276561d231733612d41e42d",
             intArrayOf(-17, -16, -15, -12, -9, -18, -18, -17, -16, -3, -1, 0, 1, 2, -8, -8, 3, 4, 5, 6)
         ),
         "404L OTS stage-2" to Expected(
             0..15,
             "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
-            "e98b1a8f38f2ab789af622948d0854fcdd91f677ad74689be1a307e2c77a8176",
+            "f8a4193f5c681be66bfc50f1f3fa30d867f8eea1d6cdabaa8257a8add34a4283",
             intArrayOf(-17, -16, -15, -12, -9, -18, -18, -17, -16, -3, -1, 0, 1, 2, -8, -8, 3, 4, 5, 6)
         ),
         "404L OTS stage-2x-980cc" to Expected(
             0..15,
             "eacf6ef6657e8509d49c2154a2bec3c5d0015132e01ee0edd01482f77f434f45",
-            "e98b1a8f38f2ab789af622948d0854fcdd91f677ad74689be1a307e2c77a8176",
+            "f8a4193f5c681be66bfc50f1f3fa30d867f8eea1d6cdabaa8257a8add34a4283",
             intArrayOf(-17, -16, -15, -12, -9, -18, -18, -17, -16, -3, -1, 0, 1, 2, -8, -8, 3, 4, 5, 6)
         )
     )
@@ -327,7 +327,7 @@ object TunerSession404e {
             0, 3819, 5165, 9518, 14511, 20691, 26663, 33083, 38431, 46264, 54356, 58010, 61714, 65441
         ),
         // PLSOL FR fix: re-derived from the Funktionsrahmen (rl without pirg and with psagr 250 before); was top 21161 = 495.98 %.
-        xAfter = intArrayOf(0, 1263, 1684, 2948, 4211, 5475, 6739, 8425, 10109, 13057, 16848, 18535, 20219, 21903),
+        xAfter = intArrayOf(0, 1243, 1657, 2900, 4144, 5388, 6631, 8290, 9948, 12849, 16579, 18239, 19896, 21554),
         yAfter = intArrayOf(3000, 3400, 4000, 5000, 6000, 7000, 8000, 10000, 12000, 14000, 16000, 18000, 22000, 24000, 26000, 36000),
         zAfter = intArrayOf(
             0, 2055, 3267, 7791, 11901, 15228, 18713, 22306, 25335, 30312, 36300, 39049, 41923, 44878,
@@ -372,7 +372,7 @@ object TunerSession404e {
             0, 2674, 3618, 6729, 10216, 14444, 18645, 23165, 26877, 32617, 40639, 48023, 55708, 65535
         ),
         // PLSOL FR fix: re-derived from the Funktionsrahmen (rl without pirg and with psagr 250 before); was top 21161 = 495.98 %.
-        xAfter = intArrayOf(0, 821, 1094, 1916, 2737, 3558, 4380, 5476, 6570, 8761, 12047, 15332, 18618, 21903),
+        xAfter = intArrayOf(0, 808, 1077, 1885, 2693, 3502, 4310, 5388, 6466, 8621, 11854, 15088, 18321, 21554),
         yAfter = intArrayOf(3000, 3400, 4000, 5000, 6000, 7000, 8000, 10000, 12000, 14000, 16000, 18000, 22000, 24000, 26000, 36000),
         zAfter = intArrayOf(
             0, 1435, 2287, 5480, 8210, 10704, 13068, 15505, 17735, 21629, 27281, 34037, 40554, 65535,

@@ -117,10 +117,10 @@ class Me7WorkflowContractTest : Me7TestBase() {
     @Test
     fun `KFMIOP rescale produces valid output`() {
         val pair = selectedMap(CalibrationMapSlot.KFMIOP)!!
-        // Loads from the FR relation rl = (p * 1.016 * 1.016 - 70 * 1013 / 1013) * 0.106 * ftbr(tans 0, tmot 96 = 0.914386),
-        // re-derived by hand for the PLSOL FR fix (me7-raw.txt l.54322, l.130334-130343), not computed by Rlsol.
-        val maxMapLoad = 248.346   // 2550 mbar: (2550 * 1.032256 - 70) * 0.096925
-        val maxBoostLoad = 203.323 // 2100 mbar
+        // Loads from the FR relation rl = (p * 1.016 - 70 * 1013 / 1013) * 0.106 * ftbr(tans 0, tmot 96 = 0.914386),
+        // derived by hand (me7-raw.txt l.54322, l.130334-130343; vpsspls 1, #299), not computed by Rlsol.
+        val maxMapLoad = 244.328   // 2550 mbar: (2550 * 1.016 - 70) * 0.096925
+        val maxBoostLoad = 200.014 // 2100 mbar
 
         val result = Kfmiop.calculateKfmiop(pair.second, maxMapLoad, maxBoostLoad)
         assertNotNull(result, "KFMIOP calculator should not return null")

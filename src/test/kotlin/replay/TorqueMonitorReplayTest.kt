@@ -63,8 +63,8 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
     fun `MDNORM and KFMDS follow another sensor when the boost limit stays`() = onDraft({}) { draft ->
         val stock = draft.readBytes()
         typeInto("kfmiop-target-map-pressure", "3000")
-        // rl(1980.5) is 191.25 %, where the stock load axis ends (1980.5 mbar is also what the page analyzes there).
-        typeInto("kfmiop-target-boost-pressure", "1980.5")
+        // rl(2012.2) is 191.25 %, where the stock load axis ends (2012.2 mbar is also what the page analyzes there).
+        typeInto("kfmiop-target-boost-pressure", "2012.2")
         click("kfmiop-write-button")
         waitForTag("write-confirm-yes")
         click("write-confirm-yes")

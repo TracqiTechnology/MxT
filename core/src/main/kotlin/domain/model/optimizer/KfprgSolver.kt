@@ -17,7 +17,7 @@ import kotlin.math.sqrt
  *   rl = (ps × FPBRKDS − pirg_w) × fupsrl_w
  *   where pirg_w = KFPRG(nmot, wnw) × fho_w and fupsrl_w = KFURL × ftbr_w
  *
- * VPSSPLS belongs only to the set-point chain, plsol = pssol / VPSSPLS (l.130343, l.142841-142843); a MEASURED
+ * vpsspls_w belongs only to the set-point chain, plsol = pssol / vpsspls_w (l.130343, l.142841-142843); a MEASURED
  * pressure does not get it. [rlFromManifoldPressure] is this relation (#219).
  *
  * Calibration method (me7-raw.txt line 54393):
@@ -52,9 +52,8 @@ object KfprgSolver {
      *
      *     rl = (ps * fpbrkds - KFPRG * fho) * KFURL * ftbr,   fho = pu / 1013
      *
-     * [ps] is not a set point: it gets no VPSSPLS. VPSSPLS (1.016) is only in plsol = pssol / vpsspls_w
-     * (l.130343, l.142841-142843), which is why [domain.model.rlsol.Rlsol.rlsol], the inverse of that chain,
-     * must not be fed a measured pressure (#219). No external EGR. Linear in [ps], not clamped.
+     * [ps] is not a set point: it gets no vpsspls_w, which is only in plsol = pssol / vpsspls_w (l.130343,
+     * l.142841-142843; #219). No external EGR. Linear in [ps], not clamped.
      *
      * @param pu Barometric pressure (mbar)
      * @param ps Measured (or estimated) manifold pressure (mbar)

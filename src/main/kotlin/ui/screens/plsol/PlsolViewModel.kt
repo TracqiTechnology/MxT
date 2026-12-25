@@ -124,7 +124,7 @@ object PlsolUiMapper {
         val rpmVal = maxRpm.toIntOrNull()?.takeIf { it > 0 } ?: fallback.rpm
 
         // Adaptive VE (MED17): psrs_w = rlsol / fupsrls_w + pbrints_w.
-        // Static VE (ME7/MED9): KFURL slope, scaled by ftbr, with pirg, fpbrkds and vpsspls.
+        // Static VE (ME7/MED9): KFURL slope, scaled by ftbr, with pirg and fpbrkds.
         val plsol = if (usesAdaptiveVe) Plsol.med17(kfurlVal, pbrintsVal)
         else Plsol(pu, tans, kfurlVal)
 

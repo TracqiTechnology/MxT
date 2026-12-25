@@ -30,9 +30,6 @@ object Me7Simulator {
     /** Conversion factor: 1 mbar = 0.0145038 PSI */
     private const val MBAR_TO_PSI = 0.0145038
 
-    /** Pressure ratio vpsspls_w from Plsol.kt (me7-raw.txt line 142841) */
-    private const val VPSSPLS = 1.016
-
     // ── Chain diagnosis thresholds ──────────────────────────────────
 
     /** Link 1: rlsol must be within this fraction of LDRXN to be "on target" */
@@ -266,7 +263,7 @@ object Me7Simulator {
      * @see documentation/me7-boost-control.md §3b
      */
     fun computePlsol(pssol: Double): Double {
-        return pssol / VPSSPLS
+        return pssol / Plsol.VPSSPLS_THROTTLE_OPEN
     }
 
     // ── Reverse path: pvdks → rl_w ───────────────────────────────────

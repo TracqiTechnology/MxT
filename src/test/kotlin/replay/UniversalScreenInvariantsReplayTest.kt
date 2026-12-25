@@ -293,7 +293,7 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             assertTrue(textUnder("kfmiop-write-status").contains("Written successfully"))
             awaitMapParsed {
                 val iop = projectFixture!!.findMap(CalibrationMapSlot.KFMIOP)?.second
-                iop != null && iop.xAxis.last() > 240.0
+                iop != null && kotlin.math.abs(iop.xAxis.last() - 239.279) < 0.1 // rl(2500 mbar) as the file holds it: 10209 x 0.023438
             }
 
             assertKfmirlFollows()
