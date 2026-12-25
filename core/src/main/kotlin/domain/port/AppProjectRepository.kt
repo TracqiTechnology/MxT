@@ -51,6 +51,7 @@ interface AppProjectRepository {
         workingBin: File = stockBin,
         r0Name: String = "Stock",
         setup: CarSetup = CarSetup(),
+        profileSource: String? = null,
     ): Car
 
     fun createCarWithoutBin(
@@ -62,6 +63,7 @@ interface AppProjectRepository {
         profileName: String?,
         partNumber: String?,
         setup: CarSetup = CarSetup(),
+        profileSource: String? = null,
     ): Car
 
     fun openCar(id: String)
@@ -130,6 +132,7 @@ interface AppProjectRepository {
         profileName: String?,
         partNumber: String?,
         setup: CarSetup = CarSetup(),
+        profileSource: String? = null,
     ): Car = throw UnsupportedOperationException("Unfiled is not available")
 
     /** What a log says about itself and the families it can belong to (none when it is not a log MxT reads). */

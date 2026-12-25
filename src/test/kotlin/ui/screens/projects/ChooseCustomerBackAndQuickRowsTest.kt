@@ -2,6 +2,7 @@ package ui.screens.projects
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -125,5 +126,44 @@ class ChooseCustomerBackAndQuickRowsTest {
         assertEquals(0, updated.revisions.single().number)
         assertEquals(0, updated.activeRevision)
         assertTrue(updated.workingBin != null && File(updated.workingBin!!).isFile)
+    }
+
+    @Test
+    fun `Plotter import of a BIN that cannot be read says so and leaves the car without a BIN`() = runComposeUiTest {
+        val customer = fixture.controller.addCustomer("Marco Ruiz")
+        val car = fixture.controller.createCarWithoutBin(
+            customerId = customer.id,
+            name = "Log-only S4",
+            family = EcuPlatform.ME7,
+            workingBin = null,
+            definitions = CarDefinitions(),
+            profileName = Car.NO_PROFILE,
+            partNumber = null,
+        )
+        fixture.controller.openCar(car.id)
+
+        // Picked in the chooser, gone by the time it is copied.
+        val gone = File(fixture.root, "8D0907551M-0002.bin")
+        val chooser = object : FileChooser {
+            override fun open(title: String, filter: ((String) -> Boolean)?): File? = gone
+            override fun save(title: String, suggestedName: String?): File? = null
+        }
+
+        setContent {
+            MxTTheme {
+                CompositionLocalProvider(LocalFileChooser provides chooser) {
+                    fixture.ProvideKoin { LogPlotterScreen(car = fixture.controller.openCar.value ?: car) }
+                }
+            }
+        }
+        waitForIdle()
+        onNodeWithTag("plotter-import-bin").performClick()
+        waitForIdle()
+        if (onAllNodesWithTagExists("import-confirm")) onNodeWithTag("import-confirm").performClick()
+        waitForIdle()
+
+        onNodeWithTag("plotter-import-error").assertTextContains("Could not import 8D0907551M-0002.bin", substring = true)
+        assertTrue(fixture.controller.openCar.value!!.revisions.isEmpty(), "nothing was imported")
+        onNodeWithTag("plotter-import-bin").assertExists()
     }
 }

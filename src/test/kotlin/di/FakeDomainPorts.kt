@@ -1132,9 +1132,9 @@ class FakeAppProjectRepository(initialCar: Car? = null) : AppProjectRepository {
     override fun addCustomer(name: String, email: String?): Customer = Customer("c-${name.hashCode()}", name, email, createdAt = "2026-01-01T00:00:00Z")
     override fun openCustomer(id: String) {}
     override fun closeCustomer() { _openCustomer.value = null }
-    override fun createCar(customerId: String, name: String, family: EcuPlatform, stockBin: File, definitions: CarDefinitions, profileName: String?, partNumber: String?, workingBin: File, r0Name: String, setup: CarSetup): Car =
+    override fun createCar(customerId: String, name: String, family: EcuPlatform, stockBin: File, definitions: CarDefinitions, profileName: String?, partNumber: String?, workingBin: File, r0Name: String, setup: CarSetup, profileSource: String?): Car =
         Car("car-${name.hashCode()}", customerId, name, family, createdAt = "2026-01-01T00:00:00Z")
-    override fun createCarWithoutBin(customerId: String, name: String, family: EcuPlatform, workingBin: String?, definitions: CarDefinitions, profileName: String?, partNumber: String?, setup: CarSetup): Car =
+    override fun createCarWithoutBin(customerId: String, name: String, family: EcuPlatform, workingBin: String?, definitions: CarDefinitions, profileName: String?, partNumber: String?, setup: CarSetup, profileSource: String?): Car =
         Car("car-${name.hashCode()}", customerId, name, family, createdAt = "2026-01-01T00:00:00Z")
     override fun openCar(id: String) { _openCar.value = _cars.value.firstOrNull { it.id == id } }
     override fun closeCar() { _openCar.value = null }

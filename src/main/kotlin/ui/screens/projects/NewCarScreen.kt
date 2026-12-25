@@ -97,7 +97,7 @@ fun NewCarScreen(navState: NavigationState) {
     var detection by remember(bin) { mutableStateOf<Detection?>(null) }
     var initialStrategy by remember(bin) { mutableStateOf<CalibrationStrategy?>(null) }
     var family by remember { mutableStateOf<EcuPlatform?>(null) }
-    var profileName by remember { mutableStateOf<String?>(null) }   // chosen profile
+    var profile by remember { mutableStateOf<ConfigurationProfile?>(null) }   // chosen profile
     var noProfile by remember { mutableStateOf(false) }             // "No profile" chosen explicitly
     var xdf by remember { mutableStateOf<File?>(null) }
     var kp by remember { mutableStateOf<File?>(null) }
@@ -114,7 +114,7 @@ fun NewCarScreen(navState: NavigationState) {
         initialStrategy = result.family?.let { calibration.recommendStrategy(it, result.definitions.picked) }
         detection = result
         family = result.family
-        profileName = result.preselectedProfile?.name
+        profile = result.preselectedProfile
         noProfile = false
         xdf = result.definitions.pickedXdf
         kp = result.definitions.pickedKp
@@ -146,7 +146,7 @@ fun NewCarScreen(navState: NavigationState) {
     // The profiles offered: those that matched the BIN when the family is the detected one, else the family's.
     val profileOptions = if (det != null && family != null && family in det.families && det.profiles.isNotEmpty())
         det.profiles.filter { it.ecuPlatform == family!!.name } else familyProfiles
-    val profileChosen = nativeOnly || profileName != null || noProfile
+    val profileChosen = nativeOnly || profile != null || noProfile
     val canCreate = if (bin != null) {
         det != null && family != null && carName.isNotBlank() && profileChosen && customer != null &&
             (!hasStrategy || (!reading && confirmed != null))
@@ -309,7 +309,7 @@ fun NewCarScreen(navState: NavigationState) {
                             TqLink(if (changing) "Done" else "Change", onClick = { changing = !changing }, modifier = Modifier.testTag("new-car-change"))
                         }
 
-                        val selected = profileName?.takeUnless { nativeOnly }?.let { n -> familyProfiles.firstOrNull { it.name == n } }
+                        val selected = profile?.takeUnless { nativeOnly }?.takeIf { it.ecuPlatform == family?.name }
                         val xdfName = xdf?.name
                         val defsLine = when {
                             det.definitions.none -> "No definitions found next to the BIN"
@@ -338,14 +338,14 @@ fun NewCarScreen(navState: NavigationState) {
                             Column {
                                 profileOptions.forEachIndexed { i, p ->
                                     ChoiceRow(
-                                        selected = !noProfile && profileName == p.name, label = p.name,
-                                        onClick = { profileName = p.name; noProfile = false },
+                                        selected = !noProfile && profile == p, label = p.name,
+                                        onClick = { profile = p; noProfile = false },
                                         modifier = Modifier.testTag("new-car-profile-option-$i"),
                                     )
                                 }
                                 ChoiceRow(
                                     selected = noProfile, label = "No profile",
-                                    onClick = { noProfile = true; profileName = null },
+                                    onClick = { noProfile = true; profile = null },
                                     modifier = Modifier.testTag("new-car-profile-none"),
                                 )
                             }
@@ -358,7 +358,7 @@ fun NewCarScreen(navState: NavigationState) {
                                     ChoiceRow(
                                         selected = family == f, label = f.displayName,
                                         onClick = {
-                                            if (family != f) { family = f; profileName = null; noProfile = false }
+                                            if (family != f) { family = f; profile = null; noProfile = false }
                                         },
                                         modifier = Modifier.testTag("new-car-family-${f.name}"),
                                     )
@@ -414,7 +414,9 @@ fun NewCarScreen(navState: NavigationState) {
                                     customerId = owner.id, name = carName, family = chosenFamily, stockBin = picked,
                                     definitions = definitions,
                                     setup = CarSetup(calibrationStrategy = confirmed),
-                                    profileName = if (noProfile || nativeOnly) Car.NO_PROFILE else profileName,
+                                    profileName = if (noProfile || nativeOnly) Car.NO_PROFILE else profile?.name,
+                                    profileSource = profile?.takeUnless { noProfile || nativeOnly }
+                                        ?.let { Car.sourceOf(it, defaults) },
                                     partNumber = det?.matchedPartNumber?.takeIf { chosenFamily in det.families },
                                     workingBin = picked,
                                 )

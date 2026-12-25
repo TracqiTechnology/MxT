@@ -182,6 +182,7 @@ class ProjectStore(val root: File) {
         /** Record the car's own R0 as the working BIN instead of [workingBin] (the caller's file is never kept). */
         workingBinIsR0: Boolean = false,
         copyNoticePending: Boolean = false,
+        profileSource: String? = null,
     ): Car = locked {
         val id = newCarId(customerId, name)
         val now = Instant.now().toString()
@@ -202,6 +203,7 @@ class ProjectStore(val root: File) {
                 id = id, customerId = customerId, name = name.trim(), family = family,
                 workingBin = (if (workingBinIsR0) revisionBin(id, 0) else workingBin).absolutePath,
                 definitions = definitions, profileName = profileName,
+                    profileSource = profileSource.takeIf { !profileName.isNullOrEmpty() },
                 partNumber = partNumber, setup = setup, createdAt = now, copyNoticePending = copyNoticePending,
                 revisions = listOf(
                     Revision(
@@ -228,6 +230,7 @@ class ProjectStore(val root: File) {
         profileName: String?,
         partNumber: String?,
         setup: CarSetup = CarSetup(),
+        profileSource: String? = null,
     ): Car = locked {
         val id = newCarId(customerId, name)
         try {
@@ -244,6 +247,7 @@ class ProjectStore(val root: File) {
                 Car(
                     id = id, customerId = customerId, name = name.trim(), family = family,
                     workingBin = workingBin, definitions = definitions, profileName = profileName,
+                    profileSource = profileSource.takeIf { !profileName.isNullOrEmpty() },
                     partNumber = partNumber, setup = setup, createdAt = Instant.now().toString(),
                     definitionLibrary = listOfNotNull(initialDef),
                 )

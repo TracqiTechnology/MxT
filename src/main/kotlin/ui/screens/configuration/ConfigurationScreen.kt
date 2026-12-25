@@ -747,13 +747,13 @@ internal fun AutoApplyProfile(navState: NavigationState, onlyWhenRecorded: Boole
     if (ui.navigation.currentCarContext().car?.setup?.calibrationStrategy == CalibrationStrategy.OEM) return
     val profileName = wsState.openCarProfileName
 
-    val profileToApply = remember(wsState.defaultProfiles, wsState.userProfiles, platform, profileName, onlyWhenRecorded) {
+    val car = ui.navigation.currentCarContext().car
+    val profileToApply = remember(wsState.defaultProfiles, wsState.userProfiles, platform, profileName, car, onlyWhenRecorded) {
         when (profileName) {
             null -> if (onlyWhenRecorded) null else wsState.defaultProfiles.firstOrNull { it.ecuPlatform == platform.name }
             Car.NO_PROFILE -> null
-            // A loaded or saved profile wins a name clash with a bundled one (#331).
-            else -> (wsState.userProfiles + wsState.defaultProfiles)
-                .firstOrNull { it.name == profileName && it.ecuPlatform == platform.name }
+            // The car says which of two profiles of one name it was given (#331).
+            else -> car?.profileFrom(wsState.defaultProfiles, wsState.userProfiles)?.takeIf { it.ecuPlatform == platform.name }
         }
     }
     LaunchedEffect(calState.tables, profileToApply) {

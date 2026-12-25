@@ -211,14 +211,16 @@ class QuickStart(
         busyWith = file.name
         try {
             // OEM Bosch uses manual map assignments, so no DS1 profile is attached (as on the New car screen).
-            val profile = if (strategy == CalibrationStrategy.OEM) Car.NO_PROFILE
-            else detection.preselectedProfile?.takeIf { it.ecuPlatform == family.name }?.name
+            val detected = detection.preselectedProfile
+                ?.takeIf { strategy != CalibrationStrategy.OEM && it.ecuPlatform == family.name }
+            val profile = if (strategy == CalibrationStrategy.OEM) Car.NO_PROFILE else detected?.name
+            val profileSource = detected?.let { Car.sourceOf(it, projectRepo.defaultProfiles.value) }
             landing(file, { car: Car -> calibrationLanding(family, car) }) {
                 projectRepo.startCarFromBin(
                     bin = file, name = carName(file), family = family,
                     definitions = detection.definitions.picked, profileName = profile,
                     partNumber = detection.matchedPartNumber?.takeIf { family in detection.families },
-                    setup = CarSetup(calibrationStrategy = strategy),
+                    setup = CarSetup(calibrationStrategy = strategy), profileSource = profileSource,
                 )
             }
         } catch (e: QuickStartRefused) {

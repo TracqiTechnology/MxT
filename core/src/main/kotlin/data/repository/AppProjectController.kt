@@ -232,6 +232,7 @@ class AppProjectController(
         workingBin: File,
         r0Name: String,
         setup: CarSetup,
+        profileSource: String?,
     ): Car = store.createCar(
         customerId = customerId,
         name = name,
@@ -243,6 +244,7 @@ class AppProjectController(
         workingBin = workingBin,
         r0Name = r0Name,
         setup = setup,
+        profileSource = profileSource,
     )
 
     override fun createCarWithoutBin(
@@ -254,6 +256,7 @@ class AppProjectController(
         profileName: String?,
         partNumber: String?,
         setup: CarSetup,
+        profileSource: String?,
     ): Car = store.createCarWithoutBin(
         customerId = customerId,
         name = name,
@@ -263,6 +266,7 @@ class AppProjectController(
         profileName = profileName,
         partNumber = partNumber,
         setup = setup,
+        profileSource = profileSource,
     )
 
     override fun openCar(id: String) {
@@ -525,7 +529,7 @@ class AppProjectController(
 
     override fun setProfileName(name: String?) {
         val open = _openCar.value ?: return
-        store.updateCar(open.id) { it.copy(profileName = name) }
+        store.updateCar(open.id) { it.copy(profileName = name, profileSource = null) }
     }
 
     override fun applyProfile(
@@ -633,6 +637,7 @@ class AppProjectController(
         profileName: String?,
         partNumber: String?,
         setup: CarSetup,
+        profileSource: String?,
     ): Car {
         val unfiled = store.ensureUnfiledCustomer()
         val car = try {
@@ -640,7 +645,7 @@ class AppProjectController(
             store.createCar(
                 customerId = unfiled.id, name = name, family = family, stockBin = bin,
                 definitions = definitions, profileName = profileName, partNumber = partNumber,
-                workingBin = bin, workingBinIsR0 = true, setup = setup, copyNoticePending = true,
+                workingBin = bin, workingBinIsR0 = true, setup = setup, copyNoticePending = true, profileSource = profileSource,
             )
         } catch (e: Exception) {
             throw QuickStartRefused("Could not copy ${bin.name} into a new car: ${e.message ?: e.javaClass.simpleName}")
@@ -805,6 +810,8 @@ class AppProjectController(
             }
             current.copy(
                 profileName = if (recordProfileName) profile.name else current.profileName,
+                profileSource = if (recordProfileName) Car.sourceOf(profile, profileCatalog.defaultProfiles.value)
+                else current.profileSource,
                 setup = nextSetup,
                 definitionLibrary = updatedLib,
             )
