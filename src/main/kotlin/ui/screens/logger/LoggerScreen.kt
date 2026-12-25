@@ -1,67 +1,23 @@
 package ui.screens.logger
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.rememberScrollbarAdapter
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import data.logger.ConnectionType
-import data.logger.LogSample
-import data.logger.LogVariable
 import data.logger.LoggerManager
-import data.logger.LoggerMode
-import data.logger.LoggerStatus
-import data.logger.UdsLoggingMethod
-import data.logger.uds.CanAdapterType
-import data.logger.uds.PcanChannel
-import data.logger.uds.PcanChannelInfo
-import data.logger.uds.PcanChannelState
-import data.logger.uds.PcanEnvironmentStatus
-import data.logger.uds.StandardUdsDids
-import data.logger.uds.UdsProbeResult
 import data.model.EcuPlatform
 import ui.navigation.currentCarContext
 import ui.screens.a2lecu.A2lToEcuPage
 import ui.screens.sniffer.RamSnifferPage
-import data.parser.ecu.EcuFile
 import di.rememberLoggerViewModel
 import di.rememberRecordingCoordinator
 import domain.port.RecordingCoordinator
 import domain.port.RecordingSaveStatus
-import ui.components.ChartSeries
-import ui.components.LineChart
-import ui.components.LocalFileChooser
-import ui.components.niceTickValues
-import ui.theme.TqTheme
-import java.io.File
-import java.text.DecimalFormat
 
 /** Replaces the logger a screen creates (the replay sessions provide a [MockLoggerProcess] here). */
 val LocalLoggerManager = staticCompositionLocalOf<LoggerManager?> { null }
@@ -229,48 +185,6 @@ fun LoggerScreen(
                     recentSamples = recentSamples
                 )
             }
-        }
-    }
-}
-
-@Composable
-internal fun SectionTitle(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.titleSmall,
-        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
-    )
-}
-
-@Composable
-internal fun FilePickerRow(
-    label: String,
-    value: String,
-    onValueChange: (String) -> Unit,
-    filterDescription: String,
-    filter: ((String) -> Boolean)? = null
-) {
-    val fileChooser = LocalFileChooser.current
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            label = { Text(label) },
-            singleLine = true,
-            modifier = Modifier.weight(1f),
-            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        IconButton(onClick = {
-            val picked = fileChooser.open("Select $filterDescription", filter)
-            if (picked != null) {
-                onValueChange(picked.absolutePath)
-            }
-        }) {
-            Icon(Icons.Default.FolderOpen, contentDescription = "Browse")
         }
     }
 }

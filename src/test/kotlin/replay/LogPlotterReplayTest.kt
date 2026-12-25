@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
@@ -122,9 +123,9 @@ class LogPlotterReplayTest : ProjectReplayTest() {
 
             // Configure mock replay & record live pull
             openLoggerConnection()
-            onNode(hasSetTextAction() and hasText("ME7Logger.exe")).performScrollTo().performTextReplacement("C:\\ME7Logger\\ME7Logger.exe")
-            onNode(hasSetTextAction() and hasText(".ecu File")).performScrollTo().performTextReplacement(ecuFile.absolutePath)
-            onNode(hasSetTextAction() and hasText(".cfg File")).performScrollTo().performTextReplacement(replayLog.absolutePath)
+            onNode(hasSetTextAction() and hasContentDescription("ME7Logger.exe")).performScrollTo().performTextReplacement("C:\\ME7Logger\\ME7Logger.exe")
+            onNode(hasSetTextAction() and hasContentDescription(".ecu File")).performScrollTo().performTextReplacement(ecuFile.absolutePath)
+            onNode(hasSetTextAction() and hasContentDescription(".cfg File")).performScrollTo().performTextReplacement(replayLog.absolutePath)
             waitForIdle()
             onNodeWithText("Connect").performScrollTo().performClick()
             awaitText("Connected", timeoutMs = 15_000)
