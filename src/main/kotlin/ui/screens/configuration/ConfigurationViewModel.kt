@@ -10,6 +10,7 @@ import domain.model.me7.Hack5120Mode
 import domain.model.optimizer.KfurlSolver
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
+import domain.port.OptimizerSettings
 import domain.port.ProjectWorkspaceState
 import domain.session.CarSession
 import ecu.registry.EcuModules
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import ui.components.parseDecimalOrNull
 import java.io.Closeable
 import java.io.File
 
@@ -66,6 +68,8 @@ data class ConfigurationUiState(
     val a2lCharCount: Int = 0,
     val kpFile: File = File(""),
     val kpLoaded: Boolean = false,
+    val csvFile: File = File(""),
+    val csvLoaded: Boolean = false,
     val filesLoaded: Boolean = false,
     val xdfParseError: String? = null,
     val a2lParseError: String? = null,
@@ -81,6 +85,9 @@ data class ConfigurationUiState(
     val kfurlMissingReason: String? = null,
     val pickerSlotId: String? = null,
     val kfurlPickerOpen: Boolean = false,
+    val mapToleranceText: String = "30.0",
+    val kfldimxOverheadText: String = "8.0",
+    val minThrottleText: String = "80.0",
     val usesAutoDetectedLogs: Boolean = false,
     val logHeadersExpanded: Boolean = false,
     val logHeaders: Map<Me7LogFileContract.Header, String> =
@@ -111,8 +118,19 @@ class ConfigurationViewModel(
     private var activePlatform: EcuPlatform = session.context.family
     private var lastCarId: String? = session.workspace.state.value.openCarId
     private var vinDraft: String = session.workspace.state.value.openCarVin.orEmpty()
+    private var lastOptimizerSettings: OptimizerSettings = session.settings.loadOptimizerSettings()
+    private var mapToleranceDraft: String = lastOptimizerSettings.mapToleranceMbar.toString()
+    private var kfldimxOverheadDraft: String = lastOptimizerSettings.kfldimxOverheadPercent.toString()
+    private var minThrottleDraft: String = lastOptimizerSettings.minThrottleAngle.toString()
 
-    private val _uiState = MutableStateFlow(ConfigurationUiState(platform = activePlatform))
+    private val _uiState = MutableStateFlow(
+        ConfigurationUiState(
+            platform = activePlatform,
+            mapToleranceText = mapToleranceDraft,
+            kfldimxOverheadText = kfldimxOverheadDraft,
+            minThrottleText = minThrottleDraft,
+        )
+    )
     val uiState: StateFlow<ConfigurationUiState> = _uiState.asStateFlow()
 
     init {
@@ -133,6 +151,11 @@ class ConfigurationViewModel(
                 recomputeState()
             }
         }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.settings.optimizerSettings.collect {
+                recomputeState()
+            }
+        }
     }
 
     fun setPlatform(platform: EcuPlatform) {
@@ -146,6 +169,7 @@ class ConfigurationViewModel(
     fun lastXdfDirectory(): String = session.workspace.lastXdfDirectory()
     fun lastBinDirectory(): String = session.workspace.lastBinDirectory()
     fun lastKpDirectory(): String = session.workspace.lastKpDirectory()
+    fun lastCsvDirectory(): String = session.workspace.lastCsvDirectory()
 
     fun onXdfSelected(file: File) {
         session.workspace.selectXdfFile(file)
@@ -161,6 +185,60 @@ class ConfigurationViewModel(
 
     fun onKpSelected(file: File) {
         session.workspace.selectKpFile(file)
+    }
+
+    fun onCsvSelected(file: File) {
+        session.workspace.selectCsvFile(file)
+    }
+
+    fun onClearKp() {
+        session.workspace.clearKpFile()
+    }
+
+    fun onClearCsv() {
+        session.workspace.clearCsvFile()
+    }
+
+    fun onMapToleranceChanged(text: String) {
+        var toSave: OptimizerSettings? = null
+        synchronized(stateLock) {
+            mapToleranceDraft = text
+            _uiState.update { it.copy(mapToleranceText = text) }
+            text.parseDecimalOrNull()?.takeIf { it.isFinite() && it in 0.0001..1000.0 }?.let { v ->
+                val updated = session.settings.loadOptimizerSettings().copy(mapToleranceMbar = v)
+                lastOptimizerSettings = updated
+                toSave = updated
+            }
+        }
+        toSave?.let { session.settings.saveOptimizerSettings(it) }
+    }
+
+    fun onKfldimxOverheadChanged(text: String) {
+        var toSave: OptimizerSettings? = null
+        synchronized(stateLock) {
+            kfldimxOverheadDraft = text
+            _uiState.update { it.copy(kfldimxOverheadText = text) }
+            text.parseDecimalOrNull()?.takeIf { it.isFinite() && it in 0.0..100.0 }?.let { v ->
+                val updated = session.settings.loadOptimizerSettings().copy(kfldimxOverheadPercent = v)
+                lastOptimizerSettings = updated
+                toSave = updated
+            }
+        }
+        toSave?.let { session.settings.saveOptimizerSettings(it) }
+    }
+
+    fun onMinThrottleChanged(text: String) {
+        var toSave: OptimizerSettings? = null
+        synchronized(stateLock) {
+            minThrottleDraft = text
+            _uiState.update { it.copy(minThrottleText = text) }
+            text.parseDecimalOrNull()?.takeIf { it.isFinite() && it in 0.0..100.0 }?.let { v ->
+                val updated = session.settings.loadOptimizerSettings().copy(minThrottleAngle = v)
+                lastOptimizerSettings = updated
+                toSave = updated
+            }
+        }
+        toSave?.let { session.settings.saveOptimizerSettings(it) }
     }
 
     fun onVinChanged(value: String) {
@@ -270,9 +348,26 @@ class ConfigurationViewModel(
         synchronized(stateLock) {
             val ws = session.workspace.state.value
             val cal = session.calibration.state.value
-            if (ws.openCarId != lastCarId) {
+            val opt = session.settings.optimizerSettings.value
+            val carChanged = ws.openCarId != lastCarId
+            if (carChanged) {
                 lastCarId = ws.openCarId
                 vinDraft = ws.openCarVin.orEmpty()
+                lastOptimizerSettings = opt
+                mapToleranceDraft = opt.mapToleranceMbar.toString()
+                kfldimxOverheadDraft = opt.kfldimxOverheadPercent.toString()
+                minThrottleDraft = opt.minThrottleAngle.toString()
+            } else if (opt != lastOptimizerSettings) {
+                if (opt.mapToleranceMbar != lastOptimizerSettings.mapToleranceMbar) {
+                    mapToleranceDraft = opt.mapToleranceMbar.toString()
+                }
+                if (opt.kfldimxOverheadPercent != lastOptimizerSettings.kfldimxOverheadPercent) {
+                    kfldimxOverheadDraft = opt.kfldimxOverheadPercent.toString()
+                }
+                if (opt.minThrottleAngle != lastOptimizerSettings.minThrottleAngle) {
+                    minThrottleDraft = opt.minThrottleAngle.toString()
+                }
+                lastOptimizerSettings = opt
             }
 
             val platform = activePlatform
@@ -317,7 +412,7 @@ class ConfigurationViewModel(
                     isKfzwPrimary = slot.isKfzwPrimary,
                     isConfigured = configured,
                     selectedDefinition = selected?.first,
-                    selectedName = selected?.first?.tableName ?: "Undefined",
+                    selectedName = selected?.first?.tableName ?: "Not found",
                     selectedUnit = selected?.first?.zAxis?.unit ?: "-",
                     missingReason = missingReason,
                     recommendedPredicate = slot.recommendedPredicate
@@ -370,6 +465,8 @@ class ConfigurationViewModel(
                     a2lCharCount = ws.a2lCharacteristicCount,
                     kpFile = ws.kpFile,
                     kpLoaded = ws.kpLoaded,
+                    csvFile = ws.csvFile,
+                    csvLoaded = ws.csvLoaded,
                     filesLoaded = ws.filesLoaded,
                     xdfParseError = ws.xdfParseError,
                     a2lParseError = ws.a2lParseError,
@@ -382,6 +479,9 @@ class ConfigurationViewModel(
                     kfurlTables = kfurlTables,
                     kfurlSelectedDefinition = selectedKfurl,
                     kfurlMissingReason = kfurlMissingReason,
+                    mapToleranceText = mapToleranceDraft,
+                    kfldimxOverheadText = kfldimxOverheadDraft,
+                    minThrottleText = minThrottleDraft,
                     usesAutoDetectedLogs = usesAutoDetectedLogs,
                     logHeaders = ws.logHeaders,
                     customizedHeaderCount = customizedHeaders

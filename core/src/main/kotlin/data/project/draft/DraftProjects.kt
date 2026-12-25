@@ -60,6 +60,9 @@ interface DraftProjects {
     /** Called before a draft is made from revision [parent], so what belongs to the BIN starts as the parent has it. */
     fun draftStarting(carId: String, parent: Int) {}
 
+    /** Clears any draft-scoped 5120-hack override when an unreadable draft is discarded. */
+    fun clearDraftHack5120(carId: String) {}
+
     /** Points the car's working BIN (the one Calibration writes to) at [bin]. */
     fun setWorkingBin(carId: String, bin: File)
 

@@ -42,6 +42,7 @@ import ui.components.parseDecimalOrNull
 import ui.components.tq.Kicker
 import ui.components.tq.Plate
 import ui.components.tq.PlateVariant
+import ui.components.tq.TqLink
 import ui.theme.TqColors
 import ui.theme.TqFonts
 import ui.theme.TqTheme
@@ -111,6 +112,7 @@ internal fun PlotterDataPanel(
     onRemoveCohort: (String) -> Unit,
     onPickFolderForCohort: (String) -> Unit,
     onPickFilesForCohort: (String) -> Unit,
+    onImportBin: (() -> Unit)? = null,
 ) {
     val tq = TqTheme.colors
     val panelBg = if (tq.isDark) tq.nav.copy(alpha = 0.55f) else tq.nav.copy(alpha = 0.94f)
@@ -208,6 +210,7 @@ internal fun PlotterDataPanel(
                 onSelectBestPerLog = onSelectBestPerLog,
                 onClearPulls = onClearPulls,
                 onAddExternalCsv = onAddExternalCsv,
+                onImportBin = onImportBin,
                 onToggleExpanded = onToggleExpanded,
                 tq = tq,
                 modifier = Modifier.weight(1f),
@@ -246,6 +249,7 @@ internal fun PlotterDataPanel(
                 onClearAllLogs = onClearAllLogs,
                 onAddExternalCsv = onAddExternalCsv,
                 onRemoveExternal = onRemoveExternal,
+                onImportBin = onImportBin,
                 onToggleExpanded = onToggleExpanded,
                 tq = tq,
                 modifier = Modifier.weight(1f),
@@ -279,6 +283,7 @@ private fun PullsPanelBody(
     onSelectBestPerLog: () -> Unit,
     onClearPulls: () -> Unit,
     onAddExternalCsv: () -> Unit,
+    onImportBin: (() -> Unit)?,
     onToggleExpanded: () -> Unit,
     tq: TqColors,
     modifier: Modifier = Modifier,
@@ -545,6 +550,11 @@ private fun PullsPanelBody(
         }
     }
 
+    // Optional no-BIN notice above footer (`QuickPlotter`)
+    if (onImportBin != null) {
+        PlotterNoBinFooter(onImportBin = onImportBin, tq = tq)
+    }
+
     // Bottom footer: + Add CSV…   ‹ Hide
     Row(
         modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
@@ -720,6 +730,7 @@ private fun FullLogPanelBody(
     onClearAllLogs: () -> Unit,
     onAddExternalCsv: () -> Unit,
     onRemoveExternal: (String) -> Unit,
+    onImportBin: (() -> Unit)?,
     onToggleExpanded: () -> Unit,
     tq: TqColors,
     modifier: Modifier = Modifier,
@@ -852,6 +863,10 @@ private fun FullLogPanelBody(
         }
     }
 
+    if (onImportBin != null) {
+        PlotterNoBinFooter(onImportBin = onImportBin, tq = tq)
+    }
+
     Row(modifier = Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         AmberLink("+ Add CSV…", "plotter-add-csv", onClick = onAddExternalCsv, tq = tq)
         Spacer(Modifier.weight(1f))
@@ -863,3 +878,38 @@ private fun FullLogPanelBody(
 internal fun noLogsText(hasRevisions: Boolean): String =
     if (hasRevisions) "No logs stored on this car yet. Import logs into a revision or click + Add CSV… below."
     else "No logs stored on this car yet. Click + Add CSV… below."
+
+/** Sidebar footer shown above `+ Add CSV…` only when the car has no BIN yet (`QuickPlotter`). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PlotterNoBinFooter(onImportBin: () -> Unit, tq: TqColors) {
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                drawLine(tq.line, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 1.dp.toPx())
+            }
+            .padding(top = 10.dp, bottom = 2.dp)
+            .testTag("plotter-no-bin-notice"),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = "This car has no BIN yet.",
+            style = TqTheme.typography.bodySmall,
+            color = tq.text3,
+            modifier = Modifier.align(Alignment.CenterVertically),
+        )
+        TqLink(
+            text = "Import a BIN",
+            onClick = onImportBin,
+            modifier = Modifier.testTag("plotter-import-bin"),
+        )
+        Text(
+            text = "to calibrate.",
+            style = TqTheme.typography.bodySmall,
+            color = tq.text3,
+            modifier = Modifier.align(Alignment.CenterVertically),
+        )
+    }
+}

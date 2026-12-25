@@ -34,8 +34,7 @@ fun CarSectionContent(section: CarSection, car: Car, nav: NavigationState) {
         (wsState.xdfFile.isFile || calState.a2lDefinitions.isNotEmpty() || calState.kpDefinitions.isNotEmpty())
 
     when (section) {
-        // RevisionsScreen renders its own DraftBanner; wrapping it here would duplicate the banner.
-        CarSection.Revisions -> RevisionsScreen(nav)
+        CarSection.Revisions -> WithDraftBanner(nav) { RevisionsScreen(nav) }
         CarSection.Logger -> WithDraftBanner(nav) {
             LoggerScreen(
                 ecuPlatform = car.family,
@@ -43,13 +42,15 @@ fun CarSectionContent(section: CarSection, car: Car, nav: NavigationState) {
             )
         }
         is CarSection.Plotter -> WithDraftBanner(nav) { LogPlotterScreen(car, section.initialLogId) }
-        is CarSection.Calibration -> Column(modifier = Modifier.fillMaxSize()) {
-            CopyNotice(car)
-            WithDraftBanner(nav, modifier = Modifier.weight(1f)) {
-                if (isConfigured) {
-                    AutoApplyProfile(navState = nav, onlyWhenRecorded = true)
-                    CalibrationContent(navState = nav, group = section.group)
-                } else ConfigurationRequiredPlaceholder()
+        is CarSection.Calibration -> WithDraftBanner(nav) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                CopyNotice(car)
+                Box(modifier = Modifier.weight(1f)) {
+                    if (isConfigured) {
+                        AutoApplyProfile(navState = nav, onlyWhenRecorded = true)
+                        CalibrationContent(navState = nav, group = section.group)
+                    } else ConfigurationRequiredPlaceholder()
+                }
             }
         }
         CarSection.Simulate -> WithDraftBanner(nav) {

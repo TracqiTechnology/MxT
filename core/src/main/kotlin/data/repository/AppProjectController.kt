@@ -116,6 +116,7 @@ class AppProjectController(
     override val userProfiles: StateFlow<List<ConfigurationProfile>> get() = profileCatalog.userProfiles
 
     init {
+        store.loadUserProfiles().forEach(profileCatalog::addUserProfile)
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             store.cars.collect { allCars ->
                 val open = _openCar.value ?: return@collect
@@ -140,6 +141,7 @@ class AppProjectController(
         _openBinFlow.value = File("")
         _migrationError.value = null
 
+        store.loadUserProfiles().forEach(profileCatalog::addUserProfile)
         val hadCars = store.cars.value.isNotEmpty()
         migrateIfNeeded(legacyPrefsRoot)?.let { _migrationError.value = it }
         if (!hadCars && store.lastCarId == null) {
@@ -344,15 +346,24 @@ class AppProjectController(
         onTheCar: Boolean,
         parent: Int?,
         definitionId: String?,
-    ): Revision = store.importRevision(
-        carId = carId,
-        bin = bin,
-        name = name,
-        flashedOn = flashedOn,
-        onTheCar = onTheCar,
-        parent = parent,
-        definitionId = definitionId,
-    )
+    ): Revision {
+        val hadNoBin = store.cars.value.firstOrNull { it.id == carId }?.let {
+            it.revisions.isEmpty() || it.workingBin.isNullOrEmpty()
+        } ?: false
+        val created = store.importRevision(
+            carId = carId,
+            bin = bin,
+            name = name,
+            flashedOn = flashedOn,
+            onTheCar = onTheCar,
+            parent = parent,
+            definitionId = definitionId,
+        )
+        if (hadNoBin && _openCar.value?.id == carId) {
+            openRevision(created.number)
+        }
+        return created
+    }
 
     override fun addDefinition(carId: String, definitions: CarDefinitions): DefinitionEntry =
         store.addDefinition(carId, definitions)
@@ -488,6 +499,12 @@ class AppProjectController(
         }
     }
 
+    override fun setCarName(name: String) {
+        val open = _openCar.value ?: return
+        if (name.isBlank()) return
+        store.setCarName(open.id, name)
+    }
+
     override fun setVin(raw: String?) {
         val open = _openCar.value ?: return
         setVinForCar(open.id, raw)
@@ -565,6 +582,7 @@ class AppProjectController(
         }
 
     override fun addUserProfile(profile: ConfigurationProfile) {
+        store.saveUserProfile(profile)
         profileCatalog.addUserProfile(profile)
     }
 

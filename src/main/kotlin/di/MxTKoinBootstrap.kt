@@ -15,6 +15,7 @@ import domain.port.AppProjectRepository
 import domain.port.BinWriteGateway
 import domain.port.CalibrationRepository
 import domain.port.CarLogLibraryRepository
+import domain.port.DispatcherProvider
 import domain.port.DraftRepository
 import domain.port.ProjectWorkspaceRepository
 import domain.port.RamSnifferGateway
@@ -274,6 +275,12 @@ fun rememberAppProjectRepository(): AppProjectRepository {
 
 @Composable
 fun rememberDraftRepository(): DraftRepository {
+    val koin = LocalMxTKoin.current
+    return remember(koin) { koin.get() }
+}
+
+@Composable
+fun rememberDispatcherProvider(): DispatcherProvider {
     val koin = LocalMxTKoin.current
     return remember(koin) { koin.get() }
 }

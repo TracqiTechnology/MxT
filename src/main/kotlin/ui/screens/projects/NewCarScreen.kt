@@ -1,16 +1,13 @@
 package ui.screens.projects
 
-import androidx.compose.foundation.layout.PaddingValues
-import data.project.CarSetup
-import ecu.api.CalibrationStrategy
-import ui.components.CalibrationStrategyPicker
-import ui.components.tq.*
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,7 +24,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.awtTransferable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -36,17 +42,33 @@ import data.model.EcuPlatform
 import data.profile.ConfigurationProfile
 import data.project.Car
 import data.project.CarDefinitions
+import data.project.CarSetup
 import data.project.Detection
 import di.rememberAppProjectRepository
 import di.rememberCalibrationRepository
 import di.rememberRecordingCoordinator
 import domain.port.RecordingCoordinator
+import ecu.api.CalibrationStrategy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import ui.components.CalibrationStrategyPicker
 import ui.components.LocalFileChooser
+import ui.components.tq.ChamferShape
+import ui.components.tq.ChipKind
+import ui.components.tq.Kicker
+import ui.components.tq.Plate
+import ui.components.tq.TqButtonSize
+import ui.components.tq.TqChip
+import ui.components.tq.TqLink
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqPillField
+import ui.components.tq.TqPrimaryButton
+import ui.components.tq.TqQuietLink
 import ui.navigation.CarSection
 import ui.navigation.NavigationState
 import ui.navigation.familyOrder
+import ui.theme.TqTheme
+import java.awt.datatransfer.DataFlavor
 import java.io.File
 
 /** "1.0 MB" / "496 KB": the size shown under the chosen BIN. */
@@ -54,14 +76,14 @@ internal fun fileSizeText(bytes: Long): String =
     if (bytes >= 1_048_576L) "%.1f MB".format(java.util.Locale.ROOT, bytes / 1_048_576.0) else "${(bytes + 1023) / 1024} KB"
 
 /**
- * New car: start from the stock BIN. MxT detects the family and profile and finds definitions next
- * to the BIN; "Change" overrides any of it. Nothing is chosen for the user when the evidence is
- * ambiguous: with several matching profiles none is preselected, with no family the user picks one.
+ * New car (`NewProject`): start from the stock BIN (via chooser or drag-and-drop) or without a BIN.
+ * MxT detects the family and profile and finds definitions next to the BIN; "Change" overrides any of it.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun NewCarScreen(navState: NavigationState) {
     val c = projectColors()
+    val tq = TqTheme.colors
     val chooser = LocalFileChooser.current
     val projectRepo = rememberAppProjectRepository()
     val calibration = rememberCalibrationRepository()
@@ -71,6 +93,7 @@ fun NewCarScreen(navState: NavigationState) {
     val users by projectRepo.userProfiles.collectAsState()
 
     var bin by remember { mutableStateOf<File?>(null) }
+    var draggingOver by remember { mutableStateOf(false) }
     var detection by remember(bin) { mutableStateOf<Detection?>(null) }
     var initialStrategy by remember(bin) { mutableStateOf<CalibrationStrategy?>(null) }
     var family by remember { mutableStateOf<EcuPlatform?>(null) }
@@ -132,60 +155,120 @@ fun NewCarScreen(navState: NavigationState) {
     }
 
     fun pickBin() {
-        chooser.open("Choose stock BIN", { it.endsWith(".bin", ignoreCase = true) })?.let { bin = it }
+        chooser.open("Choose stock BIN", { it.endsWith(".bin", ignoreCase = true) })?.let {
+            error = null
+            bin = it
+        }
     }
+
+    val dropTarget = remember {
+        object : DragAndDropTarget {
+            override fun onEntered(event: DragAndDropEvent) { draggingOver = true }
+            override fun onExited(event: DragAndDropEvent) { draggingOver = false }
+            override fun onEnded(event: DragAndDropEvent) { draggingOver = false }
+            override fun onDrop(event: DragAndDropEvent): Boolean {
+                draggingOver = false
+                val files = runCatching {
+                    @Suppress("UNCHECKED_CAST")
+                    (event.awtTransferable.getTransferData(DataFlavor.javaFileListFlavor) as List<File>)
+                }.getOrDefault(emptyList())
+                val picked = files.firstOrNull { it.isFile && it.name.endsWith(".bin", ignoreCase = true) }
+                return if (picked != null) {
+                    error = null
+                    bin = picked
+                    true
+                } else {
+                    if (files.isNotEmpty()) error = "Drop a .bin file."
+                    false
+                }
+            }
+        }
+    }
+
+    val dropZoneShape = remember { ChamferShape(12.dp) }
+    val dropStrokeColor = if (draggingOver) tq.violet else tq.violet.copy(alpha = 0.45f)
+    val dropFillColor = if (draggingOver) tq.violet.copy(alpha = 0.12f) else tq.violet.copy(alpha = 0.05f)
 
     Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
         Column(
             modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(vertical = 48.dp, horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            LinkText("← ${customer?.name.orEmpty()}", onClick = { navState.navigateToCustomerHome() }, modifier = Modifier.testTag("new-car-back"))
-            Text("New car", style = ProjectType.h1(), color = c.text)
-            Text(
-                "Start from the stock BIN. MxT copies it in and never changes it.",
-                style = ProjectType.body(), color = c.text2, modifier = Modifier.testTag("new-car-lead"),
+            TqQuietLink(
+                text = "← ${customer?.name.orEmpty()}",
+                onClick = { navState.navigateToCustomerHome() },
+                modifier = Modifier.testTag("new-car-back"),
             )
+            Text("New car", style = ProjectType.h1(), color = c.text)
 
-            // Drop zone
-            Plate(
-                variant = PlateVariant.Amber, contentPadding = PaddingValues(0.dp),
-                modifier = Modifier.fillMaxWidth().testTag("new-car-dropzone"),
+            // Dashed violet chamfered drop zone (`NewProject`)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(dropZoneShape)
+                    .background(dropFillColor, dropZoneShape)
+                    .drawBehind {
+                        val strokeWidth = 1.5.dp.toPx()
+                        val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()), 0f)
+                        val outline = dropZoneShape.createOutline(size, layoutDirection, this)
+                        val path = when (outline) {
+                            is Outline.Generic -> outline.path
+                            is Outline.Rectangle -> Path().apply { addRect(outline.rect) }
+                            is Outline.Rounded -> Path().apply { addRoundRect(outline.roundRect) }
+                        }
+                        drawPath(path, color = dropStrokeColor, style = Stroke(width = strokeWidth, pathEffect = dash))
+                    }
+                    .dragAndDropTarget(
+                        shouldStartDragAndDrop = { event ->
+                            event.awtTransferable.isDataFlavorSupported(DataFlavor.javaFileListFlavor)
+                        },
+                        target = dropTarget,
+                    )
+                    .testTag("new-car-dropzone"),
             ) {
                 Row(
-                    Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically,
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         val picked = bin
                         if (picked == null) {
-                            Text("Choose the stock BIN (optional)", style = ProjectType.body(), color = c.text2)
-                            Text(
-                                "Skip this if you just want to log right now — you can import a BIN later.",
-                                style = ProjectType.small(), color = c.text3,
-                            )
+                            Text("Drop stock BIN here", style = ProjectType.body(), color = c.text)
+                            Text(".bin file", style = ProjectType.small(), color = c.text3)
                         } else {
                             Text(
                                 picked.name, style = ProjectType.mono(), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.testTag("new-car-file-name"),
                             )
-                            Text(fileSizeText(picked.length()), style = ProjectType.small(), color = c.text2, modifier = Modifier.testTag("new-car-file-size"))
+                            Text(
+                                fileSizeText(picked.length()), style = ProjectType.small(), color = c.text2,
+                                modifier = Modifier.testTag("new-car-file-size"),
+                            )
                         }
                     }
-                    if (bin == null) TqPrimaryButton("Choose BIN", onClick = ::pickBin, modifier = Modifier.testTag("new-car-choose-bin"))
-                    else TqOutlineButton("Replace", onClick = ::pickBin, modifier = Modifier.testTag("new-car-replace-bin"))
+                    if (bin == null) {
+                        TqPrimaryButton(
+                            "Choose BIN…",
+                            onClick = ::pickBin,
+                            size = TqButtonSize.MEDIUM,
+                            modifier = Modifier.testTag("new-car-choose-bin"),
+                        )
+                    } else {
+                        TqOutlineButton(
+                            "Replace",
+                            onClick = ::pickBin,
+                            size = TqButtonSize.MEDIUM,
+                            modifier = Modifier.testTag("new-car-replace-bin"),
+                        )
+                    }
                 }
             }
 
             if (bin == null) {
                 Plate(Modifier.fillMaxWidth().testTag("new-car-without-bin"), contentPadding = PaddingValues(0.dp)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Or start without a BIN", style = ProjectType.title(), color = c.text)
-                        Text(
-                            "Pick the ECU family and name the car to jump straight into the Logger.",
-                            style = ProjectType.small(), color = c.text2,
-                        )
-                        Kicker("ECU family")
+                        Kicker("Or start without a BIN")
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             for (f in familyOrder) {
                                 ChoiceRow(
@@ -198,14 +281,11 @@ fun NewCarScreen(navState: NavigationState) {
                     }
                 }
 
-                TqPillField(
-                    value = carName, onValueChange = { carName = it }, placeholder = "Car (e.g. 2016 Audi S6)",
-                    modifier = Modifier.fillMaxWidth().testTag("new-car-name"),
-                )
-                family?.let {
-                    Text(
-                        "It will show under ${it.shortName} for ${customer?.name.orEmpty()} and open Logger right away.",
-                        style = ProjectType.small(), color = c.text2, modifier = Modifier.testTag("new-car-note"),
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Kicker("Car")
+                    TqPillField(
+                        value = carName, onValueChange = { carName = it }, placeholder = "e.g. 2016 Audi S6",
+                        modifier = Modifier.fillMaxWidth().testTag("new-car-name"),
                     )
                 }
             }
@@ -226,7 +306,7 @@ fun NewCarScreen(navState: NavigationState) {
                                 Text("ECU family not detected", style = ProjectType.body(), color = c.text, modifier = Modifier.testTag("new-car-no-family"))
                             }
                             Box(Modifier.weight(1f))
-                            LinkText(if (changing) "Done" else "Change", onClick = { changing = !changing }, modifier = Modifier.testTag("new-car-change"))
+                            TqLink(if (changing) "Done" else "Change", onClick = { changing = !changing }, modifier = Modifier.testTag("new-car-change"))
                         }
 
                         val selected = profileName?.takeUnless { nativeOnly }?.let { n -> familyProfiles.firstOrNull { it.name == n } }
@@ -291,14 +371,11 @@ fun NewCarScreen(navState: NavigationState) {
                     }
                 }
 
-                TqPillField(
-                    value = carName, onValueChange = { carName = it }, placeholder = "Car",
-                    modifier = Modifier.fillMaxWidth().testTag("new-car-name"),
-                )
-                family?.let {
-                    Text(
-                        "It will show under ${it.shortName} for ${customer?.name.orEmpty()}.",
-                        style = ProjectType.small(), color = c.text2, modifier = Modifier.testTag("new-car-note"),
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Kicker("Car")
+                    TqPillField(
+                        value = carName, onValueChange = { carName = it }, placeholder = "e.g. 2001 Audi S4",
+                        modifier = Modifier.fillMaxWidth().testTag("new-car-name"),
                     )
                 }
             }
@@ -312,11 +389,21 @@ fun NewCarScreen(navState: NavigationState) {
 
             error?.let { Text(it, style = ProjectType.body(), color = c.bad, modifier = Modifier.testTag("new-car-error")) }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TqOutlineButton("Cancel", onClick = { navState.navigateToCustomerHome() }, modifier = Modifier.testTag("new-car-cancel"))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+            ) {
+                TqOutlineButton(
+                    "Cancel",
+                    onClick = { navState.navigateToCustomerHome() },
+                    size = TqButtonSize.LARGE,
+                    modifier = Modifier.testTag("new-car-cancel"),
+                )
                 TqPrimaryButton(
-                    "Create",
-                    enabled = canCreate, modifier = Modifier.testTag("new-car-create"),
+                    "Create car",
+                    enabled = canCreate,
+                    size = TqButtonSize.LARGE,
+                    modifier = Modifier.testTag("new-car-create"),
                     onClick = {
                         val chosenFamily = family ?: return@TqPrimaryButton
                         val owner = customer ?: return@TqPrimaryButton
@@ -328,7 +415,7 @@ fun NewCarScreen(navState: NavigationState) {
                                     definitions = definitions,
                                     setup = CarSetup(calibrationStrategy = confirmed),
                                     profileName = if (noProfile || nativeOnly) Car.NO_PROFILE else profileName,
-                                    partNumber = det?.matchedPartNumber?.takeIf { chosenFamily in (det.families) },
+                                    partNumber = det?.matchedPartNumber?.takeIf { chosenFamily in det.families },
                                     workingBin = picked,
                                 )
                             } else {
@@ -371,7 +458,7 @@ private fun DefinitionPicker(
             ChoiceRow(true, picked.name, { }, Modifier.testTag("new-car-$tagKey-${picked.name}"))
         }
         ChoiceRow(picked == null, "None", { onPick(null) }, Modifier.testTag("new-car-$tagKey-none"))
-        LinkText(
+        TqLink(
             "Browse…",
             onClick = { chooser.open("Choose $label file", { it.endsWith(extension, ignoreCase = true) })?.let(onPick) },
             modifier = Modifier.testTag("new-car-$tagKey-browse"),

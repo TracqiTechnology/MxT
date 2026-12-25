@@ -1,6 +1,7 @@
 package data.project
 
 import data.model.EcuPlatform
+import data.profile.ConfigurationProfile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -423,6 +424,32 @@ class ProjectStore(val root: File) {
     /** Records the car's VIN, [Car.normalizeVin]ed (blank clears it). */
     fun setVin(carId: String, raw: String?): Car = updateCar(carId) { it.copy(vin = Car.normalizeVin(raw)) }
 
+    /** Renames [carId], trimming surrounding whitespace; refuses blank names. */
+    fun setCarName(carId: String, name: String): Car {
+        val trimmed = name.trim()
+        require(trimmed.isNotEmpty()) { "A car needs a name" }
+        return updateCar(carId) { it.copy(name = trimmed) }
+    }
+
+    /** Persists a user-loaded or user-saved profile under `<root>/profiles/` atomically. */
+    fun saveUserProfile(profile: ConfigurationProfile) = locked {
+        val name = profile.name.trim()
+        require(name.isNotEmpty()) { "A profile needs a name" }
+        val file = File(profilesDir, userProfileFileName(name))
+        writeAtomic(file, json.encodeToString(ConfigurationProfile.serializer(), profile))
+    }
+
+    /** Loads all readable persisted user profiles from `<root>/profiles/`, skipping malformed files. */
+    fun loadUserProfiles(): List<ConfigurationProfile> = locked {
+        profilesDir.listFiles { f -> f.isFile && f.name.endsWith(PROFILE_FILE_SUFFIX) }.orEmpty()
+            .sortedBy { it.name }
+            .mapNotNull { file ->
+                runCatching {
+                    json.decodeFromString(ConfigurationProfile.serializer(), readSharedText(file))
+                }.getOrNull()
+            }
+    }
+
     /** Sets the 5120-hack mode of the car's open BIN: its revision's or its draft's, and no other revision's. */
     fun setHack5120(carId: String, enabled: Boolean): Car = updateCar(carId) { car ->
         val bin = car.workingBin?.takeIf { it.isNotEmpty() }?.let(::File)
@@ -491,6 +518,20 @@ class ProjectStore(val root: File) {
     private val indexFile get() = File(root, "projects.json")
     private val customersDir get() = File(root, "customers")
     private val carsDir get() = File(root, "cars")
+    private val profilesDir get() = File(root, "profiles")
+
+    private fun userProfileFileName(name: String): String {
+        val slug = name.lowercase()
+            .replace(Regex("[^a-z0-9]+"), "-")
+            .trim('-')
+            .take(40)
+            .ifEmpty { "profile" }
+        val hash = MessageDigest.getInstance("SHA-256")
+            .digest(name.toByteArray(Charsets.UTF_8))
+            .take(6)
+            .joinToString("") { "%02x".format(java.util.Locale.ROOT, it) }
+        return "$slug-$hash$PROFILE_FILE_SUFFIX"
+    }
 
     private fun requireCar(carId: String): Car =
         published.value.firstOrNull { it.id == carId } ?: throw NoSuchElementException("No car $carId")
@@ -625,6 +666,7 @@ class ProjectStore(val root: File) {
 
     companion object {
         private const val CAR_FILE = "car.json"
+        private const val PROFILE_FILE_SUFFIX = ".mxtprofile.json"
 
         /** Id of the reserved customer that holds cars without one; real customer ids are UUIDs. */
         const val UNFILED_CUSTOMER_ID = "unfiled"

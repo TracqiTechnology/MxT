@@ -207,7 +207,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             // Create draft from R0 (the bar offers it on Calibration)
             click("draft-create")
             waitForTag("draft-banner")
-            assertEquals("Rev. 1 DRAFT · From Rev. 0", text("draft-banner-summary"), "no log count is shown: nothing can be read")
+            assertEquals("Rev. 1 DRAFT from Rev. 0", text("draft-banner-summary"), "no log count is shown: nothing can be read")
             val draft = draftBin(store, car.id, 1)
             assertTrue(draft.isFile && draft.canWrite(), "the draft's BIN is a writable copy")
             assertContentEquals(fixtureBytes, draft.readBytes(), "the draft starts as a byte copy of R0")
@@ -353,7 +353,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         assertEquals(draft.canonicalFile, projectFixture!!.controller.openBinFlow.value.canonicalFile, "the draft is the open BIN again")
         app(chooser) {
             showWritten()
-            assertEquals("Rev. 1 DRAFT · From Rev. 0", text("draft-banner-summary"))
+            assertEquals("Rev. 1 DRAFT from Rev. 0", text("draft-banner-summary"))
         }
         val r0 = restarted.revisionBin(carId, 0)
         assertContentEquals(fixtureBytes, r0.readBytes(), "(e) R0 after the restart")
@@ -390,7 +390,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             waitForTag("draft-create")
             click("draft-create")
             waitForTag("draft-banner")
-            assertEquals("Rev. 2 DRAFT · From Rev. 1", text("draft-banner-summary"))
+            assertEquals("Rev. 2 DRAFT from Rev. 1", text("draft-banner-summary"))
             assertContentEquals(r1.readBytes(), draftBin(restarted, carId, 2).readBytes(), "R2 starts as R1's bytes")
             assertContentEquals(draftBytes, r1.readBytes(), "R1 keeps the bytes it was finished with")
             assertContentEquals(fixtureBytes, r0.readBytes(), "(e) R0 at the end")
@@ -457,7 +457,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
             openClosedLoop()
             click("draft-create")
             waitForTag("draft-banner")
-            assertEquals("Rev. 1 DRAFT · From Rev. 0", text("draft-banner-summary"))
+            assertEquals("Rev. 1 DRAFT from Rev. 0", text("draft-banner-summary"))
             val draft = draftBin(store, car.id, 1)
             assertContentEquals(fixtureBytes, draft.readBytes(), "the draft starts as a byte copy of R0")
 

@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import data.project.Car
+import di.rememberAppProjectRepository
 import di.rememberLogPlotterViewModel
 import domain.model.logplotter.*
 import domain.model.optimizer.PullSegmenter.PullQuality
@@ -65,6 +66,7 @@ fun LogPlotterScreen(
 ) {
     val tq = TqTheme.colors
     val fileChooser = LocalFileChooser.current
+    val projectRepo = rememberAppProjectRepository()
     val vm = rememberLogPlotterViewModel()
     vm.bindCar(car, initialLogId)
     val state by vm.uiState.collectAsState()
@@ -247,6 +249,21 @@ fun LogPlotterScreen(
                 }
                 vm.addFilesToCohort(cohortId, picked)
             },
+            onImportBin = if (car.revisions.isEmpty()) {
+                {
+                    fileChooser.open("Import BIN", { it.endsWith(".bin", ignoreCase = true) })?.let { picked ->
+                        runCatching {
+                            projectRepo.importRevision(
+                                carId = car.id,
+                                bin = picked,
+                                name = picked.nameWithoutExtension,
+                                flashedOn = null,
+                                onTheCar = false,
+                            )
+                        }
+                    }
+                }
+            } else null,
         )
 
         // ── Main Workspace + Floating Dyno Setup Slide-Over ──────────────

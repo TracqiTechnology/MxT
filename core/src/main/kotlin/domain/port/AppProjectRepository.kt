@@ -96,6 +96,7 @@ interface AppProjectRepository {
     fun clearWinOlsCsvFile()
     fun setWorkingBin(file: File)
 
+    fun setCarName(name: String)
     fun setVin(raw: String?)
     fun setHack5120(enabled: Boolean)
     fun setProfileName(name: String?)

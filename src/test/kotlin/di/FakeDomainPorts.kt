@@ -1149,6 +1149,11 @@ class FakeAppProjectRepository(initialCar: Car? = null) : AppProjectRepository {
     override fun clearKpFile() {}
     override fun clearWinOlsCsvFile() {}
     override fun setWorkingBin(file: File) {}
+    override fun setCarName(name: String) {
+        val car = _openCar.value ?: return
+        if (name.isBlank()) return
+        _openCar.value = car.copy(name = name.trim())
+    }
     override fun setVin(raw: String?) {}
     override fun setHack5120(enabled: Boolean) {}
     override fun setProfileName(name: String?) {}

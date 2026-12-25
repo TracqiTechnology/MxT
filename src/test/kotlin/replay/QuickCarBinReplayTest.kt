@@ -3,6 +3,7 @@ package replay
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithTag
 import data.model.EcuPlatform
 import data.project.ProjectStore
 import ecu.registry.EcuModules
@@ -68,7 +69,10 @@ class QuickCarBinReplayTest : QuickCarBase() {
             // One primary, amber-outlined action on the landing (Import logs); Open Logger is secondary and nothing is written to R1 yet, so Finish waits.
             assertTrue(chroma(outlineOf("tool-logs-import")) > 60, "Import logs is the amber-outlined primary action")
             assertTrue(chroma(outlineOf("tool-logs-open-logger")) < 60, "Open Logger is not a primary action")
-            assertFalse(isFilledOn("draft-finish", "draft-banner"), "Finish Rev. 1 is not filled while R1 has nothing in it")
+            assertTrue(chroma(outlineOf("draft-finish")) < 60, "Finish Rev. 1 is not amber-outlined while R1 has nothing in it")
+            val bannerTop = onNodeWithTag("draft-banner").fetchSemanticsNode().boundsInRoot.top
+            val noticeTop = onNodeWithTag("copy-notice").fetchSemanticsNode().boundsInRoot.top
+            assertTrue(bannerTop < noticeTop, "DraftBanner ($bannerTop) must sit at the very top above CopyNotice ($noticeTop)")
         }
     }
 
