@@ -159,4 +159,19 @@ class BoostControlScreenTest : Med17ScreenTestBase() {
                 assertTrue(bounds.right <= 1100f && bounds.bottom <= 800f, "view $view: the button is drawn at $bounds")
             }
         }
+
+    @Test
+    fun `the measured tables show every row without scrolling inside themselves`() =
+        runDesktopComposeUiTest(width = 1480, height = 1080) {
+            open()
+            val rows = selectedMap(CalibrationMapSlot.KFLDRL)!!.second.yAxis.size
+            for (table in listOf("ldrpid-nonlinear", "ldrpid-linear")) {
+                val root = onNodeWithTag("$table-root").getUnclippedBoundsInRoot()
+                val last = onNodeWithTag("$table-cell-${rows - 1}-0", useUnmergedTree = true).getUnclippedBoundsInRoot()
+                assertTrue(
+                    last.bottom <= root.bottom,
+                    "$table ends at ${root.bottom} and its last row at ${last.bottom}"
+                )
+            }
+        }
 }

@@ -55,7 +55,8 @@ internal fun MeasuredBoostView(
         }
     }
     Spacer(Modifier.height(12.dp))
-    Row(Modifier.fillMaxWidth().height(420.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    // Each table is as tall as its rows: a fixed height cuts the last one off behind a scroll of its own.
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         BoostTable("Non-Linear Boost (psi, editable)", Modifier.weight(1f)) {
             MapTable(
                 map = nonLinear,

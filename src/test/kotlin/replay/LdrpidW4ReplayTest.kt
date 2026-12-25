@@ -90,7 +90,8 @@ class LdrpidW4ReplayTest {
                 )
                 val lastRow = "ldrpid-nonlinear-cell-${ROWS - 1}-0"
                 assertTrue(exists(lastRow), "the boost tables must stay on the page under the reason")
-                onNodeWithTag(lastRow, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+                onNodeWithTag("ldrpid-nonlinear-root").performScrollTo()
+                onNodeWithTag(lastRow, useUnmergedTree = true).assertIsDisplayed()
             }
         } finally {
             try {
