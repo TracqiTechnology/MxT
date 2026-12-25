@@ -167,4 +167,54 @@ class IntakeTempScreenTest {
             koinApp.close()
         }
     }
+
+    /** A click aimed at a lower panel must not miss because the line above it timed out. */
+    @Test
+    fun `the written notice clearing does not move the panels below it`(@TempDir tmp: Path) {
+        val bin = bin551m.copyTo(tmp.resolve("R1.bin").toFile())
+        val defs = xdf551m.inputStream().use { XdfParser.parseToList(it) }.second
+        val tables = bin.inputStream().use { BinParser.parseToList(it, defs) }
+        val cal = FakeCalibrationRepository(
+            CalibrationState(tables = tables, tableDefinitions = defs, binFile = bin, mapSource = bin)
+        )
+        val writer = FakeBinWriteGateway(WriteTarget.ToDraft(Draft("s4", 1, 0, bin, Instant.EPOCH))).apply {
+            encodableRangeResolver = { axis -> data.writer.BinWriter.encodableRange(axis) }
+        }
+        val koinApp = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(Dispatchers.Unconfined), cal, writer))
+        )
+        val ctx = CarContext.forPlatform(EcuPlatform.ME7)
+        val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "iat-notice")
+        try {
+            val vm = scope.get<IntakeTempViewModel> { parametersOf(ctx) }
+            runSkikoComposeUiTest(size = Size(1100f, 800f)) {
+                setContent {
+                    MxTTheme(darkTheme = true) {
+                        CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) { IntakeTempScreen(vm) }
+                    }
+                }
+                waitForIdle()
+                fun ldiataButtonTop(): Float {
+                    val button = onNode(hasText("Write LDIATA to Rev. 1") and hasClickAction()).fetchSemanticsNode()
+                    val panel = onNodeWithTag("iat-panel-KFTARX").fetchSemanticsNode()
+                    return button.positionInRoot.y - panel.positionInRoot.y
+                }
+
+                mainClock.autoAdvance = false
+                vm.requestWrite(IntakeTempMap.KFTARX)
+                vm.confirmWrite()
+                mainClock.advanceTimeBy(1_000)
+                onNodeWithText("KFTARX written").assertExists()
+                val withNotice = ldiataButtonTop()
+
+                mainClock.advanceTimeBy(4_000)
+                onNodeWithText("KFTARX written").assertDoesNotExist()
+                assertEquals(withNotice, ldiataButtonTop(), "the LDIATA button moved when the notice cleared")
+            }
+            vm.close()
+        } finally {
+            scope.close()
+            koinApp.close()
+        }
+    }
 }

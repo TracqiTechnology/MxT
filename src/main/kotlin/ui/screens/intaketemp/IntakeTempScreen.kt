@@ -93,6 +93,8 @@ private fun fmt(decimals: Int, value: Double): String = String.format(Locale.ROO
 private fun degrees(c: Double): String = "${fmt(0, c)} °C (${fmt(0, c * 9 / 5 + 32)} °F)"
 private fun request(loadPct: Double, pressure: Double): String = "${fmt(0, loadPct)} %  ${fmt(1, (pressure - SEA_LEVEL_HPA) * HPA_TO_PSI)} psi"
 
+private val HEADER_STATUS_HEIGHT = 20.dp
+
 private fun mapPanelTableHeight(rowCount: Int): Dp =
     (rowCount * 24 + 88).coerceIn(136, 400).dp
 
@@ -601,6 +603,7 @@ private fun MapPanelPlate(
     val table = map.of(state.result)
     val effectiveProposed = state.effectiveProposed(map)
     val changed = state.effectiveChangedCells(map)
+    val writeStatus = state.outcomes[map].toWriteStatus()
 
     Plate(
         modifier = Modifier.fillMaxWidth().testTag("iat-panel-${map.name}"),
@@ -624,11 +627,22 @@ private fun MapPanelPlate(
                     color = tq.text2,
                 )
             }
-            Text(
-                text = if (changed > 0) "$changed cells change" else "Unchanged",
-                style = TqTheme.typography.monoNumbers,
-                color = if (changed > 0) tq.primaryText else tq.text3,
-            )
+            // The written notice clears itself, so it takes the count's place: nothing below may move when it goes.
+            Box(Modifier.height(HEADER_STATUS_HEIGHT), contentAlignment = Alignment.CenterEnd) {
+                if (writeStatus == BinWriteStatus.Success) {
+                    BoundedWriteStatusLine(
+                        status = writeStatus,
+                        modifier = Modifier.testTag("iat-write-status-${map.name}"),
+                        successText = "${map.name} written",
+                    )
+                } else {
+                    Text(
+                        text = if (changed > 0) "$changed cells change" else "Unchanged",
+                        style = TqTheme.typography.monoNumbers,
+                        color = if (changed > 0) tq.primaryText else tq.text3,
+                    )
+                }
+            }
         }
 
         if (map == IntakeTempMap.FWFTBRTA && changed > 0) {
@@ -740,8 +754,8 @@ private fun MapPanelPlate(
 
         Spacer(Modifier.height(10.dp))
 
-        val writeStatus = state.outcomes[map].toWriteStatus()
-        if (writeStatus != BinWriteStatus.Idle) {
+        // A refusal or a failure stays until something is done about it, above the button that caused it.
+        if (writeStatus != BinWriteStatus.Idle && writeStatus != BinWriteStatus.Success) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
                 horizontalArrangement = Arrangement.End,
