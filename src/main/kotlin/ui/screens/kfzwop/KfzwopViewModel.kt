@@ -2,7 +2,6 @@ package ui.screens.kfzwop
 
 import data.model.EcuPlatform
 import data.parser.xdf.AxisDefinition
-import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import domain.math.AxisRescaler
@@ -17,7 +16,6 @@ import domain.model.me7.MonitorMap
 import domain.model.me7.MonitorTable
 import domain.model.me7.TorqueMonitor
 import domain.model.sharedaxis.SharedAxisWritePlan
-import domain.model.sharedaxis.SharedAxisWritePlanner
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
@@ -28,17 +26,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import ui.components.writeQuestion
 import ui.screens.kfmiop.KfmiopAxisConvention
 import ui.screens.kfzw.SwitchedTiming
 import ui.screens.kfzw.timingMapsWritten
+import ui.screens.torquetiming.TorqueTimingViewModel
 import java.io.Closeable
 import kotlin.math.abs
 
@@ -67,6 +63,14 @@ data class KfzwopUiState(
     val kfzwopPair: Pair<TableDefinition, Map3d>? = null,
     val kfmiopPair: Pair<TableDefinition, Map3d>? = null,
     val med17Variants: List<Pair<String, TableDefinition?>> = emptyList(),
+    /** Original BIN maps for all resolved MED17 mode tables (`Native`, `GDI`, `PFI`, `GDI+PFI`). */
+    val med17ModeOriginals: Map<String, Pair<TableDefinition, Map3d>> = emptyMap(),
+    /** Rescaled output maps for all resolved MED17 mode tables (`Native`, `GDI`, `PFI`, `GDI+PFI`). */
+    val med17ModeOutputs: Map<String, Pair<TableDefinition, Map3d>> = emptyMap(),
+    /** Currently active MED17 mode label when `hasDualInjectionVariants` is true. */
+    val activeMed17Mode: String = "Native",
+    /** Optional target max load pushed by the unified Torque & Timing coordinator (used to rescale all 4 MED17 modes). */
+    val coordinatorTargetMaxLoad: Double? = null,
     val editedXAxis: Array<Array<Double>> = arrayOf(emptyArray()),
     val editedYAxis: Array<Array<Double>> = arrayOf(emptyArray()),
     /** The map that is put on the axes above: the file's, or one that was pasted. */
@@ -191,6 +195,17 @@ class KfzwopViewModel(
     private val monitorsTorque = session.ecuModule.workflow.capabilities.hasTorqueMonitor
     private val camSwitches = session.ecuModule.workflow.capabilities.hasCamSwitchedTiming
 
+    internal var attachedCoordinator: TorqueTimingViewModel? = null
+    private var lazyHeadlessCoordinator: TorqueTimingViewModel? = null
+
+    private fun headlessCoordinator(): TorqueTimingViewModel =
+        attachedCoordinator ?: lazyHeadlessCoordinator ?: TorqueTimingViewModel(
+            session = session,
+            kfmiop = null,
+            kfzwop = this,
+            kfzw = null,
+        ).also { lazyHeadlessCoordinator = it }
+
     private val _uiState = MutableStateFlow(
         KfzwopUiState(hasDualInjectionVariants = hasDualInjectionVariants)
     )
@@ -199,6 +214,9 @@ class KfzwopViewModel(
     private var lastKfzwopPair: Pair<TableDefinition, Map3d>? = null
     private var kfmiopSyncYAxis: Array<Double>? = null
     private var kfmiopSyncXAxis: Array<Double>? = null
+    private var coordinatorTargetMaxLoad: Double? = null
+    private var activeMed17Mode: String = "Native"
+    private var med17ModeEdits: Map<String, CellEdits> = emptyMap()
 
     init {
         rebuildState()
@@ -225,6 +243,29 @@ class KfzwopViewModel(
         session.calibration.selectMap(CalibrationMapSlot.KFZWOP, definition)
     }
 
+    /** Switches the active MED17 mode tab (`Native`, `GDI`, `PFI`, `GDI+PFI`) and selects its definition. */
+    fun selectMed17Mode(mode: String, definition: TableDefinition) {
+        activeMed17Mode = mode
+        session.calibration.selectMap(CalibrationMapSlot.KFZWOP, definition)
+        rebuildState()
+    }
+
+    /** Propagates a unified Target load ceiling from [TorqueTimingViewModel] onto KFZWOP (+ KFZWOP2 / MED17 4 modes). */
+    internal fun applyTargetLoad(targetMaxLoad: Double?) {
+        coordinatorTargetMaxLoad = targetMaxLoad?.takeIf { it.isFinite() && it > 0.0 }
+        val native = _uiState.value.originalKfzwop?.xAxis
+        if (native != null && native.size >= 2 && native.last() > native.first()) {
+            val next = if (coordinatorTargetMaxLoad != null && coordinatorTargetMaxLoad!! > native.first()) {
+                RescaleAxis.rescaleAxis(native, coordinatorTargetMaxLoad!!)
+            } else {
+                native.copyOf()
+            }
+            rebuildState { it.copy(editedXAxis = arrayOf(next)) }
+        } else {
+            rebuildState()
+        }
+    }
+
     fun updateXAxis(newData: Array<Array<Double>>) {
         rebuildState { it.copy(editedXAxis = newData) }
     }
@@ -237,13 +278,24 @@ class KfzwopViewModel(
     fun updateCalculated(typed: Map3d) {
         rebuildState { state ->
             val switched = state.switched
-            if (state.showSwitched && switched != null) state.copy(switched = switched.withCells(typed))
-            else state.copy(edits = state.calculated?.let { CellEdits.between(it, typed) })
+            if (state.showSwitched && switched != null) {
+                state.copy(switched = switched.withCells(typed))
+            } else {
+                val nextEdits = state.calculated?.let { CellEdits.between(it, typed) }
+                if (state.hasDualInjectionVariants) {
+                    med17ModeEdits = if (nextEdits == null) med17ModeEdits - state.activeMed17Mode
+                    else med17ModeEdits + (state.activeMed17Mode to nextEdits)
+                }
+                state.copy(edits = nextEdits)
+            }
         }
     }
 
     /** Takes back what was typed or pasted into the table that is shown; the axes stay. */
     fun resetShown() {
+        if (_uiState.value.hasDualInjectionVariants && !_uiState.value.showSwitched) {
+            med17ModeEdits = med17ModeEdits - _uiState.value.activeMed17Mode
+        }
         rebuildState { state -> state.shownOriginal?.let { state.withShown(Map3d(it)) } ?: state }
     }
 
@@ -294,88 +346,46 @@ class KfzwopViewModel(
         }
     }
 
+    internal fun setPendingWrite(pending: KfzwopPendingWrite?) {
+        _uiState.update { it.copy(pendingWrite = pending) }
+    }
+
+    internal fun setShowKfmiopFirstRefusal(show: Boolean) {
+        _uiState.update { it.copy(showKfmiopFirstRefusal = show) }
+    }
+
+    internal fun recordWriteOutcome(outcome: BinWriteOutcome?) {
+        _uiState.update { it.copy(writeOutcome = outcome, pendingWrite = null) }
+    }
+
+    internal fun recordMonitorOutcome(map: MonitorMap, outcome: BinWriteOutcome) {
+        _uiState.update { it.copy(monitorOutcomes = it.monitorOutcomes + (map to outcome)) }
+    }
+
+    @Deprecated("Write through TorqueTimingViewModel for the unified Torque & Timing batch.")
     fun requestWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
-        val state = _uiState.value
-        val tableDef = state.kfzwopPair?.first ?: return
-        val output = state.outputKfzwop ?: return
-
-        val cal = session.calibration.state.value
-        val impacts = SharedAxisQuery.affectedTables(cal.definitionsInBin, tableDef, output, state.kfzwopPair.second)
-        val kfmiop = session.calibration.findMap(CalibrationMapSlot.KFMIOP)
-        val kfmiopFirstRefused = kfmiop != null &&
-            impacts.any { kfmiop.first.tableName in it.affectedTables } &&
-            KfzwopUiMapper.kfmiopAxisChangePending(
-                kfmiop = kfmiop,
-                platform = platform,
-                calculatedLoadAxis = kfmiopSyncXAxis,
-                calculatedRpmAxis = kfmiopSyncYAxis,
-                encodableRange = { axis -> session.binWriter.encodableRange(axis) }
-            )
-
-        val plan = SharedAxisWritePlanner.planSingleWithSiblings(
-            tableDefinitions = cal.definitionsInBin,
-            tables = cal.tables,
-            binFile = cal.binFile,
-            primary = tableDef to output,
-            currentPrimary = state.kfzwopPair.second,
-            refuseResampleClaim = kfmiopFirstRefused,
-            checkBatch = { file, batch -> session.binWriter.checkBatch(file, batch) }
-        ).let { plan ->
-            val switched = state.switched ?: return@let plan
-            plan.with(switched.definition to (switched.output ?: return), edited = switched.changed)
-        }
-
-        _uiState.update {
-            it.copy(
-                pendingWrite = KfzwopPendingWrite(
-                    title = writeTarget.writeQuestion(state.writtenMaps),
-                    baseText = "Are you sure you want to write ${state.writtenMaps} to the binary?",
-                    plan = plan,
-                    kfmiopFirstRefused = kfmiopFirstRefused,
-                    untouched = "KFZWOP2".takeIf { state.switched?.changed == false && plan.impacts.isEmpty() }
-                )
-            )
-        }
+        headlessCoordinator().requestKfzwopHeadlessWrite(writeTarget)
     }
 
     fun dismissWrite() {
         _uiState.update { it.copy(pendingWrite = null) }
+        headlessCoordinator().dismissWrite()
     }
 
     fun dismissKfmiopFirstRefusal() {
         _uiState.update { it.copy(showKfmiopFirstRefusal = false) }
+        headlessCoordinator().dismissKfmiopFirstRefusal()
     }
 
     fun clearSuccessWriteOutcome() {
         _uiState.update { if (it.writeOutcome is BinWriteOutcome.Success) it.copy(writeOutcome = null) else it }
     }
 
-    fun confirmWrite(): BinWriteOutcome? {
-        val pending = _uiState.value.pendingWrite ?: return null
-        _uiState.update { it.copy(pendingWrite = null) }
+    @Deprecated("Write through TorqueTimingViewModel for the unified Torque & Timing batch.")
+    fun confirmWrite(): BinWriteOutcome? = headlessCoordinator().confirmKfzwopHeadlessWrite()
 
-        if (pending.kfmiopFirstRefused) {
-            _uiState.update { it.copy(showKfmiopFirstRefusal = true) }
-            return null
-        }
-
-        val outcome = try {
-            val batch = pending.plan.buildBatch()
-            session.binWriter.writeBatchToDraft(batch)
-        } catch (e: Exception) {
-            BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
-        }
-
-        _uiState.update { it.copy(writeOutcome = outcome) }
-        return outcome
-    }
-
-    fun writeMonitor(table: MonitorTable): BinWriteOutcome? {
-        if (table.changedCells == 0 || table != _uiState.value.monitor) return null
-        val outcome = session.binWriter.writeToDraft(table.definition, table.proposed)
-        _uiState.update { it.copy(monitorOutcomes = it.monitorOutcomes + (table.map to outcome)) }
-        return outcome
-    }
+    @Deprecated("Write through TorqueTimingViewModel.writeMonitor.")
+    fun writeMonitor(table: MonitorTable): BinWriteOutcome? = headlessCoordinator().writeMonitor(table)
 
     fun clearSuccessMonitorOutcome(map: MonitorMap) {
         _uiState.update { if (it.monitorOutcomes[map] is BinWriteOutcome.Success) it.copy(monitorOutcomes = it.monitorOutcomes - map) else it }
@@ -392,7 +402,29 @@ class KfzwopViewModel(
         val med17Variants = KfzwopUiMapper.resolveMed17Variants(cal.tables, hasDualInjectionVariants)
         // Another map with the same values is another map: what was typed stays with the one it was typed for.
         val inputChanged = kfzwopPair != lastKfzwopPair
+        val prevFile = lastKfzwopPair?.first?.zAxis?.address
+        if (inputChanged && prevFile != null && !hasDualInjectionVariants) {
+            med17ModeEdits = emptyMap()
+        }
         lastKfzwopPair = kfzwopPair
+        val resolvedModeLabel = if (hasDualInjectionVariants && kfzwopPair != null) {
+            med17Variants.firstOrNull { (_, d) ->
+                d != null && d.zAxis.address == kfzwopPair.first.zAxis.address
+            }?.first ?: activeMed17Mode
+        } else activeMed17Mode
+        activeMed17Mode = resolvedModeLabel
+
+        val med17ModeOriginals = if (hasDualInjectionVariants) {
+            buildMap {
+                for ((modeLabel, def) in med17Variants) {
+                    if (def != null) {
+                        val map = cal.tables.firstOrNull { (d, _) -> d.zAxis.address == def.zAxis.address && d.tableName == def.tableName }?.second
+                            ?: cal.tables.firstOrNull { (d, _) -> d.zAxis.address == def.zAxis.address }?.second
+                        if (map != null) put(modeLabel, def to map)
+                    }
+                }
+            }
+        } else emptyMap()
 
         val sourceAxesUnusable = inputKfzwop != null && !KfzwopUiMapper.canResampleFrom(inputKfzwop)
         val syncRefusal = if (kfmiopPair?.first?.kpAddressNote == true) {
@@ -412,7 +444,7 @@ class KfzwopViewModel(
             } else state.editedYAxis
 
             val source = if (inputChanged) inputKfzwop?.let { Map3d(it) } else state.source
-            val edits = if (inputChanged) null else state.edits
+            val edits = if (inputChanged) (if (hasDualInjectionVariants) med17ModeEdits[resolvedModeLabel] else null) else state.edits
 
             val rescaleResult = if (
                 source != null && !sourceAxesUnusable &&
@@ -425,6 +457,41 @@ class KfzwopViewModel(
 
             val calculated = rescaleResult?.rescaledMap
             val outputKfzwop = calculated?.with(edits)
+            val med17ModeOutputs = if (hasDualInjectionVariants) {
+                val activeX = editedXAxis.firstOrNull()?.takeIf { it.isNotEmpty() }
+                val activeY = editedYAxis.firstOrNull()?.takeIf { it.isNotEmpty() }
+                med17ModeOriginals.mapValues { (modeLabel, pair) ->
+                    val (modeDef, modeOrig) = pair
+                    val resampled = if (modeLabel == resolvedModeLabel && outputKfzwop != null) {
+                        outputKfzwop
+                    } else if (!KfzwopUiMapper.canResampleFrom(modeOrig)) {
+                        modeOrig
+                    } else {
+                        val targetX = when {
+                            activeX != null && activeX.size == modeOrig.xAxis.size -> activeX
+                            coordinatorTargetMaxLoad != null && modeOrig.xAxis.size >= 2 &&
+                                modeOrig.xAxis.last() > modeOrig.xAxis.first() &&
+                                coordinatorTargetMaxLoad!! > modeOrig.xAxis.first() ->
+                                RescaleAxis.rescaleAxis(modeOrig.xAxis, coordinatorTargetMaxLoad!!)
+                            activeX != null && modeOrig.xAxis.size >= 2 &&
+                                modeOrig.xAxis.last() > modeOrig.xAxis.first() &&
+                                activeX.last().isFinite() && activeX.last() > modeOrig.xAxis.first() ->
+                                RescaleAxis.rescaleAxis(modeOrig.xAxis, activeX.last())
+                            else -> modeOrig.xAxis
+                        }
+                        val targetY = activeY?.takeIf { it.size == modeOrig.yAxis.size } ?: modeOrig.yAxis.takeIf { it.isNotEmpty() }
+                        val sameX = targetX.contentEquals(modeOrig.xAxis)
+                        val sameY = targetY == null || targetY.contentEquals(modeOrig.yAxis)
+                        val base = if (sameX && sameY) {
+                            modeOrig
+                        } else {
+                            runCatching { SharedAxisResample.resample(modeOrig, targetX, targetY).rescaledMap }.getOrDefault(modeOrig)
+                        }
+                        base.with(med17ModeEdits[modeLabel])
+                    }
+                    modeDef to resampled
+                }
+            } else emptyMap()
             val switched = switchedPair?.let { (definition, original) ->
                 val kept = state.switched?.takeIf { it.definition == definition && it.original == original } ?: SwitchedTiming(definition, original, Map3d(original))
                 kept.copy(calculated = if (rescaleResult == null) null else runCatching {
@@ -440,6 +507,10 @@ class KfzwopViewModel(
                 kfzwopPair = kfzwopPair,
                 kfmiopPair = kfmiopPair,
                 med17Variants = med17Variants,
+                med17ModeOriginals = med17ModeOriginals,
+                med17ModeOutputs = med17ModeOutputs,
+                activeMed17Mode = resolvedModeLabel,
+                coordinatorTargetMaxLoad = coordinatorTargetMaxLoad,
                 editedXAxis = editedXAxis,
                 editedYAxis = editedYAxis,
                 source = source,
@@ -461,5 +532,6 @@ class KfzwopViewModel(
 
     override fun close() {
         viewModelScope.cancel()
+        lazyHeadlessCoordinator?.close()
     }
 }

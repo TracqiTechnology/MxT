@@ -1,10 +1,13 @@
 package domain.model.kfzw
 
 import data.model.EcuPlatform
+import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.simulator.plant.EcuCalibrationSnapshot
 import domain.model.simulator.plant.EngineLogSample
 import domain.model.simulator.plant.PlantLogLoader
+import ecu.api.MapWriteTargetPolicy
+import ecu.api.MapWriteTargetPolicy.CalibrationMapFamily
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -337,6 +340,97 @@ object KfzwKnockOverlay {
             }
         }
         return Map3d(map.xAxis.copyOf(), map.yAxis.copyOf(), outZ)
+    }
+
+    /** Sorted distinct DS1 `mapSwitch` indices (`>= 0`) observed in [samples]. */
+    fun loggedDs1Switches(samples: List<EngineLogSample>): List<Int> =
+        samples.mapNotNull { it.mapSwitch.takeIf { sw -> sw >= 0 } }.distinct().sorted()
+
+    /** Median finite `ethanolPct` of [samples], or `null` when ethanol content is unlogged. */
+    fun medianEthanolPct(samples: List<EngineLogSample>): Double? {
+        val values = samples.map { it.ethanolPct }.filter { it.isFinite() }.sorted()
+        if (values.isEmpty()) return null
+        val mid = values.size / 2
+        return if (values.size % 2 == 1) values[mid] else (values[mid - 1] + values[mid]) / 2.0
+    }
+
+    /**
+     * Resolves which DS1 KFZW switch-map entries receive knock retard for [samples],
+     * paired with the subset of samples that feed each target table.
+     *
+     * When [allSwitches] is true, every switch slot in the catalog (filtered by the
+     * samples' median ethanol blend when logged) receives the full [samples] set.
+     * Otherwise, only [selectedSwitches] (or the switches logged in [samples] when
+     * [selectedSwitches] is empty) are targeted, each fed by its own logged samples
+     * when `mapSwitch >= 0` is present, or by all samples when `mapSwitch` is absent.
+     */
+    fun partitionDs1KnockTargets(
+        policy: MapWriteTargetPolicy,
+        tables: List<Pair<TableDefinition, Map3d>>,
+        samples: List<EngineLogSample>,
+        selectedSwitches: Set<Int> = emptySet(),
+        allSwitches: Boolean = false
+    ): List<Pair<Pair<TableDefinition, Map3d>, List<EngineLogSample>>> {
+        val catalog = policy.discoverTargets(CalibrationMapFamily.KFZW_MAIN, tables)
+        if (!catalog.hasSwitchSlots) {
+            return catalog.nativeTables.map { it to samples }
+        }
+        val loggedBySwitch = samples.filter { it.mapSwitch >= 0 }.groupBy { it.mapSwitch }
+        val hasLoggedSwitch = loggedBySwitch.isNotEmpty()
+        val targetSwitches = when {
+            allSwitches -> (catalog.gasolineSlots + catalog.ethanolSlots).map { it.mapSwitchIndex }.distinct().sorted()
+            selectedSwitches.isNotEmpty() -> selectedSwitches.toList().sorted()
+            hasLoggedSwitch -> loggedBySwitch.keys.sorted()
+            else -> listOf(0)
+        }
+        val overallEth = medianEthanolPct(samples)
+        val result = LinkedHashMap<Int, Pair<Pair<TableDefinition, Map3d>, List<EngineLogSample>>>()
+        for (sw in targetSwitches) {
+            val swSamples = when {
+                allSwitches -> samples
+                hasLoggedSwitch -> loggedBySwitch[sw].orEmpty().ifEmpty { samples }
+                else -> samples
+            }
+            val ethPct = medianEthanolPct(swSamples) ?: overallEth
+            val active = policy.resolveActiveTargets(
+                family = CalibrationMapFamily.KFZW_MAIN,
+                maps = tables,
+                mapSwitch = sw,
+                ethanolPercent = ethPct
+            )
+            for (pair in active) {
+                result.putIfAbsent(pair.first.zAxis.address, pair to swSamples)
+            }
+        }
+        return result.values.toList()
+    }
+
+    /**
+     * Computes knock retard overlays per DS1 target table address using [partitionDs1KnockTargets].
+     */
+    fun analyzeDs1KnockSamples(
+        policy: MapWriteTargetPolicy,
+        tables: List<Pair<TableDefinition, Map3d>>,
+        samples: List<EngineLogSample>,
+        selectedSwitches: Set<Int> = emptySet(),
+        allSwitches: Boolean = false,
+        safetyMarginFactor: Double = 1.0,
+        knockThresholdDeg: Double = DEFAULT_KNOCK_THRESHOLD_DEG,
+        quantizeStepDeg: Double = BOSCH_TIMING_STEP_DEG,
+        minLoadPct: Double = 40.0
+    ): Map<Int, KfzwKnockOverlayResult> {
+        val targets = partitionDs1KnockTargets(policy, tables, samples, selectedSwitches, allSwitches)
+        return targets.associate { (pair, swSamples) ->
+            pair.first.zAxis.address to analyzeSamples(
+                samples = swSamples,
+                targetMap = pair.second,
+                knockThresholdDeg = knockThresholdDeg,
+                safetyMarginFactor = safetyMarginFactor,
+                quantizeStepDeg = quantizeStepDeg,
+                minLoadPct = minLoadPct,
+                camSwitched = null
+            )
+        }
     }
 
     private fun nearestIndex(axis: DoubleArray, query: Double): Int {
