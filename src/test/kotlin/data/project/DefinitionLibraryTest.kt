@@ -15,6 +15,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 
 class DefinitionLibraryTest {
     private lateinit var root: File
@@ -104,10 +107,15 @@ class DefinitionLibraryTest {
                 controller, di.FakeCalibrationRepository(), data.repository.StoreDraftRepository(controller.draftService, controller.logStore), data.preferences.InMemoryUiPreferencesStore()
             )
             fun described() = workspace.state.value.revisions.filter { it.hasOpenDefinition }.map { it.number }.toSet()
+            // The workspace may still be handling an earlier change on another thread when openRevision returns.
+            fun assertDescribes(expected: Set<Int>) {
+                runBlocking { withTimeoutOrNull(5_000) { workspace.state.first { described() == expected } } }
+                assertEquals(expected, described())
+            }
             controller.openRevision(0)
-            assertEquals(setOf(0, 1), described())
+            assertDescribes(setOf(0, 1))
             controller.openRevision(2)
-            assertEquals(setOf(2), described())
+            assertDescribes(setOf(2))
         } finally {
             controller.close()
         }
