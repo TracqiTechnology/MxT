@@ -276,12 +276,12 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) { bandBefore("krkte-write-band") != null }
             InjectionW7.run { fieldHolding("349.0") }.performScrollTo().performTextReplacement("550")
             waitForIdle()
-            onNodeWithText("Write KRKTE to Rev. 1").performScrollTo().performClick()
+            onNodeWithText("Write KRKTE to Rev. 1").performClick() // pinned band, nothing to scroll
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()
             val afterKrkte1 = r1.readBytes()
-            onNodeWithText("Write KRKTE to Rev. 1").performScrollTo().performClick()
+            onNodeWithText("Write KRKTE to Rev. 1").performClick() // pinned band, nothing to scroll
             waitForIdle()
             onNodeWithText("Yes").performClick()
             waitForIdle()

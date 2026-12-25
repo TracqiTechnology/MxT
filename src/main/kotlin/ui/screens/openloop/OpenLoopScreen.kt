@@ -140,7 +140,7 @@ fun OpenLoopScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Med9MlhfmUnavailable("ol-platform-unavailable")
-                LogBars(me7Logs, afrLogs)
+                LogBars(state, me7Logs, afrLogs)
             }
         }
         return
@@ -181,7 +181,7 @@ fun OpenLoopScreen(
                     modifier = Modifier.testTag("ol-configure-filter"),
                 )
             }
-            LogBars(me7Logs, afrLogs)
+            LogBars(state, me7Logs, afrLogs)
             Box(modifier = Modifier.fillMaxWidth().height(4.dp)) {
                 if (state.readingLogs) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxSize())
@@ -481,15 +481,28 @@ private fun LogProblem(problem: String?, tag: String) {
 }
 
 @Composable
-private fun LogBars(me7Logs: ToolLogs?, afrLogs: ToolLogs?) {
+private fun LogBars(state: OpenLoopUiState, me7Logs: ToolLogs?, afrLogs: ToolLogs?) {
     if (me7Logs == null && afrLogs == null) return
     Column(
         Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        me7Logs?.let { ToolLogsBar(logs = it, facts = null) }
-        afrLogs?.let { ToolLogsBar(logs = it, facts = null) }
+        me7Logs?.let {
+            ToolLogsBar(logs = it, facts = null)
+            LoadedFile(state.me7FileNames, "ol-log-file")
+        }
+        afrLogs?.let {
+            ToolLogsBar(logs = it, facts = null)
+            LoadedFile(state.afrFileNames, "ol-afr-log-file")
+        }
     }
+}
+
+/** Names the file when a bar reads just one; with more, the bar's count says enough. */
+@Composable
+private fun LoadedFile(names: List<String>, tag: String) {
+    val name = names.singleOrNull() ?: return
+    Text(name, style = TqTheme.typography.bodySmall, color = TqTheme.colors.text3, modifier = Modifier.testTag(tag))
 }
 
 /** One line per ME7 log: its open-loop pulls and the Zeitronix logs recorded with it. */

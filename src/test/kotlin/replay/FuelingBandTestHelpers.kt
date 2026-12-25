@@ -11,7 +11,6 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 
 /**
  * Helpers for reading values, status notices, and write buttons rendered inside a pinned
@@ -38,8 +37,10 @@ internal object FuelingBandTestHelpers {
     /** The calculated value shown right after "Calculated" inside [bandTag], or null when absent. */
     fun ComposeUiTest.bandAfter(bandTag: String): String? {
         val texts = textsInside(bandTag)
-        val calcIdx = texts.indexOf("Calculated")
-        return if (calcIdx >= 0 && calcIdx + 1 < texts.size) texts[calcIdx + 1] else null
+        val calcIdx = texts.indexOfFirst { it.startsWith("Calculated") }
+        if (calcIdx < 0) return null
+        // The kicker draws its label in capitals, so the unmerged tree lists it twice.
+        return texts.drop(calcIdx + 1).firstOrNull { !it.equals(texts[calcIdx], ignoreCase = true) }
     }
 
     /** Returns true when [bandTag] displays [text] (e.g. `"Written successfully"`). */
@@ -90,9 +91,4 @@ internal object FuelingBandTestHelpers {
             bandHasText("krkte-write-band", "Written successfully") -> "Written successfully"
             else -> ""
         }
-
-    fun ComposeUiTest.scrollClickWrite(label: String) {
-        onNode(hasText(label) and hasClickAction()).performScrollTo().performClick()
-        waitForIdle()
-    }
 }

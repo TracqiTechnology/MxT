@@ -86,11 +86,13 @@ internal fun PolynomialFitBandControls(
                     textAlign = TextAlign.Center,
                 ),
                 cursorBrush = SolidColor(tq.amber),
+                // The whole height of the stepper takes the click, not only the line of text.
                 modifier = Modifier
                     .width(36.dp)
+                    .fillMaxHeight()
                     .testTag("$prefix-poly-degree"),
                 decorationBox = { inner ->
-                    Box(contentAlignment = Alignment.Center) { inner() }
+                    Box(Modifier.fillMaxHeight(), contentAlignment = Alignment.Center) { inner() }
                 },
             )
             Box(

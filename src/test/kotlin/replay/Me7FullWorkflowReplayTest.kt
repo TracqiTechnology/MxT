@@ -271,7 +271,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                     "KRKTE $shownKrkte must match ME7 FR $KRKTE_550_FR"
                 )
                 val beforeKrkte = r1.readBytes()
-                onNodeWithText("Write KRKTE to Rev. 1").performScrollTo().performClick()
+                onNodeWithText("Write KRKTE to Rev. 1").performClick()
                 waitForIdle()
                 onNodeWithText("Are you sure you want to write KRKTE to the binary?").assertExists()
                 onNodeWithText("Yes").performClick()

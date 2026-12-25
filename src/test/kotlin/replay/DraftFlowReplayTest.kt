@@ -271,7 +271,7 @@ class DraftFlowReplayTest : ProjectReplayTest() {
         val shownText = krkteResultString()
         val shown = shownText.toDouble()
         assertTrue(shown > 0.034719 * 2, "the profile's injectors give a KRKATE well above the stock word's $shown")
-        onNode(hasText("Write KRKATE to Rev. 1") and hasClickAction()).performScrollTo().performClick()
+        onNode(hasText("Write KRKATE to Rev. 1") and hasClickAction()).performClick()
         waitForIdle()
         mainClock.autoAdvance = false
         onNodeWithText("Yes").performClick()
