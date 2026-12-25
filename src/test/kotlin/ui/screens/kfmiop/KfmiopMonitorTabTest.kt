@@ -51,6 +51,8 @@ class KfmiopMonitorTabTest : Me7TestBase() {
             fixture.awaitTables { tables -> tables.isNotEmpty() && tables.none { it.first.tableName == "KFMI_UM" } }
             waitForIdle()
             onAllNodesWithText("Torque Monitor").assertCountEquals(0)
+            // The torque map's view is what comes back.
+            onNodeWithTag("kfmiop-target-map-pressure").assertExists()
         } finally {
             without.delete()
         }

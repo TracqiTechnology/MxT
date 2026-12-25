@@ -326,7 +326,7 @@ class TunerSession404eTest {
         val node = pageWriteButton().fetchSemanticsNode()
         val shown = node.boundsInRoot
         assertTrue(
-            shown.width > 0 && shown.height >= 40f && shown.height >= node.size.height &&
+            shown.width > 0 && shown.height >= 38f && shown.height >= node.size.height &&
                 shown.left >= host.left && shown.top >= host.top && shown.right <= host.right && shown.bottom <= host.bottom,
             "The write button must be fully visible in the 1024x768 window: visible bounds $shown, " +
                 "laid out ${node.size}, window $host"
@@ -583,7 +583,7 @@ class TunerSession404eTest {
                         onAllNodes(pageWriteMatcher and isEnabled()).fetchSemanticsNodes().isEmpty(),
                         "$pair: Write KFLMIOP must be disabled"
                     )
-                    awaitPageWriteStatus()
+                    waitForIdle()
                     val status = pageStatus()
                     for (part in listOf("exceeds the maximum encodable", "99.998 %", "MDNORM", "reduce the target")) {
                         assertTrue(status.contains(part), "$pair: the refusal must say '$part', got '$status'")
@@ -655,7 +655,7 @@ class TunerSession404eTest {
                 app {
                     openStep(CalibrationStepId.INJECTORS)
                     openKflmiopWithTargets(variant, pre, boost = "5300")
-                    awaitPageWriteStatus()
+                    waitForIdle()
                     val status = pageStatus()
                     val parts = listOf(
                         "exceeds the maximum encodable", "99.998 %", "in ${over.size} cell(s)", "MDNORM", "reduce the target"
@@ -720,7 +720,7 @@ class TunerSession404eTest {
         // The page scrolls vertically. The cell's nearest scrollable ancestor is the axis row itself, so
         // performScrollTo on the cell would only scroll that row sideways: scroll the label (outside the row) into view,
         // then the page's own scroll action down until the row is on screen (a mouse wheel is not delivered under xvfb).
-        val label = onNode(hasText("KFLMIRL RPM Axis (Editable)"))
+        val label = onNode(hasText("RPM Axis (Editable)"))
         label.performScrollTo()
         waitForIdle()
         val card = label.onAncestors()

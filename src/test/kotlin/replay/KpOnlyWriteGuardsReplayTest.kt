@@ -359,7 +359,10 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
                 waitForIdle()
                 // KFZWOP reads KFMIOP's axis storage: it is on the recalculated axes at once, with nothing to apply.
-                assertEquals(recalculated, (0 until 11).map { tagText("kfzwop-output-x_cell_0_$it") }, "KFZWOP follows KFMIOP's load axis")
+                // KFZWOP shows the breakpoints as the file will hold them, each within one count of KFMIOP's calculated one.
+                (0 until 11).forEach {
+                    assertEquals(recalculated[it].toDouble(), tagText("kfzwop-output-x_cell_0_$it").toDouble(), 0.03, "KFZWOP follows KFMIOP's load axis")
+                }
                 assertEquals(rpms, (0 until 16).map { tagText("kfzwop-output-y_cell_0_$it") }, "KFZWOP follows KFMIOP's rpm axis")
                 assertTrue(!exists("kfzwop-sync-x-kp-refused") && !exists("kfzwop-sync-y-kp-refused"), "no KP refusal shown")
             }

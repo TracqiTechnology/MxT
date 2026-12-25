@@ -265,9 +265,11 @@ class KfzwopViewModel(
                 rebuildState { it.copy(editedYAxis = arrayOf(nativeRpm.copyOf())) }
             }
             if (!propagatedFromKfmiopX && coordinatorTargetMaxLoad == null) return
+            // A load axis typed or pasted since the target stays.
+            val taken = propagatedFromKfmiopX
             coordinatorTargetMaxLoad = null
             propagatedFromKfmiopX = false
-            if (native != null && !followsLoad) {
+            if (taken && native != null && !followsLoad) {
                 rebuildState { it.copy(editedXAxis = arrayOf(native.copyOf())) }
             } else {
                 rebuildState()
@@ -326,6 +328,7 @@ class KfzwopViewModel(
     }
 
     fun updateYAxis(newData: Array<Array<Double>>) {
+        rpmAxisFromKfmiop = false
         followsRpm = false
         rebuildState { it.copy(editedYAxis = newData, writeOutcome = null) }
     }
@@ -394,6 +397,8 @@ class KfzwopViewModel(
                     "${base.yAxis.size}×${base.xAxis.size}; rescale it to the same number of breakpoints first"
             else -> {
                 val snapped = pasted.snappedTo(base)
+                propagatedFromKfmiopX = false
+                rpmAxisFromKfmiop = false
                 rebuildState {
                     it.withShown(snapped).copy(
                         editedXAxis = arrayOf(snapped.xAxis.copyOf()),

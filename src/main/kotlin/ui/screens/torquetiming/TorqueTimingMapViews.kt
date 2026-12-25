@@ -122,7 +122,7 @@ internal fun TorqueTimingMapContent(
                                     }
                                 },
                                 label = { it },
-                                optionTag = { "kfzwop-mode-${it.lowercase().replace('+', '-')}" },
+                                optionTag = { "kfzwop-variant-${it.lowercase().replace('+', '-')}" },
                             )
                         }
                     }

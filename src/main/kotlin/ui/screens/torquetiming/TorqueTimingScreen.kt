@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import data.project.draft.WriteTarget
 import di.rememberTorqueTimingViewModel
+import domain.model.me7.MonitorMap
 import domain.model.me7.MonitorTable
 import domain.port.BinWriteOutcome
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
@@ -114,6 +115,9 @@ fun TorqueTimingScreen(
         state.activePill,
         state.kfzwState.useMultiSwitchMode,
         state.kfzwState.activeSwitchIndex,
+        // Knock is binned on the breakpoints that would be written.
+        state.kfzwState.outputKfzw?.let { it.xAxis.toList() to it.yAxis.toList() },
+        state.kfzwState.switchOutputs.values.map { it.second.xAxis.toList() to it.second.yAxis.toList() },
     ) {
         vm.kfzw?.refreshKnockOverlay(knockLogs?.files.orEmpty())
     }
@@ -280,9 +284,17 @@ fun TorqueTimingScreen(
                 modifier = Modifier.fillMaxWidth().testTag("torque-timing-pills"),
             )
 
-            val monitorOff = state.monitorTables.filter { it.changedCells > 0 }
-            if (state.activePill == TorqueTimingPill.KFMIOP && monitorOff.isNotEmpty()) {
-                MonitorMismatchNotice(monitorOff, onShow = {
+            // The torque map's pill names every map that does not fit, an optimal timing pill its own: KFZW_UM.
+            val monitorOff = state.monitorTables.filter { it.changedCells > 0 }.filter {
+                when (state.activePill) {
+                    TorqueTimingPill.KFMIOP -> true
+                    TorqueTimingPill.KFZWOP, TorqueTimingPill.KFZWOP2 -> it.map == MonitorMap.KFZW_UM
+                    else -> false
+                }
+            }
+            if (monitorOff.isNotEmpty()) {
+                val page = if (state.activePill == TorqueTimingPill.KFMIOP) "kfmiop" else "kfzwop"
+                MonitorMismatchNotice(page, monitorOff, onShow = {
                     vm.selectMonitorMap(monitorOff.first().map)
                     selectPill(TorqueTimingPill.TORQUE_MONITOR)
                 })
@@ -321,9 +333,9 @@ private fun pillFromViewLabel(view: String?, state: TorqueTimingUiState): Torque
 
 /** Names the monitoring maps that do not fit the file: KFMI_UM left behind cuts fuel at part throttle. */
 @Composable
-private fun MonitorMismatchNotice(off: List<MonitorTable>, onShow: () -> Unit) {
+private fun MonitorMismatchNotice(page: String, off: List<MonitorTable>, onShow: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().testTag("kfmiop-monitor-warning"),
+        modifier = Modifier.fillMaxWidth().testTag("$page-monitor-warning"),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -332,9 +344,9 @@ private fun MonitorMismatchNotice(off: List<MonitorTable>, onShow: () -> Unit) {
             text = "The torque monitor doesn't match this file: ${off.joinToString { it.map.name }}.",
             style = TqTheme.typography.bodySmall,
             color = TqTheme.colors.bad,
-            modifier = Modifier.weight(1f).testTag("kfmiop-monitor-warning-text"),
+            modifier = Modifier.weight(1f).testTag("$page-monitor-warning-text"),
         )
-        TqOutlineButton(text = "Show", onClick = onShow, modifier = Modifier.testTag("kfmiop-monitor-show"))
+        TqOutlineButton(text = "Show", onClick = onShow, modifier = Modifier.testTag("$page-monitor-show"))
     }
 }
 
@@ -348,8 +360,8 @@ private fun TargetAndAxesPlate(
     val iop = state.kfmiopState
     val analyzedResult = iop.kfmiopResult
     val isScalar = iop.isScalar
-    val currentMapText = analyzedResult?.let { KfmiopUiMapper.analyzedPressureText(it.maxMapSensorPressure) }.orEmpty().ifEmpty { "—" }
-    val currentBoostText = analyzedResult?.let { KfmiopUiMapper.analyzedPressureText(it.maxBoostPressure) }.orEmpty().ifEmpty { "—" }
+    val currentMapText = analyzedResult?.let { KfmiopUiMapper.analyzedPressureText(it.maxMapSensorPressure) }.orEmpty()
+    val currentBoostText = analyzedResult?.let { KfmiopUiMapper.analyzedPressureText(it.maxBoostPressure) }.orEmpty()
     val currentScalarText = if (iop.currentScalarValue > 0.0) String.format(Locale.ROOT, "%.1f", iop.currentScalarValue) else "—"
     val currentMdnormText = iop.currentMdnormNm?.let(KfmiopUiMapper::formatMdnorm) ?: "—"
 

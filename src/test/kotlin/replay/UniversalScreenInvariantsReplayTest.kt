@@ -301,16 +301,12 @@ class UniversalScreenInvariantsReplayTest : ProjectReplayTest() {
             assertKfmirlFollows()
             val afterIrl1 = r1.readBytes()
 
-            // Write both again without editing, then KFMIRL alone -> exact byte match!
-            clickPageWrite()
-            confirm("Yes")
-            assertTrue(pageStatus().contains("Written successfully"))
-            assertContentEquals(afterIrl1, r1.readBytes(), "Second KFMIOP and KFMIRL write after BIN re-parse must produce identical BIN bytes")
+            // Read back, neither KFMIOP with KFMIRL nor KFMIRL alone holds anything to write: the file stays as it is.
+            waitForIdle()
+            pageWriteButton().assertIsNotEnabled()
             click("kfmiop-keep")
-            clickPageWrite()
-            confirm("Yes")
-            assertTrue(pageStatus().contains("Written successfully"))
-            assertContentEquals(afterIrl1, r1.readBytes(), "KFMIRL written alone after that must produce identical BIN bytes")
+            pageWriteButton().assertIsNotEnabled()
+            assertContentEquals(afterIrl1, r1.readBytes(), "nothing to write after the re-read")
         }
     }
 

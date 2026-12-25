@@ -1,5 +1,7 @@
 package ui.screens.med17
 
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.*
 import domain.port.CalibrationMapSlot
 import java.text.DecimalFormat
@@ -80,6 +82,7 @@ class Med17KfzwScreenTest : Med17ScreenTestBase() {
 
         onNodeWithText("KFZW is not in this definition").assertExists()
         onNodeWithText("Open Setup").assertExists()
+        onNodeWithText("Write", substring = true).assertIsNotEnabled()
     }
 
     @Test

@@ -222,12 +222,39 @@ class TimingPageViewModelTest {
     private val ethanol = table("KFZW Ethanol 0", switched, 0x420, axes = 0x400)
 
     private fun switchPage(tmp: File, vararg maps: Table, check: Page.(KfzwViewModel) -> Unit) =
+        switchTorquePage(tmp, *maps) { check(it.kfzw!!) }
+
+    private fun switchTorquePage(tmp: File, vararg maps: Table, check: Page.(ui.screens.torquetiming.TorqueTimingViewModel) -> Unit) =
         page(tmp, CalibrationMapSlot.KFZW, EcuPlatform.MED17, *maps, scalarKfmiop) { ttVm ->
             val vm = ttVm.kfzw!!
             cal.replaceAllKfzwSwitchMaps(maps.map { it.first })
             assertTrue(vm.uiState.value.useMultiSwitchMode)
-            check(vm)
+            check(ttVm)
         }
+
+    @Test
+    fun `ds1 knock is pulled from the cells of the load axis being written`(@TempDir tmp: File) = switchTorquePage(tmp, gas, ethanol) { ttVm ->
+        val vm = ttVm.kfzw!!
+        vm.updateSwitchTargetMaxLoad("300") // the load axis 50, 100, 150 becomes 50, 175, 300
+        val before = vm.uiState.value.switchOutputs.getValue(0).second
+        assertEquals(300.0, before.xAxis.last(), 1e-9)
+        // Knock at 80 % load: nearest 100 % on the file's axis (column 1), nearest 50 % on the one written (column 0).
+        val log = File(tmp, "ds1.csv").apply {
+            writeText(
+                "Time(s),Engine speed(nmot_w)(1/min),Load(rl_w)(%),Knock(wkrv_0)(deg),Switch(mapswitch)(-),Ethanol(ethanolpercent)(%)\n" +
+                    (0 until 10).joinToString("") { "${it / 10.0},5000,80,-3,0,10\n" }
+            )
+        }
+        vm.refreshKnockOverlay(listOf(log))
+        scope.advanceUntilIdle()
+        ttVm.selectPill(ui.screens.torquetiming.TorqueTimingPill.KNOCK)
+        ttVm.requestWrite()
+        assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+
+        val after = written("KFZW Gas 0")
+        assertEquals(before.zAxis[1][0] - 3.0, after.zAxis[1][0], 1e-9, "the cell the knock was logged in")
+        assertEquals(before.zAxis[1][1], after.zAxis[1][1], 1e-9)
+    }
 
     @Test
     fun `reset takes back a switch map's typed, pasted and pulled cells`(@TempDir tmp: File) = switchPage(tmp, gas, ethanol) { vm ->
@@ -270,10 +297,13 @@ class TimingPageViewModelTest {
     @Test
     fun `the switch maps are written together or not at all`(@TempDir tmp: File) {
         val late = table("KFZW Late", switched, 0x420, axes = 0x400, load = arrayOf(80.0, 100.0, 150.0))
-        switchPage(tmp, gas, late) { vm ->
+        switchTorquePage(tmp, gas, late) { ttVm ->
+            val vm = ttVm.kfzw!!
             assertTrue(vm.uiState.value.canWriteSwitch)
             vm.updateSwitchTargetMaxLoad("70") // above gas's first breakpoint, below the other's
             assertFalse(vm.uiState.value.canWriteSwitch)
+            ttVm.requestWrite()
+            assertNull(ttVm.uiState.value.pendingWrite, "neither switch map is written alone")
         }
     }
 }

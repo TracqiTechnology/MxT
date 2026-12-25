@@ -1,5 +1,6 @@
 package replay
 
+import androidx.compose.ui.test.hasText
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -136,7 +137,13 @@ class NewCarReplayTest : ProjectReplayTest() {
             onNodeWithTag(cell).assertTextEquals("5200.00")
             clickPageWrite()
             // 100 % torque stood for 212.93 % load and now for 244.21 %, rl of 2550 mbar: x 0.872, and 600 Nm / 0.872 = 688.
-            onNodeWithText("Are you sure you want to write KFMIOP and KFMIRL to the binary? Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.872, MDNORM 600 → 690 Nm.").assertExists()
+            // The page's one write names every map that goes with KFMIOP: the timing maps and the monitor's copy too.
+            onNode(
+                hasText("Are you sure you want to write KFMIOP, KFMIRL, ", substring = true) and hasText(
+                    "to the binary? Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.872, MDNORM 600 → 690 Nm.",
+                    substring = true
+                )
+            ).assertExists()
             mainClock.autoAdvance = false   // keep "Written successfully" on screen long enough to read
             onNodeWithText("Write anyway").performClick()
             mainClock.advanceTimeByFrame()

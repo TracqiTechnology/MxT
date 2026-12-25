@@ -3,11 +3,9 @@ package support
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTextReplacement
-import kotlin.test.assertEquals
 
 /*
  * Queries by what the user reads (text, field label) instead of by test tag, so
@@ -22,20 +20,16 @@ fun ComposeUiTest.textsContaining(part: String): List<String> =
         .fetchSemanticsNodes()
         .map { node -> node.config[SemanticsProperties.Text].joinToString("") { it.text } }
 
-/** Types into the KFMIOP screen's editable "mbar" MAP sensor max field (the upper one). */
+/** Types into the KFMIOP pill's MAP sensor max field. */
 @OptIn(ExperimentalTestApi::class)
-fun ComposeUiTest.typeKfmiopMapSensorMax(mbar: String) = typeKfmiopTargetPressure(0, mbar)
+fun ComposeUiTest.typeKfmiopMapSensorMax(mbar: String) = typeKfmiopTarget("kfmiop-target-map-pressure", mbar)
 
-/** Types into the KFMIOP screen's editable "mbar" boost field (below the MAP sensor field). */
+/** Types into the KFMIOP pill's boost pressure max field. */
 @OptIn(ExperimentalTestApi::class)
-fun ComposeUiTest.typeKfmiopTargetBoost(mbar: String) = typeKfmiopTargetPressure(1, mbar)
+fun ComposeUiTest.typeKfmiopTargetBoost(mbar: String) = typeKfmiopTarget("kfmiop-target-boost-pressure", mbar)
 
 @OptIn(ExperimentalTestApi::class)
-private fun ComposeUiTest.typeKfmiopTargetPressure(fromTop: Int, mbar: String) {
-    val fields = onAllNodes(hasText("mbar") and hasSetTextAction()).fetchSemanticsNodes()
-        .sortedBy { it.boundsInRoot.top }
-    assertEquals(2, fields.size, "expected the two editable target pressure fields")
-    val field = fields[fromTop]
-    onNode(SemanticsMatcher("node ${field.id}") { it.id == field.id }).performTextReplacement(mbar)
+private fun ComposeUiTest.typeKfmiopTarget(tag: String, mbar: String) {
+    onNodeWithTag(tag).performTextReplacement(mbar)
     waitForIdle()
 }

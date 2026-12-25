@@ -1,5 +1,7 @@
 package ui.screens.med17
 
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.*
 import domain.port.CalibrationMapSlot
 import kotlin.test.Test
@@ -91,6 +93,7 @@ class Med17KfmiopScreenTest : Med17ScreenTestBase() {
         // Click Write
         onNodeWithText("Write", substring = true).performClick()
         waitForIdle()
+        onNodeWithText("Are you sure you want to write KFLMIOP, KFLMIRL", substring = true).assertExists()
         onNodeWithTag("write-confirm-yes").performClick()
         waitForIdle()
 
@@ -103,7 +106,13 @@ class Med17KfmiopScreenTest : Med17ScreenTestBase() {
         val expectedDefs = torqueDefs + timingDefs + fixture.tables.map { it.first }.filter {
             it.xAxis?.address in movedAxes || it.yAxis?.address in movedAxes
         }
-        assertTrue(!stockBinCopy.readBytes().contentEquals(tempBinFile.readBytes()), "Write must modify draft BIN")
+        val stockImage = stockBinCopy.readBytes()
+        val writtenImage = tempBinFile.readBytes()
+        for ((def, _) in listOf(kfmiopPair, kfmirlPair)) {
+            val z = def.zAxis
+            val cells = z.address until z.address + z.rowCount * z.columnCount * z.sizeBits / 8
+            assertTrue(cells.any { stockImage[it] != writtenImage[it] }, "${def.tableName} must be written")
+        }
         // Verify KFLMIOP and KFLMIRL changed and no unexpected region outside Torque & Timing was touched.
         BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinCopy, tempBinFile, expectedDefs)
     }
@@ -114,6 +123,7 @@ class Med17KfmiopScreenTest : Med17ScreenTestBase() {
         setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
         onNodeWithText("KFLMIOP is not in this definition").assertExists()
         onNodeWithText("Open Setup").assertExists()
+        onNodeWithText("Write", substring = true).assertIsNotEnabled()
     }
 
     @Test

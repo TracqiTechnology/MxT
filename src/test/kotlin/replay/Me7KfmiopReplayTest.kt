@@ -1,5 +1,6 @@
 package replay
 
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
@@ -82,11 +83,16 @@ class Me7KfmiopReplayTest : ReplayTestBase() {
 
             onNodeWithTag(CELL_TAG).assertTextEquals("5000.00")
 
+            // The profile's targets, entered: a stored target alone does not put KFMIOP in the write.
+            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("2550")
+            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("1900")
             editCell(CELL_TAG, "5200")
             onNodeWithTag(CELL_TAG).assertTextEquals("5200.00")
 
             onNodeWithText("Write", substring = true).performClick()
             waitForIdle()
+            // 100 % torque stood for 212.93 % load and now for 244.21 %, rl of 2550 mbar: x 0.872, and 600 Nm / 0.872 = 688.
+            onNodeWithText("Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.872, MDNORM 600 → 690 Nm.", substring = true).assertExists()
             onNodeWithTag("shared-axis-warning").assertExists()
             val affected = nodeText("shared-axis-affected-list")
             assertTrue(

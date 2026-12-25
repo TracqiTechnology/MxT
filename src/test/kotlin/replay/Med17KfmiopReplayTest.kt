@@ -4,7 +4,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import data.model.EcuPlatform
-import replay.ComposeInteractions.clickWriteAndConfirm
 import replay.ComposeInteractions.editCell
 import org.junit.jupiter.api.Tag
 import java.io.File
@@ -93,10 +92,7 @@ class Med17KfmiopReplayTest : ReplayTestBase() {
             onNodeWithTag(CELL_TAG).assertTextEquals("5000.00")
 
             // 3. Write through the production dialog.
-            clickWriteAndConfirm(
-                "Write KFLMIOP to Rev. 1",
-                "Are you sure you want to write KFLMIOP"
-            )
+            writePage { onNodeWithText("Are you sure you want to write KFLMIOP", substring = true).assertExists() }
 
             // 4. Exact hand-derived bytes on disk.
             assertContentEquals(

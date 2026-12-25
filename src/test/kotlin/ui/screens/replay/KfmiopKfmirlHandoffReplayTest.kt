@@ -1,5 +1,6 @@
 package ui.screens.replay
 
+import replay.pageBandText
 import replay.pageWriteButton
 import replay.pageWriteMatcher
 import androidx.compose.runtime.Composable
@@ -282,7 +283,9 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
                 abs(kfmiopShown.toDouble() - stockAnchorLastCol) > 0.05,
                 "anti-vacuity: calculated $kfmiopShown must differ from hand-decoded stock $stockAnchorLastCol"
             )
-            onNodeWithText("Write $kfmiopLabel + $kfmirlLabel to Rev. 1").assertExists()
+            // The band names every map of the one write, the two of this hand-off among them.
+            val band = pageBandText()
+            assertTrue(kfmiopLabel in band && kfmirlLabel in band, "the band names both maps: $band")
             writeKfmiopThroughScreen()
         }
         BinaryDiffHelper.assertOnlyExpectedBytesChanged(stockBinFile, tempBinFile, kfmiopWriteTables() + kfmirlDef())

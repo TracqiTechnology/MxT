@@ -11,6 +11,7 @@ import androidx.compose.ui.test.isEnabled
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.io.File
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -32,6 +33,7 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
     @Test
     fun `a rescaled KFMIOP takes KFMI_UM along`() = onDraft({}) { draft ->
         val stock = draft.readBytes()
+        assertTrue(!exists("kfmiop-monitor-warning"), "the stock file fits")
         openStep(CalibrationStepId.TORQUE_TIMING, "Torque Monitor")
         for (map in listOf("KFMI_UM", "KFMIZUFIL", "KFMIZUOF")) {
             click("torque-monitor-$map")
@@ -51,6 +53,8 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
         assertReference(stock, rescaled)
         // Requirement 3: KFMI_UM (and KFZW_UM) follow automatically in the same atomic batch.
         table("KFMI_UM").assertFollows(table("KFMIOP"), stock, rescaled, "R1")
+        assertOnly(stock, rescaled, "KFMIOP", "KFMIRL", "KFZWOP", "KFZWOP2", "MDNORM", "KFMI_UM", "KFZW_UM", *inPercent)
+        assertTrue(!exists("kfmiop-monitor-warning"), "the monitor still fits")
         assertTrue(table("KFMI_UM").at(rescaled, 120.0, 4000.0) < 44, "${table("KFMI_UM").at(rescaled, 120.0, 4000.0)}")
     }
 
@@ -67,6 +71,10 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
         val written = draft.readBytes()
         for ((was, now) in table("KFMIOP").otherAxis(stock).values(stock).flatten().zip(table("KFMIOP").otherAxis(stock).values(written).flatten())) assertEquals(was, now, 0.05, "the load axis stays")
         assertReference(stock, written)
+
+        // The file is on the typed sensor's scale now: another write has nothing left to scale.
+        assertTrue(!offered(), "nothing to write after the write")
+        assertContentEquals(written, draft.readBytes())
     }
 
     /** Each cell stands for the Nm per load it stood for, and the drag torque takes as many Nm as before. */
@@ -102,7 +110,7 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
         assertEquals("The torque monitor doesn't match this file: KFMIZUFIL, KFMIZUOF.", text("kfmiop-monitor-warning-text"))
         click("kfmiop-monitor-show")
         for (map in listOf("KFMIZUFIL", "KFMIZUOF")) {
-            click("kfmiop-monitor-$map")
+            click("torque-monitor-$map")
             write(map)
         }
         val now = draft.readBytes()
@@ -143,14 +151,10 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
         }
     }
 
-    private fun SkikoComposeUiTest.offered() = onAllNodes(hasTestTag("kfmiop-monitor-write") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+    private fun SkikoComposeUiTest.offered() = onAllNodes(pageWriteMatcher and isEnabled()).fetchSemanticsNodes().isNotEmpty()
 
     private fun SkikoComposeUiTest.write(map: String) {
-        assertEquals("Write $map to Rev. 1", text("kfmiop-monitor-write"))
-        click("kfmiop-monitor-write")
-        waitForTag("write-confirm-yes")
-        click("write-confirm-yes")
-        waitUntil("$map is written", timeoutMillis = WAIT_MS) { exists("kfmiop-monitor-status-$map") && "$map written" in text("kfmiop-monitor-status-$map") }
+        writePage("Write $map to Rev. 1")
     }
 
     private fun assertOnly(before: ByteArray, after: ByteArray, vararg maps: String) {

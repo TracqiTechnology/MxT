@@ -391,74 +391,77 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             torqueWrite = before to after
             val step = "Boost ceiling x ${"%.2f".format(Locale.ROOT, factor)}"
             val perLoad = proof.assertTorqueRescaled(step, table, before, after, sensor)
-            proof.wrote(step, "KFMIOP", table, before, after, shown, direction = 0, shares = listOfNotNull(requests), listed = listed, movesAxes = true, torqueScale = perLoad.takeIf { pair.platform == "ME7" })
+            proof.wrote(step, "KFMIOP", table, before, after, shown, direction = 0, shares = listOfNotNull(requests) + writtenWithTarget(), listed = listed, movesAxes = true, torqueScale = perLoad.takeIf { pair.platform == "ME7" })
             proof.wroteAxis(step, "KFMIOP load axis", table.otherAxis(before), before, after, shownLoad, tune.sign)
             awaitApp(CalibrationMapSlot.KFMIOP)
         }
 
-        /** KFMIOP is on another torque scale now: ME7's monitor has its own copy, KFMI_UM, and cuts the fuel by it. */
+        /** KFMIOP is on another torque scale now: ME7's monitor has its own copy, KFMI_UM, and the same write took it along. */
         private fun SkikoComposeUiTest.torqueMonitor() {
             if (pair.platform != "ME7" || projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) == null) return
             tab("KFMIOP")
-            val maps = listOf("KFMI_UM", "KFMIZUFIL", "KFMIZUOF")
             if (projectFixture!!.tables.none { it.first.tableName.trim() == "KFMI_UM" }) {
                 assertTrue(!exists("kfmiop-monitor-warning"), "$name: ${textUnder("kfmiop-monitor-warning-text")}")
                 return
             }
-            waitUntil("$name: the page warns about KFMI_UM", timeoutMillis = WAIT_MS) { exists("kfmiop-monitor-warning-text") && "KFMI_UM" in textUnder("kfmiop-monitor-warning-text") }
-            press("kfmiop-monitor-show")
-            fun offered() = onAllNodes(hasTestTag("kfmiop-monitor-write") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
-            for (map in maps) {
-                if (!exists("kfmiop-monitor-$map")) continue
-                click("kfmiop-monitor-$map")
+            torqueWrite?.let { (before, after) ->
+                proof.xdf.tables.first { it.name == "KFMI_UM" }.assertFollows(table(CalibrationMapSlot.KFMIOP), before, after, name)
+            }
+            assertTrue(!exists("kfmiop-monitor-warning") || "KFMI_UM" !in textUnder("kfmiop-monitor-warning-text"), "$name: ${textUnder("kfmiop-monitor-warning-text")}")
+            if (!exists("torque-timing-pill-torque_monitor")) return
+            press("torque-timing-pill-torque_monitor")
+            fun offered() = onAllNodes(pageWriteMatcher and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            for (map in listOf("KFMI_UM", "KFMIZUFIL", "KFMIZUOF")) {
+                if (!exists("torque-monitor-$map")) continue
+                click("torque-monitor-$map")
                 if (!offered()) {
-                    assertTrue(map != "KFMI_UM", "$name: KFMI_UM cannot be written: ${textUnder("kfmiop-monitor-note")}")
-                    assertEquals("$map fits.", textUnder("kfmiop-monitor-note"), name)
-                    assertEquals(cells("kfmiop-monitor-input"), cells("kfmiop-monitor-output"), "$name: $map changes and cannot be written")
+                    assertEquals("$map fits.", textUnder("torque-monitor-note"), name)
+                    assertEquals(cells("torque-monitor-input"), cells("torque-monitor-output"), "$name: $map changes and cannot be written")
                     continue
                 }
+                assertTrue(map != "KFMI_UM", "$name: KFMI_UM did not follow KFMIOP in its write")
                 val before = bin()
-                val table = proof.shownTable(map, before, cells("kfmiop-monitor-input"))
-                val shown = cells("kfmiop-monitor-output")
-                press("kfmiop-monitor-write")
+                val table = proof.shownTable(map, before, cells("torque-monitor-input"))
+                val shown = cells("torque-monitor-output")
+                clickPageWrite()
                 confirmWrite()
-                awaitWritten("kfmiop-monitor-status-$map", "$map written")
+                awaitPageWriteStatus()
+                assertEquals("Written successfully", pageStatus(), "$name: $map write status")
                 proof.wrote("Torque monitor", map, table, before, bin(), shown, direction = 0)
-                if (map == "KFMI_UM") table.assertFollows(table(CalibrationMapSlot.KFMIOP), before, bin(), name)
                 waitUntil("$name: the page has read the $map it wrote", timeoutMillis = WAIT_MS) { !offered() }
             }
+            tab("KFMIOP")
             assertTrue(!exists("kfmiop-monitor-warning"), "$name: ${textUnder("kfmiop-monitor-warning-text")}")
         }
 
-        /** KFZWOP and KFZWOP2 have other values now: the monitor's own optimal timing is KFZW_UM. */
+        /** KFZWOP and KFZWOP2 have other values now: the monitor's own optimal timing, KFZW_UM, went with them. */
         private fun SkikoComposeUiTest.timingMonitor() {
             if (pair.platform != "ME7" || projectFixture!!.findMap(CalibrationMapSlot.KFZWOP) == null) return
             tab("KFZWOP")
-            val table = proof.xdf.tables.firstOrNull { it.name == "KFZW_UM" && it.x?.address != null && it.y?.address != null && proof.defines("KFZW_UM") }
-            if (table == null) {
-                assertTrue(!exists("kfzwop-monitor-warning"), "$name: ${textUnder("kfzwop-monitor-warning-text")}")
-                return
-            }
-            val second = if (exists("kfzwop-map-switched")) proof.xdf.tables.first { Regex("^KFZWOP2(?![A-Z0-9_])").containsMatchIn(it.name) } else null
-            val optimal = listOfNotNull(table(CalibrationMapSlot.KFZWOP), second)
+            assertTrue(!exists("kfzwop-monitor-warning"), "$name: ${textUnder("kfzwop-monitor-warning-text")}")
+            val table = proof.xdf.tables.firstOrNull { it.name == "KFZW_UM" && it.x?.address != null && it.y?.address != null && proof.defines("KFZW_UM") } ?: return
+            val optimal = listOfNotNull(table(CalibrationMapSlot.KFZWOP), secondOptimal())
             /** By how much each cell is off what the monitor has to allow for. */
-            fun distances(bin: ByteArray) = table.otherAxis(bin).values(bin).flatten().flatMap { load ->
-                table.speedAxis(bin).values(bin).flatten().map { rpm -> table.at(bin, load, rpm) - optimal.maxOf { it.at(bin, load, rpm) } }
+            val distances = bin().let { bin ->
+                table.otherAxis(bin).values(bin).flatten().flatMap { load ->
+                    table.speedAxis(bin).values(bin).flatten().map { rpm -> table.at(bin, load, rpm) - optimal.maxOf { it.at(bin, load, rpm) } }
+                }
             }
-            val before = bin()
-            val off = distances(before).any { it < -0.80 || it > 4.55 }
-            waitUntil("$name: the page ${if (off) "warns" else "doesn't warn"} about KFZW_UM", timeoutMillis = WAIT_MS) { exists("kfzwop-monitor-warning") == off }
-            if (!off) return
-            press("kfzwop-monitor-show")
-            val shown = cells("kfzwop-monitor-output")
-            press("kfzwop-monitor-write")
-            confirmWrite()
-            awaitWritten("kfzwop-monitor-status-KFZW_UM", "KFZW_UM written")
-            proof.wrote("Torque monitor", "KFZW_UM", table, before, bin(), shown, direction = 0)
-            assertTrue(distances(bin()).all { it in -0.76..4.51 }, "$name: KFZW_UM is off optimal timing: ${distances(bin())}")
-            waitUntil("$name: the warning about KFZW_UM is gone", timeoutMillis = WAIT_MS) { !exists("kfzwop-monitor-warning") }
-            openView("Tables")
+            assertTrue(distances.all { it in -0.80..4.55 }, "$name: KFZW_UM is off optimal timing: $distances")
         }
+
+        private fun SkikoComposeUiTest.secondOptimal(): RawXdf.Table? =
+            if (exists("torque-timing-pill-kfzwop2")) proof.xdf.tables.first { Regex("^KFZWOP2(?![A-Z0-9_])").containsMatchIn(it.name) } else null
+
+        /** What else the page's one write takes along for a new torque target: the timing maps and the monitor's copies. */
+        private fun writtenWithTarget(): List<RawXdf.Table> =
+            listOf(CalibrationMapSlot.KFZWOP, CalibrationMapSlot.KFZW).filter { projectFixture!!.findMap(it) != null }.map { table(it) } +
+                proof.xdf.tables.filter { Regex("^KFZW(OP)?2(?![A-Z0-9_])").containsMatchIn(it.name) && proof.defines(it.name) } +
+                monitorCopies("KFMI_UM", "KFZW_UM")
+
+        /** The torque monitor's maps of [names] that the definition gives the car: a write that moves what they stand for takes them along. */
+        private fun monitorCopies(vararg names: String): List<RawXdf.Table> =
+            names.mapNotNull { name -> proof.xdf.tables.firstOrNull { it.name == name && proof.defines(name) } }
 
         /**
          * KFMIRL / KFLMIRL is the inverse of the torque map it was written with: the requested load follows the boost. Then
@@ -533,10 +536,10 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val refusal = if (map == "KFZW" && pair.platform == "ME7") ConfigurationW6.plan(pair).refusal else null
             if (refusal != null) { // the small KPs hold no KFMIOP, which this screen needs: it must say so and not write
                 assertTrue(allTexts().any { it == refusal }, "$name: $map must say '$refusal'")
-                assertTrue(onAllNodes(hasTestTag("$prefix-write-button") and isEnabled()).fetchSemanticsNodes().isEmpty(), "$name: $map refuses to write, but its button is on")
+                assertTrue(onAllNodes(pageWriteMatcher and isEnabled()).fetchSemanticsNodes().isEmpty(), "$name: $map refuses to write, but the button is on")
                 return
             }
-            if (exists("$prefix-mode-single-map") && !exists("$prefix-write-button")) press("$prefix-mode-single-map")
+            if (exists("$prefix-mode-single-map")) press("$prefix-mode-single-map")
             val table = table(slot)
             typeTiming(map, prefix, table)
             awaitApp(slot)
@@ -544,11 +547,11 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val second = proof.xdf.tables.filter { t ->
                 pair.platform == "ME7" && Regex("^${map}2(?![A-Z0-9_])").containsMatchIn(t.name) && t.x?.address == table.x?.address && t.y?.address == table.y?.address
             }
-            if (!pair.isKp) assertEquals(second.isNotEmpty(), exists("$prefix-map-switched"), "$name: $map offers the map for the switched cam")
-            if (!exists("$prefix-map-switched")) return
-            click("$prefix-map-switched")
-            typeTiming("${map}2", prefix, second.firstOrNull() ?: fail("$name: the definition has no ${map}2 beside $map"))
-            click("$prefix-map-at-rest")
+            val pill = "torque-timing-pill-${prefix}2"
+            if (!pair.isKp) assertEquals(second.isNotEmpty(), exists(pill), "$name: $map offers the map for the switched cam")
+            if (!exists(pill)) return
+            click(pill)
+            typeTiming("${map}2", "${prefix}2", second.firstOrNull() ?: fail("$name: the definition has no ${map}2 beside $map"))
         }
 
         private fun SkikoComposeUiTest.typeTiming(map: String, prefix: String, table: RawXdf.Table) {
@@ -565,9 +568,10 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 val want = number(opened[r][c]) + if (r to c in edited) tune.by(1.5) else 0.0
                 assertEquals(want, number(typed[r][c]), 0.0051, "$name: $map[$r][$c] on screen after typing")
             }
-            val listed = write("$prefix-write-button", "$prefix-write-status")
+            val listed = writeTorquePage()
             val after = bin()
-            proof.wrote("Ignition ${"%+.1f".format(Locale.ROOT, tune.by(1.5))}°", map, table, before, after, typed, tune.sign, listed = listed)
+            val copies = if (map.startsWith("KFZWOP")) monitorCopies("KFZW_UM") else emptyList()
+            proof.wrote("Ignition ${"%+.1f".format(Locale.ROOT, tune.by(1.5))}°", map, table, before, after, typed, tune.sign, shares = copies, listed = listed)
             val stored = table.z.values(before).let { a -> table.z.values(after).let { b -> a.indices.sumOf { r -> a[r].indices.count { c -> a[r][c] != b[r][c] } } } }
             assertEquals(edited.size, stored, "$name: only the typed $map cells change")
             awaitApp(table) { projectFixture!!.tables.firstOrNull { (def, _) -> def.zAxis.address == table.z.address }?.second }

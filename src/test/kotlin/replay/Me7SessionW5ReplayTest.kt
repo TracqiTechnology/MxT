@@ -333,6 +333,7 @@ class Me7SessionW5ReplayTest {
         val resampled = listOf("KFMIOP", "KFMIRL", "KFZWOP", "KFZWOP2") + if (Me7SessionW5.titlesOf(pair).damosOnlyMaps) listOf("KFMDS") else emptyList()
         s.awaitShownMatchesDisk(resampled.map { name -> s.shownAt(name, after).first })
         waitForIdle()
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
         assertEquals("2500", fieldText("kfmiop-target-boost-pressure").removeSuffix(".0"), "$pair: target boost")
         assertCurrentKfmiop("$pair after re-parse", after)
         return after

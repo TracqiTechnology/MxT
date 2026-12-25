@@ -121,8 +121,8 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
             waitForIdle()
             cell.performClick()
             waitForIdle()
-            onNode(hasSetTextAction()).performTextReplacement("500")
-            onNode(hasSetTextAction()).performKeyInput { pressKey(Key.Enter) }
+            onNode(hasSetTextAction() and androidx.compose.ui.test.isFocused()).performTextReplacement("500")
+            onNode(hasSetTextAction() and androidx.compose.ui.test.isFocused()).performKeyInput { pressKey(Key.Enter) }
             waitForIdle()
             mainClock.advanceTimeBy(300)
             waitForIdle()
@@ -196,8 +196,8 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
             val cell = onNodeWithTag("kfzw-input-x_cell_0_15")
             cell.performClick(); waitForIdle()
             cell.performClick(); waitForIdle()
-            onNode(hasSetTextAction()).performTextReplacement("255")
-            onNode(hasSetTextAction()).performKeyInput { pressKey(Key.Enter) }
+            onNode(hasSetTextAction() and androidx.compose.ui.test.isFocused()).performTextReplacement("255")
+            onNode(hasSetTextAction() and androidx.compose.ui.test.isFocused()).performKeyInput { pressKey(Key.Enter) }
             waitForIdle()
             mainClock.advanceTimeBy(300)
             waitForIdle()
@@ -250,8 +250,8 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
             val cell = onNodeWithTag("kfzw-input-x_cell_0_15")
             cell.performClick(); waitForIdle()
             cell.performClick(); waitForIdle()
-            onNode(hasSetTextAction()).performTextReplacement("255")
-            onNode(hasSetTextAction()).performKeyInput { pressKey(Key.Enter) }
+            onNode(hasSetTextAction() and androidx.compose.ui.test.isFocused()).performTextReplacement("255")
+            onNode(hasSetTextAction() and androidx.compose.ui.test.isFocused()).performKeyInput { pressKey(Key.Enter) }
             waitForIdle()
             mainClock.advanceTimeBy(300)
             waitForIdle()

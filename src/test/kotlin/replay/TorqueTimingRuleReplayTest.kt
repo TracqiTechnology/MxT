@@ -167,7 +167,8 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
             // Switch to Keep -> KFMIOP is excluded and timing maps return to file axis
             onNodeWithTag("kfmiop-keep").performClick()
             waitForIdle()
-            onNodeWithText("Write", substring = true).assertIsNotEnabled()
+            // Keep leaves the KFMIRL write it always had, and no other map.
+            assertEquals("Write KFMIRL to Rev. 1", pageWriteLabel())
 
             // Edit only KFZWOP and write -> KFMIOP remains byte-identical
             onNodeWithTag("torque-timing-pill-kfzwop").performClick()
@@ -205,12 +206,14 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
             setFixtureContent { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFZWOP) }
             waitForIdle()
 
+            // The last breakpoint, pulled in from 191.25 %: KFMIOP holds less torque there, and KFMI_UM, which still
+            // reads 191.25 %, no longer fits it.
             val last = onNodeWithTag("kfzwop-output-x_cell_0_10")
             last.performScrollTo()
             last.performClick()
             last.performClick()
             val editor = onNode(hasSetTextAction() and isFocused())
-            editor.performTextReplacement("220")
+            editor.performTextReplacement("170")
             editor.performKeyInput { pressKey(Key.Enter) }
             waitForIdle()
 

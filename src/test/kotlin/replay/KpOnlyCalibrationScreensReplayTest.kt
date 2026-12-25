@@ -654,12 +654,15 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
     @Test
     fun `KP only - KFMIOP and KFMIRL are selected on the KFMIRL screen`() = kpOnly {
         app {
-            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
-            assertEquals(2, count(NOTHING_SELECTED), "nothing is selected yet")
+            // One map per pill: KFMIOP is picked on its own pill, KFMIRL on its own.
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+            assertEquals(1, count(NOTHING_SELECTED), "nothing is selected yet")
             pick(0, "Select KFMIOP Map", "KFMIOP")
             assertSelected(CalibrationMapSlot.KFMIOP, "KFMIOP", 0x16186)
-            assertEquals(1, count(NOTHING_SELECTED), "the screen names KFMIOP")
-            pick(1, "Select KFMIRL Map", "KFMIRL")
+            assertEquals(0, count(NOTHING_SELECTED), "the screen names KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
+            assertEquals(1, count(NOTHING_SELECTED), "nothing is selected yet")
+            pick(0, "Select KFMIRL Map", "KFMIRL")
             // CSV row "KFMIRL (AR 14A1C)": z 0x14bee.
             assertSelected(CalibrationMapSlot.KFMIRL, "KFMIRL", 0x14BEE)
             assertEquals(0, count(NOTHING_SELECTED), "the screen names KFMIRL")
@@ -949,11 +952,12 @@ class KpOnlyCalibrationScreensReplayTest : ReplayTestBase() {
     }
 
     private fun ComposeUiTest.openKfzwAndSelect() {
-        openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
-        assertEquals(2, count(NOTHING_SELECTED), "nothing is selected yet")
-        pick(0, "Select KFZW Map", "KFZW")
         // KFMIOP only has to be configured for Write to be enabled; its values are not read here.
-        pick(1, "Select KFMIOP Map", "KFMIOP")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+        pick(0, "Select KFMIOP Map", "KFMIOP")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
+        assertEquals(1, count(NOTHING_SELECTED), "nothing is selected yet")
+        pick(0, "Select KFZW Map", "KFZW")
         val kfzw = selected(CalibrationMapSlot.KFZW)
         assertEquals(KFZW_Z to KFZW_X, kfzw.zAxis.address to kfzw.xAxis?.address, "the 8-bit KFZW is selected")
         assertEquals(0, count(NOTHING_SELECTED), "the screen names both maps")

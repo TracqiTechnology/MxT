@@ -191,6 +191,10 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
                 // KFMIRL is KFMIOP's inverse; the others hold torques in % of MDNORM.
                 val tables = replay.RawXdf(replay.ReplayFixtures.file(STOCK_XDF)).tables
                 for (map in listOf("KFMIRL", "KFMRES", "KFMRESK", "KFDMDARO", "KFDMDADP")) add(tables.first { it.name == map }.z.bytes!!)
+                // The torque monitor's copies go into the same write: KFMI_UM reads what the new KFMIOP reads, and every
+                // cell of KFZW_UM that changed holds the larger of KFZWOP and KFZWOP2 there.
+                replay.Me7SessionW5.withMonitors(after, replay.ReplayFixtures.file(STOCK_XDF), stock, after)
+                for (map in listOf("KFMI_UM", "KFZW_UM")) add(tables.first { it.name == map }.z.bytes!!)
             }
             addAll(domain.model.me7.Me7Checksum.checksumByteRanges(after))
         }
@@ -402,9 +406,6 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
             forward.copyOfRange(KFMIOP_Z, KFMIOP_Z + 352).contentEquals(after.copyOfRange(KFMIOP_Z, KFMIOP_Z + 352)),
             "KFMIOP z must be resampled by the KFZWOP batch"
         )
-        replay.RawXdf(replay.ReplayFixtures.file(STOCK_XDF)).tables.let { tables ->
-            tables.first { it.name == "KFMI_UM" }.assertFollows(tables.first { it.name == "KFMIOP" }, forward, after, "KFMI_UM")
-        }
         val allowed = listOf(
             LOAD_AXIS_ADDR until LOAD_AXIS_ADDR + 22,
             KFZWOP_Z until KFZWOP_Z + 176,

@@ -268,8 +268,6 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) {
                 onAllNodesWithTag("kfzw-knock-summary", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
-            safeClick("kfzw-apply-knock-retard")
-            waitForTag("kfzw-knock-applied-status")
             pressPageWrite()
             confirmYes()
             waitUntil(timeoutMillis = WAIT_MS) { pageStatus() == "Written successfully" }
@@ -294,12 +292,8 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             val beforeMonitor = r1.readBytes()
             pressPageWrite()
             confirmYes()
-            waitForTag("kfmiop-monitor-warning")
-            assertTrue("KFMI_UM" in tagText("kfmiop-monitor-warning-text"), tagText("kfmiop-monitor-warning-text"))
-            safeClick("kfmiop-monitor-show")
-            safeClick("kfmiop-monitor-write")
-            confirmYes()
-            waitUntil(timeoutMillis = WAIT_MS) { tagText("kfmiop-monitor-status-KFMI_UM") == "KFMI_UM written" }
+            waitUntil(timeoutMillis = WAIT_MS) { pageStatus() == "Written successfully" }
+            // KFMI_UM goes into the file in the same write.
             val raw = RawXdf(xdfCopy)
             raw.tables.first { it.name == "KFMI_UM" }.assertFollows(raw.tables.first { it.name == "KFMIOP" }, beforeMonitor, r1.readBytes(), "R1")
         }

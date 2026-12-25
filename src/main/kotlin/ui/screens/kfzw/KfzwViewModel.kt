@@ -323,6 +323,11 @@ class KfzwViewModel(
     private var knockAppliedNote: String? = null
     private var propagatedFromKfmiop = false
     private var rpmAxisFromKfmiop = false
+    /** A load axis typed or pasted since the target: taking the target back leaves it. */
+    private var typedLoad = false
+    private var typedSwitchLoad = false
+    /** What a knock write left in each map, and the logs it came from. */
+    private val knockPulled = mutableMapOf<Int, Pair<List<File>, Map3d>>()
     /** The load axis here is one the map only shares: it is filled as the write fills a sharer, not extrapolated. */
     private var loadHeld = false
     private var followsLoad = false
@@ -382,6 +387,7 @@ class KfzwViewModel(
 
     /** [sharedOnly]: the breakpoints were typed on another map of the same storage. */
     fun updateSingleXAxis(newData: Array<Array<Double>>, sharedOnly: Boolean = false) {
+        typedLoad = true
         followsLoad = false
         loadHeld = sharedOnly
         editedXAxis = newData
@@ -389,6 +395,7 @@ class KfzwViewModel(
     }
 
     fun updateSingleYAxis(newData: Array<Array<Double>>) {
+        rpmAxisFromKfmiop = false
         followsRpm = false
         editedYAxis = newData
         rebuildState()
@@ -511,6 +518,7 @@ class KfzwViewModel(
     }
 
     fun updateSwitchXAxis(newX: Array<Array<Double>>, sharedOnly: Boolean = false) {
+        typedSwitchLoad = true
         followsLoad = false
         loadHeld = sharedOnly
         editedSwitchXAxis = newX
@@ -520,6 +528,7 @@ class KfzwViewModel(
     }
 
     fun updateSwitchYAxis(newY: Array<Array<Double>>) {
+        rpmAxisFromKfmiop = false
         followsRpm = false
         editedSwitchYAxis = newY
         rebuildState()
@@ -580,6 +589,7 @@ class KfzwViewModel(
             else -> {
                 val snapped = pasted.snappedTo(base)
                 setSwitch(idx, snapped)
+                typedSwitchLoad = true
                 editedSwitchXAxis = arrayOf(snapped.xAxis.copyOf())
                 editedSwitchYAxis = arrayOf(snapped.yAxis.copyOf())
                 useCustomSwitchAxes = true
@@ -649,10 +659,10 @@ class KfzwViewModel(
             propagatedFromKfmiop = false
             if (isScalar) {
                 singleTargetMaxLoad = inputKfmiop!!.zAxis.firstOrNull()?.firstOrNull()?.toString() ?: singleTargetMaxLoad
-            } else if (native != null && !followsLoad) {
+            } else if (native != null && !followsLoad && !typedLoad) {
                 editedXAxis = arrayOf(native.copyOf())
             }
-            if (firstSwitch != null && !followsLoad) {
+            if (firstSwitch != null && !followsLoad && !typedSwitchLoad) {
                 useCustomSwitchAxes = false
                 switchTargetMaxLoad = if (isScalar) {
                     inputKfmiop!!.zAxis.firstOrNull()?.firstOrNull()?.toString() ?: switchTargetMaxLoad
@@ -670,10 +680,12 @@ class KfzwViewModel(
             singleTargetMaxLoad = formatted
         } else if (!followsLoad && native != null && native.size >= 2 && native.last() > native.first() && targetMaxLoad > native.first()) {
             loadHeld = false
+            typedLoad = false
             editedXAxis = arrayOf(RescaleAxis.rescaleAxis(native, targetMaxLoad))
         }
         if (!followsLoad && firstSwitch != null && firstSwitch.xAxis.size >= 2 && targetMaxLoad > firstSwitch.xAxis.first()) {
             loadHeld = false
+            typedSwitchLoad = false
             useCustomSwitchAxes = false
             switchTargetMaxLoad = formatted
             editedSwitchXAxis = arrayOf(RescaleAxis.rescaleAxis(firstSwitch.xAxis, targetMaxLoad))
@@ -760,7 +772,10 @@ class KfzwViewModel(
                         val loggedSw = KfzwKnockOverlay.loggedDs1Switches(samples)
                         val overlays = KfzwKnockOverlay.analyzeDs1KnockSamples(
                             policy = policy,
-                            tables = calTables,
+                            tables = calTables.map { table ->
+                                state.switchOutputs.values.firstOrNull { it.first.zAxis.address == table.first.zAxis.address }
+                                    ?.let { table.first to it.second } ?: table
+                            },
                             samples = samples,
                             selectedSwitches = chosenSwitches,
                             allSwitches = allSwitches,
@@ -799,8 +814,8 @@ class KfzwViewModel(
         if (!state.knockIsRead) return emptyList()
         if (state.isDs1MapSwitch && state.useMultiSwitchMode && state.ds1KnockOverlays.isNotEmpty()) {
             return state.switchOutputs.values.mapNotNull { (def, currentMap) ->
-                val ov = state.ds1KnockOverlays[def.zAxis.address] ?: return@mapNotNull null
-                if (ov.affectedCellCount == 0) return@mapNotNull null
+                val ov = state.ds1KnockOverlays[def.zAxis.address]?.takeIf { it.isOn(currentMap) } ?: return@mapNotNull null
+                if (ov.affectedCellCount == 0 || alreadyPulled(def, ov)) return@mapNotNull null
                 def to KfzwKnockOverlay.applySafeKnockRetard(currentMap, ov)
             }
         }
@@ -808,14 +823,34 @@ class KfzwViewModel(
             val ov = state.knockOverlay
             val def = state.kfzwPair?.first
             val base = state.outputKfzw
-            if (ov != null && ov.affectedCellCount > 0 && def != null && base != null) {
+            if (ov != null && ov.affectedCellCount > 0 && def != null && base != null && !alreadyPulled(def, ov)) {
                 add(def to KfzwKnockOverlay.applySafeKnockRetard(base, ov))
             }
             val swOv = state.switched?.knock
             val swDef = state.switched?.definition
             val swBase = state.switched?.output
-            if (swOv != null && swOv.affectedCellCount > 0 && swDef != null && swBase != null) {
+            if (swOv != null && swOv.affectedCellCount > 0 && swDef != null && swBase != null && !alreadyPulled(swDef, swOv)) {
                 add(swDef to KfzwKnockOverlay.applySafeKnockRetard(swBase, swOv))
+            }
+        }
+    }
+
+    /** Keeps what a knock write left in each map, so that the same logs don't pull the same cells a second time. */
+    internal fun recordKnockWrite(written: List<Pair<TableDefinition, Map3d>>) {
+        written.forEach { (def, map) -> knockPulled[def.zAxis.address] = lastKnockFiles to Map3d(map) }
+        rebuildState()
+    }
+
+    internal fun knockAlreadyWritten(): Boolean = knockPulled.values.any { it.first == lastKnockFiles }
+
+    /** Whether the file still holds, in every knocking cell, what these logs' retard left there or less. */
+    private fun alreadyPulled(definition: TableDefinition, overlay: KfzwKnockOverlayResult): Boolean {
+        val (files, written) = knockPulled[definition.zAxis.address] ?: return false
+        if (files != lastKnockFiles) return false
+        val file = session.calibration.state.value.tables.firstOrNull { it.first.zAxis.address == definition.zAxis.address }?.second ?: return false
+        return overlay.cells.indices.all { r ->
+            overlay.cells[r].indices.all { c ->
+                overlay.cells[r][c].suggestedRetardDeg <= 0.0 || file.zAxis[r][c] <= written.zAxis[r][c] + 1e-6
             }
         }
     }
@@ -920,6 +955,7 @@ class KfzwViewModel(
             loadHeld = false
             passedLoad = null
             passedRpm = null
+            typedLoad = false
         }
         if (inputKfzwChanged) {
             editedYAxis = if (inputKfzw != null && inputKfzw.yAxis.isNotEmpty()) {

@@ -12,6 +12,7 @@ internal fun KfmiopNotices(state: KfmiopUiState, onApplyRpmAxis: (Array<Double>)
     if (state.extrapolatedCount > 0) {
         PageNotice(extrapolationText(state.extrapolatedCount, state.totalCells), "kfmiop-extrapolated")
     }
+    state.atMaximumNotice?.let { PageNotice(it, "kfmiop-at-maximum") }
     AxisSyncBanner(
         label = "${state.kfmirl.label} RPM axis was edited.",
         mapLabel = state.mapLabel,

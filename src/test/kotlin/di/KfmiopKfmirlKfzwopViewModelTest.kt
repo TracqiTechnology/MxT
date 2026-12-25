@@ -151,7 +151,7 @@ class KfmiopKfmirlKfzwopViewModelTest {
         assertEquals(listOf("KFMIOP", "KFMIRL"), vm.uiState.value.writtenMaps)
         ttVm.requestWrite()
         val pending = assertNotNull(ttVm.uiState.value.pendingWrite)
-        assertTrue(pending.title.contains("2 maps") || pending.title.contains("KFMIOP"), pending.title)
+        assertEquals("Write 2 maps to Rev. 1?", pending.title)
         assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
         assertEquals(1, writer.writtenBatches.size)
         assertEquals(listOf("KFMIOP", "KFMIRL"), writer.names())

@@ -1,5 +1,9 @@
 package ui.screens.torquetiming
 
+import kotlinx.coroutines.test.TestScope
+import domain.model.kfzw.KfzwKnockOverlayResult
+import domain.model.kfzw.KfzwKnockCell
+import di.FakeLogSessionRepository
 import data.model.EcuPlatform
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
@@ -85,7 +89,8 @@ class TorqueTimingCoordinatorTest {
         writeTarget: WriteTarget? = null,
         includeMonitors: Boolean = true,
         sharedKfzwopWithKfmiop: Boolean = true,
-        block: (TorqueTimingViewModel, FakeBinWriteGateway, FakeCalibrationRepository, FakeSharedAxisWorkspace) -> Unit
+        logs: FakeLogSessionRepository = FakeLogSessionRepository(),
+        block: TestScope.(TorqueTimingViewModel, FakeBinWriteGateway, FakeCalibrationRepository, FakeSharedAxisWorkspace) -> Unit
     ) = runTest {
         val bin = File(tmp, "r1.bin").apply { writeBytes(ByteArray(128)) }
         val iop = me7Kfmiop()
@@ -124,7 +129,7 @@ class TorqueTimingCoordinatorTest {
         writer.encodableRangeResolver = { axis -> if (axis.id == "x" && axis.unit == "%") 0.0..1535.9765625 else torqueRange(axis) }
         val workspace = FakeSharedAxisWorkspace()
         val koinApp = MxTKoin.createApplication(
-            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal, writer, settings, workspace))
+            listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal, writer, settings, workspace, logsFactory = { logs }))
         )
         try {
             val ctx = CarContext.forPlatform(EcuPlatform.ME7)
@@ -147,6 +152,136 @@ class TorqueTimingCoordinatorTest {
             findMap(slot)?.let { pair -> written[pair.first.zAxis.address]?.let { assignSlot(slot, it) } }
         }
     }
+
+    @Test
+    fun `KFZWOP values pasted after a target are written, not the file's resampled`(@TempDir tmp: File) =
+        me7Setup(tmp = tmp) { ttVm, writer, _, _ ->
+            ttVm.updateDesiredMaxMapPressure("3500")
+            ttVm.updateDesiredMaxBoostPressure("2800")
+            val shown = assertNotNull(ttVm.kfzwop!!.uiState.value.outputKfzwop)
+            val pasted = Map3d(shown.xAxis.copyOf(), shown.yAxis.copyOf(), Array(shown.zAxis.size) { Array(shown.xAxis.size) { 20.25 } })
+            assertNull(ttVm.kfzwop!!.pasteMap(pasted))
+
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+            val written = writer.writtenBatches.single().second.single { it.first.tableName == "KFZWOP" }.second
+            assertTrue(written.zAxis.all { row -> row.all { it == 20.25 } }, "written: ${written.zAxis.first().toList()}")
+        }
+
+    @Test
+    fun `a timing map selected after the target takes the new load axis too`(@TempDir tmp: File) =
+        me7Setup(tmp = tmp, sharedKfzwopWithKfmiop = false) { ttVm, _, cal, _ ->
+            ttVm.updateDesiredMaxMapPressure("3500")
+            ttVm.updateDesiredMaxBoostPressure("2800")
+            val target = assertNotNull(ttVm.kfzwop!!.uiState.value.outputKfzwop).xAxis.last()
+            val first = assertNotNull(cal.findMap(CalibrationMapSlot.KFZWOP))
+            assertTrue(target > first.second.xAxis.last() + 1.0, "the target stretches the load axis")
+
+            val other = first.first.copy(tableName = "KFZWOP other", zAxis = first.first.zAxis.copy(address = 0x7000)) to first.second
+            cal.updateState { it.copy(tables = it.tables + other, tableDefinitions = it.tableDefinitions + other.first) }
+            cal.assignSlot(CalibrationMapSlot.KFZWOP, other)
+
+            assertEquals("KFZWOP other", ttVm.kfzwop!!.uiState.value.kfzwopPair?.first?.tableName)
+            assertEquals(target, ttVm.kfzwop!!.uiState.value.outputKfzwop!!.xAxis.last(), 1e-6)
+        }
+
+    @Test
+    fun `a load axis typed on KFZW stays after a write that failed`(@TempDir tmp: File) =
+        me7Setup(tmp = tmp) { ttVm, writer, _, _ ->
+            ttVm.updateDesiredMaxMapPressure("3500")
+            ttVm.updateDesiredMaxBoostPressure("2800")
+            val zw = assertNotNull(ttVm.kfzw)
+            val typed = zw.uiState.value.editedXAxis[0].copyOf().also { it[it.lastIndex] = 205.0 }
+            zw.updateSingleXAxis(arrayOf(typed.copyOf()))
+
+            writer.failBatchWith = java.io.IOException("disk full")
+            ttVm.requestWrite()
+            assertTrue(ttVm.confirmWrite() is BinWriteOutcome.Error)
+            zw.updateSingleCalculated(Map3d(zw.uiState.value.outputKfzw!!).also { it.zAxis[1][2] -= 1.5 })
+
+            assertEquals(typed.toList(), zw.uiState.value.outputKfzw!!.xAxis.toList())
+        }
+
+    @Test
+    fun `ticking Keep leaves a load axis typed on KFZW after the target`(@TempDir tmp: File) =
+        me7Setup(tmp = tmp) { ttVm, _, _, _ ->
+            ttVm.updateDesiredMaxMapPressure("3500")
+            ttVm.updateDesiredMaxBoostPressure("2800")
+            val zw = assertNotNull(ttVm.kfzw)
+            val typed = zw.uiState.value.editedXAxis[0].copyOf().also { it[it.lastIndex] = 205.0 }
+            zw.updateSingleXAxis(arrayOf(typed.copyOf()))
+
+            ttVm.setKeepKfmiop(true)
+
+            assertEquals(typed.toList(), zw.uiState.value.outputKfzw!!.xAxis.toList())
+        }
+
+    @Test
+    fun `a question asked before the file changed writes nothing`(@TempDir tmp: File) =
+        me7Setup(tmp = tmp) { ttVm, writer, cal, _ ->
+            ttVm.updateDesiredMaxMapPressure("3500")
+            ttVm.updateDesiredMaxBoostPressure("2800")
+            ttVm.requestWrite()
+            assertNotNull(ttVm.uiState.value.pendingWrite)
+
+            val zw = assertNotNull(cal.findMap(CalibrationMapSlot.KFZW))
+            val changed = zw.first to Map3d(zw.second).also { it.zAxis[0][0] += 3.0 }
+            cal.updateState { state -> state.copy(tables = state.tables.map { if (it.first == zw.first) changed else it }) }
+            cal.assignSlot(CalibrationMapSlot.KFZW, changed)
+
+            assertNull(ttVm.uiState.value.pendingWrite)
+            assertNull(ttVm.confirmWrite())
+            assertEquals(0, writer.writtenBatches.size)
+        }
+
+    @Test
+    fun `knock retard that was written is not pulled again from the same logs`(@TempDir tmp: File) {
+        val logs = FakeLogSessionRepository()
+        me7Setup(tmp = tmp, logs = logs) { ttVm, writer, cal, _ ->
+            val zw = assertNotNull(ttVm.kfzw)
+            val file = assertNotNull(cal.findMap(CalibrationMapSlot.KFZW)).second
+            logs.nextKfzwKnockOverlay = knockOn(file, retard = 3.0)
+            val pulls = listOf(File(tmp, "pull1.csv"))
+            zw.refreshKnockOverlay(pulls)
+            advanceUntilIdle()
+            ttVm.selectPill(TorqueTimingPill.KNOCK)
+            assertTrue(ttVm.uiState.value.knockSummary.canWrite)
+
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+            val written = writer.writtenBatches.single().second.single().second
+            assertEquals(file.zAxis[0][0] - 3.0, written.zAxis[0][0], 1e-9)
+            cal.reread(writer)
+            zw.refreshKnockOverlay(pulls)
+            advanceUntilIdle()
+
+            assertFalse(ttVm.uiState.value.knockSummary.canWrite, "the same logs must not retard the same cells twice")
+            ttVm.requestWrite()
+            assertNull(ttVm.uiState.value.pendingWrite)
+            assertEquals(written.zAxis[0][0], zw.uiState.value.outputKfzw!!.zAxis[0][0], 1e-9)
+
+            zw.refreshKnockOverlay(listOf(File(tmp, "pull2.csv")))
+            advanceUntilIdle()
+            assertTrue(ttVm.uiState.value.knockSummary.canWrite, "newer logs may pull again")
+        }
+    }
+
+    /** Knock in the first cell of [map] only. */
+    private fun knockOn(map: Map3d, retard: Double) = KfzwKnockOverlayResult(
+        rpmOnXAxis = false,
+        xAxis = map.xAxis.toDoubleArray(),
+        yAxis = map.yAxis.toDoubleArray(),
+        cells = Array(map.yAxis.size) { r ->
+            Array(map.xAxis.size) { c ->
+                val hit = r == 0 && c == 0
+                KfzwKnockCell(map.yAxis[r], map.xAxis[c], if (hit) 5 else 0, if (hit) 5 else 0, if (hit) retard else 0.0, if (hit) retard else 0.0, null, if (hit) retard else 0.0)
+            }
+        },
+        totalSamples = 5,
+        knockEventSamples = 5,
+        maxKrObservedDeg = retard,
+        affectedCellCount = 1
+    )
 
     @Test
     fun `opening with stored non-default target leaves zero maps pending and publishes no axis`(@TempDir tmp: File) =
