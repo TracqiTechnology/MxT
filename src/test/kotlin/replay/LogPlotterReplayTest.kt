@@ -32,6 +32,9 @@ import data.model.EcuPlatform
 import data.project.CarDefinitions
 import domain.model.logplotter.VehicleDynoProfile
 import org.junit.jupiter.api.Tag
+import replay.LoggerInteractions.awaitLoggerSaved
+import replay.LoggerInteractions.backToLoggerPage
+import replay.LoggerInteractions.openLoggerConnection
 import support.PrivateTestData
 import ui.components.LocalFileChooser
 import ui.components.MultiPaneTraceCountKey
@@ -118,16 +121,18 @@ class LogPlotterReplayTest : ProjectReplayTest() {
             waitForTag("logger-state", timeoutMs = 15_000)
 
             // Configure mock replay & record live pull
+            openLoggerConnection()
             onNode(hasSetTextAction() and hasText("ME7Logger.exe")).performScrollTo().performTextReplacement("C:\\ME7Logger\\ME7Logger.exe")
             onNode(hasSetTextAction() and hasText(".ecu File")).performScrollTo().performTextReplacement(ecuFile.absolutePath)
             onNode(hasSetTextAction() and hasText(".cfg File")).performScrollTo().performTextReplacement(replayLog.absolutePath)
             waitForIdle()
             onNodeWithText("Connect").performScrollTo().performClick()
             awaitText("Connected", timeoutMs = 15_000)
-            onNodeWithText("Start Logging").performScrollTo().performClick()
+            onNodeWithText("Start logging").performScrollTo().performClick()
+            backToLoggerPage()
 
             // Wait for recording to complete, detect the WOT pull inside Logger, and save into R0
-            awaitText("Saved to Rev. 0 as mxt_log_", timeoutMs = 30_000)
+            awaitLoggerSaved()
             waitForTag("logger-pull-1", timeoutMs = 15_000)
             waitForTag("logger-plot-saved", timeoutMs = 10_000)
 

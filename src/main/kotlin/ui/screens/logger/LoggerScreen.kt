@@ -84,7 +84,6 @@ fun LoggerScreen(
     val recentSamples = state.recentSamples
     val pullSamples = state.pullSamples
     val selectedTab = state.selectedTab
-    val tabTitles = listOf("Connection", "Variables", "Live Data", "Chart")
 
     // Focus for keyboard events
     val focusRequester = remember { FocusRequester() }
@@ -98,11 +97,16 @@ fun LoggerScreen(
     val saveState by (watch?.save ?: remember { kotlinx.coroutines.flow.MutableStateFlow<RecordingSaveStatus>(RecordingSaveStatus.None) }).collectAsState()
     val recordingPhase by (watch?.phase ?: remember { kotlinx.coroutines.flow.MutableStateFlow(RecordingCoordinator.Phase.IDLE) }).collectAsState()
     val frozenTarget by (watch?.target ?: remember { kotlinx.coroutines.flow.MutableStateFlow<RecordingCoordinator.Target?>(null) }).collectAsState()
+    val recording = LoggerRecording(
+        save = saveState,
+        phase = recordingPhase,
+        target = if (recordingPhase == RecordingCoordinator.Phase.IDLE) null else frozenTarget?.revision,
+    )
 
     // Request focus on first composition for keyboard events
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .focusRequester(focusRequester)
@@ -117,106 +121,11 @@ fun LoggerScreen(
                 } else false
             }
     ) {
-        car?.let { openCar ->
-            LoggerRevisionPanel(
-                car = openCar, status = loggerStatus, variables = variables, latest = latestSample,
-                recent = recentSamples, save = saveState, ecu = state.parsedEcuFile,
-                pullSamples = pullSamples,
-                recordingTarget = if (recordingPhase == RecordingCoordinator.Phase.IDLE) null else frozenTarget?.revision,
-                minThrottleAngle = state.minThrottleAngle,
-                onRetry = { watch?.retry() },
-                onPlotSaved = onOpenPlotter,
-            )
-        }
-
-        // Tab row
-        PrimaryTabRow(selectedTabIndex = selectedTab) {
-            tabTitles.forEachIndexed { index, title ->
-                Tab(
-                    selected = selectedTab == index,
-                    onClick = { vm.selectTab(index) },
-                    text = { Text(title) },
-                    icon = {
-                        Icon(
-                            when (index) {
-                                0 -> Icons.Default.Settings
-                                1 -> Icons.Default.Checklist
-                                2 -> Icons.Default.Speed
-                                else -> Icons.AutoMirrored.Filled.ShowChart
-                            },
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                )
-            }
-        }
-
-        // Status bar
-        Surface(
-            color = when (loggerStatus) {
-                LoggerStatus.LOGGING -> MaterialTheme.colorScheme.primaryContainer
-                LoggerStatus.ERROR -> MaterialTheme.colorScheme.errorContainer
-                LoggerStatus.CONNECTED -> MaterialTheme.colorScheme.secondaryContainer
-                else -> MaterialTheme.colorScheme.surfaceContainerLow
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-            ) {
-                // Status indicator dot
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = when (loggerStatus) {
-                        LoggerStatus.LOGGING -> MaterialTheme.colorScheme.primary
-                        LoggerStatus.ERROR -> MaterialTheme.colorScheme.error
-                        LoggerStatus.CONNECTED -> MaterialTheme.colorScheme.secondary
-                        LoggerStatus.CONNECTING -> MaterialTheme.colorScheme.tertiary
-                        else -> MaterialTheme.colorScheme.outline
-                    },
-                    modifier = Modifier.size(8.dp)
-                ) {}
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Text(
-                    text = "${loggerStatus.name}${if (statusMessage.isNotEmpty()) " — $statusMessage" else ""}",
-                    style = MaterialTheme.typography.bodySmall
-                )
-
-                if (state.devMode) {
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.tertiary,
-                        shape = MaterialTheme.shapes.extraSmall
-                    ) {
-                        Text(
-                            text = " \uD83D\uDD27 DEV MODE — Ctrl+Shift+D to stop ",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onTertiary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                if (currentSession != null) {
-                    Text(
-                        text = "${currentSession.sampleCount} samples",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        // Content based on selected tab
-        Box(modifier = Modifier.fillMaxSize().weight(1f)) {
+        if (!state.showFrame) {
+            LoggerPage(state, vm, watch, recording, onOpenPlotter)
+        } else LoggerFrame(state, vm, watch, recording) {
             when (selectedTab) {
-                0 -> ConnectionTab(
+                CONNECTION_TAB -> ConnectionTab(
                     visibleModes = state.availableModes,
                     loggerMode = state.loggerMode,
                     me7loggerPath = state.me7loggerPath,
@@ -283,7 +192,7 @@ fun LoggerScreen(
                     onLoadLogFile = vm::loadLogFile,
                     onExportCsv = vm::exportCsv
                 )
-                1 -> if (state.loggerMode == LoggerMode.NATIVE_UDS && state.udsLoggingMethod == UdsLoggingMethod.STANDARD_DID) {
+                VARIABLES_TAB -> if (state.usesStandardDids()) {
                     StandardUdsVariablesTab(
                         selectedNames = state.selectedStandardDidNames,
                         onSelectionChange = vm::setSelectedStandardDidNames,
@@ -299,11 +208,11 @@ fun LoggerScreen(
                         onSaveAsCfg = vm::saveAsCfg
                     )
                 }
-                2 -> LiveDataTab(
+                LIVE_DATA_TAB -> LiveDataTab(
                     variables = variables,
                     latestSample = latestSample
                 )
-                3 -> ChartTab(
+                CHART_TAB -> ChartTab(
                     variables = variables,
                     recentSamples = recentSamples
                 )

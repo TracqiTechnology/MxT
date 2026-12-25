@@ -635,7 +635,7 @@ internal fun ConnectionTab(
                     Button(onClick = onStartLogging, enabled = canStartLogging, modifier = Modifier.testTag("logger-start")) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Start Logging")
+                        Text("Start logging")
                     }
                     OutlinedButton(onClick = onDisconnect) {
                         Text("Disconnect")
