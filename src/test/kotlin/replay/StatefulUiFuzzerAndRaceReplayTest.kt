@@ -26,6 +26,7 @@ import data.project.draft.DraftCar
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.RevisionLogsInteractions.importOnTool
+import replay.RevisionLogsInteractions.keepOnly
 import replay.TunerSession404e.allTexts
 import replay.TunerSession404e.sha256
 import support.GatedDispatchers
@@ -497,10 +498,18 @@ class StatefulUiFuzzerAndRaceReplayTest : ProjectReplayTest() {
             openStep(CalibrationStepId.BOOST_CONTROL)
             importOnTool(chooser, listOf(ds1Log2Rev1, ds1Log3Rev1), revision = 1)
             waitUntil(timeoutMillis = WAIT_MS) { exists("tool-logs-reload") }
-            reloadHeldUntil(gate) { finishDraftAndWait("R2 MidParse LDRPID") }
-            assertFalse(
-                exists("ldrpid-nonlinear-root"),
-                "RACE BUG: stale LDRPID IO callback re-populated ldrpid-nonlinear-root on 0-log R2!"
+            // Boost Control pools every revision that agrees, so R2, without a log of its own, reads the earlier ones.
+            // Supersede that set with one log while its parse is held: the late parse must not replace that log's rows.
+            var oneLog = ""
+            reloadHeldUntil(gate) {
+                finishDraftAndWait("R2 MidParse LDRPID")
+                keepOnly(ds1Log2Rev1.name)
+                waitUntil(timeoutMillis = WAIT_MS) { text("tool-logs-label").startsWith("1 log from Rev. 1 · ") }
+                oneLog = text("tool-logs-label")
+            }
+            assertEquals(
+                oneLog, text("tool-logs-label"),
+                "RACE BUG: stale LDRPID IO callback replaced the one log's rows with the superseded set's"
             )
 
             // ── Race C: Optimizer — rapid Reload + Finish R3 mid-analysis ──
