@@ -7,6 +7,8 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runDesktopComposeUiTest
@@ -136,6 +138,44 @@ class ClosedLoopLayoutAndStatesTest {
                 assertEquals(changeDuring.top, changeAfter.top, 0f, "tool-logs-change top shifted")
                 assertEquals(changeDuring.right, changeAfter.right, 0f, "tool-logs-change right shifted")
                 assertEquals(changeDuring.bottom, changeAfter.bottom, 0f, "tool-logs-change bottom shifted")
+            }
+        }
+    }
+
+    @Test
+    fun `a skipped log is named with what it lacks beside the one that loaded (issue 307)`(@TempDir dir: File) {
+        val bin = File(dir, "stock.bin").apply { writeBytes(ByteArray(256)) }
+        val mlhfm = mlhfmPair()
+        val cal = FakeCalibrationRepository(CalibrationState(tables = listOf(mlhfm), binFile = bin, mapSource = bin))
+            .apply { assignSlot(CalibrationMapSlot.MLHFM, mlhfm) }
+        TestCarFixture(
+            root = File(dir, "store"),
+            dispatchers = TestDispatcherProvider(Dispatchers.Unconfined),
+            extraModules = listOf(module { single<CalibrationRepository> { cal } }),
+        ).use { fixture ->
+            fixture.openCar(family = EcuPlatform.ME7, bin = bin, openDraft = true)
+            // A recorded ME7Logger log, and another drive of the car logged without fr_w.
+            val good = File("example/me7/logs/me7/log_typical_20200825_141742.csv")
+            val lines = File("example/me7/logs/me7/log_typical_20181230_101420.csv")
+                .readLines(Charsets.ISO_8859_1).toMutableList()
+            val header = lines.indexOfFirst { it.startsWith("TimeStamp") }
+            lines[header] = lines[header].split(",").joinToString(",") { if (it.trim() == "fr_w") "fr_w_x" else it }
+            val bad = File(dir, "no_fr_w.csv").apply { writeText(lines.joinToString("\n"), Charsets.ISO_8859_1) }
+            replay.CarLogs.open(listOf(good, bad), fixture = fixture)
+
+            runDesktopComposeUiTest(width = 1100, height = 800) {
+                setContent {
+                    fixture.ProvideKoin {
+                        MxTTheme(darkTheme = true) { ClosedLoopScreen() }
+                    }
+                }
+                // The usable log gives a correction, which is what enables the Correction view.
+                waitUntil(timeoutMillis = 30_000) {
+                    onAllNodes(hasTestTag("cl-tab-1") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+                }
+                onNodeWithText("Skipped no_fr_w.csv: lacks fr_w.", substring = true).assertExists()
+                // The other log is read: this is a note beside a result, not the refusal of the whole load.
+                onNodeWithTag("cl-log-problem").assertDoesNotExist()
             }
         }
     }

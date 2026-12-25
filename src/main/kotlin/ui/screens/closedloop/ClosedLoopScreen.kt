@@ -209,6 +209,16 @@ fun ClosedLoopScreen(
                         )
                     }
                 }
+                state.skippedNote?.let { note ->
+                    Plate(variant = PlateVariant.Amber, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = note,
+                            style = TqTheme.typography.bodySmall,
+                            color = tq.text,
+                            modifier = Modifier.testTag("cl-skipped-logs"),
+                        )
+                    }
+                }
                 state.fitError?.let { msg ->
                     Plate(variant = PlateVariant.Amber, modifier = Modifier.fillMaxWidth()) {
                         Text(

@@ -66,7 +66,7 @@ The profile's column names: RPM `nmot` (not `nmot_w`), `fr_w`, `fra_w`, `uhfm_w`
 
 <img src="/documentation/images/motronic/fueling_motronic.png" alt="Fueling on a Motronic car" width="800">
 
-The **Injectors** step has the views **FGAT0 · KHFM** and **Injector Scaling** (no FKKVS view on Motronic).
+The **Injectors** step has the views **FGAT0** and **Injector Scaling** (no FKKVS view on Motronic).
 
 - The calculator takes injector size (cc/min), displacement (dm³, the engine total), cylinders, fuel density and stoichiometric AFR, with engine and fuel presets. The Motronic profile preloads 1.781 dm³, 4 cylinders and 210 cc/min. The pinned write band is disabled on Motronic with a notice pointing to **Injector Scaling**.
 - **Injector Scaling** compares stock and new injectors (flow, fuel pressure, dead time at 14 V, optional TVUB table) and applies the `√(P_new ÷ P_old)` flow correction.

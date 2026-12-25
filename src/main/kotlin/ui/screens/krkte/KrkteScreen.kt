@@ -143,7 +143,7 @@ private fun TqKrkteScreen(
     PageWithWriteBand(
         band = {
             WriteBand(
-                title = if (state.usesFgat0) "FGAT0 · KHFM" else state.activeLabel,
+                title = state.title,
                 what = state.activeLabel,
                 target = writeTarget,
                 onWrite = { vm.requestSingleWrite(writeTarget) },
@@ -161,20 +161,6 @@ private fun TqKrkteScreen(
                 .padding(horizontal = 24.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (state.usesFgat0) {
-                Plate(
-                    variant = PlateVariant.Amber,
-                    modifier = Modifier.fillMaxWidth().testTag("krkte-motronic-warning"),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                ) {
-                    Text(
-                        text = "Motronic uses FGAT0, not KRKTE (ms/%). Scale injector flow on Injector Scaling.",
-                        style = TqTheme.typography.bodySmall,
-                        color = tq.text,
-                    )
-                }
-            }
-
             if (!state.usesFgat0 && state.binLoaded && !state.krkteMapConfigured) {
                 Plate(
                     variant = PlateVariant.Amber,

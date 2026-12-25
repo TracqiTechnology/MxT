@@ -106,7 +106,7 @@ class ParserLogSessionRepository(
                     )
                 } else {
                     _closedLoopLogs.value = logMap
-                    ClosedLoopLogOutcome.Loaded(logMap)
+                    ClosedLoopLogOutcome.Loaded(logMap, skippedFilesNote(parser.filesWithoutColumns, me7Headers))
                 }
             }
         } catch (e: CancellationException) {
@@ -440,6 +440,14 @@ class ParserLogSessionRepository(
         } + if (lacking.size > 3) " ${lacking.size - 3} more files lack columns." else ""
         return "No usable log data in $source. $detail Column names are set in Setup → Log Headers."
     }
+
+    /** For a load that other files fed: each file it left out, with the columns that file lacks. */
+    private fun skippedFilesNote(
+        lacking: Map<String, List<Me7LogFileContract.Header>>,
+        headers: Map<Me7LogFileContract.Header, String>,
+    ): String? = if (lacking.isEmpty()) null else lacking.entries.joinToString(" ") { (file, missing) ->
+        "Skipped $file: lacks ${missing.joinToString { headers[it] ?: it.defaultHeader }}."
+    } + " Column names are set in Setup → Log Headers."
 
     private fun noOpenLoopDataReason(
         file: File,

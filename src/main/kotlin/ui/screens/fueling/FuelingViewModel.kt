@@ -261,10 +261,9 @@ class FuelingViewModel(
     val uiState: StateFlow<FuelingUiState>
 
     init {
-        val primaryTabLabel = if (caps.usesFgat0InsteadOfKrkte) "FGAT0 · KHFM" else workflow.nomenclature.fuelingPrimaryTabLabel
         val initial = projectCalibration(
             FuelingUiState(
-                primaryTabLabel = primaryTabLabel,
+                primaryTabLabel = workflow.nomenclature.fuelingPrimaryTabLabel,
                 krkteLabel = workflow.nomenclature.krkteLabel,
                 hasDualInjection = caps.hasDualInjection,
                 usesFgat0 = caps.usesFgat0InsteadOfKrkte,

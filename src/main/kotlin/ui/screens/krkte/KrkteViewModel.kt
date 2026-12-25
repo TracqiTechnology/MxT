@@ -63,6 +63,8 @@ sealed interface KrktePendingWrite {
  */
 data class KrkteUiState(
     val label: String = "KRKTE",
+    /** What the descriptor calls the calculator's view; the write band is headed with it. */
+    val title: String = "KRKTE",
     val activeLabel: String = "KRKTE",
     /** MED17: a port and a direct injector, each with its own constant. */
     val hasDualInjection: Boolean = false,
@@ -140,6 +142,7 @@ class KrkteViewModel(
         val seeded = projectDerived(
             KrkteUiState(
                 label = baseLabel,
+                title = workflow.nomenclature.fuelingPrimaryTabLabel,
                 hasDualInjection = hasDualInjection,
                 supportsDualFuelFlex = supportsDualFuelFlex,
                 usesFgat0 = usesFgat0,

@@ -72,6 +72,10 @@ data class WriteBandValue(
  * [WriteTarget.Refused.reason]), write [status], and the primary write button labelled by
  * `target.writeLabel(what)` (`"Write <what> to Rev. <n>"` or `"Write <what>"`).
  *
+ * [status] comes and goes, so it never moves anything clickable: it takes the free space beside the
+ * button when it fits there, and otherwise a row of its own above everything else, which a band
+ * pinned to the bottom grows into.
+ *
  * Whenever [reason] is non-blank or [target] is [WriteTarget.Refused], [options] are omitted, the
  * refusal text is shown with an amber status dot, and the write button is disabled even if
  * [enabled] is true, while left-side [controls] remain usable (for example curve-fitting actions).
@@ -107,6 +111,7 @@ fun WriteBand(
             .padding(horizontal = 24.dp, vertical = 14.dp),
     ) {
         WriteBandTwoClusterLayout(
+            status = status?.takeIf { it != BinWriteStatus.Idle }?.let { shown -> { WriteBandStatusNotice(shown) } },
             left = {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
@@ -145,9 +150,6 @@ fun WriteBand(
                         }
                     } else {
                         options()
-                    }
-                    if (status != null && status != BinWriteStatus.Idle) {
-                        WriteBandStatusNotice(status)
                     }
                     TqPrimaryButton(
                         text = target.writeLabel(what),
@@ -270,6 +272,7 @@ private fun WriteBandStatusNotice(status: BinWriteStatus) {
 
 @Composable
 private fun WriteBandTwoClusterLayout(
+    status: (@Composable () -> Unit)?,
     left: @Composable () -> Unit,
     right: @Composable () -> Unit,
 ) {
@@ -277,40 +280,52 @@ private fun WriteBandTwoClusterLayout(
         content = {
             Box { left() }
             Box { right() }
+            if (status != null) {
+                Box { status() }
+            }
         },
     ) { measurables, constraints ->
         val hGap = 24.dp.roundToPx()
         val vGap = 12.dp.roundToPx()
+        val statusGap = 12.dp.roundToPx()
         val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
         val leftPlaceable = measurables[0].measure(childConstraints)
         val rightPlaceable = measurables[1].measure(childConstraints)
+        val statusPlaceable = measurables.getOrNull(2)?.measure(childConstraints)
 
         val singleRow = !constraints.hasBoundedWidth ||
             (leftPlaceable.width + hGap + rightPlaceable.width <= constraints.maxWidth)
 
-        if (singleRow) {
-            val width = if (constraints.hasBoundedWidth) {
-                constraints.maxWidth
-            } else {
-                leftPlaceable.width + hGap + rightPlaceable.width
-            }
-            val height = maxOf(leftPlaceable.height, rightPlaceable.height)
-            layout(width, height) {
-                leftPlaceable.placeRelative(0, (height - leftPlaceable.height) / 2)
-                rightPlaceable.placeRelative(
-                    (width - rightPlaceable.width).coerceAtLeast(0),
-                    (height - rightPlaceable.height) / 2,
-                )
-            }
+        val width = if (constraints.hasBoundedWidth) {
+            constraints.maxWidth
         } else {
-            val width = constraints.maxWidth
-            val height = leftPlaceable.height + vGap + rightPlaceable.height
-            layout(width, height) {
-                leftPlaceable.placeRelative(0, 0)
-                rightPlaceable.placeRelative(
-                    (width - rightPlaceable.width).coerceAtLeast(0),
-                    leftPlaceable.height + vGap,
-                )
+            leftPlaceable.width + hGap + rightPlaceable.width
+        }
+        // The two clusters are placed as if there were no status, so it cannot move them.
+        val rowHeight = if (singleRow) maxOf(leftPlaceable.height, rightPlaceable.height) else rightPlaceable.height
+        val clustersHeight = if (singleRow) rowHeight else leftPlaceable.height + vGap + rightPlaceable.height
+        val rowTop = clustersHeight - rowHeight
+        val rightX = (width - rightPlaceable.width).coerceAtLeast(0)
+        val freeBesideRight = if (singleRow) rightX - leftPlaceable.width - hGap else rightX
+        val beside = statusPlaceable != null &&
+            statusPlaceable.width + statusGap <= freeBesideRight &&
+            statusPlaceable.height <= rowHeight
+        val statusRowHeight = if (statusPlaceable == null || beside) 0 else statusPlaceable.height + vGap
+
+        layout(width, statusRowHeight + clustersHeight) {
+            if (singleRow) {
+                leftPlaceable.placeRelative(0, statusRowHeight + (rowHeight - leftPlaceable.height) / 2)
+                rightPlaceable.placeRelative(rightX, statusRowHeight + (rowHeight - rightPlaceable.height) / 2)
+            } else {
+                leftPlaceable.placeRelative(0, statusRowHeight)
+                rightPlaceable.placeRelative(rightX, statusRowHeight + rowTop)
+            }
+            statusPlaceable?.let {
+                if (beside) {
+                    it.placeRelative(rightX - statusGap - it.width, rowTop + (rowHeight - it.height) / 2)
+                } else {
+                    it.placeRelative((width - it.width).coerceAtLeast(0), 0)
+                }
             }
         }
     }

@@ -32,6 +32,10 @@ import data.project.draft.WriteTarget
 import ui.components.tq.TqButtonSize
 import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqPicker
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
+import ui.components.tq.TqNavDefaults
+import ui.screens.fueling.PolynomialFitBandControls
 import ui.theme.MxTTheme
 import java.io.File
 import java.time.Instant
@@ -500,5 +504,74 @@ class WriteBandTest {
             assertTrue(btnBounds.left >= bandBounds.left, "write button left must stay inside band (${btnBounds.left} >= ${bandBounds.left})")
             assertTrue(actualButtonWidth >= naturalButtonWidth - 1f, "write button must not be crushed ($actualButtonWidth vs $naturalButtonWidth)")
         }
+    }
+
+    @Test
+    fun `at 1100 px with rail a write status moves no control and no button (issue 370)`() = runDesktopComposeUiTest(
+        width = 1100,
+        height = 800,
+    ) {
+        var status by mutableStateOf<BinWriteStatus>(BinWriteStatus.Idle)
+        val longReason = "Refusing to write 'MLHFM': its 1024 bytes at 0x14254 run outside the 82616-byte BIN, " +
+            "so nothing was written. Load the BIN this definition was made for, then write again."
+        setContent {
+            MxTTheme {
+                Row(Modifier.fillMaxSize()) {
+                    Box(Modifier.width(TqNavDefaults.Width).fillMaxHeight())
+                    PageWithWriteBand(
+                        modifier = Modifier.weight(1f),
+                        band = {
+                            WriteBand(
+                                title = "MLHFM",
+                                what = "MLHFM",
+                                target = draftTarget(8),
+                                onWrite = {},
+                                status = status,
+                                modifier = Modifier.testTag("band"),
+                                controls = {
+                                    PolynomialFitBandControls(
+                                        prefix = "cl",
+                                        degreeText = "6",
+                                        enforceMonotone = false,
+                                        fitEnabled = true,
+                                        onDegreeChange = {},
+                                        onStepDegree = {},
+                                        onMonotoneChange = {},
+                                        onFit = {},
+                                    )
+                                },
+                            )
+                        },
+                    ) { Text("content") }
+                }
+            }
+        }
+        val writeButton = hasText("Write MLHFM to Rev. 8") and hasClickAction()
+        fun bounds() = listOf("cl-poly-degree-dec", "cl-fit-monotone", "cl-fit-mlhfm")
+            .map { onNodeWithTag(it).fetchSemanticsNode().boundsInRoot } + onNode(writeButton).fetchSemanticsNode().boundsInRoot
+        val idle = bounds()
+
+        for ((next, shown) in listOf(
+            BinWriteStatus.Success to "Written successfully",
+            BinWriteStatus.Error(longReason) to "Write failed: $longReason",
+            BinWriteStatus.Blocked(longReason) to longReason,
+        )) {
+            status = next
+            waitForIdle()
+            assertEquals(idle, bounds(), "a control moved when the status became $next")
+            val band = onNodeWithTag("band").fetchSemanticsNode().boundsInRoot
+            val text = onNodeWithText(shown).fetchSemanticsNode()
+            assertTrue(text.boundsInRoot.left >= band.left && text.boundsInRoot.right <= band.right, "status stays inside the band")
+            val layouts = mutableListOf<TextLayoutResult>()
+            text.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts)
+            val layout = layouts.single()
+            val last = layout.lineCount - 1
+            assertEquals(shown.length, layout.getLineEnd(last, visibleEnd = true), "every character of the status is laid out")
+            assertTrue(!layout.didOverflowHeight && !layout.isLineEllipsized(last), "status is readable in full")
+        }
+
+        status = BinWriteStatus.Idle
+        waitForIdle()
+        assertEquals(idle, bounds(), "a control moved when the status cleared")
     }
 }

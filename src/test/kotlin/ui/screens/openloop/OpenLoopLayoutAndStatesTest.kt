@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runDesktopComposeUiTest
@@ -87,6 +88,41 @@ class OpenLoopLayoutAndStatesTest {
                 onNodeWithTag("write-target-reason").assertDoesNotExist()
                 onNodeWithTag("ol-fit-mlhfm").assertIsNotEnabled()
                 onNode(hasText("Write MLHFM to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+            }
+        }
+    }
+
+    @Test
+    fun `a skipped log is named with what it lacks beside the one that loaded (issue 307)`(@TempDir dir: File) {
+        val bin = File(dir, "stock.bin").apply { writeBytes(ByteArray(256)) }
+        val mlhfm = mlhfmPair()
+        val cal = FakeCalibrationRepository(CalibrationState(tables = listOf(mlhfm), binFile = bin, mapSource = bin))
+            .apply { assignSlot(CalibrationMapSlot.MLHFM, mlhfm) }
+        TestCarFixture(
+            root = File(dir, "store"),
+            dispatchers = TestDispatcherProvider(Dispatchers.Unconfined),
+            extraModules = listOf(module { single<CalibrationRepository> { cal } }),
+        ).use { fixture ->
+            fixture.openCar(family = EcuPlatform.ME7, bin = bin, openDraft = true)
+            val good = File("example/me7/logs/me7/log_typical_20200825_141742.csv")
+            val lines = File("example/me7/logs/me7/log_typical_20181230_101420.csv")
+                .readLines(Charsets.ISO_8859_1).toMutableList()
+            val header = lines.indexOfFirst { it.startsWith("TimeStamp") }
+            lines[header] = lines[header].split(",").joinToString(",") { if (it.trim() == "nmot") "nmot_x" else it }
+            val bad = File(dir, "no_nmot.csv").apply { writeText(lines.joinToString("\n"), Charsets.ISO_8859_1) }
+            replay.CarLogs.open(listOf(good, bad), fixture = fixture)
+
+            runDesktopComposeUiTest(width = 1100, height = 800) {
+                setContent {
+                    fixture.ProvideKoin {
+                        MxTTheme(darkTheme = true) { OpenLoopScreen() }
+                    }
+                }
+                // The usable log has its line of pulls, so it was read.
+                waitUntil(timeoutMillis = 30_000) {
+                    onAllNodes(hasText("log_typical_20200825_141742.csv: ", substring = true)).fetchSemanticsNodes().isNotEmpty()
+                }
+                onNodeWithText("No usable log data in no_nmot.csv: it lacks nmot.", substring = true).assertExists()
             }
         }
     }

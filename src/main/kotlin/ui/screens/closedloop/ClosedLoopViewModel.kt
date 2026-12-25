@@ -59,6 +59,8 @@ data class ClosedLoopUiState(
     val logs: Map<Me7LogFileContract.Header, List<Double>> = emptyMap(),
     val loadProgress: LogLoadProgress? = null,
     val logProblem: String? = null,
+    /** Logs left out of a load that did give a result (#307). */
+    val skippedNote: String? = null,
     val filterSettings: ClosedLoopFilterSettings = ClosedLoopFilterSettings(),
     val correction: ClosedLoopFuelingCorrection? = null,
     val editedMlhfm: Map3d? = null,
@@ -293,17 +295,17 @@ class ClosedLoopViewModel(
 
         logLoadJob?.cancel()
         if (!state.hasMlhfmCapability || !hasLogs || !state.hasMap) {
-            _uiState.update { it.copy(logProblem = null, selectedTab = 0) }
+            _uiState.update { it.copy(logProblem = null, skippedNote = null, selectedTab = 0) }
             session.logs.clearClosedLoopLogs()
             return
         }
 
-        _uiState.update { it.copy(logProblem = null) }
+        _uiState.update { it.copy(logProblem = null, skippedNote = null) }
         logLoadJob = viewModelScope.launch {
             try {
                 when (val outcome = session.logs.loadClosedLoopFiles(files, label)) {
                     is ClosedLoopLogOutcome.Loaded -> {
-                        _uiState.update { it.copy(logProblem = null) }
+                        _uiState.update { it.copy(logProblem = null, skippedNote = outcome.skippedNote) }
                     }
                     is ClosedLoopLogOutcome.Empty -> {
                         _uiState.update { it.copy(logProblem = outcome.reason, selectedTab = 0) }

@@ -2,6 +2,7 @@ package ui.screens.fueling
 
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
@@ -101,7 +102,7 @@ class FuelingInjectorsLayoutTest {
     }
 
     @Test
-    fun `Motronic uses FGAT0 dot KHFM pill, hides FKKVS, and disables band write`(@TempDir dir: File) {
+    fun `Motronic names the view and the band FGAT0, says why once, and disables band write`(@TempDir dir: File) {
         val bin = File(dir, "motronic.bin").apply { writeBytes(ByteArray(256)) }
         val cal = FakeCalibrationRepository(CalibrationState(tables = emptyList(), binFile = bin, mapSource = bin))
         TestCarFixture(
@@ -117,10 +118,15 @@ class FuelingInjectorsLayoutTest {
                     }
                 }
                 waitForIdle()
-                onNodeWithTag("fueling-tab-fgat0").assertExists()
+                onNodeWithTag("fueling-tab-fgat0").assertTextEquals("FGAT0")
                 onNodeWithTag("fueling-tab-fkkvs").assertDoesNotExist()
-                onNodeWithTag("krkte-motronic-warning").assertExists()
-                onNodeWithTag("write-target-reason").assertExists()
+                // The view pill and the band title, and nothing else, read exactly "FGAT0".
+                assertEquals(2, onAllNodesWithText("FGAT0").fetchSemanticsNodes().size)
+                onNodeWithText("KHFM", substring = true).assertDoesNotExist()
+                // The band's reason is the one notice.
+                onNodeWithTag("krkte-motronic-warning").assertDoesNotExist()
+                onNodeWithTag("write-target-reason")
+                    .assertTextEquals("Motronic uses FGAT0; scale injector flow on Injector Scaling.")
                 onNode(hasText("Write KRKTE to Rev. 1") and hasClickAction()).assertIsNotEnabled()
             }
         }
