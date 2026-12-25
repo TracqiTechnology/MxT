@@ -2,7 +2,7 @@
 
 > **Purpose:** Convert a DAMOS A2L (ASAP2) file into an ME7Logger-compatible `.ecu` characteristics file and two `.cfg` log configurations.
 > **Platforms:** the tool is offered for ME7, MED9 and MED17 cars (`ToolsTab.A2L_GENERATOR`). It is hidden on Motronic. It carries the ALPHA badge.
-> **Source:** `A2lParser`, `A2lModel.kt` (`A2lCompuMethod`, `A2lMeasurement`, `EcuEntry`, `EcuConversion`), `EcuWriter` and `A2lToEcuScreen`.
+> **Source:** `A2lParser`, `A2lModel.kt` (`A2lCompuMethod`, `A2lMeasurement`, `EcuEntry`, `EcuConversion`), `EcuWriter` and `A2lToEcuPage`.
 > **Related:** [README](../README.md#a2l--ecu-generator) for the user-level walkthrough; [MED9 Tuning Workflow](med9/med9-tuning-workflow.md) for where the files are used.
 
 ---
@@ -130,19 +130,19 @@ Both the A2L input and the output files are Latin-1. A character that Latin-1 ca
 
 ## The screen
 
-**Tools → A2L → ECU Generator.**
+**Logger → Edit signals → Make from an A2L…**, on ME7, MED9 and MED17.
 
-1. **Load A2L** accepts files whose name ends in `.a2l` (case-insensitive). The status panel reports the `COMPU_METHOD` and `MEASUREMENT` counts, the number of `.ecu` entries ("filtered to 1-2 byte variables") and how many have aliases. An exception shows as `ERROR: <message>`.
-2. **Metadata fields:** Part Number, SW Number and Engine ID. They start at the defaults `1K0907115S`, `0261S02469` and `2.0L R4 TFSI` and loading an A2L does not change them. Set them to your ECU before saving.
-3. **Signal table:** name, alias, address, size, unit, factor and description, with a search field that matches name, alias, comment and unit ("N of M entries" is shown). A reciprocal factor is displayed as `1/<factor>`.
-4. **Save .ecu + .cfg** is enabled when entries exist and nothing is loading. The suggested file name is `MED9_<SW number>.ecu` on every platform. It writes the `.ecu` and the two `.cfg` files beside it. The `.cfg` files are written without asking before they replace files of the same name.
+1. The car's A2L definition is read when it has one; **Choose A2L file…** reads another, accepting names that end in `.a2l` (case-insensitive). The page shows the `COMPU_METHOD` and `MEASUREMENT` counts, and the reason when the file cannot be read.
+2. **Header fields:** Part number starts as the car's, SW number and Engine ID as those of the Logger's current `.ecu`, empty when there is none.
+3. **Signal table:** name, alias, address, size, unit, factor and description, with a filter that matches name, alias, comment and unit. A reciprocal factor is displayed as `1/<factor>`. The number of `.ecu` entries (the 1-2 byte variables) is shown beside the save button.
+4. **Save .ecu + .cfg…** suggests `<family>_<SW number>.ecu`. It writes the `.ecu` and the two `.cfg` files beside it, without asking before they replace files of the same name, and hands the `.ecu` to the Logger.
 
 A real MED9 A2L has about 15,270 `MEASUREMENT` blocks; the number of `.ecu` entries depends on the A2L (the replay test's file yields 14,971, the checked-in examples 14,895 and 17,484).
 
 ## Where the files are used
 
 - The Data Logger's ME7Logger.exe wrapper and its native KWP2000 mode read an `.ecu` and a `.cfg`. Native KWP2000 needs the `.ecu`.
-- The RAM Sniffer can use an `.ecu` plus a BIN as its reference, and exports in the same format through the same `EcuWriter` (default name `SNIFF_<SW number>.ecu`).
+- Find addresses in a BIN can use an `.ecu` plus a BIN as its reference, and exports in the same format through the same `EcuWriter` (default name `SNIFF_<SW number>.ecu`).
 - The A2L → XDF Generator (MED9 only) reads the same A2L for its calibration tables; see the MED9 guide.
 
 ## Tests
