@@ -124,6 +124,19 @@ data class VeModelUiState(
     }
 }
 
+/** Which maps were written into which file from which logs, for as long as the car is open. */
+class VeModelWrites {
+    private val maps = mutableMapOf<Pair<String?, File?>, Set<String>>()
+
+    @Synchronized
+    fun add(logs: String?, bin: File?, names: List<String>) {
+        maps[logs to bin] = of(logs, bin) + names
+    }
+
+    @Synchronized
+    fun of(logs: String?, bin: File?): Set<String> = maps[logs to bin].orEmpty()
+}
+
 /**
  * Presentation ViewModel for `Air Model -> VE Model` (ME7 and MED9), scoped to [CarSession].
  *
@@ -134,7 +147,8 @@ data class VeModelUiState(
  * and writes only changed maps in one atomic `writeBatchToDraft` call.
  */
 class VeModelViewModel(
-    private val session: CarSession
+    private val session: CarSession,
+    private val writes: VeModelWrites = VeModelWrites()
 ) : Closeable {
 
     companion object {
@@ -183,11 +197,6 @@ class VeModelViewModel(
 
     private var fitsKey: List<Any?>? = null
     private var fits: Fits? = null
-
-    /** The maps last written and what they were calculated from: the same logs must not correct them twice. */
-    private data class Written(val logs: String?, val bin: File?, val maps: Set<String>)
-
-    private var written: Written? = null
 
     private var lastLoadedKey: String? = null
     private var parsedKey: String? = null
@@ -269,7 +278,7 @@ class VeModelViewModel(
             it.copy(
                 pendingWrite = VeModelPendingWrite(
                     title = writeTarget.writeQuestion(state.writeBandWhat),
-                    message = "Write ${names.joinToString(", ")} to the draft BIN? Axes remain untouched.",
+                    message = "Write ${names.joinToString(", ")} to the draft BIN?",
                     mapNames = names,
                     batch = batch
                 )
@@ -287,9 +296,7 @@ class VeModelViewModel(
         val outcome = session.binWriter.writeBatchToDraft(pending.batch)
         synchronized(stateLock) {
             if (outcome is BinWriteOutcome.Success) {
-                val bin = session.calibration.state.value.binFile
-                val before = written?.takeIf { it.logs == parsedKey && it.bin == bin }?.maps.orEmpty()
-                written = Written(parsedKey, bin, before + pending.mapNames)
+                writes.add(parsedKey, session.calibration.state.value.binFile, pending.mapNames)
             }
             _uiState.update { projectStateLocked(it.copy(writeOutcome = outcome)) }
         }
@@ -521,6 +528,8 @@ class VeModelViewModel(
 
     private fun projectStateLocked(prev: VeModelUiState): VeModelUiState {
         val cal = session.calibration.state.value
+        val logsLoading = activeHasLogs && parsedKey != lastLoadedKey
+        // 5120 logs put the page in 5120 mode, whatever the car's setting says.
         val hack5120 = session.settings.hack5120.value || (!logsLoading && parsedSamples?.from5120 == true)
         val currentRevLabel = session.workspace.openBinRevision()?.let(::revLabel)
 
@@ -536,7 +545,6 @@ class VeModelViewModel(
             working = working.copy(kfurlEdited = null, kfprgEdited = null, kfpbrkEdited = null)
         }
 
-        val logsLoading = activeHasLogs && parsedKey != lastLoadedKey
         val snap = if (logsLoading) null else parsedSamples
         val allSamples = snap?.allSamples.orEmpty()
         val wotEntries = snap?.wotEntries.orEmpty()
@@ -668,6 +676,8 @@ class VeModelViewModel(
                                 kfprg = bestKfprgPhysical,
                                 kfpbrkMap = kfpbrkPair.second
                             )
+                            // Nothing left to correct: the file's map is the calculated one, there to be edited.
+                            ?: kfpbrkPair.second
                     }
                 }
             }
@@ -679,9 +689,12 @@ class VeModelViewModel(
         val kfurlRefusal = solved.kfurlRefusal
         val kfprgRefusal = solved.kfprgRefusal
         var kfpbrkRefusal = solved.kfpbrkRefusal
-        val kfurlCalculated = solved.kfurlCalculated
-        val kfprgCalculated = solved.kfprgCalculated
-        val kfpbrkCalculated = solved.kfpbrkCalculated
+        // A map written from these logs is corrected: what they would add to it now is the same error again. It
+        // stands as the file has it, so a hand edit starts from what was written.
+        val done = writes.of(parsedKey, cal.binFile)
+        val kfurlCalculated = if ("KFURL" in done) solved.kfurlCalculated?.let { kfurlPair?.second } else solved.kfurlCalculated
+        val kfprgCalculated = if ("KFPRG" in done) solved.kfprgCalculated?.let { kfprgPair?.second } else solved.kfprgCalculated
+        val kfpbrkCalculated = if ("KFPBRK" in done) solved.kfpbrkCalculated?.let { kfpbrkPair?.second } else solved.kfpbrkCalculated
         val solvedKfurlResult = solved.kfurl
         val solvedKfprgResult = solved.kfprg
 
@@ -721,23 +734,18 @@ class VeModelViewModel(
 
         // Changed-maps-only write batch
         val writeBatch = mutableListOf<Pair<String, Pair<TableDefinition, Map3d>>>()
-        // A calculated map already written from these logs would be corrected twice; a hand edit is the tuner's.
-        val done = written?.takeIf { it.logs == parsedKey && it.bin == cal.binFile }?.maps.orEmpty()
         if (!kfurlSelection.definedTwice) {
             if (kfurlPair != null && activeKfurlMap != null && kfurlRefusal == null &&
-                ("KFURL" !in done || working.kfurlEdited != null) &&
                 mapHasChangedCells(kfurlPair.first, kfurlPair.second, activeKfurlMap)
             ) {
                 writeBatch += "KFURL" to (kfurlPair.first to activeKfurlMap)
             }
             if (kfprgPair != null && activeKfprgMap != null && kfprgRefusal == null &&
-                ("KFPRG" !in done || working.kfprgEdited != null) &&
                 mapHasChangedCells(kfprgPair.first, kfprgPair.second, activeKfprgMap)
             ) {
                 writeBatch += "KFPRG" to (kfprgPair.first to activeKfprgMap)
             }
             if (kfpbrkPair != null && activeKfpbrkMap != null && kfpbrkRefusal == null &&
-                ("KFPBRK" !in done || working.kfpbrkEdited != null) &&
                 mapHasChangedCells(kfpbrkPair.first, kfpbrkPair.second, activeKfpbrkMap)
             ) {
                 writeBatch += "KFPBRK" to (kfpbrkPair.first to activeKfpbrkMap)
@@ -753,6 +761,9 @@ class VeModelViewModel(
         val writeBandReason = when {
             !cal.binLoaded -> "No BIN loaded"
             noKfurlReason != null -> noKfurlReason
+            writeBatch.isEmpty() && !activeHasLogs -> "No logs yet"
+            writeBatch.isEmpty() && logsLoading -> "Reading logs…"
+            writeBatch.isEmpty() && logError != null -> "The logs could not be read"
             working.selectedView == VeModelView.KFPRG && kfprgRefusal != null -> kfprgRefusal
             writeBatch.isEmpty() && done.isNotEmpty() -> WRITTEN_REASON
             // Too few samples to fit refuses all three with one reason.

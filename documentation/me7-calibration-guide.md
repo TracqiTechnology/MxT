@@ -935,7 +935,7 @@ Log these channels simultaneously across various RPM and load conditions (idle, 
 
 ## VE Model
 
-**Air Model → VE Model** (ME7 and MED9) fits the BGSRM VE maps to the pressures in your logs. Log `nmot`, `pvdks_w`, `pus_w` and `rl_w` (or `mshfm_w`), ideally with `wdkba` and `tans`, over full-throttle pulls.
+**Air Model → VE Model** (ME7 and MED9) fits the BGSRM VE maps to the pressures in your logs. Log the Optimizer's signals, or `nmot`, `pvdks_w`, `pus_w`, `rl_w`, `mshfm_w` and `msdk_w`, ideally with `wdkba` and `tans`, over full-throttle pulls.
 
 - **Measured** counts the samples by RPM and manifold pressure. Pick an RPM to see its measured load against the line of the maps in the file and the fitted one
 - **KFURL**, **KFPRG** and **KFPBRK** show the file's map beside the calculated one, which can be edited or pasted over
@@ -944,7 +944,7 @@ Log these channels simultaneously across various RPM and load conditions (idle, 
 - KFPRG keeps the file's offsets between cam rows. Where that would put a cell below 0 hPa, KFPRG is not offered. Nothing is clamped: a cell the table cannot hold is refused at the write
 - KFURL is always the open file's. Without one there is no fit and no line on the chart
 - VE Model keeps its own choice of logs, apart from the Optimizer's
-- KFPRG and KFPBRK are fitted to what is left after KFURL's shape over engine speed, so one write does not correct the same error twice
+- KFPRG and KFPBRK are fitted to what is left after KFURL's shape over engine speed, so one write does not correct the same error twice. Without `pssol_w` that usually leaves KFPBRK as the file has it
 - Maps written from a set of logs are not offered again from the same logs. Log the car again for a further correction. A hand edit can still be written
 - A fit needs 20 usable samples
 - Logs from a 5120 hPa sensor put the page in 5120 mode, whatever the car's setting

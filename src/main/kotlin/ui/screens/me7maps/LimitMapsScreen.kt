@@ -166,7 +166,7 @@ fun LimitMapsScreen(viewModel: Me7ProtectionViewModel? = null) {
                     TqOutlineButton(
                         text = "Reset to BIN",
                         onClick = { vm.resetToBin(isFuelingGroup) },
-                        size = TqButtonSize.SMALL,
+                        size = TqButtonSize.MEDIUM,
                         modifier = Modifier.testTag("$testTagPrefix-reset"),
                     )
                 }

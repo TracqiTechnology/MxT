@@ -128,7 +128,7 @@ class Me7ProtectionViewModel(
     private var protectionInitialized = false
     private var fuelingInitialized = false
     private var lastMapSensorSource: Pair<File?, Pair<Double, Double>?>? = null
-    /** The four points are still the file's own sensor, not typed or picked: 5120 changes how they read. */
+    /** The four points are still the file's own sensor, not typed or picked. */
     private var pointsFromFile = false
     private var pointsHack5120 = false
 
@@ -484,7 +484,12 @@ class Me7ProtectionViewModel(
             } else null)
 
         var working = state
-        val rereadFor5120 = pointsFromFile && pointsHack5120 != hack5120
+        // Only where the new setting makes the file a known sensor that it was not: the file is 5120 already. On
+        // a stock file, turning it on starts the conversion, so the sensor shown stays and the ECU's values halve.
+        val rereadFor5120 = pointsFromFile && pointsHack5120 != hack5120 &&
+            dslgradPair != null && dslofsPair != null &&
+            MapSensorWizard.matchingPill(dslgradPair, dslofsPair, hack5120) != null &&
+            MapSensorWizard.matchingPill(dslgradPair, dslofsPair, pointsHack5120) == null
         if (dslgradPair != null && dslofsPair != null && (dslRawKey != lastMapSensorSource || rereadFor5120)) {
             lastMapSensorSource = dslRawKey
             pointsFromFile = true

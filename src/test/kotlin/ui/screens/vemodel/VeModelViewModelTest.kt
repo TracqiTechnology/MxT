@@ -6,6 +6,8 @@ import data.parser.bin.BinParser
 import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import data.project.CarContext
+import data.project.draft.Draft
+import data.project.draft.WriteTarget
 import di.FakeBinWriteGateway
 import di.FakeCalibrationRepository
 import di.FakeCarSettingsRepository
@@ -22,6 +24,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
 import java.io.File
+import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -179,6 +182,24 @@ class VeModelViewModelTest {
 
         assertTrue(state().writeBatch.isEmpty(), "offered again: ${state().writeBatch.map { it.first }}")
         assertEquals("Written from these logs. Log the car again for a further correction", state().writeBandReason)
+        for ((shown, file) in listOf(
+            state().kfurlCalculated to state().kfurlOriginal, state().kfprgCalculated to state().kfprgOriginal
+        )) {
+            assertTrue(shown!!.zAxis.indices.all { shown.zAxis[it].contentEquals(file!!.zAxis[it]) }, "a hand edit starts from the file")
+        }
+    }
+
+    @Test
+    fun `leaving the page and coming back does not offer the written maps again`(@TempDir tmp: File) = model(tmp) {
+        state()
+        vm.requestWrite()
+        vm.confirmWrite()
+        vm.close()
+
+        val again = reopen()
+        again.onToolLogsChanged("sig", listOf(File(tmp, "pull.csv")), "1 log", hasLogs = true)
+        state()
+        assertTrue(again.uiState.value.writeBatch.isEmpty(), "offered again: ${again.uiState.value.writeBatch.map { it.first }}")
     }
 
     @Test
@@ -193,7 +214,9 @@ class VeModelViewModelTest {
         val vm: VeModelViewModel,
         val calibration: FakeCalibrationRepository,
         val tables: List<Table>,
-        private val dispatcher: kotlinx.coroutines.test.TestDispatcher
+        private val dispatcher: kotlinx.coroutines.test.TestDispatcher,
+        /** The page's ViewModel as the app makes it again after the page was left. */
+        val reopen: () -> VeModelViewModel
     ) {
         fun state(): VeModelUiState {
             dispatcher.scheduler.advanceUntilIdle()
@@ -239,7 +262,9 @@ class VeModelViewModelTest {
         val koinApp = MxTKoin.createApplication(
             listOf(
                 fakeMxTModule(
-                    TestDispatcherProvider(dispatcher), calibration, FakeBinWriteGateway(), FakeCarSettingsRepository(),
+                    TestDispatcherProvider(dispatcher), calibration,
+                    FakeBinWriteGateway(WriteTarget.ToDraft(Draft("s4", 1, 0, bin, Instant.EPOCH))),
+                    FakeCarSettingsRepository(),
                     logsFactory = { logs }
                 )
             )
@@ -249,7 +274,7 @@ class VeModelViewModelTest {
         val vm = scope.get<VeModelViewModel> { parametersOf(car) }
         try {
             vm.onToolLogsChanged("sig", listOf(File(tmp, "pull.csv")), "1 log", hasLogs = true)
-            val model = Model(vm, calibration, tables, dispatcher)
+            val model = Model(vm, calibration, tables, dispatcher) { scope.get { parametersOf(car) } }
             assertNotNull(model.state().loadCurve, "the logs are read")
             model.test()
         } finally {

@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import replay.ComposeInteractions.bandWriteButton
 import replay.ComposeInteractions.clickBandWrite
+import replay.ComposeInteractions.editCell
 import replay.RevisionLogsInteractions.importOnTool
 import replay.TunerSession404e.textUnder
 import java.io.File
@@ -45,6 +46,15 @@ class VeModelReplayTest : ProjectReplayTest() {
         waitForTag("vemodel-kfprg-calculated-cell-0-0")
         val shownKfprg = (0 until 10).map { textUnder("vemodel-kfprg-calculated-cell-0-$it").toDouble() }
 
+        // This engine's KFPBRK is the file's, so VE Model changes KFURL and KFPRG alone; a cell typed over KFPBRK
+        // joins the same write.
+        click("vemodel-view-kfpbrk")
+        waitForTag("vemodel-kfpbrk-calculated-cell-0-0")
+        waitUntil("two maps are offered", timeoutMillis = WAIT_MS) {
+            onAllNodes(hasText("Write 2 maps to Rev. 1")).fetchSemanticsNodes().isNotEmpty()
+        }
+        editCell("vemodel-kfpbrk-calculated-cell-0-0", "1.05")
+
         write(draft, before, "Write 3 maps to Rev. 1")
 
         val now = draft.readBytes()
@@ -55,6 +65,7 @@ class VeModelReplayTest : ProjectReplayTest() {
         val outside = changed.filter { it !in KFURL && it !in KFPRG && it !in KFPBRK }
         assertTrue(outside.isEmpty(), "bytes outside the three maps changed, first at 0x${outside.firstOrNull()?.toString(16)}")
 
+        assertEquals(34406, word(now, KFPBRK.first, 0), "KFPBRK 1.05 in counts of 1/32768")
         for (cell in 0 until 60) {
             if (word(before, KFURL.first, cell) == 0) continue
             val counts = word(now, KFURL.first, cell)
@@ -147,12 +158,13 @@ class VeModelReplayTest : ProjectReplayTest() {
     /** 120 full-throttle rows from 1000 to 6000 rpm and 1000 to 2000 hPa at 20 °C, of an engine with [kfurl] and 70 hPa. */
     private fun pull(kfurl: Double): String = buildString {
         val ftbr = 273.0 / (20.0 + 76.0 * 0.02 + 273.0) * (20.0 + 673.425) / 731.334
-        appendLine("TIME,nmot,wdkba,pvdks_w,pus_w,rl_w,tans")
+        appendLine("TIME,nmot,mshfm_w,msdk_w,wdkba,pvdks_w,pus_w,rl_w,tans")
         for (i in 0 until 120) {
             val rpm = 1000.0 + 5000 * i / 119
             val pressure = 1000.0 + 1000.0 * (i * 7 % 120) / 119
             val load = (pressure * 1.016 - 70.0) * kfurl * ftbr
-            appendLine(listOf(i * 0.05, rpm, 90.0, pressure, 1013.0, load, 20.0).joinToString(",") { String.format(Locale.ROOT, "%.3f", it) })
+            val mass = 60.0 + 2.0 * i
+            appendLine(listOf(i * 0.05, rpm, mass, mass, 90.0, pressure, 1013.0, load, 20.0).joinToString(",") { String.format(Locale.ROOT, "%.3f", it) })
         }
     }
 

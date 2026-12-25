@@ -415,13 +415,15 @@ private fun AlphaNDiagnosticPlate(state: WdkugdnUiState) {
     val colors = TqTheme.colors
     val result = state.alphaNResult
     val failed = state.alphaNLoadedLabel != null && result == null && !state.alphaNLoading
-    if (result == null && !failed && !state.alphaNLoading) return
+    val noLogs = state.alphaNLoadedLabel == null && !state.alphaNLoading
+    if (result == null && !failed && !state.alphaNLoading && !noLogs) return
 
     Spacer(Modifier.height(12.dp))
     Plate(modifier = Modifier.fillMaxWidth().testTag("alphan-diagnostic")) {
         Text("MAF vs throttle model", style = TqTheme.typography.titleMedium, color = colors.text)
         Spacer(Modifier.height(10.dp))
         if (state.alphaNLoading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        if (noLogs) Text("No logs yet", style = TqTheme.typography.bodySmall, color = TqTheme.colors.text3)
         if (failed) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
                 StatusDot(StatusKind.Bad, modifier = Modifier.padding(top = 5.dp))

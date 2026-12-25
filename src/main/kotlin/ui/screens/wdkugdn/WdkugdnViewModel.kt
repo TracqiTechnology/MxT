@@ -80,7 +80,6 @@ data class WdkugdnUiState(
     /** Cells edited or pasted over [outputMap]. */
     val editedMap: Map3d? = null,
     val refusal: String? = null,
-    val canWriteWdkugdn: Boolean = false,
     val writeOutcome: BinWriteOutcome? = null,
     // MAF vs throttle-model diagnostic
     val alphaNLoadedLabel: String? = null,
@@ -93,8 +92,12 @@ data class WdkugdnUiState(
     val camUsed: List<Double>? get() = (calculation as? Wdkugdn.Calculation.Done)?.cam
     val activeMap: Map3d? get() = editedMap ?: outputMap
 
+    /** There is a calculation from the logs that are picked, and it is not what the file holds. */
+    val canWriteWdkugdn: Boolean get() = outputMap != null && !logsLoading && differs(wdkugdnPair, activeMap)
+
     /** True when the cell to be written differs from the file's by more than half a count. */
-    fun differsFromFile(row: Int, col: Int): Boolean = cellDiffers(wdkugdnPair ?: return false, activeMap, row, col)
+    fun differsFromFile(row: Int, col: Int): Boolean =
+        wdkugdnPair?.let { cellDiffers(it, activeMap, row, col) } == true
 }
 
 /**
@@ -429,8 +432,7 @@ class WdkugdnViewModel(
             calculation = calculation,
             outputMap = outputMap,
             editedMap = editedMap,
-            refusal = refusal,
-            canWriteWdkugdn = outputMap != null && !logsLoading && differs(wdkugdnPair, editedMap ?: outputMap)
+            refusal = refusal
         )
     }
 }

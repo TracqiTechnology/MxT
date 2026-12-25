@@ -135,6 +135,7 @@ import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolViewModel
 import ui.screens.simulator.SimulatorViewModel
 import ui.screens.vemodel.VeModelViewModel
+import ui.screens.vemodel.VeModelWrites
 import ui.screens.wdkugdn.WdkugdnViewModel
 import java.io.File
 
@@ -1316,8 +1317,10 @@ fun fakeMxTModule(
         factory { (carContext: CarContext) ->
             WdkugdnViewModel(session = get { parametersOf(carContext) })
         }
+        // What VE Model has written stays with the open car: leaving the page must not offer it again.
+        scoped { (_: CarContext) -> VeModelWrites() }
         factory { (carContext: CarContext) ->
-            VeModelViewModel(session = get { parametersOf(carContext) })
+            VeModelViewModel(session = get { parametersOf(carContext) }, writes = get { parametersOf(carContext) })
         }
         factory { (carContext: CarContext) ->
             LdrpidViewModel(session = get { parametersOf(carContext) })

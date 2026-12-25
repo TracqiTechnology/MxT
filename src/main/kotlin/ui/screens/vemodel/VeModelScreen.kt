@@ -1,5 +1,9 @@
 package ui.screens.vemodel
 
+import ui.components.tqHeatFill
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -178,6 +182,8 @@ fun VeModelScreen(viewModel: VeModelViewModel? = null) {
 
         Spacer(Modifier.height(12.dp))
 
+        VeLogState(state)
+
         when (state.selectedView) {
             VeModelView.MEASURED -> VeMeasuredView(
                 state = state,
@@ -256,23 +262,6 @@ private fun VeMeasuredView(
 ) {
     val colors = TqTheme.colors
 
-    if (state.logError != null) {
-        Plate(modifier = Modifier.fillMaxWidth().testTag("vemodel-log-error")) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                StatusDot(StatusKind.Bad, size = 8.dp)
-                Text(
-                    text = state.logError,
-                    style = TqTheme.typography.bodySmall,
-                    color = colors.bad,
-                )
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-    }
-
     Plate(modifier = Modifier.fillMaxWidth().testTag("vemodel-measured-plate")) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val sideBySide = maxWidth >= 780.dp
@@ -344,7 +333,7 @@ private fun VeHeatmapPanel(
                 pressureBins.forEach { p ->
                     Text(
                         text = p.toString(),
-                        style = TqTheme.typography.monoNumbers.copy(fontSize = 9.sp, lineHeight = 12.sp),
+                        style = TqTheme.typography.labelSmall,
                         color = colors.text3,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
@@ -383,13 +372,15 @@ private fun VeHeatmapPanel(
                             role = Role.RadioButton,
                             onClick = { onSelectRpm(row.rpm) },
                         )
+                        .heightIn(min = 44.dp)
                         .padding(horizontal = 6.dp, vertical = 3.dp)
+                        .semantics { contentDescription = "${row.rpm} rpm, ${row.totalSamples} samples" }
                         .testTag("vemodel-rpm-row-${row.rpm}"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = row.rpm.toString(),
-                        style = TqTheme.typography.monoNumbers.copy(fontSize = 11.sp, lineHeight = 15.sp),
+                        style = TqTheme.typography.monoNumbers,
                         color = if (isSelected) colors.text else colors.text2,
                         textAlign = TextAlign.End,
                         modifier = Modifier.width(40.dp).padding(end = 6.dp),
@@ -399,22 +390,21 @@ private fun VeHeatmapPanel(
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         row.cellCounts.forEach { count ->
-                            val fillAlpha = if (count <= 0) 0f else {
-                                val frac = (count.toFloat() / maxCount.toFloat()).coerceIn(0f, 1f)
-                                if (colors.isDark) 0.22f + 0.68f * frac else 0.16f + 0.62f * frac
-                            }
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(14.dp)
-                                    .background(if (count > 0) colors.violet.copy(alpha = fillAlpha) else Color.Transparent)
-                                    .border(0.5.dp, colors.line)
+                                    .background(
+                                        if (count > 0) tqHeatFill(count.toDouble(), 0.0, maxCount.toDouble(), colors)
+                                        else Color.Transparent
+                                    )
+                                    .border(0.5.dp, colors.rowLine)
                             )
                         }
                     }
                     Text(
                         text = if (row.totalSamples > 0) row.totalSamples.toString() else "0",
-                        style = TqTheme.typography.monoNumbers.copy(fontSize = 11.sp, lineHeight = 15.sp),
+                        style = TqTheme.typography.monoNumbers,
                         color = if (row.totalSamples > 0) colors.text2 else colors.text3,
                         textAlign = TextAlign.End,
                         modifier = Modifier.width(40.dp).padding(start = 6.dp),
@@ -452,7 +442,7 @@ private fun VeLoadChartPanel(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Canvas(modifier = Modifier.size(8.dp)) {
-                        drawCircle(color = colors.text, radius = 3.5f)
+                        drawCircle(color = colors.text, radius = 3.5.dp.toPx())
                     }
                     Text("Measured", style = TqTheme.typography.bodySmall, color = colors.text2)
                 }
@@ -464,8 +454,8 @@ private fun VeLoadChartPanel(
                                 color = colors.text2,
                                 start = Offset(0f, size.height / 2f),
                                 end = Offset(size.width, size.height / 2f),
-                                strokeWidth = 2f,
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f)),
+                                strokeWidth = 2.dp.toPx(),
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx())),
                             )
                         }
                         Text("In $inRevLabel", style = TqTheme.typography.bodySmall, color = colors.text2)
@@ -476,7 +466,7 @@ private fun VeLoadChartPanel(
                                 color = colors.violet,
                                 start = Offset(0f, size.height / 2f),
                                 end = Offset(size.width, size.height / 2f),
-                                strokeWidth = 2.5f,
+                                strokeWidth = 2.5.dp.toPx(),
                             )
                         }
                         Text("Fitted", style = TqTheme.typography.bodySmall, color = colors.text)
@@ -516,7 +506,7 @@ private fun VeLoadCurveCanvas(
     modifier: Modifier = Modifier,
 ) {
     val colors = TqTheme.colors
-    val axisStyle = TqTheme.typography.monoNumbers.copy(fontSize = 11.sp, color = colors.chartAxis)
+    val axisStyle = TqTheme.typography.monoNumbers.copy(color = colors.chartAxis)
     val textMeasurer = rememberTextMeasurer()
 
     Canvas(modifier = modifier) {
@@ -538,7 +528,7 @@ private fun VeLoadCurveCanvas(
         for (i in 0..ySteps) {
             val v = yMax * i / ySteps
             val y = yPx(v)
-            drawLine(colors.chartGrid, Offset(leftPad, y), Offset(leftPad + plotW, y), strokeWidth = 1f)
+            drawLine(colors.chartGrid, Offset(leftPad, y), Offset(leftPad + plotW, y), strokeWidth = 1.dp.toPx())
             val measured = textMeasurer.measure(String.format(Locale.US, "%.0f", v), axisStyle)
             drawText(measured, topLeft = Offset(leftPad - measured.size.width - 8.dp.toPx(), y - measured.size.height / 2f))
         }
@@ -573,7 +563,7 @@ private fun VeLoadCurveCanvas(
                 style = Stroke(
                     width = widthDp.dp.toPx(),
                     cap = StrokeCap.Round,
-                    pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(8f, 6f)) else null,
+                    pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 6.dp.toPx())) else null,
                 ),
             )
         }
@@ -693,6 +683,44 @@ private fun VeMapView(
                 val cur = calculated?.zAxis?.getOrNull(r)?.getOrNull(c)
                 orig != null && cur != null && abs(cur - orig) > cellTol
             },
+        )
+    }
+}
+
+/** What the logs are doing, on every view: without it an empty calculated table gives no cause. */
+@Composable
+private fun VeLogState(state: VeModelUiState) {
+    val colors = TqTheme.colors
+    if (state.logError != null) {
+        Plate(modifier = Modifier.fillMaxWidth().testTag("vemodel-log-error")) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                StatusDot(StatusKind.Bad, size = 8.dp)
+                Text(
+                    text = state.logError,
+                    style = TqTheme.typography.bodySmall,
+                    color = colors.bad,
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+
+    val waiting = when {
+        state.logError != null -> null
+        state.selectedView == VeModelView.MEASURED -> null
+        state.logsLoading -> "Reading logs…"
+        !state.hasLogs -> "No logs yet"
+        else -> null
+    }
+    if (waiting != null) {
+        Text(
+            text = waiting,
+            style = TqTheme.typography.bodySmall,
+            color = colors.text3,
+            modifier = Modifier.padding(bottom = 8.dp).testTag("vemodel-log-state"),
         )
     }
 }

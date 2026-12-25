@@ -1,5 +1,7 @@
 package ui.screens.me7maps
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.AlertDialog
@@ -15,7 +17,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import data.project.draft.WriteTarget
 import di.rememberMe7ProtectionViewModel
 import domain.model.me7.MapSensorScalingResult
@@ -337,7 +338,7 @@ private fun SensorPointRow(
         TqPillField(
             value = value,
             onValueChange = onValueChange,
-            modifier = Modifier.weight(1f).testTag(tag),
+            modifier = Modifier.weight(1f).semantics { contentDescription = "$label, $unit" }.testTag(tag),
         )
         Text(
             text = unit,
@@ -383,8 +384,8 @@ private fun MapSensorChartColumn(
                             color = colors.text2,
                             start = Offset(0f, size.height / 2f),
                             end = Offset(size.width, size.height / 2f),
-                            strokeWidth = 2f,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f)),
+                            strokeWidth = 2.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())),
                         )
                     }
                     Text(
@@ -404,11 +405,11 @@ private fun MapSensorChartColumn(
                         color = colors.violet,
                         start = Offset(0f, size.height / 2f),
                         end = Offset(size.width, size.height / 2f),
-                        strokeWidth = 2.5f,
+                        strokeWidth = 2.5.dp.toPx(),
                     )
                     drawCircle(
                         color = colors.violet,
-                        radius = 3.5f,
+                        radius = 3.5.dp.toPx(),
                         center = Offset(size.width / 2f, size.height / 2f),
                     )
                 }
@@ -442,9 +443,9 @@ private fun MapSensorTransferChart(
     modifier: Modifier = Modifier,
 ) {
     val colors = TqTheme.colors
-    val axisStyle = TqTheme.typography.monoNumbers.copy(fontSize = 11.sp, color = colors.chartAxis)
-    val limitStyle = TqTheme.typography.monoNumbers.copy(fontSize = 11.sp, color = colors.text3)
-    val warnStyle = TqTheme.typography.monoNumbers.copy(fontSize = 11.sp, color = colors.warn)
+    val axisStyle = TqTheme.typography.monoNumbers.copy(color = colors.chartAxis)
+    val limitStyle = TqTheme.typography.monoNumbers.copy(color = colors.text3)
+    val warnStyle = TqTheme.typography.monoNumbers.copy(color = colors.warn)
     val textMeasurer = rememberTextMeasurer()
 
     Canvas(modifier = modifier) {
@@ -468,7 +469,7 @@ private fun MapSensorTransferChart(
                 color = colors.chartGrid,
                 start = Offset(leftPad, y),
                 end = Offset(leftPad + plotW, y),
-                strokeWidth = 1f,
+                strokeWidth = 1.dp.toPx(),
             )
             val label = String.format(Locale.US, "%,d", tick)
             val measured = textMeasurer.measure(label, axisStyle)
@@ -520,7 +521,7 @@ private fun MapSensorTransferChart(
                 start = Offset(leftPad, limit2560Y),
                 end = Offset(leftPad + plotW, limit2560Y),
                 strokeWidth = 1.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 6.dp.toPx())),
             )
             val nativeText = textMeasurer.measure("Native limit 2,560", warnStyle)
             drawText(
@@ -558,7 +559,7 @@ private fun MapSensorTransferChart(
                     start = a,
                     end = b,
                     strokeWidth = 2.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 6.dp.toPx())),
                     cap = StrokeCap.Round,
                 )
             }
