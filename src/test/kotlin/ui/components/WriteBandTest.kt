@@ -329,4 +329,176 @@ class WriteBandTest {
         onNodeWithTag("row-29-btn").performClick()
         assertEquals(1, lastRowClicks)
     }
+
+    @Test
+    fun `nullable before omits arrow and before column while rendering afterLabel caption`() = runDesktopComposeUiTest(
+        width = 1100,
+        height = 200,
+    ) {
+        setContent {
+            MxTTheme {
+                WriteBand(
+                    title = "KRKTE",
+                    what = "KRKTE",
+                    target = draftTarget(327),
+                    onWrite = {},
+                    values = listOf(
+                        WriteBandValue(
+                            label = "In Rev. 327",
+                            before = null,
+                            after = "0.0972",
+                            unit = "ms/%",
+                            afterLabel = "Calculated",
+                        ),
+                    ),
+                )
+            }
+        }
+        onNodeWithText("Calculated").assertExists()
+        onNodeWithText("0.0972").assertExists()
+        onNodeWithText("ms/%").assertExists()
+        onNodeWithText("→").assertDoesNotExist()
+        onNodeWithText("In Rev. 327").assertDoesNotExist()
+    }
+
+    @Test
+    fun `before with afterLabel renders both kickers and arrow`() = runDesktopComposeUiTest(
+        width = 1100,
+        height = 200,
+    ) {
+        setContent {
+            MxTTheme {
+                WriteBand(
+                    title = "KRKTE",
+                    what = "KRKTE",
+                    target = draftTarget(327),
+                    onWrite = {},
+                    values = listOf(
+                        WriteBandValue(
+                            label = "In Rev. 327",
+                            before = "0.0258",
+                            after = "0.0972",
+                            unit = "ms/%",
+                            change = "+277 %",
+                            afterLabel = "Calculated",
+                        ),
+                    ),
+                )
+            }
+        }
+        onNodeWithText("In Rev. 327").assertExists()
+        onNodeWithText("0.0258").assertExists()
+        onNodeWithText("→").assertExists()
+        onNodeWithText("Calculated").assertExists()
+        onNodeWithText("0.0972").assertExists()
+        onNodeWithText("ms/%").assertExists()
+        onNodeWithText("+277 %").assertExists()
+    }
+
+    @Test
+    fun `left controls stay mounted and clickable when target is Refused or reason is set`() = runDesktopComposeUiTest(
+        width = 1100,
+        height = 220,
+    ) {
+        var fitClicks = 0
+        var target by mutableStateOf<WriteTarget>(WriteTarget.Refused("Create a draft to write"))
+        var reason by mutableStateOf<String?>(null)
+        setContent {
+            MxTTheme {
+                WriteBand(
+                    title = "MLHFM",
+                    what = "MLHFM",
+                    target = target,
+                    onWrite = {},
+                    reason = reason,
+                    controls = {
+                        TqOutlineButton(
+                            text = "Fit MLHFM",
+                            onClick = { fitClicks++ },
+                            size = TqButtonSize.MEDIUM,
+                            modifier = Modifier.testTag("band-fit"),
+                        )
+                    },
+                    options = {
+                        TqOutlineButton(
+                            text = "Hidden option",
+                            onClick = {},
+                            size = TqButtonSize.MEDIUM,
+                            modifier = Modifier.testTag("band-opt"),
+                        )
+                    },
+                )
+            }
+        }
+        onNodeWithTag("band-opt").assertDoesNotExist()
+        onNodeWithTag("write-target-reason").assertExists()
+        onNodeWithTag("band-fit").assertIsEnabled().performClick()
+        assertEquals(1, fitClicks)
+        onNode(hasText("Write MLHFM") and hasClickAction()).assertIsNotEnabled()
+
+        target = draftTarget(8)
+        reason = "MLHFM is not in this definition"
+        waitForIdle()
+        onNodeWithTag("band-opt").assertDoesNotExist()
+        onNodeWithTag("band-fit").assertIsEnabled().performClick()
+        assertEquals(2, fitClicks)
+        onNode(hasText("Write MLHFM to Rev. 8") and hasClickAction()).assertIsNotEnabled()
+    }
+
+    @Test
+    fun `at 1100 px with rail left controls and status wrap without clipping write button`() {
+        var naturalButtonWidth = 0f
+        runDesktopComposeUiTest(width = 1100, height = 120) {
+            setContent {
+                MxTTheme {
+                    WriteBand(
+                        title = "MLHFM",
+                        what = "MLHFM",
+                        target = draftTarget(327),
+                        onWrite = {},
+                    )
+                }
+            }
+            val b = onNode(hasText("Write MLHFM to Rev. 327") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+            naturalButtonWidth = b.right - b.left
+        }
+
+        runDesktopComposeUiTest(width = 1100, height = 800) {
+            setContent {
+                MxTTheme {
+                    Row(Modifier.fillMaxSize()) {
+                        Box(Modifier.width(248.dp).fillMaxHeight())
+                        Box(Modifier.weight(1f).padding(horizontal = 24.dp, vertical = 16.dp)) {
+                            WriteBand(
+                                title = "MLHFM",
+                                what = "MLHFM",
+                                target = draftTarget(327),
+                                onWrite = {},
+                                status = BinWriteStatus.Success,
+                                modifier = Modifier.testTag("mlhfm-band"),
+                                controls = {
+                                    Text("Polynomial fit")
+                                    TqOutlineButton("−", onClick = {}, size = TqButtonSize.SMALL)
+                                    Text("6")
+                                    TqOutlineButton("+", onClick = {}, size = TqButtonSize.SMALL)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(checked = false, onCheckedChange = {})
+                                        Text("Monotone")
+                                    }
+                                    TqOutlineButton("Fit MLHFM", onClick = {}, size = TqButtonSize.MEDIUM)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            val bandBounds = onNodeWithTag("mlhfm-band").fetchSemanticsNode().boundsInRoot
+            val btnBounds = onNode(hasText("Write MLHFM to Rev. 327") and hasClickAction()).fetchSemanticsNode().boundsInRoot
+            val actualButtonWidth = btnBounds.right - btnBounds.left
+
+            assertTrue(btnBounds.right <= bandBounds.right, "write button right must stay inside band (${btnBounds.right} <= ${bandBounds.right})")
+            assertTrue(btnBounds.left >= bandBounds.left, "write button left must stay inside band (${btnBounds.left} >= ${bandBounds.left})")
+            assertTrue(actualButtonWidth >= naturalButtonWidth - 1f, "write button must not be crushed ($actualButtonWidth vs $naturalButtonWidth)")
+        }
+    }
 }

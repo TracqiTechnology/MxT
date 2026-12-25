@@ -57,22 +57,26 @@ internal val WriteBandShadowHeight = 18.dp
  */
 data class WriteBandValue(
     val label: String?,
-    val before: String,
+    val before: String? = null,
     val after: String,
     val unit: String,
     val change: String? = null,
+    val afterLabel: String? = null,
 )
 
 /**
  * Calculator write band (`WriteBand`, `FuelingOutput`): chamfered plate pinned under a calculator
- * showing [title], optional before -> after [values], optional [options] (or the refusal [reason] /
- * [WriteTarget.Refused.reason] in their place), write [status], and the primary write button
- * labelled by `target.writeLabel(what)` (`"Write <what> to Rev. <n>"` or `"Write <what>"`).
+ * showing [title], optional before -> after [values] (or calculated-only when
+ * [WriteBandValue.before] is `null`), left-side [controls] that stay mounted and interactive even
+ * when writing is blocked, optional right-side [options] (replaced by the refusal [reason] /
+ * [WriteTarget.Refused.reason]), write [status], and the primary write button labelled by
+ * `target.writeLabel(what)` (`"Write <what> to Rev. <n>"` or `"Write <what>"`).
  *
  * Whenever [reason] is non-blank or [target] is [WriteTarget.Refused], [options] are omitted, the
  * refusal text is shown with an amber status dot, and the write button is disabled even if
- * [enabled] is true. At narrow viewports (e.g. 1100 px) the trailing options wrap onto a separate
- * row before the primary write button can be cut or ellipsized.
+ * [enabled] is true, while left-side [controls] remain usable (for example curve-fitting actions).
+ * At narrow viewports (e.g. 1100 px) clusters wrap onto separate rows before the primary write
+ * button can be cut or ellipsized.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -86,6 +90,7 @@ fun WriteBand(
     values: List<WriteBandValue> = emptyList(),
     reason: String? = null,
     status: BinWriteStatus? = null,
+    controls: @Composable RowScope.() -> Unit = {},
     options: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = TqTheme.colors
@@ -116,6 +121,7 @@ fun WriteBand(
                     values.forEach { value ->
                         WriteBandValueBlock(value)
                     }
+                    controls()
                 }
             },
             right = {
@@ -170,31 +176,43 @@ private fun WriteBandValueBlock(value: WriteBandValue) {
         verticalAlignment = Alignment.Bottom,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (!value.label.isNullOrBlank()) {
-                Kicker(value.label)
+        if (value.before != null) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (!value.label.isNullOrBlank()) {
+                    Kicker(value.label)
+                }
+                Text(text = value.before, style = beforeStyle, color = colors.text2, maxLines = 1)
             }
-            Text(text = value.before, style = beforeStyle, color = colors.text2, maxLines = 1)
+            Text(
+                text = "→",
+                style = TqTheme.typography.bodyMedium,
+                color = colors.text3,
+                modifier = Modifier.padding(bottom = 3.dp),
+            )
         }
-        Text(
-            text = "→",
-            style = TqTheme.typography.bodyMedium,
-            color = colors.text3,
-            modifier = Modifier.padding(bottom = 3.dp),
-        )
-        Row(
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(text = value.after, style = afterStyle, color = colors.text, maxLines = 1)
-            if (value.unit.isNotEmpty()) {
-                Text(
-                    text = value.unit,
-                    style = TqTheme.typography.monoNumbers,
-                    color = colors.text3,
-                    maxLines = 1,
-                    modifier = Modifier.padding(bottom = 3.dp),
-                )
+        val afterKicker = if (value.before != null) {
+            value.afterLabel?.takeIf { it.isNotBlank() }
+        } else {
+            value.afterLabel?.takeIf { it.isNotBlank() } ?: value.label?.takeIf { it.isNotBlank() }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (afterKicker != null) {
+                Kicker(afterKicker)
+            }
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(text = value.after, style = afterStyle, color = colors.text, maxLines = 1)
+                if (value.unit.isNotEmpty()) {
+                    Text(
+                        text = value.unit,
+                        style = TqTheme.typography.monoNumbers,
+                        color = colors.text3,
+                        maxLines = 1,
+                        modifier = Modifier.padding(bottom = 3.dp),
+                    )
+                }
             }
         }
         if (!value.change.isNullOrBlank()) {
