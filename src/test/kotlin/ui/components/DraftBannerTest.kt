@@ -1,5 +1,6 @@
 package ui.components
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -32,6 +33,7 @@ import domain.port.DispatcherProvider
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
+import replay.FakeFileChooser
 import support.TestCarFixture
 import support.onAllNodesWithTagExists
 import ui.theme.MxTTheme
@@ -322,54 +324,153 @@ class DraftBannerTest {
         assertFalse(onAllNodesWithTagExists("finish-checksum-fix"))
     }
 
+    /** The text of every label under [tag] is drawn in full: nothing clipped or ellipsized. */
+    private fun ComposeUiTest.assertDrawnWhole(tag: String, state: String) {
+        val layouts = mutableListOf<TextLayoutResult>()
+        fun walk(n: SemanticsNode) {
+            n.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
+            n.children.forEach(::walk)
+        }
+        val node = onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode()
+        runOnIdle { walk(node) }
+        assertTrue(layouts.isNotEmpty(), "$state: $tag has no text")
+        layouts.forEach { layout ->
+            val paragraph = layout.multiParagraph
+            val cut = paragraph.didExceedMaxLines ||
+                (0 until layout.lineCount).any { layout.isLineEllipsized(it) } ||
+                (layout.lineCount == 1 && paragraph.maxIntrinsicWidth > layout.size.width + 1f) ||
+                paragraph.height > layout.size.height + 1f
+            assertFalse(
+                cut,
+                "$state: $tag cuts off \"${layout.layoutInput.text}\" (needs ${paragraph.maxIntrinsicWidth} px, " +
+                    "has ${layout.size.width})",
+            )
+        }
+    }
+
+    private fun ComposeUiTest.widthOf(tag: String): Float =
+        onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.width
+
+    /** Every one of [tags] that is shown is inside the bar, apart from the others and drawn in full. */
+    private fun ComposeUiTest.assertBarFits(state: String, barWidth: Int, definitionAtLeast: Float, tags: List<String>) {
+        val shown = tags.filter { onAllNodesWithTagExists(it) }
+        val boxes = shown.map { it to onNodeWithTag(it, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot }
+        boxes.forEachIndexed { i, (tag, rect) ->
+            assertTrue(rect.width > 1f && rect.height > 1f, "$state: $tag collapsed to $rect")
+            assertTrue(rect.left >= 0f && rect.right <= barWidth + 0.5f, "$state: $tag leaves the $barWidth px bar: $rect")
+            boxes.drop(i + 1).forEach { (other, otherRect) ->
+                assertFalse(rect.overlaps(otherRect), "$state: $tag ($rect) overlaps $other ($otherRect)")
+            }
+        }
+        if ("draft-context-def" in tags) {
+            val width = widthOf("draft-context-def")
+            assertTrue(width >= definitionAtLeast, "$state: the definition has only $width px")
+        }
+        shown.filterNot { it == "draft-context-def" }.forEach { assertDrawnWhole(it, state) }
+    }
+
+    private val openBarTags = listOf(
+        "draft-banner-summary",
+        "draft-context-bin",
+        "draft-context-def",
+        "draft-checksum-status",
+        "draft-checksum-fix",
+        "draft-error",
+        "export-status",
+        "draft-export",
+        "draft-finish",
+    )
+
+    /** A 1100 px window leaves the bar 867 px beside the rail and its divider. */
     @Test
-    fun `narrow 1100 px draft bar keeps all controls non-overlapping in dark and light themes`() {
+    fun `beside the rail at 1100 px the open draft bar keeps every control and message whole`() {
         val stockMe7 = File("example/me7/bin/8D0907551M-0002.bin")
         val longXdf = File(root, "8D0907551M-20170411-16bit-kfzw-extra-long-definition-name.xdf").apply {
             File("example/me7/xdf/8D0907551M-20190711.xdf").copyTo(this, overwrite = true)
         }
-        val badMe7 = File(root, "8D0907551M-bad.bin").apply {
-            val bytes = stockMe7.readBytes()
-            bytes[0x14500] = (bytes[0x14500].toInt() xor 0x33).toByte()
-            writeBytes(bytes)
+        fun variant(name: String, change: (ByteArray) -> Unit) = File(root, "$name.bin").apply {
+            writeBytes(stockMe7.readBytes().also(change))
         }
-        fixture.openCar(family = EcuPlatform.ME7, bin = badMe7, xdf = longXdf, carName = "2001 Audi S4", openDraft = true)
+        val variants = listOf(
+            "checksums OK" to variant("ok") {},
+            "checksums to fix" to variant("bad") { it[0x14500] = (it[0x14500].toInt() xor 0x33).toByte() },
+            "RSA" to variant("rsa") { b -> for (i in 0x1F800 until 0x1F880) b[i] = ((i * 37) and 0x7F).toByte() },
+        )
 
-        for (dark in listOf(true, false)) {
-            runDesktopComposeUiTest(width = 1100, height = 120) {
-                setContent {
-                    MxTTheme(darkTheme = dark) {
-                        fixture.ProvideKoin { DraftBanner(onViewRevision = {}) }
+        variants.forEachIndexed { index, (kind, userBin) ->
+            fixture.openCar(family = EcuPlatform.ME7, bin = userBin, xdf = longXdf, carName = "s4-$index", openDraft = true)
+            var exportWidth = 0f
+            var finishWidth = 0f
+            runDesktopComposeUiTest(width = 1600, height = 160) {
+                setContent { MxTTheme { fixture.ProvideKoin { DraftBanner(onViewRevision = {}) } } }
+                awaitTag("draft-checksum-status")
+                exportWidth = widthOf("draft-export")
+                finishWidth = widthOf("draft-finish")
+            }
+
+            for (dark in listOf(true, false)) {
+                val chooser = FakeFileChooser(saveAnswers = listOf(File(root, "out-$index-$dark.bin"), userBin))
+                runDesktopComposeUiTest(width = 867, height = 160) {
+                    setContent {
+                        MxTTheme(darkTheme = dark) {
+                            CompositionLocalProvider(LocalFileChooser provides chooser) {
+                                fixture.ProvideKoin { DraftBanner(onViewRevision = {}) }
+                            }
+                        }
                     }
-                }
-                awaitTag("draft-banner")
-                awaitTag("draft-checksum-fix")
-                val orderedTags = listOf(
-                    "draft-banner-summary",
-                    "draft-context-bin",
-                    "draft-context-def",
-                    "draft-checksum-status",
-                    "draft-checksum-fix",
-                    "draft-export",
-                    "draft-finish",
-                )
-                val boxes = orderedTags.map { tag ->
-                    tag to onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-                }
-                boxes.forEach { (tag, rect) ->
-                    assertTrue(rect.width > 12f, "dark=$dark $tag width collapsed to ${rect.width}")
-                    assertTrue(rect.left >= 0f && rect.right <= 1100.5f, "dark=$dark $tag out of 1100 px bounds: $rect")
-                }
-                for (i in 1 until boxes.size) {
-                    val (prevTag, prev) = boxes[i - 1]
-                    val (currTag, curr) = boxes[i]
-                    assertTrue(
-                        curr.left >= prev.right - 0.5f,
-                        "dark=$dark $currTag ($curr) overlaps $prevTag ($prev)",
-                    )
+                    awaitTag("draft-checksum-status")
+                    fun check(step: String) {
+                        val state = "$kind, $step, dark=$dark"
+                        assertBarFits(state, 867, definitionAtLeast = 120f, openBarTags)
+                        assertEquals(exportWidth, widthOf("draft-export"), "$state: Export…")
+                        assertEquals(finishWidth, widthOf("draft-finish"), "$state: Finish")
+                    }
+                    check("no message")
+
+                    onNodeWithTag("draft-export").performClick()
+                    awaitTag("export-status")
+                    assertTrue(collectedText("export-status").startsWith("Exported Rev. 1"), collectedText("export-status"))
+                    check("after an export")
+
+                    onNodeWithTag("draft-export").performClick()
+                    waitUntil(timeoutMillis = 5_000) { "your own files" in collectedText("export-status") }
+                    check("after a refused export")
                 }
             }
         }
+    }
+
+    @Test
+    fun `beside the rail at 1100 px the read-only bar keeps every control and reason whole`() {
+        val xdf = File(root, "8D0907551M-20170411-16bit-kfzw.xdf").apply { writeText("<XDFFORMAT/>") }
+        fixture.controller.addDefinition(car.id, CarDefinitions(xdf = xdf.absolutePath))
+        fixture.controller.selectActiveDefinition(fixture.openCar!!.definitionLibrary.single().id)
+        val tags = listOf(
+            "draft-bar-state",
+            "draft-context-bin",
+            "draft-context-def",
+            "draft-bar-reason",
+            "draft-mark-flashed",
+            "draft-create",
+            "draft-continue",
+            "draft-discard-lost",
+        )
+        fun check(state: String, expected: String) = runDesktopComposeUiTest(width = 867, height = 160) {
+            setContent { MxTTheme { fixture.ProvideKoin { DraftBanner() } } }
+            awaitTag(expected)
+            assertBarFits(state, 867, definitionAtLeast = 80f, tags.filter { it != "draft-context-def" || onAllNodesWithTagExists(it) })
+        }
+
+        check("no draft", "draft-create")
+
+        fixture.drafts.create(car)
+        fixture.controller.openRevision(0)
+        check("a draft left to continue", "draft-continue")
+
+        val draftBin = File(File(car.dir, "draft"), "R1.bin")
+        draftBin.setWritable(true)
+        assertTrue(draftBin.delete())
+        check("an unreadable draft", "draft-discard-lost")
     }
 
     @Test

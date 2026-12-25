@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -267,6 +269,30 @@ private fun selectDefinition(
     }
 }
 
+/** A bar narrower than this holds its controls only by wrapping the checksum sentence. */
+private val NARROW_BAR = 1000.dp
+
+/**
+ * A refusal or an export's outcome, on its own line under the controls: beside them it would take the room of the
+ * definition and then of Export… and Finish.
+ */
+@Composable
+private fun DraftMessage(text: String, tag: String, color: Color, failed: Boolean) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+    ) {
+        if (failed) StatusDot(StatusKind.Bad, size = 7.dp)
+        Text(
+            text = text,
+            style = TqTheme.typography.labelMedium,
+            color = color,
+            modifier = Modifier.weight(1f, fill = false).testTag(tag),
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun OpenDraftBar(
@@ -309,195 +335,170 @@ private fun OpenDraftBar(
     val parentLogs = remember(car, draft.parent) { draftRepo.parentLogsOf(car, draft.parent) }
 
     DraftTopBarSurface(modifier = modifier.testTag("draft-banner")) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            // Left fixed cluster: "Rev. <n> DRAFT from Rev. <parent>" + draft filename + divider
-            Row(
-                modifier = Modifier.testTag("draft-banner-summary"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = revLabel(draft.number),
-                    style = TqTheme.typography.labelLarge.copy(fontSize = 12.sp),
-                    color = tq.text,
-                    maxLines = 1,
-                )
-                Text(
-                    text = "DRAFT",
-                    style = TqTheme.typography.labelLarge.copy(fontSize = 11.sp),
-                    color = tq.amber,
-                    maxLines = 1,
-                )
-                if (onViewRevision != null) {
-                    TqQuietLink(
-                        text = "from ${revLabel(draft.parent)}",
-                        onClick = { onViewRevision(draft.parent) },
-                        underline = true,
-                        modifier = Modifier.testTag("draft-view-parent"),
-                    )
-                } else {
-                    Text(
-                        text = "from ${revLabel(draft.parent)}",
-                        style = TqTheme.typography.labelMedium,
-                        color = tq.text3,
-                        maxLines = 1,
-                    )
-                }
-                if (parentLogs != null) {
-                    Text(
-                        text = "· ${revLabel(draft.parent)}'s ${parentLogs.size} ${if (parentLogs.size == 1) "log" else "logs"} loaded",
-                        style = TqTheme.typography.labelMedium,
-                        color = tq.text3,
-                        maxLines = 1,
-                    )
-                }
-            }
-
-            Text(
-                text = draft.binFile.name,
-                style = TqTheme.typography.monoNumbers.copy(fontSize = 11.5.sp),
-                color = tq.text2,
-                maxLines = 1,
-                modifier = Modifier.testTag("draft-context-bin"),
-            )
-
-            if (definitionLabel != null) {
-                DraftHairlineDivider()
-            }
-
-            // Middle flexible cluster: definition picker yields first when the window narrows to 1100 px.
-            Box(
-                modifier = Modifier.weight(1f).widthIn(min = 64.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                DraftDefinitionPicker(
-                    projectCar = projectCar,
-                    definitionLabel = definitionLabel,
-                    isOpenDraft = true,
-                    viewedRevNumber = null,
-                    projectRepo = projectRepo,
-                    enabled = !busy,
-                )
-            }
-
-            // Trailing cluster: checksum sentence, error/export feedback, Export…, Finish Rev. <n>
-            val report = checksumReport
-            if (report != null) {
-                val csKind = when {
-                    report.allValid -> StatusKind.Ok
-                    report.supported -> StatusKind.Warn
-                    else -> StatusKind.Bad
-                }
-                val csSentence = when {
-                    report.allValid -> "Checksums OK"
-                    report.supported -> "${report.invalidBlocks} of ${report.totalBlocks} checksums to fix"
-                    else -> "Checksums not updated · run ME7Sum before flashing"
-                }
-                val csTooltip = when {
-                    report.allValid ->
-                        "ME7 checksums valid (${report.crcBlocks.size} CRC32, Main ROM, ${report.multipointBlocks.size} Multipoint)."
-                    report.supported ->
-                        "ME7 checksums need update (${report.invalidBlocks}/${report.totalBlocks} blocks invalid). Click Fix or write a map to recalculate."
-                    else ->
-                        "ME7 checksums NOT auto-updated: ${report.unsupportedReason ?: "unsupported ROM layout"}. Run ME7Sum before flashing."
-                }
-                TooltipBox(
-                    positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
-                    tooltip = { PlainTooltip { Text(csTooltip) } },
-                    state = rememberTooltipState(),
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // Beside the rail the long checksum sentence wraps, so the definition keeps its room.
+            val narrow = maxWidth < NARROW_BAR
+            Column(Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    // Left fixed cluster: "Rev. <n> DRAFT from Rev. <parent>" + draft filename + divider
                     Row(
-                        modifier = Modifier.testTag("draft-checksum-status"),
+                        modifier = Modifier.testTag("draft-banner-summary"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        StatusDot(csKind, size = 7.dp)
                         Text(
-                            text = csSentence,
-                            style = TqTheme.typography.labelMedium,
-                            color = tq.text2,
+                            text = revLabel(draft.number),
+                            style = TqTheme.typography.labelLarge.copy(fontSize = 12.sp),
+                            color = tq.text,
                             maxLines = 1,
                         )
+                        Text(
+                            text = "DRAFT",
+                            style = TqTheme.typography.labelLarge.copy(fontSize = 11.sp),
+                            color = tq.amber,
+                            maxLines = 1,
+                        )
+                        if (onViewRevision != null) {
+                            TqQuietLink(
+                                text = "from ${revLabel(draft.parent)}",
+                                onClick = { onViewRevision(draft.parent) },
+                                underline = true,
+                                modifier = Modifier.testTag("draft-view-parent"),
+                            )
+                        } else {
+                            Text(
+                                text = "from ${revLabel(draft.parent)}",
+                                style = TqTheme.typography.labelMedium,
+                                color = tq.text3,
+                                maxLines = 1,
+                            )
+                        }
+                        if (parentLogs != null) {
+                            Text(
+                                text = "· ${revLabel(draft.parent)}'s ${parentLogs.size} ${if (parentLogs.size == 1) "log" else "logs"} loaded",
+                                style = TqTheme.typography.labelMedium,
+                                color = tq.text3,
+                                maxLines = 1,
+                            )
+                        }
                     }
-                }
-                if (report.supported && !report.allValid) {
-                    Text("·", style = TqTheme.typography.labelMedium, color = tq.text3)
-                    TqLink(
-                        text = "Fix",
-                        enabled = !busy,
-                        // On the UI thread, unlike the copies: it rewrites the draft in place, and a
-                        // map written while it ran elsewhere would be lost.
-                        onClick = {
-                            actionError = null
-                            try {
-                                draftRepo.fixMe7Checksum(draft.binFile)
-                                checksumTick++
-                            } catch (e: Exception) {
-                                actionError = e.message ?: "Failed to fix ME7 checksums"
+
+                    Text(
+                        text = draft.binFile.name,
+                        style = TqTheme.typography.monoNumbers.copy(fontSize = 11.5.sp),
+                        color = tq.text2,
+                        maxLines = 1,
+                        modifier = Modifier.testTag("draft-context-bin"),
+                    )
+
+                    if (definitionLabel != null) {
+                        DraftHairlineDivider()
+                    }
+
+                    // Middle flexible cluster: definition picker yields first when the window narrows to 1100 px.
+                    Box(
+                        modifier = Modifier.weight(1f).widthIn(min = 64.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        DraftDefinitionPicker(
+                            projectCar = projectCar,
+                            definitionLabel = definitionLabel,
+                            isOpenDraft = true,
+                            viewedRevNumber = null,
+                            projectRepo = projectRepo,
+                            enabled = !busy,
+                        )
+                    }
+
+                    // Trailing cluster: checksum sentence, error/export feedback, Export…, Finish Rev. <n>
+                    val report = checksumReport
+                    if (report != null) {
+                        val csKind = when {
+                            report.allValid -> StatusKind.Ok
+                            report.supported -> StatusKind.Warn
+                            else -> StatusKind.Bad
+                        }
+                        val csSentence = when {
+                            report.allValid -> "Checksums OK"
+                            report.supported -> "${report.invalidBlocks} of ${report.totalBlocks} checksums to fix"
+                            else -> "Checksums not updated · run ME7Sum before flashing"
+                        }
+                        val csTooltip = when {
+                            report.allValid ->
+                                "ME7 checksums valid (${report.crcBlocks.size} CRC32, Main ROM, ${report.multipointBlocks.size} Multipoint)."
+                            report.supported ->
+                                "ME7 checksums need update (${report.invalidBlocks}/${report.totalBlocks} blocks invalid). Click Fix or write a map to recalculate."
+                            else ->
+                                "ME7 checksums NOT auto-updated: ${report.unsupportedReason ?: "unsupported ROM layout"}. Run ME7Sum before flashing."
+                        }
+                        TooltipBox(
+                            positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                            tooltip = { PlainTooltip { Text(csTooltip) } },
+                            state = rememberTooltipState(),
+                        ) {
+                            Row(
+                                modifier = Modifier.testTag("draft-checksum-status"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                StatusDot(csKind, size = 7.dp)
+                                Text(
+                                    text = csSentence,
+                                    style = TqTheme.typography.labelMedium,
+                                    color = tq.text2,
+                                    maxLines = 2,
+                                    modifier = if (narrow) Modifier.widthIn(max = 200.dp) else Modifier,
+                                )
                             }
-                        },
-                        modifier = Modifier.testTag("draft-checksum-fix"),
-                    )
-                }
-            }
-
-            actionError?.let { err ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    StatusDot(StatusKind.Bad, size = 7.dp)
-                    Text(
-                        text = err,
-                        style = TqTheme.typography.labelMedium,
-                        color = tq.bad,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 260.dp).testTag("draft-error"),
-                    )
-                }
-            }
-
-            export.message?.let { msg ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (export.failed) {
-                        StatusDot(StatusKind.Bad, size = 7.dp)
+                        }
+                        if (report.supported && !report.allValid) {
+                            Text("·", style = TqTheme.typography.labelMedium, color = tq.text3)
+                            TqLink(
+                                text = "Fix",
+                                enabled = !busy,
+                                // On the UI thread, unlike the copies: it rewrites the draft in place, and a
+                                // map written while it ran elsewhere would be lost.
+                                onClick = {
+                                    actionError = null
+                                    try {
+                                        draftRepo.fixMe7Checksum(draft.binFile)
+                                        checksumTick++
+                                    } catch (e: Exception) {
+                                        actionError = e.message ?: "Failed to fix ME7 checksums"
+                                    }
+                                },
+                                modifier = Modifier.testTag("draft-checksum-fix"),
+                            )
+                        }
                     }
-                    Text(
-                        text = msg,
-                        style = TqTheme.typography.labelMedium,
-                        color = if (export.failed) tq.bad else tq.text2,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 260.dp).testTag("export-status"),
-                    )
-                }
-            }
 
-            DraftSecondaryAction(
-                text = "Export…",
-                tag = "draft-export",
-                enabled = !busy && !export.busy,
-            ) {
-                val carName = projectRepo.cars.value.firstOrNull { it.id == car.id }?.name ?: "car"
-                export.export(car.id, carName, draft.number)
-            }
+                    DraftSecondaryAction(
+                        text = "Export…",
+                        tag = "draft-export",
+                        enabled = !busy && !export.busy,
+                    ) {
+                        val carName = projectRepo.cars.value.firstOrNull { it.id == car.id }?.name ?: "car"
+                        export.export(car.id, carName, draft.number)
+                    }
 
-            // Nothing written yet: outline button; once written, amber primary CTA.
-            if (untouched) {
-                DraftSecondaryAction("Finish ${revLabel(draft.number)}", "draft-finish", enabled = !busy) {
-                    showFinish = true
+                    // Nothing written yet: outline button; once written, amber primary CTA.
+                    if (untouched) {
+                        DraftSecondaryAction("Finish ${revLabel(draft.number)}", "draft-finish", enabled = !busy) {
+                            showFinish = true
+                        }
+                    } else {
+                        DraftPrimaryAction("Finish ${revLabel(draft.number)}", "draft-finish", enabled = !busy) {
+                            showFinish = true
+                        }
+                    }
                 }
-            } else {
-                DraftPrimaryAction("Finish ${revLabel(draft.number)}", "draft-finish", enabled = !busy) {
-                    showFinish = true
+                actionError?.let { DraftMessage(it, "draft-error", tq.bad, failed = true) }
+                export.message?.let {
+                    DraftMessage(it, "export-status", if (export.failed) tq.bad else tq.text2, failed = export.failed)
                 }
             }
         }
@@ -562,153 +563,142 @@ private fun NoDraftBar(
     // A car with no BIN has no revision to draft from, and its pages already say to import one.
     val noBin = projectCar?.revisions?.isEmpty() == true
     val hint = failure ?: reason?.takeUnless { state == DraftState.None && (base != null || noBin) }
-    // What is wrong with a draft that cannot be read is the bar's news: the definition gives it the room.
+    // A draft that cannot be read is the bar's news: no definition to pick beside it.
     val unreadable = state is DraftState.Unreadable
 
     DraftTopBarSurface(modifier = modifier.testTag("draft-bar")) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = stateLabel,
-                style = TqTheme.typography.labelLarge.copy(fontSize = 11.sp),
-                color = stateColor,
-                maxLines = 1,
-                modifier = Modifier.testTag("draft-bar-state"),
-            )
-
-            if (binaryLabel != null) {
-                Text(
-                    text = binaryLabel,
-                    style = TqTheme.typography.monoNumbers.copy(fontWeight = FontWeight.SemiBold, fontSize = 12.sp),
-                    color = tq.text,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 280.dp).testTag("draft-context-bin"),
-                )
-            }
-
-            if (definitionLabel != null && !unreadable) {
-                DraftHairlineDivider()
-            }
-
-            // Middle flexible cluster: definition picker yields first at narrow widths.
-            Box(
-                modifier = Modifier.weight(1f).widthIn(min = 64.dp),
-                contentAlignment = Alignment.CenterStart,
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                DraftDefinitionPicker(
-                    projectCar = projectCar,
-                    definitionLabel = definitionLabel.takeUnless { unreadable },
-                    isOpenDraft = false,
-                    viewedRevNumber = viewedRevision?.number,
-                    projectRepo = projectRepo,
-                    enabled = !busy,
+                Text(
+                    text = stateLabel,
+                    style = TqTheme.typography.labelLarge.copy(fontSize = 11.sp),
+                    color = stateColor,
+                    maxLines = 1,
+                    modifier = Modifier.testTag("draft-bar-state"),
                 )
-            }
 
-            if (hint != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    StatusDot(StatusKind.Bad, size = 7.dp)
+                if (binaryLabel != null) {
                     Text(
-                        text = hint,
-                        style = TqTheme.typography.labelMedium,
-                        color = if (failure != null || state is DraftState.Unreadable || state is DraftState.Lost) tq.bad else tq.text2,
+                        text = binaryLabel,
+                        style = TqTheme.typography.monoNumbers.copy(fontWeight = FontWeight.SemiBold, fontSize = 12.sp),
+                        color = tq.text,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = if (unreadable) 420.dp else 300.dp).testTag("draft-bar-reason"),
+                        modifier = Modifier.widthIn(max = 280.dp).testTag("draft-context-bin"),
                     )
                 }
-            }
 
-            if (markTarget != null) {
-                DraftSecondaryAction(
-                    text = "Mark ${revLabel(markTarget)} flashed",
-                    tag = "draft-mark-flashed",
-                    enabled = !busy,
+                if (definitionLabel != null && !unreadable) {
+                    DraftHairlineDivider()
+                }
+
+                // Middle flexible cluster: definition picker yields first at narrow widths.
+                Box(
+                    modifier = Modifier.weight(1f).widthIn(min = 64.dp),
+                    contentAlignment = Alignment.CenterStart,
                 ) {
-                    if (busy) return@DraftSecondaryAction
-                    busy = true
-                    scope.launch {
-                        try {
-                            withContext(dispatchers.io + NonCancellable) {
-                                draftRepo.markFlashed(car, markTarget)
+                    DraftDefinitionPicker(
+                        projectCar = projectCar,
+                        definitionLabel = definitionLabel.takeUnless { unreadable },
+                        isOpenDraft = false,
+                        viewedRevNumber = viewedRevision?.number,
+                        projectRepo = projectRepo,
+                        enabled = !busy,
+                    )
+                }
+
+                if (markTarget != null) {
+                    DraftSecondaryAction(
+                        text = "Mark ${revLabel(markTarget)} flashed",
+                        tag = "draft-mark-flashed",
+                        enabled = !busy,
+                    ) {
+                        if (busy) return@DraftSecondaryAction
+                        busy = true
+                        scope.launch {
+                            try {
+                                withContext(dispatchers.io + NonCancellable) {
+                                    draftRepo.markFlashed(car, markTarget)
+                                }
+                                failure = null
+                            } catch (e: DraftRefused) {
+                                failure = e.reason
+                            } catch (e: Exception) {
+                                failure = e.message ?: "Could not mark ${revLabel(markTarget)} flashed"
+                            } finally {
+                                busy = false
                             }
+                        }
+                    }
+                }
+
+                when (state) {
+                    is DraftState.Open -> {
+                        DraftPrimaryAction(
+                            text = "Continue ${revLabel(state.draft.number)}",
+                            tag = "draft-continue",
+                            enabled = !busy,
+                        ) {
+                            if (busy) return@DraftPrimaryAction
+                            busy = true
                             failure = null
-                        } catch (e: DraftRefused) {
-                            failure = e.reason
-                        } catch (e: Exception) {
-                            failure = e.message ?: "Could not mark ${revLabel(markTarget)} flashed"
-                        } finally {
-                            busy = false
+                            scope.launch {
+                                try {
+                                    withContext(dispatchers.io + NonCancellable) {
+                                        draftRepo.open(car)
+                                    }
+                                } catch (e: DraftRefused) {
+                                    failure = e.reason
+                                } catch (e: Exception) {
+                                    failure = e.message ?: "Could not open draft"
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        }
+                    }
+                    DraftState.None, is DraftState.Lost -> if (base != null) {
+                        DraftPrimaryAction(
+                            text = "Create draft from ${revLabel(base.number)}",
+                            tag = "draft-create",
+                            enabled = !busy,
+                        ) {
+                            if (busy) return@DraftPrimaryAction
+                            busy = true
+                            failure = null
+                            scope.launch {
+                                try {
+                                    withContext(dispatchers.io + NonCancellable) {
+                                        draftRepo.create(car, base.number)
+                                    }
+                                } catch (e: DraftRefused) {
+                                    failure = e.reason
+                                } catch (e: Exception) {
+                                    failure = e.message ?: "Could not create draft"
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        }
+                    }
+                    is DraftState.Unreadable -> {
+                        DraftSecondaryAction(
+                            text = "Discard draft…",
+                            tag = "draft-discard-lost",
+                            enabled = !busy,
+                        ) {
+                            showDiscardUnreadable = true
                         }
                     }
                 }
             }
-
-            when (state) {
-                is DraftState.Open -> {
-                    DraftPrimaryAction(
-                        text = "Continue ${revLabel(state.draft.number)}",
-                        tag = "draft-continue",
-                        enabled = !busy,
-                    ) {
-                        if (busy) return@DraftPrimaryAction
-                        busy = true
-                        failure = null
-                        scope.launch {
-                            try {
-                                withContext(dispatchers.io + NonCancellable) {
-                                    draftRepo.open(car)
-                                }
-                            } catch (e: DraftRefused) {
-                                failure = e.reason
-                            } catch (e: Exception) {
-                                failure = e.message ?: "Could not open draft"
-                            } finally {
-                                busy = false
-                            }
-                        }
-                    }
-                }
-                DraftState.None, is DraftState.Lost -> if (base != null) {
-                    DraftPrimaryAction(
-                        text = "Create draft from ${revLabel(base.number)}",
-                        tag = "draft-create",
-                        enabled = !busy,
-                    ) {
-                        if (busy) return@DraftPrimaryAction
-                        busy = true
-                        failure = null
-                        scope.launch {
-                            try {
-                                withContext(dispatchers.io + NonCancellable) {
-                                    draftRepo.create(car, base.number)
-                                }
-                            } catch (e: DraftRefused) {
-                                failure = e.reason
-                            } catch (e: Exception) {
-                                failure = e.message ?: "Could not create draft"
-                            } finally {
-                                busy = false
-                            }
-                        }
-                    }
-                }
-                is DraftState.Unreadable -> {
-                    DraftSecondaryAction(
-                        text = "Discard draft…",
-                        tag = "draft-discard-lost",
-                        enabled = !busy,
-                    ) {
-                        showDiscardUnreadable = true
-                    }
-                }
+            if (hint != null) {
+                val loud = failure != null || state is DraftState.Unreadable || state is DraftState.Lost
+                DraftMessage(hint, "draft-bar-reason", if (loud) tq.bad else tq.text2, failed = true)
             }
         }
     }
