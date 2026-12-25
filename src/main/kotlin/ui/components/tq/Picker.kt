@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,7 +59,8 @@ private const val PickerDisabledAlpha = 0.45f
 /**
  * Pill picker (`WriteBand`, `Med17FuelTrim`, `ChromeButtons`): displays the current choice in
  * mixed-case mono with a trailing chevron and opens a themed dropdown menu of [options]. The
- * selected option highlights in violet; choosing an item invokes [onSelect] and closes the menu.
+ * selected option highlights in violet and the one the keyboard is on has a ring; choosing an item invokes
+ * [onSelect] and closes the menu. [modifier] goes on the pill: to give the picker a weight, wrap it in a `Box`.
  */
 @Composable
 fun <T> TqPicker(
@@ -72,7 +74,6 @@ fun <T> TqPicker(
     optionTag: ((T) -> String)? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val colors = TqTheme.colors
     TqPicker(
         value = label(selected),
         expanded = expanded,
@@ -82,44 +83,61 @@ fun <T> TqPicker(
         size = size,
     ) {
         options.forEach { option ->
-            val isSelected = option == selected
-            val itemInteraction = remember { MutableInteractionSource() }
-            val isItemHovered by itemInteraction.collectIsHoveredAsState()
-            val rowBg = when {
-                isSelected -> colors.violetFill
-                isItemHovered -> colors.controlHover
-                else -> Color.Transparent
-            }
-            Row(
-                modifier = (if (optionTag != null) Modifier.testTag(optionTag(option)) else Modifier)
-                    .fillMaxWidth()
-                    .heightIn(min = 38.dp)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(rowBg)
-                    .pointerHoverIcon(PointerIcon.Hand)
-                    .selectable(
-                        selected = isSelected,
-                        interactionSource = itemInteraction,
-                        indication = null,
-                        role = Role.Button,
-                        onClick = {
-                            expanded = false
-                            onSelect(option)
-                        },
-                    )
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
+            key(option) {
+                PickerOption(
                     text = label(option),
-                    style = TqTheme.typography.bodyMedium,
-                    color = if (isSelected) colors.text else colors.text2,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    selected = option == selected,
+                    onClick = {
+                        expanded = false
+                        onSelect(option)
+                    },
+                    modifier = if (optionTag != null) Modifier.testTag(optionTag(option)) else Modifier,
                 )
             }
         }
+    }
+}
+
+/** One menu row: violet when [selected], ringed while the keyboard is on it. */
+@Composable
+private fun PickerOption(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier) {
+    val colors = TqTheme.colors
+    val shape = RoundedCornerShape(10.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val fill = when {
+        selected -> colors.violetFill
+        isHovered -> colors.controlHover
+        else -> Color.Transparent
+    }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 38.dp)
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .clip(shape)
+            .background(fill)
+            // Inside the row: tqFocusRing sits outside its component and would run into the next option.
+            .then(if (isFocused) Modifier.border(2.dp, colors.text, shape) else Modifier)
+            .pointerHoverIcon(PointerIcon.Hand)
+            .selectable(
+                selected = selected,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            style = TqTheme.typography.bodyMedium,
+            color = if (selected) colors.text else colors.text2,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
@@ -37,6 +38,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import ui.theme.MxTTheme
@@ -44,6 +46,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class, ExperimentalComposeUiApi::class)
@@ -366,6 +369,41 @@ class TqButtonsAndControlsTest {
         waitForIdle()
         assertEquals("Map switch 3", selected)
         onNodeWithTag("opt-Map switch 3").assertDoesNotExist()
+    }
+
+    @Test
+    fun `picker menu shows which option the keyboard is on and picks it with Enter`() = runDesktopComposeUiTest(
+        width = 420,
+        height = 260,
+    ) {
+        val options = listOf("Map switch 1", "Map switch 2", "Map switch 3")
+        var selected by mutableStateOf("Map switch 1")
+        setContent {
+            MxTTheme {
+                TqPicker(
+                    options = options,
+                    selected = selected,
+                    onSelect = { selected = it },
+                    modifier = Modifier.testTag("picker"),
+                    optionTag = { "opt-$it" },
+                )
+            }
+        }
+        fun pixels(option: String) = onNodeWithTag("opt-$option").captureToImage().toPixelMap().buffer.toList()
+
+        onNodeWithTag("picker").performClick()
+        waitForIdle()
+        val resting = pixels("Map switch 2")
+
+        onNodeWithTag("opt-Map switch 2").requestFocus()
+        waitForIdle()
+        onNodeWithTag("opt-Map switch 2").assertIsFocused()
+        assertNotEquals(resting, pixels("Map switch 2"), "the option the keyboard is on must look different")
+
+        onNodeWithTag("opt-Map switch 2").performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        assertEquals("Map switch 2", selected)
+        onNodeWithTag("opt-Map switch 2").assertDoesNotExist()
     }
 
     @Test

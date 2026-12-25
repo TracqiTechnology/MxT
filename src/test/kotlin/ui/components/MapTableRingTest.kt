@@ -79,30 +79,25 @@ class MapTableRingTest {
     }
 
     @Test
-    fun `selected border takes precedence over changed-cell amber ring`() = runDesktopComposeUiTest(
-        width = 300,
-        height = 100,
-    ) {
-        setContent {
-            MxTTheme(darkTheme = true) {
-                MapTable(
-                    map = sampleMap(),
-                    testTagPrefix = "sel",
-                    ringed = { r, c -> r == 0 && c == 0 },
-                )
+    fun `selected border takes precedence over changed-cell amber ring`() {
+        // A selected cell looks the same with and without the ring: nothing amber shows past the border.
+        fun selectedCell(ringed: ((Int, Int) -> Boolean)?): List<Int> {
+            var pixels = emptyList<Int>()
+            runDesktopComposeUiTest(width = 300, height = 100) {
+                setContent {
+                    MxTTheme(darkTheme = true) {
+                        MapTable(map = sampleMap(), testTagPrefix = "sel", ringed = ringed)
+                    }
+                }
+                onNodeWithTag("sel-cell-0-0").performClick()
+                waitForIdle()
+                val image = onNodeWithTag("sel-cell-0-0").captureToImage().toPixelMap()
+                val edge = image[image.width / 2, 1]
+                assertTrue(edge.red > 0.85f && edge.green > 0.85f && edge.blue > 0.85f, "the cell is selected, got $edge")
+                pixels = image.buffer.toList()
             }
+            return pixels
         }
-        val cell = onNodeWithTag("sel-cell-0-0")
-        cell.performClick()
-        waitForIdle()
-
-        val b = cell.fetchSemanticsNode().boundsInRoot
-        val pixels = onRoot().captureToImage().toPixelMap()
-        val edge = pixels[((b.left + b.right) / 2f).roundToInt(), (b.top + 1f).roundToInt()]
-        // Selected border in dark theme is white (1, 1, 1), not amber (blue ~0.14).
-        assertTrue(
-            edge.red > 0.85f && edge.green > 0.85f && edge.blue > 0.85f,
-            "selected cell border must stay white over ringed cell, got $edge",
-        )
+        assertEquals(selectedCell(ringed = null), selectedCell(ringed = { r, c -> r == 0 && c == 0 }))
     }
 }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,54 +83,56 @@ fun <T> TqViewPills(
                         .background(colors.outlineBorder),
                 )
             }
-            val isSelected = view == selected
-            val isEnabled = enabled(view)
-            val interactionSource = remember { MutableInteractionSource() }
-            val isHovered by interactionSource.collectIsHoveredAsState()
-            val isPressed by interactionSource.collectIsPressedAsState()
-            val isFocused by interactionSource.collectIsFocusedAsState()
+            key(view) {
+                val isSelected = view == selected
+                val isEnabled = enabled(view)
+                val interactionSource = remember { MutableInteractionSource() }
+                val isHovered by interactionSource.collectIsHoveredAsState()
+                val isPressed by interactionSource.collectIsPressedAsState()
+                val isFocused by interactionSource.collectIsFocusedAsState()
 
-            val fill = when {
-                isSelected -> colors.violet.copy(alpha = 0.16f)
-                !isEnabled -> Color.Transparent
-                isPressed -> colors.controlPressed
-                isHovered -> colors.controlHover
-                else -> Color.Transparent
-            }
-            val textColor = when {
-                !isEnabled -> colors.text3.copy(alpha = PillDisabledAlpha)
-                isSelected || isHovered || isPressed -> colors.text
-                else -> colors.text2
-            }
+                val fill = when {
+                    isSelected -> colors.violet.copy(alpha = 0.16f)
+                    !isEnabled -> Color.Transparent
+                    isPressed -> colors.controlPressed
+                    isHovered -> colors.controlHover
+                    else -> Color.Transparent
+                }
+                val textColor = when {
+                    !isEnabled -> colors.text3.copy(alpha = PillDisabledAlpha)
+                    isSelected || isHovered || isPressed -> colors.text
+                    else -> colors.text2
+                }
 
-            Row(
-                modifier = (if (optionTag != null) Modifier.testTag(optionTag(view)) else Modifier)
-                    .height(44.dp)
-                    .then(if (isEnabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
-                    .selectable(
-                        selected = isSelected,
-                        interactionSource = interactionSource,
-                        indication = null,
-                        enabled = isEnabled,
-                        role = Role.Tab,
-                        onClick = { onSelect(view) },
+                Row(
+                    modifier = (if (optionTag != null) Modifier.testTag(optionTag(view)) else Modifier)
+                        .height(44.dp)
+                        .then(if (isEnabled) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+                        .selectable(
+                            selected = isSelected,
+                            interactionSource = interactionSource,
+                            indication = null,
+                            enabled = isEnabled,
+                            role = Role.Tab,
+                            onClick = { onSelect(view) },
+                        )
+                        .padding(vertical = 4.dp)
+                        .tqFocusRing(focused = isFocused && isEnabled, color = colors.text)
+                        .clip(TqShapes.Pill)
+                        .background(fill, TqShapes.Pill)
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = label(view),
+                        style = TqTheme.typography.labelMedium,
+                        color = textColor,
+                        maxLines = 1,
                     )
-                    .padding(vertical = 4.dp)
-                    .tqFocusRing(focused = isFocused && isEnabled, color = colors.text)
-                    .clip(TqShapes.Pill)
-                    .background(fill, TqShapes.Pill)
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = label(view),
-                    style = TqTheme.typography.labelMedium,
-                    color = textColor,
-                    maxLines = 1,
-                )
-                trailing?.invoke(view)
-                StepStatusDot(status(view))
+                    trailing?.invoke(view)
+                    StepStatusDot(status(view))
+                }
             }
         }
     }

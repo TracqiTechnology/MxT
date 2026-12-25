@@ -54,7 +54,7 @@ fun TqTabStrip(modifier: Modifier = Modifier, content: @Composable RowScope.() -
 /**
  * One tab: mono 12 px 600 label, at least 44 px high; the selected tab is tq-text with a 2 px violet
  * (#A98BFF) underline, others tq-text-2 (lifting to tq-text on hover). `Role.Tab`, selectable, carries
- * [label]; [trailing] is an optional badge after the label and [status] draws an optional 6 dp dot.
+ * [label]; [trailing] is an optional badge after the label and [status] an optional 6 dp dot after both.
  */
 @Composable
 fun TqTab(
@@ -110,7 +110,7 @@ fun TqTab(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(text = label, style = TqTheme.typography.labelMedium, color = textColor, maxLines = 1)
-        StepStatusDot(status)
         trailing?.invoke()
+        StepStatusDot(status)
     }
 }
