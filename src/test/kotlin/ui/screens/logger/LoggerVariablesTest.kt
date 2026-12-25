@@ -1,0 +1,173 @@
+package ui.screens.logger
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import data.model.EcuPlatform
+import replay.FakeFileChooser
+import replay.LoggerInteractions.textsUnderTag
+import replay.ReplayTestBase
+import replay.RevisionLogsInteractions.tagExists
+import replay.RevisionLogsInteractions.textUnderTag
+import replay.setContentWithChooser
+import replay.typeInto
+import support.runReplayUiTest
+import data.project.CarContext
+import ui.navigation.LocalCarContext
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
+
+/** The Logger's Variables tab: what it lists for the canonical 551M `.ecu`/`.cfg` pair, and what it offers without one. */
+@OptIn(ExperimentalTestApi::class)
+class LoggerVariablesTest : ReplayTestBase() {
+
+    private val ecu = File("binaries/me7/8D0907551M-0002-5120-16bit-kfzw.ecu")
+    private val cfg = File("binaries/me7/8D0907551M-0002-5120-16bit-kfzw.cfg")
+    private val out = Files.createTempDirectory("mxt-variables-").toFile()
+
+    @AfterTest
+    fun cleanUp() { out.deleteRecursively() }
+
+    private fun SkikoComposeUiTest.press(tag: String) {
+        onNodeWithTag(tag).performClick()
+        waitForIdle()
+    }
+
+    private fun SkikoComposeUiTest.awaitTag(tag: String, text: String) {
+        waitUntil(timeoutMillis = 30_000) { textUnderTag(tag) == text }
+        assertEquals(text, textUnderTag(tag), tag)
+    }
+
+    private fun variables(
+        family: EcuPlatform = EcuPlatform.ME7,
+        chooser: FakeFileChooser = FakeFileChooser(),
+        test: SkikoComposeUiTest.() -> Unit,
+    ) = runReplayUiTest(size = Size(1500f, 3000f), testTimeout = 5.minutes) {
+        setContentWithChooser(chooser) {
+            CompositionLocalProvider(LocalCarContext provides CarContext.forPlatform(family, null)) { LoggerScreen(family) }
+        }
+        press("logger-edit-signals")
+        test()
+    }
+
+    private fun SkikoComposeUiTest.chooseCfg(path: String) {
+        press("logger-tab-connection")
+        typeInto(".cfg File", path)
+        press("logger-tab-variables")
+    }
+
+    @Test
+    fun `the chosen ecu lists its variables, the cfg ticks what is logged, and Save cfg writes the ticked ones`() {
+        val saved = File(out, "mine.cfg")
+        val chooser = FakeFileChooser(openAnswers = listOf(ecu.absoluteFile), saveAnswers = listOf(saved))
+        variables(chooser = chooser) {
+            press("logger-ecu-choose")
+            awaitTag("logger-variables-count", "70 variables · 0 logged")
+            onNodeWithTag("logger-save-cfg").assertIsNotEnabled()
+            chooseCfg(cfg.absolutePath)
+            awaitTag("logger-variables-count", "70 variables · 44 logged")
+
+            press("logger-clear-all")
+            awaitTag("logger-variables-count", "70 variables · 0 logged")
+
+            typeInto("Filter variables", "dwkrz")
+            (0..5).forEach { assertTrue(tagExists("logger-variable-dwkrz_$it"), "dwkrz_$it is listed") }
+            assertTrue(!tagExists("logger-variable-nmot"), "the filter hides what does not match")
+            assertEquals(
+                listOf("dwkrz_0", "IgnitionRetardCyl1", "0x380C2B", "1"),
+                textsUnderTag("logger-variable-dwkrz_0").take(4),
+            )
+            press("logger-variable-dwkrz_0")
+            press("logger-variable-dwkrz_5")
+            onNodeWithTag("logger-variable-dwkrz_0").assertIsOn()
+            onNodeWithTag("logger-variable-dwkrz_1").assertIsOff()
+            awaitTag("logger-variables-count", "70 variables · 2 logged")
+
+            press("logger-save-cfg")
+            waitUntil(timeoutMillis = 30_000) { saved.isFile && saved.readText().contains("dwkrz_5") }
+            val names = saved.readLines().dropWhile { it.trim() != "[LogVariables]" }.drop(1)
+                .filter { it.isNotBlank() && !it.startsWith(";") }.map { it.trim().split(Regex("[\\s;]"))[0] }
+            assertEquals(setOf("dwkrz_0", "dwkrz_5"), names.toSet())
+            assertEquals("8D0907551M-0002-5120-16bit-kfzw_custom.cfg", chooser.saveSuggestions.single())
+        }
+    }
+
+    @Test
+    fun `the presets add their channels to what is ticked`() {
+        val chooser = FakeFileChooser(openAnswers = listOf(ecu.absoluteFile))
+        variables(chooser = chooser) {
+            press("logger-ecu-choose")
+            awaitTag("logger-variables-count", "70 variables · 0 logged")
+            typeInto("Filter variables", "rl_w")
+            onNodeWithTag("logger-variable-rl_w").assertIsOff()
+            press("logger-preset-basic")
+            onNodeWithTag("logger-variable-rl_w").assertIsOn()
+            val afterBasic = textUnderTag("logger-variables-count")!!
+            press("logger-preset-ldrpid")
+            onNodeWithTag("logger-variable-rl_w").assertIsOn()
+            val logged = { text: String -> text.substringAfter("· ").substringBefore(" ").toInt() }
+            assertTrue(logged(afterBasic) > 1, afterBasic)
+            assertTrue(logged(textUnderTag("logger-variables-count")!!) >= logged(afterBasic), "presets never untick")
+        }
+    }
+
+    @Test
+    fun `without an ecu the tab offers the family's ways to get one, and no other text`() {
+        variables(EcuPlatform.ME7) {
+            assertEquals("No .ecu file chosen yet", textUnderTag("logger-variables-empty"))
+            assertTrue(tagExists("logger-ecu-choose") && tagExists("logger-ecu-from-a2l") && tagExists("logger-ecu-from-bin"))
+            assertTrue(!tagExists("logger-variables-count"))
+        }
+    }
+
+    @Test
+    fun `MED9 offers both makers`() = variables(EcuPlatform.MED9) {
+        assertTrue(tagExists("logger-ecu-from-a2l") && tagExists("logger-ecu-from-bin"))
+    }
+
+    @Test
+    fun `Motronic offers only finding addresses in a BIN`() = variables(EcuPlatform.MOTRONIC) {
+        assertTrue(tagExists("logger-ecu-from-bin"))
+        assertTrue(!tagExists("logger-ecu-from-a2l"))
+    }
+
+    @Test
+    fun `MED17 starts on the standard UDS channels, with no file to choose`() = variables(EcuPlatform.MED17) {
+        assertTrue(!tagExists("logger-ecu-choose") && !tagExists("logger-ecu-from-a2l"))
+        // Counted from data/logger/uds/StandardUdsDids.kt: its spec entries, and those marked as defaults.
+        press("logger-uds-select-all")
+        val all = textUnderTag("logger-uds-count")!!
+        press("logger-uds-clear")
+        assertEquals(all.replaceBefore(" of ", "0"), textUnderTag("logger-uds-count"))
+        press("logger-uds-defaults")
+        assertEquals("$STANDARD_DEFAULTS of $STANDARD_CHANNELS channels", textUnderTag("logger-uds-count"))
+        assertEquals("$STANDARD_CHANNELS of $STANDARD_CHANNELS channels", all)
+    }
+
+    @Test
+    fun `an ecu that cannot be read says so above the same ways to get one`() {
+        variables {
+            press("logger-tab-connection")
+            typeInto(".ecu File", File(out, "gone.ecu").absolutePath)
+            press("logger-tab-variables")
+            awaitTag("logger-variables-empty", "gone.ecu could not be read")
+            assertTrue(tagExists("logger-ecu-choose") && tagExists("logger-ecu-from-a2l") && tagExists("logger-ecu-from-bin"))
+        }
+    }
+
+    private companion object {
+        const val STANDARD_CHANNELS = 26
+        const val STANDARD_DEFAULTS = 20
+    }
+}

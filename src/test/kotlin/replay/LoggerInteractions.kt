@@ -5,8 +5,11 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import replay.RevisionLogsInteractions.tagExists
 import replay.RevisionLogsInteractions.textUnderTag
 import kotlin.test.assertEquals
@@ -35,6 +38,13 @@ object LoggerInteractions {
         assertEquals("Saved to Rev. $revision", textUnderTag("logger-state"))
         val file = textUnderTag("logger-saved-file")
         assertTrue(file?.startsWith("mxt_log_") == true, "the saved file is named by the Logger: $file")
+    }
+
+    /** The cells of the table row tagged [tag]; scrolls the table first, which composes only the rows in view. */
+    fun ComposeUiTest.tableRow(tag: String): List<String> {
+        onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag(tag))
+        waitForIdle()
+        return textsUnderTag(tag)
     }
 
     /** The texts under [tag] one by one, in screen order. */

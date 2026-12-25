@@ -47,6 +47,9 @@ import data.logger.uds.PcanEnvironmentStatus
 import data.logger.uds.StandardUdsDids
 import data.logger.uds.UdsProbeResult
 import data.model.EcuPlatform
+import ui.navigation.currentCarContext
+import ui.screens.a2lecu.A2lToEcuPage
+import ui.screens.sniffer.RamSnifferPage
 import data.parser.ecu.EcuFile
 import di.rememberLoggerViewModel
 import di.rememberRecordingCoordinator
@@ -192,20 +195,29 @@ fun LoggerScreen(
                     onLoadLogFile = vm::loadLogFile,
                     onExportCsv = vm::exportCsv
                 )
-                VARIABLES_TAB -> if (state.usesStandardDids()) {
-                    StandardUdsVariablesTab(
+                VARIABLES_TAB -> when {
+                    state.variablesPage == VariablesPage.A2L -> A2lToEcuPage(
+                        vm.desk, car, state.parsedEcuFile, onBack = { vm.showVariablesPage(VariablesPage.TABLE) },
+                    )
+                    state.variablesPage == VariablesPage.SNIFFER -> RamSnifferPage(
+                        vm.desk, car, state.parsedEcuFile, onBack = { vm.showVariablesPage(VariablesPage.TABLE) },
+                    )
+                    state.usesStandardDids() -> StandardUdsVariablesTab(
                         selectedNames = state.selectedStandardDidNames,
                         onSelectionChange = vm::setSelectedStandardDidNames,
                     )
-                } else {
-                    VariablesTab(
+                    else -> VariablesTab(
+                        ecuFilePath = state.ecuFile,
                         ecuFile = state.parsedEcuFile,
+                        ecuLoading = state.ecuLoading,
+                        sources = currentCarContext().module.workflow.ecuFileSources,
                         selectedNames = state.selectedVariableNames,
                         onSelectionChange = vm::setSelectedVariableNames,
                         onApplyBasicPreset = vm::applyBasicPreset,
                         onApplyLdrpidPreset = vm::applyLdrpidPreset,
-                        ecuFilePath = state.ecuFile,
-                        onSaveAsCfg = vm::saveAsCfg
+                        onSaveAsCfg = vm::saveAsCfg,
+                        onChooseEcu = vm::setEcuFile,
+                        onOpenPage = vm::showVariablesPage,
                     )
                 }
                 LIVE_DATA_TAB -> LiveDataTab(
