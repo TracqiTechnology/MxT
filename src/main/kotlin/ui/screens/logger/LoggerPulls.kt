@@ -16,8 +16,8 @@ import androidx.compose.ui.unit.dp
 import data.contract.Me7LogFileContract.Header
 import data.logger.LogSample
 import data.logger.LogVariable
+import data.logger.findChannel
 import data.logs.LogPulls
-import data.parser.med17log.Med17LogParser
 import domain.model.optimizer.PullSegmenter
 import ui.components.tq.Plate
 import ui.components.tq.StatusDot
@@ -40,13 +40,10 @@ private fun runningPull(
     logHeaders: Map<Header, String>,
     all: List<PullSegmenter.WotPull>,
 ): RunningPull? {
-    fun find(names: List<String>): LogVariable? = names.distinct().firstNotNullOfOrNull { n ->
-        variables.firstOrNull { it.name.equals(n, ignoreCase = true) || Med17LogParser.extractSignalName(it.name).equals(n, ignoreCase = true) }
-    }
     fun configured(header: Header) = logHeaders[header] ?: header.defaultHeader
-    val throttle = find(listOf(configured(Header.THROTTLE_PLATE_ANGLE_HEADER), LogPulls.THROTTLE)) ?: return null
-    val rpm = find(listOf(configured(Header.RPM_COLUMN_HEADER)) + LogPulls.RPM) ?: return null
-    val gear = find(gearHeaders(logHeaders))
+    val throttle = variables.findChannel(listOf(configured(Header.THROTTLE_PLATE_ANGLE_HEADER), LogPulls.THROTTLE)) ?: return null
+    val rpm = variables.findChannel(listOf(configured(Header.RPM_COLUMN_HEADER)) + LogPulls.RPM) ?: return null
+    val gear = variables.findChannel(gearHeaders(logHeaders))
 
     val run = samples.takeLastWhile { (it.values.getOrNull(throttle.index) ?: return@takeLastWhile false) >= minThrottle }
     if (run.isEmpty()) return null
