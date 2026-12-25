@@ -115,31 +115,33 @@ fun ConfigurationScreen(
     var addingCustomer by remember { mutableStateOf(false) }
     var setupError by remember { mutableStateOf<String?>(null) }
 
+    // A choice that the car or its draft could not keep is reported here, and the definition in use stays.
+    fun choose(what: String, change: () -> Unit) {
+        setupError = null
+        runCatching(change).onFailure { setupError = "Could not $what: ${it.message}" }
+    }
+
     // The picked file becomes a definition of its own; only "Attach KP / A2L" merges it with the one in use.
     fun openDefinitionFile() {
         val car = openCar ?: return
         val lastDir = vm.lastXdfDirectory().takeIf { it.isNotEmpty() }?.let(::File)
         val picked = fileChooser.open("Add definition file", ::isDefinitionFileName, lastDir) ?: return
-        setupError = null
-        runCatching {
-            val entry = projects.addDefinition(car.id, definitionsFromFile(picked))
-            projects.selectActiveDefinition(entry.id)
-            // The open revision records it too, so reopening it or drafting from it keeps it.
-            vm.openBinRevision()?.let { projects.selectRevisionDefinition(it, entry.id) }
+        choose("add ${picked.name}") {
+            projects.useDefinition(projects.addDefinition(car.id, definitionsFromFile(picked)).id)
             val pickerId = if (picked.name.endsWith(".kp", ignoreCase = true)) PickerIds.KP else PickerIds.XDF
             picked.parent?.let { uiPrefs.setLastDirectory(pickerId, it) }
-        }.onFailure {
-            setupError = "Could not add ${picked.name}: ${it.message}"
         }
     }
 
     fun attachOverlayFile() {
         val lastDir = (vm.lastKpDirectory().ifEmpty { vm.lastCsvDirectory() }).takeIf { it.isNotEmpty() }?.let(::File)
         val picked = fileChooser.open("Attach KP / A2L / CSV overlay", ::isOverlayFileName, lastDir) ?: return
-        when {
-            picked.name.endsWith(".kp", ignoreCase = true) -> vm.onKpSelected(picked)
-            picked.name.endsWith(".a2l", ignoreCase = true) -> vm.onA2lSelected(picked)
-            picked.name.endsWith(".csv", ignoreCase = true) -> vm.onCsvSelected(picked)
+        choose("attach ${picked.name}") {
+            when {
+                picked.name.endsWith(".kp", ignoreCase = true) -> vm.onKpSelected(picked)
+                picked.name.endsWith(".a2l", ignoreCase = true) -> vm.onA2lSelected(picked)
+                picked.name.endsWith(".csv", ignoreCase = true) -> vm.onCsvSelected(picked)
+            }
         }
     }
 
@@ -243,10 +245,10 @@ fun ConfigurationScreen(
                 car = car,
                 state = state,
                 onAddDefinition = ::openDefinitionFile,
-                onUseDefinition = { entryId -> projects.selectActiveDefinition(entryId) },
+                onUseDefinition = { entry -> choose("use ${entry.displayName}") { projects.useDefinition(entry.id) } },
                 onAttachOverlay = ::attachOverlayFile,
-                onClearKp = vm::onClearKp,
-                onClearCsv = vm::onClearCsv,
+                onClearKp = { choose("clear the KP", vm::onClearKp) },
+                onClearCsv = { choose("clear the CSV", vm::onClearCsv) },
             )
 
             setupError?.let { SetupErrorBanner(it) }
@@ -556,7 +558,7 @@ private fun DefinitionsPlate(
     car: Car?,
     state: ConfigurationUiState,
     onAddDefinition: () -> Unit,
-    onUseDefinition: (String) -> Unit,
+    onUseDefinition: (DefinitionEntry) -> Unit,
     onAttachOverlay: () -> Unit,
     onClearKp: () -> Unit,
     onClearCsv: () -> Unit,
@@ -645,7 +647,7 @@ private fun DefinitionsPlate(
                     } else {
                         TqLink(
                             text = "Use",
-                            onClick = { onUseDefinition(entry.id) },
+                            onClick = { onUseDefinition(entry) },
                             modifier = Modifier.testTag("setup-definition-use-${entry.id}"),
                         )
                     }

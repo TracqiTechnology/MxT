@@ -40,7 +40,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import data.project.Car
-import data.project.DefinitionEntry
 import data.project.Revision
 import data.project.draft.Draft
 import data.project.draft.DraftCar
@@ -149,7 +148,6 @@ fun DraftBanner(onViewRevision: ((Int) -> Unit)? = null, modifier: Modifier = Mo
             state = state,
             reason = (target as? WriteTarget.Refused)?.reason,
             viewedRevision = viewedRevision,
-            openRevision = workspaceRepo::openBinRevision,
             openBin = bin,
             definitionLabel = activeDefName,
             modifier = modifier,
@@ -171,9 +169,9 @@ private fun sameBin(a: File, draft: Draft): Boolean =
 private fun DraftDefinitionPicker(
     projectCar: Car?,
     definitionLabel: String?,
-    openRevision: () -> Int?,
     projectRepo: AppProjectRepository,
     enabled: Boolean,
+    onError: (String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (definitionLabel == null) return
@@ -205,7 +203,9 @@ private fun DraftDefinitionPicker(
                     .background(if (selected) tq.violetFill else Color.Transparent)
                     .clickable(role = Role.Button) {
                         expanded = false
-                        selectDefinition(projectRepo, openRevision(), entry)
+                        runCatching { projectRepo.useDefinition(entry.id) }
+                            .onSuccess { onError(null) }
+                            .onFailure { onError("Could not use ${entry.displayName}: ${it.message}") }
                     }
                     .padding(horizontal = 12.dp, vertical = 6.dp)
                     .testTag("draft-def-option-$idx"),
@@ -236,10 +236,12 @@ private fun DraftDefinitionPicker(
                             "Add definition file",
                             { n -> n.endsWith(".xdf", true) || n.endsWith(".kp", true) || n.endsWith(".a2l", true) },
                         ) ?: return@clickable
-                        val added = runCatching {
-                            projectRepo.addDefinition(projectCar.id, definitionsFromFile(picked))
-                        }.getOrNull() ?: return@clickable
-                        selectDefinition(projectRepo, openRevision(), added)
+                        runCatching {
+                            val added = projectRepo.addDefinition(projectCar.id, definitionsFromFile(picked))
+                            projectRepo.useDefinition(added.id)
+                        }
+                            .onSuccess { onError(null) }
+                            .onFailure { onError("Could not add ${picked.name}: ${it.message}") }
                     }
                     .padding(horizontal = 12.dp, vertical = 6.dp)
                     .testTag("draft-def-add"),
@@ -254,15 +256,6 @@ private fun DraftDefinitionPicker(
             }
         }
     }
-}
-
-/**
- * Puts [entry] in use. The open revision records it too, so reopening it or drafting from it keeps it; [openRevision]
- * is null while the draft is what is open.
- */
-private fun selectDefinition(projectRepo: AppProjectRepository, openRevision: Int?, entry: DefinitionEntry) {
-    projectRepo.selectActiveDefinition(entry.id)
-    openRevision?.let { projectRepo.selectRevisionDefinition(it, entry.id) }
 }
 
 /** A bar narrower than this holds its controls only by wrapping the checksum sentence. */
@@ -403,9 +396,9 @@ private fun OpenDraftBar(
                         DraftDefinitionPicker(
                             projectCar = projectCar,
                             definitionLabel = definitionLabel,
-                            openRevision = { null },
                             projectRepo = projectRepo,
                             enabled = !busy,
+                            onError = { actionError = it },
                         )
                     }
 
@@ -519,7 +512,6 @@ private fun NoDraftBar(
     state: DraftState,
     reason: String?,
     viewedRevision: Revision?,
-    openRevision: () -> Int?,
     openBin: File,
     definitionLabel: String?,
     modifier: Modifier,
@@ -600,9 +592,9 @@ private fun NoDraftBar(
                     DraftDefinitionPicker(
                         projectCar = projectCar,
                         definitionLabel = definitionLabel.takeUnless { unreadable },
-                        openRevision = openRevision,
                         projectRepo = projectRepo,
                         enabled = !busy,
+                        onError = { failure = it },
                     )
                 }
 

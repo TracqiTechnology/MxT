@@ -1145,6 +1145,7 @@ class FakeAppProjectRepository(initialCar: Car? = null) : AppProjectRepository {
     override fun addDefinition(carId: String, definitions: CarDefinitions): DefinitionEntry = DefinitionEntry("def-1", "def", definitions)
     override fun selectRevisionDefinition(revisionNumber: Int, definitionId: String) {}
     override fun selectActiveDefinition(definitionId: String) {}
+    override fun useDefinition(definitionId: String) {}
     override fun switchDefinitionFile(xdf: File?, kp: File?, a2l: File?, winOlsCsv: File?, clearMapsOnNew: Boolean) {}
     override fun clearKpFile() {}
     override fun clearWinOlsCsvFile() {}

@@ -23,6 +23,7 @@ import data.project.ProjectMigration
 import data.project.ProjectStore
 import data.project.Revision
 import data.project.UnreadableCar
+import data.project.draft.Draft
 import data.project.draft.DraftCar
 import data.project.draft.DraftService
 import data.project.draft.ParentLogs
@@ -396,6 +397,17 @@ class AppProjectController(
         applyDefinitionEntry(current.id, entry)
     }
 
+    override fun useDefinition(definitionId: String) {
+        val open = _openCar.value ?: return
+        chooseDefinition(open.id) { car ->
+            car.using(
+                requireNotNull(car.effectiveLibrary().firstOrNull { it.id == definitionId }) {
+                    "It is no longer on this car"
+                }
+            )
+        }
+    }
+
     override fun switchDefinitionFile(
         xdf: File?,
         kp: File?,
@@ -414,32 +426,21 @@ class AppProjectController(
         a2l: File? = null,
         winOlsCsv: File? = null,
         clearMapsOnNew: Boolean = false,
-    ) {
-        val updated = store.updateCar(carId) { c ->
-            val candidateDefs = c.definitions.copy(
-                xdf = xdf?.absolutePath ?: c.definitions.xdf,
-                kp = kp?.absolutePath ?: c.definitions.kp,
-                a2l = a2l?.absolutePath ?: c.definitions.a2l,
-                winOlsCsv = winOlsCsv?.absolutePath ?: c.definitions.winOlsCsv,
-            ).normalized()
-            val existing = c.effectiveLibrary().firstOrNull { it.definitions.normalized() == candidateDefs }
-            if (existing != null) {
-                if (existing.definitions.normalized() == c.definitions.normalized()) c
-                else c.copy(
-                    definitions = existing.definitions,
-                    setup = c.setup.copy(maps = existing.maps, kfzwSwitchMaps = existing.kfzwSwitchMaps),
-                )
-            } else {
-                val nextSetup = if (clearMapsOnNew) {
-                    c.setup.copy(maps = emptyMap(), kfzwSwitchMaps = emptyList())
-                } else {
-                    c.setup
-                }
-                buildCarWithNewDefinition(c, candidateDefs, nextSetup)
-            }
-        }
-        if (_openCar.value?.id == carId) {
-            _openCar.value = updated
+    ) = chooseDefinition(carId) { c ->
+        val candidateDefs = c.definitions.copy(
+            xdf = xdf?.absolutePath ?: c.definitions.xdf,
+            kp = kp?.absolutePath ?: c.definitions.kp,
+            a2l = a2l?.absolutePath ?: c.definitions.a2l,
+            winOlsCsv = winOlsCsv?.absolutePath ?: c.definitions.winOlsCsv,
+        ).normalized()
+        val existing = c.effectiveLibrary().firstOrNull { it.definitions.normalized() == candidateDefs }
+        when {
+            existing != null -> c.using(existing)
+            clearMapsOnNew -> c.copy(
+                definitions = candidateDefs,
+                setup = c.setup.copy(maps = emptyMap(), kfzwSwitchMaps = emptyList()),
+            )
+            else -> c.copy(definitions = candidateDefs)
         }
     }
 
@@ -448,22 +449,8 @@ class AppProjectController(
         clearKpFileForCar(openId)
     }
 
-    fun clearKpFileForCar(carId: String) {
-        val updated = store.updateCar(carId) { c ->
-            val candidateDefs = c.definitions.copy(kp = null).normalized()
-            val existing = c.effectiveLibrary().firstOrNull { it.definitions.normalized() == candidateDefs }
-            if (existing != null) {
-                c.copy(
-                    definitions = existing.definitions,
-                    setup = c.setup.copy(maps = existing.maps, kfzwSwitchMaps = existing.kfzwSwitchMaps),
-                )
-            } else {
-                c.copy(definitions = candidateDefs)
-            }
-        }
-        if (_openCar.value?.id == carId) {
-            _openCar.value = updated
-        }
+    fun clearKpFileForCar(carId: String) = chooseDefinition(carId) { c ->
+        c.without(c.definitions.copy(kp = null).normalized())
     }
 
     override fun clearWinOlsCsvFile() {
@@ -471,22 +458,81 @@ class AppProjectController(
         clearWinOlsCsvFileForCar(openId)
     }
 
-    fun clearWinOlsCsvFileForCar(carId: String) {
-        val updated = store.updateCar(carId) { c ->
-            val candidateDefs = c.definitions.copy(winOlsCsv = null).normalized()
-            val existing = c.effectiveLibrary().firstOrNull { it.definitions.normalized() == candidateDefs }
-            if (existing != null) {
-                c.copy(
-                    definitions = existing.definitions,
-                    setup = c.setup.copy(maps = existing.maps, kfzwSwitchMaps = existing.kfzwSwitchMaps),
-                )
-            } else {
-                c.copy(definitions = candidateDefs)
+    fun clearWinOlsCsvFileForCar(carId: String) = chooseDefinition(carId) { c ->
+        c.without(c.definitions.copy(winOlsCsv = null).normalized())
+    }
+
+    /** [this] with [remaining] in use after a file was cleared: the library's entry for it, if it has one. */
+    private fun Car.without(remaining: CarDefinitions): Car =
+        effectiveLibrary().firstOrNull { it.definitions.normalized() == remaining }?.let { using(it) }
+            ?: copy(definitions = remaining)
+
+    /** [this] with [entry]'s files and map assignments in use. */
+    private fun Car.using(entry: DefinitionEntry): Car =
+        if (entry.definitions.normalized() == definitions.normalized()) this
+        else copy(
+            definitions = entry.definitions,
+            setup = setup.copy(maps = entry.maps, kfzwSwitchMaps = entry.kfzwSwitchMaps),
+        )
+
+    /**
+     * Puts the definition [choose] picks in use on [carId] and records it on what is open: the draft in its
+     * draft.json, or the open revision, in one update with the activation. No other revision or draft changes.
+     * Throws, leaving the car as it was, when the choice cannot be recorded.
+     */
+    private fun chooseDefinition(carId: String, choose: (Car) -> Car) {
+        val draftCar = DraftCar(carId, store.carDir(carId))
+        var replaced: Draft? = null
+        val updated = try {
+            store.updateCar(carId) { c ->
+                val next = choose(c).withEntryForDefinitionInUse(before = c)
+                val inUse = next.definitions.normalized()
+                val id = next.effectiveLibrary().firstOrNull { it.definitions.normalized() == inUse }?.id
+                val bin = c.workingBin?.takeIf { it.isNotEmpty() }?.let(::File)
+                if (id == null || bin == null) return@updateCar next
+                val draft = draftService.draftOf(draftCar)?.takeIf { sameFile(it.binFile, bin) }
+                if (draft != null) {
+                    check(draftService.recordDefinition(draftCar, id)) { "The draft is no longer open" }
+                    replaced = draft
+                    next
+                } else {
+                    val open = store.revisionOpenAs(c, bin)?.number
+                    next.copy(revisions = next.revisions.map { if (it.number == open) it.copy(definitionId = id) else it })
+                }
             }
+        } catch (e: Exception) {
+            replaced?.let { runCatching { draftService.recordDefinition(draftCar, it.definitionId) } }
+            throw e
         }
+        if (replaced != null) draftService.refresh()
         if (_openCar.value?.id == carId) {
             _openCar.value = updated
         }
+    }
+
+    /**
+     * [this], changed from [before], with a library entry for the definition in use (a new file, or a cleared one, can
+     * leave one that no entry has). A car from before the library first gets its previous definition as an entry,
+     * under the id its revisions and draft already name, so they keep it.
+     */
+    private fun Car.withEntryForDefinitionInUse(before: Car): Car {
+        val inUse = definitions.normalized()
+        if (!inUse.hasDefinitionSource) return this
+        if (definitionLibrary.isEmpty() && inUse == before.definitions.normalized()) return this
+        val known = definitionLibrary.ifEmpty { before.effectiveLibrary() }
+        val library = if (known.any { it.definitions.normalized() == inUse }) known else known + DefinitionEntry(
+            id = UUID.randomUUID().toString(),
+            name = inUse.primaryFileName ?: "Definition",
+            definitions = inUse,
+            maps = setup.maps,
+            kfzwSwitchMaps = setup.kfzwSwitchMaps,
+        )
+        val unnamed = known.firstOrNull()?.id?.takeIf { definitionLibrary.isEmpty() }
+        return copy(
+            definitionLibrary = library,
+            revisions = if (unnamed == null) revisions
+            else revisions.map { if (it.definitionId == null) it.copy(definitionId = unnamed) else it },
+        )
     }
 
     override fun setWorkingBin(file: File) {
@@ -820,57 +866,10 @@ class AppProjectController(
     }
 
     private fun applyDefinitionEntry(carId: String, entry: DefinitionEntry) {
-        val nextDefs = entry.definitions
-        val updated = store.updateCar(carId) { c ->
-            if (nextDefs.normalized() == c.definitions.normalized()) c
-            else c.copy(
-                definitions = nextDefs,
-                setup = c.setup.copy(maps = entry.maps, kfzwSwitchMaps = entry.kfzwSwitchMaps),
-            )
-        }
+        val updated = store.updateCar(carId) { it.using(entry) }
         if (_openCar.value?.id == carId) {
             _openCar.value = updated
         }
-    }
-
-    private fun buildCarWithNewDefinition(current: Car, normDefs: CarDefinitions, nextSetup: CarSetup): Car {
-        val base = current.definitionLibrary.ifEmpty {
-            if (current.definitions.hasDefinitionSource) {
-                listOf(
-                    DefinitionEntry(
-                        id = UUID.randomUUID().toString(),
-                        name = current.definitions.primaryFileName ?: "Default",
-                        definitions = current.definitions.normalized(),
-                        maps = current.setup.maps,
-                        kfzwSwitchMaps = current.setup.kfzwSwitchMaps,
-                    )
-                )
-            } else emptyList()
-        }
-        val nextEntry = DefinitionEntry(
-            id = UUID.randomUUID().toString(),
-            name = normDefs.primaryFileName ?: "Definition",
-            definitions = normDefs,
-            maps = nextSetup.maps,
-            kfzwSwitchMaps = nextSetup.kfzwSwitchMaps,
-        )
-        val updatedLib = if (normDefs.hasDefinitionSource) base + nextEntry else base
-        val wb = current.workingBin?.takeIf { it.isNotEmpty() }
-        val viewedRev = if (wb != null) {
-            current.revisions.firstOrNull { r ->
-                runCatching { File(wb).canonicalFile == store.revisionBin(current.id, r.number).canonicalFile }.getOrDefault(false)
-            }?.number
-        } else null
-        val updatedRevs = if (normDefs.hasDefinitionSource && viewedRev != null) {
-            current.revisions.map { r -> if (r.number == viewedRev) r.copy(definitionId = nextEntry.id) else r }
-        } else current.revisions
-
-        return current.copy(
-            definitions = normDefs,
-            setup = nextSetup,
-            definitionLibrary = updatedLib,
-            revisions = updatedRevs,
-        )
     }
 
     private fun isWorkingBinForRevision(car: Car, revisionNumber: Int): Boolean {

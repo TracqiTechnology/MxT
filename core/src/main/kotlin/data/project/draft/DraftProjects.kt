@@ -54,6 +54,10 @@ interface DraftProjects {
      */
     fun addRevision(carId: String, name: String, parent: Int, bin: File): DraftRevision
 
+    /** [addRevision] for a draft whose draft.json names [definitionId]. */
+    fun addRevision(carId: String, name: String, parent: Int, bin: File, definitionId: String?): DraftRevision =
+        addRevision(carId, name, parent, bin)
+
     /** Records that revision [number] was flashed on [on] and is on the car now. */
     fun markFlashed(carId: String, number: Int, on: LocalDate)
 

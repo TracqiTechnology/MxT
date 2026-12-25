@@ -385,7 +385,8 @@ class ProjectStore(val root: File) {
     private fun ensureLibrarySeeded(car: Car): Car {
         if (car.definitionLibrary.isNotEmpty() || !car.definitions.hasDefinitionSource) return car
         val seeded = DefinitionEntry(
-            id = UUID.randomUUID().toString(),
+            // The id the car's draft.json may already name.
+            id = Car.LEGACY_DEFINITION_ID,
             name = car.definitions.primaryFileName ?: "Default",
             definitions = car.definitions.normalized(),
             maps = car.setup.maps,

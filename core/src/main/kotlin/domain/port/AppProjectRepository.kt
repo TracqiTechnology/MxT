@@ -86,6 +86,12 @@ interface AppProjectRepository {
     fun selectRevisionDefinition(revisionNumber: Int, definitionId: String)
     fun selectActiveDefinition(definitionId: String)
 
+    /**
+     * The tuner's choice of definition: puts it in use and records it on what is open, the draft or the open
+     * revision, and on nothing else. Throws, with the definition in use unchanged, when it cannot be recorded.
+     */
+    fun useDefinition(definitionId: String)
+
     fun switchDefinitionFile(
         xdf: File? = null,
         kp: File? = null,

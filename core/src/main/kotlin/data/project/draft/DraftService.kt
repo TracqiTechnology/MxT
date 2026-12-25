@@ -73,8 +73,16 @@ class StoreBackedDraftProjects(
         store.setActiveRevision(carId, number)
     }
 
-    override fun addRevision(carId: String, name: String, parent: Int, bin: File): DraftRevision {
+    override fun addRevision(carId: String, name: String, parent: Int, bin: File): DraftRevision =
+        addRevision(carId, name, parent, bin, definitionId = null)
+
+    override fun addRevision(carId: String, name: String, parent: Int, bin: File, definitionId: String?): DraftRevision {
         val car = carOrNull(carId)
+        // With the draft open the definition in use is its own, and what the tuner sees (a draft from before choices
+        // were recorded included). Otherwise the one in use is the viewed revision's, and draft.json has the draft's.
+        val draftIsOpen = car?.workingBin?.takeIf { it.isNotEmpty() }
+            ?.let { runCatching { File(it).canonicalFile == bin.canonicalFile }.getOrDefault(false) } ?: false
+        val drafted = definitionId?.takeIf { id -> !draftIsOpen && car?.effectiveLibrary().orEmpty().any { it.id == id } }
         val activeNorm = car?.definitions?.normalized()
         val activeDefId = if (car != null && activeNorm != null && activeNorm.hasDefinitionSource) {
             car.definitionLibrary.firstOrNull { it.definitions.normalized() == activeNorm }?.id
@@ -89,7 +97,7 @@ class StoreBackedDraftProjects(
             flashedOn = null,
             onTheCar = false,
             parent = parent,
-            definitionId = activeDefId,
+            definitionId = drafted ?: activeDefId,
         )
         return revision(carId, added)
     }
@@ -193,7 +201,7 @@ class DraftService(
         refresh()
     }
 
-    private fun refresh() {
+    internal fun refresh() {
         tick.value = tick.value + 1
     }
 
@@ -392,6 +400,19 @@ class DraftService(
         return draft
     }
 
+    /**
+     * Records [definitionId] as the open draft's definition, so reopening or finishing it keeps it. Writes nothing and
+     * returns false unless the draft is Open: [removeAttempt] knows the folder it is removing by draft.json's text.
+     * The caller refreshes.
+     */
+    internal fun recordDefinition(car: DraftCar, definitionId: String?): Boolean = folderLock.withLock {
+        if (stateOf(car) !is DraftState.Open) return false
+        val dir = File(car.dir, DRAFT_DIR)
+        val draft = json.decodeFromString<DraftJson>(readText(File(dir, DRAFT_JSON)))
+        writeJson(dir, draft.copy(definitionId = definitionId))
+        true
+    }
+
     fun finish(car: DraftCar, name: String): DraftRevision {
         if (name.isBlank()) throw DraftRefused("Name the revision to finish it")
         val draft = when (val s = stateOf(car)) {
@@ -400,7 +421,9 @@ class DraftService(
             is DraftState.Lost -> throw DraftRefused(s.reason)
             DraftState.None -> throw DraftRefused("This car has no draft to finish")
         }
-        val registered = projects.value.addRevision(car.id, name.trim(), draft.parent, draft.binFile)
+        // False when a revision is being viewed: the screen then shows that revision's definition, not the draft's.
+        val draftWasOpen = sameFile(openBinFlow.value, draft.binFile)
+        val registered = projects.value.addRevision(car.id, name.trim(), draft.parent, draft.binFile, draft.definitionId)
         folderLock.withLock {
             runCatching { File(File(car.dir, DRAFT_DIR), FINISHED_MARKER).writeText(registered.number.toString()) }
         }
@@ -410,6 +433,9 @@ class DraftService(
         projects.value.setWorkingBin(car.id, registered.binFile)
         projects.value.setActiveRevision(car.id, registered.number)
         pointOpenBinAt(car, registered.binFile)
+        if (!draftWasOpen) {
+            projects.value.applyDefinition(car.id, projects.value.definitionIdForRevision(car.id, registered.number))
+        }
         removeDraftDir(File(car.dir, DRAFT_DIR))
         projects.value.changed()
         refresh()
