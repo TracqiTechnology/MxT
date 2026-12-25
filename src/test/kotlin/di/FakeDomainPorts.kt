@@ -1175,14 +1175,44 @@ class FakeCarLogLibraryRepository : CarLogLibraryRepository {
     override val changes: StateFlow<Long> = _changes.asStateFlow()
     private val choices = mutableMapOf<String, CarLogLibraryRepository.ToolLogChoice>()
     private val reloads = mutableMapOf<String, Int>()
+    val logsByCar: MutableMap<String, MutableMap<Int, MutableList<StoredLog>>> = mutableMapOf()
+    var snapshotProvider: (Car) -> data.logs.CarLogAnalysisSnapshot = { data.logs.CarLogAnalysisSnapshot.EMPTY }
+    var onMoveToRevision: ((Car, String, Int) -> StoredLog)? = null
 
-    override fun listCar(car: Car): Map<Int, List<StoredLog>> = emptyMap()
-    override fun list(carId: String, revision: Int): List<StoredLog> = emptyList()
-    override fun count(carId: String, revision: Int): Int = 0
-    override fun find(carId: String, logId: String): StoredLog? = null
+    fun putLogs(carId: String, revision: Int, logs: List<StoredLog>) {
+        logsByCar.getOrPut(carId) { mutableMapOf() }[revision] = logs.toMutableList()
+        _changes.value += 1
+    }
+
+    override fun listCar(car: Car): Map<Int, List<StoredLog>> {
+        val byRev = logsByCar[car.id] ?: return emptyMap()
+        return car.revisions.associate { rev -> rev.number to byRev[rev.number].orEmpty().toList() }
+    }
+
+    override fun list(carId: String, revision: Int): List<StoredLog> =
+        logsByCar[carId]?.get(revision).orEmpty().toList()
+
+    override fun count(carId: String, revision: Int): Int = list(carId, revision).size
+
+    override fun find(carId: String, logId: String): StoredLog? =
+        logsByCar[carId]?.values?.flatten()?.firstOrNull { it.id == logId }
+
     override fun import(car: Car, revision: Int, files: List<File>): List<ImportResult> = emptyList()
     override fun saveRecording(car: Car, revision: Int, session: LogSession, fileName: String): ImportResult =
         ImportResult.Failed(fileName, "fake")
+
+    override fun moveToRevision(car: Car, logId: String, targetRevision: Int): StoredLog {
+        onMoveToRevision?.let { return it(car, logId, targetRevision) }
+        val existing = find(car.id, logId) ?: error("Log not found: $logId")
+        val moved = existing.copy(revision = targetRevision)
+        logsByCar[car.id]?.get(existing.revision)?.removeAll { it.id == logId }
+        logsByCar.getOrPut(car.id) { mutableMapOf() }.getOrPut(targetRevision) { mutableListOf() }.add(moved)
+        _changes.value += 1
+        return moved
+    }
+
+    override fun analysisSnapshot(car: Car): data.logs.CarLogAnalysisSnapshot = snapshotProvider(car)
+
     override fun onTheCar(car: Car): Revision? = car.revisions.firstOrNull { it.onTheCar }
     override fun defaultRevision(car: Car): Revision? = car.resolvedActiveRevision()
     override fun getChoice(carId: String, toolKey: String): CarLogLibraryRepository.ToolLogChoice? = choices["$carId/$toolKey"]

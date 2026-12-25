@@ -16,7 +16,7 @@ The tools share the same car, draft and logs:
 
 * **Setup holds the definitions.** The map each tool reads and writes is assigned in **Setup** under Map Definitions; **Quick Setup** applies the assignments bundled in a profile. DS1 logs need no log header setup.
 * **Tools write only into a draft.** The stock BIN is Rev. 0 and stays locked. Choose **Create draft from Rev. 0**, and write buttons name the draft, for example **Write KFLMIOP to Rev. 1**. Without a draft the tool disables writes and tells you to create one. MxT does not update MED17 checksums: your flashing tool has to.
-* **Tools read the revision's logs.** Logs are filed on the revision that was on the car when they were recorded. A tool that uses logs shows a logs bar that names them, for example *3 logs from Rev. 0*. **Import logs into Rev. 0…** adds more, **Change logs** picks which ones are read, and **Open Logger** takes you to the Logger when no logs are selected.
+* **Tools read the revision's logs (and pool agreeing revisions).** Logs are filed on the revision that was on the car when they were recorded. Boost Control and Intake Temp pool every revision whose measured WOT boost agrees with the revision on the car; PFI Share, Fuel Trim and Boost Request pool revisions since the last fueling map change in the BIN. A tool's logs bar reads for example *3 logs from Rev. 0* or *55 logs · 8 revisions*, alongside inline notices for excluded revisions or logs missing a needed channel. Clicking the summary or **Change logs** opens the revision-level picker, **Import logs into Rev. 0…** adds more, and **Open Logger** takes you to the Logger when no logs are selected.
 
 When the draft is ready, choose **Finish Rev. 1**, then **Export…** in its row on **Revisions** to flash.
 

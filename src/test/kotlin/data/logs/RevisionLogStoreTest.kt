@@ -4,14 +4,24 @@ import data.logger.LogSample
 import data.logger.LogSession
 import data.logger.LogVariable
 import data.model.EcuPlatform
+import data.parser.me7log.SetpointSource
 import data.project.Car
 import data.project.CarDefinitions
 import data.project.ProjectStore
+import data.repository.AppProjectController
+import data.repository.StoreCarLogLibraryRepository
+import domain.port.CarLogLibraryRepository
+import domain.port.DispatcherProvider
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -184,5 +194,123 @@ class RevisionLogStoreTest {
         assertEquals("2024-03-02T10:00:00", result.log.facts.startedAt)
         assertEquals(2, result.log.facts.rows)
         assertFalse(project.revisionLogDir(car.id, 0).listFiles()!!.any { it.name.endsWith(".tmp") })
+    }
+
+    @Test
+    fun `importing an ME7Logger CSV copies its companion ecu file and hides ecu files from log listings`() {
+        val project = ProjectStore(File(root, "p-ecu"))
+        val car = newCar(project)
+        val store = RevisionLogStore(project)
+        val srcDir = File(root, "me7-src").apply { mkdirs() }
+        val ecuFile = File(srcDir, "custom_5120.ecu").apply {
+            writeText(
+                "; Custom ECU definition\n" +
+                    "plsol, {BoostPressureDesired}, 0x00F9A4, 1, 0x0000, {hPa}, 0, 0, 20.0, 0, {}\n"
+            )
+        }
+        val csvFile = File(srcDir, "pull_with_ecu.csv").apply {
+            writeText(
+                "###################################################################################\n" +
+                    "Logfile created by ME7-Logger v1.20\n" +
+                    "Used EcuDefinition file: custom_5120.ecu\n" +
+                    "PartNumber = 8D0907551M\n" +
+                    "Log started at: 22.07.2018 13:10:00.000\n" +
+                    "TIME, nmot, wdkba, ldtvm, pvdks_w, pus_w, plsol\n" +
+                    "sec.ms, 1/min, %, %, hPa, hPa, hPa\n" +
+                    "0.0, 3000, 99.0, 60.0, 2200, 1000, 2200\n"
+            )
+        }
+
+        val imported = assertIs<ImportResult.Imported>(store.importOne(car, 0, csvFile))
+        val copiedEcu = File(project.revisionLogDir(car.id, 0), "custom_5120.ecu")
+        assertTrue(copiedEcu.isFile, "companion .ecu should be copied beside the imported log")
+        assertEquals(sha(ecuFile), sha(copiedEcu))
+        assertEquals(listOf("pull_with_ecu.csv"), store.list(car.id, 0).map { it.name }, ".ecu files must not appear as logs")
+        assertEquals(20.0, SetpointSource.definitionFactor(imported.log.file.parentFile, "custom_5120.ecu", "plsol"))
+    }
+
+    @Test
+    fun `moveToRevision moves bytes and metadata, remaps tool log choices, and preserves source on target failure`() {
+        val project = ProjectStore(File(root, "p-move"))
+        val car0 = newCar(project)
+        project.importRevision(car0.id, bin, "Second", null, onTheCar = false)
+        val car = project.cars.value.single { it.id == car0.id }
+        val controller = AppProjectController(project)
+        val repo = StoreCarLogLibraryRepository(controller)
+        try {
+            val imported = assertIs<ImportResult.Imported>(repo.import(car, 0, listOf(source)).single())
+            val originalSha = imported.log.sha256
+            val originalAddedAt = imported.log.addedAt
+            repo.setChoice(car.id, "ldrpid", CarLogLibraryRepository.ToolLogChoice(0, setOf(imported.log.id)))
+
+            val moved = repo.moveToRevision(car, imported.log.id, 1)
+            assertEquals("R1/${imported.log.name}", moved.id)
+            assertEquals(1, moved.revision)
+            assertEquals(originalSha, moved.sha256)
+            assertEquals(originalSha, sha(moved.file))
+            assertEquals(originalAddedAt, moved.addedAt)
+            assertEquals(0, repo.count(car.id, 0))
+            assertEquals(1, repo.count(car.id, 1))
+            assertEquals(setOf(moved.id), repo.getChoice(car.id, "ldrpid")?.ids)
+
+            // Rollback safety: block destination R0 log folder with a regular file; move back fails and leaves R1 intact.
+            val r0Dir = project.revisionLogDir(car.id, 0)
+            r0Dir.deleteRecursively()
+            assertTrue(r0Dir.createNewFile())
+            assertFailsWith<Exception> { repo.moveToRevision(car, moved.id, 0) }
+            assertEquals(1, repo.count(car.id, 1))
+            assertTrue(moved.file.isFile)
+        } finally {
+            repo.close()
+            controller.close()
+        }
+    }
+
+    @Test
+    fun `analysisSnapshot is non-blocking, bumps changes when io finishes, and parses unchanged files once`() {
+        val project = ProjectStore(File(root, "p-analyze"))
+        val car = newCar(project)
+        val controller = AppProjectController(project)
+        val scheduler = TestCoroutineScheduler()
+        val ioDispatcher = StandardTestDispatcher(scheduler)
+        val testDispatchers = object : DispatcherProvider {
+            override val main: CoroutineDispatcher = ioDispatcher
+            override val io: CoroutineDispatcher = ioDispatcher
+            override val default: CoroutineDispatcher = ioDispatcher
+        }
+        val parseCount = AtomicInteger(0)
+        val analyzer = RevisionLogAnalyzer(
+            fileAnalyzer = { file, kind, headers, hack ->
+                parseCount.incrementAndGet()
+                RevisionLogAnalyzer.analyzeFile(file, kind, headers, hack)
+            },
+        )
+        val repo = StoreCarLogLibraryRepository(controller, dispatchers = testDispatchers, analyzer = analyzer)
+        try {
+            val imported = assertIs<ImportResult.Imported>(repo.import(car, 0, listOf(source)).single())
+            val tickBefore = repo.changes.value
+
+            // Initial call returns immediately without executing any file parse on the caller thread.
+            val initial = repo.analysisSnapshot(car)
+            assertFalse(initial.ready)
+            assertEquals(0, parseCount.get(), "caller thread must never parse CSVs synchronously")
+
+            // Advance background io dispatcher: file parses once and bumps changes.
+            scheduler.advanceUntilIdle()
+            assertEquals(1, parseCount.get())
+            assertTrue(repo.changes.value > tickBefore)
+
+            // Repeated calls on unchanged files return ready=true with zero re-parses.
+            val ready1 = repo.analysisSnapshot(car)
+            val ready2 = repo.analysisSnapshot(car)
+            assertTrue(ready1.ready)
+            assertTrue(ready2.ready)
+            assertTrue(imported.log.id in ready1.perLog)
+            scheduler.advanceUntilIdle()
+            assertEquals(1, parseCount.get(), "unchanged files must not be re-parsed")
+        } finally {
+            repo.close()
+            controller.close()
+        }
     }
 }

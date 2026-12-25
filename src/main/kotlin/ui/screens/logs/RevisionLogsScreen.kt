@@ -28,18 +28,20 @@ import data.project.Car
 import di.rememberCarLogLibrary
 import ui.components.LocalFileChooser
 import ui.components.tq.Plate
+import ui.components.tq.TqButtonSize
+import ui.components.tq.TqLink
 import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqQuietLink
 import ui.components.tq.TqTableRowDivider
 import ui.navigation.CarSection
 import ui.navigation.NavigationState
-import ui.screens.projects.LinkText
-import ui.screens.projects.ProjectType
-import ui.screens.projects.projectColors
+import ui.theme.TqTheme
 
-/** Car · Revisions · R<n>'s logs: the list, and "Import logs into R<n>…" for logs that come from elsewhere. */
+/** Car · Revisions · Rev. n's logs: the list, and "Import logs into Rev. n…" for logs that come from elsewhere. */
 @Composable
 fun RevisionLogsScreen(car: Car, revision: Int, nav: NavigationState) {
-    val c = projectColors()
+    val colors = TqTheme.colors
+    val typo = TqTheme.typography
     val chooser = LocalFileChooser.current
     val logLibrary = rememberCarLogLibrary()
     val changes by logLibrary.changes.collectAsState()
@@ -54,39 +56,44 @@ fun RevisionLogsScreen(car: Car, revision: Int, nav: NavigationState) {
             Modifier.widthIn(max = 920.dp).fillMaxWidth().padding(32.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            LinkText("← Revisions", { nav.openCarSection(CarSection.Revisions) }, Modifier.testTag("revision-logs-back"))
-            Column {
+            TqQuietLink("← Revisions", { nav.openCarSection(CarSection.Revisions) }, Modifier.testTag("revision-logs-back"))
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     if (isUnassigned) "Car logs" else "$revLabel logs",
-                    style = ProjectType.h1(), color = c.text, modifier = Modifier.testTag("revision-logs-title"),
+                    style = typo.headlineLarge, color = colors.text, modifier = Modifier.testTag("revision-logs-title"),
                 )
                 Text(
                     listOfNotNull(car.name, rev?.name, "${logs.size} ${if (logs.size == 1) "log" else "logs"}").joinToString(" · "),
-                    style = ProjectType.mono(), color = c.text2, modifier = Modifier.testTag("revision-logs-sub"),
+                    style = typo.monoNumbers, color = colors.text2, modifier = Modifier.testTag("revision-logs-sub"),
                 )
             }
             Plate(Modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
                             if (isUnassigned) "Logs (no BIN revision)" else "Logs on $revLabel",
-                            style = ProjectType.title(), color = c.text,
+                            style = typo.titleMedium, color = colors.text,
                             modifier = Modifier.weight(1f),
                         )
-                        TqOutlineButton("Import logs into $revLabel…", onClick = {
-                            val files = chooser.openMultiple("Import logs into $revLabel")
-                            if (files.isNotEmpty()) {
-                                messages = logLibrary.import(car, revision, files).map { it.summary(revision) }
-                            }
-                        }, modifier = Modifier.testTag("revision-logs-import"))
+                        TqOutlineButton(
+                            text = "Import logs into $revLabel…",
+                            onClick = {
+                                val files = chooser.openMultiple("Import logs into $revLabel")
+                                if (files.isNotEmpty()) {
+                                    messages = logLibrary.import(car, revision, files).map { it.summary(revision) }
+                                }
+                            },
+                            size = TqButtonSize.MEDIUM,
+                            modifier = Modifier.testTag("revision-logs-import"),
+                        )
                     }
                     messages.forEach {
-                        Text(it, style = ProjectType.small(), color = c.text2, modifier = Modifier.testTag("revision-logs-result"))
+                        Text(it, style = typo.bodySmall, color = colors.text2, modifier = Modifier.testTag("revision-logs-result"))
                     }
                     if (logs.isEmpty()) {
                         Text(
                             "No logs in $revLabel yet. Record one in the Logger or import logs from elsewhere.",
-                            style = ProjectType.body(), color = c.text2, modifier = Modifier.testTag("revision-logs-empty"),
+                            style = typo.bodyMedium, color = colors.text2, modifier = Modifier.testTag("revision-logs-empty"),
                         )
                     }
                     logs.forEach { log ->
@@ -95,13 +102,13 @@ fun RevisionLogsScreen(car: Car, revision: Int, nav: NavigationState) {
                             Modifier.fillMaxWidth().testTag("revision-log-row-${log.id}"),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(log.name, style = ProjectType.mono(), color = c.text)
-                                Text(logLine(log), style = ProjectType.small(), color = c.text2)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(log.name, style = typo.labelMedium, color = colors.text)
+                                Text(logLine(log), style = typo.bodySmall, color = colors.text2)
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                LinkText("Plot", { nav.navigateToPlotter(log.id) }, Modifier.testTag("revision-log-plot-${log.id}"))
-                                LinkText("Details", { nav.openCarSection(CarSection.LogDetail(log.id)) }, Modifier.testTag("revision-log-detail-${log.id}"))
+                                TqLink("Plot", { nav.navigateToPlotter(log.id) }, Modifier.testTag("revision-log-plot-${log.id}"))
+                                TqQuietLink("Details", { nav.openCarSection(CarSection.LogDetail(log.id)) }, Modifier.testTag("revision-log-detail-${log.id}"), underline = true)
                             }
                         }
                     }

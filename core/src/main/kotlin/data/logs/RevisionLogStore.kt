@@ -121,8 +121,13 @@ class RevisionLogStore(private val project: ProjectStore) {
 
     private fun listLocked(carId: String, revision: Int): List<StoredLog> {
         val dir = dir(carId, revision)
-        val files = dir.listFiles { f -> f.isFile && f.name != INDEX && !f.name.endsWith(".tmp") && !f.name.startsWith(".") }
-            ?: return emptyList()
+        val files = dir.listFiles { f ->
+            f.isFile &&
+                f.name != INDEX &&
+                !f.name.endsWith(".tmp") &&
+                !f.name.endsWith(".ecu", ignoreCase = true) &&
+                !f.name.startsWith(".")
+        } ?: return emptyList()
         val byName = readIndex(dir).entries.associateBy { it.fileName }
         return files.mapNotNull { file ->
             val entry = byName[file.name]
@@ -190,6 +195,69 @@ class RevisionLogStore(private val project: ProjectStore) {
         }
     }
 
+    /**
+     * Crash-safely moves [logId] into [targetRevision]: copies and SHA-256-verifies into the target
+     * revision's log folder and atomically writes the target `logs.json` BEFORE removing the entry
+     * from the source revision's `logs.json` and deleting the old file.
+     */
+    fun moveToRevision(car: Car, logId: String, targetRevision: Int): StoredLog = synchronized(lock) {
+        require(targetRevision == UNASSIGNED_REVISION || car.revisions.any { it.number == targetRevision }) {
+            "${car.name} has no ${revLabel(targetRevision)}"
+        }
+        val prefix = logId.substringBefore('/')
+        val sourceRevision = if (prefix == "logs") UNASSIGNED_REVISION else prefix.removePrefix("R").toIntOrNull()
+            ?: throw IllegalArgumentException("Invalid log id: $logId")
+        val existing = listLocked(car.id, sourceRevision).firstOrNull { it.id == logId }
+            ?: throw IllegalArgumentException("Log not found: $logId")
+        if (existing.revision == targetRevision) return@synchronized existing
+
+        val destDir = dir(car.id, targetRevision)
+        destDir.mkdirs()
+        val destFile = freeName(destDir, existing.name)
+        ProjectStore.copyVerified(existing.file, destFile)
+        val addedAt = existing.addedAt ?: Instant.now().toString()
+        val movedEntry = IndexEntry(
+            fileName = destFile.name,
+            origin = existing.origin,
+            originalName = existing.originalName,
+            addedAt = addedAt,
+            sha256 = existing.sha256,
+            facts = existing.facts,
+        )
+        try {
+            val destIndex = readIndex(destDir)
+            writeIndex(destDir, Index(entries = destIndex.entries.filter { it.fileName != destFile.name } + movedEntry))
+        } catch (e: Exception) {
+            destFile.delete()
+            throw if (e is IOException) e else IOException(e.message, e)
+        }
+
+        // Copy companion ME7Logger .ecu definition if one sits beside the moved log.
+        copyCompanionEcu(existing.facts, existing.file, destDir)
+
+        // Destination is now safely committed; remove source entry and file.
+        val srcDir = dir(car.id, sourceRevision)
+        val srcIndex = readIndex(srcDir)
+        val filtered = srcIndex.entries.filter { it.fileName != existing.name }
+        if (filtered.size != srcIndex.entries.size) {
+            writeIndex(srcDir, Index(entries = filtered))
+        }
+        existing.file.delete()
+
+        val moved = StoredLog(
+            carId = car.id,
+            revision = targetRevision,
+            file = destFile,
+            origin = existing.origin,
+            originalName = existing.originalName,
+            addedAt = addedAt,
+            sha256 = existing.sha256,
+            facts = existing.facts,
+        )
+        _changes.value = _changes.value + 1
+        moved
+    }
+
     /** Copies [source] into the folder under a name that is free, verifies it, records it. */
     private fun register(
         carId: String, revision: Int, source: File, originalName: String,
@@ -203,6 +271,7 @@ class RevisionLogStore(private val project: ProjectStore) {
             val index = readIndex(dir)
             val entry = IndexEntry(target.name, origin, originalName, Instant.now().toString(), sha, facts)
             writeIndex(dir, Index(entries = index.entries.filter { it.fileName != target.name } + entry))
+            copyCompanionEcu(facts, source, dir)
             val log = StoredLog(carId, revision, target, origin, originalName, entry.addedAt, sha, facts)
             _changes.value = _changes.value + 1
             return ImportResult.Imported(originalName, log)
@@ -210,6 +279,34 @@ class RevisionLogStore(private val project: ProjectStore) {
             target.delete()
             throw if (e is IOException) e else IOException(e.message, e)
         }
+    }
+
+    /**
+     * Issue #241 item 5: when importing an ME7Logger CSV that names `Used EcuDefinition file: <name>.ecu`,
+     * copy that `.ecu` beside the imported log if it sits next to [source] or in `../ecus/<name>.ecu`.
+     */
+    private fun copyCompanionEcu(facts: LogFacts, source: File, destDir: File) {
+        if (facts.kind != LogKind.ME7LOGGER_CSV) return
+        val ecuName = extractSafeEcuFileName(facts.headerLines) ?: return
+        val destEcu = File(destDir, ecuName)
+        if (destEcu.exists()) return
+        val candidates = listOfNotNull(
+            source.parentFile?.let { File(it, ecuName) },
+            source.parentFile?.parentFile?.let { File(File(it, "ecus"), ecuName) },
+        )
+        val found = candidates.firstOrNull { it.isFile } ?: return
+        runCatching { ProjectStore.copyVerified(found, destEcu) }
+    }
+
+    private fun extractSafeEcuFileName(headerLines: List<String>): String? {
+        val raw = headerLines.firstNotNullOfOrNull { line ->
+            val idx = line.indexOf("Used EcuDefinition file:", ignoreCase = true)
+            if (idx < 0) null else line.substring(idx + "Used EcuDefinition file:".length).trim().ifEmpty { null }
+        } ?: return null
+        val base = raw.replace('\\', '/').substringAfterLast('/').trim()
+        if (base.isEmpty() || !base.endsWith(".ecu", ignoreCase = true)) return null
+        if (".." in base || '/' in base || '\\' in base) return null
+        return base
     }
 
     /**

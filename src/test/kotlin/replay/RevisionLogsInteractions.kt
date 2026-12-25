@@ -217,6 +217,22 @@ object RevisionLogsInteractions {
         if (last == null) "no log needed toggling, so the dialog was gone before any row was touched"
         else "the last row toggled was change-logs-row-${last.id} ${last.text}"
 
+    private val changeLogsExpand = SemanticsMatcher("a Change logs revision expander") {
+        it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("change-logs-expand-") == true
+    }
+
+    private fun ComposeUiTest.expandCollapsedRevisions() {
+        val collapsedTags = onAllNodes(changeLogsExpand, useUnmergedTree = true).fetchSemanticsNodes()
+            .filter { it.config.getOrNull(SemanticsProperties.StateDescription) == "collapsed" }
+            .mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
+        for (tag in collapsedTags) {
+            runCatching { onNodeWithTag(tag, useUnmergedTree = true).performScrollTo() }
+            waitForIdle()
+            onNodeWithTag(tag, useUnmergedTree = true).performClick()
+            waitForIdle()
+        }
+    }
+
     /**
      * Opens "Change logs", waits until the dialog has composed (Apply and every row with its checkbox, naming each
      * of [names]), ticks exactly the logs naming one of [names], and returns the last row it toggled (null when
@@ -232,9 +248,12 @@ object RevisionLogsInteractions {
         awaitSettledControl("tool-logs-change", noProgress = tagExists("opt-title"))
         onNodeWithTag("tool-logs-change").performClick()
         waitForIdle()
+        waitUntil(timeoutMillis = CHANGE_LOGS_WAIT_MS) { tagExists("change-logs-apply") }
+        expandCollapsedRevisions()
         var rows = emptyList<DialogRow>()
         try {
             waitUntil(timeoutMillis = CHANGE_LOGS_WAIT_MS) {
+                expandCollapsedRevisions()
                 rows = dialogRows()
                 tagExists("change-logs-apply") && rows.isNotEmpty() &&
                     rows.all { tagExists("change-logs-check-${it.id}") } &&

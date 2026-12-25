@@ -414,7 +414,7 @@ class FuelTrimGridReplayTest {
 
             runReplayUiTest(testTimeout = 10.minutes) {
                 setContent { open.fixture.ProvideKoin { FuelTrimScreen() } }
-                awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded 1 file(s)") || it.startsWith("Error") }
+                awaitTag("fuel-trim-status", 120_000) { it.startsWith("✓ Loaded ") || it.startsWith("Error") }
                 // The tool opens on the revision the car shows (R1, whose log is not the draft's parent's): tick the
                 // regression log of R0 first, a single revision the draft starts from.
                 with(RevisionLogsInteractions) { keepOnly(File(FuelTrimW3.REGRESSION_LOG).name) }
@@ -425,7 +425,7 @@ class FuelTrimGridReplayTest {
                 // Tick both revisions' logs in Change logs.
                 with(RevisionLogsInteractions) { keepOnly(File(FuelTrimW3.REGRESSION_LOG).name, File(FuelTrimW3.WARM_LOG).name) }
                 awaitTag("fuel-trim-base-refused", 120_000) { it.isNotEmpty() }
-                assertEquals("2 logs from Rev. 0, Rev. 1", with(RevisionLogsInteractions) { toolLogsLabel() })
+                assertEquals("2 logs · 2 revisions", with(RevisionLogsInteractions) { toolLogsLabel() })
                 assertEquals(
                     "These logs come from Rev. 0, Rev. 1. A correction is computed against one revision's map; " +
                         "Change logs and pick logs from one revision.",

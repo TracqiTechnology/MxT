@@ -56,7 +56,7 @@ The XDF titles in this table are what the profile *expects*. Only MLHFM exists i
 
 ## Logs
 
-MxT reads **ME7Logger CSV**, **MxT Logger CSV** and **Zeitronix wideband CSV** for a Motronic car. Formats are detected from the file content. DS1 and other files are refused, naming what MxT found. Logs are imported into a revision (Logger section, or *Import logs into R<n>…* on a tool's log bar), and each tool reads the revision's logs.
+MxT reads **ME7Logger CSV**, **MxT Logger CSV** and **Zeitronix wideband CSV** for a Motronic car. Formats are detected from the file content. DS1 and other files are refused, naming what MxT found. Logs are imported into a revision (Logger section, or *Import logs into Rev. \<n\>…* on a tool's log bar). Boost Control, Boost Request, Throttle Handoff and Intake Temp pool every revision whose measured WOT boost agrees with the revision on the car; other tools read the active revision.
 
 The profile's column names: RPM `nmot` (not `nmot_w`), `fr_w`, `fra_w`, `uhfm_w`, `mshfm_w`, `wdkba`, `B_lr`, `lamsbg_w`, `ti_w`, `rl_w`, `ldtvm`, `pus_w`, `pvdks_w`, `gangi`, `lamsoni_w`, `pssol_w`, `rlsol_w` and `rl`. Edit them in Setup if your log differs.
 

@@ -1,6 +1,7 @@
 package domain.port
 
 import data.logger.LogSession
+import data.logs.CarLogAnalysisSnapshot
 import data.logs.ImportResult
 import data.logs.StoredLog
 import data.project.Car
@@ -24,6 +25,18 @@ interface CarLogLibraryRepository {
 
     fun import(car: Car, revision: Int, files: List<File>): List<ImportResult>
     fun saveRecording(car: Car, revision: Int, session: LogSession, fileName: String): ImportResult
+
+    /** Moves [logId] into [targetRevision], remapping any [ToolLogChoice] referencing [logId]. */
+    fun moveToRevision(car: Car, logId: String, targetRevision: Int): StoredLog {
+        throw UnsupportedOperationException("moveToRevision is not supported by ${javaClass.simpleName}")
+    }
+
+    /**
+     * Non-blocking snapshot of cached per-log boost/contribution analysis and revision fueling
+     * fingerprints for [car]. Implementations schedule background work for cache misses and bump
+     * [changes] when ready.
+     */
+    fun analysisSnapshot(car: Car): CarLogAnalysisSnapshot = CarLogAnalysisSnapshot.EMPTY
 
     /** The revision marked on the car, or `null` when none is marked. */
     fun onTheCar(car: Car): Revision?

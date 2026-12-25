@@ -1,15 +1,23 @@
 package data.repository
 
 import data.logger.LogSession
+import data.logs.CarLogAnalysisSnapshot
+import data.logs.FuelChangeBoundary
 import data.logs.ImportResult
+import data.logs.LogChannelCheck
+import data.logs.RevisionLogAnalyzer
 import data.logs.RevisionLogStore
 import data.logs.StoredLog
 import data.project.Car
 import data.project.Revision
+import domain.port.CalibrationState
 import domain.port.CarLogLibraryRepository
+import domain.port.DefaultDispatcherProvider
+import domain.port.DispatcherProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,15 +35,22 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class StoreCarLogLibraryRepository(
     private val controller: AppProjectController,
+    private val dispatchers: DispatcherProvider = DefaultDispatcherProvider,
+    private val calibrationStateProvider: () -> CalibrationState? = { null },
+    private val analyzer: RevisionLogAnalyzer = RevisionLogAnalyzer(),
 ) : CarLogLibraryRepository, Closeable {
 
     private val logStore: RevisionLogStore get() = controller.logStore
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    private val analysisScope = CoroutineScope(SupervisorJob() + dispatchers.io)
 
     private val choices = ConcurrentHashMap<String, CarLogLibraryRepository.ToolLogChoice>()
     private val reloads = ConcurrentHashMap<String, Int>()
     private val choiceTick = AtomicLong(0L)
     private val _changes = MutableStateFlow(logStore.changes.value)
+
+    private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val pendingRequests = ConcurrentHashMap<String, RevisionLogAnalyzer.AnalysisRequest>()
 
     override val changes: StateFlow<Long> = _changes.asStateFlow()
 
@@ -63,6 +78,85 @@ class StoreCarLogLibraryRepository(
 
     override fun saveRecording(car: Car, revision: Int, session: LogSession, fileName: String): ImportResult =
         logStore.saveRecording(car, revision, session, fileName)
+
+    override fun moveToRevision(car: Car, logId: String, targetRevision: Int): StoredLog {
+        val moved = logStore.moveToRevision(car, logId, targetRevision)
+        if (moved.id != logId) {
+            val prefix = "${car.id}/"
+            var remapped = false
+            for ((k, choice) in choices.entries.toList()) {
+                if (k.startsWith(prefix) && logId in choice.ids) {
+                    choices[k] = choice.copy(ids = (choice.ids - logId) + moved.id)
+                    remapped = true
+                }
+            }
+            if (remapped) bump()
+        }
+        return moved
+    }
+
+    override fun analysisSnapshot(car: Car): CarLogAnalysisSnapshot {
+        val req = buildAnalysisRequest(car)
+        val snapshot = analyzer.peekSnapshot(req)
+        if (!snapshot.ready) {
+            scheduleAnalysis(req)
+        }
+        return snapshot
+    }
+
+    private fun buildAnalysisRequest(car: Car): RevisionLogAnalyzer.AnalysisRequest {
+        val refRev = onTheCar(car)?.number ?: defaultRevision(car)?.number
+        val logsByRev = logStore.listCar(car)
+        val headerConfig = LogChannelCheck.headerConfigFor(car)
+        val calState = runCatching { calibrationStateProvider() }.getOrNull()
+        val assignments = car.definitionFor(refRev)?.maps?.ifEmpty { car.setup.maps } ?: car.setup.maps
+        val fuelDefs = if (calState != null && (calState.tables.isNotEmpty() || calState.allTableDefinitions.isNotEmpty())) {
+            FuelChangeBoundary.selectFuelDefinitions(
+                family = car.family,
+                tables = calState.tables,
+                assignments = assignments,
+                allDefinitions = calState.allTableDefinitions,
+            )
+        } else {
+            emptyList()
+        }
+        val revBins = if (fuelDefs.isNotEmpty()) {
+            car.revisions.associate { rev -> rev.number to controller.store.revisionBin(car.id, rev.number) }
+        } else {
+            emptyMap()
+        }
+        return RevisionLogAnalyzer.AnalysisRequest(
+            car = car,
+            referenceRevision = refRev,
+            logsByRevision = logsByRev,
+            headerConfig = headerConfig,
+            fuelDefinitions = fuelDefs,
+            revisionBins = revBins,
+        )
+    }
+
+    private fun scheduleAnalysis(request: RevisionLogAnalyzer.AnalysisRequest) {
+        val carId = request.car.id
+        pendingRequests[carId] = request
+        val existing = activeJobs[carId]
+        if (existing != null && existing.isActive) return
+        val job = analysisScope.launch {
+            try {
+                while (true) {
+                    val next = pendingRequests.remove(carId) ?: break
+                    val updated = analyzer.computeMissing(next)
+                    if (updated) bump()
+                }
+            } finally {
+                activeJobs.remove(carId)
+                // If another request arrived right as we exited, re-trigger.
+                if (pendingRequests.containsKey(carId)) {
+                    pendingRequests[carId]?.let { scheduleAnalysis(it) }
+                }
+            }
+        }
+        activeJobs[carId] = job
+    }
 
     override fun onTheCar(car: Car): Revision? =
         car.revisions.firstOrNull { it.onTheCar }
@@ -99,6 +193,7 @@ class StoreCarLogLibraryRepository(
     }
 
     override fun close() {
+        analysisScope.cancel()
         scope.cancel()
     }
 }
