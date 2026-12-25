@@ -3,6 +3,7 @@ package ui.screens.intaketemp
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
+import domain.model.intaketemp.BoostVsIatChartData
 import domain.model.intaketemp.IntakeTempCalibrator
 import domain.model.intaketemp.IntakeTempResult
 import domain.model.intaketemp.IntakeTempRow
@@ -30,9 +31,12 @@ import ui.components.parseDecimalOrNull
 import ui.components.writeQuestion
 import java.io.Closeable
 import java.io.File
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
+import java.util.Locale
 import kotlin.math.abs
 
-/** The maps of the Intake Temp tab, each with a view and a write button of its own. */
+/** The maps of the Intake Temp tab, each with its own panel and its own WriteBand. */
 enum class IntakeTempMap(val title: String) {
     KFTARX("Load limit by intake temperature"),
     LDIATA("Boost integrator limit by intake temperature"),
@@ -59,6 +63,7 @@ data class IntakeTempPendingWrite(val map: IntakeTempMap, val title: String, val
 /** Immutable UI state rendered by [IntakeTempScreen]. */
 data class IntakeTempUiState(
     val selectedView: Int = 0,
+    val showMbar: Boolean = false,
     val binLoaded: Boolean = false,
     val binFileName: String? = null,
     /** Empty for LDRXN's own peak. */
@@ -66,10 +71,15 @@ data class IntakeTempUiState(
     /** The tables as the open definition names them. */
     val tables: IntakeTempTables? = null,
     val result: IntakeTempResult? = null,
+    val boostChart: BoostVsIatChartData? = null,
     /** The load to ask for as the table shows it: [result]'s, with an edit that is still being worked out. */
     val target: Map3d? = null,
     /** The loads set by hand, by KFTARX's breakpoints. */
     val edits: Map<LoadCell, Double> = emptyMap(),
+    /** Direct hand edits / pastes on any of the four calculated map panels. */
+    val editedMaps: Map<IntakeTempMap, Map3d> = emptyMap(),
+    /** Pre-button writer validation refusals for hand-edited / pasted map tables (never clamping, W5). */
+    val mapWriteBlockedReasons: Map<IntakeTempMap, String> = emptyMap(),
     val isAnalyzing: Boolean = false,
     /** Why there is no [result] for the open file. */
     val failure: String? = null,
@@ -81,16 +91,44 @@ data class IntakeTempUiState(
 
     val validPeakLoad: Boolean get() = peakLoadText.isBlank() || (peakLoadText.parseDecimalOrNull() ?: 0.0) in 50.0..480.0
 
-    fun canWrite(map: IntakeTempMap): Boolean =
-        binLoaded && validPeakLoad && !isAnalyzing && (map.of(result)?.changedCells ?: 0) > 0
+    fun effectiveProposed(map: IntakeTempMap): Map3d? = editedMaps[map] ?: map.of(result)?.proposed
+
+    fun isMapEdited(map: IntakeTempMap): Boolean = map in editedMaps
+
+    fun effectiveChangedCells(map: IntakeTempMap): Int {
+        val current = map.of(result)?.current ?: return 0
+        val proposed = effectiveProposed(map) ?: return 0
+        return current.zAxis.indices.sumOf { r ->
+            current.zAxis[r].indices.count { c ->
+                val a = current.zAxis[r][c]
+                val b = proposed.zAxis.getOrNull(r)?.getOrNull(c) ?: a
+                !a.isFinite() || !b.isFinite() || abs(a - b) > 1e-6
+            }
+        }
+    }
+
+    fun writeBlockedReason(map: IntakeTempMap): String? {
+        if (refusal != null) return refusal
+        if (!binLoaded) return "Load a BIN file to write."
+        if (!validPeakLoad) return "Enter a peak load from 50 to 480 %, or clear it."
+        if (isAnalyzing) return "Working out the load."
+        val table = map.of(result) ?: return "${map.name} is not in this definition"
+        mapWriteBlockedReasons[map]?.let { return it }
+        if (effectiveChangedCells(map) <= 0) {
+            return table.note.takeIf { it.startsWith("Unchanged") } ?: "Nothing to write: ${map.name} is unchanged."
+        }
+        return null
+    }
+
+    fun canWrite(map: IntakeTempMap): Boolean = writeBlockedReason(map) == null
 }
 
 /**
  * Presentation ViewModel for ME7's intake temperature calibration (KFTARX, LDIATA, KFLDRL, FWFTBRTA) — scoped to
  * [CarSession].
  *
- * Each map is written by itself, so each is worked out to be right in the file as it is: the load follows the FWFTBRTA
- * in the file, and a new one once that is written.
+ * Each map is written by itself in its own panel, so each is worked out to be right in the file as it is: the load
+ * follows the FWFTBRTA in the file, and a new one once that is written.
  */
 class IntakeTempViewModel(
     private val session: CarSession
@@ -130,6 +168,8 @@ class IntakeTempViewModel(
 
     fun selectView(view: Int) = _uiState.update { it.copy(selectedView = view) }
 
+    fun setShowMbar(showMbar: Boolean) = _uiState.update { it.copy(showMbar = showMbar) }
+
     fun onToolLogsChanged(logs: List<File>) {
         synchronized(lock) { files = logs }
         recalculate()
@@ -162,6 +202,79 @@ class IntakeTempViewModel(
         recalculate()
     }
 
+    /** Direct cell edit on one of the four calculated map panels. Validates without clamping (W5). */
+    fun editMap(map: IntakeTempMap, edited: Map3d) = synchronized(lock) {
+        val state = _uiState.value
+        val table = map.of(state.result) ?: return@synchronized
+        val copy = Map3d(edited)
+        val reason = validateMapEdit(table.definition, copy, session.calibration.state.value.binFile)
+        _uiState.update { prev ->
+            val nextReasons = if (reason != null) {
+                prev.mapWriteBlockedReasons + (map to reason)
+            } else {
+                prev.mapWriteBlockedReasons - map
+            }
+            prev.copy(
+                editedMaps = prev.editedMaps + (map to copy),
+                mapWriteBlockedReasons = nextReasons,
+                pendingWrite = prev.pendingWrite?.takeUnless { it.map == map },
+            )
+        }
+    }
+
+    /** Direct clipboard paste onto one of the four calculated map panels. */
+    fun pasteMap(map: IntakeTempMap, pasted: Map3d): String? = synchronized(lock) {
+        val table = map.of(_uiState.value.result) ?: return@synchronized "${map.name} is not in this definition."
+        val rows = table.proposed.zAxis.size
+        val cols = table.proposed.zAxis.firstOrNull()?.size ?: 0
+        if (pasted.zAxis.size != rows || pasted.zAxis.any { it.size != cols }) {
+            return@synchronized "Pasted table dimensions (${pasted.zAxis.size}×${pasted.zAxis.firstOrNull()?.size ?: 0}) do not match ${rows}×${cols}."
+        }
+        if (pasted.zAxis.any { row -> row.any { !it.isFinite() } }) {
+            return@synchronized "Pasted table contains non-numeric values."
+        }
+        val merged = Map3d(
+            table.proposed.xAxis.copyOf(),
+            table.proposed.yAxis.copyOf(),
+            Array(rows) { r -> pasted.zAxis[r].copyOf() },
+        )
+        editMap(map, merged)
+        null
+    }
+
+    fun resetMapEdit(map: IntakeTempMap) = synchronized(lock) {
+        _uiState.update { prev ->
+            prev.copy(
+                editedMaps = prev.editedMaps - map,
+                mapWriteBlockedReasons = prev.mapWriteBlockedReasons - map,
+                pendingWrite = prev.pendingWrite?.takeUnless { it.map == map },
+            )
+        }
+    }
+
+    private fun validateMapEdit(def: TableDefinition, values: Map3d, binFile: File?): String? {
+        val fmt = DecimalFormat("0.####", DecimalFormatSymbols(Locale.ROOT))
+        val zRange = session.binWriter.encodableRange(def.zAxis)
+        for (r in values.zAxis.indices) {
+            for (c in values.zAxis[r].indices) {
+                val v = values.zAxis[r][c]
+                if (!v.isFinite()) {
+                    return "Refusing to write '${def.tableName}': cell ($r, $c) is not finite."
+                }
+                if (zRange != null && (v < zRange.start - 1e-6 || v > zRange.endInclusive + 1e-6)) {
+                    return "Refusing to write '${def.tableName}': cell value ${fmt.format(v)} lies outside storable range [${fmt.format(zRange.start)}, ${fmt.format(zRange.endInclusive)}]."
+                }
+            }
+        }
+        if (binFile != null && binFile.isFile) {
+            val err = session.binWriter.changedCellCount(binFile, def, values).exceptionOrNull()
+            if (err != null) {
+                return err.message ?: "Refusing to write '${def.tableName}': invalid encoding."
+            }
+        }
+        return null
+    }
+
     /** Works everything out again from the open file, its logs and the edits; the logs are only read again when they change. */
     private fun recalculate() = synchronized(lock) {
         val mine = ++generation
@@ -170,7 +283,7 @@ class IntakeTempViewModel(
         val source = calibration.mapSource
         _uiState.update { it.copy(binLoaded = calibration.binLoaded, binFileName = calibration.binFile?.name) }
         if (calibration.tables.isEmpty() || source == null) {
-            _uiState.update { it.copy(tables = null, result = null, target = null, failure = null, isAnalyzing = false) }
+            _uiState.update { it.copy(tables = null, result = null, boostChart = null, target = null, failure = null, isAnalyzing = false) }
             return@synchronized
         }
         if (!_uiState.value.validPeakLoad) { // what is on screen stays until the load can be read
@@ -193,8 +306,9 @@ class IntakeTempViewModel(
                 val tables = IntakeTempTables.resolve(calibration.tables, session.calibration.findMap(CalibrationMapSlot.KFLDRL), bin)
                 file = Opened(source.canonicalFile, bin, tables.kftarx?.first)
                 val state = _uiState.value
+                val sameCar = synchronized(lock) { opened }?.sameCar(file) != false
                 val cells = tables.kftarx?.second?.let(IntakeTempCalibrator::cells).orEmpty()
-                val edits = if (synchronized(lock) { opened }?.sameCar(file) == false) emptyMap() else state.edits.filterKeys { it in cells }
+                val edits = if (!sameCar) emptyMap() else state.edits.filterKeys { it in cells }
                 val snapshot = EcuCalibrationSnapshot.fromMapList(
                     mapList = calibration.tables,
                     platform = session.context.family,
@@ -211,17 +325,39 @@ class IntakeTempViewModel(
                     val range = session.binWriter.encodableRange(definition.zAxis)
                     session.binWriter.storedValue(definition.zAxis, if (range == null) value else value.coerceIn(range))
                 }
-                next = { it.copy(tables = tables, result = result, target = result.loads?.target, edits = edits, failure = null, isAnalyzing = false) }
+                val boostChart = IntakeTempCalibrator.boostVsIatChart(snapshot, rows, result.referenceC)
+                val retainedEditedMaps = if (!sameCar) emptyMap() else state.editedMaps.filter { (m, map3d) ->
+                    val prop = m.of(result)?.proposed
+                    prop != null && prop.zAxis.size == map3d.zAxis.size &&
+                        prop.zAxis.firstOrNull()?.size == map3d.zAxis.firstOrNull()?.size
+                }
+                val retainedReasons = retainedEditedMaps.mapNotNull { (m, map3d) ->
+                    val def = m.of(result)?.definition ?: return@mapNotNull null
+                    validateMapEdit(def, map3d, calibration.binFile)?.let { m to it }
+                }.toMap()
+                next = {
+                    it.copy(
+                        tables = tables,
+                        result = result,
+                        boostChart = boostChart,
+                        target = result.loads?.target,
+                        edits = edits,
+                        editedMaps = retainedEditedMaps,
+                        mapWriteBlockedReasons = retainedReasons,
+                        failure = null,
+                        isAnalyzing = false
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                next = { it.copy(result = null, target = null, failure = e.message ?: e::class.simpleName, isAnalyzing = false) }
+                next = { it.copy(result = null, boostChart = null, target = null, failure = e.message ?: e::class.simpleName, isAnalyzing = false) }
             }
             synchronized(lock) {
                 if (mine != generation) return@synchronized
                 file?.let { opened = it }
                 _uiState.update { before -> // a write asked for is one of the values shown then
-                    next(before).let { now -> now.copy(pendingWrite = now.pendingWrite?.takeIf { it.map.of(now.result)?.proposed == it.values }) }
+                    next(before).let { now -> now.copy(pendingWrite = now.pendingWrite?.takeIf { now.effectiveProposed(it.map) == it.values }) }
                 }
             }
         }
@@ -231,15 +367,18 @@ class IntakeTempViewModel(
 
     fun requestWrite(map: IntakeTempMap, writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         val state = _uiState.value
-        val table = map.of(state.result)?.takeIf { state.canWrite(map) } ?: return
+        if (!state.canWrite(map)) return
+        val table = map.of(state.result) ?: return
+        val values = state.effectiveProposed(map) ?: return
+        val changed = state.effectiveChangedCells(map)
         _uiState.update {
             it.copy(
                 pendingWrite = IntakeTempPendingWrite(
                     map = map,
                     title = writeTarget.writeQuestion(map.name),
-                    message = "Write ${table.changedCells} ${map.name} cell(s) to the draft BIN? Axes remain untouched.",
+                    message = "Write $changed ${map.name} cell(s) to the draft BIN? Axes remain untouched.",
                     definition = table.definition,
-                    values = table.proposed
+                    values = values
                 )
             )
         }
@@ -253,7 +392,13 @@ class IntakeTempViewModel(
         _uiState.update { it.copy(pendingWrite = null) }
         if (!current) return null
         val outcome = session.binWriter.writeToDraft(pending.definition, pending.values)
-        _uiState.update { it.copy(outcomes = it.outcomes + (pending.map to outcome)) }
+        _uiState.update {
+            it.copy(
+                outcomes = it.outcomes + (pending.map to outcome),
+                editedMaps = if (outcome is BinWriteOutcome.Success) it.editedMaps - pending.map else it.editedMaps,
+                mapWriteBlockedReasons = if (outcome is BinWriteOutcome.Success) it.mapWriteBlockedReasons - pending.map else it.mapWriteBlockedReasons,
+            )
+        }
         return outcome
     }
 

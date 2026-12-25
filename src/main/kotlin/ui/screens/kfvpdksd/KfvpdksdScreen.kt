@@ -1,50 +1,116 @@
 package ui.screens.kfvpdksd
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import data.project.draft.WriteTarget
 import di.rememberKfvpdksdViewModel
 import domain.math.map.Map3d
 import domain.port.BinWriteOutcome
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import kotlinx.coroutines.delay
 import ui.components.BinWriteStatus
 import ui.components.ChartSeries
+import ui.components.LabelledCheckbox
 import ui.components.LineChart
 import ui.components.MapPickerDialog
 import ui.components.MapTable
+import ui.components.OriginalAndCalculated
+import ui.components.PageWithWriteBand
 import ui.components.SharedAxisConfirmationText
+import ui.components.WriteBand
 import ui.components.WriteStatusLine
-import ui.components.WriteTargetNote
 import ui.components.isWritable
 import ui.components.rememberWriteTarget
-import ui.components.writeLabel
+import ui.components.tq.Kicker
+import ui.components.tq.Plate
+import ui.components.tq.PlateVariant
+import ui.components.tq.StatusDot
+import ui.components.tq.StatusKind
+import ui.components.tq.TqButtonSize
+import ui.components.tq.TqLink
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqPillField
+import ui.components.tq.TqPrimaryButton
+import ui.components.tq.TqViewPills
+import ui.navigation.CarSection
+import ui.navigation.LocalNavigationState
 import ui.screens.logs.LogTool
-import ui.screens.logs.ToolLogs
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
 import ui.theme.TqTheme
+import kotlin.math.abs
 
+private fun mapPanelTableHeight(rowCount: Int): Dp =
+    (rowCount * 24 + 88).coerceIn(180, 420).dp
+
+private fun cellDiffers(original: Map3d?, calculated: Map3d?, row: Int, col: Int): Boolean {
+    if (original == null || calculated == null) return false
+    val a = original.zAxis.getOrNull(row)?.getOrNull(col) ?: return false
+    val b = calculated.zAxis.getOrNull(row)?.getOrNull(col) ?: return false
+    if (!a.isFinite() || !b.isFinite()) return false
+    return abs(a - b) > 1e-6
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
     val vm = viewModel ?: rememberKfvpdksdViewModel()
     val state by vm.uiState.collectAsState()
     val tq = TqTheme.colors
+    val navState = LocalNavigationState.current
 
     var showMapPicker by remember { mutableStateOf(false) }
-    var selectedTab by remember { mutableStateOf(0) }
+
+    val primaryPillLabel = state.mapLabel
+    val siblingPillLabel = state.siblingPair?.first?.tableName
+    val pills = remember(primaryPillLabel, siblingPillLabel) {
+        buildList {
+            add("Boost Chart")
+            add(primaryPillLabel)
+            if (siblingPillLabel != null) add(siblingPillLabel)
+        }
+    }
+    var selectedPill by remember { mutableStateOf("Boost Chart") }
+    if (selectedPill !in pills) selectedPill = "Boost Chart"
 
     val toolLogs = rememberToolLogs(LogTool.KFVPDKSD)
     val writeTarget = rememberWriteTarget()
+
+    // Reads the open car's chosen logs whenever the choice changes and the map they are matched to is known.
+    LaunchedEffect(vm, toolLogs?.signature, state.kfvpdksdConfigured) {
+        val logs = toolLogs ?: return@LaunchedEffect
+        if (!state.kfvpdksdConfigured || logs.logs.isEmpty()) {
+            vm.clearLogs()
+        } else {
+            vm.loadLogFiles(logs.files, logs.label)
+        }
+    }
 
     // Drive write-success toast auto-dismiss on Compose's frame clock for deterministic UI tests.
     LaunchedEffect(state.writeOutcome) {
@@ -110,434 +176,352 @@ fun KfvpdksdScreen(viewModel: KfvpdksdViewModel? = null) {
         )
     }
 
-    // ── Main layout ───────────────────────────────────────────────────
-    Column(modifier = Modifier.fillMaxSize()) {
-        // ── Tab row ───────────────────────────────────────────────────
-        val tabTitles = listOf("Boost Chart", "${state.mapLabel} Table")
-        PrimaryTabRow(selectedTabIndex = selectedTab) {
-            tabTitles.forEachIndexed { index, title ->
-                val enabled = when (index) {
-                    1 -> state.outputMap != null
-                    else -> true
-                }
-                Tab(
-                    selected = selectedTab == index,
-                    onClick = { if (enabled) selectedTab = index },
-                    enabled = enabled,
-                    text = {
-                        Text(
-                            title,
-                            color = if (enabled) MaterialTheme.colorScheme.onSurface
-                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+    val bandTitle = remember(state.mapLabel, siblingPillLabel) {
+        if (siblingPillLabel != null) "${state.mapLabel} · $siblingPillLabel" else state.mapLabel
+    }
+
+    PageWithWriteBand(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
+        band = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (writeStatus != BinWriteStatus.Idle) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        WriteStatusLine(
+                            status = writeStatus,
+                            modifier = Modifier.testTag("kfvpdksd-write-status"),
                         )
                     }
-                )
-            }
-        }
-
-        // ── Tab content + action bar (scrolls together on laptop screens when warnings expand) ──
-        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            val contentHeight = maxOf(340.dp, maxHeight - 280.dp)
-            Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                when (selectedTab) {
-                    0 -> BoostChartTab(
-                        maxPressure = state.maxPressure,
-                        inputKfvpdksd = state.inputKfvpdksd,
-                        chartSeries = chartSeries,
-                        modifier = Modifier.fillMaxWidth().height(contentHeight)
-                    )
-                    1 -> KfvpdksdTableTab(
-                        mapLabel = state.mapLabel,
-                        inputKfvpdksd = state.inputKfvpdksd,
-                        outputMap = state.outputMap,
-                        hasResult = state.hasResult,
-                        modifier = Modifier.fillMaxWidth().height(maxOf(380.dp, contentHeight))
-                    )
                 }
-
-                // Reads the open car's chosen logs whenever the choice changes and the map they are matched to is known.
-                LaunchedEffect(vm, toolLogs?.signature, state.kfvpdksdConfigured) {
-                    val logs = toolLogs ?: return@LaunchedEffect
-                    if (!state.kfvpdksdConfigured || logs.logs.isEmpty()) {
-                        vm.clearLogs()
-                    } else {
-                        vm.loadLogFiles(logs.files, logs.label)
-                    }
+                val bandReason = if (!state.kfvpdksdConfigured || state.needsBaseBoostRun) {
+                    null
+                } else {
+                    state.writeBlockedReason
                 }
-
-                // ── Action bar ────────────────────────────────────────────────
-                KfvpdksdActionBar(
-                    mapLabel = state.mapLabel,
-                    kfvpdksdConfigured = state.kfvpdksdConfigured,
-                    kfvpdksdMapName = state.kfvpdksdMapName,
-                    binLoaded = state.binLoaded,
-                    binFileName = state.binFileName,
-                    toolLogs = toolLogs,
-                    isLoading = state.isLoading,
-                    loadProgress = state.loadProgress,
-                    logFilePath = state.logFilePath,
-                    problem = state.problem,
-                    note = state.note,
-                    fillNote = state.fillNote,
-                    wgdcWarning = state.wgdcWarning,
-                    hasWgdcChannel = state.hasWgdcChannel,
-                    filterBaseSpringWgdc = state.filterBaseSpringWgdc,
-                    onFilterBaseSpringWgdc = { vm.setFilterBaseSpringWgdc(it) },
-                    smoothRamp = state.smoothRamp,
-                    onSmoothRamp = { vm.setSmoothRamp(it) },
-                    canWrite = state.canWrite,
-                    writeTarget = writeTarget,
-                    writeStatus = writeStatus,
-                    onSelectMap = { showMapPicker = true },
-                    onWrite = { vm.requestWrite(writeTarget) }
+                WriteBand(
+                    title = bandTitle,
+                    what = state.mapLabel,
+                    target = writeTarget,
+                    enabled = state.canWrite,
+                    reason = bandReason,
+                    status = null,
+                    onWrite = { vm.requestWrite(writeTarget) },
+                    modifier = Modifier.testTag("kfvpdksd-write-band"),
+                    options = {
+                        if (state.kfvpdksdConfigured) {
+                            TqOutlineButton(
+                                text = "Select Map",
+                                onClick = { showMapPicker = true },
+                                size = TqButtonSize.MEDIUM,
+                                modifier = Modifier.testTag("kfvpdksd-band-select-map"),
+                            )
+                        }
+                    },
                 )
             }
-        }
-    }
-}
-
-// ── Tab: Boost Chart ──────────────────────────────────────────────────
-
-@Composable
-private fun BoostChartTab(
-    maxPressure: Array<Double>?,
-    inputKfvpdksd: Map3d?,
-    chartSeries: List<ChartSeries>,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        },
     ) {
-        // Chart
-        Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-            LineChart(
-                series = chartSeries,
-                title = "Maximum Boost vs RPM",
-                xAxisLabel = "RPM",
-                yAxisLabel = "Boost (PSI)"
-            )
-        }
-
-        // Boost data table (1-row)
-        if (maxPressure != null && inputKfvpdksd != null) {
-            Text(
-                "Maximum Boost by RPM (PSI)",
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.padding(top = 4.dp)
-            )
-            val boostData = remember(maxPressure, inputKfvpdksd) {
-                val psi = maxPressure.map { it * 0.0145038 }.toTypedArray()
-                Map3d(
-                    inputKfvpdksd.yAxis,
-                    arrayOf(0.0),
-                    arrayOf(psi)
-                )
-            }
-            Box(modifier = Modifier.fillMaxWidth().height(80.dp)) {
-                MapTable(map = boostData, editable = false)
-            }
-        }
-    }
-}
-
-// ── Tab: KFVPDKSD Table ───────────────────────────────────────────────
-
-@Composable
-private fun KfvpdksdTableTab(
-    mapLabel: String = "KFVPDKSD",
-    inputKfvpdksd: Map3d?,
-    outputMap: Map3d?,
-    hasResult: Boolean,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Current KFVPDKSD / KFVPDKLD
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    "Current $mapLabel",
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
-                if (inputKfvpdksd != null) {
-                    Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                        MapTable(map = inputKfvpdksd, editable = false, testTagPrefix = "kfvpdksd-current")
-                    }
-                } else {
-                    Text(
-                        "$mapLabel not configured",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            // Suggested KFVPDKSD / KFVPDKLD
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    "Suggested $mapLabel",
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
-                if (hasResult && outputMap != null) {
-                    Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                        MapTable(map = outputMap, editable = false, testTagPrefix = "kfvpdksd-suggested")
-                    }
-                } else {
-                    Text(
-                        "Load log data to generate suggestions",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** The height of the loading line and its progress bar. */
-private val LOADING_ROOM = 24.dp
-
-// ── Action Bar ────────────────────────────────────────────────────────
-
-@Composable
-private fun KfvpdksdActionBar(
-    mapLabel: String = "KFVPDKSD",
-    kfvpdksdConfigured: Boolean,
-    kfvpdksdMapName: String?,
-    binLoaded: Boolean,
-    binFileName: String?,
-    toolLogs: ToolLogs?,
-    isLoading: Boolean,
-    loadProgress: Float,
-    logFilePath: String,
-    problem: String?,
-    note: String?,
-    fillNote: String?,
-    wgdcWarning: String? = null,
-    hasWgdcChannel: Boolean = false,
-    filterBaseSpringWgdc: Boolean = false,
-    onFilterBaseSpringWgdc: (Boolean) -> Unit = {},
-    smoothRamp: Boolean = false,
-    onSmoothRamp: (Boolean) -> Unit = {},
-    canWrite: Boolean,
-    writeTarget: WriteTarget,
-    writeStatus: BinWriteStatus,
-    onSelectMap: () -> Unit,
-    onWrite: () -> Unit
-) {
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        tonalElevation = 1.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(8.dp)
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            // Prerequisites
-            PrerequisiteRow(
-                label = "$mapLabel map",
-                detail = if (kfvpdksdConfigured) kfvpdksdMapName!! else "Not configured",
-                met = kfvpdksdConfigured
-            )
-
-            PrerequisiteRow(
-                label = "BIN file",
-                detail = if (binLoaded) binFileName!! else "Not loaded",
-                met = binLoaded
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            if (toolLogs != null) {
-                ToolLogsBar(toolLogs)
-                Spacer(modifier = Modifier.height(12.dp))
-            }
-
-            // Actions
-            Row(
+            // ── Top bar: pills + logs bar + Select map ────────────────────
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                OutlinedButton(onClick = onSelectMap) {
-                    Text("Select Map")
-                }
-
-                Spacer(Modifier.width(12.dp))
-
-                Button(
-                    onClick = onWrite,
-                    enabled = canWrite && writeTarget.isWritable
-                ) {
-                    Text(writeTarget.writeLabel(mapLabel))
-                }
-
-                Spacer(Modifier.width(12.dp))
-
-                WriteStatusLine(
-                    status = writeStatus,
-                    modifier = Modifier.testTag("kfvpdksd-write-status")
+                TqViewPills(
+                    views = pills,
+                    selected = selectedPill,
+                    onSelect = { selectedPill = it },
+                    label = { it },
+                    optionTag = { pill ->
+                        when (pill) {
+                            "Boost Chart" -> "kfvpdksd-pill-chart"
+                            primaryPillLabel -> "kfvpdksd-pill-primary"
+                            else -> "kfvpdksd-pill-sibling"
+                        }
+                    },
+                    modifier = Modifier.testTag("kfvpdksd-view-pills"),
                 )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    toolLogs?.let { ToolLogsBar(it) }
+                    val bandShowsSelectMap = state.writeBlockedReason == null && writeTarget.isWritable
+                    if (state.kfvpdksdConfigured && !bandShowsSelectMap) {
+                        TqOutlineButton(
+                            text = "Select Map",
+                            onClick = { showMapPicker = true },
+                            size = TqButtonSize.SMALL,
+                            modifier = Modifier.testTag("kfvpdksd-select-map"),
+                        )
+                    }
+                }
             }
-            WriteTargetNote(writeTarget)
 
-            // Loading progress. The bar sits at the bottom of the screen, so its room is kept while nothing
-            // loads: a bar that grows and shrinks moves "Change logs" and "Import" under the pointer.
-            Spacer(Modifier.height(8.dp))
-            Column(
-                modifier = Modifier.fillMaxWidth().heightIn(min = LOADING_ROOM),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                if (isLoading) {
+            if (state.isLoading) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     Text(
                         text = "Loading logs...",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(bottom = 4.dp)
+                        style = TqTheme.typography.bodySmall,
+                        color = tq.text2,
                     )
                     LinearProgressIndicator(
-                        progress = { loadProgress },
-                        modifier = Modifier.width(300.dp)
+                        progress = { state.loadProgress },
+                        modifier = Modifier.width(240.dp).height(4.dp),
                     )
                 }
             }
 
-            // Log path
-            if (logFilePath != "No Directory Selected") {
-                Text(
-                    text = logFilePath,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
-
-            if (problem != null) {
-                Text(
-                    text = problem,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
-
-            if (note != null) {
-                Text(
-                    text = note,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
-
-            if (fillNote != null) {
-                Text(
-                    text = fillNote,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
-
-            if (wgdcWarning != null) {
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("kfvpdksd-wgdc-warning")
+            // ── Unconfigured map empty state ──────────────────────────────
+            if (!state.kfvpdksdConfigured) {
+                Plate(
+                    modifier = Modifier.fillMaxWidth().testTag("kfvpdksd-missing-map"),
+                    contentPadding = PaddingValues(24.dp),
                 ) {
                     Text(
-                        text = wgdcWarning,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(10.dp)
+                        text = "${state.mapLabel} is not in this definition",
+                        style = TqTheme.typography.titleMedium,
+                        color = tq.text,
                     )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (hasWgdcChannel) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = filterBaseSpringWgdc,
-                            onCheckedChange = onFilterBaseSpringWgdc,
-                            modifier = Modifier.testTag("kfvpdksd-filter-wgdc")
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        TqPrimaryButton(
+                            text = "Open Setup",
+                            onClick = { navState?.openCarSection(CarSection.Setup) },
+                            size = TqButtonSize.MEDIUM,
+                            modifier = Modifier.testTag("kfvpdksd-open-setup"),
                         )
-                        Text("Base-spring only (WGDC ≤ 5%)", style = MaterialTheme.typography.bodySmall)
+                        TqOutlineButton(
+                            text = "Select Map",
+                            onClick = { showMapPicker = true },
+                            size = TqButtonSize.MEDIUM,
+                            modifier = Modifier.testTag("kfvpdksd-empty-select-map"),
+                        )
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = smoothRamp,
-                        onCheckedChange = onSmoothRamp,
-                        modifier = Modifier.testTag("kfvpdksd-smooth-ramp")
-                    )
-                    Text("Smooth 2-cell transition ramp (PSPVDKUG → 1.0)", style = MaterialTheme.typography.bodySmall)
+                return@Column
+            }
+
+            // ── Active WGDC warning & controls strip ──────────────────────
+            state.wgdcWarning?.let { warning ->
+                Plate(
+                    modifier = Modifier.fillMaxWidth().testTag("kfvpdksd-wgdc-warning"),
+                    variant = PlateVariant.Amber,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        StatusDot(StatusKind.Warn)
+                        Text(
+                            text = warning,
+                            style = TqTheme.typography.bodySmall,
+                            color = tq.text,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (navState != null) {
+                            TqLink(
+                                text = "Open Boost Control",
+                                onClick = { navState.openStep(CalibrationStepId.BOOST_CONTROL) },
+                            )
+                        }
+                    }
                 }
             }
 
-            if (!kfvpdksdConfigured) {
+            if (state.hasWgdcChannel || state.isPspvdkugMissingFromDefinition || state.hasResult) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (state.hasWgdcChannel) {
+                        LabelledCheckbox(
+                            label = "Base-spring only (WGDC ≤ 5%)",
+                            checked = state.filterBaseSpringWgdc,
+                            onChange = vm::setFilterBaseSpringWgdc,
+                            modifier = Modifier.testTag("kfvpdksd-filter-wgdc"),
+                        )
+                    }
+                    LabelledCheckbox(
+                        label = "Smooth 2-cell transition ramp (PSPVDKUG → 1.0)",
+                        checked = state.smoothRamp,
+                        onChange = vm::setSmoothRamp,
+                        modifier = Modifier.testTag("kfvpdksd-smooth-ramp"),
+                    )
+                    if (state.isPspvdkugMissingFromDefinition) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "PSPVDKUG",
+                                style = TqTheme.typography.labelMedium,
+                                color = tq.text2,
+                            )
+                            TqPillField(
+                                value = state.manualPspvdkugText,
+                                onValueChange = vm::updateManualPspvdkug,
+                                placeholder = "0.95",
+                                modifier = Modifier.width(116.dp).testTag("kfvpdksd-pspvdkug-input"),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // ── Notes (refusals surface once in WriteBand.reason so copy is never duplicated) ──
+            state.note?.let { note ->
                 Text(
-                    text = "Configure the KFVPDKSD map definition in Setup to begin.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp)
+                    text = note,
+                    style = TqTheme.typography.bodySmall,
+                    color = tq.primaryText,
+                    modifier = Modifier.testTag("kfvpdksd-unsampled-note"),
                 )
             }
+
+            state.fillNote?.let { fillNote ->
+                Text(
+                    text = fillNote,
+                    style = TqTheme.typography.bodySmall,
+                    color = tq.text2,
+                    modifier = Modifier.testTag("kfvpdksd-fill-note"),
+                )
+            }
+
+            // ── "Needs the 0 % run" empty state (prototype spec) ──────────
+            if (state.needsBaseBoostRun) {
+                Plate(
+                    modifier = Modifier.fillMaxWidth().testTag("kfvpdksd-needs-base-run"),
+                    contentPadding = PaddingValues(24.dp),
+                ) {
+                    Text(
+                        text = "Needs the 0 % run",
+                        style = TqTheme.typography.titleMedium,
+                        color = tq.text,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    TqPrimaryButton(
+                        text = "Open Boost Control",
+                        onClick = { navState?.openStep(CalibrationStepId.BOOST_CONTROL) },
+                        size = TqButtonSize.MEDIUM,
+                        modifier = Modifier.testTag("kfvpdksd-open-boost-control"),
+                    )
+                }
+            }
+
+            // ── Active pill content ───────────────────────────────────────
+            when (selectedPill) {
+                "Boost Chart" -> {
+                    if (chartSeries.isNotEmpty()) {
+                        Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+                            Box(modifier = Modifier.fillMaxWidth().height(320.dp)) {
+                                LineChart(
+                                    series = chartSeries,
+                                    title = "Maximum Boost vs RPM",
+                                    xAxisLabel = "RPM",
+                                    yAxisLabel = "Boost (PSI)",
+                                )
+                            }
+                            val maxPressure = state.maxPressure
+                            val inputKfvpdksd = state.inputKfvpdksd
+                            if (maxPressure != null && inputKfvpdksd != null) {
+                                Spacer(Modifier.height(12.dp))
+                                Kicker("Maximum Boost by RPM (PSI)", modifier = Modifier.padding(bottom = 6.dp))
+                                val boostData = remember(maxPressure, inputKfvpdksd) {
+                                    val psi = maxPressure.map { it * 0.0145038 }.toTypedArray()
+                                    Map3d(inputKfvpdksd.yAxis, arrayOf(0.0), arrayOf(psi))
+                                }
+                                MapTable(
+                                    map = boostData,
+                                    editable = false,
+                                    modifier = Modifier.fillMaxWidth().height(84.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                primaryPillLabel -> {
+                    val original = state.inputKfvpdksd
+                    val calculated = state.outputMap.takeIf { state.hasResult }
+                    val rows = maxOf(original?.zAxis?.size ?: 0, calculated?.zAxis?.size ?: 0, 6)
+                    val tableHeight = mapPanelTableHeight(rows)
+                    Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+                        OriginalAndCalculated(
+                            name = state.mapLabel,
+                            original = original,
+                            calculated = calculated,
+                            onEdited = vm::editCalculatedMap,
+                            onReset = if (state.isOutputEdited) vm::resetCalculatedEdits else null,
+                            onMapPasted = vm::pasteCalculatedMap,
+                            tag = "kfvpdksd",
+                            modifier = Modifier.fillMaxWidth().height(tableHeight),
+                            ringed = { r, c -> cellDiffers(original, calculated, r, c) },
+                        )
+                    }
+                }
+                else -> {
+                    val sibling = state.siblingPair
+                    if (sibling != null) {
+                        val original = sibling.second
+                        val resampled = state.siblingPreviewMap.takeIf { state.hasResult }
+                        val rows = maxOf(original.zAxis.size, resampled?.zAxis?.size ?: 0, 6)
+                        val tableHeight = mapPanelTableHeight(rows)
+                        Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().height(tableHeight),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Kicker("${sibling.first.tableName} (Original)", modifier = Modifier.padding(bottom = 6.dp))
+                                    MapTable(
+                                        map = original,
+                                        editable = false,
+                                        testTagPrefix = "kfvpdkse-original",
+                                        modifier = Modifier.fillMaxWidth().weight(1f),
+                                    )
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Kicker("${sibling.first.tableName} (Resampled)", modifier = Modifier.padding(bottom = 6.dp))
+                                    if (resampled != null) {
+                                        MapTable(
+                                            map = resampled,
+                                            editable = false,
+                                            testTagPrefix = "kfvpdkse-calculated",
+                                            ringed = { r, c -> cellDiffers(original, resampled, r, c) },
+                                            modifier = Modifier.fillMaxWidth().weight(1f),
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "No data",
+                                            style = TqTheme.typography.bodySmall,
+                                            color = tq.text3,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
-    }
-}
-
-// ── Shared Composables ────────────────────────────────────────────────
-
-@Composable
-private fun PrerequisiteRow(label: String, detail: String, met: Boolean) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = if (met) Icons.Default.Check else Icons.Default.Warning,
-            contentDescription = if (met) "Ready" else "Not ready",
-            tint = if (met) MaterialTheme.colorScheme.tertiary
-            else MaterialTheme.colorScheme.error,
-            modifier = Modifier.size(16.dp)
-        )
-
-        Spacer(modifier = Modifier.width(8.dp))
-
-        Text(
-            text = "$label:",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.width(100.dp)
-        )
-
-        Text(
-            text = detail,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }

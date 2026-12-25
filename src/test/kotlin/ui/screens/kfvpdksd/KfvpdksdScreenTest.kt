@@ -1,0 +1,254 @@
+package ui.screens.kfvpdksd
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.runSkikoComposeUiTest
+import data.contract.Me7LogFileContract.Header
+import data.model.EcuPlatform
+import data.parser.xdf.AxisDefinition
+import data.parser.xdf.TableDefinition
+import data.project.CarContext
+import data.project.draft.Draft
+import data.project.draft.WriteTarget
+import di.FakeBinWriteGateway
+import di.FakeCalibrationRepository
+import di.FakeLogSessionRepository
+import di.LocalMxTKoin
+import di.MxTKoin
+import di.TestDispatcherProvider
+import di.fakeMxTModule
+import domain.math.map.Map3d
+import domain.port.CalibrationMapSlot
+import domain.port.CalibrationState
+import domain.port.KfvpdksdLogOutcome
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+import kotlinx.coroutines.Dispatchers
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.koin.core.parameter.parametersOf
+import ui.navigation.CarSection
+import ui.navigation.LocalNavigationState
+import ui.navigation.NavigationState
+import ui.theme.MxTTheme
+import java.io.File
+import java.nio.file.Path
+import java.time.Instant
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * Compose UI tests for Throttle Handoff ([KfvpdksdScreen]):
+ * - `"Needs the 0 % run"` empty state -> `"Open Boost Control"` navigation
+ * - `"KFVPDKSD is not in this definition"` -> `"Open Setup"` navigation
+ * - #293 manual `PSPVDKUG` input when absent from definitions
+ * - #294 pre-button storable-range refusal in `WriteBand.reason` (never clamping)
+ * - `OriginalAndCalculated` inline edit & `Reset`
+ * - Dark & light themes at 1100 × 800
+ */
+@OptIn(ExperimentalTestApi::class)
+class KfvpdksdScreenTest {
+
+    private fun axis(id: String, count: Int, address: Int, eq: String, rows: Int = 1, cols: Int = count) =
+        AxisDefinition(
+            id = id, type = 0, address = address, indexCount = count, sizeBits = 16,
+            rowCount = rows, columnCount = cols, unit = "", equation = eq, varId = "X", axisValues = emptyList()
+        )
+
+    private fun makeDef(name: String, zAddr: Int) = TableDefinition(
+        tableName = name,
+        tableDescription = "Max permissible pressure ratio",
+        xAxis = axis("x", 4, 0x100, "X*0.000061"),
+        yAxis = axis("y", 3, 0x120, "X*40"),
+        zAxis = axis("z", 12, zAddr, "X*0.000030517578125", rows = 3, cols = 4),
+    )
+
+    private fun makeMap() = Map3d(
+        arrayOf(1.05, 1.15, 1.25, 1.35),
+        arrayOf(2000.0, 4000.0, 6000.0),
+        arrayOf(
+            arrayOf(0.95, 0.95, 1.0, 1.0),
+            arrayOf(0.95, 0.95, 1.0, 1.0),
+            arrayOf(0.95, 0.95, 1.0, 1.0),
+        ),
+    )
+
+    @Test
+    fun `empty logs state shows Needs the 0 percent run and Open Boost Control navigates to BOOST_CONTROL`(@TempDir tmp: Path) {
+        val bin = tmp.resolve("me7.bin").toFile().apply { writeBytes(ByteArray(256)) }
+        val def = makeDef("KFVPDKSD", 0x140)
+        val map = makeMap()
+        val cal = FakeCalibrationRepository(
+            CalibrationState(tables = listOf(def to map), tableDefinitions = listOf(def), binFile = bin, mapSource = bin)
+        ).apply { assignSlot(CalibrationMapSlot.KFVPDKSD, def to map) }
+        val writer = FakeBinWriteGateway(WriteTarget.ToDraft(Draft("c1", 1, 0, bin, Instant.EPOCH)))
+        val koinApp = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(Dispatchers.Unconfined), cal, writer))
+        )
+        val ctx = CarContext.forPlatform(EcuPlatform.ME7)
+        val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "kfvpdksd-empty")
+        try {
+            val vm = scope.get<KfvpdksdViewModel> { parametersOf(ctx) }
+            val nav = NavigationState(initialEcuPlatform = EcuPlatform.ME7, initialCustomerOpen = true, initialCarOpen = true)
+            nav.openStep(CalibrationStepId.THROTTLE_HANDOFF)
+
+            runSkikoComposeUiTest(size = Size(1100f, 800f)) {
+                setContent {
+                    MxTTheme(darkTheme = true) {
+                        CompositionLocalProvider(LocalMxTKoin provides koinApp.koin, LocalNavigationState provides nav) {
+                            KfvpdksdScreen(vm)
+                        }
+                    }
+                }
+                waitForIdle()
+                onNodeWithTag("kfvpdksd-needs-base-run").assertExists()
+                onNodeWithText("Needs the 0 % run").assertExists()
+                onNodeWithTag("kfvpdksd-open-boost-control").performClick()
+                waitForIdle()
+                assertEquals(
+                    CalibrationStepId.BOOST_CONTROL,
+                    nav.stepOf(ecu.api.EcuWorkflowDescriptor.CalibrationGroupId.BOOST),
+                    "Open Boost Control button must navigate to BOOST_CONTROL"
+                )
+            }
+            vm.close()
+        } finally {
+            scope.close()
+            koinApp.close()
+        }
+    }
+
+    @Test
+    fun `unconfigured map shows not in this definition and Open Setup navigates to Setup`(@TempDir tmp: Path) {
+        val bin = tmp.resolve("me7.bin").toFile().apply { writeBytes(ByteArray(256)) }
+        val cal = FakeCalibrationRepository(CalibrationState(binFile = bin, mapSource = bin))
+        val writer = FakeBinWriteGateway(WriteTarget.ToDraft(Draft("c1", 1, 0, bin, Instant.EPOCH)))
+        val koinApp = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(Dispatchers.Unconfined), cal, writer))
+        )
+        val ctx = CarContext.forPlatform(EcuPlatform.ME7)
+        val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "kfvpdksd-unconfigured")
+        try {
+            val vm = scope.get<KfvpdksdViewModel> { parametersOf(ctx) }
+            val nav = NavigationState(initialEcuPlatform = EcuPlatform.ME7, initialCustomerOpen = true, initialCarOpen = true)
+            nav.openStep(CalibrationStepId.THROTTLE_HANDOFF)
+
+            runSkikoComposeUiTest(size = Size(1100f, 800f)) {
+                setContent {
+                    MxTTheme(darkTheme = false) {
+                        CompositionLocalProvider(LocalMxTKoin provides koinApp.koin, LocalNavigationState provides nav) {
+                            KfvpdksdScreen(vm)
+                        }
+                    }
+                }
+                waitForIdle()
+                onNodeWithText("KFVPDKSD is not in this definition").assertExists()
+                onNodeWithTag("kfvpdksd-open-setup").performClick()
+                waitForIdle()
+                assertEquals(CarSection.Setup, nav.carSection)
+            }
+            vm.close()
+        } finally {
+            scope.close()
+            koinApp.close()
+        }
+    }
+
+    @Test
+    fun `manual PSPVDKUG input (#293) and pre-button unencodable ratio refusal (#294) disable Write in WriteBand`(@TempDir tmp: Path) {
+        val bin = tmp.resolve("me7.bin").toFile().apply { writeBytes(ByteArray(512)) }
+        val sdDef = makeDef("KFVPDKSD", 0x140)
+        val seDef = makeDef("KFVPDKSE", 0x240)
+        val map = makeMap()
+        val cal = FakeCalibrationRepository(
+            CalibrationState(
+                tables = listOf(sdDef to map, seDef to map),
+                tableDefinitions = listOf(sdDef, seDef),
+                binFile = bin,
+                mapSource = bin,
+            )
+        ).apply { assignSlot(CalibrationMapSlot.KFVPDKSD, sdDef to map) }
+        val writer = FakeBinWriteGateway(WriteTarget.ToDraft(Draft("c1", 1, 0, bin, Instant.EPOCH))).apply {
+            encodableRangeResolver = { axis ->
+                if (axis.id == "x") 0.0..(65535 * 0.000061) else 0.0..(65535 * 0.000030517578125)
+            }
+        }
+        val goodLog = mapOf(
+            Header.TIME_STAMP_COLUMN_HEADER to listOf(0.1, 0.2, 0.3),
+            Header.RPM_COLUMN_HEADER to listOf(2000.0, 4000.0, 6000.0),
+            Header.THROTTLE_PLATE_ANGLE_HEADER to listOf(99.0, 99.0, 99.0),
+            Header.BAROMETRIC_PRESSURE_HEADER to listOf(1000.0, 1000.0, 1000.0),
+            Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER to listOf(1500.0, 2100.0, 2000.0),
+            Header.WASTEGATE_DUTY_CYCLE_HEADER to listOf(0.0, 0.0, 0.0),
+        )
+        val logs = FakeLogSessionRepository().apply { nextKfvpdksdOutcome = KfvpdksdLogOutcome.Loaded(goodLog) }
+        val koinApp = MxTKoin.createApplication(
+            listOf(fakeMxTModule(TestDispatcherProvider(Dispatchers.Unconfined), cal, writer, logsFactory = { logs }))
+        )
+        val ctx = CarContext.forPlatform(EcuPlatform.ME7)
+        val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "kfvpdksd-293-294")
+        try {
+            val vm = scope.get<KfvpdksdViewModel> { parametersOf(ctx) }
+            vm.loadLogFiles(listOf(File("base_run.csv")), "Rev. 0")
+
+            runSkikoComposeUiTest(size = Size(1100f, 800f)) {
+                setContent {
+                    MxTTheme(darkTheme = true) {
+                        CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
+                            KfvpdksdScreen(vm)
+                        }
+                    }
+                }
+                waitForIdle()
+
+                // Three pills present: Boost Chart, KFVPDKSD, KFVPDKSE
+                onNodeWithTag("kfvpdksd-pill-chart").assertExists()
+                onNodeWithTag("kfvpdksd-pill-primary").assertExists()
+                onNodeWithTag("kfvpdksd-pill-sibling").assertExists()
+                onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsEnabled()
+
+                // #293: PSPVDKUG absent from definitions -> input visible; entering 1.0 refuses before Write
+                onNodeWithTag("kfvpdksd-pspvdkug-input").performTextReplacement("1.0")
+                waitForIdle()
+                onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+                val reason1 = onNodeWithTag("write-target-reason").fetchSemanticsNode()
+                    .config[SemanticsProperties.Text].joinToString("") { it.text }
+                assertTrue("1.0" in reason1, "WriteBand reason must reject PSPVDKUG=1.0: '$reason1'")
+
+                // Valid manual PSPVDKUG 0.90 re-enables Write
+                onNodeWithTag("kfvpdksd-pspvdkug-input").performTextReplacement("0.90")
+                waitForIdle()
+                onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsEnabled()
+
+                // #294: Switch to KFVPDKSD pill and edit calculated map to an unencodable cell value 99.0 -> caught before button!
+                onNodeWithTag("kfvpdksd-pill-primary").performClick()
+                waitForIdle()
+                vm.editCalculatedMap(Map3d(vm.uiState.value.outputMap!!).also { it.zAxis[0][0] = 99.0 })
+                waitForIdle()
+                onNodeWithTag("kfvpdksd-reset").assertExists()
+                onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+                val reason294 = onNodeWithTag("write-target-reason").fetchSemanticsNode()
+                    .config[SemanticsProperties.Text].joinToString("") { it.text }
+                assertTrue("99" in reason294 && "storable range" in reason294, "Expected #294 refusal before button: '$reason294'")
+
+                // Reset restores valid calculated map and re-enables Write
+                onNodeWithTag("kfvpdksd-reset").performClick()
+                waitForIdle()
+                onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsEnabled()
+            }
+            vm.close()
+        } finally {
+            scope.close()
+            koinApp.close()
+        }
+    }
+}

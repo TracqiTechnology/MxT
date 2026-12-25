@@ -132,6 +132,7 @@ import ui.screens.mlhfm.MlhfmViewModel
 import ui.screens.openloop.OpenLoopViewModel
 import ui.screens.optimizer.OptimizerViewModel
 import ui.screens.plotter.LogPlotterViewModel
+import ui.screens.plsol.PlsolSessionState
 import ui.screens.plsol.PlsolViewModel
 import ui.screens.simulator.SimulatorViewModel
 import ui.screens.wdkugdn.WdkugdnViewModel
@@ -1291,8 +1292,12 @@ fun fakeMxTModule(
         factory { (carContext: CarContext) ->
             MlhfmViewModel(session = get { parametersOf(carContext) })
         }
+        scoped { PlsolSessionState() }
         factory { (carContext: CarContext) ->
-            PlsolViewModel(session = get { parametersOf(carContext) })
+            PlsolViewModel(
+                session = get { parametersOf(carContext) },
+                sessionState = get()
+            )
         }
         factory { (carContext: CarContext) ->
             KfvpdksdViewModel(session = get { parametersOf(carContext) })

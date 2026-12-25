@@ -157,7 +157,43 @@ class Wave3AViewModelTest {
             advanceUntilIdle()
             assertEquals(PbrintsSource.TYPED, vm.uiState.value.pbrintsSource)
 
+            // #314: typing 0 marks TYPED and survives recreating PlsolViewModel within the same CarScope
+            vm.updatePbrints("0")
+            assertEquals(PbrintsSource.TYPED, vm.uiState.value.pbrintsSource)
+            assertEquals("pbrints_w entered by hand: using 0.0 hPa", vm.uiState.value.pbrintsNoteText)
             vm.close()
+
+            val returnedVm = scope.get<PlsolViewModel> { parametersOf(ctx) }
+            assertEquals(PbrintsSource.TYPED, returnedVm.uiState.value.pbrintsSource)
+            assertEquals("pbrints_w entered by hand: using 0.0 hPa", returnedVm.uiState.value.pbrintsNoteText)
+
+            // #303: refusing or failing on a later log clears previously plotted WOT points
+            logs.nextPlsolLogs = EcuLogAdapter.ParsedPlsolLogs(
+                loadValues = listOf(190.0),
+                pressureValues = listOf(2500.0),
+                baroValues = listOf(1000.0),
+                throttleValues = listOf(100.0),
+            )
+            returnedVm.loadLogFiles(listOf(File("good.csv")), "Rev. 3")
+            advanceUntilIdle()
+            assertEquals(1, returnedVm.uiState.value.loggedPoints.size)
+
+            logs.nextPlsolLogs = EcuLogAdapter.ParsedPlsolLogs(
+                loadValues = emptyList(),
+                pressureValues = emptyList(),
+                baroValues = emptyList(),
+                throttleValues = emptyList(),
+                problem = "Missing pvdks_w",
+            )
+            returnedVm.loadLogFiles(listOf(File("bad.csv")), "Rev. 3")
+            advanceUntilIdle()
+            assertEquals("Missing pvdks_w", returnedVm.uiState.value.logProblem)
+            assertTrue(returnedVm.uiState.value.loggedPoints.isEmpty())
+            assertTrue(returnedVm.uiState.value.loggedPointsMbar.isEmpty())
+            assertTrue(returnedVm.uiState.value.loggedWotRpmPoints.isEmpty())
+            assertFalse(returnedVm.uiState.value.hasLogs)
+
+            returnedVm.close()
             scope.close()
         } finally {
             koinApp.close()

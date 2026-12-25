@@ -290,4 +290,35 @@ class IntakeTempViewModelTest {
         vm.requestWrite(IntakeTempMap.KFTARX)
         assertNull(state.pendingWrite)
     }
+
+    @Test
+    fun `direct map edits and pastes validate storable range per panel without clamping and reset cleanly`(@TempDir tmp: File) = onStock(tmp) {
+        assertNotNull(state.boostChart)
+        assertTrue(state.boostChart!!.densityCurveMbar.isNotEmpty())
+
+        writer.encodableRangeResolver = { 0.0..1.99 }
+        val base = state.effectiveProposed(IntakeTempMap.KFTARX)!!
+        val outOfRange = Map3d(base).also { it.zAxis[6][0] = 9.99 }
+        vm.editMap(IntakeTempMap.KFTARX, outOfRange)
+
+        assertTrue(state.isMapEdited(IntakeTempMap.KFTARX))
+        assertEquals(9.99, state.effectiveProposed(IntakeTempMap.KFTARX)!!.zAxis[6][0], 1e-9, "User map edit must never be silently clamped (W5)")
+        assertFalse(state.canWrite(IntakeTempMap.KFTARX))
+        assertTrue("9.99" in state.writeBlockedReason(IntakeTempMap.KFTARX).orEmpty())
+        assertTrue(state.canWrite(IntakeTempMap.LDIATA), "Refusal on KFTARX panel must not block LDIATA panel")
+
+        // Dimension mismatch paste is refused cleanly
+        val badPaste = vm.pasteMap(IntakeTempMap.KFTARX, Map3d(arrayOf(0.0), arrayOf(0.0), arrayOf(arrayOf(1.0))))
+        assertNotNull(badPaste)
+
+        // Valid paste updates cell and re-enables Write
+        val validPaste = Map3d(base).also { it.zAxis[6][0] = 1.05 }
+        assertNull(vm.pasteMap(IntakeTempMap.KFTARX, validPaste))
+        assertTrue(state.canWrite(IntakeTempMap.KFTARX))
+        assertEquals(1.05, state.effectiveProposed(IntakeTempMap.KFTARX)!!.zAxis[6][0], 1e-9)
+
+        vm.resetMapEdit(IntakeTempMap.KFTARX)
+        assertFalse(state.isMapEdited(IntakeTempMap.KFTARX))
+        assertEquals(1.0759, state.effectiveProposed(IntakeTempMap.KFTARX)!!.zAxis[6][0], 5e-4)
+    }
 }

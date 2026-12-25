@@ -1,8 +1,10 @@
 package ui.screens.kfvpdksd
 
 import data.contract.Me7LogFileContract
+import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
+import data.writer.SharedAxisBatch
 import domain.math.RescaleAxis
 import domain.math.map.Map3d
 import domain.model.kfvpdksd.Kfvpdksd
@@ -27,7 +29,11 @@ import kotlinx.coroutines.launch
 import ui.components.writeQuestion
 import java.io.Closeable
 import java.io.File
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 
 /** Prepared write dialog payload for KFVPDKSD (+ any shared-axis siblings such as KFVPDKSE). */
 data class KfvpdksdPendingWrite(
@@ -48,14 +54,21 @@ data class KfvpdksdUiState(
     val binFileName: String? = null,
     val tableDefinitions: List<TableDefinition> = emptyList(),
     val kfvpdksdPair: Pair<TableDefinition, Map3d>? = null,
+    val siblingPair: Pair<TableDefinition, Map3d>? = null,
+    val siblingPreviewMap: Map3d? = null,
     val maxPressure: Array<Double>? = null,
     val boostChartPoints: List<Pair<Double, Double>> = emptyList(),
     val kfvpdksdResult: Kfvpdksd? = null,
     val outputMap: Map3d? = null,
+    val isOutputEdited: Boolean = false,
+    val isPspvdkugMissingFromDefinition: Boolean = false,
+    val manualPspvdkugText: String = "",
+    val needsBaseBoostRun: Boolean = false,
     val isLoading: Boolean = false,
     val loadProgress: Float = 0f,
     val logFilePath: String = "No Directory Selected",
     val problem: String? = null,
+    val writeBlockedReason: String? = null,
     val note: String? = null,
     val fillNote: String? = null,
     val wgdcWarning: String? = null,
@@ -82,8 +95,9 @@ object KfvpdksdUiMapper {
 }
 
 /**
- * Presentation ViewModel for KFVPDKSD pressure-ratio/throttle-body delta calibration, WGDC safety
- * filtering, and shared-axis sibling writing — scoped to [CarSession].
+ * Presentation ViewModel for Throttle Handoff (`KFVPDKSD`/`KFVPDKSE`, `KFVPDKLD` on MED9)
+ * pressure-ratio calibration, WGDC safety filtering, manual `PSPVDKUG` fallback (#293),
+ * pre-button writer validation (#294), and shared-axis sibling writing — scoped to [CarSession].
  */
 class KfvpdksdViewModel(
     private val session: CarSession
@@ -105,6 +119,9 @@ class KfvpdksdViewModel(
     private var loadProgress: Float = 0f
     private var filterBaseSpringWgdc: Boolean = false
     private var smoothRamp: Boolean = false
+    private var manualPspvdkugText: String = ""
+    private var editedOutputMap: Map3d? = null
+    private var lastAutoSignature: Int = 0
 
     private val _uiState = MutableStateFlow(KfvpdksdUiState(mapLabel = mapLabel))
     val uiState: StateFlow<KfvpdksdUiState> = _uiState.asStateFlow()
@@ -128,16 +145,54 @@ class KfvpdksdViewModel(
     }
 
     fun selectKfvpdksdMap(definition: TableDefinition) {
+        editedOutputMap = null
         session.calibration.selectMap(CalibrationMapSlot.KFVPDKSD, definition)
     }
 
     fun setFilterBaseSpringWgdc(enabled: Boolean) {
         filterBaseSpringWgdc = enabled
+        editedOutputMap = null
         rebuildState()
     }
 
     fun setSmoothRamp(enabled: Boolean) {
         smoothRamp = enabled
+        editedOutputMap = null
+        rebuildState()
+    }
+
+    fun updateManualPspvdkug(text: String) {
+        manualPspvdkugText = text
+        editedOutputMap = null
+        rebuildState()
+    }
+
+    fun editCalculatedMap(edited: Map3d) {
+        editedOutputMap = Map3d(edited)
+        rebuildState()
+    }
+
+    fun pasteCalculatedMap(pasted: Map3d): String? {
+        val current = _uiState.value.outputMap ?: return "No calculated table to paste into."
+        val rows = current.zAxis.size
+        val cols = current.zAxis.firstOrNull()?.size ?: 0
+        if (pasted.zAxis.size != rows || pasted.zAxis.any { it.size != cols }) {
+            return "Pasted table dimensions (${pasted.zAxis.size}×${pasted.zAxis.firstOrNull()?.size ?: 0}) do not match ${rows}×${cols}."
+        }
+        if (pasted.zAxis.any { row -> row.any { !it.isFinite() } }) {
+            return "Pasted table contains non-numeric values."
+        }
+        editedOutputMap = Map3d(
+            current.xAxis.copyOf(),
+            current.yAxis.copyOf(),
+            Array(rows) { r -> pasted.zAxis[r].copyOf() },
+        )
+        rebuildState()
+        return null
+    }
+
+    fun resetCalculatedEdits() {
+        editedOutputMap = null
         rebuildState()
     }
 
@@ -151,6 +206,7 @@ class KfvpdksdViewModel(
         logFilePath = "No Directory Selected"
         isLoading = false
         loadProgress = 0f
+        editedOutputMap = null
         rebuildState()
     }
 
@@ -164,6 +220,7 @@ class KfvpdksdViewModel(
         isLoading = true
         logProblem = null
         loadProgress = 0f
+        editedOutputMap = null
         rebuildState()
 
         loadJob = viewModelScope.launch {
@@ -208,6 +265,7 @@ class KfvpdksdViewModel(
 
     fun requestWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         val state = _uiState.value
+        if (!state.canWrite) return
         val tableDef = state.kfvpdksdPair?.first ?: return
         val output = state.outputMap ?: return
         val cal = session.calibration.state.value
@@ -251,6 +309,9 @@ class KfvpdksdViewModel(
             BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
         }
 
+        if (outcome is BinWriteOutcome.Success) {
+            editedOutputMap = null
+        }
         _uiState.update { it.copy(writeOutcome = outcome) }
         return outcome
     }
@@ -260,10 +321,16 @@ class KfvpdksdViewModel(
         val cal = session.calibration.state.value
         val kfvpdksdPair = session.calibration.findMap(CalibrationMapSlot.KFVPDKSD)
         val inputKfvpdksd = kfvpdksdPair?.second
-        val pspvdkug = Kfvpdksd.readPspvdkug(cal.tables)
+        val definitionPspvdkug = Kfvpdksd.readPspvdkug(cal.tables)
+        val isPspvdkugMissing = definitionPspvdkug is Kfvpdksd.Companion.Pspvdkug.Missing
+        val effectivePspvdkug = if (isPspvdkugMissing) {
+            Kfvpdksd.parseManualPspvdkug(manualPspvdkugText)
+        } else {
+            definitionPspvdkug
+        }
 
         val baseLayoutProblem = kfvpdksdPair?.first?.let {
-            Kfvpdksd.layoutProblem(it) ?: (pspvdkug as? Kfvpdksd.Companion.Pspvdkug.Unreadable)?.reason
+            Kfvpdksd.layoutProblem(it) ?: (effectivePspvdkug as? Kfvpdksd.Companion.Pspvdkug.Unreadable)?.reason
         }
         val layoutProblem = baseLayoutProblem ?: if (isDiagnosticRatioTable) {
             "MED9 KFVPDKLD is a boost-pressure diagnostic ratio table, not ME7's PSPVDKUG throttle-body delta switch. " +
@@ -275,10 +342,22 @@ class KfvpdksdViewModel(
         val wgdcSafety = log?.let { Kfvpdksd.analyzeWgdcSafety(it) }
         val activeMaxWgdc = if (filterBaseSpringWgdc) 5.0 else null
 
+        val noBaseSpringInFilteredLog = filterBaseSpringWgdc &&
+            wgdcSafety != null &&
+            wgdcSafety.hasWgdcChannel &&
+            wgdcSafety.totalWotSamples > 0 &&
+            wgdcSafety.lowWgdcWotSamples == 0
+
+        val needsBaseBoostRun = kfvpdksdPair != null &&
+            layoutProblem == null &&
+            missingAxis == null &&
+            !isLoading &&
+            ((log == null && logProblem == null) || noBaseSpringInFilteredLog)
+
         val maxPressure: Array<Double>?
         val achievedRatio: Array<Double>?
         val unsampledRows: List<Int>
-        if (log != null && inputKfvpdksd != null && missingAxis == null) {
+        if (log != null && inputKfvpdksd != null && missingAxis == null && !noBaseSpringInFilteredLog) {
             val rpmAxis = inputKfvpdksd.yAxis
             maxPressure = Kfvpdksd.parsePressure(log, rpmAxis, activeMaxWgdc)
             achievedRatio = Kfvpdksd.parseRatio(log, rpmAxis, activeMaxWgdc)
@@ -289,10 +368,17 @@ class KfvpdksdViewModel(
             unsampledRows = emptyList()
         }
 
+        val maxStorableRatio = kfvpdksdPair?.first?.xAxis?.let(session.binWriter::encodableRange)?.endInclusive
         val axisProblem = if (achievedRatio != null && inputKfvpdksd != null && layoutProblem == null && missingAxis == null) {
             val throttleCol = session.workspace.state.value.logHeaders[Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER]
                 ?: Me7LogFileContract.Header.THROTTLE_PLATE_ANGLE_HEADER.defaultHeader
-            Kfvpdksd.ratioAxisProblem(achievedRatio, inputKfvpdksd.xAxis, throttleCol)
+            Kfvpdksd.ratioAxisProblem(
+                achievedRatio = achievedRatio,
+                ratioAxis = inputKfvpdksd.xAxis,
+                throttleColumn = throttleCol,
+                maxStorableRatio = maxStorableRatio,
+                tableName = kfvpdksdPair.first.tableName,
+            )
         } else null
 
         val rescaledPressureRatio = if (
@@ -308,7 +394,7 @@ class KfvpdksdViewModel(
                 achievedRatio,
                 kfvpdksdMap.yAxis,
                 rescaledPressureRatio,
-                throttled = session.binWriter.decodeRaw(definition.zAxis, Kfvpdksd.throttledCounts(pspvdkug).toLong()),
+                throttled = session.binWriter.decodeRaw(definition.zAxis, Kfvpdksd.throttledCounts(effectivePspvdkug).toLong()),
                 open = session.binWriter.decodeRaw(definition.zAxis, Kfvpdksd.OPEN_COUNTS.toLong()),
                 smoothTransitionCells = if (smoothRamp) 2 else 0
             )
@@ -316,27 +402,77 @@ class KfvpdksdViewModel(
             Kfvpdksd.keepCurrentRows(definition, kfvpdksdMap, rescaledPressureRatio, suggestion, unsampledRows)
         } else null
 
-        val outputMap = if (kfvpdksdResult != null && rescaledPressureRatio != null && inputKfvpdksd != null) {
+        val autoOutputMap = if (kfvpdksdResult != null && rescaledPressureRatio != null && inputKfvpdksd != null) {
             Map3d(rescaledPressureRatio, inputKfvpdksd.yAxis, kfvpdksdResult.kfvpdksd)
-        } else inputKfvpdksd
+        } else null
+
+        val autoSig = (kfvpdksdPair?.first?.hashCode() ?: 0) * 31 + (autoOutputMap?.hashCode() ?: 0)
+        if (autoSig != lastAutoSignature) {
+            lastAutoSignature = autoSig
+            editedOutputMap = null
+        }
+
+        val effectiveOutputMap = editedOutputMap ?: autoOutputMap ?: inputKfvpdksd
+        val isOutputEdited = editedOutputMap != null && autoOutputMap != null
+
+        // Resolve shared-axis sibling (e.g. KFVPDKSE on ME7) for the sibling pill & preview
+        val siblingPair = kfvpdksdPair?.let { findSiblingPair(it.first, cal.tables) }
+        val siblingPreviewMap = if (siblingPair != null && effectiveOutputMap != null && kfvpdksdResult != null) {
+            SharedAxisBatch.build(
+                primary = kfvpdksdPair.first to effectiveOutputMap,
+                siblings = listOf(siblingPair),
+                currentPrimary = kfvpdksdPair.second,
+            ).getOrNull(1)?.second ?: siblingPair.second
+        } else {
+            siblingPair?.second
+        }
+
+        // #294: catch any encoding/range/overlap refusal BEFORE the Write button (never clamping, W5)
+        val writerRefusalReason = if (
+            kfvpdksdPair != null && effectiveOutputMap != null && kfvpdksdResult != null &&
+            layoutProblem == null && missingAxis == null && logProblem == null && axisProblem == null
+        ) {
+            validateProposalBeforeWrite(
+                binFile = cal.binFile,
+                tableDef = kfvpdksdPair.first,
+                currentMap = kfvpdksdPair.second,
+                proposedMap = effectiveOutputMap,
+                definitionsInBin = cal.definitionsInBin,
+                tables = cal.tables,
+            )
+        } else null
 
         val boostChartPoints = if (maxPressure != null && inputKfvpdksd != null) {
             val rpmAxis = inputKfvpdksd.yAxis
             rpmAxis.indices.map { i -> Pair(rpmAxis[i], maxPressure[i] * 0.0145038) }
         } else emptyList()
 
-        val problem = layoutProblem ?: missingAxis ?: logProblem ?: axisProblem
+        val problem = layoutProblem ?: missingAxis ?: logProblem ?: axisProblem ?: writerRefusalReason
         val note = unsampledRows.takeIf { kfvpdksdResult != null && it.isNotEmpty() }?.let { rows ->
             val rpm = inputKfvpdksd?.yAxis ?: return@let null
             // Their values are kept, but resampled onto the new ratio axis, so their stored words can change (#165).
             "rpm rows ${rows.joinToString { rpm[it].toInt().toString() }}: no WOT samples, " +
                 "current values kept and resampled onto the new ratio axis"
         }
-        val fillNote = if (kfvpdksdResult != null && pspvdkug is Kfvpdksd.Companion.Pspvdkug.Missing) {
-            "PSPVDKUG is not in these definitions: the FR's 0.95 is assumed (stored ${Kfvpdksd.FR_THROTTLED_COUNTS})."
-        } else null
+        val fillNote = when {
+            kfvpdksdResult != null && effectivePspvdkug is Kfvpdksd.Companion.Pspvdkug.Missing ->
+                "PSPVDKUG is not in these definitions: the FR's 0.95 is assumed (stored ${Kfvpdksd.FR_THROTTLED_COUNTS})."
+            kfvpdksdResult != null && isPspvdkugMissing && effectivePspvdkug is Kfvpdksd.Companion.Pspvdkug.Found ->
+                "Using entered PSPVDKUG (stored ${Kfvpdksd.throttledCounts(effectivePspvdkug)})."
+            else -> null
+        }
         val wgdcWarning = if (!filterBaseSpringWgdc) wgdcSafety?.warningMessage else null
-        val canWrite = !isLoading && cal.binLoaded && kfvpdksdPair != null && outputMap != null && kfvpdksdResult != null
+
+        val writeBlockedReason = when {
+            kfvpdksdPair == null -> "$mapLabel is not in this definition"
+            problem != null -> problem
+            needsBaseBoostRun -> "Needs the 0 % run"
+            !cal.binLoaded -> "Load a BIN file to write."
+            isLoading -> "Loading logs..."
+            kfvpdksdResult == null || effectiveOutputMap == null -> "No suggestion calculated."
+            else -> null
+        }
+        val canWrite = writeBlockedReason == null
 
         _uiState.update { prev ->
             prev.copy(
@@ -345,14 +481,21 @@ class KfvpdksdViewModel(
                 binFileName = if (cal.binLoaded) cal.binFile?.name else null,
                 tableDefinitions = cal.tableDefinitions,
                 kfvpdksdPair = kfvpdksdPair,
+                siblingPair = siblingPair,
+                siblingPreviewMap = siblingPreviewMap,
                 maxPressure = maxPressure,
                 boostChartPoints = boostChartPoints,
                 kfvpdksdResult = kfvpdksdResult,
-                outputMap = outputMap,
+                outputMap = effectiveOutputMap,
+                isOutputEdited = isOutputEdited,
+                isPspvdkugMissingFromDefinition = isPspvdkugMissing && !isDiagnosticRatioTable,
+                manualPspvdkugText = manualPspvdkugText,
+                needsBaseBoostRun = needsBaseBoostRun,
                 isLoading = isLoading,
                 loadProgress = loadProgress,
                 logFilePath = logFilePath,
                 problem = problem,
+                writeBlockedReason = writeBlockedReason,
                 note = note,
                 fillNote = fillNote,
                 wgdcWarning = wgdcWarning,
@@ -362,6 +505,83 @@ class KfvpdksdViewModel(
                 canWrite = canWrite
             )
         }
+    }
+
+    private fun findSiblingPair(
+        primaryDef: TableDefinition,
+        tables: List<Pair<TableDefinition, Map3d>>,
+    ): Pair<TableDefinition, Map3d>? {
+        val xAddr = primaryDef.xAxis?.address?.takeIf { it > 0 } ?: return null
+        val siblings = tables.filter { (def, _) ->
+            def.zAxis.address != primaryDef.zAxis.address &&
+                def.tableName != primaryDef.tableName &&
+                def.xAxis?.address == xAddr
+        }
+        return siblings.firstOrNull { it.first.tableName.equals("KFVPDKSE", ignoreCase = true) }
+            ?: siblings.firstOrNull()
+    }
+
+    private fun validateProposalBeforeWrite(
+        binFile: File?,
+        tableDef: TableDefinition,
+        currentMap: Map3d,
+        proposedMap: Map3d,
+        definitionsInBin: List<TableDefinition>,
+        tables: List<Pair<TableDefinition, Map3d>>,
+    ): String? {
+        val fmt = DecimalFormat("0.####", DecimalFormatSymbols(Locale.ROOT))
+        val zRange = session.binWriter.encodableRange(tableDef.zAxis)
+        for (r in proposedMap.zAxis.indices) {
+            for (c in proposedMap.zAxis[r].indices) {
+                val v = proposedMap.zAxis[r][c]
+                if (!v.isFinite()) {
+                    return "Refusing to write '${tableDef.tableName}': cell ($r, $c) is not finite."
+                }
+                if (zRange != null && (v < zRange.start - 1e-6 || v > zRange.endInclusive + 1e-6)) {
+                    return "Refusing to write '${tableDef.tableName}': cell value ${fmt.format(v)} lies outside storable range [${fmt.format(zRange.start)}, ${fmt.format(zRange.endInclusive)}]."
+                }
+            }
+        }
+        val xRange = tableDef.xAxis?.let(session.binWriter::encodableRange)
+        if (xRange != null) {
+            for (x in proposedMap.xAxis) {
+                if (!x.isFinite() || x < xRange.start - 1e-6 || x > xRange.endInclusive + 1e-6) {
+                    return "Refusing to write '${tableDef.tableName}': ratio axis value ${fmt.format(x)} lies outside storable range [${fmt.format(xRange.start)}, ${fmt.format(xRange.endInclusive)}]."
+                }
+            }
+        }
+        if (binFile != null && binFile.isFile) {
+            val cellCountErr = session.binWriter.changedCellCount(binFile, tableDef, proposedMap).exceptionOrNull()
+            if (cellCountErr != null) {
+                return cellCountErr.message ?: "Refusing to write '${tableDef.tableName}': invalid table encoding."
+            }
+            val impacts = SharedAxisQuery.affectedTables(definitionsInBin, tableDef, proposedMap, currentMap)
+            val batch = runCatching {
+                val raw = SharedAxisBatch.build(
+                    primary = tableDef to proposedMap,
+                    siblings = SharedAxisWritePlanner.siblingPairs(impacts, tables),
+                    currentPrimary = currentMap,
+                )
+                SharedAxisWritePlanner.refuseUnreliableKpResample(raw, listOf(tableDef))
+            }
+            val batchErr = batch.exceptionOrNull()
+            if (batchErr != null) {
+                val msg = batchErr.message.orEmpty()
+                // Legacy KP unreliable-sharer refusal stays routed through the confirmation dialog (KpOnlyWriteGuardsReplayTest).
+                if ("guessing its layout" !in msg) {
+                    return msg.ifBlank { "Refusing to write '${tableDef.tableName}'." }
+                }
+            } else {
+                val checkErr = runCatching { session.binWriter.checkBatch(binFile, batch.getOrThrow()) }.exceptionOrNull()
+                if (checkErr != null) {
+                    val msg = checkErr.message.orEmpty()
+                    if ("guessing its layout" !in msg) {
+                        return msg.ifBlank { "Refusing to write '${tableDef.tableName}'." }
+                    }
+                }
+            }
+        }
+        return null
     }
 
     override fun close() {

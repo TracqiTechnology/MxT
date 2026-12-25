@@ -3,7 +3,10 @@ package ui.screens.plsol
 import domain.model.optimizer.KfurlSolver
 import domain.model.plsol.Airflow
 import domain.model.plsol.Horsepower
+import domain.model.plsol.LoggedWotRpmPoint
 import domain.model.plsol.Plsol
+import domain.model.plsol.PlsolRpmCalculator
+import domain.model.plsol.RpmBoostRequestCurve
 import domain.port.PlsolSettings
 import domain.session.CarSession
 import ecu.api.EcuWorkflowDescriptor
@@ -19,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ui.components.parseDecimalOrNull
 import java.io.Closeable
 import java.io.File
@@ -31,6 +35,31 @@ import java.util.concurrent.atomic.AtomicLong
  * at all is in the curve.
  */
 enum class PbrintsSource { LOGGED, TYPED, SAVED, MISSING }
+
+/** Pills of the Boost Request screen (`BoostRequest`, `Med17BoostRequest` artboards). */
+enum class BoostRequestPill(val label: String) {
+    REQUEST("Request"),
+    AIRFLOW("Airflow"),
+    HORSEPOWER("Horsepower");
+
+    companion object {
+        fun fromIndex(index: Int): BoostRequestPill = entries.getOrElse(index) { REQUEST }
+    }
+}
+
+/**
+ * Per-open-car session state for Boost Request (`CarScopeOwner`-scoped) so step switches within
+ * an open car keep a hand-entered `pbrints_w` (including `0`, #314), unit choice, target load,
+ * and active curve selection without leaking across cars.
+ */
+class PlsolSessionState {
+    var pbrintsTypedInSession: Boolean = false
+    var typedPbrintsText: String? = null
+    var targetLoadText: String = "190"
+    var showMbar: Boolean = false
+    var selectedRequestSource: String? = null
+    var kfurlEditedByUser: Boolean = false
+}
 
 /** Layer-mapped log header diagnostics so presentation code never references `Med17LogParser`. */
 data class PlsolLogDiagnostics(
@@ -62,13 +91,19 @@ data class PlsolUiState(
     val pbrintsSource: PbrintsSource = PbrintsSource.MISSING,
     val displacement: String = "2.7",
     val maxRpm: String = "6000",
+    val targetLoad: String = "190",
+    val targetBoostMbarAbs: Double? = null,
     val usesAdaptiveVe: Boolean = false,
     val plsolCopy: EcuWorkflowDescriptor.PlsolCopy,
     val hack5120: Boolean = false,
     val showMbar: Boolean = false,
+    val hasLogs: Boolean = false,
     val chartData: PlsolChartData = PlsolChartData(),
+    val rpmCurves: Map<String, RpmBoostRequestCurve> = emptyMap(),
+    val activeRequestSource: String = BY_LOAD_SOURCE,
     val loggedPoints: List<Pair<Double, Double>> = emptyList(),
     val loggedPointsMbar: List<Pair<Double, Double>> = emptyList(),
+    val loggedWotRpmPoints: List<LoggedWotRpmPoint> = emptyList(),
     val progressValue: Int = 0,
     val progressMax: Int = 1,
     val showProgress: Boolean = false,
@@ -76,10 +111,17 @@ data class PlsolUiState(
     val logProblem: String? = null,
     val parseDiagnostics: PlsolLogDiagnostics? = null
 ) {
+    val activeRpmCurve: RpmBoostRequestCurve?
+        get() = if (usesAdaptiveVe) null else rpmCurves[activeRequestSource]
+
     val pbrintsNoteText: String?
         get() = if (usesAdaptiveVe && pbrintsSource != PbrintsSource.LOGGED) {
-            PlsolUiMapper.pbrintsNote(pbrintsSource, pbrints)
+            PlsolUiMapper.pbrintsNote(pbrintsSource, pbrints, hasLogs)
         } else null
+
+    companion object {
+        const val BY_LOAD_SOURCE = "By load"
+    }
 }
 
 /**
@@ -92,18 +134,50 @@ object PlsolUiMapper {
         if (pbrints == PlsolSettings.DEFAULT_PBRINTS_HPA) PbrintsSource.MISSING else PbrintsSource.SAVED
 
     /**
-     * The note under the `pbrints_w` field and above the MED17 PLSOL chart when the value did not come from the log.
-     * `psrs_w = rlsol / fupsrls_w + pbrints_w` (MED17 FR BGRLSOL Bild PSRS), so a missing `pbrints_w` lowers the whole
-     * curve by its value; on stock 404E that is about 340 hPa at WOT.
+     * The note under the `pbrints_w` field and above the MED17 Boost Request chart when the value did not come
+     * from the log. `psrs_w = rlsol / fupsrls_w + pbrints_w` (MED17 FR BGRLSOL Bild PSRS), so a missing
+     * `pbrints_w` lowers the whole curve by its value; on stock 404E that is about 340 hPa at WOT.
+     *
+     * When [hasLogs] is false, the copy never mentions "this log" or "from the log" (#314).
      */
-    fun pbrintsNote(source: PbrintsSource, pbrints: String): String {
+    fun pbrintsNote(source: PbrintsSource, pbrints: String, hasLogs: Boolean = true): String {
         val used = pbrints.parseDecimalOrNull() ?: PlsolSettings.DEFAULT_PBRINTS_HPA
         return when (source) {
             PbrintsSource.TYPED -> "pbrints_w entered by hand: using $used hPa"
-            PbrintsSource.SAVED -> "pbrints_w is not in this log: using the saved $used hPa"
-            else -> "pbrints_w is missing from the log: using $used hPa, so the curve reads low by about pbrints_w " +
-                "(around 340 hPa at WOT on stock 404E). Log pbrints_w or enter it."
+            PbrintsSource.SAVED -> if (hasLogs) {
+                "pbrints_w is not in this log: using the saved $used hPa"
+            } else {
+                "Using saved pbrints_w: $used hPa"
+            }
+            else -> if (hasLogs) {
+                "pbrints_w is missing from the log: using $used hPa, so the curve reads low by about pbrints_w " +
+                    "(around 340 hPa at WOT on stock 404E). Log pbrints_w or enter it."
+            } else {
+                "Using $used hPa for pbrints_w, so the curve reads low by about pbrints_w " +
+                    "(around 340 hPa at WOT on stock 404E). Load a log with pbrints_w or enter it."
+            }
         }
+    }
+
+    fun computeTargetBoostMbarAbs(
+        targetLoad: String,
+        barometricPressure: String,
+        intakeAirTemp: String,
+        kfurl: String,
+        pbrints: String,
+        usesAdaptiveVe: Boolean,
+        fallback: PlsolSettings,
+    ): Double? {
+        val loadVal = targetLoad.parseDecimalOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: return null
+        val pu = barometricPressure.parseDecimalOrNull()?.takeIf { it > 0.0 } ?: fallback.barometricPressure
+        val tans = intakeAirTemp.parseDecimalOrNull()?.takeIf { it > -273.0 } ?: fallback.intakeAirTemperature
+        val kfurlVal = kfurl.parseDecimalOrNull()?.takeIf { it > 0.0 } ?: fallback.kfurl
+        val pbrintsVal = pbrints.parseDecimalOrNull() ?: fallback.pbrints
+        return if (usesAdaptiveVe) {
+            Plsol.psrs(loadVal, kfurlVal, pbrintsVal)
+        } else {
+            Plsol.pssol(pu, pu, tans, 96.0, kfurlVal, loadVal)
+        }.takeIf { it.isFinite() }
     }
 
     fun computeChartData(
@@ -151,11 +225,12 @@ object PlsolUiMapper {
 }
 
 /**
- * Presentation ViewModel for PLSOL pressure/load, airflow, and horsepower estimation with
- * async WOT log overlay — scoped to [CarSession].
+ * Presentation ViewModel for Boost Request (`PLSOL`) pressure/load, RPM boost request, airflow,
+ * and horsepower estimation with async WOT log overlay — scoped to [CarSession].
  */
 class PlsolViewModel(
-    private val session: CarSession
+    private val session: CarSession,
+    private val sessionState: PlsolSessionState = PlsolSessionState(),
 ) : Closeable {
     private val viewModelScope = CoroutineScope(
         SupervisorJob(session.scope.coroutineContext[Job]) + session.dispatchers.default
@@ -179,7 +254,9 @@ class PlsolViewModel(
             base = PlsolUiState(
                 usesAdaptiveVe = usesAdaptiveVe,
                 plsolCopy = plsolCopy,
-                hack5120 = hack5120
+                hack5120 = hack5120,
+                showMbar = if (usesAdaptiveVe) true else sessionState.showMbar,
+                targetLoad = sessionState.targetLoadText,
             )
         )
         _uiState = MutableStateFlow(initialState)
@@ -194,10 +271,34 @@ class PlsolViewModel(
                 }
             }
         }
+        viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            session.calibration.state.collect {
+                val fallback = session.settings.plsolSettings.value
+                _uiState.update { current -> recomputeChart(current, fallback) }
+            }
+        }
     }
 
     fun setShowMbar(showMbar: Boolean) {
+        if (usesAdaptiveVe) return
+        sessionState.showMbar = showMbar
         _uiState.update { it.copy(showMbar = showMbar) }
+    }
+
+    fun selectRequestSource(source: String) {
+        sessionState.selectedRequestSource = source
+        _uiState.update { state ->
+            val resolved = resolveActiveRequestSource(state.rpmCurves, source)
+            state.copy(activeRequestSource = resolved)
+        }
+    }
+
+    fun updateTargetLoad(value: String) {
+        sessionState.targetLoadText = value
+        val fallback = session.settings.plsolSettings.value
+        _uiState.update { state ->
+            recomputeChart(state.copy(targetLoad = value), fallback)
+        }
     }
 
     fun updateBarometricPressure(value: String) {
@@ -223,6 +324,7 @@ class PlsolViewModel(
     }
 
     fun updateKfurl(value: String) {
+        sessionState.kfurlEditedByUser = true
         val currentPrefs = session.settings.plsolSettings.value
         val parsed = value.parseDecimalOrNull()?.takeIf { it > 0.0 }
         val nextPrefs = if (parsed != null) {
@@ -234,6 +336,8 @@ class PlsolViewModel(
     }
 
     fun updatePbrints(value: String) {
+        sessionState.pbrintsTypedInSession = true
+        sessionState.typedPbrintsText = value
         val currentPrefs = session.settings.plsolSettings.value
         val parsed = value.parseDecimalOrNull()
         val nextPrefs = if (parsed != null) {
@@ -275,8 +379,10 @@ class PlsolViewModel(
         loadJob = null
         _uiState.update {
             it.copy(
+                hasLogs = false,
                 loggedPoints = emptyList(),
                 loggedPointsMbar = emptyList(),
+                loggedWotRpmPoints = emptyList(),
                 logProblem = null,
                 parseDiagnostics = null,
                 logDirName = "No Directory Selected",
@@ -289,10 +395,15 @@ class PlsolViewModel(
     fun loadLogFiles(files: List<File>, label: String) {
         val runId = loadGeneration.incrementAndGet()
         loadJob?.cancel()
+        // Clear stale WOT points immediately so an earlier log never lingers during load or refusal (#303).
         _uiState.update {
             it.copy(
                 logDirName = label,
                 logProblem = null,
+                hasLogs = false,
+                loggedPoints = emptyList(),
+                loggedPointsMbar = emptyList(),
+                loggedWotRpmPoints = emptyList(),
                 showProgress = true,
                 progressValue = 0
             )
@@ -308,6 +419,16 @@ class PlsolViewModel(
                     if (runId == loadGeneration.get()) {
                         _uiState.update { it.copy(progressValue = value, progressMax = max) }
                     }
+                }
+                if (runId != loadGeneration.get()) return@launch
+
+                val rpmPoints = if (!usesAdaptiveVe && parsed.problem == null && files.isNotEmpty()) {
+                    val headers = session.workspace.state.value.logHeaders
+                    withContext(session.dispatchers.io) {
+                        PlsolRpmCalculator.readWotRpmPoints(files, headers, session.workspace::hack5120Of)
+                    }
+                } else {
+                    emptyList()
                 }
                 if (runId != loadGeneration.get()) return@launch
 
@@ -329,28 +450,30 @@ class PlsolViewModel(
                 val wotFupsrls = mutableListOf<Double>()
                 val wotPbrints = mutableListOf<Double>()
                 val wotIntakeTemps = mutableListOf<Double>()
-                for (i in loadValues.indices) {
-                    if (i < throttleValues.size && throttleValues[i].isFinite() && throttleValues[i] > 90.0) {
-                        val load = loadValues[i]
-                        if (load.isFinite() && i < pressureValues.size && pressureValues[i].isFinite()) {
-                            val physPressure = pressureValues[i] * pressureScale
-                            val pressurePsi = physPressure * 0.0145038
-                            wotPoints.add(Pair(load, pressurePsi))
-                            wotPointsMbar.add(Pair(load, physPressure))
-                            wotLoads.add(load)
-                            wotPressures.add(physPressure)
-                        }
-                        if (i < baroValues.size && baroValues[i].isFinite()) {
-                            wotBaros.add(baroValues[i] * pressureScale)
-                        }
-                        if (i < fupsrlsValues.size && fupsrlsValues[i].isFinite()) {
-                            wotFupsrls.add(fupsrlsValues[i])
-                        }
-                        if (i < pbrintsValues.size && pbrintsValues[i].isFinite()) {
-                            wotPbrints.add(pbrintsValues[i])
-                        }
-                        if (i < intakeTempValues.size && intakeTempValues[i].isFinite()) {
-                            wotIntakeTemps.add(intakeTempValues[i])
+                if (parsed.problem == null) {
+                    for (i in loadValues.indices) {
+                        if (i < throttleValues.size && throttleValues[i].isFinite() && throttleValues[i] > 90.0) {
+                            val load = loadValues[i]
+                            if (load.isFinite() && i < pressureValues.size && pressureValues[i].isFinite()) {
+                                val physPressure = pressureValues[i] * pressureScale
+                                val pressurePsi = physPressure * 0.0145038
+                                wotPoints.add(Pair(load, pressurePsi))
+                                wotPointsMbar.add(Pair(load, physPressure))
+                                wotLoads.add(load)
+                                wotPressures.add(physPressure)
+                            }
+                            if (i < baroValues.size && baroValues[i].isFinite()) {
+                                wotBaros.add(baroValues[i] * pressureScale)
+                            }
+                            if (i < fupsrlsValues.size && fupsrlsValues[i].isFinite()) {
+                                wotFupsrls.add(fupsrlsValues[i])
+                            }
+                            if (i < pbrintsValues.size && pbrintsValues[i].isFinite()) {
+                                wotPbrints.add(pbrintsValues[i])
+                            }
+                            if (i < intakeTempValues.size && intakeTempValues[i].isFinite()) {
+                                wotIntakeTemps.add(intakeTempValues[i])
+                            }
                         }
                     }
                 }
@@ -398,6 +521,7 @@ class PlsolViewModel(
                         prefsDirty = true
                     }
 
+                    val loadedOk = parsed.problem == null && files.isNotEmpty()
                     if (usesAdaptiveVe) {
                         if (wotPbrints.isNotEmpty()) {
                             val meanPbrints = wotPbrints.average()
@@ -406,8 +530,12 @@ class PlsolViewModel(
                                 nextPrefs = nextPrefs.copy(pbrints = nextPbrints.toDouble())
                                 prefsDirty = true
                                 nextPbrintsSource = PbrintsSource.LOGGED
+                                sessionState.pbrintsTypedInSession = false
+                                sessionState.typedPbrintsText = null
                             }
-                        } else if (nextPbrintsSource != PbrintsSource.TYPED) {
+                        } else if (sessionState.pbrintsTypedInSession || nextPbrintsSource == PbrintsSource.TYPED) {
+                            nextPbrintsSource = PbrintsSource.TYPED
+                        } else {
                             nextPbrintsSource = PlsolUiMapper.unloggedPbrintsSource(
                                 nextPbrints.parseDecimalOrNull() ?: PlsolSettings.DEFAULT_PBRINTS_HPA
                             )
@@ -429,8 +557,10 @@ class PlsolViewModel(
                         pbrintsSource = nextPbrintsSource,
                         parseDiagnostics = mappedDiagnostics,
                         logProblem = parsed.problem,
-                        loggedPoints = wotPoints,
-                        loggedPointsMbar = wotPointsMbar,
+                        hasLogs = loadedOk,
+                        loggedPoints = if (parsed.problem == null) wotPoints else emptyList(),
+                        loggedPointsMbar = if (parsed.problem == null) wotPointsMbar else emptyList(),
+                        loggedWotRpmPoints = if (parsed.problem == null) rpmPoints else emptyList(),
                         showProgress = false
                     )
                     recomputeChart(updated, nextPrefs)
@@ -445,6 +575,10 @@ class PlsolViewModel(
                 if (runId == loadGeneration.get()) {
                     _uiState.update {
                         it.copy(
+                            hasLogs = false,
+                            loggedPoints = emptyList(),
+                            loggedPointsMbar = emptyList(),
+                            loggedWotRpmPoints = emptyList(),
                             logProblem = e.message ?: e::class.simpleName ?: "Failed to read logs",
                             showProgress = false
                         )
@@ -464,20 +598,58 @@ class PlsolViewModel(
     }
 
     private fun stateFromSettings(prefs: PlsolSettings, base: PlsolUiState): PlsolUiState {
+        val restoredPbrintsSource = if (usesAdaptiveVe && sessionState.pbrintsTypedInSession) {
+            PbrintsSource.TYPED
+        } else {
+            PlsolUiMapper.unloggedPbrintsSource(prefs.pbrints)
+        }
+        val restoredPbrintsText = if (usesAdaptiveVe && sessionState.pbrintsTypedInSession) {
+            sessionState.typedPbrintsText?.parseDecimalOrNull()?.toString() ?: prefs.pbrints.toString()
+        } else {
+            prefs.pbrints.toString()
+        }
         val next = base.copy(
             barometricPressure = prefs.barometricPressure.toString(),
             intakeAirTemp = prefs.intakeAirTemperature.toString(),
             kfurl = prefs.kfurl.toString(),
-            pbrints = prefs.pbrints.toString(),
-            pbrintsSource = PlsolUiMapper.unloggedPbrintsSource(prefs.pbrints),
+            pbrints = restoredPbrintsText,
+            pbrintsSource = restoredPbrintsSource,
             displacement = prefs.displacement.toString(),
             maxRpm = prefs.rpm.toString()
         )
         return recomputeChart(next, prefs)
     }
 
-    private fun recomputeChart(state: PlsolUiState, fallback: PlsolSettings): PlsolUiState =
-        state.copy(
+    private fun resolveActiveRequestSource(
+        rpmCurves: Map<String, RpmBoostRequestCurve>,
+        preferred: String?,
+    ): String {
+        if (usesAdaptiveVe || rpmCurves.isEmpty()) return PlsolUiState.BY_LOAD_SOURCE
+        if (preferred == PlsolUiState.BY_LOAD_SOURCE) return PlsolUiState.BY_LOAD_SOURCE
+        if (preferred != null && preferred in rpmCurves) return preferred
+        return if ("LDRXN" in rpmCurves) "LDRXN" else rpmCurves.keys.first()
+    }
+
+    private fun recomputeChart(state: PlsolUiState, fallback: PlsolSettings): PlsolUiState {
+        val pu = state.barometricPressure.parseDecimalOrNull()?.takeIf { it > 0.0 } ?: fallback.barometricPressure
+        val tans = state.intakeAirTemp.parseDecimalOrNull()?.takeIf { it > -273.0 } ?: fallback.intakeAirTemperature
+        val kfurlVal = state.kfurl.parseDecimalOrNull()?.takeIf { it > 0.0 } ?: fallback.kfurl
+        val dispVal = state.displacement.parseDecimalOrNull()?.takeIf { it > 0.0 } ?: fallback.displacement
+
+        val rpmCurves = if (usesAdaptiveVe) {
+            emptyMap()
+        } else {
+            PlsolRpmCalculator.extractLdrxnCurves(
+                tables = session.calibration.state.value.tables,
+                baroMbar = pu,
+                iatCelsius = tans,
+                fallbackKfurl = kfurlVal,
+                displacementLiters = dispVal,
+                useTableKfurl = !sessionState.kfurlEditedByUser,
+            )
+        }
+        val activeSource = resolveActiveRequestSource(rpmCurves, sessionState.selectedRequestSource)
+        return state.copy(
             chartData = PlsolUiMapper.computeChartData(
                 barometricPressure = state.barometricPressure,
                 intakeAirTemp = state.intakeAirTemp,
@@ -487,6 +659,18 @@ class PlsolViewModel(
                 maxRpm = state.maxRpm,
                 usesAdaptiveVe = state.usesAdaptiveVe,
                 fallback = fallback
-            )
+            ),
+            rpmCurves = rpmCurves,
+            activeRequestSource = activeSource,
+            targetBoostMbarAbs = PlsolUiMapper.computeTargetBoostMbarAbs(
+                targetLoad = state.targetLoad,
+                barometricPressure = state.barometricPressure,
+                intakeAirTemp = state.intakeAirTemp,
+                kfurl = state.kfurl,
+                pbrints = state.pbrints,
+                usesAdaptiveVe = state.usesAdaptiveVe,
+                fallback = fallback,
+            ),
         )
+    }
 }

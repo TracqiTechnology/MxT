@@ -217,7 +217,7 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
     }
 
     private fun ComposeUiTest.showsSuggestion(): Boolean =
-        onAllNodesWithTag("kfvpdksd-suggested-root").fetchSemanticsNodes().isNotEmpty()
+        onAllNodesWithTag("kfvpdksd-calculated-root").fetchSemanticsNodes().isNotEmpty()
 
     @Test
     fun `KfvpdksdScreen finishing draft mid-parse into 0-log revision never lets stale R0 data overwrite R1`() {
@@ -250,7 +250,8 @@ class CorpusRealWorldQuirksReplayTest : ReplayTestBase() {
                     runCatching { onNode(hasText("Write KFVPDKSD to Rev. 1") and hasClickAction()).assertIsEnabled(); true }.getOrDefault(false)
                 }
 
-                onNode(hasText("KFVPDKSD Table") and hasClickAction()).performClick()
+                onNodeWithTag("kfvpdksd-pill-primary").performClick()
+                waitForIdle()
                 assertTrue(showsSuggestion(), "R0's logs give a suggestion")
 
                 // Trigger Reload on R0 and finish draft R1 (which has 0 logs) while that load is unfinished.

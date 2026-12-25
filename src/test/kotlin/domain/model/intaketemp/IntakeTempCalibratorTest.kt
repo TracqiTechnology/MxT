@@ -451,4 +451,30 @@ class IntakeTempCalibratorTest {
         assertNull(r.ldiata)
         assertTrue(r.notes.any { "no KFTARX" in it })
     }
+
+    @Test
+    fun `boostVsIatChart densityCurve follows sqrt of absolute temperature ratio`() {
+        // Independent hand calculation at T_ref = 20 C (293.15 K), B_ref = 1000.0 mbar:
+        //   T = 20 C -> 1000.000 mbar
+        //   T = 50 C (323.15 K) -> 1000.0 * sqrt(293.15 / 323.15) = 952.454 mbar
+        //   T =  0 C (273.15 K) -> 1000.0 * sqrt(293.15 / 273.15) = 1035.966 mbar
+        val curve = IntakeTempCalibrator.densityCurve(
+            referenceBoostMbar = 1000.0,
+            referenceC = 20.0,
+            temperaturesC = listOf(0.0, 20.0, 50.0),
+        ).toMap()
+
+        assertEquals(1035.966, assertNotNull(curve[0.0]), 0.01)
+        assertEquals(1000.0, assertNotNull(curve[20.0]), 1e-9)
+        assertEquals(952.454, assertNotNull(curve[50.0]), 0.01)
+
+        val chart = IntakeTempCalibrator.boostVsIatChart(
+            calibration = stock,
+            rows = pull(4000.0, 10.0, n = 5, map = 1900.0),
+            referenceC = 20.0,
+        )
+        assertEquals(5, chart.loggedPointsMbar.size)
+        assertTrue(chart.densityCurveMbar.isNotEmpty())
+        assertTrue(assertNotNull(chart.referenceBoostMbar) > 0.0)
+    }
 }

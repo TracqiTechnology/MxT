@@ -408,7 +408,7 @@ Note that for 2.7L of displacement to approach 900 horsepower, the pressure requ
 
 ### Log Overlay & KFURL Auto-Fill
 
-PLSOL overlays the WOT data points of the revision's logs on the pressure/load chart; its logs bar names the logs it read, and **Change logs** picks others. The logged points appear in green alongside the theoretical curves — so you can see exactly where your hardware is operating relative to the model.
+**Boost Request** (pills **Request**, **Airflow**, and **Horsepower**) plots your calibration's `LDRXN` (and `LDRXNZK`, when defined) request curve over RPM in **psi over ambient** or **mbar** against full-throttle (`wdkba > 90 %`) log points from the revision's logs, with a **By load** view for the classic load-to-pressure curve and a read-only `LDRXN · % load` table underneath. Its logs bar names the logs it read, and **Change logs** picks others.
 
 When WOT log data is loaded, MxT uses `KfurlSolver.solveFromActuals()` to back-solve an optimal KFURL value from the logged load, pressure, and barometric data. This auto-fills the KFURL field so you don't have to guess. If sufficient per-RPM data exists, the solver also reports per-RPM KFURL variation (typical range: 0.105–0.142 %/hPa) — useful for diagnosing whether your VE model needs a flat correction or an RPM-dependent one.
 
@@ -416,13 +416,13 @@ When WOT log data is loaded, MxT uses `KfurlSolver.solveFromActuals()` to back-s
 
 ### PLSOL -> Airflow (Pressure to Airflow)
 
-MxT calculates estimated airflow for a given load based on engine displacement (in liters) and RPM. This tells you whether your MAF housing can support the load you're requesting — because if the MAF can't measure the airflow, the ECU can't control it.
+The **Airflow** pill estimates mass airflow (`g/s`) across `LDRXN`'s RPM axis (or across relative load in **By load**) from engine displacement and RPM, overlaid with logged full-throttle airflow. This tells you whether your MAF housing can support the load you're requesting — because if the MAF can't measure the airflow, the ECU can't control it.
 
 <img src="/documentation/images/plsol_airflow.png" alt="PLSOL, Airflow: estimated airflow over load for a 2.7 L engine" width="800">
 
 ### PLSOL -> Power (Pressure to Horsepower)
 
-MxT calculates estimated horsepower for a given load based on engine displacement (in liters) and RPM.
+The **Horsepower** pill estimates brake horsepower (`bhp`) from airflow across RPM (or relative load).
 
 <img src="/documentation/images/plsol_power.png" alt="PLSOL, Power: estimated horsepower over load for a 2.7 L engine" width="800">
 
@@ -714,11 +714,12 @@ Required Logged Parameters:
 * Barometric Pressure - 'pus_w'
 * Absolute Pressure - 'pvdks_w'
 
-In MxT:
+In MxT (**Throttle Handoff**):
 
-* Import the logs into the revision; the logs bar names the logs the tab reads, and **Change logs** picks others
-* Wait for MxT to finish the parse and calculations. **Boost Chart** plots the maximum boost reached at each RPM. An RPM the logs never reached at full throttle is a gap in the line and a blank cell, not 0 psi
-* **KFVPDKSD Table** shows the current map beside the suggested one. **Write KFVPDKSD to Rev. 1** writes it
+* Import a base-spring (`0 %` WGDC) WOT log into the revision; when no base-boost run is loaded, the page prompts **Needs the 0 % run** with an **Open Boost Control** action.
+* Wait for MxT to finish the parse and calculations. **Boost Chart** plots the maximum boost reached at each RPM. An RPM the logs never reached at full throttle is a gap in the line and a blank cell, not 0 psi.
+* The **KFVPDKSD** pill (and **KFVPDKSE** pill when present) shows the file's original table beside the editable, paste-able calculated table with changed cells ringed. When `PSPVDKUG` is absent from the definition, enter a custom `PSPVDKUG` ratio (`0 < v < 1.0`) or leave it blank to keep the Funktionsrahmen `0.95` default.
+* Any out-of-range ratio axis or unencodable cell value is refused in the pinned write band before the Write button. **Write KFVPDKSD to Rev. 1** writes the atomic batch (including shared-axis `KFVPDKSE`) into the draft.
 
 <img src="/documentation/images/kfvpdksd_table.png" alt="KFVPDKSD Table: the current map beside the suggested one" width="800">
 
@@ -1031,20 +1032,19 @@ The maps that follow, each with its own view of what is in the file beside what 
    Log `nmot`, `rl_w`, `tans`, `tmot`, `pvdks_w`, `pssol_w`, `pus_w`, `ldtvm`, `wped_w`, `wdkba`, `ti_b1` and
    `dwkrz_0` to `dwkrz_5`. Without logs the page uses the ECU's own model and cannot check knock or injectors. With logs
    it names the engine speeds that have too few cold samples with `dwkrz` to check.
-2. If the drivetrain cannot take LDRXN's own peak at every engine speed, open **Options** and enter a **Peak load**. The
-   card always shows the one in use.
-3. On **Load**, compare **Logged load** with **Load to ask for (editable)**. A logged cell is the median of the samples
-   nearest to it, darker with more of them and blank without any.
-4. Type another load into any cell you want to change. The maps follow it at once. A cell over a limit is tinted and
-   named under the table with the limit and its load. That is a warning, and the cell can still be written. A change at
-   20 °C moves the colder cells of that engine speed with it. **Reset** brings the proposal back.
-5. If the **FWFTBRTA** button is on, write that map first. KFTARX is worked out with the FWFTBRTA that is in the file, and
-   is worked out again after the write.
-6. Look through the other views and write each map whose button is on. A button is off when its map has nothing to
-   change. Your loads stay after a write, with new logs and with another peak load. They go when you open another car,
-   file or definition, or leave the tab.
-7. Open **Simulate**, set **IAT (°C)** to the cold day and look for the note about the throttle closing.
-8. Flash it, log the first cold pulls and check knock before a hard one.
+2. Check the **Boost against intake temperature** chart at the top of the page (in **psi** or **mbar** over ambient)
+   comparing logged full-pedal boost against the theoretical $\sqrt{T_{\text{ref}}/T}$ density curve.
+3. If the drivetrain cannot take LDRXN's own peak at every engine speed, open **Options** and enter a **Peak load**. The
+   header always shows the one in use.
+4. On **Load**, compare **Logged load** with **Load to ask for (editable)**, or switch to **Limits** to inspect what
+   holds each cold cell. Type another load into any cell you want to change; the four map panels follow immediately and
+   **Reset** brings the proposal back.
+5. Scroll through the four separate map panels (**KFTARX**, **LDIATA**, **FWFTBRTA**, **KFLDRL**). Each panel shows the
+   file's original table beside its editable, paste-able calculated table (with changed cells ringed) and keeps its own
+   write band. If **FWFTBRTA** has changed cells, write **FWFTBRTA** first so **KFTARX** recalculates against it; then
+   write each remaining map panel you want to apply to the active draft revision.
+6. Open **Simulate**, set **IAT (°C)** to the cold day and look for the note about the throttle closing.
+7. Flash it, log the first cold pulls and check knock before a hard one.
 
 <img src="/documentation/images/me7_intake_temp_limits.png" alt="Intake Temp, Limits view: load and boost at 20 °C, in the coldest air now and as proposed, with the limit of each cell" width="800">
 
