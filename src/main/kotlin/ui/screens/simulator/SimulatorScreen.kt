@@ -29,7 +29,6 @@ import domain.port.SimulationBinChoice
 import domain.port.SimulationLogRef
 import ecu.registry.EcuModules
 import ui.components.ChartSeries
-import ui.components.HowToUseLink
 import ui.components.InfoTooltip
 import ui.components.LineChart
 import ui.components.StabilityBadge
@@ -115,7 +114,6 @@ fun SimulatorScreen() {
                 }
             }
 
-            HowToUseLink("README.md#6-preview-the-draft-in-the-simulator")
             comparison?.plant?.summary?.let { sum ->
                 AccuracyBadge(sum, state.accuracy, tq)
             }

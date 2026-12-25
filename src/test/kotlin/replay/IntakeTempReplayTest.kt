@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -64,13 +66,12 @@ class IntakeTempReplayTest : ProjectReplayTest() {
             click("new-car-create")
             waitForTag("revisions-title")
             val car = projectFixture!!.openCar!!
-            openSection("Calibration")
+            openStep(CalibrationStepId.INTAKE_TEMP)
             click("draft-create")
             waitForTag("draft-banner")
             val draft = File(store.carDir(car.id), "draft/R1.bin")
             waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.calibration.state.value.mapSource?.canonicalFile == draft.canonicalFile }
 
-            openTab(ui.navigation.CalibrationTab.INTAKE_TEMP.labelFor(car.family))
             waitForTag("iat-target-cell-0-0")
             assertTrue("No logs" in text("iat-note"), text("iat-note"))
             assertTrue(exists("iat-logged-none") && !exists("iat-logged-cell-0-0"), "nothing is logged yet, and the page says so")

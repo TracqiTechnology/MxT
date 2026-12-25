@@ -8,6 +8,7 @@ import data.model.EcuPlatform
 import domain.model.optimizer.OptimizerCalculator
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
+import replay.OptimizerW9Interactions.openView
 import replay.OptimizerW9Interactions.applyProfile
 import replay.OptimizerW9Interactions.assertBoostChannel
 import replay.OptimizerW9Interactions.assertCalibrationWithoutKfldrl
@@ -27,7 +28,6 @@ import replay.OptimizerW9Interactions.reloadLogs
 import replay.OptimizerW9Interactions.logDirectoryWithoutPvdg1
 import replay.OptimizerW9Interactions.offeredExports
 import replay.OptimizerW9Interactions.openSettings
-import replay.OptimizerW9Interactions.openTab
 import replay.OptimizerW9Interactions.selectBoostControlMode
 import replay.OptimizerW9Interactions.suggestedDuty
 import replay.OptimizerW9Interactions.uncheckExport
@@ -87,7 +87,7 @@ class OptimizerW9ReplayTest {
                     awaitAnalysis(OptimizerW9.PVDG1_LOG_WOT_ROWS)
                     assertLogsBar(1, OptimizerW9.PVDG1_LOG_WOT_ROWS)
                     assertBoostChannel(OptimizerW9.BOOST_FROM_PSRG)
-                    openTab("Boost Control")
+                    openView("Boost Control")
                     val rowE = pair.copy(cells = pair.cells.filter { it.row == 10 && it.col == 6 })
                     assertKfldimxCells("row E without pvdg1_w", "opt-kfldimx-suggested", rowE) {
                         it.stockRaw * OptimizerW9.Z_FACTOR
@@ -233,7 +233,7 @@ class OptimizerW9ReplayTest {
                     typeInto("KFLDIMX Overhead (%)", "0")
                     awaitAnalysis(pair.wotRows)
                     assertLogsBar(pair.logs.size, pair.wotRows)
-                    openTab("Boost Control")
+                    openView("Boost Control")
                     if (pair.isFeedForward) {
                         // Also exercise the manual Bosch PID (KFLDIMX) override on a Feed-Forward BIN.
                         selectBoostControlMode(OptimizerCalculator.BoostControlMode.BOSCH_LINEARIZED_PID)
@@ -255,7 +255,7 @@ class OptimizerW9ReplayTest {
                     assertCalibrationWithoutKfldrl()
                     assertExportWithoutKfldrl()
                     assertBoostLinkWithoutKfldrlCorrection()
-                    openTab("Boost Control")
+                    openView("Boost Control")
 
                     // ── 2. Write it ──
                     writeKfldimx()
@@ -299,7 +299,7 @@ class OptimizerW9ReplayTest {
                     assertOnlyKfldimxAndTorque("stock to export", pair, stock, exported)
                     open.awaitShownMatchesDisk()
                     waitForIdle()
-                    openTab("Boost Control")
+                    openView("Boost Control")
                     assertShownRaws("after the export", pair) { it.raw0 }
 
                     // ── 5. Reopen the BIN as it was after each write, in a fresh session ──
@@ -322,7 +322,7 @@ class OptimizerW9ReplayTest {
                         OptimizerW9Interactions.openCarWithLogs(directory)
                         reloadLogs()
                         awaitAnalysis(pair.wotRows)
-                        openTab("Boost Control")
+                        openView("Boost Control")
                         assertShownRaws("$label reopened", pair, raw)
                         assertTrue(image.contentEquals(open.bytes()), "$label: reopening must not change the BIN")
                     }
@@ -351,7 +351,7 @@ class OptimizerW9ReplayTest {
             rowMaximum(before, kfmiop, it).second * OptimizerW9.KFMIOP_MIN_FACTOR > 65535
         }
         assertTrue(stuck.isNotEmpty(), "the BIN has a KFMIOP row no scale can raise")
-        openTab("Calibration")
+        openView("Calibration")
         // When every row is stuck (OTS) the screen offers no KFMIOP suggestion at all: no table, nothing raised.
         val delta = if (kfmiopSuggestionShown(kfmiop)) calibrationValues(kfmiop, "delta") else List(kfmiop.rows) { List(kfmiop.cols) { 0.0 } }
         for (row in stuck) assertTrue(delta[row].all { it == 0.0 }, "KFMIOP row $row cannot be raised and shows ${delta[row]}")
@@ -362,7 +362,7 @@ class OptimizerW9ReplayTest {
             assertTrue(reach != null && reach.groupValues[1].toDouble() > reach.groupValues[2].toDouble(), "$rpm rpm: $line")
         }
 
-        openTab("Signal chain")
+        openView("Signal chain")
         val offered = offeredExports()
         val raised = (0 until kfmiop.rows).filter { row -> delta[row].any { it != 0.0 } }
         assertEquals(raised.isNotEmpty(), "kfmiop" in offered, "KFMIOP is offered exactly when a row is raised: $offered")
@@ -391,7 +391,7 @@ class OptimizerW9ReplayTest {
         assertTrue(OptimizerKfmiopWrites.scaledNotFit.isNotEmpty(), "the oracle scales a KFMIOP row that does not fit")
         with(OptimizerKfmiopWrites) { assertNamedRowsAreTheOnesThatDoNotFit() }
 
-        openTab("Signal chain")
+        openView("Signal chain")
         assertEquals(listOf("kfmiop", "kfmirl", "kfpbrk", "kfldimx"), offeredExports(), "maps Export offers")
         uncheckExport("kfpbrk")
         assertEquals(OptimizerW9.written(3), exportSelected(3), "Export status")

@@ -30,21 +30,25 @@ import data.logs.LogPolicy
 import data.logs.LogVerdicts
 import data.logs.Tone
 import data.model.EcuPlatform
+import data.parser.xdf.TableDefinition
 import ecu.api.EcuLogAdapter.LogConsumer
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.registry.EcuModules
-import ui.navigation.CalibrationTab
 import data.logs.StoredLog
 import data.logs.summary
 import data.project.Car
 import data.project.revLabel
 import di.rememberAppProjectRepository
 import di.rememberCarLogLibrary
+import domain.math.map.Map3d
 import domain.port.CarLogLibraryRepository
 import ui.components.LocalFileChooser
 import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqPrimaryButton
 import ui.navigation.CarSection
+import ui.navigation.DUAL_INJECTION_VIEW
 import ui.navigation.LocalNavigationState
+import ui.navigation.NavigationState
 import ui.screens.projects.LinkText
 import ui.screens.projects.ProjectType
 import ui.screens.projects.projectColors
@@ -148,26 +152,41 @@ enum class LogTool(
     fun kinds(family: EcuPlatform): Set<LogKind> =
         EcuModules.forPlatform(family).logs.supportedLogKinds(consumer)
 
-    /** Where the tool lives in the car's sections. */
-    fun section(): CarSection = when (this) {
-        OPTIMIZER -> CarSection.Optimizer
-        SIMULATOR -> CarSection.Simulate
-        else -> CarSection.Calibration
+    /** The calibration step where this tool lives, or null when it lives in Simulate. */
+    fun step(): CalibrationStepId? = when (this) {
+        LDRPID -> CalibrationStepId.BOOST_CONTROL
+        OPTIMIZER -> CalibrationStepId.SIGNAL_CHAIN
+        FUEL_TRIM -> CalibrationStepId.FUEL_TRIM
+        PLSOL -> CalibrationStepId.BOOST_REQUEST
+        CLOSED_LOOP -> CalibrationStepId.CLOSED_LOOP
+        OPEN_LOOP, OPEN_LOOP_AFR -> CalibrationStepId.OPEN_LOOP
+        KFVPDKSD -> CalibrationStepId.THROTTLE_HANDOFF
+        WDKUGDN -> CalibrationStepId.ALPHA_N
+        DUAL_INJECTION -> CalibrationStepId.PFI_SHARE
+        FKKVS -> CalibrationStepId.INJECTORS
+        KFZW -> CalibrationStepId.TORQUE_TIMING
+        INTAKE_TEMP -> CalibrationStepId.INTAKE_TEMP
+        SIMULATOR -> null
     }
 
-    internal fun calibrationTab(): CalibrationTab? = when (this) {
-        LDRPID -> CalibrationTab.LDRPID
-        FUEL_TRIM -> CalibrationTab.FUEL_TRIM
-        PLSOL -> CalibrationTab.PLSOL
-        CLOSED_LOOP -> CalibrationTab.CLOSED_LOOP
-        OPEN_LOOP, OPEN_LOOP_AFR -> CalibrationTab.OPEN_LOOP
-        KFVPDKSD -> CalibrationTab.KFVPDKSD
-        WDKUGDN -> CalibrationTab.WDKUGDN
-        DUAL_INJECTION -> CalibrationTab.DUAL_INJECTION
-        FKKVS -> CalibrationTab.FUELING
-        KFZW -> CalibrationTab.TIMING
-        INTAKE_TEMP -> CalibrationTab.INTAKE_TEMP
-        OPTIMIZER, SIMULATOR -> null
+    /** The view inside [step] that this tool opens on, when the step holds more than one. */
+    fun stepView(): String? = when (this) {
+        KFZW -> "KFZW"
+        else -> null
+    }
+}
+
+/**
+ * Opens the page [tool] is on. Where the open car's [tables] have no port injection, PFI Share is not offered and
+ * Dual injection is a page of Injectors.
+ */
+fun NavigationState.openTool(tool: LogTool, tables: List<Pair<TableDefinition, Map3d>>) {
+    val step = tool.step()
+    when {
+        step == null -> openCarSection(CarSection.Simulate)
+        step == CalibrationStepId.PFI_SHARE && !EcuModules.forPlatform(ecuPlatform).workflow.offersStep(step, tables) ->
+            openStep(CalibrationStepId.INJECTORS, DUAL_INJECTION_VIEW)
+        else -> openStep(step, tool.stepView())
     }
 }
 
@@ -192,7 +211,7 @@ fun resolveToolLogs(
     val otherEcu = default?.let { all[it] }.orEmpty().filter { LogVerdicts.otherEcu(car, it.facts) }
     // A log of a kind none of this screen's tools reads (a Zeitronix export on KFVPDKSD) is still the car's: say so.
     val screenKinds = LogTool.entries
-        .filter { it == tool || (tool.calibrationTab() != null && it.calibrationTab() == tool.calibrationTab()) }
+        .filter { it == tool || (tool.step() != null && it.step() == tool.step()) }
         .filter { it.appliesTo(car.family) }
         .flatMapTo(HashSet()) { it.kinds(car.family) }
     val unread = default?.let { rev -> logLibrary.list(car.id, rev).filter { it.facts.kind !in screenKinds } }.orEmpty()

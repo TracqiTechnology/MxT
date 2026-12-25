@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Tag
 import replay.LdrpidW4Interactions.applyProfile
 import replay.LdrpidW4Interactions.loadLogs
 import replay.LdrpidW4Interactions.openLdrpid
-import replay.LdrpidW4Interactions.openTab
 import replay.LdrpidW4Interactions.showApp
 import replay.LdrpidW4Interactions.texts
 import support.PrivateTestData
@@ -47,7 +46,7 @@ class KfldimxAxisZeroReplayTest {
                 showApp(chooser, mutableStateOf(0))
                 openLdrpid()
                 loadLogs(chooser, logs!!, pair.platform.loadButton)
-                openTab("KFLDIMX")
+                openView("KFLDIMX")
                 assertEquals(
                     listOf("0.00", "100.00", "400.00", "600.00", "800.00", "1000.00", "1300.00", "1600.00"),
                     texts("ldrpid-kfldimx-x_cell_0_", 8),

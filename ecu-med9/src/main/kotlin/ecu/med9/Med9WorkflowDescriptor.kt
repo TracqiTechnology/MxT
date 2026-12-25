@@ -3,7 +3,9 @@ package ecu.med9
 import data.model.EcuPlatform
 import data.model.StabilityLevel
 import ecu.api.EcuWorkflowDescriptor
-import ecu.api.EcuWorkflowDescriptor.CalibrationWorkflowId
+import ecu.api.EcuWorkflowDescriptor.CalibrationGroup
+import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.api.EcuWorkflowDescriptor.ToolsWorkflowId
 import ecu.shared.StandardWorkflowCopy
 
@@ -54,16 +56,28 @@ object Med9WorkflowDescriptor : EcuWorkflowDescriptor {
 
     override val plsolCopy = StandardWorkflowCopy.STATIC_VE_PLSOL_COPY
 
-    override val calibrationWorkflows: List<CalibrationWorkflowId> = listOf(
-        CalibrationWorkflowId.FUELING,
-        CalibrationWorkflowId.CLOSED_LOOP,
-        CalibrationWorkflowId.OPEN_LOOP,
-        CalibrationWorkflowId.PLSOL,
-        CalibrationWorkflowId.TORQUE,
-        CalibrationWorkflowId.TIMING,
-        CalibrationWorkflowId.KFVPDKSD,
-        CalibrationWorkflowId.WDKUGDN,
-        CalibrationWorkflowId.LDRPID
+    override val calibrationGroups: List<CalibrationGroup> = listOf(
+        CalibrationGroup(
+            CalibrationGroupId.FUELING,
+            listOf(CalibrationStepId.INJECTORS, CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP)
+        ),
+        CalibrationGroup(
+            CalibrationGroupId.AIR_MODEL,
+            listOf(CalibrationStepId.VE_MODEL, CalibrationStepId.ALPHA_N)
+        ),
+        CalibrationGroup(
+            CalibrationGroupId.TORQUE_TIMING,
+            listOf(CalibrationStepId.TORQUE_TIMING)
+        ),
+        CalibrationGroup(
+            CalibrationGroupId.BOOST,
+            listOf(
+                CalibrationStepId.SIGNAL_CHAIN,
+                CalibrationStepId.BOOST_REQUEST,
+                CalibrationStepId.THROTTLE_HANDOFF,
+                CalibrationStepId.BOOST_CONTROL
+            )
+        )
     )
 
     override val toolsWorkflows: List<ToolsWorkflowId> = listOf(
@@ -73,18 +87,23 @@ object Med9WorkflowDescriptor : EcuWorkflowDescriptor {
         ToolsWorkflowId.RAM_SNIFFER
     )
 
-    override fun calibrationGuide(id: CalibrationWorkflowId): String = "technical/med9/med9-tuning-workflow.md" + when (id) {
-        CalibrationWorkflowId.FUELING -> "#fueling-krkate-and-injector-scaling"
-        CalibrationWorkflowId.CLOSED_LOOP -> "#closed-loop-and-open-loop-not-available"
-        CalibrationWorkflowId.OPEN_LOOP -> "#closed-loop-and-open-loop-not-available"
-        CalibrationWorkflowId.PLSOL -> "#plsol-pressure-to-load"
-        CalibrationWorkflowId.TORQUE -> "#kfmiop-optimal-torque"
-        CalibrationWorkflowId.TIMING -> "#kfzwop-and-kfzw-ignition"
-        CalibrationWorkflowId.KFVPDKSD -> "#kfvpdkld-max-permissible-pressure-ratio"
-        CalibrationWorkflowId.WDKUGDN -> "#wdkugdn-throttle-angle-without-restriction"
-        CalibrationWorkflowId.LDRPID -> "#ldrpid-boost-control-linearization"
+    override fun stepGuide(step: CalibrationStepId, view: String?): String = "technical/med9/med9-tuning-workflow.md" + when (step) {
+        CalibrationStepId.INJECTORS -> "#fueling-krkate-and-injector-scaling"
+        CalibrationStepId.CLOSED_LOOP -> "#closed-loop-and-open-loop-not-available"
+        CalibrationStepId.OPEN_LOOP -> "#closed-loop-and-open-loop-not-available"
+        CalibrationStepId.VE_MODEL, CalibrationStepId.SIGNAL_CHAIN -> "#optimizer"
+        CalibrationStepId.ALPHA_N -> "#wdkugdn-throttle-angle-without-restriction"
+        CalibrationStepId.TORQUE_TIMING ->
+            if (isTimingView(view)) "#kfzwop-and-kfzw-ignition" else "#kfmiop-optimal-torque"
+        CalibrationStepId.BOOST_REQUEST -> "#plsol-pressure-to-load"
+        CalibrationStepId.THROTTLE_HANDOFF -> "#kfvpdkld-max-permissible-pressure-ratio"
+        CalibrationStepId.BOOST_CONTROL -> "#ldrpid-boost-control-linearization"
         else -> ""
     }
 
-    override val optimizerGuide: String? = "technical/med9/med9-tuning-workflow.md#optimizer"
+    private fun isTimingView(view: String?): Boolean =
+        view != null && view.split(" / ").any {
+            val t = it.trim()
+            t.equals(nomenclature.kfzwopLabel, ignoreCase = true) || t.equals("KFZW", ignoreCase = true)
+        }
 }

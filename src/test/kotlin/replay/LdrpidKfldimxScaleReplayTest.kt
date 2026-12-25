@@ -15,7 +15,6 @@ import replay.LdrpidW4Interactions.cells
 import replay.LdrpidW4Interactions.exists
 import replay.LdrpidW4Interactions.loadLogs
 import replay.LdrpidW4Interactions.openLdrpid
-import replay.LdrpidW4Interactions.openTab
 import replay.LdrpidW4Interactions.showApp
 import replay.LdrpidW4Interactions.textUnder
 import replay.LdrpidW4Interactions.texts
@@ -58,7 +57,7 @@ class LdrpidKfldimxScaleReplayTest {
     fun `KFLDIMX tab on the 5120 BIN says the second definition of its load axis reads it twice as large`() {
         val pair = LdrpidW4.me7Pair("example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin", "551M stock MAP 5120")
         withSession(pair) {
-            openTab("KFLDIMX")
+            openView("KFLDIMX")
             val notice = textUnder(NOTICE)
             assertTrue(notice != null, "the KFLDIMX tab must say that SPL08LDUW reads the same words at another scale")
             for (part in listOf("0x12B26", "'SPL08LDUW'", "125–500 hPa", "250–1000 hPa")) {
@@ -73,7 +72,7 @@ class LdrpidKfldimxScaleReplayTest {
     fun `KFLDIMX tab on the stock BIN names both readings, the default stays KFLDIMX's own axis`() {
         val pair = LdrpidW4.me7Pairs().first { it.expected.label == "551M stock" }
         withSession(pair) {
-            openTab("KFLDIMX")
+            openView("KFLDIMX")
             val notice = textUnder(NOTICE)
             assertTrue(notice != null, "the stock BIN's KFLDIMX tab must show the notice too")
             for (part in listOf("0x12B26", "'SPL08LDUW'", "250\u20131000 hPa", "500\u20132000 hPa")) {
@@ -89,7 +88,7 @@ class LdrpidKfldimxScaleReplayTest {
     fun `Write KFLDIMX on the 5120 BIN asks with both readings and the scale it writes`() {
         val pair = LdrpidW4.me7Pair("example/me7/bin/8D0907551M-0002 (stock MAP 5120).bin", "551M stock MAP 5120")
         withSession(pair) {
-            openTab("KFLDIMX")
+            openView("KFLDIMX")
             onNodeWithTag("ldrpid-write-kfldimx").assertIsEnabled().performClick()
             waitForIdle()
             val warning = textUnder("ldrpid-kfldimx-write-axis-warning")
@@ -106,7 +105,7 @@ class LdrpidKfldimxScaleReplayTest {
     fun `404E KFLDIMX tab shows no notice, nothing else defines its load axis`() {
         val pair = LdrpidW4.med17Pairs().first()
         withSession(pair, PrivateTestData::file) {
-            openTab("KFLDIMX")
+            openView("KFLDIMX")
             assertTrue(!exists(NOTICE), "the 404E definitions give its KFLDIMX load axis one reading: ${textUnder(NOTICE)}")
         }
     }
@@ -149,14 +148,14 @@ class LdrpidKfldimxScaleReplayTest {
                 loadLogs(chooser, directory, pair.platform.loadButton)
 
                 // Choose SPL08LDUW's reading of the load axis, then fix the outlier.
-                openTab("KFLDIMX")
+                openView("KFLDIMX")
                 onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
                 waitForIdle()
                 // The choice itself re-derives the tables from the logs as loaded (the edit does not move the axis).
                 assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis right after the choice")
-                openTab("Boost tables")
+                openView("Boost tables")
                 for (edit in expected.edits) editCell("ldrpid-nonlinear-cell-${edit.row}-${edit.col}", edit.text)
-                openTab("KFLDIMX")
+                openView("KFLDIMX")
                 assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis shown at SPL08LDUW's scale")
                 val shown = cells("ldrpid-kfldimx", ROWS, IMX_COLS)
 
@@ -193,12 +192,12 @@ class LdrpidKfldimxScaleReplayTest {
                 waitForIdle()
                 openLdrpid()
                 loadLogs(chooser, directory, pair.platform.loadButton)
-                openTab("KFLDIMX")
+                openView("KFLDIMX")
                 onNodeWithTag("ldrpid-kfldimx-axis-choice-1", useUnmergedTree = true).performClick()
                 waitForIdle()
-                openTab("Boost tables")
+                openView("Boost tables")
                 for (edit in expected.edits) editCell("ldrpid-nonlinear-cell-${edit.row}-${edit.col}", edit.text)
-                openTab("KFLDIMX")
+                openView("KFLDIMX")
                 assertEquals(axisHpa, texts("ldrpid-kfldimx-x_cell_0_", IMX_COLS), "load axis reopened")
                 val reopened = cells("ldrpid-kfldimx", ROWS, IMX_COLS)
                 for (row in 0 until ROWS) {
@@ -242,7 +241,7 @@ class LdrpidKfldimxScaleReplayTest {
         val axisHpa = expected.newImxX.map { DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.ROOT)).format(it * 0.078126) }
         val gate = WorkGate()
         withSession(pair, dispatchers = GatedDispatchers(gate)) { open ->
-            openTab("KFLDIMX")
+            openView("KFLDIMX")
             gate.hold()
             onNodeWithTag("tool-logs-reload").performClick()
             // the log read runs off the UI thread and is held: the tables are dropped until it lands

@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -18,7 +20,6 @@ import org.junit.jupiter.api.Tag
 import replay.RevisionLogsInteractions.screenText
 import replay.RevisionLogsInteractions.tagExists
 import replay.RevisionLogsInteractions.toolLogsLabel
-import ui.navigation.CalibrationTab
 import ui.navigation.CarSection
 import ui.navigation.NavigationState
 import java.io.ByteArrayInputStream
@@ -149,7 +150,7 @@ class ZeitronixOpenLoopReplayTest : ReplayTestBase() {
                     assertTrue(wbStored.facts.durationSeconds!! > 100.0, "hour-crossing duration must be positive")
 
                     // Create draft R1 so we can write corrected MLHFM to disk.
-                    onUi { nav.navigateToCalibration(CalibrationTab.OPEN_LOOP) }
+                    onUi { nav.openStep(CalibrationStepId.OPEN_LOOP) }
                     waitUntil(timeoutMillis = 30_000) { car.fixture.findMap(CalibrationMapSlot.MLHFM) != null }
                     awaitTag("draft-create")
                     onNodeWithTag("draft-create").performClick()
@@ -237,7 +238,7 @@ class ZeitronixOpenLoopReplayTest : ReplayTestBase() {
                     waitForIdle()
                     assertEquals(3, car.fixture.logLibrary.count(car.id, 0))
 
-                    onUi { nav.navigateToCalibration(CalibrationTab.OPEN_LOOP) }
+                    onUi { nav.openStep(CalibrationStepId.OPEN_LOOP) }
                     waitUntil(timeoutMillis = 30_000) { car.fixture.findMap(CalibrationMapSlot.MLHFM) != null }
                     waitUntil(timeoutMillis = 30_000) {
                         toolLogsLabel("tool-logs-afr") == "1 log from Rev. 0" && toolLogsLabel("tool-logs") == "2 logs from Rev. 0"

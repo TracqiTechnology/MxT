@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import agent.MxTAgentEngine
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -56,7 +58,7 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
     @Test
     fun `knock is taken out of the map the cam had switched to`() = onDraft { draft, chooser ->
         val before = draft.readBytes()
-        openTab("KFZW")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
         click("kfzw-tab-knock-overlay")
         importOnTool(chooser, listOf(log(cam = true)))
         waitForTag("kfzw-knock-summary")
@@ -73,7 +75,7 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
     @Test
     fun `without the cam in the log both maps give up the timing`() = onDraft { draft, chooser ->
         val before = draft.readBytes()
-        openTab("KFZW")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
         click("kfzw-tab-knock-overlay")
         importOnTool(chooser, listOf(log(cam = false)))
         waitForTag("kfzw-knock-no-cam")
@@ -89,7 +91,7 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
     @Test
     fun `each map is edited and written by itself`() = onDraft { draft, _ ->
         for ((page, first, second) in listOf(Triple("kfzw", "KFZW", "KFZW2"), Triple("kfzwop", "KFZWOP", "KFZWOP2"))) {
-            openTab(first)
+            openStep(CalibrationStepId.TORQUE_TIMING, first)
             val before = draft.readBytes()
             assertCells(first, page, before)
             type(page, 11, 8, table(first).z.values(before)[11][8] - 1.5)
@@ -114,24 +116,24 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
     @Test
     fun `both write buttons work whichever map is shown, and one write leaves the other map's edit waiting`() = onDraft { draft, _ ->
         val before = draft.readBytes()
-        openTab("KFZWOP")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
         type("kfzwop", 11, 8, table("KFZWOP").z.values(before)[11][8] - 1.5)
-        openTab("KFZW")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
         type("kfzw", 6, 5, table("KFZW").z.values(before)[6][5] - 2.25)
 
-        openTab("KFZWOP")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
         write("kfzw", "Write KFZW to Rev. 1")
         val timing = draft.readBytes()
         assertEquals(mapOf(6 to 2.25), lowered("KFZW", before, timing))
         assertOnly(before, timing, "KFZW")
 
-        openTab("KFZW")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
         assertCells("KFZW", "kfzw", timing)
         write("kfzwop", "Write KFZWOP to Rev. 1")
         val both = draft.readBytes()
         assertEquals(mapOf(11 to 1.5), lowered("KFZWOP", timing, both))
         assertOnly(timing, both, "KFZWOP")
-        openTab("KFZWOP")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
         assertCells("KFZWOP", "kfzwop", both)
     }
 
@@ -139,12 +141,12 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
     @Test
     fun `a write that is off says why whichever map is shown`() = onDraft(without = "KFMIOP") { draft, _ ->
         val before = draft.readBytes()
-        openTab("KFZWOP")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
         assertEquals("Select the KFMIOP map definition.", text("kfzw-write-off"))
         onNodeWithTag("kfzw-write-button").assertIsNotEnabled()
         assertTrue(!exists("kfzwop-write-off"))
         onNodeWithTag("kfzwop-write-button").assertIsEnabled()
-        openTab("KFZW")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
         assertEquals("Select the KFMIOP map definition.", text("kfzw-write-off"))
         assertContentEquals(before, draft.readBytes())
     }
@@ -156,7 +158,7 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
     @Test
     fun `typed cells keep their load when the axis moves, are written as typed, and Reset takes them back`() = onDraft { draft, _ ->
         for ((page, map) in listOf("kfzw" to "KFZW", "kfzwop" to "KFZWOP")) {
-            openTab(map)
+            openStep(CalibrationStepId.TORQUE_TIMING, map)
             val before = draft.readBytes()
             val z = table(map).z.values(before)
             val loads = table(map).otherAxis(before).values(before).flatten()
@@ -191,11 +193,11 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
     /** The monitor (%UFMIST) works torque out with KFZW_UM, its own optimal timing: more timing in KFZWOP2 alone makes it read too much. */
     @Test
     fun `KFZW_UM follows optimal timing, on the page and on the command line`() = onDraft { draft, _ ->
-        openTab("KFZWOP")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
         assertTrue(!exists("kfzwop-monitor-warning"), "the stock file fits")
-        openTab("Torque Monitor")
+        openView("Torque Monitor")
         assertEquals("KFZW_UM fits.", text("kfzwop-monitor-note"))
-        openTab("Tables")
+        openView("Tables")
         click("kfzwop-map-switched")
         val opened = draft.readBytes()
         val optimal = table("KFZWOP2")
@@ -303,7 +305,7 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
         app(chooser) {
             addCustomer("Cam")
             val car = createCar(chooser, bin, "S4")
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             click("draft-create")
             waitForTag("draft-banner")
             val draft = File(store.carDir(car.id), "draft/R1.bin")

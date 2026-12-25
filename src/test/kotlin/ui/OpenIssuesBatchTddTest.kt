@@ -27,6 +27,8 @@ import di.mxTStoreAppModule
 import domain.port.ClosedLoopLogOutcome
 import domain.port.DispatcherProvider
 import domain.session.CarSession
+import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Runnable
@@ -225,10 +227,18 @@ class OpenIssuesBatchTddTest {
             }
             waitForIdle()
 
-            // Motronic: Calibration is enabled, Optimizer & Simulate are hidden on the rail.
-            onNodeWithTag("rail-sub-Calibration").assertExists().assertIsEnabled()
+            // Motronic: calibration groups are enabled, Simulate and retired Calibration/Optimizer items are absent.
+            onNodeWithTag("rail-sub-Fueling").assertExists().assertIsEnabled()
+            onNodeWithTag("rail-sub-Boost").assertExists().assertIsEnabled()
+            onNodeWithTag("rail-sub-Calibration").assertDoesNotExist()
             onNodeWithTag("rail-sub-Optimizer").assertDoesNotExist()
             onNodeWithTag("rail-sub-Simulate").assertDoesNotExist()
+
+            // Motronic Boost group shows Boost Control without Signal Chain.
+            onNodeWithTag("rail-sub-Boost").performClick()
+            waitForIdle()
+            onNodeWithTag("step-BOOST_CONTROL").assertExists()
+            onNodeWithTag("step-SIGNAL_CHAIN").assertDoesNotExist()
 
             // Setup screen on Motronic must not offer "Start Optimizing".
             onNodeWithTag("rail-sub-Setup").performClick()
@@ -236,20 +246,22 @@ class OpenIssuesBatchTddTest {
             onNodeWithText("Map Definitions", substring = true).assertExists()
             onNodeWithText("Start Optimizing").assertDoesNotExist()
 
-            // Switch to ME7: Optimizer and Simulate appear and are enabled.
+            // Switch to ME7: Signal Chain and Simulate appear and are enabled.
             fixture.controller.openCar(me7Car.id)
-            navState.navigateToOptimizer()
             waitForIdle()
-            onNodeWithTag("rail-sub-Optimizer").assertExists().assertIsEnabled()
+            assertTrue(navState.openStep(CalibrationStepId.SIGNAL_CHAIN))
+            waitForIdle()
+            onNodeWithTag("step-SIGNAL_CHAIN").assertExists()
             onNodeWithTag("rail-sub-Simulate").assertExists().assertIsEnabled()
-            assertEquals(CarSection.Optimizer, navState.carSection)
+            navState.navigateToSimulate()
+            waitForIdle()
+            assertEquals(CarSection.Simulate, navState.carSection)
 
-            // Programmatically switching back to Motronic while on Optimizer must fall back off Optimizer.
+            // Programmatically switching back to Motronic while on Simulate must fall back off Simulate.
             fixture.controller.openCar(motCar.id)
             waitForIdle()
-            assertNotEquals(CarSection.Optimizer, navState.carSection)
             assertNotEquals(CarSection.Simulate, navState.carSection)
-            onNodeWithTag("rail-sub-Optimizer").assertDoesNotExist()
+            assertFalse(navState.openStep(CalibrationStepId.SIGNAL_CHAIN))
             onNodeWithTag("rail-sub-Simulate").assertDoesNotExist()
         }
     }

@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -15,7 +17,6 @@ import replay.AxisRescalerKfzwSession.axis
 import replay.AxisRescalerKfzwSession.axisTexts
 import replay.AxisRescalerKfzwSession.grid
 import replay.AxisRescalerKfzwSession.openRail
-import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.table
 import replay.ComposeInteractions.editCell
 import replay.TunerSession404e.Grid
@@ -172,11 +173,10 @@ class Me7SessionW5ReplayTest {
         Me7SessionW5.session(pair) { s ->
             val stock = s.bytes()
             app {
-                openRail("Calibration")
-                openTab("PLSOL")
+                openStep(CalibrationStepId.BOOST_REQUEST)
                 assertPlsolCurve("$pair: the profile's inputs", expectedHpa)
-                openTab("KFMIOP")
-                openTab("PLSOL")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+                openStep(CalibrationStepId.BOOST_REQUEST)
                 assertPlsolCurve("$pair: back from KFMIOP", expectedHpa)
             }
             assertContentEquals(stock, s.bytes(), "$pair: PLSOL writes nothing")
@@ -211,7 +211,7 @@ class Me7SessionW5ReplayTest {
             val stock = s.bytes()
             Me7SessionW5.assertStockBytes("$pair", stock, sixteenBit)
             app {
-                openRail("Calibration")
+                openStep(CalibrationStepId.INJECTORS)
                 val afterIop = kfmiopStep(pair, s)
                 kfzwopStep(pair, afterIop)
                 kfmirlStep(pair, afterIop)
@@ -256,13 +256,12 @@ class Me7SessionW5ReplayTest {
 
     /** The peak of the Boost tab's [prefix] table in mbar absolute; returns to the KFMIOP view. */
     private fun ComposeUiTest.peakBoost(prefix: String, label: String): Double {
-        onNode(hasText("Boost") and hasClickAction()).performClick()
-        waitForIdle()
+        openView("Boost")
         onNode(hasText("mbar abs") and hasClickAction()).performClick()
         waitForIdle()
         assertTrue(allTexts().any { it == label }, "'$label' table is not shown")
         val peak = grid(prefix, 16, 11).flatten().maxOf { it.toDouble() }
-        openTab("KFMIOP")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
         return peak
     }
 
@@ -276,7 +275,7 @@ class Me7SessionW5ReplayTest {
     private fun ComposeUiTest.kfmiopStep(pair: BinPair, s: ReplaySession): ByteArray {
         val iop = Me7SessionW5.IOP
         val pre = s.bytes()
-        openTab("KFMIOP")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
         val selected = s.fixture.findMap(CalibrationMapSlot.KFMIOP)?.first ?: fail("$pair: no KFMIOP selected")
         assertEquals(iop.z.at, selected.zAxis.address, "$pair: KFMIOP selected")
         assertMapTable("$pair: stock KFMIOP input", "kfmiop-input", iop, pre)
@@ -327,7 +326,7 @@ class Me7SessionW5ReplayTest {
     // ── KFZWOP ────────────────────────────────────────────────────────────
 
     private fun ComposeUiTest.kfzwopStep(pair: BinPair, image: ByteArray) {
-        openTab("KFZWOP")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
         val selected = ReplayHarness.currentFixture().findMap(CalibrationMapSlot.KFZWOP)?.first ?: fail("$pair: no KFZWOP selected")
         assertEquals(Me7SessionW5.ZWOP.z.at, selected.zAxis.address, "$pair: KFZWOP selected")
         assertMapTable("$pair: KFZWOP after the KFMIOP write", "kfzwop-calculated", Me7SessionW5.ZWOP, image)
@@ -341,7 +340,7 @@ class Me7SessionW5ReplayTest {
     /** KFMIRL went into the file with KFMIOP ([Me7SessionW5.torqueWritten] checks its bytes): the page shows it, and nothing is left to do. */
     private fun ComposeUiTest.kfmirlStep(pair: BinPair, image: ByteArray) {
         val irl = Me7SessionW5.IRL
-        openTab("KFMIRL")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
         val selected = ReplayHarness.currentFixture().findMap(CalibrationMapSlot.KFMIRL)?.first ?: fail("$pair: no KFMIRL selected")
         assertEquals(irl.z.at, selected.zAxis.address, "$pair: KFMIRL selected")
         assertKfmirlOriginal("$pair after re-parse", image)
@@ -353,7 +352,7 @@ class Me7SessionW5ReplayTest {
 
     /** Opens the KFZW tab and checks the selected map's storage (not its label) and what the input shows. */
     private fun ComposeUiTest.openKfzw(pair: BinPair, sixteenBit: Boolean, image: ByteArray, what: String) {
-        openTab("KFZW")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
         val selected = ReplayHarness.currentFixture().findMap(CalibrationMapSlot.KFZW)?.first ?: fail("$what: no KFZW selected")
         val load = Me7SessionW5.kfzwLoad(sixteenBit)
         val x = selected.xAxis ?: fail("$what: KFZW without a load axis")
@@ -467,7 +466,7 @@ class Me7SessionW5ReplayTest {
         assertImage("$pair after the refused KFZW write", pre, s.bytes())
 
         // Leaving the tab disposes the screen: the native axes are back and the rpm banner is offered again.
-        openTab("KFMIRL")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
         openKfzw(pair, false, pre, "$pair back on KFZW")
         assertKfzwNotice(null)
         applyKfzwRpmBanner(pair)
@@ -481,11 +480,10 @@ class Me7SessionW5ReplayTest {
 
     private fun ComposeUiTest.reopenStep(pair: BinPair, sixteenBit: Boolean, written: ByteArray) {
         val what = "$pair after reopening"
-        openRail("Calibration")
-        openTab("KFMIOP")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
         assertCurrentKfmiop(what, written)
 
-        openTab("KFMIRL")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
         assertKfmirlOriginal(what, written)
 
         kfzwopStep(pair, written)

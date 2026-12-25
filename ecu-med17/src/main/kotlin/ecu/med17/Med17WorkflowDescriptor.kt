@@ -2,9 +2,14 @@ package ecu.med17
 
 import data.model.EcuPlatform
 import data.model.StabilityLevel
+import data.parser.xdf.TableDefinition
+import domain.math.map.Map3d
 import ecu.api.EcuWorkflowDescriptor
-import ecu.api.EcuWorkflowDescriptor.CalibrationWorkflowId
+import ecu.api.EcuWorkflowDescriptor.CalibrationGroup
+import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.api.EcuWorkflowDescriptor.ToolsWorkflowId
+import ecu.api.MapWriteTargetPolicy.CalibrationMapFamily
 
 /**
  * Workflow descriptor for Bosch MED17.x (e.g., 2.5 TFSI DAZA/DNWA RS3/TTRS, DS1 dual-injection).
@@ -56,14 +61,19 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
         kfurlTooltip = "MED17 pressure→load conversion slope fupsrls_w (%/hPa, temperature-compensated). Computed and adapted at runtime; auto-filled from WOT log mean."
     )
 
-    override val calibrationWorkflows: List<CalibrationWorkflowId> = listOf(
-        CalibrationWorkflowId.FUELING,
-        CalibrationWorkflowId.DUAL_INJECTION,
-        CalibrationWorkflowId.FUEL_TRIM,
-        CalibrationWorkflowId.PLSOL,
-        CalibrationWorkflowId.TORQUE,
-        CalibrationWorkflowId.TIMING,
-        CalibrationWorkflowId.LDRPID
+    override val calibrationGroups: List<CalibrationGroup> = listOf(
+        CalibrationGroup(
+            CalibrationGroupId.FUELING,
+            listOf(CalibrationStepId.INJECTORS, CalibrationStepId.PFI_SHARE, CalibrationStepId.FUEL_TRIM)
+        ),
+        CalibrationGroup(
+            CalibrationGroupId.TORQUE_TIMING,
+            listOf(CalibrationStepId.TORQUE_TIMING)
+        ),
+        CalibrationGroup(
+            CalibrationGroupId.BOOST,
+            listOf(CalibrationStepId.SIGNAL_CHAIN, CalibrationStepId.BOOST_REQUEST, CalibrationStepId.BOOST_CONTROL)
+        )
     )
 
     override val toolsWorkflows: List<ToolsWorkflowId> = listOf(
@@ -71,16 +81,37 @@ object Med17WorkflowDescriptor : EcuWorkflowDescriptor {
         ToolsWorkflowId.A2L_GENERATOR
     )
 
-    override fun calibrationGuide(id: CalibrationWorkflowId): String = "documentation/med17-calibration-guide.md" + when (id) {
-        CalibrationWorkflowId.FUELING -> "#fueling-krkate--injector-scaling"
-        CalibrationWorkflowId.DUAL_INJECTION -> "#dual-injection-krkate_pfi--krkate_gdi"
-        CalibrationWorkflowId.FUEL_TRIM -> "#fuel-trim-rk_w-correction"
-        CalibrationWorkflowId.PLSOL -> "#plsol-pressure-to-load-conversion"
-        CalibrationWorkflowId.TORQUE -> "#kflmiop-loadfill-to-torque"
-        CalibrationWorkflowId.TIMING -> "#kfzwop-optimal-ignition-timing"
-        CalibrationWorkflowId.LDRPID -> "#ldrpid-feed-forward-pid"
+    override fun offersStep(step: CalibrationStepId, tables: List<Pair<TableDefinition, Map3d>>): Boolean {
+        if (step != CalibrationStepId.PFI_SHARE) return true
+        return PFI_FAMILIES.any { family ->
+            val catalog = Ds1MapWriteTargetPolicy.discoverTargets(family, tables)
+            catalog.nativeTables.isNotEmpty() || catalog.hasSwitchSlots
+        }
+    }
+
+    override fun stepGuide(step: CalibrationStepId, view: String?): String = "documentation/med17-calibration-guide.md" + when (step) {
+        CalibrationStepId.INJECTORS ->
+            if (view.equals("Dual Injection", ignoreCase = true)) "#dual-injection-krkate_pfi--krkate_gdi"
+            else "#fueling-krkate--injector-scaling"
+        CalibrationStepId.PFI_SHARE -> "#dual-injection-krkate_pfi--krkate_gdi"
+        CalibrationStepId.FUEL_TRIM -> "#fuel-trim-rk_w-correction"
+        CalibrationStepId.TORQUE_TIMING ->
+            if (isTimingView(view)) "#kfzwop-optimal-ignition-timing" else "#kflmiop-loadfill-to-torque"
+        CalibrationStepId.SIGNAL_CHAIN -> "#optimizer-med17"
+        CalibrationStepId.BOOST_REQUEST -> "#plsol-pressure-to-load-conversion"
+        CalibrationStepId.BOOST_CONTROL -> "#ldrpid-feed-forward-pid"
         else -> ""
     }
 
-    override val optimizerGuide: String? = "documentation/med17-calibration-guide.md#optimizer-med17"
+    private val PFI_FAMILIES = listOf(
+        CalibrationMapFamily.KRKATE_PFI,
+        CalibrationMapFamily.PFI_SHARE_WARM,
+        CalibrationMapFamily.PFI_SHARE_AVG_TEMP,
+    )
+
+    private fun isTimingView(view: String?): Boolean =
+        view != null && view.split(" / ").any {
+            val t = it.trim()
+            t.equals(nomenclature.kfzwopLabel, ignoreCase = true) || t.equals("KFZW", ignoreCase = true)
+        }
 }

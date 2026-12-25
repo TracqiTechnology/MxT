@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
@@ -86,8 +88,7 @@ class NewCarMed17ReplayTest : ProjectReplayTest() {
             }
             assertEquals(xdfSource.name, text("config-file-name-xdf"))
 
-            openSection("Calibration")
-            openTab("KFLMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             waitUntil(timeoutMillis = WAIT_MS) { exists(cell) && runCatching { text(cell) == "5500.00" }.getOrDefault(false) }
             click("draft-create")   // writes go only into a draft
             waitForTag("draft-banner")
@@ -126,8 +127,7 @@ class NewCarMed17ReplayTest : ProjectReplayTest() {
         assertContentEquals(editedBytes, readBinBytes(draftBin, offset, 2), "the draft's BIN keeps the edit")
         app(chooser) {
             waitForMap("Opt eng tq") { _, m -> m.yAxis.getOrNull(12) == 5000.0 }
-            openSection("Calibration")
-            openTab("KFLMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             waitUntil(timeoutMillis = WAIT_MS) { exists(cell) && runCatching { text(cell) == "5000.00" }.getOrDefault(false) }
         }
         assertContentEquals(stock, restarted.revisionBin(carId, 0).readBytes(), "R0 after the restart")

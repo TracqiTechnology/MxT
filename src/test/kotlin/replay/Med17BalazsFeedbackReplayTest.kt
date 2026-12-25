@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
@@ -246,13 +248,13 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("Bulk corrections")
             val car = createCar(chooser, stock, "RS3", chooseProfileOption = if (xdf == XDF_404E) 0 else null)
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed { FuelTrimBulkApply.enumerateRkwTables(it).size == tables.size }
             click("draft-create")
             waitForTag("draft-banner")
             val draft = draftBin(store, car.id, 1)
             waitUntil(timeoutMillis = WAIT_MS) { ReplayHarness.mapSource()?.value?.canonicalFile == draft.canonicalFile }
-            openTab("Fuel Trim")
+            openStep(CalibrationStepId.FUEL_TRIM)
             val imported = importOnTool(chooser, listOf(log))
             assertTrue(imported.any { it.startsWith("Imported ") }, imported.toString())
             awaitTag("fuel-trim-status", 60_000L) { it.startsWith("✓ Loaded 1 file(s)") }
@@ -321,7 +323,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("Balazs FuelTrim")
             val car = createCar(chooser, stockBin, "RS3 Stage 2 980cc", chooseProfileOption = 0)
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed { FuelTrimBulkApply.enumerateRkwTables(it).size == 63 }
             click("draft-create")
             waitForTag("draft-banner")
@@ -329,7 +331,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             val r0 = store.revisionBin(car.id, 0)
             waitUntil(timeoutMillis = WAIT_MS) { ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile }
 
-            openTab("Fuel Trim")
+            openStep(CalibrationStepId.FUEL_TRIM)
             val imp = importOnTool(chooser, listOf(highPullLog))
             assertTrue(imp.any { it.startsWith("Imported ") }, "High-pull DS1 log must import: $imp")
             awaitTag("fuel-trim-status", 60_000L) { it.startsWith("✓ Loaded 1 file(s)") }
@@ -525,7 +527,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             addCustomer("Balazs 5200")
             val car = createCar(chooser, stockBin, "RS3 5200 mbar", chooseProfileOption = 0)
             carId = car.id
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed {
                 projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null &&
                     projectFixture!!.findMap(CalibrationMapSlot.KFMIRL) != null &&
@@ -538,15 +540,14 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) { ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile }
 
             // A. KFLMIOP: input 5200 MAP / 5200 Boost + RPM 9000 (BEFORE writing!)
-            openTab("KFLMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             waitForTag("kfmiop-output-y_cell_0_15")
             onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
             waitForIdle()
 
             // Verify Boost tab in mbar abs scales to 5200 mbar (NOT 5186!)
-            onNode(hasText("Boost") and hasClickAction()).performClick()
-            waitForIdle()
+            openView("Boost")
             onNode(hasText("mbar abs") and hasClickAction()).performClick()
             waitForIdle()
             val boostTexts = allTexts()
@@ -565,7 +566,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             editCell("kfmiop-output-y_cell_0_15", "9000")
 
             // B. KFLMIRL follows the KFLMIOP on the page, EVEN BEFORE it is written: the 5200-mbar load at 100 % torque AND the edited 9000 RPM.
-            openTab("KFLMIRL")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIRL")
             assertEquals(9000.0, tagText("kfmirl-output-y_cell_0_15").toDouble(), 0.5, "Edited 9000 RPM axis must reach KFLMIRL")
             assertTrue(
                 (0 until 16).any { r -> (0 until 14).any { c -> tagText("kfmirl-calculated-cell-$r-$c").toDouble() in 420.0..loadAt5200 + 0.1 } },
@@ -573,7 +574,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             )
 
             // C. One write -> wait for re-read -> Current (Analyzed) MUST read back 5200/5200!
-            openTab("KFLMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             clickWrite("kfmiop-write-button")
             confirm("Yes")
             assertTrue(textUnder("kfmiop-write-status").contains("Written successfully"), "KFLMIOP 5200/5200 write must succeed")
@@ -589,7 +590,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             assertKfmirlFollows("KFLMIRL")
 
             // E. KFZW write succeeds cleanly (with 475% load + 9000 RPM)
-            openTab("KFZW")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             editCell("kfzw-input-x_cell_0_15", "475")
             editCell("kfzw-output-y_cell_0_19", "9000")
             clickWrite("kfzw-write-button")
@@ -628,7 +629,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
             app(chooser, window = WINDOW) {
                 addCustomer("Balazs $label")
                 val car = createCar(chooser, stockBin, "RS3 $label", chooseProfileOption = 0)
-                openSection("Calibration")
+                openStep(CalibrationStepId.INJECTORS)
                 awaitMapParsed {
                     projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null &&
                         projectFixture!!.findMap(CalibrationMapSlot.KFMIRL) != null &&
@@ -639,7 +640,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
                 val r1 = draftBin(store, car.id, 1)
                 waitUntil(timeoutMillis = WAIT_MS) { ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile }
 
-                openTab("KFLMIOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
                 onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
                 waitForIdle()
@@ -653,7 +654,7 @@ class Med17BalazsFeedbackReplayTest : ProjectReplayTest() {
 
                 assertKfmirlFollows("KFLMIRL")
 
-                openTab("KFZW")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 editCell("kfzw-input-x_cell_0_15", "475")
                 editCell("kfzw-output-y_cell_0_19", "9000")
                 clickWrite("kfzw-write-button")

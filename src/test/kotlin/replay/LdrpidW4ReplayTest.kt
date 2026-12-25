@@ -22,7 +22,6 @@ import replay.LdrpidW4Interactions.cells
 import replay.LdrpidW4Interactions.exists
 import replay.LdrpidW4Interactions.loadLogs
 import replay.LdrpidW4Interactions.openLdrpid
-import replay.LdrpidW4Interactions.openTab
 import replay.LdrpidW4Interactions.refusedWrite
 import replay.LdrpidW4Interactions.showApp
 import replay.LdrpidW4Interactions.textUnder
@@ -165,7 +164,7 @@ class LdrpidW4ReplayTest {
                 assertKeptNotes("after the edit", pair, computed)
 
                 // ── 3. Write KFLDRL ──
-                openTab("KFLDRL")
+                openView("KFLDRL")
                 val drlShown = assertShownKfldrl("KFLDRL after the edit", pair, boost, computed, stock)
                 assertEquals("Written", write("KFLDRL"), "KFLDRL write status")
                 val afterDrl = open.bytes()
@@ -176,17 +175,17 @@ class LdrpidW4ReplayTest {
 
                 // ── 4. Load again on the written BIN: rows kept from it show the written words ──
                 loadLogs(chooser, directory, button)
-                openTab("KFLDRL")
+                openView("KFLDRL")
                 assertSameOrFromBin(
                     "KFLDRL reloaded", kfldrlCells(), drlShown, expected.computed, wordsAt(afterDrl, pair.platform.drlZ, DRL_COLS)
                 )
-                openTab("Boost tables")
+                openView("Boost tables")
                 applyEdits(pair)
-                openTab("KFLDRL")
+                openView("KFLDRL")
                 assertGrid("KFLDRL reloaded and fixed again", drlShown, kfldrlCells())
 
                 // ── 5. Write KFLDIMX ──
-                openTab("KFLDIMX")
+                openView("KFLDIMX")
                 val imxShown = assertShownKfldimx("KFLDIMX after the edit", pair, boost, computed)
                 assertEquals("Written", write("KFLDIMX"), "KFLDIMX write status")
                 val afterImx = open.bytes()
@@ -198,11 +197,11 @@ class LdrpidW4ReplayTest {
                 // ── 6. The same logs and fix on the written BIN write the same bytes ──
                 loadLogs(chooser, directory, button)
                 applyEdits(pair)
-                openTab("KFLDRL")
+                openView("KFLDRL")
                 assertGrid("KFLDRL before writing again", drlShown, kfldrlCells())
                 assertEquals("Written", write("KFLDRL"), "second KFLDRL write status")
                 assertUnchanged("writing KFLDRL again", afterImx, open.bytes())
-                openTab("KFLDIMX")
+                openView("KFLDIMX")
                 assertEquals(imxAxisTexts(pair), kfldimxAxis(), "KFLDIMX load axis before writing again")
                 assertSameOrFromBin(
                     "KFLDIMX before writing again", kfldimxCells(), imxShown, computed,
@@ -222,11 +221,11 @@ class LdrpidW4ReplayTest {
                 openLdrpid()
                 loadLogs(chooser, directory, button)
                 assertKeptNotes("reopened (same car)", pair, expected.computed)
-                openTab("KFLDRL")
+                openView("KFLDRL")
                 assertSameOrFromBin(
                     "KFLDRL reopened (same car)", kfldrlCells(), drlShown, expected.computed, wordsAt(drafted, pair.platform.drlZ, DRL_COLS)
                 )
-                openTab("KFLDIMX")
+                openView("KFLDIMX")
                 assertSameOrFromBin(
                     "KFLDIMX reopened (same car)", kfldimxCells(), imxShown, expected.computed, wordsAt(drafted, pair.platform.imxZ, IMX_COLS)
                 )
@@ -243,11 +242,11 @@ class LdrpidW4ReplayTest {
                 openLdrpid()
                 loadLogs(chooser, directory, button)
                 assertKeptNotes("reopened", pair, expected.computed)
-                openTab("KFLDRL")
+                openView("KFLDRL")
                 assertSameOrFromBin(
                     "KFLDRL reopened", kfldrlCells(), drlShown, expected.computed, wordsAt(image, pair.platform.drlZ, DRL_COLS)
                 )
-                openTab("KFLDIMX")
+                openView("KFLDIMX")
                 assertEquals(imxAxisTexts(pair), kfldimxAxis(), "KFLDIMX load axis reopened")
                 assertSameOrFromBin(
                     "KFLDIMX reopened", kfldimxCells(), imxShown, expected.computed, wordsAt(image, pair.platform.imxZ, IMX_COLS)
@@ -265,7 +264,7 @@ class LdrpidW4ReplayTest {
     }
 
     private fun ComposeUiTest.applyEdits(pair: LdrpidW4.Pair) {
-        openTab("Boost tables")
+        openView("Boost tables")
         for (edit in pair.expected.edits) editCell("ldrpid-nonlinear-cell-${edit.row}-${edit.col}", edit.text)
     }
 

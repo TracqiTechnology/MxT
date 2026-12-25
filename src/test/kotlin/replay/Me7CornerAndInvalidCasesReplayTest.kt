@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -110,15 +112,15 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             addCustomer("Direct User")
             createCar(chooser, stockBin, "2000 Audi S4 Direct")
             // Real user path: jump straight from Revisions -> Calibration without visiting Setup first!
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             waitUntil(timeoutMillis = WAIT_MS) {
                 projectFixture!!.findMap(CalibrationMapSlot.KRKTE) != null &&
                     projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null &&
                     projectFixture!!.findMap(CalibrationMapSlot.MLHFM) != null
             }
-            openTab("Fueling")
+            openStep(CalibrationStepId.INJECTORS)
             waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-bin-value") && text("krkte-bin-value") == "In BIN: 0.097680 ms/%" }
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitForTag("kfmiop-output-y_cell_0_15")
         }
     }
@@ -138,13 +140,13 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             val car = createCar(chooser, stockBin, "S4 KRKTE Edge")
             openSection("Setup")
             awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.KRKTE) != null }
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             click("draft-create")
             waitForTag("draft-banner")
             val r1 = draftBin(store, car.id, 1)
             waitUntil(timeoutMillis = WAIT_MS) { ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile }
 
-            openTab("Fueling")
+            openStep(CalibrationStepId.INJECTORS)
             waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-bin-value") }
             val writeBtn = hasText("Write KRKTE to Rev. 1") and hasClickAction()
             onNode(writeBtn).assertExists()
@@ -219,13 +221,13 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             val car = createCar(chooser, stockBin, "S4 KFMIOP Edge")
             openSection("Setup")
             awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null }
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             click("draft-create")
             waitForTag("draft-banner")
             val r1 = draftBin(store, car.id, 1)
             waitUntil(timeoutMillis = WAIT_MS) { ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile }
 
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitForTag("kfmiop-output-y_cell_0_15")
             val writeBtn = hasTestTag("kfmiop-write-button")
 
@@ -323,14 +325,14 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null }
                 assignStockKfurlAndKfprg()
 
-                openSection("Calibration")
+                openStep(CalibrationStepId.INJECTORS)
                 click("draft-create")
                 waitForTag("draft-banner")
                 val r1 = draftBin(store, car.id, 1)
                 val r0 = store.revisionBin(car.id, 0)
 
                 // A. Wrong-platform DS1 + empty + corrupt CSV rejected by import into R0
-                openTab("Closed Loop")
+                openStep(CalibrationStepId.CLOSED_LOOP)
                 val badResults = importOnTool(chooser, listOf(ds1Log, emptyCsv, garbageCsv))
                 assertTrue(badResults.none { it.startsWith("Imported ") }, "DS1/empty/corrupt logs must NOT import into ME7 R0: $badResults")
 
@@ -339,7 +341,7 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 assertTrue(zResults.any { it.startsWith("Imported ") }, "Valid ME7 zero-WOT log imports into R0: $zResults")
 
                 // On WDKUGDN: non-cam ME7Logger log (lacks wnwsrm_w) is excluded cleanly -> base cam row calculated & Write enabled
-                openTab("WDKUGDN")
+                openStep(CalibrationStepId.ALPHA_N)
                 waitUntil(timeoutMillis = WAIT_MS) { exists("wdkugdn-excluded-logs") }
                 val excludedNote = tagText("wdkugdn-excluded-logs")
                 assertTrue(
@@ -351,13 +353,13 @@ class Me7CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 onNode(hasText("Write WDKUGDN to Rev. 1") and hasClickAction() and isEnabled()).assertExists()
 
                 // On LDRPID: zero-WOT log has no WOT rows -> Write buttons stay disabled, zero bytes changed
-                openTab("LDRPID")
+                openStep(CalibrationStepId.BOOST_CONTROL)
                 waitUntil(timeoutMillis = WAIT_MS) { exists("ldrpid-write-kfldrl") }
                 onNodeWithTag("ldrpid-write-kfldrl").assertIsNotEnabled()
                 onNodeWithTag("ldrpid-write-kfldimx").assertIsNotEnabled()
 
                 // On Optimizer: zero-WOT log produces 0 WOT rows, offers NO maps and NO write button
-                openSection("Optimizer")
+                openStep(CalibrationStepId.SIGNAL_CHAIN)
                 awaitAnalysis(0)
                 assertTrue(offeredExports().isEmpty(), "Zero-WOT Optimizer must offer no exports, got ${offeredExports()}")
 

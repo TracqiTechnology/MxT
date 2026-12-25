@@ -12,13 +12,13 @@ import data.model.EcuPlatform
 import domain.model.optimizer.OptimizerCalculator
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
+import replay.OptimizerW9Interactions.openView
 import replay.OptimizerW9Interactions.applyProfile
 import replay.OptimizerW9Interactions.assertKfldimxCells
 import replay.OptimizerW9Interactions.awaitAnalysis
 import replay.OptimizerW9Interactions.exportSelected
 import replay.OptimizerW9Interactions.logDirectoryWithoutPvdg1
 import replay.OptimizerW9Interactions.offeredExports
-import replay.OptimizerW9Interactions.openTab
 import replay.OptimizerW9Interactions.reloadLogs
 import replay.OptimizerW9Interactions.selectBoostControlMode
 import replay.OptimizerW9Interactions.selectLink
@@ -119,7 +119,7 @@ class OptimizerChainReplayTest {
                     setContent { open.fixture.ProvideKoin { OptimizerScreen() } }
                     waitForIdle()
                     awaitAnalysis(pair.wotRows)
-                    openTab("Signal chain")
+                    openView("Signal chain")
                     val expect = OptimizerChain.ME7
                     val twice = "Can't check: KFURL is defined twice in the definition file"
                     for (link in listOf("PLSOL", "VE")) {
@@ -411,7 +411,7 @@ class OptimizerChainReplayTest {
                     // ── The app re-parses the draft's BIN and shows the written words ──
                     open.awaitShownMatchesDisk()
                     waitForIdle()
-                    openTab("Boost Control")
+                    openView("Boost Control")
                     assertKfldimxCells("Current KFLDIMX after the write", "opt-kfldimx-current", pair) { it.raw8 * OptimizerW9.Z_FACTOR }
 
                     // ── Reopen the written BIN in a fresh session (a new car, its R0 given the same logs) ──
@@ -427,7 +427,7 @@ class OptimizerChainReplayTest {
                     OptimizerW9Interactions.openCarWithLogs(directory)
                     reloadLogs()
                     awaitAnalysis(pair.wotRows)
-                    openTab("Boost Control")
+                    openView("Boost Control")
                     assertKfldimxCells("Current KFLDIMX, reopened", "opt-kfldimx-current", pair) { it.raw8 * OptimizerW9.Z_FACTOR }
                     assertTrue(written.contentEquals(open.bytes()), "reopening must not change the BIN")
                 }
@@ -446,7 +446,7 @@ class OptimizerChainReplayTest {
 
     /** Opens the Signal chain tab and collects every difference from [expect] into [problems]. */
     private fun ComposeUiTest.chainProblems(expect: OptimizerChain.Expect, problems: MutableList<String>) {
-        openTab("Signal chain")
+        openView("Signal chain")
         fun check(what: String, expected: Any?, actual: Any?) {
             if (expected != actual) problems += "${expect.label} $what: shows $actual, expected $expected"
         }

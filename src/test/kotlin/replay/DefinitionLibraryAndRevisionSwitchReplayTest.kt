@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
 import java.io.File
@@ -69,7 +71,7 @@ class DefinitionLibraryAndRevisionSwitchReplayTest : ProjectReplayTest() {
             assertEquals(logs0Right, logs1Right, 1f, "Logs column must stay aligned across rows with/without buttons")
 
             // Open Calibration: DraftBanner clearly shows both R1 · v1.9.6 and the 2nd XDF filename
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             waitForTag("draft-bar")
             assertTrue(text("draft-context-bin").contains("Rev. 1"), "Calibration banner names active revision")
             assertTrue(text("draft-context-bin").contains("v1.9.6"), "Calibration banner names active binary name")
@@ -86,7 +88,7 @@ class DefinitionLibraryAndRevisionSwitchReplayTest : ProjectReplayTest() {
             assertEquals(1, projectFixture!!.openCar?.revisions?.firstOrNull { it.onTheCar }?.number, "R1 remains On the car")
 
             // Back to Calibration: DraftBanner now shows R0 · Stock and the 1st XDF, and branches draft from R0
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             waitForTag("draft-bar")
             assertTrue(text("draft-context-bin").contains("Rev. 0"))
             assertTrue(text("draft-context-def").contains(firstXdf.name))

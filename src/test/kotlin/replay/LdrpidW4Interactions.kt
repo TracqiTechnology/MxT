@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.key
@@ -61,14 +63,8 @@ object LdrpidW4Interactions {
         waitForIdle()
     }
 
-    fun ComposeUiTest.openTab(title: String) {
-        onNode(hasText(title) and hasClickAction()).performClick()
-        waitForIdle()
-    }
-
     fun ComposeUiTest.openLdrpid() {
-        openTab("Calibration")
-        openTab("LDRPID")
+        openStep(CalibrationStepId.BOOST_CONTROL)
     }
 
     private fun SemanticsNode.walk(visit: (SemanticsNode) -> Unit) {
@@ -119,7 +115,7 @@ object LdrpidW4Interactions {
      * load button is gone: the file dialog only imports.
      */
     fun ComposeUiTest.loadLogs(chooser: FakeFileChooser, directory: File, buttonText: String) {
-        openTab("Boost tables")
+        openView("Boost tables")
         assertTrue(!exists("ldrpid-load-logs"), "a car's LDRPID reads its revision's logs and has no \"$buttonText\" button")
         with(RevisionLogsInteractions) {
             provideLogs(chooser, directory.listFiles()!!.filter { it.isFile }.toList())

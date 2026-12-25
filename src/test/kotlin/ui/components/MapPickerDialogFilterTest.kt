@@ -3,7 +3,7 @@ package ui.components
 import data.model.EcuPlatform
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
-import ui.navigation.CalibrationTab
+import ecu.registry.EcuModules
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -149,13 +149,13 @@ class MapPickerDialogFilterTest {
     }
 
     /**
-     * Verify that CalibrationTab.label gives the base (ME7) name that XDFs use,
-     * NOT the platform-specific display label.
+     * Verify that ME7 workflow nomenclature gives the base (ME7) names that XDFs use,
+     * NOT platform-specific display overrides.
      */
     @Test
-    fun `CalibrationTab base labels match XDF calibration codes`() {
-        // These are the base labels that should be used as initialFilter
-        assertEquals("KFVPDKSD/E", CalibrationTab.KFVPDKSD.label)
-        assertEquals("WDKUGDN", CalibrationTab.WDKUGDN.label)
+    fun `ME7 workflow nomenclature base labels match XDF calibration codes`() {
+        val me7 = EcuModules.forPlatform(EcuPlatform.ME7).workflow.nomenclature
+        assertEquals("KFVPDKSD/E", me7.kfvpdksdLabel)
+        assertEquals("WDKUGDN", me7.wdkugdnLabel)
     }
 }

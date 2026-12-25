@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -10,7 +12,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import data.model.EcuPlatform
 import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.openRail
-import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ClosedOpenLoopW8.exists
 import replay.ClosedOpenLoopW8.textExists
@@ -76,7 +77,7 @@ class LogLoaderRefusalReplayTest {
             val stock = s.bytes()
             val log = ClosedOpenLoopW8.logCopy(LDRPID_LOG)
             app(chooser) {
-                openRail("Optimizer")
+                openStep(CalibrationStepId.SIGNAL_CHAIN)
                 importOnTool(chooser, listOf(log))
                 assertRefused("Optimizer", "opt", reason)
                 assertTrue(!exists("opt-analysis-summary"), "no analysis of a log that was not read")
@@ -94,7 +95,7 @@ class LogLoaderRefusalReplayTest {
             val good = ClosedOpenLoopW8.logCopy(OPEN_LOOP_LOG)
             val wrong = ClosedOpenLoopW8.logCopy(LDRPID_LOG)
             app(chooser) {
-                openRail("Optimizer")
+                openStep(CalibrationStepId.SIGNAL_CHAIN)
                 importOnTool(chooser, listOf(good))
                 assertTrue(waitFor(60_000) { exists("opt-analysis-summary") }, "the usable log gave no analysis")
                 assertTrue(!exists("opt-log-problem"), "a usable log carries no refusal")
@@ -114,7 +115,7 @@ class LogLoaderRefusalReplayTest {
         onMed9 { _, chooser ->
             val good = ClosedOpenLoopW8.logCopy(OPEN_LOOP_LOG)
             app(chooser) {
-                openRail("Optimizer")
+                openStep(CalibrationStepId.SIGNAL_CHAIN)
                 importOnTool(chooser, listOf(good))
                 assertTrue(waitFor(60_000) { exists("opt-analysis-summary") }, "the usable log gave no analysis")
                 assertTrue(!exists("opt-log-problem"), "a usable log carries no refusal")
@@ -131,8 +132,7 @@ class LogLoaderRefusalReplayTest {
             val stock = s.bytes()
             val log = ClosedOpenLoopW8.logCopy(CLOSED_LOOP_LOG)
             app(chooser) {
-                openRail("Calibration")
-                openTab("LDRPID")
+                openStep(CalibrationStepId.BOOST_CONTROL)
                 importOnTool(chooser, listOf(log))
                 assertLdrpidRefused(reason)
             }
@@ -148,8 +148,7 @@ class LogLoaderRefusalReplayTest {
             val good = ClosedOpenLoopW8.logCopy(LDRPID_LOG)
             val wrong = ClosedOpenLoopW8.logCopy(CLOSED_LOOP_LOG)
             app(chooser) {
-                openRail("Calibration")
-                openTab("LDRPID")
+                openStep(CalibrationStepId.BOOST_CONTROL)
                 importOnTool(chooser, listOf(good))
                 assertTrue(waitFor(60_000) { exists("ldrpid-nonlinear-cell-0-0") }, "the usable log gave no tables")
                 assertTrue(!exists("ldrpid-log-status"), "a usable log carries no refusal")
@@ -168,8 +167,7 @@ class LogLoaderRefusalReplayTest {
         onMed9 { _, chooser ->
             val good = ClosedOpenLoopW8.logCopy(LDRPID_LOG)
             app(chooser) {
-                openRail("Calibration")
-                openTab("LDRPID")
+                openStep(CalibrationStepId.BOOST_CONTROL)
                 importOnTool(chooser, listOf(good))
                 assertTrue(waitFor(60_000) { exists("ldrpid-nonlinear-cell-0-0") }, "the usable log gave no tables")
                 assertTrue(!exists("ldrpid-log-status"), "a usable log carries no refusal")
@@ -186,8 +184,7 @@ class LogLoaderRefusalReplayTest {
             val stock = s.bytes()
             val log = ClosedOpenLoopW8.logCopy(CLOSED_LOOP_LOG)
             app(chooser) {
-                openRail("Calibration")
-                openTab("PLSOL")
+                openStep(CalibrationStepId.BOOST_REQUEST)
                 importOnTool(chooser, listOf(log))
                 assertRefused("PLSOL", "plsol", reason)
                 assertTrue(!textExists(LOGGED_LEGEND), "no logged points of a log that was not read")
@@ -206,8 +203,7 @@ class LogLoaderRefusalReplayTest {
             val wrong = ClosedOpenLoopW8.logCopy(CLOSED_LOOP_LOG)
             val good = ClosedOpenLoopW8.logCopy(LDRPID_LOG)
             app(chooser) {
-                openRail("Calibration")
-                openTab("PLSOL")
+                openStep(CalibrationStepId.BOOST_REQUEST)
                 importOnTool(chooser, listOf(wrong))
                 assertRefused("PLSOL", "plsol", reason)
 
@@ -225,8 +221,7 @@ class LogLoaderRefusalReplayTest {
         onMed9 { _, chooser ->
             val good = ClosedOpenLoopW8.logCopy(LDRPID_LOG)
             app(chooser) {
-                openRail("Calibration")
-                openTab("PLSOL")
+                openStep(CalibrationStepId.BOOST_REQUEST)
                 importOnTool(chooser, listOf(good))
                 waitFor(30_000) { toolLogsLabel() == "1 log from Rev. 0" }
                 waitFor(3_000) { false } // time for a refusal to appear, if the screen were still to make one

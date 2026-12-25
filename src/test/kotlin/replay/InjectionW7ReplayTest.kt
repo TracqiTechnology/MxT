@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -18,7 +20,6 @@ import data.writer.BinWriter
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.openRail
-import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ClosedOpenLoopW8.clickForFile
 import replay.RevisionLogsInteractions.importOnTool
@@ -82,8 +83,7 @@ class InjectionW7ReplayTest {
         val stock = s.bytes()
         var written = stock
         app {
-            openRail("Calibration")
-            openTab("KFZWOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
             val kfzwop = s.fixture.findMap(CalibrationMapSlot.KFZWOP)?.first ?: fail("the profile selected no KFZWOP")
             assertEquals(InjectionW7.KFZWOP_Z, kfzwop.zAxis.address, "KFZWOP z address")
             assertEquals(InjectionW7.LOAD_AXIS, kfzwop.xAxis?.address, "KFZWOP load axis address")
@@ -132,8 +132,7 @@ class InjectionW7ReplayTest {
         reopen(pair, s) { fresh ->
             assertContentEquals(written, fresh.bytes(), "the reopened BIN is the written one")
             app {
-                openRail("Calibration")
-                openTab("KFZWOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
                 awaitCell("kfzwop-calculated-cell-4-10", degrees(26))
                 assertKfzwopAfterBoth("reopened")
             }
@@ -217,9 +216,8 @@ class InjectionW7ReplayTest {
         val stock = s.bytes()
         var written = stock
         app {
-            openRail("Calibration")
-            openTab("Fueling")
-            openTab("KRKATE")
+            openStep(CalibrationStepId.INJECTORS, "Fueling")
+            openView("KRKATE")
             // The anchor: what the BIN holds, hand-decoded.
             assertText("krkte-bin-value", "In BIN: 0.238396 ms/%")
             // 2.48 dm3 over 5 cylinders.
@@ -238,17 +236,16 @@ class InjectionW7ReplayTest {
             awaitText("krkte-bin-value", "In BIN: 0.078781 ms/%")
 
             // Hand off by navigation: the port injector tab works from the value just written.
-            openTab("Dual Injection")
+            openStep(CalibrationStepId.INJECTORS, "Dual Injection")
             awaitText("dual-injection-pfi-current", "KRKATE_PFI in BIN: 0.078781 ms/%")
         }
         reopen(pair, s) { fresh ->
             assertContentEquals(written, fresh.bytes(), "the reopened BIN is the written one")
             assertEquals(InjectionW7.PFI_440, bytes(fresh.bytes(), PFI, 2), "KRKATE_PFI after reopening")
             app {
-                openRail("Calibration")
-                openTab("Fueling")
+                openStep(CalibrationStepId.INJECTORS, "Fueling")
                 awaitText("krkte-bin-value", "In BIN: 0.078781 ms/%")
-                openTab("Dual Injection")
+                openStep(CalibrationStepId.INJECTORS, "Dual Injection")
                 awaitText("dual-injection-pfi-current", "KRKATE_PFI in BIN: 0.078781 ms/%")
             }
         }
@@ -280,8 +277,7 @@ class InjectionW7ReplayTest {
         val stock = s.bytes()
         var written = stock
         app {
-            openRail("Calibration")
-            openTab("Dual Injection")
+            openStep(CalibrationStepId.INJECTORS, "Dual Injection")
             assertText("dual-injection-pfi-current", "KRKATE_PFI in BIN: 0.238396 ms/%")
             // The profile's stock DAZA port injector: 145 cc/min.
             field(FLOW, 0).assertTextContains("145.0")
@@ -303,7 +299,7 @@ class InjectionW7ReplayTest {
             )
 
             // ── 4. Direct injectors 1077 -> 1615.5 cc/min (1.5x flow -> 2/3 KRKATE) ──
-            openTab("Direct Injector")
+            openView("Direct Injector")
             assertText("dual-injection-gdi-current", "KRKATE_GDI in BIN: 0.032156 ms/%")
             field(FLOW, 0).assertTextContains("1077.0")
             written = scaleAndWrite(
@@ -318,10 +314,9 @@ class InjectionW7ReplayTest {
         reopen(pair, s) { fresh ->
             assertContentEquals(written, fresh.bytes(), "the reopened BIN is the written one")
             app {
-                openRail("Calibration")
-                openTab("Dual Injection")
+                openStep(CalibrationStepId.INJECTORS, "Dual Injection")
                 awaitText("dual-injection-pfi-current", "KRKATE_PFI in BIN: 0.119198 ms/%")
-                openTab("Direct Injector")
+                openView("Direct Injector")
                 awaitText("dual-injection-gdi-current", "KRKATE_GDI in BIN: 0.021437 ms/%")
             }
             assertContentEquals(written, fresh.bytes(), "looking changes nothing")
@@ -402,8 +397,7 @@ class InjectionW7ReplayTest {
         var filledCurves: List<List<Pair<Double, Double>>> = emptyList()
         var typedCurves: List<List<Pair<Double, Double>>> = emptyList()
         app(chooser) {
-            openRail("Calibration")
-            openTab("PLSOL")
+            openStep(CalibrationStepId.BOOST_REQUEST)
             for (value in listOf("1013.0", "20.0", "0.1037", "0.0", "2.48", "7000")) fieldHolding(value).assertExists()
             assertEquals(requested, chartSeries().map { it.name }, "series before any log")
             // A car's PLSOL reads its revision's logs: the hidden "Load DS1 Logs" is an import link now.
@@ -442,8 +436,8 @@ class InjectionW7ReplayTest {
             filledCurves = requestedCurves()
             assertRequested("the log means, PSI", MEANS_HPA, 1002.4, psi = true)
             assertTrue(filledCurves != profileCurves, "the curves did not follow the log means")
-            openTab("KFZWOP")
-            openTab("PLSOL")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
+            openStep(CalibrationStepId.BOOST_REQUEST)
             assertInputs("back from KFZWOP", means, filledCurves)
         }
         assertContentEquals(stock, s.bytes(), "PLSOL writes nothing")
@@ -452,8 +446,7 @@ class InjectionW7ReplayTest {
         val savedSetup = s.fixture.openCar!!.setup
         DraftSessions.open(File(InjectionW7.XDF), s.binFile, family = EcuPlatform.MED17, setup = savedSetup).use { fresh ->
             app {
-                openRail("Calibration")
-                openTab("PLSOL")
+                openStep(CalibrationStepId.BOOST_REQUEST)
                 assertInputs("a new session after the logs", means, filledCurves)
                 assertEquals(requested, chartSeries().map { it.name }, "${pair.label}: logs are not kept")
 
@@ -466,14 +459,13 @@ class InjectionW7ReplayTest {
                 typedCurves = requestedCurves()
                 assertRequested("the typed inputs, PSI", TYPED_HPA, 990.0, psi = true)
                 assertTrue(typedCurves != filledCurves, "the curves did not follow the typed values")
-                openTab("KFZWOP")
-                openTab("PLSOL")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
+                openStep(CalibrationStepId.BOOST_REQUEST)
                 assertInputs("back from KFZWOP after typing", typed, typedCurves)
             }
             DraftSessions.reopenSameCar(fresh)
             app {
-                openRail("Calibration")
-                openTab("PLSOL")
+                openStep(CalibrationStepId.BOOST_REQUEST)
                 assertInputs("a new session after typing", typed, typedCurves)
             }
         }

@@ -3,7 +3,9 @@ package ecu.me7
 import data.model.EcuPlatform
 import data.model.StabilityLevel
 import ecu.api.EcuWorkflowDescriptor
-import ecu.api.EcuWorkflowDescriptor.CalibrationWorkflowId
+import ecu.api.EcuWorkflowDescriptor.CalibrationGroup
+import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.api.EcuWorkflowDescriptor.ToolsWorkflowId
 import ecu.shared.StandardWorkflowCopy
 
@@ -53,18 +55,29 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
 
     override val plsolCopy = StandardWorkflowCopy.STATIC_VE_PLSOL_COPY
 
-    override val calibrationWorkflows: List<CalibrationWorkflowId> = listOf(
-        CalibrationWorkflowId.FUELING,
-        CalibrationWorkflowId.CLOSED_LOOP,
-        CalibrationWorkflowId.OPEN_LOOP,
-        CalibrationWorkflowId.PLSOL,
-        CalibrationWorkflowId.TORQUE,
-        CalibrationWorkflowId.TIMING,
-        CalibrationWorkflowId.KFVPDKSD,
-        CalibrationWorkflowId.WDKUGDN,
-        CalibrationWorkflowId.LDRPID,
-        CalibrationWorkflowId.INTAKE_TEMP,
-        CalibrationWorkflowId.ME7_MAPS
+    override val calibrationGroups: List<CalibrationGroup> = listOf(
+        CalibrationGroup(
+            CalibrationGroupId.FUELING,
+            listOf(CalibrationStepId.INJECTORS, CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP)
+        ),
+        CalibrationGroup(
+            CalibrationGroupId.AIR_MODEL,
+            listOf(CalibrationStepId.MAP_SENSOR, CalibrationStepId.VE_MODEL, CalibrationStepId.ALPHA_N)
+        ),
+        CalibrationGroup(
+            CalibrationGroupId.TORQUE_TIMING,
+            listOf(CalibrationStepId.TORQUE_TIMING)
+        ),
+        CalibrationGroup(
+            CalibrationGroupId.BOOST,
+            listOf(
+                CalibrationStepId.SIGNAL_CHAIN,
+                CalibrationStepId.BOOST_REQUEST,
+                CalibrationStepId.THROTTLE_HANDOFF,
+                CalibrationStepId.BOOST_CONTROL,
+                CalibrationStepId.INTAKE_TEMP
+            )
+        )
     )
 
     override val toolsWorkflows: List<ToolsWorkflowId> = listOf(
@@ -73,20 +86,25 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
         ToolsWorkflowId.RAM_SNIFFER
     )
 
-    override fun calibrationGuide(id: CalibrationWorkflowId): String = "documentation/me7-calibration-guide.md" + when (id) {
-        CalibrationWorkflowId.FUELING -> "#fueling-krkte--injector-scaling"
-        CalibrationWorkflowId.CLOSED_LOOP -> "#closed-loop-mlhfm"
-        CalibrationWorkflowId.OPEN_LOOP -> "#open-loop-mlhfm"
-        CalibrationWorkflowId.PLSOL -> "#plsol---pressure-to-load-conversion"
-        CalibrationWorkflowId.TORQUE -> "#kfmiop-loadfill-to-torque"
-        CalibrationWorkflowId.TIMING -> "#kfzwop-optimal-ignition-timing"
-        CalibrationWorkflowId.KFVPDKSD -> "#kfvpdksd-throttle-transition"
-        CalibrationWorkflowId.WDKUGDN -> "#wdkugdn-throttle-body-choke-point"
-        CalibrationWorkflowId.LDRPID -> "#ldrpid-feed-forward-pid"
-        CalibrationWorkflowId.INTAKE_TEMP -> "#intake-temp-beta"
-        CalibrationWorkflowId.ME7_MAPS -> "#limits--map-beta"
+    override fun stepGuide(step: CalibrationStepId, view: String?): String = "documentation/me7-calibration-guide.md" + when (step) {
+        CalibrationStepId.INJECTORS -> "#fueling-krkte--injector-scaling"
+        CalibrationStepId.CLOSED_LOOP -> "#closed-loop-mlhfm"
+        CalibrationStepId.OPEN_LOOP -> "#open-loop-mlhfm"
+        CalibrationStepId.MAP_SENSOR -> "#limits--map-beta"
+        CalibrationStepId.VE_MODEL, CalibrationStepId.SIGNAL_CHAIN -> "#optimizer"
+        CalibrationStepId.ALPHA_N -> "#wdkugdn-throttle-body-choke-point"
+        CalibrationStepId.TORQUE_TIMING ->
+            if (isTimingView(view)) "#kfzwop-optimal-ignition-timing" else "#kfmiop-loadfill-to-torque"
+        CalibrationStepId.BOOST_REQUEST -> "#plsol---pressure-to-load-conversion"
+        CalibrationStepId.THROTTLE_HANDOFF -> "#kfvpdksd-throttle-transition"
+        CalibrationStepId.BOOST_CONTROL -> "#ldrpid-feed-forward-pid"
+        CalibrationStepId.INTAKE_TEMP -> "#intake-temp-beta"
         else -> ""
     }
 
-    override val optimizerGuide: String? = "documentation/me7-calibration-guide.md#optimizer"
+    private fun isTimingView(view: String?): Boolean =
+        view != null && view.split(" / ").any {
+            val t = it.trim()
+            t.equals(nomenclature.kfzwopLabel, ignoreCase = true) || t.equals("KFZW", ignoreCase = true)
+        }
 }

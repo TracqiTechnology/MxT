@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.test.ExperimentalTestApi
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
@@ -38,8 +40,7 @@ class SettingsCaptureReplayTest : ProjectReplayTest() {
             carId = createCar(chooser, bin, "Settings car").id
             openSection("Setup")
             waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null }
-            openSection("Calibration")
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitForTag("kfmiop-target-boost-pressure")
             typeInto("kfmiop-target-boost-pressure", typed)
             assertEquals(2345.0, projectFixture!!.settings.kfmiopSettings.value.maxBoostPressure, "the screen applied what was typed")

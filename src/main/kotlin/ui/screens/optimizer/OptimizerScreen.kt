@@ -30,7 +30,6 @@ import domain.model.simulator.Me7Simulator
 import domain.port.BinWriteOutcome
 import ui.components.BinWriteStatus
 import ui.components.ChartSeries
-import ui.components.HowToUseLink
 import ui.components.LineChart
 import ui.components.LocalFileChooser
 import ui.components.MapTable
@@ -53,7 +52,7 @@ import ui.theme.*
 import java.io.File
 
 @Composable
-fun OptimizerScreen() {
+fun OptimizerScreen(initialTab: String? = null) {
     val vm = rememberOptimizerViewModel()
     val state by vm.uiState.collectAsState()
     val scrollState = rememberScrollState()
@@ -64,6 +63,14 @@ fun OptimizerScreen() {
     }
     LaunchedEffect(toolLogsInput) {
         vm.onToolLogsChanged(toolLogsInput)
+    }
+
+    var initialTabApplied by remember(initialTab) { mutableStateOf(false) }
+    LaunchedEffect(initialTab, state.tabTitles, initialTabApplied) {
+        if (!initialTabApplied && initialTab != null && initialTab in state.tabTitles) {
+            vm.openTabByTitle(initialTab)
+            initialTabApplied = true
+        }
     }
 
     // A tab opens at its top, also when "Open map →" was clicked far down the Signal chain tab.
@@ -96,7 +103,6 @@ fun OptimizerScreen() {
                     )
                 }
             }
-            currentEcuModule().workflow.optimizerGuide?.let { HowToUseLink(it, Modifier.padding(end = 8.dp)) }
             TqOutlineButton(
                 text = if (state.showSettings) "Hide settings" else "Settings",
                 onClick = vm::toggleSettings,

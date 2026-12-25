@@ -39,10 +39,9 @@ In order, each platform loading its own example XDF and BIN:
    screens, and the draft workflow. Output: `documentation/images/`, plus `dialogs/`, `narrow/`, `tools/`,
    `components/` (the component gallery), `logs/` and `draft/`.
 2. **MED9** and **Motronic** (public example files): `captureOtherPlatform` captures the configuration
-   screen, every `CalibrationTab` whose `platforms` contains the platform, and every `ToolsTab` that
+   screen, the listed calibration steps (`CalibrationStepId`), and every `ToolsTab` that
    applies. Output: `documentation/images/med9/` and `documentation/images/motronic/`, named
-   `<tab name lower case>_<dir>.png` and `tools_<tab name lower case>_<dir>.png`. A new tab or tool for these
-   platforms is captured without a harness change.
+   `<capture name>_<dir>.png` and `tools_<tab name lower case>_<dir>.png`.
 3. **MED17**: `example/med17/404E/404E_normal.xdf` with `MED17_1_62_STOCK.bin`. Output:
    `documentation/images/med17/`, and the 404E draft-workflow scenes in `draft/`.
 4. **README workflow**: `documentation/images/workflow/` follows a fresh ME7 car using the public
@@ -89,7 +88,7 @@ In `src/screenshots/kotlin/ScreenshotHarness.kt`:
 1. If the screen needs a new map preference, add `autoSelectMap(CalibrationMapSlot.X, "MAP_NAME")` to the setup for
    its platform (the ME7 block is near the top of `main`; the MED17 block follows the `404E` load).
 2. Add a `captureScreen("filename.png") { ... }` block that navigates to the target with
-   `NavigationState().navigateToCalibration(CalibrationTab.X)` (or `navigateToTools`, `navigateToCar`) and
+   `carNavState().also { it.openStep(CalibrationStepId.X, view) }` (or `navigateToTools`, `navigateToCar`) and
    renders `MxTApp(navState)`. Use `<dir>/filename.png` for a platform directory.
 3. For log-dependent screens use `captureScreenWithLogData()`; where ME7 logs must be collected before AFR logs
    emit (Open Loop) use `captureScreenWithTwoPhaseLogData()`. `captureAfterTaps()` presses controls before
@@ -100,13 +99,14 @@ In `src/screenshots/kotlin/ScreenshotHarness.kt`:
 
 When auditing the documentation against the current app:
 
-1. **Enumerate the tabs.** Read `src/main/kotlin/ui/navigation/CalibrationTab.kt` and `ToolsTab.kt` for the
-   authoritative lists and their platform assignments. `EcuPlatform` (`core/src/main/kotlin/data/model/EcuPlatform.kt`)
-   defines the platforms: `ME7`, `MED17`, `MED9`, `MOTRONIC`. A tab's label and tooltip can differ per
-   platform (`labelOverrides`, `tooltipOverrides`: `KFMIOP / KFMIRL` is `KFLMIOP / KFLMIRL` on MED17 and `KFMDOPT` on Motronic).
-2. **Cross-reference `README.md`.** Every tab and tool needs, as applicable to its platforms:
+1. **Enumerate the calibration steps.** Read `core/src/main/kotlin/ecu/api/EcuWorkflowDescriptor.kt`
+   (`CalibrationGroupId`, `CalibrationStepId`), each family's `*WorkflowDescriptor.kt` (`calibrationGroups`),
+   `src/main/kotlin/ui/navigation/CalibrationSteps.kt` and `ToolsTab.kt` for the authoritative lists and their
+   platform assignments. `EcuPlatform` (`core/src/main/kotlin/data/model/EcuPlatform.kt`) defines the platforms:
+   `ME7`, `MED17`, `MED9`, `MOTRONIC`.
+2. **Cross-reference `README.md`.** Every step and tool needs, as applicable to its platforms:
    - its name in the table under "What you get for your ECU" (the lists come from each ECU module's
-     `calibrationWorkflows` and `toolsWorkflows`, and the labels from its nomenclature);
+     `calibrationGroups` and `toolsWorkflows`, and the labels from `CalibrationSteps.kt` and its nomenclature);
    - an entry in the Tool Catalog, and a Platform Differences row wherever behaviour differs between platforms;
    - for a tool, a section under Details with a description and usage;
    - the stability tier shown in Feature Maturity (`EcuPlatform.stability`, `StabilityLevel`).
@@ -122,9 +122,9 @@ When auditing the documentation against the current app:
    README (Platform Differences, "How MED9 Works", "How Motronic 3/5 Works", the Tool Catalog), the
    workflow guides `technical/med9/med9-tuning-workflow.md` and
    `technical/motronic/motronic-tuning-workflow.md`, and the screenshots in `documentation/images/med9/` and
-   `documentation/images/motronic/`. Every tab that `CalibrationTab` assigns to them should have an image there
-   and a section in the workflow guide, and each guide's status table must match what the code does (tabs that
-   refuse a platform are listed as refusing). `technical/` is git-ignored except for the allow-list in
+   `documentation/images/motronic/`. Every calibration step that a family's `calibrationGroups` lists should have
+   an image there and a section in the workflow guide, and each guide's status table must match what the code does
+   (steps that refuse a platform are listed as refusing). `technical/` is git-ignored except for the allow-list in
    `.gitignore`: add a `!` rule there for any new file you put under it.
 6. **Verify the pictures.** Every picture a document shows must exist, every file under
    `documentation/images/` must be shown by a document or be a test capture, and every picture needs alt text:
@@ -152,7 +152,7 @@ When auditing the documentation against the current app:
 | File | Role |
 |---|---|
 | `src/screenshots/kotlin/ScreenshotHarness.kt` | Headless screenshot generator |
-| `src/main/kotlin/ui/navigation/CalibrationTab.kt` | Authoritative calibration tab list and platform assignments |
+| `src/main/kotlin/ui/navigation/CalibrationSteps.kt` | Calibration group/step labels, stability badges and lookup helpers |
 | `src/main/kotlin/ui/navigation/ToolsTab.kt` | Authoritative tools tab list and platform assignments |
 | `core/src/main/kotlin/data/model/EcuPlatform.kt` | Platforms, display names and stability tiers |
 | `README.md` | How to use the app, then the reference under Details (landing page) |

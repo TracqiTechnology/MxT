@@ -9,7 +9,9 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.SkikoComposeUiTest
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -163,7 +165,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                         if (proof.defines("KFURL") || proof.defines("DSLGRAD")) waitForTag("setup-5120-hint")
                         if (!ticked("setup-5120-toggle")) press("setup-5120-toggle")
                     }
-                    openSection("Calibration")
+                    openStep(CalibrationStepId.INJECTORS)
                     waitForTag("draft-bar")
                     click("draft-create")
                     waitForTag("draft-banner")
@@ -455,7 +457,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             proof.wrote("Torque monitor", "KFZW_UM", table, before, bin(), shown, direction = 0)
             assertTrue(distances(bin()).all { it in -0.76..4.51 }, "$name: KFZW_UM is off optimal timing: ${distances(bin())}")
             waitUntil("$name: the warning about KFZW_UM is gone", timeoutMillis = WAIT_MS) { !exists("kfzwop-monitor-warning") }
-            openTab("Tables")
+            openView("Tables")
         }
 
         /**
@@ -653,7 +655,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 if (projectFixture!!.findMap(slot) == null) continue
                 val id = if (port) "pfi" else "gdi"
                 tab("DUAL_INJECTION")
-                openTab(if (port) "Port Injector" else "Direct Injector")
+                openView(if (port) "Port Injector" else "Direct Injector")
                 waitForTag("dual-injection-$id-current")
                 val table = table(slot)
                 val before = bin()
@@ -756,7 +758,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun SkikoComposeUiTest.throttleRatio() {
             if (pair.platform != "ME7" || !proof.defines("KFVPDKSD")) return
             tab("KFVPDKSD")
-            openTab("KFVPDKSD Table")
+            openView("KFVPDKSD Table")
             useLogs()
             waitUntil("$name: a suggested KFVPDKSD", timeoutMillis = LOGS_MS) { exists("kfvpdksd-suggested-cell-11-11") && idle() }
             val table = proof.xdf.tables.first { it.name == "KFVPDKSD" }
@@ -928,7 +930,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun SkikoComposeUiTest.boostGains() {
             if (logs.isEmpty() || projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) == null) return
             val prefix = "ldrpid-pid-opt"
-            openTab("PID analysis")
+            openView("PID analysis")
             if (!exists("$prefix-card")) return
             val before = bin()
             val gains = listOf("q0", "q1", "q2").filter { onAllNodes(hasTestTag("$prefix-tab-$it") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }.mapNotNull { q ->
@@ -953,7 +955,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         private fun SkikoComposeUiTest.openLoop(): Boolean {
             val slot = CalibrationMapSlot.MLHFM
             if (pair.platform != "ME7" || projectFixture!!.findMap(slot) == null || pair.isKp) return false
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             tab("OPEN_LOOP")
             val pull = ReplayFixtures.file("example/me7/logs/me7/log_typical_20181230_101420.csv") // recorded with zeitronix.csv
             val lambda = 1 + tune.by(0.10)
@@ -987,7 +989,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         /** LDRPID on real logs: the boost table is the logs' mean, and the duty tables follow from it by Bosch's own procedure. */
         private fun SkikoComposeUiTest.boostControl() {
             if (logs.isEmpty()) return
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             tab("LDRPID")
             useLogs()
             if (projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) == null) { // the definition has none: the app must name what is missing
@@ -1011,7 +1013,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             val usable = oracle.boostTable(drl, bin(), curve)
             for (map in listOf("KFLDRL" to CalibrationMapSlot.KFLDRL, "KFLDIMX" to CalibrationMapSlot.KFLDIMX)) {
                 if (projectFixture!!.findMap(map.second) == null) continue
-                openTab(map.first)
+                openView(map.first)
                 val table = table(map.second)
                 val before = bin()
                 val shown = cells("ldrpid-${map.first.lowercase()}")
@@ -1025,7 +1027,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 if (map.first == "KFLDRL") oracle.linearized(table, before, after, curve, usable) else oracle.limited(table, drl, before, after, curve, usable)
                 awaitCleared()
                 with(RevisionLogsInteractions) { reloadTool() }
-                openTab("Boost tables")
+                openView("Boost tables")
                 boostTables()
             }
         }
@@ -1041,8 +1043,8 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
 
         /** The Optimizer reads the same logs, and what it suggests for the draft is written and checked in the file. */
         private fun SkikoComposeUiTest.optimize() {
-            if (!offers("Optimizer")) return
-            openSection("Optimizer")
+            if (!offersSignalChain()) return
+            openStep(CalibrationStepId.SIGNAL_CHAIN)
             if (!imported) useLogs()
             if (projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) == null) {
                 waitUntil("$name: the Optimizer names the missing map", timeoutMillis = LOGS_MS) { allTexts().any { "KFLDRL" in it && "not assigned in Setup" in it } }
@@ -1054,7 +1056,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
                 press("opt-invert-kfldrl")
                 waitUntil(timeoutMillis = LOGS_MS) { exists("opt-analysis-summary") && "WOT" in textUnder("opt-analysis-summary") && idle() }
             }
-            openTab("Signal chain")
+            openView("Signal chain")
             val offered = offeredExports()
             assertTrue(offered.isNotEmpty(), "$name: the Optimizer has nothing to write from ${logs.size} real logs: ${textUnder("opt-changes-empty")}")
             val throughKfldrl = tune == Tune.MORE
@@ -1128,11 +1130,11 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
          * KFLDRL. Last, because the two strategies exclude each other: the simulator has judged LDRPID's by now.
          */
         private fun SkikoComposeUiTest.feedForward() {
-            if (pair.platform != "ME7" && !med17 || !offers("Optimizer") || projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) == null) return
-            openSection("Optimizer")
+            if (pair.platform != "ME7" && !med17 || !offersSignalChain() || projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) == null) return
+            openStep(CalibrationStepId.SIGNAL_CHAIN)
             useLogs()
             waitUntil(timeoutMillis = LOGS_MS) { exists("opt-analysis-summary") && "WOT" in textUnder("opt-analysis-summary") && idle() }
-            openTab("Boost Control")
+            openView("Boost Control")
             press("opt-boost-mode-feed_forward_precontrol")
             waitUntil("$name: the Optimizer offers a feed-forward KFLDRL", timeoutMillis = LOGS_MS) { exists("opt-kfldrl-write") && idle() }
             val table = table(CalibrationMapSlot.KFLDRL)
@@ -1149,9 +1151,9 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
         /** The Optimizer's pages are long: back up to its tabs with the mouse wheel first. */
         private fun SkikoComposeUiTest.optimizerTab(title: String) {
             waitUntil("$name: the Optimizer's tabs", timeoutMillis = WAIT_MS) {
-                onNode(hasText(title) and hasClickAction()).fetchSemanticsNode().boundsInRoot.height > 0f || false.also { onRoot().performMouseInput { moveTo(center); scroll(-10f) } }
+                onNode(hasAnyAncestor(hasTestTag("step-content")) and hasText(title) and hasClickAction()).fetchSemanticsNode().boundsInRoot.height > 0f || false.also { onRoot().performMouseInput { moveTo(center); scroll(-10f) } }
             }
-            openTab(title)
+            openView(title)
         }
 
         /**
@@ -1215,7 +1217,7 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             assertContentEquals(finished, store.revisionBin(carId, 1).readBytes(), "$name: R1 after a restart")
             app(FakeFileChooser(), window = WINDOW) {
                 waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.tables.isNotEmpty() }
-                openSection("Calibration")
+                openStep(CalibrationStepId.INJECTORS)
                 if (projectFixture!!.findMap(CalibrationMapSlot.KFZW) != null) {
                     tab("KFZW")
                     proof.assertShows("KFZW after a restart", table(CalibrationMapSlot.KFZW).z, finished, cells("kfzw-calculated"))
@@ -1249,14 +1251,26 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
 
         private fun SkikoComposeUiTest.tab(id: String) {
             val family = projectFixture!!.openCar!!.family
-            val names = ecu.registry.EcuModules.forPlatform(family).workflow.nomenclature
-            openTab(when (id) {
-                "KFMIOP" -> names.kfmiopLabel
-                "KFMIRL" -> names.kfmirlLabel
-                "KFZWOP" -> names.kfzwopLabel
-                "KFZW" -> "KFZW"
-                else -> ui.navigation.CalibrationTab.valueOf(id).labelFor(family)
-            })
+            val workflow = ecu.registry.EcuModules.forPlatform(family).workflow
+            val names = workflow.nomenclature
+            when (id) {
+                "FUELING" -> openStep(CalibrationStepId.INJECTORS, if (workflow.capabilities.hasDualInjection) "Fueling" else null)
+                "DUAL_INJECTION" -> openStep(CalibrationStepId.INJECTORS, "Dual Injection")
+                "FUEL_TRIM" -> openStep(CalibrationStepId.FUEL_TRIM)
+                "CLOSED_LOOP" -> openStep(CalibrationStepId.CLOSED_LOOP)
+                "OPEN_LOOP" -> openStep(CalibrationStepId.OPEN_LOOP)
+                "PLSOL" -> openStep(CalibrationStepId.BOOST_REQUEST)
+                "KFMIOP" -> openStep(CalibrationStepId.TORQUE_TIMING, names.kfmiopLabel)
+                "KFMIRL" -> openStep(CalibrationStepId.TORQUE_TIMING, names.kfmirlLabel)
+                "KFZWOP" -> openStep(CalibrationStepId.TORQUE_TIMING, names.kfzwopLabel)
+                "KFZW" -> openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
+                "KFVPDKSD" -> openStep(CalibrationStepId.THROTTLE_HANDOFF)
+                "WDKUGDN" -> openStep(CalibrationStepId.ALPHA_N)
+                "LDRPID" -> openStep(CalibrationStepId.BOOST_CONTROL)
+                "INTAKE_TEMP" -> openStep(CalibrationStepId.INTAKE_TEMP)
+                "ME7_MAPS" -> openStep(CalibrationStepId.MAP_SENSOR)
+                else -> fail("Unknown tab id: $id")
+            }
         }
 
         private fun SkikoComposeUiTest.ticked(tag: String): Boolean =
@@ -1275,10 +1289,17 @@ abstract class RealCarTuneTest : ProjectReplayTest() {
             waitForIdle()
         }
 
-        /** MxT has no Optimizer and no simulator for Motronic: there the menu must say so. Every other family has both. */
+        /** MxT has no Signal Chain and no simulator for Motronic: there the UI must say so. Every other family has both. */
         private fun SkikoComposeUiTest.offers(section: String): Boolean {
             val on = onAllNodes(hasTestTag("rail-sub-$section") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             assertEquals(pair.platform != "Motronic", on, "$name: whether the menu offers $section")
+            return on
+        }
+
+        private fun SkikoComposeUiTest.offersSignalChain(): Boolean {
+            openSection("Boost")
+            val on = onAllNodes(hasTestTag("step-SIGNAL_CHAIN")).fetchSemanticsNodes().isNotEmpty()
+            assertEquals(pair.platform != "Motronic", on, "$name: whether Boost offers Signal Chain")
             return on
         }
 

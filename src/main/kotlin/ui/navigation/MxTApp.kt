@@ -40,8 +40,9 @@ fun MxTApp(
     val car by projectRepo.openCar.collectAsState()
     val family by projectRepo.openEcuFamily.collectAsState()
 
-    // The open car carries the ECU family; Calibration, Tools, Optimizer and Logger follow it.
+    // The open car carries the ECU family; Calibration, Tools, Simulate and Logger follow it.
     remember(family) { navState.syncEcuFamily(family) }
+    remember(car?.id) { navState.syncCar(car?.id) }
 
     val binLoaded = wsState.binFile.exists() && wsState.binFile.isFile
     val xdfLoaded = wsState.xdfFile.exists() && wsState.xdfFile.isFile

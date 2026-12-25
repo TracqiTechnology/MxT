@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -147,7 +149,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             assertEquals("Audi RS3 / TTRS 2.5T DNWA (OPF) — MED17.1.62 (DS1)", car.profileName)
             carId = car.id
 
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed {
                 projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null &&
                     projectFixture!!.findMap(CalibrationMapSlot.KFMIRL) != null &&
@@ -167,7 +169,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) { ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile }
 
             // 1. KRKATE Dual Fuel E0 + E100 -> write all 20 DS1 KRKATEPFI slots atomically & verify exact bytes on disk
-            openTab("Fueling")
+            openStep(CalibrationStepId.INJECTORS, "Fueling")
             onNodeWithTag("krkte-dual-fuel-toggle").performScrollTo().performClick()
             waitForIdle()
             assertEquals(2, onAllNodesWithTag("krkte-result").fetchSemanticsNodes().size)
@@ -184,7 +186,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             assertChangedInside("Step 1 20-slot KRKATE", beforeStep1, afterStep1, pfiSlots20.map(::zByteRange), requireAllRangesChanged = true)
 
             // 2. Dual Injection: Port 3.0 bar rated pressure (NOT 4.0!) -> exact 145/980 scaling + 21-slot DS1 write
-            openTab("Dual Injection")
+            openStep(CalibrationStepId.INJECTORS, "Dual Injection")
             InjectionW7.run { field("Flow Rate (cc/min)", 0) }.assertTextContains("145.0")
             InjectionW7.run { field("Fuel Pressure (bar, gauge)", 0) }.assertTextContains("3.0")
             InjectionW7.run { field("Fuel Pressure (bar, gauge)", 1) }.assertTextContains("3.0")
@@ -214,7 +216,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
 
             // 2b. Dual Injection Split tab: verify operating rail stayed 4.0 bar, load real 2025-01-21 E83% log,
             //     run Log-Driven Reverse PFI Auto-Tuner, and write ONLY active DS1 Ethanol 2 Z-only (shared axes untouched!)
-            openTab("Split Calculator")
+            openView("Split Calculator")
             InjectionW7.run { field("PFI reference ΔP (bar)", 0) }.assertTextContains("3.0")
             InjectionW7.run { field("PFI rail gauge (bar)", 0) }.assertTextContains("4.0")
             val impPfi = importOnTool(chooser, listOf(log2025))
@@ -236,7 +238,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             assertChangedInside("Step 2b DS1 Ethanol 2 PFI warm Z-only", beforeStep2b, afterStep2b, listOf(zByteRange(ethanol2Def)), requireAllRangesChanged = true)
 
             // 3. Fuel Trim: import REAL 2026-03-22 alongside 2025-01-21 -> bulk apply all 3 native DNWA rk_w tables Z-only
-            openTab("Fuel Trim")
+            openStep(CalibrationStepId.FUEL_TRIM)
             val imp = importOnTool(chooser, listOf(log2026))
             assertTrue(imp.any { it.startsWith("Imported ") }, "Real 2026-03-22 DS1 log must import: $imp")
             awaitTag("fuel-trim-status", 60_000L) { it.startsWith("✓ Loaded 2 file(s)") }
@@ -253,7 +255,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             assertChangedInside("Step 3 DNWA 3/3 rk_w bulk apply", beforeStep3, afterStep3, dnwaRkwRanges, requireAllRangesChanged = true)
 
             // 4. KFLMIOP 3500 MAP / 5200 Boost -> MDNORM auto-fit -> atomic KFLMIOP + MDNORM write
-            openTab("KFLMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             waitForTag("kfmiop-mdnorm-card")
             onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3500")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
@@ -301,7 +303,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             assertTrue(zByteRange(kfmirlDef).any { afterStep4[it] != beforeStep4[it] }, "KFLMIRL Z bytes must update on disk")
 
             // 6. DNWA KFZW write with Z + edited X-axis (475) disk proof
-            openTab("KFZW")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             val beforeStep6 = r1.readBytes()
             val kfzwDef = projectFixture!!.findMap(CalibrationMapSlot.KFZW)!!.first
             editCell("kfzw-input-x_cell_0_15", "475")
@@ -343,7 +345,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("DAZA Stage 4 Tuner")
             val car = createCar(chooser, stockBin, "2018 RS3 Stage 4", chooseProfileOption = 1)
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed { FuelTrimBulkApply.enumerateRkwTables(it).size == 63 }
 
             click("draft-create")
@@ -353,7 +355,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) { ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile }
 
             // 1. Dual Injection: click Stock DAZA preset (145 @ 3.0 bar) + enter 980 -> exact 0.147959 scale factor
-            openTab("Dual Injection")
+            openStep(CalibrationStepId.INJECTORS, "Dual Injection")
             onNodeWithText("Presets").performScrollTo().performClick()
             waitForIdle()
             onNodeWithText("DAZA PFI", substring = true).performClick()
@@ -364,7 +366,7 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
             onNodeWithText("KRKATE_PFI scale factor: 0.147959").assertExists()
 
             // 2. Fuel Trim: real 2026-03-22 + 2025-01-21 DS1 logs -> 63/63 atomic bulk apply verifying Z-only disk bytes
-            openTab("Fuel Trim")
+            openStep(CalibrationStepId.FUEL_TRIM)
             val imp = importOnTool(chooser, listOf(log2026, log2025))
             assertTrue(imp.any { it.startsWith("Imported ") })
             awaitTag("fuel-trim-status", 60_000L) { it.startsWith("✓ Loaded 2 file(s)") }
@@ -382,15 +384,14 @@ class Med17EmailWorkflowReplayTest : ProjectReplayTest() {
 
             // 3. KFLMIOP Native MED17 PLSOL applied from loaded revision logs (`kfmiop-apply-log-plsol`) ->
             //    verify actual `kfmiop-output_cell_*` Boost grid peaks at 5200 mbar without 5186 offset
-            openTab("KFLMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             waitForTag("kfmiop-apply-log-plsol")
             onNodeWithTag("kfmiop-apply-log-plsol").performScrollTo().performClick()
             waitForIdle()
             onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
             waitForIdle()
-            onNode(hasText("Boost") and hasClickAction()).performClick()
-            waitForIdle()
+            openView("Boost")
             onNode(hasText("mbar abs") and hasClickAction()).performClick()
             waitForIdle()
 

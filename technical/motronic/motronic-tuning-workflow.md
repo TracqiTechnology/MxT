@@ -129,7 +129,7 @@ The write is gated only by the table's shape (rows, columns and axis sizes), not
 
 ## Optimizer
 
-The Optimizer is its own section of the car. On Motronic its **Signal chain** tab says "MxT has no Motronic optimizer chain yet (no MAP sensor; load in ms/rev)." The Optimizer's other tabs have no Motronic branch and would run the ME7 analysis in mbar and percent. No test covers that. Treat the Optimizer as unsupported on Motronic.
+Signal Chain (the Optimizer) is not offered on Motronic (no MAP sensor; load is in ms/rev), and **Simulate** is hidden on the rail as well. Treat the Optimizer as unsupported on Motronic.
 
 ## Tools
 

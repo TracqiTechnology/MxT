@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -16,7 +18,6 @@ import androidx.compose.ui.test.performClick
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.openRail
-import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ComposeInteractions.editCell
 import support.PrivateTestData
@@ -112,8 +113,7 @@ class SharedAxisScaleConflictReplayTest : ReplayTestBase() {
                 }
             }
             app(s) {
-                openRail("Calibration")
-                openTab("KFZW")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 assertEquals("27.00", tagText("kfzw-input-x_cell_0_2"), "the stock third load breakpoint")
                 editCell("kfzw-input-x_cell_0_2", "33")
                 onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
@@ -186,7 +186,7 @@ class SharedAxisScaleConflictReplayTest : ReplayTestBase() {
 
     private fun app(s: ReplaySession, test: ComposeUiTest.() -> Unit) {
         val navState = NavigationState()
-        navState.navigateToCalibration()
+        navState.openStep(CalibrationStepId.INJECTORS)
         runReplayUiTest(size = WINDOW, testTimeout = 10.minutes) {
             setContent {
                 CompositionLocalProvider(

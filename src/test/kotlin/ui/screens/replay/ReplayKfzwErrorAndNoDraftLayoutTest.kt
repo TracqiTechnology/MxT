@@ -18,10 +18,10 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.project.draft.DraftCar
 import domain.port.CalibrationMapSlot
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import org.junit.jupiter.api.Tag
 import support.Med17RealWiringTestBase
 import support.nodeText
-import ui.navigation.CalibrationTab
 import ui.navigation.MxTApp
 import ui.navigation.NavigationState
 import ui.screens.kfzw.KfzwScreen
@@ -73,7 +73,7 @@ class ReplayKfzwErrorAndNoDraftLayoutTest : Med17RealWiringTestBase() {
                 MxTTheme(darkTheme = darkTheme) {
                     if (inShell) {
                         val navigation = androidx.compose.runtime.remember {
-                            NavigationState().also { it.navigateToCalibration(CalibrationTab.TIMING); it.optimalTimingShown = false }
+                            NavigationState().also { it.openStep(CalibrationStepId.TORQUE_TIMING, "KFZW") }
                         }
                         MxTApp(navigation)
                     } else {

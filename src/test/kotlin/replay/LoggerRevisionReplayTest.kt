@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -17,7 +19,6 @@ import replay.RevisionLogsInteractions.textUnderTag
 import replay.RevisionLogsInteractions.toolLogsLabel
 import support.PrivateTestData
 import support.RequiresPrivateTestData
-import ui.navigation.CalibrationTab
 import ui.navigation.CarSection
 import ui.navigation.NavigationState
 import java.io.File
@@ -175,7 +176,7 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
             assertTrue(tagExists("log-linked-car-dot") && tagExists("log-linked-revision-dot"), "MxT's own facts carry a dot")
 
             // The tools of the car read it now, with no dialog.
-            onUi { nav.navigateToCalibration(CalibrationTab.LDRPID) }
+            onUi { nav.openStep(CalibrationStepId.BOOST_CONTROL) }
             waitUntil(timeoutMillis = 30_000) { toolLogsLabel()?.startsWith("1 log from Rev. 0") == true }
         }
 
@@ -287,7 +288,7 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
         run(nav, mock = mock) {
             onUi { nav.openCarSection(CarSection.Logger) }
             startRecording(withBothBoostChannels)
-            onUi { nav.navigateToCalibration(CalibrationTab.LDRPID) }
+            onUi { nav.openStep(CalibrationStepId.BOOST_CONTROL) }
             mock.release()
             awaitSavedRows(car)
             assertEquals(40, car.fixture.logLibrary.list(car.id, 0).single().facts.rows)
@@ -311,7 +312,7 @@ class LoggerRevisionReplayTest : ReplayTestBase() {
             assertTrue(textUnderTag("logger-state") == "Recording", "still recording after the change")
             assertEquals("Logs go to Rev. 0", textUnderTag("logger-logs-go-to")?.take("Logs go to Rev. 0".length), "the destination stays R0 while recording")
             // Away and back: the plate still names R0.
-            onUi { nav.navigateToCalibration(CalibrationTab.LDRPID) }
+            onUi { nav.openStep(CalibrationStepId.BOOST_CONTROL) }
             onUi { nav.openCarSection(CarSection.Logger) }
             assertEquals("Logs go to Rev. 0", textUnderTag("logger-logs-go-to")?.take("Logs go to Rev. 0".length))
             mock.release()

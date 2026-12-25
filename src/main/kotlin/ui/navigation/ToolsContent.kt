@@ -12,7 +12,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import ui.components.HowToUseLink
 import ui.components.StabilityBadge
 import ui.theme.TqTheme
 import ui.screens.a2lecu.A2lToEcuScreen
@@ -67,7 +66,6 @@ fun ToolsContent(navState: NavigationState) {
                     )
                 }
             }
-            HowToUseLink(selectedTab.guide, Modifier.padding(horizontal = 8.dp))
         }
         HorizontalDivider(color = TqTheme.colors.line)
 

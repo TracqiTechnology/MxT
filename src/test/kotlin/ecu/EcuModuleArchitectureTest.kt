@@ -13,13 +13,16 @@ import domain.math.map.Map3d
 import domain.model.simulator.PidSimulator
 import ecu.api.EcuLogAdapter.LogConsumer
 import ecu.api.EcuPhysicsModel
+import ecu.api.EcuWorkflowDescriptor.CalibrationGroup
+import ecu.api.EcuWorkflowDescriptor.CalibrationGroupId
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import ecu.api.MapWriteTargetPolicy.CalibrationMapFamily
 import ecu.registry.EcuModules
 import org.junit.jupiter.api.Test
 import support.PrivateTestData
 import support.RequiresPrivateTestData
-import ui.navigation.CalibrationTab
 import ui.navigation.ToolsTab
+import ui.navigation.torquePillLabel
 import ui.screens.kfmiop.KfmiopAxisConvention
 import ui.screens.logs.LogTool
 import java.io.File
@@ -208,10 +211,6 @@ class EcuModuleArchitectureTest {
             val module = EcuModules.forPlatform(platform)
             assertEquals(module.logs.acceptedLogKinds, LogPolicy.accepted(platform))
 
-            val expectedTabs = module.workflow.calibrationWorkflows.toSet()
-            val actualTabs = CalibrationTab.entries.filter { platform in it.platforms }.map { it.workflowId }.toSet()
-            assertEquals(expectedTabs, actualTabs, "CalibrationTab mismatch for $platform")
-
             val expectedTools = module.workflow.toolsWorkflows.toSet()
             val actualTools = ToolsTab.entries.filter { platform in it.platforms }.map { it.workflowId }.toSet()
             assertEquals(expectedTools, actualTools, "ToolsTab mismatch for $platform")
@@ -225,10 +224,96 @@ class EcuModuleArchitectureTest {
             }
         }
 
+        // Exact calibration groups and steps per family (section 3.2)
+        assertEquals(
+            listOf(
+                CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS, CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP)),
+                CalibrationGroup(CalibrationGroupId.AIR_MODEL, listOf(CalibrationStepId.MAP_SENSOR, CalibrationStepId.VE_MODEL, CalibrationStepId.ALPHA_N)),
+                CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
+                CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.SIGNAL_CHAIN, CalibrationStepId.BOOST_REQUEST, CalibrationStepId.THROTTLE_HANDOFF, CalibrationStepId.BOOST_CONTROL, CalibrationStepId.INTAKE_TEMP)),
+            ),
+            EcuModules.forPlatform(EcuPlatform.ME7).workflow.calibrationGroups,
+        )
+        assertEquals(
+            listOf(
+                CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS, CalibrationStepId.PFI_SHARE, CalibrationStepId.FUEL_TRIM)),
+                CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
+                CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.SIGNAL_CHAIN, CalibrationStepId.BOOST_REQUEST, CalibrationStepId.BOOST_CONTROL)),
+            ),
+            EcuModules.forPlatform(EcuPlatform.MED17).workflow.calibrationGroups,
+        )
+        assertEquals(
+            listOf(
+                CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS, CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP)),
+                CalibrationGroup(CalibrationGroupId.AIR_MODEL, listOf(CalibrationStepId.VE_MODEL, CalibrationStepId.ALPHA_N)),
+                CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
+                CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.SIGNAL_CHAIN, CalibrationStepId.BOOST_REQUEST, CalibrationStepId.THROTTLE_HANDOFF, CalibrationStepId.BOOST_CONTROL)),
+            ),
+            EcuModules.forPlatform(EcuPlatform.MED9).workflow.calibrationGroups,
+        )
+        assertEquals(
+            listOf(
+                CalibrationGroup(CalibrationGroupId.FUELING, listOf(CalibrationStepId.INJECTORS, CalibrationStepId.CLOSED_LOOP, CalibrationStepId.OPEN_LOOP)),
+                CalibrationGroup(CalibrationGroupId.AIR_MODEL, listOf(CalibrationStepId.ALPHA_N)),
+                CalibrationGroup(CalibrationGroupId.TORQUE_TIMING, listOf(CalibrationStepId.TORQUE_TIMING)),
+                CalibrationGroup(CalibrationGroupId.BOOST, listOf(CalibrationStepId.BOOST_CONTROL)),
+            ),
+            EcuModules.forPlatform(EcuPlatform.MOTRONIC).workflow.calibrationGroups,
+        )
+
+        // Cross-family group/step invariants
+        val stepToGroup = mutableMapOf<CalibrationStepId, CalibrationGroupId>()
+        for (platform in EcuPlatform.entries) {
+            val module = EcuModules.forPlatform(platform)
+            val groups = module.workflow.calibrationGroups
+            assertFalse(groups.any { it.id == CalibrationGroupId.RANGE }, "$platform must not list RANGE group")
+            val allSteps = groups.flatMap { it.steps }
+            assertEquals(allSteps.size, allSteps.toSet().size, "$platform lists a step more than once")
+            assertFalse(CalibrationStepId.RANGE in allSteps, "$platform must not list RANGE step")
+            assertFalse(CalibrationStepId.PRESSURE_SENSORS in allSteps, "$platform must not list PRESSURE_SENSORS step")
+            assertEquals(
+                module.workflow.capabilities.supportsOptimizer,
+                CalibrationStepId.SIGNAL_CHAIN in allSteps,
+                "SIGNAL_CHAIN parity with supportsOptimizer for $platform"
+            )
+            assertEquals(
+                module.optimizer.hasStaticVeTab,
+                CalibrationStepId.VE_MODEL in allSteps,
+                "VE_MODEL parity with optimizer.hasStaticVeTab for $platform"
+            )
+            for (group in groups) {
+                for (step in group.steps) {
+                    val prev = stepToGroup.putIfAbsent(step, group.id)
+                    if (prev != null) {
+                        assertEquals(prev, group.id, "Step $step sits in different groups across families")
+                    }
+                }
+            }
+        }
+
+        // PFI Share gating: MED17 offers PFI_SHARE only when port-injection tables exist; other families offer all steps.
+        val med17Workflow = EcuModules.forPlatform(EcuPlatform.MED17).workflow
+        assertFalse(med17Workflow.offersStep(CalibrationStepId.PFI_SHARE, emptyList()))
+        val scalarAxis = AxisDefinition(id = "z", type = 0, address = 0x1000, indexCount = 1, sizeBits = 16, rowCount = 1, columnCount = 1, unit = "", equation = "X", varId = "", axisValues = emptyList())
+        val map2dAxis = AxisDefinition(id = "z", type = 0, address = 0x2000, indexCount = 2, sizeBits = 16, rowCount = 2, columnCount = 2, unit = "", equation = "X", varId = "", axisValues = emptyList())
+        val gdiOnly = TableDefinition("KRKATE GDI", "KRKATE", null, null, scalarAxis) to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(0.03)))
+        assertFalse(med17Workflow.offersStep(CalibrationStepId.PFI_SHARE, listOf(gdiOnly)))
+        val krkatePfi = TableDefinition("Port injector constant", "KRKATEPFI", null, null, scalarAxis) to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(0.02)))
+        assertTrue(med17Workflow.offersStep(CalibrationStepId.PFI_SHARE, listOf(krkatePfi)))
+        val pfiShareWarm = TableDefinition("PFI share normal op HOM warm", "", map2dAxis, map2dAxis, map2dAxis) to
+            Map3d(arrayOf(1000.0, 2000.0), arrayOf(50.0, 100.0), arrayOf(arrayOf(0.5, 0.5), arrayOf(0.5, 0.5)))
+        assertTrue(med17Workflow.offersStep(CalibrationStepId.PFI_SHARE, listOf(pfiShareWarm)))
+        for (platform in listOf(EcuPlatform.ME7, EcuPlatform.MED9, EcuPlatform.MOTRONIC)) {
+            val wf = EcuModules.forPlatform(platform).workflow
+            for (step in CalibrationStepId.entries) {
+                assertTrue(wf.offersStep(step, emptyList()), "$platform.offersStep($step, empty) must be true")
+            }
+        }
+
         // Spot-check key nomenclature and capability distinctions
-        assertEquals("KFLMIOP / KFLMIRL", CalibrationTab.TORQUE.labelFor(EcuPlatform.MED17))
-        assertEquals("KFMDOPT", CalibrationTab.TORQUE.labelFor(EcuPlatform.MOTRONIC))
-        assertEquals("KFVPDKLD", CalibrationTab.KFVPDKSD.labelFor(EcuPlatform.MED9))
+        assertEquals("KFLMIOP / KFLMIRL", EcuModules.forPlatform(EcuPlatform.MED17).workflow.torquePillLabel())
+        assertEquals("KFMDOPT", EcuModules.forPlatform(EcuPlatform.MOTRONIC).workflow.torquePillLabel())
+        assertEquals("KFVPDKLD", EcuModules.forPlatform(EcuPlatform.MED9).workflow.nomenclature.kfvpdksdLabel)
         assertEquals("KRKATE", EcuModules.forPlatform(EcuPlatform.MED17).workflow.nomenclature.krkteLabel)
         assertEquals("FGAT0", EcuModules.forPlatform(EcuPlatform.MOTRONIC).workflow.nomenclature.fuelingPrimaryTabLabel)
         assertFalse(EcuModules.forPlatform(EcuPlatform.MOTRONIC).optimizer.supported)
@@ -2604,7 +2689,9 @@ class EcuModuleArchitectureTest {
             "domain/model/simulator/PidSimulator.kt",
             "domain/model/optimizer/PidGainOptimizer.kt",
             "ui/screens/kfmiop/KfmiopAxisConvention.kt",
-            "ui/navigation/CalibrationTab.kt",
+            "ui/navigation/CalibrationSteps.kt",
+            "ui/navigation/CalibrationContent.kt",
+            "ui/navigation/ProjectRail.kt",
             "ui/navigation/ToolsTab.kt",
             "data/logs/LogPolicy.kt",
             "ui/screens/logs/ToolLogs.kt",

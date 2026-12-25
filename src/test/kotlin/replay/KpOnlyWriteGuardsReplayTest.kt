@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -24,7 +26,6 @@ import data.parser.kp.LegacyKpFixtures
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.openRail
-import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ComposeInteractions.editCell
 import replay.RevisionLogsInteractions.importOnTool
@@ -158,8 +159,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
             val stock = s.bytes()
             assertEquals(20000, ThrottleW10.u16(stock, KFMIRL_RPM_12), "stock KFMIRL rpm[12] = 5000 / 0.25")
             app {
-                openRail("Calibration")
-                openTab("KFMIRL")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
                 pick(0, "Select KFMIOP Map", "KFMIOP")
                 pick(1, "Select KFMIRL Map", "KFMIRL")
                 assertFalse(selected(CalibrationMapSlot.KFMIOP).kpAddressNote, "counted KFMIOP clears kpAddressNote")
@@ -191,8 +191,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
             val written = s.bytes()
             reopened(s) { fresh ->
                 app {
-                    openRail("Calibration")
-                    openTab("KFMIRL")
+                    openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
                         assertEquals("4760", tagText("kfmirl-original-y-12"), "KFMIRL rpm[12] after reopening")
                     assertEquals("4.22", tagText("kfmirl-original-cell-12-0"), "KFMIRL z[12][0] after reopening")
                     assertEquals("17.67", tagText("kfmirl-original-cell-12-1"), "KFMIRL z[12][1] after reopening")
@@ -207,8 +206,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         kpOnly(kp = LegacyKpFixtures.legacyKfmiopOnly(publicFixture(KP))) { s ->
             val stock = s.bytes()
             app {
-                openRail("Calibration")
-                openTab("KFMIRL")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
                 pick(0, "Select KFMIOP Map", "KFMIOP")
                 pick(1, "Select KFMIRL Map", "KFMIRL")
                 assertTrue(selected(CalibrationMapSlot.KFMIOP).kpAddressNote, "legacy-scanned KFMIOP carries kpAddressNote")
@@ -234,8 +232,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         kpOnly(kp = LegacyKpFixtures.legacyKfmirlOnly(publicFixture(KP))) { s ->
             val stock = s.bytes()
             app {
-                openRail("Calibration")
-                openTab("KFMIRL")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
                 pick(0, "Select KFMIOP Map", "KFMIOP")
                 pick(1, "Select KFMIRL Map", "KFMIRL")
                 assertFalse(selected(CalibrationMapSlot.KFMIOP).kpAddressNote, "counted KFMIOP clears kpAddressNote")
@@ -270,9 +267,9 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
             app {
                 openKfzwAndSelect()
                 assertTrue(selected(CalibrationMapSlot.KFMIOP).kpAddressNote, "legacy-scanned KFMIOP carries kpAddressNote")
-                openTab("KFMIOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
                 waitForIdle()
-                openTab("KFZW")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 waitForIdle()
                 assertTrue(!exists("kfzw-sync-x-apply"), "no Apply for load axis from legacy-scanned KFMIOP")
                 assertTrue(!exists("kfzw-sync-y-apply"), "no Apply for rpm axis from legacy-scanned KFMIOP")
@@ -295,13 +292,13 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
             app {
                 openKfzwAndSelect()
                 assertFalse(selected(CalibrationMapSlot.KFMIOP).kpAddressNote, "counted KFMIOP clears kpAddressNote")
-                openTab("KFMIOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
                 waitForIdle()
                 onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
                 waitForIdle()
                 editCell("kfmiop-output-y_cell_0_15", "7000")
-                openTab("KFZW")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 waitForIdle()
                 assertTrue(exists("kfzw-sync-x-apply"), "counted KFMIOP offers load-axis Apply on KFZW")
                 assertTrue(exists("kfzw-sync-y-apply"), "counted KFMIOP offers rpm-axis Apply on KFZW")
@@ -320,15 +317,14 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         kpOnly(kp = LegacyKpFixtures.legacyKfmiopOnly(publicFixture(KP))) { s ->
             val stock = s.bytes()
             app {
-                openRail("Calibration")
-                openTab("KFZWOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
                 pick(0, "Select KFZWOP Map", "KFZWOP")
                 assertFalse(selected(CalibrationMapSlot.KFZWOP).kpAddressNote, "counted KFZWOP clears kpAddressNote")
-                openTab("KFMIOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
                 pick(0, "Select KFMIOP Map", "KFMIOP")
                 assertTrue(selected(CalibrationMapSlot.KFMIOP).kpAddressNote, "legacy-scanned KFMIOP carries kpAddressNote")
                 waitForIdle()
-                openTab("KFZWOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
                 waitForIdle()
                 assertTrue(!exists("kfzwop-sync-x-apply"), "no Apply for load axis from legacy-scanned KFMIOP")
                 assertTrue(!exists("kfzwop-sync-y-apply"), "no Apply for rpm axis from legacy-scanned KFMIOP")
@@ -347,17 +343,16 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         kpOnly { s ->
             val stock = s.bytes()
             app {
-                openRail("Calibration")
-                openTab("KFZWOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
                 pick(0, "Select KFZWOP Map", "KFZWOP")
-                openTab("KFMIOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
                 pick(0, "Select KFMIOP Map", "KFMIOP")
                 assertFalse(selected(CalibrationMapSlot.KFMIOP).kpAddressNote, "counted KFMIOP clears kpAddressNote")
                 onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
                 waitForIdle()
                 editCell("kfmiop-output-y_cell_0_15", "7000")
-                openTab("KFZWOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
                 waitForIdle()
                 assertTrue(exists("kfzwop-sync-x-apply"), "counted KFMIOP offers load-axis Apply on KFZWOP")
                 assertTrue(exists("kfzwop-sync-y-apply"), "counted KFMIOP offers rpm-axis Apply on KFZWOP")
@@ -430,8 +425,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
             }
             reopened(s, platform = EcuPlatform.MED17) { fresh ->
                 app {
-                    openRail("Calibration")
-                    openTab("KFZW")
+                    openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                     assertEquals("100.5", tagText("kfzw-original-x-11"), "top load breakpoint after reopening")
                 }
                 assertEquals(-95 * 0.75, parsed("KFZWMS").zAxis[7][4], 1e-9, "KFZWMS z[7][4] signed after reopening")
@@ -480,8 +474,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
             Me7SessionW5.assertStockBytes("2019 KP + 0002", stock, sixteenBit = false)
             val want = Me7SessionW5.kfmiopWritten(stock, damosOnlyMaps = false)
             app {
-                openRail("Calibration")
-                openTab("KFMIOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
                 pick(0, "Select KFMIOP Map", "KFMIOP")
                 assertFalse(selected(CalibrationMapSlot.KFMIOP).kpAddressNote, "counted KFMIOP clears kpAddressNote")
 
@@ -506,8 +499,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
             }
             reopened(s) { fresh ->
                 app {
-                    openRail("Calibration")
-                    openTab("KFMIOP")
+                    openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
                     assertEquals("7000", tagText("kfmiop-input-y-15"), "KFMIOP rpm[15] after reopening")
                     assertEquals("239.28", tagText("kfmiop-input-x-10"), "KFMIOP load[10] after reopening")
                 }
@@ -525,8 +517,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         kpOnly(kp = LegacyKpFixtures.legacy16BitRpmSharer(0x12B04, publicFixture(KP))) { s ->
             val stock = s.bytes()
             app {
-                openRail("Calibration")
-                openTab("KFMIOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
                 pick(0, "Select KFMIOP Map", "KFMIOP")
                 assertFalse(selected(CalibrationMapSlot.KFMIOP).kpAddressNote, "KFMIOP itself is counted-read")
                 editCell("kfmiop-output-y_cell_0_15", "7000")
@@ -556,8 +547,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         kpOnly(kp = LegacyKpFixtures.legacy16BitRpmSharer(0x14BB6, publicFixture(KP))) { s ->
             val stock = s.bytes()
             app {
-                openRail("Calibration")
-                openTab("KFMIRL")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
                 pick(0, "Select KFMIOP Map", "KFMIOP")
                 pick(1, "Select KFMIRL Map", "KFMIRL")
                 assertFalse(selected(CalibrationMapSlot.KFMIOP).kpAddressNote)
@@ -594,8 +584,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
             ThrottleW10.ME7_LOGS.map(::publicFixture).forEach { it.copyTo(File(logs, it.name)).deleteOnExit() }
             val chooser = FakeFileChooser()
             app(chooser = chooser) {
-                openRail("Calibration")
-                openTab("KFVPDKSD/E")
+                openStep(CalibrationStepId.THROTTLE_HANDOFF)
                 pick(0, "Select KFVPDKSD Map", "KFVPDKSD")
                 assertFalse(selected(CalibrationMapSlot.KFVPDKSD).kpAddressNote, "KFVPDKSD itself is counted-read")
                 importOnTool(chooser, logs.listFiles()!!.toList())
@@ -635,8 +624,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         kpOnly(kp = LegacyKpFixtures.legacy16BitRpmSharer(0x12B04, publicFixture(KP))) { s ->
             val stock = s.bytes()
             app {
-                openRail("Calibration")
-                openTab("KFZWOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
                 pick(0, "Select KFZWOP Map", "KFZWOP")
                 assertFalse(selected(CalibrationMapSlot.KFZWOP).kpAddressNote, "KFZWOP itself is counted-read")
                 editCell("kfzwop-output-y_cell_0_12", "4760")
@@ -675,8 +663,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
             Thread.sleep(50)
         }
         app {
-            openRail("Calibration")
-            openTab("KFZW")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             onAllNodes(hasText("Select Map") and hasClickAction())[0].performClick()
             waitForIdle()
             val said = onAllNodes(hasText("definitions", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
@@ -711,8 +698,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
                 }
             }
             app {
-                openRail("Calibration")
-                openTab("KFZW")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 pickKfzw8Bit()
                 assertKfzwShown("-10.5")
                 editCell("kfzw-input-x_cell_0_2", "33")
@@ -755,8 +741,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         xdfSession(withKp = false) { s, _ ->
             val stock = s.bytes()
             app {
-                openRail("Calibration")
-                openTab("KFZW")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 assertKfzwShown("-10.5")
                 editCell("kfzw-input-x_cell_0_2", "33")
                 onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
@@ -775,8 +760,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         xdfSession(withKp = false, bin = BIN_16BIT, loadAt = KFZW_X_16BIT) { s, _ ->
             val stock = s.bytes()
             app {
-                openRail("Calibration")
-                openTab("KFZW")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 assertEquals("5000.00", tagText("kfzw-output-y_cell_0_12"), "the stock 13th rpm breakpoint")
                 editCell("kfzw-output-y_cell_0_12", "4760")
                 onNodeWithTag("kfzw-write-button").assertIsEnabled().performClick()
@@ -795,8 +779,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         ReplayFixtures.file(relative).also { assertTrue(it.isFile, "Public fixture missing: ${it.path}") }
 
     private fun ComposeUiTest.openSwitchMapsAndAddKfzwPair() {
-        openRail("Calibration")
-        openTab("KFZW")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
         // Select scalar 1x1 KVB for KFMIOP on MED17 to enter multi-switch-map mode through real UI.
         onAllNodes(hasText("Select Map") and hasClickAction())[1].performClick()
         waitForIdle()
@@ -926,7 +909,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
         onConfiguration: Boolean = false, chooser: FakeFileChooser = FakeFileChooser(), test: ComposeUiTest.() -> Unit
     ) {
         val navState = NavigationState()
-        if (!onConfiguration) navState.navigateToCalibration()
+        if (!onConfiguration) navState.openStep(CalibrationStepId.INJECTORS)
         runReplayUiTest(size = WINDOW, testTimeout = 10.minutes) {
             setContent {
                 CompositionLocalProvider(
@@ -941,8 +924,7 @@ class KpOnlyWriteGuardsReplayTest : ReplayTestBase() {
     }
 
     private fun ComposeUiTest.openKfzwAndSelect() {
-        openRail("Calibration")
-        openTab("KFZW")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
         assertEquals(2, count(NOTHING_SELECTED), "nothing is selected yet")
         pick(0, "Select KFZW Map", "KFZW")
         pick(1, "Select KFMIOP Map", "KFMIOP")

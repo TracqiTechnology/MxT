@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -244,9 +246,9 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 }
 
                 // Verify R0 read-only guard before draft creation
-                openSection("Calibration")
+                openStep(CalibrationStepId.INJECTORS)
                 waitForTag("draft-bar")
-                openTab("Fueling")
+                openStep(CalibrationStepId.INJECTORS, "Fueling")
                 onNode(hasText("Write KRKATE") and hasClickAction()).assertIsNotEnabled()
                 assertEquals("Create a draft from Rev. 0 to write", text("write-target-reason"))
 
@@ -282,7 +284,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 waitForText("krkte-bin-value", "In BIN: 0.078781 ms/%")
 
                 // ── STEP 2: Dual Injection (Port chained on Step 1 + Direct + Split Calc) ──
-                openTab("Dual Injection")
+                openStep(CalibrationStepId.INJECTORS, "Dual Injection")
                 // Step 2a: Port injector scaling chained ON TOP OF Step 1's written 0.078781 ms/%!
                 waitForText("dual-injection-pfi-current", "KRKATE_PFI in BIN: 0.078781 ms/%")
                 InjectionW7.run { field("Flow Rate (cc/min)", 0) }.performScrollTo().performTextReplacement("440")
@@ -303,7 +305,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 waitForText("dual-injection-pfi-current", "KRKATE_PFI in BIN: 0.039385 ms/%")
 
                 // Step 2b: Direct injector scaling 1077 -> 1615.5 cc/min (0.666667x factor)
-                openTab("Direct Injector")
+                openView("Direct Injector")
                 waitForText("dual-injection-gdi-current", "KRKATE_GDI in BIN: 0.032156 ms/%")
                 InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("1615.5")
                 onNodeWithText("Calculate DI KRKATE Scale Factor").performScrollTo().performClick()
@@ -321,7 +323,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 waitForText("dual-injection-gdi-current", "KRKATE_GDI in BIN: 0.021437 ms/%")
 
                 // Step 2c: Split Calculator with real DS1 InjSys_facPrtnPfiTar log (WOT-filtered) + FRLFSDP sqrt(dP) math
-                openTab("Split Calculator")
+                openView("Split Calculator")
                 importOnTool(chooser, listOf(wotLog1))
                 waitUntil(timeoutMillis = WAIT_MS) {
                     exists("pfi-log-status") && tagText("pfi-log-status").startsWith("✓ Loaded 11 RPM points from ${wotLog1.name}")
@@ -375,7 +377,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 assertContentEquals(afterStep2b, r1.readBytes(), "Step 2c Split Calculator is read-only")
 
                 // ── STEP 3: Fuel Trim (rk_w, 63 tables bulk apply + keep (5,5) at R0) ──
-                openTab("Fuel Trim")
+                openStep(CalibrationStepId.FUEL_TRIM)
                 importOnTool(chooser, listOf(coldLog, warmLog, wotLog2))
                 waitUntil(timeoutMillis = 120_000L) {
                     exists("fuel-trim-status") && tagText("fuel-trim-status").startsWith("✓ Loaded 4 file(s)")
@@ -441,7 +443,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 rkwSnapshotAfterStep3 = FuelTrimW3.ASSERTED_Z.associateWith { z -> afterStep3.copyOfRange(z, z + 512) }
 
                 // ── STEP 4: PLSOL (MED17 BGRLSOL psrs_w on WOT logs, read-only) ──
-                openTab("PLSOL")
+                openStep(CalibrationStepId.BOOST_REQUEST)
                 keepOnly(wotLog1.name, wotLog2.name)
                 waitUntil(timeoutMillis = WAIT_MS) { InjectionW7.run { chartSeries() }.size == 3 }
                 for (mean in listOf(InjectionW7.MEAN_BARO, InjectionW7.MEAN_TANS, InjectionW7.MEAN_FUPSRL, InjectionW7.MEAN_PBRINTS)) {
@@ -464,7 +466,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 assertContentEquals(afterStep3, r1.readBytes(), "Step 4 PLSOL writes nothing")
 
                 // ── STEP 5: KFLMIOP (5200/5200 + RPM 9000 + 16-bit max 0xFFFF) ──
-                openTab("KFLMIOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
                 val beforeIop = r1.readBytes()
                 onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
@@ -498,7 +500,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 kflmirlWrittenBytes = afterIrl.copyOfRange(variant.irl.z.at, variant.irl.z.bytes.last + 1)
 
                 // ── STEP 7: KFZWOP (SRLOPUW col 11 + shared-axis siblings) ──
-                openTab("KFZWOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
                 val beforeZwop = r1.readBytes()
                 editCell("kfzwop-output-x_cell_0_11", InjectionW7.EDIT1)
                 click("kfzwop-write-button")
@@ -527,7 +529,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 }
 
                 // ── STEP 8: KFZW (475% load + 9000 RPM + shared-axis siblings) ──
-                openTab("KFZW")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 val beforeZw = r1.readBytes()
                 editCell("kfzw-input-x_cell_0_15", "475")
                 editCell("kfzw-output-y_cell_0_19", "9000")
@@ -543,7 +545,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 }
 
                 // ── STEP 9: LDRPID (refusal before edit -> fix -> KFLDRL + KFLDIMX) ──
-                openTab("LDRPID")
+                openStep(CalibrationStepId.BOOST_CONTROL)
                 if (daza) {
                     // derive_ldrpid_w4.py and derive_ldrpid_pid.py, each WOT file separately.
                     // At 5000 rpm / 95% duty the first log has two positive boost samples,
@@ -556,10 +558,10 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                         waitUntil(timeoutMillis = WAIT_MS) {
                             exists("ldrpid-nonlinear-cell-11-9") && cells("ldrpid-nonlinear", 16, 10)[11][9] == boost
                         }
-                        openTab("PID analysis")
+                        openView("PID analysis")
                         val columns = listOf("samples", "duty-cells", "avg-error", "within-tolerance")
                         assertEquals(diagnostic, columns.map { textUnder("ldrpid-diagnostic-5000-$it") }, file.name)
-                        openTab("Boost tables")
+                        openView("Boost tables")
                     }
                 }
                 keepOnly(wotLog1.name, wotLog2.name)
@@ -571,7 +573,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
 
                 editCell("ldrpid-nonlinear-cell-10-4", "7.25")
                 editCell("ldrpid-nonlinear-cell-10-5", "8.7")
-                openTab("KFLDRL")
+                openView("KFLDRL")
                 val beforeDrl = r1.readBytes()
                 assertEquals("Written", writeLdrpidMap("KFLDRL"), "Step 9 KFLDRL status")
                 val afterDrl = r1.readBytes()
@@ -581,12 +583,12 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 // Re-parse after KFLDRL write clears the calculated tables: reload and re-apply the boost edits before KFLDIMX.
                 awaitCleared()
                 reloadTool()
-                openTab("Boost tables")
+                openView("Boost tables")
                 waitUntil(timeoutMillis = WAIT_MS) { exists("ldrpid-nonlinear-cell-10-4") && cells("ldrpid-nonlinear", 16, 10)[10][4] == "23.81" }
                 editCell("ldrpid-nonlinear-cell-10-4", "7.25")
                 editCell("ldrpid-nonlinear-cell-10-5", "8.7")
 
-                openTab("KFLDIMX")
+                openView("KFLDIMX")
                 val beforeImx = r1.readBytes()
                 assertEquals("Written", writeLdrpidMap("KFLDIMX"), "Step 9 KFLDIMX status")
                 val afterImx = r1.readBytes()
@@ -602,10 +604,10 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 }
 
                 // ── STEP 10: Optimizer chained ON TOP OF evolved R1 BIN ───
-                openSection("Optimizer")
+                openStep(CalibrationStepId.SIGNAL_CHAIN)
                 keepOnly(wotLog1.name, wotLog2.name)
                 awaitAnalysis(584)
-                openTab("Signal chain")
+                openView("Signal chain")
                 // MED17 has 2 checked links (TORQUE, BOOST) and 2 ECU-adapted dashed steps (no PLSOL/VE cards)
                 assertTrue(!exists("opt-chain-link-PLSOL"), "MED17 has no PLSOL link card")
                 assertTrue(!exists("opt-chain-link-VE"), "MED17 has no VE link card")
@@ -668,17 +670,16 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
         if (daza) PackagedReplay.checkpoint("DAZA", stockBytes, finalR1Bytes)
         app(FakeFileChooser(), window = E2E_WINDOW) {
             awaitMapParsed { list -> list.any { it.first.zAxis.address == InjectionW7.KRKTE_PFI } }
-            openSection("Calibration")
-            openTab("Fueling")
+            openStep(CalibrationStepId.INJECTORS, "Fueling")
             waitForText("krkte-bin-value", "In BIN: 0.039385 ms/%")
             onNode(hasText("Write KRKATE") and hasClickAction()).assertIsNotEnabled()
-            openTab("Dual Injection")
+            openStep(CalibrationStepId.INJECTORS, "Dual Injection")
             waitForText("dual-injection-pfi-current", "KRKATE_PFI in BIN: 0.039385 ms/%")
-            openTab("Direct Injector")
+            openView("Direct Injector")
             waitForText("dual-injection-gdi-current", "KRKATE_GDI in BIN: 0.021437 ms/%")
-            openTab("KFLMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             assertEquals(listOf("5200", "5200"), analyzedPressures(), "$pairLabel: KFLMIOP analyzed pressures survive restart")
-            openTab("KFZW")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             assertEquals("474.98", axisTexts("kfzw-input-x", 16)[15], "$pairLabel: KFZW load[15] survives restart")
             assertEquals("9000.00", axisTexts("kfzw-output-y", 20)[19], "$pairLabel: KFZW rpm[19] survives restart")
         }
@@ -782,13 +783,13 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
                 waitForIdle()
             }
 
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             click("draft-create")
             waitForTag("draft-banner")
             val r1 = draftBin(store, carId, 1)
 
             // 1. KFLMIOP 5200/5200 + RPM 9000
-            openTab("KFLMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             val beforeIop = r1.readBytes()
             onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
@@ -807,7 +808,7 @@ class Med17FullWorkflowReplayTest : ProjectReplayTest() {
             TunerSession404e.inverseViolation(variant, afterIop)?.let { fail("$pairLabel KFLMIRL inverse: $it") }
 
             // 3. KFZW 475% / 9000 RPM
-            openTab("KFZW")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             editCell("kfzw-input-x_cell_0_15", "475")
             editCell("kfzw-output-y_cell_0_19", "9000")
             clickWrite("kfzw-write-button")

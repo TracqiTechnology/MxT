@@ -170,24 +170,11 @@ abstract class ProjectReplayTest : ReplayTestBase() {
 
     protected fun SkikoComposeUiTest.openSection(label: String) {
         click("rail-sub-$label")
-        // The click only selects the section: the Optimizer is on screen (or its "Setup Required" placeholder) and the
-        // section it replaced is gone some frames later, and until then a click lands on the outgoing screen's
-        // controls (#365).
-        if (label == "Optimizer") {
-            waitUntil(timeoutMillis = WAIT_MS) {
-                (exists("opt-title") || onAllNodes(hasText("Setup Required")).fetchSemanticsNodes().isNotEmpty()) &&
-                    onAllNodes(SemanticsMatcher("an LDRPID control") {
-                        it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("ldrpid-") == true
-                    }, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
-            }
-        }
     }
-
-    protected fun SkikoComposeUiTest.openTab(label: String) = openCalibrationTab(label)
 
     /** The torque page's one write put KFMIRL in the file too: read again, it is the inverse of the KFMIOP shown, to a count. */
     protected fun SkikoComposeUiTest.assertKfmirlFollows(tab: String = "KFMIRL") {
-        openTab(tab)
+        openStep(ecu.api.EcuWorkflowDescriptor.CalibrationStepId.TORQUE_TIMING, tab)
         val cell = Regex("kfmirl-(original|calculated)-cell-(\\d+)-(\\d+)")
         fun shown(): Map<String, Map<String, Double>> = onAllNodes(SemanticsMatcher("a KFMIRL cell") { node ->
             node.config.getOrNull(SemanticsProperties.TestTag)?.matches(cell) == true

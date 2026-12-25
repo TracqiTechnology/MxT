@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -132,14 +134,14 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 val car = createCar(chooser, stockBin, "RS3 Bug1", chooseProfileOption = 0)
                 openSection("Setup")
                 awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null }
-                openSection("Calibration")
+                openStep(CalibrationStepId.INJECTORS)
                 click("draft-create")
                 waitForTag("draft-banner")
                 val r1 = draftBin(store, car.id, 1)
 
                 // A. Alone in R0: ds1_missing_rlsol.csv lacks both rlsol_w and rlmds_w!
                 // Must NOT crash/hang forever: must display opt-log-problem naming rlsol_w & the file, and offer no writes!
-                openSection("Optimizer")
+                openStep(CalibrationStepId.SIGNAL_CHAIN)
                 val importA = importOnTool(chooser, listOf(noReqLoadLog))
                 assertTrue(importA.any { it.startsWith("Imported ") }, "DS1 log must import into R0: $importA")
                 waitUntil(timeoutMillis = WAIT_MS) { exists("opt-log-problem") }
@@ -240,8 +242,7 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             createCar(chooser, stockBin, "RS3 Bug2", chooseProfileOption = 0)
             openSection("Setup")
             awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null }
-            openSection("Calibration")
-            openTab("PLSOL")
+            openStep(CalibrationStepId.BOOST_REQUEST)
 
             // Import sparse-NaN log (file2) -> fields MUST hold "0.1050" and "32.0", NEVER "NaN"!
             val file2Import = importOnTool(chooser, listOf(file2))
@@ -301,7 +302,7 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             val car = createCar(chooser, stockBin, "RS3 Direct", chooseProfileOption = 0)
 
             // Bug 5 on MED17: go straight to Calibration without clicking Setup!
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             waitUntil(timeoutMillis = WAIT_MS) {
                 projectFixture!!.findMap(CalibrationMapSlot.KRKTE_PFI) != null &&
                     projectFixture!!.findMap(CalibrationMapSlot.KRKTE_GDI) != null &&
@@ -315,7 +316,7 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) { ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile }
 
             // Bug 3 on MED17: KRKATE zero / negative / blank inputs must disable Write and NEVER write 0x0000!
-            openTab("Fueling")
+            openStep(CalibrationStepId.INJECTORS, "Fueling")
             waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-bin-value") && text("krkte-bin-value") == "In BIN: 0.238396 ms/%" }
             val krkWriteBtn = hasText("Write KRKATE to Rev. 1") and hasClickAction()
 
@@ -336,7 +337,7 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             onNode(krkWriteBtn).assertIsNotEnabled()
 
             // Bug 4 on MED17: KFLMIOP invalid / sub-pirg target pressures (0, -100, 50 mbar) must disable Write!
-            openTab("KFLMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             waitForTag("kfmiop-output-y_cell_0_15")
             val iopWriteBtn = hasTestTag("kfmiop-write-button")
 
@@ -388,13 +389,13 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 projectFixture!!.findMap(CalibrationMapSlot.KRKTE_PFI) != null &&
                     projectFixture!!.findMap(CalibrationMapSlot.KRKTE_GDI) != null
             }
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             click("draft-create")
             waitForTag("draft-banner")
             val r1 = draftBin(store, car.id, 1)
             waitUntil(timeoutMillis = WAIT_MS) { ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile }
 
-            openTab("Dual Injection")
+            openStep(CalibrationStepId.INJECTORS, "Dual Injection")
             waitUntil(timeoutMillis = WAIT_MS) { exists("dual-injection-pfi-current") }
 
             // A. Port Injector zero/negative flow -> calculation refused, Write disabled
@@ -419,14 +420,14 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
             assertContentEquals(stockBytes, r1.readBytes(), "Overflow refusal must leave R1.bin byte-identical")
 
             // C. Direct Injector negative flow -> calculation refused, Write disabled
-            openTab("Direct Injector")
+            openView("Direct Injector")
             InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("-100")
             onNodeWithText("Calculate DI KRKATE Scale Factor").performScrollTo().performClick()
             waitForIdle()
             onNodeWithText("Write KRKATE_GDI to Rev. 1").assertIsNotEnabled()
 
             // D. Split Calculator invalid inputs:
-            openTab("Split Calculator")
+            openView("Split Calculator")
             // D1. DS1 log without InjSys_facPrtnPfiTar -> reports missing PFI split header / no PFI split data
             importOnTool(chooser, listOf(noPfiLog))
             waitUntil(timeoutMillis = WAIT_MS) {
@@ -514,7 +515,7 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 val car = createCar(chooser, stockBin, "RS3 Corner5", chooseProfileOption = 0)
                 openSection("Setup")
                 awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null }
-                openSection("Calibration")
+                openStep(CalibrationStepId.INJECTORS)
                 click("draft-create")
                 waitForTag("draft-banner")
                 val r1 = draftBin(store, car.id, 1)
@@ -522,7 +523,7 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 waitUntil(timeoutMillis = WAIT_MS) { ReplayHarness.mapSource()?.value?.canonicalFile == r1.canonicalFile }
 
                 // A. Wrong-platform logs rejected when importing on Fuel Trim
-                openTab("Fuel Trim")
+                openStep(CalibrationStepId.FUEL_TRIM)
                 val badImports = importOnTool(chooser, listOf(me7Log, zeitLog))
                 assertTrue(badImports.none { it.startsWith("Imported ") }, "ME7/Zeitronix logs must not import into MED17 R0: $badImports")
 
@@ -534,19 +535,18 @@ class Med17CornerAndInvalidCasesReplayTest : ProjectReplayTest() {
                 assertOutputCells("MED17 cold log TMRAA <= 65C filter", FuelTrimW3.COLD_CELLS)
 
                 // On LDRPID: cold/zero-WOT log has no WOT rows -> Write buttons stay disabled
-                openTab("LDRPID")
+                openStep(CalibrationStepId.BOOST_CONTROL)
                 waitUntil(timeoutMillis = WAIT_MS) { exists("ldrpid-write-kfldrl") }
                 onNodeWithTag("ldrpid-write-kfldrl").assertIsNotEnabled()
                 onNodeWithTag("ldrpid-write-kfldimx").assertIsNotEnabled()
 
                 // On Optimizer: cold/zero-WOT log has 0 WOT rows and offers no maps
-                openSection("Optimizer")
+                openStep(CalibrationStepId.SIGNAL_CHAIN)
                 awaitAnalysis(0)
                 assertTrue(offeredExports().isEmpty(), "Zero-WOT MED17 Optimizer must offer no maps")
 
                 // C. KFZWOP non-monotonic load axis refusal at BOTH UI (MapAxis) and binary-quantization (BinWriter) layers
-                openSection("Calibration")
-                openTab("KFZWOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
                 // C1. Obvious inversion (col 11 = 150 <= col 10 = 190.0078): MapAxis rejects in-UI before commit
                 editCell("kfzwop-output-x_cell_0_11", "150")
                 assertTrue(

@@ -50,6 +50,10 @@ A car can start from a BIN or a log with no customer chosen first (`ui/screens/p
 - **Export…** in a row of Revisions and **Export Rev. <n>…** in the draft bar (`exportRevisionBin`) save a verified copy of a revision's or the draft's BIN outside the project store and remember the folder (`PickerIds.EXPORT_BIN`). It refuses a target in the store, the exported file itself, and any file a revision came from (`Revision.sourcePath`, also through a link): the user's own BIN is never replaced. The copy is staged in an exclusively created file of its own beside the target, so no file the user keeps there is touched.
 - **Delete** (`deleteCar`) moves the car's folder, draft included, into `trash/` in one rename and then clears it; when the rename fails it throws and the car stays whole and listed.
 
+## Navigation
+
+An open car's rail (`ui/navigation/ProjectRail.kt`) lists, in order: Revisions, Logger, Plotter, the ECU family's calibration groups (Fueling, Air Model, Torque & Timing, Boost), Simulate (where supported), Tools, and Setup, with a pinned "How to use" footer linking to the open step's guide section (`EcuWorkflowDescriptor.stepGuide`). Which groups and steps a family offers comes strictly from its `EcuWorkflowDescriptor.calibrationGroups` and `offersStep(step, tables)` (e.g., MED17 hides Air Model and offers `PFI_SHARE` only when port-injection tables are present; Motronic omits `SIGNAL_CHAIN` and Simulate). Clicking a group opens its step tabs (`CalibrationContent`) via `NavigationState.openGroup` on the step last used in that group for the open car; programmatic callers, "Used by" links, Quick Start, tests and the screenshot harness navigate via `NavigationState.openStep(step, view)`. The Torque & Timing step opens on its timing pill until the user picks the torque pill: opening the torque page publishes its recalculated KFMIOP axis, which makes KFZWOP refuse shared-axis writes until KFMIOP is written. The draft bar (`CarSectionContent.WithDraftBanner`) renders once above every section of an open car, above the step tabs.
+
 ## ECU Communication
 
 | Path | Chain |

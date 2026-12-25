@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -128,11 +130,11 @@ class SimulatorScreenReplayTest : ProjectReplayTest() {
             projectFixture!!.logLibrary.import(car, 0, listOf(ME7_LOG))
 
             // Open Calibration, create Draft R1, edit KFMIOP, write to Draft
-            click("rail-sub-Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null }
             click("draft-create")
 
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             typeInto("kfmiop-target-map-pressure", "2900")
             typeInto("kfmiop-target-boost-pressure", "2700")
             click("kfmiop-write-button")
@@ -214,7 +216,7 @@ class SimulatorScreenReplayTest : ProjectReplayTest() {
             }
             projectFixture!!.controller.openRevision(2)
             waitUntil(timeoutMillis = 60_000) { projectFixture!!.tables.isNotEmpty() }
-            click("rail-sub-Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             click("draft-create")
             click("rail-sub-Simulate")
             awaitTag("sim-kpi-boost", timeoutMs = 60_000)

@@ -35,6 +35,7 @@ import data.logs.StoredLog
 import data.project.Car
 import data.project.revLabel
 import di.rememberAppProjectRepository
+import di.rememberCalibrationRepository
 import di.rememberCarLogLibrary
 import domain.port.CarLogLibraryRepository
 import java.io.File
@@ -179,6 +180,7 @@ fun LogDetailScreen(car: Car, logId: String, nav: NavigationState) {
     val c = projectColors()
     val projectRepo = rememberAppProjectRepository()
     val logLibrary = rememberCarLogLibrary()
+    val calibration by rememberCalibrationRepository().state.collectAsState()
     val customer by projectRepo.openCustomer.collectAsState()
     val changes by logLibrary.changes.collectAsState()
     val log = remember(car, logId, changes) { logLibrary.find(car.id, logId) }
@@ -243,16 +245,7 @@ fun LogDetailScreen(car: Car, logId: String, nav: NavigationState) {
                             1 -> " — with 1 other log"
                             else -> " — with $others other logs"
                         } + " →"
-                        LinkText(text, {
-                            when (val sec = tool.section()) {
-                                CarSection.Calibration -> tool.calibrationTab()?.let {
-                                    if (tool == LogTool.KFZW) nav.optimalTimingShown = false
-                                    nav.navigateToCalibration(it)
-                                }
-                                CarSection.Optimizer -> nav.navigateToOptimizer()
-                                else -> nav.openCarSection(sec)
-                            }
-                        }, Modifier.padding(vertical = 6.dp).testTag("log-used-by-${tool.key}"))
+                        LinkText(text, { nav.openTool(tool, calibration.tables) }, Modifier.padding(vertical = 6.dp).testTag("log-used-by-${tool.key}"))
                     }
                 }
             }

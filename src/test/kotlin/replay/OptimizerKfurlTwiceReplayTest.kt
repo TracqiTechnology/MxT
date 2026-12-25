@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -84,12 +86,12 @@ class OptimizerKfurlTwiceReplayTest {
                     }
                     waitForIdle()
                     useOpenCar(pair.platform)
-                    openRail("Optimizer")
+                    openStep(CalibrationStepId.SIGNAL_CHAIN)
                     awaitAnalysis(pair.wotRows)
 
                     // ── Unassigned: every tab says KFURL is defined twice and KFPBRK is not offered ──
                     for (tab in listOf("Signal chain", "Details", "Boost Control", "VE Model", "Calibration", "Prediction", "Pulls", "Export")) {
-                        openTab(tab)
+                        openView(tab)
                         val notice = textOfTag(NOTICE)
                         assertTrue(
                             notice != null && "defined twice" in notice && "Setup" in notice,
@@ -97,25 +99,25 @@ class OptimizerKfurlTwiceReplayTest {
                                 "KFURL assigned: ${open.fixture.findMap(CalibrationMapSlot.KFURL)?.first?.zAxis?.equation}\n${screenText().take(1500)}"
                         )
                     }
-                    openTab("Signal chain")
+                    openView("Signal chain")
                     assertTrue("kfpbrk" !in offeredExports(), "Signal chain offers KFPBRK: ${offeredExports()}")
-                    openTab("Details")
+                    openView("Details")
                     assertTrue(
                         (0..9).filter { count("opt-warning-$it") > 0 }.map { tagText("opt-warning-$it") }.any { "defined twice" in it },
                         "Details lists the KFURL warning"
                     )
-                    openTab("VE Model")
+                    openView("VE Model")
                     assertEquals(0, count("opt-kfpbrk-write"), "VE Model offers a KFPBRK write")
                     assertEquals(0, count("opt-kfpbrk-suggested-cell-0-0"), "VE Model shows a suggested KFPBRK")
                     assertTrue(
                         "defined twice" in tagText("opt-kfpbrk-suggested-reason"),
                         "the suggested column gives the KFURL reason: ${tagText("opt-kfpbrk-suggested-reason")}"
                     )
-                    openTab("Calibration")
+                    openView("Calibration")
                     assertEquals(0, count("opt-cal-kfpbrk-suggested-cell-0-0"), "Calibration shows a KFPBRK card")
                     assertTrue(count("opt-cal-kfldimx-suggested-cell-0-0") == 1, "the other maps are still there")
 
-                    openTab("Export")
+                    openView("Export")
                     val patch = exportAndRead("Export XDF Patch", "opt-export-reports-status")
                     assertTrue("KFURL" in patch && "defined twice" in patch, "the patch status names KFURL: $patch")
                     val patchNames = patchTitles(File(out, "unassigned.xdf"))
@@ -151,13 +153,13 @@ class OptimizerKfurlTwiceReplayTest {
                     )
 
                     // ── Assigned: no notice, PLSOL and VE judged, KFPBRK offered and exported ──
-                    openRail("Optimizer")
+                    openStep(CalibrationStepId.SIGNAL_CHAIN)
                     awaitAnalysis(pair.wotRows)
                     for (tab in listOf("Signal chain", "VE Model", "Export")) {
-                        openTab(tab)
+                        openView(tab)
                         assertEquals(0, count(NOTICE), "$tab: no notice once a KFURL is assigned")
                     }
-                    openTab("Signal chain")
+                    openView("Signal chain")
                     assertTrue("kfpbrk" in offeredExports(), "KFPBRK is offered: ${offeredExports()}")
                     assertEquals(OptimizerChain.ME7.plsolCard, cardText("opt-chain-ok-PLSOL"), "PLSOL card")
                     assertEquals(OptimizerChain.ME7.veCard, cardText("opt-chain-ok-VE"), "VE card")
@@ -165,9 +167,9 @@ class OptimizerKfurlTwiceReplayTest {
                     assertEquals(OptimizerChain.ME7.plsolFinding, textOfTag("opt-link-finding"), "PLSOL finding")
                     selectLink("VE")
                     assertEquals(OptimizerChain.ME7.veFinding, textOfTag("opt-link-finding"), "VE finding")
-                    openTab("VE Model")
+                    openView("VE Model")
                     assertEquals(1, count("opt-kfpbrk-write"), "VE Model offers the KFPBRK write")
-                    openTab("Export")
+                    openView("Export")
                     exportAndRead("Export XDF Patch", "opt-export-reports-status")
                     assertTrue(patchTitles(File(out, "assigned.xdf")).any { it.startsWith("KFPBRK") }, "the patch holds KFPBRK")
                     exportAndRead("Export HTML Report", "opt-export-reports-status")
@@ -198,7 +200,7 @@ class OptimizerKfurlTwiceReplayTest {
     }
 
     /** A tab of the Optimizer's strip: the rail has an entry of the same name (Calibration), which carries a tag. */
-    private fun ComposeUiTest.openTab(title: String) {
+    private fun ComposeUiTest.openView(title: String) {
         onNode(hasText(title) and hasClickAction() and SemanticsMatcher.keyNotDefined(SemanticsProperties.TestTag))
             .performScrollTo().performClick()
         waitForIdle()

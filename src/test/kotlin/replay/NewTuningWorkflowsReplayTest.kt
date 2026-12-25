@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -155,7 +157,7 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             )
 
             // Create Draft R1
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             waitForTag("draft-bar")
             click("draft-create")
             waitForTag("draft-banner")
@@ -165,11 +167,11 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             }
 
             // 2) Verify PLSOL shows 5120 badge
-            openTab("PLSOL")
+            openStep(CalibrationStepId.BOOST_REQUEST)
             waitForTag("plsol-5120-badge")
 
             // 3) Limits & MAP -> MAP Sensor Wizard (Bosch 4.0 bar + 5120 halving) -> write DSLGRAD + DSLOFS
-            openTab("Limits & MAP")
+            openStep(CalibrationStepId.MAP_SENSOR)
             safeClick("map-preset-2")
             safeClick("map-wizard-write")
             confirmYes()
@@ -211,7 +213,7 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             assertEquals(0.85, lamfaAfter.zAxis[0][0], 0.02, "LAMFA written value on disk")
 
             // 6) Fueling -> Injector Scaling -> TVUB + TEMIN writes
-            openTab("Fueling")
+            openStep(CalibrationStepId.INJECTORS)
             safeClick("fueling-tab-injector-scaling")
             InjectionW7.run { field("Flow Rate (cc/min)", 0) }.performScrollTo().performTextReplacement("349")
             InjectionW7.run { field("Flow Rate (cc/min)", 1) }.performScrollTo().performTextReplacement("850")
@@ -257,7 +259,7 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             assertTrue(fkkvsChangedCells >= 1, "FKKVS write must modify at least one cell on disk")
 
             // 8) KFZW -> Knock tab -> apply safe knock retard -> write to disk
-            openTab("KFZW")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             val kfzwBefore = projectFixture!!.storeCalibration.findMapByStorageKey(
                 CalibrationMapSlot.KFZW.storageKey,
                 parseFromDisk(r1, defs),
@@ -284,7 +286,7 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             assertTrue(loweredCells >= 1, "KFZW knock-retard apply + write must lower ignition timing on disk")
 
             // 9) KFMIOP -> verify 5120 badge + the torque monitor's copy follows the written KFMIOP
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitForTag("kfmiop-5120-badge")
             safeReplace("kfmiop-target-map-pressure", "3400")
             safeReplace("kfmiop-target-boost-pressure", "3200")
@@ -324,7 +326,7 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             openSection("Setup")
             waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.tables.isNotEmpty() }
 
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             waitForTag("draft-bar")
             click("draft-create")
             waitForTag("draft-banner")
@@ -334,7 +336,7 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             }
 
             // 1) Dual Injection -> Split Calculator -> Reverse PFI Share -> Write PFI_SPLIT_WARM to R1
-            openTab("Dual Injection")
+            openStep(CalibrationStepId.INJECTORS, "Dual Injection")
             safeClickText("Split Calculator")
             importOnTool(chooser, listOf(log1))
             // Wait for background DS1 parse to finish (pfi-log-status first shows "Loading...",
@@ -375,7 +377,7 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             assertTrue(splitChanged >= 1, "PFI_SPLIT_WARM write must update split grid on disk")
 
             // 2) Fuel Trim -> expand Analysis Settings, toggle WOT Wideband analysis & apply cleanly
-            openTab("Fuel Trim")
+            openStep(CalibrationStepId.FUEL_TRIM)
             waitUntil(timeoutMillis = 60_000L) {
                 onAllNodesWithTag("fuel-trim-status", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
@@ -389,7 +391,7 @@ class NewTuningWorkflowsReplayTest : ProjectReplayTest() {
             }
 
             // 3) KFZWOP -> switch across MED17 4-mode variant chips without error
-            openTab("KFZWOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
             for (variantTag in listOf("kfzwop-variant-native", "kfzwop-variant-gdi", "kfzwop-variant-pfi", "kfzwop-variant-gdi-pfi")) {
                 if (onAllNodesWithTag(variantTag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()) {
                     safeClick(variantTag)

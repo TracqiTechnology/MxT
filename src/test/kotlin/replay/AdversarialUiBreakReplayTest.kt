@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
@@ -141,9 +143,9 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
             app(chooser, window = WINDOW) {
                 addCustomer("AdvCustomer")
                 createCar(chooser, bin, "Locale S4")
-                openSection("Calibration")
+                openStep(CalibrationStepId.INJECTORS)
                 awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.KFZW) != null }
-                openTab("KFZW")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 waitForTag("kfzw-input-x_cell_0_0")
 
                 // Double-click fractional axis cell (e.g. 9.75) and press Enter without modifying
@@ -188,7 +190,7 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("AdvCustomer")
             createCar(chooser, bin, "RPM S4")
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed {
                 projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null &&
                     projectFixture!!.findMap(CalibrationMapSlot.KFMIRL) != null
@@ -199,7 +201,7 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
             val rpmRowLast = kfmiopPair.second.yAxis.lastIndex
             val kfmirlRowLast = kfmirlPair.second.yAxis.lastIndex
 
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitForTag("kfmiop-output-y_cell_0_$rpmRowLast")
 
             onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
@@ -209,7 +211,7 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
             waitForIdle()
 
             // KFMIRL takes the 9000 rpm of the KFMIOP beside it
-            openTab("KFMIRL")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
             assertEquals(9000.0, tagText("kfmirl-output-y_cell_0_$kfmirlRowLast").toDouble(), 0.5)
 
             // Compute expected direct inverse of KFMIOP at 9000 RPM
@@ -253,9 +255,9 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("AdvCustomer")
             createCar(chooser, bin, "CL Degree S4")
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.MLHFM) != null }
-            openTab("Closed Loop")
+            openStep(CalibrationStepId.CLOSED_LOOP)
             importOnTool(chooser, listOf(clLog))
             waitUntil(timeoutMillis = WAIT_MS) {
                 exists("cl-tab-2") && runCatching {
@@ -294,9 +296,9 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("AdvCustomer")
             createCar(chooser, bin, "DualInj RS3", chooseProfileOption = 0)
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.KRKTE_PFI) != null }
-            openTab("Dual Injection")
+            openStep(CalibrationStepId.INJECTORS, "Dual Injection")
             waitUntil(timeoutMillis = WAIT_MS) {
                 onAllNodes(hasText("Calculate Port KRKATE Scale Factor")).fetchSemanticsNodes().isNotEmpty()
             }
@@ -330,8 +332,7 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("AdvCustomer")
             createCar(chooser, bin, "Poison S4")
-            openSection("Calibration")
-            openTab("PLSOL")
+            openStep(CalibrationStepId.BOOST_REQUEST)
             waitUntil(timeoutMillis = WAIT_MS) {
                 onAllNodes(hasText("Barometric Pressure", substring = true)).fetchSemanticsNodes().isNotEmpty()
             }
@@ -351,7 +352,7 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
             assertTrue(plsol.displacement.isFinite() && plsol.displacement > 0.0)
             assertTrue(plsol.rpm > 0)
 
-            openSection("Optimizer")
+            openStep(CalibrationStepId.SIGNAL_CHAIN)
             waitForTag("opt-settings")
             click("opt-settings")
             waitForIdle()
@@ -395,8 +396,7 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("AdvCustomer")
             createCar(chooser, bin, "LDRPID RS3", chooseProfileOption = 0)
-            openSection("Calibration")
-            openTab("LDRPID")
+            openStep(CalibrationStepId.BOOST_CONTROL)
             importOnTool(chooser, listOf(goodLog, badLog))
 
             // Must NOT fail the whole load — must compute non-linear table from goodLog!
@@ -430,8 +430,7 @@ class AdversarialUiBreakReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("AdvCustomer")
             createCar(chooser, bin, "AlphaN S4")
-            openSection("Calibration")
-            openTab("WDKUGDN")
+            openStep(CalibrationStepId.ALPHA_N)
             waitUntil(timeoutMillis = WAIT_MS) {
                 onAllNodes(hasText("Alpha-N Diagnostic")).fetchSemanticsNodes().isNotEmpty()
             }

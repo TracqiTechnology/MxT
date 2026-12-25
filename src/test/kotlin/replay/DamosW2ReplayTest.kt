@@ -18,9 +18,9 @@ import data.parser.xdf.TableDefinition
 import data.parser.xdf.XdfParser
 import domain.math.map.Map3d
 import domain.port.CalibrationMapSlot
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import org.junit.jupiter.api.Tag
 import replay.AxisRescalerKfzwSession.openRail
-import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.tagText
 import replay.DamosW2.Claim
 import replay.DamosW2.Def
@@ -67,11 +67,11 @@ class DamosW2ReplayTest : ReplayTestBase() {
             "551M 0002, S4 2017 XDF", "551M 0002, newest 2019 XDF", "551M stock MAP 5120, 2019 KP", "551M nyet 5120"
         )
 
-        /** The calibration screens read cell by cell: tab, its table's tag prefix, and the profile's choice of map. */
-        val SCREENS: List<Triple<List<String>, String, CalibrationMapSlot>> = listOf(
-            Triple(listOf("KFZW"), "kfzw-calculated", CalibrationMapSlot.KFZW),
-            Triple(listOf("KFMIOP"), "kfmiop-input", CalibrationMapSlot.KFMIOP),
-            Triple(listOf("KFMIRL"), "kfmirl-original", CalibrationMapSlot.KFMIRL)
+        /** The calibration screens read cell by cell: step+view, its table's tag prefix, and the profile's choice of map. */
+        val SCREENS: List<Triple<Pair<CalibrationStepId, String>, String, CalibrationMapSlot>> = listOf(
+            Triple(CalibrationStepId.TORQUE_TIMING to "KFZW", "kfzw-calculated", CalibrationMapSlot.KFZW),
+            Triple(CalibrationStepId.TORQUE_TIMING to "KFMIOP", "kfmiop-input", CalibrationMapSlot.KFMIOP),
+            Triple(CalibrationStepId.TORQUE_TIMING to "KFMIRL", "kfmirl-original", CalibrationMapSlot.KFMIRL)
         )
 
         fun defOf(pair: BinPair): Def = Def.entries.single { it.file == pair.xdfPath.substringAfterLast('/') }
@@ -159,9 +159,8 @@ class DamosW2ReplayTest : ReplayTestBase() {
                 }
                 waitForIdle()
                 openFiles(session, definition, bin)
-                openRail("Calibration")
-                for ((tabs, prefix, slot) in SCREENS) {
-                    tabs.forEach { openTab(it) }
+                for ((target, prefix, slot) in SCREENS) {
+                    openStep(target.first, target.second)
                     problems += readScreen(run, def, before, prefix, slot, session)
                 }
             }

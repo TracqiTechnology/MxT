@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -126,7 +128,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("MED17 Fuel Matrix")
             val car = createCar(chooser, stockBin, "RS3 Fuel Matrix", chooseProfileOption = 0)
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed {
                 projectFixture!!.findMap(CalibrationMapSlot.KRKTE_PFI) != null &&
                     projectFixture!!.findMap(CalibrationMapSlot.KRKTE_GDI) != null
@@ -137,7 +139,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             val r1 = draftBin(store, car.id, 1)
 
             // 1a. KRKATE_PFI: ID980 + E85 (stoich 9.8, density 0.785)
-            openTab("Fueling")
+            openStep(CalibrationStepId.INJECTORS, "Fueling")
             waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-bin-value") && text("krkte-bin-value") == "In BIN: 0.238396 ms/%" }
             InjectionW7.run { fieldHolding("0.755") }.performScrollTo().performTextReplacement("0.785")
             InjectionW7.run { fieldHolding("14.7") }.performScrollTo().performTextReplacement("9.8")
@@ -211,7 +213,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             // 1e. Dual Injection Port tab: upgrade 980 cc/min @ 4.0 bar ref -> 1300 cc/min @ 5.0 bar ref.
             // Both flow rates are normalized to the car's same fuel rail via Bernoulli (Q_actual ∝ Q_rated / sqrt(P_ref)):
             //   new_krkte = current * (Q_old / Q_new) * sqrt(P_new_ref / P_old_ref)
-            openTab("Dual Injection")
+            openStep(CalibrationStepId.INJECTORS, "Dual Injection")
             val currentPfiBefore = raw1700 * KRKTE_FACTOR
             InjectionW7.run { field("Flow Rate (cc/min)", 0) }.performScrollTo().performTextReplacement("980")
             InjectionW7.run { field("Fuel Pressure (bar, gauge)", 0) }.performScrollTo().performTextReplacement("4.0")
@@ -229,7 +231,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             assertEquals((expectedPfiAfter / KRKTE_FACTOR).roundToInt().toDouble(), rawPfiPress.toDouble(), 1.0, "Port Bernoulli 4->5 bar ref word")
 
             // 1f. Dual Injection Direct tab: upgrade 380 cc/min @ 200 bar ref -> 500 cc/min @ 250 bar ref!
-            openTab("Direct Injector")
+            openView("Direct Injector")
             val currentGdiBefore = u16(r1.readBytes(), InjectionW7.KRKTE_GDI) * KRKTE_FACTOR
             InjectionW7.run { field("Flow Rate (cc/min)", 0) }.performScrollTo().performTextReplacement("380")
             InjectionW7.run { field("Fuel Pressure (bar, absolute)", 0) }.performScrollTo().performTextReplacement("200.0")
@@ -246,7 +248,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             assertEquals((expectedGdiAfter / KRKTE_FACTOR).roundToInt().toDouble(), rawGdiPress.toDouble(), 1.0, "DI Bernoulli 200->250 bar ref word")
 
             // 1g. Split Calculator: sweep 0%, 70%, 100% manual port share + pressure-compensated toggle
-            openTab("Split Calculator")
+            openView("Split Calculator")
             onNodeWithTag("pfi-krkte-port").performScrollTo().performTextReplacement("0.040")
             onNodeWithTag("pfi-krkte-direct").performScrollTo().performTextReplacement("0.025")
             onNodeWithTag("pfi-target-rpm").performScrollTo().performTextReplacement("6000")
@@ -295,7 +297,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("MED17 Boost Matrix")
             val car = createCar(chooser, stockBin, "RS3 Boost Matrix", chooseProfileOption = 0)
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed {
                 projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null &&
                     projectFixture!!.findMap(CalibrationMapSlot.KFMIRL) != null &&
@@ -319,7 +321,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
                 Triple("5200", "5200", 9000.0),
             )
             for ((mapStr, boostStr, rpmTop) in regimes) {
-                openTab("KFLMIOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
                 onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement(mapStr)
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement(boostStr)
                 waitForIdle()
@@ -362,7 +364,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             waitForTag("draft-banner")
             val r2 = draftBin(store, car.id, 2)
 
-            openTab("KFLMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3500")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("3200")
             waitForIdle()
@@ -406,14 +408,14 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("MED17 FT Matrix")
             val car = createCar(chooser, stockBin, "RS3 FT Matrix", chooseProfileOption = 0)
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed { FuelTrimBulkApply.enumerateRkwTables(it).size == FuelTrimW3.RKW_TABLES }
 
             click("draft-create")
             waitForTag("draft-banner")
             val r1 = draftBin(store, car.id, 1)
 
-            openTab("Fuel Trim")
+            openStep(CalibrationStepId.FUEL_TRIM)
             // Import ALL 6 real DS1 logs (including 2025-01-21_16.24.32_log(1).csv & 2026-03-22_18.13.11_log.csv)!
             importOnTool(chooser, all6)
             waitUntil(timeoutMillis = 120_000L) {
@@ -519,7 +521,7 @@ class Med17CalibrationMatrixReplayTest : ProjectReplayTest() {
             app(chooser, window = WINDOW) {
                 addCustomer("MED17 Opt Matrix")
                 val car = createCar(chooser, stockBin, "RS3 Opt Matrix", chooseProfileOption = 0)
-                openSection("Optimizer")
+                openStep(CalibrationStepId.SIGNAL_CHAIN)
                 awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.KFLDIMX) != null }
 
                 click("draft-create")

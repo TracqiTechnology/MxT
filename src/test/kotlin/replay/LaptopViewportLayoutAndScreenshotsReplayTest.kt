@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.toAwtImage
@@ -198,15 +200,14 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             }
             captureAndAudit("me7_03_setup")
 
-            openSection("Calibration")
-            openTab("Fueling")
+            openStep(CalibrationStepId.INJECTORS)
             captureAndAudit("me7_04_fueling_krkte")
             click("fueling-tab-injector-scaling")
             captureAndAudit("me7_04b_fueling_injector_scaling")
             click("fueling-tab-fkkvs")
             captureAndAudit("me7_04c_fueling_fkkvs")
 
-            openTab("Closed Loop")
+            openStep(CalibrationStepId.CLOSED_LOOP)
             importOnTool(chooser, listOf(clLog), revision = 0)
             waitUntil(timeoutMillis = WAIT_MS) {
                 exists("cl-tab-2") && runCatching {
@@ -217,7 +218,7 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             click("cl-tab-2")
             captureAndAudit("me7_06_closed_loop_correction")
 
-            openTab("Open Loop")
+            openStep(CalibrationStepId.OPEN_LOOP)
             importOnTool(chooser, listOf(olMe7Log), revision = 0)
             importOnTool(chooser, listOf(olAfrLog), revision = 0, prefix = "tool-logs-afr")
             waitUntil(timeoutMillis = WAIT_MS) {
@@ -230,22 +231,22 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) { exists("ol-align-status") }
             captureAndAudit("me7_07b_open_loop_alignment")
 
-            openTab("PLSOL")
+            openStep(CalibrationStepId.BOOST_REQUEST)
             captureAndAudit("me7_08_plsol")
 
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             assertTableUncollapsed("kfmiop-output-root", "me7_09_kfmiop")
             captureAndAudit("me7_09_kfmiop")
 
-            openTab("KFMIRL")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
             assertTableUncollapsed("kfmirl-calculated-root", "me7_10_kfmirl")
             captureAndAudit("me7_10_kfmirl")
 
-            openTab("KFZWOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
             assertTableUncollapsed("kfzwop-calculated-root", "me7_11_kfzwop")
             captureAndAudit("me7_11_kfzwop")
 
-            openTab("KFZW")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             assertTableUncollapsed("kfzw-calculated-root", "me7_12_kfzw")
             captureAndAudit("me7_12_kfzw")
             onNodeWithTag("kfzw-tab-knock-overlay").performScrollTo()
@@ -255,16 +256,16 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             }
             captureAndAudit("me7_12b_kfzw_knock_overlay")
 
-            openTab("KFVPDKSD/E")
+            openStep(CalibrationStepId.THROTTLE_HANDOFF)
             waitUntil(timeoutMillis = WAIT_MS) {
                 allTexts().none { it.contains("Loading logs", ignoreCase = true) }
             }
             captureAndAudit("me7_13_kfvpdksd")
 
-            openTab("WDKUGDN")
+            openStep(CalibrationStepId.ALPHA_N)
             captureAndAudit("me7_14_wdkugdn")
 
-            openTab("LDRPID")
+            openStep(CalibrationStepId.BOOST_CONTROL)
             importOnTool(chooser, listOf(ldrLog), revision = 0)
             waitForTag("ldrpid-nonlinear-root", timeoutMs = WAIT_MS)
             captureAndAudit("me7_15_ldrpid_boost")
@@ -274,7 +275,7 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             assertTableUncollapsed("ldrpid-kfldimx-root", "me7_16_ldrpid_kfldimx")
             captureAndAudit("me7_16_ldrpid_kfldimx")
 
-            openTab("Intake Temp")
+            openStep(CalibrationStepId.INTAKE_TEMP)
             waitForTag("iat-target-root", timeoutMs = WAIT_MS)
             onNodeWithTag("iat-target-root").performScrollTo()
             assertTableUncollapsed("iat-target-root", "me7_23_intake_temp")
@@ -286,7 +287,7 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             assertTrue(name.width > name.height, "the file's name in the write section is squeezed to $name")
             captureAndAudit("me7_23_intake_temp")
 
-            openTab("Limits & MAP")
+            openStep(CalibrationStepId.MAP_SENSOR)
             waitForTag("map-wizard-result", timeoutMs = WAIT_MS)
             captureAndAudit("me7_19_me7_maps_sensor")
             click("me7-maps-tab-protection")
@@ -296,7 +297,7 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             waitForTag("me7-fuelmap-write", timeoutMs = WAIT_MS)
             captureAndAudit("me7_21_me7_maps_fueling")
 
-            openSection("Optimizer")
+            openStep(CalibrationStepId.SIGNAL_CHAIN)
             waitUntil(timeoutMillis = WAIT_MS) {
                 projectFixture!!.tables.isNotEmpty() &&
                     projectFixture!!.findMap(CalibrationMapSlot.KFLDRL) != null &&
@@ -310,7 +311,7 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             captureAndAudit("me7_22_simulate")
 
             openSection("Tools")
-            openTab("Axis Rescaler")
+            openView("Axis Rescaler")
             captureAndAudit("me7_18_tools_axis_rescaler")
         }
     }
@@ -338,18 +339,17 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             }
             captureAndAudit("med17_02_setup")
 
-            openSection("Calibration")
-            openTab("Fueling")
+            openStep(CalibrationStepId.INJECTORS)
             captureAndAudit("med17_03_fueling_krkate")
             click("fueling-tab-injector-scaling")
             captureAndAudit("med17_03b_fueling_injector_scaling")
 
-            openTab("Dual Injection")
+            openStep(CalibrationStepId.INJECTORS, "Dual Injection")
             captureAndAudit("med17_04_dual_injection_pfi")
-            openTab("Split Calculator")
+            openView("Split Calculator")
             captureAndAudit("med17_05_dual_injection_split")
 
-            openTab("Fuel Trim")
+            openStep(CalibrationStepId.FUEL_TRIM)
             captureAndAudit("med17_06_fuel_trim_empty")
             onNodeWithTag("tool-logs-import").performScrollTo()
             importOnTool(chooser, listOf(ftLog, ldrLog), revision = 0)
@@ -358,19 +358,19 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             }
             captureAndAudit("med17_06_fuel_trim_loaded")
 
-            openTab("PLSOL")
+            openStep(CalibrationStepId.BOOST_REQUEST)
             captureAndAudit("med17_07_plsol")
 
-            openTab("KFLMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIOP")
             captureAndAudit("med17_08_kflmiop")
 
-            openTab("KFLMIRL")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFLMIRL")
             captureAndAudit("med17_09_kflmirl")
 
-            openTab("KFZWOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
             captureAndAudit("med17_10_kfzwop")
 
-            openTab("KFZW")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             captureAndAudit("med17_11_kfzw")
             onNodeWithTag("kfzw-tab-knock-overlay").performScrollTo()
             click("kfzw-tab-knock-overlay")
@@ -379,11 +379,11 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             }
             captureAndAudit("med17_11b_kfzw_knock_overlay")
 
-            openTab("LDRPID")
+            openStep(CalibrationStepId.BOOST_CONTROL)
             waitForTag("ldrpid-nonlinear-root", timeoutMs = WAIT_MS)
             captureAndAudit("med17_12_ldrpid")
 
-            openSection("Optimizer")
+            openStep(CalibrationStepId.SIGNAL_CHAIN)
             waitUntil(timeoutMillis = WAIT_MS) { exists("opt-chain-headline") }
             captureAndAudit("med17_13_optimizer")
 
@@ -418,8 +418,7 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             }
             captureAndAudit("light_1440_me7_setup")
 
-            openSection("Calibration")
-            openTab("Closed Loop")
+            openStep(CalibrationStepId.CLOSED_LOOP)
             importOnTool(chooser, listOf(clLog, ldrLog), revision = 0)
             waitUntil(timeoutMillis = WAIT_MS) {
                 exists("cl-tab-2") && runCatching { assertEnabled("cl-tab-2", true); true }.getOrDefault(false)
@@ -427,7 +426,7 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             click("cl-tab-2")
             captureAndAudit("light_1440_me7_closed_loop")
 
-            openTab("Limits & MAP")
+            openStep(CalibrationStepId.MAP_SENSOR)
             waitForTag("map-wizard-result", timeoutMs = WAIT_MS)
             captureAndAudit("light_1440_me7_limits_map")
 
@@ -443,8 +442,7 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             waitUntil(timeoutMillis = WAIT_MS) {
                 projectFixture!!.tables.isNotEmpty() && projectFixture!!.findMap(CalibrationMapSlot.RKW) != null
             }
-            openSection("Calibration")
-            openTab("Fuel Trim")
+            openStep(CalibrationStepId.FUEL_TRIM)
             onNodeWithTag("tool-logs-import").performScrollTo()
             importOnTool(chooser, listOf(ftLog, med17LdrLog), revision = 0)
             waitUntil(timeoutMillis = WAIT_MS) {
@@ -452,9 +450,52 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             }
             captureAndAudit("light_1440_med17_fuel_trim")
 
-            openSection("Optimizer")
+            openStep(CalibrationStepId.SIGNAL_CHAIN)
             waitUntil(timeoutMillis = WAIT_MS) { exists("opt-chain-headline") }
             captureAndAudit("light_1440_med17_optimizer")
+        }
+    }
+
+    @Test
+    fun `ME7 Boost five step tabs scroll and rail footer stays unclipped at 1100px in light and dark themes`() {
+        val me7Bin = prepareMe7CarFiles("mxt-r3-1100-rail")
+        for (dark in listOf(true, false)) {
+            val storeRoot = tempDir("mxt-r3-1100-store-${if (dark) "dark" else "light"}")
+            firstStart(storeRoot)
+            val chooser = FakeFileChooser()
+            themedApp(chooser, window = Size(1100f, 800f), darkTheme = dark) {
+                addCustomer("NarrowCustomer")
+                createCar(chooser, me7Bin, "2000 Audi S4")
+                openStep(CalibrationStepId.SIGNAL_CHAIN)
+                for (step in listOf(
+                    CalibrationStepId.SIGNAL_CHAIN,
+                    CalibrationStepId.BOOST_REQUEST,
+                    CalibrationStepId.THROTTLE_HANDOFF,
+                    CalibrationStepId.BOOST_CONTROL,
+                    CalibrationStepId.INTAKE_TEMP,
+                )) {
+                    openStep(step)
+                    val tabNode = onNodeWithTag("step-${step.name}").fetchSemanticsNode()
+                    assertTrue(
+                        tabNode.config.getOrNull(SemanticsProperties.Selected) == true,
+                        "step-${step.name} must be reachable and selected at 1100px (dark=$dark)"
+                    )
+                }
+
+                // Torque & Timing: longest page label in the rail footer must not clip horizontally.
+                openStep(CalibrationStepId.TORQUE_TIMING)
+                val footerNode = onNodeWithTag("how-to-use").fetchSemanticsNode()
+                val railNode = onNodeWithTag("project-rail").fetchSemanticsNode()
+                assertTrue(footerNode.size.width > 0 && footerNode.size.height >= 44, "footer bounds invalid: ${footerNode.size}")
+                assertTrue(
+                    footerNode.boundsInRoot.right <= railNode.boundsInRoot.right + 1f,
+                    "footer overflows rail at 1100px (dark=$dark): ${footerNode.boundsInRoot} vs ${railNode.boundsInRoot}"
+                )
+                assertTrue(
+                    text("how-to-use").contains("Torque & Timing"),
+                    "footer must show 'Torque & Timing' (dark=$dark), got '${text("how-to-use")}'"
+                )
+            }
         }
     }
 }

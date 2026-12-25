@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -15,7 +17,6 @@ import replay.RevisionLogsInteractions.keepOnly
 import replay.RevisionLogsInteractions.screenText
 import replay.RevisionLogsInteractions.tagExists
 import replay.RevisionLogsInteractions.toolLogsLabel
-import ui.navigation.CalibrationTab
 import ui.navigation.CarSection
 import ui.navigation.NavigationState
 import ui.screens.logs.LogTool
@@ -92,7 +93,7 @@ class SingleLogToolImportReplayTest : ReplayTestBase() {
                 onNodeWithTag("revision-logs-import").performClick()
                 waitForIdle()
 
-                onUi { nav.navigateToCalibration(CalibrationTab.OPEN_LOOP) }
+                onUi { nav.openStep(CalibrationStepId.OPEN_LOOP) }
                 waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "2 logs from Rev. 0" }
                 keepOnly(a.name)
                 waitUntil(timeoutMillis = 30_000) { toolLogsLabel() == "1 log from Rev. 0" }

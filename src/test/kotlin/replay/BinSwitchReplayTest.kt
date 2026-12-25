@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -19,7 +21,6 @@ import domain.port.CalibrationMapSlot
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assumptions
 import replay.AxisRescalerKfzwSession.openRail
-import replay.AxisRescalerKfzwSession.openTab
 import replay.AxisRescalerKfzwSession.tagText
 import replay.ComposeInteractions.editCell
 import ui.components.LocalFileChooser
@@ -355,8 +356,7 @@ class BinSwitchReplayTest : ReplayTestBase() {
     }
 
     private fun ComposeUiTest.openKfzw() {
-        openRail("Calibration")
-        openTab("KFZW")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
     }
 
     /** The KFZW screen while [chosen] has not been read: its own "no map" state, and nothing to write. */

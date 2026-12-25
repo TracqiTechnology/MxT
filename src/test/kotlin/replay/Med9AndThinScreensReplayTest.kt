@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -84,7 +86,7 @@ class Med9AndThinScreensReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("MED9 Matrix")
             val car = createCar(chooser, stockBin, "GTI MED9 Matrix")
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed {
                 projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null &&
                     projectFixture!!.findMap(CalibrationMapSlot.KFMIRL) != null &&
@@ -92,9 +94,9 @@ class Med9AndThinScreensReplayTest : ProjectReplayTest() {
             }
 
             // MED9 has no MLHFM — Closed Loop & Open Loop must show explicit platform-unavailable guards
-            openTab("Closed Loop")
+            openStep(CalibrationStepId.CLOSED_LOOP)
             waitForTag("cl-platform-unavailable")
-            openTab("Open Loop")
+            openStep(CalibrationStepId.OPEN_LOOP)
             waitForTag("ol-platform-unavailable")
 
             click("draft-create")
@@ -102,8 +104,7 @@ class Med9AndThinScreensReplayTest : ProjectReplayTest() {
             val r1 = draftBin(store, car.id, 1)
 
             // Sweep KRKTE on MED9 (e.g. upgraded RS4 / S3 DI injector)
-            onAllNodes(hasText("Fueling") and hasClickAction())[0].performClick()
-            waitForIdle()
+            openStep(CalibrationStepId.INJECTORS)
             waitUntil(timeoutMillis = WAIT_MS) { exists("krkte-result") }
             val stockKrkateShown = text("krkte-result")
             assertTrue(stockKrkateShown.toDoubleOrNull()?.let { it > 0.0 } == true, "MED9 stock KRKATE must be positive")
@@ -114,7 +115,7 @@ class Med9AndThinScreensReplayTest : ProjectReplayTest() {
 
             // Sweep MED9 KFMIOP (stored RPM-on-X -> normalized load-on-X -> denormalized on write!)
             for ((mapStr, boostStr) in listOf("2600" to "2300", "3100" to "2650")) {
-                openTab("KFMIOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
                 onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement(mapStr)
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement(boostStr)
                 waitForIdle()
@@ -147,7 +148,7 @@ class Med9AndThinScreensReplayTest : ProjectReplayTest() {
             waitForTag("draft-banner")
             val r2 = draftBin(store, car.id, 2)
 
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("2400")
             onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2100")
             waitForIdle()
@@ -178,9 +179,8 @@ class Med9AndThinScreensReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("Fueling Shop")
             createCar(chooser, stockBin, "S4 Injectors")
-            openSection("Calibration")
-            openTab("Fueling")
-            openTab("Injector Scaling")
+            openStep(CalibrationStepId.INJECTORS)
+            openView("Injector Scaling")
 
             // Stock 310 cc @ 3.0 bar -> New 630 cc @ 4.0 bar ref, dead time 0.8 -> 1.1 ms + TVUB pairs
             val flowFields = onAllNodes(hasSetTextAction() and hasText("Flow Rate (cc/min)", substring = true))
@@ -228,9 +228,9 @@ class Med9AndThinScreensReplayTest : ProjectReplayTest() {
         app(chooser, window = WINDOW) {
             addCustomer("Axis Guard")
             createCar(chooser, stockBin, "S4 Axis Guard")
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             awaitMapParsed { projectFixture!!.findMap(CalibrationMapSlot.KFMIOP) != null }
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
 
             val rpmBefore = axisTexts("kfmiop-output-y", 16)
             val cell15 = "kfmiop-output-y_cell_0_15"

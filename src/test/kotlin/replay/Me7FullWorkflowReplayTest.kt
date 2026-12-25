@@ -1,5 +1,7 @@
 package replay
 
+import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
+
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
@@ -234,9 +236,9 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 assignStockKfurlAndKfprg()
 
                 // Verify R0 is read-only before creating a draft.
-                openSection("Calibration")
+                openStep(CalibrationStepId.INJECTORS)
                 waitForTag("draft-bar")
-                openTab("Fueling")
+                openStep(CalibrationStepId.INJECTORS)
                 onNode(hasText("Write KRKTE") and hasClickAction()).assertIsNotEnabled()
                 assertEquals("Create a draft from Rev. 0 to write", text("write-target-reason"))
 
@@ -277,7 +279,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 waitForText("krkte-bin-value", "In BIN: 0.061605 ms/%")
 
                 // ── STEP 2: WDKUGDN (ME7 FR DAMOS #192 calculation on stock BIN before non-cam logs enter R0) ──
-                openTab("WDKUGDN")
+                openStep(CalibrationStepId.ALPHA_N)
                 waitForTag("wdkugdn-output-cell-0-0")
                 val wdkShown = grid("wdkugdn-output", 1, 12)[0]
                 ThrottleW10.WDK_COLUMNS.forEachIndexed { i, col ->
@@ -292,7 +294,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 assertChangedOnly("Step 2 WDKUGDN", beforeWdk, afterWdk, ThrottleW10.WDKUGDN_Z until ThrottleW10.WDKUGDN_Z + 24)
 
                 // ── STEP 3: Closed Loop (MLHFM on me7logger.csv) ──────────
-                openTab("Closed Loop")
+                openStep(CalibrationStepId.CLOSED_LOOP)
                 importOnTool(chooser, listOf(clLog))
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "1 log from Rev. 0" }
                 openMlhfmTab("cl-tab-1")
@@ -315,7 +317,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 }
 
                 // ── STEP 3: Open Loop (MLHFM chained ON TOP OF Step 2 CL) ─
-                openTab("Open Loop")
+                openStep(CalibrationStepId.OPEN_LOOP)
                 // Open Loop reads both of R0's ME7 logs and pairs the Zeitronix export with the one of its drive.
                 waitUntil(timeoutMillis = WAIT_MS) { toolLogsLabel() == "1 log from Rev. 0" }
                 importOnTool(chooser, listOf(olLog, afrLog), prefix = "tool-logs-afr")
@@ -340,7 +342,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 }
 
                 // ── STEP 4: PLSOL (ME7 Funktionsrahmen curve + me7logger.csv, read-only) ──
-                openTab("PLSOL")
+                openStep(CalibrationStepId.BOOST_REQUEST)
                 // me7logger.csv is already in R0 from Step 2: PLSOL loads its 172 WOT rows, fills pu=839.9 & kfurl=0.1010.
                 keepOnly(clLog.name)
                 waitUntil(timeoutMillis = WAIT_MS) { InjectionW7.run { chartSeries() }.size == 3 }
@@ -380,7 +382,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 assertContentEquals(afterOl, r1.readBytes(), "Step 4 PLSOL must write nothing")
 
                 // ── STEP 5: KFMIOP (3000/2500 mbar + RPM 7000 + sharers) ──
-                openTab("KFMIOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
                 val beforeIop = r1.readBytes()
                 onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
                 onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2500")
@@ -408,14 +410,14 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 }
 
                 // ── STEP 7: KFZWOP (verify resampled by Step 5 KFMIOP) ────
-                openTab("KFZWOP")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
                 assertEquals(Me7SessionW5.ZWOP.z.at, projectFixture!!.findMap(CalibrationMapSlot.KFZWOP)?.first?.zAxis?.address)
                 assertGrid("Step 7 KFZWOP resampled grid", Me7SessionW5.ZWOP.table(afterIrl), grid("kfzwop-calculated", 16, 11))
                 assertEquals(Me7SessionW5.ZWOP.x.decode(afterIrl).map(AxisRescalerKfzwSession::table), headers("kfzwop-calculated-x-", 11))
                 assertEquals(Me7SessionW5.ZWOP.y.decode(afterIrl).map(AxisRescalerKfzwSession::table), headers("kfzwop-calculated-y-", 16))
 
                 // ── STEP 8: KFZW (8-bit load ceiling refused; RPM 7000 OK) ─
-                openTab("KFZW")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 val beforeZw = r1.readBytes()
                 onNodeWithTag("kfzw-sync-x-apply").performClick()
                 waitForIdle()
@@ -432,8 +434,8 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 assertContentEquals(beforeZw, r1.readBytes(), "Refused 8-bit KFZW stretch must change zero bytes")
 
                 // Re-enter KFZW, apply RPM 7000 only, and write cleanly.
-                openTab("KFMIRL")
-                openTab("KFZW")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFMIRL")
+                openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
                 onNodeWithTag("kfzw-sync-y-apply").performClick()
                 waitForIdle()
                 clickWrite("kfzw-write-button")
@@ -447,8 +449,8 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 }
 
                 // ── STEP 9: KFVPDKSD/E (WOT logs + shared KFVPDKSE) ───────
-                openTab("KFVPDKSD/E")
-                openTab("KFVPDKSD Table")
+                openStep(CalibrationStepId.THROTTLE_HANDOFF)
+                openView("KFVPDKSD Table")
                 importOnTool(chooser, listOf(vpLog))
                 keepOnly(clLog.name, vpLog.name)
                 waitUntil(timeoutMillis = WAIT_MS) { exists("kfvpdksd-suggested-cell-11-11") }
@@ -477,14 +479,14 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 )
 
                 // ── STEP 11: LDRPID (KFLDRL + KFLDIMX with new x-axis) ────
-                openTab("LDRPID")
+                openStep(CalibrationStepId.BOOST_CONTROL)
                 importOnTool(chooser, listOf(wotLog1, wotLog2))
                 keepOnly(wotLog1.name, wotLog2.name)
                 waitUntil(timeoutMillis = WAIT_MS) { exists("ldrpid-nonlinear-cell-12-8") && cells("ldrpid-nonlinear", 16, 10)[12][8] != "0" }
                 editCell("ldrpid-nonlinear-cell-12-8", "31.62")
 
                 // Write KFLDRL
-                openTab("KFLDRL")
+                openView("KFLDRL")
                 val beforeDrl = r1.readBytes()
                 assertEquals("Written", writeLdrpidMap("KFLDRL"), "Step 11 KFLDRL status")
                 val afterDrl = r1.readBytes()
@@ -494,12 +496,12 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 // Re-parse after KFLDRL write clears the calculated tables: reload and re-apply the outlier edit before KFLDIMX.
                 awaitCleared()
                 reloadTool()
-                openTab("Boost tables")
+                openView("Boost tables")
                 waitUntil(timeoutMillis = WAIT_MS) { exists("ldrpid-nonlinear-cell-12-8") && cells("ldrpid-nonlinear", 16, 10)[12][8] != "0" }
                 editCell("ldrpid-nonlinear-cell-12-8", "31.62")
 
                 // Write KFLDIMX (writes new x-axis [6400..25600] + z values)
-                openTab("KFLDIMX")
+                openView("KFLDIMX")
                 val beforeImx = r1.readBytes()
                 assertEquals("Written", writeLdrpidMap("KFLDIMX"), "Step 11 KFLDIMX status")
                 val afterImx = r1.readBytes()
@@ -519,10 +521,10 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                 }
 
                 // ── STEP 12: Optimizer chained ON TOP OF evolved R1 BIN ───
-                openSection("Optimizer")
+                openStep(CalibrationStepId.SIGNAL_CHAIN)
                 keepOnly(wotLog1.name, wotLog2.name)
                 awaitAnalysis(1488)
-                openTab("Signal chain")
+                openView("Signal chain")
                 selectLink("BOOST")
                 val fixText = textUnder("opt-link-fix-KFLDIMX")
                 assertTrue(fixText.startsWith("KFLDIMX") && fixText.endsWith("% duty"), "Step 12 Boost offers KFLDIMX: $fixText")
@@ -582,22 +584,21 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
 
         app(FakeFileChooser(), window = E2E_WINDOW) {
             awaitMapParsed { list -> list.any { it.first.tableName == "KRKTE" } }
-            openSection("Calibration")
-            openTab("Fueling")
+            openStep(CalibrationStepId.INJECTORS)
             waitForText("krkte-bin-value", "In BIN: 0.061605 ms/%")
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             assertEquals(listOf("3000", "2500"), analyzedPressures(), "KFMIOP analyzed pressures survive restart")
-            openTab("KFZWOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
             assertGrid("KFZWOP after restart", Me7SessionW5.ZWOP.table(finalR1Bytes), grid("kfzwop-calculated", 16, 11))
-            openTab("KFVPDKSD/E")
-            openTab("KFVPDKSD Table")
+            openStep(CalibrationStepId.THROTTLE_HANDOFF)
+            openView("KFVPDKSD Table")
             assertEquals(
                 ThrottleW10.KFVPDK_X_NEW.map { AxisRescalerKfzwSession.table(it * 0.000061) },
                 headers("kfvpdksd-current-x-", 12),
                 "KFVPDKSD ratio axis survives restart"
             )
             // Verify R1 is read-only after restart until a new draft is created
-            openTab("Fueling")
+            openStep(CalibrationStepId.INJECTORS)
             onNode(hasText("Write KRKTE") and hasClickAction()).assertIsNotEnabled()
         }
     }
@@ -657,7 +658,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
                     projectFixture!!.findMap(CalibrationMapSlot.KFZW)?.first?.tableName == "KFZW (16-bit load)"
             }
 
-            openSection("Calibration")
+            openStep(CalibrationStepId.INJECTORS)
             click("draft-create")
             waitForTag("draft-banner")
             val r1 = draftBin(store, carId, 1)
@@ -666,7 +667,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
             }
 
             // 1. KFMIOP 3000/2500 + RPM 7000
-            openTab("KFMIOP")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
             waitForTag("kfmiop-output-y_cell_0_15")
             val beforeIop = r1.readBytes()
             onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3000")
@@ -684,7 +685,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
             val afterIrl = afterIop
 
             // 3. 16-bit KFZW: BOTH load (239.29%) AND RPM (7000) stretch succeed and write cleanly!
-            openTab("KFZW")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             assertEquals("KFZW (16-bit load)", projectFixture!!.findMap(CalibrationMapSlot.KFZW)?.first?.tableName)
             onNodeWithTag("kfzw-sync-x-apply").performClick()
             waitForIdle()
@@ -702,8 +703,8 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
             }
 
             // 4. KFVPDKSD/E reading PSPVDKUG directly from BIN (31130 -> throttled fill = 31129, NO missing-PSPVDKUG note)
-            openTab("KFVPDKSD/E")
-            openTab("KFVPDKSD Table")
+            openStep(CalibrationStepId.THROTTLE_HANDOFF)
+            openView("KFVPDKSD Table")
             importOnTool(chooser, listOf(vpLog1, vpLog2))
             waitUntil(timeoutMillis = WAIT_MS) { exists("kfvpdksd-suggested-cell-11-11") }
             assertEquals(emptyList(), allTexts().filter { "PSPVDKUG is not in" in it }, "2017 XDF defines PSPVDKUG")
@@ -736,8 +737,7 @@ class Me7FullWorkflowReplayTest : ProjectReplayTest() {
         restart(storeRoot)
         app(FakeFileChooser(), window = E2E_WINDOW) {
             awaitMapParsed { list -> list.any { it.first.tableName == "KFZW (16-bit load)" } }
-            openSection("Calibration")
-            openTab("KFZW")
+            openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
             assertEquals("239.28", axisTexts("kfzw-input-x", 12)[11], "16-bit KFZW top load survives restart")
             assertEquals("7000.00", axisTexts("kfzw-output-y", 16)[15], "16-bit KFZW top RPM survives restart")
         }
