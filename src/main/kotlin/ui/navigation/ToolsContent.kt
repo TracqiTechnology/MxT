@@ -17,6 +17,7 @@ import ui.theme.TqTheme
 import ui.screens.a2lecu.A2lToEcuScreen
 import ui.screens.a2ltoxdf.A2lToXdfScreen
 import ui.screens.axisrescaler.AxisRescalerScreen
+import ui.screens.me7maps.LimitMapsScreen
 import ui.screens.sniffer.RamSnifferScreen
 
 @Composable
@@ -75,6 +76,7 @@ fun ToolsContent(navState: NavigationState) {
                 ToolsTab.XDF_GENERATOR -> A2lToXdfScreen()
                 ToolsTab.RAM_SNIFFER -> RamSnifferScreen()
                 ToolsTab.AXIS_RESCALER -> AxisRescalerScreen(preloadedMap = navState.axisRescalerPreloadMap)
+                ToolsTab.LIMIT_MAPS -> LimitMapsScreen()
             }
         }
     }

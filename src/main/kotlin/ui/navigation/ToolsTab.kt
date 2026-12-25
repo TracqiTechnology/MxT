@@ -13,6 +13,7 @@ enum class ToolsTab(
     val stability: StabilityLevel = StabilityLevel.ALPHA
 ) {
     AXIS_RESCALER("Axis Rescaler", ToolsWorkflowId.AXIS_RESCALER, "README.md#axis-rescaler", stability = StabilityLevel.STABLE),
+    LIMIT_MAPS("Limit Maps", ToolsWorkflowId.LIMIT_MAPS, "documentation/me7-calibration-guide.md#limit-maps", stability = StabilityLevel.BETA),
     A2L_GENERATOR("A2L \u2192 ECU Generator", ToolsWorkflowId.A2L_GENERATOR, "README.md#a2l--ecu-generator"),
     XDF_GENERATOR("A2L \u2192 XDF Generator", ToolsWorkflowId.XDF_GENERATOR, "README.md#a2l--xdf-generator"),
     RAM_SNIFFER("RAM Sniffer", ToolsWorkflowId.RAM_SNIFFER, "README.md#ram-sniffer");

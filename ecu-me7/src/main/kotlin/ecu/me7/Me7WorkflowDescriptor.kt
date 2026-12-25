@@ -82,6 +82,7 @@ object Me7WorkflowDescriptor : EcuWorkflowDescriptor {
 
     override val toolsWorkflows: List<ToolsWorkflowId> = listOf(
         ToolsWorkflowId.AXIS_RESCALER,
+        ToolsWorkflowId.LIMIT_MAPS,
         ToolsWorkflowId.A2L_GENERATOR,
         ToolsWorkflowId.RAM_SNIFFER
     )

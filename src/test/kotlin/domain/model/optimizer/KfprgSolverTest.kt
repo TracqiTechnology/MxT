@@ -182,4 +182,79 @@ class KfprgSolverTest {
         val result = KfprgSolver.solve(entries, kfurl = 0.098, kfpbrkMap = kfpbrk)
         assertEquals(expected.roundToInt().toDouble(), result?.optimalKfprg ?: Double.NaN, 0.5)
     }
+
+    @Test
+    fun `fit returns AtSearchLimit at both 0 and 400 hPa boundaries (#300 #315)`() {
+        val above = KfprgSolver.fit(frEntries({ 520.0 }), kfurl = 0.105)
+        assertTrue(above is KfprgSolver.FitOutcome.AtSearchLimit, "expected AtSearchLimit above 400 hPa, got $above")
+        assertEquals(400.0, (above as KfprgSolver.FitOutcome.AtSearchLimit).boundaryHpa, 1e-6)
+
+        val below = KfprgSolver.fit(frEntries({ -40.0 }), kfurl = 0.105)
+        assertTrue(below is KfprgSolver.FitOutcome.AtSearchLimit, "expected AtSearchLimit below 0 hPa, got $below")
+        assertEquals(0.0, (below as KfprgSolver.FitOutcome.AtSearchLimit).boundaryHpa, 1e-6)
+
+        val tooFew = KfprgSolver.fit(frEntries({ 70.0 }).take(10), kfurl = 0.105)
+        assertTrue(tooFew is KfprgSolver.FitOutcome.InsufficientData, "expected InsufficientData for 10 rows")
+    }
+
+    @Test
+    fun `buildSuggestedMap interpolates per-RPM KFPRG, preserves cam offsets and zero cells, and applies 5120 Z-scale`() {
+        // Linear ramp from 65 hPa at 2250 rpm to 145 hPa at 5750 rpm
+        fun trueKfprg(rpm: Double): Double {
+            val t = ((rpm - 2250.0) / (5750.0 - 2250.0)).coerceIn(0.0, 1.0)
+            return 65.0 + t * (145.0 - 65.0)
+        }
+        val entries = (0 until 80).map { i ->
+            val bin = i / 10
+            val center = 2250.0 + 500.0 * bin
+            val rpm = center - 90.0 + 20.0 * (i % 10)
+            val ps = 1000.0 + 15.0 * i
+            val pu = if (i % 2 == 0) 1013.0 else 900.0
+            entry(rpm, ps, pu, frLoad(ps, pu, trueKfprg(rpm), 0.105))
+        }
+
+        val outcome = KfprgSolver.fit(entries, kfurl = 0.105)
+        assertTrue(outcome is KfprgSolver.FitOutcome.Fitted, "expected Fitted, got $outcome")
+        val fitted = (outcome as KfprgSolver.FitOutcome.Fitted).result
+
+        // 6x10 KFPRG map: row 0 = 50 hPa, row 1 = 75 hPa (+25 cam offset), rows 2..5 = 0.0 (disabled)
+        val rpms = arrayOf(680.0, 1000.0, 1520.0, 2250.0, 3000.0, 3750.0, 4500.0, 5250.0, 5750.0, 6520.0)
+        val cams = arrayOf(0.0, 10.0, 20.0, 30.0, 40.0, 50.0)
+        val z = Array(6) { r ->
+            Array(10) {
+                when (r) {
+                    0 -> 50.0
+                    1 -> 75.0
+                    else -> 0.0
+                }
+            }
+        }
+        val currentMap = Map3d(rpms, cams, z)
+
+        val nativeMap = KfprgSolver.buildSuggestedMap(currentMap, fitted, kfprgZScale = 1.0)
+        assertEquals(65.0, nativeMap.zAxis[0][3], 1.5, "row 0 at 2250 rpm")
+        assertEquals(145.0, nativeMap.zAxis[0][8], 1.5, "row 0 at 5750 rpm")
+        assertEquals(90.0, nativeMap.zAxis[1][3], 1.5, "row 1 (+25 hPa cam offset) at 2250 rpm")
+        assertEquals(170.0, nativeMap.zAxis[1][8], 1.5, "row 1 (+25 hPa cam offset) at 5750 rpm")
+        for (r in 2..5) {
+            for (c in 0 until 10) assertEquals(0.0, nativeMap.zAxis[r][c], 0.0, "disabled cell ($r,$c)")
+        }
+
+        // 5120 native XDF (kfprgZScale = 0.5): currentMap holds halved ECU hPa (25.0, 37.5 -> +25 physical offset)
+        val z5120 = Array(6) { r ->
+            Array(10) {
+                when (r) {
+                    0 -> 25.0
+                    1 -> 37.5
+                    else -> 0.0
+                }
+            }
+        }
+        val map5120 = KfprgSolver.buildSuggestedMap(Map3d(rpms, cams, z5120), fitted, kfprgZScale = 0.5)
+        assertEquals(32.5, map5120.zAxis[0][3], 1.0, "5120 halved row 0 at 2250 rpm")
+        assertEquals(72.5, map5120.zAxis[0][8], 1.0, "5120 halved row 0 at 5750 rpm")
+        assertEquals(45.0, map5120.zAxis[1][3], 1.0, "5120 halved row 1 (+12.5 ECU hPa) at 2250 rpm")
+        assertEquals(85.0, map5120.zAxis[1][8], 1.0, "5120 halved row 1 (+12.5 ECU hPa) at 5750 rpm")
+        assertEquals(0.0, map5120.zAxis[3][3], 0.0, "disabled cell stays 0.0")
+    }
 }

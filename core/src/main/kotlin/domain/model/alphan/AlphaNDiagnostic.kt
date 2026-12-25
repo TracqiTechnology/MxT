@@ -3,6 +3,7 @@ package domain.model.alphan
 import data.contract.Me7LogFileContract
 import domain.math.map.Map3d
 import domain.model.optimizer.KfprgSolver
+import domain.model.optimizer.KfurlSolver
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -417,25 +418,65 @@ object AlphaNDiagnostic {
             }
 
             if (pressureSamples.size >= 20) {
-                val wotCount = pressureSamples.count { it.wdkba >= 80.0 }
-                val maxPvdks = pressureSamples.maxOf { it.pvdks }
-                val avgLoad = pressureSamples.map { it.mshfmLoad }.average()
-                println("[AlphaN] VE solver: ${pressureSamples.size} total, $wotCount WOT(>=80°), pvdks max=${String.format(java.util.Locale.ROOT, "%.0f", maxPvdks)}, avgLoad=${String.format(java.util.Locale.ROOT, "%.1f", avgLoad)}%, rlScale=$rlScale, kfurl=$currentKfurl")
-
-                kfurlSuggestion = solveKfurl(pressureSamples, currentKfurl, currentKfprg, kfpbrkMap, rpmBinWidth)
-                val bestKfurl = kfurlSuggestion?.optimalKfurl ?: currentKfurl
-
-                // KFPRG and KFPBRK also predict the load from pvdks, so they also need WOT filtering.
-                // Use the same WOT-filtered subset for consistency.
-                val wotForSolvers = pressureSamples.filter { it.wdkba >= 80.0 }
-                val solverSamples = if (wotForSolvers.size >= 20) wotForSolvers else {
-                    val highLoadFallback = pressureSamples.filter { it.mshfmLoad > 80.0 }
-                    if (highLoadFallback.size >= 20) highLoadFallback else pressureSamples
+                val measuredSamples = pressureSamples.map { s ->
+                    KfurlSolver.MeasuredPressureSample(
+                        rpm = s.rpm,
+                        actualLoadPct = s.mshfmLoad,
+                        manifoldPressureHpa = s.pvdks,
+                        baroHpa = s.pus,
+                        throttleDeg = s.wdkba,
+                        iatC = s.tans
+                    )
                 }
 
-                kfprgSuggestion = solveKfprg(solverSamples, bestKfurl, currentKfprg, kfpbrkMap, rpmBinWidth)
+                val kfurlSolved = KfurlSolver.solveFromMeasuredPressure(
+                    samples = measuredSamples,
+                    currentKfurl = currentKfurl,
+                    kfprgHpa = currentKfprg,
+                    kfpbrkMap = kfpbrkMap,
+                    rpmBinWidth = safeBinWidth
+                )
+                kfurlSuggestion = kfurlSolved?.let { r ->
+                    KfurlSuggestion(
+                        optimalKfurl = r.optimalKfurl,
+                        currentRmse = r.baselineRmse,
+                        suggestedRmse = r.rmse,
+                        errorReductionPercent = r.errorReductionPercent,
+                        perRpmValues = r.perRpmKfurl?.rpmValues
+                    )
+                }
+                val bestKfurl = kfurlSuggestion?.optimalKfurl ?: currentKfurl
+
+                val wotForSolvers = measuredSamples.filter { it.throttleDeg >= 80.0 }
+                val solverSamples = when {
+                    wotForSolvers.size >= 20 -> wotForSolvers
+                    else -> {
+                        val highLoadFallback = measuredSamples.filter { it.actualLoadPct > 80.0 }
+                        if (highLoadFallback.size >= 20) highLoadFallback else measuredSamples
+                    }
+                }
+
+                kfprgSuggestion = when (
+                    val prgOutcome = KfprgSolver.fitFromMeasuredPressure(
+                        samples = solverSamples,
+                        kfurl = bestKfurl,
+                        kfpbrkMap = kfpbrkMap,
+                        rpmBinWidth = safeBinWidth,
+                        currentKfprg = currentKfprg
+                    )
+                ) {
+                    is KfprgSolver.FitOutcome.Fitted -> KfprgSuggestion(
+                        optimalKfprg = prgOutcome.result.optimalKfprg,
+                        currentRmse = prgOutcome.result.baselineRmse,
+                        suggestedRmse = prgOutcome.result.rmse,
+                        errorReductionPercent = prgOutcome.result.errorReductionPercent,
+                        perRpmValues = prgOutcome.result.perRpmKfprg?.rpmValues
+                    )
+                    is KfprgSolver.FitOutcome.AtSearchLimit,
+                    KfprgSolver.FitOutcome.InsufficientData -> null
+                }
                 val bestKfprg = kfprgSuggestion?.optimalKfprg ?: currentKfprg
-                kfpbrkCorrections = solveKfpbrk(solverSamples, bestKfurl, bestKfprg, kfpbrkMap, rpmBinWidth)
+                kfpbrkCorrections = solveKfpbrkFromMeasured(solverSamples, bestKfurl, bestKfprg, kfpbrkMap, safeBinWidth)
                 kfurlSuggestion = kfurlSuggestion?.dividedBy(kfurlScale)
             }
         }
@@ -448,7 +489,14 @@ object AlphaNDiagnostic {
         )
 
         // ── Build Map3d outputs for table display / BIN write ─────────
-        val suggestedKfurlMap = buildSuggestedKfurlMap(currentKfurlMap, kfurlSuggestion)
+        val suggestedKfurlMap = if (currentKfurlMap != null && kfurlSuggestion != null) {
+            KfurlSolver.buildSuggestedMap(
+                currentMap = currentKfurlMap,
+                optimalKfurl = kfurlSuggestion.optimalKfurl,
+                perRpmValues = kfurlSuggestion.perRpmValues,
+                kfurlZScale = 1.0
+            )
+        } else null
         val suggestedKfpbrkMap = buildSuggestedKfpbrkMap(kfpbrkMap, kfpbrkCorrections)
 
         return AlphaNResult(
@@ -474,276 +522,30 @@ object AlphaNDiagnostic {
         )
     }
 
-    // ── VE Model Solvers ──────────────────────────────────────────────
+    // ── VE Model Solvers (KFPBRK; KFURL & KFPRG delegated to KfurlSolver / KfprgSolver) ──
 
     /**
-     * Compute KUMSRL from displacement.
-     * KUMSRL converts (kg/h) / RPM → relative load (%).
-     * Formula: KUMSRL = displacement_liters / (120 × volumetric_efficiency_factor)
-     * Using a typical VE factor of ~0.637 for a 4-stroke engine.
+     * Compute per-RPM `KFPBRK` correction factors from measured manifold-pressure samples and apply them
+     * to [kfpbrkMap]. Shared between [analyze] and `VE Model` for logs that lack `pssol_w`.
      */
-    private fun computeKumsrl(displacementLiters: Double): Double {
-        return displacementLiters / (120.0 * 0.637)
-    }
-
-    /**
-     * Solve for optimal KFURL by grid search, minimizing RMSE between
-     * VE-model-predicted load (from pvdks_w, [KfprgSolver.rlFromManifoldPressure]) and MAF-derived load (from mshfm_w).
-     *
-     * **Critical:** KFURL is the slope of the rl(ps) line. At low loads (vacuum),
-     * the residual gas offset (KFPRG) dominates and KFURL has minimal influence.
-     * A dataset with ~1M idle/cruise samples and ~5K boost samples will cause the
-     * solver to minimize RMSE on the low-load majority, producing a KFURL that's
-     * too low — even for engines with better-than-stock VE (bigger heads, cams).
-     *
-     * Real ME7Logger data point, re-derived for the measured-pressure relation (FR l.54322, no vpsspls: #219;
-     * tans 20, tmot 96, kfprg 70, fpbrkds 1.016, ftbr 0.8789):
-     *   At rpm=3120, rl_w=82.4%, pvdks=1020mbar, pus=833mbar, rl = (1020 * 1.016 - 70 * 833/1013) * kfurl * ftbr
-     *   = 860.2 * kfurl:
-     *   - kfurl=0.106 gives 91.2% (overpredicts by 11%)
-     *   - kfurl=0.0958 gives 82.4% (matches rl_w)
-     *   Without filtering, the solver is dominated by the low-load majority, where kfurl hardly matters.
-     *
-     * We filter to samples where pvdks > 0.85 × baro (near-atmospheric or boost),
-     * mirroring the Optimizer which only uses WOT entries.
-     */
-    private fun solveKfurl(
-        samples: List<PressureSample>,
-        currentKfurl: Double,
-        kfprg: Double,
-        kfpbrkMap: Map3d?,
-        rpmBinWidth: Double
-    ): KfurlSuggestion? {
-        if (samples.size < 20) return null
-
-        // Filter to WOT samples where pvdks ≈ manifold pressure (ps).
-        //
-        // CRITICAL: pvdks_w is "Druck Vor DrosselKlappe" — pressure BEFORE the throttle,
-        // i.e., compressor outlet pressure. It is ALWAYS >= atmospheric (typically 840–3000 mbar).
-        // The load relation expects MANIFOLD pressure (ps_w, after throttle).
-        //
-        // At WOT (wdkba >= ~80°), the throttle is fully open, so pvdks ≈ ps and the
-        // formula is valid. At part-throttle, pvdks >> ps, and the formula massively
-        // over-predicts load, causing the solver to push KFURL artificially DOWN.
-        //
-        // Solution: Only use WOT samples where pvdks is a valid proxy for ps.
-        val wotSamples = samples.filter { it.wdkba >= 80.0 }
-        val solveSamples = if (wotSamples.size >= 20) wotSamples else {
-            // Fallback: use high-load samples (rl_w > 80%) which are likely WOT even without throttle data
-            val highLoadFallback = samples.filter { it.mshfmLoad > 80.0 }
-            if (highLoadFallback.size >= 20) highLoadFallback else samples
-        }
-
-        println("[AlphaN] KFURL solver: ${samples.size} total → ${wotSamples.size} WOT(>=80°) → using ${solveSamples.size}")
-
-        val searchRange = if (currentKfurl > 0.17) 0.050..0.350 else 0.050..0.200
-        val steps = if (currentKfurl > 0.17) 300 else 150
-
-        // Scalar solve on WOT samples
-        var bestKfurl = currentKfurl
-        var bestRmse = Double.MAX_VALUE
-
-        for (i in 0..steps) {
-            val kfurl = searchRange.start + (searchRange.endInclusive - searchRange.start) * i / steps
-            val rmse = computeKfurlRmse(solveSamples, kfurl, kfprg, kfpbrkMap)
-            if (rmse < bestRmse) {
-                bestRmse = rmse
-                bestKfurl = kfurl
-            }
-        }
-
-        val currentRmse = computeKfurlRmse(solveSamples, currentKfurl, kfprg, kfpbrkMap)
-        val errorReduction = if (currentRmse > 0) ((currentRmse - bestRmse) / currentRmse) * 100.0 else 0.0
-
-        println("[AlphaN] KFURL result: optimal=${String.format(java.util.Locale.ROOT, "%.4f", bestKfurl)}, RMSE ${String.format(java.util.Locale.ROOT, "%.2f", currentRmse)}→${String.format(java.util.Locale.ROOT, "%.2f", bestRmse)}% (${String.format(java.util.Locale.ROOT, "%.1f", errorReduction)}% reduction)")
-
-        // Per-RPM solve (also uses WOT-filtered samples)
-        val perRpmValues = solveKfurlPerRpm(solveSamples, currentKfurl, kfprg, kfpbrkMap, rpmBinWidth, searchRange, steps)
-
-        return KfurlSuggestion(
-            optimalKfurl = bestKfurl,
-            currentRmse = currentRmse,
-            suggestedRmse = bestRmse,
-            errorReductionPercent = errorReduction,
-            perRpmValues = perRpmValues
-        )
-    }
-
-    private fun computeKfurlRmse(
-        samples: List<PressureSample>,
+    fun suggestKfpbrkFromMeasuredPressure(
+        samples: List<KfurlSolver.MeasuredPressureSample>,
         kfurl: Double,
         kfprg: Double,
-        kfpbrkMap: Map3d?
-    ): Double {
-        var totalSqError = 0.0
-        for (s in samples) {
-            val fpbrkds = kfpbrkMap?.lookup(s.mshfmLoad, s.rpm) ?: DEFAULT_KFPBRK
-            val predictedLoad = KfprgSolver.rlFromManifoldPressure(
-                pu = s.pus, ps = s.pvdks, tans = s.tans, tmot = 96.0, kfurl = kfurl, kfprg = kfprg, fpbrkds = fpbrkds
-            )
-            val err = predictedLoad - s.mshfmLoad
-            totalSqError += err * err
-        }
-        return sqrt(totalSqError / samples.size)
-    }
-
-    private fun solveKfurlPerRpm(
-        samples: List<PressureSample>,
-        fallbackKfurl: Double,
-        kfprg: Double,
         kfpbrkMap: Map3d?,
-        rpmBinWidth: Double,
-        searchRange: ClosedFloatingPointRange<Double>,
-        steps: Int
-    ): List<Pair<Double, Double>>? {
-        val minRpm = samples.minOf { it.rpm }
-        val maxRpm = samples.maxOf { it.rpm }
-        if (maxRpm - minRpm < rpmBinWidth) return null
-
-        val perRpmValues = mutableListOf<Pair<Double, Double>>()
-        var rc = (minRpm / rpmBinWidth).toInt() * rpmBinWidth + rpmBinWidth / 2
-        while (rc <= maxRpm + rpmBinWidth / 2) {
-            val binSamples = samples.filter { abs(it.rpm - rc) < rpmBinWidth / 2 }
-            if (binSamples.size < 3) {
-                perRpmValues.add(rc to fallbackKfurl)
-            } else {
-                var best = fallbackKfurl
-                var bestSq = Double.MAX_VALUE
-                for (i in 0..steps) {
-                    val kfurl = searchRange.start + (searchRange.endInclusive - searchRange.start) * i / steps
-                    var sqErr = 0.0
-                    for (s in binSamples) {
-                        val fpbrkds = kfpbrkMap?.lookup(s.mshfmLoad, s.rpm) ?: DEFAULT_KFPBRK
-                        // Use pvdks as ps — WOT-filtered samples where pvdks ≈ manifold pressure
-                        val pred = KfprgSolver.rlFromManifoldPressure(s.pus, s.pvdks, s.tans, 96.0, kfurl, kfprg, fpbrkds)
-                        val e = pred - s.mshfmLoad
-                        sqErr += e * e
-                    }
-                    if (sqErr < bestSq) { bestSq = sqErr; best = kfurl }
-                }
-                perRpmValues.add(rc to best)
-            }
-            rc += rpmBinWidth
-        }
-        return if (perRpmValues.size >= 2) perRpmValues else null
-    }
-
-    /**
-     * Solve for optimal KFPRG by grid search, using the already-solved KFURL.
-     *
-     * The grid covers 0..400 hPa (FR l.54365-54367: 50 hPa at the smallest wnwue, 300 mbar at the largest; the stock
-     * 551M map holds 35..320). An optimum at either end of it is not a fit: no suggestion (#221).
-     */
-    private fun solveKfprg(
-        samples: List<PressureSample>,
-        kfurl: Double,
-        currentKfprg: Double,
-        kfpbrkMap: Map3d?,
-        rpmBinWidth: Double
-    ): KfprgSuggestion? {
-        if (samples.size < 20) return null
-
-        val searchRange = 0.0..400.0
-        val steps = 400
-
-        var bestKfprg = currentKfprg
-        var bestIndex = -1
-        var bestRmse = Double.MAX_VALUE
-
-        for (i in 0..steps) {
-            val kfprg = searchRange.start + (searchRange.endInclusive - searchRange.start) * i / steps
-            val rmse = computeKfprgRmse(samples, kfurl, kfprg, kfpbrkMap)
-            if (rmse < bestRmse) {
-                bestRmse = rmse
-                bestKfprg = kfprg
-                bestIndex = i
-            }
-        }
-        if (bestIndex == 0 || bestIndex == steps) return null
-
-        val currentRmse = computeKfprgRmse(samples, kfurl, currentKfprg, kfpbrkMap)
-        val errorReduction = if (currentRmse > 0) ((currentRmse - bestRmse) / currentRmse) * 100.0 else 0.0
-
-        // Per-RPM solve
-        val perRpmValues = solveKfprgPerRpm(samples, kfurl, currentKfprg, kfpbrkMap, rpmBinWidth, searchRange, steps)
-
-        return KfprgSuggestion(
-            optimalKfprg = bestKfprg,
-            currentRmse = currentRmse,
-            suggestedRmse = bestRmse,
-            errorReductionPercent = errorReduction,
-            perRpmValues = perRpmValues
-        )
-    }
-
-    private fun computeKfprgRmse(
-        samples: List<PressureSample>,
-        kfurl: Double,
-        kfprg: Double,
-        kfpbrkMap: Map3d?
-    ): Double {
-        var totalSqError = 0.0
-        for (s in samples) {
-            val fpbrkds = kfpbrkMap?.lookup(s.mshfmLoad, s.rpm) ?: DEFAULT_KFPBRK
-            // Use pvdks as ps — these are WOT-filtered samples where pvdks ≈ manifold pressure
-            val predictedLoad = KfprgSolver.rlFromManifoldPressure(
-                pu = s.pus, ps = s.pvdks, tans = s.tans, tmot = 96.0, kfurl = kfurl, kfprg = kfprg, fpbrkds = fpbrkds
-            )
-            val err = predictedLoad - s.mshfmLoad
-            totalSqError += err * err
-        }
-        return sqrt(totalSqError / samples.size)
-    }
-
-    private fun solveKfprgPerRpm(
-        samples: List<PressureSample>,
-        kfurl: Double,
-        fallbackKfprg: Double,
-        kfpbrkMap: Map3d?,
-        rpmBinWidth: Double,
-        searchRange: ClosedFloatingPointRange<Double>,
-        steps: Int
-    ): List<Pair<Double, Double>>? {
-        val minRpm = samples.minOf { it.rpm }
-        val maxRpm = samples.maxOf { it.rpm }
-        if (maxRpm - minRpm < rpmBinWidth) return null
-
-        val perRpmValues = mutableListOf<Pair<Double, Double>>()
-        var rc = (minRpm / rpmBinWidth).toInt() * rpmBinWidth + rpmBinWidth / 2
-        while (rc <= maxRpm + rpmBinWidth / 2) {
-            val binSamples = samples.filter { abs(it.rpm - rc) < rpmBinWidth / 2 }
-            if (binSamples.size < 3) {
-                perRpmValues.add(rc to fallbackKfprg)
-            } else {
-                var best = fallbackKfprg
-                var bestIndex = -1
-                var bestSq = Double.MAX_VALUE
-                for (i in 0..steps) {
-                    val kfprg = searchRange.start + (searchRange.endInclusive - searchRange.start) * i / steps
-                    var sqErr = 0.0
-                    for (s in binSamples) {
-                        val fpbrkds = kfpbrkMap?.lookup(s.mshfmLoad, s.rpm) ?: DEFAULT_KFPBRK
-                        val pred = KfprgSolver.rlFromManifoldPressure(s.pus, s.pvdks, s.tans, 96.0, kfurl, kfprg, fpbrkds)
-                        val e = pred - s.mshfmLoad
-                        sqErr += e * e
-                    }
-                    if (sqErr < bestSq) { bestSq = sqErr; best = kfprg; bestIndex = i }
-                }
-                // An optimum at an end of the search range is not a fit: the bin has no value (#221).
-                if (bestIndex != 0 && bestIndex != steps) perRpmValues.add(rc to best)
-            }
-            rc += rpmBinWidth
-        }
-        return if (perRpmValues.size >= 2) perRpmValues else null
+        rpmBinWidth: Double = 500.0
+    ): Map3d? {
+        val corrections = solveKfpbrkFromMeasured(samples, kfurl, kfprg, kfpbrkMap, rpmBinWidth)
+        return buildSuggestedKfpbrkMap(kfpbrkMap, corrections)
     }
 
     /**
      * Compute per-RPM KFPBRK correction factors.
-     * At each RPM bin: correctionFactor = avg(mshfmLoad / rlsolLoad).
+     * At each RPM bin: correctionFactor = avg(actualLoadPct / predictedLoad).
      * Values > 1.0 mean KFPBRK should be increased; < 1.0 means decreased.
      */
-    private fun solveKfpbrk(
-        samples: List<PressureSample>,
+    private fun solveKfpbrkFromMeasured(
+        samples: List<KfurlSolver.MeasuredPressureSample>,
         kfurl: Double,
         kfprg: Double,
         kfpbrkMap: Map3d?,
@@ -760,11 +562,11 @@ object AlphaNDiagnostic {
             val binSamples = samples.filter { abs(it.rpm - rc) < rpmBinWidth / 2 }
             if (binSamples.size >= 3) {
                 val ratios = binSamples.mapNotNull { s ->
-                    val fpbrkds = kfpbrkMap?.lookup(s.mshfmLoad, s.rpm) ?: DEFAULT_KFPBRK
+                    val fpbrkds = kfpbrkMap?.lookup(s.actualLoadPct, s.rpm) ?: DEFAULT_KFPBRK
                     val predictedLoad = KfprgSolver.rlFromManifoldPressure(
-                        s.pus, s.pvdks, s.tans, 96.0, kfurl, kfprg, fpbrkds
+                        s.baroHpa, s.manifoldPressureHpa, s.iatC, 96.0, kfurl, kfprg, fpbrkds
                     )
-                    if (predictedLoad > 1.0) s.mshfmLoad / predictedLoad else null
+                    if (predictedLoad > 1.0) s.actualLoadPct / predictedLoad else null
                 }
                 if (ratios.isNotEmpty()) {
                     val avgRatio = ratios.average()
@@ -782,117 +584,6 @@ object AlphaNDiagnostic {
     }
 
     // ── Map3d Output Builders ───────────────────────────────────────
-
-    /**
-     * Build a suggested KFURL Map3d from the solver results, preserving the
-     * original map's axis structure.
-     *
-     * KFURL is typically a 1D Kennlinie (RPM → value), but may be stored as:
-     * - 1×N (single row, N RPM columns) — RPM on x-axis
-     * - N×1 (N RPM rows, single column) — RPM on y-axis
-     * - 2D (e.g. cam_angle × RPM) — RPM on x-axis, other parameter on y-axis
-     *
-     * For each RPM breakpoint on the original axis, we interpolate from the
-     * per-RPM solver values. If no per-RPM data, uses the scalar optimal value.
-     *
-     * **Critical:** Cells that are 0.0 in the original map are preserved as 0.0
-     * (these are unused/disabled regions, e.g. cam angle ranges that are not active).
-     * Only non-zero cells receive suggested corrections.
-     */
-    private fun buildSuggestedKfurlMap(
-        currentMap: Map3d?,
-        suggestion: KfurlSuggestion?
-    ): Map3d? {
-        if (currentMap == null || suggestion == null) return null
-        // Always build the map when we have a valid suggestion.
-        // With WOT filtering, even meaningful KFURL corrections may produce
-        // small RMSE improvements since WOT data already fits relatively well.
-        // Let the UI display results — the user decides whether to apply.
-
-        val z = currentMap.zAxis
-        if (z.isEmpty()) return null
-
-        val perRpm = suggestion.perRpmValues
-        val scalarValue = suggestion.optimalKfurl
-
-        // Determine orientation: 1×N (row) or N×1 (column) or 2D
-        val isRowMap = z.size == 1 && z[0].size > 1
-        val isColMap = z.size > 1 && z[0].size == 1
-
-        // Heuristic: determine which axis is RPM.
-        // RPM axis values are typically 500–8000. Cam angles / other params are 0–50.
-        val xMax = currentMap.xAxis.maxOrNull() ?: 0.0
-
-        val newZ = Array(z.size) { z[it].copyOf() }
-
-        if (isRowMap) {
-            val rpmAxis = currentMap.xAxis
-            for (col in rpmAxis.indices) {
-                if (z[0][col] == 0.0) continue
-                newZ[0][col] = interpolateKfurlAtRpm(rpmAxis[col], perRpm, scalarValue)
-            }
-        } else if (isColMap) {
-            val rpmAxis = currentMap.yAxis
-            for (row in rpmAxis.indices) {
-                if (z[row][0] == 0.0) continue
-                newZ[row][0] = interpolateKfurlAtRpm(rpmAxis[row], perRpm, scalarValue)
-            }
-        } else {
-            // 2D map — determine which axis is RPM
-            val rpmOnX = xMax > 200  // xAxis has values like 680..6000 (RPM), not 2..43 (cam angle)
-
-            if (rpmOnX) {
-                // RPM on x-axis (columns), other parameter (cam angle) on y-axis (rows)
-                val rpmAxis = currentMap.xAxis
-                for (row in z.indices) {
-                    for (col in rpmAxis.indices) {
-                        if (z[row][col] == 0.0) continue
-                        newZ[row][col] = interpolateKfurlAtRpm(rpmAxis[col], perRpm, scalarValue)
-                    }
-                }
-            } else {
-                // RPM on y-axis (rows), other parameter on x-axis (columns)
-                val rpmAxis = currentMap.yAxis
-                for (row in rpmAxis.indices) {
-                    val kfurl = interpolateKfurlAtRpm(rpmAxis[row], perRpm, scalarValue)
-                    for (col in newZ[row].indices) {
-                        if (z[row][col] == 0.0) continue
-                        newZ[row][col] = kfurl
-                    }
-                }
-            }
-        }
-
-        return Map3d(currentMap.xAxis, currentMap.yAxis, newZ)
-    }
-
-    /**
-     * Interpolate a KFURL value at a given RPM from the per-RPM solver results.
-     * Uses linear interpolation between the two nearest solver RPM bins.
-     * Falls back to the scalar optimal value if no per-RPM data.
-     */
-    private fun interpolateKfurlAtRpm(
-        rpm: Double,
-        perRpm: List<Pair<Double, Double>>?,
-        scalarFallback: Double
-    ): Double {
-        if (perRpm == null || perRpm.size < 2) return scalarFallback
-
-        // Clamp to range
-        if (rpm <= perRpm.first().first) return perRpm.first().second
-        if (rpm >= perRpm.last().first) return perRpm.last().second
-
-        // Find bracketing pair
-        for (i in 0 until perRpm.size - 1) {
-            val (r0, v0) = perRpm[i]
-            val (r1, v1) = perRpm[i + 1]
-            if (rpm in r0..r1) {
-                val t = if (r1 > r0) (rpm - r0) / (r1 - r0) else 0.0
-                return v0 + t * (v1 - v0)
-            }
-        }
-        return scalarFallback
-    }
 
     /**
      * Build a suggested KFPBRK Map3d by applying per-RPM correction factors

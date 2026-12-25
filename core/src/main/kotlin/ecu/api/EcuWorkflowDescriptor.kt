@@ -54,7 +54,8 @@ interface EcuWorkflowDescriptor {
         A2L_GENERATOR,
         XDF_GENERATOR,
         RAM_SNIFFER,
-        AXIS_RESCALER
+        AXIS_RESCALER,
+        LIMIT_MAPS
     }
 
     /** Platform-specific map and parameter nomenclature. */

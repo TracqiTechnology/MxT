@@ -1056,17 +1056,22 @@ definition that points KFTARX anywhere else gets no proposal.
 
 ## Limits & MAP (Beta)
 
-Open **Limits & MAP** from **Calibration** on an ME7 car with a draft. The screen reads the
-values in the draft BIN and resolves maps against the car's active definition.
+Open **Air Model → MAP Sensor** on an ME7 car with a draft to linearize `DSLGRAD` and `DSLOFS`
+from two datasheet voltage/pressure points (`Stock`, `2.5 bar`, `3.0 bar`, `4.0 bar`, or custom
+coordinates) and compare the proposed curve against the open file and the ECU's `5,120 hPa` limit
+before writing both scalars atomically.
 
-<img src="/documentation/images/me7_limits_and_map.png" alt="ME7 Limits & MAP on draft Rev. 1, with the MAP Sensor, Boost & Protection and WOT Fueling tabs">
+<img src="/documentation/images/me7_limits_and_map.png" alt="ME7 MAP Sensor on draft Rev. 1, comparing the open file curve against the proposed sensor and 5,120 hPa limit">
 
-- **MAP Sensor** calculates DSLGRAD and DSLOFS from two voltage and pressure points. Review the calculated
-  linearization against the current values before writing the pair.
-- **Boost & Protection** groups boost ceilings and protection tables such as LDRXN and KFLDHBN. Select a
-  defined table to inspect its current axes and values.
-- **WOT Fueling** groups full-load fueling and enrichment tables such as LAMFA and KFLBTS. Select a defined
-  table to inspect it or edit the draft.
+### Limit Maps
+
+Raw boost/protection and WOT fueling table editors live under **Tools → Limit Maps**:
+
+- **Boost & Protection** exposes `LDRXN`, `LDRXNZK`, `KFLDHBN`, `KFDLULS`, `LDRQ0DY`, `LDRQ1DY`,
+  `LDRQ1ST`, `LDRQ0S`, and `KFLDRQ2`.
+- **WOT Fueling** exposes `LAMFA`, `KFLBTS`, and `TABGBTS`.
+- `DSLGRAD` and `DSLOFS` are calibrated on **Air Model → MAP Sensor**, `KFTARX` on **Boost →
+  Intake Temp**, and `KFMIZUFIL` on **Torque & Timing**.
 
 ## Optimizer
 
