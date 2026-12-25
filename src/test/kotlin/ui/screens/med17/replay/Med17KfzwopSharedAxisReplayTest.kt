@@ -149,7 +149,7 @@ class Med17KfzwopSharedAxisReplayTest : ReplayTestBase() {
         runReplayUiTest {
             setContent { workspace.fixture.ProvideKoin { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZWOP) } }
             waitForIdle()
-            val last = onNodeWithTag("torque-timing-load-axis_cell_0_${COLS - 1}")
+            val last = onNodeWithTag("kfzwop-output-x_cell_0_${COLS - 1}")
             last.performScrollTo()
             last.performClick()
             last.performClick()

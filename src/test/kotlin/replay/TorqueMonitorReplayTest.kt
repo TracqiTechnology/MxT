@@ -40,8 +40,8 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
         }
 
         openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
-        typeInto("kfmiop-desired-map-pressure", "4000")
-        typeInto("kfmiop-desired-boost-pressure", "3800")
+        typeInto("kfmiop-target-map-pressure", "4000")
+        typeInto("kfmiop-target-boost-pressure", "3800")
         onNodeWithText("Write", substring = true).performClick()
         waitForTag("write-confirm-yes")
         assertTrue(Regex("Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0\\.\\d{3}, MDNORM 600 → \\d+ Nm\\.").containsMatchIn(screen()), screen())
@@ -57,9 +57,9 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
     @Test
     fun `MDNORM and KFMDS follow another sensor when the boost limit stays`() = onDraft({}) { draft ->
         val stock = draft.readBytes()
-        typeInto("kfmiop-desired-map-pressure", "3000")
+        typeInto("kfmiop-target-map-pressure", "3000")
         // rl(2012.2) is 191.25 %, where the stock load axis ends (2012.2 mbar is also what the page analyzes there).
-        typeInto("kfmiop-desired-boost-pressure", "2012.2")
+        typeInto("kfmiop-target-boost-pressure", "2012.2")
         onNodeWithText("Write", substring = true).performClick()
         waitForTag("write-confirm-yes")
         click("write-confirm-yes")

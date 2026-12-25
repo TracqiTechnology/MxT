@@ -45,8 +45,8 @@ class ReplayKfmiopWrite5200Test : Med17RealWiringTestBase() {
         runDesktopComposeUiTest(width = 1600, height = 1200) {
             setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
             waitForIdle()
-            onNode(androidx.compose.ui.test.hasTestTag("kfmiop-desired-map-pressure")).performTextReplacement("3500")
-            onNode(androidx.compose.ui.test.hasTestTag("kfmiop-desired-boost-pressure")).performTextReplacement("5200")
+            onNode(androidx.compose.ui.test.hasTestTag("kfmiop-target-map-pressure")).performTextReplacement("3500")
+            onNode(androidx.compose.ui.test.hasTestTag("kfmiop-target-boost-pressure")).performTextReplacement("5200")
             waitForIdle()
 
             val shown = onAllNodes(hasText("exceeds the maximum encodable", substring = true), useUnmergedTree = true)

@@ -27,7 +27,7 @@ class QuickCarExportReplayTest : QuickCarBase() {
 
     private val editedOffset = 0x12B1CL
     private val editedBytes = byteArrayOf(0x40, 0x51)
-    private val cell = "torque-timing-rpm-axis_cell_0_12"
+    private val cell = "kfmiop-output-y_cell_0_12"
 
     @Test
     fun `export R1 from the draft bar - the bytes equal the draft with the edit, the folder is remembered`() {

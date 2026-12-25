@@ -1,110 +1,71 @@
 package ui.screens.kfmirl
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import domain.math.map.Map3d
 import ui.components.LabelledCheckbox
-import ui.components.MapAxis
-import ui.components.OriginalAndCalculated
-import ui.components.ParameterField
-import ui.components.TimingCharts
-import ui.components.tq.TqSegmented
+import ui.components.tq.TqPillField
+import ui.screens.kfzw.PageNotice
+import ui.theme.TqTheme
 import java.util.Locale
 
-/** What the user does in [KfmirlView]. */
-class KfmirlActions(
-    val onSelectMap: () -> Unit,
-    val onRpmAxisChanged: (Array<Array<Double>>) -> Unit,
-    val onLoadsChanged: (Map3d) -> Unit,
-    val onReset: () -> Unit,
-    val onTargetMaxLoadChange: (String) -> Unit,
-    val onScaleLoadZValuesChange: (Boolean) -> Unit
-)
-
-/** KFMIRL on the torque page: the inverse of the KFMIOP beside it, whose load requests can be edited. */
+/**
+ * What KFMIRL needs beside its tables: the max load it is scaled to where KFMIOP is a single value, the cells past its
+ * old rpm axis, and why it is left as it is.
+ */
 @Composable
-internal fun KfmirlView(state: KfmirlUiState, actions: KfmirlActions, modifier: Modifier = Modifier) {
-    var charts by remember { mutableStateOf(false) }
-    Column(modifier) {
-        Row(
-            Modifier.fillMaxWidth().padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically
-        ) {
-            TqSegmented(
-                options = listOf(false, true), selected = charts, onSelect = { charts = it },
-                label = { if (it) "Charts" else "Tables" }, optionTag = { if (it) "kfmirl-charts" else "kfmirl-tables" }
-            )
-            Spacer(Modifier.weight(1f))
-            Text(
-                state.mapName ?: "No Definition Selected",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            OutlinedButton(onClick = actions.onSelectMap, modifier = Modifier.testTag("kfmirl-select-map")) { Text("Select Map") }
-        }
-        if (state.isScalar && state.pair != null) ScalarRow(state, actions)
-        if (state.rpmAxis.isNotEmpty() && state.rpmAxis[0].isNotEmpty()) {
-            Text(
-                "${state.label} RPM Axis (Editable)",
-                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
-            MapAxis(data = state.rpmAxis, editable = true, onDataChanged = actions.onRpmAxisChanged, testTagPrefix = "kfmirl-output-y")
-        }
-        state.rpmRescale?.takeIf { it.extrapolatedCount > 0 }?.let {
-            Text(
-                "${it.extrapolatedCount} of ${it.totalCells} cells lie past the old rpm axis: they keep its edge values.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp).testTag("kfmirl-extrapolated")
-            )
-        }
-        val rest = Modifier.fillMaxWidth().weight(1f)
-        if (charts) TimingCharts(
-            originalMap = state.original,
-            calculatedMap = state.output,
-            modifier = rest,
-            heatmapTitle = "Load Delta (Original − Calculated)",
-            sliceTitle = "Load vs RPM at Selected Torques",
-            sliceYLabel = "Load (%)",
-            contourTitle = "Load Contours"
-        ) else OriginalAndCalculated(
-            name = state.label,
-            original = state.original,
-            calculated = state.output,
-            onEdited = actions.onLoadsChanged,
-            onReset = actions.onReset.takeIf { state.isEdited },
-            tag = "kfmirl",
-            modifier = rest
+internal fun KfmirlNotices(
+    state: KfmirlUiState,
+    onTargetMaxLoadChange: (String) -> Unit,
+    onScaleLoadZValuesChange: (Boolean) -> Unit,
+) {
+    if (state.isScalar && state.pair != null) ScalarRow(state, onTargetMaxLoadChange, onScaleLoadZValuesChange)
+    state.rpmRescale?.takeIf { it.extrapolatedCount > 0 }?.let {
+        PageNotice(
+            "${it.extrapolatedCount} of ${it.totalCells} cells lie past the old rpm axis: they keep its edge values.",
+            "kfmirl-extrapolated",
         )
     }
+    state.leftOut?.let { PageNotice("${state.label} stays as it is: $it", "kfmirl-left-out") }
 }
 
 /** The max load KFMIRL is scaled to where KFMIOP is a single value. */
 @Composable
-private fun ScalarRow(state: KfmirlUiState, actions: KfmirlActions) {
+private fun ScalarRow(
+    state: KfmirlUiState,
+    onTargetMaxLoadChange: (String) -> Unit,
+    onScaleLoadZValuesChange: (Boolean) -> Unit,
+) {
+    val colors = TqTheme.colors
     Row(
-        Modifier.fillMaxWidth().padding(top = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             "Max load in the file: ${"%.2f".format(Locale.ROOT, state.maxLoad)} %",
-            style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f)
+            style = TqTheme.typography.bodySmall,
+            color = colors.text2,
+            modifier = Modifier.weight(1f),
         )
         LabelledCheckbox(
-            "Scale the loads, keep the torque axis", state.scaleLoadZValues, actions.onScaleLoadZValuesChange, Modifier.testTag("kfmirl-scalar-scale-z")
+            "Scale the loads, keep the torque axis",
+            state.scaleLoadZValues,
+            onScaleLoadZValuesChange,
+            Modifier.testTag("kfmirl-scalar-scale-z"),
         )
-        ParameterField(
+        TqPillField(
             value = state.targetMaxLoad,
-            onValueChange = actions.onTargetMaxLoadChange,
-            label = "%",
-            tooltip = "The max load ${state.label} is scaled to.",
-            readOnly = false,
-            textStyle = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.width(130.dp).testTag("kfmirl-target-max-load")
+            onValueChange = onTargetMaxLoadChange,
+            modifier = Modifier.width(130.dp).testTag("kfmirl-target-max-load"),
         )
+        Text("%", style = TqTheme.typography.bodySmall, color = colors.text3)
     }
 }

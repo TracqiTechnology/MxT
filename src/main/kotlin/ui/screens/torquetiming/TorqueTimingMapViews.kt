@@ -25,6 +25,7 @@ import domain.math.map.Map3d
 import ui.components.ChartSeries
 import ui.components.HeatmapChart
 import ui.components.LineChart
+import ui.components.MapPickerDialog
 import ui.components.OriginalAndCalculated
 import ui.components.SideBySideTables
 import ui.components.TimingCharts
@@ -32,6 +33,12 @@ import ui.components.tq.Plate
 import ui.components.tq.TqButtonSize
 import ui.components.tq.TqOutlineButton
 import ui.components.tq.TqSegmented
+import ui.screens.kfmiop.KfmiopNotices
+import ui.screens.kfmirl.KfmirlNotices
+import ui.screens.kfzw.KfzwNotices
+import ui.screens.kfzw.KfzwTargetMaxLoadRow
+import ui.screens.kfzw.SwitchMapList
+import ui.screens.kfzwop.KfzwopNotices
 import ui.theme.TqTheme
 import kotlin.math.abs
 
@@ -151,12 +158,26 @@ internal fun TorqueTimingMapContent(
                 )
             }
 
+            if (state.activePill == TorqueTimingPill.KFZW) {
+                KfzwModeRow(state, vm)
+            }
+
             if (isMissing) {
                 MissingMapEmptyState(mapLabel = activeLabel, onOpenSetup = onOpenSetup)
             } else {
                 when (state.activePill) {
-                    TorqueTimingPill.KFMIOP -> KfmiopPillContent(state)
-                    TorqueTimingPill.KFMIRL -> KfmirlPillContent(state, vm)
+                    TorqueTimingPill.KFMIOP -> {
+                        KfmiopNotices(state.kfmiopState, onApplyRpmAxis = vm::applyKfmirlRpmAxisToKfmiop)
+                        KfmiopPillContent(state)
+                    }
+                    TorqueTimingPill.KFMIRL -> {
+                        KfmirlNotices(
+                            state.kfmiopState.kfmirl,
+                            onTargetMaxLoadChange = vm::updateKfmirlTargetMaxLoad,
+                            onScaleLoadZValuesChange = vm::setKfmirlScaleLoadZValues,
+                        )
+                        KfmirlPillContent(state, vm)
+                    }
                     TorqueTimingPill.KFZWOP -> KfzwopPillContent(state, vm, switched = false)
                     TorqueTimingPill.KFZWOP2 -> KfzwopPillContent(state, vm, switched = true)
                     TorqueTimingPill.KFZW -> KfzwPillContent(state, vm, switched = false)
@@ -277,6 +298,12 @@ private fun KfzwopPillContent(state: TorqueTimingUiState, vm: TorqueTimingViewMo
     val output = if (switched) op.switched?.output else op.outputKfzwop
     val isEdited = if (switched) op.switched?.changed == true else (op.edits != null || op.source != op.originalKfzwop)
 
+    KfzwopNotices(
+        state = op,
+        mapLabel = name,
+        onApplyXAxis = vm::applyKfmiopLoadAxisToKfzwop,
+        onApplyYAxis = vm::applyKfmiopRpmAxisToKfzwop,
+    )
     if (state.viewMode == TorqueTimingViewMode.TABLES) {
         OriginalAndCalculated(
             name = name,
@@ -336,6 +363,12 @@ private fun KfzwPillContent(state: TorqueTimingUiState, vm: TorqueTimingViewMode
         else -> zw.edits != null || zw.source != zw.originalKfzw
     }
 
+    KfzwNotices(
+        state = zw,
+        switched = switched,
+        onApplyXAxis = vm::applyKfmiopLoadAxisToKfzw,
+        onApplyYAxis = vm::applyKfmiopRpmAxisToKfzw,
+    )
     if (state.viewMode == TorqueTimingViewMode.TABLES) {
         OriginalAndCalculated(
             name = name,
@@ -375,6 +408,57 @@ private fun KfzwPillContent(state: TorqueTimingUiState, vm: TorqueTimingViewMode
             calculatedMap = output,
             modifier = Modifier.fillMaxWidth().height(420.dp),
         )
+    }
+}
+
+/** KFZW's single map or switch maps, which switch map, and the max load it is stretched to beside a single-value KFMIOP. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun KfzwModeRow(state: TorqueTimingUiState, vm: TorqueTimingViewModel) {
+    val zw = state.kfzwState
+    var showPicker by remember { mutableStateOf(false) }
+    if (showPicker) {
+        MapPickerDialog(
+            title = "Add Switch Map",
+            tableDefinitions = zw.tableDefinitions,
+            initialValue = null,
+            onSelected = vm::addKfzwSwitchMap,
+            onDismiss = { showPicker = false },
+        )
+    }
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (zw.canToggleMultiSwitch) {
+            if (zw.useMultiSwitchMode) {
+                TqOutlineButton(
+                    text = "Single Map Mode",
+                    onClick = { vm.setKfzwMultiSwitch(false) },
+                    size = TqButtonSize.SMALL,
+                    modifier = Modifier.testTag("kfzw-mode-single-map"),
+                )
+            } else {
+                TqOutlineButton(
+                    text = "Multi-Switch (${zw.switchMapTotalCount})",
+                    onClick = { vm.setKfzwMultiSwitch(true) },
+                    size = TqButtonSize.SMALL,
+                    modifier = Modifier.testTag("kfzw-mode-multi-switch"),
+                )
+            }
+        }
+        KfzwTargetMaxLoadRow(zw, onSingleChange = vm::updateKfzwTargetMaxLoad, onSwitchChange = vm::updateKfzwSwitchTargetMaxLoad)
+        if (zw.useMultiSwitchMode) {
+            SwitchMapList(
+                state = zw,
+                onSelect = vm::setActiveKfzwSwitch,
+                onAdd = { showPicker = true },
+                onRemove = vm::removeKfzwSwitchMap,
+                onDiscoverAll = vm::discoverAllKfzwSwitchMaps,
+            )
+        }
     }
 }
 

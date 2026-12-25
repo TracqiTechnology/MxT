@@ -52,7 +52,7 @@ class Me7KfmiopReplayTest : ReplayTestBase() {
         private const val EDITED_ELEMENT_OFFSET = 0x12B1CL
         private val STOCK_BYTES = byteArrayOf(0x20, 0x4E)                 // 20000 LE
         private val EXPECTED_BYTES = byteArrayOf(0x40, 0x51)              // 20800 LE
-        private const val CELL_TAG = "torque-timing-rpm-axis_cell_0_$EDIT_INDEX"
+        private const val CELL_TAG = "kfmiop-output-y_cell_0_$EDIT_INDEX"
     }
 
     @Test

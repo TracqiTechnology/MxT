@@ -1,10 +1,23 @@
 package ui.screens.kfmiop
 
-import domain.port.BinWriteOutcome
-import ui.components.BinWriteStatus
+import androidx.compose.runtime.Composable
+import ui.screens.kfzw.AxisSyncBanner
+import ui.screens.kfzw.PageNotice
+import ui.screens.kfzw.extrapolationText
 
-internal fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
-    null -> BinWriteStatus.Idle
-    is BinWriteOutcome.Success -> BinWriteStatus.Success
-    is BinWriteOutcome.Error -> BinWriteStatus.Error(message)
+/** What KFMIOP's tables need said above them. */
+@Composable
+internal fun KfmiopNotices(state: KfmiopUiState, onApplyRpmAxis: (Array<Double>) -> Unit) {
+    if (state.keepKfmiop) return
+    if (state.extrapolatedCount > 0) {
+        PageNotice(extrapolationText(state.extrapolatedCount, state.totalCells), "kfmiop-extrapolated")
+    }
+    AxisSyncBanner(
+        label = "${state.kfmirl.label} RPM axis was edited.",
+        mapLabel = state.mapLabel,
+        syncAxis = state.kfmirl.ownRpmAxis,
+        editedAxis = state.editedYAxis,
+        onApply = onApplyRpmAxis,
+        testTagPrefix = "kfmiop-sync-y",
+    )
 }

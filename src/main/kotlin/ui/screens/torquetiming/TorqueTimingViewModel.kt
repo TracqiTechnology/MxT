@@ -348,6 +348,79 @@ class TorqueTimingViewModel(
         propagateTargetLoadFromKfmiop()
     }
 
+    // ── The per-map controls of the page ──────────────────────────────────
+
+    fun applyKfmirlRpmAxisToKfmiop(axis: Array<Double>) {
+        clearOutcomesOnEdit()
+        kfmiop?.applySyncYAxis(axis)
+    }
+
+    fun updateKfmirlTargetMaxLoad(value: String) {
+        clearOutcomesOnEdit()
+        kfmiop?.updateKfmirlTargetMaxLoad(value)
+    }
+
+    fun setKfmirlScaleLoadZValues(scale: Boolean) {
+        clearOutcomesOnEdit()
+        kfmiop?.setKfmirlScaleLoadZValues(scale)
+    }
+
+    fun applyKfmiopLoadAxisToKfzwop(axis: Array<Double>) {
+        clearOutcomesOnEdit()
+        kfzwop?.applySyncXAxis(axis)
+    }
+
+    fun applyKfmiopRpmAxisToKfzwop(axis: Array<Double>) {
+        clearOutcomesOnEdit()
+        kfzwop?.applySyncYAxis(axis)
+    }
+
+    fun applyKfmiopLoadAxisToKfzw(axis: Array<Double>) {
+        clearOutcomesOnEdit()
+        val vm = kfzw ?: return
+        if (vm.uiState.value.useMultiSwitchMode) vm.applySyncXAxisToSwitch(axis) else vm.applySyncXAxisToSingle(axis)
+    }
+
+    fun applyKfmiopRpmAxisToKfzw(axis: Array<Double>) {
+        clearOutcomesOnEdit()
+        val vm = kfzw ?: return
+        if (vm.uiState.value.useMultiSwitchMode) vm.applySyncYAxisToSwitch(axis) else vm.applySyncYAxisToSingle(axis)
+    }
+
+    fun setKfzwMultiSwitch(enabled: Boolean) {
+        clearOutcomesOnEdit()
+        kfzw?.setForceMultiSwitch(enabled)
+    }
+
+    fun updateKfzwTargetMaxLoad(value: String) {
+        clearOutcomesOnEdit()
+        kfzw?.updateSingleTargetMaxLoad(value)
+    }
+
+    fun updateKfzwSwitchTargetMaxLoad(value: String) {
+        clearOutcomesOnEdit()
+        kfzw?.updateSwitchTargetMaxLoad(value)
+    }
+
+    fun setActiveKfzwSwitch(index: Int) {
+        kfzw?.setActiveSwitchIndex(index)
+    }
+
+    fun addKfzwSwitchMap(definition: TableDefinition) {
+        clearOutcomesOnEdit()
+        kfzw?.addSwitchMap(definition)
+    }
+
+    fun removeKfzwSwitchMap(index: Int) {
+        clearOutcomesOnEdit()
+        kfzw?.removeSwitchMap(index)
+    }
+
+    fun discoverAllKfzwSwitchMaps() {
+        clearOutcomesOnEdit()
+        kfzw?.discoverAllDs1SwitchMaps()
+    }
+
     private fun revertPropagatedTargetLoad() {
         lastPropagatedTargetLoad = null
         lastPropagatedSharedXAxis = null
@@ -708,11 +781,16 @@ class TorqueTimingViewModel(
                 it.pair!!.first to KfmiopAxisConvention.denormalize(it.output!!, it.storedRpmOnX)
             }
             val kfmirlCurrent = iopState.kfmirl.pair?.first?.let { findTableInBin(cal.tables, it) }
-            val kfmirlChanged = kfmirlCandidate != null &&
+            // KFMIRL follows a KFMIOP that is written, or goes by itself once the tuner changed it. The inverse of an
+            // untouched KFMIOP is never exactly the file's KFMIRL, so opening the page must not write it.
+            val kfmirlTouched = iopState.kfmirl.run { isEdited || targetTyped || ownRpmAxis != null || scaleLoadZValues }
+            val kfmirlChanged = (iopChanged || kfmirlTouched) && kfmirlCandidate != null &&
                 kfmirlCurrent != null && differsFromBin(kfmirlCandidate.first, kfmirlCandidate.second, kfmirlCurrent)
 
             if (iopActedOn && iopState.writeRefusal != null) {
                 refusal = iopState.writeRefusal
+            } else if (kfmirlTouched) {
+                refusal = iopState.kfmirl.refusal
             }
 
             if (iopChanged && iopCandidate != null) {
@@ -879,6 +957,13 @@ class TorqueTimingViewModel(
                     }
                 }
             }
+        }
+
+        // A KFZW that cannot be worked out, or has no KFMIOP to take its load from, is not written and the band says why.
+        if (refusal == null && includeKfzw && !zwState.useMultiSwitchMode && zwState.kfzwPair != null &&
+            !zwState.canWriteSingle && (kfzwChangedLabels.isNotEmpty() || zwState.outputKfzw == null)
+        ) {
+            refusal = zwState.writeOffReason
         }
 
         // Point 1f: never silently overwrite one shared axis address with two different edited values.

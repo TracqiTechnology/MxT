@@ -62,11 +62,8 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
         importOnTool(chooser, listOf(log(cam = true)))
         waitForTag("kfzw-knock-summary")
         assertTrue(!exists("kfzw-knock-no-cam"))
-        onNodeWithTag("kfzw-knock-margin-125x").performClick()
-        waitForIdle()
-        onNodeWithText("Write", substring = true).performClick()
-        waitForTag("write-confirm-yes")
-        click("write-confirm-yes")
+        assertTrue("-4.50" in pageBandText(), "the largest pull: ${pageBandText()}")
+        writePage("Write 2 maps to Rev. 1")
         val after = draft.readBytes()
         assertEquals(mapOf(row(before, 6000.0) to 4.5), lowered("KFZW", before, after), "KFZW, read at 6000 rpm")
         assertEquals(mapOf(row(before, 4000.0) to 3.0), lowered("KFZW2", before, after), "KFZW2, read at 4000 rpm")
@@ -80,11 +77,7 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
         importOnTool(chooser, listOf(log(cam = false)))
         waitForTag("kfzw-knock-no-cam")
         assertEquals("No fnwue in the logs: their knock counts for KFZW and KFZW2.", text("kfzw-knock-no-cam"))
-        onNodeWithTag("kfzw-knock-margin-125x").performClick()
-        waitForIdle()
-        onNodeWithText("Write", substring = true).performClick()
-        waitForTag("write-confirm-yes")
-        click("write-confirm-yes")
+        writePage("Write 2 maps to Rev. 1")
         val after = draft.readBytes()
         val both = mapOf(row(before, 4000.0) to 3.0, row(before, 6000.0) to 4.5)
         for (map in listOf("KFZW", "KFZW2")) assertEquals(both, lowered(map, before, after), map)
@@ -98,9 +91,7 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
             val before = draft.readBytes()
             assertCells(first, page, before)
             type(page, 11, 8, table(first).z.values(before)[11][8] - 1.5)
-            onNodeWithText("Write $first to Rev. 1").performClick()
-            waitForTag("write-confirm-yes")
-            click("write-confirm-yes")
+            writePage("Write $first to Rev. 1") { assertEquals("$second stays as it is.", text("torque-timing-untouched-note")) }
             val one = draft.readBytes()
             assertEquals(mapOf(11 to 1.5), lowered(first, before, one))
             assertOnly(before, one, first)
@@ -108,13 +99,13 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
             openStep(CalibrationStepId.TORQUE_TIMING, second)
             assertCells(second, "${page}2", one)
             type("${page}2", 5, 7, table(second).z.values(one)[5][7] - 3.0)
-            onNodeWithText("Write $second to Rev. 1").performClick()
-            waitForTag("write-confirm-yes")
-            click("write-confirm-yes")
+            writePage("Write $second to Rev. 1") { assertTrue(!exists("torque-timing-untouched-note")) }
             val two = draft.readBytes()
             assertEquals(mapOf(5 to 3.0), lowered(second, one, two))
             assertOnly(one, two, second)
             assertCells(second, "${page}2", two)
+            openStep(CalibrationStepId.TORQUE_TIMING, first)
+            assertCells(first, page, two)
         }
     }
 
@@ -126,24 +117,30 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
         openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
         type("kfzw", 6, 5, table("KFZW").z.values(before)[6][5] - 2.25)
 
-        onNodeWithText("Write 2 maps to Rev. 1").performClick()
-        waitForTag("write-confirm-yes")
-        click("write-confirm-yes")
+        writePage("Write 2 maps to Rev. 1")
         val both = draft.readBytes()
         assertEquals(mapOf(11 to 1.5), lowered("KFZWOP", before, both))
         assertEquals(mapOf(6 to 2.25), lowered("KFZW", before, both))
         assertOnly(before, both, "KFZWOP", "KFZW")
     }
 
-    /** Under the unified Torque & Timing page, KFZWOP and KFZW share one WriteBand and neither blocks on missing KFMIOP. */
+    /** KFZW needs KFMIOP for its load, KFZWOP doesn't. */
     @Test
     fun `a write that is off says why whichever map is shown`() = onDraft(without = "KFMIOP") { draft, _ ->
         val before = draft.readBytes()
-        openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
-        onNodeWithText("Write", substring = true).assertIsNotEnabled()
         openStep(CalibrationStepId.TORQUE_TIMING, "KFZW")
-        onNodeWithText("Write", substring = true).assertIsNotEnabled()
+        type("kfzw", 6, 5, table("KFZW").z.values(before)[6][5] - 2.25)
+        assertEquals("Select the KFMIOP map definition.", pageOffReason())
+        pageWriteButton().assertIsNotEnabled()
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
+        assertEquals("Select the KFMIOP map definition.", pageOffReason())
         assertContentEquals(before, draft.readBytes())
+        click("torque-timing-pill-kfzw")
+        click("kfzw-reset")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFZWOP")
+        type("kfzwop", 11, 8, table("KFZWOP").z.values(before)[11][8] - 1.5)
+        assertEquals(null, pageOffReason())
+        pageWriteButton().assertIsEnabled()
     }
 
     /**
@@ -167,7 +164,7 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
             type(page, 5, 8, z[5][8] - 3.0)
             type(page, 7, 2, z[7][2] - 6.0)
             val moved = loads[2] + 6
-            editCell("torque-timing-load-axis_cell_0_2", "%.2f".format(Locale.ROOT, moved))
+            editCell(if (map.startsWith("KFZWOP")) "kfzwop-output-x_cell_0_2" else "kfzw-input-x_cell_0_2", "%.2f".format(Locale.ROOT, moved))
             val left = (loads[3] - moved) / (loads[3] - loads[2])
             fun between(r: Int) = z[r][3] + (z[r][2] - z[r][3]) * left
             assertEquals(z[5][8] - 3.0, shown(5, 8), 0.006, "$map: typed on a breakpoint that stays")
@@ -176,7 +173,7 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
             assertEquals(z[7][2], text("$page-original-cell-7-2").toDouble(), 0.006, "$map: the file's own cell")
 
             type(page, 9, 2, z[9][2] - 4.5)
-            write(page, "Write $map to Rev. 1")
+            writePage("Write $map to Rev. 1")
             val after = draft.readBytes()
             val written = table(map).z.values(after)
             assertEquals(listOf(z[5][8] - 3.0, z[9][2] - 4.5), listOf(written[5][8], written[9][2]), "$map: as typed")
@@ -197,10 +194,7 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
         val r = optimal.speedAxis(opened).values(opened).flatten().indexOf(4000.0)
         val loads = optimal.otherAxis(opened).values(opened).flatten()
         for (c in loads.indices.filter { loads[it] > 100 }) type("kfzwop2", r, c, optimal.z.values(opened)[r][c] + 6)
-        onNodeWithText("Write", substring = true).performClick()
-        waitForTag("write-confirm-yes")
-        click("write-confirm-yes")
-        waitUntil("written", timeoutMillis = WAIT_MS) { !exists("write-confirm-yes") }
+        writePage("Write 2 maps to Rev. 1")
         val after = draft.readBytes()
         assertOnly(opened, after, "KFZWOP2", "KFZW_UM")
         val monitor = table("KFZW_UM")
@@ -214,9 +208,13 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
             }
         }
         assertEquals(setOf(4000.0), changed, "only the engine speed that got more timing")
-        waitUntil("the warning is gone", timeoutMillis = WAIT_MS) { !exists("kfzwop-monitor-warning") }
+        openStep(CalibrationStepId.TORQUE_TIMING, "Torque Monitor")
+        click("torque-monitor-KFZW_UM")
+        waitUntil("the monitor fits", timeoutMillis = WAIT_MS) { text("torque-monitor-note") == "KFZW_UM fits." }
 
-        onCommandLine(before) { engine, cli ->
+        // The command line on a file whose KFZW_UM was left behind: KFZWOP2 as written, KFZW_UM as it was.
+        val behind = opened.copyOf().also { image -> table("KFZWOP2").z.bytes!!.forEach { image[it] = after[it] } }
+        onCommandLine(behind) { engine, cli ->
             val answer = engine.callTool("mxt_calibrate_me7", buildJsonObject { put("calculator", "torque_monitor"); put("apply_to_draft", true) })
             assertTrue("KFZW_UM is up to" in "$answer", "$answer")
             assertEquals(monitor.z.values(after), monitor.z.values(cli.readBytes()))
@@ -264,15 +262,6 @@ class CamSwitchedTimingReplayTest : ProjectReplayTest() {
         runCatching { onNodeWithTag("$page-calculated-y-$r").performScrollTo() }
         runCatching { onNodeWithTag("$page-calculated-x-$c").performScrollTo() }
         editCell("$page-calculated-cell-$r-$c", "%.2f".format(Locale.ROOT, value))
-    }
-
-    private fun SkikoComposeUiTest.write(page: String, label: String, dialog: () -> Unit = {}) {
-        assertEquals(label, text("$page-write-button"))
-        click("$page-write-button")
-        waitForTag("write-confirm-yes")
-        dialog()
-        click("write-confirm-yes")
-        waitUntil("$label: written", timeoutMillis = WAIT_MS) { exists("$page-write-status") && "Written successfully" in text("$page-write-status") }
     }
 
     private fun assertOnly(before: ByteArray, after: ByteArray, vararg maps: String) {

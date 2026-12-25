@@ -1,7 +1,7 @@
 package ui.screens.kfzw
 
-import domain.port.BinWriteOutcome
 import ui.components.BinWriteStatus
+import domain.port.BinWriteOutcome
 
 internal fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
     null -> BinWriteStatus.Idle

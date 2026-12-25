@@ -99,7 +99,8 @@ private fun ScopeDSL.registerCarViewModels() {
     factory { (carContext: CarContext) ->
         KfzwViewModel(session = get { parametersOf(carContext) })
     }
-    factory { (carContext: CarContext) ->
+    // Scoped, not a factory: what the tuner typed on Torque & Timing lives as long as the car is open.
+    scoped { (carContext: CarContext) ->
         val session = get<CarSession> { parametersOf(carContext) }
         TorqueTimingViewModel(
             session = session,
@@ -108,7 +109,7 @@ private fun ScopeDSL.registerCarViewModels() {
             kfzw = KfzwViewModel(session = session),
             ownsChildren = true,
         )
-    }
+    } onClose { it?.close() }
     factory { (carContext: CarContext) ->
         KrkteViewModel(session = get { parametersOf(carContext) })
     }

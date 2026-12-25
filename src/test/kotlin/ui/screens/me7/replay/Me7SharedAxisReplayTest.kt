@@ -211,12 +211,12 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
     /** Drives the Torque & Timing screen on the KFMIOP pill: type pressures, optionally verify the shown axis, write. */
     private fun driveKfmiopScreen(write: Boolean, verifyDisplayedAxis: Boolean = false) = runReplayUiTest {
         setContent { ProvideSharedCar { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFMIOP) } }
-        onNodeWithTag("kfmiop-desired-map-pressure").performTextReplacement(MAX_MAP_PRESSURE)
-        onNodeWithTag("kfmiop-desired-boost-pressure").performTextReplacement(MAX_BOOST_PRESSURE)
+        onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement(MAX_MAP_PRESSURE)
+        onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement(MAX_BOOST_PRESSURE)
         waitForIdle()
         if (verifyDisplayedAxis) {
             for (i in listOf(0, 1, 5, 10)) {
-                onNodeWithTag("torque-timing-load-axis_cell_0_$i").assertTextEquals(NEW_AXIS_DISPLAY[i])
+                onNodeWithTag("kfmiop-shared-x_cell_0_$i").assertTextEquals(NEW_AXIS_DISPLAY[i])
             }
         }
         if (write) {
@@ -263,8 +263,8 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
     fun `reverse order - target change puts KFMIOP and KFZWOP in one batch with KFZWOP on KFMIOP axis`() {
         runReplayUiTest {
             setContent { ProvideSharedCar { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFMIOP) } }
-            onNodeWithTag("kfmiop-desired-map-pressure").performTextReplacement(MAX_MAP_PRESSURE)
-            onNodeWithTag("kfmiop-desired-boost-pressure").performTextReplacement(MAX_BOOST_PRESSURE)
+            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement(MAX_MAP_PRESSURE)
+            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement(MAX_BOOST_PRESSURE)
             waitForIdle()
 
             // Switch to KFZWOP pill: KFZWOP is already on KFMIOP's calculated axis and one write commits both.
@@ -310,7 +310,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
         runReplayUiTest {
             setContent { ProvideSharedCar { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFZWOP) } }
             waitForIdle()
-            val last = onNodeWithTag("torque-timing-load-axis_cell_0_10")
+            val last = onNodeWithTag("kfzwop-output-x_cell_0_10")
             last.performScrollTo()
             last.performClick()
             last.performClick()

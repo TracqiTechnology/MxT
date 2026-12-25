@@ -141,7 +141,11 @@ fun ProvideCarScope(
  * car scope for isolated screen tests.
  */
 @Composable
-internal inline fun <reified VM : Closeable> rememberCarScopedViewModel(standalonePrefix: String): VM {
+internal inline fun <reified VM : Closeable> rememberCarScopedViewModel(
+    standalonePrefix: String,
+    /** False for a `scoped` ViewModel, which the car scope closes. */
+    closeOnDispose: Boolean = true,
+): VM {
     val koin = LocalMxTKoin.current
     val activeScope = LocalCarScope.current
     val carContext = currentCarContext()
@@ -155,7 +159,7 @@ internal inline fun <reified VM : Closeable> rememberCarScopedViewModel(standalo
     }
     DisposableEffect(viewModel, ownedScope) {
         onDispose {
-            viewModel.close()
+            if (closeOnDispose) viewModel.close()
             if (ownedScope != null && !ownedScope.closed) ownedScope.close()
         }
     }
@@ -200,7 +204,7 @@ fun rememberKfzwViewModel(): KfzwViewModel =
 
 @Composable
 fun rememberTorqueTimingViewModel(): TorqueTimingViewModel =
-    rememberCarScopedViewModel("standalone-torquetiming")
+    rememberCarScopedViewModel("standalone-torquetiming", closeOnDispose = false)
 
 @Composable
 fun rememberKrkteViewModel(): KrkteViewModel =

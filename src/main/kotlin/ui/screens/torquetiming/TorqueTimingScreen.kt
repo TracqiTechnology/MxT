@@ -62,7 +62,7 @@ import ui.navigation.LocalNavigationState
 import ui.navigation.NavigationState
 import ui.screens.kfmiop.ClearWrittenMonitors
 import ui.screens.kfmiop.KfmiopUiMapper
-import ui.screens.kfmiop.toWriteStatus
+import ui.screens.kfzw.toWriteStatus
 import ui.screens.logs.LogTool
 import ui.screens.logs.rememberToolLogs
 import ui.theme.TqTheme
@@ -353,8 +353,8 @@ private fun TargetAndAxesPlate(
                         AnalyzedValueRow("Max Load", currentScalarText, "%")
                         AnalyzedValueRow("Boost Pressure Max (absolute)", currentBoostText, "mbar")
                     } else {
-                        AnalyzedValueRow("MAP Sensor Max", currentMapText, "mbar")
-                        AnalyzedValueRow("Boost Pressure Max", currentBoostText, "mbar")
+                        AnalyzedValueRow("MAP Sensor Max", currentMapText, "mbar", "kfmiop-current-map-pressure")
+                        AnalyzedValueRow("Boost Pressure Max", currentBoostText, "mbar", "kfmiop-current-boost-pressure")
                     }
                     if (iop.supportsMdnormScaling && iop.mdnormPair != null) {
                         AnalyzedValueRow("MDNORM", currentMdnormText, "Nm")
@@ -451,7 +451,7 @@ private fun TargetAndAxesPlate(
                             value = iop.desiredMaxMapPressure,
                             unit = "mbar",
                             onValueChange = vm::updateDesiredMaxMapPressure,
-                            tag = "kfmiop-desired-map-pressure",
+                            tag = "kfmiop-target-map-pressure",
                             enabled = !iop.keepKfmiop && iop.kfmiopMapConfigured && iop.platformWriteBlockedReason == null,
                         )
                         TargetFieldRow(
@@ -459,7 +459,7 @@ private fun TargetAndAxesPlate(
                             value = iop.desiredMaxBoostPressure,
                             unit = "mbar",
                             onValueChange = vm::updateDesiredMaxBoostPressure,
-                            tag = "kfmiop-desired-boost-pressure",
+                            tag = "kfmiop-target-boost-pressure",
                             enabled = !iop.keepKfmiop && iop.kfmiopMapConfigured && iop.platformWriteBlockedReason == null,
                         )
                     }
@@ -470,9 +470,9 @@ private fun TargetAndAxesPlate(
                             value = iop.targetMdnormText,
                             unit = "Nm",
                             onValueChange = vm::updateTargetMdnormText,
-                            tag = "kfmiop-mdnorm-target",
+                            tag = "kfmiop-target-mdnorm",
                             enabled = !iop.keepKfmiop,
-                            trailing = if (iop.needsHigherMdnorm && iop.recommendedMdnormNm > 0.0) {
+                            trailing = if (iop.needsHigherMdnorm && iop.recommendedMdnormNm > (iop.currentMdnormNm ?: 0.0) + 0.5) {
                                 {
                                     TqOutlineButton(
                                         text = "Auto-fit (${iop.recommendedMdnormNm.roundToInt()} Nm)",
@@ -498,24 +498,40 @@ private fun TargetAndAxesPlate(
                         options = listOf(false, true),
                         selected = iop.useMed17PlsolModel,
                         onSelect = vm::setUseMed17PlsolModel,
-                        label = { if (it) "MED17 PLSOL" else "Standard" },
-                        optionTag = { if (it) "kfmiop-model-med17-plsol" else "kfmiop-model-standard" },
+                        label = {
+                            if (it) {
+                                "MED17 PLSOL (fupsrls=%.4f, pbrints=%.0f)".format(Locale.ROOT, iop.med17Fupsrls, iop.med17Pbrints)
+                            } else "Standard (KFURL 0.106)"
+                        },
+                        optionTag = { if (it) "kfmiop-med17-plsol-toggle" else "kfmiop-model-standard" },
                     )
                     iop.loggedEnvelope?.let { env ->
-                        if (env.meanFupsrls != null) {
+                        val ceilings = buildString {
+                            if (env.exceedsCurrentLoadCeiling) append(" · EXCEEDS BIN LOAD CEILING")
+                            if (env.exceedsCurrentRpmCeiling) append(" · EXCEEDS BIN RPM CEILING")
+                        }
+                        Text(
+                            text = "Logged WOT (%d pts): peak %.1f%% load · %.0f mbar abs · %.0f RPM%s".format(
+                                Locale.ROOT, env.wotSampleCount, env.peakLoadPercent, env.peakBoostMbarAbs, env.peakRpm, ceilings,
+                            ),
+                            style = TqTheme.typography.bodySmall,
+                            color = if (ceilings.isEmpty()) colors.text2 else colors.warn,
+                            modifier = Modifier.testTag("kfmiop-log-envelope-summary"),
+                        )
+                        env.meanFupsrls?.let { fupsrls ->
                             TqOutlineButton(
-                                text = "Use Log fupsrls",
+                                text = "Use Log fupsrls (%.4f)".format(Locale.ROOT, fupsrls),
                                 onClick = vm::applyLogPlsolModel,
                                 size = TqButtonSize.SMALL,
-                                modifier = Modifier.testTag("kfmiop-use-log-fupsrls"),
+                                modifier = Modifier.testTag("kfmiop-apply-log-plsol"),
                             )
                         }
-                        if (env.exceedsCurrentLoadCeiling) {
+                        if (env.exceedsCurrentLoadCeiling && env.peakBoostMbarAbs > 1500.0) {
                             TqOutlineButton(
-                                text = "Fit Boost",
+                                text = "Fit Boost (${(kotlin.math.ceil(env.peakBoostMbarAbs * 1.05 / 100.0) * 100.0).toInt()} mbar)",
                                 onClick = vm::fitBoostFromLog,
                                 size = TqButtonSize.SMALL,
-                                modifier = Modifier.testTag("kfmiop-fit-boost-from-log"),
+                                modifier = Modifier.testTag("kfmiop-fit-log-boost"),
                             )
                         }
                     }
@@ -542,6 +558,7 @@ private fun TargetAndAxesPlate(
             HorizontalDivider(color = colors.line)
 
             // Editable Load (or Torque on KFMIRL) and RPM axes for the active pill.
+            val (loadTag, rpmTag) = axisTags(state)
             val (loadAxisLabel, loadAxisValues, loadEditable) = activeLoadAxisSpec(state)
             val rpmAxisValues = activeRpmAxisValues(state)
             val rpmEditable = rpmAxisValues.isNotEmpty()
@@ -563,7 +580,7 @@ private fun TargetAndAxesPlate(
                             data = arrayOf(loadAxisValues),
                             editable = loadEditable,
                             onDataChanged = vm::updateActiveLoadAxis,
-                            testTagPrefix = "torque-timing-load-axis",
+                            testTagPrefix = loadTag,
                         )
                     }
                 } else {
@@ -593,7 +610,7 @@ private fun TargetAndAxesPlate(
                             data = arrayOf(rpmAxisValues),
                             editable = rpmEditable,
                             onDataChanged = vm::updateActiveRpmAxis,
-                            testTagPrefix = "torque-timing-rpm-axis",
+                            testTagPrefix = rpmTag,
                         )
                     }
                 } else {
@@ -607,6 +624,15 @@ private fun TargetAndAxesPlate(
             }
         }
     }
+}
+
+/** Test tags of the two axis rows: each map's axes keep their own, so a test says which map's axis it edits. */
+private fun axisTags(state: TorqueTimingUiState): Pair<String, String> = when (state.activePill) {
+    TorqueTimingPill.KFMIRL -> "kfmirl-torque-x" to "kfmirl-output-y"
+    TorqueTimingPill.KFZWOP, TorqueTimingPill.KFZWOP2 -> "kfzwop-output-x" to "kfzwop-output-y"
+    TorqueTimingPill.KFZW, TorqueTimingPill.KFZW2 ->
+        if (state.kfzwState.useMultiSwitchMode) "kfzw-switch-x" to "kfzw-switch-y" else "kfzw-input-x" to "kfzw-output-y"
+    TorqueTimingPill.KFMIOP, TorqueTimingPill.TORQUE_MONITOR, TorqueTimingPill.KNOCK -> "kfmiop-shared-x" to "kfmiop-output-y"
 }
 
 private fun activeLoadAxisSpec(state: TorqueTimingUiState): Triple<String, Array<Double>, Boolean> =
@@ -654,7 +680,7 @@ private fun activeRpmAxisValues(state: TorqueTimingUiState): Array<Double> =
     }
 
 @Composable
-private fun AnalyzedValueRow(label: String, value: String, unit: String) {
+private fun AnalyzedValueRow(label: String, value: String, unit: String, tag: String? = null) {
     val colors = TqTheme.colors
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -666,7 +692,12 @@ private fun AnalyzedValueRow(label: String, value: String, unit: String) {
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(text = value, style = TqTheme.typography.monoNumbers, color = colors.text)
+            Text(
+                text = value,
+                style = TqTheme.typography.monoNumbers,
+                color = colors.text,
+                modifier = if (tag == null) Modifier else Modifier.testTag(tag),
+            )
             Text(text = unit, style = TqTheme.typography.bodySmall, color = colors.text3)
         }
     }
@@ -841,7 +872,7 @@ private fun TorqueTimingConfirmDialog(
                         text = warning,
                         style = TqTheme.typography.bodySmall,
                         color = colors.bad,
-                        modifier = Modifier.testTag("kfzw-extrapolation-warning"),
+                        modifier = Modifier.testTag("kfzw-upward-extrap-dialog-warning"),
                     )
                 }
                 if (pending.otherDs1SwitchMapsCount > 0) {
@@ -849,7 +880,7 @@ private fun TorqueTimingConfirmDialog(
                         text = "${pending.otherDs1SwitchMapsCount} other DS1 switch map(s) stay as they are.",
                         style = TqTheme.typography.bodySmall,
                         color = colors.text2,
-                        modifier = Modifier.testTag("kfzw-ds1-other-maps-note"),
+                        modifier = Modifier.testTag("kfzw-zonly-switch-warning"),
                     )
                 }
                 pending.untouchedNote?.let { note ->

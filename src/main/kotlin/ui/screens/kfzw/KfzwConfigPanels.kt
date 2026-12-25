@@ -1,618 +1,119 @@
 package ui.screens.kfzw
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import data.model.StabilityLevel
-import data.parser.xdf.TableDefinition
-import data.project.draft.WriteTarget
-import di.rememberKfzwViewModel
-import domain.math.map.Map3d
-import domain.model.kfzw.KfzwKnockOverlay
-import domain.model.kfzw.KfzwKnockOverlayResult
-import domain.port.BinWriteOutcome
-import kotlinx.coroutines.delay
-import ui.components.MapAxis
-import ui.components.MapPickerDialog
-import ui.components.MapTable
-import ui.components.ParameterField
-import ui.components.SettingsAndComparison
-import ui.components.SharedAxisConfirmationText
-import ui.components.StabilityBadge
-import ui.components.TimingCharts
-import ui.components.WriteTargetNote
-import ui.components.rememberWriteTarget
-import ui.screens.logs.LogTool
-import ui.screens.logs.ToolLogs
-import ui.screens.logs.ToolLogsBar
-import ui.screens.logs.rememberToolLogs
+import ui.components.tq.TqButtonSize
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqPillField
 import ui.theme.TqTheme
 import java.util.Locale
 
-// ============================================================================
-// Shared Composables
-// ============================================================================
-
+/** The max load KFZW's load axis is stretched to, where KFMIOP is a single value. */
 @Composable
-internal fun SwitchMapConfigCard(
-    switchMaps: List<Pair<Int, Pair<TableDefinition, Map3d>?>>,
-    discoveredDs1Maps: List<TableDefinition> = emptyList(),
-    isDs1MapSwitch: Boolean = false,
-    onDiscoverAllDs1: () -> Unit = {},
-    activeSwitchIndex: Int,
-    dropdownExpanded: Boolean,
-    onDropdownExpandedChange: (Boolean) -> Unit,
-    onActiveSwitchIndexChange: (Int) -> Unit,
-    onAddMap: () -> Unit,
-    onRemoveMap: (Int) -> Unit,
-    kfmiopScalarValue: Double,
-    targetMaxLoad: String,
-    onTargetMaxLoadChange: (String) -> Unit,
-    editedXAxis: Array<Array<Double>> = arrayOf(emptyArray()),
-    onXAxisChanged: (Array<Array<Double>>) -> Unit = {},
-    editedYAxis: Array<Array<Double>> = arrayOf(emptyArray()),
-    onYAxisChanged: (Array<Array<Double>>) -> Unit = {},
-    syncXAxis: Array<Double>? = null,
-    syncYAxis: Array<Double>? = null,
-    onApplySyncXAxis: (Array<Double>) -> Unit = {},
-    onApplySyncYAxis: (Array<Double>) -> Unit = {},
-    upwardExtrapolationWarning: String? = null,
-) {
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        tonalElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth()
+internal fun KfzwTargetMaxLoadRow(state: KfzwUiState, onSingleChange: (String) -> Unit, onSwitchChange: (String) -> Unit) {
+    val multi = state.useMultiSwitchMode
+    if (!state.kfmiopIsScalar) return
+    val colors = TqTheme.colors
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = "KFZW \u2014 Rescale Ignition Switch Maps",
-                style = MaterialTheme.typography.titleMedium
-            )
-
-            // Active map dropdown
-            if (switchMaps.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text("Active Map:", style = MaterialTheme.typography.bodyMedium)
-                    Box {
-                        OutlinedButton(onClick = { onDropdownExpandedChange(true) }) {
-                            val activeLabel = switchMaps.getOrNull(activeSwitchIndex)?.let { (idx, pair) ->
-                                "Map $idx: ${pair?.first?.tableName ?: "Not found"}"
-                            } ?: "None"
-                            Text(activeLabel, style = MaterialTheme.typography.bodySmall)
-                        }
-                        DropdownMenu(
-                            expanded = dropdownExpanded,
-                            onDismissRequest = { onDropdownExpandedChange(false) }
-                        ) {
-                            switchMaps.forEachIndexed { listIdx, (idx, pair) ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            "Map $idx: ${pair?.first?.tableName ?: "Not found in XDF"}",
-                                            style = MaterialTheme.typography.bodySmall
-                                        )
-                                    },
-                                    onClick = {
-                                        onActiveSwitchIndexChange(listIdx)
-                                        onDropdownExpandedChange(false)
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Switch map list with remove buttons
-            switchMaps.forEach { (idx, pair) ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = if (pair != null) Icons.Default.Check else Icons.Default.Warning,
-                        contentDescription = null,
-                        tint = if (pair != null) MaterialTheme.colorScheme.tertiary
-                        else MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Map $idx: ${pair?.first?.tableName ?: "Not found in XDF"}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = { onRemoveMap(idx) },
-                        modifier = Modifier.size(24.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = "Remove",
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
-            }
-
-            // Add & Auto-Discover buttons
-            val resolvedCount = switchMaps.count { it.second != null }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = 4.dp)
-            ) {
-                OutlinedButton(onClick = onAddMap) {
-                    Text("+ Add Switch Map")
-                }
-                if (discoveredDs1Maps.isNotEmpty() && discoveredDs1Maps.size > resolvedCount) {
-                    OutlinedButton(
-                        onClick = onDiscoverAllDs1,
-                        modifier = Modifier.testTag("kfzw-switch-discover-all")
-                    ) {
-                        Text("Load All DS1 Switch Maps (${discoveredDs1Maps.size})")
-                    }
-                }
-                if (discoveredDs1Maps.isNotEmpty()) {
-                    Text(
-                        text = "$resolvedCount of ${discoveredDs1Maps.size} DS1 switch maps active",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("kfzw-switch-coverage-note")
-                    )
-                }
-            }
-
-            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-
-            // Target max load row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("KFMIOP Value (current):", style = MaterialTheme.typography.bodySmall)
-                Text(
-                    "%.2f%%".format(Locale.ROOT, kfmiopScalarValue),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Spacer(Modifier.weight(1f))
-
-                Text("Target Max Load:", style = MaterialTheme.typography.bodySmall)
-                ParameterField(
-                    value = targetMaxLoad,
-                    onValueChange = onTargetMaxLoadChange,
-                    label = "%",
-                    tooltip = "Target max load for KFZW axis rescale. " +
-                        "Defaults to the KFMIOP scalar. Increase for higher-power builds.",
-                    readOnly = false,
-                    textStyle = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.width(130.dp).testTag("kfzw-switch-target-max-load")
-                )
-            }
-
-            if (editedXAxis.isNotEmpty() && editedXAxis[0].isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "KFZW Load Axis (Editable)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
-                MapAxis(
-                    data = editedXAxis,
-                    editable = true,
-                    onDataChanged = onXAxisChanged,
-                    testTagPrefix = "kfzw-switch-x"
-                )
-                AxisSyncBanner(
-                    label = "KFMIOP load axis was recalculated.",
-                    mapLabel = "KFZW",
-                    syncAxis = syncXAxis,
-                    editedAxis = editedXAxis,
-                    onApply = onApplySyncXAxis,
-                    testTagPrefix = "kfzw-switch-sync-x",
-                    stretchWhenSizesDiffer = !isDs1MapSwitch
-                )
-            }
-            if (editedYAxis.isNotEmpty() && editedYAxis[0].isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "KFZW RPM Axis (Editable)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
-                MapAxis(
-                    data = editedYAxis,
-                    editable = true,
-                    onDataChanged = onYAxisChanged,
-                    testTagPrefix = "kfzw-switch-y"
-                )
-                AxisSyncBanner(
-                    label = "KFMIOP RPM axis was edited.",
-                    mapLabel = "KFZW",
-                    syncAxis = syncYAxis,
-                    editedAxis = editedYAxis,
-                    onApply = onApplySyncYAxis,
-                    testTagPrefix = "kfzw-switch-sync-y"
-                )
-            }
-            if (upwardExtrapolationWarning != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth().testTag("kfzw-switch-upward-extrap-warning")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Default.Warning,
-                            contentDescription = "Warning",
-                            tint = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = upwardExtrapolationWarning,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                    }
-                }
-            }
-        }
+        Text(
+            "KFZW target max load (file: ${"%.2f".format(Locale.ROOT, if (multi) state.switchKfmiopScalarValue else state.singleKfmiopScalarValue)} %)",
+            style = TqTheme.typography.bodySmall,
+            color = colors.text2,
+        )
+        TqPillField(
+            value = if (multi) state.switchTargetMaxLoad else state.singleTargetMaxLoad,
+            onValueChange = if (multi) onSwitchChange else onSingleChange,
+            modifier = Modifier.width(130.dp).testTag(if (multi) "kfzw-switch-target-max-load" else "kfzw-target-max-load"),
+        )
+        Text("%", style = TqTheme.typography.bodySmall, color = colors.text3)
     }
 }
 
+/** Which switch maps the page works on: the one shown, and the ones to add, take away or find in the definition. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun SwitchMapWriteSection(
-    binLoaded: Boolean,
-    binFileName: String?,
-    switchMapCount: Int,
-    writeTarget: WriteTarget,
-    writes: @Composable () -> Unit
+internal fun SwitchMapList(
+    state: KfzwUiState,
+    onSelect: (Int) -> Unit,
+    onAdd: () -> Unit,
+    onRemove: (Int) -> Unit,
+    onDiscoverAll: () -> Unit,
 ) {
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        tonalElevation = 1.dp,
-        modifier = Modifier.fillMaxWidth()
+    var expanded by remember { mutableStateOf(false) }
+    val colors = TqTheme.colors
+    val active = state.switchMaps.getOrNull(state.activeSwitchIndex)
+    fun name(index: Int, map: String?) = "Map $index: ${map ?: "Not found in XDF"}"
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = "Write to Binary",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(bottom = 12.dp)
+        Box {
+            TqOutlineButton(
+                text = active?.let { (index, pair) -> name(index, pair?.first?.tableName) } ?: "No switch map",
+                onClick = { expanded = true },
+                size = TqButtonSize.SMALL,
+                modifier = Modifier.testTag("kfzw-switch-active-map"),
             )
-
-            Prerequisites(
-                Prerequisite("BIN file", if (binLoaded) binFileName!! else "Not loaded", binLoaded),
-                Prerequisite("Switch maps", if (switchMapCount > 0) "$switchMapCount map(s) configured" else "None configured", switchMapCount > 0)
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            writes()
-
-            WriteTargetNote(writeTarget)
-        }
-    }
-}
-
-@Composable
-internal fun ScalarRescaleConfigCard(
-    kfzwMapName: String?,
-    onSelectKfzw: () -> Unit,
-    currentMaxLoad: Double,
-    targetMaxLoad: String,
-    onTargetMaxLoadChange: (String) -> Unit,
-    editedYAxis: Array<Array<Double>> = arrayOf(emptyArray()),
-    onYAxisChanged: (Array<Array<Double>>) -> Unit = {},
-    extrapolatedCount: Int = 0,
-    totalCells: Int = 0
-) {
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        tonalElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = "KFZW \u2014 Rescale Load Axis",
-                style = MaterialTheme.typography.titleMedium
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text("KFZW:", style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    text = kfzwMapName ?: "No Definition Selected",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedButton(onClick = onSelectKfzw) { Text("Select Map") }
-            }
-
-            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("KFMIOP Value (current):", style = MaterialTheme.typography.bodySmall)
-                Text(
-                    "%.2f%%".format(Locale.ROOT, currentMaxLoad),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Spacer(Modifier.weight(1f))
-
-                Text("Target Max Load:", style = MaterialTheme.typography.bodySmall)
-                ParameterField(
-                    value = targetMaxLoad,
-                    onValueChange = onTargetMaxLoadChange,
-                    label = "%",
-                    tooltip = "Target max load for KFZW axis rescale. " +
-                        "Defaults to the KFMIOP scalar. Increase for higher-power builds.",
-                    readOnly = false,
-                    textStyle = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.width(130.dp)
-                )
-            }
-
-            // Y-axis (RPM) editing
-            if (editedYAxis.isNotEmpty() && editedYAxis[0].isNotEmpty()) {
-                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(bottom = 4.dp)
-                ) {
-                    Text(
-                        text = "KFZW RPM Axis (Editable)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                state.switchMaps.forEachIndexed { listIndex, (index, pair) ->
+                    DropdownMenuItem(
+                        text = { Text(name(index, pair?.first?.tableName), style = TqTheme.typography.bodySmall) },
+                        onClick = {
+                            onSelect(listIndex)
+                            expanded = false
+                        },
                     )
-                    Text(
-                        text = "(defines the output RPM breakpoints)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                MapAxis(
-                    data = editedYAxis,
-                    editable = true,
-                    onDataChanged = onYAxisChanged,
-                    testTagPrefix = "kfzw-output-y"
-                )
-            }
-
-            // Extrapolation warning
-            if (extrapolatedCount > 0) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Surface(
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Warning,
-                            contentDescription = "Extrapolation notice",
-                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "$extrapolatedCount of $totalCells cells were extrapolated beyond the original axis range — edge values were held constant",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer
-                        )
-                    }
                 }
             }
         }
-    }
-}
-
-@Composable
-internal fun ConfigurationCard(
-    kfzwMapName: String?,
-    kfmiopMapName: String?,
-    isDs1MapSwitch: Boolean = false,
-    onSelectKfzw: () -> Unit,
-    onSelectKfmiop: () -> Unit,
-    editedXAxis: Array<Array<Double>>,
-    onXAxisChanged: (Array<Array<Double>>) -> Unit,
-    editedYAxis: Array<Array<Double>> = arrayOf(emptyArray()),
-    onYAxisChanged: (Array<Array<Double>>) -> Unit = {},
-    pastAxisNotice: String? = null,
-    upwardExtrapolationWarning: String? = null,
-    syncYAxis: Array<Double>? = null,
-    onApplySyncYAxis: (Array<Double>) -> Unit = {},
-    syncXAxis: Array<Double>? = null,
-    onApplySyncXAxis: (Array<Double>) -> Unit = {},
-    stretchLoadAxis: Boolean = false,
-    syncRefusal: String? = null
-) {
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        tonalElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        active?.let { (index, _) ->
+            TqOutlineButton(
+                text = "Remove",
+                onClick = { onRemove(index) },
+                size = TqButtonSize.SMALL,
+                modifier = Modifier.testTag("kfzw-switch-remove"),
+            )
+        }
+        TqOutlineButton(text = "+ Add Switch Map", onClick = onAdd, size = TqButtonSize.SMALL)
+        val resolved = state.switchMaps.count { it.second != null }
+        val discovered = state.discoveredDs1Maps.size
+        if (discovered > resolved) {
+            TqOutlineButton(
+                text = "Load All DS1 Switch Maps ($discovered)",
+                onClick = onDiscoverAll,
+                size = TqButtonSize.SMALL,
+                modifier = Modifier.testTag("kfzw-switch-discover-all"),
+            )
+        }
+        if (discovered > 0) {
             Text(
-                text = "KFZW Calculator",
-                style = MaterialTheme.typography.titleMedium
-            )
-
-            MapSelectorRow(
-                label = "KFZW:",
-                mapName = kfzwMapName,
-                onSelectMap = onSelectKfzw
-            )
-
-            MapSelectorRow(
-                label = "KFMIOP (X-Axis):",
-                mapName = kfmiopMapName,
-                onSelectMap = onSelectKfmiop
-            )
-
-            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-
-            if (editedXAxis.isNotEmpty() && editedXAxis[0].isNotEmpty()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(bottom = 4.dp)
-                ) {
-                    Text(
-                        text = if (isDs1MapSwitch) "KFZW Load Axis (Editable)" else "KFMIOP Load Axis (Editable)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                MapAxis(
-                    data = editedXAxis,
-                    editable = true,
-                    onDataChanged = onXAxisChanged,
-                    testTagPrefix = "kfzw-input-x"
-                )
-            }
-
-            // Y-axis (RPM) editing
-            if (editedYAxis.isNotEmpty() && editedYAxis[0].isNotEmpty()) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(bottom = 4.dp)
-                ) {
-                    Text(
-                        text = "KFZW RPM Axis (Editable)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "(defines the output RPM breakpoints)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                MapAxis(
-                    data = editedYAxis,
-                    editable = true,
-                    onDataChanged = onYAxisChanged,
-                    testTagPrefix = "kfzw-output-y"
-                )
-            }
-
-            // Extrapolation warning
-            if (pastAxisNotice != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Surface(
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Warning,
-                            contentDescription = "Extrapolation notice",
-                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = pastAxisNotice,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer
-                        )
-                    }
-                }
-            }
-            if (upwardExtrapolationWarning != null) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth().testTag("kfzw-upward-extrap-warning")
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Warning,
-                            contentDescription = "High ignition advance warning",
-                            tint = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = upwardExtrapolationWarning,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                    }
-                }
-            }
-            // Sync banner from KFMIOP — RPM axis. Apply is a direct copy, so it
-            // is only offered when the breakpoint counts match (bug #15).
-            AxisSyncBanner(
-                label = "KFMIOP RPM axis was edited.",
-                mapLabel = "KFZW",
-                syncAxis = syncYAxis,
-                editedAxis = editedYAxis,
-                onApply = onApplySyncYAxis,
-                testTagPrefix = "kfzw-sync-y",
-                refusal = syncRefusal
-            )
-
-            // Sync banner from KFMIOP — Load axis. On MED17 the counts differ
-            // (KFMIOP 14 vs KFZW 16) and KFZW's axis is shared by dozens of
-            // other maps, so the banner is reference-only there (bug #15).
-            // Other platforms keep the stretch (ME7 551M: KFMIOP 11 vs KFZW 12).
-            AxisSyncBanner(
-                label = "KFMIOP load axis was recalculated.",
-                mapLabel = "KFZW",
-                syncAxis = syncXAxis,
-                editedAxis = editedXAxis,
-                onApply = onApplySyncXAxis,
-                testTagPrefix = "kfzw-sync-x",
-                stretchWhenSizesDiffer = stretchLoadAxis,
-                refusal = syncRefusal
+                text = "$resolved of $discovered DS1 switch maps active",
+                style = TqTheme.typography.bodySmall,
+                color = colors.text2,
+                modifier = Modifier.testTag("kfzw-switch-coverage-note"),
             )
         }
     }
@@ -644,74 +145,36 @@ internal fun AxisSyncBanner(
         syncAxis.contentEquals(editedAxis[0])
     ) return
 
+    val colors = TqTheme.colors
     val applicable = refusal == null && (stretchWhenSizesDiffer || syncAxis.size == editedAxis[0].size)
-    Spacer(modifier = Modifier.height(8.dp))
-    Surface(
-        color = MaterialTheme.colorScheme.tertiaryContainer,
-        shape = MaterialTheme.shapes.small,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    modifier = Modifier.weight(1f)
-                )
-                if (applicable) {
-                    TextButton(
-                        onClick = { onApply(syncAxis) },
-                        modifier = Modifier.testTag("$testTagPrefix-apply")
-                    ) {
-                        Text("Apply to $mapLabel")
-                    }
-                }
-            }
-            if (refusal != null) {
-                Text(
-                    text = refusal,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    modifier = Modifier.testTag("$testTagPrefix-kp-refused")
-                )
-            } else if (!applicable) {
-                Text(
-                    text = "Reference only — KFMIOP has ${syncAxis.size} breakpoints but this " +
-                        "ECU's $mapLabel keeps its own ${editedAxis[0].size}-point axis: " +
-                        syncAxis.joinToString(", ") { "%.2f".format(Locale.ROOT, it) },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    modifier = Modifier.testTag("$testTagPrefix-reference")
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(text = label, style = TqTheme.typography.bodySmall, color = colors.text2)
+            if (applicable) {
+                TqOutlineButton(
+                    text = "Apply to $mapLabel",
+                    onClick = { onApply(syncAxis) },
+                    size = TqButtonSize.SMALL,
+                    modifier = Modifier.testTag("$testTagPrefix-apply"),
                 )
             }
         }
-    }
-}
-
-@Composable
-internal fun MapSelectorRow(
-    label: String,
-    mapName: String?,
-    onSelectMap: () -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium
-        )
-        Text(
-            text = mapName ?: "No Definition Selected",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f)
-        )
-        OutlinedButton(onClick = onSelectMap) {
-            Text("Select Map")
+        if (refusal != null) {
+            Text(
+                text = refusal,
+                style = TqTheme.typography.bodySmall,
+                color = colors.warn,
+                modifier = Modifier.testTag("$testTagPrefix-kp-refused"),
+            )
+        } else if (!applicable) {
+            Text(
+                text = "Reference only — KFMIOP has ${syncAxis.size} breakpoints but this " +
+                    "ECU's $mapLabel keeps its own ${editedAxis[0].size}-point axis: " +
+                    syncAxis.joinToString(", ") { "%.2f".format(Locale.ROOT, it) },
+                style = TqTheme.typography.bodySmall,
+                color = colors.text2,
+                modifier = Modifier.testTag("$testTagPrefix-reference"),
+            )
         }
     }
 }

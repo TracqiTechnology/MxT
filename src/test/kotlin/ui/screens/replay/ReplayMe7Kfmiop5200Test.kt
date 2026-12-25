@@ -75,8 +75,8 @@ class ReplayMe7Kfmiop5200Test : Me7RealWiringTestBase() {
         runReplayUiTest {
             setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
             waitForIdle()
-            onNodeWithTag("kfmiop-desired-map-pressure").performTextReplacement("2550")
-            onNodeWithTag("kfmiop-desired-boost-pressure").performTextReplacement("5200")
+            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("2550")
+            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
             waitForIdle()
 
             val shown = textsContaining("exceeds the maximum encodable")
@@ -100,8 +100,8 @@ class ReplayMe7Kfmiop5200Test : Me7RealWiringTestBase() {
         runReplayUiTest {
             setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
             waitForIdle()
-            onNodeWithTag("kfmiop-desired-map-pressure").performTextReplacement("5200")
-            onNodeWithTag("kfmiop-desired-boost-pressure").performTextReplacement("5200")
+            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("5200")
+            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
             waitForIdle()
 
             onNodeWithText("Write", substring = true).performClick()

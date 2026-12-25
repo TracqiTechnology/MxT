@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -12,10 +11,9 @@ import androidx.compose.ui.unit.dp
 import domain.model.me7.MonitorMap
 import ui.components.SideBySideTables
 import ui.components.tq.Plate
-import ui.components.tq.StatusDot
 import ui.components.tq.StatusKind
 import ui.components.tq.TqSegmented
-import ui.theme.TqTheme
+import ui.screens.kfzw.PageNotice
 
 /**
  * Torque Monitor pill view (`KfmiopMonitor`): lets the tuner inspect and individually fix
@@ -27,7 +25,6 @@ internal fun TorqueTimingMonitorView(
     onSelectMap: (MonitorMap) -> Unit,
     onOpenSetup: () -> Unit,
 ) {
-    val colors = TqTheme.colors
     val tables = state.monitorTables
     val active = state.activeMonitorTable
 
@@ -46,20 +43,11 @@ internal fun TorqueTimingMonitorView(
                     label = { it.name },
                     optionTag = { "torque-monitor-${it.name}" },
                 )
-                active.note?.let { note ->
-                    androidx.compose.foundation.layout.Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                    ) {
-                        StatusDot(if (active.changedCells > 0) StatusKind.Bad else StatusKind.Ok, size = 8.dp)
-                        Text(
-                            text = note,
-                            style = TqTheme.typography.bodySmall,
-                            color = colors.text2,
-                            modifier = Modifier.testTag("torque-monitor-note"),
-                        )
-                    }
-                }
+                PageNotice(
+                    text = active.note ?: "${active.map.name} fits.",
+                    tag = "torque-monitor-note",
+                    kind = if (active.changedCells > 0) StatusKind.Bad else StatusKind.Ok,
+                )
                 SideBySideTables(
                     inputLabel = "${active.map.name} (Current)",
                     inputMap = active.current,

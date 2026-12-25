@@ -79,8 +79,8 @@ class Med17KfmiopScreenTest : Med17ScreenTestBase() {
     @Test
     fun kfmiopWriteProducesValidBinaryOutput() = runComposeUiTest {
         setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
-        onNodeWithTag("kfmiop-desired-map-pressure").performTextReplacement("3500")
-        onNodeWithTag("kfmiop-desired-boost-pressure").performTextReplacement("2800")
+        onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3500")
+        onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2800")
         waitForIdle()
 
         val kfmiopPair = selectedMap(CalibrationMapSlot.KFMIOP)!!

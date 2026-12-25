@@ -133,8 +133,8 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
             setFixtureContent { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFMIOP) }
             waitForIdle()
 
-            onNodeWithTag("kfmiop-desired-map-pressure").performTextReplacement("3500")
-            onNodeWithTag("kfmiop-desired-boost-pressure").performTextReplacement("2800")
+            onNodeWithTag("kfmiop-target-map-pressure").performTextReplacement("3500")
+            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("2800")
             waitForIdle()
 
             // Switch to Keep -> KFMIOP is excluded and timing maps return to file axis
@@ -178,7 +178,7 @@ class TorqueTimingRuleReplayTest : ReplayTestBase() {
             setFixtureContent { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFZWOP) }
             waitForIdle()
 
-            val last = onNodeWithTag("torque-timing-load-axis_cell_0_10")
+            val last = onNodeWithTag("kfzwop-output-x_cell_0_10")
             last.performScrollTo()
             last.performClick()
             last.performClick()

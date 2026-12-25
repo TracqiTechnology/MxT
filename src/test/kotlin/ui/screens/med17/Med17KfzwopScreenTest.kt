@@ -92,7 +92,7 @@ class Med17KfzwopScreenTest : Med17ScreenTestBase() {
 
         setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZWOP) }
 
-        onNodeWithTag("torque-timing-load-axis_cell_0_0").assertTextEquals(expectedAxis)
+        onNodeWithTag("kfzwop-output-x_cell_0_0").assertTextEquals(expectedAxis)
         onNodeWithTag("kfzwop-calculated-cell-0-0").assertTextEquals(expectedCell)
         waitForIdle()
         onNodeWithTag("kfzwop-original-cell-0-0").assertTextEquals(expectedCell)
