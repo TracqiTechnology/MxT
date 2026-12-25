@@ -322,7 +322,12 @@ If you modified KFLMIRL/KFLMIOP, you need to extend the KFZWOP axis to cover the
 
 ### Algorithm
 
-The input KFZWOP is extrapolated to the input KFZWOP x-axis range (engine load from generated KFLMIOP).
+The input KFZWOP is taken to the new load axis (engine load from the generated KFLMIOP) in one of two ways:
+
+* **The edge is held** for a map that reads the same axis storage as KFLMIOP (KFZWOP modes on that axis) when KFLMIOP moves that axis. Each row is interpolated inside the old range and repeats its last value past it, which is what writing KFLMIOP leaves in the file.
+* **The row is extrapolated** linearly past the old end, never below −13.5°, for a map with a load axis of its own, and for the map whose breakpoints you type on its own page without a new target. KFLMIOP, which then only shares the axis, holds its edge.
+
+The page says which of the two it did.
 
 **Pay very close attention to the output.** Extrapolation works reasonably for linear functions. Ignition timing as a function of load is *not* a linear function — at high loads, optimal timing decreases rapidly to avoid detonation, and a linear extrapolation will happily suggest advancing timing into knock territory. The math doesn't know this. You do. Examine the output and make sure it's physically reasonable before using it. You will almost certainly have to rework the high-load end of the output manually.
 
@@ -334,11 +339,11 @@ MED17 keeps one KFZWOP per injection mode: native, GDI, PFI and GDI+PFI. DS1 doe
 
 ### Usage
 
-KFZWOP and KFZW share the **KFZWOP / KFZW** page. Pick the map at the top; each has its own write button, and both buttons are there whichever map is shown.
+KFZWOP and KFZW are pills of the **Torque & Timing** page. The one write band at the bottom names the maps that would change and writes them together.
 
 * The page reads KFZWOP from the BIN and takes its new load axis from KFLMIOP; edit the load and RPM axes if you need other breakpoints
 * **KFZWOP (Original)** is the map in the file and **KFZWOP (Calculated, Editable)** the one that is written. Type or paste into it to change the timing. **Reset** takes back what you typed. **Charts** shows both
-* A cell you typed keeps its load and RPM when you move an axis afterwards. MxT says how many cells were extrapolated past the original axis range
+* A cell you typed keeps its load and RPM when you move an axis afterwards. MxT says how many cells are past the original axis range, and whether they were extrapolated or hold the edge value
 * **Write KFZWOP to Rev. 1**. Write KFLMIOP first: KFZWOP shares its load axis
 
 ---
@@ -351,7 +356,7 @@ Same story as KFZWOP — if you modified KFLMIRL/KFLMIOP, you need to extend KFZ
 
 ### Algorithm
 
-The input KFZW/2 is extrapolated to the input KFZW/2 x-axis range (engine load from generated KFLMIOP).
+The input KFZW/2 is extrapolated to the input KFZW/2 x-axis range (engine load from generated KFLMIOP). A KFZW that reads the same axis storage as KFLMIOP holds its edge instead, as KFZWOP does.
 
 **Pay very close attention to the output.** Same warning as KFZWOP — extrapolation of a non-linear function will produce garbage at the extremes. Optimal ignition advance does not increase linearly with load. At high loads, it decreases. A linear extrapolation doesn't know this and will suggest timing values that will detonate your engine. Check the output. Rework the high-load cells manually. This is not optional.
 
@@ -369,10 +374,10 @@ This matters because when you rescale the load axis, *every* active ignition swi
 
 ### Usage
 
-* Pick **KFZW** on the **KFZWOP / KFZW** page. It takes its new load axis from KFLMIOP; edit the load and RPM axes if you need other breakpoints
+* Pick the **KFZW** pill on the **Torque & Timing** page. It takes its new load axis from KFLMIOP; edit the load and RPM axes if you need other breakpoints
 * **KFZW (Original)** is the map in the file and **KFZW (Calculated, Editable)** the one that is written. Type or paste into it to change the timing. **Reset** takes back what you typed. **Charts** shows both
-* A cell you typed keeps its load and RPM when you move an axis afterwards. MxT says how many cells were extrapolated past the original axis range
-* **Write KFZW to Rev. 1**
+* A cell you typed keeps its load and RPM when you move an axis afterwards. MxT says how many cells are past the original axis range, and whether they were extrapolated or hold the edge value
+* **Write KFZW to Rev. 1** writes it
 * **DS1 multi-switch:** Open **Multi-Switch**, add each fuel-blend map from your XDF with **+ Add Switch Map** (or take them all with **Load All DS1 Switch Maps**), enter the new max load ceiling, and write them all to the draft at once
 
 ---

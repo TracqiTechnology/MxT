@@ -1,5 +1,7 @@
 package ui.screens.me7.replay
 
+import androidx.compose.ui.test.assertIsNotEnabled
+import replay.pageWriteButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -225,6 +227,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
             val warning = nodeText("shared-axis-warning")
             assertTrue(RESAMPLED_WORDING in warning, "KFMIOP dialog must say the sharers are resampled: $warning")
             assertFalse("not resampled" in warning, "KFMIOP dialog must not say 'not resampled': $warning")
+            assertEquals(setOf("KFMDS", "KFZWOP", "KFZWOP2"), sharedAxisListed(), "sharers listed by the write dialog")
             onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
         }
@@ -256,7 +259,9 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
             onNodeWithTag("kfzwop-calculated-cell-0-1").assertTextEquals("24")
             onNodeWithTag("kfzwop-calculated-cell-0-2").assertTextEquals("18.75")
             onNodeWithTag("kfzwop-calculated-cell-15-10").assertTextEquals("23.25")
+            pageWriteButton().assertIsNotEnabled()
         }
+        assertContentEquals(after, workspace.tempBin.readBytes(), "after the re-read there is nothing to write")
     }
 
     @Test
@@ -277,6 +282,8 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
 
             onNodeWithText("Write", substring = true).performClick()
             waitForIdle()
+            assertTrue(RESAMPLED_WORDING in nodeText("shared-axis-warning"), "the dialog says the sharers are resampled")
+            assertEquals(setOf("KFMDS", "KFZWOP", "KFZWOP2"), sharedAxisListed(), "sharers listed by the write dialog")
             onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
         }
@@ -285,6 +292,56 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
         val after = workspace.tempBin.readBytes()
         assertSharedRegionsHoldExpectedBytes(after)
         assertOnlyExpectedRegionsChanged(after)
+
+        runReplayUiTest {
+            setContent { ProvideSharedCar { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFZWOP) } }
+            onNodeWithTag("kfzwop-calculated-cell-0-1").assertTextEquals("24")
+            onNodeWithTag("kfzwop-calculated-cell-15-10").assertTextEquals("23.25")
+            pageWriteButton().assertIsNotEnabled()
+        }
+        assertContentEquals(after, workspace.tempBin.readBytes(), "after the re-read there is nothing to write")
+    }
+
+    /**
+     * Without a new target, KFZWOP's own last load breakpoint typed past the old end (191.25 %) is KFZWOP's own
+     * calculation: KFZWOP and KFZWOP2 carry each row on linearly, floored at −13.5°. KFMIOP only shares the axis, so it
+     * holds its edge: its bytes do not change.
+     */
+    @Test
+    fun `a KFZWOP load breakpoint typed past the old end is extrapolated there and held in KFMIOP`() {
+        val typedAxis = stockAxis().also { it[10] = 220.0 }
+        runReplayUiTest {
+            setContent { ProvideSharedCar { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFZWOP) } }
+            waitForIdle()
+            val last = onNodeWithTag("kfzwop-output-x_cell_0_10")
+            last.performScrollTo()
+            last.performClick()
+            last.performClick()
+            val editor = onNode(hasSetTextAction() and isFocused())
+            editor.performTextReplacement("220")
+            editor.performKeyInput { pressKey(Key.Enter) }
+            waitForIdle()
+            assertTrue("extrapolated linearly" in nodeText("kfzwop-extrapolated"), "the page says the column is extrapolated")
+
+            onNodeWithText("Write", substring = true).performClick()
+            waitForIdle()
+            onNodeWithTag("write-confirm-yes").performClick()
+            waitForIdle()
+        }
+
+        val after = workspace.tempBin.readBytes()
+        assertEquals(9386, u16(after, LOAD_AXIS_ADDR + 20), "load axis[10]: 220 / 0.023438, truncated")
+        for (zAddr in listOf(KFZWOP_Z, KFZWOP2_Z)) {
+            val expected = SharedAxisResampleOracle.expectedResampledBytes(stockAxis(), stockZRaw(zAddr), typedAxis, Z_SCALE)
+            for (r in 0 until 16) for (c in 0 until 11) {
+                assertEquals(expected[r][c], after[zAddr + r * 11 + c].toInt() and 0xFF, "z@0x${zAddr.toString(16)}[$r][$c]")
+            }
+            assertTrue((0 until 16).any { r -> after[zAddr + r * 11 + 10] != stock[zAddr + r * 11 + 10] }, "column 10 is extrapolated, not held")
+        }
+        assertContentEquals(
+            stock.copyOfRange(KFMIOP_Z, KFMIOP_Z + 352), after.copyOfRange(KFMIOP_Z, KFMIOP_Z + 352),
+            "KFMIOP holds its edge value past the old end"
+        )
     }
 
     /**
@@ -322,7 +379,7 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
 
             onNodeWithText("Write", substring = true).performClick()
             waitForIdle()
-            assertEquals(setOf("KFMDS", "KFMIOP", "KFMI_UM", "KFZWOP2", "KFZW_UM"), sharedAxisListed(), "sharers listed by the KFZWOP write dialog")
+            assertEquals(setOf("KFMDS", "KFMIOP", "KFZWOP2"), sharedAxisListed(), "sharers listed by the KFZWOP write dialog")
             onNodeWithTag("write-confirm-yes").performClick()
             waitForIdle()
         }
@@ -345,6 +402,9 @@ class Me7SharedAxisReplayTest : ReplayTestBase() {
             forward.copyOfRange(KFMIOP_Z, KFMIOP_Z + 352).contentEquals(after.copyOfRange(KFMIOP_Z, KFMIOP_Z + 352)),
             "KFMIOP z must be resampled by the KFZWOP batch"
         )
+        replay.RawXdf(replay.ReplayFixtures.file(STOCK_XDF)).tables.let { tables ->
+            tables.first { it.name == "KFMI_UM" }.assertFollows(tables.first { it.name == "KFMIOP" }, forward, after, "KFMI_UM")
+        }
         val allowed = listOf(
             LOAD_AXIS_ADDR until LOAD_AXIS_ADDR + 22,
             KFZWOP_Z until KFZWOP_Z + 176,

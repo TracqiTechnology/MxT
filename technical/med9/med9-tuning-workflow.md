@@ -133,7 +133,7 @@ Editing only `KFZWOP` or `KFZW` leaves `KFMIOP` untouched (no "Write KFMIOP firs
 
 ## KFMIRL (torque to load)
 
-KFMIRL is the inverse of KFMIOP. The **KFMIRL** view of the **KFMIOP / KFMIRL** page works it out from the KFMIOP on that page, beside the map in the file, and one button writes both.
+KFMIRL is the inverse of KFMIOP. The **KFMIRL** pill of the **Torque & Timing** page works it out from the KFMIOP on that page, beside the map in the file, and one write takes both.
 
 **Unverified on MED9.** MED9 stores both maps with RPM on x. MxT turns them for the calculation and back for the write, but no MED9 test checks the KFMIRL it writes. Compare it with the stock table first.
 
