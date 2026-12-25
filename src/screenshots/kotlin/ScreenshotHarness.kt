@@ -621,18 +621,22 @@ private fun captureMe7Documentation() {
         AppBehindDialog(CalibrationStepId.THROTTLE_HANDOFF)
     }
 
-    // WDKUGDN + Alpha-N Diagnostic (with R0's logs)
-    captureScreen("wdkugdn.png") { AppBehindDialog(CalibrationStepId.ALPHA_N) }
+    // VE Model (the measured heatmap and a calculated map, with R0's logs)
+    captureScreenWithLogData("ve_model.png") { AppBehindDialog(CalibrationStepId.VE_MODEL) }
     captureInteractive(
-        filename = "alpha_n.png",
-        waitMs = 1000,
+        filename = "ve_model_kfurl.png",
+        waitMs = 3500,
         interact = { scene, frame ->
-            scene.clickText("Alpha-N Diagnostic", frame)
-            renderFor(scene, 3500) { frame[0]++ }
+            scene.clickTag("vemodel-view-kfurl", frame)
+            renderFor(scene, 600) { frame[0]++ }
         },
     ) {
-        AppBehindDialog(CalibrationStepId.ALPHA_N)
+        AppBehindDialog(CalibrationStepId.VE_MODEL)
     }
+
+    // Alpha-N: WDKUGDN beside the file's, and below it MAF vs throttle model (with R0's logs)
+    captureScreen("wdkugdn.png") { AppBehindDialog(CalibrationStepId.ALPHA_N) }
+    captureScreenWithLogData("alpha_n.png", height = 1700) { AppBehindDialog(CalibrationStepId.ALPHA_N) }
 
     // LDRPID (Boost tables, KFLDRL, PID analysis — all with R0's logs)
     captureScreenWithLogData("ldrpid.png") { AppBehindDialog(CalibrationStepId.BOOST_CONTROL) }
@@ -672,8 +676,11 @@ private fun captureMe7Documentation() {
         }
     }
 
-    // Limits & MAP (Beta)
+    // MAP Sensor, and Tools -> Limit Maps (Beta)
     captureScreen("me7_limits_and_map.png") { AppBehindDialog(CalibrationStepId.MAP_SENSOR) }
+    captureScreen("tools/limit_maps.png") {
+        MxTApp(NavigationState().also { it.navigateToTools(ToolsTab.LIMIT_MAPS) })
+    }
     // Optimizer (Signal chain, Boost Control, VE Model, Pulls — all with R0's logs)
     captureScreenWithLogData("workflow/me7-optimizer.png") {
         MxTApp(carNavState().also { it.openStep(CalibrationStepId.SIGNAL_CHAIN) })

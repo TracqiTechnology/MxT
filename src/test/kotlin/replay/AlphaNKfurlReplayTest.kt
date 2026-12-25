@@ -2,24 +2,26 @@ package replay
 
 import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
+import domain.model.optimizer.KfprgSolver
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import domain.port.CalibrationMapSlot
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import replay.ComposeInteractions.pasteBlock
 import replay.RevisionLogsInteractions.importOnTool
+import replay.RevisionLogsInteractions.tagExists
 import java.io.File
 import java.util.Locale
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The KFURL the Alpha-N Diagnostic writes, in the ECU's own counts, whichever scale the definition shows it in.
+ * The KFURL that VE Model writes, in the ECU's own counts, whichever scale the definition shows it in.
  *
  * The log is an engine with KFURL 0.105 %/hPa: rl = (pvdks * 1.016 - 70 * pus / 1013) * 0.105 * ftbr (FR l.54322) at 20 °C.
  * A count of KFURL is 0.3 / 65536 %/hPa, so a stock ECU needs 0.105 * 65536 / 0.3 = 22938 counts. With a 5120 hPa sensor
@@ -69,14 +71,18 @@ class AlphaNKfurlReplayTest : ProjectReplayTest() {
                 CalibrationMapSlot.KFURL,
                 projectFixture!!.tables.map { it.first }.single { it.tableName == "KFURL" && "2x value" !in it.tableDescription }
             )
-            openStep(CalibrationStepId.ALPHA_N)
-            waitUntil("the tab is open", timeoutMillis = WAIT_MS) { shows("Alpha-N Diagnostic") }
-            onNode(hasText("Alpha-N Diagnostic") and hasClickAction()).performClick()
-            waitForIdle()
+            openStep(CalibrationStepId.VE_MODEL)
             importOnTool(chooser, listOf(log))
+            // The same log suggests KFPRG and KFPBRK as well. Pasting the file's own table over them leaves KFURL the only
+            // changed map, and the band writes changed maps only.
+            click("vemodel-view-kfurl")
+            waitForTag("vemodel-kfurl-calculated-cell-0-0")
+            keepFile("kfprg")
+            keepFile("kfpbrk")
+            click("vemodel-view-kfurl")
             val button = hasText("Write KFURL to Rev. 1") and hasClickAction() and isEnabled()
             waitUntil("a KFURL is suggested", timeoutMillis = WAIT_MS) { onAllNodes(button).fetchSemanticsNodes().isNotEmpty() }
-            onNode(button).performScrollTo().performClick()
+            onNode(button).performClick()
             waitUntil("the question is asked", timeoutMillis = WAIT_MS) { shows("Yes") }
             onNode(hasText("Yes") and hasClickAction()).performClick()
             waitUntil("KFURL is written", timeoutMillis = WAIT_MS) { !draft.readBytes().contentEquals(before) }
@@ -90,6 +96,23 @@ class AlphaNKfurlReplayTest : ProjectReplayTest() {
             val outside = SweepOracles.nonChecksumChangedOffsets(before, now).filter { it !in KFURL until KFURL + 120 }
             assertTrue(outside.isEmpty(), "bytes outside KFURL changed, first at 0x${outside.firstOrNull()?.toString(16)}")
         }
+    }
+
+    /**
+     * Pastes the file's table of [map] over its calculated one, where the page offers one: the fits of all three
+     * maps are made together, so once KFURL shows its own, a map without one is not offered (KFPRG listed twice
+     * and not chosen in Setup).
+     */
+    private fun SkikoComposeUiTest.keepFile(map: String) {
+        click("vemodel-view-$map")
+        waitForIdle()
+        if (!tagExists("vemodel-$map-calculated-cell-0-0")) return
+        val calibration = projectFixture!!
+        val table = if (map == "kfprg") {
+            KfprgSolver.selectKfprg(calibration.tables, calibration.findMap(CalibrationMapSlot.KFPRG)).table
+        } else calibration.findMap(CalibrationMapSlot.KFPBRK)
+        val text = table!!.second.zAxis.joinToString("\n") { row -> row.joinToString("\t") }
+        pasteBlock("vemodel-$map-calculated-root", "vemodel-$map-calculated-cell-0-0", text)
     }
 
     private fun SkikoComposeUiTest.shows(text: String): Boolean =

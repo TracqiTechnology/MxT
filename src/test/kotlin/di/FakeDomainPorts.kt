@@ -134,6 +134,7 @@ import ui.screens.optimizer.OptimizerViewModel
 import ui.screens.plotter.LogPlotterViewModel
 import ui.screens.plsol.PlsolViewModel
 import ui.screens.simulator.SimulatorViewModel
+import ui.screens.vemodel.VeModelViewModel
 import ui.screens.wdkugdn.WdkugdnViewModel
 import java.io.File
 
@@ -1314,6 +1315,9 @@ fun fakeMxTModule(
         }
         factory { (carContext: CarContext) ->
             WdkugdnViewModel(session = get { parametersOf(carContext) })
+        }
+        factory { (carContext: CarContext) ->
+            VeModelViewModel(session = get { parametersOf(carContext) })
         }
         factory { (carContext: CarContext) ->
             LdrpidViewModel(session = get { parametersOf(carContext) })

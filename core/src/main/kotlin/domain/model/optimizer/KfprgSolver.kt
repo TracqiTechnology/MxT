@@ -219,6 +219,12 @@ object KfprgSolver {
         return fit(entries, kfurl, kfpbrkMap, searchRange, steps, rpmBinWidth, currentKfprg)
     }
 
+    /** What [buildSuggestedMap] makes of a fit: the map, or the first cell that would be below 0 hPa. */
+    sealed interface Suggestion {
+        data class Built(val map: Map3d) : Suggestion
+        data class BelowZero(val rpm: Double, val hpa: Double) : Suggestion
+    }
+
     /**
      * Build a suggested `KFPRG` [Map3d] on [currentMap]'s exact axes from a valid [SolverResult].
      *
@@ -226,7 +232,9 @@ object KfprgSolver {
      *   when fewer than 2 interior RPM bins fitted).
      * - Preserves `0.0` disabled cells untouched.
      * - For 2D `cam × RPM` (or `RPM × cam`) maps, preserves each cam row's additive physical offset relative to
-     *   the first active cam row (`cam = 0 °KW`), clamped to `0..400 hPa`, before applying [kfprgZScale].
+     *   the first active cam row (`cam = 0 °KW`), before applying [kfprgZScale].
+     * - Nothing is clamped. A cell above 400 hPa (the end of the fit's search, not of the table) is kept as computed,
+     *   and the writer refuses what the table cannot encode. A cell below 0 hPa gives [Suggestion.BelowZero].
      * - [kfprgZScale] is the physical-to-table multiplier ([physicalToTableScale]): `0.5` for 5120 on native XDF,
      *   `2.0` for stock sensor on 5120-scaled XDF, `1.0` otherwise.
      */
@@ -234,9 +242,9 @@ object KfprgSolver {
         currentMap: Map3d,
         result: SolverResult,
         kfprgZScale: Double = 1.0
-    ): Map3d {
+    ): Suggestion {
         val z = currentMap.zAxis
-        if (z.isEmpty() || z[0].isEmpty()) return Map3d(currentMap)
+        if (z.isEmpty() || z[0].isEmpty()) return Suggestion.Built(Map3d(currentMap))
 
         val scale = if (kfprgZScale.isFinite() && kfprgZScale > 0.0) kfprgZScale else 1.0
         val sortedPerRpm = result.perRpmKfprg?.rpmValues?.sortedBy { it.first }
@@ -265,20 +273,20 @@ object KfprgSolver {
 
         when {
             isScalar -> {
-                if (z[0][0] != 0.0) newZ[0][0] = scalarPhysical.coerceIn(0.0, 400.0) * scale
+                if (z[0][0] != 0.0) newZ[0][0] = scalarPhysical * scale
             }
             isRowMap -> {
                 val rpmAxis = currentMap.xAxis
                 for (col in rpmAxis.indices) {
                     if (z[0][col] == 0.0) continue
-                    newZ[0][col] = interpPhysical(rpmAxis[col]).coerceIn(0.0, 400.0) * scale
+                    newZ[0][col] = interpPhysical(rpmAxis[col]) * scale
                 }
             }
             isColMap -> {
                 val rpmAxis = currentMap.yAxis
                 for (row in rpmAxis.indices) {
                     if (z[row][0] == 0.0) continue
-                    newZ[row][0] = interpPhysical(rpmAxis[row]).coerceIn(0.0, 400.0) * scale
+                    newZ[row][0] = interpPhysical(rpmAxis[row]) * scale
                 }
             }
             xMax > 200.0 -> {
@@ -291,7 +299,8 @@ object KfprgSolver {
                     for (row in z.indices) {
                         if (z[row][col] == 0.0) continue
                         val camOffsetPhysical = (z[row][col] / scale) - refCurrentPhysical
-                        val nextPhysical = (basePhysical + camOffsetPhysical).coerceIn(0.0, 400.0)
+                        val nextPhysical = basePhysical + camOffsetPhysical
+                        if (nextPhysical < 0.0) return Suggestion.BelowZero(rpmAxis[col], nextPhysical)
                         newZ[row][col] = nextPhysical * scale
                     }
                 }
@@ -306,14 +315,15 @@ object KfprgSolver {
                     for (col in z[row].indices) {
                         if (z[row][col] == 0.0) continue
                         val camOffsetPhysical = (z[row][col] / scale) - refCurrentPhysical
-                        val nextPhysical = (basePhysical + camOffsetPhysical).coerceIn(0.0, 400.0)
+                        val nextPhysical = basePhysical + camOffsetPhysical
+                        if (nextPhysical < 0.0) return Suggestion.BelowZero(rpmAxis[row], nextPhysical)
                         newZ[row][col] = nextPhysical * scale
                     }
                 }
             }
         }
 
-        return Map3d(currentMap.xAxis.copyOf(), currentMap.yAxis.copyOf(), newZ)
+        return Suggestion.Built(Map3d(currentMap.xAxis.copyOf(), currentMap.yAxis.copyOf(), newZ))
     }
 
     /**

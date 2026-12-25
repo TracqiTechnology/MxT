@@ -1,41 +1,49 @@
 package ui.screens.wdkugdn
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import di.rememberWdkugdnViewModel
 import domain.math.map.Map3d
 import domain.model.alphan.AlphaNDiagnostic
-import domain.model.optimizer.KfurlSelection
 import domain.model.wdkugdn.WdkugdnCam
 import domain.model.wdkugdn.WdkugdnInputs
-import domain.model.wdkugdn.WdkugdnSetup
 import domain.port.BinWriteOutcome
 import kotlinx.coroutines.delay
 import ui.components.BinWriteStatus
 import ui.components.MapTable
+import ui.components.OriginalAndCalculated
+import ui.components.PageWithWriteBand
+import ui.components.WriteBand
 import ui.components.WriteStatusLine
-import ui.components.WriteTargetNote
-import ui.components.isWritable
 import ui.components.rememberWriteTarget
-import ui.components.writeLabel
+import ui.components.tq.Plate
+import ui.components.tq.StatusDot
+import ui.components.tq.StatusKind
+import ui.components.tq.TqButtonSize
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqViewPills
+import ui.navigation.CarSection
+import ui.navigation.LocalNavigationState
 import ui.screens.logs.LogTool
-import ui.screens.logs.ToolLogs
 import ui.screens.logs.ToolLogsBar
 import ui.screens.logs.rememberToolLogs
 import ui.theme.TqTheme
 import java.util.Locale
+import kotlin.math.abs
+
+private const val THROTTLE_PAIR = "KFMSNWDK · KFWDKMSN"
 
 private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
     null -> BinWriteStatus.Idle
@@ -43,20 +51,22 @@ private fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
     is BinWriteOutcome.Error -> BinWriteStatus.Error(message)
 }
 
+private fun trimmed(v: Double): String = String.format(Locale.ROOT, "%.1f", v)
+
 /**
- * WDKUGDN throttle choke-angle & Alpha-N VE diagnostics screen.
- *
- * Pure declarative Compose view backed by [WdkugdnViewModel] (injected via Koin `CarScope`
- * or supplied explicitly in fake-backed tests). Contains zero direct imports of `BinParser`,
- * `BinWriter`, `WdkugdnLogParser`, `AlphaNLogParser`, `data.preferences.*`, `ProfileManager`,
- * or `CurrentProject`.
+ * `Air Model -> Alpha-N`: WDKUGDN beside the file's own, the KFMSNWDK / KFWDKMSN pair read-only (MxT has no
+ * calculator for it, so neither is written without its inverse), and the MAF vs throttle-model diagnostic of
+ * the picked logs.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WdkugdnScreen(viewModel: WdkugdnViewModel? = null) {
     val vm = viewModel ?: rememberWdkugdnViewModel()
     val state by vm.uiState.collectAsState()
     val writeTarget = rememberWriteTarget()
     val toolLogs = rememberToolLogs(LogTool.WDKUGDN)
+    val nav = LocalNavigationState.current
+    val openSetup = { nav?.openCarSection(CarSection.Setup); Unit }
 
     LaunchedEffect(toolLogs?.signature) {
         val logs = toolLogs
@@ -68,23 +78,54 @@ fun WdkugdnScreen(viewModel: WdkugdnViewModel? = null) {
         )
     }
 
-    LaunchedEffect(state.wdkugdnWriteOutcome) {
-        if (state.wdkugdnWriteOutcome is BinWriteOutcome.Success) {
+    LaunchedEffect(state.writeOutcome) {
+        if (state.writeOutcome is BinWriteOutcome.Success) {
             delay(3000)
-            vm.clearWdkugdnSuccessOutcome()
+            vm.clearSuccessOutcome()
         }
     }
-    LaunchedEffect(state.kfurlWriteOutcome) {
-        if (state.kfurlWriteOutcome is BinWriteOutcome.Success) {
-            delay(3000)
-            vm.clearKfurlSuccessOutcome()
+
+    PageWithWriteBand(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp).testTag("alphan-screen"),
+        band = { AlphaNBand(state, writeTarget, onWrite = { vm.requestWdkugdnWrite(writeTarget) }) },
+    ) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (state.availableViews.isNotEmpty()) {
+                TqViewPills(
+                    views = state.availableViews,
+                    selected = state.selectedView,
+                    onSelect = vm::selectView,
+                    label = { if (it == AlphaNView.WDKUGDN) state.wdkugdnLabel else it.name },
+                    optionTag = { "alphan-view-${it.name.lowercase()}" },
+                )
+            }
+            toolLogs?.let {
+                Box(modifier = Modifier.widthIn(min = 260.dp, max = 560.dp)) { ToolLogsBar(it) }
+            }
         }
-    }
-    LaunchedEffect(state.kfpbrkWriteOutcome) {
-        if (state.kfpbrkWriteOutcome is BinWriteOutcome.Success) {
-            delay(3000)
-            vm.clearKfpbrkSuccessOutcome()
+        Spacer(Modifier.height(12.dp))
+
+        when {
+            state.availableViews.isEmpty() -> MissingMap(listOf(state.wdkugdnLabel), "alphan", openSetup)
+            state.selectedView == AlphaNView.WDKUGDN -> WdkugdnView(
+                state = state,
+                onSelectKfurl = vm::selectKfurl,
+                onSelectKfprg = vm::selectKfprg,
+                onEdited = vm::editWdkugdn,
+                onReset = vm::resetWdkugdnEdits,
+                onOpenSetup = openSetup,
+            )
+            state.selectedView == AlphaNView.KFMSNWDK ->
+                ReadOnlyMap("KFMSNWDK", state.kfmsnwdkPair, "alphan-kfmsnwdk")
+            else -> ReadOnlyMap("KFWDKMSN", state.kfwdkmsnPair, "alphan-kfwdkmsn")
         }
+
+        AlphaNDiagnosticPlate(state)
     }
 
     state.pendingWrite?.let { pending ->
@@ -93,247 +134,211 @@ fun WdkugdnScreen(viewModel: WdkugdnViewModel? = null) {
             title = { Text(pending.title) },
             text = { Text(pending.message) },
             confirmButton = {
-                TextButton(onClick = { vm.confirmWrite() }) {
+                TextButton(onClick = { vm.confirmWrite() }, modifier = Modifier.testTag("write-confirm-yes")) {
                     Text("Yes")
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { vm.dismissWrite() }) {
-                    Text("No")
-                }
-            }
+            dismissButton = { TextButton(onClick = { vm.dismissWrite() }) { Text("No") } },
         )
     }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        PrimaryTabRow(selectedTabIndex = state.selectedTab) {
-            Tab(
-                selected = state.selectedTab == 0,
-                onClick = { vm.selectTab(0) },
-                text = { Text("WDKUGDN") }
-            )
-            Tab(
-                selected = state.selectedTab == 1,
-                onClick = { vm.selectTab(1) },
-                text = { Text("Alpha-N Diagnostic") }
-            )
-        }
-
-        when (state.selectedTab) {
-            0 -> WdkugdnTab(
-                state = state,
-                writeTarget = writeTarget,
-                onSelectKfurl = { vm.selectKfurl(it) },
-                onSelectKfprg = { vm.selectKfprg(it) },
-                onWriteClick = { vm.requestWdkugdnWrite(writeTarget) }
-            )
-            1 -> AlphaNDiagnosticTab(
-                state = state,
-                toolLogs = toolLogs,
-                writeTarget = writeTarget,
-                onWriteKfurlClick = { vm.requestKfurlWrite(writeTarget) },
-                onWriteKfpbrkClick = { vm.requestKfpbrkWrite(writeTarget) }
-            )
-        }
-    }
 }
-
-// ── Tab 1: WDKUGDN ───────────────────────────────────────────────────
-
-private fun trimmed(v: Double): String = String.format(Locale.ROOT, "%.1f", v)
 
 @Composable
-private fun WdkugdnTab(
-    state: WdkugdnUiState,
-    writeTarget: WriteTarget,
-    onSelectKfurl: (TableDefinition) -> Unit,
-    onSelectKfprg: (TableDefinition) -> Unit,
-    onWriteClick: () -> Unit
-) {
-    val muted = TqTheme.colors.text2
-    val setup = state.setup
-    val pickNeeded = setup.kfurlNeedsChoice || setup.kfprgNeedsChoice
-    val outputMap = state.outputMap
-    val refusal = state.refusal
+private fun AlphaNBand(state: WdkugdnUiState, writeTarget: WriteTarget, onWrite: () -> Unit) {
+    val label = state.wdkugdnLabel
+    if (state.availableViews.isNotEmpty() && state.selectedView != AlphaNView.WDKUGDN) {
+        WriteBand(
+            title = THROTTLE_PAIR,
+            what = "KFMSNWDK + KFWDKMSN",
+            target = writeTarget,
+            onWrite = {},
+            enabled = false,
+            reason = "Read-only — no KFMSNWDK / KFWDKMSN calculator",
+            modifier = Modifier.testTag("alphan-write-band"),
+        )
+        return
+    }
+    val reason = when {
+        !state.binLoaded -> "No BIN loaded"
+        state.labelPair == null -> "$label is not in this definition"
+        // The page names the missing maps: the band does not say it twice.
+        state.missingMaps.isNotEmpty() -> null
+        state.wdkugdnPair == null -> "Read-only — no $label calculator"
+        state.setup.kfurlNeedsChoice || state.setup.kfprgNeedsChoice -> "Choose KFURL and KFPRG"
+        state.refusal != null -> "$label is not calculated"
+        else -> null
+    }
+    WriteBand(
+        title = label,
+        what = label,
+        target = writeTarget,
+        onWrite = onWrite,
+        enabled = state.canWriteWdkugdn,
+        reason = reason,
+        modifier = Modifier.testTag("alphan-write-band"),
+        options = {
+            if (state.logsLoading) {
+                Text(
+                    text = "Reading logs…",
+                    style = TqTheme.typography.bodySmall,
+                    color = TqTheme.colors.text2,
+                    modifier = Modifier.testTag("wdkugdn-logs-loading"),
+                )
+            }
+            WriteStatusLine(state.writeOutcome.toWriteStatus(), Modifier.testTag("wdkugdn-write-status"))
+        },
+    )
+}
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+@Composable
+private fun MissingMap(names: List<String>, tag: String, onOpenSetup: () -> Unit) {
+    Plate(modifier = Modifier.fillMaxWidth().testTag("$tag-missing")) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "WDKUGDN (Output)",
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.padding(bottom = 4.dp)
+                text = if (names.size == 1) "${names.single()} is not in this definition"
+                else "${names.dropLast(1).joinToString(", ")} and ${names.last()} are not in this definition",
+                style = TqTheme.typography.bodyMedium,
+                color = TqTheme.colors.text2,
             )
-
-            if (state.wdkugdnConfigured && state.kfwdkmsnConfigured && setup.kfurlNeedsChoice) {
-                TablePicker("KFURL", "kfurl", setup.kfurlCandidates.map { it.first }, onSelectKfurl)
-            }
-            if (state.wdkugdnConfigured && state.kfwdkmsnConfigured && setup.kfprgNeedsChoice) {
-                TablePicker("KFPRG", "kfprg", setup.kfprgCandidates.map { it.first }, onSelectKfprg)
-            }
-            if (refusal != null) {
-                Text(
-                    text = "Not calculated: $refusal",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TqTheme.colors.coral,
-                    modifier = Modifier.testTag("wdkugdn-refusal")
-                )
-            }
-
-            if (outputMap != null && outputMap.zAxis.isNotEmpty()) {
-                Box(modifier = Modifier.fillMaxWidth().height(110.dp)) {
-                    MapTable(map = outputMap, editable = false, testTagPrefix = "wdkugdn-output")
-                }
-                val refPvdk = setup.referencePvdkHpa(state.hack5120)
-                val firstCamRow = setup.kfurl.table?.second?.yAxis?.firstOrNull()
-                CamRow(
-                    breakpoints = state.breakpoints,
-                    used = state.camUsed,
-                    cam = state.cam,
-                    noLogs = state.noLogs,
-                    loading = state.logsLoading,
-                    muted = muted,
-                    firstCamRow = firstCamRow
-                )
-                state.excludedLogsNote?.let { note ->
-                    Text(
-                        text = note,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = muted,
-                        modifier = Modifier.testTag("wdkugdn-excluded-logs")
-                    )
-                }
-                val pvdkLabel = if (refPvdk < 700.0) "${trimmed(refPvdk)} hPa (5120-hack)" else "1013 hPa"
-                Text(
-                    text = "pspvdk 0.95, pvdk $pvdkLabel, 0 °C (FR BGMSZS / FUEDK)",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = muted,
-                    modifier = Modifier.testTag("wdkugdn-reference")
-                )
-                setup.klafUse?.let {
-                    Text(it.text, style = MaterialTheme.typography.bodySmall, color = muted, modifier = Modifier.testTag("wdkugdn-klaf-source"))
-                }
-            } else if (!pickNeeded) {
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    tonalElevation = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(24.dp)
-                    ) {
-                        Text(
-                            text = "No data available. Ensure WDKUGDN and KFWDKMSN map definitions are configured.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            tonalElevation = 1.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(8.dp)
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                val kumsrl = setup.kumsrl
-                Text(
-                    text = when (kumsrl) {
-                        is WdkugdnInputs.Kumsrl.Found ->
-                            "KUMSRL ${String.format(Locale.ROOT, "%.6f", kumsrl.value)} (${kumsrl.definition.zAxis.unit}), read from the BIN: " +
-                                "implies ${WdkugdnInputs.litres(kumsrl.litres)} L"
-                        is WdkugdnInputs.Kumsrl.Refused -> "KUMSRL: ${kumsrl.reason}"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.testTag("wdkugdn-kumsrl")
-                )
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-
-                PrerequisiteRow(
-                    label = "WDKUGDN map",
-                    detail = if (state.wdkugdnConfigured) state.definitionTitle ?: "Configured" else "Not configured",
-                    met = state.wdkugdnConfigured
-                )
-
-                PrerequisiteRow(
-                    label = "KFWDKMSN map",
-                    detail = if (state.kfwdkmsnConfigured) "Configured" else "Not configured",
-                    met = state.kfwdkmsnConfigured
-                )
-
-                PrerequisiteRow(
-                    label = "KFURL / KFPRG",
-                    detail = when {
-                        setup.kfurl is KfurlSelection.NoneDefined || setup.kfprg is KfurlSelection.NoneDefined -> "Not defined"
-                        pickNeeded -> "Choose one of each pair above"
-                        else -> "Configured"
-                    },
-                    met = !pickNeeded && setup.kfurl !is KfurlSelection.NoneDefined && setup.kfprg !is KfurlSelection.NoneDefined
-                )
-
-                PrerequisiteRow(
-                    label = "BIN file",
-                    detail = if (state.binLoaded) state.binFileName else "Not loaded",
-                    met = state.binLoaded
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        onClick = onWriteClick,
-                        enabled = state.binLoaded && state.wdkugdnConfigured && state.kfwdkmsnConfigured &&
-                            state.canWriteWdkugdn && writeTarget.isWritable
-                    ) {
-                        Text(writeTarget.writeLabel("WDKUGDN"))
-                    }
-
-                    Spacer(modifier = Modifier.width(12.dp))
-
-                    WriteStatusLine(
-                        status = state.wdkugdnWriteOutcome.toWriteStatus(),
-                        modifier = Modifier.testTag("wdkugdn-write-status")
-                    )
-                }
-                WriteTargetNote(writeTarget)
-
-                if (!state.wdkugdnConfigured || !state.kfwdkmsnConfigured) {
-                    Text(
-                        text = "Configure the WDKUGDN and KFWDKMSN map definitions in Setup.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
-                }
-                if (state.logsLoading) {
-                    Text(
-                        text = "Reading the logs for the cam angle: Write is available once they are read.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp).testTag("wdkugdn-logs-loading")
-                    )
-                }
-            }
+            TqOutlineButton(
+                text = "Open Setup",
+                onClick = onOpenSetup,
+                size = TqButtonSize.MEDIUM,
+                modifier = Modifier.testTag("$tag-open-setup"),
+            )
         }
     }
 }
 
+/** A table's height inside the scrolling page: the header, its rows up to a viewport of 420 dp, and the scrollbar. */
+private fun tableHeight(map: Map3d) = (28 + minOf(18 + map.zAxis.size.coerceAtLeast(1) * 24, 420) + 30).dp
+
+@Composable
+private fun ReadOnlyMap(name: String, pair: Pair<TableDefinition, Map3d>?, tag: String) {
+    if (pair == null) return
+    val (def, map) = pair
+    Plate(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = if (def.zAxis.unit.isBlank()) name else "$name · ${def.zAxis.unit}",
+            style = TqTheme.typography.titleMedium,
+            color = TqTheme.colors.text,
+        )
+        Spacer(Modifier.height(10.dp))
+        Box(modifier = Modifier.fillMaxWidth().height(tableHeight(map))) {
+            MapTable(map = map, editable = false, testTagPrefix = tag)
+        }
+    }
+}
+
+@Composable
+private fun WdkugdnView(
+    state: WdkugdnUiState,
+    onSelectKfurl: (TableDefinition) -> Unit,
+    onSelectKfprg: (TableDefinition) -> Unit,
+    onEdited: (Map3d) -> Unit,
+    onReset: () -> Unit,
+    onOpenSetup: () -> Unit,
+) {
+    val colors = TqTheme.colors
+    val muted = colors.text2
+    val setup = state.setup
+    val original = state.labelPair?.second ?: return
+    val calculable = state.wdkugdnPair != null && state.missingMaps.isEmpty()
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (calculable && setup.kfurlNeedsChoice) {
+            TablePicker("KFURL", "kfurl", setup.kfurlCandidates.map { it.first }, onSelectKfurl)
+        }
+        if (calculable && setup.kfprgNeedsChoice) {
+            TablePicker("KFPRG", "kfprg", setup.kfprgCandidates.map { it.first }, onSelectKfprg)
+        }
+        state.refusal?.takeIf { calculable }?.let { refusal ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                StatusDot(StatusKind.Bad, modifier = Modifier.padding(top = 5.dp))
+                Text(
+                    text = "Not calculated: $refusal",
+                    style = TqTheme.typography.bodySmall,
+                    color = colors.bad,
+                    modifier = Modifier.testTag("wdkugdn-refusal"),
+                )
+            }
+        }
+        if (state.missingMaps.isNotEmpty()) {
+            MissingMap(state.missingMaps, "wdkugdn-inputs", onOpenSetup)
+        }
+
+        Plate(modifier = Modifier.fillMaxWidth()) {
+            if (calculable) {
+                OriginalAndCalculated(
+                    name = state.wdkugdnLabel,
+                    original = original,
+                    calculated = state.activeMap,
+                    onEdited = onEdited,
+                    onReset = if (state.editedMap != null) onReset else null,
+                    tag = "wdkugdn",
+                    modifier = Modifier.fillMaxWidth().height(tableHeight(original)),
+                    ringed = { r, c -> state.differsFromFile(r, c) },
+                )
+            } else {
+                Text(
+                    text = "${state.wdkugdnLabel} (Original)",
+                    style = TqTheme.typography.labelMedium,
+                    color = muted,
+                )
+                Spacer(Modifier.height(6.dp))
+                Box(modifier = Modifier.fillMaxWidth().height(tableHeight(original))) {
+                    MapTable(map = original, editable = false, testTagPrefix = "wdkugdn-original")
+                }
+            }
+        }
+
+        if (calculable && state.outputMap != null) {
+            CamRow(
+                breakpoints = state.breakpoints,
+                used = state.camUsed,
+                cam = state.cam,
+                noLogs = state.noLogs,
+                loading = state.logsLoading,
+                muted = muted,
+                firstCamRow = setup.kfurl.table?.second?.yAxis?.firstOrNull(),
+            )
+            state.excludedLogsNote?.let { note ->
+                Text(note, style = TqTheme.typography.bodySmall, color = muted, modifier = Modifier.testTag("wdkugdn-excluded-logs"))
+            }
+            val refPvdk = setup.referencePvdkHpa(state.hack5120)
+            val pvdkLabel = if (refPvdk < 700.0) "${trimmed(refPvdk)} hPa (5120-hack)" else "1013 hPa"
+            Text(
+                text = "pspvdk 0.95, pvdk $pvdkLabel, 0 °C (FR BGMSZS / FUEDK)",
+                style = TqTheme.typography.bodySmall,
+                color = muted,
+                modifier = Modifier.testTag("wdkugdn-reference"),
+            )
+            setup.klafUse?.let {
+                Text(it.text, style = TqTheme.typography.bodySmall, color = muted, modifier = Modifier.testTag("wdkugdn-klaf-source"))
+            }
+        }
+
+        if (calculable) {
+            Text(
+                text = when (val kumsrl = setup.kumsrl) {
+                    is WdkugdnInputs.Kumsrl.Found ->
+                        "KUMSRL ${String.format(Locale.ROOT, "%.6f", kumsrl.value)} (${kumsrl.definition.zAxis.unit}), " +
+                            "read from the BIN: implies ${WdkugdnInputs.litres(kumsrl.litres)} L"
+                    is WdkugdnInputs.Kumsrl.Refused -> "KUMSRL: ${kumsrl.reason}"
+                },
+                style = TqTheme.typography.bodySmall,
+                color = muted,
+                modifier = Modifier.testTag("wdkugdn-kumsrl"),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CamRow(
     breakpoints: List<Double>,
@@ -347,7 +352,7 @@ private fun CamRow(
     Text(
         text = if (noLogs) "cam: first cam row; no log of this car to read ${cam.column} from"
         else "cam: ${cam.column} (°KW, mean of the WOT samples, wdkba ≥ ${WdkugdnCam.WOT_MIN_THROTTLE.toInt()})",
-        style = MaterialTheme.typography.bodySmall,
+        style = TqTheme.typography.bodySmall,
         color = muted,
         modifier = Modifier.testTag("wdkugdn-cam")
     )
@@ -356,7 +361,7 @@ private fun CamRow(
             val angle = used?.getOrNull(i)
             Text(
                 text = "${rpm.toInt()}: ${if (angle == null) "-" else trimmed(angle)}",
-                style = MaterialTheme.typography.labelSmall,
+                style = TqTheme.typography.monoNumbers,
                 color = if (cam.angles.getOrNull(i) == null) TqTheme.colors.text3 else TqTheme.colors.text,
                 modifier = Modifier.testTag("wdkugdn-cam-$i")
             )
@@ -369,7 +374,7 @@ private fun CamRow(
         Text(
             text = if (noLogs) "No log of this car to read ${cam.column} from: first cam row ($first °KW) used at $rpms rpm"
             else "No WOT sample with ${cam.column} at $rpms rpm: first cam row ($first °KW) used",
-            style = MaterialTheme.typography.bodySmall,
+            style = TqTheme.typography.bodySmall,
             color = TqTheme.colors.warn,
             modifier = Modifier.testTag("wdkugdn-cam-fallback")
         )
@@ -383,525 +388,129 @@ private fun TablePicker(
     candidates: List<TableDefinition>,
     onPick: (TableDefinition) -> Unit
 ) {
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        tonalElevation = 1.dp,
-        modifier = Modifier.fillMaxWidth().testTag("wdkugdn-$tag-picker")
-    ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                "The definitions hold $name ${candidates.size} times. Choose the one this car uses; WDKUGDN is not calculated until you do.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+    Plate(modifier = Modifier.fillMaxWidth().testTag("wdkugdn-$tag-picker")) {
+        Text(
+            text = "$name is defined ${candidates.size} times",
+            style = TqTheme.typography.bodyMedium,
+            color = TqTheme.colors.text,
+        )
+        Spacer(Modifier.height(8.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             candidates.forEachIndexed { i, def ->
-                TextButton(onClick = { onPick(def) }, modifier = Modifier.testTag("wdkugdn-$tag-option-$i")) {
-                    Text(WdkugdnInputs.describe(def), style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
-    }
-}
-
-// ── Tab 2: Alpha-N Diagnostic ─────────────────────────────────────────
-
-@Composable
-private fun AlphaNDiagnosticTab(
-    state: WdkugdnUiState,
-    toolLogs: ToolLogs?,
-    writeTarget: WriteTarget,
-    onWriteKfurlClick: () -> Unit,
-    onWriteKfpbrkClick: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            tonalElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "Alpha-N Diagnostic",
-                    style = MaterialTheme.typography.titleSmall
+                TqOutlineButton(
+                    text = WdkugdnInputs.describe(def),
+                    onClick = { onPick(def) },
+                    size = TqButtonSize.SMALL,
+                    modifier = Modifier.testTag("wdkugdn-$tag-option-$i"),
                 )
             }
         }
+    }
+}
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            toolLogs?.let { ToolLogsBar(it, modifier = Modifier.weight(1f)) }
+// ── MAF vs throttle model ────────────────────────────────────────────
 
-            if (state.alphaNLoading) {
-                CircularProgressIndicator(modifier = Modifier.size(24.dp))
+@Composable
+private fun AlphaNDiagnosticPlate(state: WdkugdnUiState) {
+    val colors = TqTheme.colors
+    val result = state.alphaNResult
+    val failed = state.alphaNLoadedLabel != null && result == null && !state.alphaNLoading
+    if (result == null && !failed && !state.alphaNLoading) return
+
+    Spacer(Modifier.height(12.dp))
+    Plate(modifier = Modifier.fillMaxWidth().testTag("alphan-diagnostic")) {
+        Text("MAF vs throttle model", style = TqTheme.typography.titleMedium, color = colors.text)
+        Spacer(Modifier.height(10.dp))
+        if (state.alphaNLoading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        if (failed) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                StatusDot(StatusKind.Bad, modifier = Modifier.padding(top = 5.dp))
+                Text(
+                    text = "Could not analyze: log must contain nmot, mshfm_w, and msdk_w columns.",
+                    style = TqTheme.typography.bodySmall,
+                    color = colors.bad,
+                )
             }
         }
+        if (result != null && !state.alphaNLoading) DiagnosticResult(result)
+    }
+}
 
-        if (state.alphaNLoadedLabel != null && state.alphaNResult == null && !state.alphaNLoading) {
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DiagnosticResult(result: AlphaNDiagnostic.AlphaNResult) {
+    val colors = TqTheme.colors
+    val (kind, severity) = when (result.severity) {
+        AlphaNDiagnostic.Severity.GOOD -> StatusKind.Ok to "Good"
+        AlphaNDiagnostic.Severity.WARNING -> StatusKind.Warn to "Warning"
+        AlphaNDiagnostic.Severity.CRITICAL -> StatusKind.Bad to "Critical"
+    }
+    val errorType = when (result.errorType) {
+        AlphaNDiagnostic.ErrorType.ADDITIVE -> "Additive error"
+        AlphaNDiagnostic.ErrorType.MULTIPLICATIVE -> "Multiplicative error"
+        AlphaNDiagnostic.ErrorType.RPM_DEPENDENT -> "RPM-dependent error"
+        AlphaNDiagnostic.ErrorType.MIXED -> "Mixed error"
+        AlphaNDiagnostic.ErrorType.INSUFFICIENT_DATA -> "Too few samples"
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        StatusDot(kind)
+        Text("$severity · $errorType", style = TqTheme.typography.bodyMedium, color = colors.text)
+    }
+    Spacer(Modifier.height(10.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(28.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Stat("Samples", result.totalSamples.toString())
+        Stat("Average error", String.format(Locale.ROOT, "%.1f %%", result.avgErrorPercent))
+        Stat("RMS error", String.format(Locale.ROOT, "%.1f %%", result.rmsErrorPercent))
+        Stat("Largest error", String.format(Locale.ROOT, "%.1f %%", result.maxErrorPercent))
+        result.estimatedMultiplicativeCorrection?.let {
+            Stat("Multiplicative correction", String.format(Locale.ROOT, "%.3f (%+.1f %%)", it, (it - 1.0) * 100))
+        }
+        result.estimatedAdditiveCorrection?.let {
+            Stat("Additive correction", String.format(Locale.ROOT, "%.1f kg/h", it))
+        }
+    }
+    if (result.rpmBins.isEmpty()) return
+
+    Spacer(Modifier.height(14.dp))
+    DiagnosticRow(listOf("rpm", "Samples", "mshfm_w", "msdk_w", "Error %", "RMS %"), colors.text3)
+    for (bin in result.rpmBins) {
+        DiagnosticRow(
+            listOf(
+                bin.rpmCenter.toInt().toString(),
+                bin.sampleCount.toString(),
+                String.format(Locale.ROOT, "%.0f", bin.avgMshfm),
+                String.format(Locale.ROOT, "%.0f", bin.avgMsdk),
+                String.format(Locale.ROOT, "%+.1f", bin.avgErrorPercent),
+                String.format(Locale.ROOT, "%.1f", bin.rmsErrorPercent),
+            ),
+            color = when {
+                abs(bin.avgErrorPercent) <= 5.0 -> colors.text
+                abs(bin.avgErrorPercent) <= 15.0 -> colors.warn
+                else -> colors.bad
+            },
+        )
+    }
+}
+
+@Composable
+private fun Stat(label: String, value: String) {
+    Column {
+        Text(label, style = TqTheme.typography.bodySmall, color = TqTheme.colors.text2)
+        Text(value, style = TqTheme.typography.titleMedium, color = TqTheme.colors.text)
+    }
+}
+
+@Composable
+private fun DiagnosticRow(cells: List<String>, color: Color) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        cells.forEach { cell ->
             Text(
-                text = "Could not analyze: log must contain nmot, mshfm_w, and msdk_w columns.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
+                text = cell,
+                style = TqTheme.typography.monoNumbers,
+                color = color,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f),
             )
         }
-
-        state.alphaNResult?.let { result ->
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val (severityIcon, severityColor) = when (result.severity) {
-                            AlphaNDiagnostic.Severity.GOOD ->
-                                Icons.Filled.CheckCircle to MaterialTheme.colorScheme.tertiary
-                            AlphaNDiagnostic.Severity.WARNING ->
-                                Icons.Filled.Warning to MaterialTheme.colorScheme.primary
-                            AlphaNDiagnostic.Severity.CRITICAL ->
-                                Icons.Filled.Cancel to MaterialTheme.colorScheme.error
-                        }
-                        Icon(
-                            imageVector = severityIcon,
-                            contentDescription = result.severity.name,
-                            tint = severityColor,
-                            modifier = Modifier.size(32.dp)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = "Alpha-N Readiness: ${result.severity.name}",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = severityColor
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "Error type: ${result.errorType.name}  •  Pressure data (pvdks_w, pus_w): ",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Icon(
-                                    imageVector = if (result.hasPressureData) Icons.Filled.CheckCircle
-                                    else Icons.Filled.Cancel,
-                                    contentDescription = null,
-                                    tint = if (result.hasPressureData) TqTheme.colors.ok
-                                    else TqTheme.colors.bad,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        StatItem("Samples", result.totalSamples.toString())
-                        StatItem("Avg Error", String.format(Locale.ROOT, "%.1f%%", result.avgErrorPercent))
-                        StatItem("RMS Error", String.format(Locale.ROOT, "%.1f%%", result.rmsErrorPercent))
-                        StatItem("Max Error", String.format(Locale.ROOT, "%.1f%%", result.maxErrorPercent))
-                    }
-
-                    result.estimatedMultiplicativeCorrection?.let { mult ->
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "Estimated multiplicative correction: ${String.format(Locale.ROOT, "%.3f", mult)} " +
-                                "(${String.format(Locale.ROOT, "%+.1f%%", (mult - 1.0) * 100)})",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                    if (result.estimatedAdditiveCorrection != null) {
-                        Text(
-                            text = "Estimated additive correction: ${String.format(Locale.ROOT, "%.1f", result.estimatedAdditiveCorrection)} kg/h",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-            }
-
-            if (result.rpmBins.isNotEmpty()) {
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    tonalElevation = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(text = "Per-RPM Breakdown", style = MaterialTheme.typography.titleSmall)
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        Row(modifier = Modifier.fillMaxWidth()) {
-                            TableHeader("RPM", Modifier.weight(1f))
-                            TableHeader("Samples", Modifier.weight(1f))
-                            TableHeader("Avg mshfm", Modifier.weight(1f))
-                            TableHeader("Avg msdk", Modifier.weight(1f))
-                            TableHeader("Error %", Modifier.weight(1f))
-                            TableHeader("RMS %", Modifier.weight(1f))
-                        }
-                        HorizontalDivider()
-
-                        for (bin in result.rpmBins) {
-                            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                                TableCell(bin.rpmCenter.toInt().toString(), Modifier.weight(1f))
-                                TableCell(bin.sampleCount.toString(), Modifier.weight(1f))
-                                TableCell(String.format(Locale.ROOT, "%.0f", bin.avgMshfm), Modifier.weight(1f))
-                                TableCell(String.format(Locale.ROOT, "%.0f", bin.avgMsdk), Modifier.weight(1f))
-                                TableCell(
-                                    String.format(Locale.ROOT, "%+.1f", bin.avgErrorPercent),
-                                    Modifier.weight(1f),
-                                    color = when {
-                                        kotlin.math.abs(bin.avgErrorPercent) <= 5.0 -> MaterialTheme.colorScheme.tertiary
-                                        kotlin.math.abs(bin.avgErrorPercent) <= 15.0 -> MaterialTheme.colorScheme.primary
-                                        else -> MaterialTheme.colorScheme.error
-                                    }
-                                )
-                                TableCell(
-                                    String.format(Locale.ROOT, "%.1f", bin.rmsErrorPercent),
-                                    Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            result.suggestedKfurlMap?.let { suggestedKfurlMap ->
-                result.kfurlSuggestion?.let { suggestion ->
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        tonalElevation = 2.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(text = "KFURL — VE Slope (Suggested Correction)", style = MaterialTheme.typography.titleSmall)
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceEvenly
-                            ) {
-                                StatItem("Current RMSE", String.format(Locale.ROOT, "%.2f%%", suggestion.currentRmse))
-                                StatItem("Suggested RMSE", String.format(Locale.ROOT, "%.2f%%", suggestion.suggestedRmse))
-                                StatItem("Reduction", String.format(Locale.ROOT, "%.1f%%", suggestion.errorReductionPercent))
-                            }
-
-                            result.currentKfurlMap?.let { inputMap ->
-                                if (inputMap.zAxis.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    Text(
-                                        text = "KFURL (Current)",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Box(modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp)) {
-                                        MapTable(map = inputMap, editable = false)
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = "KFURL (Suggested)",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Box(modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp)) {
-                                MapTable(map = suggestedKfurlMap, editable = false)
-                            }
-
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Button(
-                                    onClick = onWriteKfurlClick,
-                                    enabled = state.binLoaded && state.kfurlTableDef != null && writeTarget.isWritable
-                                ) {
-                                    Text(writeTarget.writeLabel("KFURL"))
-                                }
-
-                                Spacer(modifier = Modifier.width(12.dp))
-
-                                WriteStatusLine(
-                                    status = state.kfurlWriteOutcome.toWriteStatus(),
-                                    modifier = Modifier.testTag("kfurl-write-status")
-                                )
-                            }
-                            WriteTargetNote(writeTarget)
-
-                            if (state.kfurlTableDef == null) {
-                                Text(
-                                    text = "KFURL not found in BIN/XDF. Ensure the binary contains a KFURL table definition.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.padding(top = 4.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            result.suggestedKfpbrkMap?.let { suggestedKfpbrkMap ->
-                result.kfpbrkCorrections?.let { corrections ->
-                    if (corrections.any { kotlin.math.abs(it.correctionFactor - 1.0) > 0.02 }) {
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            tonalElevation = 2.dp,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Text(
-                                    text = "KFPBRK — Combustion Chamber Correction (Suggested)",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                Row(modifier = Modifier.fillMaxWidth()) {
-                                    TableHeader("RPM", Modifier.weight(1f))
-                                    TableHeader("Factor", Modifier.weight(1f))
-                                    TableHeader("Samples", Modifier.weight(1f))
-                                    TableHeader("Confidence", Modifier.weight(1f))
-                                }
-                                HorizontalDivider()
-                                for (c in corrections) {
-                                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
-                                        TableCell(c.rpmCenter.toInt().toString(), Modifier.weight(1f))
-                                        TableCell(
-                                            "×${String.format(Locale.ROOT, "%.3f", c.correctionFactor)}",
-                                            Modifier.weight(1f),
-                                            color = when {
-                                                kotlin.math.abs(c.correctionFactor - 1.0) <= 0.02 -> MaterialTheme.colorScheme.tertiary
-                                                kotlin.math.abs(c.correctionFactor - 1.0) <= 0.05 -> MaterialTheme.colorScheme.primary
-                                                else -> MaterialTheme.colorScheme.error
-                                            }
-                                        )
-                                        TableCell(c.sampleCount.toString(), Modifier.weight(1f))
-                                        TableCell(
-                                            c.confidence.name,
-                                            Modifier.weight(1f),
-                                            color = when (c.confidence) {
-                                                AlphaNDiagnostic.Confidence.HIGH -> MaterialTheme.colorScheme.tertiary
-                                                AlphaNDiagnostic.Confidence.MEDIUM -> MaterialTheme.colorScheme.primary
-                                                AlphaNDiagnostic.Confidence.LOW -> MaterialTheme.colorScheme.error
-                                            }
-                                        )
-                                    }
-                                }
-
-                                result.currentKfpbrkMap?.let { inputMap ->
-                                    if (inputMap.zAxis.isNotEmpty()) {
-                                        Spacer(modifier = Modifier.height(12.dp))
-                                        Text(
-                                            text = "KFPBRK (Current)",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Box(modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp)) {
-                                            MapTable(map = inputMap, editable = false)
-                                        }
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Text(
-                                    text = "KFPBRK (Suggested)",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Box(modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp)) {
-                                    MapTable(map = suggestedKfpbrkMap, editable = false)
-                                }
-
-                                Spacer(modifier = Modifier.height(4.dp))
-
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Button(
-                                        onClick = onWriteKfpbrkClick,
-                                        enabled = state.binLoaded && state.kfpbrkTableDef != null && writeTarget.isWritable
-                                    ) {
-                                        Text(writeTarget.writeLabel("KFPBRK"))
-                                    }
-
-                                    Spacer(modifier = Modifier.width(12.dp))
-
-                                    WriteStatusLine(
-                                        status = state.kfpbrkWriteOutcome.toWriteStatus(),
-                                        modifier = Modifier.testTag("kfpbrk-write-status")
-                                    )
-                                }
-                                WriteTargetNote(writeTarget)
-
-                                if (state.kfpbrkTableDef == null) {
-                                    Text(
-                                        text = "KFPBRK not configured. Select the KFPBRK map in Setup.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.padding(top = 4.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            result.kfprgSuggestion?.let { kfprg ->
-                if (kfprg.errorReductionPercent > 2.0) {
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        tonalElevation = 2.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(text = "KFPRG — Residual Gas Offset (Suggested)", style = MaterialTheme.typography.titleSmall)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceEvenly
-                            ) {
-                                StatItem("Current RMSE", String.format(Locale.ROOT, "%.2f%%", kfprg.currentRmse))
-                                StatItem("Suggested", String.format(Locale.ROOT, "%.0f hPa", kfprg.optimalKfprg))
-                                StatItem("New RMSE", String.format(Locale.ROOT, "%.2f%%", kfprg.suggestedRmse))
-                                StatItem("Reduction", String.format(Locale.ROOT, "%.1f%%", kfprg.errorReductionPercent))
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-
-                            kfprg.perRpmValues?.let { perRpm ->
-                                if (perRpm.size >= 2) {
-                                    val range = perRpm.maxOf { it.second } - perRpm.minOf { it.second }
-                                    if (range > 5.0) {
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Text(
-                                            text = "Per-RPM KFPRG (varies by ${String.format(Locale.ROOT, "%.0f", range)} hPa):",
-                                            style = MaterialTheme.typography.bodySmall
-                                        )
-                                        Row(modifier = Modifier.fillMaxWidth()) {
-                                            TableHeader("RPM", Modifier.weight(1f))
-                                            TableHeader("KFPRG (hPa)", Modifier.weight(1f))
-                                        }
-                                        HorizontalDivider()
-                                        for ((rpm, value) in perRpm) {
-                                            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
-                                                TableCell(rpm.toInt().toString(), Modifier.weight(1f))
-                                                TableCell(String.format(Locale.ROOT, "%.0f", value), Modifier.weight(1f))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (result.recommendations.isNotEmpty()) {
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    tonalElevation = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(text = "Recommendations", style = MaterialTheme.typography.titleSmall)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        for (rec in result.recommendations) {
-                            if (rec.isNotEmpty()) {
-                                Text(
-                                    text = rec,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.padding(vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatItem(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(text = value, style = MaterialTheme.typography.titleMedium)
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-@Composable
-private fun TableHeader(text: String, modifier: Modifier) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.padding(vertical = 4.dp)
-    )
-}
-
-@Composable
-private fun TableCell(
-    text: String,
-    modifier: Modifier,
-    color: Color = MaterialTheme.colorScheme.onSurface
-) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodySmall,
-        color = color,
-        modifier = modifier.padding(vertical = 2.dp)
-    )
-}
-
-@Composable
-private fun PrerequisiteRow(label: String, detail: String, met: Boolean) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = if (met) Icons.Default.Check else Icons.Default.Warning,
-            contentDescription = if (met) "Ready" else "Not ready",
-            tint = if (met) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error,
-            modifier = Modifier.size(16.dp)
-        )
-
-        Spacer(modifier = Modifier.width(8.dp))
-
-        Text(
-            text = "$label:",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.width(110.dp)
-        )
-
-        Text(
-            text = detail,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }

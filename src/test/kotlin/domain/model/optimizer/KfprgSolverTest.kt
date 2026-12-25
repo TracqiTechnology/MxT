@@ -231,7 +231,7 @@ class KfprgSolverTest {
         }
         val currentMap = Map3d(rpms, cams, z)
 
-        val nativeMap = KfprgSolver.buildSuggestedMap(currentMap, fitted, kfprgZScale = 1.0)
+        val nativeMap = built(KfprgSolver.buildSuggestedMap(currentMap, fitted, kfprgZScale = 1.0))
         assertEquals(65.0, nativeMap.zAxis[0][3], 1.5, "row 0 at 2250 rpm")
         assertEquals(145.0, nativeMap.zAxis[0][8], 1.5, "row 0 at 5750 rpm")
         assertEquals(90.0, nativeMap.zAxis[1][3], 1.5, "row 1 (+25 hPa cam offset) at 2250 rpm")
@@ -250,11 +250,43 @@ class KfprgSolverTest {
                 }
             }
         }
-        val map5120 = KfprgSolver.buildSuggestedMap(Map3d(rpms, cams, z5120), fitted, kfprgZScale = 0.5)
+        val map5120 = built(KfprgSolver.buildSuggestedMap(Map3d(rpms, cams, z5120), fitted, kfprgZScale = 0.5))
         assertEquals(32.5, map5120.zAxis[0][3], 1.0, "5120 halved row 0 at 2250 rpm")
         assertEquals(72.5, map5120.zAxis[0][8], 1.0, "5120 halved row 0 at 5750 rpm")
         assertEquals(45.0, map5120.zAxis[1][3], 1.0, "5120 halved row 1 (+12.5 ECU hPa) at 2250 rpm")
         assertEquals(85.0, map5120.zAxis[1][8], 1.0, "5120 halved row 1 (+12.5 ECU hPa) at 5750 rpm")
         assertEquals(0.0, map5120.zAxis[3][3], 0.0, "disabled cell stays 0.0")
+    }
+
+    private fun built(suggestion: KfprgSolver.Suggestion): Map3d {
+        assertTrue(suggestion is KfprgSolver.Suggestion.Built, "expected a map, got $suggestion")
+        return (suggestion as KfprgSolver.Suggestion.Built).map
+    }
+
+    private fun flatFit(kfprg: Double) = KfprgSolver.SolverResult(
+        optimalKfprg = kfprg, rmse = 0.0, errorReductionPercent = 0.0,
+        sensitivityCurve = emptyList(), perRpmKfprg = null, baselineRmse = 0.0
+    )
+
+    private fun camMap(vararg rows: Double) = Map3d(
+        arrayOf(1000.0, 3000.0, 5000.0),
+        Array(rows.size) { it * 10.0 },
+        Array(rows.size) { r -> Array(3) { rows[r] } }
+    )
+
+    @Test
+    fun `a cam row the offset takes above 400 hPa is kept as computed`() {
+        // Fitted 300 at cam 0; the rows stand +150 and -60 hPa from the file's cam 0 row of 100.
+        val map = built(KfprgSolver.buildSuggestedMap(camMap(100.0, 250.0, 40.0), flatFit(300.0)))
+        assertEquals(300.0, map.zAxis[0][1], 1e-9)
+        assertEquals(450.0, map.zAxis[1][1], 1e-9)
+        assertEquals(240.0, map.zAxis[2][1], 1e-9)
+    }
+
+    @Test
+    fun `a cam row the offset takes below 0 hPa is refused, not written as 0`() {
+        // Fitted 50 at cam 0; the second row stands -100 hPa from it: 50 - 100 = -50 at the first speed.
+        val suggestion = KfprgSolver.buildSuggestedMap(camMap(200.0, 100.0), flatFit(50.0))
+        assertEquals(KfprgSolver.Suggestion.BelowZero(rpm = 1000.0, hpa = -50.0), suggestion)
     }
 }

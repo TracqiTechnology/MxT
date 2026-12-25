@@ -73,8 +73,8 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
                 CalibrationStepId.CLOSED_LOOP -> inStepContent(hasTestTag("cl-tab-0"))
                 CalibrationStepId.OPEN_LOOP -> inStepContent(hasTestTag("ol-tab-0"))
                 CalibrationStepId.MAP_SENSOR -> inStepContent(hasTestTag("map-wizard-v1"))
-                CalibrationStepId.VE_MODEL -> inStepContent(hasTestTag("opt-title"))
-                CalibrationStepId.ALPHA_N -> inStepContent(hasText("WDKUGDN (Output)"))
+                CalibrationStepId.VE_MODEL -> inStepContent(hasTestTag("vemodel-write-band"))
+                CalibrationStepId.ALPHA_N -> inStepContent(hasTestTag("alphan-write-band"))
                 CalibrationStepId.TORQUE_TIMING -> inStepContent(hasTestTag("kfzwop-map-at-rest"))
                 CalibrationStepId.SIGNAL_CHAIN -> inStepContent(hasTestTag("opt-title"))
                 CalibrationStepId.BOOST_REQUEST -> inStepContent(hasText("PLSOL", substring = true) or hasText("Requested Boost", substring = true))
@@ -150,7 +150,7 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
     }
 
     @Test
-    fun `VE Model and Signal Chain open the Optimizer on their respective inner tabs`() {
+    fun `VE Model opens its own page and Signal Chain the Optimizer on its inner tab`() {
         LogsCar.install(EcuPlatform.ME7, me7Bin, me7Xdf).use { car ->
             car.fixture.applyBundledProfile("/profiles/MBox.mxtprofile.json")
             val nav = NavigationState()
@@ -163,13 +163,11 @@ class CalibrationStepsReplayTest : ReplayTestBase() {
                     inStepContent(hasText("VE Model"))
                 }
 
-                // Opening VE Model selects the "VE Model" inner tab.
+                // VE Model is a page of its own; the Optimizer keeps its VE Model tab.
                 openStep(CalibrationStepId.VE_MODEL)
                 assertStepSelected(CalibrationStepId.VE_MODEL)
-                waitUntil("VE Model inner tab selected", timeoutMillis = 30_000) {
-                    onAllNodes(hasAnyAncestor(hasTestTag("step-content")) and hasText("VE Model"))
-                        .fetchSemanticsNodes()
-                        .any { it.config.getOrNull(SemanticsProperties.Selected) == true }
+                waitUntil("the VE Model page", timeoutMillis = 30_000) {
+                    inStepContent(hasTestTag("vemodel-screen")) && !inStepContent(hasTestTag("opt-title"))
                 }
 
                 // Opening Signal Chain afterwards selects the "Signal chain" inner tab.

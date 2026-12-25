@@ -1,11 +1,16 @@
 package ui.screens.wdkugdn
 
+import data.contract.Me7LogFileContract
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
 import domain.model.alphan.AlphaNDiagnostic
+import domain.model.me7.Hack5120Mode
+import domain.model.me7.Me7ProtectionMaps
+import domain.model.optimizer.KfurlSelection
 import domain.model.wdkugdn.Wdkugdn
 import domain.model.wdkugdn.WdkugdnCam
+import domain.model.wdkugdn.WdkugdnInputs
 import domain.model.wdkugdn.WdkugdnSetup
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
@@ -30,50 +35,39 @@ import ui.components.writeQuestion
 import java.io.Closeable
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 
-/** Pending confirmation dialog payloads for WDKUGDN, Alpha-N KFURL, and Alpha-N KFPBRK writes. */
-sealed interface WdkugdnPendingWrite {
-    val title: String
-    val message: String
+/** Views of `Air Model -> Alpha-N`, each offered only when the open definition has its map. */
+enum class AlphaNView { WDKUGDN, KFMSNWDK, KFWDKMSN }
 
-    data class WdkugdnTable(
-        override val title: String,
-        override val message: String,
-        val definition: TableDefinition,
-        val map: Map3d
-    ) : WdkugdnPendingWrite
-
-    data class KfurlTable(
-        override val title: String,
-        override val message: String,
-        val definition: TableDefinition,
-        val map: Map3d
-    ) : WdkugdnPendingWrite
-
-    data class KfpbrkTable(
-        override val title: String,
-        override val message: String,
-        val definition: TableDefinition,
-        val map: Map3d
-    ) : WdkugdnPendingWrite
-}
+/** Pending confirmation dialog of the WDKUGDN write. */
+data class WdkugdnPendingWrite(
+    val title: String,
+    val message: String,
+    val definition: TableDefinition,
+    val map: Map3d
+)
 
 /**
- * Immutable UI state rendered by [WdkugdnScreen] (both WDKUGDN and Alpha-N Diagnostic tabs).
+ * Immutable UI state rendered by [WdkugdnScreen].
  *
- * Mapped cleanly from [CarSession] domain ports so the Composable never touches `BinParser`,
- * `BinWriter`, `BinFilePreferences`, `WdkugdnPreferences`, `KfwdkmsnPreferences`,
- * `KfurlPreferences`, `KfprgPreferences`, `KfpbrkPreferences`, `PlsolPreferences`,
- * `WdkugdnLogParser`, `AlphaNLogParser`, `ProfileManager`, or `CurrentProject`.
+ * Mapped from [CarSession] domain ports so the Composable never touches parsers, writers or preferences.
  */
 data class WdkugdnUiState(
-    val selectedTab: Int = 0,
+    val selectedView: AlphaNView = AlphaNView.WDKUGDN,
+    /** The family's name for the first view's map (`WDKUGDN`, or `KFTLWS` on Motronic). */
+    val wdkugdnLabel: String = "WDKUGDN",
+    val availableViews: List<AlphaNView> = emptyList(),
     val binLoaded: Boolean = false,
-    val binFileName: String = "Not loaded",
     val hack5120: Boolean = false,
-    // WDKUGDN tab state
+    /** The map WDKUGDN is calculated for and written to. */
     val wdkugdnPair: Pair<TableDefinition, Map3d>? = null,
+    /** The table of the first view: [wdkugdnPair], or the family's own map of another name, shown read-only. */
+    val labelPair: Pair<TableDefinition, Map3d>? = null,
+    val kfmsnwdkPair: Pair<TableDefinition, Map3d>? = null,
     val kfwdkmsnPair: Pair<TableDefinition, Map3d>? = null,
+    /** The maps the calculation needs and the definition does not have. */
+    val missingMaps: List<String> = emptyList(),
     val setup: WdkugdnSetup = WdkugdnSetup.resolve(emptyList(), null, null),
     val breakpoints: List<Double> = emptyList(),
     val camColumn: String = "wnwsrm_w",
@@ -83,29 +77,34 @@ data class WdkugdnUiState(
     val excludedLogsNote: String? = null,
     val calculation: Wdkugdn.Calculation? = null,
     val outputMap: Map3d? = null,
+    /** Cells edited or pasted over [outputMap]. */
+    val editedMap: Map3d? = null,
     val refusal: String? = null,
     val canWriteWdkugdn: Boolean = false,
-    val wdkugdnWriteOutcome: BinWriteOutcome? = null,
-    // Alpha-N Diagnostic tab state
+    val writeOutcome: BinWriteOutcome? = null,
+    // MAF vs throttle-model diagnostic
     val alphaNLoadedLabel: String? = null,
     val alphaNLoading: Boolean = false,
     val alphaNResult: AlphaNDiagnostic.AlphaNResult? = null,
-    val kfurlTableDef: TableDefinition? = null,
-    val kfpbrkTableDef: TableDefinition? = null,
-    val kfurlWriteOutcome: BinWriteOutcome? = null,
-    val kfpbrkWriteOutcome: BinWriteOutcome? = null,
-    // Pending dialog
     val pendingWrite: WdkugdnPendingWrite? = null
 ) {
     val wdkugdnConfigured: Boolean get() = wdkugdnPair != null
     val kfwdkmsnConfigured: Boolean get() = kfwdkmsnPair != null
-    val definitionTitle: String? get() = wdkugdnPair?.first?.tableName
     val camUsed: List<Double>? get() = (calculation as? Wdkugdn.Calculation.Done)?.cam
+    val activeMap: Map3d? get() = editedMap ?: outputMap
+
+    /** True when the cell to be written differs from the file's by more than half a count. */
+    fun differsFromFile(row: Int, col: Int): Boolean {
+        val (def, original) = wdkugdnPair ?: return false
+        val a = original.zAxis.getOrNull(row)?.getOrNull(col) ?: return false
+        val b = activeMap?.zAxis?.getOrNull(row)?.getOrNull(col) ?: return false
+        return abs(a - b) > (Hack5120Mode.linearSlope(def.zAxis) ?: 1e-6) * 0.5
+    }
 }
 
 /**
- * Presentation ViewModel for WDKUGDN throttle choke calculation and Alpha-N VE diagnostics —
- * scoped to [CarSession].
+ * Presentation ViewModel for `Air Model -> Alpha-N`: the WDKUGDN throttle choke angle, the KFMSNWDK /
+ * KFWDKMSN throttle flow maps (read-only) and the MAF vs throttle-model diagnostic — scoped to [CarSession].
  */
 class WdkugdnViewModel(
     private val session: CarSession
@@ -135,6 +134,9 @@ class WdkugdnViewModel(
     private var alphaNJob: Job? = null
     private val alphaNGen = AtomicLong(0L)
 
+    // Edits belong to the file and calculation they were typed over
+    private var lastEditResetKey: String? = null
+
     private val _uiState: MutableStateFlow<WdkugdnUiState>
     val uiState: StateFlow<WdkugdnUiState>
 
@@ -143,34 +145,26 @@ class WdkugdnViewModel(
         uiState = _uiState.asStateFlow()
 
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
-            session.calibration.state.collect {
-                rebuildAndRefresh()
-            }
+            session.calibration.state.collect { rebuildAndRefresh() }
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
-            session.settings.hack5120.collect {
-                rebuildAndRefresh()
-            }
+            session.settings.hack5120.collect { rebuildAndRefresh() }
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
-            session.settings.wdkugdnLogHeaders.collect {
-                rebuildAndRefresh()
-            }
+            session.settings.wdkugdnLogHeaders.collect { rebuildAndRefresh() }
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
-            session.settings.plsolSettings.collect {
-                rebuildAndRefresh()
-            }
+            session.settings.plsolSettings.collect { rebuildAndRefresh() }
         }
         viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
-            session.settings.profileVersion.collect {
-                rebuildAndRefresh()
-            }
+            session.settings.profileVersion.collect { rebuildAndRefresh() }
         }
     }
 
-    fun selectTab(tab: Int) {
-        _uiState.update { it.copy(selectedTab = tab.coerceIn(0, 1)) }
+    fun selectView(view: AlphaNView) {
+        synchronized(stateLock) {
+            _uiState.update { it.copy(selectedView = view) }
+        }
     }
 
     fun selectKfurl(definition: TableDefinition) {
@@ -181,6 +175,21 @@ class WdkugdnViewModel(
     fun selectKfprg(definition: TableDefinition) {
         session.calibration.selectMap(CalibrationMapSlot.KFPRG, definition)
         rebuildAndRefresh()
+    }
+
+    fun editWdkugdn(map: Map3d) {
+        synchronized(stateLock) {
+            _uiState.update { prev ->
+                val base = prev.outputMap ?: return@update prev
+                prev.copy(editedMap = Map3d(base.xAxis.copyOf(), base.yAxis.copyOf(), map.zAxis))
+            }
+        }
+    }
+
+    fun resetWdkugdnEdits() {
+        synchronized(stateLock) {
+            _uiState.update { it.copy(editedMap = null) }
+        }
     }
 
     fun onToolLogsChanged(
@@ -203,45 +212,13 @@ class WdkugdnViewModel(
     fun requestWdkugdnWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         val state = _uiState.value
         val def = state.wdkugdnPair?.first ?: return
-        val map = state.outputMap ?: return
+        val map = state.activeMap ?: return
         if (!state.canWriteWdkugdn) return
         _uiState.update {
             it.copy(
-                pendingWrite = WdkugdnPendingWrite.WdkugdnTable(
+                pendingWrite = WdkugdnPendingWrite(
                     title = writeTarget.writeQuestion("WDKUGDN"),
                     message = "Are you sure you want to write WDKUGDN to the binary?",
-                    definition = def,
-                    map = map
-                )
-            )
-        }
-    }
-
-    fun requestKfurlWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
-        val state = _uiState.value
-        val def = state.kfurlTableDef ?: return
-        val map = state.alphaNResult?.suggestedKfurlMap ?: return
-        _uiState.update {
-            it.copy(
-                pendingWrite = WdkugdnPendingWrite.KfurlTable(
-                    title = writeTarget.writeQuestion("KFURL"),
-                    message = "Are you sure you want to write the suggested KFURL to the binary?",
-                    definition = def,
-                    map = map
-                )
-            )
-        }
-    }
-
-    fun requestKfpbrkWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
-        val state = _uiState.value
-        val def = state.kfpbrkTableDef ?: return
-        val map = state.alphaNResult?.suggestedKfpbrkMap ?: return
-        _uiState.update {
-            it.copy(
-                pendingWrite = WdkugdnPendingWrite.KfpbrkTable(
-                    title = writeTarget.writeQuestion("KFPBRK"),
-                    message = "Are you sure you want to write the suggested KFPBRK to the binary?",
                     definition = def,
                     map = map
                 )
@@ -256,40 +233,14 @@ class WdkugdnViewModel(
     fun confirmWrite(): BinWriteOutcome? {
         val pending = _uiState.value.pendingWrite ?: return null
         _uiState.update { it.copy(pendingWrite = null) }
-        return when (pending) {
-            is WdkugdnPendingWrite.WdkugdnTable -> {
-                val outcome = session.binWriter.writeToDraft(pending.definition, pending.map)
-                _uiState.update { it.copy(wdkugdnWriteOutcome = outcome) }
-                outcome
-            }
-            is WdkugdnPendingWrite.KfurlTable -> {
-                val outcome = session.binWriter.writeToDraft(pending.definition, pending.map)
-                _uiState.update { it.copy(kfurlWriteOutcome = outcome) }
-                outcome
-            }
-            is WdkugdnPendingWrite.KfpbrkTable -> {
-                val outcome = session.binWriter.writeToDraft(pending.definition, pending.map)
-                _uiState.update { it.copy(kfpbrkWriteOutcome = outcome) }
-                outcome
-            }
-        }
+        val outcome = session.binWriter.writeToDraft(pending.definition, pending.map)
+        _uiState.update { it.copy(writeOutcome = outcome) }
+        return outcome
     }
 
-    fun clearWdkugdnSuccessOutcome() {
+    fun clearSuccessOutcome() {
         _uiState.update {
-            if (it.wdkugdnWriteOutcome is BinWriteOutcome.Success) it.copy(wdkugdnWriteOutcome = null) else it
-        }
-    }
-
-    fun clearKfurlSuccessOutcome() {
-        _uiState.update {
-            if (it.kfurlWriteOutcome is BinWriteOutcome.Success) it.copy(kfurlWriteOutcome = null) else it
-        }
-    }
-
-    fun clearKfpbrkSuccessOutcome() {
-        _uiState.update {
-            if (it.kfpbrkWriteOutcome is BinWriteOutcome.Success) it.copy(kfpbrkWriteOutcome = null) else it
+            if (it.writeOutcome is BinWriteOutcome.Success) it.copy(writeOutcome = null) else it
         }
     }
 
@@ -305,7 +256,8 @@ class WdkugdnViewModel(
 
     private fun rebuildAndRefresh() {
         var launchWdkugdn: Triple<String, List<File>, String>? = null
-        var launchAlphaN: AlphaNTrigger? = null
+        var launchAlphaN: Pair<List<File>, Double>? = null
+        var alphaNLabel: String? = null
 
         synchronized(stateLock) {
             val headers = session.settings.wdkugdnLogHeaders.value
@@ -323,16 +275,11 @@ class WdkugdnViewModel(
                 }
             }
 
-            val cal = session.calibration.state.value
-            val plsol = session.settings.plsolSettings.value
-            val hack5120 = session.settings.hack5120.value
-            val kfurlPair = resolveAlphaNKfurl(cal.tables)
-            val kfpbrkPair = session.calibration.findMap(CalibrationMapSlot.KFPBRK)
+            val displacement = session.settings.plsolSettings.value.displacement
             val alphaKey = if (!activeHasLogs || activeLogSignature == null) {
                 null
             } else {
-                "$activeLogSignature|${cal.readCommit}|${cal.mapSelectionVersion}|$profileVer|$hack5120|" +
-                    "${plsol.kfurl}|${plsol.displacement}|${kfurlPair?.first?.tableName}|${kfpbrkPair?.first?.tableName}"
+                "$activeLogSignature|$profileVer|$displacement"
             }
             if (alphaKey != lastAlphaNKey) {
                 lastAlphaNKey = alphaKey
@@ -341,18 +288,8 @@ class WdkugdnViewModel(
                     alphaNGen.incrementAndGet()
                     _uiState.update { it.copy(alphaNResult = null, alphaNLoadedLabel = null, alphaNLoading = false) }
                 } else {
-                    val norm = session.ecuModule.mapCatalog.normalizeOptimizerMaps(
-                        mapList = cal.tables, kfldimxPair = null, kfurlPair = kfurlPair, hack5120 = hack5120, preferExplicitPairs = true
-                    )
-                    launchAlphaN = AlphaNTrigger(
-                        files = activeLogFiles.toList(),
-                        label = activeLogLabel,
-                        currentKfurl = norm.normalizeKfurlScalar(plsol.kfurl, kfurlPair?.second?.zAxis?.firstOrNull()?.firstOrNull()),
-                        kfurlScale = norm.kfurlZScale,
-                        displacement = plsol.displacement,
-                        kfpbrkMap = kfpbrkPair?.second,
-                        currentKfurlMap = kfurlPair?.second
-                    )
+                    launchAlphaN = activeLogFiles.toList() to displacement
+                    alphaNLabel = activeLogLabel
                 }
             }
 
@@ -360,61 +297,41 @@ class WdkugdnViewModel(
         }
 
         launchWdkugdn?.let { (key, files, camColumn) -> startWdkugdnLogLoad(key, files, camColumn) }
-        launchAlphaN?.let { trigger -> startAlphaNAnalysis(trigger) }
+        launchAlphaN?.let { (files, displacement) -> startAlphaNAnalysis(files, displacement, alphaNLabel) }
     }
-
-    private data class AlphaNTrigger(
-        val files: List<File>,
-        val label: String?,
-        val currentKfurl: Double,
-        val kfurlScale: Double,
-        val displacement: Double,
-        val kfpbrkMap: Map3d?,
-        val currentKfurlMap: Map3d?
-    )
 
     private fun startWdkugdnLogLoad(key: String, files: List<File>, camColumn: String) {
         val gen = wdkugdnLogGen.incrementAndGet()
         wdkugdnLogJob = viewModelScope.launch {
-            try {
-                val parsed = session.logs.parseWdkugdnLogs(files, camColumn)
-                ensureActive()
-                synchronized(stateLock) {
-                    if (gen != wdkugdnLogGen.get()) return@synchronized
-                    parsedWdkugdnLogs = parsed
-                    parsedWdkugdnKey = key
-                    _uiState.update { prev -> projectStateLocked(prev) }
-                }
+            val parsed = try {
+                session.logs.parseWdkugdnLogs(files, camColumn)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                synchronized(stateLock) {
-                    if (gen != wdkugdnLogGen.get()) return@synchronized
-                    parsedWdkugdnLogs = ParsedWdkugdnLogs(
-                        refusal = e.message ?: e.javaClass.simpleName
-                    )
-                    parsedWdkugdnKey = key
-                    _uiState.update { prev -> projectStateLocked(prev) }
-                }
+                ParsedWdkugdnLogs(refusal = e.message ?: e.javaClass.simpleName)
+            }
+            ensureActive()
+            synchronized(stateLock) {
+                if (gen != wdkugdnLogGen.get()) return@synchronized
+                parsedWdkugdnLogs = parsed
+                parsedWdkugdnKey = key
+                _uiState.update { prev -> projectStateLocked(prev) }
             }
         }
     }
 
-    private fun startAlphaNAnalysis(trigger: AlphaNTrigger) {
+    private fun startAlphaNAnalysis(files: List<File>, displacement: Double, label: String?) {
         val gen = alphaNGen.incrementAndGet()
-        _uiState.update { it.copy(alphaNLoading = true, alphaNLoadedLabel = trigger.label) }
+        _uiState.update { it.copy(alphaNLoading = true, alphaNLoadedLabel = label) }
         alphaNJob = viewModelScope.launch {
             val computed = try {
-                val logData = session.logs.parseAlphaNLogs(trigger.files)
+                val logData = session.logs.parseAlphaNLogs(files)
                 ensureActive()
                 withContext(session.dispatchers.default) {
+                    // Without pvdks_w the analysis stops at MAF vs throttle model: the VE maps are VE Model's.
                     AlphaNDiagnostic.analyze(
-                        logData = logData,
-                        currentKfurl = trigger.currentKfurl,
-                        displacement = trigger.displacement,
-                        kfpbrkMap = trigger.kfpbrkMap,
-                        currentKfurlMap = trigger.currentKfurlMap,
-                        kfurlScale = trigger.kfurlScale
+                        logData = logData - Me7LogFileContract.Header.ABSOLUTE_BOOST_PRESSURE_ACTUAL_HEADER,
+                        displacement = displacement
                     )
                 }
             } catch (e: CancellationException) {
@@ -432,29 +349,49 @@ class WdkugdnViewModel(
             "$sig|$profileVer|${headers.intakeCamAngle}|${headers.rpm}|${headers.throttleAngle}"
         }
 
-    private fun resolveAlphaNKfurl(tables: List<Pair<TableDefinition, Map3d>>): Pair<TableDefinition, Map3d>? =
-        session.calibration.findMap(CalibrationMapSlot.KFURL) ?: tables.find {
-            it.first.tableName.equals("KFURL", ignoreCase = true) ||
-                it.first.tableName.contains("KFURL", ignoreCase = true)
+    /** The table of the definition called [symbol], in any of the spellings definitions give a Bosch name. */
+    private fun tableNamed(
+        tables: List<Pair<TableDefinition, Map3d>>,
+        symbol: String
+    ): Pair<TableDefinition, Map3d>? {
+        val word = Regex("""(?<![A-Za-z0-9_])${Regex.escape(symbol)}(?![A-Za-z0-9])""", RegexOption.IGNORE_CASE)
+        val named = tables.filter { (d, m) ->
+            m.zAxis.isNotEmpty() && !Me7ProtectionMaps.isAxisOrPointerTable(d) && word.containsMatchIn(d.tableName)
         }
+        return named.firstOrNull { it.first.tableName.trim().equals(symbol, ignoreCase = true) } ?: named.firstOrNull()
+    }
 
     private fun projectStateLocked(prev: WdkugdnUiState): WdkugdnUiState {
         val cal = session.calibration.state.value
         val hack5120 = session.settings.hack5120.value
-        val headers = session.settings.wdkugdnLogHeaders.value
-        val profileVer = session.settings.profileVersion.value
-        val camColumn = headers.intakeCamAngle
+        val camColumn = session.settings.wdkugdnLogHeaders.value.intakeCamAngle
+        val label = session.ecuModule.workflow.nomenclature.wdkugdnLabel
 
         val wdkugdnPair = session.calibration.findMap(CalibrationMapSlot.WDKUGDN)
+        val labelPair = wdkugdnPair ?: tableNamed(cal.tables, label)
+        val kfmsnwdkPair = tableNamed(cal.tables, "KFMSNWDK")
         val kfwdkmsnPair = session.calibration.findMap(CalibrationMapSlot.KFWDKMSN)
+        val availableViews = buildList {
+            if (labelPair != null) add(AlphaNView.WDKUGDN)
+            if (kfmsnwdkPair != null) add(AlphaNView.KFMSNWDK)
+            if (kfwdkmsnPair != null) add(AlphaNView.KFWDKMSN)
+        }
+        val selectedView = prev.selectedView.takeIf { it in availableViews }
+            ?: availableViews.firstOrNull() ?: AlphaNView.WDKUGDN
         val setup = WdkugdnSetup.resolve(
             cal.tables,
             session.calibration.findMap(CalibrationMapSlot.KFURL),
             session.calibration.findMap(CalibrationMapSlot.KFPRG)
         )
         val breakpoints = wdkugdnPair?.second?.xAxis?.toList().orEmpty()
+        val missingMaps = buildList {
+            if (setup.kfurl is KfurlSelection.NoneDefined) add("KFURL")
+            if (setup.kfprg is KfurlSelection.NoneDefined) add("KFPRG")
+            if (cal.tables.none { WdkugdnInputs.isNamed(it.first.tableName.trim(), "KUMSRL") }) add("KUMSRL")
+            if (kfwdkmsnPair == null) add("KFWDKMSN")
+        }
 
-        val logsKey = computeWdkugdnLogsKey(headers, profileVer)
+        val logsKey = computeWdkugdnLogsKey(session.settings.wdkugdnLogHeaders.value, session.settings.profileVersion.value)
         val logsLoading = activeHasLogs && parsedWdkugdnKey != logsKey
         val logRefusal = if (logsLoading) null else parsedWdkugdnLogs?.refusal
         val excludedLogsNote = if (logsLoading) null else parsedWdkugdnLogs?.excludedNote
@@ -472,16 +409,21 @@ class WdkugdnViewModel(
             .takeIf { it.isNotEmpty() && wdkugdnPair != null && kfwdkmsnPair != null }
             ?.joinToString(" ")
 
-        val canWriteWdkugdn = outputMap != null && !logsLoading
-        val kfurlPair = resolveAlphaNKfurl(cal.tables)
-        val kfpbrkPair = session.calibration.findMap(CalibrationMapSlot.KFPBRK)
+        val editKey = "${cal.mapSource?.canonicalPath}|${cal.readCommit}|${cal.mapSelectionVersion}|$hack5120|$logsKey"
+        val editedMap = prev.editedMap.takeIf { editKey == lastEditResetKey && outputMap != null }
+        lastEditResetKey = editKey
 
         return prev.copy(
+            selectedView = selectedView,
+            wdkugdnLabel = label,
+            availableViews = availableViews,
             binLoaded = cal.binLoaded,
-            binFileName = if (cal.binLoaded) cal.binFile?.name ?: "Not loaded" else "Not loaded",
             hack5120 = hack5120,
             wdkugdnPair = wdkugdnPair,
+            labelPair = labelPair,
+            kfmsnwdkPair = kfmsnwdkPair,
             kfwdkmsnPair = kfwdkmsnPair,
+            missingMaps = missingMaps,
             setup = setup,
             breakpoints = breakpoints,
             camColumn = camColumn,
@@ -491,10 +433,9 @@ class WdkugdnViewModel(
             excludedLogsNote = excludedLogsNote,
             calculation = calculation,
             outputMap = outputMap,
+            editedMap = editedMap,
             refusal = refusal,
-            canWriteWdkugdn = canWriteWdkugdn,
-            kfurlTableDef = kfurlPair?.first,
-            kfpbrkTableDef = kfpbrkPair?.first
+            canWriteWdkugdn = outputMap != null && !logsLoading
         )
     }
 }

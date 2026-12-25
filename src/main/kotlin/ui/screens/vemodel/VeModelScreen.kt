@@ -84,7 +84,7 @@ fun VeModelScreen(viewModel: VeModelViewModel? = null) {
     val vm = viewModel ?: rememberVeModelViewModel()
     val state by vm.uiState.collectAsState()
     val writeTarget = rememberWriteTarget()
-    val toolLogs = rememberToolLogs(LogTool.OPTIMIZER)
+    val toolLogs = rememberToolLogs(LogTool.VE_MODEL)
     val nav = LocalNavigationState.current
 
     LaunchedEffect(toolLogs?.signature) {
@@ -455,28 +455,31 @@ private fun VeLoadChartPanel(
                     }
                     Text("Measured", style = TqTheme.typography.bodySmall, color = colors.text2)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Canvas(modifier = Modifier.width(18.dp).height(8.dp)) {
-                        drawLine(
-                            color = colors.text2,
-                            start = Offset(0f, size.height / 2f),
-                            end = Offset(size.width, size.height / 2f),
-                            strokeWidth = 2f,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f)),
-                        )
+                // Without a KFURL in the file there is no line to name.
+                if (state.loadCurve?.inFileLine.orEmpty().isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Canvas(modifier = Modifier.width(18.dp).height(8.dp)) {
+                            drawLine(
+                                color = colors.text2,
+                                start = Offset(0f, size.height / 2f),
+                                end = Offset(size.width, size.height / 2f),
+                                strokeWidth = 2f,
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f)),
+                            )
+                        }
+                        Text("In $inRevLabel", style = TqTheme.typography.bodySmall, color = colors.text2)
                     }
-                    Text("In $inRevLabel", style = TqTheme.typography.bodySmall, color = colors.text2)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Canvas(modifier = Modifier.width(18.dp).height(8.dp)) {
-                        drawLine(
-                            color = colors.violet,
-                            start = Offset(0f, size.height / 2f),
-                            end = Offset(size.width, size.height / 2f),
-                            strokeWidth = 2.5f,
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Canvas(modifier = Modifier.width(18.dp).height(8.dp)) {
+                            drawLine(
+                                color = colors.violet,
+                                start = Offset(0f, size.height / 2f),
+                                end = Offset(size.width, size.height / 2f),
+                                strokeWidth = 2.5f,
+                            )
+                        }
+                        Text("Fitted", style = TqTheme.typography.bodySmall, color = colors.text)
                     }
-                    Text("Fitted", style = TqTheme.typography.bodySmall, color = colors.text)
                 }
             }
         }

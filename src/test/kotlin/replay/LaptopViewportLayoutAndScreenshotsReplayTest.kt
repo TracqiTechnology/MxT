@@ -290,11 +290,17 @@ class LaptopViewportLayoutAndScreenshotsReplayTest : ProjectReplayTest() {
             openStep(CalibrationStepId.MAP_SENSOR)
             waitForTag("map-wizard-result", timeoutMs = WAIT_MS)
             captureAndAudit("me7_19_me7_maps_sensor")
+
+            openStep(CalibrationStepId.VE_MODEL)
+            waitForTag("vemodel-write-band", timeoutMs = WAIT_MS)
+            captureAndAudit("me7_22_ve_model")
+
+            openLimitMaps()
             click("me7-maps-tab-protection")
-            waitForTag("me7-prot-write", timeoutMs = WAIT_MS)
+            waitForTag("me7-prot-write-band", timeoutMs = WAIT_MS)
             captureAndAudit("me7_20_me7_maps_protection")
             click("me7-maps-tab-fueling")
-            waitForTag("me7-fuelmap-write", timeoutMs = WAIT_MS)
+            waitForTag("me7-fuelmap-write-band", timeoutMs = WAIT_MS)
             captureAndAudit("me7_21_me7_maps_fueling")
 
             openStep(CalibrationStepId.SIGNAL_CHAIN)

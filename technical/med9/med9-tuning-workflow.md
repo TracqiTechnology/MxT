@@ -22,7 +22,8 @@ MED9 follows ME7's torque-based structure and most of its map names, so MxT reus
 | KFZWOP | Works. Its write is refused while KFMIOP's recalculated axes are still unwritten. |
 | KFZW | Works, in multi-map mode when the profile supplies the switch maps. |
 | KFVPDKLD | **Refused** for the bundled XDF's KFVPDKLD table. |
-| WDKUGDN | **Blocked** with the bundled XDF (its prerequisite maps are not in the file). The Alpha-N Diagnostic sub-tab works. |
+| Alpha-N | WDKUGDN is **not calculated** with the bundled XDF (its prerequisite maps are not in the file). MAF vs throttle model works. |
+| VE Model | Fits KFURL from logs; only maps the definition has can be written. |
 | LDRPID | Works. |
 
 Dual Injection and Fuel Trim are MED17-only and do not appear. The Optimizer is a separate section of the car, not a calibration tab; see [Optimizer](#optimizer).
@@ -168,9 +169,9 @@ Edit KFVPDKLD outside MxT. When you raise boost, check the related limiters in t
 
 ## WDKUGDN (throttle angle without restriction)
 
-The WDKUGDN sub-tab calculates *Throttle Angle No-Restriction (WDKUGDN)* from KFWDKMSN, KFURL, KFPRG, KUMSRL and the cam angle. The example MED9 XDF has **none of KFWDKMSN, KFURL or KFPRG**, so the sub-tab shows "KFWDKMSN map: Not configured" and "No data available. Ensure WDKUGDN and KFWDKMSN map definitions are configured.", and the write button is disabled. A definition source that includes those maps would unlock it; that has not been tested on MED9.
+**Air Model → Alpha-N** calculates *Throttle Angle No-Restriction (WDKUGDN)* from KFWDKMSN, KFURL, KFPRG, KUMSRL and the cam angle. The example MED9 XDF has **none of KFWDKMSN, KFURL or KFPRG**, so the page shows the file's WDKUGDN read-only, names the four missing maps (KUMSRL too) and keeps the write button disabled. A definition source that includes those maps would unlock it; that has not been tested on MED9.
 
-The **Alpha-N Diagnostic** sub-tab does not need them. It compares `mshfm_w` with the throttle-model `msdk_w` from a log (columns `nmot`, `mshfm_w`, `msdk_w`) and works on MED9. It can suggest a KFURL or KFPBRK correction; MED9 has no KFPBRK slot, so treat that output as information only.
+**MAF vs throttle model**, on the same page, does not need them. It compares `mshfm_w` with the throttle-model `msdk_w` from a log (columns `nmot`, `mshfm_w`, `msdk_w`) and works on MED9.
 
 ## LDRPID (boost control linearization)
 

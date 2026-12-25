@@ -28,6 +28,7 @@ import ui.components.LabelledCheckbox
 import ui.components.PageWithWriteBand
 import ui.components.WriteBand
 import ui.components.WriteBandValue
+import ui.components.WriteStatusLine
 import ui.components.rememberWriteTarget
 import ui.components.tq.Plate
 import ui.components.tq.StatusDot
@@ -104,8 +105,10 @@ fun Me7ProtectionScreen(
                 enabled = state.mapSensorChanged,
                 values = bandValues,
                 reason = state.mapSensorRefusalReason,
-                status = state.mapSensorWriteOutcome.toWriteStatus(),
                 modifier = Modifier.testTag("map-sensor-write-band"),
+                options = {
+                    WriteStatusLine(state.mapSensorWriteOutcome.toWriteStatus(), Modifier.testTag("map-wizard-status"))
+                },
             )
         },
     ) {

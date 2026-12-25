@@ -14,6 +14,7 @@ import kotlinx.coroutines.delay
 import ui.components.MapTable
 import ui.components.PageWithWriteBand
 import ui.components.WriteBand
+import ui.components.WriteStatusLine
 import ui.components.rememberWriteTarget
 import ui.components.tq.Plate
 import ui.components.tq.TqButtonSize
@@ -79,8 +80,10 @@ fun LimitMapsScreen(viewModel: Me7ProtectionViewModel? = null) {
                 onWrite = { vm.requestTableWrite(isFuelingGroup, writeTarget) },
                 enabled = state.binLoaded && activePair != null && editedMap != null && group.validScalar,
                 reason = refusalReason,
-                status = group.writeOutcome.toWriteStatus(),
                 modifier = Modifier.testTag("$testTagPrefix-write-band"),
+                options = {
+                    WriteStatusLine(group.writeOutcome.toWriteStatus(), Modifier.testTag("$testTagPrefix-status"))
+                },
             )
         },
     ) {

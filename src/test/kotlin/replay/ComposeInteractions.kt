@@ -1,5 +1,8 @@
 package replay
 
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -47,6 +50,15 @@ object ComposeInteractions {
         waitForIdle()
         // Some change notifications are debounced by ~100 ms.
         mainClock.advanceTimeBy(200)
+        waitForIdle()
+    }
+
+    /** The write button of the write band tagged [bandTag]: the band's button carries no tag of its own. */
+    fun bandWriteButton(bandTag: String): SemanticsMatcher =
+        hasClickAction() and hasAnyAncestor(hasTestTag(bandTag)) and hasText("Write", substring = true)
+
+    fun ComposeUiTest.clickBandWrite(bandTag: String) {
+        onNode(bandWriteButton(bandTag)).performClick()
         waitForIdle()
     }
 

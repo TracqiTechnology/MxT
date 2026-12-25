@@ -141,6 +141,9 @@ class VeModelViewModel(
         const val KFURL_TWICE_REASON = "KFURL is defined twice — select one in Setup"
         const val KFPRG_TWICE_REASON = "KFPRG is defined twice — select one in Setup"
         const val KFPRG_LIMIT_REASON = "KFPRG fit ended at the 0–400 hPa search limit"
+
+        fun kfprgBelowZeroReason(rpm: Double): String =
+            "KFPRG would be below 0 hPa at ${rpm.toInt()} rpm: the file's cam-row offset is larger than the fit"
     }
 
     private val viewModelScope = CoroutineScope(
@@ -484,7 +487,6 @@ class VeModelViewModel(
     private fun projectStateLocked(prev: VeModelUiState): VeModelUiState {
         val cal = session.calibration.state.value
         val hack5120 = session.settings.hack5120.value
-        val plsol = session.settings.plsolSettings.value
         val currentRevLabel = session.workspace.openBinRevision()?.let(::revLabel)
 
         val kfurlSelection = KfurlSolver.selectKfurl(cal.tables, session.calibration.findMap(CalibrationMapSlot.KFURL))
@@ -525,11 +527,15 @@ class VeModelViewModel(
             preferExplicitPairs = true
         )
         val kfurlZScale = norm.kfurlZScale
-        val rawKfurlAvg = kfurlPair?.second?.let(::firstNonZeroRowAverage)
-        val currentKfurlPhysical = norm.normalizeKfurlScalar(
-            rawKfurlAvg ?: plsol.kfurl,
-            rawKfurlAvg
-        )
+        // KFURL comes from the open file alone (#324): the saved scalar setting survives Open Bin.
+        val rawKfurlAvg = kfurlPair?.second?.let(::firstNonZeroRowAverage)?.takeIf { it > 0.0 }
+        val currentKfurlPhysical = rawKfurlAvg?.let { norm.normalizeKfurlScalar(it, it) }
+        val noKfurlReason = when {
+            kfurlSelection.definedTwice -> KFURL_TWICE_REASON
+            kfurlPair == null -> "KFURL is not in this definition"
+            currentKfurlPhysical == null -> "KFURL holds no value in this file"
+            else -> null
+        }
         val kfprgZScale = kfprgPair?.let { KfprgSolver.physicalToTableScale(it.first, kfurlPair, hack5120) } ?: 1.0
         val currentKfprgPhysical = kfprgPair?.second?.let { firstNonZeroRowAverage(it) / kfprgZScale }
             ?: KfprgSolver.DEFAULT_KFPRG
@@ -544,10 +550,10 @@ class VeModelViewModel(
         var solvedKfurlResult: KfurlSolver.SolverResult? = null
         var solvedKfprgResult: KfprgSolver.SolverResult? = null
 
-        if (kfurlSelection.definedTwice) {
-            kfurlRefusal = KFURL_TWICE_REASON
-            kfprgRefusal = KFURL_TWICE_REASON
-            kfpbrkRefusal = KFURL_TWICE_REASON
+        if (noKfurlReason != null || currentKfurlPhysical == null) {
+            kfurlRefusal = noKfurlReason
+            kfprgRefusal = noKfurlReason
+            kfpbrkRefusal = noKfurlReason
         } else {
             if (kfprgSelection.definedTwice) {
                 kfprgRefusal = KFPRG_TWICE_REASON
@@ -579,13 +585,19 @@ class VeModelViewModel(
                         )
                     ) {
                         is KfprgSolver.FitOutcome.Fitted -> {
-                            solvedKfprgResult = prgOutcome.result
-                            if (kfprgPair != null) {
-                                kfprgCalculated = KfprgSolver.buildSuggestedMap(
-                                    currentMap = kfprgPair.second,
+                            val suggestion = kfprgPair?.let {
+                                KfprgSolver.buildSuggestedMap(
+                                    currentMap = it.second,
                                     result = prgOutcome.result,
                                     kfprgZScale = kfprgZScale
                                 )
+                            }
+                            // A refused KFPRG stays as the file has it, so KFPBRK and the chart keep the file's.
+                            if (suggestion is KfprgSolver.Suggestion.BelowZero) {
+                                kfprgRefusal = kfprgBelowZeroReason(suggestion.rpm)
+                            } else {
+                                solvedKfprgResult = prgOutcome.result
+                                kfprgCalculated = (suggestion as? KfprgSolver.Suggestion.Built)?.map
                             }
                         }
                         is KfprgSolver.FitOutcome.AtSearchLimit -> {
@@ -610,6 +622,8 @@ class VeModelViewModel(
                 }
             }
         }
+
+        if (kfpbrkPair == null) kfpbrkRefusal = "KFPBRK is not in this definition"
 
         // Heatmap & selected RPM load-vs-pressure chart
         val pressureBins = buildPressureBins(allSamples)
@@ -670,7 +684,7 @@ class VeModelViewModel(
 
         val writeBandReason = when {
             !cal.binLoaded -> "No BIN loaded"
-            kfurlSelection.definedTwice -> KFURL_TWICE_REASON
+            noKfurlReason != null -> noKfurlReason
             working.selectedView == VeModelView.KFPRG && kfprgRefusal != null -> kfprgRefusal
             writeBatch.isEmpty() && kfprgRefusal != null -> kfprgRefusal
             else -> null
@@ -756,8 +770,8 @@ class VeModelViewModel(
         inFileKfurlMap: Map3d?,
         fittedKfurlMap: Map3d?,
         kfurlZScale: Double,
-        fallbackInFileKfurl: Double,
-        fallbackFittedKfurl: Double,
+        fallbackInFileKfurl: Double?,
+        fallbackFittedKfurl: Double?,
         inFileKfprgMap: Map3d?,
         fittedKfprgMap: Map3d?,
         kfprgZScale: Double,
@@ -793,12 +807,13 @@ class VeModelViewModel(
         val maxP = maxOf(2400.0, ceil(maxSampleP / 400.0) * 400.0)
         val pressures = (0..12).map { i -> 200.0 + (maxP - 200.0) * i / 12.0 }
 
-        val inFileLine = pressures.map { ps ->
+        // No KFURL in the file: the samples are drawn, and no line.
+        val inFileLine = if (inFileKfurl == null) emptyList() else pressures.map { ps ->
             val approxLoad = KfprgSolver.rlFromManifoldPressure(meanBaro, ps, meanIat, 96.0, inFileKfurl, inFileKfprg, 1.016)
             val fpbrk = inFileKfpbrkMap?.lookup(approxLoad.coerceAtLeast(0.0), selectedRpm.toDouble()) ?: 1.016
             ps to KfprgSolver.rlFromManifoldPressure(meanBaro, ps, meanIat, 96.0, inFileKfurl, inFileKfprg, fpbrk).coerceAtLeast(0.0)
         }
-        val fittedLine = pressures.map { ps ->
+        val fittedLine = if (fittedKfurl == null) emptyList() else pressures.map { ps ->
             val approxLoad = KfprgSolver.rlFromManifoldPressure(meanBaro, ps, meanIat, 96.0, fittedKfurl, fittedKfprg, 1.016)
             val fpbrk = (fittedKfpbrkMap ?: inFileKfpbrkMap)?.lookup(approxLoad.coerceAtLeast(0.0), selectedRpm.toDouble()) ?: 1.016
             ps to KfprgSolver.rlFromManifoldPressure(meanBaro, ps, meanIat, 96.0, fittedKfurl, fittedKfprg, fpbrk).coerceAtLeast(0.0)
