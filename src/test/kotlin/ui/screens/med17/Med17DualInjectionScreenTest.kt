@@ -1,191 +1,165 @@
 package ui.screens.med17
 
-import androidx.compose.ui.test.*
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.runComposeUiTest
+import ui.screens.dualinjection.Med17InjectorsScreen
+import ui.screens.dualinjection.Med17PfiShareScreen
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertTrue
 
 /**
- * Compose UI test for the DualInjection screen with real MED17 data.
+ * Compose UI tests for MED17 Injectors (`Port Injector`, `Direct Injector`, `Dead Time`) and
+ * MED17 PFI Share (`Suggested`, `In Rev. n`, `Change`) with real MED17 404E data.
  */
 @OptIn(ExperimentalTestApi::class)
 class Med17DualInjectionScreenTest : Med17ScreenTestBase() {
 
     @Test
-    fun dualInjectionScreenRendersWithTabs() = runComposeUiTest {
+    fun injectorsScreenRendersThreeViewPillsAndDualFuelWriteBand() = runComposeUiTest {
         setFixtureContent {
-            ui.screens.dualinjection.DualInjectionScreen()
+            Med17InjectorsScreen()
         }
 
-        // Three tabs
-        onNodeWithText("Port Injector").assertExists()
-        onNodeWithText("Direct Injector").assertExists()
-        onNodeWithText("Split Calculator").assertExists()
+        // Three view pills: Port Injector, Direct Injector, Dead Time
+        onNodeWithTag("med17-injectors-view-port").assertExists()
+        onNodeWithTag("med17-injectors-view-direct").assertExists()
+        onNodeWithTag("med17-injectors-view-dead-time").assertExists()
+
+        // Engine, Fuel (E0 + E100), and Port Injector fields
+        onNodeWithTag("med17-air-density").assertExists()
+        onNodeWithTag("med17-displacement").assertExists()
+        onNodeWithTag("med17-cylinders").assertExists()
+        onNodeWithTag("med17-e0-density").assertExists()
+        onNodeWithTag("med17-e100-density").assertExists()
+        onNodeWithTag("med17-injector-flow").assertExists()
+        onNodeWithTag("med17-injector-rated-pressure").assertExists()
+        onNodeWithTag("med17-injector-ref-pressure").assertExists()
+
+        // Dual-fuel WriteBand + MapSwitchPicker
+        onNodeWithText("KRKATE_PFI").assertExists()
+        onNodeWithTag("map-switch-picker").assertExists()
+        onNodeWithTag("map-switch-all").assertExists()
+        onNodeWithText("All 10 map switches").assertExists()
     }
 
     @Test
-    fun portInjectorTabShowsFields() = runComposeUiTest {
+    fun typingNewPortInjectorFlowRecalculatesE0AndE100LiveAndRejectsInvalidInput() = runComposeUiTest {
         setFixtureContent {
-            ui.screens.dualinjection.DualInjectionScreen()
+            Med17InjectorsScreen()
         }
 
-        // Port Injector tab is default — shows PFI scaling content
-        onNodeWithText("Port Injector (PFI) Scaling").assertExists()
+        onNodeWithTag("med17-injector-flow").performTextReplacement("440")
+        waitForIdle()
+        // 440 cc/min @ 3 bar on EA855 EVO 2.5T -> E0 = 0.078790, E100 = 0.123145
+        onNodeWithText("0.078790").assertExists()
+        onNodeWithText("0.123145").assertExists()
 
-        // Flow rate and pressure fields (from semantics tree)
-        onAllNodesWithText("Flow Rate (cc/min)").assertCountEquals(2) // Stock + New
-        onAllNodesWithText("Fuel Pressure (bar, gauge)").assertCountEquals(2)
-
-        // Stock/New sections
-        onNodeWithText("Stock Port Injector").assertExists()
-        onNodeWithText("New Port Injector").assertExists()
-
-        // Calculate button
-        onNodeWithText("Calculate Port KRKATE Scale Factor").assertExists()
+        // Invalid flow disables WriteBand and shows inline error
+        onNodeWithTag("med17-injector-flow").performTextReplacement("-50")
+        waitForIdle()
+        onNodeWithTag("med17-injector-error").assertExists()
+        onNode(hasText("Write KRKATE_PFI", substring = true) and hasClickAction()).assertIsNotEnabled()
     }
 
     @Test
-    fun directInjectorTabRenders() = runComposeUiTest {
+    fun directInjectorViewHasNoDeadTimeAndCalculatesGdiConstants() = runComposeUiTest {
         setFixtureContent {
-            ui.screens.dualinjection.DualInjectionScreen()
+            Med17InjectorsScreen()
         }
 
-        // Switch to Direct Injector tab
-        onNodeWithText("Direct Injector").performClick()
+        onNodeWithTag("med17-injectors-view-direct").performClick()
         waitForIdle()
 
-        // Should show DI scaling content — "Direct Injector (GDI) Scaling" or similar
-        onNodeWithText("Direct Injector (GDI) Scaling", substring = true).assertExists()
+        onNodeWithText("KRKATE_GDI").assertExists()
+        onAllNodesWithTag("med17-tvub-pairs").assertCountEquals(0)
+        onNodeWithTag("med17-injector-flow").performTextReplacement("1333")
+        waitForIdle()
+        onNodeWithText("0.026007").assertExists()
+        onNodeWithText("0.040648").assertExists()
     }
 
     @Test
-    fun directInjectorTabHasNoDeadTimeFields() = runComposeUiTest {
+    fun deadTimeViewShowsOriginalAndCalculatedTvubPfiAndResetAfterEdit() = runComposeUiTest {
         setFixtureContent {
-            ui.screens.dualinjection.DualInjectionScreen()
+            Med17InjectorsScreen()
         }
 
-        // Switch to Direct Injector tab
-        onNodeWithText("Direct Injector").performClick()
+        onNodeWithTag("med17-injectors-view-dead-time").performClick()
         waitForIdle()
 
-        // DI tab should NOT have dead time fields — TVUB_GDI is firmware-handled on MED17
-        onAllNodesWithText("Dead Time", substring = true).assertCountEquals(0)
+        onNodeWithTag("med17-tvub-pairs").assertExists()
+        onNodeWithTag("med17-tvub-14v").assertExists()
+        onNodeWithTag("med17-tvub-original-root").assertExists()
+        onNodeWithTag("med17-tvub-calculated-root").assertExists()
+        onNodeWithText("TVUB_PFI").assertExists()
 
-        // But it should still have flow rate and pressure fields
-        onAllNodesWithText("Flow Rate (cc/min)").fetchSemanticsNodes().let { nodes ->
-            assert(nodes.isNotEmpty()) { "DI tab must have flow rate fields" }
-        }
-        onAllNodesWithText("Fuel Pressure (bar, absolute)").fetchSemanticsNodes().let { nodes ->
-            assert(nodes.isNotEmpty()) { "DI tab must have fuel pressure fields" }
-        }
-    }
-
-    @Test
-    fun portInjectorTabStillHasDeadTimeFields() = runComposeUiTest {
-        setFixtureContent {
-            ui.screens.dualinjection.DualInjectionScreen()
-        }
-
-        // Port Injector tab is default — TVUB_PFI IS tunable, so dead time must be present
-        onAllNodesWithText("Dead Time", substring = true).fetchSemanticsNodes().let { nodes ->
-            assert(nodes.isNotEmpty()) { "PFI tab must still have dead time fields (TVUB_PFI is tunable)" }
-        }
-    }
-
-    @Test
-    fun directInjectorTabShowsAbsolutePressureLabels() = runComposeUiTest {
-        setFixtureContent {
-            ui.screens.dualinjection.DualInjectionScreen()
-        }
-
-        // Switch to Direct Injector tab
-        onNodeWithText("Direct Injector").performClick()
+        onNodeWithTag("med17-tvub-pairs").performTextReplacement("10:1.45, 12:1.12, 14:0.88, 16:0.74")
         waitForIdle()
-
-        // DI pressure fields must say "absolute" (not gauge)
-        onAllNodesWithText("Fuel Pressure (bar, absolute)").fetchSemanticsNodes().let { nodes ->
-            assert(nodes.size >= 2) { "DI tab must have 2 'absolute' pressure fields (stock + new), found ${nodes.size}" }
-        }
+        onAllNodesWithTag("med17-tvub-error").assertCountEquals(0)
     }
 
     @Test
-    fun splitCalculatorTabRenders() = runComposeUiTest {
-        setFixtureContent {
-            ui.screens.dualinjection.DualInjectionScreen()
-        }
-
-        // Switch to Split Calculator tab
-        onNodeWithText("Split Calculator").performClick()
-        waitForIdle()
-
-        // Should show split calculator title
-        onNodeWithText("RPM-Dependent PFI Split Calculator").assertExists()
-    }
-
-    @Test
-    fun presetsSection() = runComposeUiTest {
-        setFixtureContent {
-            ui.screens.dualinjection.DualInjectionScreen()
-        }
-
-        // Presets section visible on Port Injector tab
-        onNodeWithText("Presets").assertExists()
-    }
-
-    @Test
-    fun mockPfiLogDrivesExactOnTimeAndReverseTableValues() {
-        fixture.settings.saveDualInjectionSettings(
-            fixture.settings.loadDualInjectionSettings().copy(krkateAlreadyPressureCompensated = true)
-        )
+    fun pfiShareScreenRendersThreeViewsChartAndTargetDiInput() {
         val logFile = File.createTempFile("mxt-pfi-ui-", ".csv")
         logFile.writeText(
             buildString {
                 appendLine("DS1 firmware:test,MED17")
                 appendLine(
                     "Time(s),Engine speed(nmot_w) (1/min),Load(rl_w) (%)," +
-                        "Tgt dist fac prop port fuel inj(InjSys_facPrtnPfiTar) (-)"
+                        "Tgt dist fac prop port fuel inj(InjSys_facPrtnPfiTar) (-)," +
+                        "Injection time(ti_l) (ms),Map switch(mapswitch) (-)"
                 )
-                repeat(10) { sample ->
-                    appendLine("${sample / 10.0},5000,160,0.28")
+                repeat(12) { sample ->
+                    val rpm = 3000.0 + sample * 300.0
+                    appendLine("${sample / 10.0},$rpm,180,0.25,6.8,2")
                 }
-            }
+            },
         )
 
         try {
             runComposeUiTest {
                 setFixtureContent {
-                    ui.screens.dualinjection.DualInjectionScreen(
-                        initialTab = 2,
-                        initialKrktePfi = "0.0307",
-                        initialKrkteGdi = "0.0320",
-                        preloadedPfiLogFile = logFile
-                    )
+                    Med17PfiShareScreen(preloadedPfiLogFile = logFile)
                 }
 
+                onNodeWithTag("pfi-share-view-suggested").assertExists()
+                onNodeWithTag("pfi-share-view-draft").assertExists()
+                onNodeWithTag("pfi-share-view-change").assertExists()
+                onNodeWithTag("pfi-di-chart-title").assertExists()
+                onNodeWithTag("pfi-di-ontime-chart").assertExists()
+                onNodeWithTag("pfi-target-di-ms").assertExists()
+
+                // Auto-selects logged mapswitch = 2 in MapSwitchPicker
                 waitUntil(timeoutMillis = 10_000) {
-                    runCatching {
-                        onNodeWithText("Logged RPM × load").assertIsEnabled()
-                    }.isSuccess
+                    onAllNodesWithText("Map switch 2").fetchSemanticsNodes().isNotEmpty()
                 }
+                onNodeWithTag("pfi-share-suggested-root").assertExists()
 
-                onNodeWithTag("pfi-target-load").performTextReplacement("160")
-                onNodeWithTag("pfi-calculate").performScrollTo().performClick()
+                // Switching views renders Current and Change tables
+                onNodeWithTag("pfi-share-view-draft").performClick()
                 waitForIdle()
+                onNodeWithTag("pfi-share-current-root").assertExists()
 
-                onNodeWithTag("pfi-calculation-result").assertExists()
-                onNodeWithText("Port (PFI) on-time:   1.3754 ms").assertExists()
-                onNodeWithText("Direct (GDI) on-time: 3.6864 ms").assertExists()
-                onNodeWithText(
-                    "RPM: 5000  |  PFI Share: 28.0% (LOGGED_SURFACE)  |  " +
-                        "Available window: 24.00 ms"
-                ).assertExists()
-
-                onNodeWithTag("pfi-reverse-toggle").performScrollTo().performClick()
-                onNodeWithTag("pfi-reverse-calculate").performScrollTo().performClick()
+                onNodeWithTag("pfi-share-view-change").performClick()
                 waitForIdle()
+                onNodeWithTag("pfi-share-change-root").assertExists()
 
-                onNodeWithTag("pfi-reverse-root").assertExists()
-                onNodeWithTag("pfi-reverse-cell-0-0").assertTextEquals("0")
-                onNodeWithTag("pfi-reverse-cell-0-9").assertTextEquals("21.88")
+                // Target DI on-time invalid input disables write
+                onNodeWithTag("pfi-target-di-ms").performTextReplacement("-1")
+                waitForIdle()
+                onNode(hasText("Write PFI share", substring = true) and hasClickAction()).assertIsNotEnabled()
             }
         } finally {
             logFile.delete()
@@ -193,20 +167,17 @@ class Med17DualInjectionScreenTest : Med17ScreenTestBase() {
     }
 
     @Test
-    fun invalidKrkteIsRejectedInTheRenderedWorkflow() = runComposeUiTest {
-        fixture.settings.saveDualInjectionSettings(
-            fixture.settings.loadDualInjectionSettings().copy(krkateAlreadyPressureCompensated = true)
-        )
-        setFixtureContent {
-            ui.screens.dualinjection.DualInjectionScreen(
-                initialTab = 2,
-                initialKrktePfi = "-0.0307",
-                initialKrkteGdi = "0.0320"
-            )
+    fun pfiShareMissingLogFileShowsGracefulErrorAndDisablesWrite() {
+        val missingFile = File(System.getProperty("java.io.tmpdir"), "mxt-nonexistent-pfi-${System.nanoTime()}.csv")
+        runComposeUiTest {
+            setFixtureContent {
+                Med17PfiShareScreen(preloadedPfiLogFile = missingFile)
+            }
+            waitUntil(timeoutMillis = 10_000) {
+                onAllNodesWithTag("pfi-log-error").fetchSemanticsNodes().isNotEmpty()
+            }
+            assertTrue(onAllNodesWithTag("pfi-share-progress").fetchSemanticsNodes().isEmpty())
+            onNode(hasText("Write PFI share", substring = true) and hasClickAction()).assertIsNotEnabled()
         }
-
-        onNodeWithTag("pfi-calculate").performScrollTo().performClick()
-        onNodeWithText("KRKATE_PFI must be positive").assertExists()
-        onAllNodesWithTag("pfi-calculation-result").assertCountEquals(0)
     }
 }

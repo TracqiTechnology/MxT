@@ -1,292 +1,343 @@
 package ui.screens.dualinjection
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import data.project.draft.WriteTarget
+import data.project.revLabel
+import di.rememberDualInjectionViewModel
 import domain.math.map.Map3d
+import domain.model.presets.EnginePresets
+import domain.model.presets.FuelPresets
+import domain.model.presets.InjectorPreset
 import domain.model.presets.InjectorPresets
 import domain.model.presets.InjectorType
+import domain.port.BinWriteOutcome
 import kotlinx.coroutines.delay
-import ui.components.BinWriteStatus
-import ui.components.MapTable
-import ui.components.WriteStatusLine
-import ui.components.WriteTargetNote
-import ui.components.isWritable
-import ui.components.writeLabel
+import ui.components.MapSwitchPicker
+import ui.components.OriginalAndCalculated
+import ui.components.PageWithWriteBand
+import ui.components.WriteBand
+import ui.components.WriteBandValue
+import ui.components.rememberWriteTarget
+import ui.components.tq.Kicker
+import ui.components.tq.Plate
+import ui.components.tq.PlateVariant
+import ui.components.tq.StatusDot
+import ui.components.tq.StatusKind
+import ui.components.tq.TqButtonSize
+import ui.components.tq.TqOutlineButton
+import ui.components.tq.TqPillField
+import ui.components.tq.TqViewPills
 import ui.theme.TqTheme
 import java.util.Locale
+import kotlin.math.abs
 
-// ── Port Injector Scaling Tab ─────────────────────────────────────────
+private val AFTERMARKET_PFI_PRESETS = listOf(
+    InjectorPreset("Bosch EV14 440 cc/min @ 3 bar", 440.0, 3.0, "EA855 2.5T", InjectorType.PFI),
+    InjectorPreset("Bosch EV14 550 cc/min @ 3 bar", 550.0, 3.0, "EA855 2.5T", InjectorType.PFI),
+    InjectorPreset("Bosch EV14 850 cc/min @ 3 bar", 850.0, 3.0, "EA855 2.5T", InjectorType.PFI),
+    InjectorPreset("Bosch EV14 980 cc/min @ 3 bar", 980.0, 3.0, "EA855 2.5T", InjectorType.PFI),
+    InjectorPreset("ID1300x 1300 cc/min @ 3 bar", 1300.0, 3.0, "EA855 2.5T", InjectorType.PFI),
+)
+
+/**
+ * MED17 `CalibrationStepId.INJECTORS` screen (`Med17Injectors` artboard).
+ *
+ * Views: `Port Injector`, `Direct Injector`, `Dead Time` (with `Port Injector` and `Dead Time`
+ * hidden automatically when the loaded definition lacks port injection). Calculates E0 and E100
+ * constants live via `Med17InjectorCalculator` and writes atomically from the pinned `WriteBand`.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun Med17InjectorsScreen(
+    initialView: Med17InjectorsView = Med17InjectorsView.PORT_INJECTOR,
+    onOpenSetup: (() -> Unit)? = null,
+    viewModel: DualInjectionViewModel? = null,
+) {
+    val vm = viewModel ?: rememberDualInjectionViewModel()
+    val state by vm.uiState.collectAsState()
+    val writeTarget = rememberWriteTarget()
+    val currentRevLabel = (writeTarget as? WriteTarget.ToDraft)?.label ?: revLabel(0)
+    val revLabelUpper = currentRevLabel.uppercase(Locale.ROOT)
+
+    val availableViews = remember(state.hasPortInjection) {
+        if (state.hasPortInjection) {
+            listOf(
+                Med17InjectorsView.PORT_INJECTOR,
+                Med17InjectorsView.DIRECT_INJECTOR,
+                Med17InjectorsView.DEAD_TIME,
+            )
+        } else {
+            listOf(Med17InjectorsView.DIRECT_INJECTOR)
+        }
+    }
+    var selectedView by remember(initialView) { mutableStateOf(initialView) }
+    val activeView = if (selectedView in availableViews) selectedView else availableViews.first()
+    LaunchedEffect(availableViews) {
+        if (selectedView !in availableViews) selectedView = availableViews.first()
+    }
+
+    LaunchedEffect(state.port.writeOutcome) {
+        if (state.port.writeOutcome is BinWriteOutcome.Success) {
+            delay(3000)
+            vm.clearPortWriteSuccess()
+        }
+    }
+    LaunchedEffect(state.port.tvubWriteOutcome) {
+        if (state.port.tvubWriteOutcome is BinWriteOutcome.Success) {
+            delay(3000)
+            vm.clearPortTvubWriteSuccess()
+        }
+    }
+    LaunchedEffect(state.direct.writeOutcome) {
+        if (state.direct.writeOutcome is BinWriteOutcome.Success) {
+            delay(3000)
+            vm.clearDirectWriteSuccess()
+        }
+    }
+
+    PageWithWriteBand(
+        modifier = Modifier.testTag("med17-injectors-page"),
+        band = {
+            Box(modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)) {
+                when (activeView) {
+                    Med17InjectorsView.PORT_INJECTOR -> PortInjectorWriteBand(
+                        state = state,
+                        writeTarget = writeTarget,
+                        revLabelUpper = revLabelUpper,
+                        vm = vm,
+                    )
+                    Med17InjectorsView.DIRECT_INJECTOR -> DirectInjectorWriteBand(
+                        state = state,
+                        writeTarget = writeTarget,
+                        revLabelUpper = revLabelUpper,
+                        vm = vm,
+                    )
+                    Med17InjectorsView.DEAD_TIME -> DeadTimeWriteBand(
+                        state = state,
+                        writeTarget = writeTarget,
+                        revLabelUpper = revLabelUpper,
+                        vm = vm,
+                    )
+                }
+            }
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            TqViewPills(
+                views = availableViews,
+                selected = activeView,
+                onSelect = { selectedView = it },
+                label = { it.label },
+                dividerBefore = { it == Med17InjectorsView.DEAD_TIME },
+                optionTag = { "med17-injectors-view-${it.tag}" },
+                modifier = Modifier.testTag("med17-injectors-views"),
+            )
+
+            when (activeView) {
+                Med17InjectorsView.PORT_INJECTOR -> {
+                    if (!state.port.hasDefinition && state.binLoaded && !state.binReading) {
+                        MissingDefinitionPlate(
+                            mapName = "KRKATE_PFI",
+                            onOpenSetup = onOpenSetup,
+                        )
+                    }
+                    InjectorCalculatorPlates(
+                        isPort = true,
+                        state = state,
+                        vm = vm,
+                    )
+                }
+                Med17InjectorsView.DIRECT_INJECTOR -> {
+                    if (!state.direct.hasDefinition && state.binLoaded && !state.binReading) {
+                        MissingDefinitionPlate(
+                            mapName = "KRKATE_GDI",
+                            onOpenSetup = onOpenSetup,
+                        )
+                    }
+                    InjectorCalculatorPlates(
+                        isPort = false,
+                        state = state,
+                        vm = vm,
+                    )
+                }
+                Med17InjectorsView.DEAD_TIME -> DeadTimeContent(
+                    state = state,
+                    onOpenSetup = onOpenSetup,
+                    vm = vm,
+                )
+            }
+        }
+    }
+}
 
 @Composable
-internal fun PortInjectorTab(
+private fun InjectorCalculatorPlates(
+    isPort: Boolean,
     state: DualInjectionUiState,
-    writeTarget: WriteTarget,
-    vm: DualInjectionViewModel
+    vm: DualInjectionViewModel,
 ) {
-    val scrollState = rememberScrollState()
-    val port = state.port
+    val engineFuel = state.engineFuel
+    val flowRate = if (isPort) state.port.flowRate else state.direct.flowRate
+    val ratedPressure = if (isPort) state.port.ratedPressure else state.direct.ratedPressure
+    val ecuRefPressure = if (isPort) state.port.ecuReferencePressure else state.direct.ecuReferencePressure
+    val errorMessage = if (isPort) state.port.errorMessage else state.direct.errorMessage
+    val cylDisp = if (isPort) state.port.result?.cylinderDisplacementDm3 else state.direct.result?.cylinderDisplacementDm3
+    val warnings = if (isPort) state.port.result?.warnings.orEmpty() else state.direct.result?.warnings.orEmpty()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            tonalElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text("Port Injector (PFI) Scaling", style = MaterialTheme.typography.titleMedium)
-            }
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val twoColumns = maxWidth >= 760.dp
+        val enginePlate: @Composable (Modifier) -> Unit = { mod ->
+            EngineInputsPlate(
+                inputs = engineFuel,
+                cylinderDisplacementDm3 = cylDisp,
+                vm = vm,
+                modifier = mod,
+            )
         }
-
-        // Old injector
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            tonalElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Stock Port Injector", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    var pfiPresetExpanded by remember { mutableStateOf(false) }
-                    Box {
-                        OutlinedButton(onClick = { pfiPresetExpanded = true }) { Text("Presets") }
-                        DropdownMenu(expanded = pfiPresetExpanded, onDismissRequest = { pfiPresetExpanded = false }) {
-                            InjectorPresets.engines.forEach { engine ->
-                                val presets = InjectorPresets.byEngineAndType(engine, InjectorType.PFI)
-                                if (presets.isNotEmpty()) {
-                                    DropdownMenuItem(text = { Text(engine, fontWeight = FontWeight.Bold) }, onClick = {}, enabled = false)
-                                    presets.forEach { preset ->
-                                        DropdownMenuItem(
-                                            text = { Text("  ${preset.name} (${preset.flowRateCcPerMin} cc/min @ ${preset.fuelPressureBar} bar gauge)") },
-                                            onClick = {
-                                                vm.applyPortPreset(preset.flowRateCcPerMin, preset.fuelPressureBar)
-                                                pfiPresetExpanded = false
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(value = port.oldFlowRate, onValueChange = { vm.updatePortOldFlowRate(it) }, label = { Text("Flow Rate (cc/min)") }, modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(value = port.oldPressure, onValueChange = { vm.updatePortOldPressure(it) }, label = { Text("Fuel Pressure (bar, gauge)") }, modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(value = port.oldDeadTime, onValueChange = { vm.updatePortOldDeadTime(it) }, label = { Text("Dead Time @ 14V (ms)") }, modifier = Modifier.weight(1f), singleLine = true)
-                }
-            }
-        }
-
-        // New injector
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            tonalElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text("New Port Injector", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(value = port.newFlowRate, onValueChange = { vm.updatePortNewFlowRate(it) }, label = { Text("Flow Rate (cc/min)") }, modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(value = port.newPressure, onValueChange = { vm.updatePortNewPressure(it) }, label = { Text("Fuel Pressure (bar, gauge)") }, modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(value = port.newDeadTime, onValueChange = { vm.updatePortNewDeadTime(it) }, label = { Text("Dead Time @ 14V (ms)") }, modifier = Modifier.weight(1f), singleLine = true)
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = port.newTvubPairs,
-                    onValueChange = { vm.updatePortNewTvubPairs(it) },
-                    label = { Text("TVUB_PFI Voltage Table (optional, e.g. 8:1.8, 12:1.0, 14:0.78)") },
-                    modifier = Modifier.fillMaxWidth().testTag("dual-injection-tvub-pairs"),
-                    singleLine = true
+        val rightPlates: @Composable (Modifier) -> Unit = { mod ->
+            Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                FuelInputsPlate(inputs = engineFuel, vm = vm)
+                InjectorSpecsPlate(
+                    isPort = isPort,
+                    flowRate = flowRate,
+                    ratedPressure = ratedPressure,
+                    ecuRefPressure = ecuRefPressure,
+                    errorMessage = errorMessage,
+                    warnings = warnings,
+                    vm = vm,
                 )
             }
         }
 
-        // Calculate button
-        Button(onClick = { vm.calculatePortScaling() }) {
-            Text("Calculate Port KRKATE Scale Factor")
-        }
-        port.errorMessage?.let {
-            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-        }
-        port.scalingResult?.let { result ->
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
+        if (twoColumns) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.Top,
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Result", style = MaterialTheme.typography.titleSmall)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        "KRKATE_PFI scale factor: %.6f".format(Locale.ROOT, result.scaleFactor),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontFamily = FontFamily.Monospace
+                enginePlate(Modifier.weight(1f))
+                rightPlates(Modifier.weight(1f))
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                enginePlate(Modifier.fillMaxWidth())
+                rightPlates(Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+@Composable
+private fun EngineInputsPlate(
+    inputs: Med17EngineFuelInputs,
+    cylinderDisplacementDm3: Double?,
+    vm: DualInjectionViewModel,
+    modifier: Modifier = Modifier,
+) {
+    val colors = TqTheme.colors
+    var presetsOpen by remember { mutableStateOf(false) }
+
+    Plate(modifier = modifier, contentPadding = PaddingValues(20.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Engine", style = TqTheme.typography.titleMedium, color = colors.text)
+                Box {
+                    TqOutlineButton(
+                        text = "Apply engine preset",
+                        onClick = { presetsOpen = true },
+                        size = TqButtonSize.SMALL,
+                        modifier = Modifier.testTag("med17-engine-preset"),
                     )
-                    val cur = port.currentKrktePfi
-                    if (cur != null) {
-                        val newValue = cur * result.scaleFactor
-                        Text(
-                            "Current KRKATE_PFI: %.6f  →  New: %.6f".format(Locale.ROOT, cur, newValue),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    } else {
-                        Text(
-                            "KRKATE_PFI_new = KRKATE_PFI_old × %.6f".format(Locale.ROOT, result.scaleFactor),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
-                    if (result.warnings.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        result.warnings.forEach { warning ->
-                            Text(warning, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    DropdownMenu(expanded = presetsOpen, onDismissRequest = { presetsOpen = false }) {
+                        EnginePresets.all.forEach { preset ->
+                            DropdownMenuItem(
+                                text = { Text("${preset.name} (${preset.displacementCc / 1000.0} L · ${preset.cylinderCount} cyl)") },
+                                onClick = {
+                                    vm.applyEnginePreset(preset)
+                                    presetsOpen = false
+                                },
+                            )
                         }
                     }
                 }
             }
-        }
 
-        // Write to Binary
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            tonalElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text("Write to Binary", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 12.dp))
+            LabeledPillRow(
+                label = "Air Density",
+                value = inputs.airDensity,
+                onValueChange = vm::updateAirDensity,
+                unit = "g/dm³",
+                fieldTag = "med17-air-density",
+            )
+            LabeledPillRow(
+                label = "Engine Displacement",
+                value = inputs.displacement,
+                onValueChange = vm::updateDisplacement,
+                unit = "dm³",
+                fieldTag = "med17-displacement",
+            )
+            LabeledPillRow(
+                label = "Number of Cylinders",
+                value = inputs.cylinders,
+                onValueChange = vm::updateCylinders,
+                unit = "",
+                fieldTag = "med17-cylinders",
+            )
 
-                WritePfiPrerequisiteRow("BIN file", if (state.binLoaded) state.binFileName!! else "Not loaded", state.binLoaded)
-                WritePfiPrerequisiteRow("KRKATE_PFI map", if (port.pfiMapConfigured) port.pfiMap!!.first.tableName else "Not configured", port.pfiMapConfigured)
-                WritePfiPrerequisiteRow("Scale factor", if (port.scalingResult != null) "%.6f".format(Locale.ROOT, port.scalingResult.scaleFactor) else "Not calculated", port.scalingResult != null)
-                if (port.currentKrktePfi != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Cylinder Displacement", style = TqTheme.typography.bodyMedium, color = colors.text2)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
-                        "KRKATE_PFI in BIN: %.6f ms/%%".format(Locale.ROOT, port.currentKrktePfi),
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = 4.dp).testTag("dual-injection-pfi-current")
+                        text = cylinderDisplacementDm3?.let { String.format(Locale.ROOT, "%.3f", it) } ?: "—",
+                        style = TqTheme.typography.monoNumbers,
+                        color = colors.text,
+                        modifier = Modifier.testTag("med17-cylinder-displacement"),
                     )
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Button(
-                        onClick = { vm.requestPortKrkteWrite(writeTarget) },
-                        enabled = state.canWritePortKrkte && writeTarget.isWritable
-                    ) {
-                        Text(writeTarget.writeLabel("KRKATE_PFI"))
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    WriteStatusLine(
-                        status = port.writeOutcome.toWriteStatus(),
-                        modifier = Modifier.testTag("dual-injection-write-status")
-                    )
-                }
-                WriteTargetNote(writeTarget)
-
-                if (port.ds1Slots.hasSlots) {
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-                    Text(
-                        "DS1 Map-Switch KRKATE_PFI Slots (${port.ds1Slots.totalCount} detected: " +
-                            "${port.ds1Slots.gasolineSlots.size} Gasoline + ${port.ds1Slots.ethanolSlots.size} Ethanol)",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "DS1 reads these slots, not the native scalar.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = port.ds1Scope == Ds1KrkateSlotScope.ALL_GASOLINE,
-                            onClick = { vm.setPortDs1Scope(Ds1KrkateSlotScope.ALL_GASOLINE) },
-                            label = { Text("Gasoline (${port.ds1Slots.gasolineSlots.size})") },
-                            modifier = Modifier.testTag("dual-injection-pfi-ds1-scope-gas")
-                        )
-                        FilterChip(
-                            selected = port.ds1Scope == Ds1KrkateSlotScope.ALL_ETHANOL,
-                            onClick = { vm.setPortDs1Scope(Ds1KrkateSlotScope.ALL_ETHANOL) },
-                            label = { Text("Ethanol (${port.ds1Slots.ethanolSlots.size})") },
-                            modifier = Modifier.testTag("dual-injection-pfi-ds1-scope-eth")
-                        )
-                        FilterChip(
-                            selected = port.ds1Scope == Ds1KrkateSlotScope.ALL_SWITCH_AND_NATIVE,
-                            onClick = { vm.setPortDs1Scope(Ds1KrkateSlotScope.ALL_SWITCH_AND_NATIVE) },
-                            label = { Text("All Slots + Native (${port.ds1TargetCount})") },
-                            modifier = Modifier.testTag("dual-injection-pfi-ds1-scope-all")
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedButton(
-                            onClick = { vm.requestPortDs1Write(writeTarget) },
-                            enabled = state.binLoaded && port.scalingResult != null && port.ds1TargetCount > 0 && writeTarget.isWritable,
-                            modifier = Modifier.testTag("dual-injection-pfi-write-ds1")
-                        ) {
-                            Text(writeTarget.writeLabel("DS1 KRKATE_PFI (${port.ds1TargetCount})"))
-                        }
-                        WriteStatusLine(
-                            status = port.ds1WriteOutcome.toWriteStatus(),
-                            modifier = Modifier.testTag("dual-injection-pfi-ds1-status")
-                        )
-                    }
-                }
-
-                if (port.tvubResult != null && port.tvubPfiMap != null) {
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-                    Text(
-                        "TVUB_PFI table in BIN: ${port.tvubPfiMap.first.tableName}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(
-                            onClick = { vm.requestPortTvubWrite(writeTarget) },
-                            enabled = state.binLoaded && writeTarget.isWritable,
-                            modifier = Modifier.testTag("dual-injection-write-tvub")
-                        ) {
-                            Text(writeTarget.writeLabel("TVUB_PFI"))
-                        }
-                        WriteStatusLine(
-                            status = port.tvubWriteOutcome.toWriteStatus(),
-                            modifier = Modifier.testTag("dual-injection-tvub-write-status")
-                        )
-                    }
-                }
-
-                if (!state.canWritePortKrkte) {
-                    val message = when {
-                        !state.binLoaded -> "Load a BIN file to write."
-                        !port.pfiMapConfigured -> "Configure the KRKATE_PFI map definition in Setup."
-                        port.scalingResult == null -> "Calculate a scale factor first."
-                        else -> ""
-                    }
-                    if (message.isNotEmpty()) {
-                        Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
-                    }
+                    Text("dm³", style = TqTheme.typography.bodySmall, color = colors.text3)
                 }
             }
         }
@@ -294,251 +345,541 @@ internal fun PortInjectorTab(
 }
 
 @Composable
-private fun WritePfiPrerequisiteRow(label: String, detail: String, met: Boolean) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
+private fun FuelInputsPlate(
+    inputs: Med17EngineFuelInputs,
+    vm: DualInjectionViewModel,
+) {
+    val colors = TqTheme.colors
+    var presetsOpen by remember { mutableStateOf(false) }
+
+    Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Fuel", style = TqTheme.typography.titleMedium, color = colors.text)
+                Box {
+                    TqOutlineButton(
+                        text = "Presets",
+                        onClick = { presetsOpen = true },
+                        size = TqButtonSize.SMALL,
+                        modifier = Modifier.testTag("med17-fuel-preset"),
+                    )
+                    DropdownMenu(expanded = presetsOpen, onDismissRequest = { presetsOpen = false }) {
+                        FuelPresets.all.forEach { preset ->
+                            DropdownMenuItem(
+                                text = { Text("Set E0 → ${preset.name} (${preset.densityGPerCc} / ${preset.stoichAfr})") },
+                                onClick = {
+                                    vm.applyE0FuelPreset(preset)
+                                    presetsOpen = false
+                                },
+                            )
+                        }
+                        FuelPresets.all.forEach { preset ->
+                            DropdownMenuItem(
+                                text = { Text("Set E100 → ${preset.name} (${preset.densityGPerCc} / ${preset.stoichAfr})") },
+                                onClick = {
+                                    vm.applyE100FuelPreset(preset)
+                                    presetsOpen = false
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(modifier = Modifier.weight(1.1f))
+                Box(modifier = Modifier.weight(1f)) { Kicker("E0") }
+                Box(modifier = Modifier.weight(1f)) { Kicker("E100") }
+                Box(modifier = Modifier.width(36.dp))
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Density", style = TqTheme.typography.bodyMedium, color = colors.text2, modifier = Modifier.weight(1.1f))
+                TqPillField(
+                    value = inputs.e0Density,
+                    onValueChange = vm::updateE0Density,
+                    modifier = Modifier.weight(1f).testTag("med17-e0-density"),
+                )
+                TqPillField(
+                    value = inputs.e100Density,
+                    onValueChange = vm::updateE100Density,
+                    modifier = Modifier.weight(1f).testTag("med17-e100-density"),
+                )
+                Text("g/cc", style = TqTheme.typography.bodySmall, color = colors.text3, modifier = Modifier.width(36.dp))
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Stoichiometric A/F Ratio", style = TqTheme.typography.bodyMedium, color = colors.text2, modifier = Modifier.weight(1.1f))
+                TqPillField(
+                    value = inputs.e0Afr,
+                    onValueChange = vm::updateE0Afr,
+                    modifier = Modifier.weight(1f).testTag("med17-e0-afr"),
+                )
+                TqPillField(
+                    value = inputs.e100Afr,
+                    onValueChange = vm::updateE100Afr,
+                    modifier = Modifier.weight(1f).testTag("med17-e100-afr"),
+                )
+                Box(modifier = Modifier.width(36.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun InjectorSpecsPlate(
+    isPort: Boolean,
+    flowRate: String,
+    ratedPressure: String,
+    ecuRefPressure: String,
+    errorMessage: String?,
+    warnings: List<String>,
+    vm: DualInjectionViewModel,
+) {
+    val colors = TqTheme.colors
+    var presetsOpen by remember { mutableStateOf(false) }
+    val presets = remember(isPort) {
+        if (isPort) InjectorPresets.byType(InjectorType.PFI) + AFTERMARKET_PFI_PRESETS
+        else InjectorPresets.byType(InjectorType.GDI)
+    }
+
+    Plate(
+        modifier = Modifier.fillMaxWidth(),
+        variant = PlateVariant.Highlighted,
+        contentPadding = PaddingValues(20.dp),
     ) {
-        Icon(
-            imageVector = if (met) Icons.Default.Check else Icons.Default.Warning,
-            contentDescription = if (met) "Ready" else "Not ready",
-            tint = if (met) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error,
-            modifier = Modifier.size(16.dp)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text("$label:", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(100.dp))
-        Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (isPort) "Port Injector" else "Direct Injector",
+                    style = TqTheme.typography.titleMedium,
+                    color = colors.text,
+                )
+                Box {
+                    TqOutlineButton(
+                        text = "Presets",
+                        onClick = { presetsOpen = true },
+                        size = TqButtonSize.SMALL,
+                        modifier = Modifier.testTag("med17-injector-preset"),
+                    )
+                    DropdownMenu(expanded = presetsOpen, onDismissRequest = { presetsOpen = false }) {
+                        presets.forEach { preset ->
+                            DropdownMenuItem(
+                                text = { Text("${preset.name} (${preset.flowRateCcPerMin} cc/min @ ${preset.fuelPressureBar} bar)") },
+                                onClick = {
+                                    if (isPort) {
+                                        vm.applyPortInjectorPreset(preset.flowRateCcPerMin, preset.fuelPressureBar)
+                                    } else {
+                                        vm.applyDirectInjectorPreset(preset.flowRateCcPerMin, preset.fuelPressureBar)
+                                    }
+                                    presetsOpen = false
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            LabeledPillRow(
+                label = "Injector Size",
+                value = flowRate,
+                onValueChange = { if (isPort) vm.updatePortFlowRate(it) else vm.updateDirectFlowRate(it) },
+                unit = "cc/min",
+                fieldTag = "med17-injector-flow",
+            )
+            LabeledPillRow(
+                label = "Rated Pressure",
+                value = ratedPressure,
+                onValueChange = { if (isPort) vm.updatePortRatedPressure(it) else vm.updateDirectRatedPressure(it) },
+                unit = "bar",
+                fieldTag = "med17-injector-rated-pressure",
+            )
+            LabeledPillRow(
+                label = "ECU Reference Pressure",
+                value = ecuRefPressure,
+                onValueChange = { if (isPort) vm.updatePortEcuReferencePressure(it) else vm.updateDirectEcuReferencePressure(it) },
+                unit = "bar",
+                fieldTag = "med17-injector-ref-pressure",
+            )
+
+            errorMessage?.let { err ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.testTag("med17-injector-error"),
+                ) {
+                    StatusDot(StatusKind.Bad, size = 8.dp)
+                    Text(err, style = TqTheme.typography.bodySmall, color = colors.bad)
+                }
+            }
+            warnings.forEach { warn ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StatusDot(StatusKind.Warn, size = 8.dp)
+                    Text(warn, style = TqTheme.typography.bodySmall, color = colors.warn)
+                }
+            }
+        }
     }
 }
 
-// ── Direct Injector Scaling Tab ───────────────────────────────────────
+@Composable
+private fun LabeledPillRow(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    unit: String,
+    fieldTag: String,
+) {
+    val colors = TqTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = TqTheme.typography.bodyMedium,
+            color = colors.text2,
+            modifier = Modifier.weight(1.2f),
+        )
+        TqPillField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.weight(1f).testTag(fieldTag),
+        )
+        Text(
+            text = unit,
+            style = TqTheme.typography.bodySmall,
+            color = colors.text3,
+            modifier = Modifier.width(48.dp),
+        )
+    }
+}
 
 @Composable
-internal fun DirectInjectorTab(
+private fun DeadTimeContent(
+    state: DualInjectionUiState,
+    onOpenSetup: (() -> Unit)?,
+    vm: DualInjectionViewModel,
+) {
+    val colors = TqTheme.colors
+    val port = state.port
+
+    if (!port.hasTvubDefinition) {
+        MissingDefinitionPlate(
+            mapName = "TVUB_PFI",
+            onOpenSetup = onOpenSetup,
+        )
+        return
+    }
+
+    Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Port Dead Time (TVUB_PFI)", style = TqTheme.typography.titleMedium, color = colors.text)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1.6f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Kicker("VOLTAGE : MS PAIRS")
+                    TqPillField(
+                        value = port.tvubPairs,
+                        onValueChange = vm::updatePortTvubPairs,
+                        placeholder = "10:1.45, 12:1.12, 14:0.88, 16:0.74",
+                        modifier = Modifier.fillMaxWidth().testTag("med17-tvub-pairs"),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Kicker("DEAD TIME AT 14 V")
+                    TqPillField(
+                        value = port.tvubDeadTime14v,
+                        onValueChange = vm::updatePortTvub14v,
+                        placeholder = "0.88",
+                        trailing = { Text("ms", style = TqTheme.typography.bodySmall, color = colors.text3) },
+                        modifier = Modifier.fillMaxWidth().testTag("med17-tvub-14v"),
+                    )
+                }
+            }
+            port.tvubError?.let { err ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.testTag("med17-tvub-error"),
+                ) {
+                    StatusDot(StatusKind.Bad, size = 8.dp)
+                    Text(err, style = TqTheme.typography.bodySmall, color = colors.bad)
+                }
+            }
+        }
+    }
+
+    val original = port.tvubPfiMap?.second
+    val calculated = port.tvubCalculatedMap
+    Plate(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp)) {
+        OriginalAndCalculated(
+            name = "TVUB_PFI",
+            original = original,
+            calculated = calculated,
+            onEdited = vm::editTvubMap,
+            onReset = if (port.tvubEdited) vm::resetTvubMap else null,
+            onMapPasted = vm::pasteTvubMap,
+            tag = "med17-tvub",
+            ringed = { r, c ->
+                val origVal = original?.zAxis?.getOrNull(r)?.getOrNull(c)
+                val calcVal = calculated?.zAxis?.getOrNull(r)?.getOrNull(c)
+                origVal != null && calcVal != null && abs(origVal - calcVal) > 1e-4
+            },
+            modifier = Modifier.fillMaxWidth().height(200.dp),
+        )
+    }
+}
+
+@Composable
+private fun PortInjectorWriteBand(
     state: DualInjectionUiState,
     writeTarget: WriteTarget,
-    vm: DualInjectionViewModel
+    revLabelUpper: String,
+    vm: DualInjectionViewModel,
 ) {
-    val scrollState = rememberScrollState()
+    val port = state.port
+    val result = port.result
+    val values = buildInjectorBandValues(
+        hasDualFuelSlots = port.hasDualFuelSlots,
+        revLabelUpper = revLabelUpper,
+        beforeE0 = port.beforeE0,
+        beforeE100 = port.beforeE100,
+        afterE0 = result?.krkteE0MsPerPct,
+        afterE100 = result?.krkteE100MsPerPct,
+    )
+    val reason = when {
+        state.binReading || state.rereadPending -> "Waiting for the BIN to re-read"
+        !port.hasDefinition -> "KRKATE_PFI is not in this definition"
+        port.errorMessage != null -> port.errorMessage
+        else -> null
+    }
+
+    WriteBand(
+        title = "KRKATE_PFI",
+        what = "KRKATE_PFI",
+        target = writeTarget,
+        onWrite = { vm.writePortInjector() },
+        enabled = state.canWritePortKrkte,
+        values = values,
+        reason = reason,
+        status = port.writeOutcome.toWriteStatus(),
+        modifier = Modifier.testTag("med17-port-write-band"),
+        options = {
+            MapSwitchPicker(
+                switches = port.switches,
+                selected = port.selectedSwitch,
+                all = port.allSwitches,
+                onSelect = vm::selectPortMapSwitch,
+                onAll = vm::setAllPortMapSwitches,
+                allLabel = "All ${port.switches.size} map switches",
+            )
+        },
+    )
+}
+
+@Composable
+private fun DirectInjectorWriteBand(
+    state: DualInjectionUiState,
+    writeTarget: WriteTarget,
+    revLabelUpper: String,
+    vm: DualInjectionViewModel,
+) {
     val direct = state.direct
+    val result = direct.result
+    val values = buildInjectorBandValues(
+        hasDualFuelSlots = direct.hasDualFuelSlots,
+        revLabelUpper = revLabelUpper,
+        beforeE0 = direct.beforeE0,
+        beforeE100 = direct.beforeE100,
+        afterE0 = result?.krkteE0MsPerPct,
+        afterE100 = result?.krkteE100MsPerPct,
+    )
+    val reason = when {
+        state.binReading || state.rereadPending -> "Waiting for the BIN to re-read"
+        !direct.hasDefinition -> "KRKATE_GDI is not in this definition"
+        direct.errorMessage != null -> direct.errorMessage
+        else -> null
+    }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+    WriteBand(
+        title = "KRKATE_GDI",
+        what = "KRKATE_GDI",
+        target = writeTarget,
+        onWrite = { vm.writeDirectInjector() },
+        enabled = state.canWriteDirectKrkte,
+        values = values,
+        reason = reason,
+        status = direct.writeOutcome.toWriteStatus(),
+        modifier = Modifier.testTag("med17-direct-write-band"),
+        options = {
+            MapSwitchPicker(
+                switches = direct.switches,
+                selected = direct.selectedSwitch,
+                all = direct.allSwitches,
+                onSelect = vm::selectDirectMapSwitch,
+                onAll = vm::setAllDirectMapSwitches,
+                allLabel = "All ${direct.switches.size} map switches",
+            )
+        },
+    )
+}
+
+@Composable
+private fun DeadTimeWriteBand(
+    state: DualInjectionUiState,
+    writeTarget: WriteTarget,
+    revLabelUpper: String,
+    vm: DualInjectionViewModel,
+) {
+    val port = state.port
+    val origMap = port.tvubPfiMap?.second
+    val calcMap = port.tvubCalculatedMap
+    val before14v = origMap?.let { sampleAt14v(it) }
+    val after14v = calcMap?.let { sampleAt14v(it) }
+    val values = if (before14v != null && after14v != null) {
+        listOf(
+            WriteBandValue(
+                label = "14 V IN $revLabelUpper",
+                before = String.format(Locale.ROOT, "%.3f", before14v),
+                after = String.format(Locale.ROOT, "%.3f", after14v),
+                unit = "ms",
+                change = DualInjectionHelpers.formatDeltaPercent(before14v, after14v),
+            ),
+        )
+    } else {
+        emptyList()
+    }
+    val reason = when {
+        state.binReading || state.rereadPending -> "Waiting for the BIN to re-read"
+        !port.hasTvubDefinition -> "TVUB_PFI is not in this definition"
+        port.tvubError != null -> port.tvubError
+        else -> null
+    }
+
+    WriteBand(
+        title = "TVUB_PFI",
+        what = "TVUB_PFI",
+        target = writeTarget,
+        onWrite = { vm.writePortTvub() },
+        enabled = state.canWritePortTvub,
+        values = values,
+        reason = reason,
+        status = port.tvubWriteOutcome.toWriteStatus(),
+        modifier = Modifier.testTag("med17-tvub-write-band"),
+    )
+}
+
+private fun buildInjectorBandValues(
+    hasDualFuelSlots: Boolean,
+    revLabelUpper: String,
+    beforeE0: Double?,
+    beforeE100: Double?,
+    afterE0: Double?,
+    afterE100: Double?,
+): List<WriteBandValue> {
+    if (afterE0 == null) return emptyList()
+    return if (hasDualFuelSlots && afterE100 != null) {
+        listOf(
+            WriteBandValue(
+                label = "E0 IN $revLabelUpper",
+                before = beforeE0?.let(DualInjectionHelpers::format6) ?: "—",
+                after = DualInjectionHelpers.format6(afterE0),
+                unit = "ms/%",
+                change = DualInjectionHelpers.formatDeltaPercent(beforeE0, afterE0),
+            ),
+            WriteBandValue(
+                label = "E100 IN $revLabelUpper",
+                before = beforeE100?.let(DualInjectionHelpers::format6) ?: "—",
+                after = DualInjectionHelpers.format6(afterE100),
+                unit = "ms/%",
+                change = DualInjectionHelpers.formatDeltaPercent(beforeE100, afterE100),
+            ),
+        )
+    } else {
+        listOf(
+            WriteBandValue(
+                label = "IN $revLabelUpper",
+                before = beforeE0?.let(DualInjectionHelpers::format6) ?: "—",
+                after = DualInjectionHelpers.format6(afterE0),
+                unit = "ms/%",
+                change = DualInjectionHelpers.formatDeltaPercent(beforeE0, afterE0),
+            ),
+        )
+    }
+}
+
+private fun sampleAt14v(map: Map3d): Double? {
+    if (map.zAxis.isEmpty() || map.zAxis[0].isEmpty()) return null
+    val isColumn = map.zAxis.size > 1 && map.zAxis[0].size == 1
+    val axis = if (isColumn) map.yAxis else map.xAxis
+    if (axis.isEmpty()) return map.zAxis[0][0]
+    val idx = axis.indices.minByOrNull { abs(axis[it] - 14.0) } ?: 0
+    return if (isColumn) map.zAxis.getOrNull(idx)?.firstOrNull() else map.zAxis[0].getOrNull(idx)
+}
+
+@Composable
+internal fun MissingDefinitionPlate(
+    mapName: String,
+    onOpenSetup: (() -> Unit)?,
+) {
+    val colors = TqTheme.colors
+    Plate(
+        modifier = Modifier.fillMaxWidth().testTag("med17-missing-definition"),
+        variant = PlateVariant.Amber,
+        contentPadding = PaddingValues(16.dp),
     ) {
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            tonalElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text("Direct Injector (GDI) Scaling", style = MaterialTheme.typography.titleMedium)
-            }
-        }
-
-        // Old DI injector
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            tonalElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Stock Direct Injector", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    var gdiPresetExpanded by remember { mutableStateOf(false) }
-                    Box {
-                        OutlinedButton(onClick = { gdiPresetExpanded = true }) { Text("Presets") }
-                        DropdownMenu(expanded = gdiPresetExpanded, onDismissRequest = { gdiPresetExpanded = false }) {
-                            InjectorPresets.engines.forEach { engine ->
-                                val presets = InjectorPresets.byEngineAndType(engine, InjectorType.GDI)
-                                if (presets.isNotEmpty()) {
-                                    DropdownMenuItem(text = { Text(engine, fontWeight = FontWeight.Bold) }, onClick = {}, enabled = false)
-                                    presets.forEach { preset ->
-                                        DropdownMenuItem(
-                                            text = { Text("  ${preset.name} (${preset.flowRateCcPerMin} cc/min @ ${preset.fuelPressureBar} bar abs)") },
-                                            onClick = {
-                                                vm.applyDirectPreset(preset.flowRateCcPerMin, preset.fuelPressureBar)
-                                                gdiPresetExpanded = false
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(value = direct.oldFlowRate, onValueChange = { vm.updateDirectOldFlowRate(it) }, label = { Text("Flow Rate (cc/min)") }, modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(value = direct.oldPressure, onValueChange = { vm.updateDirectOldPressure(it) }, label = { Text("Fuel Pressure (bar, absolute)") }, modifier = Modifier.weight(1f), singleLine = true)
-                }
-            }
-        }
-
-        // New DI injector
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            tonalElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text("New Direct Injector", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(value = direct.newFlowRate, onValueChange = { vm.updateDirectNewFlowRate(it) }, label = { Text("Flow Rate (cc/min)") }, modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(value = direct.newPressure, onValueChange = { vm.updateDirectNewPressure(it) }, label = { Text("Fuel Pressure (bar, absolute)") }, modifier = Modifier.weight(1f), singleLine = true)
-                }
-            }
-        }
-
-        // Calculate
-        Button(onClick = { vm.calculateDirectScaling() }) {
-            Text("Calculate DI KRKATE Scale Factor")
-        }
-
-        direct.errorMessage?.let {
-            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-        }
-        direct.scalingResult?.let { result ->
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f),
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Result", style = MaterialTheme.typography.titleSmall)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        "KRKATE_GDI scale factor: %.6f".format(Locale.ROOT, result.scaleFactor),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontFamily = FontFamily.Monospace
-                    )
-                    val cur = direct.currentKrkteGdi
-                    if (cur != null) {
-                        val newValue = cur * result.scaleFactor
-                        Text(
-                            "Current KRKATE_GDI: %.6f  →  New: %.6f".format(Locale.ROOT, cur, newValue),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    } else {
-                        Text(
-                            "KRKATE_GDI_new = KRKATE_GDI_old × %.6f".format(Locale.ROOT, result.scaleFactor),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
-                    if (result.warnings.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        result.warnings.forEach { warning ->
-                            Text(warning, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
+                StatusDot(StatusKind.Warn, size = 8.dp)
+                Text(
+                    "$mapName is not in this definition",
+                    style = TqTheme.typography.bodyMedium,
+                    color = colors.text,
+                )
             }
-        }
-
-        // Write to Binary
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            tonalElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text("Write to Binary", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 12.dp))
-
-                WritePfiPrerequisiteRow("BIN file", if (state.binLoaded) state.binFileName!! else "Not loaded", state.binLoaded)
-                WritePfiPrerequisiteRow("KRKATE_GDI map", if (direct.gdiMapConfigured) direct.gdiMap!!.first.tableName else "Not configured", direct.gdiMapConfigured)
-                WritePfiPrerequisiteRow("Scale factor", if (direct.scalingResult != null) "%.6f".format(Locale.ROOT, direct.scalingResult.scaleFactor) else "Not calculated", direct.scalingResult != null)
-                if (direct.currentKrkteGdi != null) {
-                    Text(
-                        "KRKATE_GDI in BIN: %.6f ms/%%".format(Locale.ROOT, direct.currentKrkteGdi),
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = 4.dp).testTag("dual-injection-gdi-current")
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Button(
-                        onClick = { vm.requestDirectKrkteWrite(writeTarget) },
-                        enabled = state.canWriteDirectKrkte && writeTarget.isWritable
-                    ) {
-                        Text(writeTarget.writeLabel("KRKATE_GDI"))
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    WriteStatusLine(
-                        status = direct.writeOutcome.toWriteStatus(),
-                        modifier = Modifier.testTag("dual-injection-write-status")
-                    )
-                }
-                WriteTargetNote(writeTarget)
-
-                if (direct.ds1Slots.hasSlots) {
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
-                    Text(
-                        "DS1 Map-Switch KRKATE_GDI Slots (${direct.ds1Slots.totalCount} detected: " +
-                            "${direct.ds1Slots.gasolineSlots.size} Gasoline + ${direct.ds1Slots.ethanolSlots.size} Ethanol)",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "DS1 reads these slots, not the native scalar.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = direct.ds1Scope == Ds1KrkateSlotScope.ALL_GASOLINE,
-                            onClick = { vm.setDirectDs1Scope(Ds1KrkateSlotScope.ALL_GASOLINE) },
-                            label = { Text("Gasoline (${direct.ds1Slots.gasolineSlots.size})") },
-                            modifier = Modifier.testTag("dual-injection-gdi-ds1-scope-gas")
-                        )
-                        FilterChip(
-                            selected = direct.ds1Scope == Ds1KrkateSlotScope.ALL_ETHANOL,
-                            onClick = { vm.setDirectDs1Scope(Ds1KrkateSlotScope.ALL_ETHANOL) },
-                            label = { Text("Ethanol (${direct.ds1Slots.ethanolSlots.size})") },
-                            modifier = Modifier.testTag("dual-injection-gdi-ds1-scope-eth")
-                        )
-                        FilterChip(
-                            selected = direct.ds1Scope == Ds1KrkateSlotScope.ALL_SWITCH_AND_NATIVE,
-                            onClick = { vm.setDirectDs1Scope(Ds1KrkateSlotScope.ALL_SWITCH_AND_NATIVE) },
-                            label = { Text("All Slots + Native (${direct.ds1TargetCount})") },
-                            modifier = Modifier.testTag("dual-injection-gdi-ds1-scope-all")
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedButton(
-                            onClick = { vm.requestDirectDs1Write(writeTarget) },
-                            enabled = state.binLoaded && direct.scalingResult != null && direct.ds1TargetCount > 0 && writeTarget.isWritable,
-                            modifier = Modifier.testTag("dual-injection-gdi-write-ds1")
-                        ) {
-                            Text(writeTarget.writeLabel("DS1 KRKATE_GDI (${direct.ds1TargetCount})"))
-                        }
-                        WriteStatusLine(
-                            status = direct.ds1WriteOutcome.toWriteStatus(),
-                            modifier = Modifier.testTag("dual-injection-gdi-ds1-status")
-                        )
-                    }
-                }
-
-                if (!state.canWriteDirectKrkte) {
-                    val message = when {
-                        !state.binLoaded -> "Load a BIN file to write."
-                        !direct.gdiMapConfigured -> "Configure the KRKATE_GDI map definition in Setup."
-                        direct.scalingResult == null -> "Calculate a scale factor first."
-                        else -> ""
-                    }
-                    if (message.isNotEmpty()) {
-                        Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
-                    }
-                }
+            if (onOpenSetup != null) {
+                TqOutlineButton(
+                    text = "Open Setup",
+                    onClick = onOpenSetup,
+                    size = TqButtonSize.SMALL,
+                    modifier = Modifier.testTag("med17-open-setup"),
+                )
             }
         }
     }

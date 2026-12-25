@@ -1,0 +1,204 @@
+package ui.screens.dualinjection
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import data.model.EcuPlatform
+import data.project.CarContext
+import data.project.draft.Draft
+import data.project.draft.WriteTarget
+import di.FakeBinWriteGateway
+import di.FakeCalibrationRepository
+import di.FakeCarSettingsRepository
+import di.LocalMxTKoin
+import di.MxTKoin
+import di.TestDispatcherProvider
+import di.fakeMxTModule
+import di.fakeTableDef
+import domain.math.map.Map3d
+import domain.port.BinWriteOutcome
+import domain.port.CalibrationMapSlot
+import domain.port.CalibrationState
+import domain.port.DualInjectionSettings
+import domain.port.PrimaryFuelingSettings
+import kotlinx.coroutines.test.StandardTestDispatcher
+import org.junit.jupiter.api.io.TempDir
+import org.koin.core.parameter.parametersOf
+import ui.theme.MxTTheme
+import java.nio.file.Path
+import java.time.Instant
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+/**
+ * Pure synthetic tests for MED17 Injectors capability gating (DI-only vs PFI+GDI), single-switch
+ * vs all-switch atomic E0+E100 writes, and #288 live-BIN / definition guard.
+ */
+@OptIn(ExperimentalTestApi::class)
+class Med17InjectorsCapabilityAndWriteTest {
+
+    @Test
+    fun `DI-only definition hides Port Injector and Dead Time pills and omits MapSwitchPicker`(
+        @TempDir tempDir: Path,
+    ) = runDesktopComposeUiTest(width = 1100, height = 800) {
+        val binFile = tempDir.resolve("di_only.bin").toFile().apply { writeBytes(ByteArray(256)) }
+        val gdiDef = fakeTableDef("KRKATE", "Direct injector constant", "ms/%", rows = 1, cols = 1, zAddress = 0x100)
+        val gdiMap = Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(0.0322)))
+        val cal = FakeCalibrationRepository(
+            CalibrationState(
+                tables = listOf(gdiDef to gdiMap),
+                tableDefinitions = listOf(gdiDef),
+                binFile = binFile,
+                mapSource = binFile,
+            ),
+        ).apply { assignSlot(CalibrationMapSlot.KRKTE_GDI, gdiDef to gdiMap) }
+        val draft = Draft(carId = "c-di", number = 1, parent = 0, binFile = binFile, createdAt = Instant.EPOCH)
+        val binWriter = FakeBinWriteGateway(WriteTarget.ToDraft(draft))
+        val settings = FakeCarSettingsRepository(
+            initialPrimaryFueling = PrimaryFuelingSettings(displacement = 2.48, numCylinders = 5),
+            initialDualInjection = DualInjectionSettings(directInjectorFlowRateCcMin = 1077.0),
+        )
+        val koinApp = MxTKoin.createApplication(
+            listOf(
+                fakeMxTModule(
+                    dispatchers = TestDispatcherProvider(StandardTestDispatcher()),
+                    calibration = cal,
+                    binWriter = binWriter,
+                    settings = settings,
+                ),
+            ),
+        )
+        try {
+            val ctx = CarContext.forPlatform(EcuPlatform.MED17)
+            val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "di-only")
+            val vm = scope.get<DualInjectionViewModel> { parametersOf(ctx) }
+
+            setContent {
+                MxTTheme {
+                    CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
+                        Med17InjectorsScreen(viewModel = vm)
+                    }
+                }
+            }
+
+            onNodeWithTag("med17-injectors-view-direct").assertExists()
+            onAllNodesWithTag("med17-injectors-view-port").assertCountEquals(0)
+            onAllNodesWithTag("med17-injectors-view-dead-time").assertCountEquals(0)
+            onAllNodesWithTag("map-switch-picker").assertCountEquals(0)
+            onNodeWithText("KRKATE_GDI").assertExists()
+
+            onNode(hasText("Write KRKATE_GDI to Rev. 1") and hasClickAction()).performClick()
+            waitForIdle()
+            assertEquals(1, binWriter.writtenBatches.size)
+            assertEquals(listOf("KRKATE"), binWriter.writtenBatches.single().second.map { it.first.tableName })
+
+            vm.close()
+            scope.close()
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    @Test
+    fun `Port Injector writes selected switch E0 plus E100 or all switches atomically and refuses stale BIN`(
+        @TempDir tempDir: Path,
+    ) = runDesktopComposeUiTest(width = 1100, height = 800) {
+        val binFile = tempDir.resolve("ds1.bin").toFile().apply { writeBytes(ByteArray(512)) }
+        val nativeDef = fakeTableDef("Conv rel fuel mass rk to effective inj time te or intake man inj PFI", "KRKATEPFI", "ms/%", 1, 1, zAddress = 0x100)
+        val gas0 = fakeTableDef("KRKATEPFI Gasoline 0", "Port KRKATEPFI Gasoline 0", "ms/%", 1, 1, zAddress = 0x110)
+        val eth0 = fakeTableDef("KRKATEPFI Ethanol 0", "Port KRKATEPFI Ethanol 0", "ms/%", 1, 1, zAddress = 0x120)
+        val gas2 = fakeTableDef("KRKATEPFI Gasoline 2", "Port KRKATEPFI Gasoline 2", "ms/%", 1, 1, zAddress = 0x130)
+        val eth2 = fakeTableDef("KRKATEPFI Ethanol 2", "Port KRKATEPFI Ethanol 2", "ms/%", 1, 1, zAddress = 0x140)
+        val scalar = { v: Double -> Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(v))) }
+        val tables = listOf(
+            nativeDef to scalar(0.2384),
+            gas0 to scalar(0.2384),
+            eth0 to scalar(0.3720),
+            gas2 to scalar(0.2384),
+            eth2 to scalar(0.3720),
+        )
+        val cal = FakeCalibrationRepository(
+            CalibrationState(
+                tables = tables,
+                tableDefinitions = tables.map { it.first },
+                binFile = binFile,
+                mapSource = binFile,
+            ),
+        ).apply { assignSlot(CalibrationMapSlot.KRKTE_PFI, nativeDef to scalar(0.2384)) }
+        val draft = Draft(carId = "c-ds1", number = 1, parent = 0, binFile = binFile, createdAt = Instant.EPOCH)
+        val binWriter = FakeBinWriteGateway(WriteTarget.ToDraft(draft))
+        val settings = FakeCarSettingsRepository(
+            initialPrimaryFueling = PrimaryFuelingSettings(displacement = 2.48, numCylinders = 5),
+            initialDualInjection = DualInjectionSettings(portInjectorFlowRateCcMin = 145.0, referencePortDifferentialPressureBar = 3.0),
+        )
+        val koinApp = MxTKoin.createApplication(
+            listOf(
+                fakeMxTModule(
+                    dispatchers = TestDispatcherProvider(StandardTestDispatcher()),
+                    calibration = cal,
+                    binWriter = binWriter,
+                    settings = settings,
+                ),
+            ),
+        )
+        try {
+            val ctx = CarContext.forPlatform(EcuPlatform.MED17)
+            val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "ds1-pfi")
+            val vm = scope.get<DualInjectionViewModel> { parametersOf(ctx) }
+
+            setContent {
+                MxTTheme {
+                    CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
+                        Med17InjectorsScreen(viewModel = vm)
+                    }
+                }
+            }
+
+            // Pick 440 cc/min, choose Map switch 2, write -> writes Gasoline 2 (E0) + Ethanol 2 (E100) only
+            onNodeWithTag("med17-injector-flow").performTextReplacement("440")
+            onNodeWithTag("map-switch-picker").performClick()
+            waitForIdle()
+            onNodeWithTag("map-switch-option-2").performClick()
+            waitForIdle()
+            onNode(hasText("Write KRKATE_PFI to Rev. 1") and hasClickAction()).performClick()
+            waitForIdle()
+
+            assertEquals(1, binWriter.writtenBatches.size)
+            val sw2Write = binWriter.writtenBatches.last().second
+            assertEquals(listOf("KRKATEPFI Gasoline 2", "KRKATEPFI Ethanol 2"), sw2Write.map { it.first.tableName })
+            assertEquals(0.078790, sw2Write[0].second.zAxis[0][0], 1e-5)
+            assertEquals(0.123145, sw2Write[1].second.zAxis[0][0], 1e-5)
+
+            // Tick "All 2 map switches" and write -> writes all switch slots + native atomically
+            onNodeWithTag("map-switch-all").performClick()
+            waitForIdle()
+            onNode(hasText("Write KRKATE_PFI to Rev. 1") and hasClickAction()).performClick()
+            waitForIdle()
+            assertEquals(2, binWriter.writtenBatches.size)
+            assertEquals(5, binWriter.writtenBatches.last().second.size)
+
+            // #288: Switch BIN underneath -> write must refuse without touching BinWriteGateway
+            val otherBin = tempDir.resolve("other.bin").toFile().apply { writeBytes(ByteArray(512)) }
+            cal.updateState { it.copy(binFile = otherBin, mapSource = otherBin) }
+            val refused = vm.writePortInjector()
+            assertIs<BinWriteOutcome.Error>(refused)
+            assertTrue(refused.message.contains("BIN changed", ignoreCase = true))
+            assertEquals(2, binWriter.writtenBatches.size)
+
+            vm.close()
+            scope.close()
+        } finally {
+            koinApp.close()
+        }
+    }
+}
