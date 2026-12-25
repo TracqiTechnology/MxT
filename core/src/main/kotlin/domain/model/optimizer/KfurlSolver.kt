@@ -525,6 +525,13 @@ object KfurlSolver {
         return Map3d(currentMap.xAxis.copyOf(), currentMap.yAxis.copyOf(), newZ)
     }
 
+    /** How far [result]'s KFURL at [rpm] stands from its one value for the whole rev range: 1.0 is the same. */
+    fun shapeAtRpm(result: SolverResult, rpm: Double): Double {
+        val perRpm = result.perRpmKfurl?.rpmValues?.sortedBy { it.first }
+        val at = interpolateAtRpm(rpm, perRpm, result.optimalKfurl)
+        return if (at > 0.0 && result.optimalKfurl > 0.0) at / result.optimalKfurl else 1.0
+    }
+
     private fun interpolateAtRpm(
         rpm: Double,
         perRpm: List<Pair<Double, Double>>?,

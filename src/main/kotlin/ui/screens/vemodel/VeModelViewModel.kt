@@ -140,6 +140,8 @@ class VeModelViewModel(
     companion object {
         const val KFURL_TWICE_REASON = "KFURL is defined twice — select one in Setup"
         const val KFPRG_TWICE_REASON = "KFPRG is defined twice — select one in Setup"
+        const val MIN_SAMPLES = 20
+        const val WRITTEN_REASON = "Written from these logs. Log the car again for a further correction"
         const val KFPRG_LIMIT_REASON = "KFPRG fit ended at the 0–400 hPa search limit"
 
         fun kfprgBelowZeroReason(rpm: Double): String =
@@ -162,8 +164,30 @@ class VeModelViewModel(
     private data class ParsedVeSamples(
         val allSamples: List<KfurlSolver.MeasuredPressureSample>,
         val wotEntries: List<OptimizerCalculator.WotLogEntry>,
-        val error: String?
+        val error: String?,
+        /** The logs hold half the pressure (a 5120 sensor), whatever the car's setting says. */
+        val from5120: Boolean = false
     )
+
+    /** What the fits make of one set of logs and maps: kept, so a click on the page does not search again. */
+    private data class Fits(
+        val kfurlRefusal: String?,
+        val kfprgRefusal: String?,
+        val kfpbrkRefusal: String?,
+        val kfurlCalculated: Map3d?,
+        val kfprgCalculated: Map3d?,
+        val kfpbrkCalculated: Map3d?,
+        val kfurl: KfurlSolver.SolverResult?,
+        val kfprg: KfprgSolver.SolverResult?
+    )
+
+    private var fitsKey: List<Any?>? = null
+    private var fits: Fits? = null
+
+    /** The maps last written and what they were calculated from: the same logs must not correct them twice. */
+    private data class Written(val logs: String?, val bin: File?, val maps: Set<String>)
+
+    private var written: Written? = null
 
     private var lastLoadedKey: String? = null
     private var parsedKey: String? = null
@@ -261,7 +285,14 @@ class VeModelViewModel(
         val pending = _uiState.value.pendingWrite ?: return null
         _uiState.update { it.copy(pendingWrite = null) }
         val outcome = session.binWriter.writeBatchToDraft(pending.batch)
-        _uiState.update { it.copy(writeOutcome = outcome) }
+        synchronized(stateLock) {
+            if (outcome is BinWriteOutcome.Success) {
+                val bin = session.calibration.state.value.binFile
+                val before = written?.takeIf { it.logs == parsedKey && it.bin == bin }?.maps.orEmpty()
+                written = Written(parsedKey, bin, before + pending.mapNames)
+            }
+            _uiState.update { projectStateLocked(it.copy(writeOutcome = outcome)) }
+        }
         return outcome
     }
 
@@ -390,7 +421,7 @@ class VeModelViewModel(
         )
         if (optSamples.isNotEmpty()) {
             val wotEntries = OptimizerCalculator.filterWotEntries(optValues, 80.0)
-            return ParsedVeSamples(optSamples, wotEntries, error = null)
+            return ParsedVeSamples(optSamples, wotEntries, error = null, from5120 = opt?.normalizedFrom5120 == true)
         }
 
         // Fallback for Alpha-N / non-setpoint logs (e.g., pvdks_w + pus_w + rl_w without pssol_w/ldtvm)
@@ -407,12 +438,19 @@ class VeModelViewModel(
             unhalve5120 = supports5120
         )
         if (alphaSamples.isNotEmpty()) {
-            return ParsedVeSamples(alphaSamples, emptyList(), error = null)
+            val halved = supports5120 && is5120Baro(alphaData[Me7LogFileContract.Header.BAROMETRIC_PRESSURE_HEADER].orEmpty())
+            return ParsedVeSamples(alphaSamples, emptyList(), error = null, from5120 = halved)
         }
 
         val reason = opt?.fatalError
-            ?: "Could not analyze $label: logs must include nmot, pvdks_w, pus_w, and rl_w (or mshfm_w)."
+            ?: "Could not analyze $label: logs must include nmot, mshfm_w, msdk_w, pvdks_w, pus_w and rl_w."
         return ParsedVeSamples(emptyList(), emptyList(), error = reason)
+    }
+
+    /** A barometric pressure around half of sea level is a 5120 sensor's halved signal, not an altitude. */
+    private fun is5120Baro(values: List<Double>): Boolean {
+        val finite = values.filter { it.isFinite() && it > 0.0 }.sorted()
+        return finite.isNotEmpty() && finite[finite.size / 2] in 350.0..560.0
     }
 
     private fun extractPressureSamples(
@@ -435,10 +473,7 @@ class VeModelViewModel(
         val tansValues = logData[Me7LogFileContract.Header.INTAKE_TEMPERATURE_HEADER]
         val hasTans = tansValues != null && tansValues.size == rpms.size
 
-        val baroScale = if (unhalve5120) {
-            val finiteBaro = pusValues.filter { it.isFinite() && it > 0.0 }.sorted()
-            if (finiteBaro.isNotEmpty() && finiteBaro[finiteBaro.size / 2] in 350.0..560.0) 2.0 else 1.0
-        } else 1.0
+        val baroScale = if (unhalve5120 && is5120Baro(pusValues)) 2.0 else 1.0
 
         val finiteRlMax = if (hasRl) rlValues!!.filter { it.isFinite() }.maxOrNull() else null
         val rlScale = if (finiteRlMax != null && finiteRlMax < 3.0) 100.0 else 1.0
@@ -486,7 +521,7 @@ class VeModelViewModel(
 
     private fun projectStateLocked(prev: VeModelUiState): VeModelUiState {
         val cal = session.calibration.state.value
-        val hack5120 = session.settings.hack5120.value
+        val hack5120 = session.settings.hack5120.value || (!logsLoading && parsedSamples?.from5120 == true)
         val currentRevLabel = session.workspace.openBinRevision()?.let(::revLabel)
 
         val kfurlSelection = KfurlSolver.selectKfurl(cal.tables, session.calibration.findMap(CalibrationMapSlot.KFURL))
@@ -541,97 +576,125 @@ class VeModelViewModel(
             ?: KfprgSolver.DEFAULT_KFPRG
 
         // Refusals & proposals
-        var kfurlRefusal: String? = null
-        var kfprgRefusal: String? = null
-        var kfpbrkRefusal: String? = null
-        var kfurlCalculated: Map3d? = null
-        var kfprgCalculated: Map3d? = null
-        var kfpbrkCalculated: Map3d? = null
-        var solvedKfurlResult: KfurlSolver.SolverResult? = null
-        var solvedKfprgResult: KfprgSolver.SolverResult? = null
+        val key = listOf(editKey, System.identityHashCode(cal.tables), session.settings.profileVersion.value, logsLoading)
+        val solved = fits?.takeIf { fitsKey == key } ?: run {
+            var kfurlRefusal: String? = null
+            var kfprgRefusal: String? = null
+            var kfpbrkRefusal: String? = null
+            var kfurlCalculated: Map3d? = null
+            var kfprgCalculated: Map3d? = null
+            var kfpbrkCalculated: Map3d? = null
+            var solvedKfurlResult: KfurlSolver.SolverResult? = null
+            var solvedKfprgResult: KfprgSolver.SolverResult? = null
 
-        if (noKfurlReason != null || currentKfurlPhysical == null) {
-            kfurlRefusal = noKfurlReason
-            kfprgRefusal = noKfurlReason
-            kfpbrkRefusal = noKfurlReason
-        } else {
-            if (kfprgSelection.definedTwice) {
-                kfprgRefusal = KFPRG_TWICE_REASON
-            }
-            if (allSamples.size >= 20) {
-                solvedKfurlResult = KfurlSolver.solveFromMeasuredPressure(
-                    samples = allSamples,
-                    currentKfurl = currentKfurlPhysical,
-                    kfprgHpa = currentKfprgPhysical,
-                    kfpbrkMap = kfpbrkPair?.second
-                )
-                val bestKfurlPhysical = solvedKfurlResult?.optimalKfurl ?: currentKfurlPhysical
-                if (kfurlPair != null && solvedKfurlResult != null) {
-                    kfurlCalculated = KfurlSolver.buildSuggestedMap(
-                        currentMap = kfurlPair.second,
-                        optimalKfurl = solvedKfurlResult.optimalKfurl,
-                        perRpmValues = solvedKfurlResult.perRpmKfurl?.rpmValues,
-                        kfurlZScale = kfurlZScale
-                    )
+            val tooFew = allSamples.size in 1 until MIN_SAMPLES
+            if (noKfurlReason != null || currentKfurlPhysical == null) {
+                kfurlRefusal = noKfurlReason
+                kfprgRefusal = noKfurlReason
+                kfpbrkRefusal = noKfurlReason
+            } else if (tooFew) {
+                val reason = "${allSamples.size} usable samples in these logs, $MIN_SAMPLES are needed"
+                kfurlRefusal = reason
+                kfprgRefusal = reason
+                kfpbrkRefusal = reason
+            } else {
+                if (kfprgSelection.definedTwice) {
+                    kfprgRefusal = KFPRG_TWICE_REASON
                 }
-
-                if (!kfprgSelection.definedTwice) {
-                    when (
-                        val prgOutcome = KfprgSolver.fitFromMeasuredPressure(
-                            samples = solverSamples,
-                            kfurl = bestKfurlPhysical,
-                            kfpbrkMap = kfpbrkPair?.second,
-                            currentKfprg = currentKfprgPhysical
+                if (allSamples.size >= MIN_SAMPLES) {
+                    solvedKfurlResult = KfurlSolver.solveFromMeasuredPressure(
+                        samples = allSamples,
+                        currentKfurl = currentKfurlPhysical,
+                        kfprgHpa = currentKfprgPhysical,
+                        kfpbrkMap = kfpbrkPair?.second
+                    )
+                    val bestKfurlPhysical = solvedKfurlResult?.optimalKfurl ?: currentKfurlPhysical
+                    if (kfurlPair != null && solvedKfurlResult != null) {
+                        kfurlCalculated = KfurlSolver.buildSuggestedMap(
+                            currentMap = kfurlPair.second,
+                            optimalKfurl = solvedKfurlResult.optimalKfurl,
+                            perRpmValues = solvedKfurlResult.perRpmKfurl?.rpmValues,
+                            kfurlZScale = kfurlZScale
                         )
-                    ) {
-                        is KfprgSolver.FitOutcome.Fitted -> {
-                            val suggestion = kfprgPair?.let {
-                                KfprgSolver.buildSuggestedMap(
-                                    currentMap = it.second,
-                                    result = prgOutcome.result,
-                                    kfprgZScale = kfprgZScale
-                                )
+                    }
+                    // What is left for KFPRG and KFPBRK after KFURL: the load with KFURL's shape over rpm taken
+                    // out. Fitted against one KFURL they would correct that shape a second time.
+                    val perRpm = solvedKfurlResult?.takeIf { (kfurlPair?.second?.zAxis?.sumOf { it.size } ?: 0) > 1 }
+                    val afterKfurl = if (perRpm == null) solverSamples else solverSamples.map {
+                        it.copy(actualLoadPct = it.actualLoadPct / KfurlSolver.shapeAtRpm(perRpm, it.rpm))
+                    }
+
+                    if (!kfprgSelection.definedTwice) {
+                        when (
+                            val prgOutcome = KfprgSolver.fitFromMeasuredPressure(
+                                samples = afterKfurl,
+                                kfurl = bestKfurlPhysical,
+                                kfpbrkMap = kfpbrkPair?.second,
+                                currentKfprg = currentKfprgPhysical
+                            )
+                        ) {
+                            is KfprgSolver.FitOutcome.Fitted -> {
+                                val suggestion = kfprgPair?.let {
+                                    KfprgSolver.buildSuggestedMap(
+                                        currentMap = it.second,
+                                        result = prgOutcome.result,
+                                        kfprgZScale = kfprgZScale
+                                    )
+                                }
+                                // A refused KFPRG stays as the file has it, so KFPBRK and the chart keep the file's.
+                                if (suggestion is KfprgSolver.Suggestion.BelowZero) {
+                                    kfprgRefusal = kfprgBelowZeroReason(suggestion.rpm)
+                                } else {
+                                    solvedKfprgResult = prgOutcome.result
+                                    kfprgCalculated = (suggestion as? KfprgSolver.Suggestion.Built)?.map
+                                }
                             }
-                            // A refused KFPRG stays as the file has it, so KFPBRK and the chart keep the file's.
-                            if (suggestion is KfprgSolver.Suggestion.BelowZero) {
-                                kfprgRefusal = kfprgBelowZeroReason(suggestion.rpm)
-                            } else {
-                                solvedKfprgResult = prgOutcome.result
-                                kfprgCalculated = (suggestion as? KfprgSolver.Suggestion.Built)?.map
+                            is KfprgSolver.FitOutcome.AtSearchLimit -> {
+                                kfprgRefusal = KFPRG_LIMIT_REASON
                             }
+                            KfprgSolver.FitOutcome.InsufficientData -> Unit
                         }
-                        is KfprgSolver.FitOutcome.AtSearchLimit -> {
-                            kfprgRefusal = KFPRG_LIMIT_REASON
-                        }
-                        KfprgSolver.FitOutcome.InsufficientData -> Unit
+                    }
+
+                    val bestKfprgPhysical = solvedKfprgResult?.optimalKfprg ?: currentKfprgPhysical
+                    if (kfpbrkPair != null) {
+                        val delta = if (wotEntries.isNotEmpty()) {
+                            OptimizerCalculator.suggestKfpbrkDelta(wotEntries, kfpbrkPair.second)
+                        } else null
+                        kfpbrkCalculated = delta?.suggested
+                            ?: AlphaNDiagnostic.suggestKfpbrkFromMeasuredPressure(
+                                samples = afterKfurl,
+                                kfurl = bestKfurlPhysical,
+                                kfprg = bestKfprgPhysical,
+                                kfpbrkMap = kfpbrkPair.second
+                            )
                     }
                 }
-
-                val bestKfprgPhysical = solvedKfprgResult?.optimalKfprg ?: currentKfprgPhysical
-                if (kfpbrkPair != null) {
-                    val delta = if (wotEntries.isNotEmpty()) {
-                        OptimizerCalculator.suggestKfpbrkDelta(wotEntries, kfpbrkPair.second)
-                    } else null
-                    kfpbrkCalculated = delta?.suggested
-                        ?: AlphaNDiagnostic.suggestKfpbrkFromMeasuredPressure(
-                            samples = solverSamples,
-                            kfurl = bestKfurlPhysical,
-                            kfprg = bestKfprgPhysical,
-                            kfpbrkMap = kfpbrkPair.second
-                        )
-                }
             }
+            Fits(
+                kfurlRefusal, kfprgRefusal, kfpbrkRefusal, kfurlCalculated, kfprgCalculated, kfpbrkCalculated,
+                solvedKfurlResult, solvedKfprgResult
+            ).also { fitsKey = key; fits = it }
         }
+        val kfurlRefusal = solved.kfurlRefusal
+        val kfprgRefusal = solved.kfprgRefusal
+        var kfpbrkRefusal = solved.kfpbrkRefusal
+        val kfurlCalculated = solved.kfurlCalculated
+        val kfprgCalculated = solved.kfprgCalculated
+        val kfpbrkCalculated = solved.kfpbrkCalculated
+        val solvedKfurlResult = solved.kfurl
+        val solvedKfprgResult = solved.kfprg
 
         if (kfpbrkPair == null) kfpbrkRefusal = "KFPBRK is not in this definition"
 
         // Heatmap & selected RPM load-vs-pressure chart
         val pressureBins = buildPressureBins(allSamples)
-        val heatmapRows = buildHeatmap(allSamples, pressureBins)
+        val rpmRows = rpmRowsOf(kfurlPair?.second, kfpbrkPair?.second)
+        val heatmapRows = buildHeatmap(allSamples, pressureBins, rpmRows)
         val selectedRpm = if (userPickedRpm && heatmapRows.any { it.rpm == working.selectedRpm }) {
             working.selectedRpm
         } else {
-            pickDefaultRpm(solverSamples, heatmapRows)
+            pickDefaultRpm(solverSamples, heatmapRows, rpmRows)
         }
 
         val activeKfurlMap = working.kfurlEdited ?: kfurlCalculated
@@ -658,18 +721,23 @@ class VeModelViewModel(
 
         // Changed-maps-only write batch
         val writeBatch = mutableListOf<Pair<String, Pair<TableDefinition, Map3d>>>()
+        // A calculated map already written from these logs would be corrected twice; a hand edit is the tuner's.
+        val done = written?.takeIf { it.logs == parsedKey && it.bin == cal.binFile }?.maps.orEmpty()
         if (!kfurlSelection.definedTwice) {
             if (kfurlPair != null && activeKfurlMap != null && kfurlRefusal == null &&
+                ("KFURL" !in done || working.kfurlEdited != null) &&
                 mapHasChangedCells(kfurlPair.first, kfurlPair.second, activeKfurlMap)
             ) {
                 writeBatch += "KFURL" to (kfurlPair.first to activeKfurlMap)
             }
             if (kfprgPair != null && activeKfprgMap != null && kfprgRefusal == null &&
+                ("KFPRG" !in done || working.kfprgEdited != null) &&
                 mapHasChangedCells(kfprgPair.first, kfprgPair.second, activeKfprgMap)
             ) {
                 writeBatch += "KFPRG" to (kfprgPair.first to activeKfprgMap)
             }
             if (kfpbrkPair != null && activeKfpbrkMap != null && kfpbrkRefusal == null &&
+                ("KFPBRK" !in done || working.kfpbrkEdited != null) &&
                 mapHasChangedCells(kfpbrkPair.first, kfpbrkPair.second, activeKfpbrkMap)
             ) {
                 writeBatch += "KFPBRK" to (kfpbrkPair.first to activeKfpbrkMap)
@@ -686,6 +754,9 @@ class VeModelViewModel(
             !cal.binLoaded -> "No BIN loaded"
             noKfurlReason != null -> noKfurlReason
             working.selectedView == VeModelView.KFPRG && kfprgRefusal != null -> kfprgRefusal
+            writeBatch.isEmpty() && done.isNotEmpty() -> WRITTEN_REASON
+            // Too few samples to fit refuses all three with one reason.
+            writeBatch.isEmpty() && kfurlRefusal != null -> kfurlRefusal
             writeBatch.isEmpty() && kfprgRefusal != null -> kfprgRefusal
             else -> null
         }
@@ -727,11 +798,19 @@ class VeModelViewModel(
         return (200..top step step).toList()
     }
 
+    /** The heatmap's rows are the engine speeds the file's maps are broken at: KFURL's, else KFPBRK's. */
+    private fun rpmRowsOf(kfurl: Map3d?, kfpbrk: Map3d?): List<Int> {
+        fun rpms(axis: Array<Double>?) =
+            axis?.filter { it > 200.0 }?.map { it.toInt() }?.distinct()?.sorted().orEmpty()
+        return rpms(kfurl?.xAxis).ifEmpty { rpms(kfurl?.yAxis) }.ifEmpty { rpms(kfpbrk?.yAxis) }
+            .ifEmpty { VeModelUiState.DEFAULT_RPM_ROWS }
+    }
+
     private fun buildHeatmap(
         samples: List<KfurlSolver.MeasuredPressureSample>,
-        pressureBins: List<Int>
+        pressureBins: List<Int>,
+        rpmRows: List<Int>
     ): List<VeHeatmapRow> {
-        val rpmRows = VeModelUiState.DEFAULT_RPM_ROWS
         val counts = Array(rpmRows.size) { IntArray(pressureBins.size) }
         val totals = IntArray(rpmRows.size)
         for (s in samples) {
@@ -747,10 +826,10 @@ class VeModelViewModel(
 
     private fun pickDefaultRpm(
         solverSamples: List<KfurlSolver.MeasuredPressureSample>,
-        rows: List<VeHeatmapRow>
+        rows: List<VeHeatmapRow>,
+        rpmRows: List<Int>
     ): Int {
         if (solverSamples.isNotEmpty()) {
-            val rpmRows = VeModelUiState.DEFAULT_RPM_ROWS
             val wotCounts = IntArray(rpmRows.size)
             for (s in solverSamples) {
                 val idx = rpmRows.indices.minByOrNull { abs(rpmRows[it] - s.rpm) } ?: continue

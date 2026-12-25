@@ -57,7 +57,6 @@ internal fun BinWriteOutcome?.toWriteStatus(): BinWriteStatus = when (this) {
  */
 @Composable
 fun Me7ProtectionScreen(
-    @Suppress("UNUSED_PARAMETER") initialTab: Int = 0,
     viewModel: Me7ProtectionViewModel? = null
 ) {
     val vm = viewModel ?: rememberMe7ProtectionViewModel()

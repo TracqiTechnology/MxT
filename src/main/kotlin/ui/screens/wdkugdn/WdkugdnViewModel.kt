@@ -94,12 +94,7 @@ data class WdkugdnUiState(
     val activeMap: Map3d? get() = editedMap ?: outputMap
 
     /** True when the cell to be written differs from the file's by more than half a count. */
-    fun differsFromFile(row: Int, col: Int): Boolean {
-        val (def, original) = wdkugdnPair ?: return false
-        val a = original.zAxis.getOrNull(row)?.getOrNull(col) ?: return false
-        val b = activeMap?.zAxis?.getOrNull(row)?.getOrNull(col) ?: return false
-        return abs(a - b) > (Hack5120Mode.linearSlope(def.zAxis) ?: 1e-6) * 0.5
-    }
+    fun differsFromFile(row: Int, col: Int): Boolean = cellDiffers(wdkugdnPair ?: return false, activeMap, row, col)
 }
 
 /**
@@ -435,7 +430,19 @@ class WdkugdnViewModel(
             outputMap = outputMap,
             editedMap = editedMap,
             refusal = refusal,
-            canWriteWdkugdn = outputMap != null && !logsLoading
+            canWriteWdkugdn = outputMap != null && !logsLoading && differs(wdkugdnPair, editedMap ?: outputMap)
         )
     }
+}
+
+private fun cellDiffers(file: Pair<TableDefinition, Map3d>, map: Map3d?, row: Int, col: Int): Boolean {
+    val (def, original) = file
+    val a = original.zAxis.getOrNull(row)?.getOrNull(col) ?: return false
+    val b = map?.zAxis?.getOrNull(row)?.getOrNull(col) ?: return false
+    return abs(a - b) > (Hack5120Mode.linearSlope(def.zAxis) ?: 1e-6) * 0.5
+}
+
+private fun differs(file: Pair<TableDefinition, Map3d>?, map: Map3d?): Boolean {
+    if (file == null || map == null) return false
+    return map.zAxis.indices.any { r -> map.zAxis[r].indices.any { c -> cellDiffers(file, map, r, c) } }
 }

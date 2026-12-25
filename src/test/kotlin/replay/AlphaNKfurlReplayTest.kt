@@ -4,6 +4,7 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 
 import domain.model.optimizer.KfprgSolver
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -15,6 +16,8 @@ import org.junit.jupiter.api.Test
 import replay.ComposeInteractions.pasteBlock
 import replay.RevisionLogsInteractions.importOnTool
 import replay.RevisionLogsInteractions.tagExists
+import ui.screens.axisrescaler.InMemoryClipboard
+import ui.screens.vemodel.VeModelViewModel
 import java.io.File
 import java.util.Locale
 import kotlin.test.assertEquals
@@ -44,14 +47,17 @@ class AlphaNKfurlReplayTest : ProjectReplayTest() {
     @Test
     fun `a 5120 file with a definition for the 5120 sensor gets twice the stock counts`() = writes(sensor5120, xdf2017, 45875)
 
-    /** The 2019 XDF has it twice, in the ECU's scale and as "2x value"; a new car reads one of them without a choice in Setup. */
+    /** The 2019 XDF has it twice, in the ECU's scale and as "2x value"; VE Model takes neither until Setup names one. */
     @Test
-    fun `a new car with a stock file gets the stock counts`() = writes(stock, xdf2019, 22938)
+    fun `a new car with a stock file is told KFURL is defined twice, and gets the stock counts once one is chosen`() =
+        writes(stock, xdf2019, 22938, chooseAfterRefusal = true)
 
     @Test
     fun `a 5120 file with KFURL chosen in the ECU's scale gets twice the stock counts`() = writes(sensor5120, xdf2019, 45875, ecuScale = true)
 
-    private fun writes(binPath: String, xdfPath: String, expected: Int, ecuScale: Boolean = false) {
+    private fun writes(
+        binPath: String, xdfPath: String, expected: Int, ecuScale: Boolean = false, chooseAfterRefusal: Boolean = false
+    ) {
         val folder = tempDir("mxt-alpha-n")
         val bin = ReplayFixtures.file(binPath).copyTo(File(folder, "car.bin"))
         ReplayFixtures.file(xdfPath).copyTo(File(folder, "car.xdf"))
@@ -59,6 +65,7 @@ class AlphaNKfurlReplayTest : ProjectReplayTest() {
         val before = bin.readBytes()
         val store = firstStart()
         val chooser = FakeFileChooser()
+        clipboard = InMemoryClipboard()
         app(chooser) {
             addCustomer("Alpha")
             val car = createCar(chooser, bin, "S4")
@@ -67,12 +74,23 @@ class AlphaNKfurlReplayTest : ProjectReplayTest() {
             waitForTag("draft-banner")
             val draft = File(store.carDir(car.id), "draft/R1.bin")
             waitUntil(timeoutMillis = WAIT_MS) { projectFixture!!.calibration.state.value.mapSource?.canonicalFile == draft.canonicalFile }
-            if (ecuScale) projectFixture!!.selectMap(
+            fun chooseEcuScale() = projectFixture!!.selectMap(
                 CalibrationMapSlot.KFURL,
                 projectFixture!!.tables.map { it.first }.single { it.tableName == "KFURL" && "2x value" !in it.tableDescription }
             )
+            if (ecuScale) chooseEcuScale()
             openStep(CalibrationStepId.VE_MODEL)
             importOnTool(chooser, listOf(log))
+            if (chooseAfterRefusal) {
+                waitUntil("the refusal shows", timeoutMillis = WAIT_MS) {
+                    onAllNodes(hasText(VeModelViewModel.KFURL_TWICE_REASON)).fetchSemanticsNodes().isNotEmpty()
+                }
+                onNode(hasText("Write", substring = true) and hasClickAction() and hasText("to Rev. 1", substring = true))
+                    .assertIsNotEnabled()
+                assertTrue(draft.readBytes().contentEquals(before), "nothing is written")
+                chooseEcuScale()
+                waitForIdle()
+            }
             // The same log suggests KFPRG and KFPBRK as well. Pasting the file's own table over them leaves KFURL the only
             // changed map, and the band writes changed maps only.
             click("vemodel-view-kfurl")
@@ -112,7 +130,7 @@ class AlphaNKfurlReplayTest : ProjectReplayTest() {
             KfprgSolver.selectKfprg(calibration.tables, calibration.findMap(CalibrationMapSlot.KFPRG)).table
         } else calibration.findMap(CalibrationMapSlot.KFPBRK)
         val text = table!!.second.zAxis.joinToString("\n") { row -> row.joinToString("\t") }
-        pasteBlock("vemodel-$map-calculated-root", "vemodel-$map-calculated-cell-0-0", text)
+        pasteBlock(clipboard!!, "vemodel-$map-calculated-root", "vemodel-$map-calculated-cell-0-0", text)
     }
 
     private fun SkikoComposeUiTest.shows(text: String): Boolean =

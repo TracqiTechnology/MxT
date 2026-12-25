@@ -128,6 +128,9 @@ class Me7ProtectionViewModel(
     private var protectionInitialized = false
     private var fuelingInitialized = false
     private var lastMapSensorSource: Pair<File?, Pair<Double, Double>?>? = null
+    /** The four points are still the file's own sensor, not typed or picked: 5120 changes how they read. */
+    private var pointsFromFile = false
+    private var pointsHack5120 = false
 
     private val _uiState: MutableStateFlow<Me7ProtectionUiState>
     val uiState: StateFlow<Me7ProtectionUiState>
@@ -177,6 +180,7 @@ class Me7ProtectionViewModel(
     // ── MAP Sensor Calculator ─────────────────────────────────────────────
 
     fun selectMapPill(pill: MapSensorPill) {
+        pointsFromFile = false
         rebuildState {
             it.copy(
                 selectedPill = pill,
@@ -193,10 +197,15 @@ class Me7ProtectionViewModel(
         selectMapPill(pill)
     }
 
-    fun updateV1(value: String) = rebuildState { it.copy(v1Text = value, selectedPill = null) }
-    fun updateP1(value: String) = rebuildState { it.copy(p1Text = value, selectedPill = null) }
-    fun updateV2(value: String) = rebuildState { it.copy(v2Text = value, selectedPill = null) }
-    fun updateP2(value: String) = rebuildState { it.copy(p2Text = value, selectedPill = null) }
+    fun updateV1(value: String) = typedPoint { it.copy(v1Text = value, selectedPill = null) }
+    fun updateP1(value: String) = typedPoint { it.copy(p1Text = value, selectedPill = null) }
+    fun updateV2(value: String) = typedPoint { it.copy(v2Text = value, selectedPill = null) }
+    fun updateP2(value: String) = typedPoint { it.copy(p2Text = value, selectedPill = null) }
+
+    private fun typedPoint(change: (Me7ProtectionUiState) -> Me7ProtectionUiState) {
+        pointsFromFile = false
+        rebuildState(change)
+    }
 
     fun requestMapSensorWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
         val s = _uiState.value
@@ -475,8 +484,11 @@ class Me7ProtectionViewModel(
             } else null)
 
         var working = state
-        if (dslgradPair != null && dslofsPair != null && dslRawKey != lastMapSensorSource) {
+        val rereadFor5120 = pointsFromFile && pointsHack5120 != hack5120
+        if (dslgradPair != null && dslofsPair != null && (dslRawKey != lastMapSensorSource || rereadFor5120)) {
             lastMapSensorSource = dslRawKey
+            pointsFromFile = true
+            pointsHack5120 = hack5120
             val matched = MapSensorWizard.matchingPill(dslgradPair, dslofsPair, hack5120)
             working = if (matched != null) {
                 working.copy(
