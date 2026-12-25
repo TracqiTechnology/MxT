@@ -88,10 +88,11 @@ class VeModelReplayTest : ProjectReplayTest() {
     @Test
     fun `with setpoints logged, the maps in the draft reproduce the measured load`() =
         car(pull(kfurl = 0.115, requestedKfurl = 0.097)) { draft, before ->
-            write(draft, before, "Write 2 maps to Rev. 1")
+            // Whatever the page offers is written: what the draft then holds is judged, not the button.
+            clickBandWrite("vemodel-write-band")
+            confirm()
+            waitUntil("the draft is written", timeoutMillis = WAIT_MS) { !draft.readBytes().contentEquals(before) }
 
-            val now = draft.readBytes()
-            assertTrue(SweepOracles.nonChecksumChangedOffsets(before, now).none { it in KFPBRK }, "KFPBRK was written")
             val defs = File(xdf).inputStream().use { XdfParser.parseToList(it) }.second.filter {
                 it.tableName in setOf("KFURL", "KFPRG", "KFPBRK") &&
                     "1/2 value" !in it.tableDescription && "2x value" !in it.tableDescription
@@ -104,6 +105,8 @@ class VeModelReplayTest : ProjectReplayTest() {
                 val load = (row.pressure * kfpbrk - kfprg) * kfurl * ftbr
                 assertEquals(row.load, load, 0.04 * row.load, "load at ${row.rpm.toInt()} rpm, ${row.pressure.toInt()} hPa")
             }
+            val changed = SweepOracles.nonChecksumChangedOffsets(before, draft.readBytes())
+            assertTrue(changed.none { it in KFPBRK }, "KFPBRK was written")
         }
 
     /** An engine whose slope is below what the search can reach drives the KFPRG fit to the end of its range. */
