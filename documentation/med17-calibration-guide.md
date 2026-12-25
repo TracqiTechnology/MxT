@@ -88,80 +88,93 @@ The 2.5T cars make insane power very easily and get into high load territory fas
 
 ## Fueling (KRKATE & Injector Scaling)
 
-Open **Fueling** and use **KRKATE** to calculate the primary fuel constant from the engine and injector inputs.
-**Injector Scaling** compares the old and new injector flows at their operating pressures and scales the
-existing constant by the ratio of those effective flows. Open a draft and review the result against the BIN
-before writing. Use [Dual Injection](#fueling-dual-injection--krkte_pfi--krkte_gdi) to scale the MED17 port and
-direct banks separately.
+The **Injectors** step calculates the injector constants from the engine, the fuel and the injector's size. It has
+a view for the port injectors (`KRKATE_PFI`), one for the direct injectors (`KRKATE_GDI`) and one for the port
+injectors' dead time (`TVUB_PFI`). A file without port injection shows the direct view only. To change the
+injectors, enter the new size; the old constant is not needed.
 
-<img src="/documentation/images/med17/fueling_med17.png" alt="MED17 Fueling with the KRKATE and Injector Scaling tabs" width="800">
+```
+KRKATE = (air density × cylinder volume) / (100 × (1/60000) × AFR × injector flow × fuel density)
+```
+
+with air density in g/dm³, cylinder volume in dm³, injector flow in cc/min and fuel density in g/cc. The result
+is in ms/%.
+
+### Flow and pressure
+
+The flow must be the one the injector has at the pressure the ECU's constant is calibrated at: **3 bar**
+differential for the port injectors and **100 bar** for the direct injectors. If the data sheet rates the
+injector at another pressure, enter that pressure as **Rated Pressure** and MxT converts the flow:
+
+```
+flow at reference = rated flow × sqrt(reference pressure / rated pressure)
+```
+
+The reference pressure belongs to the ECU and is not an input. The stock direct injectors flow 1077 cc/min
+(DAZA) and 1333 cc/min (DNWA) at 100 bar, which gives the `KRKATE_GDI` the stock files hold.
+
+### Two fuels
+
+The band holds two values, for E0 and for E100. On a DS1 file **Map switch** picks the gasoline and ethanol slot
+pair the write fills; **All map switches** fills every slot and the native constant in one write. A file without
+map-switch slots has one constant, for the fuel entered on the page.
+
+**Blend & offset...** holds an offset of up to ±25 % on every constant and, on a file without map-switch slots,
+an ethanol blend that sets the fuel's density and AFR. The button shows whatever is not neutral. The offset is
+not saved; the fuel is.
+
+### Dead time
+
+Port injectors have an opening delay that depends on battery voltage. Enter the voltage and dead time pairs from
+the data sheet, or the value at 14 V alone and MxT estimates the curve with 1/V scaling. The calculated
+`TVUB_PFI` stands beside the file's and can be edited or pasted over before writing. Direct injector dead time is
+handled by the MED17 firmware and has no table to tune.
+
+<img src="/documentation/images/med17/fueling_med17.png" alt="MED17 Injectors: the port injector view with the E0 and E100 constants in the write band" width="800">
 
 <a id="fueling-dual-injection--krkte_pfi--krkte_gdi"></a>
 
 ## Dual Injection (KRKATE_PFI & KRKATE_GDI)
 
-The 2.5T TFSI (and other MED17 dual-fuel platforms) fire both port injectors and direct injectors simultaneously. Each bank has its own injector constant (`KRKATE_PFI` / `KRKATE_GDI`). Port injector dead time is calibratable via `TVUB_PFI`, whereas GDI injector dead time and energizing curves are firmware-managed on MED17 and are not user-calibratable via a `TVUB` table. If you upgrade injectors on either bank, recalibrate that bank's injector constant independently (plus `TVUB_PFI` when swapping port injectors).
-
-ME7 has one injector bank, one KRKTE, and one TVUB. MED17 splits fuel delivery across two injector banks with separate `KRKATE_PFI` and `KRKATE_GDI` constants plus `TVUB_PFI`.
-
-The ECU works out each bank's injection time from the same fuel mass:
+The 2.5T TFSI (and other MED17 dual-fuel platforms) fire both port injectors and direct injectors at once, each
+bank with its own constant. The ECU works out each bank's injection time from the same fuel mass:
 
 ```
 te_pfi = rk_w × KRKATE_PFI × portShare + TVUB_PFI(ubat)
 te_gdi = rk_w × KRKATE_GDI × (1 − portShare)
 ```
 
-On a DS1 car the map-switch KRKATE slots replace the native constants. MxT scales each slot from its own value, so the gasoline and ethanol slots keep their ratio.
+The share between the banks is what the **PFI Share** step sets. The direct injectors have the shorter time to
+inject in, so the input is the longest DI on-time you allow at full load: about 6 ms for a DAZA high-pressure
+pump and 5 ms for a DNWA.
 
-### Port Injector Scaling
+### PFI Share
 
-Port injectors (`Qstat_PFI`) are typically flow-rated by manufacturers at **3.0 bar** differential pressure, while the 2.5T low-pressure rail operates around **4.0 bar** differential at low load (dropping as manifold boost rises unless manifold-referenced). The `KRKATE_PFI` calculation follows the Bosch injector-constant formula:
+1. Open a draft, then the **PFI Share** step
+2. Choose the logs; the measured DI on-time and port share are read from them
+3. Enter **Target DI on-time**
+4. Compare **Suggested** with **In Rev. n** and **Change**, and edit or paste over the suggested cells if needed
+5. Pick the map switch (or all of them) and write
 
-```
-KRKATE_PFI = 50.2624 * Vhzyl / Qstat_PFI
-```
+The chart shows the logged and the suggested DI on-time at full load against the target.
 
-Where `Vhzyl` is the cylinder volume in cm3 and `Qstat_PFI` is the port injector's static flow rate in cm3/s at the rated pressure.
+### On-time...
 
-When swapping port injectors:
+The **On-time...** button holds what the suggestion is calculated with, and the calculators:
 
-```
-KRKATE_PFI_new = KRKATE_PFI_old * (old_flow / new_flow) * sqrt(P_new / P_old)
-```
+- the two constants, the rail and manifold pressures, gauge or absolute, or a tick when the constants already
+  include the pressure correction
+- target lambda, port dead time, the DI crank-angle window and the extended load range
+- **Calculate at RPM**: port and direct on-time, duty and injection window at one operating point
+- **RPM sweep**: the same over the rev range
+- the reverse calculation: the port share each cell needs to hold the target DI on-time
 
-The Bernoulli pressure correction (`sqrt(P_new / P_old)`) matters whenever the new injector's rated test pressure (commonly 3.0 bar) differs from the stock injector's reference pressure or your operating differential rail pressure (~4.0 bar). If both injectors are rated at the same differential pressure and rail pressure is unchanged, this factor is 1.0.
+The settings in the dialog drive the suggested table. The pressure correction applied to a constant entered at
+another pressure is `× sqrt(reference / operating)`.
 
-#### TVUB (Port Dead Time)
+<img src="/documentation/images/med17/dual_injection_port.png" alt="MED17 Injectors: the direct injector view with the stock injector picked" width="800">
 
-Port injectors have opening delay (Ventilverzugszeit) that varies with battery voltage. Enter the manufacturer's dead time spec — if you only have the value at 14V, the calculator estimates the full curve using 1/V scaling.
-
-### Direct Injector Scaling
-
-The direct injectors run at much higher fuel pressure — **240 bar** nominal at full load on the 2.5T EA855 EVO (1077 cc/min stock on DAZA with ~6.0 ms HPFP ceiling; 1333 cc/min stock on DNWA with ~5.0 ms HPFP ceiling). The `KRKATE_GDI` calculation uses the same formula, with pressure scaling referenced to actual high-pressure rail targets:
-
-```
-KRKATE_GDI_new = KRKATE_GDI_old * (old_flow / new_flow) * sqrt(P_new / P_old)
-```
-
-On the 2.5T, nominal WOT GDI rail pressure is 240 bar. If you're running upgraded high-pressure fuel pumps or raised rail-pressure targets (250+ bar), the `sqrt(P_new / P_old)` correction accounts for the extra flow capacity.
-
-### Fuel Split Calculator
-
-Given a load/RPM operating point, the split calculator shows the fuel share between port and direct injection. The 2.5T varies the split ratio across the operating map — at idle and cruise it's mostly port injection, at high load/RPM it shifts toward direct injection for charge cooling benefits.
-
-If you've changed injector sizes on one bank but not the other, or if you're running significantly different fuel pressures between banks, the effective fuel split changes. The calculator helps you verify that the total fuel delivery matches the commanded fuel mass at key operating points.
-
-### Usage
-
-1. Open the **Dual Injection** tab (shown on MED17 cars)
-2. **Port Injector** sub-tab: Enter stock and new port injector specs (flow rate, pressure, dead time at 14V)
-3. **Direct Injector** sub-tab: Enter stock and new direct injector specs
-4. **Split Calculator** sub-tab: Enter an RPM and load point to see the fuel share breakdown
-5. Write the calculated KRKATE_PFI, KRKATE_GDI, and TVUB into the draft
-
-<img src="/documentation/images/med17/dual_injection_port.png" alt="Dual Injection, Port Injector: stock and new port injector with the scaled constant" width="800">
-
-<img src="/documentation/images/med17/dual_injection.png" alt="Dual Injection, Split Calculator: the port and direct fuel share over RPM" width="800">
+<img src="/documentation/images/med17/dual_injection.png" alt="MED17 PFI Share: suggested share and DI on-time at full load" width="800">
 
 ---
 

@@ -1,5 +1,13 @@
 package ui.screens.dualinjection
 
+import domain.model.pfi.GridValueProvenance
+import domain.model.pfi.InjectionPressureContext
+import domain.model.pfi.InjectorStatus
+import domain.model.pfi.PressureCompensationMode
+import domain.model.presets.FuelPresets
+import ui.components.parseDecimalOrNull
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import data.contract.Med17LogFileContract
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
@@ -108,14 +116,14 @@ class DualInjectionViewModel(
 
     fun seedInitialSplitKrkate(initialKrktePfi: String?, initialKrkteGdi: String?) {
         if (initialKrktePfi == null && initialKrkteGdi == null) return
-        _uiState.update { current ->
-            val updated = current.copy(
-                split = current.split.copy(
-                    portKrkte = initialKrktePfi ?: current.split.portKrkte,
-                    diKrkte = initialKrkteGdi ?: current.split.diKrkte,
-                ),
+        editPfiInput {
+            it.copy(
+                portKrkte = initialKrktePfi ?: it.portKrkte,
+                diKrkte = initialKrkteGdi ?: it.diKrkte,
             )
-            DualInjectionHelpers.recomputePfiShare(updated, loadedLogData)
+        }
+        if (initialKrktePfi != null && initialKrkteGdi != null && _uiState.value.split.sweepRows.isEmpty()) {
+            calculateRpmSweep()
         }
     }
 
@@ -149,6 +157,46 @@ class DualInjectionViewModel(
         value.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { p.copy(e100Afr = it) } ?: p
     }
 
+    fun updateNativeDensity(value: String) = updateEngineFuel({ it.copy(nativeDensity = value) }) { p ->
+        value.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { p.copy(gasolineGramsPerCubicCentimeter = it) } ?: p
+    }
+
+    fun updateNativeAfr(value: String) = updateEngineFuel({ it.copy(nativeAfr = value) }) { p ->
+        value.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { p.copy(stoichiometricAfr = it) } ?: p
+    }
+
+    /** The fuel of a file with the native KRKATE only, as [percent] ethanol between the E0 and E100 inputs. */
+    fun applyFuelBlend(percent: Int) {
+        val fuel = _uiState.value.engineFuel
+        fun end(density: String, afr: String, preset: FuelPreset) = FuelPreset(
+            preset.name,
+            density.parseDecimalOrNull()?.takeIf { it > 0.0 } ?: preset.densityGPerCc,
+            afr.parseDecimalOrNull()?.takeIf { it > 0.0 } ?: preset.stoichAfr,
+        )
+        val blend = FuelPresets.blend(
+            percent.toDouble(),
+            end(fuel.e0Density, fuel.e0Afr, FuelPresets.E0),
+            end(fuel.e100Density, fuel.e100Afr, FuelPresets.E100),
+        )
+        updateEngineFuel(
+            {
+                it.copy(
+                    nativeDensity = DualInjectionHelpers.formatCompact(blend.densityGPerCc),
+                    nativeAfr = DualInjectionHelpers.formatCompact(blend.stoichAfr),
+                )
+            },
+        ) { p -> p.copy(gasolineGramsPerCubicCentimeter = blend.densityGPerCc, stoichiometricAfr = blend.stoichAfr) }
+    }
+
+    fun setInjectorOffset(percent: Float) {
+        val offset = percent.coerceIn(-25f, 25f).roundToInt().toFloat()
+        _uiState.update {
+            DualInjectionHelpers.recomputeInjectorCalculations(
+                it.copy(engineFuel = it.engineFuel.copy(offsetPercent = offset)),
+            )
+        }
+    }
+
     fun applyEnginePreset(preset: EnginePreset) {
         val dispL = preset.displacementCc / 1000.0
         updateEngineFuel(
@@ -171,41 +219,27 @@ class DualInjectionViewModel(
     // ── Port Injector & Dead Time Actions ─────────────────────────────────
 
     fun updatePortFlowRate(v: String) {
-        v.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { flow ->
-            saveDualPrefs { it.copy(portInjectorFlowRateCcMin = flow) }
-        }
         _uiState.update { DualInjectionHelpers.recomputeInjectorCalculations(it.copy(port = it.port.copy(flowRate = v))) }
+        savePortInjectorSize()
     }
 
     fun updatePortRatedPressure(v: String) {
         _uiState.update { DualInjectionHelpers.recomputeInjectorCalculations(it.copy(port = it.port.copy(ratedPressure = v))) }
-    }
-
-    fun updatePortEcuReferencePressure(v: String) {
-        v.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { ref ->
-            saveDualPrefs { it.copy(referencePortDifferentialPressureBar = ref) }
-        }
-        _uiState.update { DualInjectionHelpers.recomputeInjectorCalculations(it.copy(port = it.port.copy(ecuReferencePressure = v))) }
+        savePortInjectorSize()
     }
 
     fun applyPortInjectorPreset(flowCcMin: Double, ratedPressureBar: Double) {
-        saveDualPrefs {
-            it.copy(
-                portInjectorFlowRateCcMin = flowCcMin,
-                referencePortDifferentialPressureBar = ratedPressureBar,
-            )
-        }
         _uiState.update {
             DualInjectionHelpers.recomputeInjectorCalculations(
                 it.copy(
                     port = it.port.copy(
                         flowRate = DualInjectionHelpers.formatCompact(flowCcMin),
                         ratedPressure = DualInjectionHelpers.formatCompact(ratedPressureBar),
-                        ecuReferencePressure = DualInjectionHelpers.formatCompact(Med17InjectorCalculator.DEFAULT_PFI_REFERENCE_PRESSURE_BAR),
                     ),
                 ),
             )
         }
+        savePortInjectorSize()
     }
 
     fun selectPortMapSwitch(index: Int) {
@@ -292,42 +326,28 @@ class DualInjectionViewModel(
     // ── Direct Injector Actions ───────────────────────────────────────────
 
     fun updateDirectFlowRate(v: String) {
-        v.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { flow ->
-            saveDualPrefs { it.copy(directInjectorFlowRateCcMin = flow) }
-        }
         _uiState.update { DualInjectionHelpers.recomputeInjectorCalculations(it.copy(direct = it.direct.copy(flowRate = v))) }
+        saveDirectInjectorSize()
     }
 
     fun updateDirectRatedPressure(v: String) {
         _uiState.update { DualInjectionHelpers.recomputeInjectorCalculations(it.copy(direct = it.direct.copy(ratedPressure = v))) }
+        saveDirectInjectorSize()
     }
 
-    fun updateDirectEcuReferencePressure(v: String) {
-        v.toDoubleOrNull()?.takeIf { it > 0.0 }?.let { ref ->
-            saveDualPrefs { it.copy(referenceDirectPressureBarAbsolute = ref) }
-        }
-        _uiState.update { DualInjectionHelpers.recomputeInjectorCalculations(it.copy(direct = it.direct.copy(ecuReferencePressure = v))) }
-    }
-
-    fun applyDirectInjectorPreset(flowCcMin: Double, ratedPressureBar: Double) {
-        saveDualPrefs {
-            it.copy(
-                directInjectorFlowRateCcMin = flowCcMin,
-                directInjectorFuelPressureBar = ratedPressureBar,
-                referenceDirectPressureBarAbsolute = ratedPressureBar,
-            )
-        }
+    /** A preset's flow is its flow at the pressure the ECU's KRKATE_GDI is calibrated at. */
+    fun applyDirectInjectorPreset(flowCcMin: Double) {
         _uiState.update {
             DualInjectionHelpers.recomputeInjectorCalculations(
                 it.copy(
                     direct = it.direct.copy(
                         flowRate = DualInjectionHelpers.formatCompact(flowCcMin),
-                        ratedPressure = DualInjectionHelpers.formatCompact(ratedPressureBar),
-                        ecuReferencePressure = DualInjectionHelpers.formatCompact(ratedPressureBar),
+                        ratedPressure = DualInjectionHelpers.formatCompact(Med17InjectorCalculator.DEFAULT_GDI_REFERENCE_PRESSURE_BAR),
                     ),
                 ),
             )
         }
+        saveDirectInjectorSize()
     }
 
     fun selectDirectMapSwitch(index: Int) {
@@ -362,18 +382,56 @@ class DualInjectionViewModel(
         _uiState.update { it.copy(split = it.split.copy(selectedView = view)) }
     }
 
-    fun updateTargetDiOnTime(value: String) {
-        _uiState.update { current ->
-            val updated = current.copy(
-                split = current.split.copy(
-                    targetDiOnTimeMs = value,
-                    targetDiUserEdited = true,
-                    suggestedEdited = false,
-                ),
+    fun updateTargetDiOnTime(value: String) = editPfiInput {
+        it.copy(targetDiOnTimeMs = value, targetDiUserEdited = true)
+    }
+
+    // ── "On-time..." inputs that change the suggested table ───────────────
+
+    fun updateSplitPortKrkte(v: String) = editPfiInput { it.copy(portKrkte = v) }
+    fun updateSplitDiKrkte(v: String) = editPfiInput { it.copy(diKrkte = v) }
+    fun updateSplitReferencePfiPressure(v: String) = editPfiInput { it.copy(referencePfiPressure = v) }
+    fun updateSplitOperatingPfiRailPressure(v: String) = editPfiInput { it.copy(operatingPfiRailPressure = v) }
+    fun updateSplitOperatingManifoldPressure(v: String) = editPfiInput { it.copy(operatingManifoldPressure = v) }
+    fun updateSplitReferenceGdiPressure(v: String) = editPfiInput { it.copy(referenceGdiPressure = v) }
+    fun updateSplitOperatingGdiPressure(v: String) = editPfiInput { it.copy(operatingGdiPressure = v) }
+    fun updateSplitTargetLambda(v: String) = editPfiInput { it.copy(targetLambdaText = v) }
+    fun updateSplitPortDeadTime(v: String) = editPfiInput { it.copy(portDeadTimeText = v) }
+    fun updateSplitDiWindowCrankDeg(v: String) = editPfiInput { it.copy(diWindowCrankDegText = v) }
+    fun setUseExtendedLoadBins(extended: Boolean) = editPfiInput { it.copy(useExtendedLoadBins = extended) }
+    fun setReverseCalcMode(mode: ReverseCalcMode) = editPfiInput { it.copy(reverseCalcMode = mode) }
+
+    fun setPressureAlreadyCompensated(compensated: Boolean) {
+        saveDualPrefs { it.copy(krkateAlreadyPressureCompensated = compensated) }
+        editPfiInput { it.copy(pressureAlreadyCompensated = compensated) }
+    }
+
+    fun setUseAbsolutePfiPressures(useAbs: Boolean) {
+        editPfiInput { split ->
+            if (split.useAbsolutePfiPressures == useAbs) return@editPfiInput split
+            val delta = if (useAbs) STD_BARO_BAR else -STD_BARO_BAR
+            val nextRail = split.operatingPfiRailPressure.parseDecimalOrNull()
+                ?.let { "%.2f".format(Locale.ROOT, it + delta) }
+                ?: split.operatingPfiRailPressure
+            val nextManifold = split.operatingManifoldPressure.parseDecimalOrNull()
+                ?.let { "%.2f".format(Locale.ROOT, it + delta) }
+                ?: split.operatingManifoldPressure
+            split.copy(
+                operatingPfiRailPressure = nextRail,
+                operatingManifoldPressure = nextManifold,
+                useAbsolutePfiPressures = useAbs
             )
-            DualInjectionHelpers.recomputePfiShare(updated, loadedLogData, preserveEditedGrid = false)
         }
     }
+
+    // ── "On-time..." inputs of the calculators only ───────────────────────
+
+    fun updateSplitTargetLoad(v: String) = updateSplit { it.copy(targetLoad = v) }
+    fun updateSplitTargetRpm(v: String) = updateSplit { it.copy(targetRpm = v) }
+    fun setSplitPfiShareSource(source: PfiShareSource) = updateSplit { it.copy(pfiShareSource = source) }
+    fun updateSplitManualPfiShare(v: String) = updateSplit { it.copy(manualPfiShare = v) }
+    fun updateSplitSweepLoad(v: String) = updateSplit { it.copy(sweepLoad = v) }
+    fun toggleReverseCalc() = updateSplit { it.copy(showReverseCalc = !it.showReverseCalc) }
 
     fun selectPfiMapSwitch(index: Int) {
         _uiState.update { current ->
@@ -443,20 +501,30 @@ class DualInjectionViewModel(
         _uiState.update { current ->
             projectCalibration(
                 current.copy(
-                    split = current.split.copy(
-                        hasLogDiTime = false,
-                        loggedFileCount = 0,
-                        railDiagnostics = null,
-                        loggedSwitch = null,
-                        suggestedEdited = false,
-                        logStatus = if (silent) null else "Reset to default",
-                        errorMessage = null,
+                    split = withoutLog(current.split).copy(
+                        logStatus = if (silent) null else "Reset to default curve",
                         showProgress = false,
                     ),
                 ),
             )
         }
     }
+
+    private fun withoutLog(split: SplitCalculatorTabState): SplitCalculatorTabState = split.copy(
+        pfiResult = PfiShareCalculator.calculateRpmDependentShare(),
+        pfi2dResult = null,
+        pfiShareSource = PfiShareSource.DEFAULT_CURVE,
+        sweepRows = emptyList(),
+        reverseResult = null,
+        logDrivenResult = null,
+        hasLogDiTime = false,
+        loggedFileCount = 0,
+        railDiagnostics = null,
+        loggedSwitch = null,
+        suggestedEdited = false,
+        errorMessage = null,
+        calculatorError = null,
+    )
 
     fun loadPfiLog(logFile: File) = loadPfiLogs(listOf(logFile))
 
@@ -469,11 +537,13 @@ class DualInjectionViewModel(
         pfiLogJob?.cancel()
         loadedLogData = null
         _uiState.update { current ->
-            current.copy(
-                split = current.split.copy(
-                    showProgress = true,
-                    logStatus = "Loading...",
-                    errorMessage = null,
+            projectCalibration(
+                current.copy(
+                    split = withoutLog(current.split).copy(
+                        loggedFileCount = current.split.loggedFileCount,
+                        showProgress = true,
+                        logStatus = "Loading...",
+                    ),
                 ),
             )
         }
@@ -483,25 +553,51 @@ class DualInjectionViewModel(
                 val parsedList = files.map { file -> session.logs.parsePfiSplitFile(file) }
                 if (runId != pfiLogGeneration.get()) return@launch
 
-                val merged = mergePfiLogs(parsedList)
-                val railDiag = FuelRailDiagnostics.analyze(merged)
+                val logData = mergePfiLogs(parsedList)
+                val loadBins = PfiShareCalculator.selectLoadBinsForLog(logData)
+                val refined = PfiShareCalculator.refineFromLog(logData)
+                val refined2d = PfiShareCalculator.refineFromLog2d(logData, loadBins = loadBins)
+                val railDiag = FuelRailDiagnostics.analyze(logData)
+                val usedExtendedBins = loadBins.contentEquals(PfiShareCalculator.EXTENDED_2D_LOAD_BINS)
                 if (runId != pfiLogGeneration.get()) return@launch
-                loadedLogData = merged
+                loadedLogData = logData
 
-                val ethLabel = PfiShareCalculator.extractLoggedEthanolPercent(merged)?.let {
+                val hasLogDiTime = logData[Med17LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER]
+                    ?.any { it.isFinite() && it > 0.05 } == true
+                val measuredCells = refined2d.provenance.sumOf { row ->
+                    row.count { it == GridValueProvenance.MEASURED }
+                }
+                val nextSource = when {
+                    measuredCells > 0 -> PfiShareSource.LOGGED_SURFACE
+                    refined.loggedRpmAxis != null -> PfiShareSource.LOGGED_CURVE
+                    else -> PfiShareSource.DEFAULT_CURVE
+                }
+                val ethLabel = PfiShareCalculator.extractLoggedEthanolPercent(logData)?.let {
                     String.format(Locale.ROOT, " · E%.1f%%", it)
                 } ?: ""
-                val msLabel = PfiShareCalculator.extractLoggedMapSwitch(merged)?.let {
-                    " · Map switch $it"
-                } ?: ""
-                val status = "Loaded ${files.size} log${if (files.size == 1) "" else "s"}$ethLabel$msLabel"
+                val msLabel = PfiShareCalculator.extractLoggedMapSwitch(logData)?.let { " · Map $it" } ?: ""
+                val from = files.singleOrNull()?.name ?: "${files.size} logs"
+                val status = refined.loggedRpmAxis?.let { rpmAxis ->
+                    "✓ Loaded ${rpmAxis.size} RPM points from $from$ethLabel$msLabel" +
+                        if (measuredCells > 0) {
+                            " ($measuredCells measured 2D cells; remaining cells are interpolated/default)"
+                        } else {
+                            " (RPM-only PFI split signal)"
+                        }
+                } ?: "⚠ No PFI split data found in log"
 
                 _uiState.update { current ->
                     projectCalibration(
                         current.copy(
                             split = current.split.copy(
+                                pfiResult = refined,
+                                pfi2dResult = refined2d,
+                                hasLogDiTime = hasLogDiTime,
                                 loggedFileCount = files.size,
                                 railDiagnostics = railDiag.takeIf { it.hasAnyData },
+                                useExtendedLoadBins = usedExtendedBins || current.split.useExtendedLoadBins,
+                                reverseCalcMode = if (hasLogDiTime) ReverseCalcMode.LOG_DRIVEN else current.split.reverseCalcMode,
+                                pfiShareSource = nextSource,
                                 suggestedEdited = false,
                                 logStatus = status,
                                 showProgress = false,
@@ -513,20 +609,16 @@ class DualInjectionViewModel(
                 throw e
             } catch (e: Exception) {
                 if (runId == pfiLogGeneration.get()) {
-                    _uiState.update { current ->
-                        current.copy(
-                            split = current.split.copy(
-                                loggedFileCount = 0,
-                                railDiagnostics = null,
-                                logStatus = "Could not read log: ${e.message ?: e::class.simpleName}",
-                                showProgress = false,
-                            ),
+                    updateSplit {
+                        it.copy(
+                            logStatus = "Could not read log: ${e.message ?: e::class.simpleName}",
+                            showProgress = false,
                         )
                     }
                 }
             } finally {
                 if (runId == pfiLogGeneration.get()) {
-                    _uiState.update { it.copy(split = it.split.copy(showProgress = false)) }
+                    updateSplit { it.copy(showProgress = false) }
                 }
             }
         }
@@ -664,53 +756,136 @@ class DualInjectionViewModel(
         val ctx = _uiState.value.split.binKrkateContext ?: return
         val autoPort = ctx.blendedPfiKrkate?.let(DualInjectionHelpers::format6)
         val autoDi = ctx.blendedGdiKrkate?.let(DualInjectionHelpers::format6)
-        _uiState.update { current ->
-            current.copy(
-                split = current.split.copy(
-                    portKrkte = autoPort ?: current.split.portKrkte,
-                    diKrkte = autoDi ?: current.split.diKrkte,
-                    lastAutoPortKrkte = autoPort ?: current.split.lastAutoPortKrkte,
-                    lastAutoDiKrkte = autoDi ?: current.split.lastAutoDiKrkte,
-                ),
+        editPfiInput {
+            it.copy(
+                portKrkte = autoPort ?: it.portKrkte,
+                diKrkte = autoDi ?: it.diKrkte,
+                lastAutoPortKrkte = autoPort ?: it.lastAutoPortKrkte,
+                lastAutoDiKrkte = autoDi ?: it.lastAutoDiKrkte,
             )
         }
     }
-
-    fun updateSplitPortKrkte(v: String) = _uiState.update { it.copy(split = it.split.copy(portKrkte = v)) }
-    fun updateSplitDiKrkte(v: String) = _uiState.update { it.copy(split = it.split.copy(diKrkte = v)) }
-    fun updateSplitReferencePfiPressure(v: String) = _uiState.update { it.copy(split = it.split.copy(referencePfiPressure = v)) }
-    fun updateSplitOperatingPfiRailPressure(v: String) = _uiState.update { it.copy(split = it.split.copy(operatingPfiRailPressure = v)) }
-    fun setReverseCalcMode(mode: ReverseCalcMode) = _uiState.update { it.copy(split = it.split.copy(reverseCalcMode = mode)) }
 
     fun calculateAtRpm() {
         val split = _uiState.value.split
-        val refPfi = split.referencePfiPressure.toDoubleOrNull()?.takeIf { it > 0.0 } ?: return
-        val opPfi = split.operatingPfiRailPressure.toDoubleOrNull()?.takeIf { it > 0.0 } ?: return
-        saveDualPrefs {
-            it.copy(
-                referencePortDifferentialPressureBar = refPfi,
-                portInjectorFuelPressureBar = opPfi,
+        val clearedStatus = if (split.logStatus?.contains("on-time:") == true) null else split.logStatus
+        try {
+            val pKrkte = DualInjectionUiMapper.parseRequiredPositiveDouble(split.portKrkte, "KRKATE_PFI")
+            val dKrkte = DualInjectionUiMapper.parseRequiredPositiveDouble(split.diKrkte, "KRKATE_GDI")
+            val load = DualInjectionUiMapper.parseRequiredPositiveDouble(split.targetLoad, "Target load")
+            val rpm = DualInjectionUiMapper.parseRequiredPositiveDouble(split.targetRpm, "RPM")
+
+            val sharePercent = DualInjectionHelpers.selectedPfiShare(split, load, rpm)
+            val context = buildAndPersistPressureContext(split)
+            val lambda = DualInjectionUiMapper.parseRequiredPositiveDouble(split.targetLambdaText, "Target Lambda")
+            val deadTime = DualInjectionUiMapper.parseOptionalNonNegativeDouble(split.portDeadTimeText, "PFI Dead Time (TVUB)")
+            val diWindowDeg = split.diWindowCrankDegText.trim().takeIf { it.isNotEmpty() }?.let {
+                DualInjectionUiMapper.parseRequiredPositiveDouble(it, "DI Crank-Angle Window (° CA)")
+            }
+            val diLimitMs = DualInjectionUiMapper.effectiveDiLimitMs(rpm, diWindowDeg)
+
+            val calculation = PfiShareCalculator.calculateInjectionOnTime(
+                rpm = rpm,
+                loadPercent = load,
+                pfiSharePercent = sharePercent,
+                portKrkte = pKrkte,
+                directKrkte = dKrkte,
+                pressureContext = context,
+                targetLambda = lambda,
+                portDeadTimeMs = deadTime,
+                diWindowCrankDeg = diWindowDeg
             )
-        }
-        val syncedRef = DualInjectionHelpers.formatCompact(refPfi)
-        _uiState.update { current ->
-            val oldNum = current.port.oldPressure.toDoubleOrNull()
-            val newNum = current.port.newPressure.toDoubleOrNull()
-            val matched = oldNum != null && newNum != null && kotlin.math.abs(oldNum - newNum) <= 1e-9
-            current.copy(
-                port = current.port.copy(
-                    oldPressure = syncedRef,
-                    newPressure = if (matched) syncedRef else current.port.newPressure,
-                    ratedPressure = syncedRef,
-                    ecuReferencePressure = syncedRef,
-                ),
-            )
+            val pfiDutyPct = if (calculation.availableWindowMs > 0.0) {
+                (calculation.portOnTimeMs / calculation.availableWindowMs) * 100.0
+            } else 0.0
+            val diUsagePct = if (diLimitMs > 0.0) {
+                (calculation.directOnTimeMs / diLimitMs) * 100.0
+            } else 0.0
+
+            val resultText = buildString {
+                appendLine(
+                    "RPM: %.0f  |  PFI Share: %.1f%% (%s)  |  Available window: %.2f ms"
+                        .format(Locale.ROOT, rpm, calculation.pfiSharePercent, split.pfiShareSource.name, calculation.availableWindowMs)
+                )
+                appendLine(
+                    "Effective KRKATE: PFI %.5f, GDI %.5f"
+                        .format(Locale.ROOT, calculation.effectivePortKrkte, calculation.effectiveDirectKrkte)
+                )
+                appendLine("Port (PFI) on-time:   %.4f ms".format(Locale.ROOT, calculation.portOnTimeMs))
+                appendLine("Direct (GDI) on-time: %.4f ms".format(Locale.ROOT, calculation.directOnTimeMs))
+                appendLine(
+                    "Total on-time:        %.4f ms"
+                        .format(Locale.ROOT, calculation.portOnTimeMs + calculation.directOnTimeMs)
+                )
+                appendLine(
+                    "PFI duty:             %.1f%% of %.2f ms cycle window  |  GDI limit usage: %.1f%% of %.2f ms"
+                        .format(Locale.ROOT, pfiDutyPct, calculation.availableWindowMs, diUsagePct, diLimitMs)
+                )
+                if (calculation.portOnTimeMs > calculation.availableWindowMs * 0.85) {
+                    appendLine("⚠ PFI on-time exceeds 85% of available window — consider reducing PFI share at this RPM")
+                }
+                if (calculation.status == InjectorStatus.DI_OVER_LIMIT ||
+                    calculation.status == InjectorStatus.DI_NEAR_LIMIT
+                ) {
+                    appendLine("⚠ GDI on-time is near/over the configured DI limit")
+                }
+            }
+            saveDualPrefs { it.copy(portSharePercentDefault = sharePercent) }
+            updateSplit { it.copy(logStatus = resultText, calculatorError = null) }
+        } catch (e: Exception) {
+            updateSplit {
+                it.copy(
+                    logStatus = clearedStatus,
+                    calculatorError = e.message ?: "Calculation error"
+                )
+            }
         }
     }
 
+    fun calculateRpmSweep() {
+        val split = _uiState.value.split
+        try {
+            val pKrkte = DualInjectionUiMapper.parseRequiredPositiveDouble(split.portKrkte, "KRKATE_PFI")
+            val dKrkte = DualInjectionUiMapper.parseRequiredPositiveDouble(split.diKrkte, "KRKATE_GDI")
+            val load = DualInjectionUiMapper.parseRequiredPositiveDouble(split.sweepLoad, "Sweep load")
+            val lambda = DualInjectionUiMapper.parseRequiredPositiveDouble(split.targetLambdaText, "Target Lambda")
+            val deadTime = DualInjectionUiMapper.parseOptionalNonNegativeDouble(split.portDeadTimeText, "PFI Dead Time (TVUB)")
+            val diWindowDeg = split.diWindowCrankDegText.trim().takeIf { it.isNotEmpty() }?.let {
+                DualInjectionUiMapper.parseRequiredPositiveDouble(it, "DI Crank-Angle Window (° CA)")
+            }
+
+            val rows = PfiShareCalculator.calculateRpmSweep(
+                loadPercent = load,
+                pfiShareCurve = DualInjectionHelpers.selectedSweepCurve(split, load),
+                portKrkte = pKrkte,
+                directKrkte = dKrkte,
+                pressureContext = buildAndPersistPressureContext(split),
+                targetLambda = lambda,
+                portDeadTimeMs = deadTime,
+                diWindowCrankDeg = diWindowDeg
+            )
+            updateSplit { it.copy(sweepRows = rows, calculatorError = null) }
+        } catch (e: Exception) {
+            updateSplit { it.copy(sweepRows = emptyList(), calculatorError = e.message ?: "Sweep calculation error") }
+        }
+    }
+
+    /** Saves the typed pressures and works the suggestion out again. */
     fun calculateReversePfi() {
-        _uiState.update { current ->
-            DualInjectionHelpers.recomputePfiShare(current, loadedLogData, preserveEditedGrid = false)
+        try {
+            buildAndPersistPressureContext(_uiState.value.split)
+        } catch (e: Exception) {
+            updateSplit {
+                it.copy(
+                    reverseResult = null,
+                    logDrivenResult = null,
+                    calculatorError = e.message ?: "Reverse calculation error",
+                )
+            }
+            return
+        }
+        _uiState.update {
+            DualInjectionHelpers.recomputePfiShare(it.copy(split = it.split.copy(calculatorError = null)), loadedLogData)
         }
     }
 
@@ -754,6 +929,79 @@ class DualInjectionViewModel(
                 current.copy(engineFuel = uiTransform(current.engineFuel)),
             )
         }
+    }
+
+    private fun updateSplit(transform: (SplitCalculatorTabState) -> SplitCalculatorTabState) {
+        _uiState.update { it.copy(split = transform(it.split)) }
+    }
+
+    /** An input of the suggestion changed: it is worked out again, without the hand edits of the old one. */
+    private fun editPfiInput(transform: (SplitCalculatorTabState) -> SplitCalculatorTabState) {
+        _uiState.update {
+            DualInjectionHelpers.recomputePfiShare(
+                it.copy(split = transform(it.split).copy(suggestedEdited = false, calculatorError = null)),
+                loadedLogData,
+                preserveEditedGrid = false,
+            )
+        }
+    }
+
+    private fun savePortInjectorSize() {
+        val port = _uiState.value.port
+        val size = sizeAtReference(port.flowRate, port.ratedPressure, Med17InjectorCalculator.DEFAULT_PFI_REFERENCE_PRESSURE_BAR)
+        if (size != null) saveDualPrefs { it.copy(portInjectorFlowRateCcMin = size) }
+    }
+
+    private fun saveDirectInjectorSize() {
+        val direct = _uiState.value.direct
+        val size = sizeAtReference(direct.flowRate, direct.ratedPressure, Med17InjectorCalculator.DEFAULT_GDI_REFERENCE_PRESSURE_BAR)
+        if (size != null) saveDualPrefs { it.copy(directInjectorFlowRateCcMin = size) }
+    }
+
+    /**
+     * The flow the injector has at the pressure KRKATE is calibrated at. It is what is saved, so that the page,
+     * which opens with that pressure, offers the same KRKATE again.
+     */
+    private fun sizeAtReference(flow: String, ratedPressure: String, referenceBar: Double): Double? {
+        val ccPerMin = flow.parseDecimalOrNull()?.takeIf { it > 0.0 } ?: return null
+        val bar = ratedPressure.parseDecimalOrNull()?.takeIf { it > 0.0 } ?: return null
+        return ccPerMin * sqrt(referenceBar / bar)
+    }
+
+    private fun buildAndPersistPressureContext(split: SplitCalculatorTabState): InjectionPressureContext {
+        if (split.pressureAlreadyCompensated) {
+            saveDualPrefs { it.copy(krkateAlreadyPressureCompensated = true) }
+            return InjectionPressureContext(mode = PressureCompensationMode.ALREADY_COMPENSATED)
+        }
+        val context = DualInjectionHelpers.pressureContextOf(split)
+        context.validate()
+        saveDualPrefs {
+            it.copy(
+                krkateAlreadyPressureCompensated = false,
+                referencePortDifferentialPressureBar = context.referencePfiDifferentialBar,
+                portInjectorFuelPressureBar = context.operatingPfiRailGaugeBar,
+                operatingManifoldPressureBarGauge = context.operatingManifoldGaugeBar,
+                referenceDirectPressureBarAbsolute = context.referenceGdiRailBarAbsolute,
+                directInjectorFuelPressureBar = context.operatingGdiRailBarAbsolute
+            )
+        }
+        val syncedRefPressure = context.referencePfiDifferentialBar.toString()
+        _uiState.update { current ->
+            val it = current.port
+            val oldNum = it.oldPressure.parseDecimalOrNull()
+            val newNum = it.newPressure.parseDecimalOrNull()
+            val matched = it.newPressure == it.oldPressure ||
+                (oldNum != null && newNum != null && kotlin.math.abs(oldNum - newNum) <= 1e-9)
+            val changed = oldNum == null || kotlin.math.abs(oldNum - context.referencePfiDifferentialBar) > 1e-9
+            current.copy(
+                port = it.copy(
+                    oldPressure = syncedRefPressure,
+                    newPressure = if (matched) syncedRefPressure else it.newPressure,
+                    scalingResult = if (changed) null else it.scalingResult,
+                ),
+            )
+        }
+        return context
     }
 
     private fun saveDualPrefs(transform: (DualInjectionSettings) -> DualInjectionSettings) {

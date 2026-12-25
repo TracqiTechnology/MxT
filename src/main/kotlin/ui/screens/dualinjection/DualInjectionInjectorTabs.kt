@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,6 +36,7 @@ import domain.model.presets.FuelPresets
 import domain.model.presets.InjectorPreset
 import domain.model.presets.InjectorPresets
 import domain.model.presets.InjectorType
+import domain.model.pfi.Med17InjectorCalculator
 import domain.port.BinWriteOutcome
 import kotlinx.coroutines.delay
 import ui.components.MapSwitchPicker
@@ -55,6 +57,7 @@ import ui.components.tq.TqViewPills
 import ui.theme.TqTheme
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private val AFTERMARKET_PFI_PRESETS = listOf(
     InjectorPreset("Bosch EV14 440 cc/min @ 3 bar", 440.0, 3.0, "EA855 2.5T", InjectorType.PFI),
@@ -209,7 +212,6 @@ private fun InjectorCalculatorPlates(
     val engineFuel = state.engineFuel
     val flowRate = if (isPort) state.port.flowRate else state.direct.flowRate
     val ratedPressure = if (isPort) state.port.ratedPressure else state.direct.ratedPressure
-    val ecuRefPressure = if (isPort) state.port.ecuReferencePressure else state.direct.ecuReferencePressure
     val errorMessage = if (isPort) state.port.errorMessage else state.direct.errorMessage
     val cylDisp = if (isPort) state.port.result?.cylinderDisplacementDm3 else state.direct.result?.cylinderDisplacementDm3
     val warnings = if (isPort) state.port.result?.warnings.orEmpty() else state.direct.result?.warnings.orEmpty()
@@ -224,14 +226,16 @@ private fun InjectorCalculatorPlates(
                 modifier = mod,
             )
         }
+        val nativeOnly = if (isPort) state.port.isNativeOnly else state.direct.isNativeOnly
         val rightPlates: @Composable (Modifier) -> Unit = { mod ->
             Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                FuelInputsPlate(inputs = engineFuel, vm = vm)
+                FuelInputsPlate(inputs = engineFuel, nativeOnly = nativeOnly, vm = vm)
                 InjectorSpecsPlate(
                     isPort = isPort,
                     flowRate = flowRate,
                     ratedPressure = ratedPressure,
-                    ecuRefPressure = ecuRefPressure,
+                    fuel = engineFuel,
+                    nativeOnly = nativeOnly,
                     errorMessage = errorMessage,
                     warnings = warnings,
                     vm = vm,
@@ -347,6 +351,7 @@ private fun EngineInputsPlate(
 @Composable
 private fun FuelInputsPlate(
     inputs: Med17EngineFuelInputs,
+    nativeOnly: Boolean,
     vm: DualInjectionViewModel,
 ) {
     val colors = TqTheme.colors
@@ -368,77 +373,103 @@ private fun FuelInputsPlate(
                         modifier = Modifier.testTag("med17-fuel-preset"),
                     )
                     DropdownMenu(expanded = presetsOpen, onDismissRequest = { presetsOpen = false }) {
-                        FuelPresets.all.forEach { preset ->
-                            DropdownMenuItem(
-                                text = { Text("Set E0 → ${preset.name} (${preset.densityGPerCc} / ${preset.stoichAfr})") },
-                                onClick = {
-                                    vm.applyE0FuelPreset(preset)
-                                    presetsOpen = false
-                                },
-                            )
-                        }
-                        FuelPresets.all.forEach { preset ->
-                            DropdownMenuItem(
-                                text = { Text("Set E100 → ${preset.name} (${preset.densityGPerCc} / ${preset.stoichAfr})") },
-                                onClick = {
-                                    vm.applyE100FuelPreset(preset)
-                                    presetsOpen = false
-                                },
-                            )
+                        if (nativeOnly) {
+                            FuelPresets.all.forEach { preset ->
+                                DropdownMenuItem(
+                                    text = { Text("Set fuel → ${preset.name} (${preset.densityGPerCc} / ${preset.stoichAfr})") },
+                                    onClick = {
+                                        vm.updateNativeDensity(DualInjectionHelpers.formatCompact(preset.densityGPerCc))
+                                        vm.updateNativeAfr(DualInjectionHelpers.formatCompact(preset.stoichAfr))
+                                        presetsOpen = false
+                                    },
+                                )
+                            }
+                        } else {
+                            FuelPresets.all.forEach { preset ->
+                                DropdownMenuItem(
+                                    text = { Text("Set E0 → ${preset.name} (${preset.densityGPerCc} / ${preset.stoichAfr})") },
+                                    onClick = {
+                                        vm.applyE0FuelPreset(preset)
+                                        presetsOpen = false
+                                    },
+                                )
+                            }
+                            FuelPresets.all.forEach { preset ->
+                                DropdownMenuItem(
+                                    text = { Text("Set E100 → ${preset.name} (${preset.densityGPerCc} / ${preset.stoichAfr})") },
+                                    onClick = {
+                                        vm.applyE100FuelPreset(preset)
+                                        presetsOpen = false
+                                    },
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(modifier = Modifier.weight(1.1f))
-                Box(modifier = Modifier.weight(1f)) { Kicker("E0") }
-                Box(modifier = Modifier.weight(1f)) { Kicker("E100") }
-                Box(modifier = Modifier.width(36.dp))
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Density", style = TqTheme.typography.bodyMedium, color = colors.text2, modifier = Modifier.weight(1.1f))
-                TqPillField(
-                    value = inputs.e0Density,
-                    onValueChange = vm::updateE0Density,
-                    modifier = Modifier.weight(1f).testTag("med17-e0-density"),
+            if (nativeOnly) {
+                FuelRow(
+                    label = "Density",
+                    unit = "g/cc",
+                    fields = listOf(FuelField(inputs.nativeDensity, vm::updateNativeDensity, "med17-fuel-density")),
                 )
-                TqPillField(
-                    value = inputs.e100Density,
-                    onValueChange = vm::updateE100Density,
-                    modifier = Modifier.weight(1f).testTag("med17-e100-density"),
+                FuelRow(
+                    label = "Stoichiometric A/F Ratio",
+                    unit = "",
+                    fields = listOf(FuelField(inputs.nativeAfr, vm::updateNativeAfr, "med17-fuel-afr")),
                 )
-                Text("g/cc", style = TqTheme.typography.bodySmall, color = colors.text3, modifier = Modifier.width(36.dp))
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Stoichiometric A/F Ratio", style = TqTheme.typography.bodyMedium, color = colors.text2, modifier = Modifier.weight(1.1f))
-                TqPillField(
-                    value = inputs.e0Afr,
-                    onValueChange = vm::updateE0Afr,
-                    modifier = Modifier.weight(1f).testTag("med17-e0-afr"),
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(modifier = Modifier.weight(1.1f))
+                    Box(modifier = Modifier.weight(1f)) { Kicker("E0") }
+                    Box(modifier = Modifier.weight(1f)) { Kicker("E100") }
+                    Box(modifier = Modifier.width(36.dp))
+                }
+                FuelRow(
+                    label = "Density",
+                    unit = "g/cc",
+                    fields = listOf(
+                        FuelField(inputs.e0Density, vm::updateE0Density, "med17-e0-density"),
+                        FuelField(inputs.e100Density, vm::updateE100Density, "med17-e100-density"),
+                    ),
                 )
-                TqPillField(
-                    value = inputs.e100Afr,
-                    onValueChange = vm::updateE100Afr,
-                    modifier = Modifier.weight(1f).testTag("med17-e100-afr"),
+                FuelRow(
+                    label = "Stoichiometric A/F Ratio",
+                    unit = "",
+                    fields = listOf(
+                        FuelField(inputs.e0Afr, vm::updateE0Afr, "med17-e0-afr"),
+                        FuelField(inputs.e100Afr, vm::updateE100Afr, "med17-e100-afr"),
+                    ),
                 )
-                Box(modifier = Modifier.width(36.dp))
             }
         }
+    }
+}
+
+private class FuelField(val value: String, val onValueChange: (String) -> Unit, val tag: String)
+
+@Composable
+private fun FuelRow(label: String, unit: String, fields: List<FuelField>) {
+    val colors = TqTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = TqTheme.typography.bodyMedium, color = colors.text2, modifier = Modifier.weight(1.1f))
+        fields.forEach { field ->
+            TqPillField(
+                value = field.value,
+                onValueChange = field.onValueChange,
+                modifier = Modifier.weight(1f).testTag(field.tag),
+            )
+        }
+        Text(unit, style = TqTheme.typography.bodySmall, color = colors.text3, modifier = Modifier.width(36.dp))
     }
 }
 
@@ -447,13 +478,18 @@ private fun InjectorSpecsPlate(
     isPort: Boolean,
     flowRate: String,
     ratedPressure: String,
-    ecuRefPressure: String,
+    fuel: Med17EngineFuelInputs,
+    nativeOnly: Boolean,
     errorMessage: String?,
     warnings: List<String>,
     vm: DualInjectionViewModel,
 ) {
     val colors = TqTheme.colors
     var presetsOpen by remember { mutableStateOf(false) }
+    var adjustmentsOpen by remember { mutableStateOf(false) }
+    if (adjustmentsOpen) {
+        AdjustmentsDialog(fuel = fuel, nativeOnly = nativeOnly, vm = vm, onDismiss = { adjustmentsOpen = false })
+    }
     val presets = remember(isPort) {
         if (isPort) InjectorPresets.byType(InjectorType.PFI) + AFTERMARKET_PFI_PRESETS
         else InjectorPresets.byType(InjectorType.GDI)
@@ -475,6 +511,12 @@ private fun InjectorSpecsPlate(
                     style = TqTheme.typography.titleMedium,
                     color = colors.text,
                 )
+                TqOutlineButton(
+                    text = adjustmentsLabel(fuel, nativeOnly),
+                    onClick = { adjustmentsOpen = true },
+                    size = TqButtonSize.SMALL,
+                    modifier = Modifier.testTag("med17-injector-adjustments"),
+                )
                 Box {
                     TqOutlineButton(
                         text = "Presets",
@@ -484,13 +526,15 @@ private fun InjectorSpecsPlate(
                     )
                     DropdownMenu(expanded = presetsOpen, onDismissRequest = { presetsOpen = false }) {
                         presets.forEach { preset ->
+                            // A direct injector's flow is its flow at the pressure KRKATE_GDI is calibrated at.
+                            val pressure = if (isPort) preset.fuelPressureBar else Med17InjectorCalculator.DEFAULT_GDI_REFERENCE_PRESSURE_BAR
                             DropdownMenuItem(
-                                text = { Text("${preset.name} (${preset.flowRateCcPerMin} cc/min @ ${preset.fuelPressureBar} bar)") },
+                                text = { Text("${preset.name} (${preset.flowRateCcPerMin} cc/min @ $pressure bar)") },
                                 onClick = {
                                     if (isPort) {
                                         vm.applyPortInjectorPreset(preset.flowRateCcPerMin, preset.fuelPressureBar)
                                     } else {
-                                        vm.applyDirectInjectorPreset(preset.flowRateCcPerMin, preset.fuelPressureBar)
+                                        vm.applyDirectInjectorPreset(preset.flowRateCcPerMin)
                                     }
                                     presetsOpen = false
                                 },
@@ -514,14 +558,6 @@ private fun InjectorSpecsPlate(
                 unit = "bar",
                 fieldTag = "med17-injector-rated-pressure",
             )
-            LabeledPillRow(
-                label = "ECU Reference Pressure",
-                value = ecuRefPressure,
-                onValueChange = { if (isPort) vm.updatePortEcuReferencePressure(it) else vm.updateDirectEcuReferencePressure(it) },
-                unit = "bar",
-                fieldTag = "med17-injector-ref-pressure",
-            )
-
             errorMessage?.let { err ->
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -540,6 +576,70 @@ private fun InjectorSpecsPlate(
                     StatusDot(StatusKind.Warn, size = 8.dp)
                     Text(warn, style = TqTheme.typography.bodySmall, color = colors.warn)
                 }
+            }
+        }
+    }
+}
+
+/** What the offset and blend button says: what is not neutral, since it changes what gets written. */
+private fun adjustmentsLabel(fuel: Med17EngineFuelInputs, nativeOnly: Boolean): String {
+    val parts = listOfNotNull(
+        fuel.offsetPercent.takeIf { it != 0f }?.let { String.format(Locale.ROOT, "Offset %+.0f %%", it) },
+        fuel.blendPercent.takeIf { nativeOnly && it != 0 }?.let { "E$it" },
+    )
+    return if (parts.isEmpty()) "Blend & offset..." else parts.joinToString(" · ")
+}
+
+@Composable
+private fun AdjustmentsDialog(
+    fuel: Med17EngineFuelInputs,
+    nativeOnly: Boolean,
+    vm: DualInjectionViewModel,
+    onDismiss: () -> Unit,
+) {
+    val colors = TqTheme.colors
+    ToolDialog(
+        title = "Blend & offset",
+        onDismiss = onDismiss,
+        tag = "med17-adjustments-dialog",
+        maxWidth = 560.dp,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                String.format(Locale.ROOT, "Injector offset %+.0f %%", fuel.offsetPercent),
+                style = TqTheme.typography.bodyMedium,
+                color = colors.text,
+                modifier = Modifier.weight(1f).testTag("med17-offset-value"),
+            )
+            TqOutlineButton(text = "Reset", onClick = { vm.setInjectorOffset(0f) }, size = TqButtonSize.SMALL)
+        }
+        Slider(
+            value = fuel.offsetPercent,
+            onValueChange = vm::setInjectorOffset,
+            valueRange = -25f..25f,
+            steps = 49,
+            modifier = Modifier.testTag("med17-offset-slider"),
+        )
+        if (nativeOnly) {
+            Text("Ethanol E${fuel.blendPercent}", style = TqTheme.typography.bodyMedium, color = colors.text)
+            Slider(
+                value = fuel.blendPercent.toFloat(),
+                onValueChange = { vm.applyFuelBlend((it / 5f).roundToInt() * 5) },
+                valueRange = 0f..100f,
+                steps = 19,
+                modifier = Modifier.testTag("med17-blend-slider"),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DialogField("E0 density (g/cc)", fuel.e0Density, vm::updateE0Density, Modifier.weight(1f), "med17-e0-density")
+                DialogField("E0 A/F ratio", fuel.e0Afr, vm::updateE0Afr, Modifier.weight(1f), "med17-e0-afr")
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DialogField("E100 density (g/cc)", fuel.e100Density, vm::updateE100Density, Modifier.weight(1f), "med17-e100-density")
+                DialogField("E100 A/F ratio", fuel.e100Afr, vm::updateE100Afr, Modifier.weight(1f), "med17-e100-afr")
             }
         }
     }

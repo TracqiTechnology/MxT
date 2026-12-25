@@ -1,6 +1,8 @@
 package ui.screens.dualinjection
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasClickAction
@@ -9,9 +11,11 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import data.model.EcuPlatform
+import data.parser.xdf.TableDefinition
 import data.project.CarContext
 import data.project.draft.Draft
 import data.project.draft.WriteTarget
@@ -32,6 +36,7 @@ import domain.port.PrimaryFuelingSettings
 import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
+import java.io.File
 import ui.theme.MxTTheme
 import java.nio.file.Path
 import java.time.Instant
@@ -195,6 +200,115 @@ class Med17InjectorsCapabilityAndWriteTest {
             assertTrue(refused.message.contains("BIN changed", ignoreCase = true))
             assertEquals(2, binWriter.writtenBatches.size)
 
+            vm.close()
+            scope.close()
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    @Test
+    fun `offset scales E0 and E100, shows on the button and lands in both written words`(
+        @TempDir tempDir: Path,
+    ) = runDesktopComposeUiTest(width = 1100, height = 800) {
+        val binFile = tempDir.resolve("offset.bin").toFile().apply { writeBytes(ByteArray(512)) }
+        val gas0 = fakeTableDef("KRKATEPFI Gasoline 0", "Port KRKATEPFI Gasoline 0", "ms/%", 1, 1, zAddress = 0x110)
+        val eth0 = fakeTableDef("KRKATEPFI Ethanol 0", "Port KRKATEPFI Ethanol 0", "ms/%", 1, 1, zAddress = 0x120)
+        val tables = listOf(gas0 to scalar(0.2384), eth0 to scalar(0.3720))
+        withPage(binFile, tables, DualInjectionSettings(portInjectorFlowRateCcMin = 440.0)) { binWriter, _ ->
+            onNodeWithText("Blend & offset...").assertExists()
+
+            onNodeWithTag("med17-injector-adjustments").performClick()
+            onNodeWithTag("med17-offset-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(12f) }
+            waitForIdle()
+            // The blend does nothing on a file with gasoline and ethanol slots, so it is not offered
+            onAllNodesWithTag("med17-blend-slider").assertCountEquals(0)
+            onNodeWithTag("med17-adjustments-dialog-done").performClick()
+            waitForIdle()
+
+            onNodeWithText("Offset +12 %").assertExists()
+            onNode(hasText("Write KRKATE_PFI to Rev. 1") and hasClickAction()).performClick()
+            waitForIdle()
+            // 440 cc/min at 3 bar: E0 0.078790 x 1.12, E100 0.123145 x 1.12
+            val written = binWriter.writtenBatches.single().second
+            assertEquals(0.088245, written[0].second.zAxis[0][0], 1e-5)
+            assertEquals(0.137922, written[1].second.zAxis[0][0], 1e-5)
+        }
+    }
+
+    @Test
+    fun `a file with the native KRKATE only takes its fuel from the blend and names it on the button`(
+        @TempDir tempDir: Path,
+    ) = runDesktopComposeUiTest(width = 1100, height = 800) {
+        val binFile = tempDir.resolve("native.bin").toFile().apply { writeBytes(ByteArray(512)) }
+        val native = fakeTableDef("Conv rel fuel mass rk to effective inj time te or intake man inj PFI", "KRKATEPFI", "ms/%", 1, 1, zAddress = 0x100)
+        withPage(binFile, listOf(native to scalar(0.2384)), DualInjectionSettings(portInjectorFlowRateCcMin = 980.0)) { binWriter, settings ->
+            onNodeWithText("Blend & offset...").assertExists()
+
+            onNodeWithTag("med17-injector-adjustments").performClick()
+            onNodeWithTag("med17-blend-slider").performSemanticsAction(SemanticsActions.SetProgress) { it(85f) }
+            waitForIdle()
+            onNodeWithTag("med17-adjustments-dialog-done").performClick()
+            waitForIdle()
+
+            onNodeWithText("E85").assertExists()
+            // 15 % of 0.755/14.7 and 85 % of 0.789/9.0 by volume: 0.7839 g/cc, 9.823479 by mass
+            assertEquals(0.7839, settings.primaryFuelingSettings.value.gasolineGramsPerCubicCentimeter, 1e-9)
+            assertEquals(9.823479, settings.primaryFuelingSettings.value.stoichiometricAfr, 1e-6)
+            onNode(hasText("Write KRKATE_PFI to Rev. 1") and hasClickAction()).performClick()
+            waitForIdle()
+            // 0.6412784 / (0.0016667 x 9.823479 x 980 x 0.7839) = 0.050984
+            val written = binWriter.writtenBatches.single().second.single()
+            assertEquals(0.050984, written.second.zAxis[0][0], 1e-5)
+        }
+    }
+
+    private fun scalar(value: Double) = Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(value)))
+
+    /** Med17 Injectors over [tables], with an open Rev. 1 draft. */
+    private fun ComposeUiTest.withPage(
+        binFile: File,
+        tables: List<Pair<TableDefinition, Map3d>>,
+        dual: DualInjectionSettings,
+        block: ComposeUiTest.(FakeBinWriteGateway, FakeCarSettingsRepository) -> Unit,
+    ) {
+        val cal = FakeCalibrationRepository(
+            CalibrationState(
+                tables = tables,
+                tableDefinitions = tables.map { it.first },
+                binFile = binFile,
+                mapSource = binFile,
+            ),
+        )
+        val draft = Draft(carId = "c-page", number = 1, parent = 0, binFile = binFile, createdAt = Instant.EPOCH)
+        val binWriter = FakeBinWriteGateway(WriteTarget.ToDraft(draft))
+        val settings = FakeCarSettingsRepository(
+            initialPrimaryFueling = PrimaryFuelingSettings(displacement = 2.48, numCylinders = 5),
+            initialDualInjection = dual,
+        )
+        val koinApp = MxTKoin.createApplication(
+            listOf(
+                fakeMxTModule(
+                    dispatchers = TestDispatcherProvider(StandardTestDispatcher()),
+                    calibration = cal,
+                    binWriter = binWriter,
+                    settings = settings,
+                ),
+            ),
+        )
+        try {
+            val ctx = CarContext.forPlatform(EcuPlatform.MED17)
+            val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "page")
+            val vm = scope.get<DualInjectionViewModel> { parametersOf(ctx) }
+            setContent {
+                MxTTheme {
+                    CompositionLocalProvider(LocalMxTKoin provides koinApp.koin) {
+                        Med17InjectorsScreen(viewModel = vm)
+                    }
+                }
+            }
+            waitForIdle()
+            block(binWriter, settings)
             vm.close()
             scope.close()
         } finally {

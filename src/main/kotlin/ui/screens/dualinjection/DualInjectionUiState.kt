@@ -4,6 +4,11 @@ import data.parser.xdf.TableDefinition
 import domain.math.map.Map3d
 import domain.model.injector.KrkteScalingResult
 import domain.model.krkte.KrkteCalculator
+import domain.model.presets.FuelPreset
+import domain.model.presets.FuelPresets
+import domain.model.pfi.GridValueProvenance
+import domain.model.pfi.PfiShare2dResult
+import domain.model.pfi.RpmSweepRow
 import domain.model.pfi.BinKrkateContext
 import domain.model.pfi.FuelRailDiagnosticResult
 import domain.model.pfi.LogDrivenPfiTuneResult
@@ -14,6 +19,7 @@ import domain.model.pfi.ReversePfiResult
 import domain.port.BinWriteOutcome
 import ecu.api.MapWriteTargetPolicy
 import ui.components.parseDecimalOrNull
+import kotlin.math.abs
 
 /** Sub-views inside MED17 `CalibrationStepId.INJECTORS`. */
 enum class Med17InjectorsView(val label: String, val tag: String) {
@@ -28,6 +34,11 @@ enum class Med17PfiShareView(val tag: String) {
     CURRENT("draft"),
     CHANGE("change"),
 }
+
+/** Which PFI share "Calculate at RPM" and the RPM sweep use. */
+enum class PfiShareSource { MANUAL, DEFAULT_CURVE, LOGGED_CURVE, LOGGED_SURFACE }
+
+internal const val STD_BARO_BAR = 1.01325
 
 /** Legacy ViewModel enums kept for out-of-scope domain test compatibility. */
 enum class ReverseCalcMode { LOG_DRIVEN, ANALYTICAL }
@@ -54,7 +65,25 @@ data class Med17EngineFuelInputs(
     val e0Afr: String = "14.7",
     val e100Density: String = "0.789",
     val e100Afr: String = "9.0",
-)
+    /** The fuel of a file with the native KRKATE only; the blend slider sets it. */
+    val nativeDensity: String = "0.755",
+    val nativeAfr: String = "14.7",
+    /** Injector offset on every KRKATE, percent; not saved. */
+    val offsetPercent: Float = 0f,
+) {
+    /** Ethanol percent the native fuel is a blend of; 0 for the E0 end or a fuel typed by hand. */
+    val blendPercent: Int
+        get() {
+            val density = nativeDensity.parseDecimalOrNull() ?: return 0
+            val afr = nativeAfr.parseDecimalOrNull() ?: return 0
+            val e0 = FuelPreset("E0", e0Density.parseDecimalOrNull() ?: return 0, e0Afr.parseDecimalOrNull() ?: return 0)
+            val e100 = FuelPreset("E100", e100Density.parseDecimalOrNull() ?: return 0, e100Afr.parseDecimalOrNull() ?: return 0)
+            return (1..20).map { it * 5 }.firstOrNull { percent ->
+                val blend = FuelPresets.blend(percent.toDouble(), e0, e100)
+                abs(blend.densityGPerCc - density) < 5e-5 && abs(blend.stoichAfr - afr) < 5e-4
+            } ?: 0
+        }
+}
 
 private val EMPTY_PFI_CATALOG = MapWriteTargetPolicy.SwitchCatalog(
     family = MapWriteTargetPolicy.CalibrationMapFamily.KRKATE_PFI,
@@ -73,7 +102,6 @@ private val EMPTY_GDI_CATALOG = MapWriteTargetPolicy.SwitchCatalog(
 data class PortInjectorTabState(
     val flowRate: String = "145.0",
     val ratedPressure: String = "3.0",
-    val ecuReferencePressure: String = "3.0",
     val result: Med17InjectorResult? = null,
     val errorMessage: String? = null,
     val pfiMap: Pair<TableDefinition, Map3d>? = null,
@@ -102,14 +130,15 @@ data class PortInjectorTabState(
     val ds1Scope: Ds1KrkateSlotScope = Ds1KrkateSlotScope.ALL_SWITCH_AND_NATIVE,
 ) {
     val hasDefinition: Boolean get() = catalog.hasSwitchSlots || pfiMap != null
+    /** A file with the native KRKATE only: it gets one value, for the blend it runs on. */
+    val isNativeOnly: Boolean get() = !catalog.hasSwitchSlots && pfiMap != null
     val hasDualFuelSlots: Boolean get() = catalog.ethanolSlots.isNotEmpty()
     val hasTvubDefinition: Boolean get() = tvubPfiMap != null
 }
 
 data class DirectInjectorTabState(
     val flowRate: String = "1077.0",
-    val ratedPressure: String = "240.0",
-    val ecuReferencePressure: String = "240.0",
+    val ratedPressure: String = "100.0",
     val result: Med17InjectorResult? = null,
     val errorMessage: String? = null,
     val gdiMap: Pair<TableDefinition, Map3d>? = null,
@@ -122,6 +151,8 @@ data class DirectInjectorTabState(
     val writeOutcome: BinWriteOutcome? = null,
 ) {
     val hasDefinition: Boolean get() = catalog.hasSwitchSlots || gdiMap != null
+    /** A file with the native KRKATE only: it gets one value, for the blend it runs on. */
+    val isNativeOnly: Boolean get() = !catalog.hasSwitchSlots && gdiMap != null
     val hasDualFuelSlots: Boolean get() = catalog.ethanolSlots.isNotEmpty()
 }
 
@@ -171,9 +202,30 @@ data class SplitCalculatorTabState(
     val reverseCalcMode: ReverseCalcMode = ReverseCalcMode.LOG_DRIVEN,
     val resolvedPfiTargets: List<Pair<TableDefinition, Map3d>> = emptyList(),
     val pfiResult: PfiShareResult = PfiShareCalculator.calculateRpmDependentShare(),
+    val pfi2dResult: PfiShare2dResult? = null,
+    // Inputs of the "On-time..." dialog
+    val targetLoad: String = "150.0",
+    val targetRpm: String = "5000.0",
+    val targetLambdaText: String = "1.0",
+    val portDeadTimeText: String = "0.0",
+    val diWindowCrankDegText: String = "",
+    val pfiShareSource: PfiShareSource = PfiShareSource.DEFAULT_CURVE,
+    val manualPfiShare: String = "30.0",
+    val useAbsolutePfiPressures: Boolean = false,
+    val useExtendedLoadBins: Boolean = false,
+    val showReverseCalc: Boolean = false,
+    val sweepLoad: String = "100.0",
+    val sweepRows: List<RpmSweepRow> = emptyList(),
+    /** Why the last "Calculate at RPM" or sweep gave nothing. */
+    val calculatorError: String? = null,
 ) {
     val hasDefinition: Boolean get() = pfiSplitCatalog.hasDs1Slots || pfiSplitCatalog.nativeWarm != null || pfiSplitWarmMap != null
     val hasLogError: Boolean get() = logStatus?.startsWith("Could not read log") == true
+    val logHasNoSplit: Boolean get() = logStatus?.startsWith("⚠ No PFI split data") == true
+    val hasMeasured2dSurface: Boolean
+        get() = pfi2dResult?.provenance?.any { row -> row.any { it == GridValueProvenance.MEASURED } } == true
+    val activeDiWindowCrankDeg: Double?
+        get() = diWindowCrankDegText.trim().parseDecimalOrNull()?.takeIf { it > 0.0 }
 }
 
 /**
@@ -209,6 +261,9 @@ data class DualInjectionUiState(
  * Pure parsing helpers for [DualInjectionViewModel].
  */
 object DualInjectionUiMapper {
+
+    fun effectiveDiLimitMs(rpm: Double, diWindowDeg: Double?, diMaxMs: Double = 6.0): Double =
+        if (diWindowDeg != null && rpm > 0.0) minOf(diMaxMs, (diWindowDeg / (6.0 * rpm)) * 1000.0) else diMaxMs
 
     fun parseTvubPairs(input: String): Map<Double, Double> {
         if (input.isBlank()) return emptyMap()

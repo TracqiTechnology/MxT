@@ -4,6 +4,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import ui.screens.dualinjection.Med17InjectorsScreen
@@ -45,7 +47,8 @@ class Med17DualInjectionScreenTest : Med17ScreenTestBase() {
         onNodeWithTag("med17-e100-density").assertExists()
         onNodeWithTag("med17-injector-flow").assertExists()
         onNodeWithTag("med17-injector-rated-pressure").assertExists()
-        onNodeWithTag("med17-injector-ref-pressure").assertExists()
+        // The pressure KRKATE is calibrated at is the ECU's, not an input
+        onAllNodesWithTag("med17-injector-ref-pressure").assertCountEquals(0)
 
         // Dual-fuel WriteBand + MapSwitchPicker
         onNodeWithText("KRKATE_PFI").assertExists()
@@ -179,5 +182,88 @@ class Med17DualInjectionScreenTest : Med17ScreenTestBase() {
             assertTrue(onAllNodesWithTag("pfi-share-progress").fetchSemanticsNodes().isEmpty())
             onNode(hasText("Write PFI share", substring = true) and hasClickAction()).assertIsNotEnabled()
         }
+    }
+
+    @Test
+    fun mockPfiLogDrivesExactOnTimeAndReverseTableValues() {
+        fixture.settings.saveDualInjectionSettings(
+            fixture.settings.loadDualInjectionSettings().copy(krkateAlreadyPressureCompensated = true)
+        )
+        val logFile = File.createTempFile("mxt-pfi-ui-", ".csv")
+        logFile.writeText(
+            buildString {
+                appendLine("DS1 firmware:test,MED17")
+                appendLine(
+                    "Time(s),Engine speed(nmot_w) (1/min),Load(rl_w) (%)," +
+                        "Tgt dist fac prop port fuel inj(InjSys_facPrtnPfiTar) (-)"
+                )
+                repeat(10) { sample ->
+                    appendLine("${sample / 10.0},5000,160,0.28")
+                }
+            }
+        )
+
+        try {
+            runComposeUiTest {
+                setFixtureContent {
+                    ui.screens.dualinjection.DualInjectionScreen(
+                        initialTab = 2,
+                        initialKrktePfi = "0.0307",
+                        initialKrkteGdi = "0.0320",
+                        preloadedPfiLogFile = logFile
+                    )
+                }
+
+                onNodeWithTag("pfi-on-time-open").performScrollTo().performClick()
+                waitUntil(timeoutMillis = 10_000) {
+                    runCatching {
+                        onNodeWithText("Logged RPM × load").assertIsEnabled()
+                    }.isSuccess
+                }
+
+                onNodeWithTag("pfi-target-load").performScrollTo().performTextReplacement("160")
+                onNodeWithTag("pfi-calculate").performScrollTo().performClick()
+                waitForIdle()
+
+                onNodeWithTag("pfi-calculation-result").assertExists()
+                onNodeWithText("Port (PFI) on-time:   1.3754 ms").assertExists()
+                onNodeWithText("Direct (GDI) on-time: 3.6864 ms").assertExists()
+                onNodeWithText(
+                    "RPM: 5000  |  PFI Share: 28.0% (LOGGED_SURFACE)  |  " +
+                        "Available window: 24.00 ms"
+                ).assertExists()
+
+                onNodeWithTag("pfi-reverse-toggle").performScrollTo().performClick()
+                // The longest DI on-time the reverse table holds: 5 ms (DNWA)
+                onNodeWithTag("pfi-reverse-preset-dnwa").performScrollTo().performClick()
+                onNodeWithTag("pfi-reverse-calculate").performScrollTo().performClick()
+                waitForIdle()
+
+                onNodeWithTag("pfi-reverse-root").assertExists()
+                onNodeWithTag("pfi-reverse-cell-0-0").assertTextEquals("0")
+                onNodeWithTag("pfi-reverse-cell-0-9").assertTextEquals("21.88")
+            }
+        } finally {
+            logFile.delete()
+        }
+    }
+
+    @Test
+    fun invalidKrkteIsRejectedInTheRenderedWorkflow() = runComposeUiTest {
+        fixture.settings.saveDualInjectionSettings(
+            fixture.settings.loadDualInjectionSettings().copy(krkateAlreadyPressureCompensated = true)
+        )
+        setFixtureContent {
+            ui.screens.dualinjection.DualInjectionScreen(
+                initialTab = 2,
+                initialKrktePfi = "-0.0307",
+                initialKrkteGdi = "0.0320"
+            )
+        }
+
+        onNodeWithTag("pfi-on-time-open").performScrollTo().performClick()
+        onNodeWithTag("pfi-calculate").performScrollTo().performClick()
+        onNodeWithText("KRKATE_PFI must be positive").assertExists()
+        onAllNodesWithTag("pfi-calculation-result").assertCountEquals(0)
     }
 }

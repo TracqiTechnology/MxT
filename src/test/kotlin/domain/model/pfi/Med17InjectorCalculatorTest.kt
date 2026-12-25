@@ -78,39 +78,32 @@ class Med17InjectorCalculatorTest {
     }
 
     @Test
-    fun `stock DAZA and DNWA GDI injectors at 240 bar and bench-rated 100 bar HDEV normalization`() {
-        val daza = Med17InjectorCalculator.calculate(
+    fun `direct injector flows are referred to the 100 bar the ECU's KRKATE is calibrated at`() {
+        // The ECU's rail-pressure correction is neutral at 100 bar, so KRKATE_GDI is the constant at 100 bar.
+        assertEquals(100.0, Med17InjectorCalculator.DEFAULT_GDI_REFERENCE_PRESSURE_BAR)
+        fun direct(flow: Double, rated: Double = 100.0) = Med17InjectorCalculator.calculate(
             Med17InjectorInput(
-                ratedFlowCcPerMin = 1077.0,
-                ratedPressureBar = 240.0,
-                ecuReferencePressureBar = 240.0,
+                ratedFlowCcPerMin = flow,
+                ratedPressureBar = rated,
+                ecuReferencePressureBar = Med17InjectorCalculator.DEFAULT_GDI_REFERENCE_PRESSURE_BAR,
             ),
         )
+        // E0: 0.6412784 / (0.01849787 * Q); E100: 0.6412784 / (0.01183524 * Q)
+        val daza = direct(1077.0)
         assertEquals(0.032189, daza.krkteE0MsPerPct, 1e-5)
         assertEquals(0.050310, daza.krkteE100MsPerPct, 1e-5)
-
-        val dnwa = Med17InjectorCalculator.calculate(
-            Med17InjectorInput(
-                ratedFlowCcPerMin = 1333.0,
-                ratedPressureBar = 240.0,
-                ecuReferencePressureBar = 240.0,
-            ),
-        )
+        val dnwa = direct(1333.0)
         assertEquals(0.026007, dnwa.krkteE0MsPerPct, 1e-5)
         assertEquals(0.040648, dnwa.krkteE100MsPerPct, 1e-5)
-
-        // 1700 cc/min bench-rated at 100 bar operating on 240 bar ECU reference: sqrt(100/240) = 0.6454972
-        val hdev = Med17InjectorCalculator.calculate(
-            Med17InjectorInput(
-                ratedFlowCcPerMin = 1700.0,
-                ratedPressureBar = 100.0,
-                ecuReferencePressureBar = 240.0,
-            ),
-        )
-        assertEquals(sqrt(100.0 / 240.0), hdev.pressureScaleFactor, 1e-6)
-        // Base 1700 cc E0 = 0.0203927 * 0.6454972 = 0.0131635 ms/%
-        assertEquals(0.013164, hdev.krkteE0MsPerPct, 1e-5)
-        assertEquals(0.020574, hdev.krkteE100MsPerPct, 1e-5)
+        val large = direct(1700.0)
+        assertEquals(1.0, large.pressureScaleFactor, 1e-9)
+        assertEquals(0.020393, large.krkteE0MsPerPct, 1e-5)
+        assertEquals(0.031873, large.krkteE100MsPerPct, 1e-5)
+        // Rated at 240 bar it flows less at 100 bar: constant * sqrt(240 / 100) = 1.5491933
+        val ratedHigh = direct(1700.0, rated = 240.0)
+        assertEquals(sqrt(240.0 / 100.0), ratedHigh.pressureScaleFactor, 1e-6)
+        assertEquals(0.031593, ratedHigh.krkteE0MsPerPct, 1e-5)
+        assertEquals(0.049377, ratedHigh.krkteE100MsPerPct, 1e-5)
     }
 
     @Test

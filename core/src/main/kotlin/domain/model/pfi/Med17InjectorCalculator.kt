@@ -55,7 +55,8 @@ data class Med17InjectorResult(
  */
 object Med17InjectorCalculator {
     const val DEFAULT_PFI_REFERENCE_PRESSURE_BAR: Double = 3.0
-    const val DEFAULT_GDI_REFERENCE_PRESSURE_BAR: Double = 240.0
+    /** The ECU's rail-pressure correction is neutral at 100 bar: KRKATE_GDI is the constant at 100 bar. */
+    const val DEFAULT_GDI_REFERENCE_PRESSURE_BAR: Double = 100.0
     const val DAZA_TARGET_DI_ON_TIME_MS: Double = 6.0
     const val DNWA_TARGET_DI_ON_TIME_MS: Double = 5.0
 

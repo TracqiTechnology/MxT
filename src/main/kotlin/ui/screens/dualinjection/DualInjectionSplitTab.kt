@@ -18,6 +18,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,6 +99,11 @@ fun Med17PfiShareScreen(
         }
     }
 
+    var onTimeOpen by remember { mutableStateOf(false) }
+    if (onTimeOpen) {
+        PfiOnTimeDialog(split = split, vm = vm, onDismiss = { onTimeOpen = false })
+    }
+
     val emptyLogNotice = when {
         preloadedPfiLogFile != null -> null
         split.showProgress -> null
@@ -110,7 +117,7 @@ fun Med17PfiShareScreen(
         state.binReading || state.rereadPending -> "Waiting for the BIN to re-read"
         !split.hasDefinition -> "PFI share is not in this definition"
         split.hasLogError -> split.logStatus
-        split.errorMessage != null -> split.errorMessage
+        split.errorMessage != null -> "No suggested table: ${split.errorMessage}"
         else -> null
     }
 
@@ -197,7 +204,7 @@ fun Med17PfiShareScreen(
             }
 
             // Actionable log error or fuel-rail droop warnings only (no background prose)
-            if (split.hasLogError) {
+            if (split.hasLogError || split.logHasNoSplit) {
                 Plate(
                     modifier = Modifier.fillMaxWidth().testTag("pfi-log-error"),
                     variant = PlateVariant.Amber,
@@ -239,41 +246,40 @@ fun Med17PfiShareScreen(
                 }
             }
 
-            if (split.hasDefinition) {
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    val sideBySide = maxWidth >= 880.dp
-                    val tablePlate: @Composable (Modifier) -> Unit = { mod ->
-                        PfiShareTablePlate(
-                            split = split,
-                            vm = vm,
-                            modifier = mod,
-                        )
-                    }
-                    val chartPlate: @Composable (Modifier) -> Unit = { mod ->
-                        PfiShareDiChartPlate(
-                            split = split,
-                            emptyLogNotice = emptyLogNotice,
-                            modifier = mod,
-                        )
-                    }
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val sideBySide = maxWidth >= 880.dp && split.hasDefinition
+                val tablePlate: @Composable (Modifier) -> Unit = { mod ->
+                    PfiShareTablePlate(
+                        split = split,
+                        vm = vm,
+                        modifier = mod,
+                    )
+                }
+                val chartPlate: @Composable (Modifier) -> Unit = { mod ->
+                    PfiShareDiChartPlate(
+                        split = split,
+                        emptyLogNotice = emptyLogNotice,
+                        onOpenOnTime = { onTimeOpen = true },
+                        modifier = mod,
+                    )
+                }
 
-                    if (sideBySide) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            tablePlate(Modifier.weight(1.1f))
-                            chartPlate(Modifier.weight(1f))
-                        }
-                    } else {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            chartPlate(Modifier.fillMaxWidth())
-                            tablePlate(Modifier.fillMaxWidth())
-                        }
+                if (sideBySide) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        tablePlate(Modifier.weight(1.1f))
+                        chartPlate(Modifier.weight(1f))
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        chartPlate(Modifier.fillMaxWidth())
+                        if (split.hasDefinition) tablePlate(Modifier.fillMaxWidth())
                     }
                 }
             }
@@ -350,7 +356,7 @@ private fun PfiShareTablePlate(
                 }
             } else {
                 Text(
-                    split.errorMessage ?: "No PFI share data",
+                    if (split.errorMessage != null) "No suggested table" else "No PFI share data",
                     style = TqTheme.typography.bodySmall,
                     color = colors.text2,
                 )
@@ -363,6 +369,7 @@ private fun PfiShareTablePlate(
 private fun PfiShareDiChartPlate(
     split: SplitCalculatorTabState,
     emptyLogNotice: String?,
+    onOpenOnTime: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = TqTheme.colors
@@ -422,14 +429,20 @@ private fun PfiShareDiChartPlate(
                     color = colors.text,
                     modifier = Modifier.testTag("pfi-di-chart-title"),
                 )
-                if (emptyLogNotice != null) {
-                    Text(
-                        emptyLogNotice,
-                        style = TqTheme.typography.bodySmall,
-                        color = colors.text3,
-                        modifier = Modifier.testTag("pfi-empty-log-notice"),
-                    )
-                }
+                TqOutlineButton(
+                    text = "On-time...",
+                    onClick = onOpenOnTime,
+                    size = TqButtonSize.SMALL,
+                    modifier = Modifier.testTag("pfi-on-time-open"),
+                )
+            }
+            if (emptyLogNotice != null) {
+                Text(
+                    emptyLogNotice,
+                    style = TqTheme.typography.bodySmall,
+                    color = colors.text3,
+                    modifier = Modifier.testTag("pfi-empty-log-notice"),
+                )
             }
             LineChart(
                 series = series,

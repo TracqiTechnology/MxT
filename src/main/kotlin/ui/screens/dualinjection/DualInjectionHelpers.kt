@@ -11,6 +11,7 @@ import domain.model.pfi.Med17InjectorCalculator
 import domain.model.pfi.Med17InjectorInput
 import domain.model.pfi.Med17InjectorResult
 import domain.model.pfi.PfiShareCalculator
+import domain.model.pfi.PfiShareResult
 import domain.model.pfi.PressureCompensationMode
 import domain.model.pfi.ReversePfiResult
 import domain.port.CalibrationMapSlot
@@ -28,6 +29,8 @@ import kotlin.math.abs
  */
 internal object DualInjectionHelpers {
 
+    private const val SPLIT_GDI_REFERENCE_FALLBACK_BAR = 240.0
+
     fun applySettings(
         state: DualInjectionUiState,
         primary: PrimaryFuelingSettings,
@@ -41,11 +44,14 @@ internal object DualInjectionHelpers {
             e0Afr = formatCompact(primary.e0Afr),
             e100Density = formatCompact(primary.e100Density),
             e100Afr = formatCompact(primary.e100Afr),
+            nativeDensity = formatCompact(primary.gasolineGramsPerCubicCentimeter),
+            nativeAfr = formatCompact(primary.stoichiometricAfr),
+            offsetPercent = state.engineFuel.offsetPercent,
         )
         val pfiRef = dual.referencePortDifferentialPressureBar.takeIf { it > 0.0 }
             ?: Med17InjectorCalculator.DEFAULT_PFI_REFERENCE_PRESSURE_BAR
-        val gdiRef = dual.referenceDirectPressureBarAbsolute.takeIf { it > 0.0 }
-            ?: Med17InjectorCalculator.DEFAULT_GDI_REFERENCE_PRESSURE_BAR
+        // The PFI Share pressure correction's own reference rail, not the pressure KRKATE_GDI is calibrated at.
+        val gdiRef = dual.referenceDirectPressureBarAbsolute.takeIf { it > 0.0 } ?: SPLIT_GDI_REFERENCE_FALLBACK_BAR
         val pfiFlow = dual.portInjectorFlowRateCcMin.takeIf { it > 0.0 } ?: 145.0
         val gdiFlow = dual.directInjectorFlowRateCcMin.takeIf { it > 0.0 } ?: 1077.0
 
@@ -53,8 +59,7 @@ internal object DualInjectionHelpers {
             engineFuel = engineFuel,
             port = state.port.copy(
                 flowRate = formatCompact(pfiFlow),
-                ratedPressure = formatCompact(pfiRef),
-                ecuReferencePressure = formatCompact(pfiRef),
+                ratedPressure = formatCompact(Med17InjectorCalculator.DEFAULT_PFI_REFERENCE_PRESSURE_BAR),
                 oldFlowRate = formatCompact(pfiFlow),
                 oldPressure = formatCompact(pfiRef),
                 newPressure = formatCompact(pfiRef),
@@ -62,8 +67,7 @@ internal object DualInjectionHelpers {
             ),
             direct = state.direct.copy(
                 flowRate = formatCompact(gdiFlow),
-                ratedPressure = formatCompact(gdiRef),
-                ecuReferencePressure = formatCompact(gdiRef),
+                ratedPressure = formatCompact(Med17InjectorCalculator.DEFAULT_GDI_REFERENCE_PRESSURE_BAR),
             ),
             split = state.split.copy(
                 pressureAlreadyCompensated = dual.krkateAlreadyPressureCompensated,
@@ -208,15 +212,17 @@ internal object DualInjectionHelpers {
         val ef = state.engineFuel
         val portEval = evaluateInjector(
             ef = ef,
+            nativeOnly = state.port.isNativeOnly,
             flowText = state.port.flowRate,
             ratedPressureText = state.port.ratedPressure,
-            ecuRefPressureText = state.port.ecuReferencePressure,
+            ecuReferenceBar = Med17InjectorCalculator.DEFAULT_PFI_REFERENCE_PRESSURE_BAR,
         )
         val directEval = evaluateInjector(
             ef = ef,
+            nativeOnly = state.direct.isNativeOnly,
             flowText = state.direct.flowRate,
             ratedPressureText = state.direct.ratedPressure,
-            ecuRefPressureText = state.direct.ecuReferencePressure,
+            ecuReferenceBar = Med17InjectorCalculator.DEFAULT_GDI_REFERENCE_PRESSURE_BAR,
         )
         return state.copy(
             port = state.port.copy(
@@ -276,17 +282,7 @@ internal object DualInjectionHelpers {
         val split = state.split
         val activeTarget = resolveDisplayedPfiTable(split)
         val currentPctMap = activeTarget?.second?.let { toPercentMap(it) }
-        if (!split.hasDefinition || activeTarget == null || currentPctMap == null) {
-            return state.copy(
-                split = split.copy(
-                    currentTableMap = currentPctMap,
-                    suggestedTableMap = null,
-                    changeTableMap = null,
-                    loggedDiPoints = emptyList(),
-                    suggestedDiPoints = emptyList(),
-                ),
-            )
-        }
+        val target = activeTarget?.second?.takeIf { split.hasDefinition }
 
         return try {
             val targetDi = DualInjectionUiMapper.parseRequiredPositiveDouble(split.targetDiOnTimeMs, "Target DI on-time")
@@ -299,13 +295,21 @@ internal object DualInjectionHelpers {
                 "KRKATE_GDI",
             )
             val pressureCtx = buildPressureContext(split)
-            val loadBins = loadedLogData?.let { PfiShareCalculator.selectLoadBinsForLog(it) }
-                ?: PfiShareCalculator.DEFAULT_2D_LOAD_BINS
+            val lambda = DualInjectionUiMapper.parseRequiredPositiveDouble(split.targetLambdaText, "Target Lambda")
+            val deadTime = DualInjectionUiMapper.parseOptionalNonNegativeDouble(split.portDeadTimeText, "PFI Dead Time (TVUB)")
+            val diWindowDeg = parseDiWindow(split)
+            val loadBins = if (split.useExtendedLoadBins) {
+                PfiShareCalculator.EXTENDED_2D_LOAD_BINS
+            } else {
+                PfiShareCalculator.DEFAULT_2D_LOAD_BINS
+            }
 
             val hasLogDi = loadedLogData?.get(Med17LogFileContract.Header.FUEL_INJECTOR_ON_TIME_HEADER)
                 ?.any { it.isFinite() && it > 0.05 } == true
 
-            val (logDriven, reverse) = if (loadedLogData != null && hasLogDi) {
+            val (logDriven, reverse) = if (loadedLogData != null && hasLogDi &&
+                split.reverseCalcMode == ReverseCalcMode.LOG_DRIVEN
+            ) {
                 val tuned = PfiShareCalculator.autoTunePfiFromLog(
                     logData = loadedLogData,
                     targetDiOnTimeMs = targetDi,
@@ -315,6 +319,9 @@ internal object DualInjectionHelpers {
                     directKrkte = dKrkte,
                     diMaxOnTimeMs = targetDi,
                     pressureContext = pressureCtx,
+                    targetLambda = lambda,
+                    portDeadTimeMs = deadTime,
+                    diWindowCrankDeg = diWindowDeg,
                     targetMapSwitch = split.selectedSwitch.takeIf { split.switches.isNotEmpty() },
                 )
                 tuned to tuned.reverseResult
@@ -327,11 +334,30 @@ internal object DualInjectionHelpers {
                     directKrkte = dKrkte,
                     diMaxOnTimeMs = targetDi,
                     pressureContext = pressureCtx,
+                    targetLambda = lambda,
+                    portDeadTimeMs = deadTime,
+                    diWindowCrankDeg = diWindowDeg,
+                )
+            }
+
+            if (target == null || currentPctMap == null) {
+                return state.copy(
+                    split = split.copy(
+                        hasLogDiTime = hasLogDi,
+                        reverseResult = reverse,
+                        logDrivenResult = logDriven,
+                        currentTableMap = currentPctMap,
+                        suggestedTableMap = null,
+                        changeTableMap = null,
+                        loggedDiPoints = emptyList(),
+                        suggestedDiPoints = emptyList(),
+                        errorMessage = null,
+                    ),
                 )
             }
 
             val autoResampledPct = toPercentMap(
-                PfiShareCalculator.resampleForPfiSplitMap(reverse, activeTarget.second, zOnly = false),
+                PfiShareCalculator.resampleForPfiSplitMap(reverse, target, zOnly = false),
             )
             val suggestedPct = if (preserveEditedGrid && split.suggestedEdited &&
                 split.suggestedTableMap != null && sameDimensions(split.suggestedTableMap, currentPctMap)
@@ -344,10 +370,19 @@ internal object DualInjectionHelpers {
             val (loggedPts, suggestedPts) = extractFullLoadDiCurves(
                 logDriven = logDriven,
                 reverse = reverse,
-                portKrkte = pKrkte,
-                directKrkte = dKrkte,
-                pressureCtx = pressureCtx,
-            )
+            ) { rpm, load, share ->
+                PfiShareCalculator.calculateInjectionOnTime(
+                    rpm = rpm,
+                    loadPercent = load,
+                    pfiSharePercent = share,
+                    portKrkte = pKrkte,
+                    directKrkte = dKrkte,
+                    pressureContext = pressureCtx,
+                    targetLambda = lambda,
+                    portDeadTimeMs = deadTime,
+                    diWindowCrankDeg = diWindowDeg,
+                ).directOnTimeMs
+            }
             val legacyTargets = PfiShareCalculator.resolvePfiWriteTargets(
                 catalog = split.pfiSplitCatalog,
                 scope = if (split.pfiSplitCatalog.hasDs1Slots) PfiShareCalculator.PfiWriteScope.ACTIVE_SWITCH else PfiShareCalculator.PfiWriteScope.NATIVE_ONLY,
@@ -387,6 +422,11 @@ internal object DualInjectionHelpers {
             )
         }
     }
+
+    fun parseDiWindow(split: SplitCalculatorTabState): Double? =
+        split.diWindowCrankDegText.trim().takeIf { it.isNotEmpty() }?.let {
+            DualInjectionUiMapper.parseRequiredPositiveDouble(it, "DI Crank-Angle Window (° CA)")
+        }
 
     fun resolveInjectorWriteBatch(
         catalog: MapWriteTargetPolicy.SwitchCatalog,
@@ -492,9 +532,10 @@ internal object DualInjectionHelpers {
 
     private fun evaluateInjector(
         ef: Med17EngineFuelInputs,
+        nativeOnly: Boolean,
         flowText: String,
         ratedPressureText: String,
-        ecuRefPressureText: String,
+        ecuReferenceBar: Double,
     ): Pair<Med17InjectorResult?, String?> = try {
         val input = Med17InjectorInput(
             airDensityGramsPerDm3 = DualInjectionUiMapper.parseRequiredPositiveDouble(ef.airDensity, "Air density"),
@@ -502,17 +543,29 @@ internal object DualInjectionHelpers {
             cylinderCount = DualInjectionUiMapper.parseRequiredPositiveInt(ef.cylinders, "Number of cylinders"),
             ratedFlowCcPerMin = DualInjectionUiMapper.parseRequiredPositiveDouble(flowText, "Injector size"),
             ratedPressureBar = DualInjectionUiMapper.parseRequiredPositiveDouble(ratedPressureText, "Rated pressure"),
-            ecuReferencePressureBar = DualInjectionUiMapper.parseRequiredPositiveDouble(ecuRefPressureText, "ECU reference pressure"),
+            ecuReferencePressureBar = ecuReferenceBar,
+            // A file with the native KRKATE only gets one value, for the fuel it runs on.
             e0Fuel = Med17FuelSpec(
-                densityGramsPerCm3 = DualInjectionUiMapper.parseRequiredPositiveDouble(ef.e0Density, "E0 density"),
-                stoichAfr = DualInjectionUiMapper.parseRequiredPositiveDouble(ef.e0Afr, "E0 stoichiometric AFR"),
+                densityGramsPerCm3 = DualInjectionUiMapper.parseRequiredPositiveDouble(
+                    if (nativeOnly) ef.nativeDensity else ef.e0Density,
+                    if (nativeOnly) "Fuel density" else "E0 density",
+                ),
+                stoichAfr = DualInjectionUiMapper.parseRequiredPositiveDouble(
+                    if (nativeOnly) ef.nativeAfr else ef.e0Afr,
+                    if (nativeOnly) "Stoichiometric AFR" else "E0 stoichiometric AFR",
+                ),
             ),
             e100Fuel = Med17FuelSpec(
                 densityGramsPerCm3 = DualInjectionUiMapper.parseRequiredPositiveDouble(ef.e100Density, "E100 density"),
                 stoichAfr = DualInjectionUiMapper.parseRequiredPositiveDouble(ef.e100Afr, "E100 stoichiometric AFR"),
             ),
         )
-        Med17InjectorCalculator.calculate(input) to null
+        val result = Med17InjectorCalculator.calculate(input)
+        val offset = 1.0 + ef.offsetPercent / 100.0
+        result.copy(
+            krkteE0MsPerPct = result.krkteE0MsPerPct * offset,
+            krkteE100MsPerPct = result.krkteE100MsPerPct * offset,
+        ) to null
     } catch (e: Exception) {
         null to (e.message ?: "Invalid injector input")
     }
@@ -545,18 +598,20 @@ internal object DualInjectionHelpers {
         if (split.pressureAlreadyCompensated) {
             return InjectionPressureContext(mode = PressureCompensationMode.ALREADY_COMPENSATED)
         }
-        val refPfi = split.referencePfiPressure.toDoubleOrNull() ?: 3.0
-        val opPfi = split.operatingPfiRailPressure.toDoubleOrNull() ?: 4.0
-        val opMan = split.operatingManifoldPressure.toDoubleOrNull() ?: 0.0
-        val refGdi = split.referenceGdiPressure.toDoubleOrNull() ?: 240.0
-        val opGdi = split.operatingGdiPressure.toDoubleOrNull() ?: 240.0
+        return pressureContextOf(split).also { it.validate() }
+    }
+
+    /** The pressures as typed, in gauge for the port side whichever way they were entered. */
+    fun pressureContextOf(split: SplitCalculatorTabState): InjectionPressureContext {
+        fun read(text: String, name: String) = DualInjectionUiMapper.parseRequiredFiniteDouble(text, name)
+        val barometric = if (split.useAbsolutePfiPressures) STD_BARO_BAR else 0.0
         return InjectionPressureContext(
             mode = PressureCompensationMode.REFERENCE_TO_OPERATING,
-            referencePfiDifferentialBar = refPfi,
-            operatingPfiRailGaugeBar = opPfi,
-            operatingManifoldGaugeBar = opMan,
-            referenceGdiRailBarAbsolute = refGdi,
-            operatingGdiRailBarAbsolute = opGdi,
+            referencePfiDifferentialBar = read(split.referencePfiPressure, "PFI reference differential pressure"),
+            operatingPfiRailGaugeBar = read(split.operatingPfiRailPressure, "PFI operating rail pressure") - barometric,
+            operatingManifoldGaugeBar = read(split.operatingManifoldPressure, "Operating manifold pressure") - barometric,
+            referenceGdiRailBarAbsolute = read(split.referenceGdiPressure, "GDI reference rail pressure"),
+            operatingGdiRailBarAbsolute = read(split.operatingGdiPressure, "GDI operating rail pressure"),
         )
     }
 
@@ -596,9 +651,7 @@ internal object DualInjectionHelpers {
     private fun extractFullLoadDiCurves(
         logDriven: LogDrivenPfiTuneResult?,
         reverse: ReversePfiResult,
-        portKrkte: Double,
-        directKrkte: Double,
-        pressureCtx: InjectionPressureContext,
+        directOnTimeMs: (rpm: Double, load: Double, pfiShare: Double) -> Double,
     ): Pair<List<Pair<Double, Double>>, List<Pair<Double, Double>>> {
         val rpms = reverse.rpmAxis
         val loads = reverse.loadAxis
@@ -606,18 +659,11 @@ internal object DualInjectionHelpers {
         val loggedPts = mutableListOf<Pair<Double, Double>>()
         val suggestedPts = mutableListOf<Pair<Double, Double>>()
 
-        fun analyticalDiMs(r: Int, c: Int): Double {
-            val pfiPct = reverse.suggestedPfiShare.getOrNull(r)?.getOrNull(c) ?: 0.0
-            val load = loads.getOrNull(c) ?: 100.0
-            return PfiShareCalculator.calculateInjectionOnTime(
-                rpm = rpms[r],
-                loadPercent = load,
-                pfiSharePercent = pfiPct,
-                portKrkte = portKrkte,
-                directKrkte = directKrkte,
-                pressureContext = pressureCtx,
-            ).directOnTimeMs
-        }
+        fun analyticalDiMs(r: Int, c: Int): Double = directOnTimeMs(
+            rpms[r],
+            loads.getOrNull(c) ?: 100.0,
+            reverse.suggestedPfiShare.getOrNull(r)?.getOrNull(c) ?: 0.0,
+        )
 
         if (logDriven != null) {
             for (r in rpms.indices) {
@@ -648,4 +694,69 @@ internal object DualInjectionHelpers {
     private fun sameDimensions(a: Map3d, b: Map3d): Boolean =
         a.zAxis.size == b.zAxis.size &&
             a.zAxis.indices.all { r -> a.zAxis[r].size == b.zAxis[r].size }
+
+    fun selectedPfiShare(split: SplitCalculatorTabState, load: Double, rpm: Double): Double =
+        when (split.pfiShareSource) {
+            PfiShareSource.MANUAL -> DualInjectionUiMapper.parseRequiredFiniteDouble(split.manualPfiShare, "Manual PFI share").also {
+                require(it in 0.0..100.0) { "Manual PFI share must be between 0 and 100%" }
+            }
+            PfiShareSource.DEFAULT_CURVE -> PfiShareCalculator.interpolateClamped(
+                rpm,
+                PfiShareCalculator.DEFAULT_RPM_AXIS,
+                PfiShareCalculator.DEFAULT_PFI_SHARE
+            )
+            PfiShareSource.LOGGED_CURVE -> {
+                val rpmAxis = split.pfiResult.loggedRpmAxis
+                val pfiPct = split.pfiResult.loggedPfiPercent
+                if (rpmAxis != null && pfiPct != null) {
+                    PfiShareCalculator.interpolateClamped(rpm, rpmAxis, pfiPct)
+                } else {
+                    throw IllegalArgumentException("Load a log containing a PFI split signal first")
+                }
+            }
+            PfiShareSource.LOGGED_SURFACE -> {
+                val result = split.pfi2dResult
+                    ?: throw IllegalArgumentException("Load a log containing RPM and load PFI data first")
+                Map3d(
+                    result.loadAxis.toTypedArray(),
+                    result.rpmAxis.toTypedArray(),
+                    result.pfiSharePercent2d.map { row -> row.toTypedArray() }.toTypedArray()
+                ).lookup(load, rpm)
+            }
+        }
+
+    fun selectedSweepCurve(split: SplitCalculatorTabState, load: Double): PfiShareResult =
+        when (split.pfiShareSource) {
+            PfiShareSource.MANUAL -> PfiShareResult(
+                rpmAxis = doubleArrayOf(1000.0, 9000.0),
+                pfiSharePercent = DualInjectionUiMapper.parseRequiredFiniteDouble(split.manualPfiShare, "Manual PFI share").also {
+                    require(it in 0.0..100.0) { "Manual PFI share must be between 0 and 100%" }
+                }.let { doubleArrayOf(it, it) }
+            )
+            PfiShareSource.LOGGED_CURVE -> {
+                val rpmAxis = split.pfiResult.loggedRpmAxis
+                val pfiPct = split.pfiResult.loggedPfiPercent
+                if (rpmAxis != null && pfiPct != null) {
+                    PfiShareResult(rpmAxis, pfiPct)
+                } else {
+                    throw IllegalArgumentException("Load a log containing a PFI split signal first")
+                }
+            }
+            PfiShareSource.LOGGED_SURFACE -> {
+                val result = split.pfi2dResult
+                    ?: throw IllegalArgumentException("Load a log containing RPM and load PFI data first")
+                val surface = Map3d(
+                    result.loadAxis.toTypedArray(),
+                    result.rpmAxis.toTypedArray(),
+                    result.pfiSharePercent2d.map { row -> row.toTypedArray() }.toTypedArray()
+                )
+                PfiShareResult(
+                    rpmAxis = result.rpmAxis.copyOf(),
+                    pfiSharePercent = DoubleArray(result.rpmAxis.size) { index ->
+                        surface.lookup(load, result.rpmAxis[index])
+                    }
+                )
+            }
+            PfiShareSource.DEFAULT_CURVE -> PfiShareCalculator.calculateRpmDependentShare()
+        }
 }

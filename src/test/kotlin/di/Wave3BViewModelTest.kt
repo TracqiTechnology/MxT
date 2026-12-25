@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
 import ui.screens.dualinjection.DualInjectionViewModel
+import ui.screens.dualinjection.PfiShareSource
 import ui.screens.fueling.FuelingPendingWrite
 import ui.screens.fueling.FuelingViewModel
 import ui.screens.krkte.KrktePendingWrite
@@ -328,7 +329,18 @@ class Wave3BViewModelTest {
             // 3. PFI Share: load log + auto-tune + Z-only atomic write
             vm.loadPfiLog(File("ds1_pull.csv"))
             advanceUntilIdle()
+            assertEquals(PfiShareSource.LOGGED_SURFACE, vm.uiState.value.split.pfiShareSource)
             assertTrue(vm.uiState.value.split.hasLogDiTime)
+
+            vm.updateSplitPortKrkte("0.112")
+            vm.updateSplitDiKrkte("0.029")
+            vm.setPressureAlreadyCompensated(true)
+            assertTrue(settings.dualInjectionSettings.value.krkateAlreadyPressureCompensated)
+
+            vm.calculateAtRpm()
+            assertTrue(vm.uiState.value.split.logStatus!!.contains("on-time:"))
+
+            vm.calculateReversePfi()
             assertNotNull(vm.uiState.value.split.reverseResult)
             assertNotNull(vm.uiState.value.split.suggestedTableMap)
             assertIs<BinWriteOutcome.Success>(vm.writePfiShare())
@@ -350,6 +362,7 @@ class Wave3BViewModelTest {
             scope.close()
             gate.complete(Unit)
             advanceUntilIdle()
+            assertNull(vm.uiState.value.split.pfi2dResult)
             assertEquals(1, vm.uiState.value.split.loggedFileCount, "cancelled 2-file load must not overwrite prior 1-file result")
             assertEquals(false, vm.uiState.value.split.showProgress)
             vm.close()
