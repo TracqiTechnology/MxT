@@ -58,6 +58,8 @@ import ui.screens.kfzwop.KfzwopViewModel
 import ui.screens.krkte.KrkteViewModel
 import ui.screens.ldrpid.LdrpidViewModel
 import ui.screens.ldrpid.PidGainsViewModel
+import ui.screens.logger.LoggerConnections
+import ui.screens.logger.LoggerDesk
 import ui.screens.logger.LoggerViewModel
 import ui.screens.me7maps.Me7ProtectionViewModel
 import ui.screens.mlhfm.MlhfmViewModel
@@ -138,9 +140,16 @@ private fun ScopeDSL.registerCarViewModels() {
     factory { (carContext: CarContext) ->
         LoggerViewModel(
             session = get { parametersOf(carContext) },
-            recordingCoordinator = get()
+            recordingCoordinator = get(),
+            desk = get { parametersOf(carContext) },
         )
     }
+    scoped { (carContext: CarContext) ->
+        LoggerDesk(
+            session = get { parametersOf(carContext) },
+            sniffer = get(), a2lTools = get(), projects = get(), connections = get(),
+        )
+    } onClose { it?.close() }
 }
 
 /**
@@ -169,6 +178,7 @@ fun mxTStoreAppModule(
     single<CarLogLibraryRepository> { StoreCarLogLibraryRepository(get<AppProjectController>()) } onClose {
         (it as? StoreCarLogLibraryRepository)?.close()
     }
+    single { LoggerConnections() }
     single<RecordingCoordinator> {
         RecordingCoordinator(projects = get(), logs = get(), dispatchers = get())
     } onClose { it?.close() }

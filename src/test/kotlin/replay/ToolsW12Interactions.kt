@@ -11,6 +11,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasNoClickAction
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasText
@@ -146,10 +147,10 @@ fun ComposeUiTest.assertNotShown(text: String) {
     if (hasTextOnScreen(text)) throw AssertionError("Did not expect \"$text\" on screen. Screen shows:\n${screenText().lines().take(70).joinToString("\n")}")
 }
 
-/** Types [text] into the text field whose label is [label] (replacing its content). */
+/** Types [text] into the text field whose label or accessible name is [label] (replacing its content). */
 @OptIn(ExperimentalTestApi::class)
 fun ComposeUiTest.typeInto(label: String, text: String) {
-    onNode(hasSetTextAction() and hasText(label)).performTextReplacement(text)
+    onNode(hasSetTextAction() and (hasText(label) or hasContentDescription(label))).performTextReplacement(text)
     waitForIdle()
 }
 

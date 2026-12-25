@@ -1,64 +1,23 @@
 package ui.screens.logger
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.rememberScrollbarAdapter
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import data.logger.ConnectionType
-import data.logger.LogSample
-import data.logger.LogVariable
 import data.logger.LoggerManager
-import data.logger.LoggerMode
-import data.logger.LoggerStatus
-import data.logger.UdsLoggingMethod
-import data.logger.uds.CanAdapterType
-import data.logger.uds.PcanChannel
-import data.logger.uds.PcanChannelInfo
-import data.logger.uds.PcanChannelState
-import data.logger.uds.PcanEnvironmentStatus
-import data.logger.uds.StandardUdsDids
-import data.logger.uds.UdsProbeResult
 import data.model.EcuPlatform
-import data.parser.ecu.EcuFile
+import ui.navigation.currentCarContext
+import ui.screens.a2lecu.A2lToEcuPage
+import ui.screens.sniffer.RamSnifferPage
 import di.rememberLoggerViewModel
 import di.rememberRecordingCoordinator
 import domain.port.RecordingCoordinator
 import domain.port.RecordingSaveStatus
-import ui.components.ChartSeries
-import ui.components.LineChart
-import ui.components.LocalFileChooser
-import ui.components.niceTickValues
-import ui.theme.TqTheme
-import java.io.File
-import java.text.DecimalFormat
 
 /** Replaces the logger a screen creates (the replay sessions provide a [MockLoggerProcess] here). */
 val LocalLoggerManager = staticCompositionLocalOf<LoggerManager?> { null }
@@ -84,7 +43,6 @@ fun LoggerScreen(
     val recentSamples = state.recentSamples
     val pullSamples = state.pullSamples
     val selectedTab = state.selectedTab
-    val tabTitles = listOf("Connection", "Variables", "Live Data", "Chart")
 
     // Focus for keyboard events
     val focusRequester = remember { FocusRequester() }
@@ -98,11 +56,16 @@ fun LoggerScreen(
     val saveState by (watch?.save ?: remember { kotlinx.coroutines.flow.MutableStateFlow<RecordingSaveStatus>(RecordingSaveStatus.None) }).collectAsState()
     val recordingPhase by (watch?.phase ?: remember { kotlinx.coroutines.flow.MutableStateFlow(RecordingCoordinator.Phase.IDLE) }).collectAsState()
     val frozenTarget by (watch?.target ?: remember { kotlinx.coroutines.flow.MutableStateFlow<RecordingCoordinator.Target?>(null) }).collectAsState()
+    val recording = LoggerRecording(
+        save = saveState,
+        phase = recordingPhase,
+        target = if (recordingPhase == RecordingCoordinator.Phase.IDLE) null else frozenTarget?.revision,
+    )
 
     // Request focus on first composition for keyboard events
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .focusRequester(focusRequester)
@@ -117,106 +80,11 @@ fun LoggerScreen(
                 } else false
             }
     ) {
-        car?.let { openCar ->
-            LoggerRevisionPanel(
-                car = openCar, status = loggerStatus, variables = variables, latest = latestSample,
-                recent = recentSamples, save = saveState, ecu = state.parsedEcuFile,
-                pullSamples = pullSamples,
-                recordingTarget = if (recordingPhase == RecordingCoordinator.Phase.IDLE) null else frozenTarget?.revision,
-                minThrottleAngle = state.minThrottleAngle,
-                onRetry = { watch?.retry() },
-                onPlotSaved = onOpenPlotter,
-            )
-        }
-
-        // Tab row
-        PrimaryTabRow(selectedTabIndex = selectedTab) {
-            tabTitles.forEachIndexed { index, title ->
-                Tab(
-                    selected = selectedTab == index,
-                    onClick = { vm.selectTab(index) },
-                    text = { Text(title) },
-                    icon = {
-                        Icon(
-                            when (index) {
-                                0 -> Icons.Default.Settings
-                                1 -> Icons.Default.Checklist
-                                2 -> Icons.Default.Speed
-                                else -> Icons.AutoMirrored.Filled.ShowChart
-                            },
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                )
-            }
-        }
-
-        // Status bar
-        Surface(
-            color = when (loggerStatus) {
-                LoggerStatus.LOGGING -> MaterialTheme.colorScheme.primaryContainer
-                LoggerStatus.ERROR -> MaterialTheme.colorScheme.errorContainer
-                LoggerStatus.CONNECTED -> MaterialTheme.colorScheme.secondaryContainer
-                else -> MaterialTheme.colorScheme.surfaceContainerLow
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-            ) {
-                // Status indicator dot
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = when (loggerStatus) {
-                        LoggerStatus.LOGGING -> MaterialTheme.colorScheme.primary
-                        LoggerStatus.ERROR -> MaterialTheme.colorScheme.error
-                        LoggerStatus.CONNECTED -> MaterialTheme.colorScheme.secondary
-                        LoggerStatus.CONNECTING -> MaterialTheme.colorScheme.tertiary
-                        else -> MaterialTheme.colorScheme.outline
-                    },
-                    modifier = Modifier.size(8.dp)
-                ) {}
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Text(
-                    text = "${loggerStatus.name}${if (statusMessage.isNotEmpty()) " — $statusMessage" else ""}",
-                    style = MaterialTheme.typography.bodySmall
-                )
-
-                if (state.devMode) {
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.tertiary,
-                        shape = MaterialTheme.shapes.extraSmall
-                    ) {
-                        Text(
-                            text = " \uD83D\uDD27 DEV MODE — Ctrl+Shift+D to stop ",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onTertiary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                if (currentSession != null) {
-                    Text(
-                        text = "${currentSession.sampleCount} samples",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        // Content based on selected tab
-        Box(modifier = Modifier.fillMaxSize().weight(1f)) {
+        if (!state.showFrame) {
+            LoggerPage(state, vm, watch, recording, onOpenPlotter)
+        } else LoggerFrame(state, vm, watch, recording) {
             when (selectedTab) {
-                0 -> ConnectionTab(
+                CONNECTION_TAB -> ConnectionTab(
                     visibleModes = state.availableModes,
                     loggerMode = state.loggerMode,
                     me7loggerPath = state.me7loggerPath,
@@ -275,81 +143,47 @@ fun LoggerScreen(
                     onConnect = vm::connect,
                     canStartLogging = state.canStartLogging,
                     onStartLogging = {
-                        if (car != null) watch?.begin(car)
-                        vm.startLogging()
+                        vm.startLogging { if (car != null) watch?.begin(car) }
                     },
                     onStopLogging = vm::stopLogging,
                     onDisconnect = vm::disconnect,
                     onLoadLogFile = vm::loadLogFile,
                     onExportCsv = vm::exportCsv
                 )
-                1 -> if (state.loggerMode == LoggerMode.NATIVE_UDS && state.udsLoggingMethod == UdsLoggingMethod.STANDARD_DID) {
-                    StandardUdsVariablesTab(
+                VARIABLES_TAB -> when {
+                    state.variablesPage == VariablesPage.A2L -> A2lToEcuPage(
+                        vm.desk, car, state.parsedEcuFile, onBack = { vm.showVariablesPage(VariablesPage.TABLE) },
+                    )
+                    state.variablesPage == VariablesPage.SNIFFER -> RamSnifferPage(
+                        vm.desk, car, state.parsedEcuFile, onBack = { vm.showVariablesPage(VariablesPage.TABLE) },
+                    )
+                    state.usesStandardDids() -> StandardUdsVariablesTab(
                         selectedNames = state.selectedStandardDidNames,
                         onSelectionChange = vm::setSelectedStandardDidNames,
                     )
-                } else {
-                    VariablesTab(
+                    else -> VariablesTab(
+                        ecuFilePath = state.ecuFile,
                         ecuFile = state.parsedEcuFile,
+                        ecuLoading = state.ecuLoading,
+                        sources = currentCarContext().module.workflow.ecuFileSources,
                         selectedNames = state.selectedVariableNames,
                         onSelectionChange = vm::setSelectedVariableNames,
                         onApplyBasicPreset = vm::applyBasicPreset,
                         onApplyLdrpidPreset = vm::applyLdrpidPreset,
-                        ecuFilePath = state.ecuFile,
-                        onSaveAsCfg = vm::saveAsCfg
+                        onSaveAsCfg = vm::saveAsCfg,
+                        onChooseEcu = vm::setEcuFile,
+                        onOpenPage = vm::showVariablesPage,
                     )
                 }
-                2 -> LiveDataTab(
+                LIVE_DATA_TAB -> LiveDataTab(
                     variables = variables,
                     latestSample = latestSample
                 )
-                3 -> ChartTab(
+                CHART_TAB -> ChartTab(
                     variables = variables,
                     recentSamples = recentSamples
                 )
             }
-        }
-    }
-}
-
-@Composable
-internal fun SectionTitle(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.titleSmall,
-        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
-    )
-}
-
-@Composable
-internal fun FilePickerRow(
-    label: String,
-    value: String,
-    onValueChange: (String) -> Unit,
-    filterDescription: String,
-    filter: ((String) -> Boolean)? = null
-) {
-    val fileChooser = LocalFileChooser.current
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            label = { Text(label) },
-            singleLine = true,
-            modifier = Modifier.weight(1f),
-            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        IconButton(onClick = {
-            val picked = fileChooser.open("Select $filterDescription", filter)
-            if (picked != null) {
-                onValueChange(picked.absolutePath)
-            }
-        }) {
-            Icon(Icons.Default.FolderOpen, contentDescription = "Browse")
         }
     }
 }

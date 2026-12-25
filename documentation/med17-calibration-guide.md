@@ -20,6 +20,8 @@ The tools share the same car, draft and logs:
 
 When the draft is ready, choose **Finish Rev. 1**, then **Export…** in its row on **Revisions** to flash.
 
+To record with MxT instead of DS1, open the car's **Logger**. On **Standard UDS 0x22** it needs no `.ecu` file: **Edit signals** lists the channels it reads by identifier.
+
 ---
 
 ## MED17 vs ME7: What's Different
