@@ -10,6 +10,7 @@ import ui.theme.MxTTheme
 import java.io.File
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -41,6 +42,10 @@ class BoostControlScreenTest : Med17ScreenTestBase() {
                 var time = 0
                 duties.forEach { duty ->
                     repeat(6) { appendLine("${time++ / 10.0},$rpm,95,1000,$duty,${(1300 + duty * 10).toInt()},1900") }
+                }
+                // The next rpm up holds one boost whatever the duty: there is nothing there to linearize.
+                duties.take(3).forEach { duty ->
+                    repeat(6) { appendLine("${time++ / 10.0},${kfldrl.yAxis[row + 1].toInt()},95,1000,$duty,1500,1900") }
                 }
             }
         )
@@ -84,6 +89,17 @@ class BoostControlScreenTest : Med17ScreenTestBase() {
         onNodeWithTag("ldrpid-view-1").assertIsSelected()
         onNodeWithTag("ldrpid-kfldrl-original-cell-0-0").assertExists()
         onNodeWithTag("ldrpid-kfldrl-calculated-cell-0-0").assertExists()
+    }
+
+    @Test
+    fun `an rpm whose boost does not rise with duty has no linear line`() = runComposeUiTest {
+        open()
+        assertEquals(1, count("Linear"), "the rising row has one")
+
+        pick("ldrpid-heatmap-row-${row + 1}")
+
+        assertEquals(2, count("Measured"), "the view's pill, and the legend of what was measured")
+        assertEquals(0, count("Linear"))
     }
 
     @Test

@@ -163,7 +163,8 @@ private fun BoostCurve(state: LdrpidUiState, display: BoostDisplay, row: Int, mo
     val series = buildList {
         if (hasData) {
             add(ChartSeries("Measured", curve(nonLinear), colors.violet, showPoints = true))
-            add(ChartSeries("Linear", curve(linear), colors.text2, dashed = true))
+            // A row that could not be linearized is all zeros there, which is no line to compare with.
+            if (linear.zAxis[row].any { it > 0.0 }) add(ChartSeries("Linear", curve(linear), colors.text2, dashed = true))
         }
         val requested = tracked?.requested
         if (requested != null) {
