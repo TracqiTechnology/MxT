@@ -49,10 +49,11 @@ class ReplayMe7KfzwAxisSyncTest : Me7RealWiringTestBase() {
             var screen by mutableStateOf(0)
             setFixtureContent {
                 di.ProvideCarScope(ui.navigation.currentCarContext(), scopeKey = "test-car") {
-                    when (screen) {
-                        0 -> ui.screens.kfmiop.KfmiopScreen()
-                        else -> ui.screens.kfzw.KfzwScreen()
-                    }
+                    ui.screens.torquetiming.TorqueTimingScreen(
+                        navState = null,
+                        initialPill = if (screen == 0) ui.screens.torquetiming.TorqueTimingPill.KFMIOP
+                        else ui.screens.torquetiming.TorqueTimingPill.KFZW
+                    )
                 }
             }
             typeKfmiopTargetBoost("5200")

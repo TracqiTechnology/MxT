@@ -1,0 +1,204 @@
+package replay
+
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.pressKey
+import data.model.EcuPlatform
+import domain.port.KfmiopSettings
+import org.junit.jupiter.api.Test
+import support.nodeText
+import support.runReplayUiTest
+import ui.screens.torquetiming.TorqueTimingPill
+import ui.screens.torquetiming.TorqueTimingScreen
+import java.io.File
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * End-to-end real-wiring tests proving Points 1 and 2 of the unified Torque & Timing rules:
+ * - Opening the page and visiting KFMIOP/other pills leaves zero maps to write.
+ * - Editing only KFZWOP writes KFZWOP (+ KFZW_UM if it follows) and leaves KFMIOP byte-identical.
+ * - A stored target differing from the file does not dirty KFMIOP on open.
+ * - Entering a target propagates to KFZWOP in one commit; ticking Keep reverts timing axes and leaves KFMIOP untouched.
+ * - Hand-editing an axis shared with KFMIOP resamples KFMIOP and attaches KFMI_UM.
+ */
+@OptIn(ExperimentalTestApi::class)
+class TorqueTimingRuleReplayTest : ReplayTestBase() {
+
+    private companion object {
+        val ME7_XDF = File(PROJECT_ROOT, "example/me7/xdf/8D0907551M-20190711.xdf")
+        val ME7_BIN = File(PROJECT_ROOT, "example/me7/bin/8D0907551M-0002.bin")
+        const val KFMIOP_LOAD_AXIS = 0x12AFC
+        const val KFMIOP_RPM_AXIS = 0x12B04
+        const val KFMIOP_Z = 0x12B24
+        const val KFZWOP_Z = 0x114EA
+        const val KFZW_UM_Z = 0x11258
+        const val KFMI_UM_Z = 0x112AA
+    }
+
+    private fun openMe7(): ByteArray {
+        val tune = loadTune(
+            platform = EcuPlatform.ME7,
+            xdfSource = ME7_XDF,
+            binSource = ME7_BIN,
+            profileResource = "/profiles/MBox.mxtprofile.json",
+            xdfReady = { defs -> defs.any { it.tableName == "KFMIOP" } },
+            mapsReady = { maps -> maps.any { it.first.tableName == "KFMIOP" } && maps.any { it.first.tableName == "KFZWOP" } },
+        )
+        return tune.binFile.readBytes()
+    }
+
+    private fun readBinBytes(): ByteArray = draftCar!!.draftBin.readBytes()
+
+    private fun rawIopRanges(): List<IntRange> = listOf(
+        KFMIOP_LOAD_AXIS until (KFMIOP_LOAD_AXIS + 22),
+        KFMIOP_RPM_AXIS until (KFMIOP_RPM_AXIS + 32),
+        KFMIOP_Z until (KFMIOP_Z + 352),
+    )
+
+    @Test
+    fun `opening all pills then editing only KFZWOP leaves KFMIOP and both its axes byte-identical`() {
+        val stock = openMe7()
+
+        runReplayUiTest {
+            setFixtureContent { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFMIOP) }
+            waitForIdle()
+            onNodeWithTag("torque-timing-pill-kfmirl").performClick()
+            waitForIdle()
+            onNodeWithTag("torque-timing-pill-kfzw").performClick()
+            waitForIdle()
+            onNodeWithTag("torque-timing-pill-kfzwop").performClick()
+            waitForIdle()
+
+            // Nothing pending after visiting every pill
+            onNodeWithText("Write", substring = true).assertIsNotEnabled()
+
+            // Edit only KFZWOP cell (0,0) by -1.5 deg
+            val cell = onNodeWithTag("kfzwop-calculated-cell-0-0")
+            cell.performScrollTo()
+            cell.performClick()
+            cell.performClick()
+            val editor = onNode(hasSetTextAction() and isFocused())
+            editor.performTextReplacement("24")
+            editor.performKeyInput { pressKey(Key.Enter) }
+            waitForIdle()
+
+            onNodeWithText("Write", substring = true).performClick()
+            waitForIdle()
+            onNodeWithTag("write-confirm-yes").performClick()
+            waitForIdle()
+        }
+
+        val after = readBinBytes()
+        for (range in rawIopRanges()) {
+            assertContentEquals(
+                stock.copyOfRange(range.first, range.last + 1),
+                after.copyOfRange(range.first, range.last + 1),
+                "KFMIOP region ${range.first.toString(16)}..${range.last.toString(16)} must remain byte-identical"
+            )
+        }
+        val nonCs = SweepOracles.nonChecksumChangedOffsets(stock, after)
+        assertTrue(nonCs.isNotEmpty(), "KFZWOP edit must write bytes")
+        assertTrue(nonCs.all { it >= 0x11000 && it < 0x12000 }, "Unexpected changed offsets: ${nonCs.map { it.toString(16) }}")
+    }
+
+    @Test
+    fun `stored target differing from file leaves nothing to write on open`() {
+        openMe7()
+        fixture!!.settings.saveKfmiopSettings(KfmiopSettings(maxMapPressure = 4000.0, maxBoostPressure = 3000.0))
+
+        runReplayUiTest {
+            setFixtureContent { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFMIOP) }
+            waitForIdle()
+            onNodeWithText("Write", substring = true).assertIsNotEnabled()
+        }
+    }
+
+    @Test
+    fun `target change writes KFMIOP and KFZWOP together and Keep reverts timing axis leaving KFMIOP untouched`() {
+        val stock = openMe7()
+
+        runReplayUiTest {
+            setFixtureContent { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFMIOP) }
+            waitForIdle()
+
+            onNodeWithTag("kfmiop-desired-map-pressure").performTextReplacement("3500")
+            onNodeWithTag("kfmiop-desired-boost-pressure").performTextReplacement("2800")
+            waitForIdle()
+
+            // Switch to Keep -> KFMIOP is excluded and timing maps return to file axis
+            onNodeWithTag("kfmiop-keep").performClick()
+            waitForIdle()
+            onNodeWithText("Write", substring = true).assertIsNotEnabled()
+
+            // Edit only KFZWOP and write -> KFMIOP remains byte-identical
+            onNodeWithTag("torque-timing-pill-kfzwop").performClick()
+            waitForIdle()
+            val cell = onNodeWithTag("kfzwop-calculated-cell-0-0")
+            cell.performScrollTo()
+            cell.performClick()
+            cell.performClick()
+            val editor = onNode(hasSetTextAction() and isFocused())
+            editor.performTextReplacement("24")
+            editor.performKeyInput { pressKey(Key.Enter) }
+            waitForIdle()
+
+            onNodeWithText("Write", substring = true).performClick()
+            waitForIdle()
+            onNodeWithTag("write-confirm-yes").performClick()
+            waitForIdle()
+        }
+
+        val afterKeep = readBinBytes()
+        for (range in rawIopRanges()) {
+            assertContentEquals(
+                stock.copyOfRange(range.first, range.last + 1),
+                afterKeep.copyOfRange(range.first, range.last + 1),
+                "With Keep ticked, KFMIOP must remain byte-identical"
+            )
+        }
+    }
+
+    @Test
+    fun `hand-editing shared load axis on KFZWOP resamples KFMIOP and updates KFMI_UM in one commit`() {
+        val stock = openMe7()
+
+        runReplayUiTest {
+            setFixtureContent { TorqueTimingScreen(navState = null, initialPill = TorqueTimingPill.KFZWOP) }
+            waitForIdle()
+
+            val last = onNodeWithTag("torque-timing-load-axis_cell_0_10")
+            last.performScrollTo()
+            last.performClick()
+            last.performClick()
+            val editor = onNode(hasSetTextAction() and isFocused())
+            editor.performTextReplacement("220")
+            editor.performKeyInput { pressKey(Key.Enter) }
+            waitForIdle()
+
+            onNodeWithText("Write", substring = true).performClick()
+            waitForIdle()
+            val listed = nodeText("shared-axis-affected-list")
+            assertTrue(listed.contains("KFMIOP"), "Expected KFMIOP in shared-axis list: $listed")
+            onNodeWithTag("write-confirm-yes").performClick()
+            waitForIdle()
+        }
+
+        val after = readBinBytes()
+        val nonCs = SweepOracles.nonChecksumChangedOffsets(stock, after)
+        assertTrue(nonCs.any { it in KFMIOP_LOAD_AXIS until (KFMIOP_LOAD_AXIS + 22) }, "Shared load axis must change")
+        assertTrue(nonCs.any { it in KFMIOP_Z until (KFMIOP_Z + 352) }, "KFMIOP z must be resampled")
+        assertTrue(nonCs.any { it in KFMI_UM_Z until (KFMI_UM_Z + 176) }, "KFMI_UM must follow resampled KFMIOP")
+    }
+}

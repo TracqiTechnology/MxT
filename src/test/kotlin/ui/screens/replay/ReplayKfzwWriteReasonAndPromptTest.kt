@@ -110,7 +110,7 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
         val preWriteHash = sha256(tempBinFile)
 
         runReplayUiTest {
-            setFixtureContent { ui.screens.kfzw.KfzwScreen() }
+            setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) }
             waitForIdle()
 
             // Edit one KFZW ignition cell to a value the 8-bit signed storage
@@ -182,7 +182,7 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
         }
 
         runReplayUiTest {
-            setFixtureContent { ui.screens.kfzw.KfzwScreen() }
+            setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) }
             waitForIdle()
 
             // Edit the last load breakpoint (16-point axis, native 10..260,
@@ -244,7 +244,7 @@ class ReplayKfzwWriteReasonAndPromptTest : Med17RealWiringTestBase() {
         assertEquals(preWriteHash, sha256(tempBinFile), "cancelling the shared-axis prompt must not write")
 
         runReplayUiTest {
-            setFixtureContent { ui.screens.kfzw.KfzwScreen() }
+            setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) }
             waitForIdle()
             val cell = onNodeWithTag("kfzw-input-x_cell_0_15")
             cell.performClick(); waitForIdle()

@@ -28,7 +28,8 @@ import kotlin.test.fail
 import support.PrivateTestData
 import support.RequiresPrivateTestData
 import support.SharedAxisResampleOracle
-import ui.screens.kfzwop.KfzwopScreen
+import androidx.compose.ui.test.onNodeWithText
+import ui.screens.torquetiming.TorqueTimingScreen
 import ui.screens.me7.replay.Me7ReplayWorkspace
 import org.junit.jupiter.api.Tag
 import support.nodeText
@@ -146,9 +147,9 @@ class Med17KfzwopSharedAxisReplayTest : ReplayTestBase() {
         )
 
         runReplayUiTest {
-            setContent { workspace.fixture.ProvideKoin { KfzwopScreen() } }
+            setContent { workspace.fixture.ProvideKoin { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZWOP) } }
             waitForIdle()
-            val last = onNodeWithTag("kfzwop-output-x_cell_0_${COLS - 1}")
+            val last = onNodeWithTag("torque-timing-load-axis_cell_0_${COLS - 1}")
             last.performScrollTo()
             last.performClick()
             last.performClick()
@@ -157,10 +158,8 @@ class Med17KfzwopSharedAxisReplayTest : ReplayTestBase() {
             editor.performKeyInput { pressKey(Key.Enter) }
             waitForIdle()
 
-            onNodeWithTag("kfzwop-write-button").performClick()
+            onNodeWithText("Write", substring = true).performClick()
             waitForIdle()
-            // #133's single write confirmation lists the sharers; confirming
-            // writes them in the same batch, resampled onto the new breakpoint.
             val listed = nodeText("shared-axis-affected-list").split("•").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
             for (d in family) assertTrue(d.tableName in listed, "'${d.tableName}' listed by the KFZWOP write dialog: $listed")
             onNodeWithTag("write-confirm-yes").performClick()
@@ -229,7 +228,7 @@ class Med17KfzwopSharedAxisReplayTest : ReplayTestBase() {
 
         // Reopen the screen after the app's own re-parse: it shows the resampled values.
         runReplayUiTest {
-            setContent { workspace.fixture.ProvideKoin { KfzwopScreen() } }
+            setContent { workspace.fixture.ProvideKoin { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZWOP) } }
             waitForIdle()
             onNodeWithTag("kfzwop-calculated-cell-0-${COLS - 1}").assertTextEquals(ROW0_LAST_DISPLAY)
             onNodeWithTag("kfzwop-calculated-cell-15-${COLS - 1}").assertTextEquals(ROW15_LAST_DISPLAY)

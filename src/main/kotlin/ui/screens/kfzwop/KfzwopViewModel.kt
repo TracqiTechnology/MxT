@@ -3,7 +3,6 @@ package ui.screens.kfzwop
 import data.model.EcuPlatform
 import data.parser.xdf.AxisDefinition
 import data.parser.xdf.TableDefinition
-import data.project.draft.WriteTarget
 import domain.math.AxisRescaler
 import domain.math.CellEdits
 import domain.math.RescaleAxis
@@ -15,7 +14,6 @@ import domain.model.kfzw.CamTiming
 import domain.model.me7.MonitorMap
 import domain.model.me7.MonitorTable
 import domain.model.me7.TorqueMonitor
-import domain.model.sharedaxis.SharedAxisWritePlan
 import domain.port.BinWriteOutcome
 import domain.port.CalibrationMapSlot
 import domain.port.CalibrationState
@@ -34,19 +32,8 @@ import kotlinx.coroutines.launch
 import ui.screens.kfmiop.KfmiopAxisConvention
 import ui.screens.kfzw.SwitchedTiming
 import ui.screens.kfzw.timingMapsWritten
-import ui.screens.torquetiming.TorqueTimingViewModel
 import java.io.Closeable
 import kotlin.math.abs
-
-/** Prepared write dialog payload for KFZWOP (+ any shared-axis siblings & KFMIOP-first guard). */
-data class KfzwopPendingWrite(
-    val title: String,
-    val baseText: String,
-    val plan: SharedAxisWritePlan,
-    val kfmiopFirstRefused: Boolean,
-    /** KFZWOP2, when this write leaves it alone. */
-    val untouched: String? = null
-)
 
 /**
  * Immutable UI state rendered by [KfzwopScreen].
@@ -87,8 +74,6 @@ data class KfzwopUiState(
     val canWrite: Boolean = false,
     val switched: SwitchedTiming? = null,
     val showSwitched: Boolean = false,
-    val pendingWrite: KfzwopPendingWrite? = null,
-    val showKfmiopFirstRefusal: Boolean = false,
     val writeOutcome: BinWriteOutcome? = null,
     /** KFZW_UM, the monitor's own optimal timing, beside what fits the maps in the file. */
     val monitor: MonitorTable? = null,
@@ -195,17 +180,6 @@ class KfzwopViewModel(
     private val monitorsTorque = session.ecuModule.workflow.capabilities.hasTorqueMonitor
     private val camSwitches = session.ecuModule.workflow.capabilities.hasCamSwitchedTiming
 
-    internal var attachedCoordinator: TorqueTimingViewModel? = null
-    private var lazyHeadlessCoordinator: TorqueTimingViewModel? = null
-
-    private fun headlessCoordinator(): TorqueTimingViewModel =
-        attachedCoordinator ?: lazyHeadlessCoordinator ?: TorqueTimingViewModel(
-            session = session,
-            kfmiop = null,
-            kfzwop = this,
-            kfzw = null,
-        ).also { lazyHeadlessCoordinator = it }
-
     private val _uiState = MutableStateFlow(
         KfzwopUiState(hasDualInjectionVariants = hasDualInjectionVariants)
     )
@@ -215,6 +189,7 @@ class KfzwopViewModel(
     private var kfmiopSyncYAxis: Array<Double>? = null
     private var kfmiopSyncXAxis: Array<Double>? = null
     private var coordinatorTargetMaxLoad: Double? = null
+    private var propagatedFromKfmiopX: Boolean = false
     private var activeMed17Mode: String = "Native"
     private var med17ModeEdits: Map<String, CellEdits> = emptyMap()
 
@@ -251,15 +226,35 @@ class KfzwopViewModel(
     }
 
     /** Propagates a unified Target load ceiling from [TorqueTimingViewModel] onto KFZWOP (+ KFZWOP2 / MED17 4 modes). */
-    internal fun applyTargetLoad(targetMaxLoad: Double?) {
-        coordinatorTargetMaxLoad = targetMaxLoad?.takeIf { it.isFinite() && it > 0.0 }
+    internal fun applyTargetLoad(targetMaxLoad: Double?, sharedLoadAxis: Array<Double>? = null) {
+        val nextTarget = targetMaxLoad?.takeIf { it.isFinite() && it > 0.0 }
         val native = _uiState.value.originalKfzwop?.xAxis
-        if (native != null && native.size >= 2 && native.last() > native.first()) {
-            val next = if (coordinatorTargetMaxLoad != null && coordinatorTargetMaxLoad!! > native.first()) {
-                RescaleAxis.rescaleAxis(native, coordinatorTargetMaxLoad!!)
+        if (nextTarget == null) {
+            if (!propagatedFromKfmiopX && coordinatorTargetMaxLoad == null) return
+            coordinatorTargetMaxLoad = null
+            propagatedFromKfmiopX = false
+            if (native != null) {
+                rebuildState { it.copy(editedXAxis = arrayOf(native.copyOf())) }
             } else {
-                native.copyOf()
+                rebuildState()
             }
+            return
+        }
+        coordinatorTargetMaxLoad = nextTarget
+        propagatedFromKfmiopX = true
+        val exactShared = sharedLoadAxis?.takeIf {
+            native != null && it.size == native.size &&
+                _uiState.value.kfzwopPair?.first?.xAxis?.address != null &&
+                _uiState.value.kfzwopPair?.first?.xAxis?.address != 0 &&
+                _uiState.value.kfzwopPair?.first?.xAxis?.address ==
+                (_uiState.value.kfmiopPair?.first?.let { d ->
+                    if (KfmiopAxisConvention.storedRpmOnX(d, platform)) d.yAxis?.address else d.xAxis?.address
+                })
+        }
+        if (exactShared != null) {
+            rebuildState { it.copy(editedXAxis = arrayOf(exactShared.copyOf())) }
+        } else if (native != null && native.size >= 2 && native.last() > native.first() && nextTarget > native.first()) {
+            val next = RescaleAxis.rescaleAxis(native, nextTarget)
             rebuildState { it.copy(editedXAxis = arrayOf(next)) }
         } else {
             rebuildState()
@@ -267,11 +262,12 @@ class KfzwopViewModel(
     }
 
     fun updateXAxis(newData: Array<Array<Double>>) {
-        rebuildState { it.copy(editedXAxis = newData) }
+        propagatedFromKfmiopX = false
+        rebuildState { it.copy(editedXAxis = newData, writeOutcome = null) }
     }
 
     fun updateYAxis(newData: Array<Array<Double>>) {
-        rebuildState { it.copy(editedYAxis = newData) }
+        rebuildState { it.copy(editedYAxis = newData, writeOutcome = null) }
     }
 
     /** Takes the cells the user typed into the calculated table that is shown. */
@@ -279,14 +275,14 @@ class KfzwopViewModel(
         rebuildState { state ->
             val switched = state.switched
             if (state.showSwitched && switched != null) {
-                state.copy(switched = switched.withCells(typed))
+                state.copy(switched = switched.withCells(typed), writeOutcome = null)
             } else {
                 val nextEdits = state.calculated?.let { CellEdits.between(it, typed) }
                 if (state.hasDualInjectionVariants) {
                     med17ModeEdits = if (nextEdits == null) med17ModeEdits - state.activeMed17Mode
                     else med17ModeEdits + (state.activeMed17Mode to nextEdits)
                 }
-                state.copy(edits = nextEdits)
+                state.copy(edits = nextEdits, writeOutcome = null)
             }
         }
     }
@@ -296,7 +292,7 @@ class KfzwopViewModel(
         if (_uiState.value.hasDualInjectionVariants && !_uiState.value.showSwitched) {
             med17ModeEdits = med17ModeEdits - _uiState.value.activeMed17Mode
         }
-        rebuildState { state -> state.shownOriginal?.let { state.withShown(Map3d(it)) } ?: state }
+        rebuildState { state -> state.shownOriginal?.let { state.withShown(Map3d(it)).copy(writeOutcome = null) } ?: state }
     }
 
     /** Shows KFZWOP2, the map for the switched cam, in the place of KFZWOP. */
@@ -338,7 +334,8 @@ class KfzwopViewModel(
                 rebuildState {
                     it.withShown(snapped).copy(
                         editedXAxis = arrayOf(snapped.xAxis.copyOf()),
-                        editedYAxis = arrayOf(snapped.yAxis.copyOf())
+                        editedYAxis = arrayOf(snapped.yAxis.copyOf()),
+                        writeOutcome = null
                     )
                 }
                 null
@@ -346,46 +343,21 @@ class KfzwopViewModel(
         }
     }
 
-    internal fun setPendingWrite(pending: KfzwopPendingWrite?) {
-        _uiState.update { it.copy(pendingWrite = pending) }
-    }
-
-    internal fun setShowKfmiopFirstRefusal(show: Boolean) {
-        _uiState.update { it.copy(showKfmiopFirstRefusal = show) }
-    }
-
     internal fun recordWriteOutcome(outcome: BinWriteOutcome?) {
-        _uiState.update { it.copy(writeOutcome = outcome, pendingWrite = null) }
+        if (outcome is BinWriteOutcome.Success) {
+            propagatedFromKfmiopX = false
+            coordinatorTargetMaxLoad = null
+        }
+        _uiState.update { it.copy(writeOutcome = outcome) }
     }
 
     internal fun recordMonitorOutcome(map: MonitorMap, outcome: BinWriteOutcome) {
         _uiState.update { it.copy(monitorOutcomes = it.monitorOutcomes + (map to outcome)) }
     }
 
-    @Deprecated("Write through TorqueTimingViewModel for the unified Torque & Timing batch.")
-    fun requestWrite(writeTarget: WriteTarget = session.binWriter.resolveWriteTarget()) {
-        headlessCoordinator().requestKfzwopHeadlessWrite(writeTarget)
-    }
-
-    fun dismissWrite() {
-        _uiState.update { it.copy(pendingWrite = null) }
-        headlessCoordinator().dismissWrite()
-    }
-
-    fun dismissKfmiopFirstRefusal() {
-        _uiState.update { it.copy(showKfmiopFirstRefusal = false) }
-        headlessCoordinator().dismissKfmiopFirstRefusal()
-    }
-
     fun clearSuccessWriteOutcome() {
         _uiState.update { if (it.writeOutcome is BinWriteOutcome.Success) it.copy(writeOutcome = null) else it }
     }
-
-    @Deprecated("Write through TorqueTimingViewModel for the unified Torque & Timing batch.")
-    fun confirmWrite(): BinWriteOutcome? = headlessCoordinator().confirmKfzwopHeadlessWrite()
-
-    @Deprecated("Write through TorqueTimingViewModel.writeMonitor.")
-    fun writeMonitor(table: MonitorTable): BinWriteOutcome? = headlessCoordinator().writeMonitor(table)
 
     fun clearSuccessMonitorOutcome(map: MonitorMap) {
         _uiState.update { if (it.monitorOutcomes[map] is BinWriteOutcome.Success) it.copy(monitorOutcomes = it.monitorOutcomes - map) else it }
@@ -532,6 +504,5 @@ class KfzwopViewModel(
 
     override fun close() {
         viewModelScope.cancel()
-        lazyHeadlessCoordinator?.close()
     }
 }

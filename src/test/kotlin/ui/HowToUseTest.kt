@@ -20,8 +20,6 @@ import ui.navigation.CarSection
 import ui.navigation.NavigationState
 import ui.navigation.ProjectRail
 import ui.navigation.ToolsTab
-import ui.navigation.timingPillLabel
-import ui.navigation.torquePillLabel
 import ui.theme.MxTTheme
 import java.io.File
 import kotlin.test.assertEquals
@@ -45,7 +43,7 @@ class HowToUseTest {
                         step == CalibrationStepId.INJECTORS && workflow.capabilities.hasDualInjection ->
                             listOf("Fueling", "Dual Injection")
                         step == CalibrationStepId.TORQUE_TIMING ->
-                            listOf(workflow.torquePillLabel(), workflow.timingPillLabel())
+                            listOf(workflow.nomenclature.kfmiopLabel, workflow.nomenclature.kfzwopLabel, "KFZW")
                         else -> listOf(null)
                     }
                     for (view in views) {
@@ -230,15 +228,15 @@ class HowToUseTest {
                     }
                     waitForIdle()
                     onNodeWithTag("how-to-use").performClick()
-                    val torquePill = EcuModules.forPlatform(family).workflow.torquePillLabel()
-                    runOnUiThread { nav.selectStepView(CalibrationStepId.TORQUE_TIMING, torquePill) }
+                    val kfzwopPill = EcuModules.forPlatform(family).workflow.nomenclature.kfzwopLabel
+                    runOnUiThread { nav.selectStepView(CalibrationStepId.TORQUE_TIMING, kfzwopPill) }
                     waitForIdle()
                     onNodeWithTag("how-to-use").performClick()
                 }
                 assertEquals(
-                    listOf(guides.first, guides.second).map { "https://github.com/TracqiTechnology/MxT/blob/master/$it" },
+                    listOf(guides.second, guides.first).map { "https://github.com/TracqiTechnology/MxT/blob/master/$it" },
                     opened,
-                    "$family: the timing page the step opens on, then the torque pill",
+                    "$family: the torque pill the step opens on, then the timing pill",
                 )
             } finally {
                 fixture.close()

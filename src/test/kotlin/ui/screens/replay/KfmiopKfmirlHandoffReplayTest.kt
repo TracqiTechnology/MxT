@@ -274,7 +274,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
     protected fun oneWritePutsBothMapsInTheFileFlow() {
         var kfmiopShown = ""
         screenVisit {
-            setContent { ProvideSessionCar { ui.screens.kfmiop.KfmiopScreen() } }
+            setContent { ProvideSessionCar { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) } }
             typeRaisedTargets()
             kfmiopShown = textOf("kfmiop-output-cell-0-$lastCol")
             assertTrue(
@@ -300,7 +300,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
         // Bug #13: opened again, the page shows what it wrote, not a second rescale of it.
         session.awaitShownMatchesDisk(listOf(kfmiopDef(), kfmirlDef()))
         screenVisit {
-            setContent { ProvideSessionCar { ui.screens.kfmiop.KfmiopScreen() } }
+            setContent { ProvideSessionCar { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) } }
             waitForIdle()
             assertEquals(kfmiopShown.toDouble(), textOf("kfmiop-output-cell-0-$lastCol").toDouble(), 0.05, "$kfmiopLabel after its own write")
         }
@@ -310,7 +310,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
 
     protected fun editedLoadRequestIsWrittenAndKfmirlCanBeWrittenAloneFlow() {
         screenVisit {
-            setContent { ProvideSessionCar { ui.screens.kfmiop.KfmiopScreen() } }
+            setContent { ProvideSessionCar { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) } }
             typeRaisedTargets()
             val firstRpm = textOf("kfmiop-output-y_cell_0_0").toDouble() + 24.0
             editCell("kfmiop-output-y_cell_0_0", "%.2f".format(java.util.Locale.ROOT, firstRpm))
@@ -329,7 +329,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
 
         val before = tempBinFile.copyTo(File.createTempFile("both_", ".bin").also { it.deleteOnExit() }, overwrite = true)
         screenVisit {
-            setContent { ProvideSessionCar { ui.screens.kfmiop.KfmiopScreen() } }
+            setContent { ProvideSessionCar { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) } }
             onNodeWithTag("kfmiop-keep").performClick()
             view(kfmirlLabel)
             editCell("kfmirl-calculated-cell-3-4", "112")
@@ -348,7 +348,7 @@ abstract class KfmiopKfmirlHandoffReplayTest : ReplayTestBase() {
         val otherBin = File.createTempFile("handoff_other_", ".bin")
         try {
             screenVisit {
-                setContent { ProvideSessionCar { ui.screens.kfmiop.KfmiopScreen() } }
+                setContent { ProvideSessionCar { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) } }
                 view(kfmirlLabel)
                 val calculated = textOf("kfmirl-calculated-cell-3-4")
                 editCell("kfmirl-calculated-cell-3-4", "111")

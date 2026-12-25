@@ -116,7 +116,7 @@ class KfmiopKfmirlKfzwopViewModelTest {
     }
 
     /** The torque page of an ME7 with [syntheticKfmiop] and [syntheticKfmirl], whose top rpm differ: 6500 and 6800. */
-    private fun torquePage(tmp: File, check: (KfmiopViewModel, FakeCalibrationRepository, FakeBinWriteGateway) -> Unit) = runTest {
+    private fun torquePage(tmp: File, check: (ui.screens.torquetiming.TorqueTimingViewModel, FakeCalibrationRepository, FakeBinWriteGateway) -> Unit) = runTest {
         val bin = File(tmp, "r1.bin").apply { writeBytes(ByteArray(64)) }
         val kfmiop = syntheticKfmiop()
         val kfmirl = syntheticKfmirl()
@@ -126,14 +126,17 @@ class KfmiopKfmirlKfzwopViewModelTest {
         cal.assignSlot(CalibrationMapSlot.KFMIOP, kfmiop)
         cal.assignSlot(CalibrationMapSlot.KFMIRL, kfmirl)
         val writer = FakeBinWriteGateway(WriteTarget.ToDraft(Draft(carId = "car-1", number = 1, parent = 0, binFile = bin, createdAt = Instant.EPOCH)))
-        val settings = FakeCarSettingsRepository(initialKfmiop = KfmiopSettings(maxMapPressure = 3000.0, maxBoostPressure = 2500.0))
+        val settings = FakeCarSettingsRepository()
         val koinApp = MxTKoin.createApplication(
             listOf(fakeMxTModule(TestDispatcherProvider(StandardTestDispatcher(testScheduler)), cal, writer, settings, FakeSharedAxisWorkspace()))
         )
         try {
             val ctx = CarContext.forPlatform(EcuPlatform.ME7)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "torque-page")
-            check(scope.get<KfmiopViewModel> { parametersOf(ctx) }, cal, writer)
+            val ttVm = scope.get<ui.screens.torquetiming.TorqueTimingViewModel> { parametersOf(ctx) }
+            ttVm.updateDesiredMaxMapPressure("3000")
+            ttVm.updateDesiredMaxBoostPressure("2500")
+            check(ttVm, cal, writer)
             scope.close()
         } finally {
             koinApp.close()
@@ -143,12 +146,13 @@ class KfmiopKfmirlKfzwopViewModelTest {
     private fun FakeBinWriteGateway.names() = writtenBatches.last().second.map { it.first.tableName }
 
     @Test
-    fun `one write puts KFMIOP and the KFMIRL that is its inverse in the file`(@TempDir tmp: File) = torquePage(tmp) { vm, _, writer ->
+    fun `one write puts KFMIOP and the KFMIRL that is its inverse in the file`(@TempDir tmp: File) = torquePage(tmp) { ttVm, _, writer ->
+        val vm = assertNotNull(ttVm.kfmiop)
         assertEquals(listOf("KFMIOP", "KFMIRL"), vm.uiState.value.writtenMaps)
-        vm.requestWrite()
-        val pending = assertNotNull(vm.uiState.value.pendingWrite)
-        assertTrue(pending.title.contains("KFMIOP + KFMIRL"), pending.title)
-        assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+        ttVm.requestWrite()
+        val pending = assertNotNull(ttVm.uiState.value.pendingWrite)
+        assertTrue(pending.title.contains("2 maps") || pending.title.contains("KFMIOP"), pending.title)
+        assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
         assertEquals(1, writer.writtenBatches.size)
         assertEquals(listOf("KFMIOP", "KFMIRL"), writer.names())
         val (iop, irl) = writer.writtenBatches.single().second.map { it.second }
@@ -164,10 +168,11 @@ class KfmiopKfmirlKfzwopViewModelTest {
     }
 
     @Test
-    fun `KFMIRL follows a KFMIOP that changed in the file after the write`(@TempDir tmp: File) = torquePage(tmp) { vm, cal, writer ->
+    fun `KFMIRL follows a KFMIOP that changed in the file after the write`(@TempDir tmp: File) = torquePage(tmp) { ttVm, cal, writer ->
+        val vm = assertNotNull(ttVm.kfmiop)
         fun write(): List<Map3d> {
-            vm.requestWrite()
-            assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
             return writer.writtenBatches.last().second.map { it.second }
         }
         val (iop, irl) = write()
@@ -177,12 +182,15 @@ class KfmiopKfmirlKfzwopViewModelTest {
 
         // Another page, or another program, changes the torque at 1000 rpm around 50 %.
         cal.assignSlot(CalibrationMapSlot.KFMIOP, definition to Map3d(iop).also { it.zAxis[0][2] = it.zAxis[0][2] - 5.0 })
+        ttVm.updateDesiredMaxMapPressure("3000")
+        ttVm.updateDesiredMaxBoostPressure("2500")
         val (again, inverse) = write()
         assertInverse(again, inverse)
     }
 
     @Test
-    fun `KFMIRL takes KFMIOP's rpm axis when that is edited, and keeps its own otherwise`(@TempDir tmp: File) = torquePage(tmp) { vm, _, _ ->
+    fun `KFMIRL takes KFMIOP's rpm axis when that is edited, and keeps its own otherwise`(@TempDir tmp: File) = torquePage(tmp) { ttVm, _, _ ->
+        val vm = assertNotNull(ttVm.kfmiop)
         val stock = arrayOf(1000.0, 2500.0, 4500.0, 6800.0)
         assertContentEquals(stock, vm.uiState.value.kfmirl.output!!.yAxis, "new targets alone leave the 6800 rpm row")
         val edited = arrayOf(1000.0, 3000.0, 6000.0, 9000.0)
@@ -198,27 +206,29 @@ class KfmiopKfmirlKfzwopViewModelTest {
     }
 
     @Test
-    fun `a load request set by hand is written, and goes when KFMIOP changes or on reset`(@TempDir tmp: File) = torquePage(tmp) { vm, _, writer ->
+    fun `a load request set by hand is written, and goes when KFMIOP changes or on reset`(@TempDir tmp: File) = torquePage(tmp) { ttVm, _, writer ->
+        val vm = assertNotNull(ttVm.kfmiop)
         fun set(load: Double) = vm.updateKfmirlLoads(Map3d(vm.uiState.value.kfmirl.output!!).also { it.zAxis[1][3] = load })
         val before = Map3d(vm.uiState.value.kfmirl.output!!)
         val calculated = before.zAxis[1][3]
         set(123.0)
         assertEquals(before.also { it.zAxis[1][3] = 123.0 }, vm.uiState.value.kfmirl.output, "that cell and no other")
         assertTrue(vm.uiState.value.kfmirl.isEdited)
-        vm.requestWrite()
-        assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+        ttVm.requestWrite()
+        assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
         assertEquals(123.0, writer.writtenBatches.last().second[1].second.zAxis[1][3])
         assertEquals(123.0, vm.uiState.value.kfmirl.output!!.zAxis[1][3], "the write leaves it")
 
         vm.resetKfmirlLoads()
         assertEquals(calculated, vm.uiState.value.kfmirl.output!!.zAxis[1][3])
         set(124.0)
-        vm.updateDesiredMaxBoostPressure("2300")
+        ttVm.updateDesiredMaxBoostPressure("2300")
         assertFalse(vm.uiState.value.kfmirl.isEdited, "it was set on another torque scale")
     }
 
     @Test
-    fun `a load request that is not written yet stays when another program changes KFMIRL in the file`(@TempDir tmp: File) = torquePage(tmp) { vm, cal, _ ->
+    fun `a load request that is not written yet stays when another program changes KFMIRL in the file`(@TempDir tmp: File) = torquePage(tmp) { ttVm, cal, _ ->
+        val vm = assertNotNull(ttVm.kfmiop)
         val calculated = Map3d(vm.uiState.value.kfmirl.output!!)
         vm.updateKfmirlLoads(Map3d(calculated).also { it.zAxis[1][3] = 123.0 })
         val (definition, file) = cal.findMap(CalibrationMapSlot.KFMIRL)!!
@@ -228,7 +238,8 @@ class KfmiopKfmirlKfzwopViewModelTest {
     }
 
     @Test
-    fun `a load request set by hand stays at its rpm when KFMIRL's rpm axis moves`(@TempDir tmp: File) = torquePage(tmp) { vm, _, writer ->
+    fun `a load request set by hand stays at its rpm when KFMIRL's rpm axis moves`(@TempDir tmp: File) = torquePage(tmp) { ttVm, _, writer ->
+        val vm = assertNotNull(ttVm.kfmiop)
         fun move() = vm.updateKfmirlRpmAxis(arrayOf(arrayOf(1000.0, 2000.0, 2500.0, 6800.0)))
         val at2500 = vm.uiState.value.kfmirl.output!!.zAxis[1][3]
         move()
@@ -239,36 +250,39 @@ class KfmiopKfmirlKfzwopViewModelTest {
         val output = vm.uiState.value.kfmirl.output!!
         assertEquals(at2500 + 15.0, output.zAxis[2][3], 1e-9, "2500 rpm is the third row now")
         assertEquals(at2000 + 10.0, output.zAxis[1][3], 1e-9, "2000 rpm is two thirds of the way from 1000 to 2500")
-        vm.requestWrite()
-        assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+        ttVm.requestWrite()
+        assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
         assertEquals(at2500 + 15.0, writer.writtenBatches.last().second[1].second.zAxis[2][3], 1e-9)
     }
 
     /** Where KFMIOP is a single value, the 150 % the loads are limited to, KFMIRL is a map of its own. */
-    private fun scalarPage(tmp: File, check: (KfmiopViewModel, FakeCalibrationRepository, FakeBinWriteGateway) -> Unit) = torquePage(tmp) { vm, cal, writer ->
+    private fun scalarPage(tmp: File, check: (ui.screens.torquetiming.TorqueTimingViewModel, FakeCalibrationRepository, FakeBinWriteGateway) -> Unit) = torquePage(tmp) { ttVm, cal, writer ->
+        val vm = assertNotNull(ttVm.kfmiop)
         val ceiling = fakeTableDef("KFMIOP", "Scalar", "%", rows = 1, cols = 1, zAddress = 0x3000)
         cal.assignSlot(CalibrationMapSlot.KFMIOP, ceiling to Map3d(emptyArray(), emptyArray(), arrayOf(arrayOf(150.0))))
         assertTrue(vm.uiState.value.isScalar)
-        check(vm, cal, writer)
+        check(ttVm, cal, writer)
     }
 
     @Test
-    fun `a load request typed beside a single-value KFMIOP changes that cell alone`(@TempDir tmp: File) = scalarPage(tmp) { vm, cal, writer ->
+    fun `a load request typed beside a single-value KFMIOP changes that cell alone`(@TempDir tmp: File) = scalarPage(tmp) { ttVm, cal, writer ->
+        val vm = assertNotNull(ttVm.kfmiop)
         val (definition, file) = cal.findMap(CalibrationMapSlot.KFMIRL)!!
         vm.updateKfmirlLoads(Map3d(vm.uiState.value.kfmirl.output!!).also { it.zAxis[0][0] = 25.0 })
         val expected = Map3d(file).also { it.zAxis[0][0] = 25.0 }
         assertEquals(expected, vm.uiState.value.kfmirl.output)
-        vm.requestWrite()
-        assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
-        assertEquals(listOf("KFMIOP", "KFMIRL"), writer.names())
-        assertEquals(expected, writer.writtenBatches.last().second[1].second)
+        ttVm.requestWrite()
+        assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+        assertEquals(listOf("KFMIRL"), writer.names())
+        assertEquals(expected, writer.writtenBatches.last().second.single().second)
         cal.assignSlot(CalibrationMapSlot.KFMIRL, definition to Map3d(expected))
         assertEquals(expected, vm.uiState.value.kfmirl.output, "read back, it is the file's")
         assertFalse(vm.uiState.value.kfmirl.isEdited)
     }
 
     @Test
-    fun `the loads beside a single-value KFMIOP are scaled once`(@TempDir tmp: File) = scalarPage(tmp) { vm, cal, writer ->
+    fun `the loads beside a single-value KFMIOP are scaled once`(@TempDir tmp: File) = scalarPage(tmp) { ttVm, cal, writer ->
+        val vm = assertNotNull(ttVm.kfmiop)
         val (definition, file) = cal.findMap(CalibrationMapSlot.KFMIRL)!!
         vm.updateKfmirlLoads(Map3d(vm.uiState.value.kfmirl.output!!).also { it.zAxis[0][0] = 25.0 })
         vm.setKfmirlScaleLoadZValues(true)
@@ -276,15 +290,16 @@ class KfmiopKfmirlKfzwopViewModelTest {
         // The file's highest load is 20 + 4 x 40 + 3 x 2 = 186 %: every load is multiplied by 279 / 186 = 1.5.
         val scaled = file.zAxis.map { row -> row.map { it * 1.5 } }
         for ((r, row) in scaled.withIndex()) for ((c, load) in row.withIndex()) assertEquals(load, vm.uiState.value.kfmirl.output!!.zAxis[r][c], 1e-9, "$r, $c")
-        vm.requestWrite()
-        assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
-        val written = writer.writtenBatches.last().second[1].second
+        ttVm.requestWrite()
+        assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+        val written = writer.writtenBatches.last().second.single().second
         cal.assignSlot(CalibrationMapSlot.KFMIRL, definition to Map3d(written))
         assertEquals(written, vm.uiState.value.kfmirl.output, "read back, nothing is scaled again")
     }
 
     @Test
-    fun `a load request set by hand goes with the file it was set on`(@TempDir tmp: File) = torquePage(tmp) { vm, cal, _ ->
+    fun `a load request set by hand goes with the file it was set on`(@TempDir tmp: File) = torquePage(tmp) { ttVm, cal, _ ->
+        val vm = assertNotNull(ttVm.kfmiop)
         vm.updateKfmirlLoads(Map3d(vm.uiState.value.kfmirl.output!!).also { it.zAxis[1][3] = 123.0 })
         val other = File(tmp, "r2.bin").apply { writeBytes(ByteArray(64)) }
         cal.updateState { it.copy(binFile = other, mapSource = other) }
@@ -292,26 +307,28 @@ class KfmiopKfmirlKfzwopViewModelTest {
     }
 
     @Test
-    fun `keeping KFMIOP writes KFMIRL alone, from the KFMIOP in the file`(@TempDir tmp: File) = torquePage(tmp) { vm, _, writer ->
-        vm.updateDesiredMaxBoostPressure("not a number")
+    fun `keeping KFMIOP writes KFMIRL alone, from the KFMIOP in the file`(@TempDir tmp: File) = torquePage(tmp) { ttVm, _, writer ->
+        val vm = assertNotNull(ttVm.kfmiop)
+        ttVm.updateDesiredMaxBoostPressure("not a number")
         assertFalse(vm.uiState.value.canWrite)
-        vm.setKeepKfmiop(true)
+        ttVm.setKeepKfmiop(true)
         assertEquals(listOf("KFMIRL"), vm.uiState.value.writtenMaps)
         // The file's 1000 rpm row is 10 + 18 per column over 20, 60, 100 %: 50 % torque is 100 + 4 / 18 x 50 = 111.11 % load.
         assertEquals(100.0 + 4.0 / 18.0 * 50.0, vm.uiState.value.kfmirl.output!!.zAxis[0][2], 1e-9)
-        vm.requestWrite()
-        assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+        ttVm.requestWrite()
+        assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
         assertEquals(listOf("KFMIRL"), writer.names())
-        vm.setKeepKfmiop(false)
+        ttVm.setKeepKfmiop(false)
         assertEquals(listOf("KFMIOP", "KFMIRL"), vm.uiState.value.writtenMaps)
     }
 
     @Test
-    fun `without a KFMIRL the page writes KFMIOP alone`(@TempDir tmp: File) = torquePage(tmp) { vm, cal, writer ->
+    fun `without a KFMIRL the page writes KFMIOP alone`(@TempDir tmp: File) = torquePage(tmp) { ttVm, cal, writer ->
+        val vm = assertNotNull(ttVm.kfmiop)
         cal.assignSlot(CalibrationMapSlot.KFMIRL, null)
         assertEquals(listOf("KFMIOP"), vm.uiState.value.writtenMaps)
-        vm.requestWrite()
-        assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+        ttVm.requestWrite()
+        assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
         assertEquals(listOf("KFMIOP"), writer.names())
     }
 
@@ -373,28 +390,34 @@ class KfmiopKfmirlKfzwopViewModelTest {
         try {
             val ctx = CarContext.forPlatform(EcuPlatform.MED17)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "med17-mdnorm")
-            val vm = scope.get<KfmiopViewModel> { parametersOf(ctx) }
+            val ttVm = scope.get<ui.screens.torquetiming.TorqueTimingViewModel> { parametersOf(ctx) }
+            val vm = assertNotNull(ttVm.kfmiop)
+            ttVm.updateDesiredMaxMapPressure("3500")
+            ttVm.updateDesiredMaxBoostPressure("2800")
 
             assertTrue(vm.uiState.value.supportsMdnormScaling)
             assertEquals(600.0, vm.uiState.value.currentMdnormNm)
             assertTrue(vm.uiState.value.needsHigherMdnorm, "High boost target should exceed 100% torque and request higher MDNORM")
 
             // Auto-fit MDNORM brings torque back inside encodable range and writes atomically
-            vm.autoFitMdnorm()
+            ttVm.autoFitMdnorm()
             assertTrue(vm.uiState.value.mdnormChanged)
             assertNull(vm.uiState.value.torqueRefusal)
             assertTrue(vm.uiState.value.canWrite)
 
-            vm.requestWrite()
-            val pending = vm.uiState.value.pendingWrite
+            ttVm.requestWrite()
+            val pending = ttVm.uiState.value.pendingWrite
             assertNotNull(pending)
             assertTrue(pending.baseText.contains("MDNORM"))
-            assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
             val batchNames = writer.writtenBatches.single().second.map { it.first.tableName }
             assertEquals(listOf("KFMIOP", "MDNORM"), batchNames)
-            vm.setKeepKfmiop(true)
+            ttVm.updateDesiredMaxMapPressure("3500")
+            ttVm.updateDesiredMaxBoostPressure("2800")
+            ttVm.autoFitMdnorm()
+            ttVm.setKeepKfmiop(true)
             assertFalse(vm.uiState.value.mdnormChanged, "MDNORM is the scale KFMIOP is in: it stays with it")
-            vm.setKeepKfmiop(false)
+            ttVm.setKeepKfmiop(false)
             assertTrue(vm.uiState.value.mdnormChanged)
 
             // Start async MED17 log envelope summary and close CarScope mid-flight -> must cancel cleanly
@@ -440,7 +463,8 @@ class KfmiopKfmirlKfzwopViewModelTest {
         try {
             val ctx = CarContext.forPlatform(EcuPlatform.ME7)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "zwop-order")
-            val vm = scope.get<KfzwopViewModel> { parametersOf(ctx) }
+            val ttVm = scope.get<ui.screens.torquetiming.TorqueTimingViewModel> { parametersOf(ctx) }
+            val vm = assertNotNull(ttVm.kfzwop)
 
             // Paste wrong dimensions -> returns clear error without mutating map
             val wrongSize = Map3d(arrayOf(10.0, 20.0), arrayOf(1000.0, 2000.0), arrayOf(arrayOf(1.0, 2.0), arrayOf(3.0, 4.0)))
@@ -448,36 +472,22 @@ class KfmiopKfmirlKfzwopViewModelTest {
             assertNotNull(pasteErr)
             assertTrue(pasteErr.contains("2×2"))
 
-            // Pending recalculated KFMIOP load axis in workspace + KFZWOP edited on same shared storage
+            // Under the unified Torque & Timing rule, editing the shared axis resamples KFMIOP in the same single batch
+            // (no "Write KFMIOP first" dead-end).
             val newLoadAxis = arrayOf(20.0, 75.0, 130.0, 190.0, 250.0)
-            workspace.setKfmiopEditedXAxis(newLoadAxis)
-            advanceUntilIdle()
-
             vm.applySyncXAxis(newLoadAxis)
             assertContentEquals(newLoadAxis, vm.uiState.value.editedXAxis[0])
 
-            // Writing KFZWOP before KFMIOP is written must be refused by KFMIOP-first guard!
-            vm.requestWrite()
-            val refusedPending = vm.uiState.value.pendingWrite
-            assertNotNull(refusedPending)
-            assertTrue(refusedPending.kfmiopFirstRefused)
-            assertNull(vm.confirmWrite())
-            assertTrue(vm.uiState.value.showKfmiopFirstRefusal)
-            assertEquals(0, writer.writtenBatches.size)
-            vm.dismissKfmiopFirstRefusal()
-
-            // Once KFMIOP in the BIN catches up to newLoadAxis, KFZWOP write proceeds cleanly
-            val updatedKfmiop = kfmiop.first to Map3d(newLoadAxis, kfmiop.second.yAxis, kfmiop.second.zAxis)
-            cal.updateState { it.copy(tables = listOf(updatedKfmiop, kfzwop)) }
-            cal.assignSlot(CalibrationMapSlot.KFMIOP, updatedKfmiop)
-            advanceUntilIdle()
-
-            vm.requestWrite()
-            assertFalse(vm.uiState.value.pendingWrite!!.kfmiopFirstRefused)
-            assertEquals(BinWriteOutcome.Success, vm.confirmWrite())
+            ttVm.requestWrite()
+            val pending = assertNotNull(ttVm.uiState.value.pendingWrite)
+            assertTrue(pending.plan.listEntries.any { it.contains("KFMIOP") } || pending.plan.buildBatch().any { it.first.tableName == "KFMIOP" })
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
             assertEquals(1, writer.writtenBatches.size)
+            val batchMaps = writer.writtenBatches.single().second.associate { it.first.tableName to it.second }
+            assertContentEquals(newLoadAxis, batchMaps.getValue("KFZWOP").xAxis)
+            assertContentEquals(newLoadAxis, batchMaps.getValue("KFMIOP").xAxis)
 
-            vm.close()
+            ttVm.close()
             scope.close()
         } finally {
             koinApp.close()

@@ -330,7 +330,8 @@ class Pass1ParityAndMed9XdfTddTest {
         try {
             val ctx = CarContext.forPlatform(EcuPlatform.ME7)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "kfzw-pass1")
-            val vm = scope.get<KfzwViewModel> { parametersOf(ctx) }
+            val ttVm = scope.get<ui.screens.torquetiming.TorqueTimingViewModel> { parametersOf(ctx) }
+            val vm = assertNotNull(ttVm.kfzw)
 
             // 1. Mismatched-length sync X (5 cols -> 4 cols) and sync Y (5 rows -> 3 rows) on Single mode
             vm.applySyncXAxisToSingle(iopMap.xAxis)
@@ -350,9 +351,9 @@ class Pass1ParityAndMed9XdfTddTest {
             assertEquals(7015.0, outSwitch.yAxis.last(), 1e-6)
 
             // 3. Commit Single write through real FileBinWriteGateway -> BinWriter and verify quantized disk readback
-            vm.requestSingleWrite()
-            val outcome = vm.confirmWrite()
-            assertEquals(BinWriteOutcome.Success, outcome, "KfzwViewModel write failed: $outcome")
+            ttVm.requestWrite()
+            val outcome = ttVm.confirmWrite()
+            assertEquals(BinWriteOutcome.Success, outcome, "TorqueTimingViewModel KFZW write failed: $outcome")
 
             val uiAfterDisk = FileInputStream(draftFile).use { BinParser.parseToList(it, allDefs) }.associateBy { it.first.tableName }
             val uiKfzwDisk = assertNotNull(uiAfterDisk["KFZW"]).second

@@ -40,14 +40,13 @@ class Med17KfzwScreenTest : Med17ScreenTestBase() {
 
     @Test
     fun kfzwScreenConfiguredShowsNoNotConfigured() = runComposeUiTest {
-        setFixtureContent { ui.screens.kfzw.KfzwScreen() }
+        setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) }
         onAllNodesWithText("Not configured").assertCountEquals(0)
     }
 
     @Test
     fun kfzwScreenShowsSelectMap() = runComposeUiTest {
-        setFixtureContent { ui.screens.kfzw.KfzwScreen() }
-        // 2D mode: Select Map buttons are visible for KFZW and KFMIOP
+        setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) }
         val selectMapNodes = onAllNodesWithText("Select Map").fetchSemanticsNodes()
         assertTrue(
             selectMapNodes.size >= 1,
@@ -56,63 +55,42 @@ class Med17KfzwScreenTest : Med17ScreenTestBase() {
     }
 
     @Test
-    fun kfzwWriteButtonEnabled() = runComposeUiTest {
-        setFixtureContent { ui.screens.kfzw.KfzwScreen() }
-        onNodeWithText("Write KFZW to Rev. 1").assertIsEnabled()
+    fun kfzwWriteButtonDisabledWhenUnedited() = runComposeUiTest {
+        setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) }
+        onNodeWithText("Write", substring = true).assertIsNotEnabled()
     }
 
     @Test
-    fun kfzwWriteProducesValidBinaryOutput() = runComposeUiTest {
-        setFixtureContent { ui.screens.kfzw.KfzwScreen() }
-
+    fun kfzwIdentityLeavesBinUntouched() = runComposeUiTest {
+        setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) }
         selectedMap(CalibrationMapSlot.KFZW)!!
-
-        // Click Write
-        onNodeWithText("Write KFZW to Rev. 1").performClick()
-        onNodeWithText("Are you sure you want to write KFZW to the binary?").assertExists()
-        onNodeWithText("Yes").performClick()
         waitForIdle()
-
-        // With no edits the output equals the input, so the write must be a
-        // byte-perfect identity round-trip. (Before the linked-axis buffer fix
-        // this "passed" only because oversized axis writes zeroed the shared
-        // linked axis tables — i.e. the corruption itself registered as change.)
+        onNodeWithText("Write", substring = true).assertIsNotEnabled()
         assertTrue(
             stockBinCopy.readBytes().contentEquals(tempBinFile.readBytes()),
-            "unedited KFZW write must leave the BIN byte-identical (no axis-spill corruption)"
+            "unedited KFZW must leave the BIN byte-identical"
         )
     }
 
     @Test
-    fun kfzwScreenUnconfiguredShowsNotConfigured() = runComposeUiTest {
+    fun kfzwScreenUnconfiguredShowsMissingMap() = runComposeUiTest {
         clearMap(CalibrationMapSlot.KFZW)
         clearMap(CalibrationMapSlot.KFMIOP)
-        setFixtureContent { ui.screens.kfzw.KfzwScreen() }
+        setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) }
 
-        val notConfiguredNodes = onAllNodesWithText("Not configured").fetchSemanticsNodes()
-        assertTrue(
-            notConfiguredNodes.isNotEmpty(),
-            "Should show 'Not configured' when KFZW is not set"
-        )
-        onNodeWithText("Write KFZW to Rev. 1").assertIsNotEnabled()
-    }
-
-    @Test
-    fun kfzwScreenShowsDs1Banner() = runComposeUiTest {
-        setFixtureContent { ui.screens.kfzw.KfzwScreen() }
-        onNodeWithText("DS1 reads its switch maps, not native KFZW.").assertExists()
+        onNodeWithText("KFZW is not in this definition").assertExists()
+        onNodeWithText("Open Setup").assertExists()
     }
 
     @Test
     fun nativeAxesAndIdentityRescaleRenderExactInputAndOutputValues() = runComposeUiTest {
         val input = selectedMap(CalibrationMapSlot.KFZW)!!.second
         val expectedCell = DecimalFormat("#.##", java.text.DecimalFormatSymbols(java.util.Locale.ROOT)).format(input.zAxis[0][0])
-        // #187: a zero breakpoint reads "0.00", the old "#.00" pattern showed ".00".
         val expectedAxis = DecimalFormat("0.00", java.text.DecimalFormatSymbols(java.util.Locale.ROOT)).format(input.xAxis[0])
 
-        setFixtureContent { ui.screens.kfzw.KfzwScreen() }
+        setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) }
 
-        onNodeWithTag("kfzw-input-x_cell_0_0").assertTextEquals(expectedAxis)
+        onNodeWithTag("torque-timing-load-axis_cell_0_0").assertTextEquals(expectedAxis)
         onNodeWithTag("kfzw-calculated-cell-0-0").assertTextEquals(expectedCell)
         waitForIdle()
         onNodeWithTag("kfzw-original-cell-0-0").assertTextEquals(expectedCell)

@@ -73,9 +73,11 @@ class ReplayMe7Kfmiop5200Test : Me7RealWiringTestBase() {
         val preWriteHash = sha256(tempBinFile)
 
         runReplayUiTest {
-            setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
+            setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
             waitForIdle()
-            typeKfmiopTargetBoost("5200")
+            onNodeWithTag("kfmiop-desired-map-pressure").performTextReplacement("2550")
+            onNodeWithTag("kfmiop-desired-boost-pressure").performTextReplacement("5200")
+            waitForIdle()
 
             val shown = textsContaining("exceeds the maximum encodable")
             assertEquals(1, shown.size, "the screen must refuse the 2550/5200 mbar KFMIOP and say why")
@@ -85,7 +87,7 @@ class ReplayMe7Kfmiop5200Test : Me7RealWiringTestBase() {
             assertTrue("(440 rpm, 378.2 % load) = 107.759 %" in reason, "first cell above the maximum: $reason")
             assertTrue("(5000 rpm, 505.2 % load) = 206.857 %" in reason, "peak cell: $reason")
             assertTrue("MDNORM" in reason && "reduce the target" in reason, reason)
-            onNode(hasText("Write KFMIOP + KFMIRL to Rev. 1") and hasClickAction()).assertIsNotEnabled()
+            onNodeWithText("Write", substring = true).assertIsNotEnabled()
         }
 
         assertEquals(preWriteHash, sha256(tempBinFile), "a refused write must leave the BIN byte-identical")
@@ -96,15 +98,13 @@ class ReplayMe7Kfmiop5200Test : Me7RealWiringTestBase() {
         val preWriteHash = sha256(tempBinFile)
 
         runReplayUiTest {
-            setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
+            setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
             waitForIdle()
-            // Bug #15 follow-up: with the MAP sensor max also at 5200 the
-            // hand-derived peak torque is 100.000 % <= 100.006 %, so it writes.
-            typeKfmiopMapSensorMax("5200")
-            onNodeWithTag("kfmiop-target-boost-pressure").performTextReplacement("5200")
+            onNodeWithTag("kfmiop-desired-map-pressure").performTextReplacement("5200")
+            onNodeWithTag("kfmiop-desired-boost-pressure").performTextReplacement("5200")
             waitForIdle()
 
-            onNodeWithTag("kfmiop-write-button").performClick()
+            onNodeWithText("Write", substring = true).performClick()
             waitForIdle()
 
             // The shared-axis prompt lists the other maps on 0x162E8/0x12B04.
@@ -117,10 +117,7 @@ class ReplayMe7Kfmiop5200Test : Me7RealWiringTestBase() {
 
             onNodeWithText("Write anyway").performClick()
             waitForIdle()
-            assertTrue(
-                nodeText("kfmiop-write-status").contains("Written successfully"),
-                "ME7 KFMIOP 5200 write must succeed, got: ${nodeText("kfmiop-write-status")}"
-            )
+            onNodeWithText("Written successfully").assertExists()
         }
 
         assertTrue(sha256(tempBinFile) != preWriteHash, "write must change the BIN")

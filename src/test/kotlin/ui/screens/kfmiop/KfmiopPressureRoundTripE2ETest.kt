@@ -105,7 +105,7 @@ class Med17KfmiopPressureRoundTripE2ETest : Med17ScreenTestBase() {
         // zero height and the "mbar abs" chip cannot be clicked; a taller surface
         // keeps every control on screen.
         runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
-            setFixtureContent { KfmiopScreen() }
+            setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
             waitForIdle()
             typeTargetPressures("5200")
             assertTypedEqualsShown(readBoostRescaledMbar(), "MED17 404E")
@@ -120,7 +120,7 @@ class Me7KfmiopPressureRoundTripE2ETest : Me7TestBase() {
     @Test
     fun `typing 5200 mbar on ME7 551M shows 5200 mbar in Boost Rescaled`() = with(KfmiopScreenRoundTrip) {
         runComposeUiTest {
-            setFixtureContent { KfmiopScreen() }
+            setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
             waitForIdle()
             typeTargetPressures("5200")
             assertTypedEqualsShown(readBoostRescaledMbar(), "ME7 551M")

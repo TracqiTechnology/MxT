@@ -64,9 +64,9 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
     }
 
     private fun ComposeUiTest.requestSwitchWrite(targetMaxLoad: String) {
-        onNode(hasSetTextAction() and hasText("%")).performTextReplacement(targetMaxLoad)
+        onNodeWithTag("kfmiop-scalar-value").performTextReplacement(targetMaxLoad)
         waitForIdle()
-        onNode(hasText("Write All Switch Maps to Rev. 1") and hasClickAction()).performClick()
+        onNodeWithText("Write", substring = true).performClick()
         waitForIdle()
     }
 
@@ -81,7 +81,7 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
         val preWriteHash = sha256(tempBinFile)
 
         runReplayUiTest {
-            setFixtureContent { ui.screens.kfzw.KfzwScreen() }
+            setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) }
             waitForIdle()
             requestSwitchWrite("300")
 
@@ -112,13 +112,12 @@ class ReplayKfzwSwitchMapsPromptTest : Med17RealWiringTestBase() {
         assertEquals(preWriteHash, sha256(tempBinFile), "cancelling the shared-axis prompt must not write")
 
         runReplayUiTest {
-            setFixtureContent { ui.screens.kfzw.KfzwScreen() }
+            setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) }
             waitForIdle()
             requestSwitchWrite("300")
             onNodeWithText("Write anyway").performClick()
             waitForIdle()
-            val status = nodeText("kfzw-switch-write-status")
-            assertTrue(status.contains("Written successfully"), "confirmed switch-map write must succeed, got: $status")
+            onNodeWithText("Written successfully").assertExists()
         }
 
         // On disk: the shared axis' last breakpoint is the 300 % target

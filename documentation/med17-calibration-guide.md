@@ -276,11 +276,12 @@ Additional empirical tuning points:
 
 ### Usage
 
-* Under **Current (Analyzed)**, MxT reads the current KFLMIOP and estimates the MAP sensor upper limit and the real-world pressure limit of the existing calibration
-* Under **Target (Desired)**, enter your new MAP sensor upper limit and desired pressure limit
-* MxT rescales the table and its load axis. The **KFLMIOP** view shows the current table beside the rescaled one, and the **KFLMIRL** view the KFLMIRL that follows from it
-* **Boost** and **Boost Comparison** convert each torque cell to the boost pressure it stands for, so you can check the target against your MAP sensor and your logs before you write
-* **Write KFLMIOP + KFLMIRL to Rev. 1** writes both in one go. There is nothing to copy across: KFZWOP and KFZW take the rescaled load axis from here
+All MED17 torque and timing maps share the unified **Torque & Timing** page (`KFLMIOP`, `KFLMIRL`, `KFZWOP`, `KFZW`, `Knock`) with **MDNORM** beside the target rows and one pinned write band.
+
+* On opening, **Target (Desired)** starts at **Current (Analyzed)** so zero maps are queued until you change a target, `MDNORM`, max load, axis, or cell.
+* On a DS1 definition (`404E_normal.xdf`), changing the target and `MDNORM` writes all **27 logical maps** in one atomic batch: `KFLMIOP` (1), `KFLMIRL` (1), `MDNORM` (1 logical entry updating all 3 synchronized `MDNORM` / `MoF_trqNorm_C` / `MoX_trqNorm_C` scalar addresses), all 4 `KFZWOP` mode maps (`Native`, `GDI`, `PFI`, `GDI+PFI`), and all 20 DS1 `KFZW` switch slots (`Gasoline 0..9` and `Ethanol 0..9`).
+* Use the **Charts** toggle inside the **KFLMIOP** pill for boost curves and deltas (`PSI` / `mbar abs`), and the **Gasoline** / **Ethanol** + `0..9` controls inside the **KFZW** pill to inspect or edit individual slots.
+* On **Knock**, the write band picker targets the logged DS1 `mapSwitch` slots (and fuel bank by logged `ethanolPct`), or **All 10 map switches**.
 
 <img src="/documentation/images/workflow/med17-calibration.png" alt="KFLMIOP on a DS1 car: the max load ceiling and the rescaled table" width="800">
 

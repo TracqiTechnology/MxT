@@ -1,0 +1,393 @@
+package ui.screens.torquetiming
+
+import data.adapter.FileBinWriteGateway
+import data.model.EcuPlatform
+import data.parser.bin.BinParser
+import data.parser.xdf.XdfParser
+import data.project.CarContext
+import data.project.draft.Draft
+import data.project.draft.WriteTarget
+import di.FakeCalibrationRepository
+import di.FakeSharedAxisWorkspace
+import di.MxTKoin
+import di.TestDispatcherProvider
+import di.fakeMxTModule
+import domain.math.map.Map3d
+import domain.port.BinWriteOutcome
+import domain.port.CalibrationMapSlot
+import domain.port.CalibrationState
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.koin.core.parameter.parametersOf
+import org.koin.dsl.module
+import replay.RawXdf
+import replay.SweepOracles
+import support.PrivateTestData
+import support.RequiresPrivateTestData
+import java.io.File
+import java.io.FileInputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.time.Instant
+import kotlin.math.abs
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * 4-family byte-level write proofs driving [TorqueTimingViewModel] against real [FileBinWriteGateway]
+ * and verifying exact on-disk bytes derived from [RawXdf] / hand-derived XDF inverse equations
+ * (never MxT's own `BinParser`/`BinWriter`), plus zero stray non-checksum byte diffs.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class TorqueTimingWriteProofTest {
+
+    private fun openRealWriterApp(
+        platform: EcuPlatform,
+        xdfFile: File,
+        draftBin: File,
+        dispatcher: kotlinx.coroutines.test.TestDispatcher,
+    ): Pair<org.koin.core.KoinApplication, Pair<TorqueTimingViewModel, FakeCalibrationRepository>> {
+        val (_, defs) = FileInputStream(xdfFile).use { XdfParser.parseToList(it) }
+        val tables = FileInputStream(draftBin).use { BinParser.parseToList(it, defs) }
+        val cal = FakeCalibrationRepository(
+            CalibrationState(
+                tables = tables,
+                tableDefinitions = defs,
+                binFile = draftBin,
+                mapSource = draftBin,
+            )
+        )
+        val draft = Draft(carId = "proof", number = 1, parent = 0, binFile = draftBin, createdAt = Instant.EPOCH)
+        val realWriter = FileBinWriteGateway(
+            writeTargetFlow = kotlinx.coroutines.flow.MutableStateFlow(WriteTarget.ToDraft(draft)),
+            knownDefinitionsProvider = { defs },
+        )
+        val koinApp = MxTKoin.createApplication(
+            listOf(
+                fakeMxTModule(
+                    dispatchers = TestDispatcherProvider(dispatcher),
+                    calibration = cal,
+                    binWriter = di.FakeBinWriteGateway(WriteTarget.ToDraft(draft)),
+                    sharedAxes = FakeSharedAxisWorkspace(),
+                ),
+                module {
+                    single<domain.port.BinWriteGateway> { realWriter }
+                    scope<di.CarScopeOwner> {
+                        scoped<domain.port.BinWriteGateway> { realWriter }
+                    }
+                },
+            )
+        )
+        val ctx = CarContext.forPlatform(platform)
+        val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "proof-${platform.name.lowercase()}")
+        val ttVm = scope.get<TorqueTimingViewModel> { parametersOf(ctx) }
+        return koinApp to (ttVm to cal)
+    }
+
+    @Test
+    fun `me7 single-cell KFZW edit changes only that 1 byte plus checksums`(@TempDir tmp: File) = runTest {
+        val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
+        val stockBin = File("example/me7/bin/8D0907551M-0002.bin")
+        assertTrue(xdf.isFile && stockBin.isFile)
+        val draftBin = File(tmp, "me7_kfzw_cell.bin").apply { stockBin.copyTo(this, overwrite = true) }
+        val before = draftBin.readBytes()
+        val rawXdf = RawXdf(xdf)
+        val kfzwRaw = rawXdf.tables.first { it.name == "KFZW" }
+        val kfzwAddr = kfzwRaw.z.address!!
+        val targetRow = 11
+        val targetCol = 8
+        val cellOffset = kfzwAddr + targetRow * kfzwRaw.z.cols + targetCol
+        val origRaw = before[cellOffset].toInt() and 0xFF
+        val origDeg = origRaw * 0.75
+
+        val (koinApp, pair) = openRealWriterApp(EcuPlatform.ME7, xdf, draftBin, StandardTestDispatcher(testScheduler))
+        val (ttVm, cal) = pair
+        try {
+            val tables = cal.state.value.tables
+            cal.assignSlot(CalibrationMapSlot.KFMIOP, tables.first { it.first.tableName.trim() == "KFMIOP" })
+            cal.assignSlot(CalibrationMapSlot.KFMIRL, tables.first { it.first.tableName.trim() == "KFMIRL" })
+            cal.assignSlot(CalibrationMapSlot.KFZWOP, tables.first { it.first.tableName.trim() == "KFZWOP" })
+            cal.assignSlot(CalibrationMapSlot.KFZW, tables.first { it.first.tableName.trim() == "KFZW" })
+            advanceUntilIdle()
+
+            // Verify zero pending changes on open
+            assertEquals(0, ttVm.uiState.value.batchSummary.logicalCount)
+
+            val edited = Map3d(ttVm.kfzw!!.uiState.value.outputKfzw!!).also {
+                it.zAxis[targetRow][targetCol] = origDeg - 1.5
+            }
+            ttVm.kfzw!!.updateSingleCalculated(edited)
+            assertEquals(1, ttVm.uiState.value.batchSummary.logicalCount)
+            assertEquals("KFZW", ttVm.uiState.value.batchSummary.title)
+
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+
+            val after = draftBin.readBytes()
+            val nonCs = SweepOracles.nonChecksumChangedOffsets(before, after)
+            assertEquals(listOf(cellOffset), nonCs, "Only KFZW[$targetRow][$targetCol] byte may change")
+            val expectedRaw = (origRaw - 2) and 0xFF // 1.5 deg / 0.75 deg per count = 2 counts
+            assertEquals(expectedRaw, after[cellOffset].toInt() and 0xFF)
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    @Test
+    fun `me7 full target write proof updates KFMIOP KFMIRL TorqueReference monitors and timing atomically`(@TempDir tmp: File) = runTest {
+        val xdf = File("example/me7/xdf/8D0907551M-20190711.xdf")
+        val stockBin = File("example/me7/bin/8D0907551M-0002.bin")
+        assertTrue(xdf.isFile && stockBin.isFile)
+        val draftBin = File(tmp, "me7_full.bin").apply { stockBin.copyTo(this, overwrite = true) }
+        val before = draftBin.readBytes()
+
+        val (koinApp, pair) = openRealWriterApp(EcuPlatform.ME7, xdf, draftBin, StandardTestDispatcher(testScheduler))
+        val (ttVm, cal) = pair
+        try {
+            val tables = cal.state.value.tables
+            cal.assignSlot(CalibrationMapSlot.KFMIOP, tables.first { it.first.tableName.trim() == "KFMIOP" })
+            cal.assignSlot(CalibrationMapSlot.KFMIRL, tables.first { it.first.tableName.trim() == "KFMIRL" })
+            cal.assignSlot(CalibrationMapSlot.KFZWOP, tables.first { it.first.tableName.trim() == "KFZWOP" })
+            cal.assignSlot(CalibrationMapSlot.KFZW, tables.first { it.first.tableName.trim() == "KFZW" })
+            advanceUntilIdle()
+
+            ttVm.updateDesiredMaxMapPressure("3500")
+            ttVm.updateDesiredMaxBoostPressure("2800")
+            ttVm.requestWrite()
+            val pending = assertNotNull(ttVm.uiState.value.pendingWrite)
+            val batch = pending.plan.buildBatch()
+            val batchNames = batch.map { it.first.tableName.trim() }.toSet()
+            assertTrue("KFMIOP" in batchNames, "Batch must contain KFMIOP: $batchNames")
+            assertTrue("KFMIRL" in batchNames, "Batch must contain KFMIRL: $batchNames")
+            assertTrue("KFZWOP" in batchNames, "Batch must contain KFZWOP: $batchNames")
+            assertTrue("KFZW" in batchNames, "Batch must contain KFZW: $batchNames")
+            assertTrue("KFMI_UM" in batchNames, "Batch must contain KFMI_UM: $batchNames")
+
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+            val after = draftBin.readBytes()
+            val allowedOffsets = batch.flatMap { (def, _) -> SweepOracles.ownedRanges(def) }.flatMap { it }.toSet()
+            val stray = SweepOracles.nonChecksumChangedOffsets(before, after).filter { it !in allowedOffsets }
+            assertEquals(emptyList(), stray, "Zero non-checksum stray bytes allowed outside batch ranges")
+
+            // Verify KFMI_UM follows written KFMIOP via independent RawXdf
+            val rawXdf = RawXdf(xdf)
+            val iopRaw = rawXdf.tables.first { it.name == "KFMIOP" }
+            val umRaw = rawXdf.tables.first { it.name == "KFMI_UM" }
+            umRaw.assertFollows(iopRaw, before, after, "ME7 full target write")
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    @Test
+    fun `med9 write proof updates transposed KFMIOP KFMIRL and KFZWOP with zero stray bytes`(@TempDir tmp: File) = runTest {
+        val xdf = File("example/med9/1K090711S.xdf")
+        val stockBin = File("example/med9/MED9_STOCK.bin")
+        assertTrue(xdf.isFile && stockBin.isFile)
+        val draftBin = File(tmp, "med9_full.bin").apply { stockBin.copyTo(this, overwrite = true) }
+        val before = draftBin.readBytes()
+
+        val (koinApp, pair) = openRealWriterApp(EcuPlatform.MED9, xdf, draftBin, StandardTestDispatcher(testScheduler))
+        val (ttVm, cal) = pair
+        try {
+            val tables = cal.state.value.tables
+            cal.assignSlot(CalibrationMapSlot.KFMIOP, tables.first { it.first.tableName.contains("KFMIOP") })
+            cal.assignSlot(CalibrationMapSlot.KFMIRL, tables.first { it.first.tableName.contains("KFMIRL") })
+            cal.assignSlot(CalibrationMapSlot.KFZWOP, tables.first { it.first.tableName.contains("KFZWOP") })
+            cal.assignSlot(CalibrationMapSlot.KFZW, tables.first { it.first.tableName.contains("KFZW") && !it.first.tableName.contains("KFZWOP") && !it.first.tableName.contains("KFZW2") })
+            advanceUntilIdle()
+
+            ttVm.updateDesiredMaxMapPressure("2600")
+            ttVm.updateDesiredMaxBoostPressure("2328")
+            ttVm.requestWrite()
+            val pending = assertNotNull(ttVm.uiState.value.pendingWrite)
+            val batch = pending.plan.buildBatch()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+
+            val after = draftBin.readBytes()
+            val allowedOffsets = batch.flatMap { (def, _) -> SweepOracles.ownedRanges(def) }.flatMap { it }.toSet()
+            val stray = SweepOracles.nonChecksumChangedOffsets(before, after).filter { it !in allowedOffsets }
+            assertEquals(emptyList(), stray, "MED9 write must leave zero stray bytes")
+
+            // Independent big-endian RawXdf readback check of KFMIRL peak load
+            val rawXdf = RawXdf(xdf)
+            val irlRaw = rawXdf.tables.first { it.name.contains("KFMIRL") }
+            val maxLoad = irlRaw.z.values(after).flatten().max()
+            assertTrue(maxLoad > 195.0, "Written MED9 KFMIRL peak load must reflect target rescale")
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    @Test
+    @RequiresPrivateTestData
+    fun `med17 twenty seven maps write proof updates all synchronized targets atomically`(@TempDir tmp: File) = runTest {
+        val xdf = PrivateTestData.file("example/med17/404E/404E_normal.xdf")
+        val stockBin = PrivateTestData.file("example/med17/404E/MED17_1_62_STOCK.bin")
+        val draftBin = File(tmp, "med17_27.bin").apply { stockBin.copyTo(this, overwrite = true) }
+        val before = draftBin.readBytes()
+
+        val (koinApp, pair) = openRealWriterApp(EcuPlatform.MED17, xdf, draftBin, StandardTestDispatcher(testScheduler))
+        val (ttVm, cal) = pair
+        try {
+            val tables = cal.state.value.tables
+            cal.assignSlot(CalibrationMapSlot.KFMIOP, tables.first { it.first.tableDescription.contains("KFLMIOP", true) || it.first.tableName.contains("Opt eng tq", true) })
+            cal.assignSlot(CalibrationMapSlot.KFMIRL, tables.first { it.first.tableDescription.contains("KFLMIRL", true) || it.first.tableName.contains("Tgt filling", true) })
+            cal.assignSlot(CalibrationMapSlot.KFZWOP, tables.first { it.first.tableDescription.contains("TrqMod_agOpt_GM", true) })
+            val zwSlots = ttVm.kfzw!!.uiState.value.discoveredDs1Maps
+            if (zwSlots.isNotEmpty()) {
+                cal.replaceAllKfzwSwitchMaps(zwSlots)
+            }
+            advanceUntilIdle()
+
+            // Rescale target + MDNORM
+            val curMd = ttVm.kfmiop!!.uiState.value.currentMdnormNm ?: return@runTest
+            ttVm.updateDesiredMaxMapPressure("3500")
+            ttVm.updateDesiredMaxBoostPressure("3000")
+            ttVm.updateTargetMdnormText((curMd + 150.0).toInt().toString())
+            ttVm.requestWrite()
+            val pending = assertNotNull(ttVm.uiState.value.pendingWrite)
+            val batch = pending.plan.buildBatch()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+
+            val after = draftBin.readBytes()
+            val allowedOffsets = batch.flatMap { (def, _) -> SweepOracles.ownedRanges(def) }.flatMap { it }.toSet()
+            val stray = SweepOracles.nonChecksumChangedOffsets(before, after).filter { it !in allowedOffsets }
+            assertEquals(emptyList(), stray, "MED17 write must leave zero stray bytes")
+            assertTrue(batch.size >= 27, "Expected >= 27 raw table entries written on MED17 DS1")
+        } finally {
+            koinApp.close()
+        }
+    }
+
+    @Test
+    fun `motronic refuses KFMDOPT pressure write and writes KFZWOPT and KFZW cleanly`(@TempDir tmp: File) = runTest {
+        val baseBin = File("example/motronic/06A906018CG.bin")
+        assertTrue(baseBin.isFile)
+        val draftBin = File(tmp, "motronic_proof.bin").apply { baseBin.copyTo(this, overwrite = true) }
+        val xdf = File(tmp, "motronic_m383.xdf").apply {
+            writeText(
+                """
+                <XDFFORMAT version="1.60">
+                  <XDFHEADER>
+                    <BASEOFFSET offset="0" subtract="0"/>
+                  </XDFHEADER>
+                  <XDFTABLE uniqueid="0x1">
+                    <title>KFMDOPT</title>
+                    <XDFAXIS id="x" uniqueid="0x10">
+                      <units>ms/rev</units>
+                      <indexcount>2</indexcount>
+                      <EMBEDDEDDATA mmedaddress="0x100" mmedelementsizebits="8" mmedcolcount="2" mmedrowcount="1"/>
+                      <MATH equation="X*0.05"><VAR id="X"/></MATH>
+                    </XDFAXIS>
+                    <XDFAXIS id="y" uniqueid="0x11">
+                      <units>rpm</units>
+                      <indexcount>2</indexcount>
+                      <EMBEDDEDDATA mmedaddress="0x104" mmedelementsizebits="8" mmedcolcount="2" mmedrowcount="1"/>
+                      <MATH equation="X*40"><VAR id="X"/></MATH>
+                    </XDFAXIS>
+                    <XDFAXIS id="z">
+                      <units>%</units>
+                      <EMBEDDEDDATA mmedaddress="0x110" mmedelementsizebits="8" mmedcolcount="2" mmedrowcount="2"/>
+                      <MATH equation="X*0.5"><VAR id="X"/></MATH>
+                    </XDFAXIS>
+                  </XDFTABLE>
+                  <XDFTABLE uniqueid="0x2">
+                    <title>KFZWOPT</title>
+                    <XDFAXIS id="x" uniqueid="0x20">
+                      <units>ms/rev</units>
+                      <indexcount>2</indexcount>
+                      <EMBEDDEDDATA mmedaddress="0x120" mmedelementsizebits="8" mmedcolcount="2" mmedrowcount="1"/>
+                      <MATH equation="X*0.05"><VAR id="X"/></MATH>
+                    </XDFAXIS>
+                    <XDFAXIS id="y" uniqueid="0x21">
+                      <units>rpm</units>
+                      <indexcount>2</indexcount>
+                      <EMBEDDEDDATA mmedaddress="0x124" mmedelementsizebits="8" mmedcolcount="2" mmedrowcount="1"/>
+                      <MATH equation="X*40"><VAR id="X"/></MATH>
+                    </XDFAXIS>
+                    <XDFAXIS id="z">
+                      <units>deg</units>
+                      <EMBEDDEDDATA mmedaddress="0x130" mmedelementsizebits="8" mmedcolcount="2" mmedrowcount="2"/>
+                      <MATH equation="0.75*X-22.5"><VAR id="X"/></MATH>
+                    </XDFAXIS>
+                  </XDFTABLE>
+                  <XDFTABLE uniqueid="0x3">
+                    <title>KFZW</title>
+                    <XDFAXIS id="x" uniqueid="0x30">
+                      <units>ms/rev</units>
+                      <indexcount>2</indexcount>
+                      <EMBEDDEDDATA mmedaddress="0x140" mmedelementsizebits="8" mmedcolcount="2" mmedrowcount="1"/>
+                      <MATH equation="X*0.05"><VAR id="X"/></MATH>
+                    </XDFAXIS>
+                    <XDFAXIS id="y" uniqueid="0x31">
+                      <units>rpm</units>
+                      <indexcount>2</indexcount>
+                      <EMBEDDEDDATA mmedaddress="0x144" mmedelementsizebits="8" mmedcolcount="2" mmedrowcount="1"/>
+                      <MATH equation="X*40"><VAR id="X"/></MATH>
+                    </XDFAXIS>
+                    <XDFAXIS id="z">
+                      <units>deg</units>
+                      <EMBEDDEDDATA mmedaddress="0x150" mmedelementsizebits="8" mmedcolcount="2" mmedrowcount="2"/>
+                      <MATH equation="0.75*X-22.5"><VAR id="X"/></MATH>
+                    </XDFAXIS>
+                  </XDFTABLE>
+                </XDFFORMAT>
+                """.trimIndent()
+            )
+        }
+        // Seed strictly increasing axes in the temp BIN copy
+        val bytes = draftBin.readBytes()
+        for (base in listOf(0x100, 0x120, 0x140)) {
+            bytes[base] = 20; bytes[base + 1] = 80
+            bytes[base + 4] = 25; bytes[base + 5] = 100
+        }
+        for (base in listOf(0x130, 0x150)) {
+            bytes[base] = 60; bytes[base + 1] = 56
+            bytes[base + 2] = 54; bytes[base + 3] = 50
+        }
+        draftBin.writeBytes(bytes)
+        val before = draftBin.readBytes()
+
+        val (koinApp, pair) = openRealWriterApp(EcuPlatform.MOTRONIC, xdf, draftBin, StandardTestDispatcher(testScheduler))
+        val (ttVm, cal) = pair
+        try {
+            val tables = cal.state.value.tables
+            cal.assignSlot(CalibrationMapSlot.KFMIOP, tables.first { it.first.tableName == "KFMDOPT" })
+            cal.assignSlot(CalibrationMapSlot.KFZWOP, tables.first { it.first.tableName == "KFZWOPT" })
+            cal.assignSlot(CalibrationMapSlot.KFZW, tables.first { it.first.tableName == "KFZW" })
+            advanceUntilIdle()
+
+            // (a) Pressure rescaling on KFMDOPT must be refused with 0 bytes written
+            ttVm.updateDesiredMaxMapPressure("2500")
+            ttVm.updateDesiredMaxBoostPressure("2000")
+            assertFalse(ttVm.uiState.value.batchSummary.canWrite)
+            assertNotNull(ttVm.uiState.value.batchSummary.refusal)
+            ttVm.requestWrite()
+            assertNull(ttVm.uiState.value.pendingWrite)
+            assertEquals(before.toList(), draftBin.readBytes().toList(), "Refused KFMDOPT must change 0 bytes")
+
+            // (b) Keep KFMDOPT -> edit KFZWOPT and KFZW -> both write cleanly with exact hand-derived bytes
+            ttVm.setKeepKfmiop(true)
+            ttVm.kfzwop!!.updateCalculated(Map3d(ttVm.kfzwop!!.uiState.value.outputKfzwop!!).also { it.zAxis[0][0] = 21.0 }) // (21+22.5)/0.75 = 58
+            ttVm.kfzw!!.updateSingleCalculated(Map3d(ttVm.kfzw!!.uiState.value.outputKfzw!!).also { it.zAxis[1][1] = 13.5 }) // (13.5+22.5)/0.75 = 48
+            ttVm.requestWrite()
+            assertEquals(BinWriteOutcome.Success, ttVm.confirmWrite())
+
+            val after = draftBin.readBytes()
+            assertEquals(58, after[0x130].toInt() and 0xFF, "KFZWOPT[0][0] must encode 21.0 deg as 58")
+            assertEquals(48, after[0x153].toInt() and 0xFF, "KFZW[1][1] must encode 13.5 deg as 48")
+            val changedOffsets = before.indices.filter { before[it] != after[it] }
+            assertEquals(listOf(0x130, 0x153), changedOffsets, "Only the 2 edited bytes may differ in Motronic BIN")
+        } finally {
+            koinApp.close()
+        }
+    }
+}

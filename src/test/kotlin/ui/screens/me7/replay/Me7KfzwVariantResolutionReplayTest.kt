@@ -20,7 +20,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.Tag
 import replay.ReplayFixtures
-import ui.screens.kfzw.KfzwScreen
+import ui.screens.torquetiming.TorqueTimingScreen
 import replay.ReplayTestBase
 import ui.screens.me7.replay.Me7ReplayWorkspace.Companion.STOCK_XDF
 import ui.screens.me7.replay.Me7ReplayWorkspace.Companion.XDF_16BIT
@@ -81,9 +81,9 @@ class Me7KfzwVariantResolutionReplayTest : ReplayTestBase() {
         return File(dir, source.name).also { source.copyTo(it) }
     }
 
-    /** Opens the KFZW screen and checks the load axis its input table shows. */
+    /** Opens the KFZW pill and checks the load axis its calculated table shows. */
     private fun assertKfzwScreenShowsLoadAxis(expected: List<String>, what: String) = runReplayUiTest {
-        setContent { workspace.fixture.ProvideKoin { KfzwScreen() } }
+        setContent { workspace.fixture.ProvideKoin { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) } }
         waitForIdle()
         val shown: List<String?> = expected.indices.map { c ->
             onNodeWithTag("kfzw-calculated-x-$c").onChild().fetchSemanticsNode()

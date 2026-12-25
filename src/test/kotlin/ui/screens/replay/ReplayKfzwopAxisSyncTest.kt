@@ -55,11 +55,14 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
             var screen by mutableStateOf(0)
             setFixtureContent {
                 di.ProvideCarScope(ui.navigation.currentCarContext(), scopeKey = "test-car") {
-                    when (screen) {
-                        0 -> ui.screens.kfmiop.KfmiopScreen()
-                        1 -> ui.screens.kfzwop.KfzwopScreen()
-                        else -> ui.screens.kfzw.KfzwScreen()
-                    }
+                    ui.screens.torquetiming.TorqueTimingScreen(
+                        navState = null,
+                        initialPill = when (screen) {
+                            0 -> ui.screens.torquetiming.TorqueTimingPill.KFMIOP
+                            1 -> ui.screens.torquetiming.TorqueTimingPill.KFZWOP
+                            else -> ui.screens.torquetiming.TorqueTimingPill.KFZW
+                        }
+                    )
                 }
             }
             // Drive the KFMIOP 5200 workflow so the 14-pt load axis is emitted.
@@ -121,10 +124,11 @@ class ReplayKfzwopAxisSyncTest : Med17RealWiringTestBase() {
             var screen by mutableStateOf(0)
             setFixtureContent {
                 di.ProvideCarScope(ui.navigation.currentCarContext(), scopeKey = "test-car") {
-                    when (screen) {
-                        0 -> ui.screens.kfmiop.KfmiopScreen()
-                        else -> ui.screens.kfzwop.KfzwopScreen()
-                    }
+                    ui.screens.torquetiming.TorqueTimingScreen(
+                        navState = null,
+                        initialPill = if (screen == 0) ui.screens.torquetiming.TorqueTimingPill.KFMIOP
+                        else ui.screens.torquetiming.TorqueTimingPill.KFZWOP
+                    )
                 }
             }
             waitForIdle()

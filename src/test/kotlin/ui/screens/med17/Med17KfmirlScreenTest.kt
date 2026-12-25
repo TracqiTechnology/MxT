@@ -22,9 +22,8 @@ class Med17KfmirlScreenTest : Med17ScreenTestBase() {
 
     /** The torque page on its KFLMIRL view, with KFLMIOP left as the file holds it. */
     private fun androidx.compose.ui.test.ComposeUiTest.openKfmirl(keep: Boolean = true) {
-        setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
+        setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIRL) }
         if (keep) onNodeWithTag("kfmiop-keep").performClick()
-        onNode(hasText("KFLMIRL") and hasClickAction()).performClick()
         waitForIdle()
     }
 
@@ -95,12 +94,8 @@ class Med17KfmirlScreenTest : Med17ScreenTestBase() {
         clearMap(CalibrationMapSlot.KFMIRL)
         openKfmirl(keep = false)
 
-        val notConfiguredNodes = onAllNodesWithText("Not configured").fetchSemanticsNodes()
-        assertTrue(
-            notConfiguredNodes.isNotEmpty(),
-            "Should show 'Not configured' when KFMIRL is not set"
-        )
-        onNodeWithTag("kfmiop-write-button").assertIsNotEnabled()
+        onNodeWithText("KFLMIRL is not in this definition").assertExists()
+        onNodeWithText("Write", substring = true).assertIsNotEnabled()
     }
 
     @Test

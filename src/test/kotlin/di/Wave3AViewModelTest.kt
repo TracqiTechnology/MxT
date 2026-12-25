@@ -25,7 +25,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.koin.core.parameter.parametersOf
 import ui.screens.kfvpdksd.KfvpdksdViewModel
-import ui.screens.kfzw.KfzwPendingWrite
+import ui.screens.torquetiming.TorqueTimingViewModel
 import ui.screens.kfzw.KfzwViewModel
 import ui.screens.mlhfm.MlhfmViewModel
 import ui.screens.plsol.PbrintsSource
@@ -411,7 +411,8 @@ class Wave3AViewModelTest {
             // 1. Single-map mode: axis sync + knock overlay + write
             val me7Ctx = CarContext.forPlatform(EcuPlatform.ME7)
             val (me7Scope, _) = MxTKoin.openCarScope(koinApp.koin, me7Ctx, "kfzw-me7")
-            val me7Vm = me7Scope.get<KfzwViewModel> { parametersOf(me7Ctx) }
+            val me7TtVm = me7Scope.get<TorqueTimingViewModel> { parametersOf(me7Ctx) }
+            val me7Vm = me7TtVm.kfzw!!
 
             assertFalse(me7Vm.uiState.value.useMultiSwitchMode)
             assertTrue(me7Vm.uiState.value.canWriteSingle)
@@ -430,12 +431,12 @@ class Wave3AViewModelTest {
             assertEquals(listOf(24.0, 15.0, 3.0), me7Vm.uiState.value.outputKfzw!!.zAxis[0].toList())
             assertNotNull(me7Vm.uiState.value.knockAppliedNote)
 
-            me7Vm.requestSingleWrite()
-            assertIs<KfzwPendingWrite.SingleMap>(me7Vm.uiState.value.pendingWrite)
-            assertIs<BinWriteOutcome.Success>(me7Vm.confirmWrite())
+            me7TtVm.requestWrite()
+            assertNotNull(me7TtVm.uiState.value.pendingWrite)
+            assertIs<BinWriteOutcome.Success>(me7TtVm.confirmWrite())
             assertEquals(1, binWriter.writtenBatches.size)
 
-            me7Vm.close()
+            me7TtVm.close()
             me7Scope.close()
 
             // 2. DS1 Multi-Switch mode with scalar KFMIOP + #199 mapSource drop check
@@ -466,7 +467,8 @@ class Wave3AViewModelTest {
 
             val med17Ctx = CarContext.forPlatform(EcuPlatform.MED17)
             val (med17Scope, _) = MxTKoin.openCarScope(koinApp.koin, med17Ctx, "kfzw-med17")
-            val med17Vm = med17Scope.get<KfzwViewModel> { parametersOf(med17Ctx) }
+            val med17TtVm = med17Scope.get<TorqueTimingViewModel> { parametersOf(med17Ctx) }
+            val med17Vm = med17TtVm.kfzw!!
 
             assertTrue(med17Vm.uiState.value.useMultiSwitchMode)
             assertEquals("300.0", med17Vm.uiState.value.switchTargetMaxLoad)
@@ -488,12 +490,12 @@ class Wave3AViewModelTest {
             assertEquals(16.0, med17Vm.uiState.value.activeSwitchOutput!!.zAxis[0][0], 1e-6)
 
             // Batch write succeeds
-            med17Vm.requestSwitchWrite()
-            assertIs<KfzwPendingWrite.MultiSwitch>(med17Vm.uiState.value.pendingWrite)
-            assertIs<BinWriteOutcome.Success>(med17Vm.confirmWrite())
+            med17TtVm.requestWrite()
+            assertNotNull(med17TtVm.uiState.value.pendingWrite)
+            assertIs<BinWriteOutcome.Success>(med17TtVm.confirmWrite())
             assertEquals(2, binWriter.writtenBatches.size)
 
-            med17Vm.close()
+            med17TtVm.close()
             med17Scope.close()
         } finally {
             koinApp.close()

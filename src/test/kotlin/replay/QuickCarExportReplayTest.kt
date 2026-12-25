@@ -27,7 +27,7 @@ class QuickCarExportReplayTest : QuickCarBase() {
 
     private val editedOffset = 0x12B1CL
     private val editedBytes = byteArrayOf(0x40, 0x51)
-    private val cell = "kfmiop-output-y_cell_0_12"
+    private val cell = "torque-timing-rpm-axis_cell_0_12"
 
     @Test
     fun `export R1 from the draft bar - the bytes equal the draft with the edit, the folder is remembered`() {
@@ -51,7 +51,7 @@ class QuickCarExportReplayTest : QuickCarBase() {
             waitUntil(timeoutMillis = WAIT_MS) { runCatching { text(cell) == "5000.00" }.getOrDefault(false) }
             editCell(cell, "5200")
             onNodeWithTag(cell).assertTextEquals("5200.00")
-            onNodeWithText("Write KFMIOP + KFMIRL to Rev. 1").performClick()
+            onNodeWithText("Write", substring = true).performClick()
             waitForIdle()
             onNodeWithText("Write anyway").performClick()
             val draftBin = File(store.carDir(car.id), "draft/R1.bin")
@@ -90,7 +90,7 @@ class QuickCarExportReplayTest : QuickCarBase() {
             waitForTag(cell)
             waitUntil(timeoutMillis = WAIT_MS) { runCatching { text(cell) == "5000.00" }.getOrDefault(false) }
             editCell(cell, "5200")
-            onNodeWithText("Write KFMIOP + KFMIRL to Rev. 1").performClick()
+            onNodeWithText("Write", substring = true).performClick()
             waitForIdle()
             onNodeWithText("Write anyway").performClick()
             val draftBin = File(store.carDir(car.id), "draft/R1.bin")

@@ -1,7 +1,6 @@
 package ui.screens.torquetiming
 
 import data.parser.xdf.AxisDefinition
-import data.parser.xdf.SharedAxisQuery
 import data.parser.xdf.TableDefinition
 import data.project.draft.WriteTarget
 import domain.math.map.Map3d
@@ -14,7 +13,6 @@ import domain.model.me7.TorqueReference
 import domain.model.sharedaxis.SharedAxisWritePlan
 import domain.model.sharedaxis.SharedAxisWritePlanner
 import domain.port.BinWriteOutcome
-import domain.port.CalibrationMapSlot
 import domain.session.CarSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -30,16 +28,13 @@ import kotlinx.coroutines.launch
 import ui.components.parseDecimalOrNull
 import ui.components.writeQuestion
 import ui.screens.kfmiop.KfmiopAxisConvention
-import ui.screens.kfmiop.KfmiopPendingWrite
 import ui.screens.kfmiop.KfmiopUiState
 import ui.screens.kfmiop.KfmiopViewModel
-import ui.screens.kfzw.KfzwPendingWrite
 import ui.screens.kfzw.KfzwUiState
 import ui.screens.kfzw.KfzwViewModel
 import ui.screens.kfzw.kfzwUpwardExtrapolationWarning
 import ui.screens.kfzw.otherAxisReaders
 import ui.screens.kfzw.otherAxisWarning
-import ui.screens.kfzwop.KfzwopPendingWrite
 import ui.screens.kfzwop.KfzwopUiState
 import ui.screens.kfzwop.KfzwopViewModel
 import java.io.Closeable
@@ -98,7 +93,6 @@ data class TorqueTimingPendingWrite(
     val atMaximumNotice: String? = null,
     val otherDs1SwitchMapsCount: Int = 0,
     val untouchedNote: String? = null,
-    val kfmiopFirstRefused: Boolean = false,
     val isKnock: Boolean = false,
     val writtenKfmiopSnapshot: Map3d? = null,
     val writtenKfmirlSnapshot: Map3d? = null,
@@ -113,7 +107,7 @@ data class TorqueTimingUiState(
     val kfmiopLabel: String = "KFMIOP",
     val kfmirlLabel: String = "KFMIRL",
     val kfzwopLabel: String = "KFZWOP",
-    val activePill: TorqueTimingPill = TorqueTimingPill.KFZWOP,
+    val activePill: TorqueTimingPill = TorqueTimingPill.KFMIOP,
     val viewMode: TorqueTimingViewMode = TorqueTimingViewMode.TABLES,
     val visibleLeadingPills: List<TorqueTimingPill> = listOf(
         TorqueTimingPill.KFMIOP,
@@ -175,7 +169,7 @@ private data class AssembledBatch(
     val atMaximumNotice: String?,
     val otherDs1SwitchMapsCount: Int,
     val untouchedNote: String?,
-    val kfmiopFirstRefused: Boolean,
+    val previewPlan: SharedAxisWritePlan? = null,
 ) {
     val hasChanges: Boolean get() = logicalCount > 0
 
@@ -213,15 +207,15 @@ class TorqueTimingViewModel(
     private val caps = workflow.capabilities
     private val physics = session.ecuModule.physics
     private val platform = session.context.family
-    private val supportsKnockLog = workflow.logs.supportsConsumer(ecu.api.EcuLogAdapter.LogConsumerId.KFZW_KNOCK)
+    private val supportsKnockLog = session.ecuModule.logs.supportsConsumer(ecu.api.EcuLogAdapter.LogConsumer.KFZW_KNOCK)
 
-    private var activePill: TorqueTimingPill = TorqueTimingPill.KFZWOP
+    private var activePill: TorqueTimingPill = TorqueTimingPill.KFMIOP
     private var viewMode: TorqueTimingViewMode = TorqueTimingViewMode.TABLES
     private var activeMonitorMap: MonitorMap? = null
     private var lastAssembled: AssembledBatch? = null
     private var lastPending: TorqueTimingPendingWrite? = null
     private var lastPropagatedTargetLoad: Double? = null
-    private var showKfmiopFirstRefusal: Boolean = false
+    private var lastPropagatedSharedXAxis: Array<Double>? = null
     private var writeOutcome: BinWriteOutcome? = null
     private var monitorOutcomes: Map<MonitorMap, BinWriteOutcome> = emptyMap()
 
@@ -239,11 +233,6 @@ class TorqueTimingViewModel(
     val uiState: StateFlow<TorqueTimingUiState> = _uiState.asStateFlow()
 
     init {
-        if (ownsChildren) {
-            kfmiop?.attachedCoordinator = this
-            kfzwop?.attachedCoordinator = this
-            kfzw?.attachedCoordinator = this
-        }
         rebuild()
         kfmiop?.let { vm ->
             viewModelScope.launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
@@ -326,7 +315,18 @@ class TorqueTimingViewModel(
         clearOutcomesOnEdit()
         val vm = kfmiop ?: return
         vm.setKeepKfmiop(keep)
-        if (!keep) propagateTargetLoadFromKfmiop()
+        if (keep) {
+            revertPropagatedTargetLoad()
+        } else {
+            propagateTargetLoadFromKfmiop()
+        }
+    }
+
+    /** Clears all user target/MDNORM/scalar/axis edits on KFMIOP and returns timing axes propagated from it to the file. */
+    fun resetTargetToCurrent() {
+        clearOutcomesOnEdit()
+        kfmiop?.resetTargetToCurrent()
+        revertPropagatedTargetLoad()
     }
 
     fun setUseMed17PlsolModel(enabled: Boolean) {
@@ -348,22 +348,50 @@ class TorqueTimingViewModel(
         propagateTargetLoadFromKfmiop()
     }
 
+    private fun revertPropagatedTargetLoad() {
+        lastPropagatedTargetLoad = null
+        lastPropagatedSharedXAxis = null
+        kfzwop?.applyTargetLoad(null)
+        kfzw?.applyTargetLoad(null)
+    }
+
     private fun propagateTargetLoadFromKfmiop() {
         val st = kfmiop?.uiState?.value ?: return
-        if (st.keepKfmiop || st.kfmiopPair?.first?.kpAddressNote == true) return
-        if (!st.userEditedTarget && !st.isScalar) return
-        if (st.platformWriteBlockedReason != null) return
+        if (st.keepKfmiop || !st.userActedOnKfmiop || st.kfmiopPair?.first?.kpAddressNote == true || st.platformWriteBlockedReason != null) {
+            if (lastPropagatedTargetLoad != null) revertPropagatedTargetLoad()
+            return
+        }
+        val sharedLoadAxis = if (!st.isScalar) st.writableKfmiop?.xAxis ?: st.kfmiopResult?.outputKfmiop?.xAxis else null
         val targetMaxLoad = if (st.isScalar) {
-            val v = st.editedScalarValue.parseDecimalOrNull() ?: return
-            if (abs(v - st.currentScalarValue) <= 1e-6) return
+            val v = st.editedScalarValue.parseDecimalOrNull() ?: run {
+                if (lastPropagatedTargetLoad != null) revertPropagatedTargetLoad()
+                return
+            }
+            if (abs(v - st.currentScalarValue) <= 1e-6) {
+                if (lastPropagatedTargetLoad != null) revertPropagatedTargetLoad()
+                return
+            }
             v
         } else {
-            val out = st.kfmiopResult?.outputKfmiop ?: return
-            out.xAxis.lastOrNull() ?: return
+            val out = st.writableKfmiop ?: st.kfmiopResult?.outputKfmiop ?: run {
+                if (lastPropagatedTargetLoad != null) revertPropagatedTargetLoad()
+                return
+            }
+            val fileMax = st.normalizedKfmiop?.xAxis?.lastOrNull()
+            val outMax = out.xAxis.lastOrNull() ?: return
+            if (fileMax != null && abs(outMax - fileMax) <= 1e-6) {
+                if (lastPropagatedTargetLoad != null) revertPropagatedTargetLoad()
+                return
+            }
+            outMax
         }
-        if (lastPropagatedTargetLoad != null && abs(targetMaxLoad - lastPropagatedTargetLoad!!) <= 1e-6) return
+        if (lastPropagatedTargetLoad != null &&
+            abs(targetMaxLoad - lastPropagatedTargetLoad!!) <= 1e-6 &&
+            (sharedLoadAxis == null || sharedLoadAxis.contentEquals(lastPropagatedSharedXAxis))
+        ) return
         lastPropagatedTargetLoad = targetMaxLoad
-        kfzwop?.applyTargetLoad(targetMaxLoad)
+        lastPropagatedSharedXAxis = sharedLoadAxis?.copyOf()
+        kfzwop?.applyTargetLoad(targetMaxLoad, sharedLoadAxis)
         kfzw?.applyTargetLoad(targetMaxLoad)
     }
 
@@ -483,7 +511,7 @@ class TorqueTimingViewModel(
             requestKnockWrite(writeTarget)
             return
         }
-        val assembled = assembleBatch(includeKfmiop = true, includeKfzwop = true, includeKfzw = true, forceIncludeUnchanged = false)
+        val assembled = assembleBatch(includeKfmiop = true, includeKfzwop = true, includeKfzw = true)
         if (!assembled.hasChanges || assembled.refusal != null) return
         val pending = buildPendingWrite(assembled, writeTarget, isKnock = false)
         lastPending = pending
@@ -527,22 +555,10 @@ class TorqueTimingViewModel(
         _uiState.update { it.copy(pendingWrite = null) }
     }
 
-    fun dismissKfmiopFirstRefusal() {
-        showKfmiopFirstRefusal = false
-        _uiState.update { it.copy(showKfmiopFirstRefusal = false) }
-    }
-
     fun confirmWrite(): BinWriteOutcome? {
         val pending = _uiState.value.pendingWrite ?: lastPending ?: return null
         lastPending = null
         _uiState.update { it.copy(pendingWrite = null) }
-
-        if (pending.kfmiopFirstRefused) {
-            showKfmiopFirstRefusal = true
-            kfzwop?.setShowKfmiopFirstRefusal(true)
-            _uiState.update { it.copy(showKfmiopFirstRefusal = true) }
-            return null
-        }
 
         val outcome = try {
             val batch = pending.plan.buildBatch()
@@ -554,18 +570,19 @@ class TorqueTimingViewModel(
 
         writeOutcome = outcome
         lastPropagatedTargetLoad = null
-        if (pending.writtenKfmiopSnapshot != null || pending.writtenKfmirlSnapshot != null || pending.isScalarKfmiop) {
-            kfmiop?.recordWriteOutcome(
-                outcome = outcome,
-                writtenMapSnapshot = pending.writtenKfmiopSnapshot,
-                writtenKfmirl = pending.writtenKfmirlSnapshot,
-                isScalar = pending.isScalarKfmiop,
-            )
-        } else if (kfmiop?.uiState?.value?.pendingWrite != null) {
-            kfmiop?.recordWriteOutcome(outcome)
-        }
-        if (pending.isKnock && outcome is BinWriteOutcome.Success) {
-            kfzw?.applyKnockRetard()
+        if (outcome is BinWriteOutcome.Success) {
+            if (pending.isKnock) {
+                kfzw?.applyKnockRetard()
+            } else {
+                kfmiop?.recordWriteOutcome(
+                    outcome = outcome,
+                    writtenMapSnapshot = pending.writtenKfmiopSnapshot,
+                    writtenKfmirl = pending.writtenKfmirlSnapshot,
+                    isScalar = pending.isScalarKfmiop,
+                )
+                kfzwop?.recordWriteOutcome(outcome)
+                kfzw?.recordWriteOutcome(outcome)
+            }
         }
         rebuild()
         return outcome
@@ -584,172 +601,6 @@ class TorqueTimingViewModel(
         kfmiop?.recordMonitorOutcome(table.map, outcome)
         kfzwop?.recordMonitorOutcome(table.map, outcome)
         _uiState.update { it.copy(monitorOutcomes = monitorOutcomes) }
-        return outcome
-    }
-
-    // ── Headless compatibility delegates for standalone sub-ViewModels ────
-
-    internal fun requestKfmiopHeadlessWrite(writeTarget: WriteTarget) {
-        val vm = kfmiop ?: return
-        val state = vm.uiState.value
-        if (!state.canWrite) return
-        val assembled = assembleBatch(
-            includeKfmiop = true,
-            includeKfzwop = false,
-            includeKfzw = false,
-            forceIncludeUnchanged = true,
-        )
-        if (assembled.explicitWrites.isEmpty()) return
-        val pending = buildPendingWrite(assembled, writeTarget, isKnock = false)
-        lastPending = pending
-        val maps = state.writtenMaps
-        val title = writeTarget.writeQuestion((maps + listOfNotNull("MDNORM".takeIf { state.mdnormChanged })).joinToString(" + "))
-        val question = "Are you sure you want to write ${maps.joinToString(" and ") { if (it == "Max Load Ceiling") "the max load ceiling" else it }}"
-        val baseText = when {
-            state.mdnormChanged ->
-                "$question and update MDNORM from ${"%.0f".format(Locale.ROOT, state.currentMdnormNm)} Nm to " +
-                    "${"%.0f".format(Locale.ROOT, state.targetMdnormNm)} Nm atomically to the binary?"
-            else -> "$question to the binary?" + assembled.torqueReference?.let { " $it" }.orEmpty()
-        }
-        vm.setPendingWrite(
-            KfmiopPendingWrite(
-                title = title,
-                baseText = baseText,
-                plan = pending.plan,
-                writtenMapSnapshot = pending.writtenKfmiopSnapshot,
-                writtenKfmirl = pending.writtenKfmirlSnapshot,
-                isScalar = state.isScalar,
-            )
-        )
-    }
-
-    internal fun confirmKfmiopHeadlessWrite(): BinWriteOutcome? {
-        val vm = kfmiop ?: return null
-        val state = vm.uiState.value
-        val pending = state.pendingWrite ?: return null
-        vm.setPendingWrite(null)
-        if (state.writeRefusal != null) return null
-        val outcome = try {
-            val batch = pending.plan.buildBatch()
-            session.binWriter.writeBatchToDraft(batch)
-        } catch (e: Exception) {
-            BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
-        }
-        vm.recordWriteOutcome(
-            outcome = outcome,
-            writtenMapSnapshot = pending.writtenMapSnapshot,
-            writtenKfmirl = pending.writtenKfmirl,
-            isScalar = pending.isScalar,
-        )
-        return outcome
-    }
-
-    internal fun requestKfzwopHeadlessWrite(writeTarget: WriteTarget) {
-        val vm = kfzwop ?: return
-        val state = vm.uiState.value
-        if (state.kfzwopPair == null || state.outputKfzwop == null) return
-        val assembled = assembleBatch(
-            includeKfmiop = false,
-            includeKfzwop = true,
-            includeKfzw = false,
-            forceIncludeUnchanged = true,
-        )
-        val pending = buildPendingWrite(assembled, writeTarget, isKnock = false)
-        lastPending = pending
-        vm.setPendingWrite(
-            KfzwopPendingWrite(
-                title = writeTarget.writeQuestion(state.writtenMaps),
-                baseText = "Are you sure you want to write ${state.writtenMaps} to the binary?",
-                plan = pending.plan,
-                kfmiopFirstRefused = pending.kfmiopFirstRefused,
-                untouched = "KFZWOP2".takeIf { state.switched?.changed == false && pending.plan.impacts.isEmpty() },
-            )
-        )
-    }
-
-    internal fun confirmKfzwopHeadlessWrite(): BinWriteOutcome? {
-        val vm = kfzwop ?: return null
-        val pending = vm.uiState.value.pendingWrite ?: return null
-        vm.setPendingWrite(null)
-        if (pending.kfmiopFirstRefused) {
-            vm.setShowKfmiopFirstRefusal(true)
-            return null
-        }
-        val outcome = try {
-            session.binWriter.writeBatchToDraft(pending.plan.buildBatch())
-        } catch (e: Exception) {
-            BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
-        }
-        vm.recordWriteOutcome(outcome)
-        return outcome
-    }
-
-    internal fun requestKfzwSingleHeadlessWrite(writeTarget: WriteTarget) {
-        val vm = kfzw ?: return
-        val state = vm.uiState.value
-        val tableDef = state.kfzwPair?.first ?: return
-        val output = state.outputKfzw ?: return
-        val cal = session.calibration.state.value
-        val assembled = assembleBatch(
-            includeKfmiop = false,
-            includeKfzwop = false,
-            includeKfzw = true,
-            forceIncludeUnchanged = true,
-            forceSingleKfzw = true,
-        )
-        val pending = buildPendingWrite(assembled, writeTarget, isKnock = false)
-        lastPending = pending
-        val otherDs1Count = if (state.isDs1MapSwitch && pending.plan.impacts.isEmpty()) {
-            session.ecuModule.writeTargetPolicy
-                .discoverTargets(ecu.api.MapWriteTargetPolicy.CalibrationMapFamily.KFZW_MAIN, cal.tables)
-                .allSwitchPairs.count { it.first.zAxis.address != tableDef.zAxis.address }
-        } else 0
-        vm.setPendingWrite(
-            KfzwPendingWrite.SingleMap(
-                title = writeTarget.writeQuestion(state.writtenMaps),
-                baseText = "Are you sure you want to write ${state.writtenMaps} to the binary?",
-                plan = pending.plan,
-                otherDs1SwitchMapsCount = otherDs1Count,
-                otherAxisWarningText = pending.otherAxisWarningText,
-                untouched = "KFZW2".takeIf { state.switched?.changed == false && pending.plan.impacts.isEmpty() },
-                upwardExtrapolationWarning = pending.upwardExtrapolationWarning,
-            )
-        )
-    }
-
-    internal fun requestKfzwSwitchHeadlessWrite(writeTarget: WriteTarget) {
-        val vm = kfzw ?: return
-        val state = vm.uiState.value
-        if (!state.canWriteSwitch) return
-        val assembled = assembleBatch(
-            includeKfmiop = false,
-            includeKfzwop = false,
-            includeKfzw = true,
-            forceIncludeUnchanged = true,
-        )
-        val pending = buildPendingWrite(assembled, writeTarget, isKnock = false)
-        lastPending = pending
-        val switchCount = vm.currentSwitchOutputs().size
-        vm.setPendingWrite(
-            KfzwPendingWrite.MultiSwitch(
-                title = writeTarget.writeQuestion("KFZW Switch Maps"),
-                baseText = "Write $switchCount switch map(s) to the binary?",
-                plan = pending.plan,
-                upwardExtrapolationWarning = pending.upwardExtrapolationWarning,
-            )
-        )
-    }
-
-    internal fun confirmKfzwHeadlessWrite(): BinWriteOutcome? {
-        val vm = kfzw ?: return null
-        val pending = vm.uiState.value.pendingWrite ?: return null
-        vm.setPendingWrite(null)
-        val outcome = try {
-            session.binWriter.writeBatchToDraft(pending.plan.buildBatch())
-        } catch (e: Exception) {
-            BinWriteOutcome.Error(e.message ?: e.javaClass.simpleName)
-        }
-        vm.recordWriteOutcome(outcome)
         return outcome
     }
 
@@ -786,12 +637,43 @@ class TorqueTimingViewModel(
             ?: tables.firstOrNull { (d, _) -> d.zAxis.address == def.zAxis.address && d.tableName == def.tableName }?.second
             ?: tables.firstOrNull { (d, _) -> d.zAxis.address == def.zAxis.address }?.second
 
+    private fun findSharedAxisConflict(entries: List<Pair<TableDefinition, Map3d>>): String? {
+        val stored = session.binWriter::storedValue
+        val byAxisAddress = LinkedHashMap<Int, Pair<Pair<TableDefinition, AxisDefinition>, Array<Double>>>()
+        fun check(def: TableDefinition, axisDef: AxisDefinition?, values: Array<Double>, axisLabel: String): String? {
+            if (axisDef == null || axisDef.address == 0 || values.isEmpty()) return null
+            val existing = byAxisAddress[axisDef.address]
+            if (existing == null) {
+                byAxisAddress[axisDef.address] = (def to axisDef) to values
+                return null
+            }
+            val (prevPair, prevValues) = existing
+            val (prevDef, prevAxisDef) = prevPair
+            if (prevValues.size != values.size) {
+                return "Shared $axisLabel axis conflict between ${prevDef.tableName} and ${def.tableName} " +
+                    "(different lengths: ${prevValues.size} vs ${values.size}). One axis address can hold only one value."
+            }
+            val differs = values.indices.any { i ->
+                !prevValues[i].isFinite() || !values[i].isFinite() ||
+                    abs(stored(prevAxisDef, prevValues[i]) - stored(axisDef, values[i])) > 1e-6
+            }
+            if (differs) {
+                return "Shared $axisLabel axis conflict between ${prevDef.tableName} and ${def.tableName}: " +
+                    "one axis address can hold only one value."
+            }
+            return null
+        }
+        for ((def, map) in entries) {
+            check(def, def.xAxis, map.xAxis, "load") ?.let { return it }
+            check(def, def.yAxis, map.yAxis, "RPM") ?.let { return it }
+        }
+        return null
+    }
+
     private fun assembleBatch(
         includeKfmiop: Boolean,
         includeKfzwop: Boolean,
         includeKfzw: Boolean,
-        forceIncludeUnchanged: Boolean,
-        forceSingleKfzw: Boolean = false,
     ): AssembledBatch {
         val cal = session.calibration.state.value
         val iopState = kfmiop?.uiState?.value ?: KfmiopUiState()
@@ -819,20 +701,18 @@ class TorqueTimingViewModel(
         if (includeKfmiop && iopState.kfmiopPair != null) {
             val iopCurrent = iopState.kfmiopPair.second
             val iopCandidate = iopState.kfmiopWrite
-            val iopChanged = !iopState.keepKfmiop && iopCandidate != null &&
-                (forceIncludeUnchanged || differsFromBin(iopCandidate.first, iopCandidate.second, iopCurrent))
+            val iopActedOn = iopState.userActedOnKfmiop && !iopState.keepKfmiop
+            val iopChanged = iopActedOn && iopCandidate != null &&
+                differsFromBin(iopCandidate.first, iopCandidate.second, iopCurrent)
             val kfmirlCandidate = iopState.kfmirl.takeIf { caps.hasKfmirl && it.isWritten }?.let {
                 it.pair!!.first to KfmiopAxisConvention.denormalize(it.output!!, it.storedRpmOnX)
             }
             val kfmirlCurrent = iopState.kfmirl.pair?.first?.let { findTableInBin(cal.tables, it) }
             val kfmirlChanged = kfmirlCandidate != null &&
-                (forceIncludeUnchanged || (kfmirlCurrent != null && differsFromBin(kfmirlCandidate.first, kfmirlCandidate.second, kfmirlCurrent)))
+                kfmirlCurrent != null && differsFromBin(kfmirlCandidate.first, kfmirlCandidate.second, kfmirlCurrent)
 
-            if (!iopState.keepKfmiop && (iopState.writeRefusal != null) && (iopState.userEditedTarget || iopState.mdnormChanged || iopState.isScalar || iopState.platformWriteBlockedReason != null)) {
-                // Only surface KFMIOP refusal when the user is targeting KFMIOP or when the family blocks it on torque edit.
-                if (iopState.userEditedTarget || iopState.mdnormChanged || (forceIncludeUnchanged && iopState.platformWriteBlockedReason != null)) {
-                    refusal = iopState.writeRefusal
-                }
+            if (iopActedOn && iopState.writeRefusal != null) {
+                refusal = iopState.writeRefusal
             }
 
             if (iopChanged && iopCandidate != null) {
@@ -875,7 +755,7 @@ class TorqueTimingViewModel(
                     val checked = TorqueMonitor.check(postWriteNorm, cal.tables) { session.binWriter.encodableRange(it.zAxis)?.endInclusive }
                     kfmiUmTable = checked.firstOrNull { it.map == MonitorMap.KFMI_UM && it.changedCells > 0 }
                 }
-            } else if (physics.supportsMdnormScaling && !iopState.keepKfmiop && iopState.mdnormChanged && iopState.targetMdnormNm != null) {
+            } else if (physics.supportsMdnormScaling && iopActedOn && iopState.mdnormChanged && iopState.targetMdnormNm != null) {
                 val allMd = iopState.allMdnormPairs.ifEmpty {
                     Kfmiop.findAllMdnormMaps(cal.tables).ifEmpty { listOfNotNull(iopState.mdnormPair) }
                 }
@@ -896,13 +776,12 @@ class TorqueTimingViewModel(
         var switchedKfzwopChanged = false
         val postWriteOptimalMaps = mutableListOf<Map3d>()
         var kfzwUmTable: MonitorTable? = null
-        var kfmiopFirstRefused = false
 
         if (includeKfzwop && opState.kfzwopPair != null && opState.outputKfzwop != null) {
             if (opState.hasDualInjectionVariants && opState.med17ModeOutputs.isNotEmpty()) {
                 val changedModes = opState.med17ModeOutputs.values.filter { (mDef, mOut) ->
                     val orig = findTableInBin(cal.tables, mDef)
-                    forceIncludeUnchanged || (orig != null && differsFromBin(mDef, mOut, orig))
+                    orig != null && differsFromBin(mDef, mOut, orig)
                 }
                 for (pair in changedModes) {
                     addExplicit(pair)
@@ -918,7 +797,7 @@ class TorqueTimingViewModel(
                 val primaryDef = opState.kfzwopPair.first
                 val primaryCur = opState.kfzwopPair.second
                 val primaryOut = opState.outputKfzwop
-                val primaryChanged = forceIncludeUnchanged || differsFromBin(primaryDef, primaryOut, primaryCur)
+                val primaryChanged = differsFromBin(primaryDef, primaryOut, primaryCur)
                 if (primaryChanged) {
                     addExplicit(primaryDef to primaryOut)
                     kfzwopChangedLabels += workflow.nomenclature.kfzwopLabel
@@ -939,23 +818,6 @@ class TorqueTimingViewModel(
                         postWriteOptimalMaps += switched.original
                     }
                 }
-
-                // KFMIOP-first guard: satisfied automatically when KFMIOP is in the batch!
-                if (primaryChanged && kfmiopWrite == null) {
-                    val impacts = SharedAxisQuery.affectedTables(cal.definitionsInBin, primaryDef, primaryOut, primaryCur)
-                    val kfmiopMap = session.calibration.findMap(CalibrationMapSlot.KFMIOP)
-                    if (kfmiopMap != null && impacts.any { kfmiopMap.first.tableName in it.affectedTables }) {
-                        val calcX = kfmiop?.uiState?.value?.kfmiopResult?.outputKfmiop?.xAxis ?: opState.kfmiopSyncXAxis
-                        val calcY = kfmiop?.uiState?.value?.editedYAxis?.firstOrNull()?.takeIf { it.isNotEmpty() } ?: opState.kfmiopSyncYAxis
-                        kfmiopFirstRefused = KfzwopUiMapper.kfmiopAxisChangePending(
-                            kfmiop = kfmiopMap,
-                            platform = platform,
-                            calculatedLoadAxis = calcX,
-                            calculatedRpmAxis = calcY,
-                            encodableRange = { axis -> session.binWriter.encodableRange(axis) },
-                        )
-                    }
-                }
             }
         }
 
@@ -968,10 +830,10 @@ class TorqueTimingViewModel(
         var otherDs1SwitchMapsCount = 0
 
         if (includeKfzw) {
-            if (!forceSingleKfzw && zwState.useMultiSwitchMode && zwState.switchOutputs.isNotEmpty()) {
+            if (zwState.useMultiSwitchMode && zwState.switchOutputs.isNotEmpty()) {
                 val changedSlots = zwState.switchOutputs.entries.filter { (_, pair) ->
                     val orig = findTableInBin(cal.tables, pair.first)
-                    forceIncludeUnchanged || (orig != null && differsFromBin(pair.first, pair.second, orig))
+                    orig != null && differsFromBin(pair.first, pair.second, orig)
                 }
                 for ((_, pair) in changedSlots) {
                     addExplicit(pair)
@@ -991,7 +853,7 @@ class TorqueTimingViewModel(
                 val primaryDef = zwState.kfzwPair.first
                 val primaryCur = zwState.kfzwPair.second
                 val primaryOut = zwState.outputKfzw
-                val primaryChanged = forceIncludeUnchanged || differsFromBin(primaryDef, primaryOut, primaryCur)
+                val primaryChanged = differsFromBin(primaryDef, primaryOut, primaryCur)
                 if (primaryChanged) {
                     addExplicit(primaryDef to primaryOut)
                     kfzwChangedLabels += "KFZW"
@@ -1019,8 +881,72 @@ class TorqueTimingViewModel(
             }
         }
 
-        // ME7 KFZW_UM follows post-write KFZWOP / KFZWOP2 when either changed.
-        if (caps.hasTorqueMonitor && kfzwopChangedLabels.isNotEmpty() && postWriteOptimalMaps.isNotEmpty()) {
+        // Point 1f: never silently overwrite one shared axis address with two different edited values.
+        if (refusal == null && explicitWrites.size > 1) {
+            refusal = findSharedAxisConflict(explicitWrites)
+        }
+
+        // Preview shared-axis siblings so Point 1e followers (KFMI_UM for resampled KFMIOP, KFZW_UM for resampled KFZWOP)
+        // are counted and committed in the exact same batch.
+        var previewPlan: SharedAxisWritePlan? = null
+        if (explicitWrites.isNotEmpty() && refusal == null) {
+            val checkBatch: (File, List<Pair<TableDefinition, Map3d>>) -> Unit = { file, batch ->
+                session.binWriter.checkBatch(file, batch)
+            }
+            val basePlan = try {
+                SharedAxisWritePlanner.planBatchWithSiblings(
+                    tableDefinitions = cal.definitionsInBin,
+                    tables = cal.tables,
+                    binFile = cal.binFile,
+                    writes = explicitWrites,
+                    checkBatch = checkBatch,
+                )
+            } catch (e: Exception) {
+                refusal = e.message ?: e.javaClass.simpleName
+                null
+            }
+            if (basePlan != null) {
+                val withSwitchedOp = switchedKfzwopWrite?.let { basePlan.with(it, edited = switchedKfzwopChanged) } ?: basePlan
+                val withSwitchedZw = switchedKfzwWrite?.let { withSwitchedOp.with(it, edited = switchedKfzwChanged) } ?: withSwitchedOp
+                previewPlan = withSwitchedZw
+                val plannedBatch = try {
+                    withSwitchedZw.buildBatch()
+                } catch (e: Exception) {
+                    refusal = e.message ?: e.javaClass.simpleName
+                    emptyList()
+                }
+
+                // Point 1e: if KFMIOP was resampled as a shared-axis sibling, KFMI_UM follows post-write KFMIOP!
+                if (caps.hasTorqueMonitor && !iopState.isScalar && kfmiUmTable == null && kfmiopWrite == null && iopState.kfmiopPair != null) {
+                    val iopAddr = iopState.kfmiopPair.first.zAxis.address
+                    val resampledIop = plannedBatch.firstOrNull { (d, _) -> d.zAxis.address == iopAddr }
+                    if (resampledIop != null && differsFromBin(resampledIop.first, resampledIop.second, iopState.kfmiopPair.second)) {
+                        val postWriteNorm = KfmiopAxisConvention.normalize(resampledIop.second, iopState.storedRpmOnX)
+                        val checked = TorqueMonitor.check(postWriteNorm, cal.tables) { session.binWriter.encodableRange(it.zAxis)?.endInclusive }
+                        kfmiUmTable = checked.firstOrNull { it.map == MonitorMap.KFMI_UM && it.changedCells > 0 }
+                    }
+                }
+
+                // ME7 KFZW_UM follows post-write KFZWOP / KFZWOP2 (whether explicit or resampled as a sibling).
+                if (caps.hasTorqueMonitor && kfzwUmTable == null && opState.kfzwopPair != null) {
+                    val opAddr = opState.kfzwopPair.first.zAxis.address
+                    val swOpAddr = opState.switched?.definition?.zAxis?.address
+                    val resampledOp = plannedBatch.firstOrNull { (d, _) -> d.zAxis.address == opAddr }
+                    val resampledSwOp = swOpAddr?.let { addr -> plannedBatch.firstOrNull { (d, _) -> d.zAxis.address == addr } }
+                    val opAffected = kfzwopChangedLabels.isNotEmpty() ||
+                        (resampledOp != null && differsFromBin(resampledOp.first, resampledOp.second, opState.kfzwopPair.second)) ||
+                        (resampledSwOp != null && opState.switched != null && differsFromBin(resampledSwOp.first, resampledSwOp.second, opState.switched.original))
+                    if (opAffected) {
+                        val effectiveMaps = buildList {
+                            add(resampledOp?.second ?: opState.kfzwopPair.second)
+                            opState.switched?.let { sw -> add(resampledSwOp?.second ?: sw.original) }
+                        }
+                        val tm = TorqueMonitor.timing(effectiveMaps, cal.tables)
+                        if (tm != null && tm.changedCells > 0) kfzwUmTable = tm
+                    }
+                }
+            }
+        } else if (caps.hasTorqueMonitor && kfzwopChangedLabels.isNotEmpty() && postWriteOptimalMaps.isNotEmpty()) {
             val tm = TorqueMonitor.timing(postWriteOptimalMaps, cal.tables)
             if (tm != null && tm.changedCells > 0) kfzwUmTable = tm
         }
@@ -1096,7 +1022,7 @@ class TorqueTimingViewModel(
             atMaximumNotice = atMaximumNotice,
             otherDs1SwitchMapsCount = otherDs1SwitchMapsCount,
             untouchedNote = untouchedNote,
-            kfmiopFirstRefused = kfmiopFirstRefused,
+            previewPlan = previewPlan,
         )
     }
 
@@ -1109,39 +1035,29 @@ class TorqueTimingViewModel(
         val checkBatch: (File, List<Pair<TableDefinition, Map3d>>) -> Unit = { file, batch ->
             session.binWriter.checkBatch(file, batch)
         }
-        val basePlan = when {
-            assembled.explicitWrites.isEmpty() -> SharedAxisWritePlan(
-                impacts = emptyList(),
-                listEntries = emptyList(),
-                listedMapsResampled = false,
-                buildBatch = { emptyList() },
-            )
-            assembled.kfmiopFirstRefused && assembled.explicitWrites.size == 1 ->
-                SharedAxisWritePlanner.planSingleWithSiblings(
+        val withSwitchedZw = assembled.previewPlan ?: run {
+            val basePlan = when {
+                assembled.explicitWrites.isEmpty() -> SharedAxisWritePlan(
+                    impacts = emptyList(),
+                    listEntries = emptyList(),
+                    listedMapsResampled = false,
+                    buildBatch = { emptyList() },
+                )
+                else -> SharedAxisWritePlanner.planBatchWithSiblings(
                     tableDefinitions = cal.definitionsInBin,
                     tables = cal.tables,
                     binFile = cal.binFile,
-                    primary = assembled.explicitWrites.single(),
-                    currentPrimary = findTableInBin(cal.tables, assembled.explicitWrites.single().first),
-                    refuseResampleClaim = true,
+                    writes = assembled.explicitWrites,
                     checkBatch = checkBatch,
                 )
-            else -> SharedAxisWritePlanner.planBatchWithSiblings(
-                tableDefinitions = cal.definitionsInBin,
-                tables = cal.tables,
-                binFile = cal.binFile,
-                writes = assembled.explicitWrites,
-                checkBatch = checkBatch,
-            )
+            }
+            val withSwitchedOp = assembled.switchedKfzwopWrite?.let {
+                basePlan.with(it, edited = assembled.switchedKfzwopChanged)
+            } ?: basePlan
+            assembled.switchedKfzwWrite?.let {
+                withSwitchedOp.with(it, edited = assembled.switchedKfzwChanged)
+            } ?: withSwitchedOp
         }
-
-        // Let calculated cam-switched timing maps replace any generic resampled sibling copy.
-        val withSwitchedOp = assembled.switchedKfzwopWrite?.let {
-            basePlan.with(it, edited = assembled.switchedKfzwopChanged)
-        } ?: basePlan
-        val withSwitchedZw = assembled.switchedKfzwWrite?.let {
-            withSwitchedOp.with(it, edited = assembled.switchedKfzwChanged)
-        } ?: withSwitchedOp
 
         val finalPlan = withSwitchedZw.copy(
             buildBatch = {
@@ -1190,7 +1106,6 @@ class TorqueTimingViewModel(
             atMaximumNotice = assembled.atMaximumNotice,
             otherDs1SwitchMapsCount = assembled.otherDs1SwitchMapsCount,
             untouchedNote = assembled.untouchedNote,
-            kfmiopFirstRefused = assembled.kfmiopFirstRefused,
             isKnock = isKnock,
             writtenKfmiopSnapshot = iopSt?.writableKfmiop?.takeIf { assembled.kfmiopWrite != null }?.let { Map3d(it) },
             writtenKfmirlSnapshot = kfmirlSnapshot,
@@ -1238,14 +1153,14 @@ class TorqueTimingViewModel(
         val monitorHasMismatch = monitorTables.any { it.changedCells > 0 }
 
         val effectivePill = when {
-            activePill == TorqueTimingPill.TORQUE_MONITOR && !showMonitor -> TorqueTimingPill.KFZWOP
-            activePill != TorqueTimingPill.TORQUE_MONITOR && activePill !in leading -> TorqueTimingPill.KFZWOP
+            activePill == TorqueTimingPill.TORQUE_MONITOR && !showMonitor -> TorqueTimingPill.KFMIOP
+            activePill != TorqueTimingPill.TORQUE_MONITOR && activePill !in leading -> TorqueTimingPill.KFMIOP
             else -> activePill
         }
         activePill = effectivePill
 
         val assembled = if (cal.binLoaded) {
-            assembleBatch(includeKfmiop = true, includeKfzwop = true, includeKfzw = true, forceIncludeUnchanged = false)
+            assembleBatch(includeKfmiop = true, includeKfzwop = true, includeKfzw = true)
         } else {
             null
         }

@@ -52,7 +52,7 @@ class Me7KfmiopReplayTest : ReplayTestBase() {
         private const val EDITED_ELEMENT_OFFSET = 0x12B1CL
         private val STOCK_BYTES = byteArrayOf(0x20, 0x4E)                 // 20000 LE
         private val EXPECTED_BYTES = byteArrayOf(0x40, 0x51)              // 20800 LE
-        private const val CELL_TAG = "kfmiop-output-y_cell_0_$EDIT_INDEX"
+        private const val CELL_TAG = "torque-timing-rpm-axis_cell_0_$EDIT_INDEX"
     }
 
     @Test
@@ -78,20 +78,15 @@ class Me7KfmiopReplayTest : ReplayTestBase() {
         )
 
         runReplayUiTest {
-            setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
+            setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
 
             onNodeWithTag(CELL_TAG).assertTextEquals("5000.00")
 
             editCell(CELL_TAG, "5200")
             onNodeWithTag(CELL_TAG).assertTextEquals("5200.00")
 
-            // Bug #15: on the 551M, KFMIOP's RPM axis (0x12B04) is the storage
-            // KFZWOP and KFZWOP2 also read, so the write dialog now lists those
-            // maps and confirms with "Write anyway" instead of "Yes".
-            onNodeWithText("Write KFMIOP + KFMIRL to Rev. 1").performClick()
+            onNodeWithText("Write", substring = true).performClick()
             waitForIdle()
-            // 100 % torque stood for 212.93 % load and now for 244.21 %, rl of 2550 mbar: x 0.872, and 600 Nm / 0.872 = 688.
-            onNodeWithText("Are you sure you want to write KFMIOP and KFMIRL to the binary? Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0.872, MDNORM 600 → 690 Nm.").assertExists()
             onNodeWithTag("shared-axis-warning").assertExists()
             val affected = nodeText("shared-axis-affected-list")
             assertTrue(

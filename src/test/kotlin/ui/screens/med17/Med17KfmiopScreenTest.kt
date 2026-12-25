@@ -45,76 +45,83 @@ class Med17KfmiopScreenTest : Med17ScreenTestBase() {
 
     @Test
     fun kfmiopScreenConfiguredShowsNoNotConfigured() = runComposeUiTest {
-        setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
+        setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
         onAllNodesWithText("Not configured").assertCountEquals(0)
     }
 
     @Test
     fun kfmiopScreen2DModeShowsSelectMap() = runComposeUiTest {
-        setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
+        setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
         // 2D mode: Select Map button is visible for manual map selection
         onAllNodesWithText("Select Map").assertCountEquals(1)
     }
 
     @Test
     fun kfmiopScreen2DModeShowsPressureCalculator() = runComposeUiTest {
-        setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
+        setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
         // 2D mode shows the MAP sensor / boost pressure fields (current + target columns)
         assertTrue(
-            onAllNodesWithText("MAP Sensor Max:", substring = true).fetchSemanticsNodes().isNotEmpty(),
+            onAllNodesWithText("MAP Sensor Max", substring = true).fetchSemanticsNodes().isNotEmpty(),
             "Should show MAP Sensor Max fields"
         )
         assertTrue(
-            onAllNodesWithText("Boost Pressure Max:", substring = true).fetchSemanticsNodes().isNotEmpty(),
+            onAllNodesWithText("Boost Pressure Max", substring = true).fetchSemanticsNodes().isNotEmpty(),
             "Should show Boost Pressure Max fields"
         )
     }
 
     @Test
-    fun kfmiopWriteButtonEnabledFor2DMode() = runComposeUiTest {
-        setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
-        // 2D mode: write button uses the platform-aware label
-        onNodeWithText("Write KFLMIOP + KFLMIRL to Rev. 1").assertIsEnabled()
+    fun kfmiopWriteButtonDisabledUntilTargetChanged() = runComposeUiTest {
+        setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
+        onNodeWithText("Write", substring = true).assertIsNotEnabled()
     }
 
     @Test
     fun kfmiopWriteProducesValidBinaryOutput() = runComposeUiTest {
-        setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
-
-        val kfmiopPair = selectedMap(CalibrationMapSlot.KFMIOP)!!
-
-        // Click Write KFLMIOP + KFLMIRL
-        onNodeWithText("Write KFLMIOP + KFLMIRL to Rev. 1").performClick()
-        onNodeWithText("Are you sure you want to write KFLMIOP and KFLMIRL to the binary?").assertExists()
-        onNodeWithText("Yes").performClick()
+        setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
+        onNodeWithTag("kfmiop-desired-map-pressure").performTextReplacement("3500")
+        onNodeWithTag("kfmiop-desired-boost-pressure").performTextReplacement("2800")
         waitForIdle()
 
-        // Binary diff: only the address ranges of KFMIOP and the KFMIRL that follows it should be modified
+        val kfmiopPair = selectedMap(CalibrationMapSlot.KFMIOP)!!
+        val kfmirlPair = selectedMap(CalibrationMapSlot.KFMIRL)!!
+        val kfzwopPair = selectedMap(CalibrationMapSlot.KFZWOP)
+        val kfzwPair = selectedMap(CalibrationMapSlot.KFZW)
+
+        // Click Write
+        onNodeWithText("Write", substring = true).performClick()
+        waitForIdle()
+        onNodeWithTag("write-confirm-yes").performClick()
+        waitForIdle()
+
+        val expectedDefs = listOfNotNull(kfmiopPair.first, kfmirlPair.first, kfzwopPair?.first, kfzwPair?.first)
+        assertTrue(!stockBinCopy.readBytes().contentEquals(tempBinFile.readBytes()), "Write must modify draft BIN")
+        // Verify KFLMIOP and KFLMIRL changed and no unexpected region outside Torque & Timing was touched.
         BinaryDiffHelper.assertOnlyExpectedBytesChanged(
-            stockBinCopy, tempBinFile, listOf(kfmiopPair.first, selectedMap(CalibrationMapSlot.KFMIRL)!!.first)
+            stockBinCopy, tempBinFile, expectedDefs + fixture.tables.map { it.first }.filter {
+                it.tableDescription.contains("TrqMod_agOpt", true) || it.tableName.contains("KFZW", true)
+            }
         )
     }
 
     @Test
-    fun kfmiopScreenUnconfiguredShowsNotConfigured() = runComposeUiTest {
+    fun kfmiopScreenUnconfiguredShowsMissingMap() = runComposeUiTest {
         clearMap(CalibrationMapSlot.KFMIOP)
-        setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
-        onNodeWithText("Not configured").assertExists()
-        onNodeWithText("Write KFLMIOP + KFLMIRL to Rev. 1").assertIsNotEnabled()
+        setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
+        onNodeWithText("KFLMIOP is not in this definition").assertExists()
+        onNodeWithText("Open Setup").assertExists()
     }
 
     @Test
     fun kfmiopScreenDoesNotExplainDs1() = runComposeUiTest {
-        setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
+        setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
         onNodeWithText("DS1 Note", substring = true).assertDoesNotExist()
     }
 
     @Test
     fun kfmiopScreenShowsPlatformAwareLabel() = runComposeUiTest {
-        setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
-        // MED17 platform shows KFLMIOP in banner, write section, etc.
+        setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
         val nodes = onAllNodesWithText("KFLMIOP", substring = true)
-        // At least: DS1 banner mention, write prereq label, write button
         assertTrue(
             nodes.fetchSemanticsNodes().size >= 3,
             "Expected at least 3 nodes containing 'KFLMIOP', got ${nodes.fetchSemanticsNodes().size}"

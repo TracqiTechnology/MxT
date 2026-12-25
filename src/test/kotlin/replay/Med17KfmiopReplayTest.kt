@@ -54,7 +54,7 @@ class Med17KfmiopReplayTest : ReplayTestBase() {
         private const val EDITED_ELEMENT_OFFSET = 0x4FCD6L
         private val STOCK_BYTES = byteArrayOf(0xF0.toByte(), 0x55)        // 22000 LE
         private val EXPECTED_BYTES = byteArrayOf(0x20, 0x4E)              // 20000 LE
-        private const val CELL_TAG = "kfmiop-output-y_cell_0_$EDIT_INDEX"
+        private const val CELL_TAG = "torque-timing-rpm-axis_cell_0_$EDIT_INDEX"
     }
 
     @Test
@@ -83,7 +83,7 @@ class Med17KfmiopReplayTest : ReplayTestBase() {
         )
 
         runReplayUiTest {
-            setFixtureContent { ui.screens.kfmiop.KfmiopScreen() }
+            setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFMIOP) }
 
             // 1. Shown output comes from the real parse.
             onNodeWithTag(CELL_TAG).assertTextEquals("5500.00")
@@ -94,8 +94,8 @@ class Med17KfmiopReplayTest : ReplayTestBase() {
 
             // 3. Write through the production dialog.
             clickWriteAndConfirm(
-                "Write KFLMIOP + KFLMIRL to Rev. 1",
-                "Are you sure you want to write KFLMIOP and KFLMIRL to the binary?"
+                "Write KFLMIOP to Rev. 1",
+                "Are you sure you want to write KFLMIOP"
             )
 
             // 4. Exact hand-derived bytes on disk.

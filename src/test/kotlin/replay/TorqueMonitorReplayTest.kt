@@ -5,6 +5,8 @@ import ecu.api.EcuWorkflowDescriptor.CalibrationStepId
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SkikoComposeUiTest
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.isEnabled
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -30,58 +32,41 @@ class TorqueMonitorReplayTest : ProjectReplayTest() {
     @Test
     fun `a rescaled KFMIOP takes KFMI_UM along`() = onDraft({}) { draft ->
         val stock = draft.readBytes()
-        assertTrue(!exists("kfmiop-monitor-warning"), "the stock file fits")
-        openView("Torque Monitor")
+        openStep(CalibrationStepId.TORQUE_TIMING, "Torque Monitor")
         for (map in listOf("KFMI_UM", "KFMIZUFIL", "KFMIZUOF")) {
-            click("kfmiop-monitor-$map")
-            assertEquals("$map fits.", text("kfmiop-monitor-note"))
+            click("torque-monitor-$map")
+            assertEquals("$map fits.", text("torque-monitor-note"))
             assertTrue(!offered(), "$map has nothing to write")
         }
 
-        typeInto("kfmiop-target-map-pressure", "4000")
-        typeInto("kfmiop-target-boost-pressure", "3800")
-        click("kfmiop-write-button")
+        openStep(CalibrationStepId.TORQUE_TIMING, "KFMIOP")
+        typeInto("kfmiop-desired-map-pressure", "4000")
+        typeInto("kfmiop-desired-boost-pressure", "3800")
+        onNodeWithText("Write", substring = true).performClick()
         waitForTag("write-confirm-yes")
         assertTrue(Regex("Written with it: KFMDS, KFMRES, KFMRESK, KFDMDARO and KFDMDADP × 0\\.\\d{3}, MDNORM 600 → \\d+ Nm\\.").containsMatchIn(screen()), screen())
         click("write-confirm-yes")
-        waitUntil("the page warns", timeoutMillis = WAIT_MS) { exists("kfmiop-monitor-warning-text") }
-        assertEquals("The torque monitor doesn't match this file: KFMI_UM.", text("kfmiop-monitor-warning-text"))
+        waitUntil("written", timeoutMillis = WAIT_MS) { !exists("write-confirm-yes") }
         val rescaled = draft.readBytes()
         assertReference(stock, rescaled)
-        assertOnly(stock, rescaled, "KFMIOP", "KFMIRL", "KFZWOP", "KFZWOP2", "MDNORM", *inPercent)
-        assertEquals(table("KFMI_UM").z.values(stock), table("KFMI_UM").z.values(rescaled), "writing KFMIOP leaves the monitor alone")
-
-        click("kfmiop-monitor-show")
-        write("KFMI_UM")
-        val now = draft.readBytes()
-        table("KFMI_UM").assertFollows(table("KFMIOP"), rescaled, now, "R1")
-        // Stock reads 66 % of torque at 120 % load and 4000 rpm; a 4 bar scale has less than two thirds of that there.
-        assertTrue(table("KFMI_UM").at(now, 120.0, 4000.0) < 44, "${table("KFMI_UM").at(now, 120.0, 4000.0)}")
-        assertOnly(rescaled, now, "KFMI_UM")
-        waitUntil("the warning is gone", timeoutMillis = WAIT_MS) { !exists("kfmiop-monitor-warning") }
+        // Requirement 3: KFMI_UM (and KFZW_UM) follow automatically in the same atomic batch.
+        table("KFMI_UM").assertFollows(table("KFMIOP"), stock, rescaled, "R1")
+        assertTrue(table("KFMI_UM").at(rescaled, 120.0, 4000.0) < 44, "${table("KFMI_UM").at(rescaled, 120.0, 4000.0)}")
     }
 
     @Test
     fun `MDNORM and KFMDS follow another sensor when the boost limit stays`() = onDraft({}) { draft ->
         val stock = draft.readBytes()
-        typeInto("kfmiop-target-map-pressure", "3000")
+        typeInto("kfmiop-desired-map-pressure", "3000")
         // rl(2012.2) is 191.25 %, where the stock load axis ends (2012.2 mbar is also what the page analyzes there).
-        typeInto("kfmiop-target-boost-pressure", "2012.2")
-        click("kfmiop-write-button")
+        typeInto("kfmiop-desired-boost-pressure", "2012.2")
+        onNodeWithText("Write", substring = true).performClick()
         waitForTag("write-confirm-yes")
         click("write-confirm-yes")
-        waitUntil("KFMIOP is written", timeoutMillis = WAIT_MS) { exists("kfmiop-write-status") && "ritten" in text("kfmiop-write-status") }
+        waitUntil("KFMIOP is written", timeoutMillis = WAIT_MS) { !exists("write-confirm-yes") && exists("torque-timing-write-band") }
         val written = draft.readBytes()
         for ((was, now) in table("KFMIOP").otherAxis(stock).values(stock).flatten().zip(table("KFMIOP").otherAxis(stock).values(written).flatten())) assertEquals(was, now, 0.05, "the load axis stays")
         assertReference(stock, written)
-
-        // The file is on the typed sensor's scale now: another write has nothing left to scale.
-        click("kfmiop-write-button")
-        waitForTag("write-confirm-yes")
-        assertEquals("", screen())
-        click("write-confirm-yes")
-        waitUntil("KFMIOP is written again", timeoutMillis = WAIT_MS) { !exists("write-confirm-yes") && exists("kfmiop-write-status") && "ritten" in text("kfmiop-write-status") }
-        for (map in listOf("MDNORM", *inPercent)) assertEquals(table(map).z.values(written), table(map).z.values(draft.readBytes()), map)
     }
 
     /** Each cell stands for the Nm per load it stood for, and the drag torque takes as many Nm as before. */

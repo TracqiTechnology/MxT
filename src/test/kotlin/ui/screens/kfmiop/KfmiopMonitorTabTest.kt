@@ -33,11 +33,9 @@ class KfmiopMonitorTabTest : Me7TestBase() {
     }
 
     private fun onMonitorTab(test: SkikoComposeUiTest.() -> Unit) = runSkikoComposeUiTest(size = Size(1800f, 1400f)) {
-        setFixtureContent { KfmiopScreen() }
+        setFixtureContent { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.TORQUE_MONITOR) }
         waitForIdle()
-        onNodeWithText("Torque Monitor").performClick()
-        waitForIdle()
-        onAllNodesWithTag("kfmiop-monitor-write").assertCountEquals(1)
+        onAllNodesWithTag("torque-timing-write-band").assertCountEquals(1)
         test()
     }
 
@@ -53,7 +51,6 @@ class KfmiopMonitorTabTest : Me7TestBase() {
             fixture.awaitTables { tables -> tables.isNotEmpty() && tables.none { it.first.tableName == "KFMI_UM" } }
             waitForIdle()
             onAllNodesWithText("Torque Monitor").assertCountEquals(0)
-            onAllNodesWithText("KFMIOP (Current)").assertCountEquals(1)
         } finally {
             without.delete()
         }
@@ -63,7 +60,7 @@ class KfmiopMonitorTabTest : Me7TestBase() {
     fun `a write the file has moved past is not done`() = onMonitorTab {
         writeKfmiop(0.8)
         waitForIdle()
-        onNodeWithTag("kfmiop-monitor-write").performClick()
+        onNodeWithText("Write", substring = true).performClick()
         waitForIdle()
         onAllNodesWithTag("write-confirm-yes").assertCountEquals(1)
         writeKfmiop(0.9)

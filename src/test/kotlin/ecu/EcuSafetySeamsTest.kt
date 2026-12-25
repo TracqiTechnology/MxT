@@ -117,7 +117,10 @@ class EcuSafetySeamsTest {
         try {
             val ctx = CarContext.forPlatform(EcuPlatform.MOTRONIC)
             val (scope, _) = MxTKoin.openCarScope(koinApp.koin, ctx, "motronic-kfmdopt")
-            val vm = scope.get<KfmiopViewModel> { parametersOf(ctx) }
+            val ttVm = scope.get<ui.screens.torquetiming.TorqueTimingViewModel> { parametersOf(ctx) }
+            val vm = assertNotNull(ttVm.kfmiop)
+            ttVm.updateDesiredMaxMapPressure("2300")
+            ttVm.updateDesiredMaxBoostPressure("1800")
 
             assertFalse(
                 vm.uiState.value.canWrite,
@@ -127,11 +130,11 @@ class EcuSafetySeamsTest {
                 vm.uiState.value.writeRefusal,
                 "Motronic KFMDOPT must surface an explicit write refusal explaining ms/rev load mismatch"
             )
-            vm.requestWrite()
-            vm.confirmWrite()
+            ttVm.requestWrite()
+            ttVm.confirmWrite()
             assertEquals(0, writer.writtenBatches.size, "No bytes may be written to a Motronic BIN from KFMDOPT")
 
-            vm.close()
+            ttVm.close()
             scope.close()
         } finally {
             koinApp.close()

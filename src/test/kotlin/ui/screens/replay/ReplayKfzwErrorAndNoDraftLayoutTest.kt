@@ -24,7 +24,7 @@ import support.Med17RealWiringTestBase
 import support.nodeText
 import ui.navigation.MxTApp
 import ui.navigation.NavigationState
-import ui.screens.kfzw.KfzwScreen
+import ui.screens.torquetiming.TorqueTimingScreen
 import ui.theme.MxTTheme
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -77,7 +77,7 @@ class ReplayKfzwErrorAndNoDraftLayoutTest : Med17RealWiringTestBase() {
                         }
                         MxTApp(navigation)
                     } else {
-                        KfzwScreen()
+                        ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW)
                     }
                 }
             }
@@ -138,7 +138,7 @@ class ReplayKfzwErrorAndNoDraftLayoutTest : Med17RealWiringTestBase() {
     private fun switchRowWithNoDraft(width: Int, height: Int, darkTheme: Boolean) {
         enterDs1MultiSwitchMode()
         runDesktopComposeUiTest(width = width, height = height) {
-            setFixtureContent { MxTTheme(darkTheme = darkTheme) { KfzwScreen() } }
+            setFixtureContent { MxTTheme(darkTheme = darkTheme) { ui.screens.torquetiming.TorqueTimingScreen(navState = null, initialPill = ui.screens.torquetiming.TorqueTimingPill.KFZW) } }
             waitForIdle()
             val rowBefore = rowHeightOf("kfzw-switch-write-button")
             val car = fixture.openCar!!
